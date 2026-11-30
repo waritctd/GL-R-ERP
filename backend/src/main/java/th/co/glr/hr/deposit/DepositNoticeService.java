@@ -457,7 +457,7 @@ public class DepositNoticeService {
 
     /**
      * Cancels an ISSUED notice made from the wrong quotation (#77): owner/keyer, sales_manager, ceo or an all-documents
-     * grant holder, only while no money is recorded on the deal. The number stays and is never reused; the deal steps back
+     * grant holder, only while no money is recorded on the deal (pre-portal deposit rows aside). The number stays and is never reused; the deal steps back
      * to CUSTOMER_CONFIRMED so the rep can create a fresh notice, and the cancelled one leaves every money list.
      */
     @Transactional
@@ -466,7 +466,8 @@ public class DepositNoticeService {
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบใบแจ้งรับมัดจำนี้"));
         TicketSummaryDto s = tickets.findById(doc.ticketId())
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้")).summary();
-        if (!TicketAccessPolicy.canManageDocuments(s, actor, tickets.holdsAllSalesDocumentsGrant(actor))) {
+        // Ploy's ruling: the deal owner (as issue/edit), sales_manager or ceo; never a mere assignee such as import.
+        if (!ownsDeal(s, actor) && !TicketAccessPolicy.DOCUMENT_WRITER_ROLES.contains(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
         String why = reason == null ? "" : reason.trim();
@@ -491,8 +492,8 @@ public class DepositNoticeService {
         tickets.retreatPaymentStatus(doc.ticketId(), PaymentTrack.DEPOSIT_NOTICE_ISSUED, PaymentTrack.CUSTOMER_CONFIRMED);
         tickets.addEvent(doc.ticketId(), actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
             "ยกเลิกใบแจ้งรับมัดจำ " + locked.docNumber() + " — เหตุผล: " + why);
-        notifications.notifyByRole("account", doc.ticketId(), TicketEventKind.EDITED,
-            "ยกเลิกใบแจ้งรับมัดจำ " + locked.docNumber() + " ดีล " + s.code() + " แล้ว ไม่ต้องติดตามเงินก้อนนี้ (เหตุผล: " + why + ")");
+        notifications.notifyByRole("account", doc.ticketId(), "DEPOSIT_NOTICE_CANCELLED",
+            "ยกเลิกใบแจ้งรับมัดจำ " + locked.docNumber() + " งาน " + s.code() + " แล้ว ไม่ต้องติดตามเงินก้อนนี้ (เหตุผล: " + why + ")");
         return docs.findById(docId).orElseThrow();
     }
 

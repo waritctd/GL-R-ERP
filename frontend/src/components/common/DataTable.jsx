@@ -281,7 +281,7 @@ export function DataTable({
   };
   const isControlledPage = page !== undefined;
   const [internalPageIndex, setInternalPageIndex] = useState(0);
-  const pageIndex = isControlledPage ? Math.max(0, (Number(page) || 1) - 1) : internalPageIndex;
+  const pageIndex = isControlledPage ? Math.max(0, Math.floor(Number(page) || 1) - 1) : internalPageIndex;
   const pagination = useMemo(() => ({ pageIndex, pageSize }), [pageIndex, pageSize]);
   const setPagination = (updater) => {
     const next = typeof updater === 'function' ? updater(pagination) : updater;

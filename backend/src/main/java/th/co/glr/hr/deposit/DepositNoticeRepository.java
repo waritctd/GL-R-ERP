@@ -422,7 +422,8 @@ public class DepositNoticeRepository {
     public String cancelBlocker(long docId, long ticketId) {
         return jdbc.queryForObject("""
             SELECT CASE
-                WHEN EXISTS (SELECT 1 FROM sales.payment_receipt WHERE ticket_id = :t)
+                WHEN EXISTS (SELECT 1 FROM sales.payment_receipt WHERE ticket_id = :t
+                              AND NOT (source = 'PRE_PORTAL' AND kind = 'DEPOSIT'))
                     THEN 'ยกเลิกไม่ได้ — มีการบันทึกรับชำระเงินแล้ว'
                 WHEN EXISTS (SELECT 1 FROM sales.remaining_invoice WHERE deposit_notice_id = :id AND status <> 'SUPERSEDED')
                     THEN 'ยกเลิกไม่ได้ — มีใบแจ้งหนี้ส่วนที่เหลืออ้างอิงใบแจ้งยอดนี้แล้ว'
