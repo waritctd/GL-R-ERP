@@ -16,6 +16,7 @@ vi.mock('../../api/index.js', () => ({
       createDraft: vi.fn(),
       update: vi.fn(),
       issue: vi.fn(),
+      cancel: vi.fn(),
     },
     pricingRequests: {
       listForTicket: vi.fn(),
@@ -425,6 +426,24 @@ describe('DepositNoticePage', () => {
     expect(api.depositNotices.issue).not.toHaveBeenCalled();
   });
 
+  it('#77: ยกเลิกใบแจ้งยอด on an ISSUED notice asks for a reason (5+ chars), then cancels it; a ceo sees it without canWrite', async () => {
+    api.depositNotices.listByTicket.mockResolvedValue({
+      depositNotices: [{ ...validDraftDoc, status: 'ISSUED', docNumber: 'GLRD69001' }],
+    });
+    api.depositNotices.cancel.mockResolvedValue({ depositNotice: {} });
+    renderDepositNoticePage({ canWrite: false, user: { role: 'ceo' } });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'ยกเลิกใบแจ้งยอด' }));
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'ยกเลิกใบแจ้งยอด' });
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'สั้น' } });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'ออกจากใบเสนอราคาผิดใบ' } });
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(api.depositNotices.cancel).toHaveBeenCalledWith(9002, 'ออกจากใบเสนอราคาผิดใบ'));
+  });
+
   it('startEditing (?edit=1 from เอกสารขาย) opens an issued notice straight in edit mode', async () => {
     api.depositNotices.listByTicket.mockResolvedValue({
       depositNotices: [{ ...validDraftDoc, status: 'ISSUED', docNumber: 'GLRD69001', depositPercent: 0.3 }],
@@ -443,7 +462,7 @@ describe('DepositNoticePage', () => {
       const { unmount } = renderDepositNoticePage({ canWrite: false });
       expect(await screen.findByRole('button', { name: 'ดาวน์โหลด' })).toBeTruthy();
       expect(screen.queryByLabelText('มัดจำ %')).toBeNull();
-      for (const name of ['แก้ไขฉบับปัจจุบัน', 'บันทึกร่าง', /ออกเอกสาร/, /เพิ่มรายการ/]) {
+      for (const name of ['แก้ไขฉบับปัจจุบัน', 'บันทึกร่าง', /ออกเอกสาร/, /เพิ่มรายการ/, 'ยกเลิกใบแจ้งยอด']) {
         expect(screen.queryByRole('button', { name })).toBeNull();
       }
       unmount();

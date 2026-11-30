@@ -243,6 +243,7 @@ export const API_ROUTES = {
     update: (id) => `/api/deposit-notices/${id}`,
     preview: (id) => `/api/deposit-notices/${id}/preview`,
     issue: (id) => `/api/deposit-notices/${id}/issue`,
+    cancel: (id) => `/api/deposit-notices/${id}/cancel`,
     bundleSelection: (id) => `/api/deposit-notices/${id}/bundle-selection`,
     file: (id, fmt) => `/api/deposit-notices/${id}/file?format=${fmt}`,
     noteTemplates: '/api/document-note-templates',

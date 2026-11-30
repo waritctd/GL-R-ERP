@@ -597,7 +597,7 @@ public class DealQuotationService {
             // a rule rather than an accident of this constructor.
             item.priceMode(),
             // A revision copies the declaration; a PRICING_REQUEST row's INSERT re-reads it from its pricing-request line.
-            item.stockSource(), item.sourceQuotationItemId());
+            item.stockSource(), item.sourceQuotationItemId(), item.leadTimeNote());
     }
 
     /** Refuses changing a CEO-linked line's TYPE (must stay TILE, the only type {@link #createFromPricingRequest}
@@ -1501,6 +1501,7 @@ public class DealQuotationService {
             // I2: the printed delivery promise is part of what is sold: a changed lead time or stock source needs approval.
             && java.util.Objects.equals(a.leadTimeMinDays(), b.leadTimeMinDays())
             && java.util.Objects.equals(a.leadTimeMaxDays(), b.leadTimeMaxDays())
+            && sameText(a.leadTimeNote(), b.leadTimeNote())
             && sameText(a.stockSource(), b.stockSource())
             // Free text nobody approved must not ride a rule-approved quotation: the printed ตำแหน่งติดตั้ง heading and the
             // line note (editor-only today, compared anyway) must equal the source line's.
@@ -1623,7 +1624,7 @@ public class DealQuotationService {
             i.wastageMode(), i.wastageValue(), i.piecesPerBox(), i.unitPrice(), i.discountPct(), i.originCountry(),
             i.leadTimeMinDays(), i.leadTimeMaxDays(), i.itemNotes(), i.lineType(), i.descriptionLine(), i.quantity(), i.unit(),
             i.specialPriceSqm(), null, null, null, null, null, i.sqmPerBox(), i.roundToFullBox(), i.listPriceSqm(),
-            i.directNetPriceSqm(), i.priceMode(), i.stockSource(), i.id());
+            i.directNetPriceSqm(), i.priceMode(), i.stockSource(), i.id(), i.leadTimeNote());
     }
 
     /**
@@ -3460,7 +3461,7 @@ public class DealQuotationService {
         // v3b: the stored per-item vat/line_total columns follow the DOCUMENT's language, so an EN row stores 0.00 VAT
         // rather than a 7% figure nothing on that document ever charges.
         BigDecimal vatRate = WastageCalculator.vatRateFor(documentLanguage);
-        return switch (lineType) {
+        NewItem built = switch (lineType) {
             case WastageCalculator.LINE_TYPE_PLAIN -> buildPlainItem(input, rowNumber, vatRate);
             case WastageCalculator.LINE_TYPE_ADJUSTMENT ->
                 buildAdjustmentItem(input, rowNumber, adjustmentBase, vatRate);
@@ -3468,6 +3469,8 @@ public class DealQuotationService {
             default -> throw new ApiException(HttpStatus.BAD_REQUEST,
                 "ประเภทรายการไม่ถูกต้อง: " + lineType);
         };
+        // V251: the optional note after the import lead time; trimmed, blank = null. An ADJUSTMENT row has no lead time.
+        return WastageCalculator.LINE_TYPE_ADJUSTMENT.equals(lineType) ? built : built.withLeadTimeNote(blankToNull(input.leadTimeNote()));
     }
 
     /**
@@ -3831,7 +3834,7 @@ public class DealQuotationService {
             // every row as NET.
             item.priceMode(),
             // A revision copies the declaration; a PRICING_REQUEST row's INSERT re-reads it from its pricing-request line.
-            item.stockSource(), item.sourceQuotationItemId());
+            item.stockSource(), item.sourceQuotationItemId(), item.leadTimeNote());
     }
 
     // price_catalog.product_prices' price_unit for a linear-metre trim (V153). Its sqm_per_piece is LINEAR METRES per
@@ -4172,7 +4175,7 @@ public class DealQuotationService {
             DealQuotationLines.flatAdjustmentAmount(item.lineType(), item.adjustmentPct(), item.unitPrice()))
             .withSqmPerBox(item.sqmPerBox()).withRoundToFullBox(item.roundToFullBox())
             // Echoed so the preview says which per-ตร.ม. figures its per-แผ่น unitPrice/netUnitPrice were derived from.
-            .withPerSqmPrices(item.listPriceSqm(), item.directNetPriceSqm());
+            .withPerSqmPrices(item.listPriceSqm(), item.directNetPriceSqm()).withLeadTimeNote(item.leadTimeNote());
     }
 
     // Authz — every decision lives here (see class Javadoc).

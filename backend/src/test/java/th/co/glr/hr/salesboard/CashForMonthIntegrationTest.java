@@ -151,10 +151,12 @@ class CashForMonthIntegrationTest extends AbstractDealQuotationSlice2Integration
 
     @Test
     void myWorkCashNeverIncludesAnotherRepsMoney() throws Exception {
-        LocalDate monday = LocalDate.now(VisitService.BANGKOK).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-        // A Monday in this month (the 1st may fall after this week's Monday).
-        LocalDate inMonth = monday.getMonth() == LocalDate.now(VisitService.BANGKOK).getMonth()
-            ? monday : monday.plusWeeks(1);
+        LocalDate today = LocalDate.now(VisitService.BANGKOK);
+        LocalDate monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        // A week of this month: a week is the month's when its Thursday is (Mon 30 Nov 2026 is December's).
+        YearMonth thursdayMonth = YearMonth.from(monday.plusDays(3));
+        LocalDate inMonth = thursdayMonth.isAfter(YearMonth.from(today)) ? monday.minusWeeks(1)
+            : thursdayMonth.isBefore(YearMonth.from(today)) ? monday.plusWeeks(1) : monday;
         long mine = dealAt(salesActor, "LEAD_APPROACH");
         long theirs = dealAt(otherSalesActor, "LEAD_APPROACH");
         expected(mine, "DEPOSIT", "100", inMonth.toString(), "OPEN");

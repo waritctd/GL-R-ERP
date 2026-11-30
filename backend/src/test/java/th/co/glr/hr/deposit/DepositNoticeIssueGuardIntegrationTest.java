@@ -239,6 +239,46 @@ class DepositNoticeIssueGuardIntegrationTest extends AbstractPostgresIntegration
         assertThat(editedEvents(fixture.ticketId())).isEmpty();
     }
 
+    /** #77: an ISSUED notice from the wrong quotation is cancelled only while no money is recorded; the number stays,
+     * the deal steps back so a fresh notice can be made, and a cancelled notice is read-only. */
+    @Test
+    void cancel_isRefusedOnceMoneyIsRecorded_andOtherwiseFreesTheDealForANewNotice() {
+        IssuedNoticeFixture fixture = buildTicketWithIssuedDepositNotice();
+        long id = fixture.docId();
+        assertThatThrownBy(() -> depositNoticeService.cancel(id, "ออกจากใบเสนอราคาผิดใบ", importActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+        assertThatThrownBy(() -> depositNoticeService.cancel(id, "สั้น", salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        jdbc.update("INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by, received_at)"
+            + " VALUES (:t, 'DEPOSIT', 100, :by, now())", Map.of("t", fixture.ticketId(), "by", salesRepId));
+        assertThatThrownBy(() -> depositNoticeService.cancel(id, "ออกจากใบเสนอราคาผิดใบ", salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> {
+                assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                assertThat(e.getMessage()).contains("มีการบันทึกรับชำระเงินแล้ว");
+            });
+        assertThat(depositNoticeRepository.findById(id).orElseThrow().status()).isEqualTo("ISSUED");
+
+        jdbc.update("DELETE FROM sales.payment_receipt WHERE ticket_id = :t", Map.of("t", fixture.ticketId()));
+        DepositNoticeDto cancelled = depositNoticeService.cancel(id, "  ออกจากใบเสนอราคาผิดใบ  ", ceoActor);
+        assertThat(cancelled.status()).isEqualTo("CANCELLED");
+        assertThat(cancelled.docNumber()).isEqualTo(fixture.docNumber());
+        assertThat(cancelled.cancelReason()).isEqualTo("ออกจากใบเสนอราคาผิดใบ");
+        assertThat(cancelled.cancelledByName()).isNotBlank();
+        assertThat(jdbc.queryForObject("SELECT payment_status FROM sales.ticket WHERE ticket_id = :t",
+            Map.of("t", fixture.ticketId()), String.class)).isEqualTo("CUSTOMER_CONFIRMED");
+
+        assertThatThrownBy(() -> depositNoticeService.cancel(id, "ออกจากใบเสนอราคาผิดใบ", salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> depositNoticeService.update(id, draftHeader(new BigDecimal("0.40")), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        // the one-live-notice rule ignores it: a new draft can be made
+        DepositNoticeDto fresh = orderConfirmation.createDepositNoticeFromQuotation(fixture.pricingRequestId(),
+            new CreateDepositNoticeFromQuotationRequest(null), salesActor);
+        assertThat(fresh.status()).isEqualTo("DRAFT");
+        assertThat(fresh.version()).isGreaterThan(cancelled.version());
+    }
+
     private static final String SUPERSEDED_MESSAGE = "เอกสารนี้ถูกแทนที่ด้วยฉบับใหม่แล้ว แก้ไขไม่ได้";
 
     /** SUPERSEDED stays read-only: 409 with its own message from the service, and from the repository for a save that

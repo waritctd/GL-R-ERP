@@ -5588,7 +5588,7 @@ function mockUndoRefusal(ticket) {
   if (ticket.status !== 'quotation_issued' || ticket.paymentStatus !== 'CUSTOMER_CONFIRMED') {
     return 'งานเดินหน้าเกินขั้นยืนยันคำสั่งซื้อแล้ว จึงยกเลิกการยืนยันไม่ได้';
   }
-  if (mockDepositNotices.some((d) => d.ticketId === ticket.id && d.status !== 'DRAFT')) {
+  if (mockDepositNotices.some((d) => d.ticketId === ticket.id && d.status !== 'DRAFT' && d.status !== 'CANCELLED')) {
     return 'ยกเลิกไม่ได้ — ออกใบแจ้งยอดเงินรับมัดจำแล้ว';
   }
   // A pre-portal deal's own PRE_PORTAL deposit does not block the undo (it is removed with it); any other money does, and
@@ -8338,7 +8338,8 @@ function mockReusesApprovedPricesOnly(row, ticket) {
       // I2: the printed delivery promise is part of what is sold.
       && (a.leadTimeMinDays ?? null) === (b.leadTimeMinDays ?? null)
       && (a.leadTimeMaxDays ?? null) === (b.leadTimeMaxDays ?? null) && sameMockText(a.stockSource, b.stockSource)
-      && sameMockText(a.locationLabel, b.locationLabel) && sameMockText(a.itemNotes, b.itemNotes);
+      && sameMockText(a.locationLabel, b.locationLabel) && sameMockText(a.itemNotes, b.itemNotes)
+      && sameMockText(a.leadTimeNote, b.leadTimeNote);
   });
 }
 
@@ -9088,6 +9089,8 @@ function buildDealQuotationItems(inputs, priceMode, existingItems = null, docume
       stockSource: dealQuotationLineType(item) === 'TILE' && item.stockSource === 'IN_THAILAND' ? 'IN_THAILAND' : null,
       // V232: the approved item a reused add-on line copies; emptied by mockKeepValidSources unless it is valid.
       sourceQuotationItemId: item.sourceQuotationItemId ?? null,
+      // V251 (DealQuotationService#buildItem): trimmed, blank = null; an ADJUSTMENT row has no lead time.
+      leadTimeNote: dealQuotationLineType(item) === 'ADJUSTMENT' ? null : (item.leadTimeNote?.trim() || null),
     };
   });
   const known = items.every((it) => it.lineAmount != null);
@@ -17933,9 +17936,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // Mirrors DeliveryTripController + DeliveryTripService (deliverytrip/). No bells or email in the mock.
   deliveryTrips: {
     async home() {
-      // Mirrors auth/OutboundReader: import, the CEO and the sales team read the outbound leg; every write stays the planner's.
+      // Mirrors auth/OutboundReader: the CEO and the sales team (never import) read the outbound leg; every write stays the planner's.
       const reader = requireSession();
-      if (!['import', 'ceo', 'sales'].includes(reader.role) && !isMockOversightReader(reader)) mockPlanner();
+      if (!['ceo', 'sales'].includes(reader.role) && !isMockOversightReader(reader)) mockPlanner();
       const today = bangkokTodayIso();
       const planned = new Set(mockTrips.flatMap((t) => t.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId)));
       mockTrips.forEach((t) => t.rows.filter((r) => r.state === 'DELIVERED').forEach((r) => planned.add(r.roundId)));
@@ -18757,6 +18760,28 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       doc.hasXlsx = true;
 
       return delay({ depositNotice: response });
+    },
+
+    // Mirrors DepositNoticeService#cancel (#77): TicketAccessPolicy.canManageDocuments, ISSUED only, no receipt on the deal.
+    async cancel(docId, reason) {
+      const user = requireSession();
+      const doc = mockDepositNotices.find((d) => d.id === Number(docId));
+      if (!doc) fail('ไม่พบใบแจ้งรับมัดจำนี้', 404);
+      const ticket = findTicketRaw(doc.ticketId);
+      if (!(actsAsOwner(ticket, user) || ['sales_manager', 'ceo'].includes(user.role))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const why = String(reason ?? '').trim();
+      if (why.length < 5 || why.length > 500) fail('ระบุเหตุผลการยกเลิก 5–500 ตัวอักษร', 400);
+      requireActive(ticket);
+      if (doc.status !== 'ISSUED') fail('ยกเลิกได้เฉพาะใบแจ้งยอดที่ออกเลขแล้ว (สถานะ ออกแล้ว) เท่านั้น', 409);
+      if ((db.paymentReceipts ?? []).some((r) => r.ticketId === doc.ticketId)) fail('ยกเลิกไม่ได้ — มีการบันทึกรับชำระเงินแล้ว', 409);
+      doc.status = 'CANCELLED';
+      doc.cancelReason = why;
+      doc.cancelledAt = new Date().toISOString();
+      doc.cancelledByName = user.name;
+      doc.updatedAt = doc.cancelledAt;
+      if (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED') ticket.paymentStatus = 'CUSTOMER_CONFIRMED';
+      pushEvent(ticket, user, 'EDITED', ticket.status, ticket.status, `ยกเลิกใบแจ้งรับมัดจำ ${doc.docNumber} — เหตุผล: ${why}`);
+      return delay({ depositNotice: structuredClone(doc) });
     },
 
     async downloadXlsx(docId) {

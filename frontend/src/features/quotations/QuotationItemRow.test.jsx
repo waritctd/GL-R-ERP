@@ -104,13 +104,15 @@ describe('QuotationItemRow — Thai price boxes carry their unit (2026-09-14, pe
       // A deliberate field (emptyQuotationItem defaults it true), not the accidental drift this
       // test otherwise guards against.
       roundToFullBox: true, unitPrice: 1299,
-      discountPct: null, originCountry: null, leadTimeMinDays: null, leadTimeMaxDays: null,
+      discountPct: null, originCountry: null, leadTimeMinDays: null, leadTimeMaxDays: null, leadTimeNote: null,
       itemNotes: null, lineType: 'TILE', specialPriceSqm: 1932, directNetPrice: null,
       // Present on every tile payload, null until the box is retyped.
       listPriceSqm: null, directNetPriceSqm: null,
       // Stock declaration: null unless the rep ticks จากสต็อก.
       stockSource: null,
     });
+    // #76: the note after the import lead time is trimmed, and blank goes out as null.
+    expect(itemInputFromRow({ ...item, leadTimeNote: '  ไม่รวมระยะเวลาผลิต ' }, 'SPECIAL_SQM', 'TH').leadTimeNote).toBe('ไม่รวมระยะเวลาผลิต');
   });
 });
 
