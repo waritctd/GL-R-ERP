@@ -831,6 +831,13 @@ function QuotationsTab({ user }) {
           // genuinely no quotations still gets the plain empty-state panel.
           retainHeaderWhenEmpty={seesAll || emailFilter !== '' || periodFilter !== ''}
           loading={listQuery.isLoading}
+          // `?page=` keeps the page across opening a quotation and pressing back; a tab change drops it.
+          page={Number(searchParams.get('page')) || 1}
+          onPageChange={(next) => setSearchParams((prev) => {
+            const params = new URLSearchParams(prev);
+            if (next > 1) params.set('page', String(next)); else params.delete('page');
+            return params;
+          }, { replace: true })}
           emptyState={{ icon: 'fileText', title: 'ไม่มีใบเสนอราคาในเงื่อนไขนี้' }}
         />
       </div>
