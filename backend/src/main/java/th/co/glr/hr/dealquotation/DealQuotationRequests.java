@@ -445,12 +445,6 @@ public final class DealQuotationRequests {
                 leadTimeMaxDays, itemNotes,
                 null, null, null, null, null, null, null, null, null, (Long) null);
         }
-
-        /** This row carrying {@code value} as its {@link #leadTimeNote}, everything else unchanged. */
-        public ItemInput withLeadTimeNote(String value) {
-            return new ItemInput(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice, adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId);
-        }
-
     }
 
     /**
