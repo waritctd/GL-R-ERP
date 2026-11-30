@@ -3019,7 +3019,7 @@ public class TicketRepository {
                OR EXISTS(SELECT 1 FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'DEAL_SPLIT_FROM_PARENT')
                OR EXISTS(SELECT 1 FROM sales.ticket WHERE parent_ticket_id = :t
                           AND COALESCE(child_kind, 'BID_SPLIT') = 'BID_SPLIT')) AS bid_or_split,
-              EXISTS(SELECT 1 FROM sales.deposit_notice WHERE ticket_id = :t AND status <> 'DRAFT') AS notice,
+              EXISTS(SELECT 1 FROM sales.deposit_notice WHERE ticket_id = :t AND status NOT IN ('DRAFT', 'CANCELLED')) AS notice,
               EXISTS(SELECT 1 FROM sales.payment_receipt WHERE ticket_id = :t
                       AND NOT (source = 'PRE_PORTAL' AND kind = 'DEPOSIT')) AS receipt,
               EXISTS(SELECT 1 FROM sales.payment_receipt r WHERE r.ticket_id = :t AND r.source = 'PRE_PORTAL'

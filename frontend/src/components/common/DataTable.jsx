@@ -220,6 +220,10 @@ export function DataTable({
   // the full visible result set, not just the current page.
   footerRow,
   showPagination = true,
+  // Optional controlled page (1-based), same contract as `searchValue`: a caller mirrors it into the URL so
+  // opening a row and pressing back lands on the same page.
+  page,
+  onPageChange,
   // Optional row-level navigation/activation. When provided, clicking the desktop `<tr>` (outside of a nested
   // interactive control) fires `onRowClick` as a *mouse-only convenience* — it is not a keyboard or
   // assistive-tech affordance.
@@ -275,7 +279,16 @@ export function DataTable({
     const [first] = next;
     onSortChange?.(first ? { key: first.id, dir: first.desc ? 'desc' : 'asc' } : null);
   };
-  const [pagination, setPagination] = useState({ pageIndex: 0, pageSize });
+  const isControlledPage = page !== undefined;
+  const [internalPageIndex, setInternalPageIndex] = useState(0);
+  const pageIndex = isControlledPage ? Math.max(0, Math.floor(Number(page) || 1) - 1) : internalPageIndex;
+  const pagination = useMemo(() => ({ pageIndex, pageSize }), [pageIndex, pageSize]);
+  const setPagination = (updater) => {
+    const next = typeof updater === 'function' ? updater(pagination) : updater;
+    if (next.pageIndex === pageIndex) return;
+    if (isControlledPage) onPageChange?.(next.pageIndex + 1);
+    else setInternalPageIndex(next.pageIndex);
+  };
   const rowRefs = useRef(new Map());
 
   const columnMap = useMemo(
@@ -371,19 +384,21 @@ export function DataTable({
   const sortDir = sorting[0]?.desc ? 'desc' : 'asc';
   const canExport = exportable || typeof onExportCsv === 'function';
 
+  // Back to page 1 when the search or page size CHANGES, not on mount, so a page restored from the URL survives.
+  const resetKey = `${pageSize}\u0000${search}`;
+  const lastResetKey = useRef(resetKey);
   useEffect(() => {
-    setPagination((current) => ({ ...current, pageIndex: 0, pageSize }));
-  }, [pageSize]);
-
-  useEffect(() => {
+    if (lastResetKey.current === resetKey) return;
+    lastResetKey.current = resetKey;
     setPagination((current) => ({ ...current, pageIndex: 0 }));
-  }, [search]);
+  }, [resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Not while loading: an empty first fetch has one page and would clamp a restored page away.
   useEffect(() => {
-    if (pagination.pageIndex + 1 > totalPages) {
+    if (!loading && pagination.pageIndex + 1 > totalPages) {
       setPagination((current) => ({ ...current, pageIndex: totalPages - 1 }));
     }
-  }, [pagination.pageIndex, totalPages]);
+  }, [loading, pagination.pageIndex, totalPages]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!selectable) return;

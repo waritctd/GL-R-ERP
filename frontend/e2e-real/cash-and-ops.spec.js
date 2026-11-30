@@ -174,7 +174,12 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
     await page.goto('/?view=report');
     await expect(page.getByText('เงินมัดจำที่คาดว่าจะได้รับ').first()).toBeVisible();
     const after = await (await sessions.sales.get('/api/sales/my-work')).json();
-    expect(Number(after.cash.depositsExpected)).toBeCloseTo(depositsBefore + amount, 2);
+    // A week is the month's when its Thursday is: on a last Monday like 30 Nov the row is next month's cash.
+    const thursday = new Date(`${thisMonday()}T00:00:00Z`);
+    thursday.setUTCDate(thursday.getUTCDate() + 3);
+    const thisMonth = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date()).slice(0, 7);
+    const countsThisMonth = thursday.toISOString().slice(0, 7) === thisMonth;
+    expect(Number(after.cash.depositsExpected)).toBeCloseTo(depositsBefore + (countsThisMonth ? amount : 0), 2);
     await shot(page, 'cash-03-rep-card');
   });
 

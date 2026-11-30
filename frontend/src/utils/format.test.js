@@ -32,7 +32,7 @@ describe('greetingName', () => {
 });
 
 // sales.deposit_notice.status only ever holds DRAFT (default) / ISSUED (#issue) / SUPERSEDED
-// (#supersede) -- see format.js's comment on depositNoticeStatusLabel. Guards against an inline
+// (#supersede) / CANCELLED (#77) -- see format.js's comment on depositNoticeStatusLabel. Guards against an inline
 // `status === 'ISSUED' ? 'ออกแล้ว' : 'ฉบับร่าง'` ternary, which rendered SUPERSEDED (and anything
 // else) as an untouched draft.
 describe('depositNoticeStatusLabel', () => {
@@ -40,8 +40,11 @@ describe('depositNoticeStatusLabel', () => {
     expect(depositNoticeStatusLabel('SUPERSEDED')).toMatchObject({ label: 'ถูกแทนที่', tone: 'neutral' });
   });
 
+  it('maps CANCELLED (#77) to ยกเลิก', () => {
+    expect(depositNoticeStatusLabel('CANCELLED')).toMatchObject({ label: 'ยกเลิก', tone: 'danger' });
+  });
+
   it('falls through to the raw status code for an unmapped value, never silently to ฉบับร่าง', () => {
-    expect(depositNoticeStatusLabel('CANCELLED')).toMatchObject({ label: 'CANCELLED', tone: 'neutral' });
     expect(depositNoticeStatusLabel('SOME_FUTURE_STATUS')).toMatchObject({ label: 'SOME_FUTURE_STATUS', tone: 'neutral' });
   });
 });

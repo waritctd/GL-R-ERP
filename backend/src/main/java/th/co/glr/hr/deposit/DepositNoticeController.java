@@ -129,6 +129,13 @@ public class DepositNoticeController {
         return Map.of("depositNotice", service.issue(docId, body == null ? null : body.expectedUpdatedAt(), user));
     }
 
+    // Cancel an ISSUED notice made from the wrong quotation (#77)
+    @PostMapping("/deposit-notices/{docId}/cancel")
+    Map<String, DepositNoticeDto> cancel(@PathVariable long docId, @RequestBody DepositNoticeCancelRequest body,
+                                         HttpSession session) {
+        return Map.of("depositNotice", service.cancel(docId, body.reason(), sessions.requireUser(session)));
+    }
+
     /** What the PDF download sheet starts from: the remembered choice, else the quotation and every PO. */
     @GetMapping("/deposit-notices/{docId}/bundle-selection")
     DocumentBundle.Selection bundleSelection(@PathVariable long docId, HttpSession session) {

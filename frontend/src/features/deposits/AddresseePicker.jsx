@@ -4,7 +4,6 @@ import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
-import { ThaiAddressFields, emptyThaiAddress, completeThaiAddress } from '../locations/ThaiAddressFields.jsx';
 
 /** The request fields of a เรียน choice (DepositNoticeDraftRequest / RemainingInvoiceDraftRequest); both null keeps what
  * the server stores. */
@@ -114,14 +113,12 @@ function Chooser({ id, showReset, onPick, onReset, showToast }) {
 
 /** A customer not yet in the list (feedback #74: "create an entirely new customer"): the name is required and every
  * other detail optional, so a rep in a hurry is never stuck. Saved through POST /api/customers (the deal-entry gate; the
- * server checks the email and keeps it on a contact), then picked. An address, when started, needs its province,
- * district and sub-district, so it prints whole. */
+ * server checks the email and keeps it on a contact), then picked. The address is typed freely, as on the quotation
+ * (feedback #78: the province/district list missed some แขวง/เขต). */
 function NewCustomerForm({ id, initialName, onCreated, onCancel, showToast }) {
-  const [value, setValue] = useState(() => ({ name: initialName, taxId: '', phone: '', email: '', ...emptyThaiAddress() }));
+  const [value, setValue] = useState(() => ({ name: initialName, taxId: '', phone: '', email: '', address: '' }));
   const [saving, setSaving] = useState(false);
-  const addressStarted = Boolean(value.addressLine.trim() || value.provinceCode || value.districtCode || value.subdistrictCode);
-  const addressReady = !addressStarted || completeThaiAddress(value);
-  const ready = value.name.trim() !== '' && addressReady;
+  const ready = value.name.trim() !== '';
 
   async function save() {
     setSaving(true);
@@ -131,13 +128,7 @@ function NewCustomerForm({ id, initialName, onCreated, onCancel, showToast }) {
         taxId: value.taxId.trim() || null,
         phone: value.phone.trim() || null,
         email: value.email.trim() || null,
-        ...(addressStarted ? {
-          addressLine: value.addressLine.trim(),
-          provinceCode: value.provinceCode,
-          districtCode: value.districtCode,
-          subdistrictCode: value.subdistrictCode,
-          postalCode: value.postalCode || null,
-        } : {}),
+        address: value.address.trim() || null,
       });
       onCreated(res.customer);
     } catch (error) {
@@ -170,11 +161,10 @@ function NewCustomerForm({ id, initialName, onCreated, onCancel, showToast }) {
           </FormField>
         </div>
       </div>
-      <div className="grid gap-2">
-        <p className="m-0 text-xs text-text-muted">ที่อยู่ไม่บังคับ ถ้าใส่ ให้เลือกจังหวัด อำเภอ/เขต และตำบล/แขวงให้ครบ</p>
-        <ThaiAddressFields value={value} onChange={(patch) => setValue((v) => ({ ...v, ...patch }))} disabled={saving} />
-        {!addressReady ? <p className="m-0 text-xs font-bold text-warning-dark">เลือกจังหวัด อำเภอ/เขต และตำบล/แขวงให้ครบ หรือเว้นที่อยู่ว่างไว้</p> : null}
-      </div>
+      <FormField label="ที่อยู่ (ไม่บังคับ)" htmlFor={`${id}-new-address`}>
+        <textarea id={`${id}-new-address`} rows={3} className="min-h-20" value={value.address} disabled={saving}
+          maxLength={2000} onChange={set('address')} placeholder="เลขที่ ถนน แขวง/ตำบล เขต/อำเภอ จังหวัด รหัสไปรษณีย์" />
+      </FormField>
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="secondary" disabled={saving} onClick={onCancel}>ย้อนกลับ</Button>
         <Button variant="primary" loading={saving} disabled={!ready || saving} onClick={save}>ใช้ลูกค้านี้</Button>

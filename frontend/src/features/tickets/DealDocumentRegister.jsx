@@ -374,11 +374,13 @@ export function DealDocumentRegister({
     title: doc.docNumber ?? `ร่างใบแจ้งยอดมัดจำ #${doc.id}`,
     status: depositNoticeStatusLabel(doc.status),
     date: doc.issueDate ?? doc.createdAt,
-    meta: `มัดจำ ${Math.round(Number(doc.depositPercent ?? 0.5) * 100)}%`,
+    meta: doc.status === 'CANCELLED'
+      ? `ยกเลิกโดย ${doc.cancelledByName || '-'} · เหตุผล: ${doc.cancelReason ?? '-'}`
+      : `มัดจำ ${Math.round(Number(doc.depositPercent ?? 0.5) * 100)}%`,
     // GLA-117: a SUPERSEDED notice was once ISSUED and DepositNoticeService#getPdf/getXlsx re-render from that
     // persisted snapshot with no status guard — so it stays downloadable exactly like an ISSUED one. Only DRAFT
     // (never rendered, no doc number yet) has no download actions.
-    actions: doc.status === 'ISSUED' || doc.status === 'SUPERSEDED'
+    actions: doc.status === 'ISSUED' || doc.status === 'SUPERSEDED' || doc.status === 'CANCELLED'
       ? pdfXlsx('deposit', downloadDepositNotice, doc) : [],
   });
   const remainingItem = (v) => ({
