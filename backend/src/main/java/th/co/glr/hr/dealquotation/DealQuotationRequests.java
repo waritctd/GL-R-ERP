@@ -197,8 +197,54 @@ public final class DealQuotationRequests {
         @Pattern(regexp = "IN_THAILAND", message = "stockSource ต้องเป็น IN_THAILAND หรือว่าง")
         String stockSource,
         /** V232 — the approved quotation item this line reuses at its approved price (add-on orders only); null otherwise. */
-        Long sourceQuotationItemId
+        Long sourceQuotationItemId,
+        /** V251 -- optional note printed in parentheses after this item's import lead time; trimmed, blank = null. */
+        @Size(max = 200) String leadTimeNote
     ) {
+        /** The pre-V251 canonical shape (no #leadTimeNote) -- kept so every existing construction site compiles unchanged. */
+        public ItemInput(
+            String locationLabel,
+            Long catalogPriceId,
+            String productCode,
+            String brand,
+            String model,
+            String color,
+            String texture,
+            String sizeText,
+            BigDecimal thicknessMm,
+            BigDecimal sqmPerPiece,
+            String quantityMode,
+            BigDecimal areaSqm,
+            Integer piecesInput,
+            String wastageMode,
+            BigDecimal wastageValue,
+            Integer piecesPerBox,
+            BigDecimal unitPrice,
+            BigDecimal discountPct,
+            String originCountry,
+            Integer leadTimeMinDays,
+            Integer leadTimeMaxDays,
+            String itemNotes,
+            String lineType,
+            String description,
+            BigDecimal quantity,
+            String unit,
+            BigDecimal specialPriceSqm,
+            BigDecimal directNetPrice,
+            BigDecimal adjustmentPct,
+            LocalDate adjustmentDeadline,
+            BigDecimal adjustmentAmount,
+            Long id,
+            BigDecimal sqmPerBox,
+            Boolean roundToFullBox,
+            BigDecimal listPriceSqm,
+            BigDecimal directNetPriceSqm,
+            String priceMode,
+            String stockSource,
+            Long sourceQuotationItemId) {
+            this(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice, adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, null);
+        }
+
         /** The pre-V232 canonical shape (with #stockSource, no #sourceQuotationItemId) -- kept so every existing construction site compiles unchanged. */
         public ItemInput(
             String locationLabel, Long catalogPriceId, String productCode, String brand, String model,
@@ -247,7 +293,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, priceMode, value, sourceQuotationItemId);
+                listPriceSqm, directNetPriceSqm, priceMode, value, sourceQuotationItemId, leadTimeNote);
         }
 
         /** This row carrying {@code value} as its {@link #sourceQuotationItemId}, everything else unchanged. */
@@ -257,7 +303,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, priceMode, stockSource, value);
+                listPriceSqm, directNetPriceSqm, priceMode, stockSource, value, leadTimeNote);
         }
 
         /** The pre-V192.5 canonical shape (no per-row {@link #priceMode}) — kept so every existing
@@ -289,7 +335,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, newPriceMode, stockSource, sourceQuotationItemId);
+                listPriceSqm, directNetPriceSqm, newPriceMode, stockSource, sourceQuotationItemId, leadTimeNote);
         }
 
         /** The pre-V192.2 canonical shape (no {@link #listPriceSqm}/{@link #directNetPriceSqm}) — kept
@@ -323,7 +369,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, newUnitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, newDirectNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId);
+                listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote);
         }
 
         /** The pre-loose-pieces canonical shape (with #sqmPerBox, no #roundToFullBox) — kept so every existing
@@ -399,6 +445,12 @@ public final class DealQuotationRequests {
                 leadTimeMaxDays, itemNotes,
                 null, null, null, null, null, null, null, null, null, (Long) null);
         }
+
+        /** This row carrying {@code value} as its {@link #leadTimeNote}, everything else unchanged. */
+        public ItemInput withLeadTimeNote(String value) {
+            return new ItemInput(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice, adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId);
+        }
+
     }
 
     /**

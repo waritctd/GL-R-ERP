@@ -1164,7 +1164,7 @@ export function QuotationItemRow({
           ) : null}
           {hideLeadTime || (showStockOption && item.stockSource === 'IN_THAILAND') ? null : (
           <FormField label="ระยะเวลานำเข้า (วัน)" htmlFor={`lead-${index}`} error={errors.leadTimeMinDays}>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <input
                 id={`lead-${index}`} type="number" disabled={readOnly} className="w-16"
                 value={item.leadTimeMinDays ?? ''}
@@ -1180,6 +1180,12 @@ export function QuotationItemRow({
                 id={`lead-max-${index}`} type="number" disabled={readOnly} className="w-16"
                 value={item.leadTimeMaxDays ?? ''}
                 onChange={(e) => patch({ leadTimeMaxDays: e.target.value === '' ? null : Number(e.target.value) })}
+              />
+              <input
+                aria-label="หมายเหตุระยะเวลานำเข้า" maxLength={200} disabled={readOnly}
+                className="min-w-0 flex-1" placeholder="เช่น ไม่รวมระยะเวลาผลิต"
+                value={item.leadTimeNote ?? ''}
+                onChange={(e) => patch({ leadTimeNote: e.target.value })}
               />
             </div>
           </FormField>
@@ -1259,6 +1265,7 @@ export function itemInputFromRow(item, priceMode = 'NET', documentLanguage = 'TH
       // required here (DealQuotationService#requireEveryTileItemHasALeadTime only gates TILE rows).
       leadTimeMinDays: item.leadTimeMinDays ?? null,
       leadTimeMaxDays: item.leadTimeMaxDays ?? null,
+      leadTimeNote: item.leadTimeNote?.trim() || null,
       itemNotes: item.itemNotes || null,
     };
   }
@@ -1358,6 +1365,7 @@ function tileInputFromRow(item) {
     originCountry: item.originCountry || null,
     leadTimeMinDays: item.leadTimeMinDays ?? null,
     leadTimeMaxDays: item.leadTimeMaxDays ?? null,
+    leadTimeNote: item.leadTimeNote?.trim() || null,
     itemNotes: item.itemNotes || null,
     // Only IN_THAILAND is accepted on a direct line: IN_TRANSIT (a pricing-request row's value) would 400.
     stockSource: item.stockSource === 'IN_THAILAND' ? 'IN_THAILAND' : null,

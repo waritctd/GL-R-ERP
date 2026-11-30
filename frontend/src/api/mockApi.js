@@ -8267,7 +8267,8 @@ function mockReusesApprovedPricesOnly(row, ticket) {
       // I2: the printed delivery promise is part of what is sold.
       && (a.leadTimeMinDays ?? null) === (b.leadTimeMinDays ?? null)
       && (a.leadTimeMaxDays ?? null) === (b.leadTimeMaxDays ?? null) && sameMockText(a.stockSource, b.stockSource)
-      && sameMockText(a.locationLabel, b.locationLabel) && sameMockText(a.itemNotes, b.itemNotes);
+      && sameMockText(a.locationLabel, b.locationLabel) && sameMockText(a.itemNotes, b.itemNotes)
+      && sameMockText(a.leadTimeNote, b.leadTimeNote);
   });
 }
 
@@ -9017,6 +9018,8 @@ function buildDealQuotationItems(inputs, priceMode, existingItems = null, docume
       stockSource: dealQuotationLineType(item) === 'TILE' && item.stockSource === 'IN_THAILAND' ? 'IN_THAILAND' : null,
       // V232: the approved item a reused add-on line copies; emptied by mockKeepValidSources unless it is valid.
       sourceQuotationItemId: item.sourceQuotationItemId ?? null,
+      // V251 (DealQuotationService#buildItem): trimmed, blank = null; an ADJUSTMENT row has no lead time.
+      leadTimeNote: dealQuotationLineType(item) === 'ADJUSTMENT' ? null : (item.leadTimeNote?.trim() || null),
     };
   });
   const known = items.every((it) => it.lineAmount != null);

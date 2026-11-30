@@ -130,7 +130,7 @@ export function QuotationPlainItemRow({
           label="ระยะเวลานำเข้า (วัน)" htmlFor={`plain-lead-${index}`} hint="ไม่บังคับ"
           error={errors.leadTimeMinDays}
         >
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <input
               id={`plain-lead-${index}`} type="number" disabled={readOnly} className="w-16"
               value={item.leadTimeMinDays ?? ''}
@@ -142,6 +142,12 @@ export function QuotationPlainItemRow({
               id={`plain-lead-max-${index}`} type="number" disabled={readOnly} className="w-16"
               value={item.leadTimeMaxDays ?? ''}
               onChange={(e) => onChange({ leadTimeMaxDays: e.target.value === '' ? null : Number(e.target.value) })}
+            />
+            <input
+              aria-label="หมายเหตุระยะเวลานำเข้า" maxLength={200} disabled={readOnly}
+              className="min-w-0 flex-1" placeholder="เช่น ไม่รวมระยะเวลาผลิต"
+              value={item.leadTimeNote ?? ''}
+              onChange={(e) => onChange({ leadTimeNote: e.target.value })}
             />
           </div>
         </FormField>

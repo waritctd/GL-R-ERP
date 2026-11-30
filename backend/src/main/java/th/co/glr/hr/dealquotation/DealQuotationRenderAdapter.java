@@ -671,7 +671,7 @@ public final class DealQuotationRenderAdapter {
      * group — {@code "รายการที่ {range} ประมาณ {days} วัน"} in Thai, {@code "item(s) {range}
      * approximately {days} days"} in English — for the caller to {@code String.join("  ", ...)}.
      */
-    private static List<String> leadTimeGroups(List<DealQuotationItemDto> items, boolean english) {
+    static List<String> leadTimeGroups(List<DealQuotationItemDto> items, boolean english) {
         List<DealQuotationItemDto> ordered = items.stream()
             .sorted((a, b) -> Integer.compare(a.seq(), b.seq())).toList();
         List<String> groups = new ArrayList<>();
@@ -679,17 +679,20 @@ public final class DealQuotationRenderAdapter {
         Integer groupMax = null;
         Integer groupFirstSeq = null;
         Integer groupLastSeq = null;
+        String groupNote = null;
         for (DealQuotationItemDto item : ordered) {
             Integer min = item.leadTimeMinDays();
             Integer max = item.leadTimeMaxDays();
             boolean hasLeadTime = hasImportLeadTime(item);
             boolean continuesGroup = hasLeadTime && groupMin != null
-                && min.equals(groupMin) && max.equals(groupMax) && item.seq() == groupLastSeq + 1;
+                && min.equals(groupMin) && max.equals(groupMax) && item.seq() == groupLastSeq + 1
+                && java.util.Objects.equals(leadTimeNote(item), groupNote);
             if (continuesGroup) {
                 groupLastSeq = item.seq();
             } else {
-                flushLeadTimeGroup(groups, groupMin, groupMax, groupFirstSeq, groupLastSeq, english);
+                flushLeadTimeGroup(groups, groupMin, groupMax, groupFirstSeq, groupLastSeq, groupNote, english);
                 if (hasLeadTime) {
+                    groupNote = leadTimeNote(item);
                     groupMin = min;
                     groupMax = max;
                     groupFirstSeq = item.seq();
@@ -702,7 +705,7 @@ public final class DealQuotationRenderAdapter {
                 }
             }
         }
-        flushLeadTimeGroup(groups, groupMin, groupMax, groupFirstSeq, groupLastSeq, english);
+        flushLeadTimeGroup(groups, groupMin, groupMax, groupFirstSeq, groupLastSeq, groupNote, english);
         return groups;
     }
 
@@ -713,6 +716,11 @@ public final class DealQuotationRenderAdapter {
      * fields at all) or a DRAFT preview before any TILE row's lead time has been filled in both answer false here. */
     private static boolean hasAnyLeadTime(List<DealQuotationItemDto> items) {
         return items.stream().anyMatch(DealQuotationRenderAdapter::hasImportLeadTime);
+    }
+
+    /** V251: the item's optional note after its lead time, null when blank; items with different notes never share a group. */
+    private static String leadTimeNote(DealQuotationItemDto item) {
+        return item.leadTimeNote() == null || item.leadTimeNote().isBlank() ? null : item.leadTimeNote().trim();
     }
 
     /** A stock line (IN_THAILAND) is not imported, so its lead time (if any is stored) is never printed. */
@@ -755,7 +763,7 @@ public final class DealQuotationRenderAdapter {
     /** Formats and appends ONE flushed group (Thai or English, per english) — shared by #leadTimeGroups, the ONE
      * place either language's grouping traversal lives now. */
     private static void flushLeadTimeGroup(List<String> groups, Integer min, Integer max,
-                                            Integer first, Integer last, boolean english) {
+                                            Integer first, Integer last, String note, boolean english) {
         if (min == null) {
             return;
         }
@@ -769,10 +777,10 @@ public final class DealQuotationRenderAdapter {
             // RANGE ("75-90") is always plural regardless of its endpoints, so only the single-value
             // branch routes through the shared helper.
             String dayWord = min.equals(max) ? DealQuotationLines.plural(min, "day", "days") : "days";
-            groups.add(range + " approximately " + days + " " + dayWord);
+            groups.add(range + " approximately " + days + " " + dayWord + (note == null ? "" : " (" + note + ")"));
         } else {
             String range = first.equals(last) ? String.valueOf(first) : first + "-" + last;
-            groups.add("รายการที่ " + range + " ประมาณ " + days + " วัน");
+            groups.add("รายการที่ " + range + " ประมาณ " + days + " วัน" + (note == null ? "" : " (" + note + ")"));
         }
     }
 
