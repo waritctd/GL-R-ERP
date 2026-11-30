@@ -29,6 +29,7 @@ public class DepositNoticeRepository {
     static final String NOT_DRAFT = "ใบแจ้งรับมัดจำนี้ไม่ได้อยู่ในสถานะร่าง (DRAFT)";
     /** A SUPERSEDED notice/invoice is read-only: its replacement is the live document. */
     static final String SUPERSEDED = "เอกสารนี้ถูกแทนที่ด้วยฉบับใหม่แล้ว แก้ไขไม่ได้";
+    static final String CANCELLED = "ใบแจ้งยอดนี้ถูกยกเลิกแล้ว แก้ไขไม่ได้ — สร้างใบแจ้งยอดใหม่จากใบเสนอราคาที่ถูกต้อง";
     static final String EDITED_ELSEWHERE = "ใบแจ้งรับมัดจำนี้ถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง";
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -126,7 +127,7 @@ public class DepositNoticeRepository {
                    d.notes, d.pdf_path, d.xlsx_path,
                    d.issued_by_name, d.preparer_name, d.preparer_id,
                    d.created_at, d.updated_at, (qc.name IS NOT NULL) AS customer_from_quotation,
-                   d.addressee_customer_id
+                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name
               FROM sales.deposit_notice d
               """ + QUOTATION_CUSTOMER_JOIN + OWN_CUSTOMER_JOIN + """
              WHERE d.deposit_notice_id = :id
@@ -155,7 +156,7 @@ public class DepositNoticeRepository {
                    d.notes, d.pdf_path, d.xlsx_path,
                    d.issued_by_name, d.preparer_name, d.preparer_id,
                    d.created_at, d.updated_at, (qc.name IS NOT NULL) AS customer_from_quotation,
-                   d.addressee_customer_id
+                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name
               FROM sales.deposit_notice d
               """ + QUOTATION_CUSTOMER_JOIN + OWN_CUSTOMER_JOIN + """
              WHERE d.ticket_id = :ticketId
@@ -389,6 +390,7 @@ public class DepositNoticeRepository {
             String status = now.isEmpty() ? null : now.get(0);
             throw new th.co.glr.hr.common.ApiException(HttpStatus.CONFLICT,
                 "SUPERSEDED".equals(status) ? SUPERSEDED
+                    : "CANCELLED".equals(status) ? CANCELLED
                     : expectedStatus.equals(status) && req.expectedUpdatedAt() != null ? EDITED_ELSEWHERE : NOT_DRAFT);
         }
         if (!items.isEmpty()) {
@@ -402,6 +404,33 @@ public class DepositNoticeRepository {
      * either write commits. */
     public Optional<String> issue(long docId, long actorId, String actorName) {
         return issue(docId, actorId, actorName, null);
+    }
+
+    /** ISSUED -> CANCELLED; the number stays. False when the row is no longer ISSUED. */
+    public boolean cancel(long docId, String reason, long actorId, String actorName) {
+        return jdbc.update("""
+            UPDATE sales.deposit_notice SET
+                status = 'CANCELLED', cancel_reason = :reason, cancelled_at = now(),
+                cancelled_by_id = :actorId, cancelled_by_name = :actorName, updated_at = now()
+             WHERE deposit_notice_id = :id AND status = 'ISSUED'
+            """, new MapSqlParameterSource().addValue("id", docId).addValue("reason", reason)
+                .addValue("actorId", actorId).addValue("actorName", actorName)) == 1;
+    }
+
+    /** What stops a cancel: any receipt on the deal (a deal has one live notice, so all its money is against it), or a
+     * remaining invoice / billing note that already leans on this notice. Null when nothing does. */
+    public String cancelBlocker(long docId, long ticketId) {
+        return jdbc.queryForObject("""
+            SELECT CASE
+                WHEN EXISTS (SELECT 1 FROM sales.payment_receipt WHERE ticket_id = :t)
+                    THEN 'ยกเลิกไม่ได้ — มีการบันทึกรับชำระเงินแล้ว'
+                WHEN EXISTS (SELECT 1 FROM sales.remaining_invoice WHERE deposit_notice_id = :id AND status <> 'SUPERSEDED')
+                    THEN 'ยกเลิกไม่ได้ — มีใบแจ้งหนี้ส่วนที่เหลืออ้างอิงใบแจ้งยอดนี้แล้ว'
+                WHEN EXISTS (SELECT 1 FROM sales.billing_note_line
+                              WHERE source_type = 'DEPOSIT_NOTICE' AND source_id = :id AND note_status <> 'RELEASED')
+                    THEN 'ยกเลิกไม่ได้ — ใบแจ้งยอดนี้อยู่ในใบวางบิลแล้ว'
+            END
+            """, Map.of("id", docId, "t", ticketId), String.class);
     }
 
     @Transactional
@@ -555,7 +584,7 @@ public class DepositNoticeRepository {
     public Optional<Long> findChosenAddressee(long ticketId, String number) {
         return jdbc.query("""
             SELECT addressee_customer_id, updated_at FROM sales.deposit_notice
-             WHERE ticket_id = :t AND reference = :n AND status <> 'SUPERSEDED'
+             WHERE ticket_id = :t AND reference = :n AND status NOT IN ('SUPERSEDED', 'CANCELLED')
             UNION ALL
             SELECT r.addressee_customer_id, r.updated_at FROM sales.remaining_invoice r
               LEFT JOIN sales.quotation q ON q.quotation_id = r.customer_quotation_id
@@ -770,7 +799,10 @@ public class DepositNoticeRepository {
             rs.getObject("updated_at", OffsetDateTime.class),
             List.of(),
             rs.getBoolean("customer_from_quotation"),
-            (Long) rs.getObject("addressee_customer_id")
+            (Long) rs.getObject("addressee_customer_id"),
+            rs.getString("cancel_reason"),
+            rs.getObject("cancelled_at", OffsetDateTime.class),
+            rs.getString("cancelled_by_name")
         );
     }
 
@@ -783,7 +815,8 @@ public class DepositNoticeRepository {
             doc.vatPercent(), doc.vatAmount(), doc.totalPayable(),
             doc.notes(), doc.hasPdf(), doc.hasXlsx(),
             doc.issuedByName(), doc.preparerName(), doc.preparerId(),
-            doc.createdAt(), doc.updatedAt(), items, doc.customerFromQuotation(), doc.addresseeCustomerId()
+            doc.createdAt(), doc.updatedAt(), items, doc.customerFromQuotation(), doc.addresseeCustomerId(),
+            doc.cancelReason(), doc.cancelledAt(), doc.cancelledByName()
         );
     }
 }

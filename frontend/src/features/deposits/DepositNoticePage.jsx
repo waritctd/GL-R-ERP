@@ -277,10 +277,11 @@ export function DepositNoticeSkeleton() {
   );
 }
 
-export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิดงาน', quotationId = null, startEditing = false, canWrite = true, onIssued, showToast }) {
+export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เปิดงาน', quotationId = null, startEditing = false, canWrite = true, onIssued, showToast }) {
   const queryClient = useQueryClient();
   const [customerSearch, setCsSearch] = useState('');
   const [confirmIssue, setConfirmIssue] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false); // ยกเลิกใบแจ้งยอด (#77)
   // An ISSUED notice is read-only until sales presses แก้ไข; saving then updates the same document in place.
   const [editingIssued, setEditingIssued] = useState(startEditing);
   const [downloading, setDownloading] = useState(null); // 'xlsx' | 'pdf' | null
@@ -464,6 +465,23 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
     mutationFn: () => createDepositNoticeDraft(ticketId, noteTemplates, quotationId),
     onSuccess: () => invalidateDepositNotices(),
     onError: (err) => showToast('error', err.message || 'สร้างเอกสารฉบับร่างไม่สำเร็จ'),
+  });
+
+  // #77: an ISSUED notice from the wrong quotation. The server decides (owner / sales_manager / ceo, and 409 once money is
+  // recorded); the button is only offered to those roles.
+  const cancelMutation = useMutation({
+    mutationFn: (reason) => api.depositNotices.cancel(doc.id, reason),
+    onSuccess: () => {
+      setConfirmCancel(false);
+      setEditingIssued(false);
+      showToast('success', 'ยกเลิกใบแจ้งยอดแล้ว');
+      invalidateDepositNotices();
+    },
+    onError: (err) => {
+      setConfirmCancel(false);
+      showToast('error', err.message || 'ยกเลิกใบแจ้งยอดไม่สำเร็จ');
+      invalidateDepositNotices();
+    },
   });
 
   function handleCreateDraft() {
@@ -655,6 +673,15 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
     }
   }
 
+  // A cancelled notice's file stays openable.
+  async function downloadCancelled(d) {
+    try {
+      downloadBlob(await api.depositNotices.downloadPdf(d.id), depositNoticeFileName(d, ticketId), 'pdf');
+    } catch (err) {
+      showToast('error', err.message || 'ดาวน์โหลดไม่สำเร็จ');
+    }
+  }
+
   function buildPayload() {
     return buildPayloadFrom(form, stampRef.current);
   }
@@ -672,6 +699,8 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
   if (loading) return <DepositNoticeSkeleton />;
 
   const isIssued = doc?.status === 'ISSUED';
+  const canCancel = isIssued && (canWrite || ['sales_manager', 'ceo'].includes(user?.role));
+  const cancelledNotices = (depositNoticesQuery.data ?? []).filter((d) => d.status === 'CANCELLED');
   // Read-only view: an issued notice until แก้ไข is pressed, and always for a viewer who may not write (draft too).
   const locked = !canWrite || (isIssued && !editingIssued);
   const referencedQuotation = resolveNoticeQuotation(dealQuotationsQuery.data, form.reference);
@@ -726,6 +755,9 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
             ) : null}
             {locked && isIssued && canWrite ? (
               <Button variant="secondary" onClick={() => setEditingIssued(true)}>แก้ไขฉบับปัจจุบัน</Button>
+            ) : null}
+            {canCancel ? (
+              <Button variant="danger" onClick={() => setConfirmCancel(true)}>ยกเลิกใบแจ้งยอด</Button>
             ) : null}
           </>
         ) : null}
@@ -1106,6 +1138,44 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
           ) : null}
         </>
       )}
+
+      {cancelledNotices.length > 0 ? (
+        <Panel title="ใบแจ้งยอดที่ยกเลิกแล้ว">
+          <ul className="m-0 grid list-none gap-3 p-0">
+            {cancelledNotices.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge tone={depositNoticeStatusLabel(d.status).tone}>{depositNoticeStatusLabel(d.status).label}</StatusBadge>
+                    <code className="font-mono">{d.docNumber}</code>
+                  </div>
+                  <p className="m-0 mt-1 text-text-muted">
+                    ยกเลิกโดย {d.cancelledByName || '-'} · {formatThaiDate(d.cancelledAt)} — เหตุผล: {d.cancelReason}
+                  </p>
+                </div>
+                <Button variant="secondary" size="sm" onClick={() => downloadCancelled(d)}>PDF</Button>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
+
+      <ConfirmDialog
+        open={confirmCancel}
+        title="ยกเลิกใบแจ้งยอด"
+        message={`ใบแจ้งยอดเลขที่ ${doc?.docNumber ?? ''} จะถูกยกเลิก — เลขที่นี้ไม่ถูกนำกลับมาใช้ และไม่ต้องติดตามเงินก้อนนี้อีก จากนั้นสร้างใบแจ้งยอดใหม่จากใบเสนอราคาที่ถูกต้องได้ (ยกเลิกไม่ได้หากบันทึกรับเงินแล้ว)`}
+        confirmLabel="ยกเลิกใบแจ้งยอด"
+        cancelLabel="ปิด"
+        tone="danger"
+        requireReason
+        reasonLabel="เหตุผลที่ยกเลิก"
+        reasonPlaceholder="เช่น ออกจากใบเสนอราคาผิดใบ"
+        validateReason={(text) => text.length >= 5 && text.length <= 500}
+        reasonInvalidMessage="ระบุเหตุผล 5–500 ตัวอักษร"
+        busy={cancelMutation.isPending}
+        onCancel={() => setConfirmCancel(false)}
+        onConfirm={(reason) => cancelMutation.mutate(reason)}
+      />
 
       <ConfirmDialog
         open={confirmIssue}

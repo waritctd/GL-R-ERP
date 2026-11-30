@@ -600,6 +600,7 @@ export function depositNoticeStatusLabel(value) {
     DRAFT: { label: 'ฉบับร่าง', tone: 'neutral' },
     ISSUED: { label: 'ออกแล้ว', tone: 'success' },
     SUPERSEDED: { label: 'ถูกแทนที่', tone: 'neutral' },
+    CANCELLED: { label: 'ยกเลิก', tone: 'danger' },
   };
   return map[value] ?? { label: value || '-', tone: 'neutral' };
 }

@@ -501,6 +501,8 @@ export const api = {
     preview: (id) => apiRequest(API_ROUTES.depositNotices.preview(id), { method: 'POST' }),
     // payload.expectedUpdatedAt (optional): the draft's updatedAt as the caller last read it; 409 if it moved on.
     issue: (id, payload) => apiRequest(API_ROUTES.depositNotices.issue(id), { method: 'POST', body: payload }),
+    // ISSUED -> CANCELLED (#77): owner / sales_manager / ceo, only while no money is recorded; `reason` 5-500 chars.
+    cancel: (id, reason) => apiRequest(API_ROUTES.depositNotices.cancel(id), { method: 'POST', body: { reason } }),
     downloadXlsx: async (id) => {
       const res = await fetch(API_ROUTES.depositNotices.file(id, 'xlsx'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');

@@ -30,6 +30,7 @@ import th.co.glr.hr.ticket.DealLifecycle;
 import th.co.glr.hr.ticket.DepositPolicy;
 import th.co.glr.hr.ticket.PaymentReceiptDto;
 import th.co.glr.hr.ticket.PaymentTrack;
+import th.co.glr.hr.ticket.TicketAccessPolicy;
 import th.co.glr.hr.ticket.QuotationStatus;
 import th.co.glr.hr.ticket.TicketDto;
 import th.co.glr.hr.ticket.TicketEventKind;
@@ -452,6 +453,47 @@ public class DepositNoticeService {
         } catch (Exception e) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "แสดงตัวอย่างเอกสารไม่สำเร็จ: " + e.getMessage());
         }
+    }
+
+    /**
+     * Cancels an ISSUED notice made from the wrong quotation (#77): owner/keyer, sales_manager, ceo or an all-documents
+     * grant holder, only while no money is recorded on the deal. The number stays and is never reused; the deal steps back
+     * to CUSTOMER_CONFIRMED so the rep can create a fresh notice, and the cancelled one leaves every money list.
+     */
+    @Transactional
+    public DepositNoticeDto cancel(long docId, String reason, UserPrincipal actor) {
+        DepositNoticeDto doc = docs.findById(docId)
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบใบแจ้งรับมัดจำนี้"));
+        TicketSummaryDto s = tickets.findById(doc.ticketId())
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้")).summary();
+        if (!TicketAccessPolicy.canManageDocuments(s, actor, tickets.holdsAllSalesDocumentsGrant(actor))) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        String why = reason == null ? "" : reason.trim();
+        if (why.length() < 5 || why.length() > 500) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลการยกเลิก 5–500 ตัวอักษร");
+        }
+        requireActiveLifecycle(s);
+        tickets.lockTicketForUpdate(doc.ticketId());
+        // Re-read under the lock: the status and the money are what decide.
+        DepositNoticeDto locked = docs.findById(docId).orElseThrow();
+        if (!"ISSUED".equals(locked.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกได้เฉพาะใบแจ้งยอดที่ออกเลขแล้ว (สถานะ ออกแล้ว) เท่านั้น");
+        }
+        String blocker = docs.cancelBlocker(docId, doc.ticketId());
+        if (blocker != null) {
+            throw new ApiException(HttpStatus.CONFLICT, blocker);
+        }
+        if (!docs.cancel(docId, why, actor.id(), actor.name())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ใบแจ้งยอดนี้ถูกเปลี่ยนโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+        }
+        // A deal has one live notice, so none is left: the deal is waiting for a new one, not for this money.
+        tickets.retreatPaymentStatus(doc.ticketId(), PaymentTrack.DEPOSIT_NOTICE_ISSUED, PaymentTrack.CUSTOMER_CONFIRMED);
+        tickets.addEvent(doc.ticketId(), actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
+            "ยกเลิกใบแจ้งรับมัดจำ " + locked.docNumber() + " — เหตุผล: " + why);
+        notifications.notifyByRole("account", doc.ticketId(), TicketEventKind.EDITED,
+            "ยกเลิกใบแจ้งรับมัดจำ " + locked.docNumber() + " ดีล " + s.code() + " แล้ว ไม่ต้องติดตามเงินก้อนนี้ (เหตุผล: " + why + ")");
+        return docs.findById(docId).orElseThrow();
     }
 
     // Issue: assign doc number, freeze document, transition ticket to document_issued
@@ -1412,7 +1454,8 @@ public class DepositNoticeService {
         DepositNoticeDto doc = docs.findById(docId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบใบแจ้งรับมัดจำนี้"));
         if (!"DRAFT".equals(doc.status()) && !"ISSUED".equals(doc.status())) {
-            throw new ApiException(HttpStatus.CONFLICT, DepositNoticeRepository.SUPERSEDED);
+            throw new ApiException(HttpStatus.CONFLICT, "CANCELLED".equals(doc.status())
+                ? DepositNoticeRepository.CANCELLED : DepositNoticeRepository.SUPERSEDED);
         }
         return doc;
     }

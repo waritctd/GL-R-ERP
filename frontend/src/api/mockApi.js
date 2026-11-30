@@ -5517,7 +5517,7 @@ function mockUndoRefusal(ticket) {
   if (ticket.status !== 'quotation_issued' || ticket.paymentStatus !== 'CUSTOMER_CONFIRMED') {
     return 'งานเดินหน้าเกินขั้นยืนยันคำสั่งซื้อแล้ว จึงยกเลิกการยืนยันไม่ได้';
   }
-  if (mockDepositNotices.some((d) => d.ticketId === ticket.id && d.status !== 'DRAFT')) {
+  if (mockDepositNotices.some((d) => d.ticketId === ticket.id && d.status !== 'DRAFT' && d.status !== 'CANCELLED')) {
     return 'ยกเลิกไม่ได้ — ออกใบแจ้งยอดเงินรับมัดจำแล้ว';
   }
   // A pre-portal deal's own PRE_PORTAL deposit does not block the undo (it is removed with it); any other money does, and
@@ -18527,6 +18527,28 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       doc.hasXlsx = true;
 
       return delay({ depositNotice: response });
+    },
+
+    // Mirrors DepositNoticeService#cancel (#77): TicketAccessPolicy.canManageDocuments, ISSUED only, no receipt on the deal.
+    async cancel(docId, reason) {
+      const user = requireSession();
+      const doc = mockDepositNotices.find((d) => d.id === Number(docId));
+      if (!doc) fail('ไม่พบใบแจ้งรับมัดจำนี้', 404);
+      const ticket = findTicketRaw(doc.ticketId);
+      if (!(actsAsOwner(ticket, user) || ['sales_manager', 'ceo'].includes(user.role))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const why = String(reason ?? '').trim();
+      if (why.length < 5 || why.length > 500) fail('ระบุเหตุผลการยกเลิก 5–500 ตัวอักษร', 400);
+      requireActive(ticket);
+      if (doc.status !== 'ISSUED') fail('ยกเลิกได้เฉพาะใบแจ้งยอดที่ออกเลขแล้ว (สถานะ ออกแล้ว) เท่านั้น', 409);
+      if ((db.paymentReceipts ?? []).some((r) => r.ticketId === doc.ticketId)) fail('ยกเลิกไม่ได้ — มีการบันทึกรับชำระเงินแล้ว', 409);
+      doc.status = 'CANCELLED';
+      doc.cancelReason = why;
+      doc.cancelledAt = new Date().toISOString();
+      doc.cancelledByName = user.name;
+      doc.updatedAt = doc.cancelledAt;
+      if (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED') ticket.paymentStatus = 'CUSTOMER_CONFIRMED';
+      pushEvent(ticket, user, 'EDITED', ticket.status, ticket.status, `ยกเลิกใบแจ้งรับมัดจำ ${doc.docNumber} — เหตุผล: ${why}`);
+      return delay({ depositNotice: structuredClone(doc) });
     },
 
     async downloadXlsx(docId) {
