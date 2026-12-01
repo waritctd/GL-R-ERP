@@ -9,7 +9,7 @@ import { findRelease, latestRelease } from './releases/index.js';
 const PANEL_ID = 'whats-new-panel';
 
 /** The release an unread bell row points at, when that release is one this build knows; else the latest. */
-function releaseToShow(unread) {
+export function releaseToShow(unread) {
   for (const notice of unread) {
     const id = notice.link?.split('/')[2];
     const known = findRelease(id);

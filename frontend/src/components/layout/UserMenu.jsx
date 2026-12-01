@@ -7,6 +7,8 @@ import { Avatar } from '../common/Avatar.jsx';
 import { Button } from '../common/Button.jsx';
 import { Icon } from '../common/Icon.jsx';
 import { isItemActive } from './Launcher.jsx';
+import { releaseLink, unreadReleaseNotices, useNotifications } from '../../features/whatsNew/releaseNoticeHooks.js';
+import { releaseToShow } from '../../features/whatsNew/WhatsNewBubble.jsx';
 
 /** Open-menu behaviour shared by the topbar menus: focus the first item, arrows move, Escape and an outside
  * click close, and so does focus leaving the menu. */
@@ -66,6 +68,10 @@ export function UserMenu({
   const ref = useRef(null);
   const triggerRef = useRef(null);
   const { pathname } = useLocation();
+  // Desktop has no มีอะไรใหม่ pill: the avatar carries its unread dot and the item opens the unread release,
+  // which marks that bell row read, as the pill does on the phone.
+  const unreadReleases = unreadReleaseNotices(useNotifications());
+  const releaseTarget = unreadReleases.length ? releaseToShow(unreadReleases) : null;
   const menuId = 'user-menu-panel';
   const open = controlledOpen ?? uncontrolledOpen;
 
@@ -101,19 +107,22 @@ export function UserMenu({
           ref={triggerRef}
           type="button"
           variant="secondary"
-          className="text-sm"
+          className="relative text-sm"
           onClick={() => setOpen(!open)}
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
-          aria-label="เมนูผู้ใช้"
+          aria-label={releaseTarget ? 'เมนูผู้ใช้ (มีอัปเดตที่ยังไม่ได้อ่าน)' : 'เมนูผู้ใช้'}
           title={`${employee?.nameTh || user.name} · ${user.email}`}
         >
           <span>{employee?.initials || initialsFromName(user.name || employee?.nameTh)}</span>
           <Icon name="chevronDown" size={16} />
+          {releaseTarget ? (
+            <span data-testid="whats-new-unread-dot" aria-hidden="true" className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-danger ring-2 ring-surface" />
+          ) : null}
         </Button>
         {open ? (
-          <div id={menuId} role="menu" aria-label="เมนูผู้ใช้" className="absolute right-0 top-[calc(100%+8px)] z-[200] w-[230px] rounded-md border border-solid border-border bg-surface p-3 leading-[1.4] shadow-[0_12px_32px_rgba(15,23,42,0.14)]">
+          <div id={menuId} role="menu" aria-label="เมนูผู้ใช้" className="absolute right-0 top-[calc(100%+8px)] z-[200] w-[230px] rounded-md border border-solid border-border bg-surface p-3 leading-[1.4] shadow-menu">
             {items.length ? (
               <div className="mb-1.5 grid gap-0.5 border-0 border-b border-solid border-border-subtle pb-1.5">
                 <span className="px-2.5 pb-1 pt-1.5 text-2xs font-bold tracking-[0.04em] text-text-muted">ของฉัน</span>
@@ -129,7 +138,7 @@ export function UserMenu({
               </div>
             ) : null}
             <div className="grid gap-0.5">
-              {desktopButton('มีอะไรใหม่', () => onNavigate('/whats-new'))}
+              {desktopButton(releaseTarget ? 'มีอะไรใหม่ (ยังไม่ได้อ่าน)' : 'มีอะไรใหม่', () => onNavigate(releaseTarget ? releaseLink(releaseTarget.id) : '/whats-new'))}
               {onViewAs ? desktopButton('ดูในมุมมองพนักงาน', onViewAs) : null}
               {desktopButton('ออกจากระบบ', onLogout)}
             </div>

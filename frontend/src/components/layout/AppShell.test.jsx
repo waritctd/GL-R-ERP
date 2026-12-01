@@ -5,6 +5,9 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from './AppShell.jsx';
 import { Launcher } from './Launcher.jsx';
+import { UserMenu } from './UserMenu.jsx';
+import { notificationsQueryOptions } from '../common/NotificationBell.jsx';
+import { latestRelease } from '../../features/whatsNew/releases/index.js';
 
 globalThis.React = React;
 
@@ -455,5 +458,34 @@ describe('AppShell desktop top bar', () => {
     expect(new Set(desktopHrefs())).toEqual(new Set(allowed));
     vi.unstubAllEnvs();
     vi.resetModules();
+  });
+});
+
+// Desktop has no มีอะไรใหม่ pill: the avatar carries the unread-release dot and opens that release (marking it read).
+describe('desktop UserMenu release notice', () => {
+  it('shows the unread dot and opens the unread release, else the plain page', () => {
+    const id = latestRelease().id;
+    const renderMenu = (notifications) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      client.setQueryData(notificationsQueryOptions.queryKey, notifications);
+      const onNavigate = vi.fn();
+      const view = render(
+        <QueryClientProvider client={client}><MemoryRouter>
+          <UserMenu desktop user={{ name: 'ทดสอบ', email: 't@example.invalid' }} onNavigate={onNavigate} onLogout={() => {}} />
+        </MemoryRouter></QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /เมนูผู้ใช้/ }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /มีอะไรใหม่/ }));
+      return { onNavigate, view };
+    };
+
+    const unread = renderMenu([{ id: 1, type: 'RELEASE_NOTE', read: false, link: `/whats-new/${id}` }]);
+    expect(screen.getByTestId('whats-new-unread-dot')).toBeTruthy();
+    expect(unread.onNavigate).toHaveBeenCalledWith(`/whats-new/${id}`);
+    unread.view.unmount();
+
+    const read = renderMenu([{ id: 1, type: 'RELEASE_NOTE', read: true, link: `/whats-new/${id}` }]);
+    expect(screen.queryByTestId('whats-new-unread-dot')).toBeNull();
+    expect(read.onNavigate).toHaveBeenCalledWith('/whats-new');
   });
 });
