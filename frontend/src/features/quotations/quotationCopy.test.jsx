@@ -140,6 +140,44 @@ describe('copyFromQuotation — nothing of the source survives (wrong way round)
   });
 });
 
+// Feedback #86: a quotation written from a คำขอราคา copies its items and terms, never its prices.
+describe('copyFromQuotation — a pricing-request source carries no price, discount or approval', () => {
+  const CEO_ROW = {
+    ceoListUnitPrice: 1500, ceoDiscountPct: 25, ceoSpecialPriceSqm: 1300, ceoDirectNetPrice: 900, ceoNetUnitPrice: 905,
+    priceChangedFromCeo: true, sourceQuotationItemId: 777001,
+  };
+  const fromPr = source({
+    origin: 'PRICING_REQUEST', pricingRequestId: 12, priceMode: 'MIXED', approvalBasis: 'REUSED_APPROVED_PRICE',
+    approvalSourceNumbers: 'QT-2026-0001-1',
+    items: [{ ...TILE, ...CEO_ROW }, { ...SPECIAL_TILE, ...CEO_ROW }, FREIGHT, EARLY_ORDER_DISCOUNT],
+  });
+
+  it('keeps the items and terms, blanks every price, drops discounts and approval data', () => {
+    const copy = copyFromQuotation(fromPr, NEW_QUOTATION_TERMS);
+    expect(copy.pricesNotCopied).toBe(true);
+    expect(copyFromQuotation(SOURCE, NEW_QUOTATION_TERMS).pricesNotCopied).toBe(false);
+    // Items and terms stay; the price mode starts as a new quotation's.
+    expect(copy.items.map((r) => r.model ?? r.descriptionLine)).toEqual(['Trilogy', 'Urbanature', 'ค่าขนส่ง']);
+    expect(copy.items[0]).toMatchObject({ catalogPriceId: 321, quantity: 10, itemNotes: 'ตัดขอบ 4 ด้าน' });
+    expect(copy.terms).toMatchObject({ depositPercent: 45, customerNotes: 'ส่งของภายใน 30 วันหลังยืนยัน' });
+    expect(copy.docSettings).toEqual({ priceMode: 'NET', documentLanguage: 'TH' });
+    expect(copy.adjustments).toEqual([]);
+    // No price-ish field of the source survives on any row, nor reaches the save request.
+    const blank = (v) => v == null || v === '';
+    copy.items.forEach((row) => {
+      ['unitPrice', 'listPriceSqm', 'directNetPrice', 'directNetPriceSqm', 'specialPriceSqm', 'netUnitPrice', 'lineAmount',
+        'discountPct', 'priceMode', 'specialPriceLine', ...Object.keys(CEO_ROW)].forEach((field) => {
+        expect(blank(row[field]) || row[field] === false, field).toBe(true);
+      });
+      const input = itemInputFromRow(row, 'NET', 'TH');
+      expect(input.sourceQuotationItemId).toBeUndefined();
+      expect([input.unitPrice, input.listPriceSqm, input.specialPriceSqm, input.directNetPrice].every(blank)).toBe(true);
+      expect(input.discountPct ?? 0).toBe(0);
+    });
+    expect(JSON.stringify(copy)).not.toMatch(/REUSED_APPROVED_PRICE|QT-2026-0001-1|pricingRequestId/);
+  });
+});
+
 // ยืนราคา. A deadline that is still ahead is the job's, like every other term: a promotion ends on
 // the same day for every bidder. One that has gone by is refused by the server on the copy's
 // FIRST save ("วันที่ยืนราคาต้องไม่ก่อนวันที่ใบเสนอราคา": DealQuotationService
@@ -182,7 +220,7 @@ describe('canCopyDealQuotation', () => {
   const direct = { id: 918273, origin: 'DEAL_DIRECT', docStatus: 'APPROVED', salesRepId: 6 };
   const fromPricingRequest = { ...direct, origin: 'PRICING_REQUEST', pricingRequestId: 12 };
 
-  it('is the create-a-quotation gate, on a direct-deal quotation only — in every status', () => {
+  it('is the create-a-quotation gate, on a direct-deal or pricing-request quotation only — in every status', () => {
     const cases = [
       ['the owning rep', { id: 6, role: 'sales' }, direct, true],
       ['a sales manager', { id: 9, role: 'sales_manager' }, direct, true],
@@ -190,11 +228,11 @@ describe('canCopyDealQuotation', () => {
       ['on a draft', { id: 6, role: 'sales' }, { ...direct, docStatus: 'DRAFT' }, true],
       ['on a superseded one', { id: 6, role: 'sales' }, { ...direct, docStatus: 'SUPERSEDED' }, true],
       ['on a cancelled one', { id: 6, role: 'sales' }, { ...direct, docStatus: 'CANCELLED' }, true],
+      // Feedback #86: items and terms only, no prices (quotationCopy).
+      ['a rep, from a pricing request', { id: 6, role: 'sales' }, fromPricingRequest, true],
+      ['a grant holder, from a pricing request', { id: 44, role: 'qc', canCreateQuotation: true }, fromPricingRequest, true],
+      ['the CEO, from a pricing request', { id: 8, role: 'ceo' }, fromPricingRequest, false],
       // ── never ──
-      // Its prices are the CEO's decision for THAT request; they are not the rep's to re-issue.
-      ['a rep, from a pricing request', { id: 6, role: 'sales' }, fromPricingRequest, false],
-      ['a sales manager, from a pricing request', { id: 9, role: 'sales_manager' }, fromPricingRequest, false],
-      ['a grant holder, from a pricing request', { id: 44, role: 'qc', canCreateQuotation: true }, fromPricingRequest, false],
       // May view, may not create.
       ['the CEO', { id: 8, role: 'ceo' }, direct, false],
       ['import', { id: 7, role: 'import' }, direct, false],

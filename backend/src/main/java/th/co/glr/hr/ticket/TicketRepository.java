@@ -2001,6 +2001,29 @@ public class TicketRepository {
         }
     }
 
+    /** The ยืนยันรับมัดจำ receipt accounting may still correct, with its notice's total and its stored expected-payment
+     * deltas (null when recorded before V254). */
+    public record EditableDepositReceipt(long receiptId, BigDecimal amount, BigDecimal noticeTotal, String expectedDeltas) {}
+
+    /** The deal's latest typed ยืนยันรับมัดจำ receipt, empty once any remaining-balance invoice has been issued. */
+    public java.util.Optional<EditableDepositReceipt> editableDepositReceipt(long ticketId) {
+        return jdbc.query("""
+            SELECT r.receipt_id, r.amount, d.total_payable, r.expected_deltas::text
+              FROM sales.payment_receipt r
+              LEFT JOIN sales.deposit_notice d ON d.deposit_notice_id = r.deposit_notice_id
+             WHERE r.ticket_id = :t AND r.kind = 'DEPOSIT' AND r.source = 'MANUAL'
+               AND r.deposit_notice_id IS NOT NULL AND r.note LIKE 'ยืนยันรับมัดจำ%'
+               AND NOT EXISTS (SELECT 1 FROM sales.remaining_invoice ri WHERE ri.ticket_id = :t AND ri.status <> 'DRAFT')
+             ORDER BY r.receipt_id DESC LIMIT 1
+            """, Map.of("t", ticketId), (rs, n) -> new EditableDepositReceipt(rs.getLong(1), rs.getBigDecimal(2),
+                rs.getBigDecimal(3), rs.getString(4))).stream().findFirst();
+    }
+
+    public void updateDepositReceiptAmount(long receiptId, BigDecimal amount, String note) {
+        jdbc.update("UPDATE sales.payment_receipt SET amount = :a, note = :n WHERE receipt_id = :r",
+            new MapSqlParameterSource().addValue("a", amount).addValue("n", note).addValue("r", receiptId));
+    }
+
     /**
      * Review H1, reverse order: the Express document number of an EXPRESS receipt already on this deal with the exact
      * same amount, received within ±{@code days} days of {@code day} (Bangkok) — the payment account is about to type
@@ -2086,27 +2109,53 @@ public class TicketRepository {
                    reason = CASE WHEN reason = 'POSSIBLE_MANUAL_DUPLICATE' THEN 'NO_CANDIDATE' ELSE reason END
              WHERE suggested_receipt_id = :r
             """, Map.of("r", receiptId));
-        if (deltasJson != null) {
-            for (Map<String, Object> d : jdbc.queryForList("""
-                SELECT (e->>'id')::bigint AS id, (e->>'added')::numeric AS added, (e->>'closed')::boolean AS closed
-                  FROM jsonb_array_elements(CAST(:j AS jsonb)) e
-                """, Map.of("j", deltasJson))) {
-                jdbc.update("""
-                    UPDATE sales.expected_payment
-                       SET received_amount = GREATEST(0, received_amount - :added),
-                           status = CASE WHEN :closed AND status = 'RECEIVED' AND receipt_id = :r THEN 'OPEN' ELSE status END,
-                           receipt_id = CASE WHEN :closed AND status = 'RECEIVED' AND receipt_id = :r THEN NULL ELSE receipt_id END,
-                           updated_at = now()
-                     WHERE expected_payment_id = :id AND ticket_id = :t AND status <> 'CANCELLED'
-                    """, new MapSqlParameterSource().addValue("added", d.get("added")).addValue("closed", d.get("closed"))
-                        .addValue("r", receiptId).addValue("id", d.get("id")).addValue("t", ticketId));
-            }
-        }
+        reverseExpectedDeltas(ticketId, receiptId, deltasJson);
         int n = jdbc.update("DELETE FROM sales.payment_receipt WHERE receipt_id = :r AND ticket_id = :t AND source = 'TAX_INVOICE'",
             Map.of("t", ticketId, "r", receiptId));
         if (n != 1) {
             throw new th.co.glr.hr.common.ApiException(org.springframework.http.HttpStatus.CONFLICT, "ไม่พบรายการรับเงินของใบกำกับนี้");
         }
+    }
+
+    /** After taking {@code :added} off, the row is short of its amount by more than the matcher's tolerance (±1% or ±฿10,
+     * as {@link #applyReceiptToExpectedPayments}). */
+    private static final String SHORT_AFTER =
+        "GREATEST(0, received_amount - :added) < amount - GREATEST(amount * 0.01, 10)";
+
+    /** Moves the expected payments back by a receipt's stored deltas (never below 0); the rows the receipt closed reopen and
+     * lose it, and so does a row another receipt closed that is now short; rows now cancelled or gone are skipped. Null or
+     * empty deltas: nothing. */
+    public void reverseExpectedDeltas(long ticketId, long receiptId, String deltasJson) {
+        if (deltasJson == null) {
+            return;
+        }
+        for (Map<String, Object> d : jdbc.queryForList("""
+            SELECT (e->>'id')::bigint AS id, (e->>'added')::numeric AS added, (e->>'closed')::boolean AS closed
+              FROM jsonb_array_elements(CAST(:j AS jsonb)) e
+            """, Map.of("j", deltasJson))) {
+            jdbc.update("""
+                UPDATE sales.expected_payment
+                   SET received_amount = GREATEST(0, received_amount - :added),
+                       status = CASE WHEN status = 'RECEIVED' AND ((:closed AND receipt_id = :r) OR %1$s)
+                                     THEN 'OPEN' ELSE status END,
+                       receipt_id = CASE WHEN status = 'RECEIVED' AND ((:closed AND receipt_id = :r) OR %1$s)
+                                         THEN NULL ELSE receipt_id END,
+                       updated_at = now()
+                 WHERE expected_payment_id = :id AND ticket_id = :t AND status <> 'CANCELLED'
+                """.formatted(SHORT_AFTER), new MapSqlParameterSource().addValue("added", d.get("added")).addValue("closed", d.get("closed"))
+                    .addValue("r", receiptId).addValue("id", d.get("id")).addValue("t", ticketId));
+        }
+    }
+
+    /** {@link #applyReceiptToExpectedPayments} for a typed receipt, keeping what it did on the receipt (V254) so a
+     * correction can reverse exactly that. */
+    public void applyReceiptRecordingDeltas(long ticketId, String kind, BigDecimal amount, java.time.LocalDate day,
+                                            long receiptId) {
+        Map<Long, ExpectedState> before = expectedSnapshot(ticketId);
+        applyReceiptToExpectedPayments(ticketId, kind, amount, day, receiptId);
+        String deltas = expectedDeltasJson(before, expectedSnapshot(ticketId));
+        jdbc.update("UPDATE sales.payment_receipt SET expected_deltas = CAST(:j AS jsonb) WHERE receipt_id = :r",
+            new MapSqlParameterSource().addValue("j", deltas == null ? "[]" : deltas).addValue("r", receiptId));
     }
 
     /** A void's payment-status step back: {@code expected} to {@code previous} only if the row still holds {@code expected}. */

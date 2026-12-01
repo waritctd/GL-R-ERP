@@ -35,6 +35,7 @@ const ACTION_LABEL = {
   RECORD_INVOICE: 'บันทึกใบกำกับ',
   UPDATE_STAGE: 'แก้ไขสถานะ',
   REVOKE_CLOSE_CONFIRM: 'ยกเลิกการยืนยันปิดงาน',
+  EDIT_DEPOSIT_AMOUNT: 'แก้ยอดรับมัดจำ',
 };
 
 // The stages account may write (DealStage.ACCOUNT_TARGET_STAGES) — only used to label the choices in
@@ -203,7 +204,7 @@ export function FinanceDealPage({ user }) {
   const key = queryKeys.financeDeal(id);
   const [flow, setFlow] = useState(null);
   const [flowError, setFlowError] = useState('');
-  // ยืนยันรับมัดจำ: what actually came in, prefilled with the notice's total (a customer may pay a few satang less)
+  // ยืนยันรับมัดจำ / แก้ยอดรับมัดจำ: what actually came in, prefilled with the notice's total or the confirmed amount
   const [receivedAmount, setReceivedAmount] = useState('');
   // Review H1: the server refused a hand-typed receipt that may already be on the deal from an Express upload
   // (409 POSSIBLE_DUPLICATE). Holds { call, expressDocNo } until account answers.
@@ -329,6 +330,7 @@ export function FinanceDealPage({ user }) {
       setInvoiceFileKey((k) => k + 1);
     }
     if (a.action === 'DEPOSIT_PAID') setReceivedAmount(noticeTotal != null ? noticeTotal.toFixed(2) : '');
+    if (a.action === 'EDIT_DEPOSIT_AMOUNT') setReceivedAmount(confirmedDeposit != null ? Number(confirmedDeposit.amount).toFixed(2) : '');
     setFlow({ action: a });
   }
 
@@ -336,9 +338,20 @@ export function FinanceDealPage({ user }) {
   const noticeTotal = [...(deal.documents?.depositNotices ?? [])]
     .filter((d) => d.status === 'ISSUED')
     .sort((x, y) => (y.version ?? 0) - (x.version ?? 0) || y.id - x.id)[0]?.totalPayable ?? null;
+  // The receipt แก้ยอดรับมัดจำ corrects (TicketRepository#editableDepositReceipt: the latest typed ยืนยันรับมัดจำ one).
+  const confirmedDeposit = (deal.money.payments ?? [])
+    .filter((p) => p.kind === 'DEPOSIT' && p.source === 'MANUAL' && p.depositNoticeId != null && (p.note ?? '').startsWith('ยืนยันรับมัดจำ'))
+    .sort((x, y) => y.id - x.id)[0] ?? null;
   const received = round2(Number(receivedAmount));
-  // TicketService#DEPOSIT_RECEIVED_TOLERANCE: under 1 baht from the notice; a bigger gap is a payment, not the deposit
-  const receivedValid = noticeTotal == null || (receivedAmount.trim() !== '' && received > 0 && Math.abs(received - noticeTotal) < 1);
+  // Any amount above 0 (Ploy 12-01): a wrong one is corrected with แก้ยอดรับมัดจำ.
+  const receivedValid = receivedAmount.trim() !== '' && received > 0;
+  const receivedField = (hint) => (
+    <FormField label="ยอดที่รับจริง (บาท)" htmlFor="fin-deposit-received"
+      error={receivedValid ? undefined : 'กรอกยอดที่รับจริง มากกว่า 0'} hint={receivedValid ? hint : undefined}>
+      <input id="fin-deposit-received" type="text" inputMode="decimal" value={receivedAmount}
+        onChange={(e) => { setReceivedAmount(e.target.value.replace(/[^0-9.]/g, '')); setFlowError(''); }} />
+    </FormField>
+  );
 
   const overflowItems = actions
     .filter((a) => a !== primary)
@@ -357,7 +370,7 @@ export function FinanceDealPage({ user }) {
         return {
           title: 'ยืนยันรับมัดจำ', confirmLabel: 'ยืนยันรับมัดจำ',
           // Design m-deposit-confirm: a matched Express receipt confirms the deposit by itself.
-          text: `ยืนยันว่าได้รับเงินมัดจำของงาน ${deal.code} แล้ว? ${expressUploadEnabled ? 'จะยืนยันเองเมื่อจับคู่รายการจาก Express ได้ ใช้ปุ่มนี้เฉพาะเมื่อรับเงินนอก Express — ' : ''}รายการรับเงินจะถูกบันทึกและย้อนกลับไม่ได้`,
+          text: `ยืนยันว่าได้รับเงินมัดจำของงาน ${deal.code} แล้ว? ${expressUploadEnabled ? 'จะยืนยันเองเมื่อจับคู่รายการจาก Express ได้ ใช้ปุ่มนี้เฉพาะเมื่อรับเงินนอก Express — ' : ''}แก้ยอดภายหลังได้จนกว่าจะออกใบแจ้งหนี้ส่วนที่เหลือ`,
           call: (options) => {
             // Always sent when there is a notice, so a notice changed since this page loaded is refused, not
             // confirmed at a total nobody saw.
@@ -365,16 +378,14 @@ export function FinanceDealPage({ user }) {
             if (body) return api.finance.confirmDepositPaid(deal.id, options ?? {}, body);
             return options ? api.finance.confirmDepositPaid(deal.id, options) : api.finance.confirmDepositPaid(deal.id);
           },
-          field: noticeTotal != null ? (
-            <FormField
-              label="ยอดที่รับจริง (บาท)" htmlFor="fin-deposit-received"
-              error={receivedValid ? undefined : `ต่างจากยอดในใบแจ้ง ${money(noticeTotal)} ได้ไม่ถึง 1 บาท ถ้าต่างมากกว่านั้นให้บันทึกเป็นรายการรับเงิน`}
-              hint={receivedValid ? `ยอดในใบแจ้ง ${money(noticeTotal)} แก้ได้เมื่อลูกค้าโอนต่างไปไม่กี่สตางค์` : undefined}
-            >
-              <input id="fin-deposit-received" type="text" inputMode="decimal" value={receivedAmount}
-                onChange={(e) => { setReceivedAmount(e.target.value.replace(/[^0-9.]/g, '')); setFlowError(''); }} />
-            </FormField>
-          ) : null,
+          field: noticeTotal != null ? receivedField(`ยอดในใบแจ้ง ${money(noticeTotal)} แก้ได้ถ้าลูกค้าโอนไม่ตรงยอด`) : null,
+        };
+      case 'EDIT_DEPOSIT_AMOUNT':
+        return {
+          title: 'แก้ยอดรับมัดจำ', confirmLabel: 'บันทึกยอดใหม่',
+          text: `แก้ยอดเงินมัดจำที่ยืนยันรับแล้วของงาน ${deal.code} ยอดค้างชำระจะคำนวณใหม่ตามยอดนี้ ระบบเก็บประวัติการแก้ไว้`,
+          call: () => api.finance.editDepositAmount(deal.id, { amount: received }),
+          field: receivedField(confirmedDeposit ? `ยอดเดิม ${money(confirmedDeposit.amount)}${noticeTotal != null ? ` · ยอดในใบแจ้ง ${money(noticeTotal)}` : ''}` : undefined),
         };
       case 'FINAL_PAYMENT':
         return {
@@ -505,7 +516,7 @@ export function FinanceDealPage({ user }) {
               ) : null}
             </>
           )}
-          confirmDisabled={activeAction?.action === 'DEPOSIT_PAID' && !receivedValid}
+          confirmDisabled={Boolean(confirm.field) && !receivedValid}
           onConfirm={() => run(confirm.call)}
           onCancel={() => setFlow(null)}
         />

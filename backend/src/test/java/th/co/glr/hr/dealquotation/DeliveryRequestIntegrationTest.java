@@ -246,8 +246,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.attachTaxInvoice(rid, new MockMultipartFile("file", "iv.pdf", "application/pdf", new byte[] {1, 2, 3}),
             issuer), HttpStatus.BAD_REQUEST);
         var confirm = new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0042", java.time.LocalDate.of(2026, 11, 19),
-            new BigDecimal("85065.00"));
+            new BigDecimal("85065.00"), "PAID");
         refusal(() -> rounds.confirmInvoice(rid, confirm, issuer), HttpStatus.CONFLICT); // no file yet
+        refusal(() -> rounds.issuedInvoices(salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.issuedInvoices(warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip.pdf", "application/pdf", new byte[] {1}), salesActor),
+            HttpStatus.FORBIDDEN);
         assertThat(rounds.list(ticketId, issuer).rounds()).singleElement().satisfies(r -> assertThat(r.viewer().canIssue()).isTrue());
 
         var up = rounds.attachTaxInvoice(rid, pdf, issuer);
@@ -266,8 +270,20 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by, source)
             VALUES (:t, 'DEPOSIT', 70887.50, 'THB', now(), :u, 'MANUAL')
             """, Map.of("t", ticketId, "u", issuerId));
+        // Payment proof is a record only: the confirm below needs none, and the state it stores moves no money.
+        rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip.pdf", "application/pdf", new byte[] {1}), issuer);
+        refusal(() -> rounds.confirmInvoice(rid, new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0042", confirm.invoiceDate(),
+            confirm.total(), "MAYBE"), issuer), HttpStatus.BAD_REQUEST);
         RoundDto done = rounds.confirmInvoice(rid, confirm, issuer);
         assertThat(done.status()).isEqualTo("INVOICED");
+        assertThat(done.invoice().paymentState()).isEqualTo("PAID");
+        assertThat(done.files()).anyMatch(f -> "PAYMENT_PROOF".equals(f.kind()));
+        assertThat(rounds.issuedInvoices(issuer)).singleElement().satisfies(i -> {
+            assertThat(i.roundId()).isEqualTo(rid);
+            assertThat(i.invoiceTotal()).isEqualByComparingTo("85065.00");
+            assertThat(i.paymentState()).isEqualTo("PAID");
+            assertThat(i.fileName()).isNotBlank();
+        });
         assertThat(done.invoice().total()).isEqualByComparingTo("85065.00");
         assertThat(done.invoice().recordedAmount()).isEqualByComparingTo("14177.50");
         assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE source = 'TAX_INVOICE' AND ticket_id = :t",
@@ -275,6 +291,13 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(tickets.payableAmount(ticketId).subtract(tickets.sumPaid(ticketId))).isEqualByComparingTo("0.00");
         assertThat(tickets.hasInvoiceAttachment(ticketId)).isTrue();
         assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_CONFIRMED");
+        // Neither list offers a void the write path refuses on a deal that is not active.
+        assertThat(rounds.issuedInvoices(issuer).get(0).canVoid()).isTrue();
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'ON_HOLD' WHERE ticket_id = :t", Map.of("t", ticketId));
+        assertThat(rounds.issuedInvoices(issuer).get(0).canVoid()).isFalse();
+        assertThat(rounds.list(ticketId, issuer).rounds().get(0).viewer().canVoid()).isFalse();
+        refusal(() -> rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("ทดสอบ"), issuer), HttpStatus.CONFLICT);
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'ACTIVE' WHERE ticket_id = :t", Map.of("t", ticketId));
         refusal(() -> rounds.confirmInvoice(rid, confirm, issuer), HttpStatus.CONFLICT);
         assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoice().total()).as("no money for the warehouse").isNull();
         assertThat(notices(warehouseEmployeeId, "TAX_INVOICE_CONFIRMED")).hasSize(1);

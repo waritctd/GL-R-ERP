@@ -119,6 +119,7 @@ export const queryKeys = {
   // A deal's delivery rounds; under 'tickets' so any deal refresh reloads it.
   deliveryTripsHome: () => ['delivery-trips', 'home'],
   invoiceQueue: () => ['delivery-rounds', 'awaiting-invoice'],
+  issuedInvoices: () => ['delivery-rounds', 'issued-invoices'],
   deliveryRequests: (id) => ['tickets', 'delivery-requests', id == null ? id : Number(id)],
   ticketOrders: (id) => ['tickets', 'orders', id == null ? id : Number(id)],
   // Immutable server enumeration — fetched once, never invalidated. See stageCatalog.js.
@@ -155,7 +156,7 @@ export const queryKeys = {
   // Finance-only read model of one deal (GET /api/finance/deals/{id}), account + ceo. Number()-coerced for the
   // same route-param-is-a-string reason as ticketDetail above.
   financeDeal: (id) => ['finance', 'deal', id == null ? id : Number(id)],
-  ticketPayments: (id) => ['tickets', 'payments', id],
+  ticketPayments: (id) => ['tickets', 'payments', id == null ? id : Number(id)],
   ticketDeliveries: (id) => ['tickets', 'deliveries', id],
   // ของที่ฉันสั่ง (GET /api/my-incoming).
   myIncoming: () => ['myIncoming'],

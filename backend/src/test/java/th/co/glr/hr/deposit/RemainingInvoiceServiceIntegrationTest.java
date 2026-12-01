@@ -183,26 +183,50 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         salesManagerActor = actor(salesManagerUserId, "sales_manager");
     }
 
-    /** ยืนยันรับมัดจำ with what actually came in: a few satang off the notice records that amount (the gap is left for
-     * the final payment); 1 baht or more off is refused and nothing is recorded. */
+    /** ยืนยันรับมัดจำ takes any amount above 0 (Ploy 12-01), and accounting may correct it until the remaining invoice
+     * is issued: the receipt, its note and the balance follow, the deal's payment status stays. A cut reverses only what
+     * this receipt gave the expected payments (a 100 row stays filled by a larger deposit), and never goes net negative. */
     @Test
-    void confirmDeposit_recordsTheReceivedAmountWithinOneBahtOfTheNotice() {
+    void confirmDeposit_takesAnyAmountAndStaysEditableUntilTheRemainingInvoiceIssues() {
         DealFixture fixture = buildAcceptedDeal(salesActor, "Received");
         long ticketId = fixture.ticketId();
         BigDecimal noticeTotal = new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow().totalPayable();
+        var receipt = "SELECT amount || '|' || note FROM sales.payment_receipt WHERE ticket_id = :t AND kind = 'DEPOSIT'";
+        var t = java.util.Map.of("t", ticketId);
 
-        for (BigDecimal off : List.of(BigDecimal.ONE, BigDecimal.ONE.negate())) {
-            assertThatThrownBy(() -> ticketService.confirmDepositPaid(ticketId, accountActor, false, noticeTotal.add(off)))
-                .isInstanceOfSatisfying(ApiException.class,
-                    e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
-        }
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.payment_receipt WHERE ticket_id = :t",
-            java.util.Map.of("t", ticketId), Integer.class)).isZero();
-
-        BigDecimal received = noticeTotal.subtract(new BigDecimal("0.01"));
+        jdbc.update("""
+            INSERT INTO sales.expected_payment (ticket_id, kind, amount, expected_week, created_by)
+            VALUES (:t, 'DEPOSIT', 100, date_trunc('week', now())::date, :by)""",
+            java.util.Map.of("t", ticketId, "by", salesActor.id()));
+        var row = "SELECT status || '|' || received_amount FROM sales.expected_payment WHERE ticket_id = :t";
+        assertThatThrownBy(() -> ticketService.confirmDepositPaid(ticketId, accountActor, false, BigDecimal.ZERO))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        BigDecimal received = noticeTotal.subtract(new BigDecimal("100"));
         ticketService.confirmDepositPaid(ticketId, accountActor, false, received);
-        assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE ticket_id = :t AND kind = 'DEPOSIT'",
-            java.util.Map.of("t", ticketId), BigDecimal.class)).isEqualByComparingTo(received);
+        assertThat(jdbc.queryForObject(receipt, t, String.class)).startsWith(received.setScale(2) + "|ยืนยันรับมัดจำ (รับจริง");
+        String status = tickets.findSummaryById(ticketId).orElseThrow().paymentStatus();
+        assertThat(jdbc.queryForObject(row, t, String.class)).isEqualTo("RECEIVED|100.00");
+
+        ticketService.editDepositAmount(ticketId, accountActor, noticeTotal);
+        assertThat(jdbc.queryForObject(receipt, t, String.class)).isEqualTo(noticeTotal.setScale(2) + "|ยืนยันรับมัดจำ");
+        assertThat(tickets.sumPaid(ticketId)).isEqualByComparingTo(noticeTotal);
+        assertThat(tickets.findSummaryById(ticketId).orElseThrow().paymentStatus()).isEqualTo(status);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.ticket_event WHERE ticket_id = :t AND message LIKE 'แก้ยอดรับมัดจำ%'",
+            t, Integer.class)).isEqualTo(1);
+        assertThatThrownBy(() -> ticketService.editDepositAmount(ticketId, salesActor, noticeTotal))
+            .isInstanceOf(ApiException.class);
+        ticketService.editDepositAmount(ticketId, accountActor, new BigDecimal("150"));
+        assertThat(jdbc.queryForObject(row, t, String.class)).isEqualTo("RECEIVED|100.00");
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
+            VALUES (:t, 'ADJUSTMENT', 120, 'THB', now(), :by)""", java.util.Map.of("t", ticketId, "by", accountActor.id()));
+        assertThatThrownBy(() -> ticketService.editDepositAmount(ticketId, accountActor, new BigDecimal("100")))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        jdbc.update("DELETE FROM sales.payment_receipt WHERE ticket_id = :t AND kind = 'ADJUSTMENT'", t);
+
+        remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, null, salesActor).id(), salesActor);
+        assertThatThrownBy(() -> ticketService.editDepositAmount(ticketId, accountActor, received))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
     }
 
     /** A 100% deposit paid a satang over the notice is the same deposit, not an overpayment to acknowledge. */

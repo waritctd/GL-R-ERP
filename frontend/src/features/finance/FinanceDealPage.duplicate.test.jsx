@@ -19,7 +19,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       meta: { dealStages: vi.fn().mockResolvedValue(DEAL_STAGE_CATALOG) },
       finance: {
         getDeal: vi.fn(), addComment: vi.fn(), confirmDepositPaid: vi.fn(), confirmFinalPayment: vi.fn(),
-        recordPayment: vi.fn(), confirmCloseReady: vi.fn(), revokeCloseConfirmation: vi.fn(), updateStage: vi.fn(),
+        recordPayment: vi.fn(), editDepositAmount: vi.fn(), confirmCloseReady: vi.fn(), revokeCloseConfirmation: vi.fn(), updateStage: vi.fn(),
       },
       commissions: { createFromDeal: vi.fn() },
       receiptImports: { latest: vi.fn() },
@@ -71,15 +71,15 @@ describe('FinanceDealPage — a manual receipt that may duplicate an Express one
   });
 });
 
-// LINE 30 Nov: a customer paid a satang under the notice. The amount field starts at the notice total (sent as before),
-// refuses 1 baht or more off, and a satang-off amount is sent as { amount } on the first try and on the duplicate retry.
+// Ploy 12-01: the amount field starts at the notice total, takes any amount above 0, and the amount is sent as
+// { amount } on the first try and on the duplicate retry.
 describe('FinanceDealPage — ยืนยันรับมัดจำ with the amount actually received', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({ availableActions: [action('DEPOSIT_PAID', 'รับมัดจำ')] }) });
   });
 
-  it('prefills the notice total, blocks a 1-baht gap, sends a satang-off amount', async () => {
+  it('prefills the notice total, blocks only an empty or zero amount, sends any other amount', async () => {
     api.finance.confirmDepositPaid
       .mockRejectedValueOnce(new ApiError('อาจซ้ำ', 409, { code: 'POSSIBLE_DUPLICATE', expressDocNo: 'RE-1' }))
       .mockResolvedValueOnce({ deal: makeFinanceDeal({ availableActions: [] }) });
@@ -89,7 +89,7 @@ describe('FinanceDealPage — ยืนยันรับมัดจำ with th
     const field = dialog.getByLabelText('ยอดที่รับจริง (บาท)');
     expect(field.value).toBe('42800.00');
     const confirmBtn = dialog.getByRole('button', { name: 'ยืนยันรับมัดจำ' });
-    fireEvent.change(field, { target: { value: '42799' } });
+    fireEvent.change(field, { target: { value: '0' } });
     expect(confirmBtn.disabled).toBe(true);
     fireEvent.change(field, { target: { value: '42799.99' } });
     expect(confirmBtn.disabled).toBe(false);
@@ -100,6 +100,23 @@ describe('FinanceDealPage — ยืนยันรับมัดจำ with th
       .getByRole('button', { name: 'เป็นคนละรายการ บันทึกต่อ' }));
     await waitFor(() => expect(api.finance.confirmDepositPaid).toHaveBeenCalledTimes(2));
     expect(api.finance.confirmDepositPaid).toHaveBeenLastCalledWith(501, { confirmPossibleDuplicate: true }, { amount: 42799.99 });
+  });
+
+  it('แก้ยอดรับมัดจำ prefills the confirmed amount and sends the corrected one', async () => {
+    const base = makeFinanceDeal();
+    api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({
+      availableActions: [action('EDIT_DEPOSIT_AMOUNT', 'แก้ยอดรับมัดจำ')],
+      money: { ...base.money, payments: [{ ...base.money.payments[0], amount: 42000, source: 'MANUAL', note: 'ยืนยันรับมัดจำ (รับจริง 42,000.00 จากยอดแจ้ง 42,800.00 บาท)' }] },
+    }) });
+    api.finance.editDepositAmount.mockResolvedValueOnce({ deal: makeFinanceDeal({ availableActions: [] }) });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'แก้ยอดรับมัดจำ' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const field = dialog.getByLabelText('ยอดที่รับจริง (บาท)');
+    expect(field.value).toBe('42000.00');
+    fireEvent.change(field, { target: { value: '42800' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'บันทึกยอดใหม่' }));
+    await waitFor(() => expect(api.finance.editDepositAmount).toHaveBeenCalledWith(501, { amount: 42800 }));
   });
 });
 

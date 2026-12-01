@@ -3,29 +3,10 @@ server:
   port: ${PORT:${SERVER_PORT:8080}}
   servlet:
     session:
-      # NO idle timeout: a session lasts until its owner logs out (owner ruling 2026-10-06, sales
-      # feedback #8 — a rep left a quotation open for an hour, came back to a dead session and
-      # retyped it). This replaces the 30-minute policy of issue #23, for every role.
-      #
-      # The value must stay NEGATIVE. Boot turns zero-or-less into "never" for the servlet
-      # container, which is what holds sessions today; but Spring Session — if it is ever wired
-      # back in — reads a negative interval as "never" and ZERO as "already expired", i.e. a
-      # company-wide logout on every request. -1s is "never" to both.
-      #
-      # What makes this safe is in code, not here: SessionSecurityFilter re-checks every signed-in
-      # session against the employee row on each request, so deactivating someone, or moving them
-      # out of a ฝ่าย, takes effect at once instead of whenever their session used to idle out.
-      #
-      # The way back needs no code and no new image: set APP_SESSION_TIMEOUT=30m on the host.
-      # Pinned by SessionLifetimeIntegrationTest / SessionIdleTimeoutOverrideIntegrationTest.
-      #
-      # ⚠️ "Until they log out" really means "until the backend restarts". Sessions are held in the
-      # servlet container's memory, NOT in hr.spring_session: the pom still carries
-      # spring-session-jdbc (#23), but since the Spring Boot 4.1 upgrade (ec230864, 2026-07-07)
-      # nothing auto-configures it — Boot 4 moved that into spring-boot-session-jdbc, which this
-      # build does not depend on — and production's newest hr.spring_session row was last touched
-      # that same day. So every backend deploy still signs everyone out, exactly as it has since.
-      timeout: ${APP_SESSION_TIMEOUT:-1s}
+      # The lifetime of a session NOBODY has signed in to: controllers that take an HttpSession
+      # create one for any anonymous hit, and they are stored in hr.spring_session, so they must
+      # expire. SessionSecurityFilter raises a signed-in session to app.session.signed-in-timeout.
+      timeout: 30m
       cookie:
         name: GLR_HR_SESSION
         http-only: true
@@ -51,8 +32,7 @@ spring:
     baseline-on-migrate: true
     baseline-version: 1
   session:
-    # Persist HttpSession in Postgres so it survives restarts and scales across instances (#23).
-    store-type: jdbc
+    # HttpSession in Postgres (#23), wired by spring-boot-session-jdbc. Boot 4 has no store-type property.
     jdbc:
       # Schema is created by Flyway (V19); do not let Spring Session run its own initializer.
       initialize-schema: never
@@ -68,6 +48,17 @@ spring:
       max-file-size: ${APP_MAX_FILE_SIZE:10MB}
       max-request-size: ${APP_MAX_REQUEST_SIZE:12MB}
 app:
+  session:
+    # NO idle timeout: a signed-in session lasts until its owner logs out (owner ruling 2026-10-06,
+    # sales feedback #8 — a rep left a quotation open for an hour and came back to a dead session).
+    # "Never" is a very long POSITIVE interval that fits the INT column, not -1s: Spring Session's
+    # logout delete skips rows with a negative interval, so the old cookie would still work.
+    # SessionSecurityFilter re-checks every signed-in session against the employee row on each
+    # request, so deactivating someone takes effect at once.
+    # Sessions live in hr.spring_session, so they survive a backend restart.
+    # The way back: set APP_SESSION_TIMEOUT=30m on the host and restart. Sessions stored under the
+    # longer interval are held to the new one on their next request (SessionSecurityFilter).
+    signed-in-timeout: ${APP_SESSION_TIMEOUT:3650d}
   digest:
     weekly:
       # Monday 08:30 account digest + per-rep recap. Off until the deployer turns it on.

@@ -143,6 +143,9 @@ const STATUS_CHIPS = [
   { key: 'all', label: 'ทั้งหมด', countKey: 'all' },
   { key: 'DRAFT', label: 'ฉบับร่าง', countKey: 'draft' },
   { key: 'ISSUED', label: 'ออกแล้ว', countKey: 'issued' },
+  // Request #84: deposit list only (the remaining-invoice rows carry no money flag); counted from the loaded rows.
+  { key: 'AWAITING', label: 'รอรับเงิน', depositOnly: true, match: (r) => r.status === 'ISSUED' && !r.moneyReceived },
+  { key: 'RECEIVED', label: 'รับเงินแล้ว', depositOnly: true, match: (r) => r.moneyReceived === true },
 ];
 
 function searchText(row) {
@@ -300,7 +303,7 @@ export function DealDocumentList({ kind, user }) {
   );
   const effectiveRep = repOptions.some((o) => o.id === repFilter) ? repFilter : '';
   const shown = useMemo(
-    () => rows.filter((r) => (status === 'all' || r.status === status) && (!effectiveRep || String(r.origin.ownerId) === effectiveRep)),
+    () => rows.filter((r) => (status === 'all' || (STATUS_CHIPS.find((c) => c.key === status)?.match?.(r) ?? r.status === status)) && (!effectiveRep || String(r.origin.ownerId) === effectiveRep)),
     [rows, status, effectiveRep],
   );
   const toggleOlder = (id) => setOpenOlder((cur) => {
@@ -373,9 +376,9 @@ export function DealDocumentList({ kind, user }) {
       ) : null}
       <div className="mb-3 flex flex-wrap items-end gap-3">
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="กรองตามสถานะเอกสาร">
-          {STATUS_CHIPS.filter((chip) => chip.key !== 'DRAFT' || seesDrafts).map((chip) => {
+          {STATUS_CHIPS.filter((chip) => (chip.key !== 'DRAFT' || seesDrafts) && (!chip.depositOnly || kind === 'deposit')).map((chip) => {
             const active = status === chip.key;
-            const count = counts?.[chip.countKey];
+            const count = chip.match ? rows.filter(chip.match).length : counts?.[chip.countKey];
             return (
               <button
                 key={chip.key}

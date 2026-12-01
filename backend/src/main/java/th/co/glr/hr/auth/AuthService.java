@@ -58,7 +58,7 @@ public class AuthService {
         // signIn drops a live view silently, so close it in the audit first (as the previous real actor).
         if (session.getAttribute(SessionContext.VIEW_AS_USER_KEY) instanceof UserPrincipal target
             && session.getAttribute(SessionContext.SESSION_USER_KEY) instanceof UserPrincipal real) {
-            viewAs.recordStopQuietly(real, target);
+            viewAs.recordStopQuietly(real, target, SessionContext.viewAsId(session));
         }
         if (httpRequest.getRequestedSessionId() != null) {
             httpRequest.changeSessionId();
@@ -158,7 +158,7 @@ public class AuthService {
     public void logout(HttpSession session) {
         if (session.getAttribute(SessionContext.VIEW_AS_USER_KEY) instanceof UserPrincipal target
             && session.getAttribute(SessionContext.SESSION_USER_KEY) instanceof UserPrincipal real) {
-            viewAs.recordStopQuietly(real, target);
+            viewAs.recordStopQuietly(real, target, SessionContext.viewAsId(session));
         }
         session.invalidate();
     }

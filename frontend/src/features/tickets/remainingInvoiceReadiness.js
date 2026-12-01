@@ -8,10 +8,13 @@ export const REMAINING_INVOICE_READY_FULFILMENT_STATUSES = Object.freeze([
   'FULLY_DELIVERED',
 ]);
 
-/** `summary` needs `status` and `fulfillmentStatus`. Null-safe. */
-export function isRemainingInvoiceReady(summary) {
+/** `summary` needs `status` and `fulfillmentStatus`. `chain` (the loaded document chain, optional) adds request #79:
+ * an in-stock deal with a confirmed order is ready before anything is reserved
+ * (DocumentChainRules#remainingBlockedReason). Without a chain the answer is the fulfilment status alone. Null-safe. */
+export function isRemainingInvoiceReady(summary, chain) {
   return summary?.status === 'quotation_issued'
-    && REMAINING_INVOICE_READY_FULFILMENT_STATUSES.includes(summary?.fulfillmentStatus);
+    && (REMAINING_INVOICE_READY_FULFILMENT_STATUSES.includes(summary?.fulfillmentStatus)
+      || (chain?.order?.confirmed === true && chain?.remaining?.soldFromStock === true));
 }
 
 /** The ticket's ISSUED remaining invoice, else its DRAFT, else null. */

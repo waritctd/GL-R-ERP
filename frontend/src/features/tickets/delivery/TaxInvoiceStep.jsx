@@ -10,7 +10,7 @@ import { Icon } from '../../../components/common/Icon.jsx';
 import { Modal } from '../../../components/common/Modal.jsx';
 import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../../utils/format.js';
-import { fileSizeText, MAX_UPLOAD_BYTES } from './deliveryRound.js';
+import { fileSizeText, MAX_UPLOAD_BYTES, PAYMENT_STATES } from './deliveryRound.js';
 
 const AMOUNT = /^\d+(\.\d{1,2})?$/;
 const amountOf = (text) => String(text ?? '').replace(/,/g, '').trim();
@@ -100,6 +100,11 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
   const [number, setNumber] = useState('');
   const [date, setDate] = useState('');
   const [total, setTotal] = useState('');
+  const [paymentState, setPaymentState] = useState('');
+  const [proofBusy, setProofBusy] = useState(false);
+  const [proofError, setProofError] = useState(null);
+  const proofRef = useRef(null);
+  const proof = round.files.find((f) => f.kind === 'PAYMENT_PROOF') ?? null;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmError, setConfirmError] = useState(null);
 
@@ -134,9 +139,28 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
     }
   };
 
+  // Record only: the proof is optional and the server never refuses a confirm without it.
+  const uploadProof = async (picked) => {
+    if (!picked) return;
+    setProofError(null);
+    if (picked.size > MAX_UPLOAD_BYTES) {
+      setProofError('ไฟล์มีขนาดใหญ่เกินไป (สูงสุด 10 MB)');
+      return;
+    }
+    setProofBusy(true);
+    try {
+      await api.deliveryRequests.attachPaymentProof(round.id, picked);
+      refresh();
+    } catch (e) {
+      setProofError(e?.message || 'อัปโหลดไม่สำเร็จ');
+    } finally {
+      setProofBusy(false);
+    }
+  };
+
   const confirm = useMutation({
     mutationFn: () => api.deliveryRequests.confirmInvoice(round.id, {
-      invoiceNumber: number.trim(), invoiceDate: date, total: Number(amountOf(total)),
+      invoiceNumber: number.trim(), invoiceDate: date, total: Number(amountOf(total)), ...(paymentState ? { paymentState } : {}),
     }),
     onSuccess: () => { setConfirmOpen(false); refresh(); },
     onError: (e) => {
@@ -146,7 +170,9 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
     },
   });
 
-  const problem = !file ? 'แนบไฟล์ใบกำกับภาษีก่อน' : invoiceFormProblem({ number, date, total });
+  // A confirm during a proof upload would unmount this step and swallow the upload's error.
+  const problem = proofBusy ? 'กำลังอัปโหลดหลักฐานการรับเงิน รอสักครู่'
+    : !file ? 'แนบไฟล์ใบกำกับภาษีก่อน' : invoiceFormProblem({ number, date, total });
   const fieldClass = 'min-h-12 w-full rounded-md border border-border-input bg-surface px-3 text-base';
 
   return (
@@ -200,6 +226,31 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
               <span>ยอดรวม <span className="font-normal text-text-muted">รวม VAT</span>{invoiceable != null ? <span className="font-normal text-text-muted" data-testid="invoiceable-hint"> · ออกใบกำกับได้อีก {formatMoney(invoiceable)}</span> : null}</span>
               <input className={`${fieldClass} text-right font-bold tabular-nums`} value={total} inputMode="decimal" autoComplete="off" data-testid="invoice-total" onChange={(e) => setTotal(e.target.value)} />
             </label>
+          </div>
+          <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-4" data-testid="payment-state-box">
+            <label className="flex flex-col gap-1 text-sm font-bold text-text-secondary">
+              การรับเงิน <span className="font-normal text-text-muted">บันทึกไว้เฉยๆ ไม่บังคับ และไม่ใช่ใบเสร็จ</span>
+              <select className={fieldClass} value={paymentState} data-testid="payment-state" onChange={(e) => setPaymentState(e.target.value)}>
+                <option value="">ไม่ระบุ</option>
+                {PAYMENT_STATES.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
+              </select>
+            </label>
+            {paymentState === 'PAID' ? (
+              <>
+                {proof ? (
+                  <a href={api.attachments.fileUrl(proof.attachmentId)} target="_blank" rel="noreferrer" className="flex min-h-12 items-center gap-2 text-text no-underline" data-testid="payment-proof-file">
+                    <Icon name="fileText" size={18} /><b className="truncate text-sm">{proof.fileName}</b>
+                  </a>
+                ) : <p role="status" className="m-0 text-sm text-text-muted" data-testid="payment-proof-hint">แนบหลักฐานการรับเงินด้วยจะดี (ไม่บังคับ)</p>}
+                <Button type="button" variant="secondary" className="min-h-12 w-full gap-2" disabled={proofBusy} data-testid="payment-proof-attach" onClick={() => proofRef.current?.click()}>
+                  <Icon name="paperclip" size={18} />
+                  {proofBusy ? 'กำลังอัปโหลด…' : proof ? 'เปลี่ยนหลักฐานการรับเงิน' : 'แนบหลักฐานการรับเงิน'}
+                </Button>
+                <input ref={proofRef} type="file" accept="application/pdf,image/*" className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="payment-proof-input"
+                  onChange={(e) => { uploadProof(e.target.files?.[0]); e.target.value = ''; }} />
+                {proofError ? <p role="alert" className="m-0 text-sm text-danger">{proofError}</p> : null}
+              </>
+            ) : null}
           </div>
           <p className="m-0 px-1 text-sm text-text-muted">เมื่อยืนยัน ยอดนี้ถูกบันทึกเป็นเงินที่รับแล้วของรอบส่งนี้ และคลังจะได้รับแจ้งว่าส่งของได้</p>
         </>

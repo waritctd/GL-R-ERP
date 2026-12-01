@@ -21,6 +21,8 @@ export function VoidInvoiceSheet({ round, ticketId, onClose }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketPayments(ticketId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.invoiceQueue() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.issuedInvoices() });
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
       onClose();
     },

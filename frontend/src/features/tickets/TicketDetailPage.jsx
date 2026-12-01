@@ -1031,7 +1031,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     // Dual-track (ข้อ 13)
     confirmCustomer:    hasAction('CONFIRM_CUSTOMER') && st === 'quotation_issued' && ps == null && isSales, // not at CUSTOMER_CONFIRMED: a re-confirm moves nothing and would hide สร้างใบแจ้งยอดเงินรับมัดจำ (2026-10-28)
     confirmFinalPayment:hasAction('FINAL_PAYMENT') && st === 'quotation_issued' && isMoneyRecorder,
-    downloadRemainingInvoice: isRemainingInvoiceReady({ status: st, fulfillmentStatus: fs }) && isSales,
+    downloadRemainingInvoice: isRemainingInvoiceReady({ status: st, fulfillmentStatus: fs }, documentChain) && isSales,
   };
 
   // No tab is per-instance gated: `tabItems`/`activeTab` are role-level only and used directly. The attachments
@@ -1168,7 +1168,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // treated like an unknown route (no route choice; ⋯ still offers its outcome).
   // (Read once is enough: a failed refetch keeps the rows it read.)
   const offRouteParties = dealQuotationsQuery.data !== undefined ? offRoutePartiesFor(stageCatalog, summary.entryChannel) : null;
-  const workState = resolveWorkState(user, summary, pricingRequests, { reviseTarget, offRouteParties, quotationByRequest, depositNotice, remainingInvoice, importRequests, items, procurementSource });
+  const workState = resolveWorkState(user, summary, pricingRequests, { reviseTarget, offRouteParties, quotationByRequest, depositNotice, remainingInvoice, chain: documentChain, importRequests, items, procurementSource });
   // At the owner/buyer quote stages revise is an ADDITIONAL action (header "⋯" menu), never a
   // replacement for the primary บันทึกผลใบเสนอราคา: the client may simply accept the original.
   // The summary serves only the newest live direct quotation; an APPROVED one beside a newer owner/buyer
@@ -1178,7 +1178,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       .reduce((newest, q) => (newest == null || q.id > newest.id ? q : newest), null)
     : null;
   const secondaryActions = secondaryWorkActions(user, summary, pricingRequests, {
-    reviseTarget, offRouteParties, quotationByRequest, depositNotice, remainingInvoice, importRequests, items, procurementSource,
+    reviseTarget, offRouteParties, quotationByRequest, depositNotice, remainingInvoice, chain: documentChain, importRequests, items, procurementSource,
     approvedDirect: approvedDirect && { id: approvedDirect.id, number: approvedDirect.number }, primary: workState.action,
   });
   const outcomeSecondary = secondaryActions.find((action) => action.key === 'record_quotation_outcome') ?? null;
@@ -1814,6 +1814,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         ticketId={ticketId}
         user={user}
         summary={summary}
+        chain={documentChain}
         sections={sections}
         canViewPricingRequests={canViewPricingRequests}
         canViewDocumentsTab={canViewDocumentsTab}
@@ -2209,6 +2210,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               ticketId={ticketId}
               user={user}
               summary={summary}
+              chain={documentChain}
               sections={sections}
               canViewPricingRequests={canViewPricingRequests}
               canViewDocumentsTab={canViewDocumentsTab}
