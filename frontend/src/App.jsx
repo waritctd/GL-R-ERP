@@ -331,6 +331,7 @@ export function App() {
                 <HrOverview
                   employees={employees}
                   dashboardSummary={dashboardSummary}
+                  profileRequests={profileRequests}
                 />
               ) : user.role === 'sales_manager' && SALES_ENABLED ? (
                 <ManagerOverview user={user} employee={currentEmployee} dashboardSummary={dashboardSummary} showToast={showToast} />
