@@ -208,9 +208,12 @@ describe('QuotationEditorPage — the document chain card', () => {
       .mockResolvedValue({ depositNotices: [draftNotice] });
     api.depositNotices.createDraft.mockResolvedValue({ depositNotice: draftNotice });
     api.depositNotices.issue.mockResolvedValue({ depositNotice: { ...draftNotice, status: 'ISSUED', docNumber: 'GLRD69005' } });
+    // the deal also holds an accepted pricing request: this direct quotation is still the source (#82 / review)
+    api.pricingRequests.listForTicket.mockResolvedValue({ items: [{ id: 7, status: 'QUOTATION_ACCEPTED' }] });
     renderPage();
     fireEvent.click((await card()).getByRole('button', { name: 'สร้างใบแจ้งยอดเงินรับมัดจำ' }));
     await waitFor(() => expect(api.depositNotices.createDraft).toHaveBeenCalledWith(18, {}, { quotationId: 5 }));
+    expect(api.pricingRequests.createDepositNoticeFromQuotation).not.toHaveBeenCalled();
     const dialog = within(await screen.findByTestId('quotation-chain-deposit-dialog'));
     expect(await dialog.findByText(/มัดจำ 30% · 3,210\.00 บาท รวม VAT/)).toBeTruthy();
     const warning = dialog.getByTestId('deposit-issue-warning');

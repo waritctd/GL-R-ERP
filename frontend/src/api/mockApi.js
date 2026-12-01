@@ -18426,6 +18426,28 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail('ไม่พบลูกค้าที่เลือก', 400);
       }
       applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
+      // DepositNoticeService#update re-point: a reference naming another quotation of this deal brings that
+      // quotation's lines, % and customer (never the reference alone); one it cannot bill from is refused.
+      const repointTo = payload.reference && payload.reference !== doc.reference
+        ? mockDealQuotations.find((q) => q.ticketId === doc.ticketId && q.number === payload.reference) : null;
+      if (repointTo) {
+        const billable = mockApprovedQuotationsOf(doc.ticketId).find((q) => q.id === repointTo.id);
+        if (!billable) fail('เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของดีลนี้', 409);
+        if (billable.depositBlockedReason) fail(billable.depositBlockedReason, 409);
+        Object.assign(doc, {
+          items: mockDepositNoticeItemsFromDealQuotation(repointTo),
+          depositPercent: (repointTo.depositPercent ?? MOCK_DEFAULT_DEPOSIT_PERCENT) / 100,
+          customerName: repointTo.customerName ?? doc.customerName,
+          customerTaxId: repointTo.customerTaxId ?? doc.customerTaxId,
+          customerAddress: repointTo.customerAddress ?? doc.customerAddress,
+          reference: repointTo.number,
+          notes: payload.notes ?? doc.notes,
+          updatedAt: new Date(Math.max(Date.now(), (Date.parse(doc.updatedAt) || 0) + 1)).toISOString(),
+        });
+        mockApplyIssueNames(doc, payload, ticketForName);
+        Object.assign(doc, buildMockDoc(doc));
+        return delay({ depositNotice: structuredClone(doc) });
+      }
       Object.assign(doc, {
         customerName:    payload.customerName    ?? doc.customerName,
         customerTaxId:   payload.customerTaxId   ?? doc.customerTaxId,
