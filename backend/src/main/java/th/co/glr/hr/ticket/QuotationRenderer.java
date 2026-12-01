@@ -33,6 +33,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import th.co.glr.hr.common.LibreOfficePdfConverter;
+import th.co.glr.hr.common.PdfPages;
 import th.co.glr.hr.common.SizeUnit;
 import th.co.glr.hr.common.sheet.FontResolver;
 import th.co.glr.hr.common.sheet.LibreOfficeMetrics;
@@ -675,7 +676,7 @@ public class QuotationRenderer {
         try (PDDocument base = Loader.loadPDF(basePdf);
              PDDocument extra = Loader.loadPDF(extraPdf)) {
             for (int i = 0; i < extra.getNumberOfPages(); i++) {
-                base.importPage(extra.getPage(i));
+                PdfPages.importPage(base, extra.getPage(i));
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             base.save(out);

@@ -16,12 +16,5 @@
     "     a fix that exists is always preferred over an exception. See LEGACY note in",
     "     docs/agent-handoffs/114_fix-frontend-audit-advisories.md."
   ],
-  "allow": [
-    {
-      "id": "GHSA-fc5q-39xc-vjpf",
-      "package": "picomatch",
-      "reason": "Dev-only, build and test time only. picomatch 4.0.7 arrives through vite, vitest, tinyglobby and fdir, all devDependencies; `npm audit --omit=dev` reports 0 vulnerabilities, so it is never bundled into the app. It only matches glob patterns written in our own vite/vitest config and our own repo file paths, and src/ has no import.meta.glob. No user or network input supplies a pattern, so the repeated-extglob ReDoS has no attacker-controlled pattern to run. There is no forward fix: the advisory covers picomatch <=4.0.7 and 4.0.7 is the latest release. npm audit's only suggestion is a major downgrade to vite 6.2.7 / vitest 3.1.4 / @vitejs/plugin-react 5.2.0. Drop this entry once a patched picomatch is published and `npm audit fix` picks it up.",
-      "reviewBy": "2026-12-31"
-    }
-  ]
+  "allow": []
 }
