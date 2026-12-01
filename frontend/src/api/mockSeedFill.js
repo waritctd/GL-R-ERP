@@ -369,18 +369,30 @@ export function seedMockFill(ctx) {
     [31, 5, [['SUBMITTED', 3, 3, 'จัดเรียงสินค้าเข้าคลังหลังรถนำเข้ามาถึง'], ['APPROVED', 14, 3, 'ขนย้ายสินค้าขึ้นรถส่งลูกค้าช่วงเย็น'], ['MANAGER_APPROVED', 26, 2, 'ตรวจนับสต็อกก่อนปิดเดือน']]],
     [33, 5, [['SUBMITTED', 4, 2, 'ตรวจคุณภาพกระเบื้องล็อตใหม่หลังเลิกงาน'], ['APPROVED', 19, 2, 'ตรวจสินค้าเคลมก่อนส่งกลับโรงงาน'], ['APPROVED', 40, 3, 'ตรวจรับสินค้าจากโรงงานนอกเวลา']]],
   ];
+  // Rows inside the CURRENT calendar month, whatever today is (the page opens on the 1st to the end of this month): the 1st,
+  // the day before today, today and two planned days later this month (clamped to month end). Only dates already past can be decided.
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const monthEnd = addDaysIso(`${addDaysIso(monthStart, 32).slice(0, 7)}-01`, -1);
+  const clampMonth = (day) => (day > monthEnd ? monthEnd : day);
+  const monthRows = (mgr) => [
+    [monthStart < today ? 'APPROVED' : 'SUBMITTED', 0, 2, 'ประชุมทีมนอกเวลาเตรียมงานต้นเดือน', monthStart],
+    [addDaysIso(today, -1) >= monthStart ? (mgr ? 'MANAGER_APPROVED' : 'REJECTED') : 'SUBMITTED', 0, 2, 'ติดตามงานลูกค้าหลังเลิกงาน', addDaysIso(today, -1) >= monthStart ? addDaysIso(today, -1) : today],
+    ['SUBMITTED', 0, 2, 'เตรียมเอกสารส่งมอบงานวันนี้', today],
+    ['SUBMITTED', 0, 3, 'เตรียมงานแสดงสินค้าและส่งมอบตัวอย่างล่วงหน้า', clampMonth(addDaysIso(today, 5))],
+    ['SUBMITTED', 0, 2, 'นัดลูกค้าที่ไซต์งานนอกเวลา', clampMonth(addDaysIso(today, 10))],
+  ];
   otPlan.forEach(([index, managerIndex, rows]) => {
     const e = emp(index);
     const mgr = managerIndex == null ? null : emp(managerIndex);
-    rows.forEach(([status, ago, hours, reason]) => {
-      const day = weekdayOnOrBefore(t(-ago));
+    rows.concat(monthRows(mgr)).forEach(([status, ago, hours, reason, date]) => {
+      const day = date ?? weekdayOnOrBefore(t(-ago));
       const minutes = hours * 60;
       const done = ['APPROVED'].includes(status);
       const managed = ['MANAGER_APPROVED', 'APPROVED'].includes(status) && mgr;
       db.overtimeRequests.push(overtime({
         id: otId++, employeeId: e.id, workDate: day, plannedStartAt: stamp(day, '18:00:00'), plannedEndAt: stamp(day, `${String(18 + hours).padStart(2, '0')}:00:00`),
         plannedMinutes: minutes, actualMinutes: done ? minutes + 5 : null, payableMinutes: done ? Math.round((minutes + 5) * 1.5) : null, dayType: 'WORKDAY',
-        reason, status, requestedById: e.id, requestedByName: e.nameTh, requestedAt: stamp(day, '17:40:00'),
+        reason, status, requestedById: e.id, requestedByName: e.nameTh, requestedAt: stamp(day < today ? day : today, '08:30:00'),
         ...(managed ? { managerApprovedBy: mgr.id, managerApprovedByName: mgr.nameTh, managerApprovedAt: stamp(addDaysIso(day, 1)) } : {}),
         ...(done ? { ceoApprovedBy: ceoEmp.id, ceoApprovedByName: ceoEmp.nameTh, ceoApprovedAt: stamp(addDaysIso(day, 2)) } : {}),
         ...(status === 'REJECTED' ? { reviewedById: ceoEmp.id, reviewedByName: ceoEmp.nameTh, reviewedAt: stamp(addDaysIso(day, 2)), reviewerNote: 'ไม่อนุมัติ งานนี้ทำในเวลาทำงานปกติได้' } : {}),
@@ -398,12 +410,12 @@ export function seedMockFill(ctx) {
   const salesRep = emp(30);
   db.specialMoneyRequests.push(
     welfare({
-      id: welfareId++, employeeId: salesRep.id, requestType: 'MEDICAL', eventDate: t(-1), receiptDate: t(-1), quantity: 1, requestedAmount: 1500,
+      id: welfareId++, employeeId: salesRep.id, requestType: 'MEDICAL', eventDate: monthStart, receiptDate: monthStart, quantity: 1, requestedAmount: 1500,
       payrollBucket: 'NON_TAXABLE', reason: 'ค่ารักษาพยาบาลตรวจสุขภาพประจำปี', status: 'SUBMITTED', requestedById: salesRep.id, requestedAt: stamp(t(-10)),
     }),
     welfare({
-      id: welfareId++, employeeId: salesRep.id, requestType: 'TRAVEL_PER_DIEM', eventDate: t(-1), eventEndDate: t(0), quantity: 2, requestedAmount: 800,
-      approvedAmount: 800, payrollBucket: 'PER_DIEM', reason: 'เดินทางพบลูกค้าโครงการต่างจังหวัด',
+      id: welfareId++, employeeId: salesRep.id, requestType: 'TRAVEL_PER_DIEM', eventDate: monthStart, eventEndDate: monthStart, quantity: 1, requestedAmount: 400,
+      approvedAmount: 400, payrollBucket: 'PER_DIEM', reason: 'เดินทางพบลูกค้าโครงการต่างจังหวัด',
       detail: { destination: 'DOMESTIC', province: 'เชียงใหม่', role: 'sales' }, status: 'APPROVED', payrollMonth: `${addDaysIso(today, 31).slice(0, 7)}-01`,
       requestedById: salesRep.id, requestedAt: stamp(t(-26)), managerApprovedBy: ceoEmp.id, managerApprovedAt: stamp(t(-25)),
       ceoApprovedBy: ceoEmp.id, ceoApprovedAt: stamp(t(-24)), reviewedById: ceoEmp.id, reviewedAt: stamp(t(-24)),
