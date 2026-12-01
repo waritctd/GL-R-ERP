@@ -56,8 +56,8 @@ function ChainMark({ stage }) {
 // `฿99,999,999.99`, สถานะ fits อนุมัติแล้ว. Customer / project and the document column are free text and wrap.
 // Board QD1: เลขที่ / ลูกค้า·โครงการ / ยอดรวม / สถานะ / เอกสารต่อจากใบเสนอราคานี้ / actions. The roles that read other people's
 // quotations (managers, CEO, account, import) get a พนักงานขาย column in front of ยอดรวม.
-const LIST_TABLE_GRID = 'grid-cols-[minmax(7rem,.9fr)_minmax(0,1.9fr)_minmax(8.25rem,.9fr)_minmax(5.5rem,.7fr)_minmax(0,2.2fr)_minmax(13rem,1.3fr)]';
-const LIST_TABLE_GRID_REP = 'grid-cols-[minmax(7rem,.9fr)_minmax(0,1.9fr)_minmax(0,1.1fr)_minmax(8.25rem,.9fr)_minmax(5.5rem,.7fr)_minmax(0,2.2fr)_minmax(13rem,1.3fr)]';
+const LIST_TABLE_GRID = 'grid-cols-[minmax(7rem,.9fr)_minmax(0,1.9fr)_minmax(8.25rem,.9fr)_minmax(5.5rem,.7fr)_minmax(6.5rem,.7fr)_minmax(0,2fr)_minmax(13rem,1.3fr)]';
+const LIST_TABLE_GRID_REP = 'grid-cols-[minmax(7rem,.9fr)_minmax(0,1.9fr)_minmax(0,1.1fr)_minmax(8.25rem,.9fr)_minmax(5.5rem,.7fr)_minmax(6.5rem,.7fr)_minmax(0,2fr)_minmax(13rem,1.3fr)]';
 
 // The tab set is DEAL_QUOTATION_STATUS_TABS (quotationMeta.js). ร่าง and ถูกแทนที่ are deliberately
 // NOT tabs: a plain untouched draft is the rep's own working copy and a superseded document is
@@ -131,6 +131,15 @@ function approvedDateLabel(approvedAt) {
   const date = new Date(approvedAt);
   if (Number.isNaN(date.getTime())) return null;
   return formatThaiDate(`${bangkokTodayIso(date)}T12:00:00`);
+}
+
+function ApprovedDate({ row, className }) {
+  const label = approvedDateLabel(row.approvedAt);
+  return (
+    <span className={cn(className, !label && 'text-text-muted')} data-testid="quotation-approved-date" title={label ? undefined : 'ยังไม่อนุมัติ'}>
+      {label ?? '—'}
+    </span>
+  );
 }
 
 /** The phone card's date line (boards Q01, Q04): the approval, else when it was sent for approval, else the last edit. */
@@ -523,6 +532,21 @@ const makeColumns = (searchTotals, { seesRep = false, buyerOf = () => null } = {
         </span>
       );
     },
+  },
+  {
+    // Sales asked for the approval date here, not the document date (2026-11-16). A row nobody has approved
+    // shows a dash; its document date is still on the quotation itself. The ช่วงเวลา filter is unchanged and
+    // still reads the document date.
+    key: 'approvedAt',
+    header: 'วันที่อนุมัติ',
+    sortable: true,
+    // The approval instant itself, not the printed day: two approvals on one day keep their real order, and an
+    // unapproved row (no instant) is the lowest, so those rows sit together at one end.
+    sortAccessor: (row) => {
+      const time = row.approvedAt ? Date.parse(row.approvedAt) : Number.NaN;
+      return Number.isNaN(time) ? null : time;
+    },
+    render: (row) => (row.isGroup ? null : <ApprovedDate row={row} className="text-xs" />),
   },
   { key: 'documents', header: 'เอกสารต่อจากใบเสนอราคานี้', render: (row) => (row.isGroup ? null : <QuotationDocuments row={row} />) },
   { key: 'actions', header: '', align: 'right', render: (row) => (row.isGroup ? null : <QuotationActions row={row} />) },

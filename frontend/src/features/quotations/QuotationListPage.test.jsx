@@ -435,6 +435,15 @@ describe('QuotationListPage — flat list by number (sales request 2026-11-16)',
     expect(bodyRows(container)[0].textContent).toContain('QT-2026-0119-2');
   });
 
+  it('the date column is the approval date in Bangkok time; an unapproved row shows a dash, not its document date', async () => {
+    renderListPage(salesManagerUser);
+    const approved = (await screen.findByText('QT-2026-0119-2')).closest('tr');
+    expect(within(approved).getByTestId('quotation-approved-date').textContent).toBe('16 พ.ย. 2569');
+    const draft = screen.getByText('QT-2026-0141-3').closest('tr');
+    expect(within(draft).getByTestId('quotation-approved-date').textContent).toBe('—');
+    expect(draft.textContent).not.toContain('13 พ.ย. 2569');
+  });
+
   it('the phone card dates a quotation by its approval in Bangkok time, else when it was sent or last edited', () => {
     // 18:30 UTC on the 15th is already the 16th in Bangkok
     expect(quotationDateLine({ docStatus: 'APPROVED', approvedAt: '2026-11-15T18:30:00Z' })).toBe('อนุมัติ 16 พ.ย. 2569');
