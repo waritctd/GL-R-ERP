@@ -93,7 +93,10 @@ describe('EmployeeSelfService — self-service landing', () => {
 
   it('desktop counts every pending request, not only the 8 rows it lists', async () => {
     desktop.value = true;
-    setupMocks({});
+    // A direct report's leave comes back from the same endpoint and must not count as "mine".
+    setupMocks({
+      leaveRequests: [{ id: 1, employeeId: 99, leaveTypeCode: 'SICK', startDate: '2026-07-10', status: 'SUBMITTED' }],
+    });
     renderSelfService({
       profileRequests: Array.from({ length: 9 }, (_, index) => (
         { id: index, fieldLabel: 'อีเมล', status: 'pending', requestedAt: '2026-07-08' }

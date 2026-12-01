@@ -8,18 +8,9 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { Avatar } from '../../components/common/Avatar.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel, StatGrid } from '../../components/common/Layout.jsx';
-import { DataTable } from '../../components/common/DataTable.jsx';
-import { UpcomingHolidays } from '../../components/common/UpcomingHolidays.jsx';
 import { useIsDesktop } from '../../hooks/useIsMobile.js';
-import {
-  Figure,
-  HOME_COLUMNS,
-  LeaveBalanceFigure,
-  NextHolidayFigure,
-  RAIL_ACTION,
-  STAT_STRIP,
-  holidayWindow,
-} from './dashboardParts.jsx';
+import { EmployeeSelfService } from './EmployeeSelfService.jsx';
+import { DESK_BUTTON } from './EmployeeDeskHome.jsx';
 import { cn } from '../../utils/cn.js';
 import { formatShortDate, greetingName, requestStatus } from '../../utils/format.js';
 import { hasPermission, canAccessPath } from '../../app/permissions.js';
@@ -156,19 +147,6 @@ function actionQueueItems(mode, summary, { navigate, access }) {
   ];
   return items.filter((item) => item.actionable);
 }
-
-const PROFILE_REQUEST_COLUMNS = [
-  { key: 'title', header: 'คำขอ', render: (request) => <strong>ขอแก้ไข{request.fieldLabel}</strong> },
-  { key: 'date', header: 'วันที่', render: (request) => formatShortDate(request.requestedAt) },
-  {
-    key: 'status',
-    header: 'สถานะ',
-    render: (request) => {
-      const status = requestStatus(request.status);
-      return <StatusBadge tone={status.tone}>{status.label}</StatusBadge>;
-    },
-  },
-];
 
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -309,54 +287,22 @@ export function EmployeeDashboard({ user, employee, profileRequests = [], dashbo
     </Panel>
   ) : null;
 
-  if (isDesktop && mode === 'employee') {
-    const todayStatus = dashboardSummary?.attendance?.todayStatus;
-    const holidays = holidayWindow();
+  // Warehouse/QC on desktop get the same home as every other employee, plus their own payslip button and panels.
+  if (isDesktop && mode === 'employee' && user.employeeId) {
     return (
-      <PageStack>
-        {header}
-        <dl className={cn(STAT_STRIP, '!grid-cols-3')}>
-          <Figure
-            label="สถานะวันนี้"
-            value={attendanceStatus(todayStatus)}
-            caption={(
-              <Button type="button" variant="text" size="sm" className="!min-h-0 !text-xs" onClick={() => navigate('/attendance')}>
-                เวลาทำงานวันนี้
-              </Button>
-            )}
-          />
-          <LeaveBalanceFigure employeeId={user?.employeeId} />
-          <NextHolidayFigure />
-        </dl>
-        <div className={HOME_COLUMNS}>
-          <Panel
-            flush
-            title="คำขอล่าสุดของฉัน"
-            actions={canViewRequestsFeed ? (
-              <Button type="button" variant="text" onClick={() => navigate(requestsFeedPath)}>ดูทั้งหมด</Button>
-            ) : null}
-          >
-            <DataTable
-              columns={PROFILE_REQUEST_COLUMNS}
-              rows={profileRequests.slice(0, 5)}
-              getRowKey={(request) => request.id}
-              gridClassName="grid-cols-[minmax(0,1fr)_7rem_8rem]"
-              panelClassName="!border-0 !rounded-none"
-              caption="คำขอล่าสุดของฉัน"
-              showPagination={false}
-              emptyState={{ title: 'ยังไม่มีคำขอล่าสุด' }}
-            />
-          </Panel>
-          <div className="grid min-w-0 gap-[18px]">
-            <div className={RAIL_ACTION}>
-              <TaxAllowanceActionRow summary={taxAllowanceSummary} />
-            </div>
-            {pendingPanel}
-            {identityCard}
-            <UpcomingHolidays from={holidays.from} to={holidays.to} limit={4} />
-          </div>
-        </div>
-      </PageStack>
+      <EmployeeSelfService
+        user={user}
+        employee={employee}
+        profileRequests={profileRequests}
+        taxAllowanceSummary={taxAllowanceSummary}
+        desktopActions={(
+          <button type="button" className={DESK_BUTTON} onClick={downloadMyPayslip} disabled={!latestPayrollPeriodId || ownPayslipMutation.isPending}>
+            <Icon name="fileText" size={16} />
+            My payslip
+          </button>
+        )}
+        desktopRail={<>{pendingPanel}{identityCard}</>}
+      />
     );
   }
 
