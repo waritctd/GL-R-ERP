@@ -13,6 +13,8 @@ import { FilterRow, PageStack } from '../../components/common/Layout.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { TaxAllowanceReviewPhone } from './TaxAllowanceReviewPhone.jsx';
 import { WorklistFilters } from '../../components/common/WorklistFilters.jsx';
 import { formatMoney, formatShortDate } from '../../utils/format.js';
 import { TaxAllowanceBreakdown } from './TaxAllowanceBreakdown.jsx';
@@ -129,6 +131,7 @@ function OnBehalfModal({ row, caps, onClose, onSubmit, submitting }) {
  * (`TaxAllowanceBreakdown`) surfaces rather than the summary badge (no 9th column).
  */
 export function TaxAllowanceReviewPage({ user, showToast }) {
+  const isPhone = useIsMobile();
   const queryClient = useQueryClient();
   // `?q=` deep-links here from PayrollPage's per-employee drill-down; there is no employeeId filter
   // on GET /declarations to route-param instead, so this reuses the table's own search box.
@@ -306,6 +309,43 @@ export function TaxAllowanceReviewPage({ user, showToast }) {
     onError: (error) => showToast?.('error', error.message || 'ยื่นแทนพนักงานไม่สำเร็จ'),
   });
 
+  /** The decisions HR can take on one row, shared by the table menu and the phone list. */
+  function rowActionItems(row) {
+        const status = row.statusInfo.key;
+        const items = [];
+        if (status === 'PENDING') {
+          items.push({ key: 'approve', label: 'อนุมัติ', icon: 'check', onSelect: () => setApproveTarget(row) });
+          items.push({ key: 'reject', label: 'ปฏิเสธ', icon: 'close', tone: 'danger', onSelect: () => setRejectTarget(row) });
+        }
+        if (status === 'APPROVED_UNAPPLIED') {
+          items.push({ key: 'apply', label: 'ใช้กับเงินเดือน', icon: 'badgeDollar', onSelect: () => setApplyTarget(row) });
+        }
+        if (status === 'EXPIRED') {
+          items.push({ key: 'reverify', label: 'ยืนยันใหม่', icon: 'refresh', onSelect: () => setReverifyTarget(row) });
+        }
+        // "ยื่นแทนพนักงาน" is a CREATE verb (a new, HR-authored, auto-approved declaration), not a
+        // review verb, so it is offered only for statuses where creating a fresh one makes sense
+        // (OverflowMenu has no separator/group concept to set it apart):
+        //  - NONE: the only path in for staff who never log in (decision #9) — always offered.
+        //  - REJECTED / EXPIRED: that submission is already settled (a final HR decision) or lapsed
+        //    (inert) — refiling starts fresh, it does not discard anything live. Always offered.
+        //  - APPROVED_UNAPPLIED: HR's own prior approval, not an unreviewed employee claim, and the
+        //    only way to correct it before it reaches payroll (there is no "unapprove"). The modal
+        //    pre-fills the existing values, so nothing is silently blind-overwritten. Kept.
+        //  - PENDING: dropped. The backend (TaxAllowanceDeclarationService#createOnBehalf) clears
+        //    the way by unconditionally WITHDRAWING any pending row first — so next to อนุมัติ/
+        //    ปฏิเสธ, the two actions that actually decide THIS submission, "ยื่นแทนพนักงาน" would
+        //    silently discard an employee's own live, awaiting-review submission with no recorded
+        //    reason. HR wanting to override a pending submission should reject it (which requires a
+        //    reason) and refile from REJECTED, not skip past review.
+        //  - APPLIED: dropped — the declaration is already in effect, so filing a new one is not a
+        //    next step at all (the clear case: this status now shows no menu, nothing to do here).
+        if (status !== 'PENDING' && status !== 'APPLIED') {
+          items.push({ key: 'onBehalf', label: 'ยื่นแทนพนักงาน', icon: 'userPlus', onSelect: () => setOnBehalfTarget(row) });
+        }
+    return items;
+  }
+
   const columns = [
     {
       key: 'expand',
@@ -397,44 +437,89 @@ export function TaxAllowanceReviewPage({ user, showToast }) {
     {
       key: 'actions',
       header: 'การดำเนินการ',
-      render: (row) => {
-        if (!canReview) return null;
-        const status = row.statusInfo.key;
-        const items = [];
-        if (status === 'PENDING') {
-          items.push({ key: 'approve', label: 'อนุมัติ', icon: 'check', onSelect: () => setApproveTarget(row) });
-          items.push({ key: 'reject', label: 'ปฏิเสธ', icon: 'close', tone: 'danger', onSelect: () => setRejectTarget(row) });
-        }
-        if (status === 'APPROVED_UNAPPLIED') {
-          items.push({ key: 'apply', label: 'ใช้กับเงินเดือน', icon: 'badgeDollar', onSelect: () => setApplyTarget(row) });
-        }
-        if (status === 'EXPIRED') {
-          items.push({ key: 'reverify', label: 'ยืนยันใหม่', icon: 'refresh', onSelect: () => setReverifyTarget(row) });
-        }
-        // "ยื่นแทนพนักงาน" is a CREATE verb (a new, HR-authored, auto-approved declaration), not a
-        // review verb, so it is offered only for statuses where creating a fresh one makes sense
-        // (OverflowMenu has no separator/group concept to set it apart):
-        //  - NONE: the only path in for staff who never log in (decision #9) — always offered.
-        //  - REJECTED / EXPIRED: that submission is already settled (a final HR decision) or lapsed
-        //    (inert) — refiling starts fresh, it does not discard anything live. Always offered.
-        //  - APPROVED_UNAPPLIED: HR's own prior approval, not an unreviewed employee claim, and the
-        //    only way to correct it before it reaches payroll (there is no "unapprove"). The modal
-        //    pre-fills the existing values, so nothing is silently blind-overwritten. Kept.
-        //  - PENDING: dropped. The backend (TaxAllowanceDeclarationService#createOnBehalf) clears
-        //    the way by unconditionally WITHDRAWING any pending row first — so next to อนุมัติ/
-        //    ปฏิเสธ, the two actions that actually decide THIS submission, "ยื่นแทนพนักงาน" would
-        //    silently discard an employee's own live, awaiting-review submission with no recorded
-        //    reason. HR wanting to override a pending submission should reject it (which requires a
-        //    reason) and refile from REJECTED, not skip past review.
-        //  - APPLIED: dropped — the declaration is already in effect, so filing a new one is not a
-        //    next step at all (the clear case: this status now shows no menu, nothing to do here).
-        if (status !== 'PENDING' && status !== 'APPLIED') {
-          items.push({ key: 'onBehalf', label: 'ยื่นแทนพนักงาน', icon: 'userPlus', onSelect: () => setOnBehalfTarget(row) });
-        }
-        return <OverflowMenu items={items} label={`การดำเนินการสำหรับ ${row.employeeName}`} />;
-      },
+      render: (row) => (canReview ? <OverflowMenu items={rowActionItems(row)} label={`การดำเนินการสำหรับ ${row.employeeName}`} /> : null),
     },
   ];
+
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={!!approveTarget}
+        title="อนุมัติแบบแจ้ง"
+        message={approveTarget
+          ? `อนุมัติแบบแจ้งของ ${approveTarget.employeeName} ยอดค่าลดหย่อนที่ประกาศ ${formatMoney(declaredAllowanceTotal(approveTarget.declaration))}`
+            + ` — จะมีผลกับการหักภาษี ณ ที่จ่ายตลอดปีภาษี ${approveTarget.declaration?.taxYear} ทันที`
+          : ''}
+        busy={approveMutation.isPending}
+        onConfirm={() => approveMutation.mutate({ id: approveTarget.declaration.declarationId })}
+        onCancel={() => setApproveTarget(null)}
+      />
+      <ConfirmDialog
+        open={!!rejectTarget}
+        title="ปฏิเสธแบบแจ้ง"
+        message={rejectTarget ? `ปฏิเสธแบบแจ้งของ ${rejectTarget.employeeName}` : ''}
+        tone="danger"
+        confirmLabel="ปฏิเสธ"
+        requireReason
+        reasonLabel="เหตุผลที่ปฏิเสธ"
+        busy={rejectMutation.isPending}
+        onConfirm={(reason) => rejectMutation.mutate({ id: rejectTarget.declaration.declarationId, reviewerNote: reason })}
+        onCancel={() => setRejectTarget(null)}
+      />
+      <ConfirmDialog
+        open={!!reverifyTarget}
+        title="ยืนยันแบบแจ้งใหม่"
+        message={reverifyTarget ? `ยืนยันแบบแจ้งของ ${reverifyTarget.employeeName} ใหม่ (ต่ออายุอีก 1 ปี)` : ''}
+        busy={reverifyMutation.isPending}
+        onConfirm={() => reverifyMutation.mutate(reverifyTarget.declaration.declarationId)}
+        onCancel={() => setReverifyTarget(null)}
+      />
+      {applyTarget ? (
+        <ApplyDialog
+          row={applyTarget}
+          busy={applyMutation.isPending}
+          onClose={() => setApplyTarget(null)}
+          onConfirm={() => applyMutation.mutate({ id: applyTarget.declaration.declarationId })}
+        />
+      ) : null}
+      {onBehalfTarget ? (
+        <OnBehalfModal
+          row={onBehalfTarget}
+          caps={caps}
+          submitting={onBehalfMutation.isPending}
+          onClose={() => setOnBehalfTarget(null)}
+          onSubmit={(employeeId, values) => onBehalfMutation.mutate({ employeeId, values })}
+        />
+      ) : null}
+    </>
+  );
+
+  if (isPhone) {
+    return (
+      <>
+        <TaxAllowanceReviewPhone
+          rows={filteredRows}
+          allCount={rows.length}
+          chips={visibleStatusChips}
+          statusFilter={statusFilter}
+          onStatus={(key) => updateParams({ status: key })}
+          pendingCount={rows.filter((row) => row.statusInfo.key === 'PENDING').length}
+          taxYear={taxYear}
+          yearOptions={yearOptions}
+          onYear={(year) => updateParams({ year })}
+          search={search}
+          onSearch={(value) => updateParams({ q: value })}
+          loading={declarationsQuery.isLoading || payrollAllowancesQuery.isLoading || (canListEmployees && employeesQuery.isLoading)}
+          canReview={canReview}
+          actionsFor={rowActionItems}
+          expandedEmployeeId={expandedEmployeeId}
+          onToggle={(id) => setExpandedEmployeeId((current) => (current === id ? null : id))}
+          breakdown={(row) => <TaxAllowanceBreakdown declaration={row.declaration} caps={caps} payrollAllowance={row.payrollAllowance} />}
+        />
+        {dialogs}
+      </>
+    );
+  }
 
   return (
     <PageStack>
@@ -519,54 +604,7 @@ export function TaxAllowanceReviewPage({ user, showToast }) {
           : null)}
       />
 
-      <ConfirmDialog
-        open={!!approveTarget}
-        title="อนุมัติแบบแจ้ง"
-        message={approveTarget
-          ? `อนุมัติแบบแจ้งของ ${approveTarget.employeeName} ยอดค่าลดหย่อนที่ประกาศ ${formatMoney(declaredAllowanceTotal(approveTarget.declaration))}`
-            + ` — จะมีผลกับการหักภาษี ณ ที่จ่ายตลอดปีภาษี ${approveTarget.declaration?.taxYear} ทันที`
-          : ''}
-        busy={approveMutation.isPending}
-        onConfirm={() => approveMutation.mutate({ id: approveTarget.declaration.declarationId })}
-        onCancel={() => setApproveTarget(null)}
-      />
-      <ConfirmDialog
-        open={!!rejectTarget}
-        title="ปฏิเสธแบบแจ้ง"
-        message={rejectTarget ? `ปฏิเสธแบบแจ้งของ ${rejectTarget.employeeName}` : ''}
-        tone="danger"
-        confirmLabel="ปฏิเสธ"
-        requireReason
-        reasonLabel="เหตุผลที่ปฏิเสธ"
-        busy={rejectMutation.isPending}
-        onConfirm={(reason) => rejectMutation.mutate({ id: rejectTarget.declaration.declarationId, reviewerNote: reason })}
-        onCancel={() => setRejectTarget(null)}
-      />
-      <ConfirmDialog
-        open={!!reverifyTarget}
-        title="ยืนยันแบบแจ้งใหม่"
-        message={reverifyTarget ? `ยืนยันแบบแจ้งของ ${reverifyTarget.employeeName} ใหม่ (ต่ออายุอีก 1 ปี)` : ''}
-        busy={reverifyMutation.isPending}
-        onConfirm={() => reverifyMutation.mutate(reverifyTarget.declaration.declarationId)}
-        onCancel={() => setReverifyTarget(null)}
-      />
-      {applyTarget ? (
-        <ApplyDialog
-          row={applyTarget}
-          busy={applyMutation.isPending}
-          onClose={() => setApplyTarget(null)}
-          onConfirm={() => applyMutation.mutate({ id: applyTarget.declaration.declarationId })}
-        />
-      ) : null}
-      {onBehalfTarget ? (
-        <OnBehalfModal
-          row={onBehalfTarget}
-          caps={caps}
-          submitting={onBehalfMutation.isPending}
-          onClose={() => setOnBehalfTarget(null)}
-          onSubmit={(employeeId, values) => onBehalfMutation.mutate({ employeeId, values })}
-        />
-      ) : null}
+      {dialogs}
     </PageStack>
   );
 }
