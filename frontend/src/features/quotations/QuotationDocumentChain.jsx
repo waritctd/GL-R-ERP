@@ -192,7 +192,14 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
   const openNotice = useMutation({
     mutationFn: async () => {
       const docs = await queryClient.fetchQuery({ ...depositNoticesQueryOptions(ticketId), staleTime: 0 });
-      return pickDepositNotice(docs)?.status === 'DRAFT' ? null : createDepositNoticeDraft(ticketId, undefined, quotation.id);
+      const current = pickDepositNotice(docs);
+      if (current?.status !== 'DRAFT') return createDepositNoticeDraft(ticketId, undefined, quotation.id);
+      if (!current.customerFromQuotation || current.reference === quotation.number) return null;
+      // A draft made from another quotation of this deal (feedback #82): re-point it here. The server swaps in this
+      // quotation's lines, percent and customer; notes are sent back because an omitted list clears them.
+      return api.depositNotices.update(current.id, {
+        reference: quotation.number, notes: current.notes ?? [], expectedUpdatedAt: current.updatedAt,
+      });
     },
     onSuccess: async (created) => {
       if (created) await invalidateDealDocuments(queryClient, ticketId);

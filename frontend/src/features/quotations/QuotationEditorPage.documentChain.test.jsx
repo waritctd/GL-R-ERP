@@ -41,7 +41,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
         listForTicket: vi.fn(),
       },
       documentChain: { get: vi.fn() },
-      depositNotices: { listByTicket: vi.fn(), createDraft: vi.fn(), issue: vi.fn(), downloadPdf: vi.fn() },
+      depositNotices: { listByTicket: vi.fn(), createDraft: vi.fn(), update: vi.fn(), issue: vi.fn(), downloadPdf: vi.fn() },
       pricingRequests: { listForTicket: vi.fn(), createDepositNoticeFromQuotation: vi.fn() },
       storedRemainingInvoices: { listForTicket: vi.fn(), download: vi.fn() },
       catalog: { prices: vi.fn() },
@@ -220,6 +220,18 @@ describe('QuotationEditorPage — the document chain card', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'ออกเอกสาร' }));
     await waitFor(() => expect(api.depositNotices.issue).toHaveBeenCalledWith(31, { expectedUpdatedAt: '2026-11-17T05:00:00Z' }));
     await waitFor(() => expect(api.documentChain.get.mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it('a DRAFT made from another quotation of the deal is re-pointed to THIS one, not shown as is (#82)', async () => {
+    const otherDraft = { ...draftNotice, reference: 'QT-2026-0009-1', customerFromQuotation: true, notes: ['n1'] };
+    api.documentChain.get.mockResolvedValue({ documentChain: confirmed() });
+    api.depositNotices.listByTicket.mockResolvedValue({ depositNotices: [otherDraft] });
+    api.depositNotices.update.mockResolvedValue({ depositNotice: { ...otherDraft, reference: 'QT-2026-0005-1' } });
+    renderPage();
+    fireEvent.click((await card()).getByRole('button', { name: 'สร้างใบแจ้งยอดเงินรับมัดจำ' }));
+    await waitFor(() => expect(api.depositNotices.update).toHaveBeenCalledWith(31,
+      { reference: 'QT-2026-0005-1', notes: ['n1'], expectedUpdatedAt: '2026-11-17T05:00:00Z' }));
+    expect(api.depositNotices.createDraft).not.toHaveBeenCalled();
   });
 
   // "ยกเลิกการยืนยันคำสั่งซื้อ": shown only when the server says the confirmation is undoable, the viewer may confirm,
