@@ -50,9 +50,9 @@ describe('mockApi delivery rounds — tax invoice', () => {
       .rejects.toThrow('ออกใบกำกับได้อีกไม่เกิน ฿100.00');
     const body = { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 100 };
     // Payment state is a record only: it is stored with the proof, and the money recorded is the same as without it.
-    await api.deliveryRequests.attachPaymentProof(round.id, pdf('slip.pdf'));
+    await api.deliveryRequests.attachPaymentProof(round.id, pdf('slip.pdf'), round.invoiceIssuance);
     // A refused replacement leaves the first proof in place.
-    await expect(api.deliveryRequests.attachPaymentProof(round.id, new File(['x'], 'slip.exe'))).rejects.toThrow('รองรับเฉพาะไฟล์');
+    await expect(api.deliveryRequests.attachPaymentProof(round.id, new File(['x'], 'slip.exe'), round.invoiceIssuance)).rejects.toThrow('รองรับเฉพาะไฟล์');
     await expect(api.deliveryRequests.attachPaymentProof(round.id)).rejects.toThrow('กรุณาแนบไฟล์');
     await expect(api.deliveryRequests.confirmInvoice(round.id, { ...body, paymentState: 'NOPE' })).rejects.toThrow('สถานะการชำระเงินไม่ถูกต้อง');
     const done = (await api.deliveryRequests.confirmInvoice(round.id, { ...body, paymentState: 'PAID' })).round;
@@ -75,6 +75,9 @@ describe('mockApi delivery rounds — tax invoice', () => {
     expect(voided.status).toBe('FORWARDED');
     expect(voided.invoice).toBeNull();
     expect(voided.files.some((f) => f.kind === 'PAYMENT_PROOF')).toBe(false);
+    // An upload begun before the void is refused.
+    await expect(api.deliveryRequests.attachPaymentProof(round.id, pdf('late.pdf'), round.invoiceIssuance)).rejects.toThrow('มีการยกเลิกใบกำกับ');
+    expect(voided.invoiceIssuance).toBe(round.invoiceIssuance + 1);
     await login('sales@glr.co.th');
     expect((await api.tickets.listPayments(18)).items).toHaveLength(0);
     await login('qc@glr.co.th');

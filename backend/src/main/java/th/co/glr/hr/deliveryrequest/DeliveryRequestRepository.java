@@ -184,6 +184,13 @@ public class DeliveryRequestRepository {
                 .addValue("ps", paymentState)) == 1;
     }
 
+    /** How many invoices have been voided on this order, read off the event each void writes. A void of any round counts:
+     * the worst case is that an upload for another round is asked to retry. */
+    public int invoiceVoids(long ticketId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM sales.ticket_event WHERE ticket_id = :t AND kind = :kind",
+            Map.of("t", ticketId, "kind", th.co.glr.hr.ticket.TicketEventKind.TAX_INVOICE_VOIDED), Integer.class);
+    }
+
     /** INVOICED back to FORWARDED with every invoice column cleared (the void); false when the round was not INVOICED. */
     public boolean clearInvoice(long id) {
         return jdbc.update("""

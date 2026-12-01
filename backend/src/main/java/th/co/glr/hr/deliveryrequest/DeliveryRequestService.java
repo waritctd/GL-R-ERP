@@ -188,7 +188,8 @@ public class DeliveryRequestService {
         List<RoundDto> dtos = r.rounds().stream().map(d -> new RoundDto(d.id(), d.roundNo(), d.status(), d.quotationId(),
             d.quotationNumber(), d.note(), d.returnReasonCodes(), d.returnReasonText(), d.requestedByName(), d.sentAt(),
             d.forwardedByName(), d.forwardedAt(), priceFree(d.invoice()), d.lines(), List.of(), d.untickedDocs(), d.viewer(),
-            d.customerName(), d.taxId(), d.branch(), d.customerFromDeal(), d.trip(), d.requestedDate(), d.customerPickup(), d.collected())).toList();
+            d.customerName(), d.taxId(), d.branch(), d.customerFromDeal(), d.trip(), d.requestedDate(), d.customerPickup(), d.collected(),
+            d.invoiceIssuance())).toList();
         return new RoundsResponse(r.order(), dtos, r.approvedQuotations(), r.canStart(), r.startBlockedReason(), null);
     }
 
@@ -648,11 +649,15 @@ public class DeliveryRequestService {
     /** The issuer attaches (or replaces) payment proof on a FORWARDED or INVOICED round. Record only: no receipt, no
      * payment status, no amount is touched, and confirming never needs it. */
     @Transactional
-    public RoundDto attachPaymentProof(long rid, MultipartFile file, UserPrincipal actor) {
+    public RoundDto attachPaymentProof(long rid, MultipartFile file, int invoiceIssuance, UserPrincipal actor) {
         requireIssuer(actor);
         var round = lockedRound(rid);
         if (!Set.of(DeliveryRequestDtos.FORWARDED, DeliveryRequestDtos.INVOICED).contains(round.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ไม่ได้รอออกใบกำกับหรือออกใบกำกับแล้ว");
+        }
+        // A delayed or retried upload must not land on the invoice that replaces a voided one.
+        if (invoiceIssuance != rounds.invoiceVoids(round.ticketId())) {
+            throw new ApiException(HttpStatus.CONFLICT, "มีการยกเลิกใบกำกับของงานนี้แล้ว กรุณาตรวจสอบใบกำกับ แล้วแนบหลักฐานอีกครั้ง");
         }
         String mime = allowedMime(file);
         FileStorageService.StoredFile stored = fileStorage.store("tickets", round.ticketId(), file, Set.of());
@@ -983,6 +988,7 @@ public class DeliveryRequestService {
         final Map<String, DepositNoticeService.QuotationBuyer> buyers = new java.util.HashMap<>();
         boolean blockRead;
         String block;
+        Integer invoiceIssuance;
     }
 
     private RoundDto toDto(DeliveryRequestRepository.Row r, TicketSummaryDto s, boolean canWrite, boolean warehouse,
@@ -1012,6 +1018,9 @@ public class DeliveryRequestService {
         }
         String recordBlock = recordable ? memo.block : null;
         boolean canRecord = recordable && recordBlock == null;
+        if (memo.invoiceIssuance == null) {
+            memo.invoiceIssuance = rounds.invoiceVoids(r.ticketId());
+        }
         var buyer = memo.buyers.computeIfAbsent(String.valueOf(r.quotationNumber()), k -> depositNotices.quotationBuyer(s, r.quotationNumber()));
         return new RoundDto(r.id(), r.roundNo(), r.status(), r.quotationId(), r.quotationNumber(), r.note(),
             r.returnReasonCodes(), r.returnReasonText(), r.requestedByName(), r.sentAt(), r.forwardedByName(),
@@ -1022,7 +1031,7 @@ public class DeliveryRequestService {
                 canRecord, invoiced && vctx.scope() && voidBlock == null, invoiced && vctx.scope() ? voidBlock : null,
                 recordBlock),
             buyer.name(), warehouse ? null : buyer.taxId(), warehouse ? null : buyer.branch(), buyer.fromDeal(), rounds.tripPlan(r.id()),
-            r.requestedDate(), r.customerPickup(), r.customerPickup() ? rounds.handover(r.id()) : null);
+            r.requestedDate(), r.customerPickup(), r.customerPickup() ? rounds.handover(r.id()) : null, memo.invoiceIssuance);
     }
 
     /**

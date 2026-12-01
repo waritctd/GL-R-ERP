@@ -250,7 +250,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.confirmInvoice(rid, confirm, issuer), HttpStatus.CONFLICT); // no file yet
         refusal(() -> rounds.issuedInvoices(salesActor), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.issuedInvoices(warehouse), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip.pdf", "application/pdf", new byte[] {1}), salesActor),
+        refusal(() -> rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip.pdf", "application/pdf", new byte[] {1}), 0, salesActor),
             HttpStatus.FORBIDDEN);
         assertThat(rounds.list(ticketId, issuer).rounds()).singleElement().satisfies(r -> assertThat(r.viewer().canIssue()).isTrue());
 
@@ -271,7 +271,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             VALUES (:t, 'DEPOSIT', 70887.50, 'THB', now(), :u, 'MANUAL')
             """, Map.of("t", ticketId, "u", issuerId));
         // Payment proof is a record only: the confirm below needs none, and the state it stores moves no money.
-        rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip.pdf", "application/pdf", new byte[] {1}), issuer);
+        rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip.pdf", "application/pdf", new byte[] {1}), 0, issuer);
         refusal(() -> rounds.confirmInvoice(rid, new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0042", confirm.invoiceDate(),
             confirm.total(), "MAYBE"), issuer), HttpStatus.BAD_REQUEST);
         RoundDto done = rounds.confirmInvoice(rid, confirm, issuer);
@@ -406,6 +406,14 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(paymentStatus(ticketId)).as("no money left: status back, stage untouched").isEqualTo(before);
         assertThat(jdbc.queryForObject("SELECT message FROM sales.ticket_event WHERE kind = 'TAX_INVOICE_VOIDED' AND ticket_id = :t",
             Map.of("t", ticketId), String.class)).contains("ไม่ย้อนกลับ");
+        // An upload begun before the void is refused; one made from the reloaded screen lands.
+        var slip = new MockMultipartFile("file", "slip.pdf", "application/pdf", new byte[] {1});
+        refusal(() -> rounds.attachPaymentProof(r1, slip, 0, issuer), HttpStatus.CONFLICT);
+        int issuance = rounds.list(ticketId, issuer).rounds().stream().filter(r -> r.id() == r1).findFirst().orElseThrow().invoiceIssuance();
+        assertThat(rounds.attachPaymentProof(r1, slip, issuance, issuer).files()).anyMatch(f -> "PAYMENT_PROOF".equals(f.kind()));
+        refusal(() -> rounds.attachPaymentProof(r1, slip, 0, issuer), HttpStatus.CONFLICT);
+        assertThat(rounds.list(ticketId, issuer).rounds().stream().filter(r -> r.id() == r1).findFirst().orElseThrow().files())
+            .filteredOn(f -> "PAYMENT_PROOF".equals(f.kind())).as("the refused upload keeps the current proof").hasSize(1);
         rounds.confirmInvoice(r1, new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0101", java.time.LocalDate.now(),
             new BigDecimal("50000.00")), issuer);
         assertThat(rounds.confirmInvoice(r2, second, issuer).status()).isEqualTo("INVOICED");

@@ -149,10 +149,11 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
     }
     setProofBusy(true);
     try {
-      await api.deliveryRequests.attachPaymentProof(round.id, picked);
+      await api.deliveryRequests.attachPaymentProof(round.id, picked, round.invoiceIssuance);
       refresh();
     } catch (e) {
       setProofError(e?.message || 'อัปโหลดไม่สำเร็จ');
+      refresh(); // a stale `invoiceIssuance` reloads, so the next try carries the current one
     } finally {
       setProofBusy(false);
     }
