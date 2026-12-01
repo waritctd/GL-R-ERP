@@ -79,7 +79,7 @@ export function PhoneDealList({ deals, searchText, onSearch, canCreate, onCreate
         ) : null}
       />
       <PhoneLargeTitle title="งานทั้งหมด" subtitle={`${subtitleCount} งานที่เปิดอยู่ · เรียงตามสิ่งที่ต้องทำก่อน`} />
-      <WorklistFilters items={items} activeKey={active} onSelect={setChoice} ariaLabel="กรองงาน" />
+      <WorklistFilters items={items} activeKey={active} onSelect={setChoice} ariaLabel="กรองงาน" chipClassName="mobile:gap-1 mobile:px-2 mobile:text-sm" />
       <label className="flex min-h-12 items-center gap-2.5 rounded-md border-[1.5px] border-border-input bg-surface px-3.5 text-text-muted">
         <Icon name="search" size={18} aria-hidden="true" />
         <span className="sr-only">ค้นหางาน</span>
