@@ -9740,7 +9740,7 @@ async function mockRevokeCloseConfirmation(id, payload = {}, viaFinance = false)
   return delay({ ticket: buildTicketDetail(ticket) });
 }
 
-async function mockConfirmDepositPaid(id, options = {}) {
+async function mockConfirmDepositPaid(id, options = {}, receivedAmount = null) {
   // account only — no CEO fallback. Mirrors TicketService's DEPOSIT_CONFIRM_ROLES.
   // RECORD_PAYMENT/FINAL_PAYMENT are account-only too (PAYMENT_RECORD_ROLES); ACCOUNT_ROLES
   // (['account','ceo']) only covers SET_BILLING and similar non-payment actions.
@@ -9750,12 +9750,22 @@ async function mockConfirmDepositPaid(id, options = {}) {
   requireActive(ticket);
   if (ticket.paymentStatus !== 'DEPOSIT_NOTICE_ISSUED') fail('ต้องออกใบแจ้งรับมัดจำก่อนจึงจะยืนยันรับชำระมัดจำได้', 409);
   const notice = latestIssuedDepositNotice(ticket.id);
-  const amount = notice?.totalPayable ?? moneyValue(payableAmount(ticket) * 0.5); // VAT-inclusive
+  let amount = notice?.totalPayable ?? moneyValue(payableAmount(ticket) * 0.5); // VAT-inclusive
   if (amount <= 0) fail('ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ', 409);
+  let note = 'ยืนยันรับมัดจำ';
+  // TicketService#confirmDepositPaid: a received amount within DEPOSIT_RECEIVED_TOLERANCE (1 baht) of the notice
+  if (receivedAmount != null) {
+    const received = round2(Number(receivedAmount));
+    if (!notice || !(received > 0) || Math.abs(received - amount) >= 1) {
+      fail(`ยอดที่รับจริงต้องต่างจากยอดในใบแจ้งมัดจำไม่ถึง 1 บาท (ยอดในใบแจ้ง ${amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท) ถ้าต่างมากกว่านั้น ให้บันทึกเป็นรายการรับเงิน`, 400);
+    }
+    if (received !== amount) note = `ยืนยันรับมัดจำ (รับจริง ${received.toLocaleString('en-US', { minimumFractionDigits: 2 })} จากยอดแจ้ง ${amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท)`;
+    amount = received;
+  }
   recordPaymentForTicket(ticket, user, {
     kind: 'DEPOSIT',
     amount,
-    note: 'ยืนยันรับมัดจำ',
+    note,
     depositNoticeId: notice?.id ?? null,
     confirmPossibleDuplicate: options.confirmPossibleDuplicate === true,
   });
@@ -17659,9 +17669,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
-    async confirmDepositPaid(id, options = {}) {
+    async confirmDepositPaid(id, options = {}, body) {
       const { user, raw } = requireMockFinanceAccess(id);
-      await mockConfirmDepositPaid(id, options);
+      await mockConfirmDepositPaid(id, options, body?.amount);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 

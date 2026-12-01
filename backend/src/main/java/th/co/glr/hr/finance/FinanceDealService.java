@@ -1,5 +1,7 @@
 package th.co.glr.hr.finance;
 
+import java.math.BigDecimal;
+
 import java.util.List;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -83,8 +85,13 @@ public class FinanceDealService {
     }
 
     public FinanceDealDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate) {
+        return confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, null);
+    }
+
+    public FinanceDealDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
+                                             BigDecimal receivedAmount) {
         requireFinanceAccess(ticketId, actor);
-        ticketService.confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate);
+        ticketService.confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, receivedAmount);
         return build(ticketId, actor);
     }
 
