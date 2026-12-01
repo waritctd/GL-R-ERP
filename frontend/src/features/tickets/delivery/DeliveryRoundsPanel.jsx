@@ -19,7 +19,7 @@ import { SendBackSheet } from './SendBackSheet.jsx';
 import { TaxInvoiceStep } from './TaxInvoiceStep.jsx';
 import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
 import { canRequestDelivery, deliveryRoundsQueryOptions, isDelivered, openRoundsOf, requestActionLabel } from './deliveryRoundsQuery.js';
-import { fileCaption, MAX_UPLOAD_BYTES, useFileOpener, returnReasonText, ROUND_STEPS, roundQtyText, stepState, thaiDateTime } from './deliveryRound.js';
+import { fileCaption, MAX_UPLOAD_BYTES, paymentStateLabel, useFileOpener, returnReasonText, ROUND_STEPS, roundQtyText, stepState, thaiDateTime } from './deliveryRound.js';
 import { formatThaiDate, formatMoney } from '../../../utils/format.js';
 
 const OPEN = ['DRAFT', 'SENT', 'RETURNED', 'FORWARDED'];
@@ -214,6 +214,15 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
           <b className="block text-base">ออกใบกำกับแล้ว ส่งของได้</b>
           {round.invoice?.number ? (
             <span>ใบกำกับ <b className="font-mono">{round.invoice.number}</b>{round.invoice.total != null ? ` · ${formatMoney(round.invoice.total)}` : ''}</span>
+          ) : null}
+          {round.invoice?.paymentState ? (
+            <span className="block" data-testid="payment-state">
+              {paymentStateLabel(round.invoice.paymentState)}
+              {(() => {
+                const proof = round.files.find((f) => f.kind === 'PAYMENT_PROOF');
+                return proof ? <> · <a href={api.attachments.fileUrl(proof.attachmentId)} target="_blank" rel="noreferrer" className="font-bold text-primary" data-testid="payment-proof-link">หลักฐานการรับเงิน</a></> : null;
+              })()}
+            </span>
           ) : null}
         </div>
       ) : null}

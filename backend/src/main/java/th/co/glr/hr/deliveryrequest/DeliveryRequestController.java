@@ -38,6 +38,16 @@ public class DeliveryRequestController {
         return new DeliveryRequestDtos.InvoiceQueueResponse(service.invoiceQueue(sessions.requireUser(session)));
     }
 
+    @GetMapping("/delivery-requests/issued")
+    DeliveryRequestDtos.IssuedInvoicesResponse issued(HttpSession session) {
+        return new DeliveryRequestDtos.IssuedInvoicesResponse(service.issuedInvoices(sessions.requireUser(session)));
+    }
+
+    @PostMapping("/delivery-requests/{rid}/payment-proof")
+    RoundResponse attachPaymentProof(@PathVariable long rid, @RequestParam("file") MultipartFile file, HttpSession session) {
+        return new RoundResponse(service.attachPaymentProof(rid, file, sessions.requireUser(session)));
+    }
+
     @GetMapping("/tickets/{ticketId}/delivery-requests")
     RoundsResponse list(@PathVariable long ticketId, HttpSession session) {
         return service.list(ticketId, sessions.requireUser(session));

@@ -42,7 +42,8 @@ public final class DeliveryRequestDtos {
     /** The confirmed tax invoice of a round: {@code total} is the invoice, {@code recordedAmount} the part of it counted as
      * received (the rest was already recorded). Both null for the warehouse, which never sees money. */
     public record InvoiceDto(String number, java.time.LocalDate date, BigDecimal total, BigDecimal recordedAmount,
-                             Long receiptId, Long attachmentId, String invoicedByName, Instant invoicedAt) {}
+                             Long receiptId, Long attachmentId, String invoicedByName, Instant invoicedAt,
+                             String paymentState) {}
 
     /** What the issuer's upload read from the PDF (any field may be null). */
     public record InvoiceRead(String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal total) {}
@@ -52,7 +53,23 @@ public final class DeliveryRequestDtos {
 
     public record VoidInvoiceRequest(String reason) {}
 
-    public record ConfirmInvoiceRequest(String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal total) {}
+    /** {@code paymentState}: optional record of how it is paid, PAID, AFTER_DELIVERY or BILLING. It gates nothing. */
+    public record ConfirmInvoiceRequest(String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal total,
+                                        String paymentState) {
+        public ConfirmInvoiceRequest(String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal total) {
+            this(invoiceNumber, invoiceDate, total, null);
+        }
+    }
+
+    public static final java.util.Set<String> PAYMENT_STATES = java.util.Set.of("PAID", "AFTER_DELIVERY", "BILLING");
+
+    /** One confirmed invoice in the issuer's list. {@code fileName}/{@code attachmentId}: the attached invoice file. */
+    public record IssuedInvoiceItem(long roundId, long ticketId, int roundNo, String displayCode, String buyerName,
+                                    String projectName, String invoiceNumber, java.time.LocalDate invoiceDate,
+                                    Long attachmentId, String fileName, BigDecimal invoiceTotal, String paymentState,
+                                    Instant invoicedAt, boolean canVoid) {}
+
+    public record IssuedInvoicesResponse(List<IssuedInvoiceItem> items) {}
 
     /** {@code customerName}/{@code taxId}/{@code branch}: the buyer, read from the chosen quotation's party (owner rule #65);
      * {@code customerFromDeal} is true when the quotation has no party and the deal's own customer stands in.

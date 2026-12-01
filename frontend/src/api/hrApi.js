@@ -954,6 +954,19 @@ export const api = {
   },
   deliveryRequests: {
     awaitingInvoice: () => apiRequest(API_ROUTES.deliveryRequests.awaitingInvoice),
+    // The issuer's confirmed invoices, newest 100 -> { items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
+    // invoiceNumber, invoiceDate, attachmentId, fileName, invoiceTotal, paymentState, invoicedAt, canVoid }] }.
+    issued: () => apiRequest(API_ROUTES.deliveryRequests.issued),
+    // Issuer only, FORWARDED or INVOICED: record-only proof of payment -> { round }.
+    attachPaymentProof: async (rid, file) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch(API_ROUTES.deliveryRequests.paymentProof(rid), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
+      return res.json();
+    },
     list: (ticketId) => apiRequest(API_ROUTES.deliveryRequests.list(ticketId)),
     createDraft: (ticketId, payload = {}) =>
       apiRequest(API_ROUTES.deliveryRequests.list(ticketId), { method: 'POST', body: payload }),
@@ -973,7 +986,7 @@ export const api = {
     forward: (rid) => apiRequest(API_ROUTES.deliveryRequests.forward(rid), { method: 'POST' }),
     sendBack: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBack(rid), { method: 'POST', body }),
     // The invoice issuer (a per-person grant), from FORWARDED. attachTaxInvoice -> { attachmentId, read: { invoiceNumber,
-    // invoiceDate, total }, readOk } (nothing recorded yet); confirmInvoice body { invoiceNumber, invoiceDate, total } -> { round }.
+    // invoiceDate, total }, readOk } (nothing recorded yet); confirmInvoice body { invoiceNumber, invoiceDate, total, paymentState? (PAID | AFTER_DELIVERY | BILLING, record only) } -> { round }.
     attachTaxInvoice: async (rid, file) => {
       const formData = new FormData();
       formData.append('file', file);

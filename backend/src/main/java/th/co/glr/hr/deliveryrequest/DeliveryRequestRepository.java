@@ -33,7 +33,7 @@ public class DeliveryRequestRepository {
                       Instant sentAt, String forwardedByName, Instant forwardedAt, List<String> untickedDocs,
                       Long requestedById, String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal invoiceTotal,
                       BigDecimal recordedAmount, Long receiptId, Long invoiceAttachmentId, String invoicedByName,
-                      Instant invoicedAt, java.time.LocalDate requestedDate, boolean customerPickup) {}
+                      Instant invoicedAt, java.time.LocalDate requestedDate, boolean customerPickup, String paymentState) {}
 
     /** One ticket_item's coverage facts for a new round (see {@link #coverage}). */
     public record Coverage(long itemId, String description, String unit, BigDecimal qty, BigDecimal remaining) {}
@@ -43,7 +43,7 @@ public class DeliveryRequestRepository {
                r.note, r.return_reason_codes, r.return_reason_text, %s AS requested_by_name, r.sent_at,
                %s AS forwarded_by_name, r.forwarded_at, r.unticked_docs, r.requested_by,
                r.invoice_number, r.invoice_date, r.invoice_total, r.recorded_amount, r.receipt_id,
-               r.invoice_attachment_id, %s AS invoiced_by_name, r.invoiced_at, r.requested_date, r.customer_pickup
+               r.invoice_attachment_id, %s AS invoiced_by_name, r.invoiced_at, r.requested_date, r.customer_pickup, r.payment_state
           FROM sales.delivery_request r
           LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
           LEFT JOIN hr.employee rb ON rb.employee_id = r.requested_by
@@ -63,6 +63,30 @@ public class DeliveryRequestRepository {
                AND EXISTS (SELECT 1 FROM sales.ticket t WHERE t.ticket_id = r.ticket_id AND t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED', 'COMPLETED'))
              ORDER BY r.requested_date NULLS LAST, r.forwarded_at, r.delivery_request_id
             """, Map.of(), (rs, n) -> map(rs));
+    }
+
+    /** The newest 100 INVOICED rounds, newest first (the issuer's read-only list). */
+    public List<Row> issued() {
+        return jdbc.query(ROW_SELECT + " WHERE r.status = 'INVOICED' ORDER BY r.invoiced_at DESC, r.delivery_request_id DESC LIMIT 100",
+            Map.of(), (rs, n) -> map(rs));
+    }
+
+    /** File names by attachment id. */
+    public Map<Long, String> fileNames(java.util.Collection<Long> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> out = new java.util.HashMap<>();
+        jdbc.query("SELECT attachment_id, file_name FROM sales.attachment WHERE attachment_id IN (:ids)",
+            Map.of("ids", ids), rs -> { out.put(rs.getLong(1), rs.getString(2)); });
+        return out;
+    }
+
+    /** Drops the round's payment proof file(s); returns their paths. */
+    public List<String> deletePaymentProofs(long rid) {
+        return jdbc.query("""
+            DELETE FROM sales.attachment WHERE delivery_request_id = :id AND attach_type = 'PAYMENT_PROOF' RETURNING file_path
+            """, Map.of("id", rid), (rs, n) -> rs.getString(1));
     }
 
     public Optional<Row> findById(long id) {
@@ -146,15 +170,18 @@ public class DeliveryRequestRepository {
 
     /** FORWARDED to INVOICED, once: false when the round was no longer FORWARDED. */
     public boolean markInvoiced(long id, long by, String number, java.time.LocalDate date, BigDecimal total,
-                                BigDecimal recorded, Long receiptId, Long attachmentId, String expectedDeltasJson) {
+                                BigDecimal recorded, Long receiptId, Long attachmentId, String expectedDeltasJson,
+                                String paymentState) {
         return jdbc.update("""
             UPDATE sales.delivery_request SET status = 'INVOICED', invoice_number = :no, invoice_date = :date,
                    invoice_total = :total, recorded_amount = :rec, receipt_id = :receipt,
-                   invoice_attachment_id = :att, expected_deltas = CAST(:deltas AS jsonb), invoiced_by = :by, invoiced_at = clock_timestamp()
+                   invoice_attachment_id = :att, expected_deltas = CAST(:deltas AS jsonb), invoiced_by = :by, invoiced_at = clock_timestamp(),
+                   payment_state = :ps
              WHERE delivery_request_id = :id AND status = 'FORWARDED'
             """, new MapSqlParameterSource().addValue("id", id).addValue("by", by).addValue("no", number)
                 .addValue("date", date).addValue("total", total).addValue("rec", recorded)
-                .addValue("receipt", receiptId).addValue("att", attachmentId).addValue("deltas", expectedDeltasJson)) == 1;
+                .addValue("receipt", receiptId).addValue("att", attachmentId).addValue("deltas", expectedDeltasJson)
+                .addValue("ps", paymentState)) == 1;
     }
 
     /** INVOICED back to FORWARDED with every invoice column cleared (the void); false when the round was not INVOICED. */
@@ -162,7 +189,7 @@ public class DeliveryRequestRepository {
         return jdbc.update("""
             UPDATE sales.delivery_request SET status = 'FORWARDED', invoice_number = NULL, invoice_date = NULL,
                    invoice_total = NULL, recorded_amount = NULL, receipt_id = NULL, invoice_attachment_id = NULL,
-                   expected_deltas = NULL, invoiced_by = NULL, invoiced_at = NULL
+                   expected_deltas = NULL, invoiced_by = NULL, invoiced_at = NULL, payment_state = NULL
              WHERE delivery_request_id = :id AND status = 'INVOICED'
             """, Map.of("id", id)) == 1;
     }
@@ -507,6 +534,7 @@ public class DeliveryRequestRepository {
             invDate == null ? null : invDate.toLocalDate(), rs.getBigDecimal("invoice_total"),
             rs.getBigDecimal("recorded_amount"), receiptId, invoiceAttachmentId, rs.getString("invoiced_by_name"),
             invoicedAt == null ? null : invoicedAt.toInstant(),
-            rs.getObject("requested_date", java.time.LocalDate.class), rs.getBoolean("customer_pickup"));
+            rs.getObject("requested_date", java.time.LocalDate.class), rs.getBoolean("customer_pickup"),
+            rs.getString("payment_state"));
     }
 }

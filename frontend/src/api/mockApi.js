@@ -4170,7 +4170,7 @@ const mockInvoiceable = (ticket) => moneyValue(Math.max(0, payableAmount(ticket)
 function mockPriceFree(dto) {
   return {
     ...dto, files: [],
-    invoice: dto.invoice ? { ...dto.invoice, total: null, recordedAmount: null, receiptId: null } : null,
+    invoice: dto.invoice ? { ...dto.invoice, total: null, recordedAmount: null, receiptId: null, paymentState: null } : null,
   };
 }
 
@@ -4521,10 +4521,11 @@ function mockRoundDto(round, ticket, user) {
       total: user.role === 'warehouse' ? null : round.invoice.total,
       recordedAmount: user.role === 'warehouse' ? null : round.invoice.recordedAmount,
       receiptId: user.role === 'warehouse' ? null : round.invoice.receiptId,
+      paymentState: user.role === 'warehouse' ? null : round.invoice.paymentState ?? null,
     } : null,
     lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null,
     customerPickup: round.customerPickup ?? false, collected: round.customerPickup ? round.collected ?? null : null,
-    files: mockAttachments.filter((a) => a.deliveryRequestId === round.id).map((a) => ({
+    files: mockAttachments.filter((a) => a.deliveryRequestId === round.id && !(user.role === 'warehouse' && a.attachType === 'PAYMENT_PROOF')).map((a) => ({
       attachmentId: a.id, fileName: a.fileName, mimeType: a.mimeType, fileSize: a.fileSize, kind: a.attachType,
       uploaderSide: a.uploaderSide ?? 'SYSTEM', uploadedById: a.uploadedBy, uploadedByName: db.users.find((u) => u.id === a.uploadedBy)?.name ?? null,
       uploadedAt: a.uploadedAt,
@@ -17785,6 +17786,40 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         .sort((a, b) => (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999'));
       return delay({ items });
     },
+    // DeliveryRequestService#issuedInvoices: issuer-grant holders only; the newest 100 INVOICED rounds, canVoid by the void rule.
+    async issued() {
+      const user = mockRequireIssuer();
+      const items = mockDeliveryRequests.filter((r) => r.status === 'INVOICED')
+        .sort((a, b) => String(b.invoice.invoicedAt).localeCompare(String(a.invoice.invoicedAt)) || b.id - a.id).slice(0, 100)
+        .map((round) => {
+          const ticket = findTicketRaw(round.ticketId);
+          const file = mockAttachments.find((a) => a.id === round.invoice.attachmentId);
+          return {
+            roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
+            buyerName: ticket.customerName ?? null, projectName: ticket.projectName ?? null, invoiceNumber: round.invoice.number,
+            invoiceDate: round.invoice.date, attachmentId: file?.id ?? null, fileName: file?.fileName ?? null,
+            invoiceTotal: round.invoice.total, paymentState: round.invoice.paymentState ?? null, invoicedAt: round.invoice.invoicedAt,
+            canVoid: mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
+          };
+        });
+      return delay({ items });
+    },
+    // DeliveryRequestService#attachPaymentProof: the issuer's record-only proof of payment (replaces an earlier one).
+    async attachPaymentProof(rid, file) {
+      const user = mockRequireIssuer();
+      const round = mockRoundOf(rid);
+      if (!['FORWARDED', 'INVOICED'].includes(round.status)) fail('รอบนี้ไม่ได้รอออกใบกำกับหรือออกใบกำกับแล้ว', 409);
+      const ticket = findTicketRaw(round.ticketId);
+      for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
+        if (mockAttachments[i].deliveryRequestId === round.id && mockAttachments[i].attachType === 'PAYMENT_PROOF') mockAttachments.splice(i, 1);
+      }
+      mockAttachments.push({
+        id: mockAttachSeq++, ticketId: ticket.id, quotationId: null, fileName: file?.name ?? 'proof.pdf', attachType: 'PAYMENT_PROOF',
+        mimeType: file?.type || 'application/pdf', fileSize: file?.size ?? 0, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
+        deliveryRequestId: round.id, uploaderSide: 'ISSUER',
+      });
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
     async list(ticketId) {
       const ticket = findTicketRaw(Number(ticketId));
       const warehouse = requireSession().role === 'warehouse';
@@ -17988,6 +18023,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const total = moneyValue(raw);
       const file = mockAttachments.find((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE');
       if (!file) fail('แนบไฟล์ใบกำกับภาษีก่อนยืนยัน', 409);
+      const paymentState = body?.paymentState ? String(body.paymentState) : null;
+      if (paymentState && !['PAID', 'AFTER_DELIVERY', 'BILLING'].includes(paymentState)) fail('สถานะการชำระเงินไม่ถูกต้อง', 400);
       if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานนี้ไม่ได้เปิดอยู่ จึงบันทึกรับเงินจากใบกำกับไม่ได้', 409);
       if (mockDeliveryRequests.some((r) => r.status === 'INVOICED' && r.invoice?.number.toUpperCase() === number.toUpperCase())) {
         fail('เลขที่ใบกำกับนี้ถูกยืนยันไว้ในรอบอื่นแล้ว', 409);
@@ -18014,7 +18051,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         status: 'INVOICED',
         invoice: {
           number, date: body.invoiceDate, total, recordedAmount: toRecord, receiptId, attachmentId: file.id,
-          invoicedByName: user.name, invoicedAt: new Date().toISOString(),
+          invoicedByName: user.name, invoicedAt: new Date().toISOString(), paymentState,
         },
       });
       pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)} · บันทึกรับเงิน ฿${mockBaht(toRecord)}`);
@@ -18049,6 +18086,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       round.invoice = null;
       round.expectedDeltas = null;
       round.status = 'FORWARDED';
+      for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
+        if (mockAttachments[i].deliveryRequestId === round.id && mockAttachments[i].attachType === 'PAYMENT_PROOF') mockAttachments.splice(i, 1);
+      }
       pushEvent(ticket, user, 'TAX_INVOICE_VOIDED', null, null,
         `รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} ฿${mockBaht(total)} · ลบรายการรับเงิน ฿${mockBaht(recordedAmount ?? 0)} · เหตุผล: ${reason}${steppedBack ? ` · สถานะการชำระเงินย้อนกลับเป็น ${{ CUSTOMER_CONFIRMED: 'ลูกค้ายืนยันคำสั่งซื้อ', DEPOSIT_NOTICE_ISSUED: 'ออกใบแจ้งมัดจำ' }[steppedBack] ?? steppedBack}` : ''} · ขั้นของงานคงไว้ตามเดิม ไม่ย้อนกลับ`);
       const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} แล้ว รอออกใบกำกับใหม่ · ${reason}`;

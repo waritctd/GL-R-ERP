@@ -1,24 +1,81 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../../../api/index.js';
 import { queryKeys } from '../../../api/queryKeys.js';
+import { Button } from '../../../components/common/Button.jsx';
 import { Icon } from '../../../components/common/Icon.jsx';
 import { Panel } from '../../../components/common/Layout.jsx';
-import { formatThaiDate } from '../../../utils/format.js';
-import { thaiDateTime } from './deliveryRound.js';
+import { formatMoney, formatThaiDate } from '../../../utils/format.js';
+import { paymentStateLabel, thaiDateTime } from './deliveryRound.js';
+import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
 
-/** The invoice issuer's queue on งานวันนี้: rounds the warehouse has forwarded. Hidden when there is nothing to do. */
+/** Read-only list of the confirmed invoices (newest 100). The cancel button shows only when the server says the round may be
+ * voided (the same rule and sheet the order page uses). */
+function IssuedInvoices() {
+  const query = useQuery({
+    queryKey: queryKeys.issuedInvoices(),
+    queryFn: () => api.deliveryRequests.issued().then((r) => r.items ?? []),
+    refetchOnMount: 'always',
+  });
+  const [voiding, setVoiding] = useState(null);
+  const items = query.data ?? [];
+  if (query.isError) return <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p>;
+  if (items.length === 0) return <p className="m-0 text-sm text-text-muted" data-testid="issued-empty">ยังไม่มีใบกำกับภาษีที่ออกแล้ว</p>;
+  return (
+    <>
+      <ul className="m-0 grid list-none divide-y divide-border p-0" data-testid="issued-invoices">
+        {items.map((item) => (
+          <li key={item.roundId} className="flex flex-col gap-1 py-2.5">
+            <b className="[overflow-wrap:anywhere]">{item.buyerName || item.projectName || item.displayCode}</b>
+            <small className="text-sm text-text-muted">
+              {[item.displayCode, `รอบส่งที่ ${item.roundNo}`, `ใบกำกับ ${item.invoiceNumber}`, item.invoiceDate ? formatThaiDate(item.invoiceDate) : null].filter(Boolean).join(' · ')}
+            </small>
+            <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+              <b className="tabular-nums">{formatMoney(item.invoiceTotal)}</b>
+              <span className="text-text-muted">{paymentStateLabel(item.paymentState) ?? 'ไม่ได้ระบุการรับเงิน'}</span>
+            </span>
+            <span className="flex flex-wrap items-center justify-between gap-2">
+              {item.attachmentId ? (
+                <a href={api.attachments.fileUrl(item.attachmentId)} target="_blank" rel="noreferrer" className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-text no-underline">
+                  <Icon name="fileText" size={18} /><span className="truncate text-sm">{item.fileName}</span>
+                </a>
+              ) : <span className="flex-1" />}
+              <Link to={`/tickets/${item.ticketId}?view=issue`} className="flex min-h-11 items-center text-sm text-primary no-underline">เปิดงาน</Link>
+              {item.canVoid ? (
+                <Button type="button" variant="secondary" className="min-h-11" data-testid="issued-void" onClick={() => setVoiding(item)}>ยกเลิกใบกำกับ</Button>
+              ) : null}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {voiding ? (
+        <VoidInvoiceSheet round={{ id: voiding.roundId, invoice: { number: voiding.invoiceNumber } }} ticketId={voiding.ticketId} onClose={() => setVoiding(null)} />
+      ) : null}
+    </>
+  );
+}
+
+/** The invoice issuer's panel on งานวันนี้ (shown only to grant holders): the rounds waiting for an invoice, always, even
+ * when there are none, and a second tab with the invoices already issued. */
 export function InvoiceQueue() {
+  const [tab, setTab] = useState('queue');
   const query = useQuery({
     queryKey: queryKeys.invoiceQueue(),
     queryFn: () => api.deliveryRequests.awaitingInvoice().then((r) => r.items ?? []),
     refetchOnMount: 'always',
   });
   const items = query.data ?? [];
-  if (!query.isError && items.length === 0) return null;
+  const tabClass = (on) => `min-h-11 flex-1 rounded-md border px-3 text-sm font-bold ${on ? 'border-primary bg-primary-bg text-primary' : 'border-border bg-surface text-text-secondary'}`;
   return (
-    <Panel title="รอคุณออกใบกำกับ" actions={query.isError ? null : <span className="text-xs text-text-muted">{items.length} รายการ · เรียงตามวันที่ต้องการให้ส่ง</span>}>
-      {query.isError ? <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p> : (
+    <Panel title={query.isError ? 'รอคุณออกใบกำกับ' : `รอคุณออกใบกำกับ (${items.length})`}>
+      <div className="mb-3 flex gap-2" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'queue'} className={tabClass(tab === 'queue')} data-testid="issuer-tab-queue" onClick={() => setTab('queue')}>รอออกใบกำกับ</button>
+        <button type="button" role="tab" aria-selected={tab === 'issued'} className={tabClass(tab === 'issued')} data-testid="issuer-tab-issued" onClick={() => setTab('issued')}>ออกแล้ว</button>
+      </div>
+      {tab === 'issued' ? <IssuedInvoices /> : query.isError ? <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p> : items.length === 0 ? (
+        <p className="m-0 text-sm text-text-muted" data-testid="invoice-queue-empty">ไม่มีคำขอออกใบกำกับภาษีที่รอดำเนินการ</p>
+      ) : (
         <ul className="m-0 grid list-none divide-y divide-border p-0" data-testid="invoice-queue">
           {items.map((item) => (
             <li key={item.roundId}>

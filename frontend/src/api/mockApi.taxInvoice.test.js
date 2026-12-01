@@ -49,20 +49,29 @@ describe('mockApi delivery rounds — tax invoice', () => {
     await expect(api.deliveryRequests.confirmInvoice(round.id, { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 120 }))
       .rejects.toThrow('ออกใบกำกับได้อีกไม่เกิน ฿100.00');
     const body = { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 100 };
-    const done = (await api.deliveryRequests.confirmInvoice(round.id, body)).round;
+    // Payment state is a record only: it is stored with the proof, and the money recorded is the same as without it.
+    await api.deliveryRequests.attachPaymentProof(round.id, pdf('slip.pdf'));
+    await expect(api.deliveryRequests.confirmInvoice(round.id, { ...body, paymentState: 'NOPE' })).rejects.toThrow('สถานะการชำระเงินไม่ถูกต้อง');
+    const done = (await api.deliveryRequests.confirmInvoice(round.id, { ...body, paymentState: 'PAID' })).round;
     expect(done.status).toBe('INVOICED');
     expect(done.invoice.recordedAmount).toBe(100);
+    expect(done.invoice.paymentState).toBe('PAID');
+    expect(done.files.some((f) => f.kind === 'PAYMENT_PROOF')).toBe(true);
+    const issued = (await api.deliveryRequests.issued()).items;
+    expect(issued[0]).toMatchObject({ roundId: round.id, invoiceNumber: 'IV2611-0042', invoiceTotal: 100, paymentState: 'PAID', canVoid: true });
     expect(done.viewer.canVoid).toBe(true);
     await expect(api.deliveryRequests.confirmInvoice(round.id, body)).rejects.toThrow('ถูกดำเนินการแล้ว');
 
     // Account (in scope) may read non-draft rounds and void; a rep may not void; import never sees money or files.
     await login('sales@glr.co.th');
+    await expect(api.deliveryRequests.issued()).rejects.toThrow('ไม่มีสิทธิ์');
     await expect(api.deliveryRequests.voidInvoice(round.id, { reason: 'x' })).rejects.toThrow('ไม่มีสิทธิ์');
     await login('qc@glr.co.th');
     await expect(api.deliveryRequests.voidInvoice(round.id, { reason: ' ' })).rejects.toThrow('ระบุเหตุผล');
     const voided = (await api.deliveryRequests.voidInvoice(round.id, { reason: 'พิมพ์ยอดผิด' })).round;
     expect(voided.status).toBe('FORWARDED');
     expect(voided.invoice).toBeNull();
+    expect(voided.files.some((f) => f.kind === 'PAYMENT_PROOF')).toBe(false);
     await login('sales@glr.co.th');
     expect((await api.tickets.listPayments(18)).items).toHaveLength(0);
     await login('qc@glr.co.th');
@@ -70,6 +79,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
     await api.deliveryRequests.confirmInvoice(round.id, body);
     await login('warehouse@glr.co.th');
     expect((await api.deliveryRequests.list(18)).rounds[0].invoice.total).toBeNull();
+    expect((await api.deliveryRequests.list(18)).rounds[0].invoice.paymentState).toBeNull();
   });
 
   it('refuses a delivery that over-covers its invoiced round (per-round cap)', async () => {

@@ -119,6 +119,7 @@ export const queryKeys = {
   // A deal's delivery rounds; under 'tickets' so any deal refresh reloads it.
   deliveryTripsHome: () => ['delivery-trips', 'home'],
   invoiceQueue: () => ['delivery-rounds', 'awaiting-invoice'],
+  issuedInvoices: () => ['delivery-rounds', 'issued-invoices'],
   deliveryRequests: (id) => ['tickets', 'delivery-requests', id == null ? id : Number(id)],
   ticketOrders: (id) => ['tickets', 'orders', id == null ? id : Number(id)],
   // Immutable server enumeration — fetched once, never invalidated. See stageCatalog.js.
