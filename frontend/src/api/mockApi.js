@@ -18432,7 +18432,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         ? mockDealQuotations.find((q) => q.ticketId === doc.ticketId && q.number === payload.reference) : null;
       if (repointTo) {
         const billable = mockApprovedQuotationsOf(doc.ticketId).find((q) => q.id === repointTo.id);
-        if (!billable) fail('เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของดีลนี้', 409);
+        if (!billable) fail('เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของงานนี้', 409);
         if (billable.depositBlockedReason) fail(billable.depositBlockedReason, 409);
         const repointItems = mockDepositNoticeItemsFromDealQuotation(repointTo);
         if (!repointItems.length) fail(`ใบเสนอราคา ${repointTo.number} ไม่มีรายการสินค้า จึงเปลี่ยนมาอ้างอิงไม่ได้`, 409);

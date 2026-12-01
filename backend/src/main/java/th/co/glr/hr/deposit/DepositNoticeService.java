@@ -280,7 +280,7 @@ public class DepositNoticeService {
             var target = "DRAFT".equals(doc.status()) ? docs.findRepointTarget(doc.ticketId(), requested).orElse(null) : null;
             if (target == null) {
                 throw new ApiException(HttpStatus.CONFLICT,
-                    "เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของดีลนี้");
+                    "เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของงานนี้");
             }
             if (target.depositPercent().signum() == 0) throw zeroDepositRefusal(requested);
             // lines and percent follow the new quotation (as create builds them); client-sent items are ignored
