@@ -359,7 +359,9 @@ export function FinanceDealPage({ user }) {
           // Design m-deposit-confirm: a matched Express receipt confirms the deposit by itself.
           text: `ยืนยันว่าได้รับเงินมัดจำของงาน ${deal.code} แล้ว? ${expressUploadEnabled ? 'จะยืนยันเองเมื่อจับคู่รายการจาก Express ได้ ใช้ปุ่มนี้เฉพาะเมื่อรับเงินนอก Express — ' : ''}รายการรับเงินจะถูกบันทึกและย้อนกลับไม่ได้`,
           call: (options) => {
-            const body = noticeTotal != null && received !== noticeTotal ? { amount: received } : undefined;
+            // Always sent when there is a notice, so a notice changed since this page loaded is refused, not
+            // confirmed at a total nobody saw.
+            const body = noticeTotal != null ? { amount: received } : undefined;
             if (body) return api.finance.confirmDepositPaid(deal.id, options ?? {}, body);
             return options ? api.finance.confirmDepositPaid(deal.id, options) : api.finance.confirmDepositPaid(deal.id);
           },

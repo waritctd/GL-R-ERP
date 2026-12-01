@@ -59,14 +59,15 @@ describe('FinanceDealPage — a manual receipt that may duplicate an Express one
     fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันรับมัดจำ' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'ยืนยันรับมัดจำ' }));
     await waitFor(() => expect(api.finance.confirmDepositPaid).toHaveBeenCalledTimes(1));
-    expect(api.finance.confirmDepositPaid).toHaveBeenLastCalledWith(501);
+    // the notice total the page loaded always travels, so a notice changed since is refused server-side
+    expect(api.finance.confirmDepositPaid).toHaveBeenLastCalledWith(501, {}, { amount: 42800 });
 
     const warn = await screen.findByRole('dialog', { name: 'อาจซ้ำกับรายการที่อัปโหลดแล้ว' });
     expect(within(warn).getByText(/อาจซ้ำกับ RE-6911-0188 ที่อัปโหลดแล้ว/)).toBeTruthy();
     fireEvent.click(within(warn).getByRole('button', { name: 'เป็นคนละรายการ บันทึกต่อ' }));
 
     await waitFor(() => expect(api.finance.confirmDepositPaid).toHaveBeenCalledTimes(2));
-    expect(api.finance.confirmDepositPaid).toHaveBeenLastCalledWith(501, { confirmPossibleDuplicate: true });
+    expect(api.finance.confirmDepositPaid).toHaveBeenLastCalledWith(501, { confirmPossibleDuplicate: true }, { amount: 42800 });
   });
 });
 

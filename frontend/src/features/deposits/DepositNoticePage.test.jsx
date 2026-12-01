@@ -408,13 +408,19 @@ describe('DepositNoticePage', () => {
   // authoritative source once a document exists.
   it('an ISSUED notice offers an แก้ไข button: it unlocks the percent, and บันทึก updates the same document without re-issuing', async () => {
     api.depositNotices.listByTicket.mockResolvedValue({
-      depositNotices: [{ ...validDraftDoc, status: 'ISSUED', docNumber: 'GLRD69001', depositPercent: 0.3 }],
+      // stored a satang over under the earlier rounding rule: locked, the page shows what was issued and printed
+      depositNotices: [{ ...validDraftDoc, status: 'ISSUED', docNumber: 'GLRD69001', depositPercent: 0.3,
+        depositAmount: 150.01, vatAmount: 10.5, totalPayable: 160.51 }],
     });
     renderDepositNoticePage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'แก้ไขฉบับปัจจุบัน' }));
+    const editBtn = await screen.findByRole('button', { name: 'แก้ไขฉบับปัจจุบัน' });
+    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿160.51');
+    fireEvent.click(editBtn);
     const percentInput = await screen.findByLabelText('มัดจำ %');
     expect(percentInput.disabled).toBe(false);
+    // editing previews what a save would store
+    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿160.50');
     fireEvent.change(percentInput, { target: { value: '40' } });
     // Still the same issued document: the issue action never reappears.
     expect(screen.queryByRole('button', { name: /ออกเอกสาร/ })).toBeNull();

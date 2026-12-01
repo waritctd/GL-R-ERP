@@ -692,9 +692,8 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
   // the served document's own vatPercent always wins once one exists — only before that (no `doc` yet) does this
   // fall back to FALLBACK_VAT_PERCENT above.
   const vatPercent = Number(doc?.vatPercent ?? FALLBACK_VAT_PERCENT);
-  const total = round2(round2(subtotal + round2(subtotal * vatPercent)) * (Number(form.depositPercent) || 0));
-  const vat = round2((total * vatPercent) / (1 + vatPercent));
-  const deposit = round2(total - vat);
+  const liveTotal = round2(round2(subtotal + round2(subtotal * vatPercent)) * (Number(form.depositPercent) || 0));
+  const liveVat = round2((liveTotal * vatPercent) / (1 + vatPercent));
 
   if (loading) return <DepositNoticeSkeleton />;
 
@@ -703,6 +702,12 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
   const cancelledNotices = (depositNoticesQuery.data ?? []).filter((d) => d.status === 'CANCELLED');
   // Read-only view: an issued notice until แก้ไข is pressed, and always for a viewer who may not write (draft too).
   const locked = !canWrite || (isIssued && !editingIssued);
+  // A locked notice shows what is stored (and printed): one issued under an earlier rounding rule keeps its own
+  // figures. The live calculation is the preview of what a save would store.
+  const stored = locked && doc?.totalPayable != null;
+  const total = stored ? Number(doc.totalPayable) : liveTotal;
+  const vat = stored ? Number(doc.vatAmount) : liveVat;
+  const deposit = stored ? Number(doc.depositAmount) : round2(liveTotal - liveVat);
   const referencedQuotation = resolveNoticeQuotation(dealQuotationsQuery.data, form.reference);
   const noticePercent = Math.round(Number(form.depositPercent) * 100);
   // A quotation with no % stored means the 30% default (as everywhere else).

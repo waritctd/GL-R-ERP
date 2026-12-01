@@ -200,9 +200,11 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
           ? createDepositNoticeDraft(ticketId, undefined, quotation.id)
           : api.depositNotices.createDraft(ticketId, {}, { quotationId: quotation.id });
       }
-      if (!current.customerFromQuotation || current.reference === quotation.number) return null;
-      // A draft made from another quotation of this deal (feedback #82): re-point it here. The server swaps in this
-      // quotation's lines, percent and customer; notes are sent back because an omitted list clears them.
+      if (current.reference === quotation.number) return null;
+      // A draft under any other reference (another quotation of this deal, or free text): re-point it here
+      // (feedback #82). The server swaps in this quotation's lines, percent and customer, or refuses with 409 when it
+      // cannot; it never opens under this quotation with another's figures. Notes are sent back because an omitted
+      // list clears them.
       return api.depositNotices.update(current.id, {
         reference: quotation.number, notes: current.notes ?? [], expectedUpdatedAt: current.updatedAt,
       });

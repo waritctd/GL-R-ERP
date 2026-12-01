@@ -225,8 +225,8 @@ describe('QuotationEditorPage — the document chain card', () => {
     await waitFor(() => expect(api.documentChain.get.mock.calls.length).toBeGreaterThanOrEqual(2));
   });
 
-  it('a DRAFT made from another quotation of the deal is re-pointed to THIS one, not shown as is (#82)', async () => {
-    const otherDraft = { ...draftNotice, reference: 'QT-2026-0009-1', customerFromQuotation: true, notes: ['n1'] };
+  it('a DRAFT under any other reference (free text too) is re-pointed to THIS quotation, not shown as is (#82)', async () => {
+    const otherDraft = { ...draftNotice, reference: 'PO-1', customerFromQuotation: false, notes: ['n1'] };
     api.documentChain.get.mockResolvedValue({ documentChain: confirmed() });
     api.depositNotices.listByTicket.mockResolvedValue({ depositNotices: [otherDraft] });
     api.depositNotices.update.mockResolvedValue({ depositNotice: { ...otherDraft, reference: 'QT-2026-0005-1' } });
