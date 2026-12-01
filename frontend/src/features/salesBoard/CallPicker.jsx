@@ -12,7 +12,6 @@ export function CallPicker({ followUp, board, onPick, onClose }) {
     <Modal
       title="โทรหางานไหน"
       subtitle="เลือกงาน แล้วบันทึกผลการโทร"
-      placement="sheet-on-phone"
       onClose={onClose}
       footer={<Button type="button" variant="secondary" onClick={onClose}>ยกเลิก</Button>}
     >

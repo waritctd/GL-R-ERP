@@ -36,7 +36,6 @@ export function VoidInvoiceSheet({ round, ticketId, onClose }) {
     <Modal
       title="ยกเลิกใบกำกับนี้"
       onClose={mutation.isPending ? () => {} : onClose}
-      placement="sheet-on-phone"
       testId="void-invoice-sheet"
       footer={(
         <div className="flex w-full flex-col gap-1">

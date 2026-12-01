@@ -40,7 +40,7 @@ export function LotSheet({ ticketId, ir, lot, wantedBy, canMessage, showToast, o
   });
   const current = importStepIndex(lot.step);
   return (
-    <Modal title="รายละเอียดล็อต" subtitle={`${ir.docNumber} · ${lot.product}`} onClose={onClose} placement="sheet-on-phone" testId="incoming-lot-sheet">
+    <Modal title="รายละเอียดล็อต" subtitle={`${ir.docNumber} · ${lot.product}`} onClose={onClose} testId="incoming-lot-sheet">
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <StatusBadge tone={stepTone(lot.step)}>{stepLabel(lot.step)}</StatusBadge>

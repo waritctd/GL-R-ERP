@@ -21,7 +21,7 @@ export function LinkIrLineSheet({ ticketId, line, onClose, onLinked, showToast }
   });
   return (
     <Modal title="ผูกกับรายการของงาน" subtitle={`${line.code}${line.size ? ` ${line.size}` : ''} · ${Number(line.qty).toLocaleString('en-US')} ${line.unit ?? ''}`}
-      onClose={onClose} placement="sheet-on-phone" testId="link-line-sheet"
+      onClose={onClose} testId="link-line-sheet"
       footer={<Button type="button" variant="primary" disabled={!pick || link.isPending} onClick={() => link.mutate()} data-testid="link-line-send">ผูก</Button>}>
       <div className="flex flex-col gap-3">
         {detail.isError ? <p className="m-0 text-sm text-danger-dark" data-testid="link-line-error">โหลดรายการของงานไม่สำเร็จ — {detail.error?.message ?? 'ลองใหม่อีกครั้ง'}</p> : items.length === 0 && !detail.isLoading ? <p className="m-0 text-sm text-text-muted" data-testid="link-line-none">งานนี้ไม่มีรายการสินค้าให้ผูก</p> : (

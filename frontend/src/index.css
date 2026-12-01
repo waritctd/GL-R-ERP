@@ -67,8 +67,8 @@
     @slot;
   }
 }
-/* <640px — phone width proper (spec 2026-11-15 §7.3): the one-step visit log becomes a bottom sheet
-   (Modal placement="sheet-on-phone"). */
+/* <640px — phone width proper (spec 2026-11-15 §7.3). Dialogs become bottom sheets on the wider `mobile` band
+   (Modal.jsx). */
 @custom-variant phone {
   @media (max-width: 639px) {
     @slot;
@@ -121,6 +121,9 @@
   --text-sm: 13px;
   --text-md: 14px;
   --text-lg: 16px;
+  /* Phone shell (boards/m.css): row titles at .9375rem and the top bar / sheet title at 1.0625rem. */
+  --text-phone-md: 15px;
+  --text-phone-title: 17px;
   --text-lg-plus: 18px;
   --text-xl-minus: 20px;
   --text-xl: 22px;

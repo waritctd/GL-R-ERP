@@ -26,6 +26,8 @@ const ChangePasswordModal = lazy(() => import('./features/auth/ChangePasswordMod
 const PeopleInsightsPage = lazy(() => import('./features/insights/PeopleInsightsPage.jsx').then(toDefault('PeopleInsightsPage')));
 const HrDashboard = lazy(() => import('./features/dashboard/HrDashboard.jsx').then(toDefault('HrDashboard')));
 const HrOverview = lazy(() => import('./features/dashboard/HrOverview.jsx').then(toDefault('HrOverview')));
+const NotificationsPage = lazy(() => import('./features/notifications/NotificationsPage.jsx').then(toDefault('NotificationsPage')));
+const PhoneMenuPage = lazy(() => import('./components/layout/PhoneMenuPage.jsx').then(toDefault('PhoneMenuPage')));
 const WarehouseHome = lazy(() => import('./features/warehouse/WarehouseHome.jsx').then(toDefault('WarehouseHome')));
 const EmployeeDashboard = lazy(() => import('./features/dashboard/EmployeeDashboard.jsx').then(toDefault('EmployeeDashboard')));
 const SalesOverview = lazy(() => import('./features/dashboard/SalesOverview.jsx').then(toDefault('SalesOverview')));
@@ -371,6 +373,9 @@ export function App() {
               )
             )}
           />
+          {/* The phone tab bar's แจ้งเตือน and เมนู (components/layout/PhoneShell.jsx): open to everyone, like `/`. */}
+          <Route path="/notifications" element={<NotificationsPage user={user} employee={currentEmployee} />} />
+          <Route path="/menu" element={<PhoneMenuPage />} />
 
           <Route element={<RequireAccess user={user} />}>
             <Route

@@ -47,7 +47,6 @@ export function RoundFactsModal({ round, onClose, showToast }) {
       title="แก้ไขข้อมูลรอบนี้"
       subtitle={roundTitle(round)}
       onClose={onClose}
-      placement="sheet-on-phone"
       testId="round-facts-modal"
       footer={<Button type="button" variant="primary" disabled={save.isPending || noteMissing || receiptsBad} data-testid="round-facts-save" onClick={submit}>บันทึก</Button>}
     >

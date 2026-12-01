@@ -128,7 +128,7 @@ export function useNewOrderForm({ onDone, showToast, wide = false, enabled = tru
 /** Phone / narrow screens: a bottom sheet, a centred dialog from 640px. */
 export function NewOrderSheet({ form: { body, footer }, onClose }) {
   return (
-    <Modal title="สั่งของไม่มีโครงการ" onClose={onClose} placement="sheet-on-phone" testId="new-order-sheet" footer={footer}>
+    <Modal title="สั่งของไม่มีโครงการ" onClose={onClose} testId="new-order-sheet" footer={footer}>
       {body}
     </Modal>
   );

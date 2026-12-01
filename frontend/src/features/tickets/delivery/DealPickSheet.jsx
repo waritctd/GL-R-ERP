@@ -41,7 +41,6 @@ export function DealPickSheet({ onClose, onCreateNew }) {
   return (
     <Modal
       title="เลือกงาน"
-      placement="sheet-on-phone"
       onClose={onClose}
       testId="deal-pick-sheet"
       footer={(

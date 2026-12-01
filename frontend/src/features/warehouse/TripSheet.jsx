@@ -39,7 +39,6 @@ export function TripSheet({ readOnly = false, trip, today, onClose, onEdit, onCh
         title={`รอบส่ง ${formatThaiDate(trip.deliveryDate)}`}
         subtitle={`${trip.route} · ${tripDayLabel(trip, today)}`}
         onClose={onClose}
-        placement="sheet-on-phone"
         testId="trip-sheet"
         footer={open ? (
           <div className="flex w-full flex-col gap-1">

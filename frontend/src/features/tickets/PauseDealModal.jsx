@@ -64,7 +64,6 @@ export function PauseDealModal({
       // the quiet ones), so the subtitle says what actually happens.
       subtitle="งานที่พักไว้ไม่นับเป็นงานเงียบ จนถึงวันที่จะกลับมาดู"
       onClose={onClose}
-      placement="sheet-on-phone"
       testId="pause-deal-modal"
       footer={(
         <>

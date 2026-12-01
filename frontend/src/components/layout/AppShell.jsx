@@ -8,14 +8,16 @@ import { canAccessPath, hasPermission, isDivisionManager, isMyOrdersGrantUser, i
 import { PRODUCT_NAME } from '../../app/product.js';
 import { cn } from '../../utils/cn.js';
 import { headerRoleLabel } from '../../utils/format.js';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { ErrorBoundary } from '../common/ErrorBoundary.jsx';
 import { RouteFallback } from '../common/RouteFallback.jsx';
 import { Icon } from '../common/Icon.jsx';
-import { NotificationBell } from '../common/NotificationBell.jsx';
+import { NotificationBell, notificationsQueryOptions } from '../common/NotificationBell.jsx';
 import { WhatsNewBubble } from '../../features/whatsNew/WhatsNewBubble.jsx';
 import { DesktopTopBar } from './DesktopTopBar.jsx';
 import { Launcher } from './Launcher.jsx';
+import { PhoneBar, PhoneShellContext, PhoneTabBar } from './PhoneShell.jsx';
+import { activeTabId, defaultPhoneBar, phoneTabs } from './phoneTabs.js';
 import { topBarProfile } from './topBarPlacement.js';
 import { UserMenu } from './UserMenu.jsx';
 import { TestSiteSwitcher } from './TestSiteSwitcher.jsx';
@@ -64,6 +66,7 @@ const CONTENT_SCROLL_CLASS = cn(
 
 export function AppShell({ user, employee, onLogout, pendingRequestCount, showToast }) {
   const isDesktop = useIsDesktop();
+  const isPhone = useIsMobile();
   const expressQuery = useQuery({
     queryKey: queryKeys.receiptImportLatest(),
     queryFn: () => api.receiptImports.latest(),
@@ -281,6 +284,23 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
   ] : [];
   const onViewAs = user.canViewAs && !user.viewAs ? () => setViewAsPickerOpen(true) : undefined;
 
+  // Phone shell (PhoneShell.jsx): placement only, from the same navItems as the launcher and the top bar.
+  const unread = (useQuery(notificationsQueryOptions).data ?? []).filter((n) => !n.read).length;
+  const tabs = phoneTabs(user, navItems);
+  const [headerClaims, setHeaderClaims] = useState(0);
+  const [headerSlot, setHeaderSlot] = useState(null);
+  const [actionSlot, setActionSlot] = useState(null);
+  const claimHeader = useCallback(() => {
+    setHeaderClaims((n) => n + 1);
+    return () => setHeaderClaims((n) => n - 1);
+  }, []);
+  const phoneDefaultBar = headerClaims === 0 ? defaultPhoneBar(location.pathname, tabs, [...navItems, ...accountItems]) : null;
+  const phoneShell = {
+    user, employee, navItems, accountItems, tabs, unread, onLogout, onViewAs, claimHeader,
+    headerSlot: isPhone ? headerSlot : null,
+    actionSlot: isPhone ? actionSlot : null,
+  };
+
   const closeTopbarPopover = useCallback(() => setActiveTopbarPopover(null), []);
   const closeLauncher = useCallback(() => setIsLauncherOpen(false), []);
 
@@ -361,6 +381,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
   }, [closeLauncher, isLauncherOpen]);
 
   return (
+    <PhoneShellContext.Provider value={phoneShell}>
     <div className="flex h-dvh w-full max-w-full overflow-hidden">
       {/* Bypass Blocks (WCAG 2.2 §2.4.1): the first focusable element, ahead of the nav items.
           sr-only until focused. */}
@@ -398,6 +419,10 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
             onLogout={onLogout}
             onViewAs={onViewAs}
           />
+        ) : isPhone ? (
+          <div ref={setHeaderSlot} className="flex-none">
+            {phoneDefaultBar ? <PhoneBar {...phoneDefaultBar} /> : null}
+          </div>
         ) : (
         <header
           className={cn(
@@ -487,8 +512,15 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
         >
           <ErrorBoundary key={location.pathname}><Suspense fallback={<RouteFallback />}><Outlet /></Suspense></ErrorBoundary>
         </main>
+        {isPhone ? (
+          <>
+            <div ref={setActionSlot} className="flex-none" />
+            <PhoneTabBar tabs={tabs} activeId={activeTabId(location.pathname, tabs)} unread={unread} />
+          </>
+        ) : null}
       </div>
       {viewAsPickerOpen ? <ViewAsPickerModal onClose={() => setViewAsPickerOpen(false)} /> : null}
     </div>
+    </PhoneShellContext.Provider>
   );
 }

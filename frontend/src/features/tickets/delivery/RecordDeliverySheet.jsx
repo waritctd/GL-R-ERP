@@ -126,7 +126,6 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
       <Modal
         title="บันทึกการส่งสินค้าแล้ว"
         onClose={() => onDone?.()}
-        placement="sheet-on-phone"
         testId="record-delivery-sheet"
         footer={(
           <div className="flex w-full flex-col gap-1">
@@ -144,7 +143,6 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
     <Modal
       title="บันทึกการส่งสินค้า"
       onClose={save.isPending ? () => {} : onClose}
-      placement="sheet-on-phone"
       testId="record-delivery-sheet"
       footer={(
         <div className="flex w-full flex-col gap-1">

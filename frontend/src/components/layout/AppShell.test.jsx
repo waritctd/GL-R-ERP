@@ -7,6 +7,8 @@ import { AppShell } from './AppShell.jsx';
 import { Launcher } from './Launcher.jsx';
 import { UserMenu } from './UserMenu.jsx';
 import { notificationsQueryOptions } from '../common/NotificationBell.jsx';
+import { PhoneMenuPage } from './PhoneMenuPage.jsx';
+import { api } from '../../api/index.js';
 import { latestRelease } from '../../features/whatsNew/releases/index.js';
 
 globalThis.React = React;
@@ -462,6 +464,61 @@ describe('AppShell desktop top bar', () => {
 });
 
 // Desktop has no มีอะไรใหม่ pill: the avatar carries the unread-release dot and opens that release (marking it read).
+// ≤720px: the bottom tab bar per home board, and เมนู listing everything the launcher offers.
+describe('AppShell phone shell', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const stubPhone = () => vi.stubGlobal('matchMedia', (query) => ({
+    matches: query === '(max-width: 720px)', addEventListener: () => {}, removeEventListener: () => {},
+  }));
+  const phoneTree = (user, path) => (
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/" element={<AppShell user={user} employee={null} onLogout={vi.fn()} pendingRequestCount={0} />}>
+            <Route path="menu" element={<PhoneMenuPage />} />
+            <Route path="*" element={<PageStub />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  const tabLabels = () => within(screen.getByRole('navigation', { name: 'เมนูหลัก' })).getAllByRole('link').map((l) => l.textContent);
+
+  it.each([
+    [{ role: 'sales' }, ['งาน', 'ใบเสนอราคา', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'employee' }, ['หน้าหลัก', 'ลา', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'hr' }, ['หน้าหลัก', 'อนุมัติ', 'พนักงาน', 'เมนู']],
+    [{ role: 'ceo' }, ['ภาพรวม', 'อนุมัติ', 'งาน', 'เมนู']],
+    [{ role: 'account' }, ['ภาพรวม', 'การเงิน', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'import' }, ['ภาพรวม', 'ขอราคา', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'warehouse' }, ['หน้าหลัก', 'ลางาน', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'qc' }, ['หน้าหลัก', 'ลา', 'แจ้งเตือน', 'เมนู']],
+  ])('gives %o its drawn tabs and keeps every launcher destination on เมนู', async (role, tabs) => {
+    const user = { employeeId: 4, name: 'ทดสอบ', email: 'x@test.local', ...role };
+    const tablet = renderShell(user);
+    const launcher = hrefsIn(launcherNav());
+    tablet.unmount();
+
+    stubPhone();
+    render(phoneTree(user, '/menu'));
+    expect(tabLabels()).toEqual(tabs);
+    expect(screen.queryByRole('button', { name: 'เมนู' })).toBeNull();
+    const menuHrefs = screen.getAllByRole('link').map((l) => l.getAttribute('href'));
+    expect(menuHrefs).toEqual(expect.arrayContaining([...launcher, '/profile', '/tax-allowance']));
+    expect(screen.getByRole('button', { name: 'ออกจากระบบ' })).toBeTruthy();
+  });
+
+  it('counts unread notifications on แจ้งเตือน and gives a menu page a back link to เมนู', async () => {
+    api.notifications.list.mockResolvedValueOnce({ notifications: [{ id: 1, read: false }, { id: 2, read: false }, { id: 3, read: true }] });
+    stubPhone();
+    render(phoneTree({ role: 'employee', employeeId: 4, name: 'ทดสอบ', email: 'x@test.local' }, '/attendance'));
+    expect(await screen.findByRole('link', { name: 'แจ้งเตือน 2 รายการใหม่' })).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: 'เมนูหลัก' })).getByRole('link', { name: 'เมนู' }).getAttribute('aria-current')).toBe('page');
+    expect(within(screen.getByTestId('phone-bar')).getByRole('link', { name: 'เมนู' }).getAttribute('href')).toBe('/menu');
+    expect(within(screen.getByTestId('phone-bar')).getByRole('heading').textContent).toBe('เวลาทำงาน');
+  });
+});
+
 describe('desktop UserMenu release notice', () => {
   it('shows the unread dot and opens the unread release, else the plain page', () => {
     const id = latestRelease().id;

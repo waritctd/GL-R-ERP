@@ -15,7 +15,7 @@ import {
 
 const isReceivedTarget = (t) => t === 'RECEIVED';
 
-/** N03: move a round forward. A bottom sheet on a phone, a centred dialog from 640px up (Modal's sheet-on-phone). Asks
+/** N03: move a round forward. A bottom sheet on a phone, a centred dialog above 720px (Modal). Asks
  * ONLY the chosen step's facts; every IR on the round follows. `onAdvanced(round)` gets the updated round. */
 export function AdvanceRoundSheet({ round, onClose, onAdvanced, showToast }) {
   const queryClient = useQueryClient();
@@ -70,7 +70,6 @@ export function AdvanceRoundSheet({ round, onClose, onAdvanced, showToast }) {
       title="เลื่อนขั้นตอน"
       subtitle={roundTitle(round)}
       onClose={onClose}
-      placement="sheet-on-phone"
       testId="advance-round-sheet"
       footer={(
         <Button type="button" variant="primary" className="w-full sm:w-auto" disabled={advance.isPending || noteMissing || numbersMissing || receiptsBad || !target}

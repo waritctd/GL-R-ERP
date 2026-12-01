@@ -104,7 +104,6 @@ export function DocumentDownloadSheet({ kind, documentId, ticketId, reference, o
       title="ดาวน์โหลด PDF"
       subtitle="เลือกไฟล์ที่จะรวมในเอกสาร"
       onClose={onClose}
-      placement="sheet-on-phone"
       testId="document-download-sheet"
       footer={(
         <Button onClick={handleDownload} disabled={!ready || busy || uploading} data-testid="document-download-confirm">

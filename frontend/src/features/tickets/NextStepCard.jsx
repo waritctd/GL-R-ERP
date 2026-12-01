@@ -7,9 +7,10 @@
  * the button the page already resolved for this viewer — nothing here decides who may act. Renders nothing when there
  * is neither a step to name nor a button to press.
  *
- * On a phone the button sits in a bar fixed to the bottom of the screen (as the old sticky action bar did), so it
- * stays in thumb reach while the tab content scrolls; the page adds matching bottom room whenever it does.
+ * On a phone the button sits in the shell's action bar above the tabs (PhoneActionBar), so it stays in thumb reach
+ * while the tab content scrolls.
  */
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 export function NextStepCard({
   title, hint, facts = [], nextLine = null, bannerText, primaryAction,
 }) {
@@ -32,12 +33,9 @@ export function NextStepCard({
         {nextLine ?? (hint ? <p className="m-0 text-xs leading-snug text-text-muted">{hint}</p> : null)}
       </div>
       {primaryAction ? (
-        <div
-          data-testid="ticket-action-bar"
-          className="flex shrink-0 items-center gap-2 mobile:fixed mobile:inset-x-0 mobile:bottom-0 mobile:z-20 mobile:justify-end mobile:border-t mobile:border-border mobile:bg-surface mobile:px-4 mobile:py-3 mobile:shadow-lg mobile:[padding-bottom:max(18px,env(safe-area-inset-bottom))]"
-        >
+        <PhoneActionBar data-testid="ticket-action-bar" className="flex shrink-0 items-center gap-2">
           {primaryAction}
-        </div>
+        </PhoneActionBar>
       ) : null}
     </section>
   );

@@ -43,7 +43,6 @@ export function AddOnOrderSheet({ summary, onClose }) {
     <Modal
       title="เปิดออเดอร์เพิ่ม"
       onClose={mutation.isPending ? () => {} : onClose}
-      placement="sheet-on-phone"
       testId="add-on-order-sheet"
       footer={(
         <Button
