@@ -30,7 +30,7 @@ function VisitState({ visit, todayIso, onDone, onCancel }) {
   // Ticking is for a visit that has happened: never ahead of its day (review M2; VisitService refuses it too).
   const canTick = visit.plannedDate <= todayIso;
   return (
-    <span className="flex shrink-0 items-center gap-1">
+    <span className="flex shrink-0 items-center gap-1 mobile:order-last mobile:w-full mobile:flex-row-reverse mobile:gap-2 mobile:[&>*]:min-h-11 mobile:[&>*]:flex-1">
       <Button
         type="button"
         size="sm"
@@ -39,7 +39,8 @@ function VisitState({ visit, todayIso, onDone, onCancel }) {
         title="ยกเลิกนัด"
         onClick={() => onCancel(visit)}
       >
-        <Icon name="close" size={14} />
+        <Icon name="close" size={14} className="mobile:hidden" />
+        <span className="hidden mobile:inline" aria-hidden="true">ยกเลิกนัด</span>
       </Button>
       {canTick ? (
         <Button
@@ -50,8 +51,8 @@ function VisitState({ visit, todayIso, onDone, onCancel }) {
           title="เข้าพบแล้ว"
           onClick={() => onDone(visit)}
         >
-          <Icon name="check" size={14} />
-          <span className="mobile-xs:hidden">เข้าพบแล้ว</span>
+          <Icon name="check" size={14} className="mobile:hidden" />
+          <span className="mobile-xs:hidden mobile:!inline">เข้าพบแล้ว</span>
         </Button>
       ) : null}
     </span>
@@ -64,7 +65,7 @@ export function VisitRow({ visit, todayIso, onDone, onCancel }) {
   return (
     <li
       data-testid={`visit-${visit.id}`}
-      className={`flex items-center gap-3 border-t border-border-subtle px-5 py-3 first:border-t-0 mobile:px-3.5 ${overdue
+      className={`flex items-center gap-3 border-t border-border-subtle px-5 py-3 first:border-t-0 mobile:flex-wrap mobile:px-3.5 ${overdue
         ? 'bg-warning-bg/40' : ''}`}
     >
       <DayBadge iso={visit.plannedDate} isToday={visit.plannedDate === todayIso} />

@@ -19,6 +19,7 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { Skeleton, SkeletonText } from '../../components/common/Skeleton.jsx';
 import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
 import {
@@ -42,6 +43,7 @@ import { DealFulfilmentPanel } from './DealFulfilmentPanel.jsx';
 import { DeliveryRoundsPanel } from './delivery/DeliveryRoundsPanel.jsx';
 import { IncomingGoodsPanel } from './IncomingGoodsPanel.jsx';
 import { deliveryRoundsQueryOptions, requestActionLabel, shipPrimaryOf } from './delivery/deliveryRoundsQuery.js';
+import { thaiDateTime } from './delivery/deliveryRound.js';
 import { DealHistoryPanel } from './DealHistoryPanel.jsx';
 import { DealLegacyQuotations } from './DealLegacyQuotations.jsx';
 import { DealPaymentSection } from './DealPaymentSection.jsx';
@@ -80,7 +82,7 @@ import {
 import { visibleSections } from './salesViewScope.js';
 import { isOversightReader } from './dealOwnership.js';
 import {
-  findStage, nextOnRoute, offRoutePartiesFor, stageIndexIn, useStageCatalog,
+  findStage, nextOnRoute, offRoutePartiesFor, routePositionForChannel, stageIndexIn, useStageCatalog,
 } from './stageCatalog.js';
 import { PARTY_LABEL } from './salesActions.js';
 import {
@@ -197,6 +199,7 @@ const TERMINAL = ['closed', 'cancelled'];
 // docStatusColors lives in DealLegacyQuotations.jsx, its only caller.
 
 export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
+  const isPhone = useIsMobile();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   // Ticket-detail IA rebuild Phase 2: the active tab lives in the URL, not local state — list → detail → back
@@ -494,7 +497,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // page's stage next-step stays on the stage panel and ภาพรวม. Same query key as the panel, so one fetch.
   const deliveryRoundsQuery = useQuery({
     ...deliveryRoundsQueryOptions(ticketId),
-    enabled: canViewDealTracking && !!ticketId && !!ticket && activeTab === 'ship',
+    enabled: canViewDealTracking && !!ticketId && !!ticket && (activeTab === 'ship' || (isPhone && activeTab === 'overview')),
   });
   const shipPrimary = activeTab === 'ship' ? shipPrimaryOf(deliveryRoundsQuery.data) : null;
   const deliveryRequestAvailable = shipPrimary?.kind === 'request';
@@ -1742,6 +1745,10 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       }),
     },
     can.revise && { key: 'revise', label: 'ขอแก้ไข', icon: 'pencil', onSelect: handleOpenRevise },
+    // M51: on a phone the quiet links join the sheet, behind the SAME gates and opening the same dialogs.
+    isPhone && canHoldDeal && { key: 'hold', label: 'พักงาน', icon: 'clock', disabled: actionLoading, onSelect: handleOpenHold },
+    isPhone && canLostDeal && { key: 'lose', label: 'ปิดงาน (เสียงาน)', icon: 'close', tone: 'danger', disabled: actionLoading, onSelect: handleOpenMarkLost },
+    isPhone && can.cancel && { key: 'cancel', label: 'ยกเลิกงาน', icon: 'close', tone: 'danger', disabled: actionLoading, onSelect: () => setConfirm({ kind: 'cancelTicket' }) },
   ].filter(Boolean);
 
   async function handleUploadAttachment(e) {
@@ -1857,7 +1864,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       <div ref={expandSentinelRef} data-testid="deal-chrome-expand-sentinel" aria-hidden="true" className="pointer-events-none absolute left-0 top-0 h-px w-px" />
       <div ref={condenseSentinelRef} data-testid="deal-chrome-condense-sentinel" aria-hidden="true" className="pointer-events-none absolute left-0 top-14 h-px w-px" />
       {/* The breadcrumb is the single up-nav: its first crumb (งานทั้งหมด, the deal list) still runs onBack. */}
-      <Breadcrumbs items={[{ label: 'งานทั้งหมด', onClick: onBack }, { label: summary.code || summary.customerName || summary.title }]} />
+      {isPhone ? null : <Breadcrumbs items={[{ label: 'งานทั้งหมด', onClick: onBack }, { label: summary.code || summary.customerName || summary.title }]} />}
 
       {/* The deal page header (DealHeader.jsx, drawing a-deal): identity, โทรแล้ว / นัดเข้าพบ / ⋯, the S stepper and
           the ขั้นต่อไป card with the ONE primary button; the tab bar closes the same card. Sticky and condensing as
@@ -1880,7 +1887,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             bannerText={bannerText}
             primaryAction={cardAction}
             overflowItems={overflowItems}
-            quickActions={(
+            quickActions={isPhone ? null : (
               <DealQuickActions
                 deal={quickActionDeal}
                 canLogCall={canAddActivity}
@@ -1899,6 +1906,13 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             condensed={ticketChromeCondensed}
             onMenuOpenChange={onHeaderMenuOpenChange}
             onRefresh={refreshTicket}
+            stageLine={isPhone && stageCatalog?.stages?.length ? {
+              ...routePositionForChannel(stageCatalog, summary.salesStage, summary.entryChannel),
+              label: dealStageLabel(summary.salesStage, summary.entryChannel).label,
+            } : null}
+            onViewSteps={() => dealStagePanelRef.current?.openSteps()}
+            orderCount={projectOrders.length}
+            compact={isPhone && activeTab !== 'overview'}
           />
           {/* Tap targets: the shared Tabs strip is 40px tall; the deal page's tabs are 44px on every screen. */}
           <div className="border-t border-border bg-surface px-4 sm:px-5 [&_[role=tab]]:min-h-[44px]">
@@ -1911,6 +1925,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               onChange={setActiveTab}
               ariaLabel="รายละเอียดงาน"
               idPrefix="ticket-detail"
+              tabClassName="mobile:flex-1 mobile:justify-center mobile:px-1 mobile:text-phone-md"
             />
           </div>
         </div>
@@ -1932,6 +1947,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         events={ticket.events}
         quoteParties={workStateAction?.key === 'quote_next_party' ? workStateAction.parties : null}
         ctaStage={ctaStage}
+        collapsed={isPhone && activeTab !== 'overview'}
         // Its "ถัดไป" line is shown in the ขั้นต่อไป card (one "what's next" statement on the page).
         showNextLine={false}
         // primaryAction lives solely in the ขั้นต่อไป card ("one primary CTA"); not passed here too.
@@ -1980,6 +1996,24 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       <div className="min-w-0">
       <TabPanel id="overview" idPrefix="ticket-detail" active={activeTab === 'overview'}>
         <DealOverviewTab
+          banner={(() => {
+            // M05: a round sent to the warehouse and not yet reviewed (status SENT), as the drawing's amber banner.
+            const waiting = isPhone ? (deliveryRoundsQuery.data?.rounds ?? []).find((r) => r.status === 'SENT') : null;
+            if (!waiting) return null;
+            const orderNo = projectOrders.find((o) => o.ticketId === Number(ticketId))?.orderNo ?? 1;
+            return (
+              <button
+                type="button"
+                data-testid="warehouse-wait-banner"
+                onClick={() => setActiveTab('ship')}
+                className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md border border-warning-border bg-warning-bg-soft px-3.5 py-3 text-left text-phone-md text-text"
+              >
+                <Icon name="clock" size={18} className="flex-none" />
+                <span className="min-w-0 flex-1"><b>รอคลังตรวจเอกสาร</b><br />{`ออเดอร์ ${orderNo} · รอบส่งที่ ${waiting.roundNo} · ส่งเรื่อง ${thaiDateTime(waiting.sentAt)}`}</span>
+                <Icon name="chevronRight" size={18} className="flex-none text-text-muted" />
+              </button>
+            );
+          })()}
           projectOrders={(
             <ProjectOrdersCard
               ordersQuery={ordersQuery}
@@ -2042,7 +2076,16 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               showToast={showToast}
             />
           ) : null}
-          quietLinks={(
+          contact={isPhone ? (
+            <DealQuickActions
+              deal={quickActionDeal}
+              canLogCall={canAddActivity}
+              canPlanVisit={canAddActivity && isActiveLifecycle}
+              canSetFollowUp={canAddActivity && isActiveLifecycle}
+              showToast={showToast}
+            />
+          ) : null}
+          quietLinks={isPhone ? null : (
             // พักงาน / ปิดงาน (เสียงาน) / ยกเลิกงาน — the old ⋯ "พักดีลไว้" and the red "จัดการดีล" danger zone's
             // เสียงาน / ยกเลิก, behind the SAME gates (canHoldDeal, canLostDeal, can.cancel), opening the same dialogs.
             <DealQuietLinks
@@ -2160,11 +2203,11 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             // "การส่งมอบ / นำเข้า": the deal-level IR → shipping → goods-received → delivery chain, the per-factory
             // trackers (read-only here, ดูอย่างเดียว) and the delivery table. id (DOM): the primary button's
             // fulfilment jump target.
-            <div id="deal-fulfilment-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none">
+            <div id="deal-fulfilment-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none mobile:flex mobile:flex-col">
               {sections.delivery && canViewDealTracking ? (
-                <div className="mb-4"><IncomingGoodsPanel ticketId={ticketId} canMessage={role === 'ceo' || (role === 'sales' && isSalesOwner(ticket?.summary, user))} showToast={showToast} /></div>
+                <div className="mb-4 mobile:order-2"><IncomingGoodsPanel ticketId={ticketId} canMessage={role === 'ceo' || (role === 'sales' && isSalesOwner(ticket?.summary, user))} showToast={showToast} /></div>
               ) : null}
-              {sections.delivery && canViewDealTracking ? <div className="mb-4"><DeliveryRoundsPanel
+              {sections.delivery && canViewDealTracking ? <div className="mb-4 mobile:order-1"><DeliveryRoundsPanel
                 ticketId={ticketId}
                 showRequestButton={!deliveryRequestAvailable}
                 hostRecordRoundId={deliveryRecordRound?.id ?? null}
@@ -2176,7 +2219,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 onCreateIr={() => fulfilmentPanelRef.current?.createIrDrafts()}
               /></div> : null}
               {sections.delivery ? (
-                <DealFulfilmentPanel
+                <div className="mobile:order-3"><DealFulfilmentPanel
                   ref={fulfilmentPanelRef}
                   ticketId={ticketId}
                   prePortal={deliveryRoundsQuery.data?.order?.prePortal === true}
@@ -2187,7 +2230,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                   procurementSource={procurementSource}
                   onChooseProcurementSource={() => setProcurementDialogOpen(true)}
                   showToast={showToast}
-                />
+                /></div>
               ) : null}
             </div>
           )}

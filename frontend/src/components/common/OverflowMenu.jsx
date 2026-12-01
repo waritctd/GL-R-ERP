@@ -4,6 +4,7 @@ import { cn } from '../../utils/cn.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { Button } from './Button.jsx';
 import { Icon } from './Icon.jsx';
+import { Modal } from './Modal.jsx';
 
 /** Generic "⋯" overflow trigger + menu (ticket-detail IA rebuild Phase 1 — see
  * docs/ui-repair/02-information-architecture/TICKET_INFORMATION_ARCHITECTURE.md, "Action bar (sticky)" /
@@ -44,6 +45,8 @@ export function OverflowMenu({
   // Told when the menu opens and closes (also closed on unmount) — the deal page holds its sticky
   // header still while one is open, since condensing it remounts the trigger and closes the menu.
   onOpenChange,
+  // On a phone, a title turns the popover into the bottom sheet of the boards (M51): one row per item.
+  sheetTitle,
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -172,7 +175,38 @@ export function OverflowMenu({
           <Icon name={triggerIcon} size={18} />
         </Button>
       )}
-      {open && menuPosition ? createPortal(
+      {open && isMobile && sheetTitle ? (
+        <Modal title={sheetTitle} onClose={() => setOpen(false)}>
+          <ul className="m-0 list-none overflow-hidden rounded-md border border-border p-0" role="menu" aria-label={label}>
+            {items.map((item) => (
+              <li key={item.key} className="border-t border-border-subtle first:border-t-0">
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid={item.testId}
+                  aria-disabled={item.disabled || undefined}
+                  className={`flex min-h-14 w-full items-center gap-3 border-0 bg-transparent px-4 py-2.5 text-left text-lg font-bold ${
+                    item.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+                  } ${item.tone === 'danger' ? 'text-danger-dark' : 'text-text'}`}
+                  onClick={() => {
+                    if (item.disabled) return;
+                    setOpen(false);
+                    item.onSelect();
+                  }}
+                >
+                  {item.icon ? <Icon name={item.icon} size={20} /> : null}
+                  <span className="flex flex-col">
+                    {item.label}
+                    {item.disabled && item.disabledReason ? <small className="text-sm font-normal text-text-muted">{item.disabledReason}</small> : null}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="m-0 mt-3 text-md text-text-muted">รายการที่ทำไม่ได้ในขั้นนี้ จะแสดงจางพร้อมเหตุผล</p>
+        </Modal>
+      ) : null}
+      {open && menuPosition && !(isMobile && sheetTitle) ? createPortal(
         <div
           ref={menuRef}
           role="menu"

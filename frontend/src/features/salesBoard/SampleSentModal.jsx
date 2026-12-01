@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { bangkokTodayIso } from '../../utils/format.js';
 import { dealName, dealPickGroups } from './dealPickGroups.js';
 import { FollowUpPicks } from './FollowUpPicks.jsx';
@@ -32,6 +33,7 @@ export function SampleSentModal({
   deal = null, followUp = [], board = [], followUpAllowed = true, submitting, onClose, onSubmit,
 }) {
   const ids = useId();
+  const phone = useIsMobile();
   const groups = deal ? [] : dealPickGroups(followUp, board);
   const options = groups.flatMap((g) => g.deals);
   const [pickedId, setPickedId] = useState('');
@@ -53,7 +55,7 @@ export function SampleSentModal({
           <span className="mr-auto text-xs text-text-muted mobile:hidden">บันทึกแล้วงานนี้ออกจาก “ควรตามต่อ”</span>
           <Button type="button" variant="secondary" onClick={onClose}>ยกเลิก</Button>
           <Button type="button" disabled={submitting || !ready} onClick={submit}>
-            {submitting ? 'กำลังบันทึก…' : 'บันทึก'}
+            {submitting ? 'กำลังบันทึก…' : phone ? 'บันทึกการส่งตัวอย่าง' : 'บันทึก'}
           </Button>
         </>
       )}
@@ -105,6 +107,7 @@ export function SampleSentModal({
             onChange={setFollowUpDate}
           />
         ) : null}
+        {phone ? <p className="m-0 text-md text-text-muted">บันทึกแล้วงานนี้ออกจาก “ควรตามต่อ”</p> : null}
       </div>
     </Modal>
   );
