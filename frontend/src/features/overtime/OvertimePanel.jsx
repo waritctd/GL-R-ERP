@@ -21,11 +21,12 @@ import {
   overtimeStatusLabel as statusInfo,
   pendingApproverText,
 } from '../../utils/format.js';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { ThaiDateController, ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 
 // Five columns; min-w is 820 (the เวลาจริง / จ่ายได้ column was dropped as unnecessary: it read
 // "0 นาที / จ่ายได้ 0 นาที" on every unapproved row, and the approved total is already a summary tile).
-const OVERTIME_TABLE_GRID = 'grid-cols-[minmax(0,1.15fr)_minmax(0,1.35fr)_minmax(0,1.35fr)_minmax(0,1.15fr)_minmax(0,0.75fr)] nav-drawer:min-w-[820px] reflow-cards';
+const OVERTIME_TABLE_GRID = 'grid-cols-[minmax(0,1.15fr)_minmax(0,1.35fr)_minmax(0,1.35fr)_minmax(0,1.15fr)_minmax(0,0.75fr)] nav-drawer:min-w-[820px] min-[1041px]:min-w-[640px] reflow-cards';
 // FilterBar (Layout.jsx) renders a <div>; this form needs native submit semantics
 // (Enter-to-submit on the search button), so its exact utility string is reproduced
 // here rather than wrapping a <form> inside a non-form primitive.
@@ -36,6 +37,15 @@ const FILTER_BAR_CLASS = 'flex flex-wrap gap-[10px] items-end bg-surface border 
 // FormGrid (Layout.jsx) renders a <div>; the submit form needs to be a native <form> for onSubmit/noValidate,
 // so its exact (2-column) utility string is reproduced here.
 const FORM_GRID_CLASS = 'grid gap-[14px] mobile:grid-cols-1 grid-cols-2';
+// One list for both status filters: the select below desktop, the chips on desktop.
+const STATUS_FILTERS = [
+  ['', 'ทุกสถานะ'],
+  ['SUBMITTED', 'รออนุมัติ'],
+  ['MANAGER_APPROVED', 'รอ CEO'],
+  ['APPROVED', 'อนุมัติแล้ว'],
+  ['REJECTED', 'ปฏิเสธแล้ว'],
+  ['CANCELLED', 'ยกเลิกแล้ว'],
+];
 
 function bangkokDateParts(date = new Date()) {
   return Object.fromEntries(new Intl.DateTimeFormat('en-US', {
@@ -221,6 +231,7 @@ function useDebouncedValue(value, delayMs) {
 
 export function OvertimePanel({ user, currentEmployee, showToast }) {
   const queryClient = useQueryClient();
+  const isDesktop = useIsDesktop();
   const initialFilters = {
     from: monthStartIso(),
     to: addDaysIso(30),
@@ -393,6 +404,12 @@ export function OvertimePanel({ user, currentEmployee, showToast }) {
 
   function updateFilter(field, value) {
     setFilters((current) => ({ ...current, [field]: value }));
+  }
+
+  // Desktop chips apply at once, and leave any not-yet-searched date/employee edits unapplied.
+  function chooseStatus(status) {
+    updateFilter('status', status);
+    setAppliedFilters((current) => ({ ...current, status }));
   }
 
   function submitFilters(event) {
@@ -569,6 +586,7 @@ export function OvertimePanel({ user, currentEmployee, showToast }) {
   const historyControls = (
     <>
       <CompactStatRow
+        className="min-[1041px]:grid-cols-3 min-[1300px]:grid-cols-5"
         items={[
           { key: 'total', label: 'คำขอทั้งหมด', value: requests.length, helper: 'ในช่วงที่เลือก' },
           // This bucket mixes BOTH routes (some SUBMITTED rows wait on a manager, some go
@@ -588,16 +606,13 @@ export function OvertimePanel({ user, currentEmployee, showToast }) {
         <FilterField label="ถึงวันที่">
           <ThaiDateInput value={filters.to} onChange={(event) => updateFilter('to', event.target.value)} />
         </FilterField>
-        <FilterField label="สถานะ">
-          <select value={filters.status} onChange={(event) => updateFilter('status', event.target.value)}>
-            <option value="">ทุกสถานะ</option>
-            <option value="SUBMITTED">รออนุมัติ</option>
-            <option value="MANAGER_APPROVED">รอ CEO</option>
-            <option value="APPROVED">อนุมัติแล้ว</option>
-            <option value="REJECTED">ปฏิเสธแล้ว</option>
-            <option value="CANCELLED">ยกเลิกแล้ว</option>
-          </select>
-        </FilterField>
+        {isDesktop ? null : (
+          <FilterField label="สถานะ">
+            <select value={filters.status} onChange={(event) => updateFilter('status', event.target.value)}>
+              {STATUS_FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </FilterField>
+        )}
         {hasMultipleEmployeeOptions ? (
           <FilterField label="พนักงาน">
             <select value={filters.employeeId} onChange={(event) => updateFilter('employeeId', event.target.value)}>
@@ -631,22 +646,29 @@ export function OvertimePanel({ user, currentEmployee, showToast }) {
       </div>
 
       {/*
-        Order follows whose task the view is for. A manager/HR (`canSubmitForTeam`) comes here to
+        Below desktop, order follows whose task the view is for. A manager/HR (`canSubmitForTeam`) comes here to
         TRIAGE, so the counts and range filter come first and their queue is the table below. An
         employee comes here to FILE ONE REQUEST: that order buried the form under ~2 screens of
         reporting chrome (a five-tile strip reading 0/0/0/0 for anyone with no history, and a
         four-field date-range filter), so for them the form comes first and the stats/filter sit
-        directly above the history they describe.
+        directly above the history they describe. On desktop the form is the left column and the
+        history, with its counts and filter, is the right one, for everybody.
 
-        The holidays panel stays ABOVE the form in both views: the holiday answer has to arrive
+        The holidays panel stays ABOVE the form below desktop: the holiday answer has to arrive
         before the claim is made, and the equivalent placement on the leave side is pinned by a test.
       */}
-      {canSubmitForTeam ? historyControls : null}
+      {!isDesktop && canSubmitForTeam ? historyControls : null}
 
+      <div className="contents min-[1041px]:grid min-[1041px]:grid-cols-[420px_minmax(0,1fr)] min-[1041px]:items-start min-[1041px]:gap-[18px]">
+      <div className="contents min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:grid-cols-1 min-[1041px]:gap-[18px]">
       {/* Holiday answer arrives BEFORE the claim is made: this panel sits
           above the whole submit form, not just above the day-type select, so an employee can see
           which upcoming days are company holidays before they even open the date field below. */}
-      <UpcomingHolidays from={holidayWindowFrom} to={holidayWindowTo} />
+      {/* Desktop shows it under the form: the form reads first, and its own day-type suggestion already answers
+       * for the chosen date. */}
+      <div className="contents min-[1041px]:order-last min-[1041px]:block">
+        <UpcomingHolidays from={holidayWindowFrom} to={holidayWindowTo} />
+      </div>
 
       <Panel title="ยื่นคำขอ OT">
         <SafeForm className={FORM_GRID_CLASS} onSubmit={handleSubmit(submitOvertime)} noValidate>
@@ -840,9 +862,12 @@ export function OvertimePanel({ user, currentEmployee, showToast }) {
         </SafeForm>
       </Panel>
 
-      {/* Self-service view: the counts and the range filter arrive here, immediately above the history table they
-       * describe — see the ordering note near the top of this return. */}
-      {canSubmitForTeam ? null : historyControls}
+      </div>
+
+      <div className="contents min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:grid-cols-1 min-[1041px]:gap-[18px]">
+      {/* Self-service view and desktop: the counts and the range filter sit immediately above the history table
+       * they describe — see the ordering note near the top of this return. */}
+      {isDesktop || !canSubmitForTeam ? historyControls : null}
 
       {/*
         `overflow-x-auto`: OVERTIME_TABLE_GRID holds this table at `nav-drawer:min-w-[940px]` across
@@ -851,7 +876,28 @@ export function OvertimePanel({ user, currentEmployee, showToast }) {
         are unreachable (at 768px: a 940px grid in a 702px card). Same pairing as attendance and
         welfare; it only renders for a manager/HR actor.
       */}
-      <Panel flush>
+      <Panel
+        flush
+        title={isDesktop ? 'คำขอ OT' : undefined}
+        actions={isDesktop ? (
+          <div role="group" aria-label="กรองตามสถานะ" className="flex flex-wrap gap-1.5">
+            {STATUS_FILTERS.map(([value, label]) => (
+              <Button
+                key={value}
+                type="button"
+                size="sm"
+                variant={appliedFilters.status === value ? 'primary' : 'secondary'}
+                aria-pressed={appliedFilters.status === value}
+                onClick={() => chooseStatus(value)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        ) : undefined}
+      >
+        {/* Desktop only: the table scrolls on its own, so the title and chips stay put. */}
+        <div className="contents min-[1041px]:block min-[1041px]:overflow-x-auto">
         <div className={`${OVERTIME_TABLE_GRID} table-head`}>
           <span>วันที่ / พนักงาน</span>
           <span>แผน OT</span>
@@ -974,7 +1020,10 @@ export function OvertimePanel({ user, currentEmployee, showToast }) {
             </div>
           );
         })}
+        </div>
       </Panel>
+      </div>
+      </div>
 
       <ConfirmDialog
         open={confirmState?.kind === 'approve'}

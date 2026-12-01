@@ -17,6 +17,7 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import {
   pendingApproverText, specialMoneyStatusLabel as statusInfo, SPECIAL_MONEY_STATUSES,
 } from '../../utils/format.js';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { ApproveSpecialMoneyDialog } from './ApproveSpecialMoneyDialog.jsx';
 import { AttachmentList } from './AttachmentList.jsx';
 import { EntitlementPanel } from './EntitlementPanel.jsx';
@@ -199,6 +200,7 @@ function splitViolations(message) {
 
 export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
   const queryClient = useQueryClient();
+  const isDesktop = useIsDesktop();
   const [confirmState, setConfirmState] = useState(null);
   const [statusFilter, setStatusFilter] = useState('');
   const [historyPeriod, setHistoryPeriod] = useState('THIS_YEAR');
@@ -680,6 +682,9 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
         <EntitlementPanel usage={usage} typeOptions={typeOptions} year={currentBuddhistYear()} loading={usageQuery.isLoading} />
       </Panel>
 
+      {/* Desktop: the form is the left column, my requests the right one. Below desktop the wrapper is
+       * `contents`, so both panels stack exactly as before. */}
+      <div className="contents min-[1041px]:grid min-[1041px]:grid-cols-[420px_minmax(0,1fr)] min-[1041px]:items-start min-[1041px]:gap-[18px]">
       {/* Request -- group -> type -> RULE CARD -> fields -> estimate -> evidence. */}
       <Panel title="ยื่นคำขอเงินสวัสดิการ">
         <SafeForm onSubmit={handleSubmit(submitSpecialMoney)} noValidate>
@@ -971,6 +976,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
 
       {/* My requests -- history; rejected rows carry note + rule + evidence. */}
       <Panel
+        className="min-w-0"
         title="คำขอเงินสวัสดิการ"
         actions={(
           <div className="flex flex-wrap items-center gap-2">
@@ -992,6 +998,22 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
             </select>
             {/* Options are derived from the canonical label map rather than duplicated inline — the inline copy is how this
              * filter kept saying 'รอผู้จัดการ' after the manager stage was removed. */}
+            {isDesktop ? (
+              <div role="group" aria-label="กรองตามสถานะ" className="flex flex-wrap gap-1.5">
+                {['', ...SPECIAL_MONEY_STATUSES].map((status) => (
+                  <Button
+                    key={status}
+                    type="button"
+                    size="sm"
+                    variant={statusFilter === status ? 'primary' : 'secondary'}
+                    aria-pressed={statusFilter === status}
+                    onClick={() => setStatusFilter(status)}
+                  >
+                    {status ? statusInfo(status).label : 'ทุกสถานะ'}
+                  </Button>
+                ))}
+              </div>
+            ) : (
             <select
               value={statusFilter}
               onChange={(event) => setStatusFilter(event.target.value)}
@@ -1003,6 +1025,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
                 <option key={status} value={status}>{statusInfo(status).label}</option>
               ))}
             </select>
+            )}
           </div>
         )}
       >
@@ -1102,6 +1125,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
         })}
         </div>
       </Panel>
+      </div>
 
       <ApproveSpecialMoneyDialog
         open={confirmState?.kind === 'approve'}
