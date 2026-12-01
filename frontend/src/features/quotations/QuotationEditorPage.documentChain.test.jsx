@@ -202,7 +202,7 @@ describe('QuotationEditorPage — the document chain card', () => {
     expect(showToast).toHaveBeenCalledWith('success', 'ยืนยันคำสั่งซื้อแล้ว');
   });
 
-  it('สร้างใบแจ้งยอดเงินรับมัดจำ makes the server draft, then shows THE DRAFT\'s figures, warning first; nothing is issued until ออกเอกสาร', async () => {
+  it('สร้างใบแจ้งยอดเงินรับมัดจำ makes the server draft from THIS quotation, then shows THE DRAFT\'s figures, warning first; nothing is issued until ออกเอกสาร', async () => {
     api.documentChain.get.mockResolvedValue({ documentChain: confirmed() });
     api.depositNotices.listByTicket.mockResolvedValueOnce({ depositNotices: [] })
       .mockResolvedValue({ depositNotices: [draftNotice] });
@@ -210,7 +210,7 @@ describe('QuotationEditorPage — the document chain card', () => {
     api.depositNotices.issue.mockResolvedValue({ depositNotice: { ...draftNotice, status: 'ISSUED', docNumber: 'GLRD69005' } });
     renderPage();
     fireEvent.click((await card()).getByRole('button', { name: 'สร้างใบแจ้งยอดเงินรับมัดจำ' }));
-    await waitFor(() => expect(api.depositNotices.createDraft).toHaveBeenCalledWith(18, {}));
+    await waitFor(() => expect(api.depositNotices.createDraft).toHaveBeenCalledWith(18, {}, { quotationId: 5 }));
     const dialog = within(await screen.findByTestId('quotation-chain-deposit-dialog'));
     expect(await dialog.findByText(/มัดจำ 30% · 3,210\.00 บาท รวม VAT/)).toBeTruthy();
     const warning = dialog.getByTestId('deposit-issue-warning');

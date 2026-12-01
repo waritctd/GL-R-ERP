@@ -192,7 +192,7 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
   const openNotice = useMutation({
     mutationFn: async () => {
       const docs = await queryClient.fetchQuery({ ...depositNoticesQueryOptions(ticketId), staleTime: 0 });
-      return pickDepositNotice(docs)?.status === 'DRAFT' ? null : createDepositNoticeDraft(ticketId);
+      return pickDepositNotice(docs)?.status === 'DRAFT' ? null : createDepositNoticeDraft(ticketId, undefined, quotation.id);
     },
     onSuccess: async (created) => {
       if (created) await invalidateDealDocuments(queryClient, ticketId);
