@@ -1348,7 +1348,8 @@ public class TicketService {
     /**
      * Accounting corrects the amount on the deal's ยืนยันรับมัดจำ receipt (Ploy 12-01): account only, any amount above 0,
      * until a remaining-balance invoice is issued (its amount was worked out from this deposit). The balance follows
-     * from the receipts; the stage and payment status never move back. The edit is a PAYMENT_RECORDED event on the
+     * from the receipts; the stage and payment status never move back, so a cut that would leave a FULLY_PAID deal short
+     * is refused. The edit is a PAYMENT_RECORDED event on the
      * receipt (old and new amount); the caller writes the audit row.
      */
     @Transactional
@@ -1372,15 +1373,29 @@ public class TicketService {
         boolean wasFullyPaid = PaymentTrack.FULLY_PAID.equals(s.paymentStatus());
         BigDecimal payable = payableAmount(ticket);
         BigDecimal newPaid = nullToZero(tickets.sumPaid(ticketId)).add(delta);
+        if (newPaid.signum() < 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดรับชำระสุทธิห้ามติดลบ");
+        }
+        // The payment status never moves back (Ploy 12-01), so a cut may not leave a FULLY_PAID deal short: the
+        // document chain and the tax-invoice void read that flag, not the ledger.
+        if (wasFullyPaid && delta.signum() < 0 && newPaid.compareTo(payable) < 0) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "งานนี้ชำระครบแล้ว ลดยอดมัดจำจนยอดรับไม่ครบไม่ได้ (ยอดที่ต้องชำระ " + ThaiText.money(payable) + " บาท)");
+        }
         if (delta.signum() > 0 && newPaid.subtract(payable).compareTo(DEPOSIT_RECEIVED_TOLERANCE) >= 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST,
                 "ยอดนี้ทำให้รับชำระเกินยอดที่ต้องชำระ (" + ThaiText.money(payable) + " บาท)");
         }
         tickets.updateDepositReceiptAmount(receipt.receiptId(), amount, depositConfirmNote(amount, receipt.noticeTotal()));
-        if (delta.signum() > 0) {
+        if (receipt.expectedDeltas() != null) {
+            // Exactly what this receipt did is undone, then the new amount fills the rows again: allocations from other
+            // receipts are never touched, and an amount the rows never took is not taken back off them.
+            tickets.reverseExpectedDeltas(ticketId, receipt.receiptId(), receipt.expectedDeltas());
+            tickets.applyReceiptRecordingDeltas(ticketId, "DEPOSIT", amount, null, receipt.receiptId());
+        } else if (delta.signum() > 0) {
+            // ponytail: a receipt confirmed before V254 has no stored allocation, so a raise fills the rows and a cut
+            // leaves them (which rows it funded is unknown). Only v2.18.0's few confirms are like this.
             tickets.applyReceiptToExpectedPayments(ticketId, "DEPOSIT", delta, null, receipt.receiptId());
-        } else {
-            tickets.unapplyFromExpectedPayments(ticketId, delta.negate(), receipt.receiptId());
         }
         tickets.addEventWithDocument(ticketId, actor.id(), actor.name(), TicketEventKind.PAYMENT_RECORDED,
             s.status(), s.status(),
@@ -2624,7 +2639,7 @@ public class TicketService {
             "kind=" + kind + ", amount=" + amount + ", paid=" + newPaid + ", payable=" + payable
                 + (note != null ? " — " + note : ""),
             RelatedDocumentType.PAYMENT_RECEIPT, receiptId);
-        tickets.applyReceiptToExpectedPayments(ticketId, kind, amount, bangkokDate(request.receivedAt()), receiptId);
+        tickets.applyReceiptRecordingDeltas(ticketId, kind, amount, bangkokDate(request.receivedAt()), receiptId);
         reconcilePaymentStatus(ticketId, actor, true);
         // Deposit settled (a notice alone is not money): an all-stock deal is ready to deliver.
         boolean settledNow = depositSettled(requireTicket(ticketId).summary());

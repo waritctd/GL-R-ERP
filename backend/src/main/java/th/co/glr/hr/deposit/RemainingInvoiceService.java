@@ -306,6 +306,9 @@ public class RemainingInvoiceService {
     @Transactional
     public RemainingInvoiceDocumentDto issue(long id, UserPrincipal actor) {
         RemainingInvoiceDocumentDto draft = requireDraft(id);
+        // Serializes with แก้ยอดรับมัดจำ (TicketService#editDepositAmount), which checks no invoice is issued under this lock.
+        tickets.lockTicketForUpdate(draft.ticketId());
+        draft = requireDraft(id);
         depositNoticeService.requireDepositNoticeIssueGate(draft.ticketId(), actor);
         TicketSummaryDto s = requireTicketSummary(draft.ticketId());
         depositNoticeService.requireActiveLifecycle(s);
