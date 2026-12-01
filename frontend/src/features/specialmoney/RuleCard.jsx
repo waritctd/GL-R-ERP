@@ -1,3 +1,4 @@
+import { PHONE_PAD, PILL_TONE, PhoneCard, PhonePill, PhoneSection } from '../../components/common/phone.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { evidenceLabel, ruleCardFor, taxChip } from './specialMoneyRules.js';
@@ -5,7 +6,7 @@ import { evidenceLabel, ruleCardFor, taxChip } from './specialMoneyRules.js';
 /** RuleCard — the redesign's core anti-cognitive-overload move (plan §"The rule card"): once a type is chosen,
  * restate ONLY that type's rules, generated from the single RULE_CARD table in specialMoneyRules.js so the
  * copy here cannot drift from that table independently. */
-export function RuleCard({ requestType, typeMeta, className }) {
+export function RuleCard({ requestType, typeMeta, className, phone = false }) {
   const rule = ruleCardFor(requestType);
   if (!rule) return null;
   const chip = typeMeta ? taxChip(typeMeta.payrollBucket) : null;
@@ -22,6 +23,22 @@ export function RuleCard({ requestType, typeMeta, className }) {
     },
     { key: 'eligibility', label: 'ใครเบิกได้', value: rule.eligibility },
   ].filter((row) => Boolean(row.value));
+
+  if (phone) {
+    // M97: the heading and the tax pill sit above a card of stacked label / value pairs.
+    return (
+      <PhoneSection title="เงื่อนไขของประเภทนี้" meta={chip ? <PhonePill tone={PILL_TONE[chip.tone]}>{chip.label}</PhonePill> : null}>
+        <PhoneCard className={`${PHONE_PAD} gap-3`} data-testid="rule-card">
+          {rows.map((row) => (
+            <div key={row.key} className="grid gap-0.5 text-phone-md">
+              <span className="text-text-muted">{row.label}</span>
+              <b className="font-semibold">{row.value}</b>
+            </div>
+          ))}
+        </PhoneCard>
+      </PhoneSection>
+    );
+  }
 
   return (
     <div

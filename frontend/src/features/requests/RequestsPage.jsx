@@ -67,7 +67,7 @@ export function RequestsPage({ user, currentEmployee, showToast }) {
           {/* Renamed from "คำขอ" (owner, 2026-08-10). The subtitle no longer has to carry the whole meaning, so it drops
            * "ในที่เดียว": with the correction tab gone to /attendance (#643) there are only two tabs left, and "in one
            * place" was describing a three-tab page that no longer exists. */}
-          {isMobile ? <PhoneHeader title="คำขอเงินพิเศษ" back={{ to: '/', label: 'หน้าหลัก' }} /> : <PageHeader title="คำขอเงินพิเศษ" subtitle="ค่าล่วงเวลา และสวัสดิการ/เงินพิเศษ" />}
+          {isMobile ? <PhoneHeader title={activeTab === 'welfare' ? 'ขอเงินสวัสดิการ' : 'คำขอเงินพิเศษ'} back={activeTab === 'welfare' ? { to: '/employee-requests', label: 'คำขอ' } : { to: '/', label: 'หน้าหลัก' }} /> : <PageHeader title="คำขอเงินพิเศษ" subtitle="ค่าล่วงเวลา และสวัสดิการ/เงินพิเศษ" />}
 
           <div role="tablist" aria-label="ประเภทคำขอ" className="flex gap-2 border-b border-border mobile:-mx-4 mobile:gap-0 mobile:bg-surface mobile:px-2">
             {TABS.map((tab) => (
