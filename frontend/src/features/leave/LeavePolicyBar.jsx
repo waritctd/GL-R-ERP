@@ -18,7 +18,7 @@ const POLICY_PDF_DOWNLOAD_NAME = 'วันเวลาทำงาน และ
 
 // The 'absent' / 'unverified' / 'check-failed' states all render this exact link -- see the module comment's
 // table.
-function BundledPolicyLink({ compact }) {
+function BundledPolicyLink({ compact, compactClassName }) {
   return (
     <a
       href={POLICY_PDF_HREF}
@@ -26,16 +26,16 @@ function BundledPolicyLink({ compact }) {
       rel="noopener noreferrer"
       download={POLICY_PDF_DOWNLOAD_NAME}
       className={compact
-        ? cn(buttonVariants({ variant: 'secondary' }), 'shrink-0 no-underline')
+        ? cn(buttonVariants({ variant: 'secondary' }), 'shrink-0 no-underline', compactClassName)
         : 'inline-flex shrink-0 items-center gap-1.5 font-bold text-primary'}
     >
-      <Icon name="fileText" size={15} />
+      {compact ? null : <Icon name="fileText" size={15} />}
       ประกาศวันลา (PDF)
     </a>
   );
 }
 
-export function LeavePolicyBar({ compact = false }) {
+export function LeavePolicyBar({ compact = false, compactClassName }) {
   const [downloadError, setDownloadError] = useState('');
 
   const availabilityQuery = useQuery({
@@ -86,8 +86,8 @@ export function LeavePolicyBar({ compact = false }) {
         <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2 mobile:ml-0">
           {/* variant="text" is border-0 bg-transparent text-primary p-0 + Button's own !font-bold -- visually the same as
            * the bundled it replaces here. */}
-          <Button type="button" variant={compact ? 'secondary' : 'text'} onClick={handleOpenUploaded}>
-            <Icon name="fileText" size={15} />
+          <Button type="button" variant={compact ? 'secondary' : 'text'} className={compact ? compactClassName : undefined} onClick={handleOpenUploaded}>
+            {compact ? null : <Icon name="fileText" size={15} />}
             ประกาศวันลา (PDF)
           </Button>
           {downloadError ? (
@@ -109,7 +109,7 @@ export function LeavePolicyBar({ compact = false }) {
           <Button type="button" variant="secondary" size="sm" onClick={() => availabilityQuery.refetch()}>
             ลองใหม่
           </Button>
-          <BundledPolicyLink compact={compact} />
+          <BundledPolicyLink compact={compact} compactClassName={compactClassName} />
         </div>
       ) : status === 'unverified' ? (
         <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2 mobile:ml-0">
@@ -117,13 +117,13 @@ export function LeavePolicyBar({ compact = false }) {
            * backend exists at all, so there is no more specific check to retry against; retrying the exact same probe
            * again is not a meaningfully different action from waiting for the next natural refetch. */}
           <span className="text-2xs text-text-muted">ตรวจสอบกับเซิร์ฟเวอร์ไม่ได้ — กำลังแสดงฉบับที่ติดมากับระบบ</span>
-          <BundledPolicyLink compact={compact} />
+          <BundledPolicyLink compact={compact} compactClassName={compactClassName} />
         </div>
       ) : (
         // 'absent' (the state every environment is in today), and the safe default for anything unexpected: no warning
         // of any kind -- see the module comment's table for why a 404 is an ANSWER, not a failure.
         <div className="ml-auto shrink-0 mobile:ml-0">
-          <BundledPolicyLink compact={compact} />
+          <BundledPolicyLink compact={compact} compactClassName={compactClassName} />
         </div>
       )}
     </div>

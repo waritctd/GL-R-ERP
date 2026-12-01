@@ -318,12 +318,27 @@ describe('MyLeaveTab desktop layout', () => {
     renderMyLeaveTab();
     const panel = await screen.findByRole('region', { name: 'รายละเอียดคำขอลา' });
     expect(within(panel).getByText('เหตุผลแรก')).not.toBeNull();
-    expect(within(panel).queryByRole('button', { name: 'ยกเลิกคำขอ' })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'ยกเลิกคำขอลา' })).toBeNull();
 
     fireEvent.click(screen.getByText('เหตุผลที่สอง'));
-    fireEvent.click(within(screen.getByRole('region', { name: 'รายละเอียดคำขอลา' })).getByRole('button', { name: 'ยกเลิกคำขอ' }));
+    fireEvent.click(within(screen.getByRole('region', { name: 'รายละเอียดคำขอลา' })).getByRole('button', { name: 'ยกเลิกคำขอลา' }));
 
     expect(await screen.findByRole('dialog')).not.toBeNull();
     expect(api.leave.cancel).not.toHaveBeenCalled();
+  });
+
+  it('keeps the side panel on a visible row after paging', async () => {
+    api.leave.list.mockResolvedValue({
+      requests: Array.from({ length: 21 }, (_, index) => ({
+        id: index + 1, employeeId: 1, status: 'APPROVED', startDate: '2026-01-05', endDate: '2026-01-05', reason: `เหตุผล ${index + 1}`,
+      })),
+    });
+    renderMyLeaveTab();
+    await screen.findByRole('region', { name: 'รายละเอียดคำขอลา' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'หน้าถัดไป' }));
+
+    const panel = screen.getByRole('region', { name: 'รายละเอียดคำขอลา' });
+    expect(within(panel).getByText('เหตุผล 21')).not.toBeNull();
   });
 });

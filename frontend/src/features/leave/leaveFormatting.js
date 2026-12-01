@@ -35,6 +35,12 @@ export function formatDateRange(start, end) {
   return start === end ? formatDate(start) : `${formatDate(start)} - ${formatDate(end)}`;
 }
 
+/** Desktop table form of formatDateRange: a range inside one month reads "24 - 25 พ.ย. 2569". */
+export function formatCompactDateRange(start, end) {
+  if (start === end || start?.slice(0, 7) !== end?.slice(0, 7)) return formatDateRange(start, end);
+  return `${Number(start.slice(8, 10))} - ${formatDate(end)}`;
+}
+
 // Day counts read as วัน / ชั่วโมง / นาที, never as a decimal (2026-08-31, owner ask) ────────── Every day
 // figure on the leave surface is a NUMERIC(5,2) day count whose fractional part is real, not a rounding
 // artefact.

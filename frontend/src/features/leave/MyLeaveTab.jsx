@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { CompactStatRow } from '../../components/common/CompactStatRow.jsx';
+import { deskStack } from '../../components/common/desk.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
@@ -13,6 +15,9 @@ import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { UpcomingHolidays } from '../../components/common/UpcomingHolidays.jsx';
 import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import {
+  DeskHistory, DeskHolidays, DeskQuota, DeskRequestDetail, DeskUpcoming,
+} from './leaveDesktop.jsx';
 import { addDaysIso } from '../../utils/format.js';
 import { LeaveFilterBar } from './LeaveFilterBar.jsx';
 import { LeaveReportDownload } from './LeaveReportDownload.jsx';
@@ -20,7 +25,7 @@ import {
   carryPoolYearsBe, formatDays, todayIso, yearFrom,
 } from './leaveFormatting.js';
 import { canSubmitOwnLeave } from './leaveSurfaceTabs.js';
-import { LeaveRequestDetail, LeaveRequestsSection } from './leaveRequestTable.jsx';
+import { LeaveRequestsSection } from './leaveRequestTable.jsx';
 import { summarizeLeaveRequests, useCancelLeave, useLeaveFilters } from './useLeaveTabState.jsx';
 import { UpcomingLeaveList } from './UpcomingLeaveList.jsx';
 
@@ -180,7 +185,11 @@ function PrimaryLeaveBalanceCard({ loading, balance, leaveType, isEveryday }) {
   );
 }
 
-export function MyLeaveTab({ user, currentEmployee, showToast }) {
+// Desktop table page size (DataTable's own default, which the phone list uses).
+const DESK_PAGE_SIZE = 20;
+
+// `statsSlot` / `report`: desktop only -- the header line the page owns, and the report period it downloads.
+export function MyLeaveTab({ user, currentEmployee, showToast, statsSlot, report }) {
   const navigate = useNavigate();
   const isDesktop = useIsDesktop();
   // Empty by default, not monthStartIso()/todayIso(): `to: todayIso()` hid the employee's own FUTURE
@@ -195,10 +204,12 @@ export function MyLeaveTab({ user, currentEmployee, showToast }) {
     status: '',
   };
   const {
-    filters, appliedFilters, hasCustomFilters, updateFilter, clearFilters, submitFilters,
+    filters, appliedFilters, hasCustomFilters, updateFilter, applyFilter, clearFilters, submitFilters,
   } = useLeaveFilters(initialFilters);
   const { requestCancel, cancelDialog } = useCancelLeave(showToast);
   const [expandedId, setExpandedId] = useState(null);
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [appliedFilters]);
 
   // This tab is read-only (browse balances, browse your own history, cancel a SUBMITTED request);
   // the submission form lives in the /leave/new composer, which owns its own on-behalf-of picker.
@@ -302,11 +313,6 @@ export function MyLeaveTab({ user, currentEmployee, showToast }) {
     setPreviewTypeCode(everyday?.code || leaveTypes[0].code);
   }, [leaveTypes, previewTypeCode]);
 
-  // Desktop shows one request beside the table; the first row until another is picked.
-  const selectedRequest = requestsQuery.error?.status === 403
-    ? undefined
-    : requests.find((request) => request.id === expandedId) ?? requests[0];
-
   // Exactly ONE balance at a time, picked via the plain "ดูโควตา" select in this panel's header (the
   // submission form lives in /leave/new).
   const quotaPanel = (
@@ -319,7 +325,7 @@ export function MyLeaveTab({ user, currentEmployee, showToast }) {
         // <select> clips its selected option with no ellipsis or tooltip, and the longest label ("ลาป่วย ·
         // เหลือ 29 วัน 6 ชั่วโมง 15 นาที") measures 250px against the 170px available side by side at 390px;
         // stacked it gets 270px. PanelHeader already wraps, so nothing else moves.
-        <label className="flex min-w-0 items-center gap-2 whitespace-nowrap text-sm font-semibold text-text-muted mobile:w-full mobile:flex-col mobile:items-start mobile:gap-1 min-[1041px]:w-full min-[1041px]:flex-col min-[1041px]:items-start min-[1041px]:gap-1">
+        <label className="flex min-w-0 items-center gap-2 whitespace-nowrap text-sm font-semibold text-text-muted mobile:w-full mobile:flex-col mobile:items-start mobile:gap-1">
           ดูโควตา
           {/* Fixed width, not content width: option labels grow by "· เหลือ …" once balancesQuery lands,
               and a content-sized select would shift the panel header on data load. 19.5rem fits the longest
@@ -327,7 +333,7 @@ export function MyLeaveTab({ user, currentEmployee, showToast }) {
               let it shrink inside the flex header, and `mobile:w-full` takes the stacked row above. */}
           <select
             aria-label="เลือกประเภทการลาที่ต้องการดูโควตา"
-            className="w-[19.5rem] min-w-0 max-w-full mobile:w-full min-[1041px]:w-full"
+            className="w-[19.5rem] min-w-0 max-w-full mobile:w-full"
             value={previewTypeCode}
             onChange={(event) => setPreviewTypeCode(event.target.value)}
           >
@@ -385,6 +391,20 @@ export function MyLeaveTab({ user, currentEmployee, showToast }) {
     />
   );
 
+  // `cta`: the page's own button name for the same action (desktop says ขอลา).
+  const emptyState = (cta) => (
+    <StatePanel
+      state="empty"
+      title="ยังไม่มีคำขอลา"
+      description={`ลาคือการหยุดงานที่ได้รับอนุมัติ กดปุ่ม “${cta}” ด้านบนเพื่อเริ่ม เลือกประเภทและช่วงวันที่ ระบบจะตรวจโควตาให้ก่อน จากนั้นส่งให้ผู้อนุมัติพิจารณา`}
+      // hr/ceo oversee leave but do not request it for themselves, so no CTA for them.
+      // Presentation only -- the real rule is LeaveService#resolveTargetEmployee.
+      action={canSubmitOwnLeave(user) ? (
+        <Button type="button" onClick={() => navigate('/leave/new')}><Icon name="plus" />{cta}</Button>
+      ) : undefined}
+    />
+  );
+
   const historyPanel = (
     <Panel title="ประวัติการลา" flush>
       <LeaveRequestsSection
@@ -397,45 +417,73 @@ export function MyLeaveTab({ user, currentEmployee, showToast }) {
         onCancel={requestCancel}
         user={user}
         showToast={showToast}
-        selection={isDesktop ? { id: selectedRequest?.id, onSelect: setExpandedId } : undefined}
-        emptyState={(
-          <StatePanel
-            state="empty"
-            title="ยังไม่มีคำขอลา"
-            description="ลาคือการหยุดงานที่ได้รับอนุมัติ กดปุ่ม “ยื่นคำขอลา” ด้านบนเพื่อเริ่ม เลือกประเภทและช่วงวันที่ ระบบจะตรวจโควตาให้ก่อน จากนั้นส่งให้ผู้อนุมัติพิจารณา"
-            // hr/ceo oversee leave but do not request it for themselves, so no CTA for them.
-            // Presentation only -- the real rule is LeaveService#resolveTargetEmployee.
-            action={canSubmitOwnLeave(user) ? (
-              <Button type="button" onClick={() => navigate('/leave/new')}><Icon name="plus" />ยื่นคำขอลา</Button>
-            ) : undefined}
-          />
-        )}
+        emptyState={emptyState('ยื่นคำขอลา')}
       />
     </Panel>
   );
 
   if (isDesktop) {
+    const denied = requestsQuery.error?.status === 403;
+    const pageCount = Math.max(1, Math.ceil(requests.length / DESK_PAGE_SIZE));
+    const pageIndex = Math.min(page, pageCount - 1);
+    const pageRows = denied ? [] : requests.slice(pageIndex * DESK_PAGE_SIZE, (pageIndex + 1) * DESK_PAGE_SIZE);
+    // The side panel only ever shows a row that is on screen: the picked one, else the page's first.
+    const selected = pageRows.find((request) => request.id === expandedId) ?? pageRows[0];
     return (
       <>
-        <p className="m-0 text-sm text-text-muted">
-          ในช่วงที่เลือก · คำขอทั้งหมด <b className="text-text">{requests.length}</b>
-          {' '}· รออนุมัติ <b className="text-text">{totals.submitted}</b>
-          {' '}· อนุมัติแล้ว <b className="text-text">{totals.approved}</b> ({formatDays(totals.approvedDays)})
-          {' '}· โควตาคงเหลือ (รวมประเภทที่เลือกได้) <b className="text-text">{formatDays(totals.remainingDays)}</b>
-        </p>
+        {statsSlot ? createPortal((
+          <>
+            {hasCustomFilters ? 'ในช่วงที่เลือก' : '12 เดือนก่อนและหลังวันนี้'} · คำขอทั้งหมด <b className="text-text">{requests.length}</b>
+            {' '}· รออนุมัติ <b className="text-text">{totals.submitted}</b>
+            {' '}· อนุมัติแล้ว <b className="text-text">{totals.approved}</b> ({formatDays(totals.approvedDays)})
+          </>
+        ), statsSlot) : null}
         <div className="grid grid-cols-[250px_minmax(0,1fr)_280px] items-start gap-[18px] min-[1280px]:grid-cols-[270px_minmax(0,1fr)_320px]">
-          <div className="grid min-w-0 gap-[18px]">
-            {quotaPanel}
-            {upcomingLeave}
-            {upcomingHolidays}
+          <div className={deskStack}>
+            <DeskQuota
+              year={balancesYear}
+              loading={primaryBalanceLoading}
+              balances={everydayBalances}
+              totalRemaining={totals.remainingDays}
+              otherTypes={leaveTypes.filter((type) => !EVERYDAY_LEAVE_TYPE_CODES.has(type.code))}
+              otherCode={EVERYDAY_LEAVE_TYPE_CODES.has(previewTypeCode) ? '' : previewTypeCode}
+              onOtherChange={setPreviewTypeCode}
+              yearBreakdown={yearBreakdown}
+              otherDetail={(
+                <PrimaryLeaveBalanceCard
+                  loading={primaryBalanceLoading}
+                  balance={selectedBalance}
+                  leaveType={selectedLeaveType}
+                  isEveryday={false}
+                />
+              )}
+            />
+            <DeskUpcoming days={UPCOMING_LEAVE_WINDOW_DAYS} requests={upcomingRequests} loading={!ownEmployeeId || upcomingQuery.isPending} />
+            <DeskHolidays from={upcomingFrom} to={upcomingTo} />
           </div>
-          <div className="grid min-w-0 gap-[18px]">
-            {filterBar}
-            {historyPanel}
-          </div>
+          <DeskHistory
+            requestsQuery={requestsQuery}
+            rows={pageRows}
+            total={requests.length}
+            selectedId={selected?.id}
+            onSelect={setExpandedId}
+            pageIndex={pageIndex}
+            pageCount={pageCount}
+            onPage={setPage}
+            filters={filters}
+            appliedFilters={appliedFilters}
+            onFilterChange={updateFilter}
+            onFilterApply={applyFilter}
+            onFilterSubmit={submitFilters}
+            hasCustomFilters={hasCustomFilters}
+            onClearFilters={clearFilters}
+            refreshing={refreshing}
+            emptyState={emptyState('ขอลา')}
+            report={report}
+          />
           <div className="min-w-0">
-            {selectedRequest ? (
-              <LeaveRequestDetail request={selectedRequest} user={user} onCancel={requestCancel} showToast={showToast} />
+            {selected ? (
+              <DeskRequestDetail key={selected.id} request={selected} user={user} onCancel={requestCancel} showToast={showToast} />
             ) : null}
           </div>
         </div>

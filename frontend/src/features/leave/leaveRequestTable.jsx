@@ -5,7 +5,6 @@ import { hasPermission } from '../../app/permissions.js';
 import { Button } from '../../components/common/Button.jsx';
 import { DataTable, expandedRowRegionId } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
-import { Panel } from '../../components/common/Layout.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { downloadBlob } from '../../utils/download.js';
@@ -31,7 +30,7 @@ export const LEAVE_PURPOSE_OPTIONS = [
   { value: 'OTHER', label: 'อื่นๆ' },
 ];
 
-const LEAVE_PURPOSE_LABEL_BY_CODE = new Map(LEAVE_PURPOSE_OPTIONS.map((option) => [option.value, option.label]));
+export const LEAVE_PURPOSE_LABEL_BY_CODE = new Map(LEAVE_PURPOSE_OPTIONS.map((option) => [option.value, option.label]));
 
 // 7 columns: expand toggle, when/who, type/days, reason/attachment, status, reviewed/note,
 // actions. Reflows to cards below 721px via each tab's own `mobileCard`; this grid only governs
@@ -295,7 +294,7 @@ function isPermissionError(error) {
 // entry points (LeaveRequestPage.jsx's doc comment lists all three). Prefills the type/dates the
 // rejected request used, so the employee fixes the ONE thing the system flagged instead of
 // re-deciding everything.
-function retryLeaveRequestHref(request) {
+export function retryLeaveRequestHref(request) {
   const params = new URLSearchParams({
     type: request.leaveTypeCode,
     start: request.startDate,
@@ -307,7 +306,7 @@ function retryLeaveRequestHref(request) {
 const noSummaryPrefix = () => '';
 
 /** What the signed-in user may do with a row: cancel their own pending one, re-file their own rejected one. */
-function ownRowActions(request, user) {
+export function ownRowActions(request, user) {
   const isOwn = Number(request.employeeId) === Number(user.employeeId);
   return {
     canCancel: isOwn && request.status === 'SUBMITTED',
@@ -317,7 +316,7 @@ function ownRowActions(request, user) {
 
 /** The medical-certificate download for the requester's OWN request (the reviewer-side equivalent lives in
  * ReviewQueueTab.jsx). */
-function LeaveAttachment({ request, showToast }) {
+export function LeaveAttachment({ request, showToast }) {
   const [downloading, setDownloading] = useState(false);
   if (!request.attachmentId) return null;
   async function download() {
@@ -345,109 +344,16 @@ function LeaveAttachment({ request, showToast }) {
   );
 }
 
-// Desktop "ของฉัน" list: no expand or actions columns, the selected row's detail sits beside the table.
-const DESKTOP_LIST_GRID = 'grid-cols-[minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1.4fr)_minmax(6.75rem,0.9fr)]';
-
-const DESKTOP_LIST_COLUMNS = [
-  {
-    key: 'when',
-    header: 'ช่วงลา',
-    render: (request) => (
-      <span>
-        <strong>{formatDateRange(request.startDate, request.endDate)}</strong>
-        <small>{formatDays(request.totalDays)}</small>
-      </span>
-    ),
-  },
-  {
-    key: 'type',
-    header: 'ประเภท',
-    render: (request) => <span><strong>{request.leaveTypeNameTh || request.leaveTypeCode}</strong></span>,
-  },
-  {
-    key: 'reason',
-    header: 'เหตุผล',
-    render: (request) => (
-      <span>
-        <strong>{request.reason}</strong>
-        <PendingApproverNote request={request} />
-        {request.status === 'AUTO_REJECTED' && request.systemNote ? (
-          <small className="!text-danger">ระบบปฏิเสธอัตโนมัติ: {request.systemNote}</small>
-        ) : request.reviewerNote ? (
-          <small>หมายเหตุผู้พิจารณา: {request.reviewerNote}</small>
-        ) : null}
-      </span>
-    ),
-  },
-  {
-    key: 'status',
-    header: 'สถานะ',
-    render: (request) => {
-      const status = statusInfo(request.status);
-      return (
-        <span className="flex flex-col items-start gap-1">
-          <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-          {Number(request.unpaidDays || 0) > 0 ? (
-            <StatusBadge tone="warning">ไม่รับค่าจ้าง {formatDays(request.unpaidDays)}</StatusBadge>
-          ) : null}
-        </span>
-      );
-    },
-  },
-];
-
-/** Desktop stand-in for the expanded row / phone card: the selected request, with the same fields and actions. */
-export function LeaveRequestDetail({ request, user, onCancel, showToast }) {
-  const navigate = useNavigate();
-  const status = statusInfo(request.status);
-  const { canCancel, canRetry } = ownRowActions(request, user);
-  return (
-    <Panel
-      aria-label="รายละเอียดคำขอลา"
-      title={formatDateRange(request.startDate, request.endDate)}
-      actions={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}
-    >
-      <div className="mb-3 grid gap-1 text-sm text-text-muted">
-        <span>{request.leaveTypeNameTh || request.leaveTypeCode} · {formatDays(request.totalDays)}</span>
-        <PendingApproverNote request={request} />
-      </div>
-      {renderLeaveRequestExpanded(request, { gridClassName: 'grid-cols-1' })}
-      <div className="mt-2 grid gap-2 text-sm">
-        <DetailField label="ส่งคำขอเมื่อ" value={formatDateTime(request.requestedAt)} />
-        <DetailField label="ผู้พิจารณา" value={request.reviewedByName} />
-      </div>
-      <LeaveAttachment key={request.id} request={request} showToast={showToast} />
-      {canCancel || canRetry ? (
-        <div className="mt-4 flex justify-end gap-2 border-t border-border-subtle pt-3">
-          {canRetry ? (
-            <Button type="button" variant="secondary" onClick={() => navigate(retryLeaveRequestHref(request))}>
-              <Icon name="refresh" size={14} />
-              ยื่นคำขอใหม่
-            </Button>
-          ) : null}
-          {canCancel ? (
-            <Button type="button" variant="danger" onClick={() => onCancel(request.id)}>
-              <Icon name="ban" size={14} />
-              ยกเลิกคำขอ
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-    </Panel>
-  );
-}
-
 /**
  * The request table shared by the "ของฉัน" and team tabs: DataTable (loading skeleton / real rows /
  * pagination / error+retry) plus a StatePanel for the three zero-row cases: `filtered`
  * (non-default filters applied, offers a clear-filters action), `empty` (teaching copy, no data
  * at all yet), and `denied` (the request errored with a 403). `emptyState` is the tab's own
- * teaching copy; `viewer`/`summaryPrefix` are the only per-tab row differences. `selection`
- * (`{ id, onSelect }`, desktop "ของฉัน" only) swaps in the compact selectable list.
+ * teaching copy; `viewer`/`summaryPrefix` are the only per-tab row differences.
  */
 export function LeaveRequestsSection({
   requestsQuery, rows, hasCustomFilters, onClearFilters, expandedId, onToggleExpand, onCancel, user, showToast,
-  viewer, emptyState, summaryPrefix = noSummaryPrefix, selection,
+  viewer, emptyState, summaryPrefix = noSummaryPrefix,
 }) {
   const navigate = useNavigate();
   const loading = requestsQuery.isPending;
@@ -565,25 +471,6 @@ export function LeaveRequestsSection({
         action={<Button type="button" variant="secondary" onClick={onClearFilters}>ล้างตัวกรอง</Button>}
       />
     ) : emptyState;
-  }
-
-  if (selection) {
-    return (
-      <DataTable
-        columns={DESKTOP_LIST_COLUMNS}
-        rows={rows}
-        getRowKey={leaveRequestRowKey}
-        gridClassName={DESKTOP_LIST_GRID}
-        panelClassName="rounded-none border-0"
-        loading={loading}
-        error={hasError}
-        onRetry={() => requestsQuery.refetch()}
-        onRowSelect={(request) => selection.onSelect(request.id)}
-        isRowSelected={(request) => request.id === selection.id}
-        rowClassName={(request) => (request.id === selection.id ? '!bg-primary-bg' : '')}
-        showPagination
-      />
-    );
   }
 
   return (
