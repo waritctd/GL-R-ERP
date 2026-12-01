@@ -621,7 +621,8 @@ export function CommissionPage({ user, showToast }) {
       <PageHeader title="ค่าคอมมิชชัน" subtitle={canReview ? 'อนุมัติค่าคอมของฝ่ายขายสำหรับรอบจ่ายเงินเดือน' : 'ตรวจสอบ อนุมัติ และติดตามค่าคอมมิชชันของฝ่ายขาย'} />
 
       {monthScoped ? (
-        <div className="grid gap-2 border-b border-border pb-4">
+        // Desktop, rep's own view: the round line on the left, the month controls on the right.
+        <div className={cn('grid gap-2 border-b border-border pb-4', isSales && 'min-[1041px]:flex min-[1041px]:items-end min-[1041px]:justify-between')}>
           <div className="flex flex-wrap items-end gap-x-3 gap-y-3">
             <label className="grid w-[220px] gap-1.5 text-sm font-bold mobile:w-full">
               รอบเดือน
@@ -647,7 +648,7 @@ export function CommissionPage({ user, showToast }) {
             </Button>
           </div>
           {receiptMonth ? (
-            <p className="m-0 text-md font-bold text-text-secondary [overflow-wrap:anywhere]">
+            <p className={cn('m-0 text-md font-bold text-text-secondary [overflow-wrap:anywhere]', isSales && 'min-[1041px]:order-first')}>
               {`รอบจ่าย ${formatThaiMonthYearFromMonthInputValue(month)} · จากยอดรับเงินเดือน ${formatThaiMonthYearFromMonthInputValue(receiptMonth)}`}
             </p>
           ) : null}
@@ -718,10 +719,17 @@ export function CommissionPage({ user, showToast }) {
           recentlyCreated={recentlyCreated}
         />
       ) : isSales ? (
-        <>
-          {monthlyTierSummary ? <CommissionStatement summary={monthlyTierSummary} /> : null}
+        // `contents` below desktop, so this wrapper changes nothing there. On desktop the statement (first in the
+        // DOM, as on a phone) moves into a right rail beside the receipts.
+        <div
+          className={cn(
+            'contents',
+            monthlyTierSummary && 'min-[1041px]:grid min-[1041px]:grid-cols-[minmax(0,1fr)_340px] min-[1041px]:items-start min-[1041px]:gap-[18px] min-[1041px]:[&>*]:row-start-1 min-[1041px]:[&>:first-child]:col-start-2 min-[1041px]:[&>:last-child]:col-start-1',
+          )}
+        >
+          {monthlyTierSummary ? <CommissionStatement summary={monthlyTierSummary} rail /> : null}
           <ReceiptLedger records={records} loading={loading} />
-        </>
+        </div>
       ) : null}
 
       <ConfirmDialog

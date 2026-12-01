@@ -51,7 +51,7 @@ function teamOverrideReason(summary) {
 }
 
 /** The bands the base actually reached (commission != 0), as range · rate · amount. */
-function ReachedBands({ tiers }) {
+function ReachedBands({ tiers, rail }) {
   const reached = (tiers ?? []).filter((row) => nonZero(row.commission));
   if (reached.length === 0) {
     // Mock mode (VITE_USE_MOCKS=true) has no tier config, and a base under the floor reaches no band.
@@ -60,8 +60,8 @@ function ReachedBands({ tiers }) {
   return (
     <ul className="m-0 mt-2 grid list-none gap-1 rounded-md bg-surface-muted p-3 text-sm">
       {reached.map((row) => (
-        <li key={row.tierNumber} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-4 mobile:grid-cols-[minmax(0,1fr)_auto]">
-          <span className="min-w-0 text-text-secondary [overflow-wrap:anywhere] mobile:col-span-2">
+        <li key={row.tierNumber} className={cn('grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-4 mobile:grid-cols-[minmax(0,1fr)_auto]', rail && 'min-[1041px]:grid-cols-[minmax(0,1fr)_auto]')}>
+          <span className={cn('min-w-0 text-text-secondary [overflow-wrap:anywhere] mobile:col-span-2', rail && 'min-[1041px]:col-span-2')}>
             {`${formatMoney(row.lowerBound)} – ${row.upperBound == null ? 'ขึ้นไป' : formatMoney(row.upperBound)}`}
           </span>
           <span className="tabular-nums text-text-muted">{formatRate(row.ratePercent)}</span>
@@ -74,8 +74,9 @@ function ReachedBands({ tiers }) {
 
 /** "ค่าคอมของฉัน" — the month's commission as a vertical ledger that BUILDS the total, one line per limb. The
  * total is labelled a PREVIEW because it counts receipts still waiting for approval. Reused as-is by the
- * sales_manager / CEO "สรุปรายคน" picker, with `heading` naming the rep. */
-export function CommissionStatement({ summary, heading = 'ค่าคอมของฉัน' }) {
+ * sales_manager / CEO "สรุปรายคน" picker, with `heading` naming the rep. `rail` = the rep's own page, where on
+ * desktop it sits in a 340px column. */
+export function CommissionStatement({ summary, heading = 'ค่าคอมของฉัน', rail = false }) {
   const [bandsOpen, setBandsOpen] = useState(false);
   const bandsId = useId();
   const isTeamRecipient = summary.companyCommissionableBase != null;
@@ -128,7 +129,7 @@ export function CommissionStatement({ summary, heading = 'ค่าคอมข�
               <Icon name={bandsOpen ? 'chevronUp' : 'chevronDown'} size={14} />
             </Button>
           </div>
-          {bandsOpen ? <div id={bandsId}><ReachedBands tiers={summary.tiers} /></div> : null}
+          {bandsOpen ? <div id={bandsId}><ReachedBands tiers={summary.tiers} rail={rail} /></div> : null}
         </Row>
 
         {nonZero(summary.incentiveAmount) ? (
