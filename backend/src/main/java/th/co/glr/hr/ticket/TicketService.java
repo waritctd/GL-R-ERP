@@ -1309,6 +1309,7 @@ public class TicketService {
                 "ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ");
         }
         String note = "ยืนยันรับมัดจำ";
+        BigDecimal noticeAmount = amount;
         if (receivedAmount != null) {
             BigDecimal received = receivedAmount.setScale(2, java.math.RoundingMode.HALF_UP);
             if (notice == null || received.signum() <= 0
@@ -1324,8 +1325,7 @@ public class TicketService {
         }
         // A surplus inside the tolerance (a 100% deposit paid a few satang over) is this same deposit, not an
         // overpayment to acknowledge; the note above already says what came in.
-        boolean surplusWithinTolerance = receivedAmount != null && notice != null
-            && amount.compareTo(notice.totalPayable()) > 0;
+        boolean surplusWithinTolerance = amount.compareTo(noticeAmount) > 0;
         RecordPaymentRequest request = new RecordPaymentRequest(
             "DEPOSIT", amount, null, note, notice != null ? notice.id() : null, null, surplusWithinTolerance);
         return recordPaymentInternal(ticketId, request, actor, confirmPossibleDuplicate);
