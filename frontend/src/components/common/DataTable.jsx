@@ -213,6 +213,8 @@ export function DataTable({
   exportable = false,
   onExportCsv,
   mobileCard,
+  // Optional phone loading placeholder: one card body, drawn instead of the default three skeleton lines.
+  mobileSkeleton,
   // Optional per-row detail panel. Return an element to expand that row, null to leave it collapsed. Callers
   // should expose their own explicit expand/open control.
   renderExpanded,
@@ -559,9 +561,13 @@ export function DataTable({
                 aria-hidden="true"
                 key={index}
               >
-                <Skeleton height={14} />
-                <Skeleton height={14} width="70%" />
-                <Skeleton height={14} width="44%" />
+                {mobileSkeleton ?? (
+                  <>
+                    <Skeleton height={14} />
+                    <Skeleton height={14} width="70%" />
+                    <Skeleton height={14} width="44%" />
+                  </>
+                )}
               </li>
             ))}
           </ul>
@@ -571,6 +577,7 @@ export function DataTable({
               icon={emptyState?.icon}
               title={emptyState?.title ?? DEFAULT_EMPTY_MESSAGE}
               description={emptyState?.description}
+              action={emptyState?.action}
               titleAnnouncedElsewhere
             />
           )
