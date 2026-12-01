@@ -10,7 +10,6 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -116,6 +115,12 @@ abstract class AbstractRealSessionIntegrationTest {
         }
 
         /** The container's session cookie carries the session id itself. */
+        /** A cookie this browser already holds from before, as an old or tampered browser would. */
+        Browser holding(String sessionCookieValue) {
+            sessionCookie = "GLR_HR_SESSION=" + sessionCookieValue;
+            return this;
+        }
+
         String sessionId() {
             return sessionCookie.substring("GLR_HR_SESSION=".length());
         }
@@ -188,10 +193,9 @@ abstract class AbstractRealSessionIntegrationTest {
         FROM hr.spring_session WHERE session_id = :id
         """;
 
-    /** Spring Session base64-encodes the session id in the cookie. */
+    /** The cookie carries the session id as is (SecurityConfig#plainSessionIdCookie). */
     private Map<String, Object> idParams(Browser browser) {
-        String id = new String(Base64.getDecoder().decode(browser.sessionId()), StandardCharsets.UTF_8);
-        return Map.of("id", id);
+        return Map.of("id", browser.sessionId());
     }
 
     /** The stored session behind this browser's cookie, or {@code null} once it has been ended. */
