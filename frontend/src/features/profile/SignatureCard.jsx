@@ -71,7 +71,7 @@ export function SignatureCard({ user }) {
   return (
     <Panel title="ลายเซ็นสำหรับใบเสนอราคา">
       <div className="flex flex-wrap items-center gap-4">
-        <div className="flex h-24 w-48 shrink-0 items-center justify-center rounded-md border border-dashed border-border bg-surface-subtle">
+        <div className="flex h-24 w-48 shrink-0 items-center justify-center rounded-md border border-dashed border-border bg-surface-subtle min-[1041px]:w-full">
           {signatureUrl ? (
             <img
               key={signatureUrl}
@@ -84,7 +84,7 @@ export function SignatureCard({ user }) {
             <span className="text-2xs text-text-muted">{exists === null ? 'กำลังตรวจสอบ...' : 'ยังไม่มีลายเซ็น'}</span>
           )}
         </div>
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2 min-[1041px]:w-full">
           <label className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'cursor-pointer')}>
             {uploadMutation.isPending ? 'กำลังอัปโหลด...' : 'อัปโหลดลายเซ็น'}
             <input
