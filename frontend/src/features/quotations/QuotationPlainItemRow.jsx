@@ -145,7 +145,7 @@ export function QuotationPlainItemRow({
             />
             <input
               aria-label="หมายเหตุระยะเวลานำเข้า" maxLength={200} disabled={readOnly}
-              className="min-w-0 flex-1 mobile:basis-full" placeholder="เช่น ไม่รวมระยะเวลาผลิต"
+              className="min-w-0 basis-full" placeholder="เช่น ไม่รวมระยะเวลาผลิต"
               value={item.leadTimeNote ?? ''}
               onChange={(e) => onChange({ leadTimeNote: e.target.value })}
             />

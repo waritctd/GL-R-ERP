@@ -1,5 +1,7 @@
 package th.co.glr.hr.finance;
 
+import java.math.BigDecimal;
+
 import java.util.List;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -83,8 +85,13 @@ public class FinanceDealService {
     }
 
     public FinanceDealDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate) {
+        return confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, null);
+    }
+
+    public FinanceDealDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
+                                             BigDecimal receivedAmount) {
         requireFinanceAccess(ticketId, actor);
-        ticketService.confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate);
+        ticketService.confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, receivedAmount);
         return build(ticketId, actor);
     }
 
@@ -200,7 +207,7 @@ public class FinanceDealService {
             depositNotices.findByTicket(ticketId).stream().filter(d -> !"DRAFT".equals(d.status()))
                 .map(d -> new FinanceDealDto.DepositNoticeDoc(d.id(), d.docNumber(), d.version(), d.status(),
                     d.issueDate(), d.depositAmount(), d.totalPayable(), FinanceDealDto.INCLUDING_VAT,
-                    "/api/deposit-notices/" + d.id() + "/file"))
+                    "/api/deposit-notices/" + d.id() + "/file", d.customerName()))
                 .toList(),
             remainingInvoices.findByTicket(ticketId).stream().filter(r -> !"DRAFT".equals(r.status()))
                 .map(r -> new FinanceDealDto.RemainingInvoiceDoc(r.id(), r.docNumber(), r.version(), r.status(),

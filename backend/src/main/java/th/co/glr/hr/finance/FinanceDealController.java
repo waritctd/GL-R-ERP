@@ -46,11 +46,16 @@ public class FinanceDealController {
         return Map.of("deal", service.addComment(id, request, sessions.requireUser(session)));
     }
 
+    /** {@code amount}: what actually came in, when it differs from the notice by a few satang (no body: the notice's total). */
+    record DepositPaidRequest(java.math.BigDecimal amount) {}
+
     @PostMapping("/{id}/deposit-paid")
     Map<String, FinanceDealDto> confirmDepositPaid(@PathVariable long id,
                                                    @RequestParam(defaultValue = "false") boolean confirmPossibleDuplicate,
+                                                   @RequestBody(required = false) DepositPaidRequest request,
                                                    HttpSession session) {
-        return Map.of("deal", service.confirmDepositPaid(id, sessions.requireUser(session), confirmPossibleDuplicate));
+        return Map.of("deal", service.confirmDepositPaid(id, sessions.requireUser(session), confirmPossibleDuplicate,
+            request == null ? null : request.amount()));
     }
 
     @PostMapping("/{id}/final-payment")

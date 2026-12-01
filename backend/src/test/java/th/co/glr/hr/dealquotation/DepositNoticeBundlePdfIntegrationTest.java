@@ -423,6 +423,19 @@ class DepositNoticeBundlePdfIntegrationTest extends DirectQuotationDealTestBase 
         assertThat(jdbc.queryForObject("SELECT customer_name FROM sales.deposit_notice WHERE deposit_notice_id = :id",
             java.util.Map.of("id", n.id()), String.class)).isEqualTo(otherBuyer.name());
 
+        // a free-text stored reference (a legacy notice, no party): a quotation number of this deal is still a full
+        // re-point (its lines, % and customer), never the new number written over the old lines; a non-billable one is 409
+        jdbc.update("UPDATE sales.deposit_notice SET reference = 'PO-FREE-1' WHERE deposit_notice_id = :id", java.util.Map.of("id", n.id()));
+        assertThat(catchThrowableOfType(() -> depositNoticeService.update(n.id(),
+            new DepositNoticeDraftRequest(null, null, null, null, noParty, null, null, null), salesActor), ApiException.class)
+            .getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(depositNoticeService.getById(n.id(), salesActor).reference()).isEqualTo("PO-FREE-1");
+        DepositNoticeDto fromFree = depositNoticeService.update(n.id(), repoint, salesActor);
+        assertThat(fromFree.reference()).isEqualTo("QT-OTHER-PARTY");
+        assertThat(fromFree.customerName()).isEqualTo(otherBuyer.name());
+        assertThat(fromFree.depositPercent()).isEqualByComparingTo("0.40");
+        assertThat(fromFree.items()).extracting(i -> i.amount()).containsExactlyElementsOf(newLines.stream().map(i -> i.amount()).toList());
+
         // ISSUED: a changed reference is refused
         jdbc.update("UPDATE sales.deposit_notice SET status = 'ISSUED' WHERE deposit_notice_id = :id", java.util.Map.of("id", n.id()));
         assertThat(catchThrowableOfType(() -> depositNoticeService.update(n.id(),

@@ -271,13 +271,16 @@ public class DepositNoticeService {
         String requested = blankToNull(req.reference());
         List<DepositNoticeItemRequest> items = echoOnly(req.items(), doc.items());
         boolean repointed = false;
-        if (fromQuotation && requested != null && !requested.equals(reference)) {
+        // A requested reference that names a quotation of this deal is a re-point even when the stored one is free text
+        // (a legacy notice): written alone it would label the old lines and % with the new number and blank the buyer.
+        if (requested != null && !requested.equals(reference)
+                && (fromQuotation || docs.findNewEngineQuotationId(doc.ticketId(), requested).isPresent())) {
             // Re-pointing: a DRAFT may move to another party quotation of THIS deal in a status create would bill
             // (findRepointTarget); anything else is refused, never silently ignored.
             var target = "DRAFT".equals(doc.status()) ? docs.findRepointTarget(doc.ticketId(), requested).orElse(null) : null;
             if (target == null) {
                 throw new ApiException(HttpStatus.CONFLICT,
-                    "เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของดีลนี้");
+                    "เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของงานนี้");
             }
             if (target.depositPercent().signum() == 0) throw zeroDepositRefusal(requested);
             // lines and percent follow the new quotation (as create builds them); client-sent items are ignored
@@ -288,6 +291,7 @@ public class DepositNoticeService {
             depositPercent = target.depositPercent();
             reference = requested;
             quotationHeader = resolveCustomerHeader(summary, null, null, null, doc.ticketId(), reference);
+            fromQuotation = true; // findRepointTarget takes only a quotation with a party, so its customer resolves
             repointed = true;
         }
         // เรียน (feedback #74): the quotation's customer by default, or any customer the rep picks or creates. A re-point is

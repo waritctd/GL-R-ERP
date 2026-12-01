@@ -1274,6 +1274,18 @@ public class TicketService {
 
     @Transactional
     public TicketDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate) {
+        return confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, null);
+    }
+
+    /** Most a received deposit may differ from the notice's total and still confirm it (a customer paying 21,187 on a
+     * 21,187.01 notice). A bigger gap is not the deposit: record it as a payment instead. */
+    static final BigDecimal DEPOSIT_RECEIVED_TOLERANCE = BigDecimal.ONE;
+
+    /** {@code receivedAmount}: what accounting actually received, when it differs from the notice by less than
+     * {@link #DEPOSIT_RECEIVED_TOLERANCE}; null records the notice's total as before. */
+    @Transactional
+    public TicketDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
+                                        BigDecimal receivedAmount) {
         // Account only — see DEPOSIT_CONFIRM_ROLES's own Javadoc for why this is not
         // ACCOUNT_ROLES (which would still let the CEO through).
         requireRole(actor, DEPOSIT_CONFIRM_ROLES);
@@ -1296,8 +1308,30 @@ public class TicketService {
             throw new ApiException(HttpStatus.CONFLICT,
                 "ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ");
         }
+        String note = "ยืนยันรับมัดจำ";
+        BigDecimal noticeAmount = amount;
+        if (receivedAmount != null) {
+            BigDecimal received = receivedAmount.setScale(2, java.math.RoundingMode.HALF_UP);
+            if (notice == null || received.signum() <= 0
+                    || received.subtract(amount).abs().compareTo(DEPOSIT_RECEIVED_TOLERANCE) >= 0) {
+                throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "ยอดที่รับจริงต้องต่างจากยอดในใบแจ้งมัดจำไม่ถึง 1 บาท (ยอดในใบแจ้ง " + ThaiText.money(amount)
+                        + " บาท) ถ้าต่างมากกว่านั้น ให้บันทึกเป็นรายการรับเงิน");
+            }
+            if (received.compareTo(amount) != 0) {
+                note = "ยืนยันรับมัดจำ (รับจริง " + ThaiText.money(received) + " จากยอดแจ้ง " + ThaiText.money(amount) + " บาท)";
+            }
+            amount = received;
+        }
+        // A surplus inside the tolerance (a 100% deposit paid a few satang over) is this same deposit, not an
+        // overpayment to acknowledge; the note above already says what came in.
+        // Only while the deal as a whole ends up under 1 baht over its payable: the shared writer's override covers the
+        // deal's whole excess, so receipts already over the payable are refused as before, never waved through here.
+        boolean surplusWithinTolerance = amount.compareTo(noticeAmount) > 0
+            && nullToZero(tickets.sumPaid(ticketId)).add(amount).subtract(payableAmount(ticket))
+                .compareTo(DEPOSIT_RECEIVED_TOLERANCE) < 0;
         RecordPaymentRequest request = new RecordPaymentRequest(
-            "DEPOSIT", amount, null, "ยืนยันรับมัดจำ", notice != null ? notice.id() : null, null, false);
+            "DEPOSIT", amount, null, note, notice != null ? notice.id() : null, null, surplusWithinTolerance);
         return recordPaymentInternal(ticketId, request, actor, confirmPossibleDuplicate);
     }
 

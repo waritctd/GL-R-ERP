@@ -21,6 +21,7 @@ import {
   RecordPaymentModal, RevokeCloseModal, StageModal,
 } from './FinanceActionModals.jsx';
 import { MilestoneSections, money, vatCaption } from './FinanceMilestoneSections.jsx';
+import { round2 } from '../quotations/quotationMeta.js';
 import { orderActions, pickPrimaryAction } from './financeDealActions.js';
 import { paymentPrefill } from './paymentPrefill.js';
 import { paymentDueBasisText } from './paymentDueText.js';
@@ -202,6 +203,8 @@ export function FinanceDealPage({ user }) {
   const key = queryKeys.financeDeal(id);
   const [flow, setFlow] = useState(null);
   const [flowError, setFlowError] = useState('');
+  // ยืนยันรับมัดจำ: what actually came in, prefilled with the notice's total (a customer may pay a few satang less)
+  const [receivedAmount, setReceivedAmount] = useState('');
   // Review H1: the server refused a hand-typed receipt that may already be on the deal from an Express upload
   // (409 POSSIBLE_DUPLICATE). Holds { call, expressDocNo } until account answers.
   const [possibleDuplicate, setPossibleDuplicate] = useState(null);
@@ -325,8 +328,17 @@ export function FinanceDealPage({ user }) {
       setInvoiceForm(emptyInvoiceForm(gross != null ? String(gross) : ''));
       setInvoiceFileKey((k) => k + 1);
     }
+    if (a.action === 'DEPOSIT_PAID') setReceivedAmount(noticeTotal != null ? noticeTotal.toFixed(2) : '');
     setFlow({ action: a });
   }
+
+  // The notice ยืนยันรับมัดจำ records against (TicketRepository#latestIssuedDepositNotice: version, then id, newest).
+  const noticeTotal = [...(deal.documents?.depositNotices ?? [])]
+    .filter((d) => d.status === 'ISSUED')
+    .sort((x, y) => (y.version ?? 0) - (x.version ?? 0) || y.id - x.id)[0]?.totalPayable ?? null;
+  const received = round2(Number(receivedAmount));
+  // TicketService#DEPOSIT_RECEIVED_TOLERANCE: under 1 baht from the notice; a bigger gap is a payment, not the deposit
+  const receivedValid = noticeTotal == null || (receivedAmount.trim() !== '' && received > 0 && Math.abs(received - noticeTotal) < 1);
 
   const overflowItems = actions
     .filter((a) => a !== primary)
@@ -346,7 +358,23 @@ export function FinanceDealPage({ user }) {
           title: 'ยืนยันรับมัดจำ', confirmLabel: 'ยืนยันรับมัดจำ',
           // Design m-deposit-confirm: a matched Express receipt confirms the deposit by itself.
           text: `ยืนยันว่าได้รับเงินมัดจำของงาน ${deal.code} แล้ว? ${expressUploadEnabled ? 'จะยืนยันเองเมื่อจับคู่รายการจาก Express ได้ ใช้ปุ่มนี้เฉพาะเมื่อรับเงินนอก Express — ' : ''}รายการรับเงินจะถูกบันทึกและย้อนกลับไม่ได้`,
-          call: (options) => (options ? api.finance.confirmDepositPaid(deal.id, options) : api.finance.confirmDepositPaid(deal.id)),
+          call: (options) => {
+            // Always sent when there is a notice, so a notice changed since this page loaded is refused, not
+            // confirmed at a total nobody saw.
+            const body = noticeTotal != null ? { amount: received } : undefined;
+            if (body) return api.finance.confirmDepositPaid(deal.id, options ?? {}, body);
+            return options ? api.finance.confirmDepositPaid(deal.id, options) : api.finance.confirmDepositPaid(deal.id);
+          },
+          field: noticeTotal != null ? (
+            <FormField
+              label="ยอดที่รับจริง (บาท)" htmlFor="fin-deposit-received"
+              error={receivedValid ? undefined : `ต่างจากยอดในใบแจ้ง ${money(noticeTotal)} ได้ไม่ถึง 1 บาท ถ้าต่างมากกว่านั้นให้บันทึกเป็นรายการรับเงิน`}
+              hint={receivedValid ? `ยอดในใบแจ้ง ${money(noticeTotal)} แก้ได้เมื่อลูกค้าโอนต่างไปไม่กี่สตางค์` : undefined}
+            >
+              <input id="fin-deposit-received" type="text" inputMode="decimal" value={receivedAmount}
+                onChange={(e) => { setReceivedAmount(e.target.value.replace(/[^0-9.]/g, '')); setFlowError(''); }} />
+            </FormField>
+          ) : null,
         };
       case 'FINAL_PAYMENT':
         return {
@@ -468,6 +496,7 @@ export function FinanceDealPage({ user }) {
           message={(
             <>
               <p className="m-0 text-text-secondary leading-normal">{confirm.text}</p>
+              {confirm.field ? <div className="mt-3">{confirm.field}</div> : null}
               {flowError ? (
                 <p role="alert" className="m-0 mt-3 flex items-start gap-2 text-sm font-bold text-danger">
                   <Icon name="triangleAlert" size={16} className="mt-0.5 shrink-0" />
@@ -476,6 +505,7 @@ export function FinanceDealPage({ user }) {
               ) : null}
             </>
           )}
+          confirmDisabled={activeAction?.action === 'DEPOSIT_PAID' && !receivedValid}
           onConfirm={() => run(confirm.call)}
           onCancel={() => setFlow(null)}
         />

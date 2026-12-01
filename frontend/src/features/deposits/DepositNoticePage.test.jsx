@@ -2,7 +2,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DepositNoticePage } from './DepositNoticePage.jsx';
+import { DepositNoticePage, depositAmounts } from './DepositNoticePage.jsx';
 import { api } from '../../api/index.js';
 
 globalThis.React = React;
@@ -55,6 +55,17 @@ function summaryLine(label) {
   const panel = document.getElementById('doc-summary-panel');
   return within(panel).getByText(label).textContent;
 }
+
+// The preview rounds like the server's BigDecimal HALF_UP: 50% of 20.15 is 10.075, so 10.08 (a float gives 10.07).
+describe('depositAmounts', () => {
+  it('rounds a half satang up, and deposit + VAT is the total', () => {
+    expect(depositAmounts(18.83, 0.5, 0.07)).toEqual({ deposit: 9.42, vat: 0.66, total: 10.08 });
+    expect(depositAmounts(84112.15, 0.5, 0.07)).toEqual({ deposit: 42056.07, vat: 2943.93, total: 45000 });
+    // an overflowed amount is reported, not thrown (BigInt(Infinity) would crash the page)
+    expect(depositAmounts(2 * 1e308, 0.5, 0.07)).toBeNull();
+    expect(depositAmounts(Number.NaN, 0.5, 0.07)).toBeNull();
+  });
+});
 
 describe('DepositNoticePage', () => {
   beforeEach(() => {
@@ -182,7 +193,7 @@ describe('DepositNoticePage', () => {
   // What บันทึก sends, and the summary beside it, must match what the backend stores:
   // - a stored whole 0.33 shows, labels and saves as 33%;
   // - a 100%-discounted line (net 0, unit 100) adds 0 and is sent at net 0, never its unit price;
-  // - money rounds per step like the backend: 100.10 at 33% is 33.03 + VAT 2.31 = 35.34 (35.35 unrounded);
+  // - money rounds like the backend: 33% of the VAT-inclusive 107.11 is 35.35 = 33.04 + VAT 2.31;
   // - a blank เพิ่มรายการ row is left out (the backend refuses a line without a description);
   // - the draft's updatedAt travels as expectedUpdatedAt (a stale save is refused server-side);
   // - a cleared % sends null, so the save keeps the stored % instead of failing the whole PUT.
@@ -201,10 +212,10 @@ describe('DepositNoticePage', () => {
     await screen.findByRole('heading', { name: 'รายการสินค้า' });
     const percentInput = screen.getByLabelText('มัดจำ %');
     expect(percentInput.value).toBe('33');
-    expect(summaryLine('ขอรับเงินมัดจำ 33%')).toBe('ขอรับเงินมัดจำ 33% ฿33.03');
+    expect(summaryLine('ขอรับเงินมัดจำ 33%')).toBe('ขอรับเงินมัดจำ 33% ฿33.04');
     expect(summaryLine('รวมเป็นเงิน')).toBe('รวมเป็นเงิน ฿100.10');
     expect(summaryLine(/ภาษีมูลค่าเพิ่ม 7%/)).toContain('฿2.31');
-    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿35.34');
+    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿35.35');
 
     fireEvent.click(screen.getByRole('button', { name: /เพิ่มรายการ/ }));
     fireEvent.click(screen.getByRole('button', { name: 'บันทึกร่าง' }));
@@ -408,13 +419,19 @@ describe('DepositNoticePage', () => {
   // authoritative source once a document exists.
   it('an ISSUED notice offers an แก้ไข button: it unlocks the percent, and บันทึก updates the same document without re-issuing', async () => {
     api.depositNotices.listByTicket.mockResolvedValue({
-      depositNotices: [{ ...validDraftDoc, status: 'ISSUED', docNumber: 'GLRD69001', depositPercent: 0.3 }],
+      // stored a satang over under the earlier rounding rule: locked, the page shows what was issued and printed
+      depositNotices: [{ ...validDraftDoc, status: 'ISSUED', docNumber: 'GLRD69001', depositPercent: 0.3,
+        depositAmount: 150.01, vatAmount: 10.5, totalPayable: 160.51 }],
     });
     renderDepositNoticePage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'แก้ไขฉบับปัจจุบัน' }));
+    const editBtn = await screen.findByRole('button', { name: 'แก้ไขฉบับปัจจุบัน' });
+    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿160.51');
+    fireEvent.click(editBtn);
     const percentInput = await screen.findByLabelText('มัดจำ %');
     expect(percentInput.disabled).toBe(false);
+    // editing previews what a save would store
+    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿160.50');
     fireEvent.change(percentInput, { target: { value: '40' } });
     // Still the same issued document: the issue action never reappears.
     expect(screen.queryByRole('button', { name: /ออกเอกสาร/ })).toBeNull();

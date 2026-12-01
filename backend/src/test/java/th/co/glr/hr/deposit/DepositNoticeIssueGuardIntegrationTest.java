@@ -182,7 +182,9 @@ class DepositNoticeIssueGuardIntegrationTest extends AbstractPostgresIntegration
             new BigDecimal("0.30"), List.of(), null), salesActor);
         assertThat(nullItems.items()).isEqualTo(updated.items());
         assertThat(nullItems.subtotal()).isEqualByComparingTo("75.03");
-        assertThat(nullItems.depositAmount()).isEqualByComparingTo("22.51");
+        // 30% of the VAT-inclusive 80.28 is 24.08: 22.50 + 1.58 VAT (not 22.51 + 1.58 = 24.09)
+        assertThat(nullItems.depositAmount()).isEqualByComparingTo("22.50");
+        assertThat(nullItems.totalPayable()).isEqualByComparingTo("24.08");
 
         DepositNoticeDto emptyItems = depositNoticeService.update(draftId, new DepositNoticeDraftRequest(
             "ACME", "0100000000000", "Bangkok", "Showroom", "REF-2",

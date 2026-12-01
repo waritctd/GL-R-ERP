@@ -224,7 +224,7 @@ describe('FinanceDealPage', () => {
       expect(api.finance.confirmDepositPaid).not.toHaveBeenCalled();
       const dialog = await screen.findByRole('dialog');
       fireEvent.click(within(dialog).getByRole('button', { name: 'ยืนยันรับมัดจำ' }));
-      await waitFor(() => expect(api.finance.confirmDepositPaid).toHaveBeenCalledWith(501));
+      await waitFor(() => expect(api.finance.confirmDepositPaid).toHaveBeenCalledWith(501, {}, { amount: 42800 }));
       const band = await screen.findByRole('group', { name: 'สรุปยอดเงิน' });
       await waitFor(() => expect(within(band).getAllByText('฿60,000.00').length).toBe(2));
       expect(screen.queryByRole('dialog')).toBeNull();
