@@ -54,9 +54,10 @@ const ROW = 'flex min-h-14 items-center gap-3 border-0 border-t border-solid bor
 
 /** `.row`: title line, small muted lines under it, and a pill / value / chevron on the right. `to` makes it a link,
  * `onClick` a button; otherwise a plain row. */
-export function PhoneRow({ to, onClick, title, lines = [], trailing, chevron = false, className, align = 'center', ...rest }) {
+export function PhoneRow({ to, onClick, title, lines = [], trailing, chevron = false, className, align = 'center', icon, ...rest }) {
   const body = (
     <>
+      {icon ? <Icon name={icon} size={22} className="flex-none text-icon-muted" /> : null}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <b className="text-lg font-bold">{title}</b>
         {lines.filter(Boolean).map((line, index) => <small key={index} className="text-sm text-text-muted">{line}</small>)}

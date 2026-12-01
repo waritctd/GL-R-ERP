@@ -426,6 +426,8 @@ export function App() {
                   profileRequests={ownRequests}
                   onCreateRequest={createProfileRequest}
                   taxAllowanceSummary={taxAllowanceSummary}
+                  onChangePassword={handleChangePassword}
+                  changingPassword={changingPassword}
                 />
               )}
             />

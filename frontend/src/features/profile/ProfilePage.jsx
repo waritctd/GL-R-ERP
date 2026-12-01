@@ -8,7 +8,10 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { Panel, PageStack } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
+import { PILL_TONE, PhoneCard, PhonePill, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { ChangePasswordModal } from '../auth/ChangePasswordModal.jsx';
 import { cn } from '../../utils/cn.js';
 import { formatAddress, formatShortDate, initialsFromName, requestStatus } from '../../utils/format.js';
 import { TaxAllowanceSummaryPanel } from '../taxAllowance/TaxAllowanceSummaryPanel.jsx';
@@ -27,9 +30,11 @@ const thaiDate = new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'shor
 // A bare "YYYY-MM-DD" would be read as UTC midnight, so pin it to local midnight (same rule as formatShortDate).
 const deskDate = (value) => (value ? thaiDate.format(new Date(value.length === 10 ? `${value}T00:00:00` : value)) : '-');
 
-export function ProfilePage({ user, employee, profileRequests, onCreateRequest, taxAllowanceSummary }) {
+export function ProfilePage({ user, employee, profileRequests, onCreateRequest, taxAllowanceSummary, onChangePassword, changingPassword }) {
   const [requestField, setRequestField] = useState(null);
+  const [changingOpen, setChangingOpen] = useState(false);
   const isDesktop = useIsDesktop();
+  const isMobile = useIsMobile();
   // Identity-gated, not role-gated: every role reaches /profile under the self-service lock, so whether the
   // "ขอแก้ไข" button shows depends on being linked to an employee record at all, not on which role that link
   // has.
@@ -233,6 +238,82 @@ export function ProfilePage({ user, employee, profileRequests, onCreateRequest, 
         </div>
         {modal}
       </div>
+    );
+  }
+
+  if (isMobile) {
+    return (
+      <PhoneStack>
+        <PhoneHeader title="ข้อมูลของฉัน" back={{ to: '/menu', label: 'เมนู' }} />
+        <section aria-label="พนักงาน" className="-mx-4 -mt-4 flex items-center gap-3.5 bg-surface px-4 py-4">
+          <span aria-hidden="true" className="grid size-14 flex-none place-items-center rounded-pill bg-primary-bg text-xl-minus font-bold text-primary">
+            {employee?.initials || initialsFromName(employee?.nameTh)}
+          </span>
+          <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            <h2 className="m-0 text-lg-plus font-bold leading-[1.3]">{employee?.nameTh}</h2>
+            <small className="block text-md text-text-muted">{employee?.nameEn} · <span className="font-mono">{employee?.code}</span></small>
+            <small className="block text-md text-text-muted">{employee?.positionTh || ''} · {employee?.divisionTh || ''}</small>
+          </div>
+          {employee?.statusTh ? <PhonePill tone={PILL_TONE[employee.statusTone] ?? 'neutral'}>{employee.statusTh}</PhonePill> : null}
+        </section>
+
+        <PhoneSection title="ข้อมูลติดต่อ">
+          <PhoneCard>
+            {requestableFields.map((field) => (
+              <PhoneRow
+                key={field.fieldKey}
+                icon={field.icon}
+                title={field.fieldLabel}
+                lines={[field.displayValue ?? field.oldValue]}
+                trailing={changeButton(field, 'min-h-11 flex-none')}
+                className="[&>:first-child]:flex-1"
+              />
+            ))}
+          </PhoneCard>
+        </PhoneSection>
+
+        {taxPanel}
+        {signatureCard}
+
+        <PhoneSection title="คำขอแก้ไขของฉัน" meta={pendingCount > 0 ? `${pendingCount} คำขอรออนุมัติ` : null}>
+          <PhoneCard>
+            {profileRequests.length === 0 ? (
+              <p className="m-0 px-4 py-6 text-center text-text-muted">ยังไม่มีคำขอแก้ไข</p>
+            ) : profileRequests.map((request) => {
+              const status = requestStatus(request.status);
+              return (
+                <div key={request.id} className="grid gap-1 border-0 border-t border-solid border-border-subtle px-4 py-3 first:border-t-0">
+                  <span className="flex items-center justify-between gap-2">
+                    <PhonePill tone="info">{request.fieldLabel}</PhonePill>
+                    <PhonePill tone={PILL_TONE[status.tone]}>{status.label}</PhonePill>
+                  </span>
+                  <small className="text-sm text-text-muted [overflow-wrap:anywhere]">ค่าเดิม {request.oldValue || '-'}</small>
+                  <b className="text-lg [overflow-wrap:anywhere]">ค่าใหม่ {request.newValue}</b>
+                  <small className="text-sm text-text-muted">{deskDate(request.requestedAt)}</small>
+                </div>
+              );
+            })}
+          </PhoneCard>
+          {canRequestChange ? <p className="m-0 px-1 text-md text-text-muted">ยังไม่มีคำขอแก้ไข? กด “ขอแก้ไข” ที่ข้อมูลติดต่อด้านบนเพื่อส่งคำขอ</p> : null}
+        </PhoneSection>
+
+        {onChangePassword ? (
+          <PhoneSection title="บัญชี">
+            <PhoneCard>
+              <PhoneRow title="เปลี่ยนรหัสผ่าน" lines={['อัปเดตรหัสผ่านของคุณ']} onClick={() => setChangingOpen(true)} chevron />
+            </PhoneCard>
+          </PhoneSection>
+        ) : null}
+
+        {modal}
+        {changingOpen ? (
+          <ChangePasswordModal
+            loading={changingPassword}
+            onClose={() => setChangingOpen(false)}
+            onSubmit={async (payload) => { await onChangePassword(payload); setChangingOpen(false); }}
+          />
+        ) : null}
+      </PhoneStack>
     );
   }
 

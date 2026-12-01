@@ -6,7 +6,10 @@ import { Button } from '../../components/common/Button.jsx';
 import { FormField, fieldErrorId } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { FormGrid } from '../../components/common/Layout.jsx';
+import { Modal } from '../../components/common/Modal.jsx';
+import { PHONE_BTN } from '../../components/common/phone.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 
 const FOCUSABLE = 'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])';
 
@@ -59,6 +62,7 @@ export function ChangePasswordModal({ forced = false, loading = false, onSubmit,
   const panelRef = useRef(null);
   const previouslyFocused = useRef(null);
   const [submitError, setSubmitError] = useState('');
+  const isMobile = useIsMobile();
 
   const {
     register,
@@ -136,34 +140,7 @@ export function ChangePasswordModal({ forced = false, loading = false, onSubmit,
     }
   }
 
-  return (
-    <div
-      className="modal-backdrop fixed inset-0 z-50 grid place-items-center p-5 bg-overlay"
-      role="presentation"
-      onMouseDown={forced ? undefined : onClose}
-    >
-      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- dialog only stops backdrop click-through; it is not an interactive control */}
-      <section
-        ref={panelRef}
-        className="modal-panel flex flex-col overflow-hidden rounded-md bg-surface shadow-[var(--shadow-lg-heavy)] w-[min(720px,100%)] max-h-[min(760px,calc(100dvh-40px))]"
-        role="dialog"
-        aria-modal="true"
-        aria-label="เปลี่ยนรหัสผ่าน"
-        tabIndex={-1}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <header className="modal-header flex items-center justify-between gap-4 px-5 py-[18px] border-b border-border">
-          <div>
-            <h2 className="m-0">เปลี่ยนรหัสผ่าน</h2>
-            <p className="m-0 text-text-muted text-[length:var(--text-sm)]">{forced ? 'กรุณาตั้งรหัสผ่านใหม่เพื่อความปลอดภัยก่อนเริ่มใช้งาน' : 'อัปเดตรหัสผ่านของคุณ'}</p>
-          </div>
-          {!forced && onClose ? (
-            <Button type="button" variant="icon" onClick={onClose} title="ปิด" aria-label="ปิด">
-              <Icon name="close" />
-            </Button>
-          ) : null}
-        </header>
-        <div className="modal-body overflow-auto p-5">
+  const form = (
           <SafeForm id="change-password-form" onSubmit={handleSubmit(submitPassword)} noValidate>
             <FormGrid single>
               <FormField
@@ -221,6 +198,55 @@ export function ChangePasswordModal({ forced = false, loading = false, onSubmit,
               {(formError || submitError) ? <div className="py-2.5 px-3 rounded-md bg-danger-bg text-danger-dark font-bold text-[length:var(--text-sm)]" role="alert">{formError || submitError}</div> : null}
             </FormGrid>
           </SafeForm>
+  );
+
+  const submitLabel = loading ? 'กำลังบันทึก…' : 'บันทึกรหัสผ่าน';
+  const subtitle = forced ? 'กรุณาตั้งรหัสผ่านใหม่เพื่อความปลอดภัยก่อนเริ่มใช้งาน' : 'อัปเดตรหัสผ่านของคุณ';
+
+  // On a phone the same form is a bottom sheet (board M83); a forced change swaps ยกเลิก for ออกจากระบบ.
+  if (isMobile) {
+    return (
+      <Modal
+        title="เปลี่ยนรหัสผ่าน"
+        subtitle={subtitle}
+        closeLabel={forced ? 'ออกจากระบบ' : 'ยกเลิก'}
+        onClose={forced ? onLogout : onClose}
+        footer={<Button type="submit" form="change-password-form" className={PHONE_BTN} disabled={loading || hasValidationError}>{submitLabel}</Button>}
+      >
+        {form}
+      </Modal>
+    );
+  }
+
+  return (
+    <div
+      className="modal-backdrop fixed inset-0 z-50 grid place-items-center p-5 bg-overlay"
+      role="presentation"
+      onMouseDown={forced ? undefined : onClose}
+    >
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- dialog only stops backdrop click-through; it is not an interactive control */}
+      <section
+        ref={panelRef}
+        className="modal-panel flex flex-col overflow-hidden rounded-md bg-surface shadow-[var(--shadow-lg-heavy)] w-[min(720px,100%)] max-h-[min(760px,calc(100dvh-40px))]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="เปลี่ยนรหัสผ่าน"
+        tabIndex={-1}
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <header className="modal-header flex items-center justify-between gap-4 px-5 py-[18px] border-b border-border">
+          <div>
+            <h2 className="m-0">เปลี่ยนรหัสผ่าน</h2>
+            <p className="m-0 text-text-muted text-[length:var(--text-sm)]">{subtitle}</p>
+          </div>
+          {!forced && onClose ? (
+            <Button type="button" variant="icon" onClick={onClose} title="ปิด" aria-label="ปิด">
+              <Icon name="close" />
+            </Button>
+          ) : null}
+        </header>
+        <div className="modal-body overflow-auto p-5">
+          {form}
         </div>
         <footer className="modal-footer flex items-center justify-end gap-4 px-5 py-[18px] border-t border-border">
           {forced ? (
