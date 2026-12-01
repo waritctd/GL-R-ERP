@@ -958,10 +958,12 @@ export const api = {
     // The issuer's confirmed invoices, newest 100 -> { items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
     // invoiceNumber, invoiceDate, attachmentId, fileName, invoiceTotal, paymentState, invoicedAt, canVoid }] }.
     issued: () => apiRequest(API_ROUTES.deliveryRequests.issued),
-    // Issuer only, FORWARDED or INVOICED: record-only proof of payment -> { round }.
-    attachPaymentProof: async (rid, file) => {
+    // Issuer only, FORWARDED or INVOICED: record-only proof of payment -> { round }. `invoiceIssuance` is the round's own value as
+    // shown; 409 once an invoice of the order has been voided since.
+    attachPaymentProof: async (rid, file, invoiceIssuance) => {
       const formData = new FormData();
       formData.append('file', file);
+      formData.append('invoiceIssuance', invoiceIssuance);
       const res = await fetch(API_ROUTES.deliveryRequests.paymentProof(rid), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });

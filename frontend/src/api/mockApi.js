@@ -4522,7 +4522,7 @@ function mockRoundDto(round, ticket, user) {
     branch: user.role === 'warehouse' ? null : buyer?.branch ?? null,
     customerFromDeal: partyCustomerId == null,
     trip: mockTripPlan(round.id),
-    id: round.id, roundNo: round.roundNo, status: round.status, quotationId: round.quotationId ?? null,
+    id: round.id, roundNo: round.roundNo, status: round.status, invoiceIssuance: mockInvoiceVoids(ticket), quotationId: round.quotationId ?? null,
     quotationNumber: quotation?.number ?? null, note: round.note ?? null,
     returnReasonCodes: round.returnReasonCodes ?? [], returnReasonText: round.returnReasonText ?? null,
     requestedByName: round.requestedByName ?? null, sentAt: round.sentAt ?? null,
@@ -4569,6 +4569,9 @@ const mockMayVoidHere = (user, ticket) => mockIsIssuer(user) || (user.role === '
 // DeliveryRequestService.VoidCtx#blocked: null when an INVOICED round may be voided, else the Thai reason. All must hold:
 // it is the order's most recently CONFIRMED invoice; no receipt was recorded after it; no Express row is settled against
 // its receipt; no delivery is recorded against the round.
+// DeliveryRequestRepository#invoiceVoids
+const mockInvoiceVoids = (ticket) => (ticket.events ?? []).filter((e) => e.kind === 'TAX_INVOICE_VOIDED').length;
+
 function mockVoidBlock(round) {
   if ((findTicketRaw(round.ticketId).lifecycle ?? 'ACTIVE') !== 'ACTIVE') return 'งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้';
   if ((db.deliveryRecords ?? []).some((r) => r.deliveryRequestId === round.id)
@@ -17870,13 +17873,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ items });
     },
     // DeliveryRequestService#attachPaymentProof: the issuer's record-only proof of payment (replaces an earlier one).
-    async attachPaymentProof(rid, file) {
+    async attachPaymentProof(rid, file, invoiceIssuance) {
       const user = mockRequireIssuer();
       const round = mockRoundOf(rid);
       if (!['FORWARDED', 'INVOICED'].includes(round.status)) fail('รอบนี้ไม่ได้รอออกใบกำกับหรือออกใบกำกับแล้ว', 409);
       const ticket = findTicketRaw(round.ticketId);
       // Every refusal comes before the delete, so a rejected replacement keeps the old proof.
       if (!file) fail('กรุณาแนบไฟล์', 400);
+      if (invoiceIssuance !== mockInvoiceVoids(ticket)) fail('มีการยกเลิกใบกำกับของงานนี้แล้ว กรุณาตรวจสอบใบกำกับ แล้วแนบหลักฐานอีกครั้ง', 409);
       const mimeType = mockRoundAllowedMime(file);
       if (file.size > 10 * 1024 * 1024) fail('ไฟล์มีขนาดใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ 10 MB)', 400);
       for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {

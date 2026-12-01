@@ -79,7 +79,9 @@ public final class DeliveryRequestDtos {
                            Instant sentAt, String forwardedByName, Instant forwardedAt, InvoiceDto invoice,
                            List<LineDto> lines, List<FileDto> files, List<String> untickedDocs, ViewerDto viewer,
                            String customerName, String taxId, String branch, boolean customerFromDeal, TripPlanDto trip,
-                           java.time.LocalDate requestedDate, boolean customerPickup, HandoverDto collected) {}
+                           java.time.LocalDate requestedDate, boolean customerPickup, HandoverDto collected,
+                           // Which invoice issuance the screen is looking at; a payment-proof upload sends it back.
+                           int invoiceIssuance) {}
 
     /** The last goods recorded against a customer-pickup round: the day and who collected them. */
     public record HandoverDto(java.time.LocalDate on, String by) {}
