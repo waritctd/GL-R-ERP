@@ -25,6 +25,7 @@ import { LeaveRulePanel, LeaveRuleWarningList } from './LeaveRulePanel.jsx';
 import { LEAVE_PURPOSE_OPTIONS } from './leaveRequestTable.jsx';
 import { carryPoolYearsBe, formatDate, formatDays, todayIso, yearFrom } from './leaveFormatting.js';
 import { ThaiDateController } from '../../components/common/ThaiDateInput.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 
 // Leave-request composer. The same gate chain as submit runs as a dry-run
 // (POST /api/leave/preview, LeaveService#preview) at three checkpoints, so rules are shown before
@@ -33,6 +34,10 @@ import { ThaiDateController } from '../../components/common/ThaiDateInput.jsx';
 // FULL re-check before submit (step 3, the only point department coverage runs). Every rule
 // threshold shown is the backend's verdict; this file only decides WHERE and WHEN to ask (see
 // CLAUDE.md: do not reimplement the 17 rules in JavaScript).
+//
+// Desktop (>=1041px) shows the same three step bodies on ONE page. Step transitions become: one
+// debounced FULL preview in the right rail, and submit stays disabled until that preview matches the
+// current form (the other step guards are on the same button; the schema runs in handleSubmit).
 //
 // Route: `/leave/new`, deep-linkable with `?type=&start=&end=` (the retry link of a rejected
 // request, and the auto-rejection notification) and `?returnTab=` (which LeaveSurfacePage.jsx tab
@@ -312,6 +317,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const returnTab = searchParams.get('returnTab') || 'me';
+  const isDesktop = useIsDesktop();
 
   const prefillType = searchParams.get('type') || '';
   const prefillStart = searchParams.get('start') || '';
@@ -493,7 +499,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   const step2PreviewQuery = useQuery({
     queryKey: queryKeys.leavePreview(debouncedStep2Params ?? {}),
     queryFn: ({ signal }) => api.leave.preview(debouncedStep2Params, { signal }).then((r) => r.preview),
-    enabled: step === 2 && Boolean(debouncedStep2Params),
+    enabled: !isDesktop && step === 2 && Boolean(debouncedStep2Params),
   });
   const step2Preview = step2PreviewQuery.data ?? null;
   const step2Blocking = step2Preview?.blocking ?? null;
@@ -506,10 +512,6 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   // Same "not every failure is a LeaveRuleOutcome" gap as step 1's TypeChoice -- see previewErrorMessage's own
   // comment.
   const step2Error = step2PreviewQuery.isError ? previewErrorMessage(step2PreviewQuery.error) : null;
-
-  const previewCounters = step2Preview?.counters
-    ?? (eligibilityByCode.get(leaveTypeCode)?.data?.counters)
-    ?? null;
 
   // --- Step 2: calendar context (holidays + resolved schedule), so "why is this N days and not
   // the full calendar span" is answered next to the date fields. The window is exactly the selected
@@ -524,7 +526,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
     queryKey: queryKeys.leaveCalendarContext(
       debouncedCalendarContextParams?.from, debouncedCalendarContextParams?.to),
     queryFn: () => api.leave.calendarContext(debouncedCalendarContextParams).then((r) => r.calendarContext),
-    enabled: step === 2 && Boolean(debouncedCalendarContextParams),
+    enabled: (isDesktop || step === 2) && Boolean(debouncedCalendarContextParams),
   });
   const nonWorkingDates = calendarContextQuery.data?.nonWorkingDates ?? [];
   const holidaysInRange = calendarContextQuery.data?.holidays ?? [];
@@ -539,7 +541,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   const contactDefaultsQuery = useQuery({
     queryKey: queryKeys.leaveContactDefaults(employeeId),
     queryFn: () => api.leave.contactDefaults({ ...(employeeId ? { employeeId } : {}) }).then((r) => r.contactDefaults || null),
-    enabled: step === 3 && !!employeeId,
+    enabled: (isDesktop || step === 3) && !!employeeId,
   });
   useEffect(() => {
     const defaults = contactDefaultsQuery.data;
@@ -553,6 +555,8 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   }, [contactDefaultsQuery.data]);
 
   const step3Params = useMemo(() => {
+    // Desktop has no step transition: the FULL check follows the form, debounced.
+    if (isDesktop) return debouncedStep2Params ? { ...debouncedStep2Params, depth: 'FULL' } : null;
     if (step !== 3 || !employeeId || !leaveTypeCode || !startDate || !endDate) return null;
     return {
       employeeId: Number(employeeId),
@@ -570,7 +574,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
       quotaPoolPreference,
     };
   }, [
-    step, employeeId, leaveTypeCode, startDate, endDate, allDay, startTime, endTime, purposeCode,
+    isDesktop, debouncedStep2Params, step, employeeId, leaveTypeCode, startDate, endDate, allDay, startTime, endTime, purposeCode,
     requestedAsEmergency, attachmentFile, quotaPoolPreference,
   ]);
   const step3PreviewQuery = useQuery({
@@ -586,6 +590,16 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   // submit button's label ("ส่งคำขอ (ไม่รับค่าจ้าง)" once any warning exists): step 3 is the
   // terminal FULL preview right before submit, so it is authoritative, not step 2's QUICK snapshot.
   const step3Warnings = !step3Blocking ? (step3Preview?.ruleWarnings ?? []) : [];
+
+  const previewCounters = (isDesktop ? step3Preview : step2Preview)?.counters
+    ?? (eligibilityByCode.get(leaveTypeCode)?.data?.counters)
+    ?? null;
+
+  // The guards the phone applies on the way to step 3. `step2Params !== debouncedStep2Params` means the
+  // preview on screen answers an older version of the form.
+  const desktopNotReady = isDesktop && (
+    !canAdvanceStep1 || startDateInPast || step2Params !== debouncedStep2Params || !step3Preview
+  );
 
   const balance = useMemo(() => {
     const type = leaveTypes.find((t) => t.code === leaveTypeCode);
@@ -690,13 +704,463 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   const holidayWindowFrom = todayIso();
   const holidayWindowTo = addDaysIso(holidayWindowFrom, 90);
 
+  // The step bodies, shared by the phone wizard and the one-page desktop layout.
+  const typeFields = (
+    <>
+      {hasMultipleSubmitOptions ? (
+        <FormField label="พนักงาน" htmlFor="leave-employee" error={errors.employeeId?.message} required>
+          <select
+            id="leave-employee"
+            {...register('employeeId')}
+            aria-invalid={Boolean(errors.employeeId)}
+            aria-describedby={errors.employeeId ? fieldErrorId('leave-employee') : undefined}
+            required
+          >
+            <option value="">เลือกพนักงาน</option>
+            {submitEmployeeOptions.map((employee) => (
+              <option key={employee.employeeId} value={employee.employeeId}>
+                {employee.employeeName} · {employee.employeeCode}{employee.directReport ? ' · ลูกทีม' : ''}
+              </option>
+            ))}
+          </select>
+        </FormField>
+      ) : null}
+
+      {leaveTypesQuery.isPending ? (
+        <div className="grid gap-2" aria-busy="true" aria-label="กำลังโหลดประเภทการลา">
+          <Skeleton height={52} />
+          <Skeleton height={52} />
+          <Skeleton height={52} />
+        </div>
+      ) : (
+        <>
+          <div className="grid gap-2 min-[1041px]:grid-cols-3 min-[1041px]:items-start">
+            {everydayTypes.map((type) => (
+              <TypeChoice
+                key={type.code}
+                type={type}
+                outcomeQuery={eligibilityByCode.get(type.code) ?? { isPending: true }}
+                selected={leaveTypeCode === type.code}
+                onSelect={selectType}
+                showCondition={false}
+              />
+            ))}
+          </div>
+          {rareTypes.length > 0 ? (
+            <CollapsibleSection title="ประเภทอื่นๆ" subtitle="ลาคลอด ลาทหาร ลาอุปสมบท" defaultOpen={Boolean(rareTypes.find((t) => t.code === leaveTypeCode))}>
+              <div className="grid gap-2">
+                {rareTypes.map((type) => (
+                  <TypeChoice
+                    key={type.code}
+                    type={type}
+                    outcomeQuery={eligibilityByCode.get(type.code) ?? { isPending: true }}
+                    selected={leaveTypeCode === type.code}
+                    onSelect={selectType}
+                    showCondition
+                  />
+                ))}
+              </div>
+            </CollapsibleSection>
+          ) : null}
+        </>
+      )}
+    </>
+  );
+
+  const detailFields = (
+    // Single aria-live region for every dynamic verdict step 2 produces -- "polite", never "assertive": this
+    // updates on every keystroke via the 400ms debounce and would machine-gun a screen reader otherwise.
+    <div className={`${isDesktop ? '' : 'mt-4 '}grid gap-4 min-[1041px]:[&>*]:col-span-2`} aria-live="polite" aria-busy={step2Fetching}>
+      {!isDesktop ? (
+        <div className={formGridSpan2}>
+          <p className="m-0 rounded-md border border-info-border bg-info-bg-alt px-3 py-2 text-xs text-info">
+            ตรวจแบบเร็ว: ยังไม่ตรวจภาระงานของแผนก (coverageEvaluated) — จะตรวจครั้งสุดท้ายในขั้นตอน “ตรวจสอบก่อนส่ง”
+          </p>
+        </div>
+      ) : null}
+      {step2Error ? (
+        <div className={formGridSpan2}>
+          <PreviewErrorNotice message={step2Error} />
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-4 mobile:grid-cols-1">
+        <FormField label="วันที่เริ่ม" htmlFor="leave-start-date" error={startDateError} required>
+          <ThaiDateController
+            id="leave-start-date"
+            control={control}
+            name="startDate"
+            onChange={handleStartDateChange}
+            aria-invalid={Boolean(startDateError)}
+            aria-describedby={startDateError ? fieldErrorId('leave-start-date') : undefined}
+            required
+          />
+        </FormField>
+        <FormField label="วันที่สิ้นสุด" htmlFor="leave-end-date" error={errors.endDate?.message} required>
+          <ThaiDateController
+            id="leave-end-date"
+            control={control}
+            name="endDate"
+            min={startDate}
+            aria-invalid={Boolean(errors.endDate)}
+            aria-describedby={errors.endDate ? fieldErrorId('leave-end-date') : undefined}
+            required
+          />
+        </FormField>
+      </div>
+      {step2BlockingTarget === 'dates' && step2Blocking ? (
+        <div className={formGridSpan2}>
+          <LeaveRulePanel outcome={step2Blocking} tone="blocking" />
+        </div>
+      ) : null}
+
+      {/* Calendar context (#leave-calendar-context, Phase C): why totalDays can be smaller than the calendar span --
+       * lists which selected dates are holidays/non-working per the employee's OWN resolved schedule, not a full
+       * calendar widget. */}
+      {calendarContextParams ? (
+        <div className={formGridSpan2} data-testid="calendar-context-note">
+          {nonWorkingDates.length > 0 ? (
+            <div className="rounded-lg border border-warning-border bg-warning-bg-soft px-3 py-2 text-xs text-warning-dark">
+              <p className="m-0">
+                ช่วงที่เลือกมี {nonWorkingDates.length} วันที่ไม่นับเป็นวันทำงาน (วันหยุดบริษัท/วันหยุดประจำสัปดาห์
+                ตามตารางเวลาทำงานของคุณ): {nonWorkingDates.map((date) => formatDate(date)).join(', ')}
+              </p>
+              {/* Real วันหยุดบริษัท names run up to 149 chars, so each holiday gets its own line rather than
+                  being comma-joined into the sentence above. */}
+              {holidaysInRange.length > 0 ? (
+                <div className="mt-2 border-t border-warning-border pt-2">
+                  <p className="m-0 font-semibold">วันหยุดบริษัทในช่วงนี้</p>
+                  <ul className="m-0 mt-1 grid list-none gap-1 p-0">
+                    {holidaysInRange.map((holiday) => (
+                      <li key={holiday.holidayDate} className="flex flex-wrap items-baseline gap-x-1.5">
+                        <strong className="shrink-0">{formatDate(holiday.holidayDate)}</strong>
+                        <span className="min-w-0">{holiday.nameTh}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          ) : !calendarContextQuery.isFetching && calendarContextQuery.data ? (
+            <p className="m-0 text-xs text-muted">ทุกวันในช่วงที่เลือกเป็นวันทำงานตามตารางเวลาของคุณ</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Partial-day span: ticked by default (whole-day, matching defaultForm's allDay: true);
+          unticking reveals a start TIME + end TIME pair for the start/end DATE fields above, which may
+          differ (see handleAllDayToggle). Grouped in a bordered panel like QuotaPoolPreferenceField so
+          the toggle and the fields it reveals read as one unit. */}
+      <div className={`${formGridSpan2} grid gap-3 rounded-md border border-border-input bg-surface p-3`}>
+        <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-text">
+          <input
+            type="checkbox"
+            className="h-4 w-4 shrink-0"
+            {...register('allDay', { onChange: handleAllDayToggle })}
+          />
+          ลาทั้งวัน
+        </label>
+        {showTimedFields ? (
+          <div className="grid grid-cols-2 gap-4 mobile:grid-cols-1">
+            <FormField
+              label="เวลาเริ่ม"
+              htmlFor="leave-start-time"
+              hint={startDate && endDate && startDate !== endDate ? formatDate(startDate) : undefined}
+              error={errors.startTime?.message}
+              required
+            >
+              <input
+                id="leave-start-time"
+                type="time"
+                {...register('startTime')}
+                aria-invalid={Boolean(errors.startTime)}
+                aria-describedby={errors.startTime ? fieldErrorId('leave-start-time') : undefined}
+                required
+              />
+            </FormField>
+            <FormField
+              label="เวลาสิ้นสุด"
+              htmlFor="leave-end-time"
+              hint={startDate && endDate && startDate !== endDate ? formatDate(endDate) : undefined}
+              error={errors.endTime?.message}
+              required
+            >
+              <input
+                id="leave-end-time"
+                type="time"
+                {...register('endTime')}
+                aria-invalid={Boolean(errors.endTime)}
+                aria-describedby={errors.endTime ? fieldErrorId('leave-end-time') : undefined}
+                required
+              />
+            </FormField>
+          </div>
+        ) : null}
+      </div>
+
+      {/* §5.3.5 pool choice (V161): sits with the other "mechanics of this request" fields (dates, sub-day), above
+       * เหตุผลการลา -- same field-order reasoning as the note right below: this is part of WHAT is being asked for,
+       * not WHY. */}
+      {showQuotaPoolSelector ? (
+        <div className={formGridSpan2}>
+          <QuotaPoolPreferenceField register={register} balance={selectedTypeBalance} />
+        </div>
+      ) : null}
+
+      {/* เหตุผลการลา is required, so it sits directly under the dates rather than after the optional
+          fields. */}
+      <div className={formGridSpan2}>
+        <FormField label="เหตุผลการลา" htmlFor="leave-reason" error={errors.reason?.message} required>
+          <textarea
+            id="leave-reason"
+            rows={3}
+            {...register('reason')}
+            aria-invalid={Boolean(errors.reason)}
+            aria-describedby={errors.reason ? fieldErrorId('leave-reason') : undefined}
+            required
+          />
+        </FormField>
+      </div>
+
+      {leaveTypeCode === 'PERSONAL' ? (
+        <>
+          <FormField label="เหตุผลการลากิจ (ถ้ามี)" htmlFor="leave-purpose-code">
+            <select id="leave-purpose-code" {...register('purposeCode')}>
+              <option value="">-- ไม่ระบุ --</option>
+              {LEAVE_PURPOSE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </FormField>
+          <div className={formGridSpan2}>
+            {/* FormField's own `label` (not an inline <label> wrapping the checkbox) -- its id-match augmentation only
+             * inspects DIRECT children, so the <input> must be the direct child for the hint/error aria-describedby wiring
+             * below to actually land on the control a screen reader focuses, not on a wrapper. */}
+            <FormField
+              label="ลากิจฉุกเฉิน (แจ้งหัวหน้างานก่อนเริ่มงานแล้ว และจะยื่นใบลาในวันแรกที่กลับมาทำงาน)"
+              htmlFor="leave-requested-as-emergency"
+              hint={previewCounters ? `เหลือสิทธิ์ลากิจฉุกเฉินเดือนนี้ ${previewCounters.emergencyFilingsRemaining} ครั้ง` : undefined}
+              error={step2BlockingTarget === 'emergency' && step2Blocking ? step2Blocking.messageTh : undefined}
+            >
+              <input
+                id="leave-requested-as-emergency"
+                type="checkbox"
+                className="h-4 w-4"
+                {...register('requestedAsEmergency', { onChange: handleEmergencyToggle })}
+              />
+            </FormField>
+            {step2BlockingTarget === 'emergency' && step2Blocking ? (
+              <LeaveRulePanel outcome={step2Blocking} tone="blocking" className="mt-2" />
+            ) : null}
+          </div>
+        </>
+      ) : null}
+
+      <div className={formGridSpan2}>
+        <FormField
+          label="เอกสารแนบ"
+          htmlFor="leave-attachment-file"
+          hint={leaveTypeCode === 'SICK' && previewCounters
+            ? `เหลือสิทธิ์ลาป่วยไม่มีใบรับรองแพทย์เดือนนี้ ${previewCounters.noCertificateOccasionsRemaining} ครั้ง`
+            : undefined}
+          error={step2BlockingTarget === 'attachment' && step2Blocking ? step2Blocking.messageTh : undefined}
+        >
+          <FileUploadField
+            id="leave-attachment-file"
+            accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
+            onChange={(event) => setAttachmentFile(event.target.files?.[0] || null)}
+            helperText="PDF, JPG หรือ PNG · ลาป่วยต้องแนบใบรับรองแพทย์"
+          />
+        </FormField>
+        {step2BlockingTarget === 'attachment' && step2Blocking ? (
+          <LeaveRulePanel outcome={step2Blocking} tone="blocking" className="mt-2" />
+        ) : null}
+      </div>
+
+      {/* Also suppressed when a WARN gate fired, not only a BLOCK: a green "ผ่านเงื่อนไขแล้ว" directly
+          above the amber "…จะไม่ได้รับค่าจ้าง" panel contradicts it. A "passed" line belongs here only
+          when there is nothing to flag. */}
+      {!step2Blocking && step2Warnings.length === 0 && step2Preview ? (
+        <div className={formGridSpan2}>
+          <p className="m-0 text-sm font-semibold text-success-dark">
+            ผ่านเงื่อนไขที่ตรวจแบบเร็วแล้ว ({formatDays(step2Preview.totalDays)})
+          </p>
+        </div>
+      ) : null}
+
+      {/* §5 WARN_UNPAID_* gates: the request would still submit, but part of it becomes unpaid if approved -- shown
+       * as early as step 2's own debounced check, not held back until step 3's terminal review, so the employee sees
+       * the consequence while they can still change dates/attachments to avoid it. */}
+      {step2Warnings.length > 0 ? (
+        <div className={formGridSpan2}>
+          <LeaveRuleWarningList warnings={step2Warnings} />
+        </div>
+      ) : null}
+    </div>
+  );
+
+  const reviewBody = (
+    <>
+      {step3PreviewQuery.isFetching && !step3Preview ? (
+        <div aria-busy="true" aria-label="กำลังตรวจสอบคำขอ" className="grid gap-2">
+          <Skeleton height={80} />
+        </div>
+      ) : null}
+
+      {/* Terminal, blocking verdict: role="alert" (unlike step 2's polite live region) -- this is the final word,
+       * requires action, and does not update on every keystroke. */}
+      {step3Blocking ? (
+        <div role="alert">
+          <LeaveRulePanel outcome={step3Blocking} tone="blocking" />
+        </div>
+      ) : null}
+
+      {step3Error ? (
+        <div role="alert">
+          <PreviewErrorNotice message={step3Error} />
+        </div>
+      ) : null}
+
+      {/* §5 WARN_UNPAID_* gates: non-blocking -- submit stays enabled -- but this is the LAST thing shown before the
+       * employee commits, so it sits with the same prominence as a blocking verdict would rather than folded into
+       * that box. */}
+      {step3Warnings.length > 0 ? (
+        <div aria-live="polite">
+          <LeaveRuleWarningList warnings={step3Warnings} />
+        </div>
+      ) : null}
+
+      {!step3Blocking && step3Preview ? (
+        <div className="grid gap-3 rounded-md border border-border-subtle bg-surface-subtle p-3">
+          <div className="grid grid-cols-2 gap-3 text-sm mobile:grid-cols-1">
+            <span><strong className="block text-text-muted">รวมวันลา</strong>{formatDays(step3Preview.totalDays)}</span>
+            <span><strong className="block text-text-muted">รับค่าจ้าง / ไม่รับค่าจ้าง</strong>{formatDays(step3Preview.paidDays)} / {formatDays(step3Preview.unpaidDays)}</span>
+          </div>
+          {step3Preview.quotaYearSplits?.length > 1 ? (
+            <div className="grid gap-1.5">
+              <strong className="text-sm text-text-muted">แบ่งตามปีโควตา (คำขอคาบเกี่ยวปี)</strong>
+              {step3Preview.quotaYearSplits.map((split) => (
+                <p key={split.quotaYear} className="m-0 text-sm">
+                  ปี {split.quotaYear}: {formatDays(split.totalDays)} (รับค่าจ้าง {formatDays(split.paidDays)} · ไม่รับค่าจ้าง {formatDays(split.unpaidDays)}) —
+                  คงเหลือหลังคำขอ {formatDays(split.quotaRemainingAfter)}
+                </p>
+              ))}
+            </div>
+          ) : null}
+          {leaveTypeCode === 'PERSONAL' && previewCounters ? (
+            <p className="m-0 text-sm text-text-muted">
+              คำขอนี้จะใช้สิทธิ์ลากิจฉุกเฉินเดือนนี้ 1 ใน {previewCounters.emergencyFilingsRemaining + (requestedAsEmergency ? 1 : 0)} ครั้งที่เหลือ (ถ้าเลือกลากิจฉุกเฉิน)
+            </p>
+          ) : null}
+          {leaveTypeCode === 'SICK' && previewCounters ? (
+            <p className="m-0 text-sm text-text-muted">
+              เหลือสิทธิ์ลาป่วยไม่มีใบรับรองแพทย์เดือนนี้ {previewCounters.noCertificateOccasionsRemaining} ครั้ง
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {balance?.type ? (
+        <div className="grid gap-1.5">
+          {/* MILITARY's annualQuotaDays is a 366 sentinel ("no annual ceiling; the 60-day paid cap is the
+              real rule"), for which QuotaBar returns null (cap == null). The paid cap is rendered by hand
+              below. */}
+          {/* `formatValue={formatDays}`: see MyLeaveTab.jsx's matching QuotaBar; values carry their own
+              unit, so the caption drops "(วัน)". */}
+          {/* §5.3.5 carry-forward: `cap` folds in carriedInDays (same as MyLeaveTab.jsx's
+              PrimaryLeaveBalanceCard) so a request drawing on BOTH the carry-in pool and this year's quota
+              can exceed the flat annual figure without pinning the bar at 100% red and firing a false
+              "เกินโควตาประจำปี". Reads `selectedTypeBalance` (the per-type balance from balancesQuery),
+              not `balance`, which is only the flat `{ type }` record with no carriedInDays. Uses
+              carriedInDays (the full grant), not carriedInRemainingDays, so the bar stays measured against
+              the year's entitlement. The MILITARY branch is untouched; the guard is structural, not
+              resting on only VACATION having carriedInDays. */}
+          <QuotaBar
+            label={balance.type.nameTh}
+            caption={`โควตา${balance.type.nameTh}`}
+            used={step3Preview ? Number(step3Preview.totalDays || 0) : 0}
+            cap={balance.type.code === 'MILITARY'
+              ? null
+              : Number(balance.type.annualQuotaDays || 0) + Number(selectedTypeBalance?.carriedInDays || 0)}
+            formatValue={formatDays}
+            overMessage="คำขอนี้เกินโควตาประจำปี ส่วนที่เกินจะไม่รับค่าจ้าง"
+          />
+          {balance.type.code === 'MILITARY' && balance.type.paidDaysCap != null ? (
+            <p className="m-0 text-xs text-text-muted">
+              ไม่มีเพดานวันลาต่อปี แต่จ่ายค่าจ้างสูงสุด {formatDays(balance.type.paidDaysCap)} ต่อปี
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+
+  const contactSection = (
+    <CollapsibleSection title="ข้อมูลติดต่อระหว่างลา / ตำแหน่งงาน" subtitle="ดึงจากข้อมูลพนักงานอัตโนมัติ แก้ไขได้" defaultOpen={false}>
+      <div className="grid grid-cols-2 gap-4 mobile:grid-cols-1">
+        <FormField label="ตำแหน่ง" htmlFor="leave-position-display">
+          <input id="leave-position-display" value={contactDefaultsQuery.data?.positionTh || '-'} disabled />
+        </FormField>
+        <FormField label="แผนก / ฝ่าย" htmlFor="leave-department-display">
+          <input
+            id="leave-department-display"
+            value={[contactDefaultsQuery.data?.departmentTh, contactDefaultsQuery.data?.divisionTh].filter(Boolean).join(' / ') || '-'}
+            disabled
+          />
+        </FormField>
+        <FormField label="บ้านเลขที่ / ที่อยู่" htmlFor="leave-contact-house-no">
+          <input id="leave-contact-house-no" {...register('contactHouseNo')} />
+        </FormField>
+        <FormField label="ตำบล / แขวง" htmlFor="leave-contact-subdistrict">
+          <input id="leave-contact-subdistrict" {...register('contactSubdistrict')} />
+        </FormField>
+        <FormField label="อำเภอ / เขต" htmlFor="leave-contact-district">
+          <input id="leave-contact-district" {...register('contactDistrict')} />
+        </FormField>
+        <FormField label="จังหวัด" htmlFor="leave-contact-province">
+          <input id="leave-contact-province" {...register('contactProvince')} />
+        </FormField>
+        <FormField label="เบอร์โทรติดต่อ" htmlFor="leave-contact-phone">
+          <input id="leave-contact-phone" {...register('contactPhone')} />
+        </FormField>
+      </div>
+    </CollapsibleSection>
+  );
+
+  const submitButton = (
+    <Button
+      type="submit"
+      disabled={createMutation.isPending || Boolean(step3Blocking) || Boolean(step3Error) || step3PreviewQuery.isFetching || desktopNotReady}
+    >
+      <Icon name="plus" />
+      {/* A warning never disables submit, but the pay consequence is spelled out on the button itself.
+          Keyed off step3Warnings (the terminal FULL preview), never step2Warnings. */}
+      {step3Warnings.length > 0 ? 'ส่งคำขอ (ไม่รับค่าจ้าง)' : 'ส่งคำขอ'}
+    </Button>
+  );
+
+  const applicantName = submitEmployeeOptions.find((e) => String(e.employeeId) === String(employeeId))?.employeeName
+    || currentEmployee?.nameTh || user.name;
+  const approverSteps = [
+    ['ส่งคำขอ', applicantName],
+    ['พิจารณา', 'หัวหน้างานโดยตรงหรือผู้มีสิทธิ์อนุมัติการลา'],
+    ['ผลการพิจารณา', 'อนุมัติหรือไม่อนุมัติ พร้อมหมายเหตุ'],
+  ];
+
+  // Enter in a text field must not file the request from a page where every field is on screen.
+  function blockEnterSubmit(event) {
+    if (event.key === 'Enter' && event.target.tagName === 'INPUT' && event.target.type !== 'file') {
+      event.preventDefault();
+    }
+  }
+
   // This <form> wraps all 3 steps; `canSubmit={step === 3}` is a restriction (never a permission)
   // on top of SafeForm's submitter guard, so BOTH must pass. Without it Enter in a single remaining
   // text field could silently file a real request: step 1 has only `type="button"` choices, step 2
   // would have just the date fields, and jsdom does not implement implicit submission, so tests
   // would not catch it. Step 3's submit button is always rendered (only ever `disabled`). A test
   // proving step 3 submits must carry a real submitter; see `submitWithSubmitter` in
-  // LeaveRequestPage.test.jsx.
+  // LeaveRequestPage.test.jsx. Desktop has no steps; blockEnterSubmit covers Enter there.
 
   return (
     <PageStack className="relative">
@@ -708,74 +1172,66 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
 
       {/* The holiday answer arrives before the date is picked: this sits above the step-2 panel, not
           inside it (UpcomingHolidays renders its own card; no card-in-a-card), and only on step 2
-          (step 3 has its own reactive note for the selected dates). */}
-      {step === 2 ? (
+          (step 3 has its own reactive note for the selected dates). Desktop shows it in the rail. */}
+      {!isDesktop && step === 2 ? (
         <UpcomingHolidays from={holidayWindowFrom} to={holidayWindowTo} />
       ) : null}
 
-      <SafeForm onSubmit={handleSubmit(onSubmit)} canSubmit={step === 3} noValidate className="grid gap-[18px]">
+      <SafeForm
+        onSubmit={handleSubmit(onSubmit)}
+        canSubmit={isDesktop || step === 3}
+        onKeyDown={isDesktop ? blockEnterSubmit : undefined}
+        noValidate
+        className="grid gap-[18px] min-[1041px]:grid-cols-[minmax(0,1fr)_340px] min-[1041px]:items-start"
+      >
+        {isDesktop ? (
+          <>
+            <Panel className="grid min-w-0 gap-5">
+              <div className="grid gap-4">
+                <h2 className="m-0 text-lg font-bold text-text">ประเภทการลา</h2>
+                {typeFields}
+              </div>
+              {detailFields}
+              {contactSection}
+              <div className="flex justify-end gap-[10px] border-t border-border-subtle pt-4">
+                <Button type="button" variant="secondary" onClick={() => goBackToSurface(true)}>ยกเลิก</Button>
+                {submitButton}
+              </div>
+            </Panel>
+            <aside className="grid min-w-0 gap-[18px]">
+              <Panel title="ตรวจสอบก่อนส่ง">
+                <div className="grid gap-4">
+                  {step3Params ? reviewBody : (
+                    <p className="m-0 text-sm text-text-muted">เลือกประเภทการลาและวันที่ เพื่อตรวจสอบคำขอ</p>
+                  )}
+                </div>
+              </Panel>
+              <Panel title="ผู้พิจารณา">
+                <ol className="m-0 grid list-none gap-3 p-0">
+                  {approverSteps.map(([title, detail], index) => (
+                    <li key={title} className="flex items-start gap-3 text-sm">
+                      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-pill border border-border-input text-xs font-bold text-text-muted">
+                        {index + 1}
+                      </span>
+                      <span className="grid min-w-0 gap-0.5">
+                        <strong className="text-text">{title}</strong>
+                        <span className="text-xs text-text-muted">{detail}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </Panel>
+              <UpcomingHolidays from={holidayWindowFrom} to={holidayWindowTo} />
+            </aside>
+          </>
+        ) : null}
+
         {/* ── Step 1: เลือกประเภท ───────────────────────────────────────────── */}
-        {step === 1 ? (
+        {!isDesktop && step === 1 ? (
           <Panel>
             <StepHeading innerRef={step1HeadingRef} step={1} total={3} title="เลือกประเภทการลา" />
             <div className="mt-4 grid gap-4">
-              {hasMultipleSubmitOptions ? (
-                <FormField label="พนักงาน" htmlFor="leave-employee" error={errors.employeeId?.message} required>
-                  <select
-                    id="leave-employee"
-                    {...register('employeeId')}
-                    aria-invalid={Boolean(errors.employeeId)}
-                    aria-describedby={errors.employeeId ? fieldErrorId('leave-employee') : undefined}
-                    required
-                  >
-                    <option value="">เลือกพนักงาน</option>
-                    {submitEmployeeOptions.map((employee) => (
-                      <option key={employee.employeeId} value={employee.employeeId}>
-                        {employee.employeeName} · {employee.employeeCode}{employee.directReport ? ' · ลูกทีม' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-              ) : null}
-
-              {leaveTypesQuery.isPending ? (
-                <div className="grid gap-2" aria-busy="true" aria-label="กำลังโหลดประเภทการลา">
-                  <Skeleton height={52} />
-                  <Skeleton height={52} />
-                  <Skeleton height={52} />
-                </div>
-              ) : (
-                <>
-                  <div className="grid gap-2">
-                    {everydayTypes.map((type) => (
-                      <TypeChoice
-                        key={type.code}
-                        type={type}
-                        outcomeQuery={eligibilityByCode.get(type.code) ?? { isPending: true }}
-                        selected={leaveTypeCode === type.code}
-                        onSelect={selectType}
-                        showCondition={false}
-                      />
-                    ))}
-                  </div>
-                  {rareTypes.length > 0 ? (
-                    <CollapsibleSection title="ประเภทอื่นๆ" subtitle="ลาคลอด ลาทหาร ลาอุปสมบท" defaultOpen={Boolean(rareTypes.find((t) => t.code === leaveTypeCode))}>
-                      <div className="grid gap-2">
-                        {rareTypes.map((type) => (
-                          <TypeChoice
-                            key={type.code}
-                            type={type}
-                            outcomeQuery={eligibilityByCode.get(type.code) ?? { isPending: true }}
-                            selected={leaveTypeCode === type.code}
-                            onSelect={selectType}
-                            showCondition
-                          />
-                        ))}
-                      </div>
-                    </CollapsibleSection>
-                  ) : null}
-                </>
-              )}
+              {typeFields}
             </div>
             <div className="mt-5 flex justify-end gap-[10px]">
               <Button type="button" variant="secondary" onClick={() => goBackToSurface(true)}>ยกเลิก</Button>
@@ -785,236 +1241,10 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
         ) : null}
 
         {/* ── Step 2: วันที่และรายละเอียด ────────────────────────────────────── */}
-        {step === 2 ? (
+        {!isDesktop && step === 2 ? (
           <Panel>
             <StepHeading innerRef={step2HeadingRef} step={2} total={3} title={`วันที่และรายละเอียด · ${selectedLeaveType?.nameTh || ''}`} />
-            {/* Single aria-live region for every dynamic verdict step 2 produces -- "polite", never "assertive": this
-             * updates on every keystroke via the 400ms debounce and would machine-gun a screen reader otherwise. */}
-            <div className="mt-4 grid gap-4" aria-live="polite" aria-busy={step2Fetching}>
-              <div className={formGridSpan2}>
-                <p className="m-0 rounded-md border border-info-border bg-info-bg-alt px-3 py-2 text-xs text-info">
-                  ตรวจแบบเร็ว: ยังไม่ตรวจภาระงานของแผนก (coverageEvaluated) — จะตรวจครั้งสุดท้ายในขั้นตอน “ตรวจสอบก่อนส่ง”
-                </p>
-              </div>
-              {step2Error ? (
-                <div className={formGridSpan2}>
-                  <PreviewErrorNotice message={step2Error} />
-                </div>
-              ) : null}
-
-              <div className="grid grid-cols-2 gap-4 mobile:grid-cols-1">
-                <FormField label="วันที่เริ่ม" htmlFor="leave-start-date" error={startDateError} required>
-                  <ThaiDateController
-                    id="leave-start-date"
-                    control={control}
-                    name="startDate"
-                    onChange={handleStartDateChange}
-                    aria-invalid={Boolean(startDateError)}
-                    aria-describedby={startDateError ? fieldErrorId('leave-start-date') : undefined}
-                    required
-                  />
-                </FormField>
-                <FormField label="วันที่สิ้นสุด" htmlFor="leave-end-date" error={errors.endDate?.message} required>
-                  <ThaiDateController
-                    id="leave-end-date"
-                    control={control}
-                    name="endDate"
-                    min={startDate}
-                    aria-invalid={Boolean(errors.endDate)}
-                    aria-describedby={errors.endDate ? fieldErrorId('leave-end-date') : undefined}
-                    required
-                  />
-                </FormField>
-              </div>
-              {step2BlockingTarget === 'dates' && step2Blocking ? (
-                <div className={formGridSpan2}>
-                  <LeaveRulePanel outcome={step2Blocking} tone="blocking" />
-                </div>
-              ) : null}
-
-              {/* Calendar context (#leave-calendar-context, Phase C): why totalDays can be smaller than the calendar span --
-               * lists which selected dates are holidays/non-working per the employee's OWN resolved schedule, not a full
-               * calendar widget. */}
-              {calendarContextParams ? (
-                <div className={formGridSpan2} data-testid="calendar-context-note">
-                  {nonWorkingDates.length > 0 ? (
-                    <div className="rounded-lg border border-warning-border bg-warning-bg-soft px-3 py-2 text-xs text-warning-dark">
-                      <p className="m-0">
-                        ช่วงที่เลือกมี {nonWorkingDates.length} วันที่ไม่นับเป็นวันทำงาน (วันหยุดบริษัท/วันหยุดประจำสัปดาห์
-                        ตามตารางเวลาทำงานของคุณ): {nonWorkingDates.map((date) => formatDate(date)).join(', ')}
-                      </p>
-                      {/* Real วันหยุดบริษัท names run up to 149 chars, so each holiday gets its own line rather than
-                          being comma-joined into the sentence above. */}
-                      {holidaysInRange.length > 0 ? (
-                        <div className="mt-2 border-t border-warning-border pt-2">
-                          <p className="m-0 font-semibold">วันหยุดบริษัทในช่วงนี้</p>
-                          <ul className="m-0 mt-1 grid list-none gap-1 p-0">
-                            {holidaysInRange.map((holiday) => (
-                              <li key={holiday.holidayDate} className="flex flex-wrap items-baseline gap-x-1.5">
-                                <strong className="shrink-0">{formatDate(holiday.holidayDate)}</strong>
-                                <span className="min-w-0">{holiday.nameTh}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : !calendarContextQuery.isFetching && calendarContextQuery.data ? (
-                    <p className="m-0 text-xs text-muted">ทุกวันในช่วงที่เลือกเป็นวันทำงานตามตารางเวลาของคุณ</p>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {/* Partial-day span: ticked by default (whole-day, matching defaultForm's allDay: true);
-                  unticking reveals a start TIME + end TIME pair for the start/end DATE fields above, which may
-                  differ (see handleAllDayToggle). Grouped in a bordered panel like QuotaPoolPreferenceField so
-                  the toggle and the fields it reveals read as one unit. */}
-              <div className={`${formGridSpan2} grid gap-3 rounded-md border border-border-input bg-surface p-3`}>
-                <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-text">
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 shrink-0"
-                    {...register('allDay', { onChange: handleAllDayToggle })}
-                  />
-                  ลาทั้งวัน
-                </label>
-                {showTimedFields ? (
-                  <div className="grid grid-cols-2 gap-4 mobile:grid-cols-1">
-                    <FormField
-                      label="เวลาเริ่ม"
-                      htmlFor="leave-start-time"
-                      hint={startDate && endDate && startDate !== endDate ? formatDate(startDate) : undefined}
-                      error={errors.startTime?.message}
-                      required
-                    >
-                      <input
-                        id="leave-start-time"
-                        type="time"
-                        {...register('startTime')}
-                        aria-invalid={Boolean(errors.startTime)}
-                        aria-describedby={errors.startTime ? fieldErrorId('leave-start-time') : undefined}
-                        required
-                      />
-                    </FormField>
-                    <FormField
-                      label="เวลาสิ้นสุด"
-                      htmlFor="leave-end-time"
-                      hint={startDate && endDate && startDate !== endDate ? formatDate(endDate) : undefined}
-                      error={errors.endTime?.message}
-                      required
-                    >
-                      <input
-                        id="leave-end-time"
-                        type="time"
-                        {...register('endTime')}
-                        aria-invalid={Boolean(errors.endTime)}
-                        aria-describedby={errors.endTime ? fieldErrorId('leave-end-time') : undefined}
-                        required
-                      />
-                    </FormField>
-                  </div>
-                ) : null}
-              </div>
-
-              {/* §5.3.5 pool choice (V161): sits with the other "mechanics of this request" fields (dates, sub-day), above
-               * เหตุผลการลา -- same field-order reasoning as the note right below: this is part of WHAT is being asked for,
-               * not WHY. */}
-              {showQuotaPoolSelector ? (
-                <div className={formGridSpan2}>
-                  <QuotaPoolPreferenceField register={register} balance={selectedTypeBalance} />
-                </div>
-              ) : null}
-
-              {/* เหตุผลการลา is required, so it sits directly under the dates rather than after the optional
-                  fields. */}
-              <div className={formGridSpan2}>
-                <FormField label="เหตุผลการลา" htmlFor="leave-reason" error={errors.reason?.message} required>
-                  <textarea
-                    id="leave-reason"
-                    rows={3}
-                    {...register('reason')}
-                    aria-invalid={Boolean(errors.reason)}
-                    aria-describedby={errors.reason ? fieldErrorId('leave-reason') : undefined}
-                    required
-                  />
-                </FormField>
-              </div>
-
-              {leaveTypeCode === 'PERSONAL' ? (
-                <>
-                  <FormField label="เหตุผลการลากิจ (ถ้ามี)" htmlFor="leave-purpose-code">
-                    <select id="leave-purpose-code" {...register('purposeCode')}>
-                      <option value="">-- ไม่ระบุ --</option>
-                      {LEAVE_PURPOSE_OPTIONS.map((option) => (
-                        <option key={option.value} value={option.value}>{option.label}</option>
-                      ))}
-                    </select>
-                  </FormField>
-                  <div className={formGridSpan2}>
-                    {/* FormField's own `label` (not an inline <label> wrapping the checkbox) -- its id-match augmentation only
-                     * inspects DIRECT children, so the <input> must be the direct child for the hint/error aria-describedby wiring
-                     * below to actually land on the control a screen reader focuses, not on a wrapper. */}
-                    <FormField
-                      label="ลากิจฉุกเฉิน (แจ้งหัวหน้างานก่อนเริ่มงานแล้ว และจะยื่นใบลาในวันแรกที่กลับมาทำงาน)"
-                      htmlFor="leave-requested-as-emergency"
-                      hint={previewCounters ? `เหลือสิทธิ์ลากิจฉุกเฉินเดือนนี้ ${previewCounters.emergencyFilingsRemaining} ครั้ง` : undefined}
-                      error={step2BlockingTarget === 'emergency' && step2Blocking ? step2Blocking.messageTh : undefined}
-                    >
-                      <input
-                        id="leave-requested-as-emergency"
-                        type="checkbox"
-                        className="h-4 w-4"
-                        {...register('requestedAsEmergency', { onChange: handleEmergencyToggle })}
-                      />
-                    </FormField>
-                    {step2BlockingTarget === 'emergency' && step2Blocking ? (
-                      <LeaveRulePanel outcome={step2Blocking} tone="blocking" className="mt-2" />
-                    ) : null}
-                  </div>
-                </>
-              ) : null}
-
-              <div className={formGridSpan2}>
-                <FormField
-                  label="เอกสารแนบ"
-                  htmlFor="leave-attachment-file"
-                  hint={leaveTypeCode === 'SICK' && previewCounters
-                    ? `เหลือสิทธิ์ลาป่วยไม่มีใบรับรองแพทย์เดือนนี้ ${previewCounters.noCertificateOccasionsRemaining} ครั้ง`
-                    : undefined}
-                  error={step2BlockingTarget === 'attachment' && step2Blocking ? step2Blocking.messageTh : undefined}
-                >
-                  <FileUploadField
-                    id="leave-attachment-file"
-                    accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
-                    onChange={(event) => setAttachmentFile(event.target.files?.[0] || null)}
-                    helperText="PDF, JPG หรือ PNG · ลาป่วยต้องแนบใบรับรองแพทย์"
-                  />
-                </FormField>
-                {step2BlockingTarget === 'attachment' && step2Blocking ? (
-                  <LeaveRulePanel outcome={step2Blocking} tone="blocking" className="mt-2" />
-                ) : null}
-              </div>
-
-              {/* Also suppressed when a WARN gate fired, not only a BLOCK: a green "ผ่านเงื่อนไขแล้ว" directly
-                  above the amber "…จะไม่ได้รับค่าจ้าง" panel contradicts it. A "passed" line belongs here only
-                  when there is nothing to flag. */}
-              {!step2Blocking && step2Warnings.length === 0 && step2Preview ? (
-                <div className={formGridSpan2}>
-                  <p className="m-0 text-sm font-semibold text-success-dark">
-                    ผ่านเงื่อนไขที่ตรวจแบบเร็วแล้ว ({formatDays(step2Preview.totalDays)})
-                  </p>
-                </div>
-              ) : null}
-
-              {/* §5 WARN_UNPAID_* gates: the request would still submit, but part of it becomes unpaid if approved -- shown
-               * as early as step 2's own debounced check, not held back until step 3's terminal review, so the employee sees
-               * the consequence while they can still change dates/attachments to avoid it. */}
-              {step2Warnings.length > 0 ? (
-                <div className={formGridSpan2}>
-                  <LeaveRuleWarningList warnings={step2Warnings} />
-                </div>
-              ) : null}
-            </div>
+            {detailFields}
 
             <div className="mt-5 flex justify-between gap-[10px]">
               <Button type="button" variant="secondary" onClick={() => setStep(1)}>ย้อนกลับ</Button>
@@ -1024,145 +1254,18 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
         ) : null}
 
         {/* ── Step 3: ตรวจสอบก่อนส่ง ─────────────────────────────────────────── */}
-        {step === 3 ? (
+        {!isDesktop && step === 3 ? (
           <Panel>
             <StepHeading innerRef={step3HeadingRef} step={3} total={3} title="ตรวจสอบก่อนส่ง" />
 
             <div className="mt-4 grid gap-4">
-              {step3PreviewQuery.isFetching && !step3Preview ? (
-                <div aria-busy="true" aria-label="กำลังตรวจสอบคำขอ" className="grid gap-2">
-                  <Skeleton height={80} />
-                </div>
-              ) : null}
-
-              {/* Terminal, blocking verdict: role="alert" (unlike step 2's polite live region) -- this is the final word,
-               * requires action, and does not update on every keystroke. */}
-              {step3Blocking ? (
-                <div role="alert">
-                  <LeaveRulePanel outcome={step3Blocking} tone="blocking" />
-                </div>
-              ) : null}
-
-              {step3Error ? (
-                <div role="alert">
-                  <PreviewErrorNotice message={step3Error} />
-                </div>
-              ) : null}
-
-              {/* §5 WARN_UNPAID_* gates: non-blocking -- submit stays enabled -- but this is the LAST thing shown before the
-               * employee commits, so it sits with the same prominence as a blocking verdict would rather than folded into
-               * that box. */}
-              {step3Warnings.length > 0 ? (
-                <div aria-live="polite">
-                  <LeaveRuleWarningList warnings={step3Warnings} />
-                </div>
-              ) : null}
-
-              {!step3Blocking && step3Preview ? (
-                <div className="grid gap-3 rounded-md border border-border-subtle bg-surface-subtle p-3">
-                  <div className="grid grid-cols-2 gap-3 text-sm mobile:grid-cols-1">
-                    <span><strong className="block text-text-muted">รวมวันลา</strong>{formatDays(step3Preview.totalDays)}</span>
-                    <span><strong className="block text-text-muted">รับค่าจ้าง / ไม่รับค่าจ้าง</strong>{formatDays(step3Preview.paidDays)} / {formatDays(step3Preview.unpaidDays)}</span>
-                  </div>
-                  {step3Preview.quotaYearSplits?.length > 1 ? (
-                    <div className="grid gap-1.5">
-                      <strong className="text-sm text-text-muted">แบ่งตามปีโควตา (คำขอคาบเกี่ยวปี)</strong>
-                      {step3Preview.quotaYearSplits.map((split) => (
-                        <p key={split.quotaYear} className="m-0 text-sm">
-                          ปี {split.quotaYear}: {formatDays(split.totalDays)} (รับค่าจ้าง {formatDays(split.paidDays)} · ไม่รับค่าจ้าง {formatDays(split.unpaidDays)}) —
-                          คงเหลือหลังคำขอ {formatDays(split.quotaRemainingAfter)}
-                        </p>
-                      ))}
-                    </div>
-                  ) : null}
-                  {leaveTypeCode === 'PERSONAL' && previewCounters ? (
-                    <p className="m-0 text-sm text-text-muted">
-                      คำขอนี้จะใช้สิทธิ์ลากิจฉุกเฉินเดือนนี้ 1 ใน {previewCounters.emergencyFilingsRemaining + (requestedAsEmergency ? 1 : 0)} ครั้งที่เหลือ (ถ้าเลือกลากิจฉุกเฉิน)
-                    </p>
-                  ) : null}
-                  {leaveTypeCode === 'SICK' && previewCounters ? (
-                    <p className="m-0 text-sm text-text-muted">
-                      เหลือสิทธิ์ลาป่วยไม่มีใบรับรองแพทย์เดือนนี้ {previewCounters.noCertificateOccasionsRemaining} ครั้ง
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {balance?.type ? (
-                <div className="grid gap-1.5">
-                  {/* MILITARY's annualQuotaDays is a 366 sentinel ("no annual ceiling; the 60-day paid cap is the
-                      real rule"), for which QuotaBar returns null (cap == null). The paid cap is rendered by hand
-                      below. */}
-                  {/* `formatValue={formatDays}`: see MyLeaveTab.jsx's matching QuotaBar; values carry their own
-                      unit, so the caption drops "(วัน)". */}
-                  {/* §5.3.5 carry-forward: `cap` folds in carriedInDays (same as MyLeaveTab.jsx's
-                      PrimaryLeaveBalanceCard) so a request drawing on BOTH the carry-in pool and this year's quota
-                      can exceed the flat annual figure without pinning the bar at 100% red and firing a false
-                      "เกินโควตาประจำปี". Reads `selectedTypeBalance` (the per-type balance from balancesQuery),
-                      not `balance`, which is only the flat `{ type }` record with no carriedInDays. Uses
-                      carriedInDays (the full grant), not carriedInRemainingDays, so the bar stays measured against
-                      the year's entitlement. The MILITARY branch is untouched; the guard is structural, not
-                      resting on only VACATION having carriedInDays. */}
-                  <QuotaBar
-                    label={balance.type.nameTh}
-                    caption={`โควตา${balance.type.nameTh}`}
-                    used={step3Preview ? Number(step3Preview.totalDays || 0) : 0}
-                    cap={balance.type.code === 'MILITARY'
-                      ? null
-                      : Number(balance.type.annualQuotaDays || 0) + Number(selectedTypeBalance?.carriedInDays || 0)}
-                    formatValue={formatDays}
-                    overMessage="คำขอนี้เกินโควตาประจำปี ส่วนที่เกินจะไม่รับค่าจ้าง"
-                  />
-                  {balance.type.code === 'MILITARY' && balance.type.paidDaysCap != null ? (
-                    <p className="m-0 text-xs text-text-muted">
-                      ไม่มีเพดานวันลาต่อปี แต่จ่ายค่าจ้างสูงสุด {formatDays(balance.type.paidDaysCap)} ต่อปี
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <CollapsibleSection title="ข้อมูลติดต่อระหว่างลา / ตำแหน่งงาน" subtitle="ดึงจากข้อมูลพนักงานอัตโนมัติ แก้ไขได้" defaultOpen={false}>
-                <div className="grid grid-cols-2 gap-4 mobile:grid-cols-1">
-                  <FormField label="ตำแหน่ง" htmlFor="leave-position-display">
-                    <input id="leave-position-display" value={contactDefaultsQuery.data?.positionTh || '-'} disabled />
-                  </FormField>
-                  <FormField label="แผนก / ฝ่าย" htmlFor="leave-department-display">
-                    <input
-                      id="leave-department-display"
-                      value={[contactDefaultsQuery.data?.departmentTh, contactDefaultsQuery.data?.divisionTh].filter(Boolean).join(' / ') || '-'}
-                      disabled
-                    />
-                  </FormField>
-                  <FormField label="บ้านเลขที่ / ที่อยู่" htmlFor="leave-contact-house-no">
-                    <input id="leave-contact-house-no" {...register('contactHouseNo')} />
-                  </FormField>
-                  <FormField label="ตำบล / แขวง" htmlFor="leave-contact-subdistrict">
-                    <input id="leave-contact-subdistrict" {...register('contactSubdistrict')} />
-                  </FormField>
-                  <FormField label="อำเภอ / เขต" htmlFor="leave-contact-district">
-                    <input id="leave-contact-district" {...register('contactDistrict')} />
-                  </FormField>
-                  <FormField label="จังหวัด" htmlFor="leave-contact-province">
-                    <input id="leave-contact-province" {...register('contactProvince')} />
-                  </FormField>
-                  <FormField label="เบอร์โทรติดต่อ" htmlFor="leave-contact-phone">
-                    <input id="leave-contact-phone" {...register('contactPhone')} />
-                  </FormField>
-                </div>
-              </CollapsibleSection>
+              {reviewBody}
+              {contactSection}
             </div>
 
             <div className="mt-5 flex justify-between gap-[10px]">
               <Button type="button" variant="secondary" onClick={() => setStep(2)}>ย้อนกลับ</Button>
-              <Button
-                type="submit"
-                disabled={createMutation.isPending || Boolean(step3Blocking) || Boolean(step3Error) || step3PreviewQuery.isFetching}
-              >
-                <Icon name="plus" />
-                {/* A warning never disables submit, but the pay consequence is spelled out on the button itself.
-                    Keyed off step3Warnings (the terminal FULL preview), never step2Warnings. */}
-                {step3Warnings.length > 0 ? 'ส่งคำขอ (ไม่รับค่าจ้าง)' : 'ส่งคำขอ'}
-              </Button>
+              {submitButton}
             </div>
           </Panel>
         ) : null}
