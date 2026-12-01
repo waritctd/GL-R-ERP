@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { TaxAllowanceForm } from './TaxAllowanceForm.jsx';
@@ -41,7 +42,12 @@ describe('TaxAllowanceForm — read-only', () => {
 
 describe('TaxAllowanceForm — desktop layout', () => {
   it('keeps every section mounted beside the section list, with filing still gated', () => {
-    renderForm({ desktop: true });
+    // The desktop evidence list reads attachments through TanStack Query.
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TaxAllowanceForm defaultValues={emptyAllowanceValues()} onSubmit={vi.fn()} desktop />
+      </QueryClientProvider>,
+    );
     expect(screen.getByRole('navigation', { name: 'หัวข้อในแบบ' })).not.toBeNull();
     expect(document.getElementById('ta-taxpayer-id')).not.toBeNull();
     expect(document.getElementById('ta-lifeInsuranceAllowance')).not.toBeNull();

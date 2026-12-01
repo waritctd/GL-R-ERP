@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -8,6 +8,7 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
+import { DeskHead, DeskTag } from '../../components/common/desk.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { TaxAllowanceForm } from './TaxAllowanceForm.jsx';
@@ -56,6 +57,7 @@ const STATUS_EXPLANATIONS = {
 export function TaxAllowancePage({ user, showToast }) {
   const queryClient = useQueryClient();
   const isDesktop = useIsDesktop();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const currentYear = new Date().getFullYear();
   // Past years are viewable but never editable: submitting always targets the year in the body, and there is no
@@ -64,6 +66,9 @@ export function TaxAllowancePage({ user, showToast }) {
     () => [currentYear, currentYear - 1, currentYear - 2],
     [currentYear],
   );
+
+  // Desktop follows the boards and shows Buddhist era years; the stored and requested year stays CE.
+  const shownYear = (year) => (isDesktop ? year + 543 : year);
 
   // `year`/`view` live in the URL (same `updateParams` idiom as TaxAllowanceReviewPage.jsx's
   // register): shareable, survives a reload, and gives HUB/SECTION/REVIEW a real address.
@@ -414,7 +419,7 @@ export function TaxAllowancePage({ user, showToast }) {
   // construction: withdrawal and edit are mutually exclusive (PENDING is never in
   // EDITABLE_STATUS_KEYS, so `canStartEdit` is false exactly when the withdraw action applies).
   const statusExplanation = !isCurrentYear
-    ? `กำลังดูข้อมูลย้อนหลังของปีภาษี ${taxYear} — ยื่นหรือแก้ไขได้เฉพาะปีภาษี ${currentYear}`
+    ? `กำลังดูข้อมูลย้อนหลังของปีภาษี ${shownYear(taxYear)} — ยื่นหรือแก้ไขได้เฉพาะปีภาษี ${shownYear(currentYear)}`
     : STATUS_EXPLANATIONS[statusInfo.key] ?? null;
 
   // One string for the form's submit button AND the confirmation's confirm button. Extracted so the dialog
@@ -454,40 +459,80 @@ export function TaxAllowancePage({ user, showToast }) {
         }
         : null));
 
+  // Desktop's header "ยกเลิก": leaves a revision, or leaves the page for a first filing.
+  const [leaving, setLeaving] = useState(false);
+  function cancelDesktop() {
+    if (canRevise) requestCancelRevision();
+    else if (formDirty || hasStagedEvidence) setLeaving(true);
+    else navigate('/');
+  }
+
+  const yearSelect = (
+    <select
+      id="tax-allowance-year"
+      aria-label={isDesktop ? 'ปีภาษี' : undefined}
+      value={taxYear}
+      onChange={(event) => requestYearChange(Number(event.target.value))}
+      className={isDesktop ? 'w-auto text-sm' : undefined}
+    >
+      {yearOptions.map((year) => (
+        <option key={year} value={year}>ปีภาษี {shownYear(year)}</option>
+      ))}
+    </select>
+  );
+  // A first filing's status line only repeats the sign-off steps, so desktop shows just its tag, in the header.
+  const unfiled = isDesktop && editing && statusInfo.key === 'NONE';
+  const title = editing ? 'ยื่นแบบแจ้ง ล.ย.01' : 'แบบแจ้ง ล.ย.01';
+  const deskHeader = (
+    <div className="grid gap-[18px]">
+      {/* Not DeskCrumb: this board separates with "›". */}
+      <nav aria-label="เส้นทาง" className="flex items-center gap-2 text-sm text-text-muted">
+        <Link to="/tax-allowance" className="font-bold text-link no-underline">ค่าลดหย่อนภาษี</Link>
+        <span aria-hidden="true">›</span>
+        <span>{title}</span>
+      </nav>
+      <DeskHead title={title} sub={`ปีภาษี ${shownYear(taxYear)} · แจ้งรายการเพื่อการหักลดหย่อนภาษี พร้อมแนบสำเนาหลักฐานแสดงสิทธิ`}>
+        {unfiled ? <DeskTag>{statusInfo.label}</DeskTag> : null}
+        {yearSelect}
+        {editing ? (
+          <button type="button" onClick={cancelDesktop}
+            className="inline-flex min-h-[38px] cursor-pointer items-center rounded-md border-[1.5px] border-solid border-border-input bg-surface px-[13px] text-sm font-bold text-icon-muted">
+            ยกเลิก
+          </button>
+        ) : null}
+      </DeskHead>
+    </div>
+  );
+  // The revision's way out is the header "ยกเลิก" on desktop.
+  const regionAction = isDesktop && editing ? null : statusAction;
+
   return (
-    <PageStack>
-      <PageHeader
+    <PageStack className={isDesktop ? 'text-md leading-[1.45]' : undefined}>
+      {isDesktop ? deskHeader : <PageHeader
         title="ค่าลดหย่อนภาษี (แบบ ล.ย.01)"
         subtitle="แจ้งรายการเพื่อการหักลดหย่อนภาษี พร้อมแนบสำเนาหลักฐานแสดงสิทธิ"
         actions={(
           <FormField label="ปีภาษี" htmlFor="tax-allowance-year">
-            <select
-              id="tax-allowance-year"
-              value={taxYear}
-              onChange={(event) => requestYearChange(Number(event.target.value))}
-            >
-              {yearOptions.map((year) => (
-                <option key={year} value={year}>ปีภาษี {year}</option>
-              ))}
-            </select>
+            {yearSelect}
           </FormField>
         )}
-      />
+      />}
 
+      {unfiled ? null : (
       <div className="grid gap-2 rounded-md border border-border bg-surface-subtle p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={statusInfo.tone}>{statusInfo.label}</StatusBadge>
             {statusExplanation ? <span className="text-sm text-text-muted">{statusExplanation}</span> : null}
           </div>
-          {statusAction ? (
+          {regionAction ? (
             <Button
               type="button"
-              variant={statusAction.variant}
+              variant={regionAction.variant}
               className="mobile:w-full"
-              onClick={statusAction.onClick}
+              onClick={regionAction.onClick}
             >
-              {statusAction.label}
+              {regionAction.label}
             </Button>
           ) : null}
         </div>
@@ -497,6 +542,7 @@ export function TaxAllowancePage({ user, showToast }) {
           <p className="m-0 text-sm font-bold text-danger">เหตุผลที่ปฏิเสธ: {statusInfo.note}</p>
         ) : null}
       </div>
+      )}
 
       {/* No `title` here: it would repeat the PageHeader above, and TaxAllowanceForm's own
           HUB/SECTION/REVIEW heading would repeat it a third time. The Panel stays: the form
@@ -560,6 +606,17 @@ export function TaxAllowancePage({ user, showToast }) {
       />
 
       <ConfirmDialog
+        open={leaving}
+        title="ยกเลิกการกรอกแบบแจ้ง"
+        message="ข้อมูลที่กรอกไว้และไฟล์ที่เตรียมแนบซึ่งยังไม่ได้ยื่นจะถูกละทิ้ง ต้องการยกเลิกหรือไม่"
+        tone="danger"
+        confirmLabel="ยกเลิกการกรอก"
+        cancelLabel="กลับไปแก้ไขต่อ"
+        onConfirm={() => navigate('/')}
+        onCancel={() => setLeaving(false)}
+      />
+
+      <ConfirmDialog
         open={withdrawing}
         title="ยกเลิกการยื่นแบบแจ้ง ล.ย.01"
         message="แบบแจ้งฉบับนี้จะถูกยกเลิก และกลับมาแก้ไขเพื่อยื่นใหม่ได้ หลักฐานที่แนบไว้จะยังอยู่กับฉบับที่ยกเลิก"
@@ -575,7 +632,7 @@ export function TaxAllowancePage({ user, showToast }) {
         open={pendingYearChange != null}
         title="เปลี่ยนปีภาษี"
         message={pendingYearChange != null
-          ? `การเปลี่ยนไปปีภาษี ${pendingYearChange} จะละทิ้งข้อมูลที่กรอกไว้และไฟล์แนบที่เตรียมไว้สำหรับปีนี้ซึ่งยังไม่ได้ยื่น ต้องการดำเนินการต่อหรือไม่`
+          ? `การเปลี่ยนไปปีภาษี ${shownYear(pendingYearChange)} จะละทิ้งข้อมูลที่กรอกไว้และไฟล์แนบที่เตรียมไว้สำหรับปีนี้ซึ่งยังไม่ได้ยื่น ต้องการดำเนินการต่อหรือไม่`
           : ''}
         tone="danger"
         confirmLabel="ยืนยันเปลี่ยนปีภาษี"

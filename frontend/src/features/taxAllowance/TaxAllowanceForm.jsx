@@ -3,15 +3,14 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { Button } from '../../components/common/Button.jsx';
+import { DeskPanel, deskBody } from '../../components/common/desk.jsx';
 import { CollapsibleSection } from '../../components/common/CollapsibleSection.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { FormGrid } from '../../components/common/Layout.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { formatMoney } from '../../utils/format.js';
-import { cn } from '../../utils/cn.js';
 import {
-  ALLOWANCE_MONEY_KEYS,
   AUTO_GRANTED_ROWS,
   LAW_SOURCES,
   LOR_YOR_01_ADDRESS_KEYS,
@@ -24,7 +23,7 @@ import {
 } from './taxAllowanceSchema.js';
 import { capMapFrom, fieldCapCaption } from './taxAllowanceCaps.js';
 import { TaxAllowanceEvidencePanel } from './TaxAllowanceEvidencePanel.jsx';
-import { TaxAllowanceEvidenceSummary } from './TaxAllowanceEvidenceSummary.jsx';
+import { TaxAllowanceDesk } from './TaxAllowanceDesk.jsx';
 
 /** The form's own labels for the 13 address slots, in the order it prints them. */
 const ADDRESS_LABELS = {
@@ -99,15 +98,6 @@ function MoneyInput({ id, disabled, register, name }) {
   );
 }
 
-/** Money the total counts but แบบ ล.ย.01 prints no box for (HR-supplied or imported). */
-const OFF_FORM_MONEY_KEYS = ALLOWANCE_MONEY_KEYS.filter(
-  (key) => !LOR_YOR_01_SECTIONS.some((section) => section.fields.some((field) => field.key === key)),
-);
-
-const sectionLabel = (section) => (section.no ? `ข้อ ${section.no} · ${section.title}` : section.title);
-
-const RAIL_CLASS = 'sticky top-[calc(var(--app-topbar-h)+12px)] max-h-[calc(100vh-var(--app-topbar-h)-24px)] min-w-0 overflow-y-auto';
-
 /** The employee-facing แบบ ล.ย.01, structured as the government prints it: one collapsible per ข้อ, in the
  * form's order, quoting the form's wording. This replaced a hub-and-spoke of `?view=` URLs across five
  * invented categories. */
@@ -138,11 +128,11 @@ export function TaxAllowanceForm({
   onStageEvidence,
   onUnstageEvidence,
   showToast,
-  /** The three-column desktop arrangement (section list / form / total, files, sign-off). Every section stays
-   * open and mounted there, so a validation error is always visible and focusable. */
+  /** The three-column desktop arrangement, see TaxAllowanceDesk.jsx. */
   desktop = false,
 }) {
-  const [activeSection, setActiveSection] = useState('identity');
+  /** Bumped when a submit or PDF is refused, so the desktop can focus the field once it has unfolded. */
+  const [focusRequest, setFocusRequest] = useState(0);
   const schema = useMemo(() => lorYor01Schema(), []);
   /** `mode: 'onTouched'` — validate a field the first time it is left, then on every change. The per-field error
    * wiring already existed (`FormField error=…`); only the trigger was missing. */
@@ -167,6 +157,7 @@ export function TaxAllowanceForm({
    * a signature is on the paper. */
   async function generatePdf() {
     if (!(await trigger())) {
+      setFocusRequest((n) => n + 1);
       showToast?.('error', 'ยังสร้างไฟล์ไม่ได้ — มีช่องที่กรอกไม่ถูกต้อง กรุณาตรวจสอบและแก้ไขก่อน');
       return;
     }
@@ -206,7 +197,7 @@ export function TaxAllowanceForm({
 
   const identityFields = (
     <div className="grid gap-4">
-      <FormGrid className={desktop ? 'min-[1300px]:grid-cols-3' : undefined}>
+      <FormGrid>
         <FormField label="เลขประจำตัวผู้เสียภาษีอากร" htmlFor="ta-taxpayer-id"
           hint="13 หลัก" error={errors.lorYor01?.taxpayerId?.message}>
           <input id="ta-taxpayer-id" type="text" inputMode="numeric" maxLength={13}
@@ -241,8 +232,7 @@ export function TaxAllowanceForm({
       <legend className="mb-1 text-xs font-extrabold uppercase tracking-wide text-text-muted">{legend}</legend>
       <div className="grid gap-2 sm:grid-cols-2">
         {options.map((option) => (
-          <label key={option.value} className={cn('flex items-center gap-2 text-sm text-text',
-            desktop && 'rounded-md border border-border-input px-3 py-2.5 has-[:checked]:border-primary has-[:checked]:bg-primary-bg')}>
+          <label key={option.value} className="flex items-center gap-2 text-sm text-text">
             <input type="radio" value={option.value} disabled={readOnly} {...register(name)} />
             {option.label}
           </label>
@@ -304,58 +294,35 @@ export function TaxAllowanceForm({
     </FormGrid>
   );
 
-  const evidencePanel = (section) => {
-    const staged = stagedEvidenceBySection?.[section.key] ?? [];
-    const panel = (
-      <TaxAllowanceEvidencePanel
-        mode={evidenceMode}
-        declarationId={evidenceDeclarationId}
-        sectionKey={section.key}
-        showUncategorized={false}
-        staged={staged}
-        onStageFile={onStageEvidence ? (file) => onStageEvidence(section.key, file) : undefined}
-        onUnstageFile={onUnstageEvidence ? (tempId) => onUnstageEvidence(section.key, tempId) : undefined}
-        showToast={showToast}
-        title={`หลักฐานแสดงสิทธิ — ข้อ ${section.no}`}
-      />
-    );
-    // Desktop has every section open at once; a dozen upload boxes would bury the fields, so each one folds.
-    return desktop ? (
-      <details>
-        <summary className="cursor-pointer text-sm font-bold text-primary">
-          หลักฐานแสดงสิทธิ ข้อ {section.no}{staged.length ? ` (รอส่ง ${staged.length} ไฟล์)` : ''}
-        </summary>
-        <div className="mt-2">{panel}</div>
-      </details>
-    ) : panel;
-  };
-
-  const sections = LOR_YOR_01_SECTIONS.map((section) => {
-    const element = (
-      <CollapsibleSection
-        /* ข้อมูลผู้มีเงินได้ opens only while the form is EDITABLE, where it is genuinely step 1 — sixteen
-         * mostly-blank header slots the employee has to check before anything else. */
-        key={section.kind === 'identity' ? `${section.key}-${readOnly ? 'ro' : 'rw'}` : section.key}
-        id={`ta-section-${section.key}`}
-        title={sectionLabel(section)}
-        subtitle={section.subtitle}
-        collapsible={!desktop}
-        defaultOpen={!sectioned || (section.kind === 'identity' && !readOnly)}
-        headerRight={sectionState(section)}
-      >
-        <div className="grid gap-4">
-          {sectionBody(section)}
-          {evidenceMode && section.fields.length > 0 ? evidencePanel(section) : null}
-        </div>
-      </CollapsibleSection>
-    );
-    return desktop ? (
-      <div key={section.key} id={`ta-jump-${section.key}`} tabIndex={-1}
-        className="scroll-mt-[calc(var(--app-topbar-h)+12px)]">
-        {element}
+  const sections = LOR_YOR_01_SECTIONS.map((section) => (
+    <CollapsibleSection
+      /* ข้อมูลผู้มีเงินได้ opens only while the form is EDITABLE, where it is genuinely step 1 — sixteen
+       * mostly-blank header slots the employee has to check before anything else. */
+      key={section.kind === 'identity' ? `${section.key}-${readOnly ? 'ro' : 'rw'}` : section.key}
+      id={`ta-section-${section.key}`}
+      title={section.no ? `ข้อ ${section.no} · ${section.title}` : section.title}
+      subtitle={section.subtitle}
+      defaultOpen={!sectioned || (section.kind === 'identity' && !readOnly)}
+      headerRight={sectionState(section)}
+    >
+      <div className="grid gap-4">
+        {sectionBody(section)}
+        {evidenceMode && section.fields.length > 0 ? (
+          <TaxAllowanceEvidencePanel
+            mode={evidenceMode}
+            declarationId={evidenceDeclarationId}
+            sectionKey={section.key}
+            showUncategorized={false}
+            staged={stagedEvidenceBySection?.[section.key] ?? []}
+            onStageFile={onStageEvidence ? (file) => onStageEvidence(section.key, file) : undefined}
+            onUnstageFile={onUnstageEvidence ? (tempId) => onUnstageEvidence(section.key, tempId) : undefined}
+            showToast={showToast}
+            title={`หลักฐานแสดงสิทธิ — ข้อ ${section.no}`}
+          />
+        ) : null}
       </div>
-    ) : element;
-  });
+    </CollapsibleSection>
+  ));
 
   /** One line, not a card. The figure comes from the caps endpoint like every other number on this page; it is
    * never hardcoded here. */
@@ -423,7 +390,7 @@ export function TaxAllowanceForm({
    * the point. It applies at ANY saved status, not just an approved one: a PENDING filing is equally theirs. */
   const filedFormBlock = (
     <div className="grid gap-3">
-      {desktop ? null : declaredTotalRow}
+      {declaredTotalRow}
       {onDownloadFiledForm ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Button type="button" variant="secondary" loading={downloadingFiledForm}
@@ -438,7 +405,6 @@ export function TaxAllowanceForm({
 
   const signOffPanel = readOnly ? null : (
     <CollapsibleSection id="ta-section-sign" title="ตรวจทาน ลงนาม และยื่น" defaultOpen={false}
-      collapsible={!desktop}
       headerRight={signedFormAttached
         ? <span className="text-xs font-bold text-success">แนบแบบที่ลงนามแล้ว</span>
         : <span className="text-xs text-text-muted">ยังไม่ได้แนบ</span>}>
@@ -449,7 +415,7 @@ export function TaxAllowanceForm({
           <li>สแกนหรือถ่ายรูปแบบที่ลงนามแล้ว และแนบกลับที่ด้านล่าง</li>
           <li>กด “{submitLabel}” เพื่อส่งให้ฝ่ายบุคคลตรวจสอบ</li>
         </ol>
-        {desktop ? null : declaredTotalRow}
+        {declaredTotalRow}
         <div>
           <Button type="button" variant="secondary" loading={generatingPdf} disabled={generatingPdf}
             onClick={generatePdf}>
@@ -478,9 +444,7 @@ export function TaxAllowanceForm({
    * bottom of that section, next to the evidence panel's own "ต้องแนบแบบที่ลงนามแล้วก่อนจึงจะยื่นได้" empty
    * state; that copy is gone and this is the one place it lives now. */
   const submitBlockedReason = !readOnly && !signedFormAttached
-    ? (desktop
-      ? 'ยังยื่นไม่ได้ — แนบแบบ ล.ย.01 ที่ลงนามแล้วในหัวข้อ “ตรวจทาน ลงนาม และยื่น”'
-      : 'ยังยื่นไม่ได้ — เปิดหัวข้อ “ตรวจทาน ลงนาม และยื่น” เพื่อแนบแบบ ล.ย.01 ที่ลงนามแล้ว')
+    ? 'ยังยื่นไม่ได้ — เปิดหัวข้อ “ตรวจทาน ลงนาม และยื่น” เพื่อแนบแบบ ล.ย.01 ที่ลงนามแล้ว'
     : null;
 
   const submitFooter = footer ?? (readOnly ? null : (
@@ -494,87 +458,30 @@ export function TaxAllowanceForm({
     </div>
   ));
 
-  const declarationBlock = (
-    <div className="grid gap-2">
-      <p className="m-0 text-xs font-extrabold uppercase tracking-wide text-text-muted">ข้อมูลแบบแจ้ง</p>
-      {declarationFields}
-    </div>
-  );
-
   if (desktop) {
-    const jumpTo = (key) => {
-      setActiveSection(key);
-      const target = document.getElementById(`ta-jump-${key}`);
-      target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-      target?.focus({ preventScroll: true });
-    };
-    const navValue = (section) => {
-      if (section.kind === 'status') {
-        const chosen = MARITAL_STATE_OPTIONS.find((o) => o.value === watchedValues.lorYor01?.maritalState);
-        return chosen ? <span className="text-xs text-text-muted">{chosen.label}</span> : null;
-      }
-      return sectionState(section);
-    };
-    const navItems = [
-      ...LOR_YOR_01_SECTIONS.map((section) => ({
-        key: section.key, label: sectionLabel(section), value: navValue(section),
-      })),
-      ...(readOnly ? [] : [{
-        key: 'sign',
-        label: 'ตรวจทาน ลงนาม และยื่น',
-        value: <span className="text-xs text-text-muted">{signedFormAttached ? 'แนบแบบที่ลงนามแล้ว' : 'ยังไม่ได้แนบ'}</span>,
-      }]),
-    ];
-    const totalRows = LOR_YOR_01_SECTIONS
-      .map((section) => ({ section, total: sectionDeclaredTotal(section, watchedValues) }))
-      .filter((row) => row.total > 0);
-    const hasOffForm = OFF_FORM_MONEY_KEYS.some((key) => Number(watchedValues[key] || 0) > 0);
-
     return (
-      <SafeForm id={formId} noValidate onSubmit={handleSubmit(submit)} canSubmit={canSubmit}
-        className="grid grid-cols-[220px_minmax(0,1fr)_280px] items-start gap-[18px] min-[1300px]:grid-cols-[270px_minmax(0,1fr)_320px]">
-        <nav aria-label="หัวข้อในแบบ" className={cn(RAIL_CLASS, 'grid gap-0.5 rounded-md border border-border bg-surface p-2')}>
-          {navItems.map((item) => (
-            <button key={item.key} type="button" aria-current={activeSection === item.key ? 'true' : undefined}
-              onClick={() => jumpTo(item.key)}
-              className={cn('flex w-full items-baseline justify-between gap-3 rounded-md border-0 px-3 py-2 text-left text-sm font-bold',
-                activeSection === item.key ? 'bg-primary-bg text-primary' : 'bg-transparent text-text hover:bg-surface-hover')}>
-              <span className="line-clamp-2 min-w-0" title={item.label}>{item.label}</span>
-              <span className="shrink-0 font-normal">{item.value}</span>
-            </button>
-          ))}
-        </nav>
-        <div className="grid min-w-0 gap-4">
-          {declarationBlock}
-          {autoGranted}
-          <div className="grid gap-3">{sections}</div>
-          {lawReferences}
-        </div>
-        <aside aria-label="สรุปและยื่น" className={cn(RAIL_CLASS, 'grid content-start gap-[18px]')}>
-          <section className="grid gap-2 rounded-md border border-border bg-surface p-4">
-            <h2 className="m-0 text-base">รวมค่าลดหย่อนที่ประกาศ</h2>
-            {totalRows.map(({ section, total }) => (
-              <div key={section.key} className="flex items-baseline justify-between gap-3 text-sm text-text-muted">
-                <span className="line-clamp-1 min-w-0">{sectionLabel(section)}</span>
-                <span className="shrink-0 font-mono font-bold text-text">{formatMoney(total)}</span>
+      <SafeForm id={formId} noValidate canSubmit={canSubmit}
+        onSubmit={handleSubmit(submit, () => setFocusRequest((n) => n + 1))}>
+        <TaxAllowanceDesk
+          register={register} errors={errors} values={watchedValues} focusRequest={focusRequest}
+          capMap={capMap} readOnly={readOnly} lawReferences={lawReferences}
+          filedFormBlock={onDownloadFiledForm ? (
+            <DeskPanel title="แบบ ล.ย.01 ที่ยื่นไว้">
+              <div className={deskBody}>
+                <p className="m-0 text-xs text-text-muted">ไฟล์ PDF ของแบบแจ้งฉบับที่ยื่นไว้ สำหรับเก็บไว้เป็นหลักฐาน</p>
+                <Button type="button" variant="secondary" loading={downloadingFiledForm}
+                  disabled={downloadingFiledForm} onClick={onDownloadFiledForm}>
+                  ดาวน์โหลดแบบ ล.ย.01 ที่ยื่นไว้
+                </Button>
               </div>
-            ))}
-            {hasOffForm ? <p className="m-0 text-xs text-text-muted">ยอดรวมมีรายการที่ไม่มีช่องในแบบ ล.ย.01 ด้วย</p> : null}
-            <div className="flex items-baseline justify-between gap-3 border-t border-border pt-2">
-              <span className="text-sm font-bold">รวม</span>
-              <strong className="font-mono text-xl text-text">{declaredTotal}</strong>
-            </div>
-          </section>
-          {evidenceMode ? (
-            <TaxAllowanceEvidenceSummary declarationId={evidenceDeclarationId} staged={stagedEvidenceBySection} />
+            </DeskPanel>
           ) : null}
-          {readOnly ? filedFormBlock : (
-            <div id="ta-jump-sign" tabIndex={-1} className="grid gap-3">
-              {signOffPanel}
-              {submitFooter}
-            </div>
-          )}
-        </aside>
+          generatingPdf={generatingPdf} onGeneratePdf={generatePdf}
+          submitting={submitting} submitLabel={submitLabel} canSubmit={canSubmit}
+          signedFormAttached={signedFormAttached} evidenceMode={evidenceMode}
+          evidenceDeclarationId={evidenceDeclarationId} stagedEvidenceBySection={stagedEvidenceBySection}
+          onStageEvidence={onStageEvidence} onUnstageEvidence={onUnstageEvidence} showToast={showToast}
+        />
       </SafeForm>
     );
   }
@@ -582,7 +489,10 @@ export function TaxAllowanceForm({
   return (
     <SafeForm id={formId} noValidate onSubmit={handleSubmit(submit)} canSubmit={canSubmit}
       className="grid gap-4">
-      {declarationBlock}
+      <div className="grid gap-2">
+        <p className="m-0 text-xs font-extrabold uppercase tracking-wide text-text-muted">ข้อมูลแบบแจ้ง</p>
+        {declarationFields}
+      </div>
       {autoGranted}
       <div className="grid gap-2">{sections}</div>
       {/* Read-only loses the sign-off panel, and with it the only place the grand total and the PDF button appeared —
