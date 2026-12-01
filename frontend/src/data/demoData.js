@@ -237,8 +237,8 @@ export function createDemoDatabase() {
     // special role: there is no 'supervisor'/'director' role (ApplicationRoles.java never allowed them).
     { id: 10, email: 'warehouse.manager@glr.co.th', password: 'demo1234', name: employees[5].nameTh, role: 'employee', employeeId: employees[5].id, active: true, createdAt: iso(2025, 2, 11) },
     // Sales module users
-    { id: 6, email: 'sales@glr.co.th', password: 'demo1234', name: 'คุณสมหมาย ขายดี', role: 'sales', employeeId: null, active: true, createdAt: iso(2025, 6, 1) },
-    { id: 7, email: 'import@glr.co.th', password: 'demo1234', name: 'คุณนำเข้า พานิช', role: 'import', employeeId: null, active: true, createdAt: iso(2025, 6, 1) },
+    { id: 6, email: 'sales@glr.co.th', password: 'demo1234', name: 'คุณสมหมาย ขายดี', role: 'sales', employeeId: employees[1].id, active: true, createdAt: iso(2025, 6, 1) },
+    { id: 7, email: 'import@glr.co.th', password: 'demo1234', name: 'คุณนำเข้า พานิช', role: 'import', employeeId: employees[13].id, active: true, createdAt: iso(2025, 6, 1) },
     { id: 8, email: 'ceo@glr.co.th', password: 'demo1234', name: 'คุณวิชัย ธนาคาร', role: 'ceo', employeeId: employees[0].id, active: true, createdAt: iso(2025, 6, 1), admin: true },
     // employees[0], the SAL ผู้จัดการฝ่าย (not employees[1], an ordinary พนักงานขาย whose managerId
     // is employees[0]): this persona needs direct reports, or api.leave.employees() returns only
@@ -252,11 +252,11 @@ export function createDemoDatabase() {
     { id: 9, email: 'sales.manager@glr.co.th', password: 'demo1234', name: employees[0].nameTh, role: 'sales_manager', employeeId: employees[0].id, active: true, createdAt: iso(2025, 6, 1) },
     // ฝ่ายบัญชี — confirms money receipts (รับยอดมัดจำ / รับชำระเต็มจำนวน) on sales tickets. Real role derivation:
     // division AC-ฝ่ายบัญชี → 'account' (DivisionAccessPolicy), gates mirror TicketService.ACCOUNT_ROLES.
-    { id: 11, email: 'account@glr.co.th', password: 'demo1234', name: 'คุณบัญชี การเงิน', role: 'account', employeeId: null, active: true, canIssueTaxInvoice: true, createdAt: iso(2025, 6, 1) },
+    { id: 11, email: 'account@glr.co.th', password: 'demo1234', name: 'คุณบัญชี การเงิน', role: 'account', employeeId: employees[16].id, active: true, canIssueTaxInvoice: true, createdAt: iso(2025, 6, 1) },
     // Second sales rep: with a single sales user, per-rep scoping and DRAFT-pricing-request
     // privacy (owning rep + CEO/sales_manager only) are never observable locally. Owns tickets
     // 16-18 and their own DRAFT/SUBMITTED pricing requests (see demoSales.js).
-    { id: 12, email: 'sales2@glr.co.th', password: 'demo1234', name: 'คุณอรุณี ขายเก่ง', role: 'sales', employeeId: null, active: true, createdAt: iso(2025, 6, 1) },
+    { id: 12, email: 'sales2@glr.co.th', password: 'demo1234', name: 'คุณอรุณี ขายเก่ง', role: 'sales', employeeId: employees[2].id, active: true, createdAt: iso(2025, 6, 1) },
     // A login for employees[9] (id 10, WHL, same manager as employees[8]/id 9 above), so
     // mockApi.specialMoneyScope.test.js can log in as the OWNER of its legacy on-behalf seed row
     // (buildDemoSpecialMoneyRequests id 13) and prove they can still attach/cancel their own
@@ -267,10 +267,10 @@ export function createDemoDatabase() {
     // คลังสินค้า — checks a delivery round's documents (DeliveryRequestService). Real role derivation: division WH →
     // 'warehouse' (DivisionAccessPolicy). Not a deal reader (TicketAccessPolicy.VIEWER_ROLES): it is notified, and works
     // a round through the round endpoints only (RoundWorkView).
-    { id: 14, email: 'warehouse@glr.co.th', password: 'demo1234', name: 'คุณคลัง สินค้า', role: 'warehouse', employeeId: null, active: true, createdAt: iso(2025, 6, 1) },
+    { id: 14, email: 'warehouse@glr.co.th', password: 'demo1234', name: 'คุณคลัง สินค้า', role: 'warehouse', employeeId: employees[7].id, active: true, createdAt: iso(2025, 6, 1) },
     // QC holding the per-person invoice-issuer grant (hr.employee.can_issue_tax_invoice): a role with no deal page, so it
     // works a forwarded round through RoundWorkView only (and is the case the self-service lock has to let through).
-    { id: 15, email: 'qc@glr.co.th', password: 'demo1234', name: 'คุณคิวซี ตรวจสอบ', role: 'qc', employeeId: null, active: true, canIssueTaxInvoice: true, createdAt: iso(2025, 6, 1) },
+    { id: 15, email: 'qc@glr.co.th', password: 'demo1234', name: 'คุณคิวซี ตรวจสอบ', role: 'qc', employeeId: employees[26].id, active: true, canIssueTaxInvoice: true, createdAt: iso(2025, 6, 1) },
     // Read-all grant (hr.employee.can_read_all_sales): a warehouse and a QC person who may read every deal and the sales/finance
     // pages, never write them. Reachable only by their own email, so no role login ('warehouse' / 'qc') changes.
     { id: 16, email: 'warehouse.readall@glr.co.th', password: 'demo1234', name: 'คุณคลัง ดูทุกงาน', role: 'warehouse', employeeId: null, active: true, readAllSales: true, createdAt: iso(2025, 6, 1) },

@@ -2,7 +2,9 @@
 // 100%-empty aggregate this seed exists to fill. The exported `nextSeq` object tells mockApi.js where its own
 // counters must resume so the first user-created row after boot never collides with these.
 
-const TODAY = '2026-08-02';
+// Relative dates ("2 days ago", the follow-ups a few days ahead) hang off the real Bangkok day, so the board reads like a
+// normal week whenever the mock is opened instead of months stale.
+const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
 
 function daysAgoIso(days, timePart = 'T09:00:00Z') {
   const d = new Date(`${TODAY}T00:00:00Z`);

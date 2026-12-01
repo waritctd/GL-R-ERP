@@ -91,6 +91,7 @@ import {
   buildDemoEmployeeTaxAllowances, buildDemoDeductionObligations, buildDemoPayrollInputDrafts,
   buildDemoDeductionShortfalls,
 } from '../data/demoPayroll.js';
+import { mockActivityLog, mockHolidayRows, rebaseDealDates, seedMockFill } from './mockSeedFill.js';
 import { SNAPSHOT_WITH_NOW } from '../test/fixtures/salesAnalyticsSnapshot.js';
 import { PEOPLE_FIXTURE } from '../features/insights/peopleInsightsFixture.js';
 
@@ -6858,14 +6859,35 @@ function dashboardPending(user, ticketSummary) {
   };
 }
 
+// Counted from the same generated day rows /attendance serves (mockAttendanceDays), so the dashboard and the page agree.
 function dashboardAttendance(user) {
-  if (['hr', 'ceo'].includes(user.role)) {
-    return { scope: 'all', todayPresent: 0, lateToday: 0, missingCheckout: 0, punchCountToday: 0, monthlyAttendanceDays: 0 };
-  }
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const worked = (day) => ['PRESENT', 'LATE', 'MISSING_CHECK_OUT', 'MISSING_CHECK_IN', 'WFH'].includes(day.status);
+  const tally = (employees) => {
+    const todays = mockAttendanceDays(employees, today, today);
+    return {
+      todayPresent: todays.filter(worked).length,
+      lateToday: todays.filter((day) => day.status === 'LATE').length,
+      missingCheckout: todays.filter((day) => day.status === 'MISSING_CHECK_OUT').length,
+      punchCountToday: todays.reduce((sum, day) => sum + day.punch_count, 0),
+      monthlyAttendanceDays: mockAttendanceDays(employees, monthStart, today).filter(worked).length,
+    };
+  };
+  if (['hr', 'ceo'].includes(user.role)) return { scope: 'all', ...tally(db.employees.filter((e) => e.active)) };
   if (dashboardManager(user) && dashboardDivisionId(user)) {
-    return { scope: 'division', todayPresent: 0, lateToday: 0, missingCheckout: 0, punchCountToday: 0, monthlyAttendanceDays: 0 };
+    return { scope: 'division', ...tally(db.employees.filter((e) => e.active && e.divisionId === dashboardDivisionId(user))) };
   }
-  return { scope: 'self', monthlyAttendanceDays: 0, todayStatus: 'NO_RECORD', firstIn: null, lastOut: null, lateMinutesToday: 0 };
+  const self = employeeForUser(user);
+  if (!self) return { scope: 'self', monthlyAttendanceDays: 0, todayStatus: 'NO_RECORD', firstIn: null, lastOut: null, lateMinutesToday: 0 };
+  const [day] = mockAttendanceDays([self], today, today);
+  return {
+    scope: 'self',
+    monthlyAttendanceDays: mockAttendanceDays([self], monthStart, today).filter(worked).length,
+    todayStatus: worked(day) ? 'PRESENT' : 'NO_RECORD',
+    firstIn: day.check_in, lastOut: day.check_out, lateMinutesToday: day.late_minutes,
+  };
 }
 
 function dashboardNotifications(user) {
@@ -11290,6 +11312,25 @@ function mockRankFollowUp(active, returning, limit) {
   return [...mockRankQuiet(returning), ...mockRankQuiet(active.filter((d) => d.quiet)).slice(0, limit)];
 }
 
+// Lived-in seed (mockSeedFill.js): shipment rounds, warehouse outbound, current-month commissions, persona self-service rows.
+// Runs after every store above is declared and before `api` serves its first call.
+{
+  rebaseDealDates(db.tickets, bangkokTodayIso());
+  const seeded = seedMockFill({
+    db, today: bangkokTodayIso(), findTicketRaw, payableAmount, factories: mockPriceImportFactories,
+    importRequests: mockImportRequests, shipmentRounds: mockShipmentRounds, deliveryRequests: mockDeliveryRequests, trips: mockTrips,
+    receiptImports: mockReceiptImports, receiptImportRows: mockReceiptImportRows,
+  });
+  mockImportRequestSeq = seeded.importRequestSeq;
+  mockShipmentRoundSeq = seeded.shipmentRoundSeq;
+  mockShipmentLotSeq = seeded.shipmentLotSeq;
+  mockShipmentDocSeq = seeded.shipmentDocSeq;
+  mockNoProjectDocSeq = seeded.noProjectDocSeq;
+  mockDeliveryRequestSeq = seeded.deliveryRequestSeq;
+  mockReceiptImportSeq = seeded.receiptImportSeq;
+  mockReceiptRowSeq = seeded.receiptRowSeq;
+}
+
 export const api = {
   // Mirrors AuthController + AuthService (auth/).
   auth: {
@@ -11427,22 +11468,23 @@ export const api = {
       throw new Error('weeklyDigest.test is not supported in mock mode - run against the real backend');
     },
   },
+  // Mirrors ActivityLogController (admin/CEO view): bare row arrays, canned for the chosen range (see mockSeedFill.js).
   activityLog: {
     async list(params = {}) {
-      void params;
-      throw new Error('activityLog.list is not supported in mock mode - run against the real backend');
+      hasRole('ceo');
+      return delay(mockActivityLog(db.employees, params).list);
     },
     async audit(params = {}) {
-      void params;
-      throw new Error('activityLog.audit is not supported in mock mode - run against the real backend');
+      hasRole('ceo');
+      return delay(mockActivityLog(db.employees, params).audit);
     },
     async events(params = {}) {
-      void params;
-      throw new Error('activityLog.events is not supported in mock mode - run against the real backend');
+      hasRole('ceo');
+      return delay(mockActivityLog(db.employees, params).events);
     },
     async summary(params = {}) {
-      void params;
-      throw new Error('activityLog.summary is not supported in mock mode - run against the real backend');
+      hasRole('ceo');
+      return delay(mockActivityLog(db.employees, params).summary);
     },
   },
   employees: {
@@ -15548,10 +15590,10 @@ export const api = {
   // Mirrors HolidayController (attendance/schedule/) -- hr.holiday admin CRUD, HR/CEO only. AUTHZ IS NOT
   // AUTHORITATIVE HERE -- see CLAUDE.md "Mock API contract".
   holidays: {
+    // Reads the fixed bank-holiday calendar above (writes stay refused), so the admin tab shows the year's holidays.
     async list(params) {
-      void params;
       hasRole('hr', 'ceo');
-      return delay({ holidays: [] });
+      return delay({ holidays: mockHolidayRows(MOCK_HOLIDAY_DATES, params?.from, params?.to) });
     },
     async create(payload) {
       void payload;
