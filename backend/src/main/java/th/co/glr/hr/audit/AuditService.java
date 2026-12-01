@@ -45,9 +45,9 @@ public class AuditService {
             toJson(after));
     }
 
-    /** VIEW_AS_STOP for a view dropped outside the stop button; a no-op if the audit already shows it closed. */
-    public void recordViewAsStopIfOpen(UserPrincipal actor, long targetId, Object after) {
-        repository.insertViewAsStopIfOpen(actor.id(), actor.email(), targetId, toJson(after));
+    /** VIEW_AS_STOP for the view {@code viewId}; a no-op if the audit already shows that view closed. */
+    public void recordViewAsStopIfOpen(UserPrincipal actor, long targetId, String viewId, Object after) {
+        repository.insertViewAsStopIfOpen(actor.id(), actor.email(), targetId, viewId, toJson(after));
     }
 
     /** While the owner views as an employee, every row names the REAL person, never the target. */

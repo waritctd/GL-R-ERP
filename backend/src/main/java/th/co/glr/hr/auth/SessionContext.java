@@ -23,6 +23,10 @@ public class SessionContext {
      */
     public static final String VIEW_AS_USER_KEY = "GLR_HR_VIEW_AS_USER";
 
+    /** Identifies one view-as interval: written into its VIEW_AS_START row and the matching VIEW_AS_STOP, so two
+     * overlapping views of the same target (two browsers) each close their own start. */
+    public static final String VIEW_AS_ID_KEY = "GLR_HR_VIEW_AS_ID";
+
     /** Records a real sign-in: the principal, and the mark that makes SessionSecurityFilter re-check it from then
      * on. */
     public static void signIn(HttpSession session, UserPrincipal principal) {
@@ -30,6 +34,7 @@ public class SessionContext {
         session.setAttribute(SESSION_SIGNED_IN_AT_KEY, System.currentTimeMillis());
         // A login on a browser that was viewing someone must not inherit that view.
         session.removeAttribute(VIEW_AS_USER_KEY);
+        session.removeAttribute(VIEW_AS_ID_KEY);
     }
 
     /** Replaces the principal of a session that is already signed in — its sign-in record, and so its re-check, is
@@ -64,12 +69,25 @@ public class SessionContext {
         throw new ApiException(HttpStatus.UNAUTHORIZED, "กรุณาเข้าสู่ระบบก่อนใช้งาน");
     }
 
+    /** Sets the view's target; on its own (SessionSecurityFilter's refresh) it keeps the view's id. */
     public static void startViewAs(HttpSession session, UserPrincipal target) {
         session.setAttribute(VIEW_AS_USER_KEY, target);
     }
 
+    /** Starts a new view: the target and the id its audit rows carry. */
+    public static void startViewAs(HttpSession session, UserPrincipal target, String viewId) {
+        startViewAs(session, target);
+        session.setAttribute(VIEW_AS_ID_KEY, viewId);
+    }
+
+    /** The id of the view in progress; {@code null} when not viewing, or for a view started before ids existed. */
+    public static String viewAsId(HttpSession session) {
+        return session.getAttribute(VIEW_AS_ID_KEY) instanceof String id ? id : null;
+    }
+
     public static void stopViewAs(HttpSession session) {
         session.removeAttribute(VIEW_AS_USER_KEY);
+        session.removeAttribute(VIEW_AS_ID_KEY);
     }
 
     public void requireAnyRole(UserPrincipal user, String... roles) {

@@ -1,8 +1,10 @@
 package th.co.glr.hr.auth;
 
 import jakarta.servlet.http.HttpSession;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -67,14 +69,16 @@ public class ViewAsService {
         }
         UserPrincipal principal = SessionAccountResolver.principalOf(target, false);
         stop(real, session); // switching target: close the previous view's audit interval first
-        auditService.record(real, "VIEW_AS_START", "employee", principal.id(), null, details(principal));
-        SessionContext.startViewAs(session, principal);
+        String viewId = UUID.randomUUID().toString();
+        auditService.record(real, "VIEW_AS_START", "employee", principal.id(), null, details(principal, viewId));
+        SessionContext.startViewAs(session, principal, viewId);
     }
 
     /** No gate: clearing your own state needs no permission. Writes VIEW_AS_STOP only if viewing. */
     public void stop(UserPrincipal real, HttpSession session) {
         if (session.getAttribute(SessionContext.VIEW_AS_USER_KEY) instanceof UserPrincipal target) {
-            auditService.record(real, "VIEW_AS_STOP", "employee", target.id(), null, details(target));
+            String viewId = SessionContext.viewAsId(session);
+            auditService.recordViewAsStopIfOpen(real, target.id(), viewId, details(target, viewId));
             SessionContext.stopViewAs(session);
         }
     }
@@ -83,17 +87,21 @@ public class ViewAsService {
      * Writes VIEW_AS_STOP for a view that is being dropped outside {@link #stop} (logout, login on
      * the same browser, target deactivated). Never throws: an audit problem must not break those paths.
      */
-    public void recordStopQuietly(UserPrincipal real, UserPrincipal target) {
+    public void recordStopQuietly(UserPrincipal real, UserPrincipal target, String viewId) {
         try {
-            auditService.recordViewAsStopIfOpen(real, target.id(), details(target));
+            auditService.recordViewAsStopIfOpen(real, target.id(), viewId, details(target, viewId));
         } catch (RuntimeException e) {
             LoggerFactory.getLogger(ViewAsService.class)
                 .warn("Could not record VIEW_AS_STOP for employee {}", real.id(), e);
         }
     }
 
-    private static Map<String, Object> details(UserPrincipal target) {
-        return Map.of("targetEmployeeId", target.id(), "targetName", String.valueOf(target.name()),
-            "targetRole", String.valueOf(target.role()));
+    private static Map<String, Object> details(UserPrincipal target, String viewId) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("targetEmployeeId", target.id());
+        details.put("targetName", String.valueOf(target.name()));
+        details.put("targetRole", String.valueOf(target.role()));
+        if (viewId != null) details.put("viewId", viewId);
+        return details;
     }
 }

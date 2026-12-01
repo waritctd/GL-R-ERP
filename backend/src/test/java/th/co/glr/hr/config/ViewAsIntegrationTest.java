@@ -142,4 +142,23 @@ class ViewAsIntegrationTest extends AbstractRealSessionIntegrationTest {
             Map.of("id", plainTarget.id()), Long.class)).as("one stop row, not one per request").isEqualTo(1L);
     }
 
+    /** The owner viewing the same target in two browsers: each view closes its OWN start in the audit. */
+    @Test
+    void twoOverlappingViewsOfTheSameTarget_eachCloseTheirOwnStart() throws Exception {
+        Browser laptop = viewing(plainTarget);
+        Browser phone = viewing(plainTarget);
+        setActive(plainTarget, false);
+
+        assertThat(laptop.get(ME).statusCode()).isEqualTo(200);
+        assertThat(phone.get(ME).statusCode()).isEqualTo(200);
+
+        String viewIds = """
+            SELECT after_json ->> 'viewId' FROM hr.audit_log
+            WHERE action = :action AND entity_id = :id ORDER BY 1
+            """;
+        List<String> starts = jdbc.queryForList(viewIds, Map.of("action", "VIEW_AS_START", "id", plainTarget.id()), String.class);
+        assertThat(starts).hasSize(2).doesNotContainNull().doesNotHaveDuplicates();
+        assertThat(jdbc.queryForList(viewIds, Map.of("action", "VIEW_AS_STOP", "id", plainTarget.id()), String.class))
+            .as("one stop per view, each naming its own start").isEqualTo(starts);
+    }
 }

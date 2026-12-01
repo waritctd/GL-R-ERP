@@ -9814,10 +9814,15 @@ function mockEditDepositAmount(id, newAmount) {
   const before = Number(receipt.amount);
   if (amount === before) return;
   const payable = payableAmount(ticket);
-  if (amount > before && moneyValue(sumPaid(ticket.id) + amount - before) - payable >= 1) {
+  const newPaid = moneyValue(sumPaid(ticket.id) + amount - before);
+  if (newPaid < 0) fail('ยอดรับชำระสุทธิห้ามติดลบ', 400);
+  if (ticket.paymentStatus === 'FULLY_PAID' && amount < before && newPaid < payable) {
+    fail(`งานนี้ชำระครบแล้ว ลดยอดมัดจำจนยอดรับไม่ครบไม่ได้ (ยอดที่ต้องชำระ ${payable.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท)`, 409);
+  }
+  if (amount > before && newPaid - payable >= 1) {
     fail(`ยอดนี้ทำให้รับชำระเกินยอดที่ต้องชำระ (${payable.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท)`, 400);
   }
-  const notice = (db.depositNotices ?? []).find((d) => d.id === receipt.depositNoticeId);
+  const notice = mockDepositNotices.find((d) => d.id === receipt.depositNoticeId);
   receipt.amount = amount;
   receipt.note = mockDepositConfirmNote(amount, notice?.totalPayable ?? null);
   const m = (v) => v.toLocaleString('en-US', { minimumFractionDigits: 2 });
