@@ -2461,6 +2461,13 @@ function isMockOversightReader(user) {
   return user?.role === 'sales_manager' || holdsReadAllSalesGrant(user);
 }
 
+// Mirrors the admin capability gate (ActivityLogService.requireAdmin): `user.admin`, held by one person, never a role.
+function requireAdmin() {
+  const user = requireSession();
+  if (!user.admin) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
 function hasRole(...roles) {
   const user = requireSession();
   if (!roles.includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -6870,9 +6877,10 @@ function dashboardPending(user, ticketSummary) {
 
 // Counted from the same generated day rows /attendance serves (mockAttendanceDays), so the dashboard and the page agree.
 function dashboardAttendance(user) {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  // Today in Asia/Bangkok, as a local-midnight Date for mockAttendanceDays.
+  const [y, m, d] = bangkokTodayIso().split('-').map(Number);
+  const today = new Date(y, m - 1, d);
+  const monthStart = new Date(y, m - 1, 1);
   const worked = (day) => ['PRESENT', 'LATE', 'MISSING_CHECK_OUT', 'MISSING_CHECK_IN', 'WFH'].includes(day.status);
   const tally = (employees) => {
     const todays = mockAttendanceDays(employees, today, today);
@@ -11481,22 +11489,23 @@ export const api = {
       throw new Error('weeklyDigest.test is not supported in mock mode - run against the real backend');
     },
   },
-  // Mirrors ActivityLogController (admin/CEO view): bare row arrays, canned for the chosen range (see mockSeedFill.js).
+  // Mirrors ActivityLogController: bare row arrays, canned for the chosen range (see mockSeedFill.js). The gate is
+  // ActivityLogService.requireAdmin: the per-person admin capability (`user.admin`), not a role.
   activityLog: {
     async list(params = {}) {
-      hasRole('ceo');
+      requireAdmin();
       return delay(mockActivityLog(db.employees, params).list);
     },
     async audit(params = {}) {
-      hasRole('ceo');
+      requireAdmin();
       return delay(mockActivityLog(db.employees, params).audit);
     },
     async events(params = {}) {
-      hasRole('ceo');
+      requireAdmin();
       return delay(mockActivityLog(db.employees, params).events);
     },
     async summary(params = {}) {
-      hasRole('ceo');
+      requireAdmin();
       return delay(mockActivityLog(db.employees, params).summary);
     },
   },
