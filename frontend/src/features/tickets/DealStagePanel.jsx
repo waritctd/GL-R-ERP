@@ -512,7 +512,17 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
           // M30: the whole route as one numbered list, each step with where the deal stands on it.
           <Modal title="ขั้นตอนของงาน" closeLabel="ปิด" onClose={() => setShowSteps(false)}>
             <div className="flex flex-col gap-4">
-              <p className="m-0 text-md text-text-muted"><b className="text-text">{summary.title || summary.customerName}</b>{` · ${summary.code}`}</p>
+              <div className="flex flex-col gap-2">
+                <p className="m-0 text-md text-text-muted"><b className="text-text">{summary.title || summary.customerName}</b>{` · ${summary.code}`}</p>
+                {routeStageCount > 0 && meta ? (
+                  <>
+                    <p className="m-0 text-md text-text-muted">{`ขั้น ${meta.no} จาก ${routeStageCount} · ${label.label}`}</p>
+                    <div role="img" aria-label={`ขั้น ${meta.no} จาก ${routeStageCount}`} className="h-1.5 overflow-hidden rounded-full bg-surface-subtle">
+                      <i className="block h-full bg-success" style={{ width: `${Math.round((meta.no / routeStageCount) * 100)}%` }} />
+                    </div>
+                  </>
+                ) : null}
+              </div>
               <ol className="m-0 list-none overflow-hidden rounded-md border border-border p-0" aria-label="ขั้นตอนของงาน">
                 {routePath(catalog, stageDecisions).map((stage) => {
                   const idx = stageIndexIn(catalog, stage.code);

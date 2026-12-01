@@ -13,6 +13,7 @@ import { Panel } from '../../components/common/Layout.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { addDaysIso, bangkokMonthStartIso, formatMoney } from '../../utils/format.js';
 import { MyWork } from '../salesBoard/MyWork.jsx';
+import { weekEndDay } from '../salesBoard/cashFormat.js';
 import { bangkokNowHm, carryOverRange, dayLineLabel, weekStartIso } from '../salesBoard/visitWeek.js';
 import { newestQuotationByRequest } from '../quotations/quotationMeta.js';
 import { InvoiceQueue } from '../tickets/delivery/InvoiceQueue.jsx';
@@ -190,6 +191,11 @@ function SalesToday({ user, switcher, ctx }) {
         followRows={rows.filter((r) => !r.key.startsWith('visit-'))}
         dueRows={rows.filter((r) => r.key.startsWith('visit-'))}
         ledger={report?.ledger ?? null}
+        nextRound={(() => {
+          const weeks = report?.ledger?.weeks ?? [];
+          const i = weeks.findIndex((w) => w.weekStart > thisMonday && (w.deliveredAwaiting + w.deliveriesScheduled + w.depositsExpected) > 0);
+          return i < 0 ? null : weekEndDay(weeks[i].weekStart, report.ledger.month, i === weeks.length - 1);
+        })()}
         monthLabel={month}
         ctx={ctx}
         busy={ctx.resuming}

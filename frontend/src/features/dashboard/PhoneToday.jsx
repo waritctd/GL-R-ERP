@@ -21,7 +21,7 @@ function Section({ title, hint, children }) {
 
 const CARD = 'm-0 list-none overflow-hidden rounded-md border border-border bg-surface p-0';
 
-export function PhoneToday({ greeting, nextVisit, tomorrowCount, followRows, dueRows, ledger, monthLabel, ctx, busy, onAct, onQuote }) {
+export function PhoneToday({ greeting, nextVisit, tomorrowCount, followRows, dueRows, ledger, nextRound, monthLabel, ctx, busy, onAct, onQuote }) {
   const share = ledger?.total > 0 ? Math.min(100, Math.round((ledger.received / ledger.total) * 100)) : 0;
   return (
     <>
@@ -82,7 +82,7 @@ export function PhoneToday({ greeting, nextVisit, tomorrowCount, followRows, due
           <div className="flex flex-col gap-2.5 rounded-md border border-border bg-surface px-4 py-3.5">
             <div className="flex items-baseline justify-between gap-3 text-md"><span className="text-text-muted">รับแล้ว</span><b className="text-xl tabular-nums">{formatMoney(ledger.received)}</b></div>
             <div role="img" aria-label={`รับแล้ว ${share} เปอร์เซ็นต์ของที่คาด`} className="h-1.5 overflow-hidden rounded-full bg-surface-subtle"><i className="block h-full bg-success" style={{ width: `${share}%` }} /></div>
-            <p className="m-0 text-md text-text-muted">จากที่คาด {formatMoney(ledger.total)}</p>
+            <p className="m-0 text-md text-text-muted">จากที่คาด {formatMoney(ledger.total)}{nextRound ? ` · รอบถัดไป ${nextRound}` : ''}</p>
           </div>
         </Section>
       ) : null}
