@@ -274,7 +274,6 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
       subtitle={!choiceSheet && !issuedSummaryFooter && issued?.docNumber ? `เลขที่เอกสารล่าสุด ${issued.docNumber}` : undefined}
       onClose={onClose}
       testId="remaining-invoice-dialog"
-      placement="sheet-on-phone"
       footer={issuedSummaryFooter ? (
         <Button type="button" variant="primary" className="mobile:w-full" onClick={() => handleDownloadVersion(issued.id, issued.docNumber)}
           data-testid="remaining-invoice-download">

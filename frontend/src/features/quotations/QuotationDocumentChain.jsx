@@ -427,7 +427,6 @@ function DepositNoticeIssueDialog({ ticketId, quotationNumber, onClose, onIssued
       subtitle={`ฉบับร่างจากใบเสนอราคา ${quotationNumber}`}
       onClose={onClose}
       testId="quotation-chain-deposit-dialog"
-      placement="sheet-on-phone"
       footer={(
         <div className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <Link

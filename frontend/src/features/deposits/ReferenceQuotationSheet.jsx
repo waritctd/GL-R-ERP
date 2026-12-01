@@ -23,7 +23,6 @@ export function ReferenceQuotationSheet({ quotations, current, onClose, onConfir
     <Modal
       title="เลือกใบเสนอราคาอ้างอิง"
       onClose={onClose}
-      placement="sheet-on-phone"
       testId="reference-quotation-sheet"
       footer={(
         <div className="flex w-full flex-col gap-2">
