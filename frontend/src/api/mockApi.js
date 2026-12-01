@@ -11327,6 +11327,7 @@ function mockRankFollowUp(active, returning, limit) {
   rebaseDealDates({
     tickets: db.tickets, today: bangkokTodayIso(), activities: mockDealActivities, receipts: db.paymentReceipts ?? [],
     deliveries: db.deliveryRecords ?? [], notices: mockDepositNotices,
+    pricing: [...mockPricingRequests, ...mockFactoryQuotes, ...mockPricingCostings, ...mockPricingDecisions, ...mockCustomerQuotations],
   });
   const seeded = seedMockFill({
     db, today: bangkokTodayIso(), findTicketRaw, payableAmount, factories: mockPriceImportFactories,

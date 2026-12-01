@@ -28,16 +28,30 @@ export function mockHolidayRows(holidayDates, from, to) {
 
 // How many days before today each deal was last touched (default: a deterministic 3 to 11, so most open jobs are on time),
 // and where its next follow-up lands relative to today (negative = overdue by that many days).
-const LAST_TOUCH_DAYS_AGO = { 8: 30 };
+const LAST_TOUCH_DAYS_AGO = { 1: 2, 2: 3, 3: 1, 4: 0, 5: 0, 6: 3, 7: 1, 8: 16, 18: 1 };
 const NEXT_FOLLOW_UP_FROM_TODAY = { 1: 5, 3: -2, 4: -4, 6: 4, 15: 2, 18: 6 };
 const DUE_FROM_TODAY = { 6: 2, 22: 3, 23: -3 };
 
 /** The deal seed was written around 2026-08-02. Re-times each deal's whole timeline (its own dates and events, activities,
  * receipts, deliveries, deposit notices) with ONE monotone map per deal, so the order inside a deal never changes: its
- * latest date lands a few days before today and the gaps before it shrink to a sixth, which keeps every touch recent.
+ * latest date lands a few days before today and the gaps before it shrink to a twelfth, which keeps every touch recent.
  * Then pins follow-up and due dates: most on time, three overdue by 1 to 5 days, and a single long-quiet deal. */
-export function rebaseDealDates({ tickets, today, activities = [], receipts = [], deliveries = [], notices = [] }) {
+export function rebaseDealDates({ tickets, today, activities = [], receipts = [], deliveries = [], notices = [], pricing = [] }) {
   const day = (value) => (value ? Date.parse(String(value).slice(0, 10)) : Number.NaN);
+  // Pricing-request chain rows (requests, factory quotes, costings, decisions, customer quotations) ride on their deal.
+  const prTicket = new Map(pricing.filter((row) => row.requestCode).map((row) => [row.id, row.ticketId]));
+  const chainOf = (ticketId) => pricing.filter((row) => (row.ticketId ?? prTicket.get(row.pricingRequestId)) === ticketId);
+  const DATE_KEY = /(At|Date|On)$/;
+  const KEEP = new Set(['catalogEffectiveDate', 'fxEffectiveDate']);
+  const walk = (node, visit) => {
+    if (Array.isArray(node)) node.forEach((item) => walk(item, visit));
+    else if (node && typeof node === 'object') {
+      Object.entries(node).forEach(([key, value]) => {
+        if (typeof value === 'string' && DATE_KEY.test(key) && !KEEP.has(key) && /^\d{4}-\d{2}-\d{2}/.test(value)) visit(node, key, value);
+        else walk(value, visit);
+      });
+    }
+  };
   tickets.forEach((ticket) => {
     const mine = (rows) => rows.filter((row) => row.ticketId === ticket.id);
     const stamps = [
@@ -46,18 +60,22 @@ export function rebaseDealDates({ tickets, today, activities = [], receipts = []
       ...mine(activities).flatMap((row) => [row.createdAt, row.activityDate]),
       ...mine(receipts).map((row) => row.receivedAt),
       ...mine(deliveries).map((row) => row.deliveredAt),
-    ].map(day).filter((v) => !Number.isNaN(v));
-    if (!stamps.length) return;
-    const latest = Math.max(...stamps);
+    ];
+    const chain = chainOf(ticket.id);
+    walk(chain, (_node, _key, value) => stamps.push(value));
+    const times = stamps.map(day).filter((v) => !Number.isNaN(v));
+    if (!times.length) return;
+    const latest = Math.max(...times);
     const ago = LAST_TOUCH_DAYS_AGO[ticket.id] ?? 2 + ((ticket.id * 5) % 7);
     const move = (value) => (value
-      ? `${addDaysIso(today, -ago - Math.round(((latest - day(value)) / DAY) / 6))}${String(value).slice(10)}` : value);
+      ? `${addDaysIso(today, -ago - Math.round(((latest - day(value)) / DAY) / 12))}${String(value).slice(10)}` : value);
     ['createdAt', 'updatedAt', 'closedAt', 'stageUpdatedAt', 'billingDate', 'lastFollowUpAt'].forEach((key) => { ticket[key] = move(ticket[key]); });
     (ticket.events ?? []).forEach((event) => { event.createdAt = move(event.createdAt); });
     mine(activities).forEach((row) => { row.createdAt = move(row.createdAt); row.activityDate = move(row.activityDate); });
     mine(receipts).forEach((row) => { row.receivedAt = move(row.receivedAt); row.createdAt = move(row.createdAt); });
     mine(deliveries).forEach((row) => { row.deliveredAt = move(row.deliveredAt); row.createdAt = move(row.createdAt); });
     mine(notices).forEach((row) => { row.issueDate = move(row.issueDate); row.createdAt = move(row.createdAt); });
+    walk(chain, (node, key, value) => { node[key] = move(value); });
     if (ticket.nextFollowUpAt) ticket.nextFollowUpAt = addDaysIso(today, NEXT_FOLLOW_UP_FROM_TODAY[ticket.id] ?? 5);
     if (DUE_FROM_TODAY[ticket.id] != null) {
       ticket.dueDate = addDaysIso(today, DUE_FROM_TODAY[ticket.id]);
@@ -339,24 +357,58 @@ export function seedMockFill(ctx) {
     managerApprovedBy: null, managerApprovedByName: null, managerApprovedAt: null, ceoApprovedBy: null, ceoApprovedByName: null, ceoApprovedAt: null,
     reviewedById: null, reviewedByName: null, reviewedAt: null, reviewerNote: null, cancelledAt: null, createdAt: nowIso, updatedAt: nowIso, ...o,
   });
-  [[30, 0], [32, 0], [31, 5], [34, 12]].forEach(([index, managerIndex], n) => {
+  // OT history inside the page's default window (the last ~60 days), across every status. [employee index, manager index, rows]:
+  // a row is [status, days ago, planned hours, reason]. The sales manager reports to nobody above, so no manager stage.
+  const salesReasons = ['ออกพบลูกค้าที่ไซต์งานหลังเลิกงาน', 'จัดงานแสดงสินค้าที่โชว์รูมช่วงเย็น', 'ส่งมอบตัวอย่างให้ลูกค้าวันเสาร์', 'จัดทำใบเสนอราคาเร่งด่วนให้ลูกค้าโครงการ', 'ประชุมออนไลน์กับผู้ออกแบบนอกเวลา'];
+  const otPlan = [
+    [30, 0, [['SUBMITTED', 2, 2, salesReasons[3]], ['MANAGER_APPROVED', 9, 2, salesReasons[0]], ['APPROVED', 18, 3, salesReasons[1]], ['APPROVED', 33, 2, salesReasons[4]], ['REJECTED', 41, 4, salesReasons[2]]]],
+    [32, 0, [['SUBMITTED', 3, 2, salesReasons[0]], ['MANAGER_APPROVED', 11, 3, salesReasons[2]], ['APPROVED', 20, 2, salesReasons[3]], ['APPROVED', 36, 3, salesReasons[1]], ['REJECTED', 47, 2, salesReasons[4]]]],
+    [0, null, [['SUBMITTED', 4, 2, 'สรุปยอดขายและเตรียมเอกสารประชุมผู้บริหาร'], ['APPROVED', 15, 3, 'ประชุมทีมขายนอกเวลาปิดยอดประจำเดือน'], ['APPROVED', 30, 2, 'เจรจาลูกค้าโครงการหลังเลิกงาน'], ['REJECTED', 44, 2, 'งานเอกสารที่เลื่อนได้ในเวลาทำงาน']]],
+    [34, 12, [['SUBMITTED', 3, 2, 'ติดตามตู้สินค้าที่ท่าเรือนอกเวลา'], ['APPROVED', 17, 3, 'ตรวจเอกสารนำเข้าก่อนกำหนดส่งตัวแทนขนส่ง'], ['MANAGER_APPROVED', 8, 2, 'ประสานงานโรงงานต่างประเทศต่างเวลา']]],
+    [35, 15, [['SUBMITTED', 2, 2, 'ปิดบัญชีและกระทบยอดรับเงินประจำสัปดาห์'], ['APPROVED', 21, 3, 'จัดทำใบวางบิลลูกค้าก่อนรอบเก็บเงิน'], ['REJECTED', 38, 2, 'งานเอกสารที่ไม่เร่งด่วน']]],
+    [31, 5, [['SUBMITTED', 3, 3, 'จัดเรียงสินค้าเข้าคลังหลังรถนำเข้ามาถึง'], ['APPROVED', 14, 3, 'ขนย้ายสินค้าขึ้นรถส่งลูกค้าช่วงเย็น'], ['MANAGER_APPROVED', 26, 2, 'ตรวจนับสต็อกก่อนปิดเดือน']]],
+    [33, 5, [['SUBMITTED', 4, 2, 'ตรวจคุณภาพกระเบื้องล็อตใหม่หลังเลิกงาน'], ['APPROVED', 19, 2, 'ตรวจสินค้าเคลมก่อนส่งกลับโรงงาน'], ['APPROVED', 40, 3, 'ตรวจรับสินค้าจากโรงงานนอกเวลา']]],
+  ];
+  otPlan.forEach(([index, managerIndex, rows]) => {
     const e = emp(index);
-    const mgr = emp(managerIndex);
-    const day = weekdayOnOrBefore(t(-18 - n));
-    db.overtimeRequests.push(overtime({
-      id: otId++, employeeId: e.id, workDate: day, plannedStartAt: stamp(day, '18:00:00'), plannedEndAt: stamp(day, '20:00:00'),
-      plannedMinutes: 120, actualMinutes: 125, payableMinutes: 188, dayType: 'WORKDAY', reason: 'ปิดงานเอกสารส่งมอบประจำสัปดาห์', status: 'APPROVED',
-      requestedById: e.id, requestedByName: e.nameTh, requestedAt: stamp(day, '08:30:00'),
-      managerApprovedBy: mgr.id, managerApprovedByName: mgr.nameTh, managerApprovedAt: stamp(addDaysIso(day, 1)),
-      ceoApprovedBy: ceoEmp.id, ceoApprovedByName: ceoEmp.nameTh, ceoApprovedAt: stamp(addDaysIso(day, 2)),
-    }));
+    const mgr = managerIndex == null ? null : emp(managerIndex);
+    rows.forEach(([status, ago, hours, reason]) => {
+      const day = weekdayOnOrBefore(t(-ago));
+      const minutes = hours * 60;
+      const done = ['APPROVED'].includes(status);
+      const managed = ['MANAGER_APPROVED', 'APPROVED'].includes(status) && mgr;
+      db.overtimeRequests.push(overtime({
+        id: otId++, employeeId: e.id, workDate: day, plannedStartAt: stamp(day, '18:00:00'), plannedEndAt: stamp(day, `${String(18 + hours).padStart(2, '0')}:00:00`),
+        plannedMinutes: minutes, actualMinutes: done ? minutes + 5 : null, payableMinutes: done ? Math.round((minutes + 5) * 1.5) : null, dayType: 'WORKDAY',
+        reason, status, requestedById: e.id, requestedByName: e.nameTh, requestedAt: stamp(day, '17:40:00'),
+        ...(managed ? { managerApprovedBy: mgr.id, managerApprovedByName: mgr.nameTh, managerApprovedAt: stamp(addDaysIso(day, 1)) } : {}),
+        ...(done ? { ceoApprovedBy: ceoEmp.id, ceoApprovedByName: ceoEmp.nameTh, ceoApprovedAt: stamp(addDaysIso(day, 2)) } : {}),
+        ...(status === 'REJECTED' ? { reviewedById: ceoEmp.id, reviewedByName: ceoEmp.nameTh, reviewedAt: stamp(addDaysIso(day, 2)), reviewerNote: 'ไม่อนุมัติ งานนี้ทำในเวลาทำงานปกติได้' } : {}),
+      }));
+    });
   });
-  const otPending = weekdayOnOrBefore(t(-2));
-  db.overtimeRequests.push(overtime({
-    id: otId++, employeeId: emp(30).id, workDate: otPending, plannedStartAt: stamp(otPending, '18:00:00'), plannedEndAt: stamp(otPending, '19:30:00'),
-    plannedMinutes: 90, dayType: 'WORKDAY', reason: 'ส่งใบเสนอราคาลูกค้าก่อนเที่ยงวันถัดไป', status: 'SUBMITTED',
-    requestedById: emp(30).id, requestedByName: emp(30).nameTh, requestedAt: stamp(otPending, '17:45:00'),
-  }));
+
+  // Welfare / special-money requests for the sales rep (both inside the page's default view).
+  let welfareId = Math.max(0, ...db.specialMoneyRequests.map((r) => r.id)) + 1;
+  const welfare = (o) => ({
+    eventEndDate: null, receiptDate: null, approvedAmount: null, detail: {}, payrollMonth: null, capOverrideReason: null,
+    managerApprovedBy: null, managerApprovedAt: null, ceoApprovedBy: null, ceoApprovedAt: null, reviewedById: null, reviewedAt: null,
+    reviewerNote: null, cancelledAt: null, createdAt: nowIso, updatedAt: nowIso, policyVersion: 1, ...o,
+  });
+  const salesRep = emp(30);
+  db.specialMoneyRequests.push(
+    welfare({
+      id: welfareId++, employeeId: salesRep.id, requestType: 'MEDICAL', eventDate: t(-1), receiptDate: t(-1), quantity: 1, requestedAmount: 1500,
+      payrollBucket: 'NON_TAXABLE', reason: 'ค่ารักษาพยาบาลตรวจสุขภาพประจำปี', status: 'SUBMITTED', requestedById: salesRep.id, requestedAt: stamp(t(-10)),
+    }),
+    welfare({
+      id: welfareId++, employeeId: salesRep.id, requestType: 'TRAVEL_PER_DIEM', eventDate: t(-1), eventEndDate: t(0), quantity: 2, requestedAmount: 800,
+      approvedAmount: 800, payrollBucket: 'PER_DIEM', reason: 'เดินทางพบลูกค้าโครงการต่างจังหวัด',
+      detail: { destination: 'DOMESTIC', province: 'เชียงใหม่', role: 'sales' }, status: 'APPROVED', payrollMonth: `${addDaysIso(today, 31).slice(0, 7)}-01`,
+      requestedById: salesRep.id, requestedAt: stamp(t(-26)), managerApprovedBy: ceoEmp.id, managerApprovedAt: stamp(t(-25)),
+      ceoApprovedBy: ceoEmp.id, ceoApprovedAt: stamp(t(-24)), reviewedById: ceoEmp.id, reviewedAt: stamp(t(-24)),
+    }),
+  );
 
   let correctionId = Math.max(0, ...db.attendanceCorrectionRequests.map((r) => r.id)) + 1;
   const correctionDay = weekdayOnOrBefore(t(-4));
