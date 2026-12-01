@@ -1,10 +1,13 @@
+import { DeskDl, deskTable } from '../../components/common/desk.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { cn } from '../../utils/cn.js';
 import { formatThaiDate } from '../../utils/format.js';
 import {
   currencyForLanguage, dealQuotationStatusLabel, documentDiscountLabel, formatQuotationMoney,
-  fullPaymentTermLabel, joinPresent, LINE_TYPE_ADJUSTMENT, LINE_TYPE_TILE, lineTypeOf, remainderModeLabel,
-  stripPhoneLabel,
+  fullPaymentTermLabel, joinPresent, LINE_TYPE_ADJUSTMENT, LINE_TYPE_TILE, lineTypeOf, quotationRecipientOption,
+  remainderModeLabel, stripPhoneLabel,
 } from './quotationMeta.js';
 
 // The item table, totals and signature block follow the DOCUMENT's language, because this view's
@@ -84,6 +87,7 @@ const ITEM_GRID = 'grid-cols-[minmax(0,3fr)_minmax(5.75rem,0.8fr)_minmax(5.75rem
  * document-like summary with the signature block names (ผู้พิมพ์ / พนักงานขาย / ผู้จัดการฝ่ายขาย).
  */
 export function QuotationDocumentView({ quotation }) {
+  const isDesktop = useIsDesktop();
   const status = dealQuotationStatusLabel(quotation.docStatus);
   const language = quotation.documentLanguage === 'EN' ? 'EN' : 'TH';
   const labels = DOC_LABELS[language];
@@ -118,9 +122,153 @@ export function QuotationDocumentView({ quotation }) {
   const salesContact = [['Phone', quotation.orderedByPhone], ['Email', quotation.orderedByEmail]]
     // A label-only phone ("โทร.") prints nothing, so it earns no block either; the raw value is shown.
     .filter(([label, value]) => (label === 'Phone' ? stripPhoneLabel(value) : value?.trim()));
+  // depositPercent === 0 reads as "ไม่รับมัดจำ", not a phantom "0%" deposit demand (as
+  // DealQuotationRenderAdapter#depositLine does for the printed document), and ส่วนที่เหลือ
+  // becomes เงื่อนไขการชำระเงิน, since a remainder is meaningless once there is no deposit.
+  const depositText = quotation.depositPercent === 0 ? 'ไม่รับมัดจำ' : (quotation.depositPercent != null ? `${quotation.depositPercent}%` : '-');
+  const remainderLabel = quotation.depositPercent === 0 ? 'เงื่อนไขการชำระเงิน' : 'ส่วนที่เหลือ';
+  const remainderText = quotation.depositPercent === 0 ? (
+    quotation.fullPaymentTerm === 'CREDIT' ? `บริษัทขอรับเงินค่าสินค้าภายใน ${quotation.creditDays ?? 0} วัน นับจากวันที่ส่งมอบสินค้า`
+      : quotation.fullPaymentTerm ? fullPaymentTermLabel(quotation.fullPaymentTerm)
+      // LEGACY: a zero-deposit row saved before the term existed has no term — mirror
+      // DealQuotationRenderAdapter#depositLine's own remainderMode-based fallback text
+      // so this summary never disagrees with the printed document.
+      : (quotation.remainderMode === 'CREDIT' && quotation.creditDays
+          ? `ชำระเต็มจำนวนเป็นเครดิต ${quotation.creditDays} วัน`
+          : 'ชำระเต็มจำนวนก่อนส่งมอบสินค้าหรือเมื่อส่งมอบสินค้า')
+  ) : (
+    `${remainderModeLabel(quotation.remainderMode)}${quotation.remainderMode === 'CREDIT' && quotation.creditDays ? ` ${quotation.creditDays} วัน` : ''}`
+  );
+  // DATE mode shows the rep's exact ภายในวันที่ deadline (validityUntil) instead of a day
+  // count, in the same date format (formatThaiDate) as the DAYS branch.
+  const validityText = quotation.validityMode === 'DATE'
+    ? (quotation.validityUntil ? `ถึง ${formatThaiDate(quotation.validityUntil)}` : '-')
+    : `${quotation.validityDays ? `${quotation.validityDays} วัน` : '-'}${quotation.validityDate ? ` (ถึง ${formatThaiDate(quotation.validityDate)})` : ''}`;
+  const projectHidden = quotation.hideProjectName && quotation.projectName?.trim() ? (
+    <span className="block text-xs font-normal text-text-muted" data-testid="doc-project-hidden">
+      ไม่แสดงในใบเสนอราคา
+    </span>
+  ) : null;
+  const approvedByText = quotation.docStatus === 'APPROVED'
+    ? (quotation.approvalBasis ? `อนุมัติตามราคาเดิม ${quotation.approvalSourceNumbers ?? ''}`.trim()
+      : (name(quotation.approvedByNameEn, quotation.approvedByName) ?? '-'))
+    : '';
+
+  // Desktop (>=1041px): one sheet of paper. The status is not on it: the page's rail shows it.
+  if (isDesktop) {
+    const locations = [...new Set(quotation.items.map((item) => item.locationLabel).filter(Boolean))];
+    // One location for the whole document heads the sheet; several are said row by row.
+    const oneLocation = locations.length === 1 && quotation.items.every((item) => lineTypeOf(item) !== LINE_TYPE_TILE || item.locationLabel);
+    const allSheets = quotation.items.every((item) => lineTypeOf(item) !== LINE_TYPE_TILE || (item.unit ?? 'แผ่น') === 'แผ่น');
+    const priceHeading = language === 'EN' ? labels.unitPrice : `ราคา/${allSheets ? 'แผ่น' : 'หน่วย'} (ก่อน VAT)`;
+    const recipient = quotationRecipientOption(quotation.recipientType)?.label;
+    const small = 'block text-xs font-normal text-text-muted';
+    const totalRow = (label, value, grand) => (
+      <tr>
+        <td colSpan={3} className={cn(deskTable.foot, 'text-right')}>{label}</td>
+        <td className={cn(deskTable.foot, deskTable.num, grand && 'text-[18px]')}>{value}</td>
+      </tr>
+    );
+    return (
+      <article aria-label="ใบเสนอราคา" className="grid min-w-0 gap-[18px] border border-solid border-border bg-surface px-11 py-9 shadow-sm">
+        <div className="flex items-start justify-between gap-4 border-0 border-b-2 border-solid border-border-strong pb-3.5">
+          <div>
+            <h2 className="m-0 text-[22px] font-bold">ใบเสนอราคา</h2>
+            {oneLocation ? <span className="text-xs text-text-muted">ตำแหน่ง: {locations[0]}</span> : null}
+          </div>
+          <span className="font-mono text-lg text-text-muted">{quotation.number}</span>
+        </div>
+        <div className="-mx-5">
+          <DeskDl
+            cols={2}
+            rows={[
+              ['ลูกค้า', quotation.customerName ?? '-'],
+              ['โครงการ', <>{quotation.projectName ?? '-'}{projectHidden}</>],
+              ['ผู้รับใบเสนอราคา', recipient ? joinPresent([recipient, quotation.recipientLabel !== recipient ? quotation.recipientLabel : null]) : null],
+              ['พนักงานขาย', `${quotedByName ?? '-'}${quotedByPhone ? ` · T.${quotedByPhone}` : ''}`],
+              ['วันที่เอกสาร', formatThaiDate(quotation.quotationDate)],
+              ['ติดต่อผู้สั่งซื้อ', contactLine ? <span data-testid="doc-contact">{contactLine}</span> : null],
+              ['ผู้ติดต่อ', salesContact.length ? (
+                <span className="block" data-testid="doc-sales-contact">
+                  {salesContact.map(([label, value]) => (
+                    <span key={label} className="block"><span className="font-normal text-text-muted">{label}</span> {value.trim()}</span>
+                  ))}
+                  <span className={small}>พิมพ์ในใบเสนอราคาเมื่อกรอก</span>
+                </span>
+              ) : null],
+              ['เลขที่ผู้เสียภาษี', quotation.customerTaxId?.trim() ? <span data-testid="doc-tax-id">{quotation.customerTaxId.trim()}</span> : null],
+              ['โทร.', typedPhone ? <span data-testid="doc-customer-phone">{typedPhone}</span> : null],
+              ['ที่อยู่', quotation.customerAddress?.trim() ? <span className="whitespace-pre-line" data-testid="doc-address">{quotation.customerAddress.trim()}</span> : null],
+            ]}
+          />
+        </div>
+        <table className={deskTable.table}>
+          <thead>
+            <tr>
+              <th className={deskTable.th}>{language === 'EN' ? labels.description : 'รายการสินค้า'}</th>
+              <th className={cn(deskTable.th, 'text-right')}>{labels.quantity}</th>
+              <th className={cn(deskTable.th, 'text-right')}>{priceHeading}</th>
+              <th className={cn(deskTable.th, 'text-right')}>{language === 'EN' ? labels.amount : 'จำนวนเงิน'}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {quotation.items.map((item, index) => {
+              const discount = documentDiscountLabel(item, quotation.priceMode, language);
+              const discounted = (discount && discount !== 'Net')
+                || (item.netUnitPrice != null && item.unitPrice != null && Number(item.netUnitPrice) !== Number(item.unitPrice));
+              return (
+                <tr key={item.id ?? item.seq} data-line-type={lineTypeOf(item)}>
+                  <td className={deskTable.td}>
+                    {!oneLocation && item.locationLabel && item.locationLabel !== quotation.items[index - 1]?.locationLabel ? (
+                      <span className="block text-xs font-bold text-text-muted">{item.locationLabel}</span>
+                    ) : null}
+                    <span className={cn('block', lineTypeOf(item) === LINE_TYPE_TILE && 'font-bold')}>{item.descriptionLine}</span>
+                    {[item.sizeLine, item.calculationLine, item.specialPriceLine].filter(Boolean).map((line) => (
+                      <span key={line} className={small}>{line}</span>
+                    ))}
+                  </td>
+                  <td className={cn(deskTable.td, deskTable.num)}>{quantityCell(item, language)}</td>
+                  <td className={cn(deskTable.td, deskTable.num)}>
+                    {money(item.unitPrice)}
+                    {discounted ? <span className={small}>{labels.discount} {discount} · {labels.net} {money(item.netUnitPrice)}</span> : null}
+                  </td>
+                  <td className={cn(deskTable.td, deskTable.num)}>{money(item.lineAmount)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            {/* The English form has NO subtotal/VAT rows — only Grand Total (USD). */}
+            {labels.vat ? totalRow(labels.subtotal, money(quotation.subtotalAmount)) : null}
+            {labels.vat ? totalRow(labels.vat, money(quotation.vatAmount)) : null}
+            {totalRow(labels.grand, money(quotation.grandTotal), true)}
+          </tfoot>
+        </table>
+        <div>
+          <h3 className="m-0 mb-1 text-md font-bold">เงื่อนไข</h3>
+          <div className="-mx-5">
+            <DeskDl cols={2} rows={[['มัดจำ', depositText], [remainderLabel, remainderText], ['ยืนราคา', validityText]]} />
+            {quotation.customerNotes ? <DeskDl rows={[['หมายเหตุ', <span key="note" className="whitespace-pre-line">{quotation.customerNotes}</span>]]} /> : null}
+          </div>
+        </div>
+        {/* The printed form's four signature names; ผู้สั่งซื้อ is always "-", the line the customer signs on. */}
+        <div>
+          <h3 className="m-0 mb-1 text-md font-bold">ผู้เกี่ยวข้อง</h3>
+          <div className="-mx-5">
+            <DeskDl
+              cols={2}
+              rows={[
+                [labels.printedBy, printedByName ?? '-'], [labels.quotedBy, quotedByName ?? '-'],
+                [labels.approvedBy, approvedByText || '-'], [labels.orderedBy, '-'],
+              ]}
+            />
+          </div>
+        </div>
+      </article>
+    );
+  }
   return (
-    // Desktop: the four panels read as one sheet of paper, split by rules instead of gaps.
-    <div className="grid gap-[18px] min-[1041px]:gap-0 min-[1041px]:rounded-md min-[1041px]:border min-[1041px]:border-border min-[1041px]:bg-surface min-[1041px]:[&>section]:border-0 min-[1041px]:[&>section+section]:border-t">
+    <div className="grid gap-[18px]">
       <Panel title="ข้อมูลลูกค้า">
         <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1 text-sm">
           <div>
@@ -134,11 +282,7 @@ export function QuotationDocumentView({ quotation }) {
                 screen is the internal view of the same document and the approver still needs to know
                 which project they are approving, so the name stays and the difference is said in
                 words beside it. Only when there is a name to hide. */}
-            {quotation.hideProjectName && quotation.projectName?.trim() ? (
-              <span className="block text-xs text-text-muted" data-testid="doc-project-hidden">
-                ไม่แสดงในใบเสนอราคา
-              </span>
-            ) : null}
+            {projectHidden}
           </div>
           <div>
             <span className="block text-2xs font-bold uppercase text-text-muted">พนักงานขาย</span>
@@ -249,40 +393,16 @@ export function QuotationDocumentView({ quotation }) {
 
       <Panel title="เงื่อนไข">
         <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1 text-sm">
-          {/* depositPercent === 0 reads as "ไม่รับมัดจำ", not a phantom "0%" deposit demand (as
-              DealQuotationRenderAdapter#depositLine does for the printed document), and ส่วนที่เหลือ
-              becomes เงื่อนไขการชำระเงิน, since a remainder is meaningless once there is no deposit. */}
           <div><span className="block text-2xs font-bold uppercase text-text-muted">มัดจำ</span>
-            <strong>{quotation.depositPercent === 0 ? 'ไม่รับมัดจำ' : (quotation.depositPercent != null ? `${quotation.depositPercent}%` : '-')}</strong>
+            <strong>{depositText}</strong>
           </div>
           <div>
-            <span className="block text-2xs font-bold uppercase text-text-muted">
-              {quotation.depositPercent === 0 ? 'เงื่อนไขการชำระเงิน' : 'ส่วนที่เหลือ'}
-            </span>
-            <strong>
-              {quotation.depositPercent === 0 ? (
-                quotation.fullPaymentTerm === 'CREDIT' ? `บริษัทขอรับเงินค่าสินค้าภายใน ${quotation.creditDays ?? 0} วัน นับจากวันที่ส่งมอบสินค้า`
-                  : quotation.fullPaymentTerm ? fullPaymentTermLabel(quotation.fullPaymentTerm)
-                  // LEGACY: a zero-deposit row saved before the term existed has no term — mirror
-                  // DealQuotationRenderAdapter#depositLine's own remainderMode-based fallback text
-                  // so this summary never disagrees with the printed document.
-                  : (quotation.remainderMode === 'CREDIT' && quotation.creditDays
-                      ? `ชำระเต็มจำนวนเป็นเครดิต ${quotation.creditDays} วัน`
-                      : 'ชำระเต็มจำนวนก่อนส่งมอบสินค้าหรือเมื่อส่งมอบสินค้า')
-              ) : (
-                `${remainderModeLabel(quotation.remainderMode)}${quotation.remainderMode === 'CREDIT' && quotation.creditDays ? ` ${quotation.creditDays} วัน` : ''}`
-              )}
-            </strong>
+            <span className="block text-2xs font-bold uppercase text-text-muted">{remainderLabel}</span>
+            <strong>{remainderText}</strong>
           </div>
-          {/* DATE mode shows the rep's exact ภายในวันที่ deadline (validityUntil) instead of a day
-              count, in the same date format (formatThaiDate) as the DAYS branch below. */}
           <div>
             <span className="block text-2xs font-bold uppercase text-text-muted">ยืนราคา</span>
-            <strong>
-              {quotation.validityMode === 'DATE'
-                ? (quotation.validityUntil ? `ถึง ${formatThaiDate(quotation.validityUntil)}` : '-')
-                : `${quotation.validityDays ? `${quotation.validityDays} วัน` : '-'}${quotation.validityDate ? ` (ถึง ${formatThaiDate(quotation.validityDate)})` : ''}`}
-            </strong>
+            <strong>{validityText}</strong>
           </div>
           <div><span className="block text-2xs font-bold uppercase text-text-muted">สถานะ</span><StatusBadge tone={status.tone}>{status.label}</StatusBadge></div>
         </div>
@@ -307,10 +427,7 @@ export function QuotationDocumentView({ quotation }) {
           <div>
             <span className="block text-2xs font-bold uppercase text-text-muted">{labels.approvedBy}</span>
             <strong className="block mt-6 border-t border-border pt-2">
-              {quotation.docStatus === 'APPROVED'
-                ? (quotation.approvalBasis ? `อนุมัติตามราคาเดิม ${quotation.approvalSourceNumbers ?? ''}`.trim()
-                  : (name(quotation.approvedByNameEn, quotation.approvedByName) ?? '-'))
-                : ''}
+              {approvedByText}
             </strong>
           </div>
           <div>
