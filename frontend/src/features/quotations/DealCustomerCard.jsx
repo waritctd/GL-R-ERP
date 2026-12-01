@@ -13,6 +13,7 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { CustomerDetailsFields } from './CustomerDetailsFields.jsx';
 import { DealPicker } from './DealPicker.jsx';
 import { QUOTATION_RECIPIENT_OPTIONS } from './quotationMeta.js';
+import { DESK_PICK } from './deskForm.js';
 import { recipientRouteRefusal, useStageCatalog } from '../tickets/stageCatalog.js';
 
 // The app's one pill-choice voice (ช่องทางรับงาน below, and the ดีล / ผู้รับ choices): indigo tint
@@ -45,7 +46,7 @@ const DEAL_MODES = [
  * With no `entryChannel`, or a channel with no route (UNSPECIFIED), every pill stays enabled. A stored
  * recipient that is now off-route stays checked (the server accepts it unchanged) but cannot be re-picked.
  */
-export function QuotationRecipientField({ value, onChange, error, idPrefix = 'quotation-recipient', entryChannel = null }) {
+export function QuotationRecipientField({ value, onChange, error, idPrefix = 'quotation-recipient', entryChannel = null, desk = false }) {
   const { catalog } = useStageCatalog();
   const reasons = QUOTATION_RECIPIENT_OPTIONS.map((o) => (entryChannel ? recipientRouteRefusal(catalog, entryChannel, o.code) : null));
   const groupId = `${idPrefix}-group`;
@@ -78,12 +79,12 @@ export function QuotationRecipientField({ value, onChange, error, idPrefix = 'qu
   }
 
   return (
-    <FormField label="ผู้รับใบเสนอราคา" htmlFor={groupId} required error={error}>
+    <FormField label={desk ? null : 'ผู้รับใบเสนอราคา'} htmlFor={groupId} required error={error}>
       <div
         id={groupId}
         role="radiogroup"
         aria-label="ผู้รับใบเสนอราคา"
-        className="flex flex-wrap gap-2"
+        className={desk ? DESK_PICK : 'flex flex-wrap gap-2'}
       >
         {QUOTATION_RECIPIENT_OPTIONS.map((option, index) => (
           <button
@@ -115,6 +116,15 @@ export function QuotationRecipientField({ value, onChange, error, idPrefix = 'qu
           </p>
         ))}
       </div>
+    </FormField>
+  );
+}
+
+/** ช่องทางรับงาน of an existing deal, read-only (the desktop board shows it under ผู้รับใบเสนอราคา). */
+export function DealChannelField({ label }) {
+  return (
+    <FormField label="ช่องทางรับงาน">
+      <div className="flex min-h-[40px] items-center rounded-md border-[1.5px] border-solid border-border-input px-3 text-md">{label}</div>
     </FormField>
   );
 }
@@ -243,6 +253,9 @@ export function DealCustomerCard({
   existingDealNotice = null, attachingToDeal = false,
   // Per-party live quotation for DealPicker's notice (undefined = the deal-wide summary field).
   selectedDealLive,
+  // Desktop (>=1041px) look: ผู้รับ and ช่องทาง get their own panel, and `jobExtra` (ลูกค้า/โครงการ of
+  // the picked deal) joins the งาน panel.
+  desk = false, jobExtra = null,
 }) {
   const { customer, project, entryChannel } = value;
   const creating = mode === 'create';
@@ -461,12 +474,55 @@ export function DealCustomerCard({
     }
   }
 
+  const channelBlock = creating && !pickOnly && !attachingToDeal;
+  const pickedChannel = !creating && selectedDeal?.entryChannel && selectedDeal.entryChannel !== 'UNSPECIFIED'
+    ? entryChannelLabel(selectedDeal.entryChannel).label : null;
+
+  // ช่องทางรับงาน — a NEW deal's own field (a real channel is required, UNSPECIFIED is no
+  // longer offered, and a missing one shows its error here). Only on the สร้างดีลใหม่ branch: a
+  // picked deal already has its channel.
+  const channelPills = channelBlock ? (
+    <div className={desk ? undefined : 'mt-4'}>
+      <span className={desk ? 'mb-[5px] block text-sm font-bold text-text-secondary' : 'mb-1 block text-xs'}>ช่องทางรับงาน</span>
+      <div id="deal-entry-channel" role="group" aria-label="ช่องทางรับงาน" aria-describedby={errors?.entryChannel ? 'deal-entry-channel-error' : undefined} tabIndex={-1} className="flex flex-wrap gap-2">
+        {ENTRY_CHANNEL_CODES.map((code) => (
+          <button
+            key={code}
+            type="button"
+            aria-pressed={entryChannel === code}
+            className={cn(PILL_BASE, entryChannel === code ? PILL_ON : PILL_OFF)}
+            onClick={() => onChange({ entryChannel: code })}
+          >
+            {entryChannelLabel(code).label}
+          </button>
+        ))}
+      </div>
+      {errors?.entryChannel ? <p id="deal-entry-channel-error" role="alert" className="mt-1 text-xs text-danger">{errors.entryChannel}</p> : null}
+    </div>
+  ) : null;
+
+  // ผู้รับใบเสนอราคา* — both branches, below the deal choice and (on a new deal) below
+  // ช่องทางรับงาน. Required on a direct quotation (S2-B1). No stage promise: which stage the deal
+  // sits at is owned elsewhere (owner ruling 2026-09-30, slice-2 scope reduction). The route the
+  // off-route pills are judged against is the channel being chosen here on a NEW deal, the picked
+  // deal's own channel otherwise (owner ruling 2026-11-07).
+  const recipient = pickOnly ? null : (
+    <QuotationRecipientField
+      desk={desk}
+      value={value.recipientType ?? ''}
+      onChange={(code) => onChange({ recipientType: code })}
+      error={errors?.recipient}
+      entryChannel={creating ? entryChannel : (selectedDeal?.entryChannel ?? null)}
+    />
+  );
+
   return (
-    <Panel title="งาน">
+    <>
+    <Panel title="งาน" actions={desk && !selectedDeal ? <span className="text-xs text-text-muted">ต้องเลือกงานก่อน</span> : null}>
       {onModeChange ? (
         // A segmented choice, not a modal (DESIGN.md §16): both branches live on this one panel. aria-pressed toggle
         // buttons in the same pill voice as ช่องทางรับงาน.
-        <div role="group" aria-label="วิธีเลือกงาน" className="mb-4 flex flex-wrap gap-2">
+        <div role="group" aria-label="วิธีเลือกงาน" className={desk ? cn(DESK_PICK, 'mb-3.5 max-w-[460px]') : 'mb-4 flex flex-wrap gap-2'}>
           {DEAL_MODES.map((option) => (
             <button
               key={option.code}
@@ -742,44 +798,22 @@ export function DealCustomerCard({
       </>
       ) : null}
 
-      {/* ช่องทางรับงาน — a NEW deal's own field (a real channel is required, UNSPECIFIED is no
-          longer offered, and a missing one shows its error here). Only on the สร้างดีลใหม่ branch: a
-          picked deal already has its channel. */}
-      {creating && !pickOnly && !attachingToDeal ? (
-        <div className="mt-4">
-          <span className="mb-1 block text-xs">ช่องทางรับงาน</span>
-          <div id="deal-entry-channel" role="group" aria-label="ช่องทางรับงาน" aria-describedby={errors?.entryChannel ? 'deal-entry-channel-error' : undefined} tabIndex={-1} className="flex flex-wrap gap-2">
-            {ENTRY_CHANNEL_CODES.map((code) => (
-              <button
-                key={code}
-                type="button"
-                aria-pressed={entryChannel === code}
-                className={cn(PILL_BASE, entryChannel === code ? PILL_ON : PILL_OFF)}
-                onClick={() => onChange({ entryChannel: code })}
-              >
-                {entryChannelLabel(code).label}
-              </button>
-            ))}
-          </div>
-          {errors?.entryChannel ? <p id="deal-entry-channel-error" role="alert" className="mt-1 text-xs text-danger">{errors.entryChannel}</p> : null}
-        </div>
-      ) : null}
-
-      {/* ผู้รับใบเสนอราคา* — both branches, below the deal choice and (on a new deal) below
-          ช่องทางรับงาน. Required on a direct quotation (S2-B1). No stage promise: which stage the deal
-          sits at is owned elsewhere (owner ruling 2026-09-30, slice-2 scope reduction). The route the
-          off-route pills are judged against is the channel being chosen here on a NEW deal, the picked
-          deal's own channel otherwise (owner ruling 2026-11-07). */}
-      {pickOnly ? null : (
-      <div className="mt-4">
-        <QuotationRecipientField
-          value={value.recipientType ?? ''}
-          onChange={(code) => onChange({ recipientType: code })}
-          error={errors?.recipient}
-          entryChannel={creating ? entryChannel : (selectedDeal?.entryChannel ?? null)}
-        />
-      </div>
+      {desk ? (jobExtra ? <div className="mt-3.5">{jobExtra}</div> : null) : (
+        <>
+          {channelPills}
+          {recipient ? <div className="mt-4">{recipient}</div> : null}
+        </>
       )}
     </Panel>
+    {desk && recipient ? (
+      <Panel title="ผู้รับใบเสนอราคา">
+        <div className="grid gap-3.5">
+          {recipient}
+          {channelPills}
+          {pickedChannel ? <div className="max-w-[460px]"><DealChannelField label={pickedChannel} /></div> : null}
+        </div>
+      </Panel>
+    ) : null}
+    </>
   );
 }

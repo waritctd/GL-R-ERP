@@ -2,6 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/index.js';
+import { QuotationDeskItems } from './QuotationDeskItems.jsx';
 import {
   emptyQuotationItem,
   QuotationItemRow,
@@ -348,3 +349,20 @@ describe('QuotationItemRow — hidePricing (V185)', () => {
     expect(screen.queryByLabelText(/^ส่วนลด/)).toBeNull();
   });
 });
+
+describe('QuotationDeskItems (desktop item table)', () => {
+  it('opens a row with anything missing and keeps a complete row closed', () => {
+    const items = ['a', 'b'].map((clientId) => ({ ...emptyQuotationItem(), clientId, groupId: 'g', model: clientId }));
+    render(
+      <QuotationDeskItems
+        groups={[{ groupId: 'g', label: '' }]} items={items} errorsByRow={[{}, { quantity: 'ต้องกรอก' }]}
+        priceMode="NET" documentLanguage="TH" currency="THB" recentPicks={[]}
+        duplicateGroupIds={new Set()} emptyGroupIds={new Set()}
+        renderRow={(item) => <li key={item.clientId}>editor-{item.clientId}</li>}
+      />,
+    );
+    expect(screen.queryByText('editor-a')).toBeNull();
+    expect(screen.getByText('editor-b')).toBeTruthy();
+  });
+});
+

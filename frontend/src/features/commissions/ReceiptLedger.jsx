@@ -1,5 +1,9 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../../api/index.js';
+import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
+import { DeskPanel, DeskTag, deskTable } from '../../components/common/desk.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
@@ -83,8 +87,8 @@ export function ReceiptLedger({ records, loading }) {
       ) : records.length === 0 ? (
         <EmptyState
           icon="badge"
-          title="ยังไม่มีรายการค่าคอม"
-          description="ค่าคอมจากใบกำกับที่บันทึกเดือนนี้จะอยู่ในรอบเดือนถัดไป — ลองกด “รอบถัดไป” หรือรอฝ่ายบัญชีบันทึกใบกำกับ"
+          title={EMPTY_TITLE}
+          description={EMPTY_DESCRIPTION}
         />
       ) : isMobile ? (
         <ul className="m-0 grid list-none gap-3 p-0">
@@ -163,5 +167,120 @@ export function ReceiptLedger({ records, loading }) {
         </div>
       )}
     </section>
+  );
+}
+
+const DESK_TONES = { success: 'ok', warning: 'warn', info: 'now', danger: 'bad' };
+const EMPTY_TITLE = 'ยังไม่มีรายการค่าคอม';
+const EMPTY_DESCRIPTION = 'ค่าคอมจากใบกำกับที่บันทึกเดือนนี้จะอยู่ในรอบเดือนถัดไป — ลองกด “รอบถัดไป” หรือรอฝ่ายบัญชีบันทึกใบกำกับ';
+
+/** The rep's receipts on desktop. Footer money is the server's month summary, never a sum of the rows. The job
+ * column comes from the rep's own deal list (a commission record carries only sourceTicketId). */
+export function DeskReceiptLedger({ records, loading, summary }) {
+  const [expandedId, setExpandedId] = useState(null);
+  const { data: tickets = [] } = useQuery({
+    queryKey: queryKeys.ticketList(''),
+    queryFn: () => api.tickets.list({}).then((response) => response?.tickets ?? []),
+    enabled: records.some((record) => record.sourceTicketId != null),
+  });
+  const { th, td, num, foot, small } = deskTable;
+
+  return (
+    <DeskPanel title="ที่มาของแต่ละรายการ" meta={`${records.length} รายการ`} aria-label="ที่มาของแต่ละรายการ" className="overflow-hidden [&>div:first-child]:pb-3">
+      <div className="px-5 pb-[18px]">
+        <p data-testid="no-per-sale-note" className="m-0 text-xs text-text-muted">ค่าคอมคิดแบบขั้นบันไดจากยอดรวมทั้งเดือน จึงไม่แสดงเป็นบาทรายใบ</p>
+      </div>
+
+      {loading && records.length === 0 ? (
+        <p className="m-0 px-5 pb-[18px] text-text-muted" aria-busy="true">กำลังโหลดรายการ…</p>
+      ) : records.length === 0 ? (
+        <EmptyState icon="badge" title={EMPTY_TITLE} description={EMPTY_DESCRIPTION} />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className={deskTable.table}>
+            <thead>
+              <tr>
+                <th scope="col" className={cn(th, 'w-[20%]')}>งาน</th>
+                <th scope="col" className={th}>ใบกำกับ / ใบเสร็จ</th>
+                <th scope="col" className={cn(th, num)}>ยอดรับเงิน</th>
+                <th scope="col" className={cn(th, num)}>ที่เข้าฐานคิดค่าคอม</th>
+                <th scope="col" className={cn(th, num)}>ค่าคอม</th>
+                <th scope="col" className={th}>สถานะ</th>
+              </tr>
+            </thead>
+            <tbody>
+              {records.map((record) => {
+                const status = statusInfo(record.status);
+                const manual = isManualKind(record.kind);
+                const counts = countsTowardBase(record);
+                const expanded = expandedId === record.id;
+                const ticket = tickets.find((item) => item.id === record.sourceTicketId);
+                const cell = cn(td, expanded && '!border-b-0');
+                return (
+                  <Fragment key={record.id}>
+                    <tr data-testid={`receipt-row-${record.id}`}>
+                      <td className={cell}>
+                        {ticket ? (
+                          <>
+                            {ticket.customerName || 'ไม่ระบุลูกค้า'}
+                            <span className={cn(small, 'whitespace-nowrap')}>{ticket.code}</span>
+                          </>
+                        ) : '—'}
+                      </td>
+                      <td className={cn(cell, !manual && 'min-[1200px]:whitespace-nowrap')}>
+                        <Button
+                          type="button"
+                          variant="text"
+                          className={cn('min-h-0 text-left text-sm text-link', !manual && 'whitespace-nowrap')}
+                          aria-expanded={expanded}
+                          title="ดูรายละเอียดการคำนวณ"
+                          onClick={() => setExpandedId(expanded ? null : record.id)}
+                        >
+                          {manual ? MANUAL_KIND_LABELS[record.kind] || record.kind : record.invoiceDetails?.invoiceNumber}
+                        </Button>
+                        <span className={small}>
+                          {dateOf(record)}
+                          {counts ? ` · น้ำหนัก ${formatWeight(recordWeight(record)).replace('×', 'x')}` : null}
+                          {!manual && record.kind !== 'SALE' ? ` · ${kindLabel(record.kind)}` : null}
+                        </span>
+                        {manual ? <span className={cn(small, '[overflow-wrap:anywhere]')}>{`${formatMoney(record.manualAmount)}${record.manualReason ? ` — ${record.manualReason}` : ''}`}</span> : null}
+                      </td>
+                      <td className={cn(cell, num)}>{manual ? '—' : formatMoney(record.commissionableBase)}</td>
+                      <td className={cn(cell, num, !counts && 'text-text-muted')}>{counts ? formatMoney(baseContribution(record)) : 'ไม่เข้าฐาน'}</td>
+                      <td className={cn(cell, num)}>{counts ? <span className={small}>คิดรวมทั้งเดือน</span> : '—'}</td>
+                      <td className={cell}><DeskTag tone={DESK_TONES[status.tone]}>{status.label}</DeskTag></td>
+                    </tr>
+                    {expanded ? (
+                      <tr>
+                        <td colSpan={6} className={td}><ReceiptChain record={record} compact /></td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+            {summary ? (
+              <tfoot>
+                <tr data-testid="receipt-totals">
+                  <td colSpan={2} className={foot}>{`รวม ${records.length} รายการ`}</td>
+                  <td className={cn(foot, num)}>{summary.rawCommissionableBase != null ? formatMoney(summary.rawCommissionableBase) : null}</td>
+                  <td className={cn(foot, num)}>{formatMoney(summary.commissionableBase)}</td>
+                  <td className={cn(foot, num)}>{formatMoney(summary.tierCommission)}</td>
+                  <td className={foot} />
+                </tr>
+              </tfoot>
+            ) : null}
+          </table>
+        </div>
+      )}
+
+      <div className="grid gap-1 border-0 border-t border-solid border-border-subtle px-5 py-2.5 text-sm text-text-muted">
+        <div className="flex items-center justify-between gap-3">
+          <span>ค่าคอมจากใบกำกับที่บันทึกเดือนนี้จะอยู่ในรอบเดือนถัดไป</span>
+          <span>น้ำหนัก x2 / x3 = สินค้าสต็อก</span>
+        </div>
+        <span data-testid="receipt-rounding-note" className="text-xs">ตัวเลขรายใบถูกปัดเศษ ผลรวมของ “ที่เข้าฐาน” จึงอาจต่างจากฐานคิดค่าคอมอยู่ไม่กี่สตางค์</span>
+      </div>
+    </DeskPanel>
   );
 }
