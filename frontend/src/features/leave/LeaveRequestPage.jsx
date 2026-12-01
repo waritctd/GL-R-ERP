@@ -366,7 +366,7 @@ const deskChoice = 'grid w-full content-start gap-0.5 rounded-md border-[1.5px] 
 const deskChoiceTone = (selected) => (selected ? 'border-primary bg-primary-bg' : 'border-border-input bg-surface');
 
 function DeskChoice({
-  type, outcomeQuery, selected, onSelect, detail,
+  type, outcomeQuery, selected, onSelect, detail, radio = false,
 }) {
   const loading = outcomeQuery.isPending;
   const blocking = outcomeQuery.data?.blocking ?? null;
@@ -378,10 +378,15 @@ function DeskChoice({
         disabled={loading || Boolean(blocking) || Boolean(previewError)}
         onClick={() => onSelect(type.code)}
         aria-pressed={selected}
-        className={cn(deskChoice, deskChoiceTone(selected), !blocking && !previewError && 'grow')}
+        className={cn(deskChoice, deskChoiceTone(selected), !blocking && !previewError && 'grow', radio && 'min-h-14 grid-cols-[24px_minmax(0,1fr)] items-center gap-x-3 px-3.5')}
       >
-        <strong className="text-md">{type.nameTh || type.nameEn}</strong>
-        {loading ? <Skeleton width={64} height={14} /> : <span className="text-xs text-text-muted">{detail}</span>}
+        {radio ? (
+          <span aria-hidden="true" className={cn('row-span-2 grid size-6 place-items-center rounded-full border-2 border-solid text-surface', selected ? 'border-primary bg-primary' : 'border-border-muted bg-surface')}>
+            {selected ? <Icon name="check" size={14} /> : null}
+          </span>
+        ) : null}
+        <strong className={radio ? 'text-lg' : 'text-md'}>{type.nameTh || type.nameEn}</strong>
+        {loading ? <Skeleton width={64} height={14} /> : <span className={cn('text-text-muted', radio ? 'text-sm' : 'text-xs')}>{detail}</span>}
       </button>
       {!loading && blocking ? <LeaveRulePanel desk outcome={blocking} tone="blocking" /> : null}
       {!loading && previewError ? <PreviewErrorNotice message={previewError} /> : null}
@@ -1601,6 +1606,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
     const showRarePhone = rareOpen ?? rareSelectedPhone;
     const phoneChoice = (type, detail) => (
       <DeskChoice
+        radio
         key={type.code}
         type={type}
         outcomeQuery={eligibilityByCode.get(type.code) ?? { isPending: true }}

@@ -161,7 +161,24 @@ export function LeaveSurfacePage({ user, currentEmployee, showToast }) {
               </Button>
             )}
           />
-          {visibleTabs.length > 1 ? tabs : null}
+          {visibleTabs.length > 1 ? (
+            <div role="tablist" aria-label="การลา" className="-mx-4 -mt-4 flex border-0 border-b border-solid border-border bg-surface px-2">
+              {visibleTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  id={`${TAB_ID_PREFIX}-tab-${tab.id}`}
+                  aria-selected={activeTab === tab.id}
+                  aria-controls={`${TAB_ID_PREFIX}-panel-${tab.id}`}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-11 flex-1 cursor-pointer appearance-none whitespace-nowrap border-0 border-b-[3px] border-solid bg-transparent px-1 font-[inherit] text-phone-md font-semibold ${activeTab === tab.id ? 'border-primary text-primary' : 'border-transparent text-text-muted'}`}
+                >
+                  {resolveTabLabel(tab, user)}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </>
       ) : deskMine ? (
         <>

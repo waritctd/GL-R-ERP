@@ -133,7 +133,7 @@ export function ProfileRequestsPage({ profileRequests, onReview, showToast }) {
                 {kv('วันที่', formatShortDate(request.requestedAt))}
                 <span className="mt-1 grid grid-cols-2 gap-2">
                   <Button type="button" variant="danger" className="min-h-12" onClick={() => reject(request.id)}>ปฏิเสธ</Button>
-                  <Button type="button" variant="success" className="min-h-12" onClick={() => approve(request.id)}>อนุมัติ</Button>
+                  <Button type="button" variant="secondary" className="min-h-12 !border-success !text-success-dark" onClick={() => approve(request.id)}>อนุมัติ</Button>
                 </span>
               </PhoneCard>
             ))}

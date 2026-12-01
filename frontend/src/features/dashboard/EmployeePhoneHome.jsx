@@ -5,7 +5,7 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { buttonVariants } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PHONE_BTN, PILL_TONE, PhoneCallout, PhonePill, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
-import { PhoneActionBar, PhoneHeader, PhoneLargeTitle } from '../../components/layout/PhoneShell.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { cn } from '../../utils/cn.js';
 import { addDaysIso, bangkokTodayIso, formatBangkokTime } from '../../utils/format.js';
 import { canSubmitOwnLeave } from '../leave/leaveSurfaceTabs.js';
@@ -42,7 +42,10 @@ export function EmployeePhoneHome({ title, subtitle, rows, today, user, taxAllow
   return (
     <PhoneStack>
       <PhoneHeader hidden />
-      <PhoneLargeTitle title={title} subtitle={subtitle} />
+      <header className="grid bg-surface px-4 pt-3 pb-1 mobile:-mt-[var(--deal-scroll-pad-y)] mobile:-mr-[var(--deal-scroll-pad-x)] mobile:-ml-[var(--deal-scroll-pad-left)]">
+        <p className="m-0 mb-2 text-md leading-[1.5] text-text-muted">{subtitle}</p>
+        <h1 className="m-0 text-3xl font-bold leading-[1.4]">{title}</h1>
+      </header>
 
       <PhoneSection title="วันนี้">
         <Link to="/attendance" className="flex items-center gap-3 rounded-md border border-solid border-border bg-surface px-4 py-3.5 text-text no-underline">
