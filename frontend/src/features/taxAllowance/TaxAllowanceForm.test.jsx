@@ -39,3 +39,13 @@ describe('TaxAllowanceForm — read-only', () => {
   });
 });
 
+describe('TaxAllowanceForm — desktop layout', () => {
+  it('keeps every section mounted beside the section list, with filing still gated', () => {
+    renderForm({ desktop: true });
+    expect(screen.getByRole('navigation', { name: 'หัวข้อในแบบ' })).not.toBeNull();
+    expect(document.getElementById('ta-taxpayer-id')).not.toBeNull();
+    expect(document.getElementById('ta-lifeInsuranceAllowance')).not.toBeNull();
+    expect(document.getElementById('ta-lorYor01-otherDonationNote')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'ยื่นแบบแจ้ง' }).disabled).toBe(true);
+  });
+});

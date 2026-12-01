@@ -9,6 +9,7 @@ import { FormField } from '../../components/common/FormField.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { TaxAllowanceForm } from './TaxAllowanceForm.jsx';
 import { buildAllowanceSubmitBody, defaultAllowanceValues, SIGNED_FORM_EVIDENCE_KEY, UNCATEGORIZED_EVIDENCE_KEY } from './taxAllowanceSchema.js';
 import { selectCurrentDeclaration, selectResumableDeclaration, taxAllowanceStatusInfo } from './taxAllowanceStatus.js';
@@ -54,6 +55,7 @@ const STATUS_EXPLANATIONS = {
 
 export function TaxAllowancePage({ user, showToast }) {
   const queryClient = useQueryClient();
+  const isDesktop = useIsDesktop();
   const [searchParams, setSearchParams] = useSearchParams();
   const currentYear = new Date().getFullYear();
   // Past years are viewable but never editable: submitting always targets the year in the body, and there is no
@@ -499,8 +501,10 @@ export function TaxAllowancePage({ user, showToast }) {
       {/* No `title` here: it would repeat the PageHeader above, and TaxAllowanceForm's own
           HUB/SECTION/REVIEW heading would repeat it a third time. The Panel stays: the form
           still earns a bordered card. */}
-      <Panel>
+      {/* Desktop's columns are their own cards, so the outer one drops away by CSS only (never remount the form). */}
+      <Panel className="min-[1041px]:border-0 min-[1041px]:bg-transparent min-[1041px]:p-0">
         <TaxAllowanceForm
+          desktop={isDesktop}
           caps={caps}
           defaultValues={defaultValues}
           readOnly={!editing}
