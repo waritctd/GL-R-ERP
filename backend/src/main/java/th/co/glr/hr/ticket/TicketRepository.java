@@ -2001,7 +2001,7 @@ public class TicketRepository {
         }
     }
 
-    /** The ยืนยันรับมัดจำ receipt accounting may still correct, with its notice's total (null without a notice). */
+    /** The ยืนยันรับมัดจำ receipt accounting may still correct, with its notice's total. */
     public record EditableDepositReceipt(long receiptId, BigDecimal amount, BigDecimal noticeTotal) {}
 
     /** The deal's latest typed ยืนยันรับมัดจำ receipt, empty once any remaining-balance invoice has been issued. */
@@ -2010,7 +2010,8 @@ public class TicketRepository {
             SELECT r.receipt_id, r.amount, d.total_payable
               FROM sales.payment_receipt r
               LEFT JOIN sales.deposit_notice d ON d.deposit_notice_id = r.deposit_notice_id
-             WHERE r.ticket_id = :t AND r.kind = 'DEPOSIT' AND r.source = 'MANUAL' AND r.note LIKE 'ยืนยันรับมัดจำ%'
+             WHERE r.ticket_id = :t AND r.kind = 'DEPOSIT' AND r.source = 'MANUAL'
+               AND r.deposit_notice_id IS NOT NULL AND r.note LIKE 'ยืนยันรับมัดจำ%'
                AND NOT EXISTS (SELECT 1 FROM sales.remaining_invoice ri WHERE ri.ticket_id = :t AND ri.status <> 'DRAFT')
              ORDER BY r.receipt_id DESC LIMIT 1
             """, Map.of("t", ticketId), (rs, n) -> new EditableDepositReceipt(rs.getLong(1), rs.getBigDecimal(2),

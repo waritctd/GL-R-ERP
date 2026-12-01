@@ -9782,7 +9782,7 @@ function mockDepositConfirmNote(received, noticeTotal) {
 function mockEditableDepositReceipt(ticketId) {
   if (mockRemainingInvoices.some((r) => r.ticketId === ticketId && r.status !== 'DRAFT')) return null;
   return (db.paymentReceipts ?? [])
-    .filter((r) => r.ticketId === ticketId && r.kind === 'DEPOSIT' && r.source === 'MANUAL' && (r.note ?? '').startsWith('ยืนยันรับมัดจำ'))
+    .filter((r) => r.ticketId === ticketId && r.kind === 'DEPOSIT' && r.source === 'MANUAL' && r.depositNoticeId != null && (r.note ?? '').startsWith('ยืนยันรับมัดจำ'))
     .sort((a, b) => b.receiptId - a.receiptId)[0] ?? null;
 }
 
@@ -10028,7 +10028,7 @@ function mockFinanceAvailableActions(user, ticket) {
     // RECORD_INVOICE is not a ticket action: FinanceDealService appends it when actor is account AND the deal is
     // CLOSED_PAID AND no live SALE commission exists (the write itself is the existing POST
     // /api/commissions/from-deal).
-    .concat(user.role === 'account' && mockEditableDepositReceipt(ticket.id)
+    .concat(user.role === 'account' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockEditableDepositReceipt(ticket.id)
       ? [{ action: 'EDIT_DEPOSIT_AMOUNT', label: 'แก้ยอดรับมัดจำ', targetStage: null, requiredFields: [] }]
       : [])
     .concat(user.role === 'account' && ticket.salesStage === 'CLOSED_PAID' && !hasRecordedCommission(ticket)

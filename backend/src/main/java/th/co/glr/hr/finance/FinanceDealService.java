@@ -262,7 +262,7 @@ public class FinanceDealService {
             .toList());
         // Recording the invoice goes through CommissionService#createFromDeal, which is account-only and needs
         // CLOSED_PAID with no active commission -- so never offered to ceo.
-        if ("account".equals(actor.role()) && ticketService.depositAmountEditable(ticketId)) {
+        if ("account".equals(actor.role()) && ticketService.depositAmountEditable(ticketId, s)) {
             actions.add(new FinanceDealDto.Action("EDIT_DEPOSIT_AMOUNT", "แก้ยอดรับมัดจำ", null, List.of()));
         }
         if ("account".equals(actor.role()) && DealStage.CLOSED_PAID.equals(s.salesStage())

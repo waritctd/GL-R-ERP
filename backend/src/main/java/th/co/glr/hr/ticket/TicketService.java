@@ -1339,9 +1339,10 @@ public class TicketService {
     /** What {@link #editDepositAmount} changed, for the caller's audit row. */
     public record DepositAmountEdit(long receiptId, BigDecimal before, BigDecimal after) {}
 
-    /** True while the deal's ยืนยันรับมัดจำ receipt may still be corrected (see {@link #editDepositAmount}). */
-    public boolean depositAmountEditable(long ticketId) {
-        return tickets.editableDepositReceipt(ticketId).isPresent();
+    /** True while account may still correct the deal's ยืนยันรับมัดจำ receipt: the gates {@link #editDepositAmount} checks. */
+    public boolean depositAmountEditable(long ticketId, TicketSummaryDto s) {
+        return DealLifecycle.ACTIVE.equals(s.lifecycle()) && tickets.isInAccountScope(ticketId)
+            && tickets.editableDepositReceipt(ticketId).isPresent();
     }
 
     /**
@@ -1368,6 +1369,7 @@ public class TicketService {
         if (delta.signum() == 0) {
             return new DepositAmountEdit(receipt.receiptId(), receipt.amount(), amount);
         }
+        boolean wasFullyPaid = PaymentTrack.FULLY_PAID.equals(s.paymentStatus());
         BigDecimal payable = payableAmount(ticket);
         BigDecimal newPaid = nullToZero(tickets.sumPaid(ticketId)).add(delta);
         if (delta.signum() > 0 && newPaid.subtract(payable).compareTo(DEPOSIT_RECEIVED_TOLERANCE) >= 0) {
@@ -1386,6 +1388,10 @@ public class TicketService {
             RelatedDocumentType.PAYMENT_RECEIPT, receipt.receiptId());
         // Forward only: a raise may complete the deal; a cut never moves the payment status back (Ploy 12-01).
         reconcilePaymentStatus(ticketId, actor, true);
+        TicketSummaryDto after = requireTicket(ticketId).summary();
+        if (!wasFullyPaid && PaymentTrack.FULLY_PAID.equals(after.paymentStatus())) {
+            notifyRepOfFullyPaid(after, payable, actor);
+        }
         return new DepositAmountEdit(receipt.receiptId(), receipt.amount(), amount);
     }
 
