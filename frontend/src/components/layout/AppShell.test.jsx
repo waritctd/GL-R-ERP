@@ -429,4 +429,19 @@ describe('AppShell desktop top bar', () => {
     fireEvent.keyDown(search, { key: 'Enter' });
     expect((await screen.findByTestId('pathname')).textContent).toBe('/commissions');
   });
+
+  // Production builds are locked: a locked role gets the staff bar, and its released pages stay under เพิ่มเติม.
+  it('gives a locked import user the staff bar and keeps the released pages', async () => {
+    stubDesktop();
+    vi.stubEnv('VITE_SELF_SERVICE_ONLY', 'true');
+    vi.resetModules();
+    const { AppShell: LockedShell } = await import('./AppShell.jsx');
+    render(shellTree(LockedShell, person({ role: 'import' }), ['/']));
+
+    expect(barLabels()).toEqual(['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']);
+    fireEvent.click(screen.getByRole('button', { name: 'เพิ่มเติม' }));
+    expect(hrefsIn(topNav()).slice(4)).toEqual(['/pricing-requests', '/fulfilment']);
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
 });
