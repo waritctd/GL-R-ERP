@@ -37,6 +37,19 @@ class SessionLifetimeIntegrationTest extends AbstractRealSessionIntegrationTest 
         assertThat(stored(browser)).isNotNull();
     }
 
+    /** Logging out is now the ONLY way a session ends, so it has to keep working. */
+    @Test
+    void loggingOut_stillEndsTheSession_andTheOldCookieIsDead() throws Exception {
+        Browser browser = signIn(employee("IT", "IT-ไอที"));
+        assertThat(browser.get(ME).statusCode()).isEqualTo(200);
+        assertThat(stored(browser)).as("a stored row to delete (else 'gone' proves nothing)").isNotNull();
+
+        assertThat(browser.post("/api/auth/logout").statusCode()).isBetween(200, 299);
+
+        assertThat(stored(browser)).isNull();
+        assertThat(browser.get(ME).statusCode()).isEqualTo(401);
+    }
+
     // ── 2. every request re-checks the account ───────────────────────────────────────────────
 
     @Test
@@ -46,6 +59,9 @@ class SessionLifetimeIntegrationTest extends AbstractRealSessionIntegrationTest 
         Browser phone = signIn(account);
         assertThat(laptop.get(HR_ONLY).statusCode()).isEqualTo(200);
         assertThat(phone.get(ME).statusCode()).isEqualTo(200);
+
+        assertThat(stored(laptop)).as("laptop row").isNotNull();
+        assertThat(stored(phone)).as("phone row").isNotNull();
 
         setActive(account, false);
 
