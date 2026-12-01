@@ -98,8 +98,8 @@ image that is only on the server cannot be rolled back to from the registry.
 
 ### 4. Deploy the backend (on the server)
 
-Do it outside working hours: **restarting the backend logs everyone out**, because sessions live in
-the backend's memory.
+Sign-ins survive a restart (sessions live in `hr.spring_session`), but requests during the ~1 minute
+restart fail, so prefer a quiet hour.
 
 ```bash
 cd ~/glr/ops/onprem
@@ -150,7 +150,7 @@ The backend reads `.env` only when its container is created:
 
 ```bash
 nano .env
-docker compose up -d backend          # recreates the backend; logs everyone out
+docker compose up -d backend          # recreates the backend; sign-ins survive
 ```
 
 - Type secrets with `read -rs` rather than pasting them into an editor. A paste can carry an

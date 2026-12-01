@@ -6,10 +6,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import org.jspecify.annotations.NonNull;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -25,10 +27,17 @@ public class SessionSecurityFilter extends OncePerRequestFilter {
 
     private final SessionAccountResolver accounts;
     private final ViewAsService viewAs;
+    private final int signedInSeconds;
 
-    public SessionSecurityFilter(SessionAccountResolver accounts, ViewAsService viewAs) {
+    public SessionSecurityFilter(SessionAccountResolver accounts, ViewAsService viewAs,
+                                 @Value("${app.session.signed-in-timeout}") Duration signedInTimeout) {
         this.accounts = accounts;
         this.viewAs = viewAs;
+        // Zero is "already expired"; a negative interval survives Spring Session's logout delete.
+        if (signedInTimeout.toSeconds() <= 0) {
+            throw new IllegalStateException("app.session.signed-in-timeout must be positive, was " + signedInTimeout);
+        }
+        this.signedInSeconds = Math.toIntExact(signedInTimeout.toSeconds());
     }
 
     @Override
@@ -50,8 +59,19 @@ public class SessionSecurityFilter extends OncePerRequestFilter {
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             }
             filterChain.doFilter(request, response);
+            extendIfSignedIn(request);
         } finally {
             SecurityContextHolder.clearContext();
+        }
+    }
+
+    /** A new session gets server.servlet.session.timeout (short, for anonymous hits); once it carries a principal —
+     * signed in during this request or before — it gets the signed-in lifetime. */
+    private void extendIfSignedIn(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        if (session != null && session.getAttribute(SessionContext.SESSION_USER_KEY) != null
+            && session.getMaxInactiveInterval() != signedInSeconds) {
+            session.setMaxInactiveInterval(signedInSeconds);
         }
     }
 
@@ -94,7 +114,8 @@ public class SessionSecurityFilter extends OncePerRequestFilter {
         Optional<UserPrincipal> target = accounts.current(stored.id());
         // The owner gate is re-checked live: losing it (code changed, deactivated) ends the view too.
         if (target.isEmpty() || !viewAs.mayViewAs(real.id())) {
-            // The SPA's parallel requests all see the dead view; only the first closes it in the audit.
+            // The SPA's parallel requests all see the dead view (each on its own copy of the session, so this mutex
+            // does not span them); recordStopQuietly writes the audit row only while the view is still open.
             synchronized (org.springframework.web.util.WebUtils.getSessionMutex(session)) {
                 if (session.getAttribute(SessionContext.VIEW_AS_USER_KEY) != null) {
                     viewAs.recordStopQuietly(real, stored);

@@ -85,7 +85,7 @@ public class ViewAsService {
      */
     public void recordStopQuietly(UserPrincipal real, UserPrincipal target) {
         try {
-            auditService.record(real, "VIEW_AS_STOP", "employee", target.id(), null, details(target));
+            auditService.recordViewAsStopIfOpen(real, target.id(), details(target));
         } catch (RuntimeException e) {
             LoggerFactory.getLogger(ViewAsService.class)
                 .warn("Could not record VIEW_AS_STOP for employee {}", real.id(), e);

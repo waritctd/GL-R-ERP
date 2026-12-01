@@ -10,16 +10,13 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
-import org.apache.catalina.Context;
-import org.apache.catalina.Manager;
-import org.apache.catalina.session.ManagerBase;
-import org.apache.catalina.session.StandardSession;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.boot.tomcat.TomcatWebServer;
-import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.context.ApplicationContext;
+import org.springframework.session.jdbc.JdbcIndexedSessionRepository;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -53,7 +50,7 @@ abstract class AbstractRealSessionIntegrationTest {
     PasswordEncoder passwordEncoder;
 
     @Autowired
-    ServletWebServerApplicationContext server;
+    ApplicationContext context;
 
     // ── a signed-in browser ──────────────────────────────────────────────────────────────────
 
@@ -80,6 +77,12 @@ abstract class AbstractRealSessionIntegrationTest {
 
         HttpResponse<String> get(String path) throws Exception {
             return http.send(request(path).GET().build(), BodyHandlers.ofString(StandardCharsets.UTF_8));
+        }
+
+        /** The same cookies sent to another server (a restarted backend on its own port). */
+        HttpResponse<String> getFrom(String url) throws Exception {
+            HttpRequest.Builder builder = request("/").uri(URI.create(url));
+            return http.send(builder.GET().build(), BodyHandlers.ofString(StandardCharsets.UTF_8));
         }
 
         /** An unsafe method, so it carries the double-submit CSRF pair CsrfCookieFilter demands. */
@@ -175,47 +178,67 @@ abstract class AbstractRealSessionIntegrationTest {
             Map.of("active", active, "id", account.id()));
     }
 
-    // ── the container's own session store ────────────────────────────────────────────────────
+    // ── the STORED session: hr.spring_session, the table a restart cannot empty ───────────────
 
-    private Manager sessionManager() {
-        TomcatWebServer tomcat = (TomcatWebServer) server.getWebServer();
-        Context context = (Context) tomcat.getTomcat().getHost().findChildren()[0];
-        return context.getManager();
+    /** The row behind a session. */
+    record StoredSession(String sessionId, int maxInactiveInterval, long lastAccessTime) {}
+
+    private static final String STORED_SQL = """
+        SELECT session_id, max_inactive_interval, last_access_time
+        FROM hr.spring_session WHERE session_id = :id
+        """;
+
+    /** Spring Session base64-encodes the session id in the cookie. */
+    private Map<String, Object> idParams(Browser browser) {
+        String id = new String(Base64.getDecoder().decode(browser.sessionId()), StandardCharsets.UTF_8);
+        return Map.of("id", id);
     }
 
-    /** The live session behind this browser's cookie, or {@code null} once it has been ended. */
-    StandardSession stored(Browser browser) throws Exception {
-        return (StandardSession) sessionManager().findSession(browser.sessionId());
+    /** The stored session behind this browser's cookie, or {@code null} once it has been ended. */
+    StoredSession stored(Browser browser) {
+        var rows = jdbc.query(STORED_SQL, idParams(browser), (rs, i) -> new StoredSession(
+            rs.getString("session_id").trim(), rs.getInt("max_inactive_interval"),
+            rs.getLong("last_access_time")));
+        return rows.isEmpty() ? null : rows.get(0);
     }
 
     /**
-     * Makes the stored session look as if its last request was {@code idle} ago — exactly what a
-     * browser left alone produces. {@code StandardSession#setCreationTime} is the container's own
-     * public setter for the three timestamps its idle check reads (creation, last access, this
-     * access); it exists for session persistence and replication.
+     * Makes the stored session look as if its last request was {@code idle} ago — exactly what a browser left
+     * alone produces: last_access_time moved back and expiry_time recomputed the way Spring Session computes it
+     * (left alone for a never-interval).
      *
-     * <p>Re-applied until it sticks: the browser gets its response before the request thread has
-     * finished, and Tomcat's {@code endAccess()} then stamps {@code thisAccessedTime = now}. On a
-     * slow runner that stamp can land AFTER the ageing and silently undo it, so the next request
-     * sees an idle time of zero (seen as "expected 401 but was 200" on CI, never locally). The
-     * loop watches the timestamp it set and sets it again when a late {@code endAccess} moved it.
+     * <p>Re-applied until it sticks: the request that signed in may still be writing its own save when we get the
+     * response, and a late save would stamp last_access_time = now over the ageing.
      */
     void ageSession(Browser browser, Duration idle) throws Exception {
-        StandardSession session = stored(browser);
-        assertThat(session).as("the session to age").isNotNull();
+        assertThat(stored(browser)).as("the session to age").isNotNull();
         long past = System.currentTimeMillis() - idle.toMillis();
         for (int attempt = 0; attempt < 100; attempt++) {
-            session.setCreationTime(past);
+            Map<String, Object> params = new java.util.HashMap<>(idParams(browser));
+            params.put("past", past);
+            jdbc.update("""
+                UPDATE hr.spring_session SET last_access_time = :past,
+                    expiry_time = CASE WHEN max_inactive_interval < 0 THEN expiry_time
+                                       ELSE :past + max_inactive_interval * 1000::bigint END
+                WHERE session_id = :id
+                """, params);
             Thread.sleep(20);
-            if (session.getThisAccessedTimeInternal() == past && session.getLastAccessedTimeInternal() == past) {
+            StoredSession row = stored(browser);
+            if (row == null || row.lastAccessTime() == past) {
                 return;
             }
         }
         throw new AssertionError("the session's access time kept being reset by an in-flight request");
     }
 
-    /** Tomcat's background pass that throws expired sessions away, run now instead of on its timer. */
+    /** The store's own cleanup of expired rows, run now instead of on its cron. The real bean, not a copy of its
+     * SQL: if the application has no JDBC session repository there is nothing to sweep and nothing keeps a
+     * session, so this fails. */
     void runExpirySweep() {
-        ((ManagerBase) sessionManager()).processExpires();
+        JdbcIndexedSessionRepository repository =
+            context.getBeanProvider(JdbcIndexedSessionRepository.class).getIfAvailable();
+        assertThat(repository).as("a JdbcIndexedSessionRepository bean (sessions stored in hr.spring_session)")
+            .isNotNull();
+        repository.cleanUpExpiredSessions();
     }
 }

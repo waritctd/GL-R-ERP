@@ -111,4 +111,32 @@ class ViewAsIntegrationTest extends AbstractRealSessionIntegrationTest {
             Map.of("id", hrTarget.id()), String.class)).isEqualTo(nameBefore);
     }
 
+
+    /** The SPA fires parallel requests. Each one has its own copy of the session (Spring Session), so each sees the
+     * dead view; the audit must still close it exactly once. */
+    @Test
+    void targetDeactivatedMidView_underParallelRequests_closesTheViewInTheAuditExactlyOnce() throws Exception {
+        Browser browser = viewing(plainTarget);
+        setActive(plainTarget, false);
+
+        int requests = 12;
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(requests);
+        var go = new java.util.concurrent.CountDownLatch(1);
+        List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+        for (int i = 0; i < requests; i++) {
+            results.add(pool.submit(() -> {
+                go.await();
+                return browser.get(ME).statusCode();
+            }));
+        }
+        go.countDown();
+        for (var result : results) {
+            assertThat(result.get()).isEqualTo(200);
+        }
+        pool.shutdown();
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM hr.audit_log WHERE action = 'VIEW_AS_STOP' AND entity_id = :id",
+            Map.of("id", plainTarget.id()), Long.class)).as("one stop row, not one per request").isEqualTo(1L);
+    }
+
 }
