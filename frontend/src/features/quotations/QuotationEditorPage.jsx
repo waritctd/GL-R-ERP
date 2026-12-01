@@ -3319,8 +3319,8 @@ export function QuotationEditorPage({ user, showToast }) {
         </Panel>
       ) : (
         // `contents` below 1041px: the panels stay direct children of PageStack there.
-        <div className="contents min-[1041px]:grid min-[1041px]:grid-cols-[minmax(0,1fr)_340px] min-[1041px]:items-start min-[1041px]:gap-[18px]">
-          <div className={cn('contents min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:grid-cols-1 min-[1041px]:gap-[18px]', deskEdit && DESK_FORM_COLUMN)}>
+        <div className="contents desktop:grid desktop:grid-cols-[minmax(0,1fr)_340px] desktop:items-start desktop:gap-[18px]">
+          <div className={cn('contents desktop:grid desktop:min-w-0 desktop:grid-cols-1 desktop:gap-[18px]', deskEdit && DESK_FORM_COLUMN)}>
           {/* "ข้อมูลที่ยังไม่ครบ": first in the form so it is read before ส่งขออนุมัติ (in the header).
               Hidden on a pristine /quotations/new (see showValidationSummary); shown at once on an
               existing draft. */}
@@ -3657,7 +3657,7 @@ export function QuotationEditorPage({ user, showToast }) {
           </div>
 
           {/* <main> is the scroll box (the top bar sits outside it), so top-0 is enough. */}
-          <div className="contents min-[1041px]:sticky min-[1041px]:top-0 min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:grid-cols-1 min-[1041px]:gap-[18px]">
+          <div className="contents desktop:sticky desktop:top-0 desktop:grid desktop:min-w-0 desktop:grid-cols-1 desktop:gap-[18px]">
           {deskEdit ? (
             <DeskPanel title="ยอดรวม" meta={quotation && !dirty ? null : 'ยอดโดยประมาณ (ยังไม่บันทึก)'}>
               <DeskDl rows={[

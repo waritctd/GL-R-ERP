@@ -49,7 +49,7 @@ export function TaxAllowanceSummaryPanel({ summary }) {
           {[['ค่าลดหย่อนที่ประกาศ', declared], ['หลักฐานที่แนบ', evidence], ['หมดอายุ', expires]].map(([label, value], i) => (
             <div key={label} className={cn('flex min-w-0 flex-col gap-0.5 px-5 py-3.5', i > 0 && 'border-0 border-l border-solid border-border-subtle')}>
               <small className="text-xs text-text-muted">{label}</small>
-              <b className={cn('text-[length:22px] leading-[1.2] tabular-nums', i === 2 && statusKey === 'EXPIRED' && 'text-danger')}>{value}</b>
+              <b className={cn('text-xl leading-[1.2] tabular-nums', i === 2 && statusKey === 'EXPIRED' && 'text-danger')}>{value}</b>
             </div>
           ))}
         </div>

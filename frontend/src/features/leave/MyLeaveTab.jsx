@@ -438,7 +438,7 @@ export function MyLeaveTab({ user, currentEmployee, showToast, statsSlot, report
             {' '}· อนุมัติแล้ว <b className="text-text">{totals.approved}</b> ({formatDays(totals.approvedDays)})
           </>
         ), statsSlot) : null}
-        <div className="grid grid-cols-[250px_minmax(0,1fr)_280px] items-start gap-[18px] min-[1280px]:grid-cols-[270px_minmax(0,1fr)_320px]">
+        <div className="grid grid-cols-[250px_minmax(0,1fr)_280px] items-start gap-[18px] desktop-wide:grid-cols-[270px_minmax(0,1fr)_320px]">
           <div className={deskStack}>
             <DeskQuota
               year={balancesYear}

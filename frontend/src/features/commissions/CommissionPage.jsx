@@ -862,7 +862,7 @@ function AccountCreateFromDeal({
       <Panel flush title="บันทึกใบกำกับภาษี / สร้างคำขอค่าคอมจากงาน">
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)] nav-drawer:grid-cols-[minmax(0,1fr)]">
           {/* Left half: which deal this invoice belongs to. */}
-          <div className="grid min-w-0 content-start gap-3 bg-surface-muted p-[18px] mobile:p-4 min-[1041px]:border-r min-[1041px]:border-border nav-drawer:border-b nav-drawer:border-border">
+          <div className="grid min-w-0 content-start gap-3 bg-surface-muted p-[18px] mobile:p-4 desktop:border-r desktop:border-border nav-drawer:border-b nav-drawer:border-border">
             <h3 className="m-0 text-md font-extrabold text-text">งานที่จะบันทึกใบกำกับ</h3>
             <div className="grid gap-2">
               <label htmlFor="commission-ticket-lookup" className="text-sm font-bold">

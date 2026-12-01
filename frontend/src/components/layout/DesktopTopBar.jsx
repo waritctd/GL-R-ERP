@@ -16,7 +16,7 @@ const TicketCreateModal = lazy(() => import('../../features/tickets/TicketCreate
   .then((module) => ({ default: module.TicketCreateModal })));
 
 const TAB = 'flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-0 border-b-2 border-solid border-transparent bg-transparent px-3 text-md font-semibold text-text-secondary no-underline';
-const PANEL = 'absolute z-[49] rounded-md border border-solid border-border bg-surface p-3 shadow-[0_12px_32px_rgba(15,23,42,0.14)]';
+const PANEL = 'absolute z-[49] rounded-md border border-solid border-border bg-surface p-3 shadow-menu';
 export const MENU_LINK = 'flex min-h-[38px] w-full items-center gap-2.5 whitespace-nowrap rounded-md border-0 bg-transparent px-2.5 text-left text-md font-semibold text-text-secondary no-underline hover:bg-surface-hover';
 export const MENU_HEADING = 'px-2.5 pb-1 pt-1.5 text-2xs font-bold tracking-[0.04em] text-text-muted';
 

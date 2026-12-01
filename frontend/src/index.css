@@ -96,6 +96,20 @@
   }
 }
 
+/* ≥1041px — the desktop layouts: the complement of `nav-drawer`. Mirrors useIsMobile.js's DESKTOP_QUERY exactly.
+ * Min-width and disjoint from every max-width band above, so its place in this list does not matter. */
+@custom-variant desktop {
+  @media (min-width: 1041px) {
+    @slot;
+  }
+}
+/* ≥1280px — the desktop boards' own width, where three-column desktop pages get their full side rails. */
+@custom-variant desktop-wide {
+  @media (min-width: 1280px) {
+    @slot;
+  }
+}
+
 @theme static {
   /* Typography */
   --font-family: 'Sarabun', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -107,6 +121,8 @@
   --text-sm: 13px;
   --text-md: 14px;
   --text-lg: 16px;
+  --text-lg-plus: 18px;
+  --text-xl-minus: 20px;
   --text-xl: 22px;
   --text-2xl: 26px;
   --text-3xl: 28px;
@@ -138,6 +154,8 @@
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.03);
   --shadow-md: 0 18px 44px rgba(2, 6, 23, 0.28);
   --shadow-lg: 0 24px 70px rgba(2, 6, 23, 0.24);
+  /* Topbar menus and popovers on the desktop top bar. */
+  --shadow-menu: 0 12px 32px rgba(15, 23, 42, 0.14);
   --shadow-lg-heavy: 0 24px 70px rgba(2, 6, 23, 0.28);
   /* Item 4a fix (WCAG 1.4.11/2.4.11, 2026-07-31): the previous `rgba(99, 102, 241, 0.13)` composites to
    * rgb(235,235,253) on a white surface -- 1.18:1, nowhere near the 3:1 non-text-contrast floor. */

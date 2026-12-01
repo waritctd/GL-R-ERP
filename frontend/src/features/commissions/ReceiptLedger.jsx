@@ -227,7 +227,7 @@ export function DeskReceiptLedger({ records, loading, summary }) {
                           </>
                         ) : '—'}
                       </td>
-                      <td className={cn(cell, !manual && 'min-[1200px]:whitespace-nowrap')}>
+                      <td className={cn(cell, !manual && 'desktop-wide:whitespace-nowrap')}>
                         <Button
                           type="button"
                           variant="text"

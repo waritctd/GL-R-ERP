@@ -548,7 +548,7 @@ export function TaxAllowancePage({ user, showToast }) {
           HUB/SECTION/REVIEW heading would repeat it a third time. The Panel stays: the form
           still earns a bordered card. */}
       {/* Desktop's columns are their own cards, so the outer one drops away by CSS only (never remount the form). */}
-      <Panel className="min-[1041px]:border-0 min-[1041px]:bg-transparent min-[1041px]:p-0">
+      <Panel className="desktop:border-0 desktop:bg-transparent desktop:p-0">
         <TaxAllowanceForm
           desktop={isDesktop}
           caps={caps}

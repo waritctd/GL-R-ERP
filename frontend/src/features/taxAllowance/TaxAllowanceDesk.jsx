@@ -451,7 +451,7 @@ export function TaxAllowanceDesk({
   };
 
   return (
-    <div data-ta-desk className={cn(deskCols, '[&_.text-sm]:leading-[1.45] [&_.text-xs]:leading-[1.45] grid-cols-[220px_minmax(0,1fr)_280px] min-[1260px]:grid-cols-[270px_minmax(0,1fr)_320px]')}>
+    <div data-ta-desk className={cn(deskCols, '[&_.text-sm]:leading-[1.45] [&_.text-xs]:leading-[1.45] grid-cols-[220px_minmax(0,1fr)_280px] desktop-wide:grid-cols-[270px_minmax(0,1fr)_320px]')}>
       <nav aria-label="หัวข้อในแบบ" className={cn(NAV_RAIL, 'grid gap-0.5 rounded-md border border-solid border-border bg-surface p-2')}>
         {navItems.map((item) => {
           const active = activeSection === item.key;

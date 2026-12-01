@@ -332,7 +332,7 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
     <section
       data-testid="quotation-document-chain"
       aria-labelledby="quotation-chain-title"
-      className="rounded-md border border-border bg-surface p-5 mobile:px-3.5 mobile:py-2.5 min-[1041px]:pt-4 min-[1041px]:pb-3.5"
+      className="rounded-md border border-border bg-surface p-5 mobile:px-3.5 mobile:py-2.5 desktop:pt-4 desktop:pb-3.5"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
         <h2 id="quotation-chain-title" className="m-0 text-lg mobile:text-sm mobile:font-extrabold">เอกสารต่อจากใบเสนอราคานี้</h2>
@@ -342,7 +342,7 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
       </div>
       <ol
         aria-label="เอกสารต่อจากใบเสนอราคานี้"
-        className="m-0 mt-3.5 grid list-none grid-cols-4 p-0 mobile:mt-2 mobile:grid-cols-1 mobile:gap-y-1 min-[1041px]:grid-cols-1"
+        className="m-0 mt-3.5 grid list-none grid-cols-4 p-0 mobile:mt-2 mobile:grid-cols-1 mobile:gap-y-1 desktop:grid-cols-1"
       >
         {steps.map((step, index) => {
           const action = step.action ? actions[step.action] : null;

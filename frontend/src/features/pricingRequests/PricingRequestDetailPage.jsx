@@ -97,7 +97,7 @@ import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 
 // Desktop only: gives a common Panel the board's header (no rule under the heading) without swapping the component,
 // so nothing inside it remounts at the breakpoint.
-const DESK_PANEL = 'min-[1041px]:overflow-visible min-[1041px]:[&>div:first-child]:min-h-0 min-[1041px]:[&>div:first-child]:items-baseline min-[1041px]:[&>div:first-child]:border-b-0 min-[1041px]:[&>div:first-child]:pt-4';
+const DESK_PANEL = 'desktop:overflow-visible desktop:[&>div:first-child]:min-h-0 desktop:[&>div:first-child]:items-baseline desktop:[&>div:first-child]:border-b-0 desktop:[&>div:first-child]:pt-4';
 const DESK_TAG_TONE = { success: 'ok', warning: 'warn', info: 'now', primary: 'now', danger: 'bad' };
 const DESK_BUTTON = 'min-h-[38px] w-full justify-center text-sm';
 
@@ -3269,7 +3269,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
   ) : null;
 
   return (
-    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px] min-[1041px]:text-md min-[1041px]:leading-[1.45]">
+    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px] desktop:text-md desktop:leading-[1.45]">
       {isDesktop ? (
         <>
           <div className="[&_nav>span+span>span:last-child]:font-mono [&_nav>span+span>span:last-child]:text-xs">
@@ -3320,8 +3320,8 @@ export function PricingRequestDetailPage({ user, showToast }) {
       {/* `contents` below desktop: phones keep one stack in DOM order. */}
       {/* The CEO's editable pricing table does not fit beside a rail at 1280px (its last columns get clipped), so for it
           สถานะ and ภาพรวม sit side by side above a full-width workspace. */}
-      <div className={cn('contents min-[1041px]:grid min-[1041px]:items-start min-[1041px]:gap-[18px]', !ceoNewForm && 'min-[1041px]:grid-cols-[minmax(0,1fr)_340px]')}>
-      <div className={cn('contents min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:gap-[18px]', ceoNewForm ? 'min-[1041px]:grid-cols-2 min-[1041px]:items-start' : 'min-[1041px]:col-start-2 min-[1041px]:row-start-1 min-[1041px]:content-start')}>
+      <div className={cn('contents desktop:grid desktop:items-start desktop:gap-[18px]', !ceoNewForm && 'desktop:grid-cols-[minmax(0,1fr)_340px]')}>
+      <div className={cn('contents desktop:grid desktop:min-w-0 desktop:gap-[18px]', ceoNewForm ? 'desktop:grid-cols-2 desktop:items-start' : 'desktop:col-start-2 desktop:row-start-1 desktop:content-start')}>
       {isDesktop ? (
         <>
           <DeskPanel
@@ -3400,12 +3400,12 @@ export function PricingRequestDetailPage({ user, showToast }) {
       ) : null}
       </div>
 
-      <div className={cn('contents min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:grid-cols-2 min-[1041px]:items-start min-[1041px]:gap-[18px] min-[1041px]:*:col-span-2 min-[1041px]:*:min-w-0', !ceoNewForm && 'min-[1041px]:col-start-1 min-[1041px]:row-start-1')}>
+      <div className={cn('contents desktop:grid desktop:min-w-0 desktop:grid-cols-2 desktop:items-start desktop:gap-[18px] desktop:*:col-span-2 desktop:*:min-w-0', !ceoNewForm && 'desktop:col-start-1 desktop:row-start-1')}>
       {importModel ? <ImportPricingWorkspace model={importModel} /> : null}
       {importModel ? null : ceoNewForm ? <CeoPricingWorkspace model={ceoModel} /> : (
       <Panel
         flush
-        className={cn(DESK_PANEL, 'min-[1041px]:[&>div:first-child]:pb-3')}
+        className={cn(DESK_PANEL, 'desktop:[&>div:first-child]:pb-3')}
         title="รายการสินค้าและราคาตั้งต้น"
         actions={(isDesktop || (ceoWorkspace && currentDecision && decisionEditable)) ? (
           <>
@@ -3441,7 +3441,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
             {renderCeoNoteAndError()}
           </div>
         ) : null}
-        <div className="flex flex-col gap-2 p-4 min-[1041px]:px-0 min-[1041px]:py-0 min-[1041px]:[&>:not([data-desk-table])]:mx-5 min-[1041px]:[&>:not([data-desk-table]):last-child]:mb-4">
+        <div className="flex flex-col gap-2 p-4 desktop:px-0 desktop:py-0 desktop:[&>:not([data-desk-table])]:mx-5 desktop:[&>:not([data-desk-table]):last-child]:mb-4">
           {/* The blocking condition, stated BEFORE the สร้างร่างอีเมล button is pressed. generateDrafts
               does not refuse the whole batch over one unresolved line: it drafts every factory that
               DOES resolve and skips the rest (see FactoryQuoteService.generateDrafts), so this says
@@ -3626,7 +3626,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
 
       <Panel
         flush
-        className={cn(DESK_PANEL, 'min-[1041px]:order-2 min-[1041px]:[&>div:first-child]:pb-1.5', pairFiles && 'min-[1041px]:col-span-1!')}
+        className={cn(DESK_PANEL, 'desktop:order-2 desktop:[&>div:first-child]:pb-1.5', pairFiles && 'desktop:col-span-1!')}
         title="ไฟล์แนบประกอบคำขอราคา"
         actions={canEditPricingRequestAttachments ? (
           // Left as a <label> wrapping the hidden file input, not <Button>: a <button> cannot open the native file
@@ -3642,10 +3642,10 @@ export function PricingRequestDetailPage({ user, showToast }) {
           </label>
         ) : null}
       >
-        <div className="flex flex-col gap-1 p-4 text-xs text-text-muted min-[1041px]:gap-0 min-[1041px]:p-0">
+        <div className="flex flex-col gap-1 p-4 text-xs text-text-muted desktop:gap-0 desktop:p-0">
           {pricingRequestAttachments.map((attachment) => (
-            <div key={attachment.id} className="flex flex-wrap items-center gap-2 min-[1041px]:border-0 min-[1041px]:border-t min-[1041px]:border-solid min-[1041px]:border-border-subtle min-[1041px]:px-5 min-[1041px]:py-3 min-[1041px]:first:border-t-0">
-              <a className="text-info underline min-[1041px]:w-full min-[1041px]:text-md min-[1041px]:font-bold min-[1041px]:text-link min-[1041px]:no-underline" href={api.pricingRequests.attachmentUrl(attachment.id)} target="_blank" rel="noreferrer">
+            <div key={attachment.id} className="flex flex-wrap items-center gap-2 desktop:border-0 desktop:border-t desktop:border-solid desktop:border-border-subtle desktop:px-5 desktop:py-3 desktop:first:border-t-0">
+              <a className="text-info underline desktop:w-full desktop:text-md desktop:font-bold desktop:text-link desktop:no-underline" href={api.pricingRequests.attachmentUrl(attachment.id)} target="_blank" rel="noreferrer">
                 {attachment.fileName}
               </a>
               {isDesktop && attachment.fileSize != null ? <span>{formatFileSize(attachment.fileSize)}</span> : null}
@@ -3674,7 +3674,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
               ) : null}
             </div>
           ))}
-          {pricingRequestAttachments.length === 0 ? <span className="min-[1041px]:px-5 min-[1041px]:pb-[18px]">ยังไม่มีไฟล์แนบ</span> : null}
+          {pricingRequestAttachments.length === 0 ? <span className="desktop:px-5 desktop:pb-[18px]">ยังไม่มีไฟล์แนบ</span> : null}
         </div>
       </Panel>
 
@@ -3716,7 +3716,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       {canViewCustomerQuotation(user, summary) && !isImport(user) ? (
         <Panel
           flush
-          className={cn(DESK_PANEL, 'min-[1041px]:order-1 min-[1041px]:[&>div:first-child]:pb-1.5', pairFiles && 'min-[1041px]:col-span-1!')}
+          className={cn(DESK_PANEL, 'desktop:order-1 desktop:[&>div:first-child]:pb-1.5', pairFiles && 'desktop:col-span-1!')}
           title="ใบเสนอราคาลูกค้า"
           actions={dealQuotationForPr && isDesktop ? null : dealQuotationForPr ? (
             (() => {
@@ -3747,7 +3747,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
               ))}
             </dl>
           ) : null}
-          <div className="flex flex-col gap-3 p-4 min-[1041px]:px-5 min-[1041px]:pb-[18px] min-[1041px]:pt-1.5 min-[1041px]:empty:hidden">
+          <div className="flex flex-col gap-3 p-4 desktop:px-5 desktop:pb-[18px] desktop:pt-1.5 desktop:empty:hidden">
             {/* The NEW engine's quotation for this request, shown in THIS SAME panel: one pricing
                 request carries one "ใบเสนอราคาลูกค้า" concept to a viewer regardless of engine, and
                 the two chains cannot both be live, so two panels would make a rep hunt for the
@@ -4120,7 +4120,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
           customer accepted. The actions are server-gated to the ticket owner; this only stops
           rendering controls Import could never use. */}
       {summary.status === 'QUOTATION_ACCEPTED' && !isImport(user) ? (
-        <Panel flush className={cn(DESK_PANEL, 'min-[1041px]:order-4')} title="ยืนยันคำสั่งซื้อและออกใบแจ้งยอดเงินรับมัดจำ">
+        <Panel flush className={cn(DESK_PANEL, 'desktop:order-4')} title="ยืนยันคำสั่งซื้อและออกใบแจ้งยอดเงินรับมัดจำ">
           <div className="flex flex-col gap-3 p-4">
             {canConfirmOrder(user, summary) ? (
               <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3">

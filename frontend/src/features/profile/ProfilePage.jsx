@@ -136,11 +136,11 @@ export function ProfilePage({ user, employee, profileRequests, onCreateRequest, 
           <div className={deskStack}>
             <DeskPanel aria-label="พนักงาน" className="[&_dt]:leading-[1.45]">
               <div className="flex items-center gap-3.5 px-5 py-[18px]">
-                <span aria-hidden="true" className="grid h-14 w-14 flex-none place-items-center rounded-pill bg-primary-bg text-[length:20px] font-bold text-primary">
+                <span aria-hidden="true" className="grid h-14 w-14 flex-none place-items-center rounded-pill bg-primary-bg text-xl-minus font-bold text-primary">
                   {employee?.initials || initialsFromName(employee?.nameTh)}
                 </span>
                 <div className="min-w-0 [overflow-wrap:anywhere]">
-                  <h2 className="m-0 text-[length:18px] font-bold leading-[1.45]">{employee?.nameTh}</h2>
+                  <h2 className="m-0 text-lg-plus font-bold leading-[1.45]">{employee?.nameTh}</h2>
                   <small className="block text-xs text-text-muted">{employee?.nameEn} · <span className="font-mono">{employee?.code}</span></small>
                 </div>
               </div>
