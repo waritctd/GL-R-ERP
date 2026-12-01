@@ -1,5 +1,9 @@
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../../api/index.js';
+import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
+import { bangkokTodayIso } from '../../utils/format.js';
 
 export function moneySum(items, pick) {
   return items.reduce((sum, item) => sum + (Number(pick(item)) || 0), 0);
@@ -110,5 +114,52 @@ export function WorklistTotal({ total }) {
       <span data-testid="worklist-total" aria-hidden="true">{total}</span>
       <span className="sr-only">รวม {total} รายการ</span>
     </span>
+  );
+}
+
+// Desktop employee home: one bordered strip of Figures, and a main column with a right rail.
+export const STAT_STRIP = 'm-0 grid grid-cols-4 rounded-md border border-border bg-surface [&>div]:content-start [&>div]:border-l [&>div]:border-border-subtle [&>div]:px-5 [&>div]:py-3.5 [&>div:first-child]:border-l-0';
+export const HOME_COLUMNS = 'grid grid-cols-[minmax(0,1fr)_340px] items-start gap-[18px]';
+// TaxAllowanceActionRow is a wide row elsewhere; the rail stacks it.
+export const RAIL_ACTION = 'empty:hidden [&>button]:flex-col [&>button]:items-start';
+
+/** Same window as the rail's UpcomingHolidays, so both share one cached read. */
+export function holidayWindow() {
+  return { from: bangkokTodayIso(), to: bangkokTodayIso(new Date(Date.now() + 90 * 86400000)) };
+}
+
+export function NextHolidayFigure() {
+  const { from, to } = holidayWindow();
+  const query = useQuery({
+    queryKey: queryKeys.leaveCalendarContext(from, to),
+    queryFn: () => api.leave.calendarContext({ from, to }).then((response) => response.calendarContext),
+  });
+  const next = [...(query.data?.holidays ?? [])].sort((a, b) => a.holidayDate.localeCompare(b.holidayDate))[0];
+  const value = next
+    ? new Intl.DateTimeFormat('th-TH', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Bangkok' })
+      .format(new Date(`${next.holidayDate}T00:00:00+07:00`))
+    : '-';
+  const caption = next?.nameTh ?? (query.data ? 'ไม่มีวันหยุดใน 90 วันข้างหน้า' : '');
+  // Some official holiday names run to four lines; two keeps the strip level.
+  return <Figure label="วันหยุดถัดไป" value={value} caption={<span className="line-clamp-2" title={caption}>{caption}</span>} />;
+}
+
+/** Vacation and personal leave only: summing every type gives a meaningless total. */
+export function LeaveBalanceFigure({ employeeId }) {
+  const year = Number(bangkokTodayIso().slice(0, 4));
+  const query = useQuery({
+    queryKey: queryKeys.leaveBalances(employeeId, year),
+    queryFn: () => api.leave.balances({ employeeId, year }).then((response) => response.balances || []),
+    enabled: !!employeeId,
+  });
+  const remaining = (code) => query.data?.find((balance) => balance.leaveTypeCode === code)?.remainingDays;
+  const vacation = remaining('VACATION');
+  const personal = remaining('PERSONAL');
+  return (
+    <Figure
+      label="วันลาคงเหลือ"
+      value={vacation == null ? '-' : `${Number(vacation)} วัน`}
+      caption={personal == null ? 'ลาพักร้อน' : `ลาพักร้อน · ลากิจเหลือ ${Number(personal)} วัน`}
+    />
   );
 }
