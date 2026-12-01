@@ -255,4 +255,20 @@ describe('ImportDealPage', () => {
       expect(legacyButtons()).toHaveLength(0);
     });
   });
+
+  // Desktop only (jsdom has no matchMedia, so every test above renders the phone layout).
+  it('desktop: the IR table footer issues the single draft through the card\'s own confirm', async () => {
+    window.matchMedia = (query) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} });
+    try {
+      api.importDeals.get.mockResolvedValue({
+        deal: dealFixture({ importRequests: [irRow({ status: 'DRAFT', docNumber: null, importStep: null })] }),
+      });
+      renderPage({ role: 'ceo' });
+      fireEvent.click(await screen.findByRole('button', { name: 'ออกเลขใบขอซื้อ' }));
+      expect(await screen.findByRole('dialog')).toBeTruthy();
+      expect(api.storedImportRequests.issue).not.toHaveBeenCalled();
+    } finally {
+      delete window.matchMedia;
+    }
+  });
 });

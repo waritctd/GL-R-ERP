@@ -230,7 +230,8 @@ function FactoryTable({ rows, canWrite, canIssue, cardProps }) {
               <span className="min-w-0 flex-1 text-sm text-text-muted">
                 {[
                   'ออกเลขแล้วย้อนกลับไม่ได้',
-                  `ร่าง v${draft.version} ของ ${draft.factoryName}${draft.leadTimeMinDays != null && draft.leadTimeMaxDays != null ? ` ระยะนำเข้า ${draft.leadTimeMinDays}–${draft.leadTimeMaxDays} วัน` : ''}${arrivalWindow(draft) ? ` คาดถึง ${arrivalWindow(draft)}` : ''}`,
+                  // one draft's version and lead time must not read as covering several
+                  drafts.length === 1 ? `ร่าง v${draft.version} ของ ${draft.factoryName}${draft.leadTimeMinDays != null && draft.leadTimeMaxDays != null ? ` ระยะนำเข้า ${draft.leadTimeMinDays}–${draft.leadTimeMaxDays} วัน` : ''}${arrivalWindow(draft) ? ` คาดถึง ${arrivalWindow(draft)}` : ''}` : `ร่าง ${drafts.length} โรงงาน`,
                 ].join(' · ')}
               </span>
               {footIssue ? (

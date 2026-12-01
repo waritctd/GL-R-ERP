@@ -132,12 +132,12 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
       data-step-key={step.key}
       data-state={step.state}
       aria-current={step.state === 'current' ? 'step' : undefined}
-      className="relative grid min-w-0 grid-cols-1 content-start gap-y-1.5 pr-5 mobile:grid-cols-[1.25rem_minmax(0,1fr)_auto] mobile:items-center mobile:gap-x-2.5 mobile:gap-y-0 mobile:pr-0 min-[1041px]:grid-cols-[1.5rem_minmax(0,1fr)] min-[1041px]:items-start min-[1041px]:gap-x-2.5 min-[1041px]:pr-0 min-[1041px]:pb-3"
+      className="relative grid min-w-0 grid-cols-1 content-start gap-y-1.5 pr-5 mobile:grid-cols-[1.25rem_minmax(0,1fr)_auto] mobile:items-center mobile:gap-x-2.5 mobile:gap-y-0 mobile:pr-0"
     >
       {!last ? (
         <>
-          <span aria-hidden="true" className={cn('absolute left-8 right-2 top-3 h-0.5 mobile:hidden min-[1041px]:hidden', railDone ? 'bg-success' : 'bg-border')} />
-          <span aria-hidden="true" className={cn('absolute -bottom-1.5 left-[9px] top-1/2 hidden w-0.5 mobile:block min-[1041px]:bottom-0 min-[1041px]:left-[11px] min-[1041px]:top-6 min-[1041px]:block', railDone ? 'bg-success' : 'bg-border')} />
+          <span aria-hidden="true" className={cn('absolute left-8 right-2 top-3 h-0.5 mobile:hidden', railDone ? 'bg-success' : 'bg-border')} />
+          <span aria-hidden="true" className={cn('absolute -bottom-1.5 left-[9px] top-1/2 hidden w-0.5 mobile:block', railDone ? 'bg-success' : 'bg-border')} />
         </>
       ) : null}
       <Marker state={step.state} n={index + 1} />
