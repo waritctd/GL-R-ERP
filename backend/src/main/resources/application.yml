@@ -56,7 +56,8 @@ app:
     # SessionSecurityFilter re-checks every signed-in session against the employee row on each
     # request, so deactivating someone takes effect at once.
     # Sessions live in hr.spring_session, so they survive a backend restart.
-    # The way back needs no code: set APP_SESSION_TIMEOUT=30m on the host.
+    # The way back: set APP_SESSION_TIMEOUT=30m on the host and restart. Sessions stored under the
+    # longer interval are held to the new one on their next request (SessionSecurityFilter).
     signed-in-timeout: ${APP_SESSION_TIMEOUT:3650d}
   digest:
     weekly:

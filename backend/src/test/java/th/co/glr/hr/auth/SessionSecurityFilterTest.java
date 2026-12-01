@@ -23,7 +23,7 @@ class SessionSecurityFilterTest {
 
     private final SessionAccountResolver accounts = mock(SessionAccountResolver.class);
     private final ViewAsService viewAs = mock(ViewAsService.class);
-    private final SessionSecurityFilter filter = new SessionSecurityFilter(accounts, viewAs, "3650d");
+    private final SessionSecurityFilter filter = new SessionSecurityFilter(accounts, viewAs, "3650d", mock(org.springframework.beans.factory.ObjectProvider.class));
 
     @AfterEach
     void clearContext() {

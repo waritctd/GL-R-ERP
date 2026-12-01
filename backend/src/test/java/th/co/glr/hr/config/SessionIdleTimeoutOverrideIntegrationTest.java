@@ -18,19 +18,22 @@ import org.springframework.test.context.ActiveProfiles;
 class SessionIdleTimeoutOverrideIntegrationTest extends AbstractRealSessionIntegrationTest {
 
     @Test
-    void withAnIdleLimitConfigured_aSessionInsideItKeepsWorking() throws Exception {
+    void withAnIdleLimitConfigured_aSessionInsideItKeepsWorking_andIsCutDownToTheLimit() throws Exception {
         Browser browser = signIn(employee("IT", "IT-ไอที"));
+        storedUnderTheOldDefault(browser);
 
         ageSession(browser, Duration.ofMinutes(10));
         runExpirySweep();
 
         assertThat(browser.get(ME).statusCode()).isEqualTo(200);
+        assertThat(stored(browser).maxInactiveInterval()).isEqualTo((int) Duration.ofMinutes(30).toSeconds());
     }
 
     @Test
     void withAnIdleLimitConfigured_aSessionIdlePastItIsRefused() throws Exception {
         Browser browser = signIn(employee("IT", "IT-ไอที"));
         assertThat(browser.get(ME).statusCode()).isEqualTo(200);
+        storedUnderTheOldDefault(browser);
 
         ageSession(browser, Duration.ofMinutes(31));
 
@@ -38,4 +41,11 @@ class SessionIdleTimeoutOverrideIntegrationTest extends AbstractRealSessionInteg
         assertThat(stored(browser)).isNull();
     }
 
+    /** Lowering APP_SESSION_TIMEOUT must reach sessions signed in before it: their rows still carry the old
+     * "never" interval, so Spring Session alone would keep honouring it. */
+    private void storedUnderTheOldDefault(Browser browser) {
+        int stored = jdbc.update("UPDATE hr.spring_session SET max_inactive_interval = :interval WHERE session_id = :id",
+            java.util.Map.of("interval", (int) Duration.ofDays(3650).toSeconds(), "id", stored(browser).sessionId()));
+        assertThat(stored).isEqualTo(1);
+    }
 }

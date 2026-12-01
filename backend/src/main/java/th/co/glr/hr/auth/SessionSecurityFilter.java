@@ -7,17 +7,21 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import org.jspecify.annotations.NonNull;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.convert.DurationStyle;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
+import org.springframework.session.Session;
+import org.springframework.session.SessionRepository;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -30,9 +34,12 @@ public class SessionSecurityFilter extends OncePerRequestFilter {
     private final SessionAccountResolver accounts;
     private final ViewAsService viewAs;
     private final int signedInSeconds;
+    private final ObjectProvider<SessionRepository<? extends Session>> sessionRepository;
 
     public SessionSecurityFilter(SessionAccountResolver accounts, ViewAsService viewAs,
-                                 @Value("${app.session.signed-in-timeout}") String signedInTimeoutValue) {
+                                 @Value("${app.session.signed-in-timeout}") String signedInTimeoutValue,
+                                 ObjectProvider<SessionRepository<? extends Session>> sessionRepository) {
+        this.sessionRepository = sessionRepository;
         // A bare number means seconds, as it did for server.servlet.session.timeout (not @Value's milliseconds).
         Duration signedInTimeout = DurationStyle.detectAndParse(signedInTimeoutValue, ChronoUnit.SECONDS);
         this.accounts = accounts;
@@ -51,6 +58,7 @@ public class SessionSecurityFilter extends OncePerRequestFilter {
         @NonNull FilterChain filterChain
     ) throws ServletException, IOException {
         try {
+            enforceConfiguredLimit(request);
             UserPrincipal user = currentPrincipal(request);
             if (user != null) {
                 user = viewAsTarget(request, user);
@@ -66,6 +74,27 @@ public class SessionSecurityFilter extends OncePerRequestFilter {
             extendIfSignedIn(request);
         } finally {
             SecurityContextHolder.clearContext();
+        }
+    }
+
+    /**
+     * A session stored under a LONGER interval than the one configured now (APP_SESSION_TIMEOUT lowered) is held
+     * to the configured one: ended if it sat idle past it, else cut down to it. The stored copy is read because the
+     * session in hand already carries this request as its last access.
+     */
+    private void enforceConfiguredLimit(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        if (session == null || session.getMaxInactiveInterval() <= signedInSeconds) {
+            return;
+        }
+        SessionRepository<? extends Session> repository = sessionRepository.getIfAvailable();
+        Session stored = repository == null ? null : repository.findById(session.getId());
+        Instant lastAccessed = stored != null ? stored.getLastAccessedTime()
+            : Instant.ofEpochMilli(session.getLastAccessedTime());
+        if (Instant.now().isAfter(lastAccessed.plusSeconds(signedInSeconds))) {
+            session.invalidate();
+        } else {
+            session.setMaxInactiveInterval(signedInSeconds);
         }
     }
 
