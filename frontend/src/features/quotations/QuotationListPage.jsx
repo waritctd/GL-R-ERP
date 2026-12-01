@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ROLE_PERMISSIONS } from '../../api/index.js';
@@ -11,6 +11,8 @@ import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { DealPickSheet } from '../tickets/delivery/DealPickSheet.jsx';
 import { TicketCreateModal } from '../tickets/TicketCreateModal.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { downloadBlob } from '../../utils/download.js';
 import { ApprovalBasisPill } from './ApprovalBasisPill.jsx';
 import { cn } from '../../utils/cn.js';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
@@ -19,11 +21,13 @@ import {
   canApproveDealQuotation, canCreateDealQuotationStandalone, DEAL_QUOTATION_AMOUNT_OPTIONS,
   DEAL_QUOTATION_EMAIL_OPTIONS, DEAL_QUOTATION_PERIOD_OPTIONS, DEAL_QUOTATION_STATUS_TABS, dealQuotationListSeesAll, dealQuotationRepOptions,
   dealQuotationPeriodStart, dealQuotationStatusLabel, dealQuotationStatusTab, defaultDealQuotationStatusTab,
-  filterDealQuotationRows, isDealQuotationReadOnlyViewer,
+  filterDealQuotationRows, isDealQuotationReadOnlyViewer, canEditDealQuotation, canReviseDealQuotation,
 } from './quotationMeta.js';
 import { readQuotationListView, writeQuotationListView } from './quotationPrefs.js';
 import { chainListMark } from '../documentChain/documentChainText.js';
-import { DealDocumentList, DocViewerContext, QuotationDocuments, canSeeDealDocumentLists } from './DealDocumentLists.jsx';
+import {
+  DealDocumentList, DocCardSkeleton, DocViewerContext, QuotationDocuments, ReadOnlyBanner, canSeeDealDocumentLists, depositNoticeListQuery,
+} from './DealDocumentLists.jsx';
 
 /**
  * The row's document chain mark (the list endpoint's per-row `chainStage`, DocumentChainService#listStages — set only
@@ -43,58 +47,17 @@ function ChainMark({ stage }) {
   );
 }
 
-// DataTable's `gridClassName` becomes the desktop `<tr>`'s own class; the shared
-// `.table-head`/`.data-row` rules in styles.css set `display:grid` with no
-// `grid-template-columns`. A Tailwind arbitrary-value utility supplies it without a page-specific
-// CSS class (CLAUDE.md: "Do not add new page-specific CSS files"): เลขที่ / ลูกค้า·โครงการ /
-// พนักงานขาย / ยอดรวม / สถานะ / วันที่อนุมัติ / เอกสารต่อจากใบเสนอราคานี้ (free text, wraps, no floor), seven columns weighted by how much text they carry.
-//
-// ── Column floors: FIXED, identical in every row ──────────────────────────────────────────────
-// `minmax(0, …)` lets the grid shrink a column BELOW its own text, and the cells are
-// `white-space: nowrap` with `overflow: clip` (styles.css's `.data-row > td`), so the loss appears
-// as SILENTLY truncated content: at a 721px viewport `QT-2026-0005-2` rendered `QT-2026-000…`, and
-// the `-N` suffix is the ONLY thing distinguishing a revision from the document it replaces.
-//
-// The floors are FIXED lengths, never `min-content`: the head row and each data row are SEPARATE
-// grid containers, so `min-content` sizes every row from ITS OWN content and the columns stagger
-// row to row (same fix as QuotationDocumentView.jsx's ITEM_GRID).
-//
-// Sized from each column's widest realistic value in the live cell typography, rounded up. Money
-// and dates are sized against the FALLBACK font, not Sarabun: Sarabun arrives from Google Fonts
-// with `display=swap`, and on the on-prem deployment (if fonts.googleapis.com is unreachable)
-// `system-ui` renders permanently, ~14% wider.
-//
-//   เลขที่   6.875rem/110px  `QT-2026-9999-99` = 108.4px in the monospace stack (a system stack, so
-//                            no swap risk). Cannot wrap: breaking a document number mid-token would
-//                            be worse than truncating.
-//   ยอดรวม  8.25rem/132px   `฿99,999,999.99` = 114px in Sarabun but 130.5px in the fallback. The
-//                            same floor QuotationDocumentView.jsx uses for เป็นเงิน, deliberately:
-//                            a grand total is at least as large as any line total on it.
-//   สถานะ   4.75rem/76px    the widest badge label, อนุมัติแล้ว, plus the badge's own padding.
-//   วันที่   6.5rem/104px    ALL TWELVE months measured: `เม.ย.` is the widest (four glyph
-//                            clusters) at 100.13px in the fallback; `พ.ค.` 96.74 and `ต.ค.` 96.16
-//                            have under 2px to spare. Never size a Thai date column from one
-//                            sample month. The cell renders a bare string, so it truncates rather
-//                            than wraps (see the note on พนักงานขาย below for why it is NOT wrapped
-//                            in a <span>).
-//   พนักงานขาย —            NO floor, deliberately. It wraps, and the longest real surname
-//                            (`วงศ์ประเสริฐ`, 82.5px) exceeds any floor this budget can afford, so
-//                            a floor could never prevent a mid-word break. Both free-text columns
-//                            share what the four floored columns leave, by their `fr` weights.
-//
-// ลูกค้า / โครงการ and พนักงานขาย keep `minmax(0, …)`: they are the two columns of free text, both
-// wrap, and so they are the two that can give up width without losing anything.
-//
-// ⚠️ This string must stay ONE unbroken literal. Splitting it across a `+` concatenation leaves
-// Tailwind's scanner unable to see the arbitrary value, so the rule is never emitted,
-// `grid-template-columns` goes unset, and the row collapses to a single implicit track. Lint, the
-// unit suite and `npm run build` ALL stay green; only reading `dist/assets/*.css` shows it. The
-// guard test asserts this file's own source text for that reason.
-//
-// ⚠️ At a browser root font-size above about 18.6px the floors (30rem total) exceed the 559px the
-// row has at a 721px viewport. The wrapping <section> is `overflow-x-auto`, so that degrades to a
-// horizontal scrollbar rather than losing anything.
-const LIST_TABLE_GRID = 'grid-cols-[minmax(6.875rem,1fr)_minmax(0,2.2fr)_minmax(0,1.3fr)_minmax(8.25rem,1.1fr)_minmax(4.75rem,1fr)_minmax(6.5rem,1fr)_minmax(0,1.6fr)]';
+// DataTable's `gridClassName` becomes the desktop `<tr>`'s own class (the shared `.table-head`/`.data-row` rules set
+// `display:grid` with no template). Each string must stay ONE unbroken literal: Tailwind's scanner cannot see an
+// arbitrary value split across a `+`, so the rule would never be emitted and the row would collapse to one track.
+// Floors are FIXED lengths (never `min-content`: the head row and each data row are separate grid containers, so
+// content-sized floors stagger from row to row) sized from the widest realistic value in the live typography, and the
+// fallback font (system-ui renders ~14% wider than Sarabun): เลขที่ fits `QT-2026-9999-99` (cannot wrap), ยอดรวม fits
+// `฿99,999,999.99`, สถานะ fits อนุมัติแล้ว. Customer / project and the document column are free text and wrap.
+// Board QD1: เลขที่ / ลูกค้า·โครงการ / ยอดรวม / สถานะ / เอกสารต่อจากใบเสนอราคานี้ / actions. The roles that read other people's
+// quotations (managers, CEO, account, import) get a พนักงานขาย column in front of ยอดรวม.
+const LIST_TABLE_GRID = 'grid-cols-[minmax(7rem,.9fr)_minmax(0,1.9fr)_minmax(8.25rem,.9fr)_minmax(5.5rem,.7fr)_minmax(6.5rem,.7fr)_minmax(0,2fr)_minmax(13rem,1.3fr)]';
+const LIST_TABLE_GRID_REP = 'grid-cols-[minmax(7rem,.9fr)_minmax(0,1.9fr)_minmax(0,1.1fr)_minmax(8.25rem,.9fr)_minmax(5.5rem,.7fr)_minmax(6.5rem,.7fr)_minmax(0,2fr)_minmax(13rem,1.3fr)]';
 
 // The tab set is DEAL_QUOTATION_STATUS_TABS (quotationMeta.js). ร่าง and ถูกแทนที่ are deliberately
 // NOT tabs: a plain untouched draft is the rep's own working copy and a superseded document is
@@ -177,6 +140,18 @@ function ApprovedDate({ row, className }) {
       {label ?? '—'}
     </span>
   );
+}
+
+/** The phone card's date line (boards Q01, Q04): the approval, else when it was sent for approval, else the last edit. */
+export function quotationDateLine(row) {
+  const approved = approvedDateLabel(row.approvedAt);
+  if (approved) return `อนุมัติ ${approved}`;
+  if (row.docStatus === 'PENDING_APPROVAL') {
+    const sent = approvedDateLabel(row.submittedAt ?? row.updatedAt);
+    return sent ? `ส่งขออนุมัติ ${sent}` : null;
+  }
+  const edited = approvedDateLabel(row.updatedAt);
+  return edited ? `แก้ไขล่าสุด ${edited}` : null;
 }
 
 /** The flat view (the default): every quotation its own row, highest number first, so a later revision
@@ -318,7 +293,7 @@ function GroupSummary({ row }) {
   const counts = row.roleCounts ?? {};
   return (
     <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-text-muted mobile:text-xs" data-testid="quotation-group-summary">
-      <span>{`ใบเสนอราคา ${docs} รายการ${row.versionCount > docs ? ` (${row.versionCount} เวอร์ชัน)` : ''}`}</span>
+      <span>{`ใบเสนอราคา ${docs} ฉบับ${row.versionCount > docs ? ` · ฉบับก่อนหน้า ${row.versionCount - docs}` : ''}${(row.bidderCount ?? 0) > 1 ? ` · ผู้ซื้อ ${row.bidderCount} ราย` : ''}`}</span>
       {KNOWN_ROLES.filter((r) => counts[r]).map((r) => <RecipientChip key={r} role={r} count={counts[r]} />)}
       {(row.bidderCount ?? 0) > 1 ? (
         <span>
@@ -411,8 +386,73 @@ function PartyChipLine({ row }) {
   );
 }
 
-// `searchTotals`: whether a search may match the printed totals (see hasDigit).
-const makeColumns = (searchTotals) => [
+/**
+ * What a quotation row offers (boards QD1 / Q01): เปิดดู for who may not write, แก้ไขร่าง on the owner's draft, สร้างฉบับแก้ไข
+ * on an approved one the order has not been confirmed from (the server refuses a revision after that, canReviseDealQuotation),
+ * and ดาวน์โหลด (the PDF). `card` is the phone card (two labelled buttons); otherwise the desktop cell (a button and an icon).
+ */
+function QuotationActions({ row, card = false }) {
+  const { user, showToast } = useContext(DocViewerContext);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const writable = canEditDealQuotation(user, row) && !isDealQuotationReadOnlyViewer(user);
+  const confirmedOrder = Boolean(row.chainStage) && row.chainStage !== 'AWAITING_ORDER';
+  const mode = writable && row.docStatus === 'DRAFT' ? 'draft'
+    : writable && canReviseDealQuotation(user, row, confirmedOrder ? { confirmed: true } : undefined) ? 'revise'
+      : 'view';
+  const grow = card ? 'flex-1' : '';
+  async function revise() {
+    setBusy(true);
+    try {
+      const res = await api.dealQuotations.createRevision(row.id, {});
+      queryClient.invalidateQueries({ queryKey: ['dealQuotations'] });
+      navigate(`/quotations/${res.quotation.id}`);
+    } catch (error) {
+      showToast?.('error', error.message || 'สร้างฉบับแก้ไขไม่สำเร็จ');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function download() {
+    setBusy(true);
+    try {
+      downloadBlob(await api.dealQuotations.downloadPdf(row.id), row.number ?? 'quotation', 'pdf');
+    } catch (error) {
+      showToast?.('error', error.message || 'ดาวน์โหลดไม่สำเร็จ');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const stop = (event) => event.stopPropagation();
+  return (
+    <span className={cn('flex gap-1.5', card ? 'gap-2' : 'flex-wrap justify-end')} data-testid="quotation-row-actions" onClick={stop} role="presentation">
+      {mode === 'revise' ? (
+        <Button variant="secondary" size="sm" className={cn(grow, 'whitespace-nowrap')} disabled={busy} onClick={revise}>
+          <Icon name="pencil" size={14} />สร้างฉบับแก้ไข
+        </Button>
+      ) : (
+        <Link to={`/quotations/${row.id}`} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), grow, 'whitespace-nowrap no-underline')}>
+          <Icon name={mode === 'draft' ? 'pencil' : 'eye'} size={14} />{mode === 'draft' ? 'แก้ไขร่าง' : 'เปิดดู'}
+        </Link>
+      )}
+      {card ? (
+        <Button variant="secondary" size="sm" className={cn(grow, 'whitespace-nowrap')} disabled={busy} onClick={download}>
+          <Icon name="download" size={14} />ดาวน์โหลด
+        </Button>
+      ) : (
+        <Button variant="secondary" size="sm" className="w-8 px-0" disabled={busy} onClick={download} aria-label={`ดาวน์โหลด ${row.number}`} title={`ดาวน์โหลด ${row.number}`}>
+          <Icon name="download" size={14} />
+        </Button>
+      )}
+    </span>
+  );
+}
+
+// `searchTotals`: whether a search may match the printed totals (see hasDigit). `seesRep`: the roles that read other
+// people's quotations get a พนักงานขาย column (a sales rep's own list would only repeat their name). `buyerOf(row)`: "ผู้ซื้อ 1 จาก 2"
+// for a deal with several buyer quotations, else null.
+const makeColumns = (searchTotals, { seesRep = false, buyerOf = () => null } = {}) => [
   {
     key: 'number',
     header: 'เลขที่',
@@ -429,8 +469,8 @@ const makeColumns = (searchTotals) => [
   },
   {
     key: 'customer',
-    header: 'ลูกค้า / ผู้รับใบเสนอราคา',
-    searchAccessor: (row) => (row.isGroup ? `${row.searchText} ${searchTotals ? row.totalsText : ''}` : `${row.customerName ?? ''} ${row.projectName ?? ''}`),
+    header: 'ลูกค้า / โครงการ',
+    searchAccessor: (row) => (row.isGroup ? `${row.searchText} ${searchTotals ? row.totalsText : ''}` : `${row.customerName ?? ''} ${row.projectName ?? ''} ${row.ticketCode ?? ''}`),
     // <span>, NOT <div>, and that is load-bearing rather than a style preference. styles.css
     // clips on the CELL — `.data-row > td` is `white-space: nowrap; text-overflow: ellipsis` — and
     // its wrap escape hatch only reaches `> strong`, `> small` and `> span`. A <div> child
@@ -440,19 +480,23 @@ const makeColumns = (searchTotals) => [
     // `layer(legacy)`), so only the wrapping changes.
     // A grouped row puts the customer and its chips on ONE line (wrapping only when the column is too narrow),
     // with compact badges, so a quotation costs one table line. Desktop only: the phone renders QuotationCard.
-    render: (row) => (row.isGroup ? null : (
-      <span className={cn('flex gap-0.5', row.inGroup ? 'flex-row flex-wrap items-center gap-x-2 [&_.status-badge]:min-h-5 [&_.status-badge]:px-2 [&_.status-badge]:py-0 [&_.status-badge]:text-2xs' : 'flex-col')}>
-        <span className="flex items-center gap-2 text-sm font-bold">
-          {row.inGroup && row.groupContractors > 1 && row.groupIndex && !row.isOlderVersion ? <GroupIndexCircle n={row.groupIndex} /> : null}
-          {row.customerName ?? '-'}
+    render: (row) => {
+      if (row.isGroup) return null;
+      const sub = [row.ticketCode ? `งาน ${row.ticketCode}` : null, row.projectName, buyerOf(row)].filter(Boolean).join(' · ');
+      return (
+        <span className={cn('flex gap-0.5', row.inGroup ? 'flex-row flex-wrap items-center gap-x-2 [&_.status-badge]:min-h-5 [&_.status-badge]:px-2 [&_.status-badge]:py-0 [&_.status-badge]:text-2xs' : 'flex-col')}>
+          <span className="flex items-center gap-2 text-sm font-bold">
+            {row.inGroup && row.groupContractors > 1 && row.groupIndex && !row.isOlderVersion ? <GroupIndexCircle n={row.groupIndex} /> : null}
+            {row.customerName ?? '-'}
+          </span>
+          {row.inGroup
+            ? <PartyChipLine row={row} />
+            : sub ? <span className="text-2xs text-text-muted">{sub}</span> : null}
         </span>
-        {row.inGroup
-          ? <PartyChipLine row={row} />
-          : row.projectName ? <span className="text-2xs text-text-muted">{row.projectName}</span> : null}
-      </span>
-    )),
+      );
+    },
   },
-  {
+  ...(seesRep ? [{
     key: 'salesRepName',
     header: 'พนักงานขาย',
     searchAccessor: (row) => (row.isGroup ? null : row.salesRepName),
@@ -460,7 +504,7 @@ const makeColumns = (searchTotals) => [
     // element, so styles.css's wrap escape hatch has nothing to match and a two-word Thai name is truncated rather
     // than broken across two lines.
     render: (row) => (row.isGroup ? null : <span className="text-xs">{row.salesRepName ?? '-'}</span>),
-  },
+  }] : []),
   {
     key: 'grandTotal',
     header: 'ยอดรวม',
@@ -505,11 +549,12 @@ const makeColumns = (searchTotals) => [
     render: (row) => (row.isGroup ? null : <ApprovedDate row={row} className="text-xs" />),
   },
   { key: 'documents', header: 'เอกสารต่อจากใบเสนอราคานี้', render: (row) => (row.isGroup ? null : <QuotationDocuments row={row} />) },
+  { key: 'actions', header: '', align: 'right', render: (row) => (row.isGroup ? null : <QuotationActions row={row} />) },
 ];
 
 // In the grouped view no column sorts: a sort would tear a deal's rows out from under its header.
 // Every row of a group answers a search with the whole group's text, so a match keeps the group whole.
-const makeGroupedColumns = (searchTotals) => makeColumns(searchTotals).map((column) => ({
+const makeGroupedColumns = (searchTotals, options) => makeColumns(searchTotals, options).map((column) => ({
   ...column,
   sortable: false,
   searchAccessor: (row) => {
@@ -520,61 +565,57 @@ const makeGroupedColumns = (searchTotals) => makeColumns(searchTotals).map((colu
 
 // One group = header row + member rows read as ONE box. Desktop (<tr>): the header gets a tinted 2px top edge,
 // members an inset 4px info rail, the last member a 2px bottom edge. Mobile (<li> cards, gap 10px in
-// .record-card-list): the rows are joined into one box by cancelling that gap with a negative margin and sharing
-// one border colour, and every member is INDENTED behind a vertical connector in the deal's colour, so the
-// cards read as children of the deal header above them. An older version sits one step further in, dimmed.
+// .record-card-list; boards Q01 / Q04): rows are joined into one box split by hairlines by cancelling that gap with a
+// negative margin. The flat list is one box; a group is its own box under a tinted deal header.
+const PHONE_FLAT_BOX = 'mobile:-mt-[10px] mobile:rounded-none mobile:border-0 mobile:border-t mobile:border-border mobile:p-4 mobile:first:mt-0 mobile:first:rounded-t-md mobile:first:border-t-0 mobile:last:rounded-b-md';
 export function quotationRowClassName(row) {
   if (row.isGroup) {
-    return 'py-1.5 bg-info-bg-alt [&>td:first-child]:col-span-full [&>td:not(:first-child)]:hidden border-t-2 border-t-info-border mobile:border-t mobile:border-info-border mobile:rounded-b-none mobile:py-2.5';
+    return 'py-1.5 bg-info-bg-alt [&>td:first-child]:col-span-full [&>td:not(:first-child)]:hidden border-t-2 border-t-info-border mobile:mt-0 mobile:rounded-b-none mobile:border mobile:border-border mobile:bg-surface-subtle mobile:p-4';
   }
   const dim = row.partyStatus === 'NOT_AWARDED' ? 'opacity-60' : row.isOlderVersion ? 'bg-surface-muted text-text-muted' : '';
-  if (!row.inGroup) return dim;
-  return [
+  if (!row.inGroup) return cn(dim, PHONE_FLAT_BOX);
+  return cn(
     dim,
-    'py-1.5 mobile:py-4',
-    'shadow-[inset_4px_0_0_var(--color-info)]',
+    'py-1.5 shadow-[inset_4px_0_0_var(--color-info)]',
     // A page boundary can split a group: the first card on a page drops the pull-up, the last closes its corners.
-    'mobile:-mt-[10px] mobile:first:mt-0 mobile:border-info-border mobile:border-t-0 mobile:shadow-none mobile:last:rounded-b-md',
-    // The connector: a 2px line down the card's left, inside the shared border, with the content indented past it.
-    'mobile:relative mobile:before:absolute mobile:before:top-0 mobile:before:bottom-0 mobile:before:w-0.5 mobile:before:bg-info-border',
-    // …and a short branch from the line into the card at its first text line; the last card's line ends at its branch.
-    'mobile:after:absolute mobile:after:top-6 mobile:after:h-0.5 mobile:after:w-3 mobile:after:bg-info-border',
-    row.isOlderVersion ? 'mobile:pl-12 mobile:before:left-8 mobile:after:left-8' : 'mobile:pl-9 mobile:before:left-4 mobile:after:left-4',
-    row.groupLast ? 'mobile:before:bottom-auto mobile:before:h-6' : '',
-    row.groupFirst ? '' : 'mobile:border-t mobile:[border-top-style:dashed]',
-    row.groupLast ? 'mobile:rounded-t-none mobile:rounded-b-md border-b-2 border-b-info-border mobile:border-b' : 'mobile:rounded-none',
-  ].filter(Boolean).join(' ');
+    'mobile:-mt-[10px] mobile:rounded-none mobile:border-0 mobile:border-x mobile:border-t mobile:border-border mobile:p-4 mobile:shadow-none mobile:first:mt-0',
+    row.groupLast ? 'border-b-2 border-b-info-border mobile:rounded-b-md mobile:border-b' : '',
+  );
 }
 
-function QuotationCard({ row }) {
+function QuotationCard({ row, seesRep = false }) {
   if (row.isGroup) return <GroupRowContent row={row} />;
   const status = dealQuotationStatusLabel(row.docStatus);
+  const sub = [row.ticketCode ? `งาน ${row.ticketCode}` : null, row.projectName].filter(Boolean).join(' · ');
+  const dateLine = [quotationDateLine(row), seesRep ? row.salesRepName : null].filter(Boolean).join(' · ');
   const body = (
     <>
       <div className="flex min-w-0 items-start justify-between gap-3">
-        <Link to={`/quotations/${row.id}`} className="min-w-0 truncate text-xs text-info underline" onClick={(event) => event.stopPropagation()}>
+        <Link to={`/quotations/${row.id}`} className="min-w-0 truncate text-sm font-bold text-text no-underline" onClick={(event) => event.stopPropagation()}>
           <code>{row.number}</code>
         </Link>
-        <span className="flex shrink-0 flex-col items-end gap-1">
+        <span className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
           <ApprovalBasisPill quotation={row} />
           <ChainMark stage={row.chainStage} />
         </span>
       </div>
-      <strong className="min-w-0 truncate text-md leading-snug font-extrabold text-text">
+      <strong className="min-w-0 text-md leading-snug font-extrabold text-text [overflow-wrap:anywhere]">
         {row.customerName ?? '-'}
       </strong>
       {row.inGroup
         ? <PartyChipLine row={row} />
-        : row.projectName ? <span className="min-w-0 truncate text-xs text-text-muted">{row.projectName}</span> : null}
-      <span className="min-w-0 truncate text-xs text-text-muted">
-        {row.salesRepName ?? '-'} · <ApprovedDate row={row} />
+        : sub ? <small className="min-w-0 text-xs text-text-muted [overflow-wrap:anywhere]">{sub}</small> : null}
+      {dateLine ? <small className="min-w-0 text-xs text-text-muted" data-testid="quotation-date-line">{dateLine}</small> : null}
+      <span className="flex items-baseline justify-between gap-3">
+        <span className="text-sm text-text-muted">ยอดรวม</span>
+        <span className="tabular-nums text-md font-extrabold text-text">{formatMoney(row.grandTotal)}</span>
       </span>
-      <span className="tabular-nums text-md font-extrabold text-text">{formatMoney(row.grandTotal)}</span>
-      <QuotationDocuments row={row} heading />
+      <QuotationDocuments row={row} card />
+      <QuotationActions row={row} card />
     </>
   );
-  if (!row.inGroup) return body;
+  if (!row.inGroup) return <div className="flex min-w-0 flex-col gap-2">{body}</div>;
   return (
     <div className="flex min-w-0 gap-3">
       {row.groupContractors > 1 && row.groupIndex && !row.isOlderVersion ? <GroupIndexCircle n={row.groupIndex} /> : null}
@@ -589,9 +630,30 @@ const DOC_TABS = [
   { key: 'remaining', label: 'ใบแจ้งหนี้ส่วนที่เหลือ', phoneLabel: 'ใบแจ้งหนี้ที่เหลือ' },
 ];
 
-/** The ใบเสนอราคา tab: the status tabs, filters and the list, as before. */
+/** "ผู้ซื้อ 1 จาก 2": where a bidder quotation sits among its deal's buyers, for a deal with more than one (board QD1). */
+function buyerPositionOf(rows) {
+  const byTicket = new Map();
+  for (const row of rows) {
+    if (row.ticketId == null || !isBidRow(row)) continue;
+    const key = row.partyId ?? `quotation-${row.id}`;
+    if (!byTicket.has(row.ticketId)) byTicket.set(row.ticketId, new Map());
+    const parties = byTicket.get(row.ticketId);
+    parties.set(key, parties.get(key) === true || row.partyHeadline === true);
+  }
+  return (row) => {
+    const parties = byTicket.get(row.ticketId);
+    if (!parties || parties.size < 2 || !isBidRow(row)) return null;
+    // ยอดหลัก party first, then in the order the server sent them (as the grouped view numbers them)
+    const order = [...parties.entries()].sort((a, b) => Number(b[1]) - Number(a[1])).map(([key]) => key);
+    return `ผู้ซื้อ ${order.indexOf(row.partyId ?? `quotation-${row.id}`) + 1} จาก ${order.length}`;
+  };
+}
+
+/** The ใบเสนอราคา tab: the status tabs, filters and the list. */
 function QuotationsTab({ user }) {
   const [searchParams, setSearchParams] = useSearchParams();
+  const isMobile = useIsMobile();
+  const docViewer = useContext(DocViewerContext);
   // The active tab lives in the URL (`?status=`), not in component state, so a tab is linkable,
   // survives a refresh and a back button, and an approver can paste "the รออนุมัติ queue" to a
   // colleague. An ABSENT param means "this role's default tab"; an unrecognised one falls back to
@@ -626,6 +688,8 @@ function QuotationsTab({ user }) {
   const [amountFilter, setAmountFilter] = useState('');
   const [emailFilter, setEmailFilter] = useState('');
   const [periodFilter, setPeriodFilter] = useState('');
+  // Phone: the extra filters fold behind one button so the page opens on search and the cards (board Q01).
+  const [showFilters, setShowFilters] = useState(false);
   const effectiveRepFilter = seesAll && repOptions.some((option) => option.id === repFilter) ? repFilter : '';
   const effectiveAmountFilter = seesAll ? amountFilter : '';
   const filteredRows = useMemo(
@@ -653,9 +717,10 @@ function QuotationsTab({ user }) {
   // The search text lives here (DataTable's controlled search) so the columns can tell whether it holds a digit.
   const [searchText, setSearchText] = useState('');
   const searchTotals = hasDigit(searchText);
+  const buyerOf = useMemo(() => buyerPositionOf(rows), [rows]);
   const columns = useMemo(
-    () => (grouped ? makeGroupedColumns(searchTotals) : makeColumns(searchTotals)),
-    [grouped, searchTotals],
+    () => (grouped ? makeGroupedColumns(searchTotals, { seesRep: seesAll, buyerOf }) : makeColumns(searchTotals, { seesRep: seesAll, buyerOf })),
+    [grouped, searchTotals, seesAll, buyerOf],
   );
   const tableRows = useMemo(
     () => (grouped
@@ -669,6 +734,13 @@ function QuotationsTab({ user }) {
     () => (grouped ? groupQuotationRows(rows, { collapsed: collapsedVersions }).length : rows.length),
     [grouped, rows, collapsedVersions],
   );
+  // A deal has ONE deposit notice, for one of its quotations: the other quotations' rows name which.
+  const noticeQuotationOf = useMemo(() => {
+    const map = new Map();
+    for (const row of rows) if (row.documents?.depositNotice?.forThisQuotation) map.set(row.ticketId, row.number);
+    return map;
+  }, [rows]);
+  const docViewerWithNotice = useMemo(() => ({ ...docViewer, noticeQuotationOf }), [docViewer, noticeQuotationOf]);
 
   // One request for all five tab counts, scoped server-side exactly like the list itself. Counts are advisory
   // chrome: a failed or in-flight counts call renders the tabs with NO number rather than blocking the list or
@@ -683,14 +755,36 @@ function QuotationsTab({ user }) {
   });
   const counts = countsQuery.data ?? null;
 
+  const viewToggle = (
+    <div className="ml-auto flex flex-col gap-1 mobile:ml-0 mobile:w-full" role="group" aria-label="มุมมองรายการ">
+      <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted mobile:hidden">มุมมอง</span>
+      <div className="inline-flex overflow-hidden rounded border border-border mobile:gap-2 mobile:overflow-visible mobile:border-0">
+        {LIST_VIEW_OPTIONS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={view === option.value}
+            onClick={() => chooseView(option.value)}
+            className={cn(
+              'h-8 mobile:min-h-[44px] mobile:flex-1 mobile:rounded-md mobile:border mobile:border-border cursor-pointer border-l border-border px-3 text-xs font-bold first:border-l-0 mobile:first:border-l focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary mobile:text-sm',
+              view === option.value ? 'bg-primary/10 text-primary mobile:border-primary' : 'bg-surface text-text hover:bg-surface-hover',
+            )}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
   return (
-    <>
+    <DocViewerContext.Provider value={docViewerWithNotice}>
       {/* `role="tablist"` rather than a bare row of buttons: these five ARE tabs over one list, and arrow-key
        * semantics plus aria-selected is what a screen reader needs to say so. The panel they control is the table
-       * below. */}
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3">
+       * below. On a phone the chips sit bare under the document tabs (board Q01) and an empty one is left out. */}
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3 mobile:border-0 mobile:bg-transparent mobile:p-0">
       <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="สถานะใบเสนอราคา">
-        <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted">สถานะ</span>
+        <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted mobile:hidden">สถานะ</span>
         {DEAL_QUOTATION_STATUS_TABS.map((tab) => {
           const active = activeTab.key === tab.key;
           const count = counts?.[tab.countKey];
@@ -701,20 +795,31 @@ function QuotationsTab({ user }) {
               role="tab"
               aria-selected={active}
               aria-controls="quotation-list-panel"
-              className={`inline-flex min-h-8 mobile:min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-bold ${
-                active ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface hover:bg-surface-hover'
-              }`}
+              className={cn(
+                'inline-flex min-h-8 mobile:min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs mobile:text-sm font-bold',
+                active ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface hover:bg-surface-hover',
+                isMobile && !active && tab.key !== 'all' && count === 0 && 'hidden',
+              )}
               onClick={() => selectTab(tab.key)}
             >
               {tab.label}
               {Number.isFinite(count) ? (
-                <span className={`tabular-nums rounded-full px-1.5 text-2xs ${active ? 'bg-primary/15' : 'bg-surface-subtle text-text-muted'}`}>
+                <span className={`tabular-nums rounded-full px-1.5 text-2xs mobile:bg-transparent mobile:px-0 mobile:text-sm ${active ? 'bg-primary/15' : 'bg-surface-subtle text-text-muted mobile:text-inherit'}`}>
                   {count}
                 </span>
               ) : null}
             </button>
           );
         })}
+        <button
+          type="button"
+          aria-expanded={showFilters}
+          onClick={() => setShowFilters((open) => !open)}
+          className="hidden min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-border bg-surface px-3 text-sm font-bold mobile:inline-flex"
+        >
+          ตัวกรอง
+          <Icon name={showFilters ? 'chevronUp' : 'chevronDown'} size={12} />
+        </button>
       </div>
       </div>
       <div id="quotation-list-panel" role="tabpanel">
@@ -727,7 +832,7 @@ function QuotationsTab({ user }) {
             Compact, content-sized selects (not full-width) — this is a filter chip row, not a
             form — wrapping onto a second line on a narrow screen instead of stretching full width.
             44px touch target restored under `mobile:` even though the box itself stays small. */}
-        <div className="mb-3 flex flex-wrap items-end gap-3">
+        <div className={cn('mb-3 flex flex-wrap items-end gap-3', isMobile && !showFilters && 'hidden')}>
           {seesAll ? (
             <>
               {repOptions.length > 0 ? (
@@ -789,27 +894,10 @@ function QuotationsTab({ user }) {
               ))}
             </select>
           </label>
-          {/* Pushed to the row's end on a wide screen; wraps under the filters on a narrow one. */}
-          <div className="ml-auto flex flex-col gap-1 mobile:ml-0 mobile:w-full" role="group" aria-label="มุมมองรายการ">
-            <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted">มุมมอง</span>
-            <div className="inline-flex overflow-hidden rounded border border-border">
-              {LIST_VIEW_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={view === option.value}
-                  onClick={() => chooseView(option.value)}
-                  className={cn(
-                    'h-8 mobile:min-h-[44px] mobile:flex-1 cursor-pointer border-l border-border px-3 text-xs font-bold first:border-l-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary',
-                    view === option.value ? 'bg-primary/10 text-primary' : 'bg-surface text-text hover:bg-surface-hover',
-                  )}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          {/* Pushed to the row's end on a wide screen; on a phone it moves under the search box (board Q01). */}
+          {isMobile ? null : viewToggle}
         </div>
+        {isReadOnlyViewer(user) ? <ReadOnlyBanner className="mb-3" /> : null}
 
         <DataTable
           columns={columns}
@@ -819,11 +907,13 @@ function QuotationsTab({ user }) {
           // Group rows count as rows in the footer, so the "(กรองจาก M)" denominator counts them too.
           unfilteredTotal={unfilteredTotal}
           getRowKey={(row) => row.id}
-          gridClassName={LIST_TABLE_GRID}
+          gridClassName={seesAll ? LIST_TABLE_GRID_REP : LIST_TABLE_GRID}
           rowClassName={quotationRowClassName}
-          mobileCard={(row) => <QuotationCard row={row} />}
+          mobileCard={(row) => <QuotationCard row={row} seesRep={seesAll} />}
+          mobileSkeleton={<DocCardSkeleton />}
+          toolbarExtra={isMobile ? viewToggle : undefined}
           searchable
-          searchPlaceholder="ค้นหาลูกค้า / โครงการ / ยอดรวม"
+          searchPlaceholder="ค้นหาลูกค้า / โครงการ / เลขที่เอกสาร"
           // The filters render outside DataTable and are always visible regardless of this flag, as
           // is DataTable's own search box. What this keeps is the COLUMN HEADER ROW when a filter
           // narrows the list to zero rows, so the table keeps its shape under the empty-state line.
@@ -841,9 +931,11 @@ function QuotationsTab({ user }) {
           emptyState={{ icon: 'fileText', title: 'ไม่มีใบเสนอราคาในเงื่อนไขนี้' }}
         />
       </div>
-    </>
+    </DocViewerContext.Provider>
   );
 }
+
+const isReadOnlyViewer = (user) => isDealQuotationReadOnlyViewer(user);
 
 /**
  * เอกสารขาย (the /quotations route): the quotation list and, beside it, the deposit notices and remaining invoices made
@@ -871,7 +963,6 @@ export function QuotationListPage({ user, showToast }) {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const hasLists = canSeeDealDocumentLists(user);
-  const docViewer = useMemo(() => ({ user, showToast }), [user, showToast]);
   // ?doc= picks the document tab; absent or unknown = ใบเสนอราคา. The quotation tab keeps its own ?status=.
   const requestedDoc = searchParams.get('doc');
   const doc = hasLists && DOC_TABS.some((tab) => tab.key === requestedDoc) ? requestedDoc : 'quotation';
@@ -880,10 +971,19 @@ export function QuotationListPage({ user, showToast }) {
   }
   // Advisory counts for the tab labels (a failed call just leaves the number off). The quotation count shares its
   // cache entry with QuotationsTab's own counts call when no period filter is set.
-  const quotationCount = useQuery({ queryKey: queryKeys.dealQuotationCounts(undefined), queryFn: () => api.dealQuotations.counts().then((r) => r ?? null) }).data?.all;
+  const quotationCounts = useQuery({ queryKey: queryKeys.dealQuotationCounts(undefined), queryFn: () => api.dealQuotations.counts().then((r) => r ?? null) }).data;
+  const quotationCount = quotationCounts?.all;
   const depositCount = useQuery({ queryKey: queryKeys.depositNoticeCounts(), queryFn: () => api.depositNotices.counts(), enabled: hasLists }).data?.all;
   const remainingCount = useQuery({ queryKey: queryKeys.remainingInvoiceCounts(), queryFn: () => api.storedRemainingInvoices.counts(), enabled: hasLists }).data?.all;
   const docCounts = { quotation: quotationCount, deposit: depositCount, remaining: remainingCount };
+  // The deposit list shares its cache entry with the ใบแจ้งมัดจำ tab; here it only says which notices have their money in.
+  const depositList = useQuery({ ...depositNoticeListQuery, enabled: hasLists && doc === 'quotation' }).data;
+  const receivedNoticeIds = useMemo(
+    () => (depositList ? new Set(depositList.rows.filter((r) => r.moneyReceived === true).map((r) => r.id)) : null),
+    [depositList],
+  );
+  const docViewer = useMemo(() => ({ user, showToast, receivedNoticeIds, noticeQuotationOf: null }), [user, showToast, receivedNoticeIds]);
+  const pendingApproval = quotationCounts?.pendingApproval;
   // รีเฟรช reloads whichever tab is showing, and its count.
   function refresh() {
     const keys = {
@@ -906,9 +1006,14 @@ export function QuotationListPage({ user, showToast }) {
           ? 'เอกสารที่รออนุมัติ และเอกสารทั้งหมด'
           : isDealQuotationReadOnlyViewer(user)
             ? 'เอกสารขายทั้งหมด (ดูอย่างเดียว)'
-            : 'ใบเสนอราคา ใบแจ้งมัดจำ และใบแจ้งหนี้ส่วนที่เหลือของคุณ'}
+            : 'ใบเสนอราคา ใบแจ้งมัดจำ และใบแจ้งหนี้ส่วนที่เหลือของคุณ แก้ไขได้ทุกฉบับจากหน้านี้'}
         actions={(
           <>
+            {canRequestInvoice ? (
+              <Button type="button" variant="secondary" size="sm" data-testid="request-invoice-button" onClick={() => setPicking(true)}>
+                ขอออกใบกำกับ / ส่งของ
+              </Button>
+            ) : null}
             {canCreateDealQuotationStandalone(user) ? (
               // The entry point into /quotations/new with no ?ticket=: the same role-only gate the
               // editor page checks before rendering DealCustomerCard for that URL, so this link and
@@ -917,11 +1022,6 @@ export function QuotationListPage({ user, showToast }) {
                 <Icon name="plus" size={14} />
                 สร้างใบเสนอราคา
               </Link>
-            ) : null}
-            {canRequestInvoice ? (
-              <Button type="button" variant="secondary" size="sm" data-testid="request-invoice-button" onClick={() => setPicking(true)}>
-                ขอออกใบกำกับ / ส่งของ
-              </Button>
             ) : null}
             <Button
               type="button"
@@ -937,10 +1037,12 @@ export function QuotationListPage({ user, showToast }) {
       />
 
       {hasLists ? (
-        <div role="tablist" aria-label="ประเภทเอกสาร" className="grid grid-cols-3 border-b border-border">
+        <div role="tablist" aria-label="ประเภทเอกสาร" className="flex gap-1 border-b border-border mobile:grid mobile:grid-cols-3 mobile:gap-0">
           {DOC_TABS.map((tab) => {
             const active = doc === tab.key;
             const count = docCounts[tab.key];
+            // Approvers' ใบเสนอราคา tab carries the queue waiting on them instead of the total (board Q13).
+            const queue = tab.key === 'quotation' && isApprover && pendingApproval > 0;
             return (
               <button
                 key={tab.key}
@@ -951,8 +1053,9 @@ export function QuotationListPage({ user, showToast }) {
                 aria-controls="sales-docs-panel"
                 aria-label={Number.isFinite(count) ? `${tab.label} ${count}` : tab.label}
                 className={cn(
-                  'flex min-h-11 flex-col items-center justify-center gap-0.5 border-b-2 px-1 text-sm font-bold',
-                  active ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text',
+                  '-mb-px inline-flex min-h-11 cursor-pointer items-center gap-2 border-0 border-b-[3px] border-solid bg-transparent px-4 text-[15px] font-bold',
+                  'mobile:flex mobile:flex-col mobile:justify-center mobile:gap-0.5 mobile:border-b-2 mobile:px-1 mobile:text-sm',
+                  active ? 'border-b-primary text-primary' : 'border-b-transparent text-text-muted hover:text-text',
                 )}
                 onClick={() => selectDoc(tab.key)}
               >
@@ -962,7 +1065,11 @@ export function QuotationListPage({ user, showToast }) {
                     <span aria-hidden="true" className="hidden mobile:inline">{tab.phoneLabel}</span>
                   </>
                 ) : <span>{tab.label}</span>}
-                {Number.isFinite(count) ? <span className="tabular-nums text-xs font-normal">{count}</span> : null}
+                {queue ? (
+                  <StatusBadge tone="warning">{`รออนุมัติ ${pendingApproval}`}</StatusBadge>
+                ) : Number.isFinite(count) ? (
+                  <span className="tabular-nums rounded-full bg-surface-subtle px-1.5 text-2xs text-text-muted mobile:bg-transparent mobile:px-0 mobile:text-xs mobile:font-normal">{count}</span>
+                ) : null}
               </button>
             );
           })}
@@ -970,7 +1077,7 @@ export function QuotationListPage({ user, showToast }) {
       ) : null}
       <div id="sales-docs-panel" role="tabpanel" aria-labelledby={hasLists ? `doc-tab-${doc}` : undefined}>
         <DocViewerContext.Provider value={docViewer}>
-          {doc === 'quotation' ? <QuotationsTab user={user} /> : <DealDocumentList key={doc} kind={doc} user={user} />}
+          {doc === 'quotation' ? <QuotationsTab user={user} /> : <DealDocumentList key={doc} kind={doc} user={user} onGoToQuotations={() => selectDoc('quotation')} />}
         </DocViewerContext.Provider>
       </div>
       {picking ? (

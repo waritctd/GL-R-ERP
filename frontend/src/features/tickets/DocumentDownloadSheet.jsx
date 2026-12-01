@@ -3,8 +3,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
-import { attachTypeLabel } from './dealTrackingMeta.js';
+
 
 const UPLOAD_ACCEPT = '.pdf,.png,.jpg,.jpeg';
 
@@ -16,7 +17,7 @@ const UPLOAD_ACCEPT = '.pdf,.png,.jpg,.jpeg';
  * who may not write the document: the server refuses the PUT, the choice is the owner's) shows the remembered choice
  * read-only and downloads with it.
  */
-export function DocumentDownloadSheet({ kind, documentId, ticketId, reference, onClose, onDownload, canSave = true }) {
+export function DocumentDownloadSheet({ kind, documentId, docNumber, ticketId, reference, onClose, onDownload, onDownloadExcel, canSave = true }) {
   const queryClient = useQueryClient();
   const remaining = kind === 'remaining';
   // The SAME key and shape as TicketDetailPage's attachment list (a plain array): the two share one cache entry.
@@ -38,6 +39,7 @@ export function DocumentDownloadSheet({ kind, documentId, ticketId, reference, o
   const [checked, setChecked] = useState(() => new Set());
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [busyExcel, setBusyExcel] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(null);
   const selectionFailed = selectionQuery.isError;
@@ -99,19 +101,49 @@ export function DocumentDownloadSheet({ kind, documentId, ticketId, reference, o
     }
   }
 
+  // Only the Excel of the document itself: no bundle, nothing saved (board Q09).
+  async function handleExcel() {
+    setBusyExcel(true);
+    setError(null);
+    try {
+      await onDownloadExcel();
+      onClose();
+    } catch (err) {
+      setError(err?.message || 'ดาวน์โหลดไม่สำเร็จ');
+    } finally {
+      setBusyExcel(false);
+    }
+  }
+
+  // The document itself, the quotation if ticked, and the ticked files.
+  const fileCount = 1 + (quotation ? 1 : 0) + files.filter((f) => checked.has(f.id)).length;
+  const docLabel = `${remaining ? 'ใบแจ้งหนี้ส่วนที่เหลือ' : 'ใบแจ้งมัดจำ'}${docNumber ? ` ${docNumber}` : ''}`;
+  const rowClass = 'flex min-h-[52px] min-w-0 cursor-pointer items-center gap-3 border-0 border-t border-solid border-border-subtle px-3 py-2.5 first:border-t-0';
+  const boxClass = 'size-6 shrink-0 accent-info-dot';
+
   return (
     <Modal
       title="ดาวน์โหลด PDF"
-      subtitle="เลือกไฟล์ที่จะรวมในเอกสาร"
       onClose={onClose}
       testId="document-download-sheet"
       footer={(
-        <Button onClick={handleDownload} disabled={!ready || busy || uploading} data-testid="document-download-confirm">
-          {busy ? 'กำลังดาวน์โหลด…' : 'ดาวน์โหลด'}
-        </Button>
+        <div className="flex w-full flex-col gap-2">
+          <Button onClick={handleDownload} disabled={!ready || busy || busyExcel || uploading} data-testid="document-download-confirm" className="w-full">
+            <Icon name="download" size={16} />
+            {busy ? 'กำลังดาวน์โหลด…' : `ดาวน์โหลด PDF · รวม ${fileCount} ไฟล์`}
+          </Button>
+          {onDownloadExcel ? (
+            <Button variant="secondary" onClick={handleExcel} disabled={busy || busyExcel || uploading} data-testid="document-download-excel" className="w-full">
+              {busyExcel ? 'กำลังดาวน์โหลด…' : 'ดาวน์โหลด Excel เฉพาะตัวเอกสาร'}
+            </Button>
+          ) : null}
+        </div>
       )}
     >
       <div className="grid gap-3">
+        <p className="m-0 text-sm text-text-muted">
+          <b className="text-text">{docLabel}</b> · เลือกไฟล์ที่จะรวมในเอกสาร ระบบจำตัวเลือกครั้งล่าสุดไว้ให้
+        </p>
         {!canSave ? (
           <p className="m-0 text-sm text-text-muted" data-testid="sheet-read-only-note">
             ดาวน์โหลดตามไฟล์ที่เลือกไว้ก่อนหน้า (เปลี่ยนได้เฉพาะผู้ที่แก้ไขเอกสารนี้ได้)
@@ -125,30 +157,36 @@ export function DocumentDownloadSheet({ kind, documentId, ticketId, reference, o
         {attachmentsQuery.isError ? (
           <p role="alert" className="m-0 text-sm text-danger">โหลดรายการไฟล์แนบไม่สำเร็จ</p>
         ) : null}
-        <label className="flex items-center gap-2 text-sm text-text-muted">
-          <input type="checkbox" checked disabled readOnly />
-          <span>ตัวเอกสาร (รวมเสมอ)</span>
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={quotation} disabled={!ready || !canSave}
-            onChange={(e) => setQuotation(e.target.checked)} data-testid="include-quotation" />
-          <span>ใบเสนอราคาที่อ้างอิง{reference ? ` (${reference})` : ''}</span>
-        </label>
-        {files.map((file) => (
-          <label key={file.id} className="flex min-w-0 items-center gap-2 text-sm">
-            <input type="checkbox" checked={checked.has(file.id)} disabled={!ready || !canSave}
-              onChange={() => toggle(file.id)} data-testid={`include-attachment-${file.id}`} />
-            <span className="min-w-0 truncate">{file.fileName}</span>
-            <span className="shrink-0 text-xs text-text-muted">{attachTypeLabel(file.attachType)}</span>
+        <div className="overflow-hidden rounded-md border border-border-subtle">
+          <label className={`${rowClass} cursor-default`}>
+            <input type="checkbox" checked disabled readOnly className={boxClass} />
+            <span className="flex min-w-0 flex-col text-sm font-semibold text-text [overflow-wrap:anywhere]">ตัวเอกสาร<small className="text-xs font-normal text-text-muted">รวมเสมอ</small></span>
           </label>
-        ))}
+          <label className={rowClass}>
+            <input type="checkbox" checked={quotation} disabled={!ready || !canSave} className={boxClass}
+              onChange={(e) => setQuotation(e.target.checked)} data-testid="include-quotation" />
+            <span className="flex min-w-0 flex-col text-sm font-semibold text-text [overflow-wrap:anywhere]">
+              {`ใบเสนอราคาที่อ้างอิง${reference ? ` (${reference})` : ''}`}
+              <small className="text-xs font-normal text-text-muted">ใบเสนอราคา</small>
+            </span>
+          </label>
+          {files.map((file) => (
+            <label key={file.id} className={rowClass}>
+              <input type="checkbox" checked={checked.has(file.id)} disabled={!ready || !canSave} className={boxClass}
+                onChange={() => toggle(file.id)} data-testid={`include-attachment-${file.id}`} />
+              <span className="flex min-w-0 flex-col text-sm font-semibold text-text [overflow-wrap:anywhere]">
+                {file.fileName}
+                <small className="text-xs font-normal text-text-muted">{file.attachType === 'PO' ? 'PO' : 'ไฟล์แนบ'}</small>
+              </span>
+            </label>
+          ))}
+        </div>
         {canSave ? (
-          <label className="cursor-pointer">
+          <label className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-md border border-dashed border-border-input px-3 text-sm font-bold text-text-secondary">
+            <Icon name="upload" size={16} />
             <input type="file" accept={UPLOAD_ACCEPT} className="sr-only" onChange={handleUpload}
               disabled={uploading} data-testid="sheet-upload-input" />
-            <span className="inline-block rounded-md border border-border px-3 py-2 text-sm font-bold">
-              {uploading ? 'กำลังอัปโหลด…' : 'อัปโหลดไฟล์เพิ่ม'}
-            </span>
+            {uploading ? 'กำลังอัปโหลด…' : 'อัปโหลดไฟล์เพิ่ม'}
           </label>
         ) : null}
         {error ? <p role="alert" className="m-0 text-sm text-danger">{error}</p> : null}
