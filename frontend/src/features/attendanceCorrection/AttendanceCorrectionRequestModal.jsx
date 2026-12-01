@@ -9,6 +9,8 @@ import { FormField, fieldErrorId } from '../../components/common/FormField.jsx';
 import { formGridSpan2 } from '../../components/common/Layout.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { PhoneOption } from '../../components/common/phone.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { ThaiDateController } from '../../components/common/ThaiDateInput.jsx';
 
@@ -44,6 +46,11 @@ function defaultForm() {
 }
 
 const CORRECTION_REASON_MIN_LENGTH = 5;
+const CORRECTION_TYPES = [
+  { value: 'CHECK_IN', label: 'เวลาสแกนเข้างาน' },
+  { value: 'CHECK_OUT', label: 'เวลาสแกนออกงาน' },
+  { value: 'BOTH', label: 'เวลาสแกนเข้าและออกงาน' },
+];
 
 function createAttendanceCorrectionFormSchema() {
   return z.object({
@@ -87,6 +94,7 @@ function apiDateTime(value) {
  * behind a button on /attendance instead of a tab on /employee-requests. */
 export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
   const queryClient = useQueryClient();
+  const isPhone = useIsMobile();
 
   const formSchema = useMemo(() => createAttendanceCorrectionFormSchema(), []);
   const {
@@ -98,6 +106,7 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
     reValidateMode: 'onChange',
   });
   const correctionType = useWatch({ control, name: 'correctionType' });
+  const [workDateValue, checkInValue, checkOutValue] = useWatch({ control, name: ['workDate', 'requestedCheckIn', 'requestedCheckOut'] });
   const showCheckIn = correctionType !== 'CHECK_OUT';
   const showCheckOut = correctionType !== 'CHECK_IN';
 
@@ -140,7 +149,7 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
   // correction rather than a confession.
   return (
     <Modal
-      title="ขอแก้ไขเวลาเข้า-ออกงาน"
+      title={isPhone ? 'ขอแก้ไขเวลา' : 'ขอแก้ไขเวลาเข้า-ออกงาน'}
       subtitle="ยื่นคำขอแก้ไขเวลาสแกนนิ้ว — คำขอจะส่งให้ CEO พิจารณา"
       onClose={saving ? undefined : onClose}
       footer={(
@@ -149,7 +158,7 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
             ยกเลิก
           </Button>
           <Button type="submit" form="attendance-correction-form" variant="primary" disabled={saving}>
-            <Icon name="plus" />
+            {isPhone ? null : <Icon name="plus" />}
             ส่งคำขอ
           </Button>
         </>
@@ -167,6 +176,19 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
             required
           />
         </FormField>
+        {isPhone ? (
+          <div role="radiogroup" aria-label="รายการที่ต้องแก้ไข" className="grid gap-2.5">
+            <span className="text-sm font-semibold text-text-secondary">รายการที่ต้องแก้ไข</span>
+            {CORRECTION_TYPES.map((option) => (
+              <PhoneOption
+                key={option.value}
+                selected={correctionType === option.value}
+                title={option.label}
+                onSelect={() => setValue('correctionType', option.value, { shouldDirty: true, shouldValidate: true })}
+              />
+            ))}
+          </div>
+        ) : (
         <FormField label="รายการที่ต้องแก้ไข" htmlFor="ac-type" error={errors.correctionType?.message} required>
           <select
             id="ac-type"
@@ -181,6 +203,36 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
             <option value="BOTH">เวลาสแกนเข้าและออกงาน</option>
           </select>
         </FormField>
+        )}
+        {isPhone ? (
+          <div className="grid grid-cols-2 gap-3">
+            {showCheckIn ? (
+              <FormField label="เวลาเข้างานที่ถูกต้อง" htmlFor="ac-check-in" error={errors.requestedCheckIn?.message} required>
+                <input
+                  id="ac-check-in"
+                  type="time"
+                  value={checkInValue?.slice(11, 16) ?? ''}
+                  onChange={(event) => setValue('requestedCheckIn', event.target.value ? `${workDateValue}T${event.target.value}` : '', { shouldDirty: true, shouldValidate: true })}
+                  aria-invalid={Boolean(errors.requestedCheckIn)}
+                  required
+                />
+              </FormField>
+            ) : null}
+            {showCheckOut ? (
+              <FormField label="เวลาออกงานที่ถูกต้อง" htmlFor="ac-check-out" error={errors.requestedCheckOut?.message} required>
+                <input
+                  id="ac-check-out"
+                  type="time"
+                  value={checkOutValue?.slice(11, 16) ?? ''}
+                  onChange={(event) => setValue('requestedCheckOut', event.target.value ? `${workDateValue}T${event.target.value}` : '', { shouldDirty: true, shouldValidate: true })}
+                  aria-invalid={Boolean(errors.requestedCheckOut)}
+                  required
+                />
+              </FormField>
+            ) : null}
+          </div>
+        ) : (
+          <>
         {showCheckIn ? (
           <FormField label="เวลาเข้างานที่ถูกต้อง" htmlFor="ac-check-in" error={errors.requestedCheckIn?.message} required>
             <input
@@ -203,6 +255,8 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
             />
           </FormField>
         ) : null}
+          </>
+        )}
         <div className={formGridSpan2}>
           <FormField label="เหตุผล" htmlFor="ac-reason" error={errors.reason?.message} required>
             <textarea
@@ -214,6 +268,7 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
               required
             />
           </FormField>
+          {isPhone ? <p className="m-0 mt-1.5 text-sm text-text-muted">ระบุให้ชัดเจน — วันที่ในอนาคตขอแก้ไขไม่ได้ และเวลาออกต้องอยู่หลังเวลาเข้า</p> : null}
         </div>
       </SafeForm>
     </Modal>
