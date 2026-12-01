@@ -66,7 +66,7 @@ describe('TaxAllowanceForm — desktop layout', () => {
           evidenceMode="staging" evidenceDeclarationId={5} onStageEvidence={vi.fn()} />
       </QueryClientProvider>,
     );
-    expect(await screen.findByText(/old-signed\.pdf/)).toBeInTheDocument();
-    expect(screen.getByLabelText('แนบแบบ ล.ย.01 ที่ลงนามแล้ว')).toBeInTheDocument();
+    expect(await screen.findByText(/old-signed\.pdf/)).toBeTruthy();
+    expect(screen.getByLabelText('แนบแบบ ล.ย.01 ที่ลงนามแล้ว')).toBeTruthy();
   });
 });
