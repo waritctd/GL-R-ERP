@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { ConfirmOrderDialog } from '../quotations/ConfirmOrderDialog.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { Modal } from '../../components/common/Modal.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
@@ -912,6 +913,7 @@ function specialFormulaNote(decision, item, cost, special, marginFraction, selli
 }
 
 export function PricingRequestDetailPage({ user, showToast }) {
+  const isDesktop = useIsDesktop();
   const { id } = useParams();
   const pricingRequestId = Number(id);
   const navigate = useNavigate();
@@ -2595,6 +2597,27 @@ export function PricingRequestDetailPage({ user, showToast }) {
     );
   }
 
+  // Desktop shows the item rows as one table; phones keep the stacked cards.
+  function itemsShell(rows) {
+    if (!isDesktop) return rows;
+    return (
+      <div className="overflow-x-auto rounded-md border border-border">
+        <table className="w-full border-collapse text-left text-xs text-text-muted">
+          <thead>
+            <tr className="bg-surface-subtle font-bold">
+              <th scope="col" className="px-3 py-2">รายการ</th>
+              <th scope="col" className="px-3 py-2 text-right">จำนวนสั่งซื้อ</th>
+              <th scope="col" className="px-3 py-2">โรงงาน</th>
+              <th scope="col" className="px-3 py-2">ต้นทาง · นำเข้า</th>
+              <th scope="col" className="px-3 py-2 text-right">ราคาจากฝ่ายนำเข้า</th>
+            </tr>
+          </thead>
+          <tbody>{rows}</tbody>
+        </table>
+      </div>
+    );
+  }
+
   function renderMissingFactoryBanner() {
     if (!missingFactoryItems.length) return null;
     return (
@@ -3205,6 +3228,10 @@ export function PricingRequestDetailPage({ user, showToast }) {
     };
   }
   const importModel = isImport(user) ? buildImportModel() : null;
+  // Desktop (>=1041px) layout: ภาพรวม becomes a right rail; quotation and files pair up unless the
+  // legacy quotation editor is showing (too wide for half a column).
+  const hasRail = !ceoNewForm && !importModel;
+  const pairFiles = canViewCustomerQuotation(user, summary) && !isImport(user) && !currentCustomerQuotation;
 
   return (
     <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
@@ -3244,9 +3271,11 @@ export function PricingRequestDetailPage({ user, showToast }) {
 
       {importModel ? <ImportPricingWorkspace model={importModel} /> : null}
 
-      {!ceoNewForm && !importModel ? (
-      <Panel flush title="ภาพรวม" actions={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}>
-        <div className="grid gap-3 p-4 md:grid-cols-2">
+      {/* `contents` below desktop: phones keep one stack in DOM order. */}
+      <div className={cn('contents', hasRail && 'min-[1041px]:grid min-[1041px]:grid-cols-[minmax(0,1fr)_340px] min-[1041px]:items-start min-[1041px]:gap-[18px]')}>
+      {hasRail ? (
+      <Panel flush className="min-[1041px]:col-start-2 min-[1041px]:row-start-1" title="ภาพรวม" actions={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}>
+        <div className="grid gap-3 p-4 md:grid-cols-2 min-[1041px]:grid-cols-1!">
           <div className="text-sm"><strong>งาน</strong> <Link to={`/tickets/${summary.ticketId}`} className="text-info underline">{summary.ticketCode}</Link></div>
           <div className="text-sm"><strong>ผู้รับ</strong> {pricingRequestRecipientLabel(summary.recipientType)}{summary.recipientLabel ? ` · ${summary.recipientLabel}` : ''}</div>
           <div className="text-sm"><strong>ต้องการภายใน</strong> {formatThaiDate(summary.requiredDate)}</div>
@@ -3259,7 +3288,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
         {(summary.paymentTermMode || summary.validityDays != null
           || summary.unitCode || summary.printedByDisplayId != null || summary.salesRepDisplayId != null
           || summary.omitContactHonorific) ? (
-          <div className="grid gap-x-4 gap-y-1 border-t border-border p-4 pt-3 text-xs text-text-muted sm:grid-cols-3">
+          <div className="grid gap-x-4 gap-y-1 border-t border-border p-4 pt-3 text-xs text-text-muted sm:grid-cols-3 min-[1041px]:grid-cols-1!">
             <span>เงื่อนไขการชำระเงิน: {summary.paymentTermMode === 'CREDIT'
               ? `เครดิต ${summary.creditDays ?? '—'} วัน`
               : summary.paymentTermMode === 'ON_DELIVERY' ? 'ชำระเมื่อส่งมอบ' : '—'}</span>
@@ -3271,6 +3300,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       </Panel>
       ) : null}
 
+      <div className={cn('contents min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:grid-cols-2 min-[1041px]:items-start min-[1041px]:gap-[18px] min-[1041px]:*:col-span-2 min-[1041px]:*:min-w-0', hasRail && 'min-[1041px]:col-start-1 min-[1041px]:row-start-1')}>
       {importModel ? null : ceoNewForm ? <CeoPricingWorkspace model={ceoModel} /> : (
       <Panel
         flush
@@ -3307,7 +3337,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
               partial drafts, plus which lines still block a QUOTE (not a draft) until they get a
               factory. */}
           {renderMissingFactoryBanner()}
-          {(request.items ?? []).map((item, index) => {
+          {itemsShell((request.items ?? []).map((item, index) => {
             const factoryName = itemFactoryName(item);
             // `position` is the 1-based row number the server counts too: findItems returns ORDER BY sort_order,
             // pricing_request_item_id and groupByFactory's sort is stable on sortOrder, so "รายการที่ N" means this exact
@@ -3336,6 +3366,59 @@ export function PricingRequestDetailPage({ user, showToast }) {
             // Absent until Import has typed a price.
             const importQuoteItem = importQuoteItemByRequestItem.get(item.id);
             const importPriceThb = quotedPriceInThb(importQuoteItem, item, fxRatesQuery.data);
+            const salesFactoryText = `โรงงาน (ที่ฝ่ายขายกรอก): ${salesBrandValue ?? '—'}`;
+            const factoryMissing = !factoryName && item.stockSource == null;
+            const assignedFactoryText = `โรงงานที่กำหนด (Import): ${factoryName ?? (item.stockSource != null ? '—' : 'ยังไม่ได้ระบุ')}`;
+            const importPriceText = importQuoteItem?.rawUnitPrice != null
+              ? `${formatCurrency(importQuoteItem.rawUnitPrice, importQuoteItem.currency ?? 'THB')}${QUOTE_UNIT_SUFFIX[importQuoteItem.unitBasis] ?? ''}`
+              : 'ยังไม่มี';
+            const importThbText = importPriceThb
+              ? `≈ ${formatMoney(importPriceThb.perSqm)}/ตร.ม. · ${formatMoney(importPriceThb.perPiece)}/แผ่น · รวม ${formatMoney(importPriceThb.total)} (${formatQty(importPriceThb.pieces)} แผ่น = ${formatQty(importPriceThb.sqm)} ตร.ม.)`
+              : null;
+            const partialBoxText = item.piecesPerBox != null ? (item.roundToFullBox === false ? 'ใช่' : 'ไม่ใช่') : '—';
+            // The typed name is the actual answer once origin_country is the "อื่นๆ" sentinel;
+            // showing just "อื่นๆ" would tell Import nothing.
+            const originText = `${formatOrDash(item.originCountry)}${item.originCountry === 'อื่นๆ' ? ` (${formatOrDash(item.originCountryOther)})` : ''}`;
+            if (isDesktop) {
+              return (
+                <tr key={item.id} className={cn('border-t border-border-subtle align-top', factoryMissing && 'bg-warning-bg-soft')}>
+                  <td className="px-3 py-3">
+                    <span className="block text-xs font-bold text-text-muted">{`รายการที่ ${position}`}</span>
+                    <strong className="block text-sm">{itemDisplayName(item)}</strong>
+                    {item.stockSource != null ? <StatusBadge tone="warning">จากสต็อก</StatusBadge> : null}
+                    <span className="block">รหัสสินค้า: {productCode ?? '-'}</span>
+                    <span className="block">สี: {formatOrDash(item.color)} · ผิว: {formatOrDash(item.texture)}</span>
+                    <span className="block">ขนาด: {formatOrDash(item.size)} · ความหนา: {formatOrDash(item.thicknessMm, ' มม.')}</span>
+                    <span className="block">ขายแผ่นไม่เต็มกล่อง: {partialBoxText}</span>
+                  </td>
+                  <td className="px-3 py-3 text-right tabular-nums">
+                    <strong className="block text-sm text-text">{item.requestedQty ?? '—'} {item.requestedUnit ?? ''}</strong>
+                    <span className="block">กล่อง: {formatOrDash(item.boxes)}</span>
+                    <span className="block">เทียบ ตร.ม.: {formatOrDash(item.requestedQtySqm, ' ตร.ม.')}</span>
+                    {showWastageDetail ? (
+                      <>
+                        <span className="block">จำนวนที่กรอก: {formatQuantityAsEntered(item)}</span>
+                        <span className="block">เผื่อ (wastage): {formatWastage(item)}</span>
+                      </>
+                    ) : null}
+                  </td>
+                  <td className="px-3 py-3">
+                    <span className="block">{salesFactoryText}</span>
+                    <span className={cn('block', factoryMissing && 'font-bold text-warning-dark')}>{assignedFactoryText}</span>
+                  </td>
+                  <td className="px-3 py-3">
+                    <span className="block">ประเทศต้นทาง: {originText}</span>
+                    <span className="block">ระยะเวลานำเข้า: {formatLeadTime(item)}</span>
+                  </td>
+                  <td className="px-3 py-3 text-right tabular-nums">
+                    <span className="block text-sm text-text" data-testid={`pcr-import-price-${item.id}`}>{importPriceText}</span>
+                    {importThbText ? (
+                      <span className="block font-bold text-text" data-testid={`pcr-import-thb-${item.id}`}>{importThbText}</span>
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            }
             return (
               <div
                 key={item.id}
@@ -3351,19 +3434,17 @@ export function PricingRequestDetailPage({ user, showToast }) {
                   <span className="text-xs text-text-muted">{item.requestedQty} {item.requestedUnit}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
-                  <span>{`โรงงาน (ที่ฝ่ายขายกรอก): ${salesBrandValue ?? '—'}`}</span>
-                  <span className={factoryName || item.stockSource != null ? undefined : 'font-bold text-warning-dark'}>
-                    {`โรงงานที่กำหนด (Import): ${factoryName ?? (item.stockSource != null ? '—' : 'ยังไม่ได้ระบุ')}`}
+                  <span>{salesFactoryText}</span>
+                  <span className={factoryMissing ? 'font-bold text-warning-dark' : undefined}>
+                    {assignedFactoryText}
                   </span>
                   <span>รหัสสินค้า: {productCode ?? '-'}</span>
                   <span data-testid={`pcr-import-price-${item.id}`}>
-                    ราคาจากฝ่ายนำเข้า: {importQuoteItem?.rawUnitPrice != null
-                      ? `${formatCurrency(importQuoteItem.rawUnitPrice, importQuoteItem.currency ?? 'THB')}${QUOTE_UNIT_SUFFIX[importQuoteItem.unitBasis] ?? ''}`
-                      : 'ยังไม่มี'}
+                    ราคาจากฝ่ายนำเข้า: {importPriceText}
                   </span>
-                  {importPriceThb ? (
+                  {importThbText ? (
                     <span className="font-bold text-text" data-testid={`pcr-import-thb-${item.id}`}>
-                      {`≈ ${formatMoney(importPriceThb.perSqm)}/ตร.ม. · ${formatMoney(importPriceThb.perPiece)}/แผ่น · รวม ${formatMoney(importPriceThb.total)} (${formatQty(importPriceThb.pieces)} แผ่น = ${formatQty(importPriceThb.sqm)} ตร.ม.)`}
+                      {importThbText}
                     </span>
                   ) : null}
                 </div>
@@ -3374,13 +3455,8 @@ export function PricingRequestDetailPage({ user, showToast }) {
                   <span>ผิว: {formatOrDash(item.texture)}</span>
                   <span>ขนาด: {formatOrDash(item.size)}</span>
                   <span>ความหนา: {formatOrDash(item.thicknessMm, ' มม.')}</span>
-                  <span>ขายแผ่นไม่เต็มกล่อง: {item.piecesPerBox != null ? (item.roundToFullBox === false ? 'ใช่' : 'ไม่ใช่') : '—'}</span>
-                  <span>
-                    ประเทศต้นทาง: {formatOrDash(item.originCountry)}
-                    {/* The typed name is the actual answer once origin_country is the "อื่นๆ"
-                        sentinel; showing just "อื่นๆ" would tell Import nothing. */}
-                    {item.originCountry === 'อื่นๆ' ? ` (${formatOrDash(item.originCountryOther)})` : ''}
-                  </span>
+                  <span>ขายแผ่นไม่เต็มกล่อง: {partialBoxText}</span>
+                  <span>ประเทศต้นทาง: {originText}</span>
                   <span>ระยะเวลานำเข้า: {formatLeadTime(item)}</span>
                 </div>
                 {/* Final order quantity, shown to EVERY viewer: pieces after wastage + full-box
@@ -3401,7 +3477,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
                 ) : null}
               </div>
             );
-          })}
+          }))}
           {ceoWorkspace && needsFreshReview ? (
             <div className="flex flex-col gap-2 pt-1">{renderCeoStartReview()}</div>
           ) : null}
@@ -3419,6 +3495,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
 
       <Panel
         flush
+        className={cn('min-[1041px]:order-2', pairFiles && 'min-[1041px]:col-span-1!')}
         title="ไฟล์แนบประกอบคำขอราคา"
         actions={canEditPricingRequestAttachments ? (
           // Left as a <label> wrapping the hidden file input, not <Button>: a <button> cannot open the native file
@@ -3470,7 +3547,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       </Panel>
 
       {canCreateCustomerRevision ? (
-        <Panel flush title="รอบแก้ไขตามการเปลี่ยนแปลงของลูกค้า">
+        <Panel flush className="min-[1041px]:order-3" title="รอบแก้ไขตามการเปลี่ยนแปลงของลูกค้า">
           <div className="flex flex-wrap gap-2 p-4">
             <Button type="button" variant="secondary" onClick={() => setRevisionModalOpen(true)}>
               สร้างรอบแก้ไข
@@ -3507,6 +3584,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       {canViewCustomerQuotation(user, summary) && !isImport(user) ? (
         <Panel
           flush
+          className={cn('min-[1041px]:order-1', pairFiles && 'min-[1041px]:col-span-1!')}
           title="ใบเสนอราคาลูกค้า"
           actions={dealQuotationForPr ? (
             (() => {
@@ -3894,7 +3972,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
           customer accepted. The actions are server-gated to the ticket owner; this only stops
           rendering controls Import could never use. */}
       {summary.status === 'QUOTATION_ACCEPTED' && !isImport(user) ? (
-        <Panel flush title="ยืนยันคำสั่งซื้อและออกใบแจ้งยอดเงินรับมัดจำ">
+        <Panel flush className="min-[1041px]:order-4" title="ยืนยันคำสั่งซื้อและออกใบแจ้งยอดเงินรับมัดจำ">
           <div className="flex flex-col gap-3 p-4">
             {canConfirmOrder(user, summary) ? (
               <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3">
@@ -3942,6 +4020,8 @@ export function PricingRequestDetailPage({ user, showToast }) {
           </div>
         </Panel>
       ) : null}
+      </div>
+      </div>
 
       <ConfirmOrderDialog
         open={confirmingOrder}
