@@ -256,7 +256,7 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     renderListPage(salesUser, '/quotations?doc=deposit');
     const link = await screen.findByRole('link', { name: 'QT-2026-9001' });
     expect(link.getAttribute('href')).toBe('/quotations/11');
-    expect(screen.getByText('รับเงินแล้ว')).not.toBeNull();
+    expect(screen.getAllByText('รับเงินแล้ว').length).toBeGreaterThan(1); // the row badge and the chip
 
     api.depositNotices.listAll.mockResolvedValue({ depositNotices: [noticeRow({ quotationId: null, quotationNumber: 'QT-2026-9003' })] });
     renderListPage(salesUser, '/quotations?doc=deposit');
@@ -294,6 +294,23 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect((await screen.findByRole('link', { name: /GLRD69041/ })).getAttribute('href')).toBe('/tickets/91/deposit');
     fireEvent.click(screen.getByRole('button', { name: /ฉบับร่าง -3/ }));
     expect(screen.getByTestId('invoice-dialog').textContent).toBe('ticket 91 quotation 1/1 write true');
+  });
+
+  it('request #84: รอรับเงิน / รับเงินแล้ว chips filter the deposit list and count from its rows', async () => {
+    api.depositNotices.listAll.mockResolvedValue({ depositNotices: [
+      noticeRow({}, { id: 501, docNumber: 'GLRD69041', moneyReceived: true }),
+      noticeRow({}, { id: 502, docNumber: 'GLRD69042', moneyReceived: false }),
+      noticeRow({}, { id: 503, docNumber: 'GLRD69043', status: 'DRAFT', moneyReceived: false }),
+    ] });
+    renderListPage(salesUser, '/quotations?doc=deposit');
+    await screen.findByText('GLRD69041');
+    const waiting = screen.getByRole('button', { name: /รอรับเงิน/ });
+    expect(waiting.textContent).toBe('รอรับเงิน1');
+    expect(screen.getByRole('button', { name: /รับเงินแล้ว/ }).textContent).toBe('รับเงินแล้ว1');
+    fireEvent.click(waiting);
+    expect(screen.queryByText('GLRD69041')).toBeNull();
+    expect(screen.getAllByText('GLRD69042').length).toBeGreaterThan(0);
+    expect(screen.queryByText('GLRD69043')).toBeNull();
   });
 
   it('a writable issued notice offers แก้ไข into edit mode; a read-only one offers เปิดดู and the lock note', async () => {
