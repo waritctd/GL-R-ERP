@@ -3,7 +3,7 @@ import { cn } from '../../utils/cn.js';
 import { APP_VERSION } from '../../app/version.js';
 import { Icon } from '../common/Icon.jsx';
 
-const SECTIONS = [
+export const SECTIONS = [
   { key: undefined, label: 'หน้าหลัก' },
   { key: 'sales', label: 'งานขาย' },
   { key: 'hr', label: 'บุคคล' },
@@ -16,7 +16,7 @@ const SECTIONS = [
 
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:shadow-[var(--shadow-focus-ring)]';
 
-function isItemActive(item, pathname) {
+export function isItemActive(item, pathname) {
   return pathname === item.path
     || pathname.startsWith(`${item.path}/`)
     || (item.match?.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ?? false);

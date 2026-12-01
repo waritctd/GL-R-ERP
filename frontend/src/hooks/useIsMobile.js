@@ -35,3 +35,10 @@ const MOBILE_QUERY = '(max-width: 720px)';
 export function useIsMobile() {
   return useMediaQuery(MOBILE_QUERY);
 }
+
+// Above the nav-drawer band: the same cutoff as the `min-[1041px]:` utilities.
+const DESKTOP_QUERY = '(min-width: 1041px)';
+
+export function useIsDesktop() {
+  return useMediaQuery(DESKTOP_QUERY);
+}
