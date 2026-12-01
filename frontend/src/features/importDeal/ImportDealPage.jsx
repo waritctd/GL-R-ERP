@@ -1,11 +1,16 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
+import {
+  DeskCrumb, DeskDl, DeskHead, DeskPanel, DeskTag, deskCols, deskFoot, deskPage, deskStack, deskTable,
+} from '../../components/common/desk.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { SkeletonText } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
@@ -15,7 +20,8 @@ import {
 } from '../../utils/format.js';
 import { cn } from '../../utils/cn.js';
 import { ImportStatusStrip } from '../importProgress/ImportStatusStrip.jsx';
-import { importStepIndex } from '../importProgress/importSteps.js';
+import { importStepIndex, importStepMeta } from '../importProgress/importSteps.js';
+import { attachTypeLabel } from '../tickets/dealTrackingMeta.js';
 import { DealAttachmentsPanel } from '../tickets/DealAttachmentsPanel.jsx';
 import { ImportRequestFactoryCard } from '../tickets/ImportRequestFactoryCard.jsx';
 import { IMPORT_ACTION_LABELS, nextImportAction } from '../tickets/importActions.js';
@@ -23,9 +29,9 @@ import { IMPORT_ACTION_LABELS, nextImportAction } from '../tickets/importActions
 const NOOP = () => {};
 // Quietens the supporting panels' titles so the factory tracker keeps the only full-size heading.
 const QUIET_TITLES = '[&_h2]:text-md [&_h2]:text-text-secondary';
-const TH = 'border-b border-border-subtle bg-surface-muted px-3 py-2 text-xs font-bold text-text-muted';
-const TD = 'border-b border-border-subtle px-3 py-2.5 align-top';
-const NUM = 'whitespace-nowrap text-right tabular-nums';
+// Desktop panel header with the board's tighter bottom padding.
+const PH = '[&>div:first-child]:pb-3';
+const LINK_BTN = 'cursor-pointer border-0 bg-transparent p-0 font-[inherit] text-sm font-bold text-link';
 
 /** The LEGACY deal-level transitions import performs on this page (issue IR, mark IR sent, shipping, goods
  * received). `markIrSent` is here too: /fulfilment's legacy section only links back to this page, so without
@@ -46,6 +52,8 @@ const LEGACY_ACTIONS = {
     toast: 'รับสินค้าแล้ว',
   },
 };
+
+const NO_IR_TEXT = 'งานนี้ยังไม่มีใบขอซื้อรายโรงงาน — ฝ่ายขายเป็นผู้สร้างและออกเลขใบขอซื้อ แล้วฝ่ายนำเข้าจึงเลื่อนสถานะรายโรงงานได้ที่นี่';
 
 function formatQty(value) {
   if (value == null || value === '') return '-';
@@ -107,6 +115,132 @@ function DeliveryBar({ pct }) {
     <div className="h-1.5 overflow-hidden rounded-full bg-surface-subtle" aria-hidden="true">
       <div className="h-full rounded-full bg-success" style={{ width: `${Math.round(pct)}%` }} />
     </div>
+  );
+}
+
+function arrivalWindow(row) {
+  const { expectedArrivalFrom: from, expectedArrivalTo: to } = row;
+  if (!from || !to) return null;
+  return from === to ? formatThaiDate(from) : `${formatThaiDate(from)} – ${formatThaiDate(to)}`;
+}
+
+function factoryProgress(row) {
+  if (row.status === 'DRAFT') return 'ร่าง';
+  if (row.importStep !== 'RECEIVED') {
+    if (arrivalWindow(row)) return `ETA ${arrivalWindow(row)}`;
+    if (row.leadTimeMinDays != null && row.leadTimeMaxDays != null) {
+      return `ETA ~${row.leadTimeMinDays}–${row.leadTimeMaxDays} วันหลังออกเลข`;
+    }
+  }
+  return row.importStepAt ? `อัปเดต ${formatThaiDate(row.importStepAt)}` : '-';
+}
+
+/** Desktop ใบขอซื้อ table. Each row opens the shared factory card underneath, which keeps every action it has;
+ * an opened card stays mounted (hidden) so its unsaved drafts survive closing it. */
+function FactoryTable({ rows, canWrite, canIssue, cardProps }) {
+  const [open, setOpen] = useState({});
+  const factoryCount = new Set(rows.map((r) => r.factoryName)).size;
+  const drafts = rows.filter((r) => r.status === 'DRAFT');
+  const draft = drafts[0];
+  // With exactly one draft the footer holds its ออกเลข: it presses the card's own button (same confirm, same
+  // mutation), and the card's copy is hidden so the control shows once.
+  const footIssue = canIssue && drafts.length === 1;
+  const issueFromFoot = () => {
+    flushSync(() => setOpen((o) => ({ ...o, [draft.id]: true })));
+    document.querySelector(`[data-testid="ir-issue-${draft.id}"]`)?.click();
+  };
+
+  return (
+    <DeskPanel
+      title="ใบขอซื้อจากโรงงาน (IR)"
+      meta={rows.length ? `${factoryCount} โรงงาน${canWrite ? '' : ' · ดูอย่างเดียว'}` : null}
+      className={PH}
+      data-testid="import-deal-tracking"
+    >
+      {rows.length === 0 ? (
+        <p className="m-0 px-5 pb-[18px] text-sm text-text-muted" data-testid="import-deal-no-ir">{NO_IR_TEXT}</p>
+      ) : (
+        <>
+          <div className="overflow-x-auto">
+            <table className={deskTable.table}>
+              <thead>
+                <tr>
+                  {['โรงงาน', 'เลขที่ IR', 'ความคืบหน้า', 'สถานะ'].map((h) => <th key={h} className={deskTable.th}>{h}</th>)}
+                  <th className={deskTable.th} aria-label="เปิดดู" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => {
+                  const isDraft = row.status === 'DRAFT';
+                  const isOpen = !!open[row.id];
+                  const toggle = () => setOpen((o) => ({ ...o, [row.id]: !o[row.id] }));
+                  const unlinked = !isDraft && (row.items ?? []).some((it) => it.ticketItemId == null);
+                  return (
+                    <Fragment key={row.id}>
+                      <tr>
+                        <td className={cn(deskTable.td, 'font-bold')}>
+                          {row.factoryName}
+                          {unlinked ? <small className="block text-xs font-normal text-warning-dark">มีรายการที่ยังไม่อยู่ในรายการของงาน</small> : null}
+                        </td>
+                        <td className={cn(deskTable.td, 'whitespace-nowrap')}>
+                          {row.docNumber
+                            ? <button type="button" className={LINK_BTN} onClick={toggle}>{row.docNumber}</button>
+                            : 'ยังไม่ออกเลข'}
+                          {row.docNumber || row.version > 1 ? (
+                            <small className={deskTable.small}>
+                              {isDraft ? 'ร่าง' : 'ออกเลขแล้ว'}{row.version > 1 ? ` · v${row.version}` : ''}
+                            </small>
+                          ) : null}
+                        </td>
+                        <td className={deskTable.td}>{factoryProgress(row)}</td>
+                        <td className={deskTable.td}>
+                          {isDraft ? <DeskTag>ร่าง</DeskTag> : (
+                            <DeskTag tone={row.importStep === 'RECEIVED' ? 'ok' : 'now'}>
+                              {importStepMeta(row.importStep)?.label ?? row.importStep ?? '—'}
+                            </DeskTag>
+                          )}
+                        </td>
+                        <td className={cn(deskTable.td, deskTable.num)}>
+                          <button type="button" className={LINK_BTN} aria-expanded={isOpen} onClick={toggle} data-testid={`import-deal-ir-open-${row.id}`}>
+                            {isOpen ? 'ปิด' : isDraft ? 'เปิดร่าง' : 'เปิดดู'}
+                          </button>
+                        </td>
+                      </tr>
+                      {row.id in open ? (
+                        <tr hidden={!isOpen}>
+                          <td colSpan={5} className={cn(deskTable.td, 'bg-surface-muted pr-5', footIssue && '[&_[data-testid^=ir-issue-]]:hidden')}>
+                            <ImportRequestFactoryCard row={row} {...cardProps} />
+                          </td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {drafts.some((r) => r.version === 1) ? (
+            <div className={cn('mx-5 mt-3.5 flex gap-2.5 rounded-md border border-solid border-border-subtle bg-surface-subtle px-3 py-2.5 text-sm', draft ? 'mb-1' : 'mb-3.5')}>
+              <Icon name="info" size={16} className="mt-0.5 shrink-0" />
+              <span>ร่างยังไม่มีขั้นนำเข้าให้เลื่อน เมื่อออกเลขแล้วฝ่ายนำเข้าจะติดตามขั้นตอนได้</span>
+            </div>
+          ) : null}
+          {draft ? (
+            <div className={deskFoot}>
+              <span className="min-w-0 flex-1 text-sm text-text-muted">
+                {[
+                  'ออกเลขแล้วย้อนกลับไม่ได้',
+                  `ร่าง v${draft.version} ของ ${draft.factoryName}${draft.leadTimeMinDays != null && draft.leadTimeMaxDays != null ? ` ระยะนำเข้า ${draft.leadTimeMinDays}–${draft.leadTimeMaxDays} วัน` : ''}${arrivalWindow(draft) ? ` คาดถึง ${arrivalWindow(draft)}` : ''}`,
+                ].join(' · ')}
+              </span>
+              {footIssue ? (
+                <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" onClick={issueFromFoot}>ออกเลขใบขอซื้อ</Button>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      )}
+    </DeskPanel>
   );
 }
 
@@ -240,6 +374,18 @@ export function ImportDealPage({ user, showToast }) {
     ? Math.round(items.reduce((sum, item) => sum + itemDelivery(item).pct, 0) / items.length)
     : null;
 
+  // one set of factory-card permissions for both layouts
+  const cardProps = {
+    ticketId,
+    canFullWrite: isCeo,
+    canFooterWrite: isCeo,
+    canSetLeadTime: canAdvance,
+    canEmailWrite,
+    showToast,
+    showInlineDownload: true,
+    showOrderEmail: true,
+  };
+
   // Spec §7.11 item 3: the factory trackers are read-only here; a step is advanced on /fulfilment only.
   const fulfilmentLink = canAdvance && liveRows.length > 0 ? (
     <Link to="/fulfilment" className={cn(buttonVariants({ variant: 'primary', size: 'sm' }), 'no-underline')}>ไปหน้า การขนส่ง →</Link>
@@ -280,48 +426,22 @@ export function ImportDealPage({ user, showToast }) {
       {liveRows.length === 0 ? (
         <div className="grid gap-4">
           <p className="m-0 text-sm text-text-muted" data-testid="import-deal-no-ir">
-            งานนี้ยังไม่มีใบขอซื้อรายโรงงาน — ฝ่ายขายเป็นผู้สร้างและออกเลขใบขอซื้อ แล้วฝ่ายนำเข้าจึงเลื่อนสถานะรายโรงงานได้ที่นี่
+            {NO_IR_TEXT}
           </p>
         </div>
       ) : (
         <div className="flex flex-col gap-3">
           {liveRows.map((row) => (
-            <ImportRequestFactoryCard
-              key={row.id}
-              row={row}
-              ticketId={ticketId}
-              canFullWrite={isCeo}
-              canFooterWrite={isCeo}
-              canSetLeadTime={canAdvance}
-              canEmailWrite={canEmailWrite}
-              showToast={showToast}
-              showInlineDownload
-              showOrderEmail
-            />
+            <ImportRequestFactoryCard key={row.id} row={row} {...cardProps} />
           ))}
         </div>
       )}
-      {isDesktop ? null : <div className="mt-3 grid gap-4 empty:hidden">{legacyAction}</div>}
+      <div className="mt-3 grid gap-4 empty:hidden">{legacyAction}</div>
     </Panel>
   );
 
-  const commentsPanel = (
-    <Panel title="ความคิดเห็น" data-testid="import-deal-comments" className="p-4 mobile:p-3">
-      {comments.length === 0 ? (
-        <p className="m-0 mb-3 text-sm text-text-muted">ยังไม่มีความคิดเห็น</p>
-      ) : (
-        <ul className="m-0 mb-3 grid list-none gap-2 p-0">
-          {comments.map((c) => (
-            <li key={c.id} className="rounded-md bg-surface-subtle p-3">
-              <div className="flex flex-wrap items-baseline gap-x-2 text-2xs text-text-muted">
-                <strong className="text-xs text-text">{c.actorName}</strong>
-                <span>{formatThaiDate(c.createdAt)}</span>
-              </div>
-              <p className="m-0 mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{c.message}</p>
-            </li>
-          ))}
-        </ul>
-      )}
+  const commentForm = (
+    <>
       <label className="grid gap-1.5 text-xs font-bold text-text-secondary">
         เพิ่มความคิดเห็น
         <textarea
@@ -342,6 +462,27 @@ export function ImportDealPage({ user, showToast }) {
           ส่งความคิดเห็น
         </Button>
       </div>
+    </>
+  );
+
+  const commentsPanel = (
+    <Panel title="ความคิดเห็น" data-testid="import-deal-comments" className="p-4 mobile:p-3">
+      {comments.length === 0 ? (
+        <p className="m-0 mb-3 text-sm text-text-muted">ยังไม่มีความคิดเห็น</p>
+      ) : (
+        <ul className="m-0 mb-3 grid list-none gap-2 p-0">
+          {comments.map((c) => (
+            <li key={c.id} className="rounded-md bg-surface-subtle p-3">
+              <div className="flex flex-wrap items-baseline gap-x-2 text-2xs text-text-muted">
+                <strong className="text-xs text-text">{c.actorName}</strong>
+                <span>{formatThaiDate(c.createdAt)}</span>
+              </div>
+              <p className="m-0 mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{c.message}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {commentForm}
     </Panel>
   );
 
@@ -361,65 +502,160 @@ export function ImportDealPage({ user, showToast }) {
     />
   );
 
-  // Desktop only: รายการสินค้า and สถานะการส่งมอบ as one table.
-  const itemsTable = (
-    <Panel
-      title="รายการสินค้า"
-      data-testid="import-deal-items"
-      className={cn('p-4', QUIET_TITLES)}
-      actions={<StatusBadge tone={fulfilment.tone}>{fulfilment.label}</StatusBadge>}
-    >
-      {items.length === 0 ? (
-        <p className="m-0 text-sm text-text-muted">ยังไม่มีรายการสินค้า</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <thead>
-              <tr>
-                <th className={cn(TH, 'text-left')}>สินค้า</th>
-                <th className={cn(TH, 'text-right')}>สั่ง</th>
-                <th className={cn(TH, 'text-left')}>ส่งมอบแล้ว</th>
-                <th className={cn(TH, 'text-right')}>คงเหลือ</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => {
-                const { ordered, remaining, pct } = itemDelivery(item);
-                return (
-                  <tr key={item.id}>
-                    <td className={TD}><ItemName item={item} /></td>
-                    <td className={cn(TD, NUM, 'font-bold')}><OrderedQty item={item} /></td>
-                    <td className={cn(TD, 'min-w-40')}>
-                      <span className="mb-1.5 block text-xs font-bold tabular-nums text-text-secondary">
-                        <DeliveredText item={item} ordered={ordered} />
-                      </span>
-                      <DeliveryBar pct={pct} />
-                    </td>
-                    <td className={cn(TD, NUM)}>{formatQty(remaining)} แผ่น</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Panel>
-  );
+  if (isDesktop) {
+    const rollup = issuedRows.length > 0 ? `ถึงไทย ${arrivedCount}/${issuedRows.length} โรงงาน` : null;
+    const fulfilmentText = deal.fulfillmentStatus ? fulfilment.label : null;
+    const statusText = [fulfilmentText, rollup].filter(Boolean).join(' · ');
+    const toHaulage = canAdvance && liveRows.length > 0 ? (
+      <Link to="/fulfilment" className={cn(buttonVariants({ variant: 'primary', size: 'sm' }), 'no-underline')}>ไปหน้า การขนส่ง</Link>
+    ) : null;
+    const hasNext = Boolean(toHaulage || legacyAction);
+    return (
+      <div className={deskPage}>
+        <DeskCrumb items={[{ label: 'การขนส่ง', to: '/fulfilment' }, { label: deal.code }]} />
+        <DeskHead
+          title={<><span className="font-mono text-xs font-normal text-text-muted">{deal.code}</span> · {deal.customerName || deal.title}</>}
+          sub={(
+            <div className="mt-0.5 flex flex-wrap gap-2">
+              <DeskTag tone="now">{stage.label}</DeskTag>
+              {statusText ? (
+                <DeskTag tone={fulfilment.tone === 'success' ? 'ok' : 'warn'}>{statusText}</DeskTag>
+              ) : null}
+              {deal.lifecycle && deal.lifecycle !== 'ACTIVE' ? <DeskTag>{lifecycle.label}</DeskTag> : null}
+            </div>
+          )}
+        >
+          {toHaulage}
+        </DeskHead>
 
-  const facts = [
-    ['เลขที่งาน', deal.code],
-    ['ลูกค้า', deal.customerName],
-    ['โครงการ', deal.projectName],
-    ['ฝ่ายขาย', deal.createdByName],
-    ['ขั้นตอน', stage.label],
-    ['สถานะนำเข้า', fulfilment.label],
-  ].filter(([, value]) => value);
+        <div className={deskCols}>
+          <div className={deskStack}>
+            <DeskPanel
+              title="รายการสินค้า"
+              meta={`ไม่แสดงราคา${deliveryPct != null ? ` · ส่งแล้ว ${deliveryPct}%` : ''}`}
+              className={PH}
+              data-testid="import-deal-items"
+            >
+              {items.length === 0 ? (
+                <p className="m-0 px-5 pb-[18px] text-sm text-text-muted">ยังไม่มีรายการสินค้า</p>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className={deskTable.table}>
+                      <thead>
+                        <tr>
+                          <th className={deskTable.th}>สินค้า</th>
+                          <th className={cn(deskTable.th, deskTable.num)}>สั่ง</th>
+                          <th className={deskTable.th}>ส่งมอบแล้ว</th>
+                          <th className={cn(deskTable.th, deskTable.num)}>คงเหลือ</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {items.map((item) => {
+                          const { ordered, remaining, pct } = itemDelivery(item);
+                          return (
+                            <tr key={item.id}>
+                              <td className={deskTable.td}><ItemName item={item} /></td>
+                              <td className={cn(deskTable.td, deskTable.num)}>
+                                {formatQty(item.qty)} แผ่น
+                                {item.qtySqm != null ? <small className={deskTable.small}>({formatQty(item.qtySqm)} ตร.ม.)</small> : null}
+                              </td>
+                              <td className={cn(deskTable.td, 'min-w-[150px]')}>
+                                <span className="block whitespace-nowrap tabular-nums">
+                                  {formatQty(item.qtyDelivered ?? 0)} / {formatQty(ordered)} แผ่น
+                                </span>
+                                {Number(item.qtyNotDelivered) > 0 ? (
+                                  <small className={deskTable.small}>ไม่ได้รับของ {formatQty(item.qtyNotDelivered)}</small>
+                                ) : null}
+                                <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-surface-subtle" aria-hidden="true">
+                                  <span className="block h-full rounded-full bg-primary" style={{ width: `${Math.round(pct)}%` }} />
+                                </span>
+                              </td>
+                              <td className={cn(deskTable.td, deskTable.num)}>{formatQty(remaining)} แผ่น</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border-0 border-t border-solid border-border-subtle px-5 py-2.5 text-sm text-text-muted">
+                    <span>การส่งมอบเป็นของฝ่ายขาย — ฝ่ายนำเข้าดูสถานะเท่านั้น</span>
+                    <span className="whitespace-nowrap">{items.length} รายการ</span>
+                  </div>
+                </>
+              )}
+            </DeskPanel>
+            <FactoryTable rows={liveRows} canWrite={canAdvance} canIssue={isCeo} cardProps={cardProps} />
+          </div>
+
+          <div className={deskStack}>
+            <DeskPanel title="ข้อมูลงาน" className="[&>div:first-child]:pb-1" data-testid="import-deal-facts">
+              <DeskDl rows={[
+                ['เลขที่งาน', deal.code],
+                ['ลูกค้า', deal.customerName],
+                ['โครงการ', deal.projectName],
+                ['ฝ่ายขาย', deal.createdByName],
+                ['ขั้นตอน', stage.label],
+                ['สถานะนำเข้า', rollup ?? fulfilmentText],
+              ]}
+              />
+              <div className="border-0 border-t border-solid border-border-subtle px-5 pb-[18px] pt-3.5" data-testid="import-deal-comments">
+                <h3 className="m-0 mb-2 text-sm font-bold">ความคิดเห็น{comments.length ? ` · ${comments.length} รายการ` : ''}</h3>
+                {comments.length === 0 ? (
+                  <p className="m-0 mb-3 text-sm text-text-muted">ยังไม่มีความคิดเห็น</p>
+                ) : (
+                  <ul className="m-0 mb-3 list-none p-0 text-sm">
+                    {comments.map((c) => (
+                      <li key={c.id} className="border-0 border-t border-solid border-border-subtle py-[9px] first:border-t-0 first:pt-0">
+                        <strong className="block text-md">{c.actorName}</strong>
+                        <span className="block whitespace-pre-wrap text-text-muted [overflow-wrap:anywhere]">{c.message} · {formatThaiDate(c.createdAt)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {commentForm}
+              </div>
+            </DeskPanel>
+
+            <DeskPanel title={hasNext ? 'ขั้นตอนถัดไป' : null} data-testid="import-deal-supporting">
+              {hasNext ? (
+                <div className="grid gap-3 px-5 pb-[18px]">
+                  {toHaulage ? (
+                    <>
+                      <span className="text-xs text-text-muted">ฝ่ายนำเข้าเลื่อนขั้นตอนที่หน้า การขนส่ง เท่านั้น หน้านี้แสดงผลให้เห็น</span>
+                      {toHaulage}
+                    </>
+                  ) : null}
+                  {legacyAction}
+                </div>
+              ) : null}
+              <div className={cn('grid gap-2 px-5 pb-[18px] pt-3.5', hasNext && 'border-0 border-t border-solid border-border-subtle')}>
+                <h3 className="m-0 text-sm font-bold">ไฟล์แนบ · ดูและดาวน์โหลดเท่านั้น</h3>
+                {attachmentsQuery.isLoading ? (
+                  <SkeletonText lines={2} />
+                ) : attachments.length === 0 ? (
+                  <p className="m-0 text-sm text-text-muted">ยังไม่มีไฟล์แนบสำหรับงานนี้</p>
+                ) : attachments.map((att) => (
+                  <a key={att.id} href={api.attachments.fileUrl(att.id)} target="_blank" rel="noreferrer" className="font-bold text-link no-underline [overflow-wrap:anywhere]">
+                    {att.fileName}
+                    <small className="block text-xs font-normal text-text-muted">
+                      {attachTypeLabel(att.attachType)}{att.uploadedAt ? ` · ${formatThaiDate(att.uploadedAt)}` : ''}
+                    </small>
+                  </a>
+                ))}
+              </div>
+            </DeskPanel>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <PageStack className="gap-5">
       <PageHeader
         breadcrumbs={[{ label: 'การขนส่ง', to: '/fulfilment' }, { label: deal.code }]}
-        actions={isDesktop ? null : fulfilmentLink}
+        actions={fulfilmentLink}
         eyebrow={deal.code}
         title={deal.customerName || deal.title}
         subtitle={deal.projectName || deal.title}
@@ -447,101 +683,68 @@ export function ImportDealPage({ user, showToast }) {
         deliveryPct={deliveryPct}
       />
 
-      {isDesktop ? (
-        <div className="grid grid-cols-[minmax(0,1fr)_340px] items-start gap-[18px]">
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-[18px]">
-            {itemsTable}
-            {trackingPanel}
-          </div>
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-[18px]">
-            <Panel title="ข้อมูลงาน" data-testid="import-deal-facts" className={cn('p-4', QUIET_TITLES)}>
-              <dl className="m-0 grid gap-2.5">
-                {facts.map(([label, value]) => (
-                  <div key={label} className="min-w-0 border-t border-border-subtle pt-2 first:border-t-0 first:pt-0">
-                    <dt className="text-xs text-text-muted">{label}</dt>
-                    <dd className="m-0 text-sm font-bold [overflow-wrap:anywhere]">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </Panel>
-            {legacyAction}
-            {fulfilmentLink ? (
-              <Panel title="ขั้นตอนถัดไป" className={cn('grid p-4', QUIET_TITLES)}>
-                {fulfilmentLink}
-              </Panel>
-            ) : null}
-            <div className={cn('grid min-w-0 gap-[18px] [&>section]:p-4', QUIET_TITLES)} data-testid="import-deal-supporting">
-              {commentsPanel}
-              {attachmentsPanel}
-            </div>
-          </div>
-        </div>
-      ) : (
-        <>
-          {trackingPanel}
+      {trackingPanel}
 
-          {/* Supporting sections: one wrapper so every panel title — including DealAttachmentsPanel's, which this
-           * page does not own — steps down to the same quiet size. */}
-          <div className={cn('grid min-w-0 gap-5 [&>section]:p-4 mobile:[&>section]:p-3', QUIET_TITLES)} data-testid="import-deal-supporting">
-            <Panel
-              title="สถานะการส่งมอบ"
-              data-testid="import-deal-delivery"
-              className="p-4 mobile:p-3"
-              actions={<StatusBadge tone={fulfilment.tone}>{fulfilment.label}</StatusBadge>}
-            >
-              {items.length === 0 ? (
-                <p className="m-0 text-sm text-text-muted">ยังไม่มีรายการสินค้า</p>
-              ) : (
-                <ul className="m-0 grid list-none gap-2 p-0">
-                  {items.map((item) => {
-                    const { ordered, pct } = itemDelivery(item);
-                    return (
-                      <li
-                        key={item.id}
-                        className="grid gap-1.5 rounded-md border border-border-subtle p-3"
-                        data-testid={`import-deal-delivery-item-${item.id}`}
-                      >
-                        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                          <strong className="min-w-0 text-sm">{itemTitle(item)}</strong>
-                          <span className="text-xs font-bold tabular-nums text-text-secondary">
-                            <DeliveredText item={item} ordered={ordered} />
-                          </span>
-                        </div>
-                        <DeliveryBar pct={pct} />
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </Panel>
-
-            <Panel title="รายการสินค้า" data-testid="import-deal-items" className="p-4 mobile:p-3">
-              {items.length === 0 ? (
-                <p className="m-0 text-sm text-text-muted">ยังไม่มีรายการสินค้า</p>
-              ) : (
-                <ul className="m-0 grid list-none gap-2 p-0">
-                  {items.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-t border-border-subtle pt-2 first:border-t-0 first:pt-0"
-                    >
-                      <span className="min-w-0">
-                        <ItemName item={item} />
+      {/* Supporting sections: one wrapper so every panel title — including DealAttachmentsPanel's, which this
+       * page does not own — steps down to the same quiet size. */}
+      <div className={cn('grid min-w-0 gap-5 [&>section]:p-4 mobile:[&>section]:p-3', QUIET_TITLES)} data-testid="import-deal-supporting">
+        <Panel
+          title="สถานะการส่งมอบ"
+          data-testid="import-deal-delivery"
+          className="p-4 mobile:p-3"
+          actions={<StatusBadge tone={fulfilment.tone}>{fulfilment.label}</StatusBadge>}
+        >
+          {items.length === 0 ? (
+            <p className="m-0 text-sm text-text-muted">ยังไม่มีรายการสินค้า</p>
+          ) : (
+            <ul className="m-0 grid list-none gap-2 p-0">
+              {items.map((item) => {
+                const { ordered, pct } = itemDelivery(item);
+                return (
+                  <li
+                    key={item.id}
+                    className="grid gap-1.5 rounded-md border border-border-subtle p-3"
+                    data-testid={`import-deal-delivery-item-${item.id}`}
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                      <strong className="min-w-0 text-sm">{itemTitle(item)}</strong>
+                      <span className="text-xs font-bold tabular-nums text-text-secondary">
+                        <DeliveredText item={item} ordered={ordered} />
                       </span>
-                      <span className="text-sm font-bold tabular-nums">
-                        <OrderedQty item={item} />
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Panel>
+                    </div>
+                    <DeliveryBar pct={pct} />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Panel>
 
-            {commentsPanel}
-            {attachmentsPanel}
-          </div>
-        </>
-      )}
+        <Panel title="รายการสินค้า" data-testid="import-deal-items" className="p-4 mobile:p-3">
+          {items.length === 0 ? (
+            <p className="m-0 text-sm text-text-muted">ยังไม่มีรายการสินค้า</p>
+          ) : (
+            <ul className="m-0 grid list-none gap-2 p-0">
+              {items.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-t border-border-subtle pt-2 first:border-t-0 first:pt-0"
+                >
+                  <span className="min-w-0">
+                    <ItemName item={item} />
+                  </span>
+                  <span className="text-sm font-bold tabular-nums">
+                    <OrderedQty item={item} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        {commentsPanel}
+        {attachmentsPanel}
+      </div>
     </PageStack>
   );
 }
