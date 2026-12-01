@@ -43,6 +43,7 @@ import { DealFulfilmentPanel } from './DealFulfilmentPanel.jsx';
 import { DeliveryRoundsPanel } from './delivery/DeliveryRoundsPanel.jsx';
 import { IncomingGoodsPanel } from './IncomingGoodsPanel.jsx';
 import { deliveryRoundsQueryOptions, requestActionLabel, shipPrimaryOf } from './delivery/deliveryRoundsQuery.js';
+import { thaiDateTime } from './delivery/deliveryRound.js';
 import { DealHistoryPanel } from './DealHistoryPanel.jsx';
 import { DealLegacyQuotations } from './DealLegacyQuotations.jsx';
 import { DealPaymentSection } from './DealPaymentSection.jsx';
@@ -496,7 +497,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // page's stage next-step stays on the stage panel and ภาพรวม. Same query key as the panel, so one fetch.
   const deliveryRoundsQuery = useQuery({
     ...deliveryRoundsQueryOptions(ticketId),
-    enabled: canViewDealTracking && !!ticketId && !!ticket && activeTab === 'ship',
+    enabled: canViewDealTracking && !!ticketId && !!ticket && (activeTab === 'ship' || (isPhone && activeTab === 'overview')),
   });
   const shipPrimary = activeTab === 'ship' ? shipPrimaryOf(deliveryRoundsQuery.data) : null;
   const deliveryRequestAvailable = shipPrimary?.kind === 'request';
@@ -1995,6 +1996,24 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       <div className="min-w-0">
       <TabPanel id="overview" idPrefix="ticket-detail" active={activeTab === 'overview'}>
         <DealOverviewTab
+          banner={(() => {
+            // M05: a round sent to the warehouse and not yet reviewed (status SENT), as the drawing's amber banner.
+            const waiting = isPhone ? (deliveryRoundsQuery.data?.rounds ?? []).find((r) => r.status === 'SENT') : null;
+            if (!waiting) return null;
+            const orderNo = projectOrders.find((o) => o.ticketId === Number(ticketId))?.orderNo ?? 1;
+            return (
+              <button
+                type="button"
+                data-testid="warehouse-wait-banner"
+                onClick={() => setActiveTab('ship')}
+                className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md border border-warning-border bg-warning-bg-soft px-3.5 py-3 text-left text-phone-md text-text"
+              >
+                <Icon name="clock" size={18} className="flex-none" />
+                <span className="min-w-0 flex-1"><b>รอคลังตรวจเอกสาร</b><br />{`ออเดอร์ ${orderNo} · รอบส่งที่ ${waiting.roundNo} · ส่งเรื่อง ${thaiDateTime(waiting.sentAt)}`}</span>
+                <Icon name="chevronRight" size={18} className="flex-none text-text-muted" />
+              </button>
+            );
+          })()}
           projectOrders={(
             <ProjectOrdersCard
               ordersQuery={ordersQuery}
@@ -2184,11 +2203,11 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             // "การส่งมอบ / นำเข้า": the deal-level IR → shipping → goods-received → delivery chain, the per-factory
             // trackers (read-only here, ดูอย่างเดียว) and the delivery table. id (DOM): the primary button's
             // fulfilment jump target.
-            <div id="deal-fulfilment-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none">
+            <div id="deal-fulfilment-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none mobile:flex mobile:flex-col">
               {sections.delivery && canViewDealTracking ? (
-                <div className="mb-4"><IncomingGoodsPanel ticketId={ticketId} canMessage={role === 'ceo' || (role === 'sales' && isSalesOwner(ticket?.summary, user))} showToast={showToast} /></div>
+                <div className="mb-4 mobile:order-2"><IncomingGoodsPanel ticketId={ticketId} canMessage={role === 'ceo' || (role === 'sales' && isSalesOwner(ticket?.summary, user))} showToast={showToast} /></div>
               ) : null}
-              {sections.delivery && canViewDealTracking ? <div className="mb-4"><DeliveryRoundsPanel
+              {sections.delivery && canViewDealTracking ? <div className="mb-4 mobile:order-1"><DeliveryRoundsPanel
                 ticketId={ticketId}
                 showRequestButton={!deliveryRequestAvailable}
                 hostRecordRoundId={deliveryRecordRound?.id ?? null}
@@ -2200,7 +2219,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 onCreateIr={() => fulfilmentPanelRef.current?.createIrDrafts()}
               /></div> : null}
               {sections.delivery ? (
-                <DealFulfilmentPanel
+                <div className="mobile:order-3"><DealFulfilmentPanel
                   ref={fulfilmentPanelRef}
                   ticketId={ticketId}
                   prePortal={deliveryRoundsQuery.data?.order?.prePortal === true}
@@ -2211,7 +2230,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                   procurementSource={procurementSource}
                   onChooseProcurementSource={() => setProcurementDialogOpen(true)}
                   showToast={showToast}
-                />
+                /></div>
               ) : null}
             </div>
           )}
