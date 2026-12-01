@@ -220,7 +220,7 @@ function DepositBody({ deal, skipped, awaiting, onError }) {
                     {awaiting && d.status === 'ISSUED' ? <StatusBadge tone="warning">รอยืนยันรับมัดจำ</StatusBadge> : null}
                   </>
                 )}
-                meta={[d.issueDate ? `ออก ${formatThaiDate(d.issueDate)}` : null, d.depositAmount != null ? `มัดจำ ${money(d.depositAmount)}` : null].filter(Boolean).join(' · ')}
+                meta={[d.customerName ? `ออกในนาม ${d.customerName}` : null, d.issueDate ? `ออก ${formatThaiDate(d.issueDate)}` : null, d.depositAmount != null ? `มัดจำ ${money(d.depositAmount)}` : null].filter(Boolean).join(' · ')}
                 amount={d.totalPayable}
                 basis={d.totalPayableVatBasis}
                 download={<DownloadButton path={d.downloadPath} name={d.docNumber ?? 'ใบแจ้งมัดจำ'} filenameBase={d.docNumber ?? `deposit-notice-${d.id}`} onError={onError} />}

@@ -2293,9 +2293,10 @@ function buildMockDoc(doc) {
   const depositPct = doc.depositPercent ?? 0.5;
   // The subtotal is the sum of the per-line 2 dp amounts (a line's stored amount, else net x qty).
   const subtotal = round2(items.reduce((s, it) => s + round2(it.amount ?? (Number(it.netUnitPrice) || 0) * (Number(it.qty) || 0)), 0));
-  const deposit  = Math.round(subtotal * depositPct * 100) / 100;
-  const vat      = Math.round(deposit * 0.07 * 100) / 100;
-  const total    = Math.round((deposit + vat) * 100) / 100;
+  // As DepositNoticeRepository#depositAmounts: the percent of the VAT-inclusive total, VAT backed out of it.
+  const total    = round2(round2(subtotal + round2(subtotal * 0.07)) * depositPct);
+  const vat      = round2((total * 0.07) / 1.07);
+  const deposit  = round2(total - vat);
   return { ...doc, subtotal, depositAmount: deposit, vatAmount: vat, totalPayable: total };
 }
 
@@ -10090,7 +10091,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
         .map((d) => ({
           id: d.id, docNumber: d.docNumber ?? null, version: d.version ?? 1, status: d.status,
           issueDate: d.issueDate ?? null, depositAmount: d.depositAmount ?? null, totalPayable: d.totalPayable ?? null, totalPayableVatBasis: 'INCLUDING_VAT',
-          downloadPath: `/api/deposit-notices/${d.id}/file`,
+          downloadPath: `/api/deposit-notices/${d.id}/file`, customerName: d.customerName ?? null,
         })),
       remainingInvoices: mockRemainingInvoices
         .filter((r) => r.ticketId === ticket.id && r.status !== 'DRAFT')

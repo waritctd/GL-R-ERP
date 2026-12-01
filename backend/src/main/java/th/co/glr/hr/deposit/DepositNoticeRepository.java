@@ -236,6 +236,22 @@ public class DepositNoticeRepository {
             }).stream().findFirst();
     }
 
+    record DepositAmounts(BigDecimal deposit, BigDecimal vat, BigDecimal total) {
+    }
+
+    /**
+     * The deposit is the percent of the quotation's VAT-inclusive total, the figure the customer pays against: the
+     * quotation adds its VAT once on the subtotal (WastageCalculator#vat/#grandTotal), so 50% of a 90,000.00 quotation
+     * is 45,000.00. Taking the percent of the subtotal and adding VAT after rounded twice and could land 0.01 over.
+     * VAT is then backed out of that total and the deposit is what is left, so deposit + VAT always equals the total.
+     */
+    static DepositAmounts depositAmounts(BigDecimal subtotal, BigDecimal depositPct, BigDecimal vatPct) {
+        BigDecimal gross = subtotal.add(subtotal.multiply(vatPct).setScale(2, RoundingMode.HALF_UP));
+        BigDecimal total = gross.multiply(depositPct).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal vat = total.multiply(vatPct).divide(BigDecimal.ONE.add(vatPct), 2, RoundingMode.HALF_UP);
+        return new DepositAmounts(total.subtract(vat), vat, total);
+    }
+
     @Transactional
     public long createDraft(long ticketId, DepositNoticeDraftRequest req, List<DepositNoticeItemRequest> items,
                             String preparerName) {
@@ -253,9 +269,10 @@ public class DepositNoticeRepository {
             .map(DepositNoticeRepository::lineAmount)
             .reduce(BigDecimal.ZERO, BigDecimal::add)
             .setScale(2, RoundingMode.HALF_UP);
-        BigDecimal deposit = subtotal.multiply(depositPct).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal vat = deposit.multiply(vatPct).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal total = deposit.add(vat).setScale(2, RoundingMode.HALF_UP);
+        DepositAmounts amounts = depositAmounts(subtotal, depositPct, vatPct);
+        BigDecimal deposit = amounts.deposit();
+        BigDecimal vat = amounts.vat();
+        BigDecimal total = amounts.total();
 
         int version = nextVersion(ticketId);
         String[] notesArr = req.notes() != null ? req.notes().toArray(String[]::new) : new String[0];
@@ -338,9 +355,10 @@ public class DepositNoticeRepository {
                 : items.stream().map(DepositNoticeRepository::lineAmount))
             .reduce(BigDecimal.ZERO, BigDecimal::add)
             .setScale(2, RoundingMode.HALF_UP);
-        BigDecimal deposit = subtotal.multiply(depositPct).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal vat = deposit.multiply(vatPct).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal total = deposit.add(vat).setScale(2, RoundingMode.HALF_UP);
+        DepositAmounts amounts = depositAmounts(subtotal, depositPct, vatPct);
+        BigDecimal deposit = amounts.deposit();
+        BigDecimal vat = amounts.vat();
+        BigDecimal total = amounts.total();
 
         String[] notesArr = req.notes() != null ? req.notes().toArray(String[]::new) : new String[0];
 

@@ -182,7 +182,7 @@ describe('DepositNoticePage', () => {
   // What บันทึก sends, and the summary beside it, must match what the backend stores:
   // - a stored whole 0.33 shows, labels and saves as 33%;
   // - a 100%-discounted line (net 0, unit 100) adds 0 and is sent at net 0, never its unit price;
-  // - money rounds per step like the backend: 100.10 at 33% is 33.03 + VAT 2.31 = 35.34 (35.35 unrounded);
+  // - money rounds like the backend: 33% of the VAT-inclusive 107.11 is 35.35 = 33.04 + VAT 2.31;
   // - a blank เพิ่มรายการ row is left out (the backend refuses a line without a description);
   // - the draft's updatedAt travels as expectedUpdatedAt (a stale save is refused server-side);
   // - a cleared % sends null, so the save keeps the stored % instead of failing the whole PUT.
@@ -201,10 +201,10 @@ describe('DepositNoticePage', () => {
     await screen.findByRole('heading', { name: 'รายการสินค้า' });
     const percentInput = screen.getByLabelText('มัดจำ %');
     expect(percentInput.value).toBe('33');
-    expect(summaryLine('ขอรับเงินมัดจำ 33%')).toBe('ขอรับเงินมัดจำ 33% ฿33.03');
+    expect(summaryLine('ขอรับเงินมัดจำ 33%')).toBe('ขอรับเงินมัดจำ 33% ฿33.04');
     expect(summaryLine('รวมเป็นเงิน')).toBe('รวมเป็นเงิน ฿100.10');
     expect(summaryLine(/ภาษีมูลค่าเพิ่ม 7%/)).toContain('฿2.31');
-    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿35.34');
+    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿35.35');
 
     fireEvent.click(screen.getByRole('button', { name: /เพิ่มรายการ/ }));
     fireEvent.click(screen.getByRole('button', { name: 'บันทึกร่าง' }));
