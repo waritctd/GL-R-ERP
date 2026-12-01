@@ -2204,9 +2204,10 @@ public class LeaveService {
         }
 
         // §5 advance notice, per-type (hr.leave_type.advance_notice_days). Counted in the employee's OWN WORKING days
-        // (schedule + hr.holiday aware): the days after today up to the leave's first working day that
-        // the employee would work must number at least noticeDays; today is day 0 and not counted
-        // (owner ruling). A type with advanceNoticeDays == 0 (SICK, MATERNITY, MILITARY,
+        // (schedule + hr.holiday aware): the days the employee works after today and before the leave
+        // starts must number at least noticeDays. Today is day 0 and the leave's own days never count
+        // (owner rulings 10-29 and request #87: filed Saturday, a Mon-Fri employee's Monday leave has
+        // no notice). A type with advanceNoticeDays == 0 (SICK, MATERNITY, MILITARY,
         // LEAVE_WITHOUT_PAY as seeded) skips this check entirely.
         //
         // §5.2 emergency-filing exception, COMBINED notice x emergency decision table:
@@ -2253,11 +2254,7 @@ public class LeaveService {
         int noticeDays = Math.max(0, leaveType.advanceNoticeDays());
         if (noticeDays > 0) {
             LocalDate noticeFrom = LocalDate.now(clock).plusDays(1);
-            LocalDate firstWorkDay = startDate;
-            while (firstWorkDay.isBefore(endDate) && !isWorkingDay.test(firstWorkDay)) {
-                firstWorkDay = firstWorkDay.plusDays(1);
-            }
-            int workingDaysOfNotice = LeaveDayMath.countWorkingDays(noticeFrom, firstWorkDay, isWorkingDay);
+            int workingDaysOfNotice = LeaveDayMath.countWorkingDays(noticeFrom, startDate.minusDays(1), isWorkingDay);
             if (workingDaysOfNotice < noticeDays) {
                 if (leaveType.emergencyMonthlyAllowance() != null && requestedAsEmergency) {
                     int usedThisMonth = leaveRepository.countEmergencyFilings(

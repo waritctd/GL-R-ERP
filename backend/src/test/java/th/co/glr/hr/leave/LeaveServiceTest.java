@@ -738,27 +738,27 @@ class LeaveServiceTest {
         assertThat(result.status()).isEqualTo("SUBMITTED");
     }
 
-    // §5 advance notice counts the employee's own WORKING days: weekends and
-    // holidays between filing and the leave do not count, a six-day employee's Saturday does.
-    // FIXED_NOW = Wed 2026-07-01 (day 0, not counted); the leave's first day the employee would
-    // actually work may itself be the Nth working day.
+    // §5 advance notice counts the employee's own WORKING days strictly before the leave starts:
+    // weekends and holidays do not count, a six-day employee's Saturday does, the leave's own days never do.
+    // FIXED_NOW = Wed 2026-07-01 (day 0, not counted).
     @org.junit.jupiter.params.ParameterizedTest(name = "{0}..{1}, {2}, holiday {3}, notice {4} -> warns {5}")
     @org.junit.jupiter.params.provider.CsvSource({
-        // Thu 07-09 is the 6th Mon-Fri working day but 8 calendar days out -- the old count let it pass
+        // Thu 07-09 is 8 calendar days out but has only 5 Mon-Fri working days before it
         "2026-07-09, 2026-07-09, MON_FRI, , 7, true",
-        "2026-07-10, 2026-07-10, MON_FRI, , 7, false",
-        // a holiday on Thu 07-02 pushes the 7th working day to Mon 07-13
-        "2026-07-10, 2026-07-10, MON_FRI, 2026-07-02, 7, true",
-        // six-day schedule: Sat 07-04 counts, so Thu 07-09 is already the 7th working day
-        "2026-07-09, 2026-07-09, MON_SAT, , 7, false",
-        // Sat-Mon leave, Mon-Fri employee: Sat is not their working day, so the notice runs to Mon (3rd)
-        "2026-07-04, 2026-07-06, MON_FRI, , 3, false",
-        // same leave, six-day employee: Sat IS their working day, so the notice stops at Sat (3rd < 4)
-        "2026-07-04, 2026-07-06, MON_SAT, , 4, true",
-        // leave starting on a holiday: the notice runs to Fri 07-03, the first day they would work
-        "2026-07-02, 2026-07-03, MON_FRI, 2026-07-02, 1, false",
-        // starts TODAY on a holiday (not past day 0): Thu 07-02 is still the 1st working day ahead
-        "2026-07-01, 2026-07-02, MON_FRI, 2026-07-01, 1, false",
+        "2026-07-13, 2026-07-13, MON_FRI, , 7, false",
+        // a holiday on Thu 07-02 leaves only 6 working days before Mon 07-13
+        "2026-07-13, 2026-07-13, MON_FRI, 2026-07-02, 7, true",
+        // six-day schedule: Sat 07-04 counts, so Fri 07-10 already has 7 working days before it
+        "2026-07-10, 2026-07-10, MON_SAT, , 7, false",
+        "2026-07-03, 2026-07-03, MON_FRI, , 1, false",
+        // request #87: only a day off between filing and the leave, so no notice at all
+        "2026-07-03, 2026-07-03, MON_FRI, 2026-07-02, 1, true",
+        // Sat-Mon leave, Mon-Fri employee: only Thu and Fri come before it
+        "2026-07-04, 2026-07-06, MON_FRI, , 3, true",
+        // Sun-Mon leave, six-day employee: Thu, Fri and Sat come before it
+        "2026-07-05, 2026-07-06, MON_SAT, , 3, false",
+        // starts TODAY on a holiday: no working day before it
+        "2026-07-01, 2026-07-02, MON_FRI, 2026-07-01, 1, true",
     })
     void previewCountsAdvanceNoticeInTheEmployeesWorkingDays(
             LocalDate startDate, LocalDate endDate, String schedule, LocalDate holiday, int noticeDays,
