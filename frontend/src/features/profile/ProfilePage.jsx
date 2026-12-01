@@ -266,7 +266,7 @@ export function ProfilePage({ user, employee, profileRequests, onCreateRequest, 
                 title={field.fieldLabel}
                 lines={[field.displayValue ?? field.oldValue]}
                 trailing={changeButton(field, 'min-h-11 flex-none')}
-                className="[&>:first-child]:flex-1"
+               
               />
             ))}
           </PhoneCard>

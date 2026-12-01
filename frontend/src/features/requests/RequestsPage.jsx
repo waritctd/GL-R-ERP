@@ -2,7 +2,8 @@ import { useSearchParams } from 'react-router-dom';
 import { deskPage } from '../../components/common/desk.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { cn } from '../../utils/cn.js';
 import { OvertimePanel } from '../overtime/OvertimePanel.jsx';
 import { SpecialMoneyPanel } from '../specialmoney/SpecialMoneyPanel.jsx';
@@ -19,6 +20,7 @@ export function RequestsPage({ user, currentEmployee, showToast }) {
   const rawTab = searchParams.get('tab');
   const activeTab = rawTab === 'welfare' ? 'welfare' : 'ot';
   const isDesktop = useIsDesktop();
+  const isMobile = useIsMobile();
 
   function selectTab(key) {
     const next = new URLSearchParams(searchParams);
@@ -65,9 +67,9 @@ export function RequestsPage({ user, currentEmployee, showToast }) {
           {/* Renamed from "คำขอ" (owner, 2026-08-10). The subtitle no longer has to carry the whole meaning, so it drops
            * "ในที่เดียว": with the correction tab gone to /attendance (#643) there are only two tabs left, and "in one
            * place" was describing a three-tab page that no longer exists. */}
-          <PageHeader title="คำขอเงินพิเศษ" subtitle="ค่าล่วงเวลา และสวัสดิการ/เงินพิเศษ" />
+          {isMobile ? <PhoneHeader title="คำขอเงินพิเศษ" back={{ to: '/', label: 'หน้าหลัก' }} /> : <PageHeader title="คำขอเงินพิเศษ" subtitle="ค่าล่วงเวลา และสวัสดิการ/เงินพิเศษ" />}
 
-          <div role="tablist" aria-label="ประเภทคำขอ" className="flex gap-2 border-b border-border">
+          <div role="tablist" aria-label="ประเภทคำขอ" className="flex gap-2 border-b border-border mobile:-mx-4 mobile:gap-0 mobile:bg-surface mobile:px-2">
             {TABS.map((tab) => (
               <button
                 key={tab.key}
@@ -78,7 +80,7 @@ export function RequestsPage({ user, currentEmployee, showToast }) {
                   // `appearance-none bg-transparent border-x-0 border-t-0 border-solid` FIRST, for the same reason Tabs.jsx
                   // spells it out: no Tailwind preflight ships here, so a bare <button> keeps the UA's chrome.
                   'appearance-none bg-transparent border-x-0 border-t-0 border-solid',
-                  'px-4 py-2.5 text-sm font-bold border-b-2 -mb-px transition-colors',
+                  'px-4 py-2.5 text-sm font-bold border-b-2 -mb-px transition-colors mobile:min-h-11 mobile:flex-1 mobile:border-b-[3px] mobile:text-md',
                   activeTab === tab.key
                     ? 'border-primary text-primary'
                     : 'border-transparent text-icon-muted hover:text-text',

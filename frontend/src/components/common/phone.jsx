@@ -101,7 +101,7 @@ export function PhoneCallout({ tone = 'info', icon, children, className }) {
 /** `.chip` filter row: items = [{ id, label }], one on. */
 export function PhoneChips({ items, value, onChange, label }) {
   return (
-    <div role="group" aria-label={label} className="flex gap-2 overflow-x-auto">
+    <div role="group" aria-label={label} className="flex flex-wrap gap-2">
       {items.map((item) => (
         <button
           key={item.id}
