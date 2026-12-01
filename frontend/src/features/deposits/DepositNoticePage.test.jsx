@@ -61,6 +61,9 @@ describe('depositAmounts', () => {
   it('rounds a half satang up, and deposit + VAT is the total', () => {
     expect(depositAmounts(18.83, 0.5, 0.07)).toEqual({ deposit: 9.42, vat: 0.66, total: 10.08 });
     expect(depositAmounts(84112.15, 0.5, 0.07)).toEqual({ deposit: 42056.07, vat: 2943.93, total: 45000 });
+    // an overflowed amount is reported, not thrown (BigInt(Infinity) would crash the page)
+    expect(depositAmounts(2 * 1e308, 0.5, 0.07)).toBeNull();
+    expect(depositAmounts(Number.NaN, 0.5, 0.07)).toBeNull();
   });
 });
 

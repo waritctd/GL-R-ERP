@@ -221,6 +221,26 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
             java.util.Map.of("t", ticketId), BigDecimal.class)).isEqualByComparingTo(received);
     }
 
+    /** The sub-baht allowance covers only this receipt's surplus: a deal already over its payable is refused as before. */
+    @Test
+    void confirmDeposit_doesNotWaveThroughADealAlreadyOverItsPayable() {
+        DealFixture fixture = buildAcceptedDeal(salesActor, "Excess");
+        long ticketId = fixture.ticketId();
+        BigDecimal payable = tickets.payableAmount(ticketId);
+        jdbc.update("UPDATE sales.deposit_notice SET total_payable = :p WHERE deposit_notice_id = :id",
+            java.util.Map.of("p", payable, "id", fixture.depositNoticeId()));
+        // an earlier receipt (5 baht) is already on the deal, so the notice total plus a satang ends 5.01 over
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
+            VALUES (:t, 'DEPOSIT', 5.00, 'THB', now(), :by)
+            """, java.util.Map.of("t", ticketId, "by", accountActor.id()));
+
+        assertThatThrownBy(() -> ticketService.confirmDepositPaid(ticketId, accountActor, false, payable.add(new BigDecimal("0.01"))))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.payment_receipt WHERE ticket_id = :t",
+            java.util.Map.of("t", ticketId), Integer.class)).isEqualTo(1);
+    }
+
     /**
      * Each tax invoice's VAT is rounded on its own net, so deposit + remaining can
      * differ from the deal's VAT-inclusive payable by a satang -- and outstanding + the final BALANCE receipt then

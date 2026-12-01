@@ -1325,7 +1325,11 @@ public class TicketService {
         }
         // A surplus inside the tolerance (a 100% deposit paid a few satang over) is this same deposit, not an
         // overpayment to acknowledge; the note above already says what came in.
-        boolean surplusWithinTolerance = amount.compareTo(noticeAmount) > 0;
+        // Only while the deal as a whole ends up under 1 baht over its payable: the shared writer's override covers the
+        // deal's whole excess, so receipts already over the payable are refused as before, never waved through here.
+        boolean surplusWithinTolerance = amount.compareTo(noticeAmount) > 0
+            && nullToZero(tickets.sumPaid(ticketId)).add(amount).subtract(payableAmount(ticket))
+                .compareTo(DEPOSIT_RECEIVED_TOLERANCE) < 0;
         RecordPaymentRequest request = new RecordPaymentRequest(
             "DEPOSIT", amount, null, note, notice != null ? notice.id() : null, null, surplusWithinTolerance);
         return recordPaymentInternal(ticketId, request, actor, confirmPossibleDuplicate);

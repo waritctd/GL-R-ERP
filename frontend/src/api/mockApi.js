@@ -18468,7 +18468,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           && mockDealQuotations.some((q) => q.ticketId === doc.ticketId && q.number === doc.reference)) {
         fail('เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของงานนี้', 409);
       }
-      // only after every refusal above: a refused save changes nothing, the preparer included
+      // only after every refusal: a refused save (the line check below included) changes nothing, the preparer included
+      const nextItems = payload.items?.length ? mockEchoOnlyDepositItems(payload.items, doc.items) : doc.items;
       applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
       Object.assign(doc, {
         customerName:    payload.customerName    ?? doc.customerName,
@@ -18478,7 +18479,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         reference:       payload.reference       ?? doc.reference,
         depositPercent:  payload.depositPercent  ?? doc.depositPercent,
         notes:           payload.notes           ?? doc.notes,
-        items:           payload.items?.length ? mockEchoOnlyDepositItems(payload.items, doc.items) : doc.items,
+        items:           nextItems,
         // Strictly later than the stored stamp, so two saves in one millisecond still differ.
         updatedAt:       new Date(Math.max(Date.now(), (Date.parse(doc.updatedAt) || 0) + 1)).toISOString(),
       });
