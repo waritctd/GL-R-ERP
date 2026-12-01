@@ -91,6 +91,8 @@ import {
   buildDemoEmployeeTaxAllowances, buildDemoDeductionObligations, buildDemoPayrollInputDrafts,
   buildDemoDeductionShortfalls,
 } from '../data/demoPayroll.js';
+import { baseContribution, countsTowardBase } from '../features/commissions/commissionRecord.js';
+import { mockActivityLog, mockHolidayRows, rebaseDealDates, seedMockFill } from './mockSeedFill.js';
 import { SNAPSHOT_WITH_NOW } from '../test/fixtures/salesAnalyticsSnapshot.js';
 import { PEOPLE_FIXTURE } from '../features/insights/peopleInsightsFixture.js';
 
@@ -2457,6 +2459,13 @@ function holdsReadAllSalesGrant(user) {
 }
 function isMockOversightReader(user) {
   return user?.role === 'sales_manager' || holdsReadAllSalesGrant(user);
+}
+
+// Mirrors the admin capability gate (ActivityLogService.requireAdmin): `user.admin`, held by one person, never a role.
+function requireAdmin() {
+  const user = requireSession();
+  if (!user.admin) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
 }
 
 function hasRole(...roles) {
@@ -6405,7 +6414,16 @@ function mockInvoiceCalculation(payload) {
 // (sales@glr.co.th, August 2026), kept so before/after screenshots of the UI stay comparable. These
 // three numbers will NOT move if the demo seed or the real DB tier config changes -- by design,
 // since mock mode cannot read either.
-const MOCK_MONTHLY_SUMMARY_FIXTURE = { commissionableBase: 116822.43, tierCommission: 292.06, incentiveAmount: 0 };
+// The base now follows the rep's own records for the month (the same rule the page's ledger sums: not rejected, not
+// void, weight applied); only the tier rate stays a flat illustrative 0.25% (the old fixture's ratio), since mock mode has
+// no tier config.
+function mockRepMonthSummary(salesRepId, month, approvedOnly = false) {
+  const base = round2(db.commissions
+    .filter((item) => item.salesRepId === salesRepId && commissionMonth(item.payrollMonth) === month && countsTowardBase(item)
+      && (!approvedOnly || item.status === 'APPROVED'))
+    .reduce((sum, item) => sum + baseContribution(item), 0));
+  return { commissionableBase: base, tierCommission: round2(Math.max(0, base) * 0.0025), incentiveAmount: 0, stockBonusAmount: 0 };
+}
 
 // Canned simulate() monthly-aggregate fields -- arbitrary, clearly-fixture numbers (not derived from any tier
 // table). actualReceived/commissionableBase above them are NOT canned: those are mockInvoiceCalculation's
@@ -6420,7 +6438,6 @@ const MOCK_SIMULATION_FIXTURE = {
 // Canned payrollReady() per-rep tier/incentive/stock-bonus figures -- WHICH reps appear and their
 // manualAdjustmentAmount stay real (grouped from db.commissions, summed honestly; "who has activity this
 // month" and "sum their manual amounts" are not policy).
-const MOCK_PAYROLL_READY_TIER_FIXTURE = { commissionableBase: 87654.32, tierCommission: 219.14, incentiveAmount: 0, stockBonusAmount: 0 };
 
 // Step 9 cross-check threshold: flag (never block) when the hand-typed grossAmount diverges from the linked
 // deal's actual payableAmount by more than this fraction. Mirrors CommissionService.MISMATCH_THRESHOLD.
@@ -6858,14 +6875,36 @@ function dashboardPending(user, ticketSummary) {
   };
 }
 
+// Counted from the same generated day rows /attendance serves (mockAttendanceDays), so the dashboard and the page agree.
 function dashboardAttendance(user) {
-  if (['hr', 'ceo'].includes(user.role)) {
-    return { scope: 'all', todayPresent: 0, lateToday: 0, missingCheckout: 0, punchCountToday: 0, monthlyAttendanceDays: 0 };
-  }
+  // Today in Asia/Bangkok, as a local-midnight Date for mockAttendanceDays.
+  const [y, m, d] = bangkokTodayIso().split('-').map(Number);
+  const today = new Date(y, m - 1, d);
+  const monthStart = new Date(y, m - 1, 1);
+  const worked = (day) => ['PRESENT', 'LATE', 'MISSING_CHECK_OUT', 'MISSING_CHECK_IN', 'WFH'].includes(day.status);
+  const tally = (employees) => {
+    const todays = mockAttendanceDays(employees, today, today);
+    return {
+      todayPresent: todays.filter(worked).length,
+      lateToday: todays.filter((day) => day.status === 'LATE').length,
+      missingCheckout: todays.filter((day) => day.status === 'MISSING_CHECK_OUT').length,
+      punchCountToday: todays.reduce((sum, day) => sum + day.punch_count, 0),
+      monthlyAttendanceDays: mockAttendanceDays(employees, monthStart, today).filter(worked).length,
+    };
+  };
+  if (['hr', 'ceo'].includes(user.role)) return { scope: 'all', ...tally(db.employees.filter((e) => e.active)) };
   if (dashboardManager(user) && dashboardDivisionId(user)) {
-    return { scope: 'division', todayPresent: 0, lateToday: 0, missingCheckout: 0, punchCountToday: 0, monthlyAttendanceDays: 0 };
+    return { scope: 'division', ...tally(db.employees.filter((e) => e.active && e.divisionId === dashboardDivisionId(user))) };
   }
-  return { scope: 'self', monthlyAttendanceDays: 0, todayStatus: 'NO_RECORD', firstIn: null, lastOut: null, lateMinutesToday: 0 };
+  const self = employeeForUser(user);
+  if (!self) return { scope: 'self', monthlyAttendanceDays: 0, todayStatus: 'NO_RECORD', firstIn: null, lastOut: null, lateMinutesToday: 0 };
+  const [day] = mockAttendanceDays([self], today, today);
+  return {
+    scope: 'self',
+    monthlyAttendanceDays: mockAttendanceDays([self], monthStart, today).filter(worked).length,
+    todayStatus: worked(day) ? 'PRESENT' : 'NO_RECORD',
+    firstIn: day.check_in, lastOut: day.check_out, lateMinutesToday: day.late_minutes,
+  };
 }
 
 function dashboardNotifications(user) {
@@ -11290,6 +11329,29 @@ function mockRankFollowUp(active, returning, limit) {
   return [...mockRankQuiet(returning), ...mockRankQuiet(active.filter((d) => d.quiet)).slice(0, limit)];
 }
 
+// Lived-in seed (mockSeedFill.js): shipment rounds, warehouse outbound, current-month commissions, persona self-service rows.
+// Runs after every store above is declared and before `api` serves its first call.
+{
+  rebaseDealDates({
+    tickets: db.tickets, today: bangkokTodayIso(), activities: mockDealActivities, receipts: db.paymentReceipts ?? [],
+    deliveries: db.deliveryRecords ?? [], notices: mockDepositNotices,
+    pricing: [...mockPricingRequests, ...mockFactoryQuotes, ...mockPricingCostings, ...mockPricingDecisions, ...mockCustomerQuotations],
+  });
+  const seeded = seedMockFill({
+    db, today: bangkokTodayIso(), findTicketRaw, payableAmount, factories: mockPriceImportFactories,
+    importRequests: mockImportRequests, shipmentRounds: mockShipmentRounds, deliveryRequests: mockDeliveryRequests, trips: mockTrips,
+    receiptImports: mockReceiptImports, receiptImportRows: mockReceiptImportRows,
+  });
+  mockImportRequestSeq = seeded.importRequestSeq;
+  mockShipmentRoundSeq = seeded.shipmentRoundSeq;
+  mockShipmentLotSeq = seeded.shipmentLotSeq;
+  mockShipmentDocSeq = seeded.shipmentDocSeq;
+  mockNoProjectDocSeq = seeded.noProjectDocSeq;
+  mockDeliveryRequestSeq = seeded.deliveryRequestSeq;
+  mockReceiptImportSeq = seeded.receiptImportSeq;
+  mockReceiptRowSeq = seeded.receiptRowSeq;
+}
+
 export const api = {
   // Mirrors AuthController + AuthService (auth/).
   auth: {
@@ -11427,22 +11489,24 @@ export const api = {
       throw new Error('weeklyDigest.test is not supported in mock mode - run against the real backend');
     },
   },
+  // Mirrors ActivityLogController: bare row arrays, canned for the chosen range (see mockSeedFill.js). The gate is
+  // ActivityLogService.requireAdmin: the per-person admin capability (`user.admin`), not a role.
   activityLog: {
     async list(params = {}) {
-      void params;
-      throw new Error('activityLog.list is not supported in mock mode - run against the real backend');
+      requireAdmin();
+      return delay(mockActivityLog(db.employees, params).list);
     },
     async audit(params = {}) {
-      void params;
-      throw new Error('activityLog.audit is not supported in mock mode - run against the real backend');
+      requireAdmin();
+      return delay(mockActivityLog(db.employees, params).audit);
     },
     async events(params = {}) {
-      void params;
-      throw new Error('activityLog.events is not supported in mock mode - run against the real backend');
+      requireAdmin();
+      return delay(mockActivityLog(db.employees, params).events);
     },
     async summary(params = {}) {
-      void params;
-      throw new Error('activityLog.summary is not supported in mock mode - run against the real backend');
+      requireAdmin();
+      return delay(mockActivityLog(db.employees, params).summary);
     },
   },
   employees: {
@@ -14735,8 +14799,8 @@ export const api = {
           reps.set(item.salesRepId, { salesRepId: item.salesRepId, salesRepName: item.salesRepName });
         }
       });
-      const { commissionableBase, tierCommission, incentiveAmount, stockBonusAmount } = MOCK_PAYROLL_READY_TIER_FIXTURE;
       const salesReps = [...reps.values()].map((rep) => {
+        const { commissionableBase, tierCommission, incentiveAmount, stockBonusAmount } = mockRepMonthSummary(rep.salesRepId, month, true);
         const manualAmount = manualTotals.get(rep.salesRepId)?.amount || 0;
         manualTotals.delete(rep.salesRepId);
         return {
@@ -14812,7 +14876,7 @@ export const api = {
           && isManualCommissionKind(item.kind)
           && item.status === 'APPROVED')
         .reduce((sum, item) => sum + Number(item.manualAmount || 0), 0));
-      const { commissionableBase, tierCommission, incentiveAmount } = MOCK_MONTHLY_SUMMARY_FIXTURE;
+      const { commissionableBase, tierCommission, incentiveAmount } = mockRepMonthSummary(salesRepId, month);
       return delay({
         summary: {
           payrollMonth: `${month}-01`,
@@ -15548,10 +15612,10 @@ export const api = {
   // Mirrors HolidayController (attendance/schedule/) -- hr.holiday admin CRUD, HR/CEO only. AUTHZ IS NOT
   // AUTHORITATIVE HERE -- see CLAUDE.md "Mock API contract".
   holidays: {
+    // Reads the fixed bank-holiday calendar above (writes stay refused), so the admin tab shows the year's holidays.
     async list(params) {
-      void params;
       hasRole('hr', 'ceo');
-      return delay({ holidays: [] });
+      return delay({ holidays: mockHolidayRows(MOCK_HOLIDAY_DATES, params?.from, params?.to) });
     },
     async create(payload) {
       void payload;
