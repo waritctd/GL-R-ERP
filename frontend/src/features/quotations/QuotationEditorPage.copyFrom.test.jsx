@@ -249,20 +249,15 @@ describe('the "คัดลอกเป็นใบใหม่" button on a sav
     expect(api.tickets.create).not.toHaveBeenCalled();
   });
 
-  // Wrong way round. A quotation written from a คำขอราคา carries the CEO's prices for THAT request;
-  // they are not the rep's to re-issue to another customer.
-  it('is never offered on a quotation that came from a pricing request', async () => {
-    const direct = renderSaved(source());
-    await screen.findByRole('button', { name: COPY }); // the control: same rep, same page, direct deal
-    direct.unmount();
-
+  // Feedback #86: a quotation written from a คำขอราคา can be copied too, without its prices.
+  it('is offered on a quotation that came from a pricing request, and says prices are not copied', async () => {
     renderSaved(source({
       origin: 'PRICING_REQUEST', pricingRequestId: 12, pricingRequestCode: 'PCR-2026-0012', docStatus: 'ISSUED',
       priceMode: 'NET', items: [{ ...TILE, priceMode: null }],
     }));
 
-    await screen.findByRole('button', { name: 'ดาวน์โหลด' }); // the page is up
-    expect(screen.queryByRole('button', { name: COPY })).toBeNull();
+    const button = await screen.findByRole('button', { name: COPY });
+    expect(button.getAttribute('title')).toContain('ไม่คัดลอกราคา');
   });
 });
 

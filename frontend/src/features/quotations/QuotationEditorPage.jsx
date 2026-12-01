@@ -445,9 +445,7 @@ export function QuotationEditorPage({ user, showToast }) {
   if (copyFromId && !copyState && !copySourcePending) {
     if (copySourceQuery.isError) {
       copyRefusal = copySourceQuery.error?.message || 'ไม่พบใบเสนอราคาที่จะคัดลอก';
-    } else if (copySource?.origin === 'PRICING_REQUEST') {
-      copyRefusal = `ใบเสนอราคา ${copySource.number} ออกจากคำขอราคา ราคาในใบเป็นราคาที่ CEO อนุมัติสำหรับคำขอนั้น จึงคัดลอกไปเสนอลูกค้ารายอื่นไม่ได้`;
-    } else if (copySource && copySource.origin !== 'DEAL_DIRECT') {
+    } else if (copySource) {
       copyRefusal = `ใบเสนอราคา ${copySource.number} เป็นประเภทที่คัดลอกเป็นใบใหม่ไม่ได้`;
     }
   }
@@ -2312,7 +2310,7 @@ export function QuotationEditorPage({ user, showToast }) {
             disabled={dirty || saving}
             title={dirty || saving
               ? 'บันทึกร่างก่อน จึงจะคัดลอกได้ (คัดลอกจากฉบับที่บันทึกแล้ว)'
-              : 'เปิดใบเสนอราคาใบใหม่ที่มีรายการและเงื่อนไขเหมือนใบนี้ สำหรับลูกค้ารายอื่น'}
+              : `เปิดใบเสนอราคาใบใหม่ที่มีรายการและเงื่อนไขเหมือนใบนี้ สำหรับลูกค้ารายอื่น${isPricingRequestOrigin ? ' (ไม่คัดลอกราคา)' : ''}`}
             onClick={() => navigate(`/quotations/new?copyFrom=${quotation.id}`)}
           >
             <Icon name="copy" size={16} />
@@ -2521,6 +2519,9 @@ export function QuotationEditorPage({ user, showToast }) {
             รายการสินค้าและเงื่อนไขมาจากใบเดิมแล้ว ยังต้องเลือกลูกค้าและโครงการ และเลือกผู้ติดต่อ และกรอกโทรศัพท์/อีเมลลูกค้า
             ของใบนี้ใหม่ ใบนี้จะได้เลขที่ของตัวเองเมื่อบันทึกร่าง
           </p>
+          {copyState.pricesNotCopied ? (
+            <p className="m-0 mt-1">ใบเดิมออกจากคำขอราคา จึงไม่ได้คัดลอกราคาและส่วนลดมา กรุณากรอกราคาของแต่ละรายการใหม่</p>
+          ) : null}
           {/* Item pictures are stored against the source's rows and this editor has no way to
               attach one, so they cannot come along. Said only when there was one to lose. */}
           {(copySource.items ?? []).some((item) => item.hasPicture) ? (

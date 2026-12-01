@@ -193,7 +193,7 @@ public class DeliveryRequestService {
     }
 
     private static InvoiceDto priceFree(InvoiceDto i) {
-        return i == null ? null : new InvoiceDto(i.number(), i.date(), null, null, null, null, i.invoicedByName(), i.invoicedAt());
+        return i == null ? null : new InvoiceDto(i.number(), i.date(), null, null, null, null, i.invoicedByName(), i.invoicedAt(), null);
     }
 
     /** The invoice issuer works through the round endpoints only: the forwarded (and invoiced) rounds of an order, no
@@ -505,6 +505,10 @@ public class DeliveryRequestService {
         if (rounds.invoiceNumberUsed(number)) {
             throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในรอบอื่นแล้ว");
         }
+        String paymentState = request.paymentState() == null || request.paymentState().isBlank() ? null : request.paymentState().trim();
+        if (paymentState != null && !DeliveryRequestDtos.PAYMENT_STATES.contains(paymentState)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "สถานะการชำระเงินไม่ถูกต้อง");
+        }
         BigDecimal paid = tickets.sumPaid(s.id());
         BigDecimal payable = tickets.payableAmount(s.id());
         BigDecimal invoicedSoFar = rounds.invoicedTotal(s.id()).add(total);
@@ -522,7 +526,7 @@ public class DeliveryRequestService {
         String deltas = receiptId == null ? null : TicketRepository.expectedDeltasJson(expectedBefore, tickets.expectedSnapshot(s.id()));
         boolean marked;
         try {
-            marked = rounds.markInvoiced(rid, actor.id(), number, request.invoiceDate(), total, toRecord, receiptId, fileId, deltas);
+            marked = rounds.markInvoiced(rid, actor.id(), number, request.invoiceDate(), total, toRecord, receiptId, fileId, deltas, paymentState);
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
             throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในรอบอื่นแล้ว");
         }
@@ -572,6 +576,7 @@ public class DeliveryRequestService {
         if (!rounds.clearInvoice(rid)) {
             throw new ApiException(HttpStatus.CONFLICT, "เรื่องนี้ถูกดำเนินการแล้ว");
         }
+        rounds.deletePaymentProofs(rid).forEach(fileStorage::deleteOnCommit);
         String steppedBack = null;
         if (receiptId != null) {
             steppedBack = ticketService.removeTaxInvoiceReceipt(s.id(), receiptId, expectedDeltas);
@@ -621,6 +626,45 @@ public class DeliveryRequestService {
             return new DeliveryRequestDtos.InvoiceQueueItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
                 buyerName(s, r.quotationNumber()), s.projectName(), s.createdByName(), r.forwardedAt(), r.requestedDate());
         }).toList();
+    }
+
+    /** The issuer's read-only list of confirmed invoices, newest 100. {@code canVoid} is the round's own void rule (the
+     * same VoidCtx check the order page uses); the void itself still goes through {@link #voidInvoice}. */
+    public List<DeliveryRequestDtos.IssuedInvoiceItem> issuedInvoices(UserPrincipal actor) {
+        requireIssuer(actor);
+        var list = rounds.issued();
+        var names = rounds.fileNames(list.stream().map(DeliveryRequestRepository.Row::invoiceAttachmentId)
+            .filter(java.util.Objects::nonNull).toList());
+        Map<Long, VoidCtx> ctx = new java.util.HashMap<>();
+        Map<Long, TicketSummaryDto> summaries = new java.util.HashMap<>();
+        return list.stream().map(r -> {
+            TicketSummaryDto s = summaries.computeIfAbsent(r.ticketId(), this::summary);
+            VoidCtx vctx = ctx.computeIfAbsent(r.ticketId(), t -> voidCtx(t, true));
+            return new DeliveryRequestDtos.IssuedInvoiceItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
+                buyerName(s, r.quotationNumber()), s.projectName(), r.invoiceNumber(), r.invoiceDate(),
+                r.invoiceAttachmentId(), names.get(r.invoiceAttachmentId()), r.invoiceTotal(), r.recordedAmount(),
+                r.paymentState(),
+                r.invoicedAt(), vctx.blocked(r) == null);
+        }).toList();
+    }
+
+    /** The issuer attaches (or replaces) payment proof on a FORWARDED or INVOICED round. Record only: no receipt, no
+     * payment status, no amount is touched, and confirming never needs it. */
+    @Transactional
+    public RoundDto attachPaymentProof(long rid, MultipartFile file, UserPrincipal actor) {
+        requireIssuer(actor);
+        var round = lockedRound(rid);
+        if (!Set.of(DeliveryRequestDtos.FORWARDED, DeliveryRequestDtos.INVOICED).contains(round.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ไม่ได้รอออกใบกำกับหรือออกใบกำกับแล้ว");
+        }
+        String mime = allowedMime(file);
+        FileStorageService.StoredFile stored = fileStorage.store("tickets", round.ticketId(), file, Set.of());
+        fileStorage.deleteOnRollback(stored);
+        rounds.deletePaymentProofs(rid).forEach(fileStorage::deleteOnCommit);
+        attachments.save(round.ticketId(), null, stored.fileName(), stored.filePath(), mime, stored.fileSize(),
+            AttachType.PAYMENT_PROOF, actor.id(), rid, "ISSUER");
+        TicketSummaryDto s = summary(round.ticketId());
+        return toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, voidCtx(s.id(), true));
     }
 
     private void requireIssuer(UserPrincipal actor) {
@@ -958,7 +1002,7 @@ public class DeliveryRequestService {
             : rounds.lines(r.id());
         InvoiceDto invoice = r.invoiceNumber() == null ? null : new InvoiceDto(r.invoiceNumber(), r.invoiceDate(),
             warehouse ? null : r.invoiceTotal(), warehouse ? null : r.recordedAmount(), warehouse ? null : r.receiptId(),
-            r.invoiceAttachmentId(), r.invoicedByName(), r.invoicedAt());
+            r.invoiceAttachmentId(), r.invoicedByName(), r.invoicedAt(), warehouse ? null : r.paymentState());
         boolean canIssue = issuerFlag && DeliveryRequestDtos.FORWARDED.equals(r.status());
         boolean invoiced = DeliveryRequestDtos.INVOICED.equals(r.status());
         String voidBlock = invoiced ? vctx.blocked(r) : null;
@@ -974,7 +1018,9 @@ public class DeliveryRequestService {
         var buyer = memo.buyers.computeIfAbsent(String.valueOf(r.quotationNumber()), k -> depositNotices.quotationBuyer(s, r.quotationNumber()));
         return new RoundDto(r.id(), r.roundNo(), r.status(), r.quotationId(), r.quotationNumber(), r.note(),
             r.returnReasonCodes(), r.returnReasonText(), r.requestedByName(), r.sentAt(), r.forwardedByName(),
-            r.forwardedAt(), invoice, lines, rounds.files(r.id()), r.untickedDocs(),
+            r.forwardedAt(), invoice, lines,
+            warehouse ? rounds.files(r.id()).stream().filter(f -> !AttachType.PAYMENT_PROOF.equals(f.kind())).toList() : rounds.files(r.id()),
+            r.untickedDocs(),
             new ViewerDto(editable, editable, warehouse && DeliveryRequestDtos.SENT.equals(r.status()), canIssue,
                 canRecord, invoiced && vctx.scope() && voidBlock == null, invoiced && vctx.scope() ? voidBlock : null,
                 recordBlock),

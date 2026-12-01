@@ -53,7 +53,7 @@ export function chainRemainingBlockedReason(f) {
   if (state !== 'TO_CREATE') return null;
   if (!active(f)) return 'DEAL_NOT_ACTIVE';
   if (!quotationIssued) return 'ORDER_NOT_CONFIRMED';
-  return READY_FULFILMENT.includes(f.fulfillmentStatus) ? null : 'GOODS_NOT_READY';
+  return f.soldFromStock || READY_FULFILMENT.includes(f.fulfillmentStatus) ? null : 'GOODS_NOT_READY';
 }
 
 export function chainListStage(f, promoted, confirmedQuotationId, quotationId) {

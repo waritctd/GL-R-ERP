@@ -78,11 +78,20 @@ export function fileSizeText(bytes) {
   return n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** The issuer's record of how an invoice is paid (record only; never a receipt). */
+export const PAYMENT_STATES = [
+  { code: 'PAID', label: 'รับเงินแล้ว' },
+  { code: 'AFTER_DELIVERY', label: 'รอรับเงินหลังส่งมอบ' },
+  { code: 'BILLING', label: 'วางบิล' },
+];
+export const paymentStateLabel = (code) => PAYMENT_STATES.find((s) => s.code === code)?.label ?? null;
+
 /** The one-line caption under a round file: who attached it, and its size. */
 export function fileCaption(file) {
   const source = file.kind === 'SYSTEM_DOC' ? 'จากระบบ · PDF'
     : file.kind === 'INVOICE' ? 'ใบกำกับภาษี'
       : file.kind === 'DELIVERY_PROOF' ? 'หลักฐานการส่ง'
+      : file.kind === 'PAYMENT_PROOF' ? 'หลักฐานการรับเงิน'
       : file.uploaderSide === 'WAREHOUSE' ? 'คลังแนบ' : file.uploaderSide === 'SALES' ? 'ฝ่ายขายแนบ' : null;
   return [source, file.kind === 'SYSTEM_DOC' ? null : fileSizeText(file.fileSize)].filter(Boolean).join(' · ');
 }

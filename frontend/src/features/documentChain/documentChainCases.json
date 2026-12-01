@@ -20,6 +20,24 @@
       "remainingState": "TO_CREATE", "remainingBlockedReason": "GOODS_NOT_READY"
     },
     {
+      "name": "request 79: in-stock deal, no deposit, nothing reserved: the goods gate is open at order confirmation",
+      "facts": { "status": "quotation_issued", "lifecycle": "ACTIVE", "depositPolicy": "NOT_REQUIRED", "paymentStatus": "CUSTOMER_CONFIRMED", "fulfillmentStatus": null, "soldFromStock": true },
+      "depositState": "NOT_REQUIRED", "depositBlockedReason": null,
+      "remainingState": "TO_CREATE", "remainingBlockedReason": null
+    },
+    {
+      "name": "request 79: in-stock deal with a deposit still unpaid: the deposit gate stays shut",
+      "facts": { "status": "quotation_issued", "lifecycle": "ACTIVE", "depositPolicy": "REQUIRED", "paymentStatus": "CUSTOMER_CONFIRMED", "fulfillmentStatus": null, "soldFromStock": true },
+      "depositState": "TO_CREATE", "depositBlockedReason": null,
+      "remainingState": "WAITING", "remainingBlockedReason": "DEPOSIT_NOT_RECEIVED"
+    },
+    {
+      "name": "request 79: in-stock deal on a paused deal stays blocked",
+      "facts": { "status": "quotation_issued", "lifecycle": "ON_HOLD", "depositPolicy": "NOT_REQUIRED", "paymentStatus": "CUSTOMER_CONFIRMED", "fulfillmentStatus": null, "soldFromStock": true },
+      "depositState": "NOT_REQUIRED", "depositBlockedReason": null,
+      "remainingState": "TO_CREATE", "remainingBlockedReason": "DEAL_NOT_ACTIVE"
+    },
+    {
       "name": "deposit notice drafted on a paused deal: issue requires an ACTIVE deal",
       "facts": { "status": "quotation_issued", "lifecycle": "ON_HOLD", "depositPolicy": "REQUIRED", "paymentStatus": "CUSTOMER_CONFIRMED", "fulfillmentStatus": null, "noticeDraft": true },
       "depositState": "DRAFT", "depositBlockedReason": "DEAL_NOT_ACTIVE",

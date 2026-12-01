@@ -64,10 +64,12 @@ public final class DocumentChainRules {
     static final Set<String> REMAINING_INVOICE_READY_FULFILMENT =
         Set.of("GOODS_RECEIVED", "FROM_STOCK", "PARTIALLY_DELIVERED", "FULLY_DELIVERED");
 
-    /** The deal facts every state is a function of: the deal's own columns, plus which document rows exist. */
+    /** The deal facts every state is a function of: the deal's own columns, plus which document rows exist.
+     * {@code soldFromStock}: every goods line of the answered quotation(s) is marked IN_THAILAND (DocumentChainRepository#soldFromStock). */
     public record Facts(
         String status, String lifecycle, String depositPolicy, String paymentStatus, String fulfillmentStatus,
-        boolean noticeDraft, boolean noticeIssued, boolean invoiceDraft, boolean invoiceIssued
+        boolean noticeDraft, boolean noticeIssued, boolean invoiceDraft, boolean invoiceIssued,
+        boolean soldFromStock
     ) {}
 
     private DocumentChainRules() {}
@@ -125,7 +127,9 @@ public final class DocumentChainRules {
         if (!TO_CREATE.equals(state)) return null;
         if (!active(f)) return DEAL_NOT_ACTIVE;
         if (!quotationIssued) return ORDER_NOT_CONFIRMED;
-        boolean ready = f.fulfillmentStatus() != null && REMAINING_INVOICE_READY_FULFILMENT.contains(f.fulfillmentStatus());
+        // Request #79: an in-stock deal needs no reserve-stock step first; imported deals still wait for the goods.
+        boolean ready = f.soldFromStock()
+            || (f.fulfillmentStatus() != null && REMAINING_INVOICE_READY_FULFILMENT.contains(f.fulfillmentStatus()));
         return ready ? null : GOODS_NOT_READY;
     }
 

@@ -11,6 +11,9 @@ public final class AttachType {
     /** Proof of a delivery round's hand-over, attached by the warehouse or sales (a later slice). */
     public static final String DELIVERY_PROOF    = "DELIVERY_PROOF";
 
+    /** Proof of payment the invoice issuer attaches to a delivery round (record only; never a receipt). */
+    public static final String PAYMENT_PROOF     = "PAYMENT_PROOF";
+
     /** A system document (quotation, deposit notice, remaining invoice, IR) copied onto a delivery round at send time. */
     public static final String SYSTEM_DOC        = "SYSTEM_DOC";
 

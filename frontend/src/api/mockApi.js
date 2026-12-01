@@ -4241,7 +4241,7 @@ const mockInvoiceable = (ticket) => moneyValue(Math.max(0, payableAmount(ticket)
 function mockPriceFree(dto) {
   return {
     ...dto, files: [],
-    invoice: dto.invoice ? { ...dto.invoice, total: null, recordedAmount: null, receiptId: null } : null,
+    invoice: dto.invoice ? { ...dto.invoice, total: null, recordedAmount: null, receiptId: null, paymentState: null } : null,
   };
 }
 
@@ -4592,10 +4592,11 @@ function mockRoundDto(round, ticket, user) {
       total: user.role === 'warehouse' ? null : round.invoice.total,
       recordedAmount: user.role === 'warehouse' ? null : round.invoice.recordedAmount,
       receiptId: user.role === 'warehouse' ? null : round.invoice.receiptId,
+      paymentState: user.role === 'warehouse' ? null : round.invoice.paymentState ?? null,
     } : null,
     lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null,
     customerPickup: round.customerPickup ?? false, collected: round.customerPickup ? round.collected ?? null : null,
-    files: mockAttachments.filter((a) => a.deliveryRequestId === round.id).map((a) => ({
+    files: mockAttachments.filter((a) => a.deliveryRequestId === round.id && !(user.role === 'warehouse' && a.attachType === 'PAYMENT_PROOF')).map((a) => ({
       attachmentId: a.id, fileName: a.fileName, mimeType: a.mimeType, fileSize: a.fileSize, kind: a.attachType,
       uploaderSide: a.uploaderSide ?? 'SYSTEM', uploadedById: a.uploadedBy, uploadedByName: db.users.find((u) => u.id === a.uploadedBy)?.name ?? null,
       uploadedAt: a.uploadedAt,
@@ -5551,6 +5552,7 @@ function mockChainFacts(ticket) {
     paymentStatus: ticket.paymentStatus ?? null, fulfillmentStatus: ticket.fulfillmentStatus ?? null,
     noticeDraft: notices.some((d) => d.status === 'DRAFT'), noticeIssued: notices.some((d) => d.status === 'ISSUED'),
     invoiceDraft: invoices.some((r) => r.status === 'DRAFT'), invoiceIssued: invoices.some((r) => r.status === 'ISSUED'),
+    soldFromStock: ticket.soldFromStock === true, // mock-only field, set on a seeded in-stock deal
   };
 }
 
@@ -5690,7 +5692,7 @@ function mockDocumentChainFor(ticket, user) {
       state: remainingState, blockedReason: remainingReason,
       canCreate: remainingState === 'TO_CREATE' && remainingReason == null,
       invoiceId: invoice?.id ?? null, docNumber: invoice?.docNumber ?? null, docDate: invoice?.docDate ?? null,
-      draftExists: f.invoiceDraft,
+      draftExists: f.invoiceDraft, soldFromStock: f.soldFromStock,
     },
     viewer: { mayConfirmOrder: mayConfirm, mayWriteDepositNotice: mayWrite, mayWriteRemainingInvoice: mayWrite },
   };
@@ -9811,7 +9813,7 @@ async function mockRevokeCloseConfirmation(id, payload = {}, viaFinance = false)
   return delay({ ticket: buildTicketDetail(ticket) });
 }
 
-async function mockConfirmDepositPaid(id, options = {}) {
+async function mockConfirmDepositPaid(id, options = {}, receivedAmount = null) {
   // account only — no CEO fallback. Mirrors TicketService's DEPOSIT_CONFIRM_ROLES.
   // RECORD_PAYMENT/FINAL_PAYMENT are account-only too (PAYMENT_RECORD_ROLES); ACCOUNT_ROLES
   // (['account','ceo']) only covers SET_BILLING and similar non-payment actions.
@@ -9821,12 +9823,22 @@ async function mockConfirmDepositPaid(id, options = {}) {
   requireActive(ticket);
   if (ticket.paymentStatus !== 'DEPOSIT_NOTICE_ISSUED') fail('ต้องออกใบแจ้งรับมัดจำก่อนจึงจะยืนยันรับชำระมัดจำได้', 409);
   const notice = latestIssuedDepositNotice(ticket.id);
-  const amount = notice?.totalPayable ?? moneyValue(payableAmount(ticket) * 0.5); // VAT-inclusive
+  let amount = notice?.totalPayable ?? moneyValue(payableAmount(ticket) * 0.5); // VAT-inclusive
   if (amount <= 0) fail('ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ', 409);
+  let note = 'ยืนยันรับมัดจำ';
+  // TicketService#confirmDepositPaid: a received amount within DEPOSIT_RECEIVED_TOLERANCE (1 baht) of the notice
+  if (receivedAmount != null) {
+    const received = round2(Number(receivedAmount));
+    if (!notice || !(received > 0) || Math.abs(received - amount) >= 1) {
+      fail(`ยอดที่รับจริงต้องต่างจากยอดในใบแจ้งมัดจำไม่ถึง 1 บาท (ยอดในใบแจ้ง ${amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท) ถ้าต่างมากกว่านั้น ให้บันทึกเป็นรายการรับเงิน`, 400);
+    }
+    if (received !== amount) note = `ยืนยันรับมัดจำ (รับจริง ${received.toLocaleString('en-US', { minimumFractionDigits: 2 })} จากยอดแจ้ง ${amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท)`;
+    amount = received;
+  }
   recordPaymentForTicket(ticket, user, {
     kind: 'DEPOSIT',
     amount,
-    note: 'ยืนยันรับมัดจำ',
+    note,
     depositNoticeId: notice?.id ?? null,
     confirmPossibleDuplicate: options.confirmPossibleDuplicate === true,
   });
@@ -17892,9 +17904,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
-    async confirmDepositPaid(id, options = {}) {
+    async confirmDepositPaid(id, options = {}, body) {
       const { user, raw } = requireMockFinanceAccess(id);
-      await mockConfirmDepositPaid(id, options);
+      await mockConfirmDepositPaid(id, options, body?.amount);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
@@ -18006,6 +18018,40 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         }))
         .sort((a, b) => (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999'));
       return delay({ items });
+    },
+    // DeliveryRequestService#issuedInvoices: issuer-grant holders only; the newest 100 INVOICED rounds, canVoid by the void rule.
+    async issued() {
+      const user = mockRequireIssuer();
+      const items = mockDeliveryRequests.filter((r) => r.status === 'INVOICED')
+        .sort((a, b) => String(b.invoice.invoicedAt).localeCompare(String(a.invoice.invoicedAt)) || b.id - a.id).slice(0, 100)
+        .map((round) => {
+          const ticket = findTicketRaw(round.ticketId);
+          const file = mockAttachments.find((a) => a.id === round.invoice.attachmentId);
+          return {
+            roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
+            buyerName: ticket.customerName ?? null, projectName: ticket.projectName ?? null, invoiceNumber: round.invoice.number,
+            invoiceDate: round.invoice.date, attachmentId: file?.id ?? null, fileName: file?.fileName ?? null,
+            invoiceTotal: round.invoice.total, recordedAmount: round.invoice.recordedAmount ?? null, paymentState: round.invoice.paymentState ?? null, invoicedAt: round.invoice.invoicedAt,
+            canVoid: mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
+          };
+        });
+      return delay({ items });
+    },
+    // DeliveryRequestService#attachPaymentProof: the issuer's record-only proof of payment (replaces an earlier one).
+    async attachPaymentProof(rid, file) {
+      const user = mockRequireIssuer();
+      const round = mockRoundOf(rid);
+      if (!['FORWARDED', 'INVOICED'].includes(round.status)) fail('รอบนี้ไม่ได้รอออกใบกำกับหรือออกใบกำกับแล้ว', 409);
+      const ticket = findTicketRaw(round.ticketId);
+      for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
+        if (mockAttachments[i].deliveryRequestId === round.id && mockAttachments[i].attachType === 'PAYMENT_PROOF') mockAttachments.splice(i, 1);
+      }
+      mockAttachments.push({
+        id: mockAttachSeq++, ticketId: ticket.id, quotationId: null, fileName: file?.name ?? 'proof.pdf', attachType: 'PAYMENT_PROOF',
+        mimeType: file?.type || 'application/pdf', fileSize: file?.size ?? 0, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
+        deliveryRequestId: round.id, uploaderSide: 'ISSUER',
+      });
+      return delay({ round: mockRoundDto(round, ticket, user) });
     },
     async list(ticketId) {
       const ticket = findTicketRaw(Number(ticketId));
@@ -18210,6 +18256,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const total = moneyValue(raw);
       const file = mockAttachments.find((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE');
       if (!file) fail('แนบไฟล์ใบกำกับภาษีก่อนยืนยัน', 409);
+      const paymentState = body?.paymentState ? String(body.paymentState) : null;
+      if (paymentState && !['PAID', 'AFTER_DELIVERY', 'BILLING'].includes(paymentState)) fail('สถานะการชำระเงินไม่ถูกต้อง', 400);
       if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานนี้ไม่ได้เปิดอยู่ จึงบันทึกรับเงินจากใบกำกับไม่ได้', 409);
       if (mockDeliveryRequests.some((r) => r.status === 'INVOICED' && r.invoice?.number.toUpperCase() === number.toUpperCase())) {
         fail('เลขที่ใบกำกับนี้ถูกยืนยันไว้ในรอบอื่นแล้ว', 409);
@@ -18236,7 +18284,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         status: 'INVOICED',
         invoice: {
           number, date: body.invoiceDate, total, recordedAmount: toRecord, receiptId, attachmentId: file.id,
-          invoicedByName: user.name, invoicedAt: new Date().toISOString(),
+          invoicedByName: user.name, invoicedAt: new Date().toISOString(), paymentState,
         },
       });
       pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)} · บันทึกรับเงิน ฿${mockBaht(toRecord)}`);
@@ -18271,6 +18319,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       round.invoice = null;
       round.expectedDeltas = null;
       round.status = 'FORWARDED';
+      for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
+        if (mockAttachments[i].deliveryRequestId === round.id && mockAttachments[i].attachType === 'PAYMENT_PROOF') mockAttachments.splice(i, 1);
+      }
       pushEvent(ticket, user, 'TAX_INVOICE_VOIDED', null, null,
         `รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} ฿${mockBaht(total)} · ลบรายการรับเงิน ฿${mockBaht(recordedAmount ?? 0)} · เหตุผล: ${reason}${steppedBack ? ` · สถานะการชำระเงินย้อนกลับเป็น ${{ CUSTOMER_CONFIRMED: 'ลูกค้ายืนยันคำสั่งซื้อ', DEPOSIT_NOTICE_ISSUED: 'ออกใบแจ้งมัดจำ' }[steppedBack] ?? steppedBack}` : ''} · ขั้นของงานคงไว้ตามเดิม ไม่ย้อนกลับ`);
       const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} แล้ว รอออกใบกำกับใหม่ · ${reason}`;
@@ -18658,7 +18709,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (payload.addresseeCustomerId != null && !mockCustomers.some((c) => c.id === Number(payload.addresseeCustomerId))) {
         fail('ไม่พบลูกค้าที่เลือก', 400);
       }
-      applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
       // DepositNoticeService#update re-point: a reference naming another quotation of this deal brings that
       // quotation's lines, % and customer (never the reference alone); one it cannot bill from is refused.
       const repointTo = payload.reference && payload.reference !== doc.reference
@@ -18669,7 +18719,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         if (billable.depositBlockedReason) fail(billable.depositBlockedReason, 409);
         const repointItems = mockDepositNoticeItemsFromDealQuotation(repointTo);
         if (!repointItems.length) fail(`ใบเสนอราคา ${repointTo.number} ไม่มีรายการสินค้า จึงเปลี่ยนมาอ้างอิงไม่ได้`, 409);
+        applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
         Object.assign(doc, {
+          // a re-point is a new buyer's document: เรียน starts from that quotation's customer, this save's choice on top
+          addresseeCustomerId: null,
           items: repointItems,
           depositPercent: (repointTo.depositPercent ?? MOCK_DEFAULT_DEPOSIT_PERCENT) / 100,
           customerName: repointTo.customerName ?? doc.customerName,
@@ -18683,6 +18736,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         Object.assign(doc, buildMockDoc(doc));
         return delay({ depositNotice: structuredClone(doc) });
       }
+      // A quotation-sourced draft keeps its reference: anything that is not another billable quotation of this deal
+      // (free text included) is refused, never written alone.
+      if (payload.reference && payload.reference !== doc.reference
+          && mockDealQuotations.some((q) => q.ticketId === doc.ticketId && q.number === doc.reference)) {
+        fail('เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของงานนี้', 409);
+      }
+      // only after every refusal: a refused save (the line check below included) changes nothing, the preparer included
+      const nextItems = payload.items?.length ? mockEchoOnlyDepositItems(payload.items, doc.items) : doc.items;
+      applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
       Object.assign(doc, {
         customerName:    payload.customerName    ?? doc.customerName,
         customerTaxId:   payload.customerTaxId   ?? doc.customerTaxId,
@@ -18691,7 +18753,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         reference:       payload.reference       ?? doc.reference,
         depositPercent:  payload.depositPercent  ?? doc.depositPercent,
         notes:           payload.notes           ?? doc.notes,
-        items:           payload.items?.length ? mockEchoOnlyDepositItems(payload.items, doc.items) : doc.items,
+        items:           nextItems,
         // Strictly later than the stored stamp, so two saves in one millisecond still differ.
         updatedAt:       new Date(Math.max(Date.now(), (Date.parse(doc.updatedAt) || 0) + 1)).toISOString(),
       });

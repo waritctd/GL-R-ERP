@@ -124,6 +124,35 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
     }
 
+    /** Request #79: only a deal whose every goods line is IN_THAILAND (adjustments ignored) opens the goods gate early. */
+    @Test
+    void soldFromStock_needsEveryGoodsLineOfTheAnsweredQuotationFromStock() {
+        var chain = new th.co.glr.hr.documentchain.DocumentChainRepository(jdbc);
+        long inStock = deal("NOT_REQUIRED");
+        long q = quotation(inStock, "DEAL_DIRECT", "ACCEPTED", "100.00");
+        line(q, 1, "สต็อก", "10", "10");
+        line(q, 2, "ส่วนลด", "1", "-5", "-5", "ADJUSTMENT");
+        jdbc.update("UPDATE sales.quotation_item SET stock_source = 'IN_THAILAND' WHERE quotation_id = :q AND seq = 1", Map.of("q", q));
+        assertThat(chain.soldFromStock(inStock)).isTrue();
+
+        long mixed = deal("NOT_REQUIRED");
+        long mq = quotation(mixed, "DEAL_DIRECT", "ACCEPTED", "100.00");
+        line(mq, 1, "สต็อก", "10", "10");
+        line(mq, 2, "นำเข้า", "10", "10");
+        jdbc.update("UPDATE sales.quotation_item SET stock_source = 'IN_THAILAND' WHERE quotation_id = :q AND seq = 1", Map.of("q", mq));
+        assertThat(chain.soldFromStock(mixed)).isFalse();
+
+        long transit = deal("NOT_REQUIRED");
+        long tq = quotation(transit, "DEAL_DIRECT", "ACCEPTED", "100.00");
+        line(tq, 1, "ระหว่างทาง", "10", "10");
+        jdbc.update("UPDATE sales.quotation_item SET stock_source = 'IN_TRANSIT' WHERE quotation_id = :q", Map.of("q", tq));
+        assertThat(chain.soldFromStock(transit)).isFalse();
+
+        long adjustmentOnly = deal("NOT_REQUIRED");
+        line(quotation(adjustmentOnly, "DEAL_DIRECT", "ACCEPTED", "-5.00"), 1, "ส่วนลด", "1", "-5", "-5", "ADJUSTMENT");
+        assertThat(chain.soldFromStock(adjustmentOnly)).isFalse();
+    }
+
     private static DepositNoticeDraftRequest createBody(List<DepositNoticeItemRequest> items) {
         return new DepositNoticeDraftRequest(null, null, null, null, null, null, null, items);
     }

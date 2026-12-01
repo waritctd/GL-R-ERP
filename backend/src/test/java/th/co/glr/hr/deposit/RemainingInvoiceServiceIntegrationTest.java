@@ -183,6 +183,64 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         salesManagerActor = actor(salesManagerUserId, "sales_manager");
     }
 
+    /** ยืนยันรับมัดจำ with what actually came in: a few satang off the notice records that amount (the gap is left for
+     * the final payment); 1 baht or more off is refused and nothing is recorded. */
+    @Test
+    void confirmDeposit_recordsTheReceivedAmountWithinOneBahtOfTheNotice() {
+        DealFixture fixture = buildAcceptedDeal(salesActor, "Received");
+        long ticketId = fixture.ticketId();
+        BigDecimal noticeTotal = new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow().totalPayable();
+
+        for (BigDecimal off : List.of(BigDecimal.ONE, BigDecimal.ONE.negate())) {
+            assertThatThrownBy(() -> ticketService.confirmDepositPaid(ticketId, accountActor, false, noticeTotal.add(off)))
+                .isInstanceOfSatisfying(ApiException.class,
+                    e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.payment_receipt WHERE ticket_id = :t",
+            java.util.Map.of("t", ticketId), Integer.class)).isZero();
+
+        BigDecimal received = noticeTotal.subtract(new BigDecimal("0.01"));
+        ticketService.confirmDepositPaid(ticketId, accountActor, false, received);
+        assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE ticket_id = :t AND kind = 'DEPOSIT'",
+            java.util.Map.of("t", ticketId), BigDecimal.class)).isEqualByComparingTo(received);
+    }
+
+    /** A 100% deposit paid a satang over the notice is the same deposit, not an overpayment to acknowledge. */
+    @Test
+    void confirmDeposit_acceptsASurplusWithinToleranceOnAFullDeposit() {
+        DealFixture fixture = buildAcceptedDeal(salesActor, "Surplus");
+        long ticketId = fixture.ticketId();
+        // the notice bills the whole payable
+        jdbc.update("UPDATE sales.deposit_notice SET total_payable = :p WHERE deposit_notice_id = :id",
+            java.util.Map.of("p", tickets.payableAmount(ticketId), "id", fixture.depositNoticeId()));
+        BigDecimal received = tickets.payableAmount(ticketId).add(new BigDecimal("0.01"));
+
+        ticketService.confirmDepositPaid(ticketId, accountActor, false, received);
+
+        assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE ticket_id = :t AND kind = 'DEPOSIT'",
+            java.util.Map.of("t", ticketId), BigDecimal.class)).isEqualByComparingTo(received);
+    }
+
+    /** The sub-baht allowance covers only this receipt's surplus: a deal already over its payable is refused as before. */
+    @Test
+    void confirmDeposit_doesNotWaveThroughADealAlreadyOverItsPayable() {
+        DealFixture fixture = buildAcceptedDeal(salesActor, "Excess");
+        long ticketId = fixture.ticketId();
+        BigDecimal payable = tickets.payableAmount(ticketId);
+        jdbc.update("UPDATE sales.deposit_notice SET total_payable = :p WHERE deposit_notice_id = :id",
+            java.util.Map.of("p", payable, "id", fixture.depositNoticeId()));
+        // an earlier receipt (5 baht) is already on the deal, so the notice total plus a satang ends 5.01 over
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
+            VALUES (:t, 'DEPOSIT', 5.00, 'THB', now(), :by)
+            """, java.util.Map.of("t", ticketId, "by", accountActor.id()));
+
+        assertThatThrownBy(() -> ticketService.confirmDepositPaid(ticketId, accountActor, false, payable.add(new BigDecimal("0.01"))))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.payment_receipt WHERE ticket_id = :t",
+            java.util.Map.of("t", ticketId), Integer.class)).isEqualTo(1);
+    }
+
     /**
      * Each tax invoice's VAT is rounded on its own net, so deposit + remaining can
      * differ from the deal's VAT-inclusive payable by a satang -- and outstanding + the final BALANCE receipt then
@@ -550,7 +608,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThatThrownBy(() -> depositNoticeService.update(
             fixture.depositNoticeId(), noticeWithPercent(notice, "1.50"), salesActor))
             .isInstanceOfSatisfying(ApiException.class,
-                e -> assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.BAD_REQUEST));
+                e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
 
         jdbc.update("UPDATE sales.ticket SET lifecycle = 'CANCELLED' WHERE ticket_id = :id",
             Map.of("id", fixture.ticketId()));
