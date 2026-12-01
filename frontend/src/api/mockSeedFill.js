@@ -26,19 +26,43 @@ export function mockHolidayRows(holidayDates, from, to) {
     .map(([holidayDate, nameTh]) => ({ holidayDate, nameTh, source: 'BANK' }));
 }
 
-/** The deal seed was written on 2026-08-02. Moves the dates that drive "overdue" and "quiet N days" labels (stage change,
- * billing and payment due) forward by the same number of days, never past yesterday, so the board reads like a normal
- * week: most deals on time, a couple overdue by days. Other dates stay as written. */
-export function rebaseDealDates(tickets, today, writtenOn = '2026-08-02') {
-  const shift = Math.round((Date.parse(today) - Date.parse(writtenOn)) / DAY);
-  if (shift <= 0) return;
-  const yesterday = addDaysIso(today, -1);
-  const moveDay = (value) => (value ? `${[addDaysIso(value.slice(0, 10), shift), yesterday].sort()[0]}${value.slice(10)}` : value);
+// How many days before today each deal was last touched (default: a deterministic 3 to 11, so most open jobs are on time),
+// and where its next follow-up lands relative to today (negative = overdue by that many days).
+const LAST_TOUCH_DAYS_AGO = { 8: 30 };
+const NEXT_FOLLOW_UP_FROM_TODAY = { 1: 5, 3: -2, 4: -4, 6: 4, 15: 2, 18: 6 };
+const DUE_FROM_TODAY = { 6: 2, 22: 3, 23: -3 };
+
+/** The deal seed was written around 2026-08-02. Re-times each deal's whole timeline (its own dates and events, activities,
+ * receipts, deliveries, deposit notices) with ONE monotone map per deal, so the order inside a deal never changes: its
+ * latest date lands a few days before today and the gaps before it shrink to a sixth, which keeps every touch recent.
+ * Then pins follow-up and due dates: most on time, three overdue by 1 to 5 days, and a single long-quiet deal. */
+export function rebaseDealDates({ tickets, today, activities = [], receipts = [], deliveries = [], notices = [] }) {
+  const day = (value) => (value ? Date.parse(String(value).slice(0, 10)) : Number.NaN);
   tickets.forEach((ticket) => {
-    ['createdAt', 'updatedAt', 'closedAt', 'stageUpdatedAt', 'billingDate', 'lastFollowUpAt'].forEach((key) => { if (ticket[key]) ticket[key] = moveDay(ticket[key]); });
-    (ticket.events ?? []).forEach((event) => { event.createdAt = moveDay(event.createdAt); });
-    // A due date may land after today (on time) or before it (overdue): it is a plain shift.
-    ['dueDate', 'paymentDueDate'].forEach((key) => { if (ticket[key]) ticket[key] = addDaysIso(ticket[key], shift); });
+    const mine = (rows) => rows.filter((row) => row.ticketId === ticket.id);
+    const stamps = [
+      ...['createdAt', 'updatedAt', 'closedAt', 'stageUpdatedAt'].map((key) => ticket[key]),
+      ...(ticket.events ?? []).map((event) => event.createdAt),
+      ...mine(activities).flatMap((row) => [row.createdAt, row.activityDate]),
+      ...mine(receipts).map((row) => row.receivedAt),
+      ...mine(deliveries).map((row) => row.deliveredAt),
+    ].map(day).filter((v) => !Number.isNaN(v));
+    if (!stamps.length) return;
+    const latest = Math.max(...stamps);
+    const ago = LAST_TOUCH_DAYS_AGO[ticket.id] ?? 2 + ((ticket.id * 5) % 7);
+    const move = (value) => (value
+      ? `${addDaysIso(today, -ago - Math.round(((latest - day(value)) / DAY) / 6))}${String(value).slice(10)}` : value);
+    ['createdAt', 'updatedAt', 'closedAt', 'stageUpdatedAt', 'billingDate', 'lastFollowUpAt'].forEach((key) => { ticket[key] = move(ticket[key]); });
+    (ticket.events ?? []).forEach((event) => { event.createdAt = move(event.createdAt); });
+    mine(activities).forEach((row) => { row.createdAt = move(row.createdAt); row.activityDate = move(row.activityDate); });
+    mine(receipts).forEach((row) => { row.receivedAt = move(row.receivedAt); row.createdAt = move(row.createdAt); });
+    mine(deliveries).forEach((row) => { row.deliveredAt = move(row.deliveredAt); row.createdAt = move(row.createdAt); });
+    mine(notices).forEach((row) => { row.issueDate = move(row.issueDate); row.createdAt = move(row.createdAt); });
+    if (ticket.nextFollowUpAt) ticket.nextFollowUpAt = addDaysIso(today, NEXT_FOLLOW_UP_FROM_TODAY[ticket.id] ?? 5);
+    if (DUE_FROM_TODAY[ticket.id] != null) {
+      ticket.dueDate = addDaysIso(today, DUE_FROM_TODAY[ticket.id]);
+      if (ticket.paymentDueDate) ticket.paymentDueDate = ticket.dueDate;
+    }
   });
 }
 
@@ -278,7 +302,7 @@ export function seedMockFill(ctx) {
     reviewedById: null, reviewedByName: null, reviewedAt: null, reviewerNote: null, cancelledAt: null, startTime: null, endTime: null,
     paidDays: null, unpaidDays: null, purposeCode: null, emergencyFiling: false, createdAt: nowIso, updatedAt: nowIso, quotaYear: Number(today.slice(0, 4)), ...o,
   });
-  const linked = [0, 1, 2, 7, 13, 16, 26];
+  const linked = [0, 30, 32, 31, 34, 35, 33];
   linked.forEach((index, n) => {
     const e = emp(index);
     const pastStart = weekdayOnOrBefore(t(-26 - n));
@@ -298,7 +322,7 @@ export function seedMockFill(ctx) {
         requestedById: e.id, requestedByName: e.nameTh, requestedAt: stamp(t(-1)),
       }));
     }
-    if (index % 2 === 1) {
+    if (n % 2 === 1) {
       const sick = weekdayOnOrBefore(t(-12 - n));
       db.leaveRequests.push(leave({
         id: leaveId++, employeeId: e.id, leaveTypeCode: 'SICK', startDate: sick, endDate: sick, totalDays: 1,
@@ -315,7 +339,7 @@ export function seedMockFill(ctx) {
     managerApprovedBy: null, managerApprovedByName: null, managerApprovedAt: null, ceoApprovedBy: null, ceoApprovedByName: null, ceoApprovedAt: null,
     reviewedById: null, reviewedByName: null, reviewedAt: null, reviewerNote: null, cancelledAt: null, createdAt: nowIso, updatedAt: nowIso, ...o,
   });
-  [[1, 0], [2, 0], [7, 5], [13, 12]].forEach(([index, managerIndex], n) => {
+  [[30, 0], [32, 0], [31, 5], [34, 12]].forEach(([index, managerIndex], n) => {
     const e = emp(index);
     const mgr = emp(managerIndex);
     const day = weekdayOnOrBefore(t(-18 - n));
@@ -329,16 +353,16 @@ export function seedMockFill(ctx) {
   });
   const otPending = weekdayOnOrBefore(t(-2));
   db.overtimeRequests.push(overtime({
-    id: otId++, employeeId: emp(1).id, workDate: otPending, plannedStartAt: stamp(otPending, '18:00:00'), plannedEndAt: stamp(otPending, '19:30:00'),
+    id: otId++, employeeId: emp(30).id, workDate: otPending, plannedStartAt: stamp(otPending, '18:00:00'), plannedEndAt: stamp(otPending, '19:30:00'),
     plannedMinutes: 90, dayType: 'WORKDAY', reason: 'ส่งใบเสนอราคาลูกค้าก่อนเที่ยงวันถัดไป', status: 'SUBMITTED',
-    requestedById: emp(1).id, requestedByName: emp(1).nameTh, requestedAt: stamp(otPending, '17:45:00'),
+    requestedById: emp(30).id, requestedByName: emp(30).nameTh, requestedAt: stamp(otPending, '17:45:00'),
   }));
 
   let correctionId = Math.max(0, ...db.attendanceCorrectionRequests.map((r) => r.id)) + 1;
   const correctionDay = weekdayOnOrBefore(t(-4));
   db.attendanceCorrectionRequests.push({
-    id: correctionId++, employeeId: emp(1).id, workDate: correctionDay, correctionType: 'CHECK_IN', requestedCheckIn: stamp(correctionDay, '08:25:00'),
-    requestedCheckOut: null, reason: 'สแกนนิ้วตอนเข้างานไม่ติด แจ้งหัวหน้าไว้แล้ว', status: 'SUBMITTED', requestedById: emp(1).id,
+    id: correctionId++, employeeId: emp(30).id, workDate: correctionDay, correctionType: 'CHECK_IN', requestedCheckIn: stamp(correctionDay, '08:25:00'),
+    requestedCheckOut: null, reason: 'สแกนนิ้วตอนเข้างานไม่ติด แจ้งหัวหน้าไว้แล้ว', status: 'SUBMITTED', requestedById: emp(30).id,
     requestedAt: stamp(addDaysIso(correctionDay, 1), '09:00:00'), reviewedById: null, reviewedAt: null, reviewerNote: null, cancelledAt: null,
     createdAt: nowIso, updatedAt: nowIso,
   });

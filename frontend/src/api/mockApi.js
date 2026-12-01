@@ -91,6 +91,7 @@ import {
   buildDemoEmployeeTaxAllowances, buildDemoDeductionObligations, buildDemoPayrollInputDrafts,
   buildDemoDeductionShortfalls,
 } from '../data/demoPayroll.js';
+import { baseContribution, countsTowardBase } from '../features/commissions/commissionRecord.js';
 import { mockActivityLog, mockHolidayRows, rebaseDealDates, seedMockFill } from './mockSeedFill.js';
 import { SNAPSHOT_WITH_NOW } from '../test/fixtures/salesAnalyticsSnapshot.js';
 import { PEOPLE_FIXTURE } from '../features/insights/peopleInsightsFixture.js';
@@ -6406,7 +6407,16 @@ function mockInvoiceCalculation(payload) {
 // (sales@glr.co.th, August 2026), kept so before/after screenshots of the UI stay comparable. These
 // three numbers will NOT move if the demo seed or the real DB tier config changes -- by design,
 // since mock mode cannot read either.
-const MOCK_MONTHLY_SUMMARY_FIXTURE = { commissionableBase: 116822.43, tierCommission: 292.06, incentiveAmount: 0 };
+// The base now follows the rep's own records for the month (the same rule the page's ledger sums: not rejected, not
+// void, weight applied); only the tier rate stays a flat illustrative 0.25% (the old fixture's ratio), since mock mode has
+// no tier config.
+function mockRepMonthSummary(salesRepId, month, approvedOnly = false) {
+  const base = round2(db.commissions
+    .filter((item) => item.salesRepId === salesRepId && commissionMonth(item.payrollMonth) === month && countsTowardBase(item)
+      && (!approvedOnly || item.status === 'APPROVED'))
+    .reduce((sum, item) => sum + baseContribution(item), 0));
+  return { commissionableBase: base, tierCommission: round2(Math.max(0, base) * 0.0025), incentiveAmount: 0, stockBonusAmount: 0 };
+}
 
 // Canned simulate() monthly-aggregate fields -- arbitrary, clearly-fixture numbers (not derived from any tier
 // table). actualReceived/commissionableBase above them are NOT canned: those are mockInvoiceCalculation's
@@ -6421,7 +6431,6 @@ const MOCK_SIMULATION_FIXTURE = {
 // Canned payrollReady() per-rep tier/incentive/stock-bonus figures -- WHICH reps appear and their
 // manualAdjustmentAmount stay real (grouped from db.commissions, summed honestly; "who has activity this
 // month" and "sum their manual amounts" are not policy).
-const MOCK_PAYROLL_READY_TIER_FIXTURE = { commissionableBase: 87654.32, tierCommission: 219.14, incentiveAmount: 0, stockBonusAmount: 0 };
 
 // Step 9 cross-check threshold: flag (never block) when the hand-typed grossAmount diverges from the linked
 // deal's actual payableAmount by more than this fraction. Mirrors CommissionService.MISMATCH_THRESHOLD.
@@ -11315,7 +11324,10 @@ function mockRankFollowUp(active, returning, limit) {
 // Lived-in seed (mockSeedFill.js): shipment rounds, warehouse outbound, current-month commissions, persona self-service rows.
 // Runs after every store above is declared and before `api` serves its first call.
 {
-  rebaseDealDates(db.tickets, bangkokTodayIso());
+  rebaseDealDates({
+    tickets: db.tickets, today: bangkokTodayIso(), activities: mockDealActivities, receipts: db.paymentReceipts ?? [],
+    deliveries: db.deliveryRecords ?? [], notices: mockDepositNotices,
+  });
   const seeded = seedMockFill({
     db, today: bangkokTodayIso(), findTicketRaw, payableAmount, factories: mockPriceImportFactories,
     importRequests: mockImportRequests, shipmentRounds: mockShipmentRounds, deliveryRequests: mockDeliveryRequests, trips: mockTrips,
@@ -14777,8 +14789,8 @@ export const api = {
           reps.set(item.salesRepId, { salesRepId: item.salesRepId, salesRepName: item.salesRepName });
         }
       });
-      const { commissionableBase, tierCommission, incentiveAmount, stockBonusAmount } = MOCK_PAYROLL_READY_TIER_FIXTURE;
       const salesReps = [...reps.values()].map((rep) => {
+        const { commissionableBase, tierCommission, incentiveAmount, stockBonusAmount } = mockRepMonthSummary(rep.salesRepId, month, true);
         const manualAmount = manualTotals.get(rep.salesRepId)?.amount || 0;
         manualTotals.delete(rep.salesRepId);
         return {
@@ -14854,7 +14866,7 @@ export const api = {
           && isManualCommissionKind(item.kind)
           && item.status === 'APPROVED')
         .reduce((sum, item) => sum + Number(item.manualAmount || 0), 0));
-      const { commissionableBase, tierCommission, incentiveAmount } = MOCK_MONTHLY_SUMMARY_FIXTURE;
+      const { commissionableBase, tierCommission, incentiveAmount } = mockRepMonthSummary(salesRepId, month);
       return delay({
         summary: {
           payrollMonth: `${month}-01`,

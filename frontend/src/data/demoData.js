@@ -221,6 +221,46 @@ export function createDemoDatabase() {
       : divisionManagers[employee.divisionId];
   });
 
+  // Employee records for the role personas below, so each login keeps its own name, division and position (and scans at
+  // a site that fits the role). Appended after the 30 base rows; ids 31-36 are contiguous with them.
+  [
+    // [template row to copy from, id, user email, Thai name, English name, nick name, position index, department]
+    [1, 31, 'sales@glr.co.th', 'คุณสมหมาย ขายดี', 'Sommai Khaidee', 'หมาย', 5, 'ขายโครงการ'],
+    [7, 32, 'warehouse@glr.co.th', 'คุณคลัง สินค้า', 'Klang Sinkha', 'คลัง', 6, 'คลังสินค้า'],
+    [2, 33, 'sales2@glr.co.th', 'คุณอรุณี ขายเก่ง', 'Arunee Khaikeng', 'อรุณ', 5, 'ขายโครงการ'],
+    [7, 34, 'qc@glr.co.th', 'คุณคิวซี ตรวจสอบ', 'Qcee Truatsorp', 'คิว', 4, 'ควบคุมสต็อก'],
+    [13, 35, 'import@glr.co.th', 'คุณนำเข้า พานิช', 'Namkhao Panich', 'นำ', 3, 'นำเข้า'],
+    [16, 36, 'account@glr.co.th', 'คุณบัญชี การเงิน', 'Banchee Kankoen', 'ชี', 3, 'บัญชี'],
+  ].forEach(([template, id, personaEmail, nameTh, nameEn, nick, positionIndex, department]) => {
+    const base = structuredClone(employees[template]);
+    const position = positions[positionIndex];
+    const [avatarBg, avatarFg] = avatarPalette[id % avatarPalette.length];
+    employees.push({
+      ...base,
+      id,
+      code: `GLR-${1000 + id}`,
+      badge: `BC-${20250000 + (id - 1) * 137}`,
+      nameTh,
+      nameEn,
+      nickName: nick,
+      initials: nameEn.split(' ').map((part) => part[0]).join('').toUpperCase(),
+      avatarBg,
+      avatarFg,
+      titleTh: 'คุณ',
+      email: personaEmail,
+      departmentTh: department,
+      positionTh: position.th,
+      positionEn: position.en,
+      level: position.level,
+      salary: position.salary,
+      active: true,
+      statusId: statuses[0].id,
+      statusTh: statuses[0].th,
+      statusTone: statuses[0].tone,
+      sensitive: { ...base.sensitive, nationalId: thirteenDigits(id + 200), taxId: thirteenDigits(id + 250).replaceAll('-', '') },
+    });
+  });
+
   const users = [
     { id: 2, email: 'hr@glr.co.th', password: 'demo1234', name: employees[20].nameTh, role: 'hr', employeeId: employees[20].id, active: true, createdAt: iso(2025, 1, 5) },
     // canCreateQuotation: true exercises the Quotation v2 per-employee grant on a non-sales
@@ -237,8 +277,8 @@ export function createDemoDatabase() {
     // special role: there is no 'supervisor'/'director' role (ApplicationRoles.java never allowed them).
     { id: 10, email: 'warehouse.manager@glr.co.th', password: 'demo1234', name: employees[5].nameTh, role: 'employee', employeeId: employees[5].id, active: true, createdAt: iso(2025, 2, 11) },
     // Sales module users
-    { id: 6, email: 'sales@glr.co.th', password: 'demo1234', name: 'คุณสมหมาย ขายดี', role: 'sales', employeeId: employees[1].id, active: true, createdAt: iso(2025, 6, 1) },
-    { id: 7, email: 'import@glr.co.th', password: 'demo1234', name: 'คุณนำเข้า พานิช', role: 'import', employeeId: employees[13].id, active: true, createdAt: iso(2025, 6, 1) },
+    { id: 6, email: 'sales@glr.co.th', password: 'demo1234', name: 'คุณสมหมาย ขายดี', role: 'sales', employeeId: employees[30].id, active: true, createdAt: iso(2025, 6, 1) },
+    { id: 7, email: 'import@glr.co.th', password: 'demo1234', name: 'คุณนำเข้า พานิช', role: 'import', employeeId: employees[34].id, active: true, createdAt: iso(2025, 6, 1) },
     { id: 8, email: 'ceo@glr.co.th', password: 'demo1234', name: 'คุณวิชัย ธนาคาร', role: 'ceo', employeeId: employees[0].id, active: true, createdAt: iso(2025, 6, 1), admin: true },
     // employees[0], the SAL ผู้จัดการฝ่าย (not employees[1], an ordinary พนักงานขาย whose managerId
     // is employees[0]): this persona needs direct reports, or api.leave.employees() returns only
@@ -252,11 +292,11 @@ export function createDemoDatabase() {
     { id: 9, email: 'sales.manager@glr.co.th', password: 'demo1234', name: employees[0].nameTh, role: 'sales_manager', employeeId: employees[0].id, active: true, createdAt: iso(2025, 6, 1) },
     // ฝ่ายบัญชี — confirms money receipts (รับยอดมัดจำ / รับชำระเต็มจำนวน) on sales tickets. Real role derivation:
     // division AC-ฝ่ายบัญชี → 'account' (DivisionAccessPolicy), gates mirror TicketService.ACCOUNT_ROLES.
-    { id: 11, email: 'account@glr.co.th', password: 'demo1234', name: 'คุณบัญชี การเงิน', role: 'account', employeeId: employees[16].id, active: true, canIssueTaxInvoice: true, createdAt: iso(2025, 6, 1) },
+    { id: 11, email: 'account@glr.co.th', password: 'demo1234', name: 'คุณบัญชี การเงิน', role: 'account', employeeId: employees[35].id, active: true, canIssueTaxInvoice: true, createdAt: iso(2025, 6, 1) },
     // Second sales rep: with a single sales user, per-rep scoping and DRAFT-pricing-request
     // privacy (owning rep + CEO/sales_manager only) are never observable locally. Owns tickets
     // 16-18 and their own DRAFT/SUBMITTED pricing requests (see demoSales.js).
-    { id: 12, email: 'sales2@glr.co.th', password: 'demo1234', name: 'คุณอรุณี ขายเก่ง', role: 'sales', employeeId: employees[2].id, active: true, createdAt: iso(2025, 6, 1) },
+    { id: 12, email: 'sales2@glr.co.th', password: 'demo1234', name: 'คุณอรุณี ขายเก่ง', role: 'sales', employeeId: employees[32].id, active: true, createdAt: iso(2025, 6, 1) },
     // A login for employees[9] (id 10, WHL, same manager as employees[8]/id 9 above), so
     // mockApi.specialMoneyScope.test.js can log in as the OWNER of its legacy on-behalf seed row
     // (buildDemoSpecialMoneyRequests id 13) and prove they can still attach/cancel their own
@@ -267,10 +307,10 @@ export function createDemoDatabase() {
     // คลังสินค้า — checks a delivery round's documents (DeliveryRequestService). Real role derivation: division WH →
     // 'warehouse' (DivisionAccessPolicy). Not a deal reader (TicketAccessPolicy.VIEWER_ROLES): it is notified, and works
     // a round through the round endpoints only (RoundWorkView).
-    { id: 14, email: 'warehouse@glr.co.th', password: 'demo1234', name: 'คุณคลัง สินค้า', role: 'warehouse', employeeId: employees[7].id, active: true, createdAt: iso(2025, 6, 1) },
+    { id: 14, email: 'warehouse@glr.co.th', password: 'demo1234', name: 'คุณคลัง สินค้า', role: 'warehouse', employeeId: employees[31].id, active: true, createdAt: iso(2025, 6, 1) },
     // QC holding the per-person invoice-issuer grant (hr.employee.can_issue_tax_invoice): a role with no deal page, so it
     // works a forwarded round through RoundWorkView only (and is the case the self-service lock has to let through).
-    { id: 15, email: 'qc@glr.co.th', password: 'demo1234', name: 'คุณคิวซี ตรวจสอบ', role: 'qc', employeeId: employees[26].id, active: true, canIssueTaxInvoice: true, createdAt: iso(2025, 6, 1) },
+    { id: 15, email: 'qc@glr.co.th', password: 'demo1234', name: 'คุณคิวซี ตรวจสอบ', role: 'qc', employeeId: employees[33].id, active: true, canIssueTaxInvoice: true, createdAt: iso(2025, 6, 1) },
     // Read-all grant (hr.employee.can_read_all_sales): a warehouse and a QC person who may read every deal and the sales/finance
     // pages, never write them. Reachable only by their own email, so no role login ('warehouse' / 'qc') changes.
     { id: 16, email: 'warehouse.readall@glr.co.th', password: 'demo1234', name: 'คุณคลัง ดูทุกงาน', role: 'warehouse', employeeId: null, active: true, readAllSales: true, createdAt: iso(2025, 6, 1) },
