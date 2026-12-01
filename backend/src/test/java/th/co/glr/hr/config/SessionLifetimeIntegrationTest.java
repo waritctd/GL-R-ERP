@@ -135,12 +135,24 @@ class SessionLifetimeIntegrationTest extends AbstractRealSessionIntegrationTest 
         assertThat(anonymous.statusCode()).isEqualTo(401);
         String cookie = anonymous.headers().allValues("Set-Cookie").stream()
             .map(h -> h.split(";", 2)[0]).filter(c -> c.startsWith("GLR_HR_SESSION=")).findFirst().orElseThrow();
-        String id = new String(java.util.Base64.getDecoder().decode(cookie.substring("GLR_HR_SESSION=".length())),
-            java.nio.charset.StandardCharsets.UTF_8);
+        String id = cookie.substring("GLR_HR_SESSION=".length());
         assertThat(jdbc.queryForObject("SELECT max_inactive_interval FROM hr.spring_session WHERE session_id = :id",
             java.util.Map.of("id", id), Integer.class)).isEqualTo(30 * 60);
 
         Browser signedIn = signIn(employee("IT", "IT-ไอที"));
         assertThat(stored(signedIn).maxInactiveInterval()).isGreaterThanOrEqualTo((int) java.time.Duration.ofDays(3650).toSeconds());
+    }
+
+    /** Every browser still holds a pre-v2.19 cookie (a Tomcat id, or base64 that decodes to a NUL): it must read as
+     * "no session" — 401, then a normal sign-in — never a 500. */
+    @Test
+    void anOldOrJunkSessionCookie_isNoSession_andSigningInStillWorks() throws Exception {
+        Account account = employee("IT", "IT-ไอที");
+        for (String old : new String[] {"0123456789ABCDEF0123456789ABCDEF", "AAAA"}) {
+            Browser browser = new Browser().holding(old);
+            assertThat(browser.get(ME).statusCode()).as("me with %s", old).isEqualTo(401);
+            assertThat(browser.signIn(account.email()).statusCode()).as("sign-in with %s", old).isEqualTo(200);
+            assertThat(browser.get(ME).statusCode()).isEqualTo(200);
+        }
     }
 }
