@@ -1,5 +1,5 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/index.js';
@@ -7,6 +7,7 @@ import { canAccessPath } from '../../app/permissions.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
+import { DeskCrumb, DeskDl, DeskHead, DeskPanel, DeskTag, deskCols, deskPage, deskStack } from '../../components/common/desk.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel, PageStack } from '../../components/common/Layout.jsx';
@@ -18,7 +19,7 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
 import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { downloadBlob } from '../../utils/download.js';
-import { addDaysIso, bangkokTodayIso, dealStageLabel } from '../../utils/format.js';
+import { addDaysIso, bangkokTodayIso, dealStageLabel, entryChannelLabel, formatThaiDate } from '../../utils/format.js';
 import {
   canApproveDealQuotation, canApproveDealQuotationNow, canCancelDealQuotation, canCopyDealQuotation, canCreateDealQuotation,
   canChangeDealCustomer, canCreateDealQuotationStandalone, canDecideDealQuotation, canEditDealQuotation,
@@ -37,20 +38,20 @@ import {
   newLocationGroupId,
   REMAINDER_MODE_OPTIONS, UNLABELLED_LOCATION_TEXT, validateQuotationItem, VALIDITY_DAYS_OPTIONS,
   VALIDITY_MODE_OPTIONS, FULL_PAYMENT_TERM_OPTIONS,
-  carryContactDetails, printedContactLine, hasDealQuotationGrant,
+  carryContactDetails, printedContactLine, hasDealQuotationGrant, canSeeDealQuotationAttachments,
 } from './quotationMeta.js';
 import { isOversightReader, isOwnerOrKeyer } from '../tickets/dealOwnership.js';
 import { CustomerDetailsFields } from './CustomerDetailsFields.jsx';
 import { ChangeCustomerModal } from './ChangeCustomerModal.jsx';
-import { DealCustomerCard, ExistingDealNotice, QuotationRecipientField } from './DealCustomerCard.jsx';
-import { offRoutePartiesFor, recipientRouteRefusal, useStageCatalog } from '../tickets/stageCatalog.js';
+import { DealChannelField, DealCustomerCard, ExistingDealNotice, QuotationRecipientField } from './DealCustomerCard.jsx';
+import { offRoutePartiesFor, recipientRouteRefusal, stageIndexIn, useStageCatalog } from '../tickets/stageCatalog.js';
 import { useDealHasLivePricingRequest } from './DealPicker.jsx';
 import { OrderedByContactFields, ProjectNamePrintToggle, QuotationDealFields } from './QuotationDealFields.jsx';
 import { focusQuotationField, QuotationChecklist } from './QuotationChecklist.jsx';
 import { QuotationContactPicker } from './QuotationContactPicker.jsx';
 import { QuotationDocumentView } from './QuotationDocumentView.jsx';
 import { QuotationChainNotice, QuotationDocumentChain } from './QuotationDocumentChain.jsx';
-import { quotationChainView } from './quotationChain.js';
+import { quotationChainSteps, quotationChainView } from './quotationChain.js';
 import { invalidateDealDocuments, useDocumentChain } from '../documentChain/documentChain.js';
 import { QuotationAttachmentsLink, QuotationAttachmentsPanel } from './QuotationAttachmentsPanel.jsx';
 import { copyFromQuotation, editorStateFromQuotation } from './quotationCopy.js';
@@ -59,6 +60,8 @@ import {
   itemInputFromRow, newItemClientId, QuotationItemRow,
 } from './QuotationItemRow.jsx';
 import { QuotationPlainItemRow } from './QuotationPlainItemRow.jsx';
+import { QuotationDeskItems } from './QuotationDeskItems.jsx';
+import { DESK_FORM_COLUMN, DESK_PICK } from './deskForm.js';
 import { ApprovalBasisPill } from './ApprovalBasisPill.jsx';
 import { ApprovedItemsPicker } from './ApprovedItemsPicker.jsx';
 import { groupForPickedLabel, locationOrNoteDiffers, reusesApprovedPricesOnly, rowFromApprovedItem } from './approvedItemsReuse.js';
@@ -67,6 +70,9 @@ import {
   pushRecentCatalogPick, readQuotationDefaults, readRecentCatalogPicks, writeQuotationDefaults,
 } from './quotationPrefs.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
+
+// StatusBadge tone -> desktop tag tone.
+const DESK_TONES = { success: 'ok', warning: 'warn', danger: 'bad', info: 'now' };
 
 // Bangkok LOCAL calendar date, not `new Date().toISOString().slice(0, 10)`: that reads the UTC day,
 // one day BEHIND Bangkok (UTC+7) for any session open 00:00-06:59 Bangkok time. See bangkokTodayIso
@@ -96,8 +102,7 @@ const SALES_REP_MOVES_OWNER_HINT = 'เปลี่ยนพนักงาน�
 
 // Autosave debounce: long enough that it never fires mid-word, short enough that a rep who closes
 // the tab loses at most one field.
-// Label left, amount right once the totals sit in the 340px rail.
-const TOTALS_CLASS = 'flex flex-col items-end gap-1 min-[1041px]:items-stretch min-[1041px]:[&>span]:flex min-[1041px]:[&>span]:justify-between min-[1041px]:[&>span]:gap-3';
+const TOTALS_CLASS = 'flex flex-col items-end gap-1';
 
 export const AUTOSAVE_DELAY_MS = 2000;
 
@@ -2230,7 +2235,7 @@ export function QuotationEditorPage({ user, showToast }) {
       setTerms((t) => ({ ...t, omitContactHonorific: before.omit }));
     };
   };
-  const renderContactPicker = (idSuffix) => (
+  const contactPicker = (
     <div className="col-span-full">
       <QuotationContactPicker
         ref={contactPickerRef}
@@ -2249,7 +2254,7 @@ export function QuotationEditorPage({ user, showToast }) {
           <OrderedByContactFields
             terms={terms}
             onChange={(patch) => { setTerms((current) => ({ ...current, ...patch })); setDirty(true); }}
-            idSuffix={idSuffix}
+            idSuffix={isInlineCreate ? 'Inline' : 'Card'}
             {...handlers}
           />
         )}
@@ -2298,8 +2303,10 @@ export function QuotationEditorPage({ user, showToast }) {
   const chainOwnsHeaderSlot = chainView.mode !== 'none' || (chainCandidate && chainQuery.isLoading);
   const stripStage = stripDeal?.salesStage ? dealStageLabel(stripDeal.salesStage) : null;
 
-  // On a desktop edit form these two leave the header for the rail beside the totals.
-  const railActions = isDesktop && isEditable;
+  // The desktop (>=1041px) edit form: its own title row, panels and ยอดรวม rail (which takes
+  // ส่งขออนุมัติ and ยกเลิกร่าง out of the header).
+  const deskEdit = isDesktop && isEditable;
+  const railActions = deskEdit;
   const submitButton = quotation && canSubmitDealQuotation(user, quotation) ? (
     // Submit is live for PRICING_REQUEST-origin too: canSubmitDealQuotation is
     // origin-agnostic (edit access + DRAFT->PENDING_APPROVAL), so one button serves both.
@@ -2315,7 +2322,7 @@ export function QuotationEditorPage({ user, showToast }) {
     </Button>
   ) : null;
   const cancelButton = quotation && canCancelDealQuotation(user, quotation) ? (
-    <Button variant="danger" onClick={() => setCancelConfirmOpen(true)}>ยกเลิกร่าง</Button>
+    <Button variant="danger" onClick={() => setCancelConfirmOpen(true)}>{railActions ? 'ยกเลิกร่างนี้' : 'ยกเลิกร่าง'}</Button>
   ) : null;
   // Drawn in เงื่อนไข below 1041px and in the ยอดรวม rail above it, never both.
   // "ไม่รับมัดจำ": 0% is not a percentage a rep types (the custom input rejects it; see
@@ -2323,33 +2330,32 @@ export function QuotationEditorPage({ user, showToast }) {
   // BOTH the % chips/custom input AND the ส่วนที่เหลือ controls (a remainder is
   // meaningless with no deposit) for the fixed เงื่อนไขการชำระเงิน select. Label/htmlFor
   // swap with it, so the one FormField names whichever control it currently shows.
-  const depositField = (
-    <FormField
-      label={terms.noDeposit ? 'เงื่อนไขการชำระเงิน' : 'มัดจำ %'}
-      htmlFor={terms.noDeposit ? 'fullPaymentTerm' : 'depositPercent'}
-      error={terms.noDeposit ? undefined : depositZeroError}
+  const noDepositTick = (
+    <label
+      key="tick"
+      htmlFor="noDeposit"
+      className="mb-2 flex min-h-[38px] w-fit cursor-pointer items-center gap-2 rounded-md px-1 py-1 mobile:min-h-[44px] mobile:py-2"
     >
-      <label
-        htmlFor="noDeposit"
-        className="mb-2 flex min-h-[38px] w-fit cursor-pointer items-center gap-2 rounded-md px-1 py-1 mobile:min-h-[44px] mobile:py-2"
-      >
-        <input
-          id="noDeposit"
-          type="checkbox"
-          className="h-4 w-4 shrink-0"
-          checked={terms.noDeposit}
-          onChange={(e) => {
-            const noDeposit = e.target.checked;
-            // Unticking clears fullPaymentTerm (meaningless again, and it would resurface
-            // stale on re-tick); ticking leaves depositPercent/remainderMode/creditDays on
-            // screen, since #buildUpsertPayload is what forces them to 0/null on save and
-            // re-unticking mid-edit should show the last typed values, not blanks.
-            setTerms((t) => ({ ...t, noDeposit, fullPaymentTerm: noDeposit ? t.fullPaymentTerm : '' }));
-            setDirty(true);
-          }}
-        />
-        <span className="text-xs font-bold">ไม่รับมัดจำ</span>
-      </label>
+      <input
+        id="noDeposit"
+        type="checkbox"
+        className="h-4 w-4 shrink-0"
+        checked={terms.noDeposit}
+        onChange={(e) => {
+          const noDeposit = e.target.checked;
+          // Unticking clears fullPaymentTerm (meaningless again, and it would resurface
+          // stale on re-tick); ticking leaves depositPercent/remainderMode/creditDays on
+          // screen, since #buildUpsertPayload is what forces them to 0/null on save and
+          // re-unticking mid-edit should show the last typed values, not blanks.
+          setTerms((t) => ({ ...t, noDeposit, fullPaymentTerm: noDeposit ? t.fullPaymentTerm : '' }));
+          setDirty(true);
+        }}
+      />
+      <span className="text-xs font-bold">ไม่รับมัดจำ</span>
+    </label>
+  );
+  const depositControl = (
+    <Fragment key="control">
       {terms.noDeposit ? (
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -2386,7 +2392,7 @@ export function QuotationEditorPage({ user, showToast }) {
           ) : null}
         </div>
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className={deskEdit ? DESK_PICK : 'flex flex-wrap gap-2'}>
           {DEPOSIT_PERCENT_PRESETS.map((pct) => (
             <button
               key={pct}
@@ -2417,6 +2423,15 @@ export function QuotationEditorPage({ user, showToast }) {
           ) : null}
         </div>
       )}
+    </Fragment>
+  );
+  const depositField = (
+    <FormField
+      label={terms.noDeposit ? 'เงื่อนไขการชำระเงิน' : 'มัดจำ %'}
+      htmlFor={terms.noDeposit ? 'fullPaymentTerm' : 'depositPercent'}
+      error={terms.noDeposit ? undefined : depositZeroError}
+    >
+      {deskEdit ? [depositControl, noDepositTick] : [noDepositTick, depositControl]}
     </FormField>
   );
 
@@ -2439,8 +2454,7 @@ export function QuotationEditorPage({ user, showToast }) {
         : `เปิดใบเสนอราคาใบใหม่ที่มีรายการและเงื่อนไขเหมือนใบนี้ สำหรับลูกค้ารายอื่น${isPricingRequestOrigin ? ' (ไม่คัดลอกราคา)' : ''}`}
       onClick={() => navigate(`/quotations/new?copyFrom=${quotation.id}`)}
     >
-      <Icon name="copy" size={16} />
-      {railLayout ? 'คัดลอกเป็นใบใหม่' : null}
+      {railLayout ? 'คัดลอกเป็นใบใหม่' : <Icon name="copy" size={16} />}
     </Button>
   ) : null;
   const headerContext = (
@@ -2469,29 +2483,8 @@ export function QuotationEditorPage({ user, showToast }) {
       ) : null}
     </>
   );
-  const headerActions = (
+  const decideButtons = (
     <>
-      {quotation ? (
-        // align="start": on phones the action bar is left-aligned and this is its first
-        // control, so an end-aligned panel (12rem minimum) would open off the left edge.
-        // The trigger's text stays its name; while a download runs the items say so.
-        <OverflowMenu
-          label="ดาวน์โหลด"
-          triggerLabel="ดาวน์โหลด"
-          triggerIcon="download"
-          align="start"
-          items={[
-            { key: 'pdf', label: 'PDF', icon: 'fileText', onSelect: () => handleDownload('pdf'), disabled: downloading != null, disabledReason: 'กำลังดาวน์โหลด…' },
-            { key: 'xlsx', label: 'Excel', icon: 'fileText', onSelect: () => handleDownload('xlsx'), disabled: downloading != null, disabledReason: 'กำลังดาวน์โหลด…' },
-          ]}
-        />
-      ) : null}
-      {quotation ? (
-        <Button variant="secondary" disabled={downloading != null} onClick={handleCopyData}>
-          คัดลอกข้อมูล
-        </Button>
-      ) : null}
-      {railActions ? null : submitButton}
       {/* One approve/reject pair for both origins. ไม่อนุมัติ is canDecideDealQuotation-gated
           for either origin. อนุมัติ is hidden (not just disabled; mirrors the 403) for a
           sales_manager once the quotation no longer matches the CEO's own decision;
@@ -2511,9 +2504,17 @@ export function QuotationEditorPage({ user, showToast }) {
           มีรายการที่เปลี่ยนจากราคา CEO — ต้องให้ CEO อนุมัติ
         </p>
       ) : null}
+    </>
+  );
+  const reviseButton = (
+    <>
       {quotation && canReviseDealQuotation(user, quotation, promotionTicketQuery.isSuccess ? (promotionTicketQuery.data?.orderConfirmation ?? null) : null) ? (
         <Button variant="secondary" loading={reviseMutation.isPending} onClick={() => reviseMutation.mutate()}>สร้างฉบับแก้ไข</Button>
       ) : null}
+    </>
+  );
+  const promoteSlot = (
+    <>
       {/* ยืนยันคำสั่งซื้อ, same words as the deal page's sticky CTA. Primary: on an APPROVED
           direct quotation it is the rep's next step once the customer orders. Once the deal
           has left 'draft' the slot becomes a plain link to the deal, so it is never offered twice. */}
@@ -2538,6 +2539,34 @@ export function QuotationEditorPage({ user, showToast }) {
           </Button>
         )
       ) : null}
+    </>
+  );
+  const headerActions = (
+    <>
+      {quotation ? (
+        // align="start": on phones the action bar is left-aligned and this is its first
+        // control, so an end-aligned panel (12rem minimum) would open off the left edge.
+        // The trigger's text stays its name; while a download runs the items say so.
+        <OverflowMenu
+          label="ดาวน์โหลด"
+          triggerLabel="ดาวน์โหลด"
+          triggerIcon="download"
+          align="start"
+          items={[
+            { key: 'pdf', label: 'PDF', icon: 'fileText', onSelect: () => handleDownload('pdf'), disabled: downloading != null, disabledReason: 'กำลังดาวน์โหลด…' },
+            { key: 'xlsx', label: 'Excel', icon: 'fileText', onSelect: () => handleDownload('xlsx'), disabled: downloading != null, disabledReason: 'กำลังดาวน์โหลด…' },
+          ]}
+        />
+      ) : null}
+      {quotation ? (
+        <Button variant="secondary" disabled={downloading != null} onClick={handleCopyData}>
+          คัดลอกข้อมูล
+        </Button>
+      ) : null}
+      {railActions ? null : submitButton}
+      {decideButtons}
+      {reviseButton}
+      {promoteSlot}
       {railActions ? null : cancelButton}
     </>
   );
@@ -2571,7 +2600,7 @@ export function QuotationEditorPage({ user, showToast }) {
     <QuotationDocumentChain
       quotation={quotation}
       chain={chainQuery.data}
-      onConfirmOrder={() => setPromoteConfirmOpen(true)}
+      onConfirmOrder={railLayout ? undefined : () => setPromoteConfirmOpen(true)}
       onUndoConfirm={() => { setUndoConfirmationId(chainQuery.data?.order?.confirmationEventId ?? null); setUndoOpen(true); }}
       confirmBusy={promoteMutation.isPending}
       showToast={showToast}
@@ -2579,6 +2608,17 @@ export function QuotationEditorPage({ user, showToast }) {
   ) : chainView.mode === 'notice' ? (
     <QuotationChainNotice view={chainView} />
   ) : null;
+  // Desktop rail only: while the chain shows, its ยืนยันคำสั่งซื้อ is the status panel's first button.
+  const railConfirm = railLayout && chainView.mode === 'chain' && chainQuery.data
+    && quotationChainSteps(quotation, chainQuery.data).some((step) => step.action === 'confirm');
+  const dateText = (iso) => (iso ? formatThaiDate(iso) : null);
+  const revisionLine = quotation ? [
+    quotation.revisionNo ? `ครั้งที่ ${quotation.revisionNo}` : null,
+    quotation.approvedAt ? `อนุมัติ ${dateText(quotation.approvedAt)}`
+      : quotation.submittedAt ? `ส่งขออนุมัติ ${dateText(quotation.submittedAt)}` : null,
+  ].filter(Boolean).join(' · ') : '';
+  const validUntil = quotation?.validityMode === 'DATE' ? quotation.validityUntil : quotation?.validityDate;
+  const stageNo = stripDeal?.salesStage ? stageIndexIn(stageCatalog, stripDeal.salesStage) + 1 : 0;
   const notices = (
     <>
       {wasRejected ? (
@@ -2653,44 +2693,616 @@ export function QuotationEditorPage({ user, showToast }) {
     </>
   );
 
-  return (
-    <PageStack>
-      <PageHeader
-        title={quotation ? `ใบเสนอราคา ${quotation.number}` : 'สร้างใบเสนอราคา'}
-        titleAside={railLayout ? null : copyButton}
-        subtitle={customerName
-          ? `${customerName}${projectName ? ` · ${projectName}` : ''}`
-          : 'เริ่มจากเลือกงานด้านล่าง หรือสร้างงานใหม่'}
-        context={railLayout ? null : headerContext}
-        actions={railLayout ? null : headerActions}
+  // ── The form's fields, built once: the phone and the desktop board group them into different panels. ──
+  const changeCustomerButton = canChangeCustomer ? (
+    <Button variant="secondary" size="sm" className="ml-2" onClick={() => setChangeCustomerOpen(true)}>เปลี่ยนลูกค้า</Button>
+  ) : null;
+  const customerField = deskEdit ? (
+    <FormField label="ลูกค้า">
+      <div className="flex min-h-[40px] items-center justify-between gap-2 rounded-md border-[1.5px] border-solid border-border-input px-3 text-md">
+        <span>{customerName ?? '-'}</span>
+        {changeCustomerButton}
+      </div>
+    </FormField>
+  ) : (
+    <div>
+      <span className="block text-2xs font-bold uppercase text-text-muted">ลูกค้า</span>
+      <strong>{customerName ?? '-'}</strong>
+      {changeCustomerButton}
+    </div>
+  );
+  const projectField = (
+    /* A real field on `terms` like every other เงื่อนไข input, saved on the next draft
+        save, so a typo can be corrected. */
+    <FormField label="โครงการ" htmlFor="projectNameCard">
+      <input
+        id="projectNameCard"
+        value={terms.projectName}
+        maxLength={200}
+        onChange={(e) => { setTerms((t) => ({ ...t, projectName: e.target.value })); setDirty(true); }}
       />
+      {/* Directly under the field it qualifies, inside the same FormField so the two stay
+          together when the grid reflows to one column on a phone. */}
+      <ProjectNamePrintToggle
+        id="hideProjectNameCard"
+        checked={terms.hideProjectName}
+        onChange={(hideProjectName) => { setTerms((t) => ({ ...t, hideProjectName })); setDirty(true); }}
+      />
+    </FormField>
+  );
+  const repField = (
+    /* The same salesRepDisplayId select as the เงื่อนไข panel below, with a distinct DOM
+        id ("...Card") because ids can't repeat; both bind to `terms.salesRepDisplayId`.
+        The EMPTY option means "use the real name": its label shows the REAL rep
+        (realSalesRepName + quotation.salesRepPhone), never the currently saved override,
+        or it would show the override's name next to the choice that turns it off. The
+        phone for a selected override comes from the last SAVED value
+        (quotation.salesRepDisplayPhone); the options list carries no phone, so an
+        unsaved selection previews none until the next save. */
+    <FormField label="พนักงานขาย" htmlFor="salesRepDisplayIdCard" hint={salesRepMovesOwner ? SALES_REP_MOVES_OWNER_HINT : undefined}>
+      <select
+        id="salesRepDisplayIdCard"
+        value={terms.salesRepDisplayId}
+        disabled={displayNameOptionsQuery.isLoading}
+        onChange={(e) => { setTerms((t) => ({ ...t, salesRepDisplayId: e.target.value })); setDirty(true); }}
+      >
+        <option value="">{realSalesRepName}{quotation?.salesRepPhone ? ` · T.${quotation.salesRepPhone}` : ''}</option>
+        {displayNameOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+      </select>
+    </FormField>
+  );
+  const recipientField = id && quotation ? (
+    isPricingRequestOrigin ? (
+      <div className="col-span-full" data-testid="quotation-recipient-readonly">
+        <span className="block text-sm font-bold text-text-secondary">ผู้รับใบเสนอราคา</span>
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          <strong className="text-text">
+            {quotationRecipientOption(quotation.recipientType)?.label ?? 'ไม่ระบุ'}
+          </strong>
+          {/* The คำขอราคา's own free-text recipient (recipient_label), when it says more
+              than the role. */}
+          {quotation.recipientLabel
+            && quotation.recipientLabel !== quotationRecipientOption(quotation.recipientType)?.label ? (
+              <span className="text-sm text-text-secondary">{quotation.recipientLabel}</span>
+            ) : null}
+          <span className="text-xs text-text-muted">จากคำขอราคา</span>
+        </span>
+      </div>
+    ) : quotation.parentQuotationId != null ? (
+      // A revision keeps its parent's recipient; the picker would only lead to
+      // DealQuotationService#update's 409.
+      <div className="col-span-full" data-testid="quotation-recipient-revision-locked">
+        <span className="block text-sm font-bold text-text-secondary">ผู้รับใบเสนอราคา</span>
+        <strong className="text-text">
+          {quotationRecipientOption(quotation.recipientType)?.label ?? 'ไม่ระบุ'}
+        </strong>
+        <p className="m-0 mt-1 text-xs text-text-muted">{REVISION_RECIPIENT_LOCKED_MESSAGE}</p>
+      </div>
+    ) : (
+      <div className="col-span-full">
+        <QuotationRecipientField
+          value={recipientType}
+          onChange={changeRecipient}
+          idPrefix="quotation-recipient-edit"
+          desk={deskEdit}
+          // The off-route pills read this draft's deal's channel (the deal summary is
+          // fetched for a DRAFT; see ticketQuery).
+          entryChannel={ticket?.entryChannel ?? null}
+        />
+      </div>
+    )
+  ) : null;
+  const customerDetails = summaryCustomer?.id ? (
+    <div className="col-span-full">
+      <CustomerDetailsFields
+        customer={summaryCustomer}
+        onChange={(next) => { setCustomerOverride(next); setDirty(true); }}
+        showToast={showToast}
+      />
+    </div>
+  ) : null;
+  const dealFields = (
+    <QuotationDealFields
+      terms={terms}
+      onChange={(patch) => { setTerms((current) => ({ ...current, ...patch })); setDirty(true); }}
+      idPrefix="quotation"
+      showToast={showToast}
+    />
+  );
+  const languageField = (
+    <FormField
+      label="ภาษาเอกสาร"
+      hint={DOCUMENT_LANGUAGE_OPTIONS.find((opt) => opt.code === docSettings.documentLanguage)?.hint}
+    >
+      <div className={deskEdit ? DESK_PICK : 'flex flex-wrap gap-2'} role="group" aria-label="ภาษาเอกสาร">
+        {DOCUMENT_LANGUAGE_OPTIONS.map((opt) => (
+          <button
+            key={opt.code}
+            type="button"
+            aria-pressed={docSettings.documentLanguage === opt.code}
+            className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${docSettings.documentLanguage === opt.code ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
+            onClick={() => changeLanguage(opt.code)}
+          >
+            {opt.label} · {opt.currency}
+          </button>
+        ))}
+      </div>
+    </FormField>
+  );
+  const priceModeField = (
+    <FormField
+      label={deskEdit ? 'วิธีกรอกราคากระเบื้อง (ใช้วิธีเดียวทั้งใบ)' : 'วิธีกรอกราคากระเบื้อง'}
+      hint={isMixedPriceMode(docSettings.priceMode)
+        ? PRICE_MODE_MIXED_OPTION.hint
+        : availablePriceModes(docSettings.documentLanguage).find((opt) => opt.code === docSettings.priceMode)?.hint}
+    >
+      {/* One control, two kinds of answer. The three modes are the whole-document choice;
+          "ผสมหลายวิธี" lets each row decide, so it sits on its own line rather than as a
+          fourth button that reads like a fourth way to price a tile. Both lines stay in
+          one role="group" so the picker is still a single thing to a screen reader and to
+          anything that finds it by this name. */}
+      <div className="flex flex-col gap-2" role="group" aria-label="วิธีกรอกราคากระเบื้อง">
+        {!deskEdit && mixedPriceModeAvailable(docSettings.documentLanguage, quotation?.origin) ? (
+          <span className="text-2xs font-bold text-text-muted">ใช้วิธีเดียวทั้งใบ</span>
+        ) : null}
+        <div className={deskEdit ? DESK_PICK : 'flex flex-wrap gap-2'}>
+          {/* SPECIAL_SQM is not rendered on an English document (not merely disabled): a
+              greyed-out option still invites the question and can never be accepted. */}
+          {availablePriceModes(docSettings.documentLanguage).map((opt) => (
+            <button
+              key={opt.code}
+              type="button"
+              aria-pressed={docSettings.priceMode === opt.code}
+              className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${docSettings.priceMode === opt.code ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
+              onClick={() => changePriceMode(opt.code)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        {/* Not rendered where it cannot be chosen (an English document, a quotation from a คำขอราคา) — the same "not
+         * merely disabled" rule as SPECIAL_SQM above. */}
+        {mixedPriceModeAvailable(docSettings.documentLanguage, quotation?.origin) ? (
+          <>
+            <span className="text-2xs font-bold text-text-muted">หรือให้แต่ละรายการเลือกเอง</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-pressed={isMixedPriceMode(docSettings.priceMode)}
+                className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${isMixedPriceMode(docSettings.priceMode) ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
+                onClick={() => changePriceMode(PRICE_MODE_MIXED)}
+              >
+                {PRICE_MODE_MIXED_OPTION.label}
+              </button>
+              {isMixedPriceMode(docSettings.priceMode) ? (
+                <span className="text-2xs text-text-muted" data-testid="mixed-price-mode-summary">
+                  ตอนนี้: {summarizeRowPriceModes(items, docSettings.documentLanguage)}
+                </span>
+              ) : null}
+            </div>
+          </>
+        ) : null}
+      </div>
+    </FormField>
+  );
+  const formatNotices = (
+    <>
+    {settingsNotice ? (
+      <p role="status" className="m-0 mt-3 rounded-md border border-warning-border bg-warning/10 p-3 text-xs text-warning">
+        {settingsNotice}
+      </p>
+    ) : null}
+    {/* Header marker when the rep switched the whole document's price mode away from the
+        CEO's decision (DealQuotationDto#priceModeChangedFromCeo). Every linked line shows its
+        own marker (QuotationItemRow); this is the document-wide summary. */}
+    {isPricingRequestOrigin && (quotation?.priceModeChangedFromCeo || priceModeChangedFromCeoLocally) ? (
+      <p role="status" className="m-0 mt-3 rounded-md border border-warning-border bg-warning/10 p-3 text-xs font-bold text-warning">
+        เปลี่ยนวิธีกรอกราคาจาก CEO — ต้องให้ CEO อนุมัติ
+        <span className="ml-1 font-normal text-text-muted">
+          (CEO เลือก: {PRICE_MODE_OPTIONS.find((opt) => opt.code === quotation.ceoPriceMode)?.label ?? quotation.ceoPriceMode})
+        </span>
+      </p>
+    ) : null}
+    {/* Header marker + "คืนรายการ" when CEO-linked lines were dropped from this document
+        (DealQuotationDto#itemsRemovedFromCeoCount/#removedCeoItems). Each listed line
+        restores independently, since dropping was per-line. */}
+    {isPricingRequestOrigin && quotation?.itemsRemovedFromCeoCount > 0 ? (
+      <div role="status" className="m-0 mt-3 flex flex-col gap-2 rounded-md border border-warning-border bg-warning/10 p-3 text-xs">
+        <p className="m-0 font-bold text-warning">
+          ลบรายการที่ CEO อนุมัติ {quotation.itemsRemovedFromCeoCount} รายการ
+        </p>
+        {(quotation.removedCeoItems ?? []).map((removed) => (
+          <div key={removed.pricingDecisionItemId} className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-text-muted">
+              {[removed.brand, removed.model, removed.color, removed.texture, removed.sizeText]
+                .filter(Boolean).join(' ')}
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={restoreItemMutation.isPending && restoreItemMutation.variables === removed.pricingDecisionItemId}
+              disabled={restoreItemMutation.isPending}
+              onClick={() => restoreItemMutation.mutate(removed.pricingDecisionItemId)}
+            >
+              คืนรายการ
+            </Button>
+          </div>
+        ))}
+      </div>
+    ) : null}
+    </>
+  );
+  const jobFields = deskEdit && !isInlineCreate ? (
+    <div className="grid grid-cols-2 items-start gap-x-[18px] gap-y-3.5">
+      {customerField}
+      {projectField}
+      {dealStrip ? <div className="col-span-full">{dealStrip}</div> : null}
+    </div>
+  ) : null;
+  const jobChannel = deskEdit && ticket?.entryChannel && ticket.entryChannel !== 'UNSPECIFIED' ? entryChannelLabel(ticket.entryChannel).label : null;
+  const renderItemRow = (item) => {
+    // The FLAT index — what "รายการที่ N" in the validation summary counts, and the order the document prints —
+    // never the index within the group.
+    const index = items.indexOf(item);
+    if (lineTypeOf(item) === LINE_TYPE_PLAIN) {
+      return (
+        <QuotationPlainItemRow
+          key={item.clientId}
+          item={item}
+          index={index}
+          groupId={item.groupId}
+          locationGroups={groups}
+          documentLanguage={docSettings.documentLanguage}
+          currency={currency}
+          errors={touchedRowIds.has(item.clientId) ? itemErrorsByRow[index] : EMPTY_ITEM_ERRORS}
+          onChange={(patch) => updateItem(item.clientId, patch)}
+          onRemove={() => removeItem(item.clientId)}
+          onMove={(targetGroupId) => moveItemToGroup(item.clientId, targetGroupId)}
+        />
+      );
+    }
+    return (
+      <QuotationItemRow
+        // The mode THIS row is in; on a single-mode document that is the document's.
+        priceMode={rowPriceMode(docSettings.priceMode, item)}
+        mixedPriceModes={isMixedPriceMode(docSettings.priceMode)}
+        onChangePriceMode={(mode) => changeRowPriceMode(item.clientId, mode)}
+        ceoPriceMode={quotation?.ceoPriceMode}
+        documentLanguage={docSettings.documentLanguage}
+        currency={currency}
+        key={item.clientId}
+        item={item}
+        index={index}
+        groupId={item.groupId}
+        locationGroups={groups}
+        recentPicks={recentPicks}
+        // `submitItemErrorsByRow` is `itemErrorsByRow` plus the lead-time check
+        // (a strict superset), so a row's inline hints highlight a missing lead
+        // time too without feeding the blocking checklist itemErrorsByRow drives.
+        errors={touchedRowIds.has(item.clientId) ? submitItemErrorsByRow[index] : EMPTY_ITEM_ERRORS}
+        onChange={(patch) => updateItem(item.clientId, patch)}
+        onRemove={() => removeItem(item.clientId)}
+        onMove={(targetGroupId) => moveItemToGroup(item.clientId, targetGroupId)}
+        onDuplicate={(targetGroupId) => duplicateItem(item.clientId, targetGroupId)}
+        hideDuplicate={isPricingRequestOrigin}
+        showStockOption={!isPricingRequestOrigin}
+        onCatalogPicked={handleCatalogPicked}
+      />
+    );
+  };
+  const adjustmentList = adjustments.length ? (
+    <ul className="m-0 grid list-none gap-3 pl-0">
+      {adjustments.map((adjustment, adjIndex) => {
+        const clean = Boolean(quotation) && !dirty;
+        const saved = clean ? serverAdjustments[adjIndex] : null;
+        return (
+          <QuotationAdjustmentRow
+            key={adjustment.clientId}
+            adjustment={adjustment}
+            index={items.length + adjIndex}
+            currency={currency}
+            errors={touchedRowIds.has(adjustment.clientId) ? adjustmentErrorsByRow[adjIndex] : EMPTY_ITEM_ERRORS}
+            amount={saved ? Math.abs(Number(saved.lineAmount)) : adjustmentEstimates[adjIndex]}
+            description={saved ? saved.descriptionLine : adjustmentDescriptionPreview(adjustment, docSettings.documentLanguage)}
+            estimated={!saved}
+            onChange={(patch) => {
+              setTouchedRowIds((prev) => (prev.has(adjustment.clientId) ? prev : new Set(prev).add(adjustment.clientId)));
+              updateAdjustment(adjustment.clientId, patch);
+            }}
+            onRemove={() => removeAdjustment(adjustment.clientId)}
+          />
+        );
+      })}
+    </ul>
+  ) : null;
+  const offerDateField = (
+    /* This is the date the CUSTOMER supplied the quantities being quoted, not the
+        quotation's own date. The document says so verbatim in remark 1
+        (DealQuotationRenderAdapter: "1.จำนวนที่เสนอข้างต้นเป็นจำนวนที่ได้รับมาเมื่อวันที่ …"), so
+        label and hint match that sentence. The quotation's own date is `createdAt` and is
+        not editable here. */
+    <FormField
+      label="วันที่ที่ได้รับจำนวนจากลูกค้า"
+      htmlFor="offerDate"
+      hint="พิมพ์ในหมายเหตุข้อ 1: จำนวนที่เสนอข้างต้นเป็นจำนวนที่ได้รับมาเมื่อวันที่ …"
+    >
+      <ThaiDateInput id="offerDate" value={terms.offerDate} onChange={(e) => { setTerms((t) => ({ ...t, offerDate: e.target.value })); setDirty(true); }} />
+    </FormField>
+  );
+  const remainderField = terms.noDeposit ? null : (
+<FormField label="ส่วนที่เหลือ">
+  <div className={deskEdit ? DESK_PICK : 'flex flex-wrap items-center gap-2'} role="group" aria-label="ส่วนที่เหลือ">
+    {REMAINDER_MODE_OPTIONS.map((opt) => (
+      <button
+        key={opt.code}
+        type="button"
+        aria-pressed={terms.remainderMode === opt.code}
+        className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${terms.remainderMode === opt.code ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
+        onClick={() => { setTerms((t) => ({ ...t, remainderMode: opt.code })); setDirty(true); }}
+      >
+        {opt.label}
+      </button>
+    ))}
+    {terms.remainderMode === 'CREDIT' ? (
+      <span className="inline-flex items-center gap-1.5 text-xs text-text-muted">
+        เครดิต
+        <input
+          id="creditDays"
+          /* NOT "จำนวนวันเครดิต": a name STARTING with "จำนวน" collides with the item
+             row's own จำนวน field under the prefix queries the tests use, and this input
+             renders only in CREDIT mode, so a test's outcome would depend on which test
+             ran before it. Leading with เครดิต keeps the name unambiguous. */
+          aria-label="เครดิต (จำนวนวัน)"
+          type="number"
+          className="w-16"
+          value={terms.creditDays}
+          onChange={(e) => { setTerms((t) => ({ ...t, creditDays: e.target.value })); setDirty(true); }}
+        />
+        วัน
+      </span>
+    ) : null}
+  </div>
+</FormField>
+);
+  const validityField = (
+    /* ระบุวันที่ ("กำหนดวันที่ได้") is a second way to say กำหนดยืนยันราคา, for when a
+        promotion or factory allocation needs an exact deadline. It only makes sense on a
+        document that HAS special pricing to protect, so the option is hidden otherwise
+        (docHasSpecialPricing, mirrored from the server's gate). No `htmlFor`, same
+        reasoning as ส่วนที่เหลือ: a group of controls, not one. */
+    <FormField label={deskEdit && !docHasSpecialPricing ? 'ยืนราคา (จำนวนวัน)' : 'ยืนราคา'}>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="ยืนราคา">
+        {/* On the desktop board a lone จำนวนวัน choice is just the label. */}
+        {(docHasSpecialPricing ? VALIDITY_MODE_OPTIONS
+          : VALIDITY_MODE_OPTIONS.filter((opt) => !deskEdit && opt.code === 'DAYS')).map((opt) => (
+          <button
+            key={opt.code}
+            type="button"
+            aria-pressed={terms.validityMode === opt.code}
+            className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${terms.validityMode === opt.code ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
+            onClick={() => { setTerms((t) => ({ ...t, validityMode: opt.code })); setDirty(true); }}
+          >
+            {opt.label}
+          </button>
+        ))}
+        {terms.validityMode === 'DATE' ? (
+          <ThaiDateInput
+            id="validityUntil"
+            aria-label="ยืนราคาถึงวันที่"
+            value={terms.validityUntil}
+            onChange={(e) => { setTerms((t) => ({ ...t, validityUntil: e.target.value })); setDirty(true); }}
+          />
+        ) : (
+          // จำนวนวัน keeps its own select while ระบุวันที่ shows: the value is never cleared on
+          // a mode switch (see #buildUpsertPayload), so switching back always has a real
+          // number. FormField's <label> is a sibling of its children, so it labels nothing
+          // without htmlFor; same collision as the ส่วนที่เหลือ block above: the accessible
+          // name must NOT start with "จำนวน".
+          <select id="validityDays" className={deskEdit ? 'w-full' : undefined} aria-label="ยืนราคา (จำนวนวัน)" value={terms.validityDays} onChange={(e) => { setTerms((t) => ({ ...t, validityDays: e.target.value })); setDirty(true); }}>
+            <option value="">-</option>
+            {VALIDITY_DAYS_OPTIONS.map((d) => <option key={d} value={d}>{d} วัน</option>)}
+          </select>
+        )}
+      </div>
+    </FormField>
+  );
+  const printedByField = (
+    /* Name selection (admin helps build a quotation: print the admin as the typist and the
+        rep as the sales name). ผู้พิมพ์ is print-only. Picking a พนักงานขาย ALSO moves the deal's
+        owner to that rep (Ploy 2026-11-13; the old owner keeps access only as the keyer), hence
+        SALES_REP_MOVES_OWNER_HINT. "(ค่าเริ่มต้น)" (empty, value="") sends null: prints the real
+        creator/sales rep and moves nothing. Both selects share the same eligible-employee
+        list (ฝ่ายขาย members plus can_create_quotation grant holders), fetched once above. */
+    <FormField
+      label="แสดงชื่อผู้พิมพ์เป็น"
+      htmlFor="printedByDisplayId"
+      hint="ค่าเริ่มต้น = ชื่อผู้สร้างใบเสนอราคาจริง (ใช้เมื่อแอดมินช่วยทำใบเสนอราคาแทนเซลล์)"
+    >
+      <select
+        id="printedByDisplayId"
+        value={terms.printedByDisplayId}
+        disabled={displayNameOptionsQuery.isLoading}
+        onChange={(e) => { setTerms((t) => ({ ...t, printedByDisplayId: e.target.value })); setDirty(true); }}
+      >
+        <option value="">(ค่าเริ่มต้น)</option>
+        {displayNameOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+      </select>
+    </FormField>
+  );
+  const salesRepAsField = (
+    <FormField
+      label="แสดงชื่อพนักงานขายเป็น"
+      htmlFor="salesRepDisplayId"
+      hint={`ค่าเริ่มต้น = ชื่อพนักงานขายจริง — มีผลถึงเบอร์โทรบนหัวเอกสารด้วย.${salesRepMovesOwner ? ` ${SALES_REP_MOVES_OWNER_HINT}` : ''}`}
+    >
+      <select
+        id="salesRepDisplayId"
+        value={terms.salesRepDisplayId}
+        disabled={displayNameOptionsQuery.isLoading}
+        onChange={(e) => { setTerms((t) => ({ ...t, salesRepDisplayId: e.target.value })); setDirty(true); }}
+      >
+        <option value="">(ค่าเริ่มต้น)</option>
+        {displayNameOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+      </select>
+    </FormField>
+  );
+  const notesField = (
+    <FormField label={deskEdit ? 'หมายเหตุเพิ่มเติม (ไม่บังคับ)' : 'หมายเหตุเพิ่มเติม'} htmlFor="customerNotes">
+      <textarea
+        rows={deskEdit ? 2 : undefined}
+        id="customerNotes"
+        className={deskEdit ? 'min-h-[52px]' : 'min-h-24'}
+        value={terms.customerNotes}
+        onChange={(e) => { setTerms((t) => ({ ...t, customerNotes: e.target.value })); setDirty(true); }}
+      />
+    </FormField>
+  );
+  const saveDraftButton = (
+    <Button
+      variant="secondary"
+      className="mobile:w-full"
+      loading={saving}
+      // Disabled while ส่งขออนุมัติ runs its own pre-save PUT too, so a manual save can't race it.
+      disabled={hasValidationErrors || submitMutation.isPending}
+      title={hasValidationErrors ? validationErrors.join(' ') : undefined}
+      onClick={handleSaveDraft}
+    >
+      บันทึกร่าง
+    </Button>
+  );
+  const saveErrorNote = saveError ? (
+    <p role="alert" className="m-0 mt-3 rounded-md border border-danger-border bg-danger/10 p-3 text-xs text-danger">
+      บันทึกไม่สำเร็จ: {saveError}
+      {/* The server named the live quotation: link to it instead of retyping. */}
+      {saveErrorLiveQuotationId != null ? (
+        <>
+          {' '}
+          <Link to={`/quotations/${saveErrorLiveQuotationId}`} className="font-bold underline">เปิดใบเสนอราคา</Link>
+        </>
+      ) : null}
+    </p>
+  ) : null;
+  const shownTotals = quotation && !dirty
+    ? { subtotal: quotation.subtotalAmount, vat: quotation.vatAmount, grand: quotation.grandTotal }
+    : { subtotal: provisionalSubtotal, vat: provisionalVat, grand: provisionalGrand };
+  const currencyNote = isEnglish ? ' (USD)' : '';
 
+  return (
+    <PageStack className={deskEdit ? cn(deskPage, '-mt-1 px-2') : undefined}>
       {railLayout ? null : (
         <>
-          {dealStrip}
+        {deskEdit ? (
+          <>
+            <DeskCrumb items={[{ label: 'ใบเสนอราคา', to: '/quotations' }, { label: quotation ? quotation.number : 'สร้างใบเสนอราคา' }]} />
+            <DeskHead
+              title={quotation ? `ใบเสนอราคา ${quotation.number}` : 'สร้างใบเสนอราคา'}
+              sub={customerName
+                ? [customerName, `${items.length} รายการ`, quotation && !dirty ? null : 'ยอดโดยประมาณ ยังไม่บันทึก'].filter(Boolean).join(' · ')
+                : 'เริ่มจากเลือกงานด้านล่าง หรือสร้างงานใหม่'}
+            >
+              {headerContext}
+              {headerActions}
+              {copyButton}
+            </DeskHead>
+          </>
+        ) : (
+        <PageHeader
+          title={quotation ? `ใบเสนอราคา ${quotation.number}` : 'สร้างใบเสนอราคา'}
+          titleAside={copyButton}
+          subtitle={customerName
+            ? `${customerName}${projectName ? ` · ${projectName}` : ''}`
+            : 'เริ่มจากเลือกงานด้านล่าง หรือสร้างงานใหม่'}
+          context={headerContext}
+          actions={headerActions}
+        />
+        )}
+          {deskEdit ? null : dealStrip}
           {chainCard}
           {notices}
         </>
       )}
 
       {railLayout ? (
-        <div className="grid grid-cols-[minmax(0,1fr)_340px] items-start gap-[18px]">
-          <div className="grid min-w-0 grid-cols-1 content-start gap-[18px]">
-            {notices}
-            <QuotationDocumentView quotation={quotation} />
+        <div className={deskPage}>
+          <div className="[&_nav>span:last-child]:font-mono [&_nav>span:last-child]:text-xs">
+            <DeskCrumb items={[{ label: 'ใบเสนอราคา', to: '/quotations' }, { label: quotation.number }]} />
           </div>
-          <aside className="grid min-w-0 grid-cols-1 content-start gap-[18px]">
-            <Panel title="สถานะ">
-              <div className="flex flex-wrap gap-2">{headerContext}</div>
-              <div className="mt-4 grid gap-2.5 [&_a]:justify-center [&_button]:w-full [&_button]:justify-center">
-                {headerActions}
-                {copyButton}
-              </div>
-            </Panel>
-            {dealStrip ? <div className="rounded-md border border-border bg-surface p-4">{dealStrip}</div> : null}
-            <QuotationAttachmentsPanel user={user} quotation={quotation} />
-            {chainCard}
-          </aside>
+          <DeskHead
+            title={customerName ?? quotation.number}
+            sub={(
+              <span className="text-sm">
+                <span className="font-mono text-xs">{quotation.number}</span>
+                {[revisionLine, validUntil ? `ยืนราคาถึง ${dateText(validUntil)}` : null].filter(Boolean).map((part) => ` · ${part}`)}
+              </span>
+            )}
+          />
+          <div className={deskCols}>
+            <div className={deskStack}>
+              {notices}
+              <QuotationDocumentView quotation={quotation} />
+            </div>
+            <aside aria-label="สถานะและการดำเนินการ" className={deskStack}>
+              <DeskPanel title="สถานะ" meta={status ? <DeskTag tone={DESK_TONES[status.tone]}>{status.label}</DeskTag> : null}>
+                <div className="flex flex-wrap items-center gap-2 px-5 pb-1.5 text-xs text-text-muted empty:hidden">
+                  {revisionLine ? <span>{revisionLine}</span> : null}
+                  <ApprovalBasisPill quotation={quotation} />
+                  {isPricingRequestOrigin && quotation.pricingRequestId ? (
+                    <Link to={`/pricing-requests/${quotation.pricingRequestId}`} className="font-bold text-link underline">
+                      สร้างจากคำขอราคา {quotation.pricingRequestCode ?? `#${quotation.pricingRequestId}`}
+                    </Link>
+                  ) : null}
+                </div>
+                <div className="grid gap-2.5 px-5 pb-[18px] pt-3.5 [&_a]:justify-center [&_a]:text-sm [&_button]:w-full [&_button]:justify-center [&_button]:text-sm">
+                  {submitButton}
+                  {railConfirm ? (
+                    <Button
+                      variant="primary" loading={promoteMutation.isPending} onClick={() => setPromoteConfirmOpen(true)}
+                      data-testid="quotation-chain-confirm"
+                    >
+                      ยืนยันคำสั่งซื้อ
+                    </Button>
+                  ) : null}
+                  {promoteSlot}
+                  {decideButtons}
+                  <Button variant="secondary" disabled={downloading != null} onClick={() => handleDownload('pdf')}>
+                    <Icon name="download" size={16} />
+                    ดาวน์โหลด PDF
+                  </Button>
+                  {reviseButton}
+                  {copyButton}
+                  <Button variant="secondary" disabled={downloading != null} onClick={() => handleDownload('xlsx')}>
+                    ดาวน์โหลด Excel
+                  </Button>
+                  <Button variant="secondary" disabled={downloading != null} onClick={handleCopyData}>
+                    คัดลอกข้อมูล
+                  </Button>
+                  {cancelButton}
+                </div>
+              </DeskPanel>
+              {dealStrip || canSeeDealQuotationAttachments(user) ? (
+                <DeskPanel data-testid={dealStrip ? 'quotation-deal-strip' : undefined} aria-label="งานที่เกี่ยวข้อง">
+                  <div className="flex items-baseline justify-between gap-3 px-5 pb-1.5 pt-4">
+                    <h2 className="m-0 text-lg font-bold">งาน</h2>
+                    {dealStrip && canOpenStripDeal ? (
+                      <Link to={`/tickets/${stripDealId}`} className="text-sm text-link no-underline">เปิดงาน</Link>
+                    ) : null}
+                  </div>
+                  {dealStrip ? (
+                    <DeskDl
+                      rows={[
+                        ['เลขที่งาน', <span key="code" className="font-mono text-text-muted">{stripDeal.code ?? `#${stripDealId}`}</span>],
+                        ['ลูกค้าของงาน', stripDeal.customerName !== customerName ? stripDeal.customerName : null],
+                        ['ขั้นของงาน', stripStage ? `${stageNo ? `${stageNo}. ` : ''}${stripStage.label}` : null],
+                      ]}
+                    />
+                  ) : null}
+                  <QuotationAttachmentsPanel embedded user={user} quotation={quotation} />
+                </DeskPanel>
+              ) : null}
+              {chainCard}
+            </aside>
+          </div>
         </div>
       ) : !isEditable && quotation ? (
         <QuotationDocumentView quotation={quotation} />
@@ -2708,7 +3320,7 @@ export function QuotationEditorPage({ user, showToast }) {
       ) : (
         // `contents` below 1041px: the panels stay direct children of PageStack there.
         <div className="contents min-[1041px]:grid min-[1041px]:grid-cols-[minmax(0,1fr)_340px] min-[1041px]:items-start min-[1041px]:gap-[18px]">
-          <div className="contents min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:grid-cols-1 min-[1041px]:gap-[18px]">
+          <div className={cn('contents min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:grid-cols-1 min-[1041px]:gap-[18px]', deskEdit && DESK_FORM_COLUMN)}>
           {/* "ข้อมูลที่ยังไม่ครบ": first in the form so it is read before ส่งขออนุมัติ (in the header).
               Hidden on a pristine /quotations/new (see showValidationSummary); shown at once on an
               existing draft. */}
@@ -2719,6 +3331,8 @@ export function QuotationEditorPage({ user, showToast }) {
               already has its deal; its recipient lives in ข้อมูลลูกค้าและผู้ขาย below. */}
           {!id ? (
             <DealCustomerCard
+              desk={deskEdit}
+              jobExtra={jobFields}
               user={user}
               mode={dealMode}
               onModeChange={changeDealMode}
@@ -2761,6 +3375,16 @@ export function QuotationEditorPage({ user, showToast }) {
             />
           ) : null}
 
+          {id && jobFields ? <Panel title="งาน">{jobFields}</Panel> : null}
+          {id && deskEdit && quotation ? (
+            <Panel title="ผู้รับใบเสนอราคา">
+              <div className="grid gap-3.5">
+                {recipientField}
+                {jobChannel ? <div className="max-w-[460px]"><DealChannelField label={jobChannel} /></div> : null}
+              </div>
+            </Panel>
+          ) : null}
+
           {isInlineCreate ? (
             // No ticket yet: ลูกค้า/โครงการ/ช่องทาง are picked (or created) in the ดีล card above, since
             // there is nothing to summarize until the first บันทึกร่าง mints the ticket.
@@ -2784,126 +3408,30 @@ export function QuotationEditorPage({ user, showToast }) {
                       </select>
                     </label>
                   ) : null}
-                  {renderContactPicker('Inline')}
+                  {contactPicker}
                   <QuotationDealFields
                     terms={terms}
                     onChange={(patch) => { setTerms((current) => ({ ...current, ...patch })); setDirty(true); }}
                     idPrefix="inline-quotation"
                     showToast={showToast}
                   />
+                  {deskEdit ? <div className="grid gap-3.5"><div className="max-w-[calc(50%-9px)]">{languageField}</div>{priceModeField}{formatNotices}</div> : null}
                 </div>
               </Panel>
             </>
           ) : (
             <Panel title="ข้อมูลลูกค้าและผู้ขาย">
-              <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1 text-sm">
-                <div>
-                  <span className="block text-2xs font-bold uppercase text-text-muted">ลูกค้า</span>
-                  <strong>{customerName ?? '-'}</strong>
-                  {canChangeCustomer ? (
-                    <Button variant="secondary" size="sm" className="ml-2" onClick={() => setChangeCustomerOpen(true)}>เปลี่ยนลูกค้า</Button>
-                  ) : null}
-                </div>
-                {/* A real field on `terms` like every other เงื่อนไข input, saved on the next draft
-                    save, so a typo can be corrected. */}
-                <FormField label="โครงการ" htmlFor="projectNameCard">
-                  <input
-                    id="projectNameCard"
-                    value={terms.projectName}
-                    maxLength={200}
-                    onChange={(e) => { setTerms((t) => ({ ...t, projectName: e.target.value })); setDirty(true); }}
-                  />
-                  {/* Directly under the field it qualifies, inside the same FormField so the two stay
-                      together when the grid reflows to one column on a phone. */}
-                  <ProjectNamePrintToggle
-                    id="hideProjectNameCard"
-                    checked={terms.hideProjectName}
-                    onChange={(hideProjectName) => { setTerms((t) => ({ ...t, hideProjectName })); setDirty(true); }}
-                  />
-                </FormField>
-                {/* The same salesRepDisplayId select as the เงื่อนไข panel below, with a distinct DOM
-                    id ("...Card") because ids can't repeat; both bind to `terms.salesRepDisplayId`.
-                    The EMPTY option means "use the real name": its label shows the REAL rep
-                    (realSalesRepName + quotation.salesRepPhone), never the currently saved override,
-                    or it would show the override's name next to the choice that turns it off. The
-                    phone for a selected override comes from the last SAVED value
-                    (quotation.salesRepDisplayPhone); the options list carries no phone, so an
-                    unsaved selection previews none until the next save. */}
-                <FormField label="พนักงานขาย" htmlFor="salesRepDisplayIdCard" hint={salesRepMovesOwner ? SALES_REP_MOVES_OWNER_HINT : undefined}>
-                  <select
-                    id="salesRepDisplayIdCard"
-                    value={terms.salesRepDisplayId}
-                    disabled={displayNameOptionsQuery.isLoading}
-                    onChange={(e) => { setTerms((t) => ({ ...t, salesRepDisplayId: e.target.value })); setDirty(true); }}
-                  >
-                    <option value="">{realSalesRepName}{quotation?.salesRepPhone ? ` · T.${quotation.salesRepPhone}` : ''}</option>
-                    {displayNameOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                  </select>
-                </FormField>
-                {/* ผู้รับใบเสนอราคา on an EXISTING draft (a new quotation asks in the ดีล card above).
-                    DEAL_DIRECT: pill radios saved through update (DRAFT-only; this panel renders only
-                    on an editable draft). PRICING_REQUEST: read-only, since the recipient belongs to
-                    its คำขอราคา and update never sends one. */}
-                {id && quotation ? (
-                  isPricingRequestOrigin ? (
-                    <div className="col-span-full" data-testid="quotation-recipient-readonly">
-                      <span className="block text-sm font-bold text-text-secondary">ผู้รับใบเสนอราคา</span>
-                      <span className="flex flex-wrap items-baseline gap-x-2">
-                        <strong className="text-text">
-                          {quotationRecipientOption(quotation.recipientType)?.label ?? 'ไม่ระบุ'}
-                        </strong>
-                        {/* The คำขอราคา's own free-text recipient (recipient_label), when it says more
-                            than the role. */}
-                        {quotation.recipientLabel
-                          && quotation.recipientLabel !== quotationRecipientOption(quotation.recipientType)?.label ? (
-                            <span className="text-sm text-text-secondary">{quotation.recipientLabel}</span>
-                          ) : null}
-                        <span className="text-xs text-text-muted">จากคำขอราคา</span>
-                      </span>
-                    </div>
-                  ) : quotation.parentQuotationId != null ? (
-                    // A revision keeps its parent's recipient; the picker would only lead to
-                    // DealQuotationService#update's 409.
-                    <div className="col-span-full" data-testid="quotation-recipient-revision-locked">
-                      <span className="block text-sm font-bold text-text-secondary">ผู้รับใบเสนอราคา</span>
-                      <strong className="text-text">
-                        {quotationRecipientOption(quotation.recipientType)?.label ?? 'ไม่ระบุ'}
-                      </strong>
-                      <p className="m-0 mt-1 text-xs text-text-muted">{REVISION_RECIPIENT_LOCKED_MESSAGE}</p>
-                    </div>
-                  ) : (
-                    <div className="col-span-full">
-                      <QuotationRecipientField
-                        value={recipientType}
-                        onChange={changeRecipient}
-                        idPrefix="quotation-recipient-edit"
-                        // The off-route pills read this draft's deal's channel (the deal summary is
-                        // fetched for a DRAFT; see ticketQuery).
-                        entryChannel={ticket?.entryChannel ?? null}
-                      />
-                    </div>
-                  )
-                ) : null}
-                {/* The customer's ที่อยู่ / เลขที่ผู้เสียภาษี / โทร., prefilled from the customer record and
-                    editable here too (same component as the inline-create card). A save marks the
-                    quotation dirty, because only the next draft save re-snapshots the customer onto
-                    the document. */}
-                {summaryCustomer?.id ? (
-                  <div className="col-span-full">
-                    <CustomerDetailsFields
-                      customer={summaryCustomer}
-                      onChange={(next) => { setCustomerOverride(next); setDirty(true); }}
-                      showToast={showToast}
-                    />
-                  </div>
-                ) : null}
-                {renderContactPicker('Card')}
-                <QuotationDealFields
-                  terms={terms}
-                  onChange={(patch) => { setTerms((current) => ({ ...current, ...patch })); setDirty(true); }}
-                  idPrefix="quotation"
-                  showToast={showToast}
-                />
+              <div className={cn('grid grid-cols-2 gap-3 mobile:grid-cols-1 text-sm', deskEdit && 'items-start gap-x-[18px] gap-y-3.5')}>
+                {/* Same parent either way, keyed, so crossing 1041px moves the fields without remounting them. */}
+                {(deskEdit ? [
+                  ['contact', contactPicker], ['rep', repField], ['language', languageField],
+                  ['priceMode', <div key="priceMode" className="col-span-full">{priceModeField}</div>],
+                  ['notices', <div key="notices" className="col-span-full empty:hidden">{formatNotices}</div>],
+                  ['details', customerDetails], ['dealFields', dealFields],
+                ] : [
+                  ['customer', customerField], ['project', projectField], ['rep', repField], ['recipient', recipientField],
+                  ['details', customerDetails], ['contact', contactPicker], ['dealFields', dealFields],
+                ]).map(([key, node]) => <Fragment key={key}>{node}</Fragment>)}
               </div>
             </Panel>
           )}
@@ -2911,126 +3439,15 @@ export function QuotationEditorPage({ user, showToast }) {
           {/* ── รูปแบบเอกสาร ──
               Chosen once per quotation, above the rows it reshapes. Language comes first because it
               constrains the price modes (no ราคาพิเศษ on the English form) and carries the currency. */}
+          {deskEdit ? null : (
           <Panel title="รูปแบบเอกสาร">
             <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1">
-              <FormField
-                label="ภาษาเอกสาร"
-                hint={DOCUMENT_LANGUAGE_OPTIONS.find((opt) => opt.code === docSettings.documentLanguage)?.hint}
-              >
-                <div className="flex flex-wrap gap-2" role="group" aria-label="ภาษาเอกสาร">
-                  {DOCUMENT_LANGUAGE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.code}
-                      type="button"
-                      aria-pressed={docSettings.documentLanguage === opt.code}
-                      className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${docSettings.documentLanguage === opt.code ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
-                      onClick={() => changeLanguage(opt.code)}
-                    >
-                      {opt.label} · {opt.currency}
-                    </button>
-                  ))}
-                </div>
-              </FormField>
-              <FormField
-                label="วิธีกรอกราคากระเบื้อง"
-                hint={isMixedPriceMode(docSettings.priceMode)
-                  ? PRICE_MODE_MIXED_OPTION.hint
-                  : availablePriceModes(docSettings.documentLanguage).find((opt) => opt.code === docSettings.priceMode)?.hint}
-              >
-                {/* One control, two kinds of answer. The three modes are the whole-document choice;
-                    "ผสมหลายวิธี" lets each row decide, so it sits on its own line rather than as a
-                    fourth button that reads like a fourth way to price a tile. Both lines stay in
-                    one role="group" so the picker is still a single thing to a screen reader and to
-                    anything that finds it by this name. */}
-                <div className="flex flex-col gap-2" role="group" aria-label="วิธีกรอกราคากระเบื้อง">
-                  {mixedPriceModeAvailable(docSettings.documentLanguage, quotation?.origin) ? (
-                    <span className="text-2xs font-bold text-text-muted">ใช้วิธีเดียวทั้งใบ</span>
-                  ) : null}
-                  <div className="flex flex-wrap gap-2">
-                    {/* SPECIAL_SQM is not rendered on an English document (not merely disabled): a
-                        greyed-out option still invites the question and can never be accepted. */}
-                    {availablePriceModes(docSettings.documentLanguage).map((opt) => (
-                      <button
-                        key={opt.code}
-                        type="button"
-                        aria-pressed={docSettings.priceMode === opt.code}
-                        className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${docSettings.priceMode === opt.code ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
-                        onClick={() => changePriceMode(opt.code)}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                  {/* Not rendered where it cannot be chosen (an English document, a quotation from a คำขอราคา) — the same "not
-                   * merely disabled" rule as SPECIAL_SQM above. */}
-                  {mixedPriceModeAvailable(docSettings.documentLanguage, quotation?.origin) ? (
-                    <>
-                      <span className="text-2xs font-bold text-text-muted">หรือให้แต่ละรายการเลือกเอง</span>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          aria-pressed={isMixedPriceMode(docSettings.priceMode)}
-                          className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${isMixedPriceMode(docSettings.priceMode) ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
-                          onClick={() => changePriceMode(PRICE_MODE_MIXED)}
-                        >
-                          {PRICE_MODE_MIXED_OPTION.label}
-                        </button>
-                        {isMixedPriceMode(docSettings.priceMode) ? (
-                          <span className="text-2xs text-text-muted" data-testid="mixed-price-mode-summary">
-                            ตอนนี้: {summarizeRowPriceModes(items, docSettings.documentLanguage)}
-                          </span>
-                        ) : null}
-                      </div>
-                    </>
-                  ) : null}
-                </div>
-              </FormField>
+              {languageField}
+              {priceModeField}
             </div>
-            {settingsNotice ? (
-              <p role="status" className="m-0 mt-3 rounded-md border border-warning-border bg-warning/10 p-3 text-xs text-warning">
-                {settingsNotice}
-              </p>
-            ) : null}
-            {/* Header marker when the rep switched the whole document's price mode away from the
-                CEO's decision (DealQuotationDto#priceModeChangedFromCeo). Every linked line shows its
-                own marker (QuotationItemRow); this is the document-wide summary. */}
-            {isPricingRequestOrigin && (quotation?.priceModeChangedFromCeo || priceModeChangedFromCeoLocally) ? (
-              <p role="status" className="m-0 mt-3 rounded-md border border-warning-border bg-warning/10 p-3 text-xs font-bold text-warning">
-                เปลี่ยนวิธีกรอกราคาจาก CEO — ต้องให้ CEO อนุมัติ
-                <span className="ml-1 font-normal text-text-muted">
-                  (CEO เลือก: {PRICE_MODE_OPTIONS.find((opt) => opt.code === quotation.ceoPriceMode)?.label ?? quotation.ceoPriceMode})
-                </span>
-              </p>
-            ) : null}
-            {/* Header marker + "คืนรายการ" when CEO-linked lines were dropped from this document
-                (DealQuotationDto#itemsRemovedFromCeoCount/#removedCeoItems). Each listed line
-                restores independently, since dropping was per-line. */}
-            {isPricingRequestOrigin && quotation?.itemsRemovedFromCeoCount > 0 ? (
-              <div role="status" className="m-0 mt-3 flex flex-col gap-2 rounded-md border border-warning-border bg-warning/10 p-3 text-xs">
-                <p className="m-0 font-bold text-warning">
-                  ลบรายการที่ CEO อนุมัติ {quotation.itemsRemovedFromCeoCount} รายการ
-                </p>
-                {(quotation.removedCeoItems ?? []).map((removed) => (
-                  <div key={removed.pricingDecisionItemId} className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-text-muted">
-                      {[removed.brand, removed.model, removed.color, removed.texture, removed.sizeText]
-                        .filter(Boolean).join(' ')}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      loading={restoreItemMutation.isPending && restoreItemMutation.variables === removed.pricingDecisionItemId}
-                      disabled={restoreItemMutation.isPending}
-                      onClick={() => restoreItemMutation.mutate(removed.pricingDecisionItemId)}
-                    >
-                      คืนรายการ
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
+            {formatNotices}
           </Panel>
+          )}
 
           {/* ── รายการสินค้า, grouped by ตำแหน่งติดตั้ง ──
               One ตำแหน่งติดตั้ง can hold several รายการ. Each group is a bordered block with its
@@ -3052,6 +3469,31 @@ export function QuotationEditorPage({ user, showToast }) {
             />
           ) : null}
 
+          {deskEdit ? (
+            // The wrapper keeps the column's panel padding off the table panel.
+            <div className="min-w-0">
+              <QuotationDeskItems
+                groups={groups}
+                items={items}
+                errorsByRow={submitItemErrorsByRow}
+                priceMode={docSettings.priceMode}
+                documentLanguage={docSettings.documentLanguage}
+                currency={currency}
+                renderRow={renderItemRow}
+                locked={isPricingRequestOrigin}
+                recentPicks={recentPicks}
+                duplicateGroupIds={duplicateGroupIds}
+                emptyGroupIds={emptyGroupIds}
+                onRenameGroup={updateGroupLabel}
+                onRemoveGroup={removeGroup}
+                onAddItem={addItem}
+                onAddPlain={addPlainItem}
+                onAddGroup={addGroup}
+                adjustments={adjustmentList}
+                onAddAdjustment={addAdjustment}
+              />
+            </div>
+          ) : (
           <Panel
             title="รายการสินค้า"
             actions={isPricingRequestOrigin ? (
@@ -3106,65 +3548,9 @@ export function QuotationEditorPage({ user, showToast }) {
                         ยังไม่มีรายการในตำแหน่งนี้ — ตำแหน่งที่ไม่มีรายการจะไม่ถูกบันทึกและไม่ปรากฏในเอกสาร
                       </p>
                     ) : (
-                      <>
-                      <div aria-hidden="true" className="hidden justify-between border-b border-border pl-3.5 pr-6 text-2xs font-extrabold text-text-muted min-[1041px]:-mb-3 min-[1041px]:flex min-[1041px]:pb-1.5">
-                        <span>รายการ</span>
-                        <span>จำนวนเงิน</span>
-                      </div>
-                      <ul className="m-0 grid list-none gap-3 pl-0 min-[1041px]:gap-0">
-                        {groupItems.map((item) => {
-                          // The FLAT index — what "รายการที่ N" in the validation summary counts, and the order the document prints —
-                          // never the index within the group.
-                          const index = items.indexOf(item);
-                          if (lineTypeOf(item) === LINE_TYPE_PLAIN) {
-                            return (
-                              <QuotationPlainItemRow
-                                key={item.clientId}
-                                item={item}
-                                index={index}
-                                groupId={group.groupId}
-                                locationGroups={groups}
-                                documentLanguage={docSettings.documentLanguage}
-                                currency={currency}
-                                errors={touchedRowIds.has(item.clientId) ? itemErrorsByRow[index] : EMPTY_ITEM_ERRORS}
-                                onChange={(patch) => updateItem(item.clientId, patch)}
-                                onRemove={() => removeItem(item.clientId)}
-                                onMove={(targetGroupId) => moveItemToGroup(item.clientId, targetGroupId)}
-                              />
-                            );
-                          }
-                          return (
-                            <QuotationItemRow
-                              // The mode THIS row is in; on a single-mode document that is the document's.
-                              priceMode={rowPriceMode(docSettings.priceMode, item)}
-                              mixedPriceModes={isMixedPriceMode(docSettings.priceMode)}
-                              onChangePriceMode={(mode) => changeRowPriceMode(item.clientId, mode)}
-                              ceoPriceMode={quotation?.ceoPriceMode}
-                              documentLanguage={docSettings.documentLanguage}
-                              currency={currency}
-                              key={item.clientId}
-                              tableRow
-                              item={item}
-                              index={index}
-                              groupId={group.groupId}
-                              locationGroups={groups}
-                              recentPicks={recentPicks}
-                              // `submitItemErrorsByRow` is `itemErrorsByRow` plus the lead-time check
-                              // (a strict superset), so a row's inline hints highlight a missing lead
-                              // time too without feeding the blocking checklist itemErrorsByRow drives.
-                              errors={touchedRowIds.has(item.clientId) ? submitItemErrorsByRow[index] : EMPTY_ITEM_ERRORS}
-                              onChange={(patch) => updateItem(item.clientId, patch)}
-                              onRemove={() => removeItem(item.clientId)}
-                              onMove={(targetGroupId) => moveItemToGroup(item.clientId, targetGroupId)}
-                              onDuplicate={(targetGroupId) => duplicateItem(item.clientId, targetGroupId)}
-                              hideDuplicate={isPricingRequestOrigin}
-                              showStockOption={!isPricingRequestOrigin}
-                              onCatalogPicked={handleCatalogPicked}
-                            />
-                          );
-                        })}
+                      <ul className="m-0 grid list-none gap-3 pl-0">
+                        {groupItems.map(renderItemRow)}
                       </ul>
-                      </>
                     )}
 
                     {/* ── Add actions, at the END of the rows they append to ──
@@ -3223,31 +3609,7 @@ export function QuotationEditorPage({ user, showToast }) {
                   the rows above). Offered only once there is a product row to take it from; an
                   adjustment-only quotation is a server 400. */}
               <section aria-label="ส่วนลดพิเศษ" className="grid gap-3 border-t border-border pt-4">
-                {adjustments.length ? (
-                  <ul className="m-0 grid list-none gap-3 pl-0">
-                    {adjustments.map((adjustment, adjIndex) => {
-                      const clean = Boolean(quotation) && !dirty;
-                      const saved = clean ? serverAdjustments[adjIndex] : null;
-                      return (
-                        <QuotationAdjustmentRow
-                          key={adjustment.clientId}
-                          adjustment={adjustment}
-                          index={items.length + adjIndex}
-                          currency={currency}
-                          errors={touchedRowIds.has(adjustment.clientId) ? adjustmentErrorsByRow[adjIndex] : EMPTY_ITEM_ERRORS}
-                          amount={saved ? Math.abs(Number(saved.lineAmount)) : adjustmentEstimates[adjIndex]}
-                          description={saved ? saved.descriptionLine : adjustmentDescriptionPreview(adjustment, docSettings.documentLanguage)}
-                          estimated={!saved}
-                          onChange={(patch) => {
-                            setTouchedRowIds((prev) => (prev.has(adjustment.clientId) ? prev : new Set(prev).add(adjustment.clientId)));
-                            updateAdjustment(adjustment.clientId, patch);
-                          }}
-                          onRemove={() => removeAdjustment(adjustment.clientId)}
-                        />
-                      );
-                    })}
-                  </ul>
-                ) : null}
+                {adjustmentList}
                 {/* Hidden for PRICING_REQUEST: ADJUSTMENT rows are an "extra item" too, refused
                     server-side like TILE/PLAIN rows (DealQuotationService#update). */}
                 {!isPricingRequestOrigin ? (
@@ -3266,148 +3628,20 @@ export function QuotationEditorPage({ user, showToast }) {
               </section>
             </div>
           </Panel>
+          )}
 
           <Panel title="เงื่อนไข">
-            <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1">
-              {/* This is the date the CUSTOMER supplied the quantities being quoted, not the
-                  quotation's own date. The document says so verbatim in remark 1
-                  (DealQuotationRenderAdapter: "1.จำนวนที่เสนอข้างต้นเป็นจำนวนที่ได้รับมาเมื่อวันที่ …"), so
-                  label and hint match that sentence. The quotation's own date is `createdAt` and is
-                  not editable here. */}
-              <FormField
-                label="วันที่ที่ได้รับจำนวนจากลูกค้า"
-                htmlFor="offerDate"
-                hint="พิมพ์ในหมายเหตุข้อ 1: จำนวนที่เสนอข้างต้นเป็นจำนวนที่ได้รับมาเมื่อวันที่ …"
-              >
-                <ThaiDateInput id="offerDate" value={terms.offerDate} onChange={(e) => { setTerms((t) => ({ ...t, offerDate: e.target.value })); setDirty(true); }} />
-              </FormField>
-              {isDesktop ? null : depositField}
-              {/* No `htmlFor`: ส่วนที่เหลือ is a SET of toggle buttons, not one control (an id on it
-                  would belong to the เครดิต day-count input, which exists only while CREDIT is
-                  selected). `role="group"` + aria-label carries the one name; the day input carries
-                  its own. Hidden under "ไม่รับมัดจำ": no deposit, no remainder. */}
-              {terms.noDeposit ? null : (
-              <FormField label="ส่วนที่เหลือ">
-                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="ส่วนที่เหลือ">
-                  {REMAINDER_MODE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.code}
-                      type="button"
-                      aria-pressed={terms.remainderMode === opt.code}
-                      className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${terms.remainderMode === opt.code ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
-                      onClick={() => { setTerms((t) => ({ ...t, remainderMode: opt.code })); setDirty(true); }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                  {terms.remainderMode === 'CREDIT' ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs text-text-muted">
-                      เครดิต
-                      <input
-                        id="creditDays"
-                        /* NOT "จำนวนวันเครดิต": a name STARTING with "จำนวน" collides with the item
-                           row's own จำนวน field under the prefix queries the tests use, and this input
-                           renders only in CREDIT mode, so a test's outcome would depend on which test
-                           ran before it. Leading with เครดิต keeps the name unambiguous. */
-                        aria-label="เครดิต (จำนวนวัน)"
-                        type="number"
-                        className="w-16"
-                        value={terms.creditDays}
-                        onChange={(e) => { setTerms((t) => ({ ...t, creditDays: e.target.value })); setDirty(true); }}
-                      />
-                      วัน
-                    </span>
-                  ) : null}
-                </div>
-              </FormField>
-              )}
-              {/* ระบุวันที่ ("กำหนดวันที่ได้") is a second way to say กำหนดยืนยันราคา, for when a
-                  promotion or factory allocation needs an exact deadline. It only makes sense on a
-                  document that HAS special pricing to protect, so the option is hidden otherwise
-                  (docHasSpecialPricing, mirrored from the server's gate). No `htmlFor`, same
-                  reasoning as ส่วนที่เหลือ: a group of controls, not one. */}
-              <FormField label="ยืนราคา">
-                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="ยืนราคา">
-                  {(docHasSpecialPricing ? VALIDITY_MODE_OPTIONS
-                    : VALIDITY_MODE_OPTIONS.filter((opt) => opt.code === 'DAYS')).map((opt) => (
-                    <button
-                      key={opt.code}
-                      type="button"
-                      aria-pressed={terms.validityMode === opt.code}
-                      className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${terms.validityMode === opt.code ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
-                      onClick={() => { setTerms((t) => ({ ...t, validityMode: opt.code })); setDirty(true); }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                  {terms.validityMode === 'DATE' ? (
-                    <ThaiDateInput
-                      id="validityUntil"
-                      aria-label="ยืนราคาถึงวันที่"
-                      value={terms.validityUntil}
-                      onChange={(e) => { setTerms((t) => ({ ...t, validityUntil: e.target.value })); setDirty(true); }}
-                    />
-                  ) : (
-                    // จำนวนวัน keeps its own select while ระบุวันที่ shows: the value is never cleared on
-                    // a mode switch (see #buildUpsertPayload), so switching back always has a real
-                    // number. FormField's <label> is a sibling of its children, so it labels nothing
-                    // without htmlFor; same collision as the ส่วนที่เหลือ block above: the accessible
-                    // name must NOT start with "จำนวน".
-                    <select id="validityDays" aria-label="ยืนราคา (จำนวนวัน)" value={terms.validityDays} onChange={(e) => { setTerms((t) => ({ ...t, validityDays: e.target.value })); setDirty(true); }}>
-                      <option value="">-</option>
-                      {VALIDITY_DAYS_OPTIONS.map((d) => <option key={d} value={d}>{d} วัน</option>)}
-                    </select>
-                  )}
-                </div>
-              </FormField>
-              {/* Name selection (admin helps build a quotation: print the admin as the typist and the
-                  rep as the sales name). ผู้พิมพ์ is print-only. Picking a พนักงานขาย ALSO moves the deal's
-                  owner to that rep (Ploy 2026-11-13; the old owner keeps access only as the keyer), hence
-                  SALES_REP_MOVES_OWNER_HINT. "(ค่าเริ่มต้น)" (empty, value="") sends null: prints the real
-                  creator/sales rep and moves nothing. Both selects share the same eligible-employee
-                  list (ฝ่ายขาย members plus can_create_quotation grant holders), fetched once above. */}
-              <FormField
-                label="แสดงชื่อผู้พิมพ์เป็น"
-                htmlFor="printedByDisplayId"
-                hint="ค่าเริ่มต้น = ชื่อผู้สร้างใบเสนอราคาจริง (ใช้เมื่อแอดมินช่วยทำใบเสนอราคาแทนเซลล์)"
-              >
-                <select
-                  id="printedByDisplayId"
-                  value={terms.printedByDisplayId}
-                  disabled={displayNameOptionsQuery.isLoading}
-                  onChange={(e) => { setTerms((t) => ({ ...t, printedByDisplayId: e.target.value })); setDirty(true); }}
-                >
-                  <option value="">(ค่าเริ่มต้น)</option>
-                  {displayNameOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                </select>
-              </FormField>
-              <FormField
-                label="แสดงชื่อพนักงานขายเป็น"
-                htmlFor="salesRepDisplayId"
-                hint={`ค่าเริ่มต้น = ชื่อพนักงานขายจริง — มีผลถึงเบอร์โทรบนหัวเอกสารด้วย.${salesRepMovesOwner ? ` ${SALES_REP_MOVES_OWNER_HINT}` : ''}`}
-              >
-                <select
-                  id="salesRepDisplayId"
-                  value={terms.salesRepDisplayId}
-                  disabled={displayNameOptionsQuery.isLoading}
-                  onChange={(e) => { setTerms((t) => ({ ...t, salesRepDisplayId: e.target.value })); setDirty(true); }}
-                >
-                  <option value="">(ค่าเริ่มต้น)</option>
-                  {displayNameOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                </select>
-              </FormField>
+            <div className={cn('grid grid-cols-2 gap-3 mobile:grid-cols-1', deskEdit && 'items-start gap-x-[18px] gap-y-3.5')}>
+              {(deskEdit ? [
+                ['offerDate', offerDateField], ['validity', validityField], ['remainder', remainderField],
+                ['notes', notesField], ['printedBy', printedByField], ['salesRepAs', salesRepAsField],
+              ] : [
+                ['offerDate', offerDateField], ['deposit', isDesktop ? null : depositField], ['remainder', remainderField],
+                ['validity', validityField], ['printedBy', printedByField], ['salesRepAs', salesRepAsField],
+              ]).map(([key, node]) => <Fragment key={key}>{node}</Fragment>)}
             </div>
             {/* One FormGrid gap below the grid above; a bare FormField has no margin of its own. */}
-            <div className="mt-3.5">
-              <FormField label="หมายเหตุเพิ่มเติม" htmlFor="customerNotes">
-                <textarea
-                  id="customerNotes"
-                  className="min-h-24"
-                  value={terms.customerNotes}
-                  onChange={(e) => { setTerms((t) => ({ ...t, customerNotes: e.target.value })); setDirty(true); }}
-                />
-              </FormField>
-            </div>
+            {deskEdit ? null : <div className="mt-3.5">{notesField}</div>}
           </Panel>
 
           {/* Above ยอดรวม so a rep attaches while still filling in. An upload is stored at once (or,
@@ -3424,6 +3658,32 @@ export function QuotationEditorPage({ user, showToast }) {
 
           {/* <main> is the scroll box (the top bar sits outside it), so top-0 is enough. */}
           <div className="contents min-[1041px]:sticky min-[1041px]:top-0 min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:grid-cols-1 min-[1041px]:gap-[18px]">
+          {deskEdit ? (
+            <DeskPanel title="ยอดรวม" meta={quotation && !dirty ? null : 'ยอดโดยประมาณ (ยังไม่บันทึก)'}>
+              <DeskDl rows={[
+                [`รวมเป็นเงิน${currencyNote}`, <span key="subtotal" className="tabular-nums">{formatQuotationMoney(shownTotals.subtotal, currency)}</span>],
+                // An English document prints no VAT row.
+                ...(isEnglish ? [] : [['ภาษีมูลค่าเพิ่ม 7%', <span key="vat" className="tabular-nums">{formatQuotationMoney(shownTotals.vat, currency)}</span>]]),
+              ]}
+              />
+              <div className="flex items-baseline justify-between gap-3 border-0 border-t border-solid border-border-strong px-5 py-3.5 font-bold">
+                <span>ยอดรวมทั้งสิ้น{currencyNote}</span>
+                <b className="text-xl tabular-nums">{formatQuotationMoney(shownTotals.grand, currency)}</b>
+              </div>
+              {isEnglish ? <p className="m-0 px-5 pb-3 text-xs text-text-muted">เอกสารภาษาอังกฤษไม่มีภาษีมูลค่าเพิ่ม</p> : null}
+              {(!quotation || dirty) && provisionalSubtotal < 0 ? (
+                <p className="m-0 px-5 pb-3 text-xs font-bold text-danger">ส่วนลดพิเศษมากกว่ายอดรวมรายการ — ระบบจะไม่รับบันทึกยอดติดลบ</p>
+              ) : null}
+              <div className="border-0 border-t border-solid border-border-subtle px-5 pb-[18px] pt-3.5 [&_input:not([type=checkbox])]:text-md">{depositField}</div>
+              <div className="grid gap-2.5 border-0 border-t border-solid border-border-subtle px-5 pb-[18px] pt-3.5 [&_button]:w-full [&_button]:justify-center">
+                {saveErrorNote}
+                {submitButton}
+                {saveDraftButton}
+                {cancelButton}
+              </div>
+            </DeskPanel>
+          ) : (
+            <>
           <Panel title="ยอดรวม">
             {/* An English document prints Grand Total (USD) and NO VAT row, so the editor shows no
                 VAT line either (a "0.00" one would imply a rate the English form lacks). */}
@@ -3456,40 +3716,18 @@ export function QuotationEditorPage({ user, showToast }) {
                 ) : null}
               </div>
             )}
-            {isDesktop ? <div className="mt-4 border-t border-border-subtle pt-4">{depositField}</div> : null}
-            {saveError ? (
-              <p role="alert" className="m-0 mt-3 rounded-md border border-danger-border bg-danger/10 p-3 text-xs text-danger">
-                บันทึกไม่สำเร็จ: {saveError}
-                {/* The server named the live quotation: link to it instead of retyping. */}
-                {saveErrorLiveQuotationId != null ? (
-                  <>
-                    {' '}
-                    <Link to={`/quotations/${saveErrorLiveQuotationId}`} className="font-bold underline">เปิดใบเสนอราคา</Link>
-                  </>
-                ) : null}
-              </p>
-            ) : null}
+            {saveErrorNote}
           </Panel>
 
           {isEditable ? (
             // `justify-stretch` governs the CROSS axis, not a flex main-axis item's own size, so on
             // mobile:flex-row the button stayed small and left-aligned; it needs `mobile:w-full`.
-            <div className="flex justify-end rounded-md border border-border-muted bg-surface p-4 min-[1041px]:flex-col min-[1041px]:gap-2.5">
-              {railActions ? submitButton : null}
-              <Button
-                variant="secondary"
-                className="mobile:w-full"
-                loading={saving}
-                // Disabled while ส่งขออนุมัติ runs its own pre-save PUT too, so a manual save can't race it.
-                disabled={hasValidationErrors || submitMutation.isPending}
-                title={hasValidationErrors ? validationErrors.join(' ') : undefined}
-                onClick={handleSaveDraft}
-              >
-                บันทึกร่าง
-              </Button>
-              {railActions ? cancelButton : null}
+            <div className="flex justify-end rounded-md border border-border-muted bg-surface p-4">
+              {saveDraftButton}
             </div>
           ) : null}
+            </>
+          )}
           </div>
         </div>
       )}

@@ -24,8 +24,8 @@ export function QuotationPlainItemRow({
   const blank = !item.description && !item.unit;
 
   return (
-    <li className="grid gap-3 rounded-md border border-border bg-surface p-3.5 min-[1041px]:grid-cols-[auto_minmax(0,1fr)] min-[1041px]:rounded-none min-[1041px]:border-0 min-[1041px]:border-b min-[1041px]:[&>*]:col-span-full" data-line-type="PLAIN">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 min-[1041px]:contents">
+    <li className="grid gap-3 rounded-md border border-border bg-surface p-3.5" data-line-type="PLAIN">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <span className="inline-flex min-w-0 items-center gap-2">
           <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-subtle text-2xs font-extrabold text-text-muted">
             {index + 1}
@@ -33,7 +33,7 @@ export function QuotationPlainItemRow({
           <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted">สินค้า/บริการอื่น</span>
         </span>
         {!readOnly ? (
-          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5 max-sm:contents min-[1041px]:col-span-full">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5 max-sm:contents">
             {moveTargets.length ? (
               <>
                 <label htmlFor={`plain-move-${index}`} className="sr-only">ย้ายไปตำแหน่ง</label>
@@ -153,7 +153,7 @@ export function QuotationPlainItemRow({
         </FormField>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface-subtle px-3 py-2.5 max-sm:flex-col max-sm:items-stretch min-[1041px]:!col-start-2 min-[1041px]:row-start-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface-subtle px-3 py-2.5 max-sm:flex-col max-sm:items-stretch">
         <p className="m-0 min-w-0 flex-1 text-xs text-text-muted">
           {item.calcPending ? 'กำลังคำนวณ...' : 'จำนวน × ราคา/หน่วย'}
         </p>

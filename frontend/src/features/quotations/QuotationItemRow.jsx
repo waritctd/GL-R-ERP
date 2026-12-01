@@ -4,7 +4,6 @@ import { Button } from '../../components/common/Button.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { formatMoney } from '../../utils/format.js';
-import { cn } from '../../utils/cn.js';
 import {
   LINE_TYPE_ADJUSTMENT, LINE_TYPE_PLAIN, LINE_TYPE_TILE,
   ORIGIN_COUNTRY_OPTIONS, QUANTITY_MODE_OPTIONS, UNLABELLED_LOCATION_TEXT, WASTAGE_MODE_OPTIONS,
@@ -165,8 +164,6 @@ export function ceoOriginalPriceText(priceMode, item, currency) {
 
 export function QuotationItemRow({
   priceLocked: priceLockedProp = false,
-  // The editor's desktop table look (>=1041px); the PCR form leaves it off.
-  tableRow = false,
   item, index, readOnly, errors = {}, onChange, onRemove,
   groupId = null, locationGroups = [], recentPicks = [], onMove, onDuplicate, onCatalogPicked,
   // The QUOTATION's tile price mode (one per document; see quotationMeta's PRICE_MODE_OPTIONS) and
@@ -435,9 +432,9 @@ export function QuotationItemRow({
           : null;
 
   return (
-    <li className={cn('grid gap-3 rounded-md border border-border bg-surface p-3.5', tableRow && 'min-[1041px]:grid-cols-[auto_minmax(0,1fr)] min-[1041px]:rounded-none min-[1041px]:border-0 min-[1041px]:border-b min-[1041px]:[&>*]:col-span-full')}>
-      <div className={cn('flex min-w-0 flex-wrap items-center justify-between gap-2', tableRow && 'min-[1041px]:contents')}>
-        <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-subtle text-2xs font-extrabold text-text-muted min-[1041px]:self-center">
+    <li className="grid gap-3 rounded-md border border-border bg-surface p-3.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-subtle text-2xs font-extrabold text-text-muted">
           {index + 1}
         </span>
         {!readOnly ? (
@@ -447,7 +444,7 @@ export function QuotationItemRow({
           // the first, and the two full-width selects follow (`max-sm:order-*`).
           // `max-sm:`, not `mobile:`: it must flip exactly where the selects stop being full width
           // (`sm:`); between 640 and 720px `mobile:` would put ✕ in front of two inline selects.
-          <div className={cn('flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5 max-sm:contents', tableRow && 'min-[1041px]:col-span-full')}>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5 max-sm:contents">
             {moveTargets.length ? (
               <>
                 <label htmlFor={`move-${index}`} className="sr-only">ย้ายไปตำแหน่ง</label>
@@ -1209,7 +1206,7 @@ export function QuotationItemRow({
           the only thing to show would be a permanently-zero ฿ amount that reads as a real number
           rather than "not applicable". */}
       {hidePricing ? null : (
-        <div className={cn('flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface-subtle px-3 py-2.5 max-sm:flex-col max-sm:items-stretch', tableRow && 'min-[1041px]:!col-start-2 min-[1041px]:row-start-1')}>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface-subtle px-3 py-2.5 max-sm:flex-col max-sm:items-stretch">
           <p className="m-0 min-w-0 flex-1 text-xs text-text-muted">
             {item.calcPending ? 'กำลังคำนวณ...' : (item.calculationLine || 'กรอกจำนวนและเผื่อเพื่อคำนวณ')}
           </p>
