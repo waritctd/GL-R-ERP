@@ -332,10 +332,10 @@ export function FinanceDealPage({ user }) {
     setFlow({ action: a });
   }
 
-  // The notice ยืนยันรับมัดจำ records against (TicketService: the latest issued one).
+  // The notice ยืนยันรับมัดจำ records against (TicketRepository#latestIssuedDepositNotice: version, then id, newest).
   const noticeTotal = [...(deal.documents?.depositNotices ?? [])]
     .filter((d) => d.status === 'ISSUED')
-    .sort((x, y) => (y.version ?? 0) - (x.version ?? 0))[0]?.totalPayable ?? null;
+    .sort((x, y) => (y.version ?? 0) - (x.version ?? 0) || y.id - x.id)[0]?.totalPayable ?? null;
   const received = round2(Number(receivedAmount));
   // TicketService#DEPOSIT_RECEIVED_TOLERANCE: under 1 baht from the notice; a bigger gap is a payment, not the deposit
   const receivedValid = noticeTotal == null || (receivedAmount.trim() !== '' && received > 0 && Math.abs(received - noticeTotal) < 1);
