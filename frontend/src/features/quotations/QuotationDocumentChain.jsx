@@ -194,10 +194,10 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
       const docs = await queryClient.fetchQuery({ ...depositNoticesQueryOptions(ticketId), staleTime: 0 });
       const current = pickDepositNotice(docs);
       if (current?.status !== 'DRAFT') {
-        // A pricing-request quotation keeps its own route (the helper finds the accepted request). A direct one names
-        // itself, even when the deal also holds an accepted pricing request the helper would otherwise prefer.
+        // A pricing-request quotation keeps its own route (the helper prefers the accepted request, else names this
+        // quotation). A direct one names itself, even when the deal also holds an accepted pricing request.
         return quotation.origin === 'PRICING_REQUEST'
-          ? createDepositNoticeDraft(ticketId)
+          ? createDepositNoticeDraft(ticketId, undefined, quotation.id)
           : api.depositNotices.createDraft(ticketId, {}, { quotationId: quotation.id });
       }
       if (!current.customerFromQuotation || current.reference === quotation.number) return null;
