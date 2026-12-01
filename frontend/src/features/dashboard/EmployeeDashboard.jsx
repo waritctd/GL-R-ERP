@@ -8,6 +8,9 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { Avatar } from '../../components/common/Avatar.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel, StatGrid } from '../../components/common/Layout.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { EmployeeSelfService } from './EmployeeSelfService.jsx';
+import { DESK_BUTTON } from './EmployeeDeskHome.jsx';
 import { cn } from '../../utils/cn.js';
 import { formatShortDate, greetingName, requestStatus } from '../../utils/format.js';
 import { hasPermission, canAccessPath } from '../../app/permissions.js';
@@ -156,6 +159,7 @@ function downloadBlob(blob, filename) {
 
 export function EmployeeDashboard({ user, employee, profileRequests = [], dashboardSummary, taxAllowanceSummary, showToast }) {
   const navigate = useNavigate();
+  const isDesktop = useIsDesktop();
   const pendingCount = profileRequests.filter((request) => request.status === 'pending').length;
   const years = employee?.hireDate ? new Date().getFullYear() - new Date(employee.hireDate).getFullYear() : 0;
   const mode = dashboardMode(user, dashboardSummary);
@@ -206,23 +210,105 @@ export function EmployeeDashboard({ user, employee, profileRequests = [], dashbo
     ownPayslipMutation.mutate(latestPayrollPeriodId);
   }
 
+  const header = (
+    <PageHeader
+      title={title}
+      subtitle={subtitle}
+      actions={mode === 'employee' ? (
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={downloadMyPayslip}
+          disabled={!latestPayrollPeriodId || ownPayslipMutation.isPending}
+        >
+          <Icon name="fileText" />
+          My payslip
+        </Button>
+      ) : null}
+    />
+  );
+
+  // Employee tier 1 — identity, with ตำแหน่ง/สังกัด/อายุงาน folded in as a definition list. A bordered list
+  // inside this card, never a nested card (DESIGN.md).
+  const identityCard = employee && mode === 'employee' ? (
+    <section className="bg-surface border border-border rounded-md flex p-5 mobile:p-[14px] !flex-col !items-stretch !gap-0">
+      <div className="flex items-center gap-[18px] mobile:flex-col mobile:items-start mobile:gap-2.5">
+        <Avatar employee={employee} size="lg" />
+        <div className="min-w-0 flex-1">
+          <h2 className="mobile:m-0 mobile:text-[length:var(--text-lg)] mobile:leading-[1.3]">{employee?.nameTh}</h2>
+          <p className="mobile:mt-0.5 mobile:mr-0 mobile:mb-0 mobile:ml-0 mobile:text-[length:var(--text-sm)] mobile:text-text-muted">{employee?.positionTh} · <code>{employee?.code}</code></p>
+        </div>
+        <StatusBadge tone={employee?.statusTone}>{employee?.statusTh}</StatusBadge>
+      </div>
+      <dl className="m-0 mt-4 pt-4 border-t border-border grid gap-2">
+        {[
+          ['ตำแหน่ง', employee?.positionTh || '-'],
+          ['สังกัด', employee?.divisionTh || '-'],
+          ['อายุงาน', `${years} ปี`],
+        ].map(([term, value]) => (
+          <div key={term} className="flex items-baseline justify-between gap-4">
+            <dt className="!text-xs !text-text-muted">{term}</dt>
+            <dd className="m-0 !text-sm !text-text text-right min-w-0 truncate">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  ) : null;
+
+  // Employee tier 3 — pending counts, quiet until one is non-zero.
+  const pendingPanel = mode === 'employee' ? (
+    <Panel title="รอดำเนินการ">
+      <div className="grid">
+        {pendingRows.map((row) => {
+          const RowTag = row.onClick ? 'button' : 'div';
+          return (
+            <RowTag
+              key={row.key}
+              type={row.onClick ? 'button' : undefined}
+              onClick={row.onClick}
+              className={`flex items-center justify-between gap-4 min-h-11 py-2 border-0 bg-transparent text-left w-full border-b border-surface-subtle last:border-b-0${
+                row.onClick
+                  ? ' cursor-pointer transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-[var(--shadow-focus-ring)]'
+                  : ''
+              }`}
+            >
+              <span className={`!text-sm ${row.value > 0 ? '!text-text !font-bold' : '!text-text-muted'}`}>
+                {row.label}
+              </span>
+              {row.value > 0 ? (
+                <StatusBadge tone={row.tone}>{row.value} รายการ</StatusBadge>
+              ) : (
+                <span className="!text-sm !text-text-muted" aria-label="ไม่มีรายการ">—</span>
+              )}
+            </RowTag>
+          );
+        })}
+      </div>
+    </Panel>
+  ) : null;
+
+  // Warehouse/QC on desktop get the same home as every other employee, plus their own payslip button and panels.
+  if (isDesktop && mode === 'employee' && user.employeeId) {
+    return (
+      <EmployeeSelfService
+        user={user}
+        employee={employee}
+        profileRequests={profileRequests}
+        taxAllowanceSummary={taxAllowanceSummary}
+        desktopActions={(
+          <button type="button" className={DESK_BUTTON} onClick={downloadMyPayslip} disabled={!latestPayrollPeriodId || ownPayslipMutation.isPending}>
+            <Icon name="fileText" size={16} />
+            My payslip
+          </button>
+        )}
+        desktopRail={<>{pendingPanel}{identityCard}</>}
+      />
+    );
+  }
+
   return (
     <PageStack>
-      <PageHeader
-        title={title}
-        subtitle={subtitle}
-        actions={mode === 'employee' ? (
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={downloadMyPayslip}
-            disabled={!latestPayrollPeriodId || ownPayslipMutation.isPending}
-          >
-            <Icon name="fileText" />
-            My payslip
-          </Button>
-        ) : null}
-      />
+      {header}
 
       {mode !== 'employee' ? <ActionQueue items={queueItems} /> : null}
 
@@ -242,32 +328,7 @@ export function EmployeeDashboard({ user, employee, profileRequests = [], dashbo
         </section>
       ) : null}
 
-      {/* Employee tier 1 — identity, with ตำแหน่ง/สังกัด/อายุงาน folded in as a definition list. A bordered list
-       * inside this card, never a nested card (DESIGN.md). */}
-      {employee && mode === 'employee' ? (
-        <section className="bg-surface border border-border rounded-md flex p-5 mobile:p-[14px] !flex-col !items-stretch !gap-0">
-          <div className="flex items-center gap-[18px] mobile:flex-col mobile:items-start mobile:gap-2.5">
-            <Avatar employee={employee} size="lg" />
-            <div className="min-w-0 flex-1">
-              <h2 className="mobile:m-0 mobile:text-[length:var(--text-lg)] mobile:leading-[1.3]">{employee?.nameTh}</h2>
-              <p className="mobile:mt-0.5 mobile:mr-0 mobile:mb-0 mobile:ml-0 mobile:text-[length:var(--text-sm)] mobile:text-text-muted">{employee?.positionTh} · <code>{employee?.code}</code></p>
-            </div>
-            <StatusBadge tone={employee?.statusTone}>{employee?.statusTh}</StatusBadge>
-          </div>
-          <dl className="m-0 mt-4 pt-4 border-t border-border grid gap-2">
-            {[
-              ['ตำแหน่ง', employee?.positionTh || '-'],
-              ['สังกัด', employee?.divisionTh || '-'],
-              ['อายุงาน', `${years} ปี`],
-            ].map(([term, value]) => (
-              <div key={term} className="flex items-baseline justify-between gap-4">
-                <dt className="!text-xs !text-text-muted">{term}</dt>
-                <dd className="m-0 !text-sm !text-text text-right min-w-0 truncate">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ) : null}
+      {identityCard}
 
       {/* Employee tier 2 — the one fact that actually changes daily, given the page's single largest value so there
        * is somewhere obvious to look. */}
@@ -292,37 +353,7 @@ export function EmployeeDashboard({ user, employee, profileRequests = [], dashbo
         </button>
       ) : null}
 
-      {/* Employee tier 3 — pending counts, quiet until one is non-zero. */}
-      {mode === 'employee' ? (
-        <Panel title="รอดำเนินการ">
-          <div className="grid">
-            {pendingRows.map((row) => {
-              const RowTag = row.onClick ? 'button' : 'div';
-              return (
-                <RowTag
-                  key={row.key}
-                  type={row.onClick ? 'button' : undefined}
-                  onClick={row.onClick}
-                  className={`flex items-center justify-between gap-4 min-h-11 py-2 border-0 bg-transparent text-left w-full border-b border-surface-subtle last:border-b-0${
-                    row.onClick
-                      ? ' cursor-pointer transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-[var(--shadow-focus-ring)]'
-                      : ''
-                  }`}
-                >
-                  <span className={`!text-sm ${row.value > 0 ? '!text-text !font-bold' : '!text-text-muted'}`}>
-                    {row.label}
-                  </span>
-                  {row.value > 0 ? (
-                    <StatusBadge tone={row.tone}>{row.value} รายการ</StatusBadge>
-                  ) : (
-                    <span className="!text-sm !text-text-muted" aria-label="ไม่มีรายการ">—</span>
-                  )}
-                </RowTag>
-              );
-            })}
-          </div>
-        </Panel>
-      ) : null}
+      {pendingPanel}
 
       {mode !== 'employee' ? (
         <StatGrid>

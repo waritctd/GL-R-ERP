@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm, useWatch } from 'react-hook-form';
@@ -7,6 +7,7 @@ import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
+import { DeskPanel, deskBody, deskFoot, deskStack, deskTable } from '../../components/common/desk.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { FileUploadField } from '../../components/common/FileUploadField.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
@@ -17,6 +18,11 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import {
   pendingApproverText, specialMoneyStatusLabel as statusInfo, SPECIAL_MONEY_STATUSES,
 } from '../../utils/format.js';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { cn } from '../../utils/cn.js';
+import {
+  DeskListHead, StatusTag, deskButton, deskForm, deskLink, deskMore, deskPanelHead,
+} from '../requests/deskParts.jsx';
 import { ApproveSpecialMoneyDialog } from './ApproveSpecialMoneyDialog.jsx';
 import { AttachmentList } from './AttachmentList.jsx';
 import { EntitlementPanel } from './EntitlementPanel.jsx';
@@ -197,8 +203,9 @@ function splitViolations(message) {
   return parts.length > 0 ? parts : ['ส่งคำขอไม่สำเร็จ'];
 }
 
-export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
+export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead }) {
   const queryClient = useQueryClient();
+  const isDesktop = useIsDesktop();
   const [confirmState, setConfirmState] = useState(null);
   const [statusFilter, setStatusFilter] = useState('');
   const [historyPeriod, setHistoryPeriod] = useState('THIS_YEAR');
@@ -588,72 +595,552 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
   // [CEO] Review queue -- "the CEO's actual job, first" (plan's IA).
   const reviewQueue = (reviewQueueQuery.data ?? []).filter((request) => canCeoApprove(request));
 
+  const ceoQueue = user.role === 'ceo' ? (
+      <Panel title="รอ CEO อนุมัติ">
+        {reviewQueue.length === 0 ? (
+          <EmptyState icon="badgeCheck" title="ไม่มีคำขอรออนุมัติ" />
+        ) : (
+          // Typography + a divider between requests (card-diet rule, plan §"Craft rules") -- this used to be its own
+          // `rounded-md border` box per request, sitting inside this Panel's own card chrome, the exact "bordered boxes
+          // inside a Panel" pattern the plan calls out by name.
+          <div className="divide-y divide-border-subtle">
+            {reviewQueue.map((request) => {
+              const typeMeta = typeOptions.find((item) => item.requestType === request.requestType);
+              const blockedByEvidence = Boolean(typeMeta?.evidenceRequired) && !request.attachmentCount;
+              return (
+                <div key={request.id} className="py-3.5 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-extrabold text-text">{typeMeta?.thaiLabel || request.requestType}</div>
+                      <div className="mt-0.5 text-xs text-text-muted">
+                        {request.employeeName || request.employeeCode} · {formatDate(request.eventDate)}
+                      </div>
+                      {request.reason ? <p className="m-0 mt-1.5 text-sm text-text">{request.reason}</p> : null}
+                    </div>
+                    <div className="shrink-0 text-lg font-extrabold tabular-nums text-text">
+                      {formatMoney(request.approvedAmount ?? request.requestedAmount)}
+                    </div>
+                  </div>
+                  <AttachmentList requestId={request.id} canUpload={false} showToast={showToast} className="mt-3" />
+                  {blockedByEvidence ? (
+                    <p className="m-0 mt-2 flex items-center gap-1.5 text-xs font-bold text-warning" role="alert">
+                      <Icon name="triangleAlert" size={13} />
+                      ยังไม่ได้แนบเอกสาร — อนุมัติไม่ได้
+                    </p>
+                  ) : null}
+                  <RowActions className="mt-3">
+                    <Button
+                      type="button"
+                      variant="success"
+                      disabled={saving || blockedByEvidence}
+                      title="CEO อนุมัติ"
+                      aria-label="CEO อนุมัติ"
+                      onClick={() => approve(request)}
+                    >
+                      <Icon name="check" size={14} />
+                      อนุมัติ
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      disabled={saving}
+                      title="ปฏิเสธคำขอ"
+                      aria-label="ปฏิเสธคำขอ"
+                      onClick={() => reject(request.id)}
+                    >
+                      <Icon name="close" size={14} />
+                      ปฏิเสธ
+                    </Button>
+                  </RowActions>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Panel>
+    ) : null;
+  const formFields = (
+    <>
+      <div className={formGridSpan2}>
+        {/* TypePicker replaces the flat 12-option <select> (plan §"Type grouping"). The hidden input keeps
+         * react-hook-form's own registration/validation wiring for 'requestType' identical to before --
+         * TypePicker.onSelect writes through setValue(), same as every other controlled field in this form. */}
+        <input type="hidden" {...register('requestType')} />
+        <span id="smr-type-label" className="mb-1.5 block text-sm font-bold text-text">
+          ประเภทคำขอ<span className="field-required text-danger ml-0.5" aria-hidden="true"> *</span>
+        </span>
+        {/* `role="group"` is required for `aria-labelledby` to mean anything here -- a bare `<div>` has no role that
+         * exposes an accessible-name slot, so the label association was previously a no-op for assistive tech despite
+         * looking wired up. */}
+        <div
+          role="group"
+          aria-labelledby="smr-type-label"
+          aria-describedby={requestTypeError ? 'smr-type-error' : undefined}
+        >
+          <TypePicker
+            groups={groupedTypeOptions}
+            value={requestType}
+            onSelect={(value) => setValue('requestType', value, { shouldValidate: true, shouldDirty: true })}
+          />
+        </div>
+        {requestTypeError ? (
+          <p id="smr-type-error" className="m-0 mt-1.5 text-xs font-bold text-danger" role="alert">{requestTypeError}</p>
+        ) : null}
+      </div>
+
+      {requestType ? (
+        <div className={formGridSpan2}>
+          <RuleCard requestType={requestType} typeMeta={selectedTypeMeta} className="border-t border-border pt-3" />
+          {uniformAlreadyClaimedThisYear ? (
+            <p className="m-0 mt-2 flex items-center gap-1.5 text-xs font-bold text-warning" role="alert">
+              <Icon name="triangleAlert" size={13} />
+              เบิกชุดฟอร์มประจำปีนี้ไปแล้ว — ปีนี้เบิกซ้ำไม่ได้
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {['TRAVEL_PER_DIEM', 'TRAVEL_LODGING'].includes(requestType) ? (
+        <>
+          <FormField label="วันที่เริ่มเดินทาง" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
+            <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
+          </FormField>
+          <FormField label="วันที่สิ้นสุด" htmlFor="smr-event-end-date" error={errors.eventEndDate?.message} required>
+            <ThaiDateController id="smr-event-end-date" control={control} name="eventEndDate" required />
+          </FormField>
+          <FormField
+            label="จังหวัดปลายทาง"
+            htmlFor="smr-province"
+            error={errors.province?.message}
+            hint={blockingWarning ? undefined : 'ต้องเลือกจากรายการ — ระบบตรวจสอบจังหวัดยกเว้นด้วยชื่อที่ตรงกันเท่านั้น'}
+            required
+          >
+            <select id="smr-province" {...register('province')} required>
+              <option value="">เลือกจังหวัด</option>
+              {THAI_PROVINCES.map((province) => (
+                <option key={province} value={province}>{province}</option>
+              ))}
+            </select>
+          </FormField>
+          {requestType === 'TRAVEL_PER_DIEM' ? (
+            <FormField label="บทบาท" htmlFor="smr-role" error={errors.role?.message} required>
+              <select id="smr-role" {...register('role')} required>
+                <option value="">เลือกบทบาท</option>
+                <option value="driver">คนขับ</option>
+                <option value="loader">ผู้ช่วย/ยกของ</option>
+              </select>
+            </FormField>
+          ) : (
+            <FormField label="จำนวนเงินค่าที่พัก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
+              <input id="smr-amount" type="number" min="0" step="1" {...register('requestedAmountInput')} required />
+            </FormField>
+          )}
+        </>
+      ) : null}
+
+      {requestType === 'MEDICAL' ? (
+        <>
+          <FormField label="วันที่ใบเสร็จ" htmlFor="smr-receipt-date" error={errors.receiptDate?.message} required>
+            <ThaiDateController id="smr-receipt-date" control={control} name="receiptDate" required />
+          </FormField>
+          <FormField label="จำนวนเงินที่ขอเบิก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
+            <input id="smr-amount" type="number" min="0" step="1" {...register('requestedAmountInput')} required />
+          </FormField>
+        </>
+      ) : null}
+
+      {AID_TYPES.includes(requestType) ? (
+        <>
+          <FormField label="วันที่เกิดเหตุการณ์" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
+            <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
+          </FormField>
+          {requestType === 'AID_FUNERAL' ? (
+            <FormField label="ความสัมพันธ์กับผู้เสียชีวิต" htmlFor="smr-relation" error={errors.relation?.message} required>
+              <select id="smr-relation" {...register('relation')} required>
+                <option value="">เลือกความสัมพันธ์</option>
+                <option value="parent">บิดา/มารดา</option>
+                <option value="spouse">คู่สมรส</option>
+                <option value="child">บุตร</option>
+              </select>
+            </FormField>
+          ) : null}
+        </>
+      ) : null}
+
+      {UNIFORM_TYPES.includes(requestType) ? (
+        <>
+          {requestType === 'UNIFORM_ANNUAL' ? (
+            <FormField label="วิธีเบิก" htmlFor="smr-uniform-mode" required>
+              <select id="smr-uniform-mode" {...register('uniformMode')}>
+                <option value="SELF_BUY">ซื้อเอง (ใบเสร็จเดือนพฤษภาคม)</option>
+                <option value="TAILORED">ตัดชุดกับร้านที่บริษัทกำหนด</option>
+              </select>
+            </FormField>
+          ) : null}
+          <FormField label="วันที่เบิก" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
+            <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
+          </FormField>
+          {requestType === 'UNIFORM_ANNUAL' && watched.uniformMode !== 'TAILORED' ? (
+            <FormField label="วันที่ใบเสร็จ" htmlFor="smr-receipt-date" error={errors.receiptDate?.message} required>
+              <ThaiDateController id="smr-receipt-date" control={control} name="receiptDate" required />
+            </FormField>
+          ) : null}
+          {/* Piece count applies in BOTH UNIFORM_ANNUAL modes (evaluateUniformAnnual checks it regardless of
+           * uniformMode), but UNIFORM_PREPROBATION_KIT's piece counts are fixed by policy -- its evaluator never reads
+           * shirtCount/trouserCount. */}
+          {requestType !== 'UNIFORM_PREPROBATION_KIT' ? (
+            <>
+              <FormField label="จำนวนเสื้อ (ชิ้น)" htmlFor="smr-shirt-count" error={errors.shirtCount?.message}>
+                <input id="smr-shirt-count" type="number" min="0" step="1" {...register('shirtCount')} />
+              </FormField>
+              <FormField label="จำนวนกางเกง (ชิ้น)" htmlFor="smr-trouser-count" error={errors.trouserCount?.message}>
+                <input id="smr-trouser-count" type="number" min="0" step="1" {...register('trouserCount')} />
+              </FormField>
+            </>
+          ) : null}
+          {requestType === 'UNIFORM_PREPROBATION_KIT' ? (
+            <div className={formGridSpan2}>
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                <input type="checkbox" className="h-4 w-4 shrink-0" {...register('needsBackSupport')} />
+                ต้องการสายรัดหลัง (กรณีของเดิมไม่เพียงพอ)
+              </label>
+            </div>
+          ) : null}
+          {requestType === 'UNIFORM_NEW_STAFF'
+            || requestType === 'UNIFORM_PREPROBATION_KIT'
+            || (requestType === 'UNIFORM_ANNUAL' && watched.uniformMode === 'TAILORED') ? (
+            <FormField
+              label={requestType === 'UNIFORM_ANNUAL' ? 'จำนวนเงินที่ขอเบิก (ตามใบแจ้งหนี้ร้านตัด)' : 'จำนวนเงินที่ขอเบิก'}
+              htmlFor="smr-amount"
+              error={errors.requestedAmountInput?.message}
+              required
+            >
+              <input id="smr-amount" type="number" min="0" step="1" {...register('requestedAmountInput')} required />
+            </FormField>
+          ) : null}
+        </>
+      ) : null}
+
+      {(requestType === 'TRAINING' || requestType === 'OTHER') ? (
+        <>
+          <FormField label="วันที่" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
+            <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
+          </FormField>
+          <FormField label="จำนวนเงินที่ขอเบิก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
+            <input id="smr-amount" type="number" min="0" step="1" {...register('requestedAmountInput')} required />
+          </FormField>
+        </>
+      ) : null}
+
+      {requestType ? (
+        <div className={formGridSpan2}>
+          {/* The tax chip lives in RuleCard's "ภาษี" row now (rendered just above, once per type) -- it used to also
+           * render here, which meant it showed twice on screen for the same type. */}
+          <div className="border border-border rounded-md p-3.5">
+            <div className="text-2xl font-extrabold tabular-nums" data-testid="smr-computed-amount">{formatMoney(finalAmount)}</div>
+            {estimate.working ? <div className="text-xs text-icon-muted mt-1">{estimate.working}</div> : null}
+            <div className="text-xs text-icon-muted mt-0.5">
+              จ่ายในงวด {formatThaiMonthYear(cutoff.targetMonth)}
+            </div>
+          </div>
+          {estimate.warnings.map((warning) => (
+            <p key={warning} className="m-0 mt-2 text-xs font-bold text-danger" role="alert">{warning}</p>
+          ))}
+        </div>
+      ) : null}
+
+      <div className={formGridSpan2}>
+        <FormField label="เหตุผล / รายละเอียด" htmlFor="smr-reason" error={errors.reason?.message} required>
+          <textarea id="smr-reason" rows={3} {...register('reason')} required />
+        </FormField>
+      </div>
+
+      {requestType ? (
+        <div className={formGridSpan2}>
+          <FormField
+            label="หลักฐานประกอบ"
+            htmlFor="smr-evidence"
+            // Type-aware: TRAVEL_PER_DIEM is evidenceRequired=false, so telling its requester the request
+            // "จะอนุมัติไม่ได้จนกว่าจะแนบเอกสาร" was a direct contradiction of what the rule card two elements up on the
+            // same screen already said correctly.
+            hint={selectedTypeMeta?.evidenceRequired === false
+              ? `${evidenceLabel(requestType)} (ไม่บังคับ) — ไฟล์ PDF, JPG หรือ PNG`
+              : `${evidenceLabel(requestType)} — ไฟล์ PDF, JPG หรือ PNG. คำขอประเภทที่ต้องมีหลักฐานจะอนุมัติไม่ได้จนกว่าจะแนบเอกสาร`}
+          >
+            <FileUploadField
+              key={evidenceFieldKey}
+              id="smr-evidence"
+              accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
+              onChange={(event) => setEvidenceFile(event.target.files?.[0] || null)}
+            />
+          </FormField>
+        </div>
+      ) : null}
+
+      {/* Submit errors arrive as ONE 400 string with every violation joined by "; " -- split into a real list instead
+       * of one run-on sentence (plan §"Backend contract"). */}
+      {submitViolations.length > 0 ? (
+        <div className={formGridSpan2}>
+          <div className="rounded-md border border-danger-border bg-danger-bg p-3" role="alert">
+            <p className="m-0 text-xs font-bold text-danger">ส่งคำขอไม่สำเร็จ:</p>
+            <ul className="m-0 mt-1.5 list-disc pl-4 text-sm text-text">
+              {/* Keyed by index, not by the string: the evaluator can emit the same violation twice (e.g. one per uniform
+               * piece type), and duplicate keys would collide. */}
+              {submitViolations.map((violation, index) => (
+                <li key={index}>{violation}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      ) : null}
+
+      {/* The request WAS filed; only its evidence failed. Warning, not danger: nothing here needs redoing, and
+       * dressing it as an error is what makes an employee re-file. The request number leads, because "ไม่ต้องส่งซ้ำ"
+       * is the one thing that has to land. */}
+      {evidenceFailure ? (
+        <div className={formGridSpan2}>
+          <div className="rounded-md border border-warning-border bg-warning-bg p-3" role="status">
+            <p className="m-0 text-xs font-bold text-warning-dark">
+              บันทึกคำขอเลขที่ {evidenceFailure.requestId} เรียบร้อยแล้ว — ไม่ต้องส่งคำขอซ้ำ
+            </p>
+            <p className="m-0 mt-1.5 text-sm text-text">
+              แต่แนบเอกสารหลักฐานไม่สำเร็จ: {evidenceFailure.message}
+            </p>
+            <p className="m-0 mt-1.5 text-xs text-text-muted">
+              คำขอประเภทที่ต้องมีหลักฐานจะอนุมัติไม่ได้จนกว่าจะแนบเอกสาร — กดปุ่มลองแนบอีกครั้ง
+              หรือแนบจากคำขอเลขที่ {evidenceFailure.requestId} ในตารางประวัติด้านล่าง
+            </p>
+            <RowActions className="mt-2.5">
+              {evidenceFailure.file ? (
+                <Button
+                  variant="secondary"
+                  loading={retryAttachmentMutation.isPending}
+                  onClick={() => retryAttachmentMutation.mutate({
+                    requestId: evidenceFailure.requestId,
+                    file: evidenceFailure.file,
+                  })}
+                >
+                  <Icon name="upload" />
+                  ลองแนบอีกครั้ง
+                </Button>
+              ) : null}
+              <Button variant="text" onClick={() => setEvidenceFailure(null)}>ปิดข้อความนี้</Button>
+            </RowActions>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+  const periodOptions = Object.entries(HISTORY_PERIODS).map(([value, label]) => (
+    <option key={value} value={value}>{label}</option>
+  ));
+  const emptyHistory = (
+    <EmptyState
+      icon="badgeDollar"
+      // The period is named in the title itself -- this table used to say the bare "ยังไม่มีคำขอเงินสวัสดิการ"
+      // regardless of which window (silently "this month" on the real backend) produced zero rows, which is exactly
+      // the false-negative this whole change exists to fix.
+      title={historyPeriodYear
+        ? `ยังไม่มีคำขอเงินสวัสดิการในปี ${historyPeriodYear + 543}`
+        : 'ยังไม่มีคำขอเงินสวัสดิการ'}
+      description={historyPeriod === 'ALL'
+        // The form is above the history only below desktop.
+        ? `ยื่นคำขอใหม่${isDesktop ? 'ทางซ้าย' : 'ด้านบน'}`
+        // Once-per-lifetime types (ONCE_PER_LIFETIME_TYPES) are reported from a LIFETIME count on the entitlement
+        // panel above -- under a year-scoped default it can say "ใช้สิทธิแล้ว" for a claim made in an earlier year,
+        // while this table shows nothing for the current one.
+        : `ยื่นคำขอใหม่${isDesktop ? 'ทางซ้าย' : 'ด้านบน'} หรือหากเคยยื่นคำขอในปีก่อนหน้า ลองเปลี่ยนช่วงเวลาเป็น "ทั้งหมด"`}
+    />
+  );
+  const dialogs = (
+    <>
+      <ApproveSpecialMoneyDialog
+        open={confirmState?.kind === 'approve'}
+        request={confirmState?.kind === 'approve' ? confirmState.request : null}
+        typeLabel={confirmState?.kind === 'approve'
+          ? (typeOptions.find((item) => item.requestType === confirmState.request.requestType)?.thaiLabel
+            || confirmState.request.requestType)
+          : ''}
+        busy={saving}
+        onConfirm={confirmApprove}
+        onCancel={() => setConfirmState(null)}
+      />
+      <ConfirmDialog
+        open={confirmState?.kind === 'reject'}
+        title="ปฏิเสธคำขอ"
+        message='ยืนยันการปฏิเสธคำขอนี้? สถานะจะเปลี่ยนเป็น "ปฏิเสธ"'
+        confirmLabel="ปฏิเสธคำขอ"
+        tone="danger"
+        busy={saving}
+        requireReason
+        reasonLabel="เหตุผลการปฏิเสธ"
+        onConfirm={confirmReject}
+        onCancel={() => setConfirmState(null)}
+      />
+      <ConfirmDialog
+        open={confirmState?.kind === 'cancel'}
+        title="ยกเลิกคำขอ"
+        message='ยืนยันการยกเลิกคำขอนี้? สถานะจะเปลี่ยนเป็น "ยกเลิก" ถาวร'
+        confirmLabel="ยกเลิกคำขอ"
+        tone="danger"
+        busy={saving}
+        requireReason
+        optionalReason
+        reasonLabel="หมายเหตุการยกเลิก (ถ้ามี)"
+        onConfirm={(reason) => doCancel(confirmState.id, reason)}
+        onCancel={() => setConfirmState(null)}
+      />
+    </>
+  );
+
+  // One request: its row, plus a full-width row for the rejection note and attachments when there are any.
+  function deskRows(request) {
+    const status = statusInfo(request.status);
+    const typeMeta = typeOptions.find((item) => item.requestType === request.requestType);
+    const attachable = canAttach(request);
+    const isRejected = request.status === 'REJECTED';
+    const showExtra = isRejected || attachable || Number(request.attachmentCount || 0) > 0;
+    const isPending = request.status === 'SUBMITTED' || request.status === 'MANAGER_APPROVED';
+    const approverNote = isPending && request.pendingApproverName
+      ? pendingApproverText(request.pendingApproverRole, request.pendingApproverName)
+      : null;
+    const cell = cn(deskTable.td, showExtra && 'border-b-0');
+    const small = deskTable.small;
+    return (
+      <Fragment key={request.id}>
+        <tr>
+          <td className={cn(cell, 'whitespace-nowrap')}>
+            <b>{formatDate(request.eventDate)}</b>
+            {Number(request.employeeId) !== Number(user.employeeId) ? (
+              <small className={small}>{request.employeeName || request.employeeCode}</small>
+            ) : null}
+          </td>
+          <td className={cell}>
+            {typeMeta?.thaiLabel || request.requestType}
+            <small className={cn(small, 'tabular-nums')}>{formatMoney(request.approvedAmount ?? request.requestedAmount)}</small>
+          </td>
+          <td className={cell}>{request.reason}</td>
+          <td className={cell}>
+            {request.payrollMonth ? `งวด ${formatThaiMonthYear(new Date(`${request.payrollMonth}T00:00:00`))}` : 'ยังไม่กำหนด'}
+            {approverNote ? <small className={small}>{approverNote}</small> : null}
+            {typeMeta?.evidenceRequired && request.status === 'SUBMITTED' && !request.attachmentCount ? (
+              <small className="block text-xs text-warning">ยังไม่ได้แนบเอกสาร — อนุมัติไม่ได้</small>
+            ) : null}
+            {canCancel(request) ? (
+              <Button type="button" variant="text" className={cn(deskLink, 'text-link')} disabled={saving} onClick={() => cancel(request.id)}>
+                ยกเลิกคำขอ
+              </Button>
+            ) : null}
+          </td>
+          <td className={cell}><StatusTag status={status} /></td>
+        </tr>
+        {showExtra ? (
+          <tr>
+            <td colSpan={5} className={cn(deskTable.td, 'pt-0')}>
+              <div className="flex flex-col gap-2.5">
+                {isRejected && request.reviewerNote ? (
+                  <div className="rounded-md bg-danger-bg px-3 py-2.5 text-sm text-danger-dark" role="alert">
+                    <b className="block text-xs">เหตุผลที่ CEO ปฏิเสธ</b>
+                    {request.reviewerNote}
+                  </div>
+                ) : null}
+                {isRejected ? <RuleCard requestType={request.requestType} typeMeta={typeMeta} /> : null}
+                <AttachmentList requestId={request.id} canUpload={!isRejected && attachable} showToast={showToast} />
+              </div>
+            </td>
+          </tr>
+        ) : null}
+      </Fragment>
+    );
+  }
+
+  // Board DK05's structure applied to the welfare tab. Everything below desktop is the second return.
+  if (isDesktop) {
+    const approvedTotal = requests
+      .filter((request) => request.status === 'APPROVED')
+      .reduce((sum, request) => sum + Number(request.approvedAmount ?? request.requestedAmount ?? 0), 0);
+    const statusOptions = ['', ...SPECIAL_MONEY_STATUSES].map((key) => [key, key ? statusInfo(key).label : 'ทุกสถานะ']);
+    const ownOnly = requests.every((request) => Number(request.employeeId) === Number(user.employeeId));
+    const listTitle = ownOnly ? 'คำขอเงินสวัสดิการของฉัน' : 'คำขอเงินสวัสดิการ';
+    return (
+      <>
+        {renderHead?.(<>คำขอทั้งหมด <b>{requests.length}</b> รายการ · อนุมัติแล้ว <b>{formatMoney(approvedTotal)}</b></>)}
+        {ceoQueue}
+        <div className="grid grid-cols-[400px_minmax(0,1fr)] items-start gap-[18px]">
+          <DeskPanel aria-label="ยื่นคำขอเงินสวัสดิการ" title="ยื่นคำขอเงินสวัสดิการ" meta={currentEmployee?.nameTh || user.name || '-'}>
+            <SafeForm onSubmit={handleSubmit(submitSpecialMoney)} noValidate>
+              {/* The shared fields carry FormGrid's 2-column span class; RuleCard's own grid is one column at this width. */}
+              <div className={cn(deskBody, deskForm, '[&_dl]:grid-cols-1')}>{formFields}</div>
+              <div className={deskFoot}>
+                <span className="flex-1 text-sm text-text-muted">ส่งให้ CEO อนุมัติ</span>
+                <Button type="submit" className={deskButton} disabled={saving || !requestType || blockingWarning}>ส่งคำขอ</Button>
+              </div>
+            </SafeForm>
+          </DeskPanel>
+
+          <div className={deskStack}>
+            <DeskPanel aria-label={`โควตาคงเหลือปี ${currentBuddhistYear()}`}>
+              <div className={deskPanelHead}>
+                <h2 className="m-0 text-lg font-bold">โควตาคงเหลือปี {currentBuddhistYear()}</h2>
+                <a
+                  href={POLICY_PDF_HREF}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download={POLICY_PDF_DOWNLOAD_NAME}
+                  className="text-sm font-bold text-link no-underline"
+                >
+                  ระเบียบสวัสดิการ (PDF)
+                </a>
+              </div>
+              <div className="px-5 pb-3.5 [&>div]:grid-cols-[250px_minmax(0,1fr)_0px]">
+                <EntitlementPanel usage={usage} typeOptions={typeOptions} year={currentBuddhistYear()} loading={usageQuery.isLoading} />
+              </div>
+              <div className={deskMore}>
+                <span>
+                  ตัดรอบเงินเดือนวันที่ 25 · เหลืออีก <strong className="tabular-nums">{cutoff.daysRemaining}</strong> วัน — คำขอที่อนุมัติหลังวันที่ 25
+                  จะจ่ายในงวดถัดไป (จ่ายในงวด {formatThaiMonthYear(cutoff.targetMonth)})
+                </span>
+              </div>
+            </DeskPanel>
+
+            <DeskPanel aria-label={listTitle}>
+              <DeskListHead title={listTitle} options={statusOptions} value={statusFilter} onChange={setStatusFilter} />
+              {loading ? (
+                <EmptyState icon="badgeDollar" title="กำลังโหลดคำขอ" />
+              ) : requests.length === 0 ? emptyHistory : (
+                <div className="overflow-x-auto">
+                  <table className={cn(deskTable.table, '[&_td]:leading-[1.45] [&_th]:leading-[1.45]')}>
+                    <thead>
+                      <tr>
+                        {['วันที่', 'ประเภท', 'เหตุผล', 'งวดจ่าย', 'สถานะ'].map((head) => <th key={head} className={deskTable.th}>{head}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>{requests.map(deskRows)}</tbody>
+                  </table>
+                </div>
+              )}
+              <div className={deskMore}>
+                <span>ใหม่สุดก่อน · แสดง {requests.length} จาก {requests.length} รายการ</span>
+                <select
+                  value={historyPeriod}
+                  onChange={(event) => setHistoryPeriod(event.target.value)}
+                  aria-label="กรองตามช่วงเวลา"
+                  className="w-auto text-sm"
+                >
+                  {periodOptions}
+                </select>
+              </div>
+            </DeskPanel>
+          </div>
+        </div>
+        {dialogs}
+      </>
+    );
+  }
+
   return (
     <div className="grid grid-cols-1 gap-[18px] min-w-0">
-      {user.role === 'ceo' ? (
-        <Panel title="รอ CEO อนุมัติ">
-          {reviewQueue.length === 0 ? (
-            <EmptyState icon="badgeCheck" title="ไม่มีคำขอรออนุมัติ" />
-          ) : (
-            // Typography + a divider between requests (card-diet rule, plan §"Craft rules") -- this used to be its own
-            // `rounded-md border` box per request, sitting inside this Panel's own card chrome, the exact "bordered boxes
-            // inside a Panel" pattern the plan calls out by name.
-            <div className="divide-y divide-border-subtle">
-              {reviewQueue.map((request) => {
-                const typeMeta = typeOptions.find((item) => item.requestType === request.requestType);
-                const blockedByEvidence = Boolean(typeMeta?.evidenceRequired) && !request.attachmentCount;
-                return (
-                  <div key={request.id} className="py-3.5 first:pt-0 last:pb-0">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-sm font-extrabold text-text">{typeMeta?.thaiLabel || request.requestType}</div>
-                        <div className="mt-0.5 text-xs text-text-muted">
-                          {request.employeeName || request.employeeCode} · {formatDate(request.eventDate)}
-                        </div>
-                        {request.reason ? <p className="m-0 mt-1.5 text-sm text-text">{request.reason}</p> : null}
-                      </div>
-                      <div className="shrink-0 text-lg font-extrabold tabular-nums text-text">
-                        {formatMoney(request.approvedAmount ?? request.requestedAmount)}
-                      </div>
-                    </div>
-                    <AttachmentList requestId={request.id} canUpload={false} showToast={showToast} className="mt-3" />
-                    {blockedByEvidence ? (
-                      <p className="m-0 mt-2 flex items-center gap-1.5 text-xs font-bold text-warning" role="alert">
-                        <Icon name="triangleAlert" size={13} />
-                        ยังไม่ได้แนบเอกสาร — อนุมัติไม่ได้
-                      </p>
-                    ) : null}
-                    <RowActions className="mt-3">
-                      <Button
-                        type="button"
-                        variant="success"
-                        disabled={saving || blockedByEvidence}
-                        title="CEO อนุมัติ"
-                        aria-label="CEO อนุมัติ"
-                        onClick={() => approve(request)}
-                      >
-                        <Icon name="check" size={14} />
-                        อนุมัติ
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="danger"
-                        disabled={saving}
-                        title="ปฏิเสธคำขอ"
-                        aria-label="ปฏิเสธคำขอ"
-                        onClick={() => reject(request.id)}
-                      >
-                        <Icon name="close" size={14} />
-                        ปฏิเสธ
-                      </Button>
-                    </RowActions>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </Panel>
-      ) : null}
+      {ceoQueue}
 
       {/* Reference bar -- payroll cutoff countdown + the bundled source policy, per the plan's "permanent link to the
        * source PDF" goal. Downloaded filename mirrors the source document's own name rather than the URL slug. */}
@@ -690,274 +1177,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
               <input id="smr-employee-display" value={currentEmployee?.nameTh || user.name || '-'} disabled />
             </FormField>
   
-            <div className={formGridSpan2}>
-              {/* TypePicker replaces the flat 12-option <select> (plan §"Type grouping"). The hidden input keeps
-               * react-hook-form's own registration/validation wiring for 'requestType' identical to before --
-               * TypePicker.onSelect writes through setValue(), same as every other controlled field in this form. */}
-              <input type="hidden" {...register('requestType')} />
-              <span id="smr-type-label" className="mb-1.5 block text-sm font-bold text-text">
-                ประเภทคำขอ<span className="field-required text-danger ml-0.5" aria-hidden="true"> *</span>
-              </span>
-              {/* `role="group"` is required for `aria-labelledby` to mean anything here -- a bare `<div>` has no role that
-               * exposes an accessible-name slot, so the label association was previously a no-op for assistive tech despite
-               * looking wired up. */}
-              <div
-                role="group"
-                aria-labelledby="smr-type-label"
-                aria-describedby={requestTypeError ? 'smr-type-error' : undefined}
-              >
-                <TypePicker
-                  groups={groupedTypeOptions}
-                  value={requestType}
-                  onSelect={(value) => setValue('requestType', value, { shouldValidate: true, shouldDirty: true })}
-                />
-              </div>
-              {requestTypeError ? (
-                <p id="smr-type-error" className="m-0 mt-1.5 text-xs font-bold text-danger" role="alert">{requestTypeError}</p>
-              ) : null}
-            </div>
-  
-            {requestType ? (
-              <div className={formGridSpan2}>
-                <RuleCard requestType={requestType} typeMeta={selectedTypeMeta} className="border-t border-border pt-3" />
-                {uniformAlreadyClaimedThisYear ? (
-                  <p className="m-0 mt-2 flex items-center gap-1.5 text-xs font-bold text-warning" role="alert">
-                    <Icon name="triangleAlert" size={13} />
-                    เบิกชุดฟอร์มประจำปีนี้ไปแล้ว — ปีนี้เบิกซ้ำไม่ได้
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-  
-            {['TRAVEL_PER_DIEM', 'TRAVEL_LODGING'].includes(requestType) ? (
-              <>
-                <FormField label="วันที่เริ่มเดินทาง" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
-                  <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
-                </FormField>
-                <FormField label="วันที่สิ้นสุด" htmlFor="smr-event-end-date" error={errors.eventEndDate?.message} required>
-                  <ThaiDateController id="smr-event-end-date" control={control} name="eventEndDate" required />
-                </FormField>
-                <FormField
-                  label="จังหวัดปลายทาง"
-                  htmlFor="smr-province"
-                  error={errors.province?.message}
-                  hint={blockingWarning ? undefined : 'ต้องเลือกจากรายการ — ระบบตรวจสอบจังหวัดยกเว้นด้วยชื่อที่ตรงกันเท่านั้น'}
-                  required
-                >
-                  <select id="smr-province" {...register('province')} required>
-                    <option value="">เลือกจังหวัด</option>
-                    {THAI_PROVINCES.map((province) => (
-                      <option key={province} value={province}>{province}</option>
-                    ))}
-                  </select>
-                </FormField>
-                {requestType === 'TRAVEL_PER_DIEM' ? (
-                  <FormField label="บทบาท" htmlFor="smr-role" error={errors.role?.message} required>
-                    <select id="smr-role" {...register('role')} required>
-                      <option value="">เลือกบทบาท</option>
-                      <option value="driver">คนขับ</option>
-                      <option value="loader">ผู้ช่วย/ยกของ</option>
-                    </select>
-                  </FormField>
-                ) : (
-                  <FormField label="จำนวนเงินค่าที่พัก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
-                    <input id="smr-amount" type="number" min="0" step="1" {...register('requestedAmountInput')} required />
-                  </FormField>
-                )}
-              </>
-            ) : null}
-  
-            {requestType === 'MEDICAL' ? (
-              <>
-                <FormField label="วันที่ใบเสร็จ" htmlFor="smr-receipt-date" error={errors.receiptDate?.message} required>
-                  <ThaiDateController id="smr-receipt-date" control={control} name="receiptDate" required />
-                </FormField>
-                <FormField label="จำนวนเงินที่ขอเบิก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
-                  <input id="smr-amount" type="number" min="0" step="1" {...register('requestedAmountInput')} required />
-                </FormField>
-              </>
-            ) : null}
-  
-            {AID_TYPES.includes(requestType) ? (
-              <>
-                <FormField label="วันที่เกิดเหตุการณ์" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
-                  <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
-                </FormField>
-                {requestType === 'AID_FUNERAL' ? (
-                  <FormField label="ความสัมพันธ์กับผู้เสียชีวิต" htmlFor="smr-relation" error={errors.relation?.message} required>
-                    <select id="smr-relation" {...register('relation')} required>
-                      <option value="">เลือกความสัมพันธ์</option>
-                      <option value="parent">บิดา/มารดา</option>
-                      <option value="spouse">คู่สมรส</option>
-                      <option value="child">บุตร</option>
-                    </select>
-                  </FormField>
-                ) : null}
-              </>
-            ) : null}
-  
-            {UNIFORM_TYPES.includes(requestType) ? (
-              <>
-                {requestType === 'UNIFORM_ANNUAL' ? (
-                  <FormField label="วิธีเบิก" htmlFor="smr-uniform-mode" required>
-                    <select id="smr-uniform-mode" {...register('uniformMode')}>
-                      <option value="SELF_BUY">ซื้อเอง (ใบเสร็จเดือนพฤษภาคม)</option>
-                      <option value="TAILORED">ตัดชุดกับร้านที่บริษัทกำหนด</option>
-                    </select>
-                  </FormField>
-                ) : null}
-                <FormField label="วันที่เบิก" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
-                  <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
-                </FormField>
-                {requestType === 'UNIFORM_ANNUAL' && watched.uniformMode !== 'TAILORED' ? (
-                  <FormField label="วันที่ใบเสร็จ" htmlFor="smr-receipt-date" error={errors.receiptDate?.message} required>
-                    <ThaiDateController id="smr-receipt-date" control={control} name="receiptDate" required />
-                  </FormField>
-                ) : null}
-                {/* Piece count applies in BOTH UNIFORM_ANNUAL modes (evaluateUniformAnnual checks it regardless of
-                 * uniformMode), but UNIFORM_PREPROBATION_KIT's piece counts are fixed by policy -- its evaluator never reads
-                 * shirtCount/trouserCount. */}
-                {requestType !== 'UNIFORM_PREPROBATION_KIT' ? (
-                  <>
-                    <FormField label="จำนวนเสื้อ (ชิ้น)" htmlFor="smr-shirt-count" error={errors.shirtCount?.message}>
-                      <input id="smr-shirt-count" type="number" min="0" step="1" {...register('shirtCount')} />
-                    </FormField>
-                    <FormField label="จำนวนกางเกง (ชิ้น)" htmlFor="smr-trouser-count" error={errors.trouserCount?.message}>
-                      <input id="smr-trouser-count" type="number" min="0" step="1" {...register('trouserCount')} />
-                    </FormField>
-                  </>
-                ) : null}
-                {requestType === 'UNIFORM_PREPROBATION_KIT' ? (
-                  <div className={formGridSpan2}>
-                    <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-                      <input type="checkbox" className="h-4 w-4 shrink-0" {...register('needsBackSupport')} />
-                      ต้องการสายรัดหลัง (กรณีของเดิมไม่เพียงพอ)
-                    </label>
-                  </div>
-                ) : null}
-                {requestType === 'UNIFORM_NEW_STAFF'
-                  || requestType === 'UNIFORM_PREPROBATION_KIT'
-                  || (requestType === 'UNIFORM_ANNUAL' && watched.uniformMode === 'TAILORED') ? (
-                  <FormField
-                    label={requestType === 'UNIFORM_ANNUAL' ? 'จำนวนเงินที่ขอเบิก (ตามใบแจ้งหนี้ร้านตัด)' : 'จำนวนเงินที่ขอเบิก'}
-                    htmlFor="smr-amount"
-                    error={errors.requestedAmountInput?.message}
-                    required
-                  >
-                    <input id="smr-amount" type="number" min="0" step="1" {...register('requestedAmountInput')} required />
-                  </FormField>
-                ) : null}
-              </>
-            ) : null}
-  
-            {(requestType === 'TRAINING' || requestType === 'OTHER') ? (
-              <>
-                <FormField label="วันที่" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
-                  <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
-                </FormField>
-                <FormField label="จำนวนเงินที่ขอเบิก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
-                  <input id="smr-amount" type="number" min="0" step="1" {...register('requestedAmountInput')} required />
-                </FormField>
-              </>
-            ) : null}
-  
-            {requestType ? (
-              <div className={formGridSpan2}>
-                {/* The tax chip lives in RuleCard's "ภาษี" row now (rendered just above, once per type) -- it used to also
-                 * render here, which meant it showed twice on screen for the same type. */}
-                <div className="border border-border rounded-md p-3.5">
-                  <div className="text-2xl font-extrabold tabular-nums" data-testid="smr-computed-amount">{formatMoney(finalAmount)}</div>
-                  {estimate.working ? <div className="text-xs text-icon-muted mt-1">{estimate.working}</div> : null}
-                  <div className="text-xs text-icon-muted mt-0.5">
-                    จ่ายในงวด {formatThaiMonthYear(cutoff.targetMonth)}
-                  </div>
-                </div>
-                {estimate.warnings.map((warning) => (
-                  <p key={warning} className="m-0 mt-2 text-xs font-bold text-danger" role="alert">{warning}</p>
-                ))}
-              </div>
-            ) : null}
-  
-            <div className={formGridSpan2}>
-              <FormField label="เหตุผล / รายละเอียด" htmlFor="smr-reason" error={errors.reason?.message} required>
-                <textarea id="smr-reason" rows={3} {...register('reason')} required />
-              </FormField>
-            </div>
-  
-            {requestType ? (
-              <div className={formGridSpan2}>
-                <FormField
-                  label="หลักฐานประกอบ"
-                  htmlFor="smr-evidence"
-                  // Type-aware: TRAVEL_PER_DIEM is evidenceRequired=false, so telling its requester the request
-                  // "จะอนุมัติไม่ได้จนกว่าจะแนบเอกสาร" was a direct contradiction of what the rule card two elements up on the
-                  // same screen already said correctly.
-                  hint={selectedTypeMeta?.evidenceRequired === false
-                    ? `${evidenceLabel(requestType)} (ไม่บังคับ) — ไฟล์ PDF, JPG หรือ PNG`
-                    : `${evidenceLabel(requestType)} — ไฟล์ PDF, JPG หรือ PNG. คำขอประเภทที่ต้องมีหลักฐานจะอนุมัติไม่ได้จนกว่าจะแนบเอกสาร`}
-                >
-                  <FileUploadField
-                    key={evidenceFieldKey}
-                    id="smr-evidence"
-                    accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
-                    onChange={(event) => setEvidenceFile(event.target.files?.[0] || null)}
-                  />
-                </FormField>
-              </div>
-            ) : null}
-  
-            {/* Submit errors arrive as ONE 400 string with every violation joined by "; " -- split into a real list instead
-             * of one run-on sentence (plan §"Backend contract"). */}
-            {submitViolations.length > 0 ? (
-              <div className={formGridSpan2}>
-                <div className="rounded-md border border-danger-border bg-danger-bg p-3" role="alert">
-                  <p className="m-0 text-xs font-bold text-danger">ส่งคำขอไม่สำเร็จ:</p>
-                  <ul className="m-0 mt-1.5 list-disc pl-4 text-sm text-text">
-                    {/* Keyed by index, not by the string: the evaluator can emit the same violation twice (e.g. one per uniform
-                     * piece type), and duplicate keys would collide. */}
-                    {submitViolations.map((violation, index) => (
-                      <li key={index}>{violation}</li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            ) : null}
-  
-            {/* The request WAS filed; only its evidence failed. Warning, not danger: nothing here needs redoing, and
-             * dressing it as an error is what makes an employee re-file. The request number leads, because "ไม่ต้องส่งซ้ำ"
-             * is the one thing that has to land. */}
-            {evidenceFailure ? (
-              <div className={formGridSpan2}>
-                <div className="rounded-md border border-warning-border bg-warning-bg p-3" role="status">
-                  <p className="m-0 text-xs font-bold text-warning-dark">
-                    บันทึกคำขอเลขที่ {evidenceFailure.requestId} เรียบร้อยแล้ว — ไม่ต้องส่งคำขอซ้ำ
-                  </p>
-                  <p className="m-0 mt-1.5 text-sm text-text">
-                    แต่แนบเอกสารหลักฐานไม่สำเร็จ: {evidenceFailure.message}
-                  </p>
-                  <p className="m-0 mt-1.5 text-xs text-text-muted">
-                    คำขอประเภทที่ต้องมีหลักฐานจะอนุมัติไม่ได้จนกว่าจะแนบเอกสาร — กดปุ่มลองแนบอีกครั้ง
-                    หรือแนบจากคำขอเลขที่ {evidenceFailure.requestId} ในตารางประวัติด้านล่าง
-                  </p>
-                  <RowActions className="mt-2.5">
-                    {evidenceFailure.file ? (
-                      <Button
-                        variant="secondary"
-                        loading={retryAttachmentMutation.isPending}
-                        onClick={() => retryAttachmentMutation.mutate({
-                          requestId: evidenceFailure.requestId,
-                          file: evidenceFailure.file,
-                        })}
-                      >
-                        <Icon name="upload" />
-                        ลองแนบอีกครั้ง
-                      </Button>
-                    ) : null}
-                    <Button variant="text" onClick={() => setEvidenceFailure(null)}>ปิดข้อความนี้</Button>
-                  </RowActions>
-                </div>
-              </div>
-            ) : null}
+            {formFields}
 
             <RowActions className={formGridSpan2}>
               <Button type="submit" disabled={saving || !requestType || blockingWarning} className="mobile:min-h-11 mobile:w-full">
@@ -986,9 +1206,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
               aria-label="กรองตามช่วงเวลา"
               className="w-auto"
             >
-              {Object.entries(HISTORY_PERIODS).map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
-              ))}
+              {periodOptions}
             </select>
             {/* Options are derived from the canonical label map rather than duplicated inline — the inline copy is how this
              * filter kept saying 'รอผู้จัดการ' after the manager stage was removed. */}
@@ -1018,23 +1236,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
           </div>
         {loading ? (
           <EmptyState icon="badgeDollar" title="กำลังโหลดคำขอ" />
-        ) : requests.length === 0 ? (
-          <EmptyState
-            icon="badgeDollar"
-            // The period is named in the title itself -- this table used to say the bare "ยังไม่มีคำขอเงินสวัสดิการ"
-            // regardless of which window (silently "this month" on the real backend) produced zero rows, which is exactly
-            // the false-negative this whole change exists to fix.
-            title={historyPeriodYear
-              ? `ยังไม่มีคำขอเงินสวัสดิการในปี ${historyPeriodYear + 543}`
-              : 'ยังไม่มีคำขอเงินสวัสดิการ'}
-            description={historyPeriod === 'ALL'
-              ? 'ยื่นคำขอใหม่ด้านบน'
-              // Once-per-lifetime types (ONCE_PER_LIFETIME_TYPES) are reported from a LIFETIME count on the entitlement
-              // panel above -- under a year-scoped default it can say "ใช้สิทธิแล้ว" for a claim made in an earlier year,
-              // while this table shows nothing for the current one.
-              : 'ยื่นคำขอใหม่ด้านบน หรือหากเคยยื่นคำขอในปีก่อนหน้า ลองเปลี่ยนช่วงเวลาเป็น "ทั้งหมด"'}
-          />
-        ) : requests.map((request) => {
+        ) : requests.length === 0 ? emptyHistory : requests.map((request) => {
           const status = statusInfo(request.status);
           const typeMeta = typeOptions.find((item) => item.requestType === request.requestType);
           const attachable = canAttach(request);
@@ -1103,42 +1305,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast }) {
         </div>
       </Panel>
 
-      <ApproveSpecialMoneyDialog
-        open={confirmState?.kind === 'approve'}
-        request={confirmState?.kind === 'approve' ? confirmState.request : null}
-        typeLabel={confirmState?.kind === 'approve'
-          ? (typeOptions.find((item) => item.requestType === confirmState.request.requestType)?.thaiLabel
-            || confirmState.request.requestType)
-          : ''}
-        busy={saving}
-        onConfirm={confirmApprove}
-        onCancel={() => setConfirmState(null)}
-      />
-      <ConfirmDialog
-        open={confirmState?.kind === 'reject'}
-        title="ปฏิเสธคำขอ"
-        message='ยืนยันการปฏิเสธคำขอนี้? สถานะจะเปลี่ยนเป็น "ปฏิเสธ"'
-        confirmLabel="ปฏิเสธคำขอ"
-        tone="danger"
-        busy={saving}
-        requireReason
-        reasonLabel="เหตุผลการปฏิเสธ"
-        onConfirm={confirmReject}
-        onCancel={() => setConfirmState(null)}
-      />
-      <ConfirmDialog
-        open={confirmState?.kind === 'cancel'}
-        title="ยกเลิกคำขอ"
-        message='ยืนยันการยกเลิกคำขอนี้? สถานะจะเปลี่ยนเป็น "ยกเลิก" ถาวร'
-        confirmLabel="ยกเลิกคำขอ"
-        tone="danger"
-        busy={saving}
-        requireReason
-        optionalReason
-        reasonLabel="หมายเหตุการยกเลิก (ถ้ามี)"
-        onConfirm={(reason) => doCancel(confirmState.id, reason)}
-        onCancel={() => setConfirmState(null)}
-      />
+      {dialogs}
     </div>
   );
 }

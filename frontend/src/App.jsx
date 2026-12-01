@@ -292,6 +292,7 @@ export function App() {
               employee={currentEmployee}
               onLogout={handleLogout}
               pendingRequestCount={pendingCount}
+              showToast={showToast}
             />
           )}
         >

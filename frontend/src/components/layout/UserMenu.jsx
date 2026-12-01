@@ -1,6 +1,53 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { APP_VERSION } from '../../app/version.js';
+import { cn } from '../../utils/cn.js';
+import { initialsFromName } from '../../utils/format.js';
 import { Avatar } from '../common/Avatar.jsx';
+import { Button } from '../common/Button.jsx';
 import { Icon } from '../common/Icon.jsx';
+import { isItemActive } from './Launcher.jsx';
+import { releaseLink, unreadReleaseNotices, useNotifications } from '../../features/whatsNew/releaseNoticeHooks.js';
+import { releaseToShow } from '../../features/whatsNew/WhatsNewBubble.jsx';
+
+/** Open-menu behaviour shared by the topbar menus: focus the first item, arrows move, Escape and an outside
+ * click close, and so does focus leaving the menu. */
+export function useMenuKeys(ref, open, onEscape, onDismiss, { selector = '[role="menuitem"]', closeOnBlur = true } = {}) {
+  const latest = useRef({});
+  useEffect(() => { latest.current = { onEscape, onDismiss }; });
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const root = ref.current;
+    const items = () => Array.from(root.querySelectorAll(selector));
+    items()[0]?.focus();
+    const onPointer = (event) => { if (!root.contains(event.target)) latest.current.onDismiss(); };
+    const onFocusOut = (event) => { if (closeOnBlur && event.relatedTarget && !root.contains(event.relatedTarget)) latest.current.onDismiss(); };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        latest.current.onEscape();
+        return;
+      }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      const list = items();
+      if (list.length === 0) return;
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      list[(list.indexOf(document.activeElement) + step + list.length) % list.length].focus();
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKeyDown);
+    root.addEventListener('focusout', onFocusOut);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKeyDown);
+      root.removeEventListener('focusout', onFocusOut);
+    };
+  }, [open, ref, selector, closeOnBlur]);
+}
+
+const DESK_ITEM = 'flex min-h-[38px] w-full cursor-pointer items-center gap-2.5 rounded-md border-0 bg-transparent px-2.5 text-left text-md font-semibold text-text-secondary no-underline hover:bg-surface-hover';
 
 /** Structure mirrors NotificationBell (open state, outside-click close, popover anchored in the topbar) so the
  * two header popovers behave identically. The topbar sits outside `.content-scroll`, so absolute positioning
@@ -14,11 +61,17 @@ export function UserMenu({
   onViewAs,
   open: controlledOpen,
   onOpenChange,
+  desktop = false,
+  items = [],
 }) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const ref = useRef(null);
   const triggerRef = useRef(null);
-  const itemRefs = useRef([]);
+  const { pathname } = useLocation();
+  // Desktop has no มีอะไรใหม่ pill: the avatar carries its unread dot and the item opens the unread release,
+  // which marks that bell row read, as the pill does on the phone.
+  const unreadReleases = unreadReleaseNotices(useNotifications());
+  const releaseTarget = unreadReleases.length ? releaseToShow(unreadReleases) : null;
   const menuId = 'user-menu-panel';
   const open = controlledOpen ?? uncontrolledOpen;
 
@@ -33,36 +86,7 @@ export function UserMenu({
     triggerRef.current?.focus();
   }, [setOpen]);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    function handlePointer(event) {
-      if (ref.current && !ref.current.contains(event.target)) setOpen(false);
-    }
-    document.addEventListener('mousedown', handlePointer);
-    return () => document.removeEventListener('mousedown', handlePointer);
-  }, [open, setOpen]);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    itemRefs.current.filter(Boolean)[0]?.focus();
-    function handleKeyDown(event) {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        closeAndRestore();
-        return;
-      }
-      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-      event.preventDefault();
-      const items = itemRefs.current.filter(Boolean);
-      if (items.length === 0) return;
-      const current = items.indexOf(document.activeElement);
-      const step = event.key === 'ArrowDown' ? 1 : -1;
-      const next = (current + step + items.length) % items.length;
-      items[next]?.focus();
-    }
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [closeAndRestore, open]);
+  useMenuKeys(ref, open, closeAndRestore, () => setOpen(false), { closeOnBlur: desktop });
 
   function select(action) {
     setOpen(false);
@@ -72,6 +96,58 @@ export function UserMenu({
   const itemClass = 'w-full flex items-center gap-3 py-0 px-4 min-h-11 border-0 bg-transparent'
     + ' cursor-pointer text-left !text-sm !text-text transition-[background] duration-100'
     + ' hover:bg-surface-hover focus-visible:outline-none focus-visible:bg-surface-hover';
+
+  if (desktop) {
+    const desktopButton = (label, action) => (
+      <button type="button" role="menuitem" className={DESK_ITEM} onClick={() => select(action)}>{label}</button>
+    );
+    return (
+      <div ref={ref} className="relative flex-none">
+        <Button
+          ref={triggerRef}
+          type="button"
+          variant="secondary"
+          className="relative text-sm"
+          onClick={() => setOpen(!open)}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={open ? menuId : undefined}
+          aria-label={releaseTarget ? 'เมนูผู้ใช้ (มีอัปเดตที่ยังไม่ได้อ่าน)' : 'เมนูผู้ใช้'}
+          title={`${employee?.nameTh || user.name} · ${user.email}`}
+        >
+          <span>{employee?.initials || initialsFromName(user.name || employee?.nameTh)}</span>
+          <Icon name="chevronDown" size={16} />
+          {releaseTarget ? (
+            <span data-testid="whats-new-unread-dot" aria-hidden="true" className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-danger ring-2 ring-surface" />
+          ) : null}
+        </Button>
+        {open ? (
+          <div id={menuId} role="menu" aria-label="เมนูผู้ใช้" className="absolute right-0 top-[calc(100%+8px)] z-[200] w-[230px] rounded-md border border-solid border-border bg-surface p-3 leading-[1.4] shadow-menu">
+            {items.length ? (
+              <div className="mb-1.5 grid gap-0.5 border-0 border-b border-solid border-border-subtle pb-1.5">
+                <span className="px-2.5 pb-1 pt-1.5 text-2xs font-bold tracking-[0.04em] text-text-muted">ของฉัน</span>
+                {items.map((item) => {
+                  const active = isItemActive(item, pathname);
+                  return (
+                    <Link key={item.id} to={item.path} role="menuitem" aria-current={active ? 'page' : undefined} className={cn(DESK_ITEM, active && 'bg-primary-bg font-bold text-primary')} onClick={() => setOpen(false)}>
+                      <Icon name={item.deskIcon} size={16} />
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </div>
+            ) : null}
+            <div className="grid gap-0.5">
+              {desktopButton(releaseTarget ? 'มีอะไรใหม่ (ยังไม่ได้อ่าน)' : 'มีอะไรใหม่', () => onNavigate(releaseTarget ? releaseLink(releaseTarget.id) : '/whats-new'))}
+              {onViewAs ? desktopButton('ดูในมุมมองพนักงาน', onViewAs) : null}
+              {desktopButton('ออกจากระบบ', onLogout)}
+            </div>
+            <p className="m-0 mt-1.5 border-0 border-t border-solid border-border-subtle px-2.5 pt-2 text-2xs text-text-muted">v{APP_VERSION}</p>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div ref={ref} className="relative">
@@ -102,7 +178,6 @@ export function UserMenu({
 
           {canViewProfile && (
             <button
-              ref={(node) => { itemRefs.current[0] = node; }}
               type="button"
               role="menuitem"
               className={itemClass}
@@ -115,7 +190,6 @@ export function UserMenu({
 
           {user.employeeId ? (
             <button
-              ref={(node) => { itemRefs.current[1] = node; }}
               type="button"
               role="menuitem"
               className={itemClass}
@@ -127,7 +201,6 @@ export function UserMenu({
           ) : null}
 
           <button
-            ref={(node) => { itemRefs.current[2] = node; }}
             type="button"
             role="menuitem"
             className={itemClass}
@@ -141,7 +214,6 @@ export function UserMenu({
 
           {onViewAs && (
             <button
-              ref={(node) => { itemRefs.current[3] = node; }}
               type="button"
               role="menuitem"
               className={itemClass}
@@ -153,7 +225,6 @@ export function UserMenu({
           )}
 
           <button
-            ref={(node) => { itemRefs.current[4] = node; }}
             type="button"
             role="menuitem"
             className={itemClass}

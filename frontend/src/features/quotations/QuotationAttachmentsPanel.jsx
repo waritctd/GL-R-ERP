@@ -77,7 +77,7 @@ export function QuotationAttachmentsLink({ user, quotation }) {
  * the three predicates in quotationMeta.js. The server decides, and its refusals are shown here
  * in its own words.
  */
-export function QuotationAttachmentsPanel({ user, quotation, pending = [], onPendingChange, busy = false }) {
+export function QuotationAttachmentsPanel({ user, quotation, pending = [], onPendingChange, busy = false, embedded = false }) {
   const queryClient = useQueryClient();
   const list = useQuotationAttachments(user, quotation);
   // What the last attach or remove was refused with, until the next one is tried.
@@ -118,15 +118,17 @@ export function QuotationAttachmentsPanel({ user, quotation, pending = [], onPen
     else attach.mutate(file);
   }
 
+  // `embedded`: a block inside the desktop job card instead of its own panel.
+  const Wrapper = embedded ? EmbeddedAttachments : Panel;
   return (
     <>
-      <Panel
+      <Wrapper
         flush
         id={PANEL_ID}
         // Focusable so the link at the top of the details can land here, and out of the tab order.
         tabIndex={-1}
         aria-label="เอกสารแนบ"
-        title="เอกสารแนบ"
+        title={embedded && files.length ? `เอกสารแนบ ${files.length} ไฟล์` : 'เอกสารแนบ'}
         className="scroll-mt-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-hover"
         actions={mayAttach ? (
           // A <label> around the real input, because a <button> cannot open the file picker. The
@@ -151,10 +153,12 @@ export function QuotationAttachmentsPanel({ user, quotation, pending = [], onPen
           </label>
         ) : null}
       >
-        <div className="grid gap-2 px-5 py-4 text-sm mobile:px-4">
-          <p className="m-0 text-xs text-text-muted">
-            เอกสารประกอบการอนุมัติ เช่น ใบเสนอราคาของผู้ขาย ใช้ภายใน ไม่พิมพ์ในใบเสนอราคา
-          </p>
+        <div className={embedded ? 'grid gap-2 px-5 pb-2 text-sm empty:hidden' : 'grid gap-2 px-5 py-4 text-sm mobile:px-4'}>
+          {embedded && !mayAttach ? null : (
+            <p className="m-0 text-xs text-text-muted">
+              เอกสารประกอบการอนุมัติ เช่น ใบเสนอราคาของผู้ขาย ใช้ภายใน ไม่พิมพ์ในใบเสนอราคา
+            </p>
+          )}
           {mayAttach ? (
             <p className="m-0 text-xs text-text-muted">
               {full
@@ -266,7 +270,7 @@ export function QuotationAttachmentsPanel({ user, quotation, pending = [], onPen
             ))}
           </ul>
         ) : null}
-      </Panel>
+      </Wrapper>
 
       <ConfirmDialog
         open={removing != null}
@@ -283,5 +287,17 @@ export function QuotationAttachmentsPanel({ user, quotation, pending = [], onPen
         onCancel={() => setRemoving(null)}
       />
     </>
+  );
+}
+
+function EmbeddedAttachments({ title, actions, children, flush, className, ...props }) {
+  return (
+    <div {...props} className={cn('border-0 border-t border-solid border-border-subtle pb-2.5 pt-3.5', className)}>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-2">
+        <h3 className="m-0 text-sm font-bold">{title}</h3>
+        {actions}
+      </div>
+      {children}
+    </div>
   );
 }

@@ -2,7 +2,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LeaveRequestPage } from './LeaveRequestPage.jsx';
 import { api } from '../../api/index.js';
 
@@ -538,3 +538,37 @@ describe('LeaveRequestPage: §5 WARN_UNPAID_* gates (V164 follow-up, 2026-09-09)
   });
 });
 
+describe('LeaveRequestPage: desktop one-page layout', () => {
+  const originalMatchMedia = window.matchMedia;
+  beforeEach(() => {
+    installDefaultLeaveMocks();
+    window.matchMedia = (query) => ({
+      matches: query === '(min-width: 1041px)', addEventListener: () => {}, removeEventListener: () => {},
+    });
+  });
+  afterEach(() => { window.matchMedia = originalMatchMedia; });
+
+  it('validation still blocks submit, and a valid submit sends the same payload', async () => {
+    renderComposer(['/leave/new?type=VACATION&start=2099-12-31']);
+    const submitButton = await screen.findByRole('button', { name: /ส่งคำขอ/ });
+    await waitFor(() => expect(submitButton.disabled).toBe(false));
+    expect(api.leave.preview).toHaveBeenCalledWith(expect.objectContaining({ depth: 'FULL' }), expect.anything());
+
+    fireEvent.click(submitButton);
+    expect(await screen.findByText('กรุณาระบุเหตุผลการลา')).not.toBeNull();
+    expect(api.leave.create).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/เหตุผลการลา/), { target: { value: 'ทดสอบระบบ' } });
+    // A file dropped on the zone reaches the same payload as a picked one.
+    const file = new File(['x'], 'doc.pdf', { type: 'application/pdf' });
+    fireEvent.drop(screen.getByText('ลากไฟล์มาวางที่นี่ หรือ'), { dataTransfer: { files: [file] } });
+    await waitFor(() => expect(submitButton.disabled).toBe(false));
+    fireEvent.click(submitButton);
+    await waitFor(() => expect(api.leave.create).toHaveBeenCalledWith({
+      employeeId: 1, leaveTypeCode: 'VACATION', startDate: '2099-12-31', endDate: '2099-12-31', reason: 'ทดสอบระบบ',
+      startTime: null, endTime: null, contactHouseNo: null, contactSubdistrict: null, contactDistrict: null,
+      contactProvince: null, contactPhone: null, purposeCode: null, requestedAsEmergency: null,
+      quotaPoolPreference: 'CARRIED_IN_FIRST', attachmentFile: file,
+    }));
+  });
+});

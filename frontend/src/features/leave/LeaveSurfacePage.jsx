@@ -1,15 +1,19 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
+import { DeskHead } from '../../components/common/desk.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { LeavePolicyBar } from './LeavePolicyBar.jsx';
+import { deskBtn, deskBtnPrimary } from './leaveDesktop.jsx';
+import { useLeaveReport } from './LeaveReportDownload.jsx';
 import {
   canSubmitOwnLeave, defaultLeaveSurfaceTabId, LEAVE_SURFACE_TABS, resolveLeaveSurfaceTab,
   resolveTabHelper, resolveTabLabel, visibleLeaveSurfaceTabIds,
@@ -64,6 +68,12 @@ export function LeaveSurfacePage({ user, currentEmployee, showToast }) {
   // (LeaveService#resolveTargetEmployee).
   const activeTab = resolveLeaveSurfaceTab(searchParams.get('tab'), visibleTabIds, defaultLeaveSurfaceTabId(user));
 
+  // Desktop "ของฉัน" has its own header: counts line (portalled in by MyLeaveTab), policy link, own report.
+  const isDesktop = useIsDesktop();
+  const deskMine = isDesktop && activeTab === 'me';
+  const [statsSlot, setStatsSlot] = useState(null);
+  const report = useLeaveReport('own', showToast);
+
   // The sticky header's "ยื่นคำขอลา" CTA (Phase A2, #485): navigates to the /leave/new composer, carrying the
   // currently-active tab so LeaveRequestPage can send the employee back to where they started (not always
   // "ของฉัน") on cancel/submit/back.
@@ -87,63 +97,96 @@ export function LeaveSurfacePage({ user, currentEmployee, showToast }) {
     queryClient.invalidateQueries({ queryKey: ['leave'] });
   }
 
+  const overflow = (
+    <OverflowMenu
+      label="การดำเนินการเพิ่มเติม"
+      triggerClassName={deskMine ? '!size-[38px] !min-h-[38px] !p-0' : undefined}
+      items={[
+        { key: 'refresh', label: 'รีเฟรช', icon: 'refresh', onSelect: refreshAll },
+      ]}
+    />
+  );
+  const tabs = (
+    <Tabs
+      items={visibleTabs.map((tab) => ({
+        id: tab.id,
+        label: resolveTabLabel(tab, user),
+        helper: resolveTabHelper(tab, user),
+      }))}
+      value={activeTab}
+      onChange={setActiveTab}
+      ariaLabel="การลา"
+      idPrefix={TAB_ID_PREFIX}
+    />
+  );
+  // Leave HR-submit gate (2026-08-03): hr/ceo oversee leave but do not request it for themselves (owner ruling)
+  // -- hiding this CTA is presentation only, not the rule; LeaveService#resolveTargetEmployee is what actually
+  // enforces it.
+  const requestCta = canSubmitOwnLeave(user) ? (
+    <Button type="button" ref={requestCtaRef} onClick={openRequestForm} className={deskMine ? deskBtnPrimary : undefined}>
+      <Icon name="plus" size={deskMine ? 16 : undefined} />
+      {deskMine ? 'ขอลา' : 'ยื่นคำขอลา'}
+    </Button>
+  ) : null;
+
+  const mine = (
+    <MyLeaveTab
+      user={user}
+      currentEmployee={currentEmployee}
+      showToast={showToast}
+      statsSlot={statsSlot}
+      report={report}
+    />
+  );
+  // A lone "ของฉัน" tab switches nothing, so desktop drops the tab strip and its panel padding.
+  const bareMine = deskMine && visibleTabs.length < 2;
+
   return (
     // `relative` on PageStack: it is `.content-scroll`'s direct child and the only element between it and the
     // 16-field request form's `FileUploadField` (a visually-hidden `<input type="file" className="sr-only ...">`,
     // positioned `absolute` by that Tailwind utility -- FileUploadField.jsx:67).
-    <PageStack className="relative">
+    <PageStack className={deskMine ? 'relative px-2 text-md leading-[1.45] [&_.text-sm]:leading-[1.45] [&_.text-xs]:leading-[1.45]' : 'relative'}>
       {/* Part 3 bug fix (owner's explicit, repeated request): this used to be `sticky top-0`. Reproduced exactly in
        * the browser (container top y=66, sticky pinned at y=94, elementFromPoint in the band returned page content,
        * not the header). */}
-      <div>
-        <PageHeader
-          title="การลา"
-          subtitle="ยื่นคำขอลา ตรวจโควตา และพิจารณาคำขอของทีมในที่เดียว"
-          actions={(
-            <>
-              {/* Leave HR-submit gate (2026-08-03): hr/ceo oversee leave but do not request it for themselves (owner ruling)
-               * -- hiding this CTA is presentation only, not the rule; LeaveService#resolveTargetEmployee is what actually
-               * enforces it. */}
-              {canSubmitOwnLeave(user) ? (
-                <Button type="button" ref={requestCtaRef} onClick={openRequestForm}>
-                  <Icon name="plus" />
-                  ยื่นคำขอลา
-                </Button>
-              ) : null}
-              <OverflowMenu
-                label="การดำเนินการเพิ่มเติม"
-                items={[
-                  { key: 'refresh', label: 'รีเฟรช', icon: 'refresh', onSelect: refreshAll },
-                ]}
-              />
-            </>
-          )}
-        />
-        <Tabs
-          items={visibleTabs.map((tab) => ({
-            id: tab.id,
-            label: resolveTabLabel(tab, user),
-            helper: resolveTabHelper(tab, user),
-          }))}
-          value={activeTab}
-          onChange={setActiveTab}
-          ariaLabel="การลา"
-          idPrefix={TAB_ID_PREFIX}
-        />
-      </div>
+      {deskMine ? (
+        <>
+          <DeskHead title="การลา" sub={<p ref={setStatsSlot} className="m-0 text-md" />}>
+            <LeavePolicyBar compact compactClassName={deskBtn} />
+            <Button type="button" variant="secondary" className={deskBtn} onClick={report.download} disabled={report.downloading}>
+              {report.label}
+            </Button>
+            {requestCta}
+            {overflow}
+          </DeskHead>
+          {bareMine ? null : tabs}
+        </>
+      ) : (
+        <div>
+          <PageHeader
+            title="การลา"
+            subtitle="ยื่นคำขอลา ตรวจโควตา และพิจารณาคำขอของทีมในที่เดียว"
+            actions={(
+              <>
+                {requestCta}
+                {overflow}
+              </>
+            )}
+          />
+          {tabs}
+        </div>
+      )}
 
       {/* Replaces the "กฎการลา" tab (2026-08-10 restructure, owner ruling) -- the source document is reference
        * material for every tab, not a destination of its own, so it sits once above all of them rather than behind a
        * fourth tab nobody opens mid-task. */}
-      <LeavePolicyBar />
+      {deskMine ? null : <LeavePolicyBar />}
 
-      <TabPanel id="me" idPrefix={TAB_ID_PREFIX} active={activeTab === 'me'}>
-        <MyLeaveTab
-          user={user}
-          currentEmployee={currentEmployee}
-          showToast={showToast}
-        />
-      </TabPanel>
+      {bareMine ? mine : (
+        <TabPanel id="me" idPrefix={TAB_ID_PREFIX} active={activeTab === 'me'}>
+          {mine}
+        </TabPanel>
+      )}
 
       <TabPanel id="team" idPrefix={TAB_ID_PREFIX} active={activeTab === 'team'}>
         <TeamLeaveTab user={user} showToast={showToast} />

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { CompactStatRow } from '../../components/common/CompactStatRow.jsx';
+import { deskStack } from '../../components/common/desk.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
@@ -12,6 +14,10 @@ import { QuotaBar } from '../../components/common/QuotaBar.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { UpcomingHolidays } from '../../components/common/UpcomingHolidays.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import {
+  DeskHistory, DeskHolidays, DeskQuota, DeskRequestDetail, DeskUpcoming,
+} from './leaveDesktop.jsx';
 import { addDaysIso } from '../../utils/format.js';
 import { LeaveFilterBar } from './LeaveFilterBar.jsx';
 import { LeaveReportDownload } from './LeaveReportDownload.jsx';
@@ -179,8 +185,13 @@ function PrimaryLeaveBalanceCard({ loading, balance, leaveType, isEveryday }) {
   );
 }
 
-export function MyLeaveTab({ user, currentEmployee, showToast }) {
+// Desktop table page size (DataTable's own default, which the phone list uses).
+const DESK_PAGE_SIZE = 20;
+
+// `statsSlot` / `report`: desktop only -- the header line the page owns, and the report period it downloads.
+export function MyLeaveTab({ user, currentEmployee, showToast, statsSlot, report }) {
   const navigate = useNavigate();
+  const isDesktop = useIsDesktop();
   // Empty by default, not monthStartIso()/todayIso(): `to: todayIso()` hid the employee's own FUTURE
   // leave (findRequests matches `start_date <= :toDate`), and `from: monthStartIso()` showed an
   // empty history on the 1st of a month.
@@ -193,10 +204,12 @@ export function MyLeaveTab({ user, currentEmployee, showToast }) {
     status: '',
   };
   const {
-    filters, appliedFilters, hasCustomFilters, updateFilter, clearFilters, submitFilters,
+    filters, appliedFilters, hasCustomFilters, updateFilter, applyFilter, clearFilters, submitFilters,
   } = useLeaveFilters(initialFilters);
   const { requestCancel, cancelDialog } = useCancelLeave(showToast);
   const [expandedId, setExpandedId] = useState(null);
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [appliedFilters]);
 
   // This tab is read-only (browse balances, browse your own history, cancel a SUBMITTED request);
   // the submission form lives in the /leave/new composer, which owns its own on-behalf-of picker.
@@ -300,6 +313,185 @@ export function MyLeaveTab({ user, currentEmployee, showToast }) {
     setPreviewTypeCode(everyday?.code || leaveTypes[0].code);
   }, [leaveTypes, previewTypeCode]);
 
+  // Exactly ONE balance at a time, picked via the plain "ดูโควตา" select in this panel's header (the
+  // submission form lives in /leave/new).
+  const quotaPanel = (
+    <Panel
+      title="โควตาวันลา"
+      actions={(
+        // `whitespace-nowrap`: the Panel header is a flex row and the label broke mid-word.
+        //
+        // `mobile:` (<=720px) stacks the label above the select and gives it the full row. A native
+        // <select> clips its selected option with no ellipsis or tooltip, and the longest label ("ลาป่วย ·
+        // เหลือ 29 วัน 6 ชั่วโมง 15 นาที") measures 250px against the 170px available side by side at 390px;
+        // stacked it gets 270px. PanelHeader already wraps, so nothing else moves.
+        <label className="flex min-w-0 items-center gap-2 whitespace-nowrap text-sm font-semibold text-text-muted mobile:w-full mobile:flex-col mobile:items-start mobile:gap-1">
+          ดูโควตา
+          {/* Fixed width, not content width: option labels grow by "· เหลือ …" once balancesQuery lands,
+              and a content-sized select would shift the panel header on data load. 19.5rem fits the longest
+              duration label (18.5rem left the 721px..1040px band one pixel short); `min-w-0` + `max-w-full`
+              let it shrink inside the flex header, and `mobile:w-full` takes the stacked row above. */}
+          <select
+            aria-label="เลือกประเภทการลาที่ต้องการดูโควตา"
+            className="w-[19.5rem] min-w-0 max-w-full mobile:w-full"
+            value={previewTypeCode}
+            onChange={(event) => setPreviewTypeCode(event.target.value)}
+          >
+            {leaveTypes.map((type) => (
+              <option key={type.code} value={type.code}>
+                {balanceOptionLabel(type, balances.find((balance) => balance.leaveTypeCode === type.code))}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    >
+      <PrimaryLeaveBalanceCard
+        loading={primaryBalanceLoading}
+        balance={selectedBalance}
+        leaveType={selectedLeaveType}
+        isEveryday={EVERYDAY_LEAVE_TYPE_CODES.has(previewTypeCode)}
+      />
+      {/* Statutory floor, not GL&R's own quota -- a footnote to the figures above, so it is separated by a hairline
+       * and kept to one paragraph. It stays here rather than moving to LeavePolicyBar: that bar points at the
+       * COMPANY's §5 announcement, which is a different document saying different numbers. */}
+      <p className="mt-4 border-t border-border-subtle pt-3 text-sm text-text-muted">
+        อ้างอิง พ.ร.บ. คุ้มครองแรงงาน พ.ศ. 2541: ลากิจธุระจำเป็นไม่น้อยกว่า 3 วันต่อปี,
+        ลาป่วยได้รับค่าจ้างไม่เกิน 30 วันทำงานต่อปี และลาพักร้อนไม่น้อยกว่า 6 วันต่อปีหลังทำงานครบ 1 ปี.
+        <a href="https://www.mol.go.th/employee/สิทธิตามกฎหมายแรงงาน" target="_blank" rel="noreferrer"> กระทรวงแรงงาน</a>
+      </p>
+    </Panel>
+  );
+
+  // The two "what is coming up" panels share the same forward window: company holidays, then this employee's
+  // approved/pending leave. Both sit ABOVE the filter bar because neither is affected by it. The filter bar
+  // is the shared LeaveFilterBar below.
+  const upcomingHolidays = (
+    <UpcomingHolidays from={upcomingFrom} to={upcomingTo} />
+  );
+
+  const upcomingLeave = (
+    <UpcomingLeaveList
+      title="วันลาที่กำลังจะถึง"
+      requests={upcomingRequests}
+      loading={!ownEmployeeId || upcomingQuery.isPending}
+      emptyTitle="ยังไม่มีวันลาที่กำลังจะถึง"
+      emptyDescription="วันลาที่อนุมัติแล้วหรือรออนุมัติในช่วง 90 วันข้างหน้าจะแสดงที่นี่"
+    />
+  );
+
+  // Directly above "ประวัติการลา" -- the one section it governs.
+  const filterBar = (
+    <LeaveFilterBar
+      values={filters}
+      onChange={updateFilter}
+      onSubmit={submitFilters}
+      submitDisabled={requestsQuery.isPending}
+      refreshing={refreshing}
+    />
+  );
+
+  // `cta`: the page's own button name for the same action (desktop says ขอลา).
+  const emptyState = (cta) => (
+    <StatePanel
+      state="empty"
+      title="ยังไม่มีคำขอลา"
+      description={`ลาคือการหยุดงานที่ได้รับอนุมัติ กดปุ่ม “${cta}” ด้านบนเพื่อเริ่ม เลือกประเภทและช่วงวันที่ ระบบจะตรวจโควตาให้ก่อน จากนั้นส่งให้ผู้อนุมัติพิจารณา`}
+      // hr/ceo oversee leave but do not request it for themselves, so no CTA for them.
+      // Presentation only -- the real rule is LeaveService#resolveTargetEmployee.
+      action={canSubmitOwnLeave(user) ? (
+        <Button type="button" onClick={() => navigate('/leave/new')}><Icon name="plus" />{cta}</Button>
+      ) : undefined}
+    />
+  );
+
+  const historyPanel = (
+    <Panel title="ประวัติการลา" flush>
+      <LeaveRequestsSection
+        requestsQuery={requestsQuery}
+        rows={requests}
+        hasCustomFilters={hasCustomFilters}
+        onClearFilters={clearFilters}
+        expandedId={expandedId}
+        onToggleExpand={(id) => setExpandedId((current) => (current === id ? null : id))}
+        onCancel={requestCancel}
+        user={user}
+        showToast={showToast}
+        emptyState={emptyState('ยื่นคำขอลา')}
+      />
+    </Panel>
+  );
+
+  if (isDesktop) {
+    const denied = requestsQuery.error?.status === 403;
+    const pageCount = Math.max(1, Math.ceil(requests.length / DESK_PAGE_SIZE));
+    const pageIndex = Math.min(page, pageCount - 1);
+    const pageRows = denied ? [] : requests.slice(pageIndex * DESK_PAGE_SIZE, (pageIndex + 1) * DESK_PAGE_SIZE);
+    // The side panel only ever shows a row that is on screen: the picked one, else the page's first.
+    const selected = pageRows.find((request) => request.id === expandedId) ?? pageRows[0];
+    return (
+      <>
+        {statsSlot ? createPortal((
+          <>
+            {hasCustomFilters ? 'ในช่วงที่เลือก' : '12 เดือนก่อนและหลังวันนี้'} · คำขอทั้งหมด <b className="text-text">{requests.length}</b>
+            {' '}· รออนุมัติ <b className="text-text">{totals.submitted}</b>
+            {' '}· อนุมัติแล้ว <b className="text-text">{totals.approved}</b> ({formatDays(totals.approvedDays)})
+          </>
+        ), statsSlot) : null}
+        <div className="grid grid-cols-[250px_minmax(0,1fr)_280px] items-start gap-[18px] desktop-wide:grid-cols-[270px_minmax(0,1fr)_320px]">
+          <div className={deskStack}>
+            <DeskQuota
+              year={balancesYear}
+              loading={primaryBalanceLoading}
+              balances={everydayBalances}
+              totalRemaining={totals.remainingDays}
+              otherTypes={leaveTypes.filter((type) => !EVERYDAY_LEAVE_TYPE_CODES.has(type.code))}
+              otherCode={EVERYDAY_LEAVE_TYPE_CODES.has(previewTypeCode) ? '' : previewTypeCode}
+              onOtherChange={setPreviewTypeCode}
+              yearBreakdown={yearBreakdown}
+              otherDetail={(
+                <PrimaryLeaveBalanceCard
+                  loading={primaryBalanceLoading}
+                  balance={selectedBalance}
+                  leaveType={selectedLeaveType}
+                  isEveryday={false}
+                />
+              )}
+            />
+            <DeskUpcoming days={UPCOMING_LEAVE_WINDOW_DAYS} requests={upcomingRequests} loading={!ownEmployeeId || upcomingQuery.isPending} />
+            <DeskHolidays from={upcomingFrom} to={upcomingTo} />
+          </div>
+          <DeskHistory
+            requestsQuery={requestsQuery}
+            rows={pageRows}
+            total={requests.length}
+            selectedId={selected?.id}
+            onSelect={setExpandedId}
+            pageIndex={pageIndex}
+            pageCount={pageCount}
+            onPage={setPage}
+            filters={filters}
+            appliedFilters={appliedFilters}
+            onFilterChange={updateFilter}
+            onFilterApply={applyFilter}
+            onFilterSubmit={submitFilters}
+            hasCustomFilters={hasCustomFilters}
+            onClearFilters={clearFilters}
+            refreshing={refreshing}
+            emptyState={emptyState('ขอลา')}
+            report={report}
+          />
+          <div className="min-w-0">
+            {selected ? (
+              <DeskRequestDetail key={selected.id} request={selected} user={user} onCancel={requestCancel} showToast={showToast} />
+            ) : null}
+          </div>
+        </div>
+        {cancelDialog}
+      </>
+    );
+  }
+
   return (
     <>
       <CompactStatRow
@@ -316,101 +508,11 @@ export function MyLeaveTab({ user, currentEmployee, showToast }) {
 
       <LeaveReportDownload scope="own" showToast={showToast} />
 
-      {/* Exactly ONE balance at a time, picked via the plain "ดูโควตา" select in this panel's header
-          (the submission form lives in /leave/new). */}
-      <Panel
-        title="โควตาวันลา"
-        actions={(
-          // `whitespace-nowrap`: the Panel header is a flex row and the label broke mid-word.
-          //
-          // `mobile:` (<=720px) stacks the label above the select and gives it the full row. A native
-          // <select> clips its selected option with no ellipsis or tooltip, and the longest label ("ลาป่วย ·
-          // เหลือ 29 วัน 6 ชั่วโมง 15 นาที") measures 250px against the 170px available side by side at 390px;
-          // stacked it gets 270px. PanelHeader already wraps, so nothing else moves.
-          <label className="flex min-w-0 items-center gap-2 whitespace-nowrap text-sm font-semibold text-text-muted mobile:w-full mobile:flex-col mobile:items-start mobile:gap-1">
-            ดูโควตา
-            {/* Fixed width, not content width: option labels grow by "· เหลือ …" once balancesQuery lands,
-                and a content-sized select would shift the panel header on data load. 19.5rem fits the longest
-                duration label (18.5rem left the 721px..1040px band one pixel short); `min-w-0` + `max-w-full`
-                let it shrink inside the flex header, and `mobile:w-full` takes the stacked row above. */}
-            <select
-              aria-label="เลือกประเภทการลาที่ต้องการดูโควตา"
-              className="w-[19.5rem] min-w-0 max-w-full mobile:w-full"
-              value={previewTypeCode}
-              onChange={(event) => setPreviewTypeCode(event.target.value)}
-            >
-              {leaveTypes.map((type) => (
-                <option key={type.code} value={type.code}>
-                  {balanceOptionLabel(type, balances.find((balance) => balance.leaveTypeCode === type.code))}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      >
-        <PrimaryLeaveBalanceCard
-          loading={primaryBalanceLoading}
-          balance={selectedBalance}
-          leaveType={selectedLeaveType}
-          isEveryday={EVERYDAY_LEAVE_TYPE_CODES.has(previewTypeCode)}
-        />
-        {/* Statutory floor, not GL&R's own quota -- a footnote to the figures above, so it is separated by a hairline
-         * and kept to one paragraph. It stays here rather than moving to LeavePolicyBar: that bar points at the
-         * COMPANY's §5 announcement, which is a different document saying different numbers. */}
-        <p className="mt-4 border-t border-border-subtle pt-3 text-sm text-text-muted">
-          อ้างอิง พ.ร.บ. คุ้มครองแรงงาน พ.ศ. 2541: ลากิจธุระจำเป็นไม่น้อยกว่า 3 วันต่อปี,
-          ลาป่วยได้รับค่าจ้างไม่เกิน 30 วันทำงานต่อปี และลาพักร้อนไม่น้อยกว่า 6 วันต่อปีหลังทำงานครบ 1 ปี.
-          <a href="https://www.mol.go.th/employee/สิทธิตามกฎหมายแรงงาน" target="_blank" rel="noreferrer"> กระทรวงแรงงาน</a>
-        </p>
-      </Panel>
-
-      {/* The two "what is coming up" panels share the same forward window: company holidays, then this
-          employee's approved/pending leave. Both sit ABOVE the filter bar because neither is affected
-          by it. The filter bar is the shared LeaveFilterBar below. */}
-      <UpcomingHolidays from={upcomingFrom} to={upcomingTo} />
-
-      <UpcomingLeaveList
-        title="วันลาที่กำลังจะถึง"
-        requests={upcomingRequests}
-        loading={!ownEmployeeId || upcomingQuery.isPending}
-        emptyTitle="ยังไม่มีวันลาที่กำลังจะถึง"
-        emptyDescription="วันลาที่อนุมัติแล้วหรือรออนุมัติในช่วง 90 วันข้างหน้าจะแสดงที่นี่"
-      />
-
-      {/* Directly above "ประวัติการลา" -- the one section it governs. */}
-      <LeaveFilterBar
-        values={filters}
-        onChange={updateFilter}
-        onSubmit={submitFilters}
-        submitDisabled={requestsQuery.isPending}
-        refreshing={refreshing}
-      />
-
-      <Panel title="ประวัติการลา" flush>
-        <LeaveRequestsSection
-          requestsQuery={requestsQuery}
-          rows={requests}
-          hasCustomFilters={hasCustomFilters}
-          onClearFilters={clearFilters}
-          expandedId={expandedId}
-          onToggleExpand={(id) => setExpandedId((current) => (current === id ? null : id))}
-          onCancel={requestCancel}
-          user={user}
-          showToast={showToast}
-          emptyState={(
-            <StatePanel
-              state="empty"
-              title="ยังไม่มีคำขอลา"
-              description="ลาคือการหยุดงานที่ได้รับอนุมัติ กดปุ่ม “ยื่นคำขอลา” ด้านบนเพื่อเริ่ม เลือกประเภทและช่วงวันที่ ระบบจะตรวจโควตาให้ก่อน จากนั้นส่งให้ผู้อนุมัติพิจารณา"
-              // hr/ceo oversee leave but do not request it for themselves, so no CTA for them.
-              // Presentation only -- the real rule is LeaveService#resolveTargetEmployee.
-              action={canSubmitOwnLeave(user) ? (
-                <Button type="button" onClick={() => navigate('/leave/new')}><Icon name="plus" />ยื่นคำขอลา</Button>
-              ) : undefined}
-            />
-          )}
-        />
-      </Panel>
+      {quotaPanel}
+      {upcomingHolidays}
+      {upcomingLeave}
+      {filterBar}
+      {historyPanel}
 
       {cancelDialog}
     </>

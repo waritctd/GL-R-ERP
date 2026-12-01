@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
+import { cn } from '../../utils/cn.js';
 import { Button } from './Button.jsx';
 import { Icon } from './Icon.jsx';
 
@@ -48,6 +49,7 @@ export function NotificationBell({
   onNavigate,
   open: controlledOpen,
   onOpenChange,
+  compact = false,
 }) {
   const queryClient = useQueryClient();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
@@ -161,7 +163,7 @@ export function NotificationBell({
         ref={triggerRef}
         type="button"
         variant="icon"
-        className="relative"
+        className={cn('relative', compact && 'h-[38px] min-h-[38px] w-[38px] border border-border')}
         onClick={() => setOpen((v) => !v)}
         title="การแจ้งเตือน"
         aria-label={triggerLabel}
@@ -169,9 +171,12 @@ export function NotificationBell({
         aria-controls={open ? panelId : undefined}
         aria-expanded={open}
       >
-        <Icon name="bell" />
+        <Icon name="bell" size={compact ? 16 : undefined} />
         {unreadCount > 0 && (
-          <span className="absolute top-[2px] right-[2px] min-w-4 h-4 rounded-md bg-danger !text-surface !text-[10px] !font-extrabold !flex items-center justify-center px-[3px] py-0 leading-none pointer-events-none">
+          <span className={cn(
+            'absolute top-[2px] right-[2px] min-w-4 h-4 rounded-md bg-danger !text-surface !text-[10px] !font-extrabold !flex items-center justify-center px-[3px] py-0 leading-none pointer-events-none',
+            compact && '-top-[5px] -right-[5px] min-w-[18px] h-[18px] rounded-full !text-2xs !font-bold px-1',
+          )}>
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}

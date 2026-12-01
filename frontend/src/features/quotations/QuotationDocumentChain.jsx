@@ -11,6 +11,7 @@ import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { SkeletonText } from '../../components/common/Skeleton.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { downloadBlob } from '../../utils/download.js';
 import { warnIfBundleSkipped } from '../../utils/userMessages.js';
@@ -59,14 +60,72 @@ function EditControl({ edit, variant, size, className, children }) {
 }
 
 /**
- * One step. Desktop: a column (marker over title, number, meta, the action). Phone: a row — finished and skipped steps
+ * One step. Desktop rail (>=1041px): marker beside a column of title, number, meta, action. Tablet: a column under its marker. Phone: a row — finished and skipped steps
  * fold to ONE line (marker, title · number, a 44px download), the viewer's own step is its full-width button, a
  * waiting step is its title and who it waits on, a future step its title alone (the lock reason is desktop-only, to
  * keep the card near 160px above the document at 375px).
  */
 function Step({ index, step, last, railDone, onAction, actionBusy, download, edit, onUndo }) {
+  const isDesktop = useIsDesktop();
   const folded = step.state === 'done' || step.state === 'skipped';
   const muted = step.state === 'todo' || step.state === 'skipped';
+  // Desktop rail (>=1041px): a numbered marker, the title and one line under it.
+  if (isDesktop) {
+    const line = [
+      step.state === 'current' ? 'ถึงตาคุณ' : null, step.detail, step.meta, step.locked,
+      step.waitingOn ? `รอ${step.waitingOn}` : null,
+    ].filter((part, at, parts) => part && !(at === 1 && parts[2]?.includes(part))).join(' · ');
+    return (
+      <li
+        data-step={index + 1}
+        data-step-key={step.key}
+        data-state={step.state}
+        aria-current={step.state === 'current' ? 'step' : undefined}
+        className="grid grid-cols-[24px_minmax(0,1fr)] gap-2.5 py-2"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'grid h-6 w-6 place-items-center rounded-full border-[1.5px] border-solid text-xs font-bold',
+            step.state === 'done' ? 'border-transparent bg-success-bg text-success-dark'
+              : step.state === 'current' ? 'border-primary bg-primary text-surface' : 'border-border-input text-text-muted',
+          )}
+        >
+          {index + 1}
+        </span>
+        <span className="flex min-w-0 flex-col items-start gap-1">
+          <span>
+            <strong className="block text-sm">{step.title}</strong>
+            <span className="block text-xs text-text-muted">{line}</span>
+          </span>
+          {step.action && onAction ? (
+            <Button
+              type="button" variant="primary" loading={actionBusy}
+              onClick={onAction} data-chain-primary="true" data-testid={`quotation-chain-${step.action}`}
+            >
+              {step.actionLabel}
+            </Button>
+          ) : null}
+          {onUndo ? (
+            <Button type="button" variant="text" onClick={onUndo} data-testid="quotation-chain-undo-confirm" className="text-xs font-bold">
+              ยกเลิกการยืนยันคำสั่งซื้อ
+            </Button>
+          ) : null}
+          {edit || download ? (
+            <span className="flex flex-wrap gap-2">
+              {edit ? <EditControl edit={edit} variant="secondary" size="sm" className="gap-1.5"><Icon name="pencil" size={14} />{edit.text}</EditControl> : null}
+              {download ? (
+                <Button type="button" variant="secondary" size="sm" onClick={download.onClick} aria-label={download.label} title={download.label} className="gap-1.5">
+                  <Icon name="download" size={14} />
+                  ดาวน์โหลด
+                </Button>
+              ) : null}
+            </span>
+          ) : null}
+        </span>
+      </li>
+    );
+  }
   return (
     <li
       data-step={index + 1}
@@ -180,6 +239,7 @@ export function QuotationChainNotice({ view }) {
   );
 }
 
+// No `onConfirmOrder`: the page draws ยืนยันคำสั่งซื้อ itself (the desktop status panel).
 export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUndoConfirm, confirmBusy = false, showToast }) {
   const queryClient = useQueryClient();
   const ticketId = quotation.ticketId;
@@ -272,7 +332,7 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
     <section
       data-testid="quotation-document-chain"
       aria-labelledby="quotation-chain-title"
-      className="rounded-md border border-border bg-surface p-5 mobile:px-3.5 mobile:py-2.5"
+      className="rounded-md border border-border bg-surface p-5 mobile:px-3.5 mobile:py-2.5 desktop:pt-4 desktop:pb-3.5"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
         <h2 id="quotation-chain-title" className="m-0 text-lg mobile:text-sm mobile:font-extrabold">เอกสารต่อจากใบเสนอราคานี้</h2>
@@ -282,7 +342,7 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
       </div>
       <ol
         aria-label="เอกสารต่อจากใบเสนอราคานี้"
-        className="m-0 mt-3.5 grid list-none grid-cols-4 p-0 mobile:mt-2 mobile:grid-cols-1 mobile:gap-y-1"
+        className="m-0 mt-3.5 grid list-none grid-cols-4 p-0 mobile:mt-2 mobile:grid-cols-1 mobile:gap-y-1 desktop:grid-cols-1"
       >
         {steps.map((step, index) => {
           const action = step.action ? actions[step.action] : null;

@@ -8,10 +8,10 @@ import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { FileUploadField } from '../../components/common/FileUploadField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 
-const ACCEPT = 'application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png';
+export const ACCEPT = 'application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png';
 const ACCEPTED_MIME_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
 
-function bytesToLabel(bytes) {
+export function bytesToLabel(bytes) {
   if (!bytes) return '';
   const kb = Number(bytes) / 1024;
   return kb < 1024 ? `${kb.toFixed(0)} KB` : `${(kb / 1024).toFixed(1)} MB`;
@@ -20,7 +20,7 @@ function bytesToLabel(bytes) {
 /** Shared prep step for both upload paths below — validates the MIME allowlist, then compresses an image (PDFs
  * pass through untouched). Lifted from the pre-#tax-allowance-sections version of this file, itself lifted
  * from LeavePage.jsx:417-430 (same compression settings). */
-async function prepareFile(file) {
+export async function prepareFile(file) {
   if (!ACCEPTED_MIME_TYPES.includes(file.type)) {
     throw new Error('รองรับเฉพาะไฟล์ PDF, JPG หรือ PNG');
   }

@@ -30,7 +30,7 @@ export const LEAVE_PURPOSE_OPTIONS = [
   { value: 'OTHER', label: 'อื่นๆ' },
 ];
 
-const LEAVE_PURPOSE_LABEL_BY_CODE = new Map(LEAVE_PURPOSE_OPTIONS.map((option) => [option.value, option.label]));
+export const LEAVE_PURPOSE_LABEL_BY_CODE = new Map(LEAVE_PURPOSE_OPTIONS.map((option) => [option.value, option.label]));
 
 // 7 columns: expand toggle, when/who, type/days, reason/attachment, status, reviewed/note,
 // actions. Reflows to cards below 721px via each tab's own `mobileCard`; this grid only governs
@@ -108,7 +108,7 @@ function DetailField({ label, value }) {
  * startTime/endTime, reviewedAt. An AUTO_REJECTED row's systemNote is called out FIRST, on its
  * own, so it cannot be buried behind reviewerNote.
  */
-export function renderLeaveRequestExpanded(request) {
+export function renderLeaveRequestExpanded(request, { gridClassName = 'grid-cols-2 sm:grid-cols-3' } = {}) {
   const isAutoRejected = request.status === 'AUTO_REJECTED' && request.systemNote;
   return (
     <div className="grid gap-3">
@@ -121,7 +121,7 @@ export function renderLeaveRequestExpanded(request) {
       {/* The FULL reason, first and full-width: the collapsed row's "เหตุผล / เอกสาร" cell is
           width-constrained and cuts long reasons, so the expanded row must show the complete text.
           Spans the full grid (`col-span-full`): a sentence needs the width. */}
-      <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
+      <div className={`grid ${gridClassName} gap-x-4 gap-y-2 text-sm`}>
         <div className="col-span-full min-w-0">
           <DetailField label="เหตุผล" value={request.reason} />
         </div>
@@ -294,7 +294,7 @@ function isPermissionError(error) {
 // entry points (LeaveRequestPage.jsx's doc comment lists all three). Prefills the type/dates the
 // rejected request used, so the employee fixes the ONE thing the system flagged instead of
 // re-deciding everything.
-function retryLeaveRequestHref(request) {
+export function retryLeaveRequestHref(request) {
   const params = new URLSearchParams({
     type: request.leaveTypeCode,
     start: request.startDate,
@@ -304,6 +304,45 @@ function retryLeaveRequestHref(request) {
 }
 
 const noSummaryPrefix = () => '';
+
+/** What the signed-in user may do with a row: cancel their own pending one, re-file their own rejected one. */
+export function ownRowActions(request, user) {
+  const isOwn = Number(request.employeeId) === Number(user.employeeId);
+  return {
+    canCancel: isOwn && request.status === 'SUBMITTED',
+    canRetry: isOwn && ['AUTO_REJECTED', 'REJECTED'].includes(request.status),
+  };
+}
+
+/** The medical-certificate download for the requester's OWN request (the reviewer-side equivalent lives in
+ * ReviewQueueTab.jsx). */
+export function LeaveAttachment({ request, showToast }) {
+  const [downloading, setDownloading] = useState(false);
+  if (!request.attachmentId) return null;
+  async function download() {
+    setDownloading(true);
+    try {
+      const blob = await api.leave.downloadAttachment(request.attachmentId);
+      downloadBlob(blob, `leave-attachment-${request.id}`, 'pdf');
+    } catch (error) {
+      showToast('error', error.message || 'ดาวน์โหลดเอกสารไม่สำเร็จ');
+    } finally {
+      setDownloading(false);
+    }
+  }
+  return (
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface px-3 py-2">
+      <span className="inline-flex min-w-0 items-center gap-2 text-sm text-text">
+        <Icon name="fileText" size={16} className="text-icon-muted" />
+        <span className="min-w-0 truncate">{request.attachmentFileName || 'เอกสารแนบ'}</span>
+      </span>
+      <Button type="button" variant="secondary" disabled={downloading} onClick={download}>
+        <Icon name="fileText" size={14} />
+        {downloading ? 'กำลังดาวน์โหลด…' : 'ดาวน์โหลด'}
+      </Button>
+    </div>
+  );
+}
 
 /**
  * The request table shared by the "ของฉัน" and team tabs: DataTable (loading skeleton / real rows /
@@ -317,21 +356,6 @@ export function LeaveRequestsSection({
   viewer, emptyState, summaryPrefix = noSummaryPrefix,
 }) {
   const navigate = useNavigate();
-  // The medical-certificate download for the requester's OWN expanded row (the reviewer-side
-  // equivalent lives in ReviewQueueTab.jsx). Local to this section since only this table's
-  // expanded row needs it.
-  const [downloadingAttachmentId, setDownloadingAttachmentId] = useState(null);
-  async function downloadAttachment(request) {
-    setDownloadingAttachmentId(request.id);
-    try {
-      const blob = await api.leave.downloadAttachment(request.attachmentId);
-      downloadBlob(blob, `leave-attachment-${request.id}`, 'pdf');
-    } catch (error) {
-      showToast('error', error.message || 'ดาวน์โหลดเอกสารไม่สำเร็จ');
-    } finally {
-      setDownloadingAttachmentId(null);
-    }
-  }
   const loading = requestsQuery.isPending;
   const denied = requestsQuery.isError && isPermissionError(requestsQuery.error);
   const hasError = requestsQuery.isError && !denied;
@@ -341,9 +365,7 @@ export function LeaveRequestsSection({
     onToggleExpand,
     viewer,
     renderActions: (request) => {
-      const isOwn = Number(request.employeeId) === Number(user.employeeId);
-      const canCancel = isOwn && request.status === 'SUBMITTED';
-      const canRetry = isOwn && ['AUTO_REJECTED', 'REJECTED'].includes(request.status);
+      const { canCancel, canRetry } = ownRowActions(request, user);
       if (!canCancel && !canRetry) return null;
       return (
         <span className="flex items-center gap-1">
@@ -370,9 +392,7 @@ export function LeaveRequestsSection({
 
   function mobileCard(request) {
     const status = statusInfo(request.status);
-    const isOwn = Number(request.employeeId) === Number(user.employeeId);
-    const canCancel = isOwn && request.status === 'SUBMITTED';
-    const canRetry = isOwn && ['AUTO_REJECTED', 'REJECTED'].includes(request.status);
+    const { canCancel, canRetry } = ownRowActions(request, user);
     const expanded = expandedId === request.id;
     // Same collapsed-row unpaid-days badge as the shared desktop status column and ReviewQueueTab.jsx's
     // mobile card; reads `unpaidDays` (a §5 WARN gate's unpaidByRuleDays is always a SUBSET of it,
@@ -476,23 +496,7 @@ export function LeaveRequestsSection({
         return (
           <>
             {renderLeaveRequestExpanded(request)}
-            {request.attachmentId ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface px-3 py-2">
-                <span className="inline-flex min-w-0 items-center gap-2 text-sm text-text">
-                  <Icon name="fileText" size={16} className="text-icon-muted" />
-                  <span className="min-w-0 truncate">{request.attachmentFileName || 'เอกสารแนบ'}</span>
-                </span>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={downloadingAttachmentId === request.id}
-                  onClick={() => downloadAttachment(request)}
-                >
-                  <Icon name="fileText" size={14} />
-                  {downloadingAttachmentId === request.id ? 'กำลังดาวน์โหลด…' : 'ดาวน์โหลด'}
-                </Button>
-              </div>
-            ) : null}
+            <LeaveAttachment request={request} showToast={showToast} />
           </>
         );
       }}
