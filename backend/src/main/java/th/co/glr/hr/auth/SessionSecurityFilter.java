@@ -92,7 +92,7 @@ public class SessionSecurityFilter extends OncePerRequestFilter {
         Optional<UserPrincipal> current = accounts.current(stored.id());
         if (current.isEmpty()) {
             if (session.getAttribute(SessionContext.VIEW_AS_USER_KEY) instanceof UserPrincipal target) {
-                viewAs.recordStopQuietly(stored, target);
+                viewAs.recordStopQuietly(stored, target, SessionContext.viewAsId(session));
             }
             session.invalidate();
             return null;
@@ -122,7 +122,7 @@ public class SessionSecurityFilter extends OncePerRequestFilter {
             // does not span them); recordStopQuietly writes the audit row only while the view is still open.
             synchronized (org.springframework.web.util.WebUtils.getSessionMutex(session)) {
                 if (session.getAttribute(SessionContext.VIEW_AS_USER_KEY) != null) {
-                    viewAs.recordStopQuietly(real, stored);
+                    viewAs.recordStopQuietly(real, stored, SessionContext.viewAsId(session));
                     SessionContext.stopViewAs(session);
                 }
             }
