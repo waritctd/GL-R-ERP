@@ -59,7 +59,7 @@ function EditControl({ edit, variant, size, className, children }) {
 }
 
 /**
- * One step. Desktop: a column (marker over title, number, meta, the action). Phone: a row — finished and skipped steps
+ * One step. Desktop rail (>=1041px): marker beside a column of title, number, meta, action. Tablet: a column under its marker. Phone: a row — finished and skipped steps
  * fold to ONE line (marker, title · number, a 44px download), the viewer's own step is its full-width button, a
  * waiting step is its title and who it waits on, a future step its title alone (the lock reason is desktop-only, to
  * keep the card near 160px above the document at 375px).
@@ -73,12 +73,12 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
       data-step-key={step.key}
       data-state={step.state}
       aria-current={step.state === 'current' ? 'step' : undefined}
-      className="relative grid min-w-0 grid-cols-1 content-start gap-y-1.5 pr-5 mobile:grid-cols-[1.25rem_minmax(0,1fr)_auto] mobile:items-center mobile:gap-x-2.5 mobile:gap-y-0 mobile:pr-0"
+      className="relative grid min-w-0 grid-cols-1 content-start gap-y-1.5 pr-5 mobile:grid-cols-[1.25rem_minmax(0,1fr)_auto] mobile:items-center mobile:gap-x-2.5 mobile:gap-y-0 mobile:pr-0 min-[1041px]:grid-cols-[1.5rem_minmax(0,1fr)] min-[1041px]:items-start min-[1041px]:gap-x-2.5 min-[1041px]:pr-0 min-[1041px]:pb-3"
     >
       {!last ? (
         <>
-          <span aria-hidden="true" className={cn('absolute left-8 right-2 top-3 h-0.5 mobile:hidden', railDone ? 'bg-success' : 'bg-border')} />
-          <span aria-hidden="true" className={cn('absolute -bottom-1.5 left-[9px] top-1/2 hidden w-0.5 mobile:block', railDone ? 'bg-success' : 'bg-border')} />
+          <span aria-hidden="true" className={cn('absolute left-8 right-2 top-3 h-0.5 mobile:hidden min-[1041px]:hidden', railDone ? 'bg-success' : 'bg-border')} />
+          <span aria-hidden="true" className={cn('absolute -bottom-1.5 left-[9px] top-1/2 hidden w-0.5 mobile:block min-[1041px]:bottom-0 min-[1041px]:left-[11px] min-[1041px]:top-6 min-[1041px]:block', railDone ? 'bg-success' : 'bg-border')} />
         </>
       ) : null}
       <Marker state={step.state} n={index + 1} />
@@ -282,7 +282,7 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
       </div>
       <ol
         aria-label="เอกสารต่อจากใบเสนอราคานี้"
-        className="m-0 mt-3.5 grid list-none grid-cols-4 p-0 mobile:mt-2 mobile:grid-cols-1 mobile:gap-y-1"
+        className="m-0 mt-3.5 grid list-none grid-cols-4 p-0 mobile:mt-2 mobile:grid-cols-1 mobile:gap-y-1 min-[1041px]:grid-cols-1"
       >
         {steps.map((step, index) => {
           const action = step.action ? actions[step.action] : null;

@@ -16,6 +16,7 @@ import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { RouteFallback } from '../../components/common/RouteFallback.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { downloadBlob } from '../../utils/download.js';
 import { addDaysIso, bangkokTodayIso, dealStageLabel } from '../../utils/format.js';
 import {
@@ -95,6 +96,9 @@ const SALES_REP_MOVES_OWNER_HINT = 'เปลี่ยนพนักงาน�
 
 // Autosave debounce: long enough that it never fires mid-word, short enough that a rep who closes
 // the tab loses at most one field.
+// Label left, amount right once the totals sit in the 340px rail.
+const TOTALS_CLASS = 'flex flex-col items-end gap-1 min-[1041px]:items-stretch min-[1041px]:[&>span]:flex min-[1041px]:[&>span]:justify-between min-[1041px]:[&>span]:gap-3';
+
 export const AUTOSAVE_DELAY_MS = 2000;
 
 // Like CALCULATED_ITEM_FIELDS above for the calculate-line response, the SAVE response
@@ -203,6 +207,7 @@ function defaultDocSettings() {
 /** ใบเสนอราคา editor -- Quotation v2 (QUOTATION-V2-PLAN.md). Route-guarded by PATH_GUARDS' '/quotations' entry;
  * per-action gates below are quotationMeta.js predicates, re-checked server-side regardless. */
 export function QuotationEditorPage({ user, showToast }) {
+  const isDesktop = useIsDesktop();
   const { id } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const ticketIdParam = searchParams.get('ticket');
@@ -2293,187 +2298,289 @@ export function QuotationEditorPage({ user, showToast }) {
   const chainOwnsHeaderSlot = chainView.mode !== 'none' || (chainCandidate && chainQuery.isLoading);
   const stripStage = stripDeal?.salesStage ? dealStageLabel(stripDeal.salesStage) : null;
 
-  return (
-    <PageStack>
-      <PageHeader
-        title={quotation ? `ใบเสนอราคา ${quotation.number}` : 'สร้างใบเสนอราคา'}
-        // Offered in every status: it only navigates, nothing is created until the copy is saved.
-        // Disabled while dirty/saving because the copy is made from what is SAVED.
-        titleAside={quotation && canCopyDealQuotation(user, quotation) ? (
-          <Button
-            variant="icon"
-            size="sm"
-            // shrink-0: beside a title that fills the row the button would otherwise give up
-            // width; mobile:w-11 lifts the sm icon button to the 44px touch floor there.
-            className="shrink-0 mobile:w-11"
-            aria-label="คัดลอกเป็นใบใหม่"
-            disabled={dirty || saving}
-            title={dirty || saving
-              ? 'บันทึกร่างก่อน จึงจะคัดลอกได้ (คัดลอกจากฉบับที่บันทึกแล้ว)'
-              : `เปิดใบเสนอราคาใบใหม่ที่มีรายการและเงื่อนไขเหมือนใบนี้ สำหรับลูกค้ารายอื่น${isPricingRequestOrigin ? ' (ไม่คัดลอกราคา)' : ''}`}
-            onClick={() => navigate(`/quotations/new?copyFrom=${quotation.id}`)}
+  // On a desktop edit form these two leave the header for the rail beside the totals.
+  const railActions = isDesktop && isEditable;
+  const submitButton = quotation && canSubmitDealQuotation(user, quotation) ? (
+    // Submit is live for PRICING_REQUEST-origin too: canSubmitDealQuotation is
+    // origin-agnostic (edit access + DRAFT->PENDING_APPROVAL), so one button serves both.
+    <Button
+      variant="primary"
+      // Disabled while ANY save is in flight (create/update/handleInlineCreate, all covered
+      // by `saving`) so the confirm dialog can't open over an autosave still on the wire.
+      disabled={hasValidationErrors || hasMissingLeadTimes || hasUnresolvedZeroDeposit || hasMissingCreditDays || saving}
+      title={hasValidationErrors ? validationErrors.join(' ') : (leadTimeBlockMessage ?? zeroDepositBlockMessage ?? creditDaysBlockMessage ?? undefined)}
+      onClick={() => setSubmitConfirmOpen(true)}
+    >
+      ส่งขออนุมัติ
+    </Button>
+  ) : null;
+  const cancelButton = quotation && canCancelDealQuotation(user, quotation) ? (
+    <Button variant="danger" onClick={() => setCancelConfirmOpen(true)}>ยกเลิกร่าง</Button>
+  ) : null;
+  // Drawn in เงื่อนไข below 1041px and in the ยอดรวม rail above it, never both.
+  // "ไม่รับมัดจำ": 0% is not a percentage a rep types (the custom input rejects it; see
+  // depositZeroError), so a document with no deposit ticks this box. Ticking swaps out
+  // BOTH the % chips/custom input AND the ส่วนที่เหลือ controls (a remainder is
+  // meaningless with no deposit) for the fixed เงื่อนไขการชำระเงิน select. Label/htmlFor
+  // swap with it, so the one FormField names whichever control it currently shows.
+  const depositField = (
+    <FormField
+      label={terms.noDeposit ? 'เงื่อนไขการชำระเงิน' : 'มัดจำ %'}
+      htmlFor={terms.noDeposit ? 'fullPaymentTerm' : 'depositPercent'}
+      error={terms.noDeposit ? undefined : depositZeroError}
+    >
+      <label
+        htmlFor="noDeposit"
+        className="mb-2 flex min-h-[38px] w-fit cursor-pointer items-center gap-2 rounded-md px-1 py-1 mobile:min-h-[44px] mobile:py-2"
+      >
+        <input
+          id="noDeposit"
+          type="checkbox"
+          className="h-4 w-4 shrink-0"
+          checked={terms.noDeposit}
+          onChange={(e) => {
+            const noDeposit = e.target.checked;
+            // Unticking clears fullPaymentTerm (meaningless again, and it would resurface
+            // stale on re-tick); ticking leaves depositPercent/remainderMode/creditDays on
+            // screen, since #buildUpsertPayload is what forces them to 0/null on save and
+            // re-unticking mid-edit should show the last typed values, not blanks.
+            setTerms((t) => ({ ...t, noDeposit, fullPaymentTerm: noDeposit ? t.fullPaymentTerm : '' }));
+            setDirty(true);
+          }}
+        />
+        <span className="text-xs font-bold">ไม่รับมัดจำ</span>
+      </label>
+      {terms.noDeposit ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            id="fullPaymentTerm"
+            className="w-full"
+            value={terms.fullPaymentTerm}
+            onChange={(e) => {
+              const fullPaymentTerm = e.target.value;
+              setTerms((t) => ({ ...t, fullPaymentTerm }));
+              setDirty(true);
+              // Phone reps: land straight in the days box once it has rendered.
+              if (fullPaymentTerm === 'CREDIT') setTimeout(() => document.getElementById('creditDays')?.focus(), 0);
+            }}
           >
-            <Icon name="copy" size={16} />
-          </Button>
-        ) : null}
-        subtitle={customerName
-          ? `${customerName}${projectName ? ` · ${projectName}` : ''}`
-          : 'เริ่มจากเลือกงานด้านล่าง หรือสร้างงานใหม่'}
-        context={(
-          <>
-            {status ? <StatusBadge tone={status.tone}>{status.label}</StatusBadge> : null}
-            <ApprovalBasisPill quotation={quotation} />
-            {/* "เอกสารแนบ {n} ไฟล์", beside the status of the read-only details (see
-                QuotationAttachmentsLink). Not on the edit form, whose reader attached them. */}
-            {quotation && !isEditable ? <QuotationAttachmentsLink user={user} quotation={quotation} /> : null}
-            {/* Provenance link to the pricing request this quotation was created from. Falls back to
-                the numeric id when the PR join is null, so the link degrades instead of vanishing. */}
-            {isPricingRequestOrigin && quotation.pricingRequestId ? (
-              <Link
-                to={`/pricing-requests/${quotation.pricingRequestId}`}
-                className="text-2xs font-bold text-link underline"
-              >
-                สร้างจากคำขอราคา {quotation.pricingRequestCode ?? `#${quotation.pricingRequestId}`}
-              </Link>
-            ) : null}
-            {/* Autosave receipt. `role="status"` so it is announced once, not as a live alert;
-                Bangkok local time HH:mm, the clock the rep sees. */}
-            {autoSavedAt ? (
-              <span role="status" className="text-2xs font-bold text-text-muted">
-                บันทึกอัตโนมัติแล้ว {autoSavedAt.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Bangkok' })}
-              </span>
-            ) : null}
-          </>
-        )}
-        actions={(
-          <>
-            {quotation ? (
-              // align="start": on phones the action bar is left-aligned and this is its first
-              // control, so an end-aligned panel (12rem minimum) would open off the left edge.
-              // The trigger's text stays its name; while a download runs the items say so.
-              <OverflowMenu
-                label="ดาวน์โหลด"
-                triggerLabel="ดาวน์โหลด"
-                triggerIcon="download"
-                align="start"
-                items={[
-                  { key: 'pdf', label: 'PDF', icon: 'fileText', onSelect: () => handleDownload('pdf'), disabled: downloading != null, disabledReason: 'กำลังดาวน์โหลด…' },
-                  { key: 'xlsx', label: 'Excel', icon: 'fileText', onSelect: () => handleDownload('xlsx'), disabled: downloading != null, disabledReason: 'กำลังดาวน์โหลด…' },
-                ]}
+            <option value="">- เลือกเงื่อนไข -</option>
+            {FULL_PAYMENT_TERM_OPTIONS.map((opt) => (
+              <option key={opt.code} value={opt.code}>{opt.label}</option>
+            ))}
+          </select>
+          {terms.fullPaymentTerm === 'CREDIT' ? (
+            <span className="inline-flex items-center gap-1.5 text-xs text-text-muted">
+              เครดิต
+              <input
+                id="creditDays"
+                aria-label="เครดิต (จำนวนวัน)"
+                type="number"
+                inputMode="numeric"
+                className="w-16 min-h-[38px] mobile:min-h-[44px]"
+                value={terms.creditDays}
+                onChange={(e) => { setTerms((t) => ({ ...t, creditDays: e.target.value })); setDirty(true); }}
               />
-            ) : null}
-            {quotation ? (
-              <Button variant="secondary" disabled={downloading != null} onClick={handleCopyData}>
-                คัดลอกข้อมูล
-              </Button>
-            ) : null}
-            {quotation && canSubmitDealQuotation(user, quotation) ? (
-              // Submit is live for PRICING_REQUEST-origin too: canSubmitDealQuotation is
-              // origin-agnostic (edit access + DRAFT->PENDING_APPROVAL), so one button serves both.
-              <Button
-                variant="primary"
-                // Disabled while ANY save is in flight (create/update/handleInlineCreate, all covered
-                // by `saving`) so the confirm dialog can't open over an autosave still on the wire.
-                disabled={hasValidationErrors || hasMissingLeadTimes || hasUnresolvedZeroDeposit || hasMissingCreditDays || saving}
-                title={hasValidationErrors ? validationErrors.join(' ') : (leadTimeBlockMessage ?? zeroDepositBlockMessage ?? creditDaysBlockMessage ?? undefined)}
-                onClick={() => setSubmitConfirmOpen(true)}
-              >
-                ส่งขออนุมัติ
-              </Button>
-            ) : null}
-            {/* One approve/reject pair for both origins. ไม่อนุมัติ is canDecideDealQuotation-gated
-                for either origin. อนุมัติ is hidden (not just disabled; mirrors the 403) for a
-                sales_manager once the quotation no longer matches the CEO's own decision;
-                canApproveDealQuotationNow holds that check, and an inline note explains the
-                missing button. */}
-            {quotation && canDecideDealQuotation(user, quotation) ? (
-              <>
-                <Button variant="danger" onClick={() => setRejectOpen(true)}>ไม่อนุมัติ</Button>
-                {canApproveDealQuotationNow(user, quotation) ? (
-                  <Button variant="success" onClick={() => setApproveConfirmOpen(true)}>อนุมัติ</Button>
-                ) : null}
-              </>
-            ) : null}
-            {quotation && canDecideDealQuotation(user, quotation)
-                && !canApproveDealQuotationNow(user, quotation) ? (
-              <p className="m-0 basis-full text-xs text-text-muted">
-                มีรายการที่เปลี่ยนจากราคา CEO — ต้องให้ CEO อนุมัติ
-              </p>
-            ) : null}
-            {quotation && canReviseDealQuotation(user, quotation, promotionTicketQuery.isSuccess ? (promotionTicketQuery.data?.orderConfirmation ?? null) : null) ? (
-              <Button variant="secondary" loading={reviseMutation.isPending} onClick={() => reviseMutation.mutate()}>สร้างฉบับแก้ไข</Button>
-            ) : null}
-            {/* ยืนยันคำสั่งซื้อ, same words as the deal page's sticky CTA. Primary: on an APPROVED
-                direct quotation it is the rep's next step once the customer orders. Once the deal
-                has left 'draft' the slot becomes a plain link to the deal, so it is never offered twice. */}
-            {canPromoteToDeal && !chainOwnsHeaderSlot ? (
-              promotedDealId != null ? (
-                <Link
-                  to={`/tickets/${promotedDealId}`}
-                  className={cn(buttonVariants({ variant: 'secondary' }))}
-                  data-testid="quotation-go-to-deal"
-                >
-                  <Icon name="chevronRight" size={14} />
-                  เปิดงาน
-                </Link>
-              ) : (
-                <Button
-                  variant="primary"
-                  loading={promoteMutation.isPending}
-                  onClick={() => setPromoteConfirmOpen(true)}
-                  data-testid="quotation-promote-to-deal"
-                >
-                  ยืนยันคำสั่งซื้อ
-                </Button>
-              )
-            ) : null}
-            {quotation && canCancelDealQuotation(user, quotation) ? (
-              <Button variant="danger" onClick={() => setCancelConfirmOpen(true)}>ยกเลิกร่าง</Button>
-            ) : null}
-          </>
-        )}
-      />
-
-      {/* "ดีล <code> · <customer> · <stage> · เปิดดีล": one flat row directly under the header so the
-          deal's stage is visible where the rep works (display only; nothing here moves it).
-          เปิดดีล is the one deal link on this page, hidden for a role that cannot open the deal. */}
-      {!isInlineCreate && stripDeal ? (
-        <div
-          data-testid="quotation-deal-strip"
-          className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 text-sm"
-        >
-          <span className="font-bold text-text-muted">งาน</span>
-          <code className="font-mono text-sm text-text">{stripDeal.code ?? `#${stripDealId}`}</code>
-          <span aria-hidden="true" className="text-text-muted">·</span>
-          <span className="min-w-0 max-w-full truncate font-bold text-text" title={stripDeal.customerName ?? undefined}>
-            {stripDeal.customerName ?? '-'}
-          </span>
-          {stripStage ? <StatusBadge tone={stripStage.tone}>{stripStage.label}</StatusBadge> : null}
-          {canOpenStripDeal ? (
-            <Link
-              to={`/tickets/${stripDealId}`}
-              className="inline-flex min-h-[38px] items-center gap-1 rounded-md font-bold text-primary no-underline hover:text-primary-hover mobile:min-h-[44px]"
-            >
-              เปิดงาน
-              <Icon name="chevronRight" size={14} />
-            </Link>
+              วัน
+            </span>
           ) : null}
         </div>
-      ) : null}
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {DEPOSIT_PERCENT_PRESETS.map((pct) => (
+            <button
+              key={pct}
+              type="button"
+              aria-pressed={!terms.depositPercentCustom && Number(terms.depositPercent) === pct}
+              className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${!terms.depositPercentCustom && Number(terms.depositPercent) === pct ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
+              onClick={() => { setTerms((t) => ({ ...t, depositPercent: pct, depositPercentCustom: false })); setDirty(true); }}
+            >
+              {pct}%
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-pressed={terms.depositPercentCustom}
+            className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${terms.depositPercentCustom ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
+            onClick={() => { setTerms((t) => ({ ...t, depositPercentCustom: true })); setDirty(true); }}
+          >
+            อื่นๆ
+          </button>
+          {terms.depositPercentCustom ? (
+            <input
+              id="depositPercent"
+              type="number"
+              className="w-20"
+              value={terms.depositPercent}
+              onChange={(e) => { setTerms((t) => ({ ...t, depositPercent: e.target.value })); setDirty(true); }}
+            />
+          ) : null}
+        </div>
+      )}
+    </FormField>
+  );
 
-      {chainView.mode === 'chain' ? (
-        <QuotationDocumentChain
-          quotation={quotation}
-          chain={chainQuery.data}
-          onConfirmOrder={() => setPromoteConfirmOpen(true)}
-          onUndoConfirm={() => { setUndoConfirmationId(chainQuery.data?.order?.confirmationEventId ?? null); setUndoOpen(true); }}
-          confirmBusy={promoteMutation.isPending}
-          showToast={showToast}
+  // Desktop (>=1041px), saved document only: the sheet on the left; status, actions, the job, its
+  // attachments and the document chain in a right rail. Everything else renders as before.
+  const railLayout = isDesktop && !isEditable && Boolean(quotation);
+  // Offered in every status: it only navigates, nothing is created until the copy is saved.
+  // Disabled while dirty/saving because the copy is made from what is SAVED.
+  const copyButton = quotation && canCopyDealQuotation(user, quotation) ? (
+    <Button
+      variant={railLayout ? 'secondary' : 'icon'}
+      size={railLayout ? undefined : 'sm'}
+      // shrink-0: beside a title that fills the row the button would otherwise give up
+      // width; mobile:w-11 lifts the sm icon button to the 44px touch floor there.
+      className="shrink-0 mobile:w-11"
+      aria-label="คัดลอกเป็นใบใหม่"
+      disabled={dirty || saving}
+      title={dirty || saving
+        ? 'บันทึกร่างก่อน จึงจะคัดลอกได้ (คัดลอกจากฉบับที่บันทึกแล้ว)'
+        : `เปิดใบเสนอราคาใบใหม่ที่มีรายการและเงื่อนไขเหมือนใบนี้ สำหรับลูกค้ารายอื่น${isPricingRequestOrigin ? ' (ไม่คัดลอกราคา)' : ''}`}
+      onClick={() => navigate(`/quotations/new?copyFrom=${quotation.id}`)}
+    >
+      <Icon name="copy" size={16} />
+      {railLayout ? 'คัดลอกเป็นใบใหม่' : null}
+    </Button>
+  ) : null;
+  const headerContext = (
+    <>
+      {status ? <StatusBadge tone={status.tone}>{status.label}</StatusBadge> : null}
+      <ApprovalBasisPill quotation={quotation} />
+      {/* "เอกสารแนบ {n} ไฟล์", beside the status of the read-only details (see
+          QuotationAttachmentsLink). Not on the edit form, whose reader attached them. */}
+      {quotation && !isEditable ? <QuotationAttachmentsLink user={user} quotation={quotation} /> : null}
+      {/* Provenance link to the pricing request this quotation was created from. Falls back to
+          the numeric id when the PR join is null, so the link degrades instead of vanishing. */}
+      {isPricingRequestOrigin && quotation.pricingRequestId ? (
+        <Link
+          to={`/pricing-requests/${quotation.pricingRequestId}`}
+          className="text-2xs font-bold text-link underline"
+        >
+          สร้างจากคำขอราคา {quotation.pricingRequestCode ?? `#${quotation.pricingRequestId}`}
+        </Link>
+      ) : null}
+      {/* Autosave receipt. `role="status"` so it is announced once, not as a live alert;
+          Bangkok local time HH:mm, the clock the rep sees. */}
+      {autoSavedAt ? (
+        <span role="status" className="text-2xs font-bold text-text-muted">
+          บันทึกอัตโนมัติแล้ว {autoSavedAt.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Bangkok' })}
+        </span>
+      ) : null}
+    </>
+  );
+  const headerActions = (
+    <>
+      {quotation ? (
+        // align="start": on phones the action bar is left-aligned and this is its first
+        // control, so an end-aligned panel (12rem minimum) would open off the left edge.
+        // The trigger's text stays its name; while a download runs the items say so.
+        <OverflowMenu
+          label="ดาวน์โหลด"
+          triggerLabel="ดาวน์โหลด"
+          triggerIcon="download"
+          align="start"
+          items={[
+            { key: 'pdf', label: 'PDF', icon: 'fileText', onSelect: () => handleDownload('pdf'), disabled: downloading != null, disabledReason: 'กำลังดาวน์โหลด…' },
+            { key: 'xlsx', label: 'Excel', icon: 'fileText', onSelect: () => handleDownload('xlsx'), disabled: downloading != null, disabledReason: 'กำลังดาวน์โหลด…' },
+          ]}
         />
-      ) : chainView.mode === 'notice' ? (
-        <QuotationChainNotice view={chainView} />
       ) : null}
-
+      {quotation ? (
+        <Button variant="secondary" disabled={downloading != null} onClick={handleCopyData}>
+          คัดลอกข้อมูล
+        </Button>
+      ) : null}
+      {railActions ? null : submitButton}
+      {/* One approve/reject pair for both origins. ไม่อนุมัติ is canDecideDealQuotation-gated
+          for either origin. อนุมัติ is hidden (not just disabled; mirrors the 403) for a
+          sales_manager once the quotation no longer matches the CEO's own decision;
+          canApproveDealQuotationNow holds that check, and an inline note explains the
+          missing button. */}
+      {quotation && canDecideDealQuotation(user, quotation) ? (
+        <>
+          <Button variant="danger" onClick={() => setRejectOpen(true)}>ไม่อนุมัติ</Button>
+          {canApproveDealQuotationNow(user, quotation) ? (
+            <Button variant="success" onClick={() => setApproveConfirmOpen(true)}>อนุมัติ</Button>
+          ) : null}
+        </>
+      ) : null}
+      {quotation && canDecideDealQuotation(user, quotation)
+          && !canApproveDealQuotationNow(user, quotation) ? (
+        <p className="m-0 basis-full text-xs text-text-muted">
+          มีรายการที่เปลี่ยนจากราคา CEO — ต้องให้ CEO อนุมัติ
+        </p>
+      ) : null}
+      {quotation && canReviseDealQuotation(user, quotation, promotionTicketQuery.isSuccess ? (promotionTicketQuery.data?.orderConfirmation ?? null) : null) ? (
+        <Button variant="secondary" loading={reviseMutation.isPending} onClick={() => reviseMutation.mutate()}>สร้างฉบับแก้ไข</Button>
+      ) : null}
+      {/* ยืนยันคำสั่งซื้อ, same words as the deal page's sticky CTA. Primary: on an APPROVED
+          direct quotation it is the rep's next step once the customer orders. Once the deal
+          has left 'draft' the slot becomes a plain link to the deal, so it is never offered twice. */}
+      {canPromoteToDeal && !chainOwnsHeaderSlot ? (
+        promotedDealId != null ? (
+          <Link
+            to={`/tickets/${promotedDealId}`}
+            className={cn(buttonVariants({ variant: 'secondary' }))}
+            data-testid="quotation-go-to-deal"
+          >
+            <Icon name="chevronRight" size={14} />
+            เปิดงาน
+          </Link>
+        ) : (
+          <Button
+            variant="primary"
+            loading={promoteMutation.isPending}
+            onClick={() => setPromoteConfirmOpen(true)}
+            data-testid="quotation-promote-to-deal"
+          >
+            ยืนยันคำสั่งซื้อ
+          </Button>
+        )
+      ) : null}
+      {railActions ? null : cancelButton}
+    </>
+  );
+  /* "ดีล <code> · <customer> · <stage> · เปิดดีล": one flat row directly under the header so the
+      deal's stage is visible where the rep works (display only; nothing here moves it).
+      เปิดดีล is the one deal link on this page, hidden for a role that cannot open the deal. */
+  const dealStrip = !isInlineCreate && stripDeal ? (
+    <div
+      data-testid="quotation-deal-strip"
+      className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 text-sm"
+    >
+      <span className="font-bold text-text-muted">งาน</span>
+      <code className="font-mono text-sm text-text">{stripDeal.code ?? `#${stripDealId}`}</code>
+      <span aria-hidden="true" className="text-text-muted">·</span>
+      <span className="min-w-0 max-w-full truncate font-bold text-text" title={stripDeal.customerName ?? undefined}>
+        {stripDeal.customerName ?? '-'}
+      </span>
+      {stripStage ? <StatusBadge tone={stripStage.tone}>{stripStage.label}</StatusBadge> : null}
+      {canOpenStripDeal ? (
+        <Link
+          to={`/tickets/${stripDealId}`}
+          className="inline-flex min-h-[38px] items-center gap-1 rounded-md font-bold text-primary no-underline hover:text-primary-hover mobile:min-h-[44px]"
+        >
+          เปิดงาน
+          <Icon name="chevronRight" size={14} />
+        </Link>
+      ) : null}
+    </div>
+  ) : null;
+  const chainCard = chainView.mode === 'chain' ? (
+    <QuotationDocumentChain
+      quotation={quotation}
+      chain={chainQuery.data}
+      onConfirmOrder={() => setPromoteConfirmOpen(true)}
+      onUndoConfirm={() => { setUndoConfirmationId(chainQuery.data?.order?.confirmationEventId ?? null); setUndoOpen(true); }}
+      confirmBusy={promoteMutation.isPending}
+      showToast={showToast}
+    />
+  ) : chainView.mode === 'notice' ? (
+    <QuotationChainNotice view={chainView} />
+  ) : null;
+  const notices = (
+    <>
       {wasRejected ? (
         <div className="rounded-md border border-danger-border bg-danger/10 p-4 text-sm text-danger">
           <strong className="block">ไม่อนุมัติ — ส่งกลับเป็นร่าง</strong>
@@ -2543,8 +2650,49 @@ export function QuotationEditorPage({ user, showToast }) {
           <p className="m-0 mt-1 text-text-muted">แบบฟอร์มด้านล่างเป็นใบเสนอราคาเปล่า กรอกใหม่ได้ตามปกติ</p>
         </div>
       ) : null}
+    </>
+  );
 
-      {!isEditable && quotation ? (
+  return (
+    <PageStack>
+      <PageHeader
+        title={quotation ? `ใบเสนอราคา ${quotation.number}` : 'สร้างใบเสนอราคา'}
+        titleAside={railLayout ? null : copyButton}
+        subtitle={customerName
+          ? `${customerName}${projectName ? ` · ${projectName}` : ''}`
+          : 'เริ่มจากเลือกงานด้านล่าง หรือสร้างงานใหม่'}
+        context={railLayout ? null : headerContext}
+        actions={railLayout ? null : headerActions}
+      />
+
+      {railLayout ? null : (
+        <>
+          {dealStrip}
+          {chainCard}
+          {notices}
+        </>
+      )}
+
+      {railLayout ? (
+        <div className="grid grid-cols-[minmax(0,1fr)_340px] items-start gap-[18px]">
+          <div className="grid min-w-0 grid-cols-1 content-start gap-[18px]">
+            {notices}
+            <QuotationDocumentView quotation={quotation} />
+          </div>
+          <aside className="grid min-w-0 grid-cols-1 content-start gap-[18px]">
+            <Panel title="สถานะ">
+              <div className="flex flex-wrap gap-2">{headerContext}</div>
+              <div className="mt-4 grid gap-2.5 [&_a]:justify-center [&_button]:w-full [&_button]:justify-center">
+                {headerActions}
+                {copyButton}
+              </div>
+            </Panel>
+            {dealStrip ? <div className="rounded-md border border-border bg-surface p-4">{dealStrip}</div> : null}
+            <QuotationAttachmentsPanel user={user} quotation={quotation} />
+            {chainCard}
+          </aside>
+        </div>
+      ) : !isEditable && quotation ? (
         <QuotationDocumentView quotation={quotation} />
       ) : !isEditable && !quotation ? (
         // A new-quotation visit from someone canCreateDealQuotation refuses (a read-only import/account
@@ -2558,7 +2706,9 @@ export function QuotationEditorPage({ user, showToast }) {
           </p>
         </Panel>
       ) : (
-        <>
+        // `contents` below 1041px: the panels stay direct children of PageStack there.
+        <div className="contents min-[1041px]:grid min-[1041px]:grid-cols-[minmax(0,1fr)_340px] min-[1041px]:items-start min-[1041px]:gap-[18px]">
+          <div className="contents min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:grid-cols-1 min-[1041px]:gap-[18px]">
           {/* "ข้อมูลที่ยังไม่ครบ": first in the form so it is read before ส่งขออนุมัติ (in the header).
               Hidden on a pristine /quotations/new (see showValidationSummary); shown at once on an
               existing draft. */}
@@ -2956,7 +3106,12 @@ export function QuotationEditorPage({ user, showToast }) {
                         ยังไม่มีรายการในตำแหน่งนี้ — ตำแหน่งที่ไม่มีรายการจะไม่ถูกบันทึกและไม่ปรากฏในเอกสาร
                       </p>
                     ) : (
-                      <ul className="m-0 grid list-none gap-3 pl-0">
+                      <>
+                      <div aria-hidden="true" className="hidden justify-between border-b border-border pl-3.5 pr-6 text-2xs font-extrabold text-text-muted min-[1041px]:-mb-3 min-[1041px]:flex min-[1041px]:pb-1.5">
+                        <span>รายการ</span>
+                        <span>จำนวนเงิน</span>
+                      </div>
+                      <ul className="m-0 grid list-none gap-3 pl-0 min-[1041px]:gap-0">
                         {groupItems.map((item) => {
                           // The FLAT index — what "รายการที่ N" in the validation summary counts, and the order the document prints —
                           // never the index within the group.
@@ -2988,6 +3143,7 @@ export function QuotationEditorPage({ user, showToast }) {
                               documentLanguage={docSettings.documentLanguage}
                               currency={currency}
                               key={item.clientId}
+                              tableRow
                               item={item}
                               index={index}
                               groupId={group.groupId}
@@ -3008,6 +3164,7 @@ export function QuotationEditorPage({ user, showToast }) {
                           );
                         })}
                       </ul>
+                      </>
                     )}
 
                     {/* ── Add actions, at the END of the rows they append to ──
@@ -3124,105 +3281,7 @@ export function QuotationEditorPage({ user, showToast }) {
               >
                 <ThaiDateInput id="offerDate" value={terms.offerDate} onChange={(e) => { setTerms((t) => ({ ...t, offerDate: e.target.value })); setDirty(true); }} />
               </FormField>
-              {/* "ไม่รับมัดจำ": 0% is not a percentage a rep types (the custom input rejects it; see
-                  depositZeroError), so a document with no deposit ticks this box. Ticking swaps out
-                  BOTH the % chips/custom input AND the ส่วนที่เหลือ controls (a remainder is
-                  meaningless with no deposit) for the fixed เงื่อนไขการชำระเงิน select. Label/htmlFor
-                  swap with it, so the one FormField names whichever control it currently shows. */}
-              <FormField
-                label={terms.noDeposit ? 'เงื่อนไขการชำระเงิน' : 'มัดจำ %'}
-                htmlFor={terms.noDeposit ? 'fullPaymentTerm' : 'depositPercent'}
-                error={terms.noDeposit ? undefined : depositZeroError}
-              >
-                <label
-                  htmlFor="noDeposit"
-                  className="mb-2 flex min-h-[38px] w-fit cursor-pointer items-center gap-2 rounded-md px-1 py-1 mobile:min-h-[44px] mobile:py-2"
-                >
-                  <input
-                    id="noDeposit"
-                    type="checkbox"
-                    className="h-4 w-4 shrink-0"
-                    checked={terms.noDeposit}
-                    onChange={(e) => {
-                      const noDeposit = e.target.checked;
-                      // Unticking clears fullPaymentTerm (meaningless again, and it would resurface
-                      // stale on re-tick); ticking leaves depositPercent/remainderMode/creditDays on
-                      // screen, since #buildUpsertPayload is what forces them to 0/null on save and
-                      // re-unticking mid-edit should show the last typed values, not blanks.
-                      setTerms((t) => ({ ...t, noDeposit, fullPaymentTerm: noDeposit ? t.fullPaymentTerm : '' }));
-                      setDirty(true);
-                    }}
-                  />
-                  <span className="text-xs font-bold">ไม่รับมัดจำ</span>
-                </label>
-                {terms.noDeposit ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      id="fullPaymentTerm"
-                      className="w-full"
-                      value={terms.fullPaymentTerm}
-                      onChange={(e) => {
-                        const fullPaymentTerm = e.target.value;
-                        setTerms((t) => ({ ...t, fullPaymentTerm }));
-                        setDirty(true);
-                        // Phone reps: land straight in the days box once it has rendered.
-                        if (fullPaymentTerm === 'CREDIT') setTimeout(() => document.getElementById('creditDays')?.focus(), 0);
-                      }}
-                    >
-                      <option value="">- เลือกเงื่อนไข -</option>
-                      {FULL_PAYMENT_TERM_OPTIONS.map((opt) => (
-                        <option key={opt.code} value={opt.code}>{opt.label}</option>
-                      ))}
-                    </select>
-                    {terms.fullPaymentTerm === 'CREDIT' ? (
-                      <span className="inline-flex items-center gap-1.5 text-xs text-text-muted">
-                        เครดิต
-                        <input
-                          id="creditDays"
-                          aria-label="เครดิต (จำนวนวัน)"
-                          type="number"
-                          inputMode="numeric"
-                          className="w-16 min-h-[38px] mobile:min-h-[44px]"
-                          value={terms.creditDays}
-                          onChange={(e) => { setTerms((t) => ({ ...t, creditDays: e.target.value })); setDirty(true); }}
-                        />
-                        วัน
-                      </span>
-                    ) : null}
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {DEPOSIT_PERCENT_PRESETS.map((pct) => (
-                      <button
-                        key={pct}
-                        type="button"
-                        aria-pressed={!terms.depositPercentCustom && Number(terms.depositPercent) === pct}
-                        className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${!terms.depositPercentCustom && Number(terms.depositPercent) === pct ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
-                        onClick={() => { setTerms((t) => ({ ...t, depositPercent: pct, depositPercentCustom: false })); setDirty(true); }}
-                      >
-                        {pct}%
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      aria-pressed={terms.depositPercentCustom}
-                      className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${terms.depositPercentCustom ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
-                      onClick={() => { setTerms((t) => ({ ...t, depositPercentCustom: true })); setDirty(true); }}
-                    >
-                      อื่นๆ
-                    </button>
-                    {terms.depositPercentCustom ? (
-                      <input
-                        id="depositPercent"
-                        type="number"
-                        className="w-20"
-                        value={terms.depositPercent}
-                        onChange={(e) => { setTerms((t) => ({ ...t, depositPercent: e.target.value })); setDirty(true); }}
-                      />
-                    ) : null}
-                  </div>
-                )}
-              </FormField>
+              {isDesktop ? null : depositField}
               {/* No `htmlFor`: ส่วนที่เหลือ is a SET of toggle buttons, not one control (an id on it
                   would belong to the เครดิต day-count input, which exists only while CREDIT is
                   selected). `role="group"` + aria-label carries the one name; the day input carries
@@ -3361,12 +3420,15 @@ export function QuotationEditorPage({ user, showToast }) {
             onPendingChange={setPendingAttachments}
             busy={!quotation && saving}
           />
+          </div>
 
+          {/* <main> is the scroll box (the top bar sits outside it), so top-0 is enough. */}
+          <div className="contents min-[1041px]:sticky min-[1041px]:top-0 min-[1041px]:grid min-[1041px]:min-w-0 min-[1041px]:grid-cols-1 min-[1041px]:gap-[18px]">
           <Panel title="ยอดรวม">
             {/* An English document prints Grand Total (USD) and NO VAT row, so the editor shows no
                 VAT line either (a "0.00" one would imply a rate the English form lacks). */}
             {quotation && !dirty ? (
-              <div className="flex flex-col items-end gap-1">
+              <div className={TOTALS_CLASS}>
                 <span className="text-sm text-text-muted">รวมเป็นเงิน{isEnglish ? ' (USD)' : ''} <span className="tabular-nums text-text">{formatQuotationMoney(quotation.subtotalAmount, currency)}</span></span>
                 {!isEnglish ? (
                   <span className="text-sm text-text-muted">ภาษีมูลค่าเพิ่ม 7% <span className="tabular-nums text-text">{formatQuotationMoney(quotation.vatAmount, currency)}</span></span>
@@ -3378,7 +3440,7 @@ export function QuotationEditorPage({ user, showToast }) {
               // Computed client-side from `items` (not a bare "ยังไม่บันทึก") so sales gets a live
               // total while typing, labelled an estimate since the authoritative rounding is
               // server-side (WastageCalculator).
-              <div className="flex flex-col items-end gap-1">
+              <div className={TOTALS_CLASS}>
                 <p className="m-0 text-xs font-bold text-warning">ยอดโดยประมาณ (ยังไม่บันทึก)</p>
                 <span className="text-sm text-text-muted">รวมเป็นเงิน{isEnglish ? ' (USD)' : ''} <span className="tabular-nums text-text">{formatQuotationMoney(provisionalSubtotal, currency)}</span></span>
                 {!isEnglish ? (
@@ -3394,6 +3456,7 @@ export function QuotationEditorPage({ user, showToast }) {
                 ) : null}
               </div>
             )}
+            {isDesktop ? <div className="mt-4 border-t border-border-subtle pt-4">{depositField}</div> : null}
             {saveError ? (
               <p role="alert" className="m-0 mt-3 rounded-md border border-danger-border bg-danger/10 p-3 text-xs text-danger">
                 บันทึกไม่สำเร็จ: {saveError}
@@ -3411,7 +3474,8 @@ export function QuotationEditorPage({ user, showToast }) {
           {isEditable ? (
             // `justify-stretch` governs the CROSS axis, not a flex main-axis item's own size, so on
             // mobile:flex-row the button stayed small and left-aligned; it needs `mobile:w-full`.
-            <div className="flex justify-end rounded-md border border-border-muted bg-surface p-4">
+            <div className="flex justify-end rounded-md border border-border-muted bg-surface p-4 min-[1041px]:flex-col min-[1041px]:gap-2.5">
+              {railActions ? submitButton : null}
               <Button
                 variant="secondary"
                 className="mobile:w-full"
@@ -3423,15 +3487,17 @@ export function QuotationEditorPage({ user, showToast }) {
               >
                 บันทึกร่าง
               </Button>
+              {railActions ? cancelButton : null}
             </div>
           ) : null}
-        </>
+          </div>
+        </div>
       )}
 
       {/* The read-only details end with เอกสารแนบ (the header link jumps to it). Outside the
           details' panels on purpose: they reproduce the printed form and these files are never
           printed. The edit form draws it above ยอดรวม instead. Nothing for import and account. */}
-      {quotation && !isEditable ? <QuotationAttachmentsPanel user={user} quotation={quotation} /> : null}
+      {quotation && !isEditable && !railLayout ? <QuotationAttachmentsPanel user={user} quotation={quotation} /> : null}
 
       {submitConfirmOpen ? (
         <Modal

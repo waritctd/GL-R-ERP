@@ -119,7 +119,8 @@ export function QuotationDocumentView({ quotation }) {
     // A label-only phone ("โทร.") prints nothing, so it earns no block either; the raw value is shown.
     .filter(([label, value]) => (label === 'Phone' ? stripPhoneLabel(value) : value?.trim()));
   return (
-    <div className="grid gap-[18px]">
+    // Desktop: the four panels read as one sheet of paper, split by rules instead of gaps.
+    <div className="grid gap-[18px] min-[1041px]:gap-0 min-[1041px]:rounded-md min-[1041px]:border min-[1041px]:border-border min-[1041px]:bg-surface min-[1041px]:[&>section]:border-0 min-[1041px]:[&>section+section]:border-t">
       <Panel title="ข้อมูลลูกค้า">
         <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1 text-sm">
           <div>
