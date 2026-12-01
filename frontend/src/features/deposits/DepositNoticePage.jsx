@@ -71,6 +71,22 @@ function isBlankRow(item) {
   return !String(item.description ?? '').trim() && !(lineNet(item) * (Number(item.qty) || 0));
 }
 
+/**
+ * DepositNoticeRepository#depositAmounts in exact integer satang (BigDecimal HALF_UP on the server): the percent of the
+ * VAT-inclusive total, VAT backed out, the deposit what is left. Floats would miss a half-satang boundary
+ * (50% of 20.15 = 10.075 must show 10.08, as stored).
+ */
+export function depositAmounts(subtotal, depositPercent, vatPercent) {
+  const divHalfUp = (n, d) => (2n * n + d) / (2n * d);
+  const sub = BigInt(Math.round(subtotal * 100));
+  const vatBp = BigInt(Math.round(vatPercent * 10000));
+  const pctMicro = BigInt(Math.round(depositPercent * 1e6));
+  const gross = sub + divHalfUp(sub * vatBp, 10000n);
+  const total = divHalfUp(gross * pctMicro, 1000000n);
+  const vat = divHalfUp(total * vatBp, 10000n + vatBp);
+  return { deposit: Number(total - vat) / 100, vat: Number(vat) / 100, total: Number(total) / 100 };
+}
+
 // The one wording for "this notice's subtotal is not its quotation's", on the page and in every issue confirm.
 export function quotationDiffersText(quotation, noticeSubtotal) {
   return `ใบเสนอราคา ${quotation.number} มูลค่า ${money(quotation.subtotalAmount)} — ใบแจ้งนี้ ${money(noticeSubtotal)}`;
@@ -692,8 +708,9 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
   // the served document's own vatPercent always wins once one exists — only before that (no `doc` yet) does this
   // fall back to FALLBACK_VAT_PERCENT above.
   const vatPercent = Number(doc?.vatPercent ?? FALLBACK_VAT_PERCENT);
-  const liveTotal = round2(round2(subtotal + round2(subtotal * vatPercent)) * (Number(form.depositPercent) || 0));
-  const liveVat = round2((liveTotal * vatPercent) / (1 + vatPercent));
+  const live = depositAmounts(subtotal, Number(form.depositPercent) || 0, vatPercent);
+  const liveTotal = live.total;
+  const liveVat = live.vat;
 
   if (loading) return <DepositNoticeSkeleton />;
 
@@ -707,7 +724,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
   const stored = locked && doc?.totalPayable != null;
   const total = stored ? Number(doc.totalPayable) : liveTotal;
   const vat = stored ? Number(doc.vatAmount) : liveVat;
-  const deposit = stored ? Number(doc.depositAmount) : round2(liveTotal - liveVat);
+  const deposit = stored ? Number(doc.depositAmount) : live.deposit;
   const referencedQuotation = resolveNoticeQuotation(dealQuotationsQuery.data, form.reference);
   const noticePercent = Math.round(Number(form.depositPercent) * 100);
   // A quotation with no % stored means the 30% default (as everywhere else).

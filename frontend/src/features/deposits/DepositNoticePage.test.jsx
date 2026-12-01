@@ -2,7 +2,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DepositNoticePage } from './DepositNoticePage.jsx';
+import { DepositNoticePage, depositAmounts } from './DepositNoticePage.jsx';
 import { api } from '../../api/index.js';
 
 globalThis.React = React;
@@ -55,6 +55,14 @@ function summaryLine(label) {
   const panel = document.getElementById('doc-summary-panel');
   return within(panel).getByText(label).textContent;
 }
+
+// The preview rounds like the server's BigDecimal HALF_UP: 50% of 20.15 is 10.075, so 10.08 (a float gives 10.07).
+describe('depositAmounts', () => {
+  it('rounds a half satang up, and deposit + VAT is the total', () => {
+    expect(depositAmounts(18.83, 0.5, 0.07)).toEqual({ deposit: 9.42, vat: 0.66, total: 10.08 });
+    expect(depositAmounts(84112.15, 0.5, 0.07)).toEqual({ deposit: 42056.07, vat: 2943.93, total: 45000 });
+  });
+});
 
 describe('DepositNoticePage', () => {
   beforeEach(() => {

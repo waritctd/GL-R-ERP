@@ -18435,7 +18435,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (payload.addresseeCustomerId != null && !mockCustomers.some((c) => c.id === Number(payload.addresseeCustomerId))) {
         fail('ไม่พบลูกค้าที่เลือก', 400);
       }
-      applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
       // DepositNoticeService#update re-point: a reference naming another quotation of this deal brings that
       // quotation's lines, % and customer (never the reference alone); one it cannot bill from is refused.
       const repointTo = payload.reference && payload.reference !== doc.reference
@@ -18446,6 +18445,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         if (billable.depositBlockedReason) fail(billable.depositBlockedReason, 409);
         const repointItems = mockDepositNoticeItemsFromDealQuotation(repointTo);
         if (!repointItems.length) fail(`ใบเสนอราคา ${repointTo.number} ไม่มีรายการสินค้า จึงเปลี่ยนมาอ้างอิงไม่ได้`, 409);
+        applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
         Object.assign(doc, {
           // a re-point is a new buyer's document: เรียน starts from that quotation's customer, this save's choice on top
           addresseeCustomerId: null,
@@ -18468,6 +18468,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           && mockDealQuotations.some((q) => q.ticketId === doc.ticketId && q.number === doc.reference)) {
         fail('เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของงานนี้', 409);
       }
+      // only after every refusal above: a refused save changes nothing, the preparer included
+      applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
       Object.assign(doc, {
         customerName:    payload.customerName    ?? doc.customerName,
         customerTaxId:   payload.customerTaxId   ?? doc.customerTaxId,
