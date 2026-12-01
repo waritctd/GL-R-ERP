@@ -215,6 +215,8 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
             t, Integer.class)).isEqualTo(1);
         assertThatThrownBy(() -> ticketService.editDepositAmount(ticketId, salesActor, noticeTotal))
             .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> ticketService.editDepositAmount(ticketId, accountActor, new BigDecimal("0.001")))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
         ticketService.editDepositAmount(ticketId, accountActor, new BigDecimal("150"));
         assertThat(jdbc.queryForObject(row, t, String.class)).isEqualTo("RECEIVED|100.00");
         jdbc.update("""

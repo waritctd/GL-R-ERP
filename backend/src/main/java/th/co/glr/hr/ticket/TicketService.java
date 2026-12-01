@@ -1360,12 +1360,13 @@ public class TicketService {
         TicketDto ticket = requireTicket(ticketId);
         TicketSummaryDto s = ticket.summary();
         requireActive(s);
-        if (newAmount == null || newAmount.signum() <= 0) {
+        // Checked after rounding: 0.001 rounds to 0.00, which the receipt's amount > 0 check would refuse with a 500.
+        BigDecimal amount = newAmount == null ? null : newAmount.setScale(2, java.math.RoundingMode.HALF_UP);
+        if (amount == null || amount.signum() <= 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดที่รับจริงต้องมากกว่า 0");
         }
         var receipt = tickets.editableDepositReceipt(ticketId).orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
             "แก้ยอดรับมัดจำไม่ได้แล้ว: ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว หรือยังไม่ได้ยืนยันรับมัดจำ"));
-        BigDecimal amount = newAmount.setScale(2, java.math.RoundingMode.HALF_UP);
         BigDecimal delta = amount.subtract(receipt.amount());
         if (delta.signum() == 0) {
             return new DepositAmountEdit(receipt.receiptId(), receipt.amount(), amount);
