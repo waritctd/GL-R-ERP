@@ -77,6 +77,8 @@ function isBlankRow(item) {
  * (50% of 20.15 = 10.075 must show 10.08, as stored).
  */
 export function depositAmounts(subtotal, depositPercent, vatPercent) {
+  // null for an amount that is not a number (a mistyped quantity or price can overflow to Infinity): BigInt would throw
+  if (![subtotal * 100, depositPercent * 1e6, vatPercent * 10000].every(Number.isFinite)) return null;
   const divHalfUp = (n, d) => (2n * n + d) / (2n * d);
   const sub = BigInt(Math.round(subtotal * 100));
   const vatBp = BigInt(Math.round(vatPercent * 10000));
@@ -709,8 +711,8 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
   // fall back to FALLBACK_VAT_PERCENT above.
   const vatPercent = Number(doc?.vatPercent ?? FALLBACK_VAT_PERCENT);
   const live = depositAmounts(subtotal, Number(form.depositPercent) || 0, vatPercent);
-  const liveTotal = live.total;
-  const liveVat = live.vat;
+  const liveTotal = live?.total ?? 0;
+  const liveVat = live?.vat ?? 0;
 
   if (loading) return <DepositNoticeSkeleton />;
 
@@ -724,7 +726,8 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
   const stored = locked && doc?.totalPayable != null;
   const total = stored ? Number(doc.totalPayable) : liveTotal;
   const vat = stored ? Number(doc.vatAmount) : liveVat;
-  const deposit = stored ? Number(doc.depositAmount) : live.deposit;
+  const deposit = stored ? Number(doc.depositAmount) : live?.deposit ?? 0;
+  const amountInvalid = !stored && live == null;
   const referencedQuotation = resolveNoticeQuotation(dealQuotationsQuery.data, form.reference);
   const noticePercent = Math.round(Number(form.depositPercent) * 100);
   // A quotation with no % stored means the 30% default (as everywhere else).
@@ -1127,6 +1130,11 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
               <span className="text-sm text-text-muted">ขอรับเงินมัดจำ {noticePercent}% <span className="tabular-nums text-text">฿{money(deposit)}</span></span>
               <span className="text-sm text-text-muted">ภาษีมูลค่าเพิ่ม {formatVatPercent(vatPercent)}% (คิดจากมัดจำ) <span className="tabular-nums text-text">฿{money(vat)}</span></span>
               <span className="text-lg font-extrabold">รวมเป็นเงินที่ต้องชำระ <span className="tabular-nums">฿{money(total)}</span></span>
+              {amountInvalid ? (
+                <span role="alert" className="text-sm font-bold text-danger" data-testid="deposit-amount-invalid">
+                  ยอดเงินไม่ถูกต้อง กรุณาตรวจสอบจำนวนและราคาของรายการ
+                </span>
+              ) : null}
               {fieldErrors.total ? (
                 <p id={fieldErrorId('doc-summary-panel')} role="alert" className="m-0 text-xs font-bold text-danger">
                   {fieldErrors.total}
