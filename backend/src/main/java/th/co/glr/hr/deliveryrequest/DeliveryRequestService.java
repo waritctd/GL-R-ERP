@@ -1036,13 +1036,16 @@ public class DeliveryRequestService {
      * Other rounds being open does not matter.
      */
     private record VoidCtx(boolean scope, DeliveryRequestRepository.Row latest, Set<Long> delivered, Long newestReceiptId,
-                           Instant newestReceiptAt, Set<Long> settled, boolean paidInFull) {
-        static final VoidCtx NONE = new VoidCtx(false, null, Set.of(), null, null, Set.of(), false);
+                           Instant newestReceiptAt, Set<Long> settled, boolean paidInFull, boolean active) {
+        static final VoidCtx NONE = new VoidCtx(false, null, Set.of(), null, null, Set.of(), false, false);
 
         /** null when the round may be voided, else the Thai reason it cannot. */
         String blocked(DeliveryRequestRepository.Row r) {
             if (!DeliveryRequestDtos.INVOICED.equals(r.status())) {
                 return "รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว";
+            }
+            if (!active) {
+                return "งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้";
             }
             if (delivered.contains(r.id())) {
                 return "บันทึกการส่งของของรอบนี้แล้ว ยกเลิกใบกำกับไม่ได้";
@@ -1076,7 +1079,8 @@ public class DeliveryRequestService {
         Long newestId = newest == null ? null : ((Number) newest.get("receipt_id")).longValue();
         Instant newestAt = newest == null ? null : ((java.sql.Timestamp) newest.get("created_at")).toInstant();
         return new VoidCtx(true, rounds.latestConfirmed(ticketId).orElse(null), rounds.deliveredRoundIds(ticketId),
-            newestId, newestAt, rounds.receiptsSettledByImportRows(ticketId), paidInFull);
+            newestId, newestAt, rounds.receiptsSettledByImportRows(ticketId), paidInFull,
+            DealLifecycle.ACTIVE.equals(ts.lifecycle()));
     }
 
     /** The buyer's name for a bell: the quotation's party customer, else the deal's (owner rule #65). */

@@ -170,7 +170,9 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
     },
   });
 
-  const problem = !file ? 'แนบไฟล์ใบกำกับภาษีก่อน' : invoiceFormProblem({ number, date, total });
+  // A confirm during a proof upload would unmount this step and swallow the upload's error.
+  const problem = proofBusy ? 'กำลังอัปโหลดหลักฐานการรับเงิน รอสักครู่'
+    : !file ? 'แนบไฟล์ใบกำกับภาษีก่อน' : invoiceFormProblem({ number, date, total });
   const fieldClass = 'min-h-12 w-full rounded-md border border-border-input bg-surface px-3 text-base';
 
   return (

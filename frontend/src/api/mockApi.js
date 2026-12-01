@@ -4134,6 +4134,19 @@ const MOCK_ROUND_MIME_BY_EXT = {
 const MOCK_ROUND_MAX_FILES = 30;
 const MOCK_ROUND_TYPES_MESSAGE = 'รองรับเฉพาะไฟล์ PDF, รูปภาพ (JPG, PNG, GIF, WEBP, HEIC) หรือ Excel (XLS, XLSX)';
 
+// DeliveryRequestService#allowedMime: the extension must be allowed; a blank / octet-stream declared type is decided by
+// the extension (canonical MIME returned), any other declared type must itself be allowed.
+function mockRoundAllowedMime(file) {
+  const name = file?.name ?? 'file.pdf';
+  const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+  const byExt = MOCK_ROUND_MIME_BY_EXT[ext];
+  if (!byExt) fail(MOCK_ROUND_TYPES_MESSAGE, 400);
+  const declared = String(file?.type ?? '').toLowerCase().trim();
+  if (declared === '' || declared === 'application/octet-stream') return byExt;
+  if (!Object.values(MOCK_ROUND_MIME_BY_EXT).includes(declared)) fail(MOCK_ROUND_TYPES_MESSAGE, 400);
+  return declared;
+}
+
 // The invoice issuer is a per-person grant on ANY role (DeliveryRequestService#requireIssuer).
 // The import role stays price-free: the grant gives it nothing (DeliveryRequestService#holdsGrant, NOT_IMPORT_DIVISION).
 const MOCK_IMPORT_CANNOT_ISSUE = 'บทบาทนำเข้าไม่สามารถออกใบกำกับได้';
@@ -4557,6 +4570,7 @@ const mockMayVoidHere = (user, ticket) => mockIsIssuer(user) || (user.role === '
 // it is the order's most recently CONFIRMED invoice; no receipt was recorded after it; no Express row is settled against
 // its receipt; no delivery is recorded against the round.
 function mockVoidBlock(round) {
+  if ((findTicketRaw(round.ticketId).lifecycle ?? 'ACTIVE') !== 'ACTIVE') return 'งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้';
   if ((db.deliveryRecords ?? []).some((r) => r.deliveryRequestId === round.id)
     || (round.lines.length && !mockRoundHasRemaining(round))) return 'บันทึกการส่งของของรอบนี้แล้ว ยกเลิกใบกำกับไม่ได้';
   const invoiced = mockDeliveryRequests.filter((r) => r.ticketId === round.ticketId && r.status === 'INVOICED');
@@ -17856,12 +17870,16 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockRoundOf(rid);
       if (!['FORWARDED', 'INVOICED'].includes(round.status)) fail('รอบนี้ไม่ได้รอออกใบกำกับหรือออกใบกำกับแล้ว', 409);
       const ticket = findTicketRaw(round.ticketId);
+      // Every refusal comes before the delete, so a rejected replacement keeps the old proof.
+      if (!file) fail('กรุณาแนบไฟล์', 400);
+      const mimeType = mockRoundAllowedMime(file);
+      if (file.size > 10 * 1024 * 1024) fail('ไฟล์มีขนาดใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ 10 MB)', 400);
       for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
         if (mockAttachments[i].deliveryRequestId === round.id && mockAttachments[i].attachType === 'PAYMENT_PROOF') mockAttachments.splice(i, 1);
       }
       mockAttachments.push({
-        id: mockAttachSeq++, ticketId: ticket.id, quotationId: null, fileName: file?.name ?? 'proof.pdf', attachType: 'PAYMENT_PROOF',
-        mimeType: file?.type || 'application/pdf', fileSize: file?.size ?? 0, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
+        id: mockAttachSeq++, ticketId: ticket.id, quotationId: null, fileName: file.name, attachType: 'PAYMENT_PROOF',
+        mimeType, fileSize: file.size, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
         deliveryRequestId: round.id, uploaderSide: 'ISSUER',
       });
       return delay({ round: mockRoundDto(round, ticket, user) });
@@ -17937,21 +17955,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const proof = round.status === 'INVOICED';
       if (!proof && !(warehouse ? ['SENT', 'FORWARDED'] : MOCK_ROUND_OPEN).includes(round.status)) fail('รอบนี้ปิดแล้ว แนบไฟล์เพิ่มไม่ได้', 409);
       const name = file?.name ?? 'file.pdf';
-      const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
-      // DeliveryRequestService#allowedMime: the extension must be allowed; a blank / octet-stream declared type is decided by
-      // the extension (canonical MIME stored), any other declared type must itself be allowed.
-      const byExt = MOCK_ROUND_MIME_BY_EXT[ext];
-      if (!byExt) fail(MOCK_ROUND_TYPES_MESSAGE, 400);
-      const declared = String(file?.type ?? '').toLowerCase().trim();
-      const blankType = declared === '' || declared === 'application/octet-stream';
-      if (!blankType && !Object.values(MOCK_ROUND_MIME_BY_EXT).includes(declared)) fail(MOCK_ROUND_TYPES_MESSAGE, 400);
+      const mimeType = mockRoundAllowedMime(file);
       if (mockAttachments.filter((a) => a.deliveryRequestId === round.id && a.attachType !== 'SYSTEM_DOC').length >= MOCK_ROUND_MAX_FILES) {
         fail(`แนบไฟล์ได้ไม่เกิน ${MOCK_ROUND_MAX_FILES} ไฟล์ต่อรอบ`, 400);
       }
       if ((file?.size ?? 0) > 10 * 1024 * 1024) fail('ไฟล์มีขนาดใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ 10 MB)', 400);
       mockAttachments.push({
         id: mockAttachSeq++, ticketId: ticket.id, quotationId: null, fileName: name, attachType: proof ? 'DELIVERY_PROOF' : 'OTHER',
-        mimeType: blankType ? byExt : declared, fileSize: file?.size ?? 0, uploadedBy: user.id,
+        mimeType, fileSize: file?.size ?? 0, uploadedBy: user.id,
         uploadedAt: new Date().toISOString(), deliveryRequestId: round.id, uploaderSide: warehouse ? 'WAREHOUSE' : 'SALES',
       });
       return delay({ round: mockRoundDto(round, ticket, user) });

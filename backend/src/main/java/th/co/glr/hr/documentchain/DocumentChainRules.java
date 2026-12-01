@@ -128,7 +128,7 @@ public final class DocumentChainRules {
         if (!active(f)) return DEAL_NOT_ACTIVE;
         if (!quotationIssued) return ORDER_NOT_CONFIRMED;
         // Request #79: an in-stock deal needs no reserve-stock step first; imported deals still wait for the goods.
-        boolean ready = f.soldFromStock()
+        boolean ready = (f.soldFromStock() && orderConfirmed(f))
             || (f.fulfillmentStatus() != null && REMAINING_INVOICE_READY_FULFILMENT.contains(f.fulfillmentStatus()));
         return ready ? null : GOODS_NOT_READY;
     }

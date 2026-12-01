@@ -13,7 +13,8 @@ describe('isRemainingInvoiceReady', () => {
 
   it('request 79: an in-stock chain opens it with nothing reserved; no chain or an imported deal stays shut', () => {
     const deal = { status: 'quotation_issued', fulfillmentStatus: null };
-    expect(isRemainingInvoiceReady(deal, { remaining: { soldFromStock: true } })).toBe(true);
+    expect(isRemainingInvoiceReady(deal, { order: { confirmed: true }, remaining: { soldFromStock: true } })).toBe(true);
+    expect(isRemainingInvoiceReady(deal, { order: { confirmed: false }, remaining: { soldFromStock: true } })).toBe(false);
     expect(isRemainingInvoiceReady(deal, { remaining: { soldFromStock: false } })).toBe(false);
     expect(isRemainingInvoiceReady(deal)).toBe(false);
     expect(isRemainingInvoiceReady({ status: 'draft' }, { remaining: { soldFromStock: true } })).toBe(false);

@@ -291,6 +291,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(tickets.payableAmount(ticketId).subtract(tickets.sumPaid(ticketId))).isEqualByComparingTo("0.00");
         assertThat(tickets.hasInvoiceAttachment(ticketId)).isTrue();
         assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_CONFIRMED");
+        // Neither list offers a void the write path refuses on a deal that is not active.
+        assertThat(rounds.issuedInvoices(issuer).get(0).canVoid()).isTrue();
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'ON_HOLD' WHERE ticket_id = :t", Map.of("t", ticketId));
+        assertThat(rounds.issuedInvoices(issuer).get(0).canVoid()).isFalse();
+        assertThat(rounds.list(ticketId, issuer).rounds().get(0).viewer().canVoid()).isFalse();
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'ACTIVE' WHERE ticket_id = :t", Map.of("t", ticketId));
         refusal(() -> rounds.confirmInvoice(rid, confirm, issuer), HttpStatus.CONFLICT);
         assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoice().total()).as("no money for the warehouse").isNull();
         assertThat(notices(warehouseEmployeeId, "TAX_INVOICE_CONFIRMED")).hasSize(1);

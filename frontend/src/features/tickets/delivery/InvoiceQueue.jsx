@@ -6,6 +6,7 @@ import { queryKeys } from '../../../api/queryKeys.js';
 import { Button } from '../../../components/common/Button.jsx';
 import { Icon } from '../../../components/common/Icon.jsx';
 import { Panel } from '../../../components/common/Layout.jsx';
+import { TabPanel, Tabs } from '../../../components/common/Tabs.jsx';
 import { formatMoney, formatThaiDate } from '../../../utils/format.js';
 import { paymentStateLabel, thaiDateTime } from './deliveryRound.js';
 import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
@@ -56,6 +57,8 @@ function IssuedInvoices() {
   );
 }
 
+const TABS = [{ id: 'queue', label: 'รอออกใบกำกับ' }, { id: 'issued', label: 'ออกแล้ว' }];
+
 /** The invoice issuer's panel on งานวันนี้ (shown only to grant holders): the rounds waiting for an invoice, always, even
  * when there are none, and a second tab with the invoices already issued. */
 export function InvoiceQueue() {
@@ -66,36 +69,34 @@ export function InvoiceQueue() {
     refetchOnMount: 'always',
   });
   const items = query.data ?? [];
-  const tabClass = (on) => `min-h-11 flex-1 rounded-md border px-3 text-sm font-bold ${on ? 'border-primary bg-primary-bg text-primary' : 'border-border bg-surface text-text-secondary'}`;
   return (
     <Panel title={query.isError ? 'รอคุณออกใบกำกับ' : `รอคุณออกใบกำกับ (${items.length})`}>
-      <div className="mb-3 flex gap-2" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'queue'} className={tabClass(tab === 'queue')} data-testid="issuer-tab-queue" onClick={() => setTab('queue')}>รอออกใบกำกับ</button>
-        <button type="button" role="tab" aria-selected={tab === 'issued'} className={tabClass(tab === 'issued')} data-testid="issuer-tab-issued" onClick={() => setTab('issued')}>ออกแล้ว</button>
-      </div>
-      {tab === 'issued' ? <IssuedInvoices /> : query.isError ? <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p> : items.length === 0 ? (
-        <p className="m-0 text-sm text-text-muted" data-testid="invoice-queue-empty">ไม่มีคำขอออกใบกำกับภาษีที่รอดำเนินการ</p>
-      ) : (
-        <ul className="m-0 grid list-none divide-y divide-border p-0" data-testid="invoice-queue">
-          {items.map((item) => (
-            <li key={item.roundId}>
-              <Link to={`/tickets/${item.ticketId}?view=issue`} className="flex min-h-[56px] items-center gap-3 py-2.5 text-text no-underline">
-                <span className="min-w-0 flex-1">
-                  <b className="block [overflow-wrap:anywhere]">{item.buyerName || item.projectName || item.displayCode}</b>
-                  <small className="block text-sm text-text-muted">
-                    {[item.displayCode, `รอบส่งที่ ${item.roundNo}`, item.ownerName ? `ฝ่ายขาย ${item.ownerName}` : null].filter(Boolean).join(' · ')}
-                  </small>
-                  <small className="block text-sm text-text-muted">
-                    <b className="text-text">{item.requestedDate ? `ต้องการให้ส่ง ${formatThaiDate(item.requestedDate)}` : 'ไม่ระบุวันส่ง'}</b>
-                    {item.forwardedAt ? ` · คลังส่งต่อ ${thaiDateTime(item.forwardedAt)}` : ''}
-                  </small>
-                </span>
-                <Icon name="chevronRight" size={18} />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Tabs items={TABS} value={tab} onChange={setTab} ariaLabel="ใบกำกับภาษี" idPrefix="issuer" onSurface tabClassName="min-h-11" />
+      <TabPanel id={tab} idPrefix="issuer" active>
+        {tab === 'issued' ? <IssuedInvoices /> : query.isError ? <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p> : items.length === 0 ? (
+          <p className="m-0 text-sm text-text-muted" data-testid="invoice-queue-empty">ไม่มีคำขอออกใบกำกับภาษีที่รอดำเนินการ</p>
+        ) : (
+          <ul className="m-0 grid list-none divide-y divide-border p-0" data-testid="invoice-queue">
+            {items.map((item) => (
+              <li key={item.roundId}>
+                <Link to={`/tickets/${item.ticketId}?view=issue`} className="flex min-h-[56px] items-center gap-3 py-2.5 text-text no-underline">
+                  <span className="min-w-0 flex-1">
+                    <b className="block [overflow-wrap:anywhere]">{item.buyerName || item.projectName || item.displayCode}</b>
+                    <small className="block text-sm text-text-muted">
+                      {[item.displayCode, `รอบส่งที่ ${item.roundNo}`, item.ownerName ? `ฝ่ายขาย ${item.ownerName}` : null].filter(Boolean).join(' · ')}
+                    </small>
+                    <small className="block text-sm text-text-muted">
+                      <b className="text-text">{item.requestedDate ? `ต้องการให้ส่ง ${formatThaiDate(item.requestedDate)}` : 'ไม่ระบุวันส่ง'}</b>
+                      {item.forwardedAt ? ` · คลังส่งต่อ ${thaiDateTime(item.forwardedAt)}` : ''}
+                    </small>
+                  </span>
+                  <Icon name="chevronRight" size={18} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </TabPanel>
     </Panel>
   );
 }

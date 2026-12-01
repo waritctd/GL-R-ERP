@@ -38,6 +38,12 @@
       "remainingState": "TO_CREATE", "remainingBlockedReason": "DEAL_NOT_ACTIVE"
     },
     {
+      "name": "request 79: in-stock deal whose order is not yet confirmed: the goods gate stays shut",
+      "facts": { "status": "quotation_issued", "lifecycle": "ACTIVE", "depositPolicy": "NOT_REQUIRED", "paymentStatus": null, "fulfillmentStatus": null, "soldFromStock": true },
+      "depositState": "NOT_REQUIRED", "depositBlockedReason": null,
+      "remainingState": "TO_CREATE", "remainingBlockedReason": "GOODS_NOT_READY"
+    },
+    {
       "name": "deposit notice drafted on a paused deal: issue requires an ACTIVE deal",
       "facts": { "status": "quotation_issued", "lifecycle": "ON_HOLD", "depositPolicy": "REQUIRED", "paymentStatus": "CUSTOMER_CONFIRMED", "fulfillmentStatus": null, "noticeDraft": true },
       "depositState": "DRAFT", "depositBlockedReason": "DEAL_NOT_ACTIVE",
