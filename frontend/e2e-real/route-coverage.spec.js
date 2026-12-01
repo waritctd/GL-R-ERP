@@ -54,6 +54,8 @@ const ROUTES = [
   '/price-import',
   '/ceo-settings',
   '/catalog',
+  '/notifications', // แจ้งเตือน — the phone tab bar's notifications page, every role (reads the bell's own list)
+  '/menu', // เมนู — the phone tab bar's full menu page, every role (built from the user's own nav items)
   '/whats-new', // มีอะไรใหม่ — release notice, every role (static content; no API call to render)
   '/whats-new/v2.0.0', // the same page pinned to one release: where the bell row and the email link land
 ];
