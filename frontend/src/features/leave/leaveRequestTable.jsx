@@ -5,6 +5,7 @@ import { hasPermission } from '../../app/permissions.js';
 import { Button } from '../../components/common/Button.jsx';
 import { DataTable, expandedRowRegionId } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
+import { Panel } from '../../components/common/Layout.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { downloadBlob } from '../../utils/download.js';
@@ -108,7 +109,7 @@ function DetailField({ label, value }) {
  * startTime/endTime, reviewedAt. An AUTO_REJECTED row's systemNote is called out FIRST, on its
  * own, so it cannot be buried behind reviewerNote.
  */
-export function renderLeaveRequestExpanded(request) {
+export function renderLeaveRequestExpanded(request, { gridClassName = 'grid-cols-2 sm:grid-cols-3' } = {}) {
   const isAutoRejected = request.status === 'AUTO_REJECTED' && request.systemNote;
   return (
     <div className="grid gap-3">
@@ -121,7 +122,7 @@ export function renderLeaveRequestExpanded(request) {
       {/* The FULL reason, first and full-width: the collapsed row's "เหตุผล / เอกสาร" cell is
           width-constrained and cuts long reasons, so the expanded row must show the complete text.
           Spans the full grid (`col-span-full`): a sentence needs the width. */}
-      <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
+      <div className={`grid ${gridClassName} gap-x-4 gap-y-2 text-sm`}>
         <div className="col-span-full min-w-0">
           <DetailField label="เหตุผล" value={request.reason} />
         </div>
@@ -305,33 +306,150 @@ function retryLeaveRequestHref(request) {
 
 const noSummaryPrefix = () => '';
 
-/**
- * The request table shared by the "ของฉัน" and team tabs: DataTable (loading skeleton / real rows /
- * pagination / error+retry) plus a StatePanel for the three zero-row cases: `filtered`
- * (non-default filters applied, offers a clear-filters action), `empty` (teaching copy, no data
- * at all yet), and `denied` (the request errored with a 403). `emptyState` is the tab's own
- * teaching copy; `viewer`/`summaryPrefix` are the only per-tab row differences.
- */
-export function LeaveRequestsSection({
-  requestsQuery, rows, hasCustomFilters, onClearFilters, expandedId, onToggleExpand, onCancel, user, showToast,
-  viewer, emptyState, summaryPrefix = noSummaryPrefix,
-}) {
-  const navigate = useNavigate();
-  // The medical-certificate download for the requester's OWN expanded row (the reviewer-side
-  // equivalent lives in ReviewQueueTab.jsx). Local to this section since only this table's
-  // expanded row needs it.
-  const [downloadingAttachmentId, setDownloadingAttachmentId] = useState(null);
-  async function downloadAttachment(request) {
-    setDownloadingAttachmentId(request.id);
+/** What the signed-in user may do with a row: cancel their own pending one, re-file their own rejected one. */
+function ownRowActions(request, user) {
+  const isOwn = Number(request.employeeId) === Number(user.employeeId);
+  return {
+    canCancel: isOwn && request.status === 'SUBMITTED',
+    canRetry: isOwn && ['AUTO_REJECTED', 'REJECTED'].includes(request.status),
+  };
+}
+
+/** The medical-certificate download for the requester's OWN request (the reviewer-side equivalent lives in
+ * ReviewQueueTab.jsx). */
+function LeaveAttachment({ request, showToast }) {
+  const [downloading, setDownloading] = useState(false);
+  if (!request.attachmentId) return null;
+  async function download() {
+    setDownloading(true);
     try {
       const blob = await api.leave.downloadAttachment(request.attachmentId);
       downloadBlob(blob, `leave-attachment-${request.id}`, 'pdf');
     } catch (error) {
       showToast('error', error.message || 'ดาวน์โหลดเอกสารไม่สำเร็จ');
     } finally {
-      setDownloadingAttachmentId(null);
+      setDownloading(false);
     }
   }
+  return (
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface px-3 py-2">
+      <span className="inline-flex min-w-0 items-center gap-2 text-sm text-text">
+        <Icon name="fileText" size={16} className="text-icon-muted" />
+        <span className="min-w-0 truncate">{request.attachmentFileName || 'เอกสารแนบ'}</span>
+      </span>
+      <Button type="button" variant="secondary" disabled={downloading} onClick={download}>
+        <Icon name="fileText" size={14} />
+        {downloading ? 'กำลังดาวน์โหลด…' : 'ดาวน์โหลด'}
+      </Button>
+    </div>
+  );
+}
+
+// Desktop "ของฉัน" list: no expand or actions columns, the selected row's detail sits beside the table.
+const DESKTOP_LIST_GRID = 'grid-cols-[minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1.4fr)_minmax(6.75rem,0.9fr)]';
+
+const DESKTOP_LIST_COLUMNS = [
+  {
+    key: 'when',
+    header: 'ช่วงลา',
+    render: (request) => (
+      <span>
+        <strong>{formatDateRange(request.startDate, request.endDate)}</strong>
+        <small>{formatDays(request.totalDays)}</small>
+      </span>
+    ),
+  },
+  {
+    key: 'type',
+    header: 'ประเภท',
+    render: (request) => <span><strong>{request.leaveTypeNameTh || request.leaveTypeCode}</strong></span>,
+  },
+  {
+    key: 'reason',
+    header: 'เหตุผล',
+    render: (request) => (
+      <span>
+        <strong>{request.reason}</strong>
+        <PendingApproverNote request={request} />
+        {request.status === 'AUTO_REJECTED' && request.systemNote ? (
+          <small className="!text-danger">ระบบปฏิเสธอัตโนมัติ: {request.systemNote}</small>
+        ) : request.reviewerNote ? (
+          <small>หมายเหตุผู้พิจารณา: {request.reviewerNote}</small>
+        ) : null}
+      </span>
+    ),
+  },
+  {
+    key: 'status',
+    header: 'สถานะ',
+    render: (request) => {
+      const status = statusInfo(request.status);
+      return (
+        <span className="flex flex-col items-start gap-1">
+          <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+          {Number(request.unpaidDays || 0) > 0 ? (
+            <StatusBadge tone="warning">ไม่รับค่าจ้าง {formatDays(request.unpaidDays)}</StatusBadge>
+          ) : null}
+        </span>
+      );
+    },
+  },
+];
+
+/** Desktop stand-in for the expanded row / phone card: the selected request, with the same fields and actions. */
+export function LeaveRequestDetail({ request, user, onCancel, showToast }) {
+  const navigate = useNavigate();
+  const status = statusInfo(request.status);
+  const { canCancel, canRetry } = ownRowActions(request, user);
+  return (
+    <Panel
+      aria-label="รายละเอียดคำขอลา"
+      title={formatDateRange(request.startDate, request.endDate)}
+      actions={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}
+    >
+      <div className="mb-3 grid gap-1 text-sm text-text-muted">
+        <span>{request.leaveTypeNameTh || request.leaveTypeCode} · {formatDays(request.totalDays)}</span>
+        <PendingApproverNote request={request} />
+      </div>
+      {renderLeaveRequestExpanded(request, { gridClassName: 'grid-cols-1' })}
+      <div className="mt-2 grid gap-2 text-sm">
+        <DetailField label="ส่งคำขอเมื่อ" value={formatDateTime(request.requestedAt)} />
+        <DetailField label="ผู้พิจารณา" value={request.reviewedByName} />
+      </div>
+      <LeaveAttachment key={request.id} request={request} showToast={showToast} />
+      {canCancel || canRetry ? (
+        <div className="mt-4 flex justify-end gap-2 border-t border-border-subtle pt-3">
+          {canRetry ? (
+            <Button type="button" variant="secondary" onClick={() => navigate(retryLeaveRequestHref(request))}>
+              <Icon name="refresh" size={14} />
+              ยื่นคำขอใหม่
+            </Button>
+          ) : null}
+          {canCancel ? (
+            <Button type="button" variant="danger" onClick={() => onCancel(request.id)}>
+              <Icon name="ban" size={14} />
+              ยกเลิกคำขอ
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </Panel>
+  );
+}
+
+/**
+ * The request table shared by the "ของฉัน" and team tabs: DataTable (loading skeleton / real rows /
+ * pagination / error+retry) plus a StatePanel for the three zero-row cases: `filtered`
+ * (non-default filters applied, offers a clear-filters action), `empty` (teaching copy, no data
+ * at all yet), and `denied` (the request errored with a 403). `emptyState` is the tab's own
+ * teaching copy; `viewer`/`summaryPrefix` are the only per-tab row differences. `selection`
+ * (`{ id, onSelect }`, desktop "ของฉัน" only) swaps in the compact selectable list.
+ */
+export function LeaveRequestsSection({
+  requestsQuery, rows, hasCustomFilters, onClearFilters, expandedId, onToggleExpand, onCancel, user, showToast,
+  viewer, emptyState, summaryPrefix = noSummaryPrefix, selection,
+}) {
+  const navigate = useNavigate();
   const loading = requestsQuery.isPending;
   const denied = requestsQuery.isError && isPermissionError(requestsQuery.error);
   const hasError = requestsQuery.isError && !denied;
@@ -341,9 +459,7 @@ export function LeaveRequestsSection({
     onToggleExpand,
     viewer,
     renderActions: (request) => {
-      const isOwn = Number(request.employeeId) === Number(user.employeeId);
-      const canCancel = isOwn && request.status === 'SUBMITTED';
-      const canRetry = isOwn && ['AUTO_REJECTED', 'REJECTED'].includes(request.status);
+      const { canCancel, canRetry } = ownRowActions(request, user);
       if (!canCancel && !canRetry) return null;
       return (
         <span className="flex items-center gap-1">
@@ -370,9 +486,7 @@ export function LeaveRequestsSection({
 
   function mobileCard(request) {
     const status = statusInfo(request.status);
-    const isOwn = Number(request.employeeId) === Number(user.employeeId);
-    const canCancel = isOwn && request.status === 'SUBMITTED';
-    const canRetry = isOwn && ['AUTO_REJECTED', 'REJECTED'].includes(request.status);
+    const { canCancel, canRetry } = ownRowActions(request, user);
     const expanded = expandedId === request.id;
     // Same collapsed-row unpaid-days badge as the shared desktop status column and ReviewQueueTab.jsx's
     // mobile card; reads `unpaidDays` (a §5 WARN gate's unpaidByRuleDays is always a SUBSET of it,
@@ -453,6 +567,25 @@ export function LeaveRequestsSection({
     ) : emptyState;
   }
 
+  if (selection) {
+    return (
+      <DataTable
+        columns={DESKTOP_LIST_COLUMNS}
+        rows={rows}
+        getRowKey={leaveRequestRowKey}
+        gridClassName={DESKTOP_LIST_GRID}
+        panelClassName="rounded-none border-0"
+        loading={loading}
+        error={hasError}
+        onRetry={() => requestsQuery.refetch()}
+        onRowSelect={(request) => selection.onSelect(request.id)}
+        isRowSelected={(request) => request.id === selection.id}
+        rowClassName={(request) => (request.id === selection.id ? '!bg-primary-bg' : '')}
+        showPagination
+      />
+    );
+  }
+
   return (
     <DataTable
       columns={columns}
@@ -476,23 +609,7 @@ export function LeaveRequestsSection({
         return (
           <>
             {renderLeaveRequestExpanded(request)}
-            {request.attachmentId ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface px-3 py-2">
-                <span className="inline-flex min-w-0 items-center gap-2 text-sm text-text">
-                  <Icon name="fileText" size={16} className="text-icon-muted" />
-                  <span className="min-w-0 truncate">{request.attachmentFileName || 'เอกสารแนบ'}</span>
-                </span>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={downloadingAttachmentId === request.id}
-                  onClick={() => downloadAttachment(request)}
-                >
-                  <Icon name="fileText" size={14} />
-                  {downloadingAttachmentId === request.id ? 'กำลังดาวน์โหลด…' : 'ดาวน์โหลด'}
-                </Button>
-              </div>
-            ) : null}
+            <LeaveAttachment request={request} showToast={showToast} />
           </>
         );
       }}

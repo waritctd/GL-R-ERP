@@ -9,7 +9,9 @@ import { PageStack } from '../../components/common/Layout.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { LeavePolicyBar } from './LeavePolicyBar.jsx';
+import { LeaveReportDownload } from './LeaveReportDownload.jsx';
 import {
   canSubmitOwnLeave, defaultLeaveSurfaceTabId, LEAVE_SURFACE_TABS, resolveLeaveSurfaceTab,
   resolveTabHelper, resolveTabLabel, visibleLeaveSurfaceTabIds,
@@ -64,6 +66,10 @@ export function LeaveSurfacePage({ user, currentEmployee, showToast }) {
   // (LeaveService#resolveTargetEmployee).
   const activeTab = resolveLeaveSurfaceTab(searchParams.get('tab'), visibleTabIds, defaultLeaveSurfaceTabId(user));
 
+  // Desktop "ของฉัน": the policy link and the own-report download move into the page header.
+  const isDesktop = useIsDesktop();
+  const headerTools = isDesktop && activeTab === 'me';
+
   // The sticky header's "ยื่นคำขอลา" CTA (Phase A2, #485): navigates to the /leave/new composer, carrying the
   // currently-active tab so LeaveRequestPage can send the employee back to where they started (not always
   // "ของฉัน") on cancel/submit/back.
@@ -101,6 +107,12 @@ export function LeaveSurfacePage({ user, currentEmployee, showToast }) {
           subtitle="ยื่นคำขอลา ตรวจโควตา และพิจารณาคำขอของทีมในที่เดียว"
           actions={(
             <>
+              {headerTools ? (
+                <>
+                  <LeavePolicyBar compact />
+                  <LeaveReportDownload scope="own" showToast={showToast} compact />
+                </>
+              ) : null}
               {/* Leave HR-submit gate (2026-08-03): hr/ceo oversee leave but do not request it for themselves (owner ruling)
                * -- hiding this CTA is presentation only, not the rule; LeaveService#resolveTargetEmployee is what actually
                * enforces it. */}
@@ -135,7 +147,7 @@ export function LeaveSurfacePage({ user, currentEmployee, showToast }) {
       {/* Replaces the "กฎการลา" tab (2026-08-10 restructure, owner ruling) -- the source document is reference
        * material for every tab, not a destination of its own, so it sits once above all of them rather than behind a
        * fourth tab nobody opens mid-task. */}
-      <LeavePolicyBar />
+      {headerTools ? null : <LeavePolicyBar />}
 
       <TabPanel id="me" idPrefix={TAB_ID_PREFIX} active={activeTab === 'me'}>
         <MyLeaveTab

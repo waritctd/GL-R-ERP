@@ -31,7 +31,7 @@ const YEAR_LOOKBACK = 2;
 /** Printable leave-records report (รายงานสรุปใบลางาน, 2026-09) download control -- a year + optional month
  * picker and a download button, shared between MyLeaveTab.jsx (`scope="own"`, the employee's own history) and
  * TeamLeaveTab.jsx (`scope="team"`, one grouped PDF covering every direct report). */
-export function LeaveReportDownload({ scope, showToast }) {
+export function LeaveReportDownload({ scope, showToast, compact = false }) {
   const currentYear = yearFrom();
   const [year, setYear] = useState(String(currentYear));
   const [month, setMonth] = useState('');
@@ -52,22 +52,26 @@ export function LeaveReportDownload({ scope, showToast }) {
 
   const yearOptions = Array.from({ length: YEAR_LOOKBACK + 1 }, (_, index) => currentYear - index);
 
+  const yearSelect = (
+    <select aria-label={compact ? 'ปี' : undefined} value={year} onChange={(event) => setYear(event.target.value)}>
+      {yearOptions.map((optionYear) => (
+        <option key={optionYear} value={optionYear}>{optionYear + 543}</option>
+      ))}
+    </select>
+  );
+  const monthSelect = (
+    <select aria-label={compact ? 'เดือน' : undefined} value={month} onChange={(event) => setMonth(event.target.value)}>
+      {MONTH_OPTIONS.map((option) => (
+        <option key={option.value} value={option.value}>{option.label}</option>
+      ))}
+    </select>
+  );
+
   return (
-    <div className="flex flex-wrap gap-[10px] items-end bg-surface border border-border rounded-md p-[14px]">
-      <FilterField label="ปี">
-        <select value={year} onChange={(event) => setYear(event.target.value)}>
-          {yearOptions.map((optionYear) => (
-            <option key={optionYear} value={optionYear}>{optionYear + 543}</option>
-          ))}
-        </select>
-      </FilterField>
-      <FilterField label="เดือน">
-        <select value={month} onChange={(event) => setMonth(event.target.value)}>
-          {MONTH_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>{option.label}</option>
-          ))}
-        </select>
-      </FilterField>
+    // `compact`: the desktop page header, no card and no visible field labels.
+    <div className={compact ? 'flex items-center gap-2' : 'flex flex-wrap gap-[10px] items-end bg-surface border border-border rounded-md p-[14px]'}>
+      {compact ? <span className="w-[6rem]">{yearSelect}</span> : <FilterField label="ปี">{yearSelect}</FilterField>}
+      {compact ? <span className="w-[8.5rem]">{monthSelect}</span> : <FilterField label="เดือน">{monthSelect}</FilterField>}
       <Button
         type="button"
         variant="secondary"
