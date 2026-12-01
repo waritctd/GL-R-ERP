@@ -9,8 +9,8 @@ export const REMAINING_INVOICE_READY_FULFILMENT_STATUSES = Object.freeze([
 ]);
 
 /** `summary` needs `status` and `fulfillmentStatus`. `chain` (the loaded document chain, optional) adds request #79:
- * an in-stock deal with a confirmed order is ready before anything is reserved (DocumentChainRules#remainingBlockedReason). Without a chain the
- * answer is the fulfilment status alone, as before. Null-safe. */
+ * an in-stock deal with a confirmed order is ready before anything is reserved
+ * (DocumentChainRules#remainingBlockedReason). Without a chain the answer is the fulfilment status alone. Null-safe. */
 export function isRemainingInvoiceReady(summary, chain) {
   return summary?.status === 'quotation_issued'
     && (REMAINING_INVOICE_READY_FULFILMENT_STATUSES.includes(summary?.fulfillmentStatus)

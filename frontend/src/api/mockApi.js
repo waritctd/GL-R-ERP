@@ -18135,7 +18135,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (round.status !== 'INVOICED') fail('รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
       const reason = String(body?.reason ?? '').trim();
       if (!reason || reason.length > 300) fail('ระบุเหตุผลที่ยกเลิกใบกำกับ (ไม่เกิน 300 ตัวอักษร)', 400);
-      if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้', 409);
       const blocked = mockVoidBlock(round);
       if (blocked) fail(blocked, 409);
       const { number, total, recordedAmount, receiptId } = round.invoice;

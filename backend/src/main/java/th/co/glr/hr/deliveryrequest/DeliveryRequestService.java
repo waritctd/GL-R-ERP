@@ -564,9 +564,6 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลที่ยกเลิกใบกำกับ (ไม่เกิน 300 ตัวอักษร)");
         }
         TicketSummaryDto s = summary(round.ticketId());
-        if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
-            throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้");
-        }
         String blocked = voidCtx(s.id(), true).blocked(round);
         if (blocked != null) {
             throw new ApiException(HttpStatus.CONFLICT, blocked);
