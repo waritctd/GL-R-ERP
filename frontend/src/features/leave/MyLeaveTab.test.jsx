@@ -1,8 +1,8 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MyLeaveTab } from './MyLeaveTab.jsx';
 import { api } from '../../api/index.js';
 
@@ -292,3 +292,53 @@ describe('MyLeaveTab bugfix (2026-08): "ของฉัน" always scopes to the
   });
 });
 
+
+describe('MyLeaveTab desktop layout', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.matchMedia = (query) => ({
+      matches: query === '(min-width: 1041px)', addEventListener() {}, removeEventListener() {},
+    });
+    api.leave.types.mockResolvedValue({ leaveTypes: [] });
+    api.leave.balances.mockResolvedValue({ balances: [] });
+    api.leave.calendarContext.mockResolvedValue({ holidays: [] });
+    api.leave.list.mockResolvedValue({
+      requests: [
+        { id: 1, employeeId: 1, status: 'APPROVED', startDate: '2026-01-05', endDate: '2026-01-05', reason: 'เหตุผลแรก' },
+        { id: 2, employeeId: 1, status: 'SUBMITTED', startDate: '2026-02-05', endDate: '2026-02-05', reason: 'เหตุผลที่สอง' },
+      ],
+    });
+  });
+
+  afterEach(() => {
+    delete window.matchMedia;
+  });
+
+  it('shows the selected row in the side panel and cancels only after the confirm', async () => {
+    renderMyLeaveTab();
+    const panel = await screen.findByRole('region', { name: 'รายละเอียดคำขอลา' });
+    expect(within(panel).getByText('เหตุผลแรก')).not.toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'ยกเลิกคำขอลา' })).toBeNull();
+
+    fireEvent.click(screen.getByText('เหตุผลที่สอง'));
+    fireEvent.click(within(screen.getByRole('region', { name: 'รายละเอียดคำขอลา' })).getByRole('button', { name: 'ยกเลิกคำขอลา' }));
+
+    expect(await screen.findByRole('dialog')).not.toBeNull();
+    expect(api.leave.cancel).not.toHaveBeenCalled();
+  });
+
+  it('keeps the side panel on a visible row after paging', async () => {
+    api.leave.list.mockResolvedValue({
+      requests: Array.from({ length: 21 }, (_, index) => ({
+        id: index + 1, employeeId: 1, status: 'APPROVED', startDate: '2026-01-05', endDate: '2026-01-05', reason: `เหตุผล ${index + 1}`,
+      })),
+    });
+    renderMyLeaveTab();
+    await screen.findByRole('region', { name: 'รายละเอียดคำขอลา' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'หน้าถัดไป' }));
+
+    const panel = screen.getByRole('region', { name: 'รายละเอียดคำขอลา' });
+    expect(within(panel).getByText('เหตุผล 21')).not.toBeNull();
+  });
+});

@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
-import { Button } from '../../components/common/Button.jsx';
+import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
+import { cn } from '../../utils/cn.js';
 
 // Leave-surface IA restructure, owner ruling: the "กฎการลา" TAB is gone and the §5 announcement is reached
 // from a slim reference bar at the top of the leave page instead. Two surfaces that both mean "here is the
@@ -17,22 +18,24 @@ const POLICY_PDF_DOWNLOAD_NAME = 'วันเวลาทำงาน และ
 
 // The 'absent' / 'unverified' / 'check-failed' states all render this exact link -- see the module comment's
 // table.
-function BundledPolicyLink() {
+function BundledPolicyLink({ compact, compactClassName }) {
   return (
     <a
       href={POLICY_PDF_HREF}
       target="_blank"
       rel="noopener noreferrer"
       download={POLICY_PDF_DOWNLOAD_NAME}
-      className="inline-flex shrink-0 items-center gap-1.5 font-bold text-primary"
+      className={compact
+        ? cn(buttonVariants({ variant: 'secondary' }), 'shrink-0 no-underline', compactClassName)
+        : 'inline-flex shrink-0 items-center gap-1.5 font-bold text-primary'}
     >
-      <Icon name="fileText" size={15} />
+      {compact ? null : <Icon name="fileText" size={15} />}
       ประกาศวันลา (PDF)
     </a>
   );
 }
 
-export function LeavePolicyBar() {
+export function LeavePolicyBar({ compact = false, compactClassName }) {
   const [downloadError, setDownloadError] = useState('');
 
   const availabilityQuery = useQuery({
@@ -62,11 +65,16 @@ export function LeavePolicyBar() {
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-2.5 rounded-md border border-border bg-surface px-3.5 py-2.5 text-sm">
-      <Icon name="fileText" size={16} className="text-icon-muted" />
-      <span className="min-w-0">
-        กฎระเบียบพนักงาน เรื่องวันเวลาทำงานและการลาหยุดงาน (มีผล 1 ต.ค. 2567) — ข้อ 5 คือที่มาของกฎการลาทั้งหมดในหน้านี้
-      </span>
+    // `compact`: only the link (and its state notes), for the desktop page header.
+    <div className={compact ? 'flex flex-wrap items-center justify-end gap-2.5 text-sm' : 'flex flex-wrap items-center gap-2.5 rounded-md border border-border bg-surface px-3.5 py-2.5 text-sm'}>
+      {compact ? null : (
+        <>
+          <Icon name="fileText" size={16} className="text-icon-muted" />
+          <span className="min-w-0">
+            กฎระเบียบพนักงาน เรื่องวันเวลาทำงานและการลาหยุดงาน (มีผล 1 ต.ค. 2567) — ข้อ 5 คือที่มาของกฎการลาทั้งหมดในหน้านี้
+          </span>
+        </>
+      )}
 
       {/* One shared trailing slot for every state, positioned exactly like today's single was (ml-auto pushes it to
        * the far right; mobile:ml-0 drops that on narrow widths where the bar wraps instead). */}
@@ -78,8 +86,8 @@ export function LeavePolicyBar() {
         <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2 mobile:ml-0">
           {/* variant="text" is border-0 bg-transparent text-primary p-0 + Button's own !font-bold -- visually the same as
            * the bundled it replaces here. */}
-          <Button type="button" variant="text" onClick={handleOpenUploaded}>
-            <Icon name="fileText" size={15} />
+          <Button type="button" variant={compact ? 'secondary' : 'text'} className={compact ? compactClassName : undefined} onClick={handleOpenUploaded}>
+            {compact ? null : <Icon name="fileText" size={15} />}
             ประกาศวันลา (PDF)
           </Button>
           {downloadError ? (
@@ -101,7 +109,7 @@ export function LeavePolicyBar() {
           <Button type="button" variant="secondary" size="sm" onClick={() => availabilityQuery.refetch()}>
             ลองใหม่
           </Button>
-          <BundledPolicyLink />
+          <BundledPolicyLink compact={compact} compactClassName={compactClassName} />
         </div>
       ) : status === 'unverified' ? (
         <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2 mobile:ml-0">
@@ -109,13 +117,13 @@ export function LeavePolicyBar() {
            * backend exists at all, so there is no more specific check to retry against; retrying the exact same probe
            * again is not a meaningfully different action from waiting for the next natural refetch. */}
           <span className="text-2xs text-text-muted">ตรวจสอบกับเซิร์ฟเวอร์ไม่ได้ — กำลังแสดงฉบับที่ติดมากับระบบ</span>
-          <BundledPolicyLink />
+          <BundledPolicyLink compact={compact} compactClassName={compactClassName} />
         </div>
       ) : (
         // 'absent' (the state every environment is in today), and the safe default for anything unexpected: no warning
         // of any kind -- see the module comment's table for why a 404 is an ANSWER, not a failure.
         <div className="ml-auto shrink-0 mobile:ml-0">
-          <BundledPolicyLink />
+          <BundledPolicyLink compact={compact} compactClassName={compactClassName} />
         </div>
       )}
     </div>

@@ -9,9 +9,12 @@ import { STAT_ICON_TILE_CLASSES, STAT_TONE_CLASSES } from '../../components/comm
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { EmployeeDeskHome } from './EmployeeDeskHome.jsx';
 import { TaxAllowanceActionRow } from '../taxAllowance/TaxAllowanceActionRow.jsx';
 import { cn } from '../../utils/cn.js';
 import {
+  addDaysIso,
   bangkokTodayIso,
   formatBangkokTime,
   formatShortDate,
@@ -89,8 +92,9 @@ function MyRequestRow({ row }) {
   );
 }
 
-export function EmployeeSelfService({ user, employee, profileRequests = [], taxAllowanceSummary }) {
+export function EmployeeSelfService({ user, employee, profileRequests = [], taxAllowanceSummary, desktopActions, desktopRail }) {
   const navigate = useNavigate();
+  const isDesktop = useIsDesktop();
 
   // Omitting from/to gives the current calendar month (mirrors AttendancePage.monthBounds()'s self-view range
   // and mockApi's own default when params are omitted), so today's row and the month tile come from one fetch
@@ -110,14 +114,23 @@ export function EmployeeSelfService({ user, employee, profileRequests = [], taxA
     queryKey: queryKeys.leaveRequests({}),
     queryFn: () => api.leave.list({}).then((response) => response.requests || []),
   });
+  // OvertimeService#list with no dates is only the 1st of this month to today. Desktop shows a pending COUNT,
+  // which must not miss last month's or a future-dated request, so it asks for 90 days either side.
+  const overtimeParams = isDesktop
+    ? { from: addDaysIso(todayIso, -90), to: addDaysIso(todayIso, 90) }
+    : {};
   const ownOvertimeQuery = useQuery({
-    queryKey: queryKeys.overtimeRequests({}),
-    queryFn: () => api.overtime.list({}).then((response) => response.requests || []),
+    queryKey: queryKeys.overtimeRequests(overtimeParams),
+    queryFn: () => api.overtime.list(overtimeParams).then((response) => response.requests || []),
   });
 
-  const myRequests = useMemo(() => {
+  const allRequests = useMemo(() => {
     const leaveRows = (ownLeaveQuery.data ?? []).map((request) => ({
       id: `leave-${request.id}`,
+      kind: request.leaveTypeNameTh || `ลา${request.leaveTypeCode}`,
+      type: 'leave',
+      request,
+      date: request.startDate,
       // leaveTypeNameTh already carries the "ลา" prefix (ลาพักร้อน/ลากิจ/ลาป่วย) — prepending it again read as a
       // stutter ("ลาลาพักร้อน").
       title: request.leaveTypeNameTh || `ลา${request.leaveTypeCode}`,
@@ -129,6 +142,10 @@ export function EmployeeSelfService({ user, employee, profileRequests = [], taxA
     }));
     const otRows = (ownOvertimeQuery.data ?? []).map((request) => ({
       id: `ot-${request.id}`,
+      kind: 'OT',
+      type: 'ot',
+      request,
+      date: request.workDate,
       title: `OT ${formatShortDate(request.workDate)}`,
       dateLabel: formatShortDate(request.workDate),
       requestedAt: request.requestedAt || request.workDate,
@@ -140,6 +157,10 @@ export function EmployeeSelfService({ user, employee, profileRequests = [], taxA
     }));
     const profileRows = profileRequests.map((request) => ({
       id: `profile-${request.id}`,
+      kind: 'ขอแก้ไขข้อมูล',
+      type: 'profile',
+      request,
+      date: request.requestedAt,
       title: `ขอแก้ไข${request.fieldLabel}`,
       dateLabel: formatShortDate(request.requestedAt),
       requestedAt: request.requestedAt,
@@ -153,6 +174,10 @@ export function EmployeeSelfService({ user, employee, profileRequests = [], taxA
     const declaration = taxAllowanceSummary?.declaration;
     const taxAllowanceRows = declaration ? [{
       id: `tax-allowance-${declaration.declarationId}`,
+      kind: 'ล.ย.01',
+      type: 'taxAllowance',
+      request: declaration,
+      date: declaration.submittedAt,
       title: 'แบบแจ้ง ล.ย.01 (ค่าลดหย่อนภาษี)',
       dateLabel: formatShortDate(declaration.submittedAt),
       requestedAt: declaration.submittedAt,
@@ -161,20 +186,35 @@ export function EmployeeSelfService({ user, employee, profileRequests = [], taxA
       chain: chainForRequest('taxAllowance', declaration),
     }] : [];
     return [...leaveRows, ...otRows, ...profileRows, ...taxAllowanceRows]
-      .sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')))
-      .slice(0, 8);
+      .sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
   }, [ownLeaveQuery.data, ownOvertimeQuery.data, profileRequests, taxAllowanceSummary]);
-
+  const myRequests = allRequests.slice(0, 8);
 
   const hasCheckedIn = Boolean(today?.check_in);
   const firstName = employee?.nickName || employee?.nameTh || user?.name || '';
 
+  const title = `สวัสดี ${greetingName(firstName)}`;
+  const subtitle = `${formatThaiDate(new Date())} · เวลาทำงานและคำขอของคุณ`;
+
+  if (isDesktop) {
+    return (
+      <EmployeeDeskHome
+        title={title}
+        rows={allRequests}
+        requestsLoaded={Boolean(ownLeaveQuery.data && ownOvertimeQuery.data)}
+        today={today}
+        employeeId={user?.employeeId}
+        user={user}
+        taxAllowanceSummary={taxAllowanceSummary}
+        extraActions={desktopActions}
+        extraRail={desktopRail}
+      />
+    );
+  }
+
   return (
     <PageStack>
-      <PageHeader
-        title={`สวัสดี ${greetingName(firstName)}`}
-        subtitle={`${formatThaiDate(new Date())} · เวลาทำงานและคำขอของคุณ`}
-      />
+      <PageHeader title={title} subtitle={subtitle} />
 
       {/* Clock card: no self-punch endpoint exists yet, so the primary action is honest about being a link to the
        * attendance page rather than a real punch action, exactly as instructed when no such action exists. */}
@@ -209,7 +249,8 @@ export function EmployeeSelfService({ user, employee, profileRequests = [], taxA
       <TaxAllowanceActionRow summary={taxAllowanceSummary} />
 
       {/* The three stat tiles that used to sit here (เวลาทำงานเดือนนี้ / วันลาคงเหลือ / สลิปเงินเดือน) were removed
-       * on 2026-08-10, owner call: they did not earn the space. The leave tile was worse than merely redundant. */}
+       * on 2026-08-10, owner call: they did not earn the space. The leave tile was worse than merely redundant.
+       * That is the phone layout; the approved desktop design (DK01) shows leave balance in its stat strip. */}
 
       <Panel
         title="คำขอของฉัน"

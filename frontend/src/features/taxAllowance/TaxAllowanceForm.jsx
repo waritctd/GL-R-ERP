@@ -1,8 +1,9 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { Button } from '../../components/common/Button.jsx';
+import { DeskPanel, deskBody } from '../../components/common/desk.jsx';
 import { CollapsibleSection } from '../../components/common/CollapsibleSection.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
@@ -22,6 +23,7 @@ import {
 } from './taxAllowanceSchema.js';
 import { capMapFrom, fieldCapCaption } from './taxAllowanceCaps.js';
 import { TaxAllowanceEvidencePanel } from './TaxAllowanceEvidencePanel.jsx';
+import { TaxAllowanceDesk } from './TaxAllowanceDesk.jsx';
 
 /** The form's own labels for the 13 address slots, in the order it prints them. */
 const ADDRESS_LABELS = {
@@ -126,7 +128,11 @@ export function TaxAllowanceForm({
   onStageEvidence,
   onUnstageEvidence,
   showToast,
+  /** The three-column desktop arrangement, see TaxAllowanceDesk.jsx. */
+  desktop = false,
 }) {
+  /** Bumped when a submit or PDF is refused, so the desktop can focus the field once it has unfolded. */
+  const [focusRequest, setFocusRequest] = useState(0);
   const schema = useMemo(() => lorYor01Schema(), []);
   /** `mode: 'onTouched'` — validate a field the first time it is left, then on every change. The per-field error
    * wiring already existed (`FormField error=…`); only the trigger was missing. */
@@ -151,6 +157,7 @@ export function TaxAllowanceForm({
    * a signature is on the paper. */
   async function generatePdf() {
     if (!(await trigger())) {
+      setFocusRequest((n) => n + 1);
       showToast?.('error', 'ยังสร้างไฟล์ไม่ได้ — มีช่องที่กรอกไม่ถูกต้อง กรุณาตรวจสอบและแก้ไขก่อน');
       return;
     }
@@ -450,6 +457,34 @@ export function TaxAllowanceForm({
       </Button>
     </div>
   ));
+
+  if (desktop) {
+    return (
+      <SafeForm id={formId} noValidate canSubmit={canSubmit}
+        onSubmit={handleSubmit(submit, () => setFocusRequest((n) => n + 1))}>
+        <TaxAllowanceDesk
+          register={register} errors={errors} values={watchedValues} focusRequest={focusRequest}
+          capMap={capMap} readOnly={readOnly} lawReferences={lawReferences}
+          filedFormBlock={onDownloadFiledForm ? (
+            <DeskPanel title="แบบ ล.ย.01 ที่ยื่นไว้">
+              <div className={deskBody}>
+                <p className="m-0 text-xs text-text-muted">ไฟล์ PDF ของแบบแจ้งฉบับที่ยื่นไว้ สำหรับเก็บไว้เป็นหลักฐาน</p>
+                <Button type="button" variant="secondary" loading={downloadingFiledForm}
+                  disabled={downloadingFiledForm} onClick={onDownloadFiledForm}>
+                  ดาวน์โหลดแบบ ล.ย.01 ที่ยื่นไว้
+                </Button>
+              </div>
+            </DeskPanel>
+          ) : null}
+          generatingPdf={generatingPdf} onGeneratePdf={generatePdf}
+          submitting={submitting} submitLabel={submitLabel} canSubmit={canSubmit}
+          signedFormAttached={signedFormAttached} evidenceMode={evidenceMode}
+          evidenceDeclarationId={evidenceDeclarationId} stagedEvidenceBySection={stagedEvidenceBySection}
+          onStageEvidence={onStageEvidence} onUnstageEvidence={onUnstageEvidence} showToast={showToast}
+        />
+      </SafeForm>
+    );
+  }
 
   return (
     <SafeForm id={formId} noValidate onSubmit={handleSubmit(submit)} canSubmit={canSubmit}

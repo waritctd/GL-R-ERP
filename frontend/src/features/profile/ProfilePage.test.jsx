@@ -27,7 +27,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
 
 const employee = { nameTh: 'ทดสอบ พนักงาน', nameEn: 'Test Employee', code: 'E001' };
 
-function renderProfilePage(user) {
+function renderProfilePage(user, profileRequests = []) {
   // TaxAllowanceSummaryPanel (always rendered on this page) calls useNavigate, so it needs a Router ancestor
   // even though this test never navigates. QueryClientProvider is needed by SignatureCard (see the mock comment
   // above) whenever it mounts.
@@ -38,7 +38,7 @@ function renderProfilePage(user) {
         <ProfilePage
           user={user}
           employee={employee}
-          profileRequests={[]}
+          profileRequests={profileRequests}
           onCreateRequest={vi.fn()}
           taxAllowanceSummary={undefined}
         />
@@ -78,5 +78,22 @@ describe('ProfilePage signature card role gate', () => {
   it('still hides the signature card for a role with no slot in the signature block', () => {
     renderProfilePage({ role: 'hr', employeeId: 2 });
     expect(screen.queryByText('ลายเซ็นสำหรับใบเสนอราคา')).toBeNull();
+  });
+});
+
+describe('ProfilePage desktop layout', () => {
+  it('shows the latest request per field and keeps the older ones in the history table', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const request = { fieldKey: 'phone', fieldLabel: 'เบอร์โทรศัพท์', oldValue: '080', status: 'rejected' };
+    renderProfilePage({ role: 'hr', employeeId: 2 }, [
+      { ...request, id: 1, newValue: '081-old', requestedAt: '2026-01-01' },
+      { ...request, id: 2, newValue: '082-new', requestedAt: '2026-02-01' },
+    ]);
+
+    expect(screen.getByText('ค่าใหม่ 082-new')).toBeTruthy();
+    expect(screen.queryByText('ค่าใหม่ 081-old')).toBeNull();
+    expect(screen.getByText('081-old')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'ขอแก้ไข' })).toHaveLength(4);
+    vi.unstubAllGlobals();
   });
 });

@@ -14,7 +14,7 @@ const FILTER_BAR_CLASS = 'flex flex-wrap gap-[10px] items-end bg-surface border 
 // re-measure 390/768/1440 if the basis changes.
 
 // Mirrors LeaveStatus (backend enum) -- the five states LeaveService#parseStatus accepts.
-const LEAVE_STATUS_OPTIONS = [
+export const LEAVE_STATUS_OPTIONS = [
   { value: '', label: 'ทุกสถานะ' },
   { value: 'SUBMITTED', label: 'รออนุมัติ' },
   { value: 'APPROVED', label: 'อนุมัติแล้ว' },

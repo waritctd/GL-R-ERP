@@ -53,10 +53,28 @@ const TONE_STYLES = {
 /** `tone`: 'blocking' (this outcome would stop submission -- danger styling), 'warning' (a §5 WARN_UNPAID_*
  * gate -- the request still submits, but carries an unpaid-days consequence -- amber styling), or 'info' (a
  * non-blocking heads-up, e.g. an advisory shown ahead of time). */
-export function LeaveRulePanel({ outcome, tone = 'blocking', className }) {
+const DESK_TONES = { blocking: 'bg-danger-bg text-danger-dark', warning: 'bg-warning-bg text-warning-dark' };
+
+/** `desk`: the desktop board's flat note, same text and link. */
+export function LeaveRulePanel({ outcome, tone = 'blocking', className, desk = false }) {
   if (!outcome) return null;
   const meta = RULE_META[outcome.code] ?? { label: outcome.code, sectionRef: null };
   const style = TONE_STYLES[tone] ?? TONE_STYLES.blocking;
+
+  if (desk) {
+    return (
+      <div className={cn('rounded-md px-3 py-2.5 text-sm [overflow-wrap:anywhere]', DESK_TONES[tone] ?? DESK_TONES.blocking, className)}>
+        <strong className="block">{meta.label}</strong>
+        {outcome.messageTh}
+        {meta.sectionRef ? (
+          <>
+            {' '}
+            <Link to="/leave?tab=rules" className="font-bold text-link no-underline">อ้างอิงระเบียบ §{meta.sectionRef}</Link>
+          </>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div className={cn('rounded-md border p-3', style.container, className)}>
@@ -81,7 +99,7 @@ export function LeaveRulePanel({ outcome, tone = 'blocking', className }) {
 /** §5 WARN_UNPAID_* gates (V164) can accumulate SEVERAL warnings on one request (unlike `blocking`, where the
  * rule chain stops at the first hit) -- owner ruling: show ALL of them, not just the first. Renders nothing
  * for an empty/missing list -- callers do not need their own guard. */
-export function LeaveRuleWarningList({ warnings, className }) {
+export function LeaveRuleWarningList({ warnings, className, desk = false }) {
   if (!warnings || warnings.length === 0) return null;
   return (
     <div className={cn('grid gap-2', className)}>
@@ -89,7 +107,7 @@ export function LeaveRuleWarningList({ warnings, className }) {
         // `code` is not unique across a list (the same gate cannot fire twice, but this stays defensive against a
         // future duplicate) -- index is a safe tiebreaker for a list that only ever re-renders wholesale from a fresh
         // preview response, never reordered in place.
-        <LeaveRulePanel key={`${warning.code}-${index}`} outcome={warning} tone="warning" />
+        <LeaveRulePanel key={`${warning.code}-${index}`} outcome={warning} tone="warning" desk={desk} />
       ))}
     </div>
   );
