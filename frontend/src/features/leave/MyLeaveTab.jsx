@@ -14,7 +14,10 @@ import { QuotaBar } from '../../components/common/QuotaBar.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { UpcomingHolidays } from '../../components/common/UpcomingHolidays.jsx';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
+import { MyLeavePhone } from './leavePhone.jsx';
+import { PHONE_BTN } from '../../components/common/phone.jsx';
 import {
   DeskHistory, DeskHolidays, DeskQuota, DeskRequestDetail, DeskUpcoming,
 } from './leaveDesktop.jsx';
@@ -192,6 +195,7 @@ const DESK_PAGE_SIZE = 20;
 export function MyLeaveTab({ user, currentEmployee, showToast, statsSlot, report }) {
   const navigate = useNavigate();
   const isDesktop = useIsDesktop();
+  const isMobile = useIsMobile();
   // Empty by default, not monthStartIso()/todayIso(): `to: todayIso()` hid the employee's own FUTURE
   // leave (findRequests matches `start_date <= :toDate`), and `from: monthStartIso()` showed an
   // empty history on the 1st of a month.
@@ -487,6 +491,46 @@ export function MyLeaveTab({ user, currentEmployee, showToast, statsSlot, report
             ) : null}
           </div>
         </div>
+        {cancelDialog}
+      </>
+    );
+  }
+
+  if (isMobile) {
+    return (
+      <>
+        <MyLeavePhone
+          user={user}
+          year={balancesYear}
+          quotaLoading={primaryBalanceLoading}
+          balances={everydayBalances}
+          yearBreakdown={yearBreakdown}
+          otherTypes={leaveTypes.filter((type) => !EVERYDAY_LEAVE_TYPE_CODES.has(type.code))}
+          otherCode={EVERYDAY_LEAVE_TYPE_CODES.has(previewTypeCode) ? '' : previewTypeCode}
+          onOtherChange={(code) => setPreviewTypeCode(code || leaveTypes.find((type) => EVERYDAY_LEAVE_TYPE_CODES.has(type.code))?.code || '')}
+          otherDetail={(
+            <PrimaryLeaveBalanceCard loading={primaryBalanceLoading} balance={selectedBalance} leaveType={selectedLeaveType} isEveryday={false} />
+          )}
+          upcoming={upcomingRequests}
+          upcomingLoading={!ownEmployeeId || upcomingQuery.isPending}
+          requests={requests}
+          requestsQuery={requestsQuery}
+          totals={totals}
+          status={appliedFilters.status}
+          onStatus={(value) => applyFilter('status', value)}
+          hasCustomFilters={hasCustomFilters}
+          onClearFilters={clearFilters}
+          onCancel={requestCancel}
+          showToast={showToast}
+        />
+        {/* hr/ceo oversee leave but do not file their own (LeaveService#resolveTargetEmployee). */}
+        {canSubmitOwnLeave(user) ? (
+          <PhoneActionBar>
+            <Button type="button" className={PHONE_BTN} onClick={() => navigate('/leave/new?returnTab=me')}>
+              <Icon name="plus" size={18} />ขอลา
+            </Button>
+          </PhoneActionBar>
+        ) : null}
         {cancelDialog}
       </>
     );
