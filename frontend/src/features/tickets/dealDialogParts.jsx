@@ -157,18 +157,22 @@ export function PickChips({ label, options, value, onChange, tone = 'primary', i
 
 /** The drawings' `.info` box: how the deal moves on from here. */
 export function InfoNote({ children, testId }) {
+  const phone = useIsMobile();
   return (
-    <p data-testid={testId} className="m-0 rounded-lg border border-info-border bg-info-bg px-3 py-2.5 text-xs leading-relaxed text-info-dark">
-      {children}
+    <p data-testid={testId} className="m-0 rounded-lg border border-info-border bg-info-bg px-3 py-2.5 text-xs leading-relaxed text-info-dark mobile:flex mobile:items-start mobile:gap-2 mobile:text-md">
+      {phone ? <Icon name="info" size={18} className="mt-0.5 flex-none" /> : null}
+      {phone ? <span>{children}</span> : children}
     </p>
   );
 }
 
 /** The drawings' `.warn` box: what cannot be undone. */
 export function WarnNote({ children, testId }) {
+  const phone = useIsMobile();
   return (
-    <p data-testid={testId} role="note" className="m-0 rounded-lg border border-warning-border bg-warning-bg px-3 py-2.5 text-xs font-bold leading-relaxed text-warning-dark">
-      {children}
+    <p data-testid={testId} role="note" className="m-0 rounded-lg border border-warning-border bg-warning-bg px-3 py-2.5 text-xs font-bold leading-relaxed text-warning-dark mobile:flex mobile:items-start mobile:gap-2 mobile:text-md">
+      {phone ? <Icon name="triangleAlert" size={18} className="mt-0.5 flex-none" /> : null}
+      {phone ? <span>{children}</span> : children}
     </p>
   );
 }

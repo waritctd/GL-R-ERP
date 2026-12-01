@@ -1,4 +1,5 @@
 import { Children, cloneElement, isValidElement } from 'react';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 
 /** Inline-validation field wrapper: label + input + optional hint/error. Existing callers that already wire
  * this by hand (e.g. `EmployeeFormModal.jsx`, `ChangeRequestModal.jsx`, `ChangePasswordModal.jsx`) continue to
@@ -52,7 +53,12 @@ function augmentControl(child, { fieldId, errorId, hintId, hasError, hasHint, re
   }
 }
 
-export function FormField({ label, htmlFor, id, error, hint, required = false, children }) {
+/**
+ * `phoneMarks` (the phone sheets, M50 and after): on a phone a required field says จำเป็น in red and `optional` adds a bare
+ * ไม่บังคับ, as the boards draw them. Wider screens, and callers that do not opt in, keep the red * and the label as given.
+ */
+export function FormField({ label, htmlFor, id, error, hint, required = false, optional = false, phoneMarks = false, children }) {
+  const phone = useIsMobile() && phoneMarks;
   const fieldId = htmlFor ?? id;
   const errorId = fieldId ? fieldErrorId(fieldId) : undefined;
   const hintId = fieldId ? fieldHintId(fieldId) : undefined;
@@ -79,7 +85,10 @@ export function FormField({ label, htmlFor, id, error, hint, required = false, c
            * above its control when both are children of the same <label> (see e.g. AttendancePage, CommissionPage). */}
           <span className="form-field__label-text">
             {label}
-            {required ? <span className="field-required text-danger ml-0.5" aria-hidden="true"> *</span> : null}
+            {required ? (phone
+              ? <span className="ml-1 text-danger-dark">จำเป็น</span>
+              : <span className="field-required text-danger ml-0.5" aria-hidden="true"> *</span>) : null}
+            {optional && phone ? <span className="ml-1 font-normal text-text-muted">ไม่บังคับ</span> : null}
           </span>
         </label>
       ) : null}

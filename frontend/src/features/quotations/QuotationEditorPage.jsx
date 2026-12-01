@@ -1910,6 +1910,7 @@ export function QuotationEditorPage({ user, showToast }) {
   const [promoteConfirmOpen, setPromoteConfirmOpen] = useState(false);
   // "ยกเลิกการยืนยันคำสั่งซื้อ" dialog (opened from the chain card) and its optional reason.
   const [undoOpen, setUndoOpen] = useState(false);
+  const closeUndo = () => setUndoOpen(false);
   const [undoReason, setUndoReason] = useState('');
   const [undoConfirmationId, setUndoConfirmationId] = useState(null); // the confirmation the dialog was opened over
   const approveMutation = useMutation({
@@ -3925,11 +3926,12 @@ export function QuotationEditorPage({ user, showToast }) {
       {undoOpen ? (
         <Modal
           title="ยกเลิกการยืนยันคำสั่งซื้อ"
-          onClose={() => setUndoOpen(false)}
+          closeLabel="ปิด"
+          onClose={closeUndo}
           testId="quotation-undo-confirm-dialog"
           footer={(
             <>
-              <Button variant="secondary" onClick={() => setUndoOpen(false)}>ปิด</Button>
+              <Button variant="secondary" onClick={closeUndo}>ปิด</Button>
               <Button
                 variant="danger"
                 loading={undoMutation.isPending}
@@ -3942,7 +3944,8 @@ export function QuotationEditorPage({ user, showToast }) {
           )}
         >
           <p className="m-0">ใช้เมื่อกดยืนยันคำสั่งซื้อผิด ระบบจะ:</p>
-          <ul className="m-0 mt-2 grid list-disc gap-1 pl-5">
+          {/* M53: on a phone the four consequences are the rows of one card. */}
+          <ul className="m-0 mt-2 grid list-disc gap-1 pl-5 mobile:list-none mobile:gap-0 mobile:divide-y mobile:divide-border-subtle mobile:rounded-md mobile:border mobile:border-border mobile:p-0 mobile:[&>li]:px-4 mobile:[&>li]:py-3">
             <li>ย้ายงานกลับไปขั้นใบเสนอราคา และให้แก้ไขใบเสนอราคา {quotation?.number} ได้อีก</li>
             <li>ลบใบแจ้งยอดเงินรับมัดจำที่ยังเป็นฉบับร่าง (ฉบับที่ออกเลขแล้วจะยกเลิกให้ไม่ได้)</li>
             <li>ใบเสนอราคาฉบับอื่นที่ถูกยกเลิกอัตโนมัติตอนยืนยัน จะยังคงเป็นยกเลิกอยู่</li>
