@@ -152,7 +152,7 @@ class ImportCommentAndDocumentAuthzIntegrationTest extends AbstractPostgresInteg
         // account); the deal sits at S10, inside account's list scope.
         th.co.glr.hr.finance.FinanceDealService finance = new th.co.glr.hr.finance.FinanceDealService(tickets,
             new th.co.glr.hr.finance.FinanceDealRepository(jdbc), new th.co.glr.hr.deposit.DepositNoticeRepository(jdbc),
-            new th.co.glr.hr.deposit.RemainingInvoiceRepository(jdbc), new AttachmentRepository(jdbc), ticketService);
+            new th.co.glr.hr.deposit.RemainingInvoiceRepository(jdbc), new AttachmentRepository(jdbc), ticketService, null);
         var asAccount = finance.get(inScopeId, accountUser).money();
         assertThat(asAccount.amountPayable()).isEqualByComparingTo(PAYABLE);
         assertThat(asAccount.amountPaid()).isEqualByComparingTo(PAID);

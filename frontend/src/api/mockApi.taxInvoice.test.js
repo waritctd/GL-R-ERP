@@ -51,12 +51,15 @@ describe('mockApi delivery rounds — tax invoice', () => {
     const body = { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 100 };
     // Payment state is a record only: it is stored with the proof, and the money recorded is the same as without it.
     await api.deliveryRequests.attachPaymentProof(round.id, pdf('slip.pdf'));
+    // A refused replacement leaves the first proof in place.
+    await expect(api.deliveryRequests.attachPaymentProof(round.id, new File(['x'], 'slip.exe'))).rejects.toThrow('รองรับเฉพาะไฟล์');
+    await expect(api.deliveryRequests.attachPaymentProof(round.id)).rejects.toThrow('กรุณาแนบไฟล์');
     await expect(api.deliveryRequests.confirmInvoice(round.id, { ...body, paymentState: 'NOPE' })).rejects.toThrow('สถานะการชำระเงินไม่ถูกต้อง');
     const done = (await api.deliveryRequests.confirmInvoice(round.id, { ...body, paymentState: 'PAID' })).round;
     expect(done.status).toBe('INVOICED');
     expect(done.invoice.recordedAmount).toBe(100);
     expect(done.invoice.paymentState).toBe('PAID');
-    expect(done.files.some((f) => f.kind === 'PAYMENT_PROOF')).toBe(true);
+    expect(done.files.filter((f) => f.kind === 'PAYMENT_PROOF').map((f) => f.fileName)).toEqual(['slip.pdf']);
     const issued = (await api.deliveryRequests.issued()).items;
     expect(issued[0]).toMatchObject({ roundId: round.id, invoiceNumber: 'IV2611-0042', invoiceTotal: 100, paymentState: 'PAID', canVoid: true });
     expect(done.viewer.canVoid).toBe(true);

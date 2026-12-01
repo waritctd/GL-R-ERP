@@ -3,11 +3,14 @@ package th.co.glr.hr.finance;
 import java.math.BigDecimal;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import th.co.glr.hr.attachment.AttachmentDto;
 import th.co.glr.hr.attachment.AttachmentRepository;
+import th.co.glr.hr.audit.AuditService;
 import th.co.glr.hr.auth.OversightReader;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
@@ -40,16 +43,18 @@ public class FinanceDealService {
     private final RemainingInvoiceRepository remainingInvoices;
     private final AttachmentRepository attachments;
     private final TicketService ticketService;
+    private final AuditService audit;
 
     public FinanceDealService(TicketRepository tickets, FinanceDealRepository finance,
                               DepositNoticeRepository depositNotices, RemainingInvoiceRepository remainingInvoices,
-                              AttachmentRepository attachments, TicketService ticketService) {
+                              AttachmentRepository attachments, TicketService ticketService, AuditService audit) {
         this.tickets = tickets;
         this.finance = finance;
         this.depositNotices = depositNotices;
         this.remainingInvoices = remainingInvoices;
         this.attachments = attachments;
         this.ticketService = ticketService;
+        this.audit = audit;
     }
 
     // ── read ────────────────────────────────────────────────────────────────────────────────
@@ -92,6 +97,18 @@ public class FinanceDealService {
                                              BigDecimal receivedAmount) {
         requireFinanceAccess(ticketId, actor);
         ticketService.confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, receivedAmount);
+        return build(ticketId, actor);
+    }
+
+    /** Corrects the confirmed deposit's amount (TicketService#editDepositAmount), audited in the same transaction. */
+    @Transactional
+    public FinanceDealDto editDepositAmount(long ticketId, UserPrincipal actor, BigDecimal amount) {
+        requireFinanceAccess(ticketId, actor);
+        var edit = ticketService.editDepositAmount(ticketId, actor, amount);
+        if (edit.before().compareTo(edit.after()) != 0) {
+            audit.record(actor, "DEPOSIT_AMOUNT_EDITED", "payment_receipt", edit.receiptId(),
+                Map.of("ticketId", ticketId, "amount", edit.before()), Map.of("ticketId", ticketId, "amount", edit.after()));
+        }
         return build(ticketId, actor);
     }
 
@@ -245,6 +262,9 @@ public class FinanceDealService {
             .toList());
         // Recording the invoice goes through CommissionService#createFromDeal, which is account-only and needs
         // CLOSED_PAID with no active commission -- so never offered to ceo.
+        if ("account".equals(actor.role()) && ticketService.depositAmountEditable(ticketId, s)) {
+            actions.add(new FinanceDealDto.Action("EDIT_DEPOSIT_AMOUNT", "แก้ยอดรับมัดจำ", null, List.of()));
+        }
         if ("account".equals(actor.role()) && DealStage.CLOSED_PAID.equals(s.salesStage())
                 && !s.commissionRecorded()) {
             actions.add(new FinanceDealDto.Action("RECORD_INVOICE", "บันทึกใบกำกับ", null, List.of()));

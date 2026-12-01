@@ -2001,6 +2001,65 @@ public class TicketRepository {
         }
     }
 
+    /** The ยืนยันรับมัดจำ receipt accounting may still correct, with its notice's total. */
+    public record EditableDepositReceipt(long receiptId, BigDecimal amount, BigDecimal noticeTotal) {}
+
+    /** The deal's latest typed ยืนยันรับมัดจำ receipt, empty once any remaining-balance invoice has been issued. */
+    public java.util.Optional<EditableDepositReceipt> editableDepositReceipt(long ticketId) {
+        return jdbc.query("""
+            SELECT r.receipt_id, r.amount, d.total_payable
+              FROM sales.payment_receipt r
+              LEFT JOIN sales.deposit_notice d ON d.deposit_notice_id = r.deposit_notice_id
+             WHERE r.ticket_id = :t AND r.kind = 'DEPOSIT' AND r.source = 'MANUAL'
+               AND r.deposit_notice_id IS NOT NULL AND r.note LIKE 'ยืนยันรับมัดจำ%'
+               AND NOT EXISTS (SELECT 1 FROM sales.remaining_invoice ri WHERE ri.ticket_id = :t AND ri.status <> 'DRAFT')
+             ORDER BY r.receipt_id DESC LIMIT 1
+            """, Map.of("t", ticketId), (rs, n) -> new EditableDepositReceipt(rs.getLong(1), rs.getBigDecimal(2),
+                rs.getBigDecimal(3))).stream().findFirst();
+    }
+
+    public void updateDepositReceiptAmount(long receiptId, BigDecimal amount, String note) {
+        jdbc.update("UPDATE sales.payment_receipt SET amount = :a, note = :n WHERE receipt_id = :r",
+            new MapSqlParameterSource().addValue("a", amount).addValue("n", note).addValue("r", receiptId));
+    }
+
+    /**
+     * A lowered deposit receipt takes {@code amount} back off the expected payments: rows this receipt closed first,
+     * then DEPOSIT rows, then the latest week. A RECEIVED row that falls short of its amount by more than the matcher's
+     * tolerance reopens. ponytail: an approximation of the original fill (none is stored for typed receipts); store
+     * the deltas like TAX_INVOICE receipts do if the weekly figures ever disagree.
+     */
+    public void unapplyFromExpectedPayments(long ticketId, BigDecimal amount, long receiptId) {
+        BigDecimal left = amount;
+        for (Map<String, Object> row : jdbc.queryForList("""
+            SELECT expected_payment_id, amount, received_amount FROM sales.expected_payment
+             WHERE ticket_id = :t AND status <> 'CANCELLED' AND received_amount > 0
+             ORDER BY (receipt_id = :r) IS TRUE DESC, CASE kind WHEN 'DEPOSIT' THEN 0 ELSE 1 END,
+                      expected_week DESC, expected_payment_id DESC
+             FOR UPDATE
+            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("r", receiptId))) {
+            if (left.signum() <= 0) {
+                return;
+            }
+            BigDecimal rowAmount = (BigDecimal) row.get("amount");
+            BigDecimal got = (BigDecimal) row.get("received_amount");
+            BigDecimal taken = left.min(got);
+            BigDecimal newGot = got.subtract(taken);
+            BigDecimal tolerance = rowAmount.multiply(new BigDecimal("0.01")).max(BigDecimal.TEN);
+            boolean reopen = newGot.compareTo(rowAmount.subtract(tolerance)) < 0;
+            jdbc.update("""
+                UPDATE sales.expected_payment
+                   SET received_amount = :got,
+                       status = CASE WHEN :reopen AND status = 'RECEIVED' THEN 'OPEN' ELSE status END,
+                       receipt_id = CASE WHEN :reopen THEN NULL ELSE receipt_id END,
+                       updated_at = now()
+                 WHERE expected_payment_id = :id
+                """, new MapSqlParameterSource().addValue("got", newGot).addValue("reopen", reopen)
+                    .addValue("id", ((Number) row.get("expected_payment_id")).longValue()));
+            left = left.subtract(taken);
+        }
+    }
+
     /**
      * Review H1, reverse order: the Express document number of an EXPRESS receipt already on this deal with the exact
      * same amount, received within ±{@code days} days of {@code day} (Bangkok) — the payment account is about to type

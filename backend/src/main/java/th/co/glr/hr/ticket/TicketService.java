@@ -1277,12 +1277,12 @@ public class TicketService {
         return confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, null);
     }
 
-    /** Most a received deposit may differ from the notice's total and still confirm it (a customer paying 21,187 on a
-     * 21,187.01 notice). A bigger gap is not the deposit: record it as a payment instead. */
+    /** How far over the deal's payable a received deposit may take the deal without the overpayment confirm (a 100%
+     * deposit paid a few satang over). Never a limit on the amount itself (Ploy 12-01: any amount above 0). */
     static final BigDecimal DEPOSIT_RECEIVED_TOLERANCE = BigDecimal.ONE;
 
-    /** {@code receivedAmount}: what accounting actually received, when it differs from the notice by less than
-     * {@link #DEPOSIT_RECEIVED_TOLERANCE}; null records the notice's total as before. */
+    /** {@code receivedAmount}: what accounting actually received, any amount above 0 (Ploy 12-01); null records the
+     * notice's total as before. Correctable afterwards with {@link #editDepositAmount}. */
     @Transactional
     public TicketDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
                                         BigDecimal receivedAmount) {
@@ -1312,15 +1312,10 @@ public class TicketService {
         BigDecimal noticeAmount = amount;
         if (receivedAmount != null) {
             BigDecimal received = receivedAmount.setScale(2, java.math.RoundingMode.HALF_UP);
-            if (notice == null || received.signum() <= 0
-                    || received.subtract(amount).abs().compareTo(DEPOSIT_RECEIVED_TOLERANCE) >= 0) {
-                throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "ยอดที่รับจริงต้องต่างจากยอดในใบแจ้งมัดจำไม่ถึง 1 บาท (ยอดในใบแจ้ง " + ThaiText.money(amount)
-                        + " บาท) ถ้าต่างมากกว่านั้น ให้บันทึกเป็นรายการรับเงิน");
+            if (notice == null || received.signum() <= 0) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดที่รับจริงต้องมากกว่า 0");
             }
-            if (received.compareTo(amount) != 0) {
-                note = "ยืนยันรับมัดจำ (รับจริง " + ThaiText.money(received) + " จากยอดแจ้ง " + ThaiText.money(amount) + " บาท)";
-            }
+            note = depositConfirmNote(received, amount);
             amount = received;
         }
         // A surplus inside the tolerance (a 100% deposit paid a few satang over) is this same deposit, not an
@@ -1333,6 +1328,71 @@ public class TicketService {
         RecordPaymentRequest request = new RecordPaymentRequest(
             "DEPOSIT", amount, null, note, notice != null ? notice.id() : null, null, surplusWithinTolerance);
         return recordPaymentInternal(ticketId, request, actor, confirmPossibleDuplicate);
+    }
+
+    /** The ยืนยันรับมัดจำ receipt's note; it also names the receipt {@link TicketRepository#editableDepositReceipt} finds. */
+    private static String depositConfirmNote(BigDecimal received, BigDecimal noticeTotal) {
+        return noticeTotal == null || received.compareTo(noticeTotal) == 0 ? "ยืนยันรับมัดจำ"
+            : "ยืนยันรับมัดจำ (รับจริง " + ThaiText.money(received) + " จากยอดแจ้ง " + ThaiText.money(noticeTotal) + " บาท)";
+    }
+
+    /** What {@link #editDepositAmount} changed, for the caller's audit row. */
+    public record DepositAmountEdit(long receiptId, BigDecimal before, BigDecimal after) {}
+
+    /** True while account may still correct the deal's ยืนยันรับมัดจำ receipt: the gates {@link #editDepositAmount} checks. */
+    public boolean depositAmountEditable(long ticketId, TicketSummaryDto s) {
+        return DealLifecycle.ACTIVE.equals(s.lifecycle()) && tickets.isInAccountScope(ticketId)
+            && tickets.editableDepositReceipt(ticketId).isPresent();
+    }
+
+    /**
+     * Accounting corrects the amount on the deal's ยืนยันรับมัดจำ receipt (Ploy 12-01): account only, any amount above 0,
+     * until a remaining-balance invoice is issued (its amount was worked out from this deposit). The balance follows
+     * from the receipts; the stage and payment status never move back. The edit is a PAYMENT_RECORDED event on the
+     * receipt (old and new amount); the caller writes the audit row.
+     */
+    @Transactional
+    public DepositAmountEdit editDepositAmount(long ticketId, UserPrincipal actor, BigDecimal newAmount) {
+        requireRole(actor, DEPOSIT_CONFIRM_ROLES);
+        requireAccountScope(ticketId, actor);
+        tickets.lockTicketForUpdate(ticketId);
+        TicketDto ticket = requireTicket(ticketId);
+        TicketSummaryDto s = ticket.summary();
+        requireActive(s);
+        if (newAmount == null || newAmount.signum() <= 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดที่รับจริงต้องมากกว่า 0");
+        }
+        var receipt = tickets.editableDepositReceipt(ticketId).orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
+            "แก้ยอดรับมัดจำไม่ได้แล้ว: ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว หรือยังไม่ได้ยืนยันรับมัดจำ"));
+        BigDecimal amount = newAmount.setScale(2, java.math.RoundingMode.HALF_UP);
+        BigDecimal delta = amount.subtract(receipt.amount());
+        if (delta.signum() == 0) {
+            return new DepositAmountEdit(receipt.receiptId(), receipt.amount(), amount);
+        }
+        boolean wasFullyPaid = PaymentTrack.FULLY_PAID.equals(s.paymentStatus());
+        BigDecimal payable = payableAmount(ticket);
+        BigDecimal newPaid = nullToZero(tickets.sumPaid(ticketId)).add(delta);
+        if (delta.signum() > 0 && newPaid.subtract(payable).compareTo(DEPOSIT_RECEIVED_TOLERANCE) >= 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                "ยอดนี้ทำให้รับชำระเกินยอดที่ต้องชำระ (" + ThaiText.money(payable) + " บาท)");
+        }
+        tickets.updateDepositReceiptAmount(receipt.receiptId(), amount, depositConfirmNote(amount, receipt.noticeTotal()));
+        if (delta.signum() > 0) {
+            tickets.applyReceiptToExpectedPayments(ticketId, "DEPOSIT", delta, null, receipt.receiptId());
+        } else {
+            tickets.unapplyFromExpectedPayments(ticketId, delta.negate(), receipt.receiptId());
+        }
+        tickets.addEventWithDocument(ticketId, actor.id(), actor.name(), TicketEventKind.PAYMENT_RECORDED,
+            s.status(), s.status(),
+            "แก้ยอดรับมัดจำจาก " + ThaiText.money(receipt.amount()) + " เป็น " + ThaiText.money(amount) + " บาท",
+            RelatedDocumentType.PAYMENT_RECEIPT, receipt.receiptId());
+        // Forward only: a raise may complete the deal; a cut never moves the payment status back (Ploy 12-01).
+        reconcilePaymentStatus(ticketId, actor, true);
+        TicketSummaryDto after = requireTicket(ticketId).summary();
+        if (!wasFullyPaid && PaymentTrack.FULLY_PAID.equals(after.paymentStatus())) {
+            notifyRepOfFullyPaid(after, payable, actor);
+        }
+        return new DepositAmountEdit(receipt.receiptId(), receipt.amount(), amount);
     }
 
     /**
