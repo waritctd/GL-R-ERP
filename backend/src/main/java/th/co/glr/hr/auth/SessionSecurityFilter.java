@@ -7,11 +7,13 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -30,7 +32,9 @@ public class SessionSecurityFilter extends OncePerRequestFilter {
     private final int signedInSeconds;
 
     public SessionSecurityFilter(SessionAccountResolver accounts, ViewAsService viewAs,
-                                 @Value("${app.session.signed-in-timeout}") Duration signedInTimeout) {
+                                 @Value("${app.session.signed-in-timeout}") String signedInTimeoutValue) {
+        // A bare number means seconds, as it did for server.servlet.session.timeout (not @Value's milliseconds).
+        Duration signedInTimeout = DurationStyle.detectAndParse(signedInTimeoutValue, ChronoUnit.SECONDS);
         this.accounts = accounts;
         this.viewAs = viewAs;
         // Zero is "already expired"; a negative interval survives Spring Session's logout delete.

@@ -23,7 +23,7 @@ class SessionSecurityFilterTest {
 
     private final SessionAccountResolver accounts = mock(SessionAccountResolver.class);
     private final ViewAsService viewAs = mock(ViewAsService.class);
-    private final SessionSecurityFilter filter = new SessionSecurityFilter(accounts, viewAs, java.time.Duration.ofDays(3650));
+    private final SessionSecurityFilter filter = new SessionSecurityFilter(accounts, viewAs, "3650d");
 
     @AfterEach
     void clearContext() {

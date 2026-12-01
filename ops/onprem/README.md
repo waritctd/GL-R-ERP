@@ -99,7 +99,8 @@ image that is only on the server cannot be rolled back to from the registry.
 ### 4. Deploy the backend (on the server)
 
 Sign-ins survive a restart (sessions live in `hr.spring_session`), but requests during the ~1 minute
-restart fail, so prefer a quiet hour.
+restart fail, so prefer a quiet hour. Exception: the FIRST deploy that includes this (v2.19.0) still
+signs everyone out once, because the sessions it replaces were held in memory.
 
 ```bash
 cd ~/glr/ops/onprem

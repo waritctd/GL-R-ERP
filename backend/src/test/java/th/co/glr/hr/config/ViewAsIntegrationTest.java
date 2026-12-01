@@ -121,19 +121,22 @@ class ViewAsIntegrationTest extends AbstractRealSessionIntegrationTest {
 
         int requests = 12;
         var pool = java.util.concurrent.Executors.newFixedThreadPool(requests);
-        var go = new java.util.concurrent.CountDownLatch(1);
-        List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
-        for (int i = 0; i < requests; i++) {
-            results.add(pool.submit(() -> {
-                go.await();
-                return browser.get(ME).statusCode();
-            }));
+        try {
+            var go = new java.util.concurrent.CountDownLatch(1);
+            List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+            for (int i = 0; i < requests; i++) {
+                results.add(pool.submit(() -> {
+                    go.await();
+                    return browser.get(ME).statusCode();
+                }));
+            }
+            go.countDown();
+            for (var result : results) {
+                assertThat(result.get()).isEqualTo(200);
+            }
+        } finally {
+            pool.shutdownNow();
         }
-        go.countDown();
-        for (var result : results) {
-            assertThat(result.get()).isEqualTo(200);
-        }
-        pool.shutdown();
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM hr.audit_log WHERE action = 'VIEW_AS_STOP' AND entity_id = :id",
             Map.of("id", plainTarget.id()), Long.class)).as("one stop row, not one per request").isEqualTo(1L);
