@@ -559,12 +559,16 @@ describe('LeaveRequestPage: desktop one-page layout', () => {
     expect(api.leave.create).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText(/เหตุผลการลา/), { target: { value: 'ทดสอบระบบ' } });
+    // A file dropped on the zone reaches the same payload as a picked one.
+    const file = new File(['x'], 'doc.pdf', { type: 'application/pdf' });
+    fireEvent.drop(screen.getByText('ลากไฟล์มาวางที่นี่ หรือ'), { dataTransfer: { files: [file] } });
+    await waitFor(() => expect(submitButton.disabled).toBe(false));
     fireEvent.click(submitButton);
     await waitFor(() => expect(api.leave.create).toHaveBeenCalledWith({
       employeeId: 1, leaveTypeCode: 'VACATION', startDate: '2099-12-31', endDate: '2099-12-31', reason: 'ทดสอบระบบ',
       startTime: null, endTime: null, contactHouseNo: null, contactSubdistrict: null, contactDistrict: null,
       contactProvince: null, contactPhone: null, purposeCode: null, requestedAsEmergency: null,
-      quotaPoolPreference: 'CARRIED_IN_FIRST', attachmentFile: null,
+      quotaPoolPreference: 'CARRIED_IN_FIRST', attachmentFile: file,
     }));
   });
 });

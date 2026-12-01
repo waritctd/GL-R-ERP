@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import imageCompression from 'browser-image-compression';
 import { useForm, useWatch } from 'react-hook-form';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -12,6 +12,9 @@ import { Button } from '../../components/common/Button.jsx';
 import { CollapsibleSection } from '../../components/common/CollapsibleSection.jsx';
 import { FileUploadField } from '../../components/common/FileUploadField.jsx';
 import { FormField, fieldErrorId } from '../../components/common/FormField.jsx';
+import {
+  DeskHead, DeskPanel, deskBody, deskCols, deskFoot, deskPage, deskStack,
+} from '../../components/common/desk.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { formGridSpan2, Panel, PageStack } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
@@ -26,6 +29,7 @@ import { LEAVE_PURPOSE_OPTIONS } from './leaveRequestTable.jsx';
 import { carryPoolYearsBe, formatDate, formatDays, todayIso, yearFrom } from './leaveFormatting.js';
 import { ThaiDateController } from '../../components/common/ThaiDateInput.jsx';
 import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { cn } from '../../utils/cn.js';
 
 // Leave-request composer. The same gate chain as submit runs as a dry-run
 // (POST /api/leave/preview, LeaveService#preview) at three checkpoints, so rules are shown before
@@ -35,8 +39,9 @@ import { useIsDesktop } from '../../hooks/useIsMobile.js';
 // threshold shown is the backend's verdict; this file only decides WHERE and WHEN to ask (see
 // CLAUDE.md: do not reimplement the 17 rules in JavaScript).
 //
-// Desktop (>=1041px) shows the same three step bodies on ONE page. Step transitions become: one
-// debounced FULL preview in the right rail, and submit stays disabled until that preview matches the
+// Desktop (>=1041px) puts the same fields on ONE page (its own markup, board DK03). Step transitions
+// become: one debounced FULL preview
+// in the right rail, and submit stays disabled until that preview matches the
 // current form (the other step guards are on the same button; the schema runs in handleSubmit).
 //
 // Route: `/leave/new`, deep-linkable with `?type=&start=&end=` (the retry link of a rejected
@@ -312,6 +317,110 @@ function QuotaPoolPreferenceField({ register, balance }) {
   );
 }
 
+// --- Desktop (board DK03) building blocks ---
+
+const DESKTOP_TYPE_ORDER = ['VACATION', 'PERSONAL', 'SICK'];
+const deskInput = 'm-0 h-auto min-h-10 w-full min-w-0 rounded-md border-[1.5px] border-solid border-border-input bg-surface px-3 py-0 text-md font-normal leading-[1.45] text-text';
+const deskLabel = 'm-0 block text-sm font-bold text-text-secondary';
+const deskNote = 'font-normal text-text-muted';
+
+function DeskField({
+  label, note, htmlFor, hint, error, className, children,
+}) {
+  return (
+    <div className={cn('grid min-w-0 content-start gap-[5px]', className)}>
+      <label htmlFor={htmlFor} className={deskLabel}>
+        {label}
+        {note ? <> <span className={deskNote}>{note}</span></> : null}
+      </label>
+      {children}
+      {hint ? <p className="m-0 text-xs text-text-muted">{hint}</p> : null}
+      {error ? <p id={fieldErrorId(htmlFor)} role="alert" className="m-0 text-xs font-bold text-danger">{error}</p> : null}
+    </div>
+  );
+}
+
+// The board's solid square: no tick mark, the fill is the state.
+const DeskCheck = forwardRef(function DeskCheck({
+  title, detail, className, ...inputProps
+}, ref) {
+  return (
+    <label className={cn('m-0 flex cursor-pointer items-start gap-2.5 text-sm font-normal text-text', className)}>
+      <input
+        ref={ref}
+        type="checkbox"
+        className="m-0 mt-px h-[18px] min-h-0 w-[18px] shrink-0 cursor-pointer appearance-none rounded-[4px] border-[1.5px] border-solid border-border-input bg-surface p-0 checked:border-primary checked:bg-primary"
+        {...inputProps}
+      />
+      <span className="min-w-0">
+        <strong className="block">{title}</strong>
+        <span className="block text-xs text-text-muted">{detail}</span>
+      </span>
+    </label>
+  );
+});
+
+const deskChoice = 'grid w-full content-start gap-0.5 rounded-md border-[1.5px] border-solid px-3 py-2.5 text-left leading-[1.45] text-text disabled:cursor-not-allowed disabled:opacity-60';
+const deskChoiceTone = (selected) => (selected ? 'border-primary bg-primary-bg' : 'border-border-input bg-surface');
+
+function DeskChoice({
+  type, outcomeQuery, selected, onSelect, detail,
+}) {
+  const loading = outcomeQuery.isPending;
+  const blocking = outcomeQuery.data?.blocking ?? null;
+  const previewError = outcomeQuery.isError ? previewErrorMessage(outcomeQuery.error) : null;
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <button
+        type="button"
+        disabled={loading || Boolean(blocking) || Boolean(previewError)}
+        onClick={() => onSelect(type.code)}
+        aria-pressed={selected}
+        className={cn(deskChoice, deskChoiceTone(selected), !blocking && !previewError && 'grow')}
+      >
+        <strong className="text-md">{type.nameTh || type.nameEn}</strong>
+        {loading ? <Skeleton width={64} height={14} /> : <span className="text-xs text-text-muted">{detail}</span>}
+      </button>
+      {!loading && blocking ? <LeaveRulePanel desk outcome={blocking} tone="blocking" /> : null}
+      {!loading && previewError ? <PreviewErrorNotice message={previewError} /> : null}
+    </div>
+  );
+}
+
+// Dropped files go into the same `file` state as the picker; prepareAttachment validates either at submit.
+function DeskDropZone({ id, file, onFile, ...inputProps }) {
+  const inputRef = useRef(null);
+  return (
+    <div
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault();
+        const dropped = event.dataTransfer.files?.[0];
+        if (!dropped) return;
+        inputRef.current.value = '';
+        onFile(dropped);
+      }}
+    >
+      <input
+        {...inputProps}
+        ref={inputRef}
+        id={id}
+        type="file"
+        accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
+        onChange={(event) => onFile(event.target.files?.[0] || null)}
+        className="peer sr-only h-px min-h-0 w-px border-0 p-0"
+      />
+      <label
+        htmlFor={id}
+        className="m-0 grid min-h-[84px] cursor-pointer place-items-center [align-content:stretch] gap-1 rounded-md border-[1.5px] border-dashed border-border-input bg-surface-subtle p-3 text-center text-sm font-normal text-text-muted peer-focus-visible:border-primary"
+      >
+        <span className="[overflow-wrap:anywhere]">{file ? file.name : 'ลากไฟล์มาวางที่นี่ หรือ'}</span>
+        <strong className="text-link">{file ? 'เปลี่ยนไฟล์' : 'เลือกไฟล์'}</strong>
+      </label>
+    </div>
+  );
+}
+
 export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -325,6 +434,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
 
   const [step, setStep] = useState(prefillType ? 2 : 1);
   const [attachmentFile, setAttachmentFile] = useState(null);
+  const [rareOpen, setRareOpen] = useState(null);
 
   const step1HeadingRef = useRef(null);
   const step2HeadingRef = useRef(null);
@@ -454,7 +564,8 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
       employeeId: Number(employeeId),
       year: yearFrom(startDate),
     }).then((r) => r.balances || []),
-    enabled: Boolean(employeeId) && Boolean(leaveTypeCode),
+    // Desktop shows the remaining days on every type card, before a type is picked.
+    enabled: Boolean(employeeId) && (isDesktop || Boolean(leaveTypeCode)),
   });
   const balances = useMemo(() => balancesQuery.data ?? [], [balancesQuery.data]);
   const selectedTypeBalance = useMemo(
@@ -597,6 +708,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   const fieldBlockingTarget = isDesktop
     ? (step3Blocking ? step2FieldTarget(step3Blocking.code) : null)
     : step2BlockingTarget;
+  const blockingAt = (target) => (fieldBlockingTarget === target ? fieldBlocking : null);
 
   const previewCounters = (isDesktop ? step3Preview : step2Preview)?.counters
     ?? (eligibilityByCode.get(leaveTypeCode)?.data?.counters)
@@ -741,7 +853,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
         </div>
       ) : (
         <>
-          <div className="grid gap-2 min-[1041px]:grid-cols-3 min-[1041px]:items-start">
+          <div className="grid gap-2">
             {everydayTypes.map((type) => (
               <TypeChoice
                 key={type.code}
@@ -777,14 +889,12 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   const detailFields = (
     // Single aria-live region for every dynamic verdict step 2 produces -- "polite", never "assertive": this
     // updates on every keystroke via the 400ms debounce and would machine-gun a screen reader otherwise.
-    <div className={`${isDesktop ? '' : 'mt-4 '}grid gap-4 min-[1041px]:[&>*]:col-span-2`} aria-live="polite" aria-busy={step2Fetching}>
-      {!isDesktop ? (
-        <div className={formGridSpan2}>
-          <p className="m-0 rounded-md border border-info-border bg-info-bg-alt px-3 py-2 text-xs text-info">
-            ตรวจแบบเร็ว: ยังไม่ตรวจภาระงานของแผนก (coverageEvaluated) — จะตรวจครั้งสุดท้ายในขั้นตอน “ตรวจสอบก่อนส่ง”
-          </p>
-        </div>
-      ) : null}
+    <div className="mt-4 grid gap-4" aria-live="polite" aria-busy={step2Fetching}>
+      <div className={formGridSpan2}>
+        <p className="m-0 rounded-md border border-info-border bg-info-bg-alt px-3 py-2 text-xs text-info">
+          ตรวจแบบเร็ว: ยังไม่ตรวจภาระงานของแผนก (coverageEvaluated) — จะตรวจครั้งสุดท้ายในขั้นตอน “ตรวจสอบก่อนส่ง”
+        </p>
+      </div>
       {step2Error ? (
         <div className={formGridSpan2}>
           <PreviewErrorNotice message={step2Error} />
@@ -1102,44 +1212,49 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
     </>
   );
 
+  const contactFields = (
+    <div className="grid grid-cols-2 gap-4 mobile:grid-cols-1">
+      <FormField label="ตำแหน่ง" htmlFor="leave-position-display">
+        <input id="leave-position-display" value={contactDefaultsQuery.data?.positionTh || '-'} disabled />
+      </FormField>
+      <FormField label="แผนก / ฝ่าย" htmlFor="leave-department-display">
+        <input
+          id="leave-department-display"
+          value={[contactDefaultsQuery.data?.departmentTh, contactDefaultsQuery.data?.divisionTh].filter(Boolean).join(' / ') || '-'}
+          disabled
+        />
+      </FormField>
+      <FormField label="บ้านเลขที่ / ที่อยู่" htmlFor="leave-contact-house-no">
+        <input id="leave-contact-house-no" {...register('contactHouseNo')} />
+      </FormField>
+      <FormField label="ตำบล / แขวง" htmlFor="leave-contact-subdistrict">
+        <input id="leave-contact-subdistrict" {...register('contactSubdistrict')} />
+      </FormField>
+      <FormField label="อำเภอ / เขต" htmlFor="leave-contact-district">
+        <input id="leave-contact-district" {...register('contactDistrict')} />
+      </FormField>
+      <FormField label="จังหวัด" htmlFor="leave-contact-province">
+        <input id="leave-contact-province" {...register('contactProvince')} />
+      </FormField>
+      <FormField label="เบอร์โทรติดต่อ" htmlFor="leave-contact-phone">
+        <input id="leave-contact-phone" {...register('contactPhone')} />
+      </FormField>
+    </div>
+  );
+
   const contactSection = (
     <CollapsibleSection title="ข้อมูลติดต่อระหว่างลา / ตำแหน่งงาน" subtitle="ดึงจากข้อมูลพนักงานอัตโนมัติ แก้ไขได้" defaultOpen={false}>
-      <div className="grid grid-cols-2 gap-4 mobile:grid-cols-1">
-        <FormField label="ตำแหน่ง" htmlFor="leave-position-display">
-          <input id="leave-position-display" value={contactDefaultsQuery.data?.positionTh || '-'} disabled />
-        </FormField>
-        <FormField label="แผนก / ฝ่าย" htmlFor="leave-department-display">
-          <input
-            id="leave-department-display"
-            value={[contactDefaultsQuery.data?.departmentTh, contactDefaultsQuery.data?.divisionTh].filter(Boolean).join(' / ') || '-'}
-            disabled
-          />
-        </FormField>
-        <FormField label="บ้านเลขที่ / ที่อยู่" htmlFor="leave-contact-house-no">
-          <input id="leave-contact-house-no" {...register('contactHouseNo')} />
-        </FormField>
-        <FormField label="ตำบล / แขวง" htmlFor="leave-contact-subdistrict">
-          <input id="leave-contact-subdistrict" {...register('contactSubdistrict')} />
-        </FormField>
-        <FormField label="อำเภอ / เขต" htmlFor="leave-contact-district">
-          <input id="leave-contact-district" {...register('contactDistrict')} />
-        </FormField>
-        <FormField label="จังหวัด" htmlFor="leave-contact-province">
-          <input id="leave-contact-province" {...register('contactProvince')} />
-        </FormField>
-        <FormField label="เบอร์โทรติดต่อ" htmlFor="leave-contact-phone">
-          <input id="leave-contact-phone" {...register('contactPhone')} />
-        </FormField>
-      </div>
+      {contactFields}
     </CollapsibleSection>
   );
 
   const submitButton = (
     <Button
       type="submit"
+      className={isDesktop ? 'px-[13px] text-sm' : undefined}
       disabled={createMutation.isPending || Boolean(step3Blocking) || Boolean(step3Error) || step3PreviewQuery.isFetching || desktopNotReady}
     >
-      <Icon name="plus" />
+      {isDesktop ? null : <Icon name="plus" />}
       {/* A warning never disables submit, but the pay consequence is spelled out on the button itself.
           Keyed off step3Warnings (the terminal FULL preview), never step2Warnings. */}
       {step3Warnings.length > 0 ? 'ส่งคำขอ (ไม่รับค่าจ้าง)' : 'ส่งคำขอ'}
@@ -1148,10 +1263,11 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
 
   const applicantName = submitEmployeeOptions.find((e) => String(e.employeeId) === String(employeeId))?.employeeName
     || currentEmployee?.nameTh || user.name;
+  // Routing is LeaveService#notifyPendingApproval / #canReviewEmployee: the direct manager, or HR/CEO.
   const approverSteps = [
     ['ส่งคำขอ', applicantName],
-    ['พิจารณา', 'หัวหน้างานโดยตรงหรือผู้มีสิทธิ์อนุมัติการลา'],
-    ['ผลการพิจารณา', 'อนุมัติหรือไม่อนุมัติ พร้อมหมายเหตุ'],
+    ['ผู้จัดการ พิจารณา', 'ฝ่ายบุคคลหรือผู้บริหารพิจารณาแทนได้'],
+    ['ผลการพิจารณา', 'อนุมัติแล้ว หรือ ปฏิเสธแล้ว พร้อมหมายเหตุ'],
   ];
 
   // Enter in a text field must not file the request from a page where every field is on screen.
@@ -1161,6 +1277,310 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
     }
   }
 
+  function renderDesktop() {
+    const cards = DESKTOP_TYPE_ORDER.map((code) => everydayTypes.find((t) => t.code === code)).filter(Boolean);
+    const rareSelected = rareTypes.some((t) => t.code === leaveTypeCode);
+    const showRare = rareOpen ?? rareSelected;
+    const cardDetail = (type) => {
+      const left = balances.find((b) => b.leaveTypeCode === type.code)?.remainingDays;
+      return [left != null ? `เหลือ ${formatDays(left)}` : null, type.requiresAttachment ? 'ต้องแนบเอกสาร' : null]
+        .filter(Boolean).join(' · ');
+    };
+    const choice = (type, detail) => (
+      <DeskChoice
+        key={type.code}
+        type={type}
+        outcomeQuery={eligibilityByCode.get(type.code) ?? { isPending: true }}
+        selected={leaveTypeCode === type.code}
+        onSelect={selectType}
+        detail={detail}
+      />
+    );
+    const spanDates = startDate && endDate && startDate !== endDate;
+    const timeField = (name, id, label, dateHint, standard) => (
+      <DeskField label={label} htmlFor={id} hint={showTimedFields && spanDates ? formatDate(dateHint) : undefined} error={errors[name]?.message}>
+        {showTimedFields ? (
+          <input
+            id={id}
+            type="time"
+            className={deskInput}
+            {...register(name)}
+            aria-invalid={Boolean(errors[name])}
+            aria-describedby={errors[name] ? fieldErrorId(id) : undefined}
+            required
+          />
+        ) : (
+          // All day: the standard workday, shown only; nothing is sent.
+          <input key="all-day" id={id} className={cn(deskInput, 'bg-surface-subtle text-text-muted')} value={standard} disabled />
+        )}
+      </DeskField>
+    );
+
+    const isPersonal = leaveTypeCode === 'PERSONAL';
+    const splits = step3Preview?.quotaYearSplits ?? [];
+    // MILITARY's annual quota is a "no ceiling" sentinel, so it has no remaining figure to show.
+    const isMilitary = balance?.type?.code === 'MILITARY';
+    const overQuota = !isMilitary && balance?.type && step3Preview
+      && Number(step3Preview.totalDays || 0) > Number(balance.type.annualQuotaDays || 0) + Number(selectedTypeBalance?.carriedInDays || 0);
+    const facts = !step3Blocking && step3Preview ? [
+      ['รวมวันลา', formatDays(step3Preview.totalDays)],
+      ['รับค่าจ้าง / ไม่รับค่าจ้าง', `${formatDays(step3Preview.paidDays)} / ${formatDays(step3Preview.unpaidDays)}`],
+      !isMilitary && splits.length === 1 && splits[0].quotaRemainingAfter != null
+        ? [`โควตา${selectedLeaveType?.nameTh || ''}คงเหลือหลังคำขอ`, formatDays(splits[0].quotaRemainingAfter)] : null,
+      isPersonal && previewCounters ? ['สิทธิ์ลากิจฉุกเฉินเดือนนี้', `เหลือ ${previewCounters.emergencyFilingsRemaining} ครั้ง`] : null,
+      leaveTypeCode === 'SICK' && previewCounters
+        ? ['สิทธิ์ลาป่วยไม่มีใบรับรองแพทย์เดือนนี้', `เหลือ ${previewCounters.noCertificateOccasionsRemaining} ครั้ง`] : null,
+    ].filter(Boolean) : [];
+
+    return (
+      <div className={cn(deskPage, 'relative')}>
+        <nav aria-label="breadcrumb" className="flex items-center gap-2 text-sm text-text-muted">
+          <Link to={`/leave?tab=${encodeURIComponent(returnTab)}`} className="font-bold text-link no-underline">การลา</Link>
+          <span aria-hidden="true">›</span>
+          <span>ยื่นคำขอลา</span>
+        </nav>
+        <DeskHead title="ยื่นคำขอลา" sub="กรอกในหน้าเดียว ระบบตรวจเงื่อนไขทางขวาทุกครั้งที่แก้ไข ก่อนกดส่ง" />
+
+        <SafeForm onSubmit={handleSubmit(onSubmit)} canSubmit onKeyDown={blockEnterSubmit} noValidate className={deskCols}>
+          <DeskPanel aria-label="แบบคำขอลา">
+            <div className="flex flex-col gap-5 px-5 py-[18px]">
+              {hasMultipleSubmitOptions ? (
+                <DeskField label="พนักงาน" note="จำเป็น" htmlFor="leave-employee" error={errors.employeeId?.message}>
+                  <select
+                    id="leave-employee"
+                    className={deskInput}
+                    {...register('employeeId')}
+                    aria-invalid={Boolean(errors.employeeId)}
+                    aria-describedby={errors.employeeId ? fieldErrorId('leave-employee') : undefined}
+                    required
+                  >
+                    <option value="">เลือกพนักงาน</option>
+                    {submitEmployeeOptions.map((employee) => (
+                      <option key={employee.employeeId} value={employee.employeeId}>
+                        {employee.employeeName} · {employee.employeeCode}{employee.directReport ? ' · ลูกทีม' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </DeskField>
+              ) : null}
+
+              <div className="grid gap-[5px]" role="group" aria-label="ประเภทการลา">
+                <span className={deskLabel}>ประเภทการลา <span className={deskNote}>จำเป็น</span></span>
+                {leaveTypesQuery.isPending ? (
+                  <div className="grid grid-cols-4 gap-2" aria-busy="true" aria-label="กำลังโหลดประเภทการลา">
+                    {[0, 1, 2, 3].map((i) => <Skeleton key={i} height={62} />)}
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-4 gap-2">
+                      {cards.map((type) => choice(type, cardDetail(type)))}
+                      {rareTypes.length > 0 ? (
+                        <button
+                          type="button"
+                          aria-expanded={showRare}
+                          onClick={() => setRareOpen(!showRare)}
+                          className={cn(deskChoice, deskChoiceTone(rareSelected), 'border-dashed')}
+                        >
+                          <strong className="text-md">ประเภทอื่นๆ</strong>
+                          <span className="text-xs text-text-muted">ลาคลอด ลาทหาร ลาอุปสมบท</span>
+                        </button>
+                      ) : null}
+                    </div>
+                    {showRare ? (
+                      <div className="mt-[3px] grid grid-cols-4 items-start gap-2">
+                        {rareTypes.map((type) => choice(type, typeGatingConditionText(type)))}
+                      </div>
+                    ) : null}
+                  </>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-x-[18px] gap-y-3.5" aria-live="polite">
+                {step3Error ? <PreviewErrorNotice message={step3Error} className="col-span-2" /> : null}
+                <DeskField label="วันที่เริ่ม" note="จำเป็น" htmlFor="leave-start-date" error={startDateError}>
+                  <ThaiDateController
+                    id="leave-start-date"
+                    className={deskInput}
+                    control={control}
+                    name="startDate"
+                    onChange={handleStartDateChange}
+                    aria-invalid={Boolean(startDateError)}
+                    aria-describedby={startDateError ? fieldErrorId('leave-start-date') : undefined}
+                    required
+                  />
+                </DeskField>
+                <DeskField label="วันที่สิ้นสุด" note="จำเป็น" htmlFor="leave-end-date" error={errors.endDate?.message}>
+                  <ThaiDateController
+                    id="leave-end-date"
+                    className={deskInput}
+                    control={control}
+                    name="endDate"
+                    min={startDate}
+                    aria-invalid={Boolean(errors.endDate)}
+                    aria-describedby={errors.endDate ? fieldErrorId('leave-end-date') : undefined}
+                    required
+                  />
+                </DeskField>
+                {blockingAt('dates') ? <LeaveRulePanel desk outcome={blockingAt('dates')} className="col-span-2" /> : null}
+
+                {calendarContextParams && nonWorkingDates.length > 0 ? (
+                  <div className="col-span-2 rounded-md bg-warning-bg px-3 py-2.5 text-sm text-warning-dark" data-testid="calendar-context-note">
+                    <p className="m-0">
+                      ช่วงที่เลือกมี {nonWorkingDates.length} วันที่ไม่นับเป็นวันทำงาน (วันหยุดบริษัท/วันหยุดประจำสัปดาห์ ตามตารางเวลาทำงานของคุณ): {nonWorkingDates.map((date) => formatDate(date)).join(', ')}
+                    </p>
+                    {holidaysInRange.length > 0 ? (
+                      <ul className="m-0 mt-2 grid list-none gap-1 p-0" aria-label="วันหยุดบริษัทในช่วงนี้">
+                        {holidaysInRange.map((holiday) => (
+                          <li key={holiday.holidayDate}><strong>{formatDate(holiday.holidayDate)}</strong> {holiday.nameTh}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                ) : calendarContextParams && !calendarContextQuery.isFetching && calendarContextQuery.data ? (
+                  <p className="col-span-2 m-0 text-xs text-text-muted" data-testid="calendar-context-note">ทุกวันในช่วงที่เลือกเป็นวันทำงานตามตารางเวลาของคุณ</p>
+                ) : null}
+
+                <DeskCheck
+                  className="self-center"
+                  title="ลาทั้งวัน"
+                  detail="ไม่ลาทั้งวัน: ระบุเวลาเริ่ม/สิ้นสุด"
+                  {...register('allDay', { onChange: handleAllDayToggle })}
+                />
+                <div className="grid grid-cols-2 gap-x-[18px]">
+                  {timeField('startTime', 'leave-start-time', 'เวลาเริ่ม', startDate, '08:30')}
+                  {timeField('endTime', 'leave-end-time', 'เวลาสิ้นสุด', endDate, '17:30')}
+                </div>
+
+                {showQuotaPoolSelector ? (
+                  <div className="col-span-2"><QuotaPoolPreferenceField register={register} balance={selectedTypeBalance} /></div>
+                ) : null}
+
+                <DeskField label="เหตุผลการลา" note="จำเป็น" htmlFor="leave-reason" error={errors.reason?.message} className={isPersonal ? '' : 'col-span-2'}>
+                  <textarea
+                    id="leave-reason"
+                    rows={3}
+                    className={cn(deskInput, 'min-h-[84px] resize-none py-2.5')}
+                    {...register('reason')}
+                    aria-invalid={Boolean(errors.reason)}
+                    aria-describedby={errors.reason ? fieldErrorId('leave-reason') : undefined}
+                    required
+                  />
+                </DeskField>
+                {isPersonal ? (
+                  <div className="grid min-w-0 content-start gap-3.5">
+                    <DeskField label="เหตุผลการลากิจ" note="(ถ้ามี)" htmlFor="leave-purpose-code">
+                      <span className="relative block">
+                        <select id="leave-purpose-code" className={cn(deskInput, 'appearance-none pr-9')} {...register('purposeCode')}>
+                          <option value="">-- ไม่ระบุ --</option>
+                          {LEAVE_PURPOSE_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>{option.label}</option>
+                          ))}
+                        </select>
+                        <Icon name="chevronDown" size={16} className="pointer-events-none absolute right-3 top-3" />
+                      </span>
+                    </DeskField>
+                    <DeskCheck
+                      title="ลากิจฉุกเฉิน"
+                      detail="แจ้งหัวหน้างานก่อนเริ่มงานแล้ว และจะยื่นใบลาในวันแรกที่กลับมาทำงาน"
+                      {...register('requestedAsEmergency', { onChange: handleEmergencyToggle })}
+                    />
+                    {blockingAt('emergency') ? <LeaveRulePanel desk outcome={blockingAt('emergency')} /> : null}
+                  </div>
+                ) : null}
+
+                <div className="col-span-2 grid gap-[5px]">
+                  <span className={deskLabel}>เอกสารแนบ <span className={deskNote}>PDF, JPG หรือ PNG · ลาป่วยต้องแนบใบรับรองแพทย์</span></span>
+                  <DeskDropZone id="leave-attachment-file" aria-label="เอกสารแนบ" file={attachmentFile} onFile={setAttachmentFile} />
+                  {blockingAt('attachment') ? <LeaveRulePanel desk outcome={blockingAt('attachment')} /> : null}
+                </div>
+              </div>
+
+              <details>
+                <summary className="cursor-pointer text-sm font-bold">
+                  ข้อมูลติดต่อระหว่างลา / ตำแหน่งงาน{' '}
+                  <span className="text-xs font-normal text-text-muted">ดึงจากข้อมูลพนักงานอัตโนมัติ แก้ไขได้</span>
+                </summary>
+                <div className="mt-3.5">{contactFields}</div>
+              </details>
+            </div>
+            <div className={deskFoot}>
+              <span className="flex-1 text-sm text-text-muted">ส่งแล้วระบบจะแจ้งผู้จัดการทันที (ถ้าไม่มี จะแจ้งฝ่ายบุคคล)</span>
+              <Button type="button" variant="secondary" className="px-[13px] text-sm" onClick={() => goBackToSurface(true)}>ยกเลิก</Button>
+              {submitButton}
+            </div>
+          </DeskPanel>
+
+          <aside className={deskStack} aria-label="ตรวจสอบก่อนส่ง">
+            <DeskPanel title="ตรวจสอบก่อนส่ง" meta={selectedLeaveType?.nameTh}>
+              <div className={deskBody}>
+                {!step3Params ? (
+                  <p className="m-0 text-sm text-text-muted">เลือกประเภทการลาและวันที่ เพื่อตรวจสอบคำขอ</p>
+                ) : null}
+                {step3PreviewQuery.isFetching && !step3Preview ? (
+                  <div aria-busy="true" aria-label="กำลังตรวจสอบคำขอ"><Skeleton height={80} /></div>
+                ) : null}
+                {facts.length > 0 ? (
+                  <dl className="m-0 flex flex-col">
+                    {facts.map(([label, value]) => (
+                      <div key={label} className="flex items-baseline justify-between gap-3 border-0 border-t border-solid border-border-subtle py-[9px] text-sm first:border-t-0 first:pt-0 last:pb-0">
+                        <dt className="text-text-muted">{label}</dt>
+                        <dd className="m-0 whitespace-nowrap text-md font-bold tabular-nums">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : null}
+                {!step3Blocking && splits.length > 1 ? (
+                  <div className="grid gap-1.5 text-sm">
+                    <strong className="text-text-muted">แบ่งตามปีโควตา (คำขอคาบเกี่ยวปี)</strong>
+                    {splits.map((split) => (
+                      <p key={split.quotaYear} className="m-0">
+                        ปี {split.quotaYear}: {formatDays(split.totalDays)} (รับค่าจ้าง {formatDays(split.paidDays)} · ไม่รับค่าจ้าง {formatDays(split.unpaidDays)}) —
+                        คงเหลือหลังคำขอ {formatDays(split.quotaRemainingAfter)}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
+                {overQuota ? <p className="m-0 text-xs font-bold text-danger">คำขอนี้เกินโควตาประจำปี ส่วนที่เกินจะไม่รับค่าจ้าง</p> : null}
+                {isMilitary && balance.type.paidDaysCap != null ? (
+                  <p className="m-0 text-xs text-text-muted">
+                    ไม่มีเพดานวันลาต่อปี แต่จ่ายค่าจ้างสูงสุด {formatDays(balance.type.paidDaysCap)} ต่อปี
+                  </p>
+                ) : null}
+                {step3Blocking ? <div role="alert"><LeaveRulePanel desk outcome={step3Blocking} /></div> : null}
+                {step3Error ? <div role="alert"><PreviewErrorNotice message={step3Error} /></div> : null}
+                {step3Warnings.length > 0 ? (
+                  <div aria-live="polite"><LeaveRuleWarningList desk warnings={step3Warnings} /></div>
+                ) : null}
+              </div>
+            </DeskPanel>
+            <DeskPanel title="ผู้พิจารณา">
+              <div className={deskBody}>
+                <ol className="m-0 list-none p-0">
+                  {approverSteps.map(([title, detail], index) => (
+                    <li key={title} className="grid grid-cols-[24px_minmax(0,1fr)] gap-2.5 py-2">
+                      <span className={cn(
+                        'grid h-6 w-6 place-items-center rounded-pill border-[1.5px] border-solid text-xs font-bold',
+                        index === 0 ? 'border-primary bg-primary text-surface' : 'border-border-input text-text-muted',
+                      )}
+                      >
+                        {index + 1}
+                      </span>
+                      <span className="min-w-0">
+                        <strong className="block text-sm">{title}</strong>
+                        <span className="text-xs text-text-muted">{detail}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </DeskPanel>
+            <UpcomingHolidays from={holidayWindowFrom} to={holidayWindowTo} />
+          </aside>
+        </SafeForm>
+      </div>
+    );
+  }
+
   // This <form> wraps all 3 steps; `canSubmit={step === 3}` is a restriction (never a permission)
   // on top of SafeForm's submitter guard, so BOTH must pass. Without it Enter in a single remaining
   // text field could silently file a real request: step 1 has only `type="button"` choices, step 2
@@ -1168,6 +1588,8 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   // would not catch it. Step 3's submit button is always rendered (only ever `disabled`). A test
   // proving step 3 submits must carry a real submitter; see `submitWithSubmitter` in
   // LeaveRequestPage.test.jsx. Desktop has no steps; blockEnterSubmit covers Enter there.
+
+  if (isDesktop) return renderDesktop();
 
   return (
     <PageStack className="relative">
@@ -1180,61 +1602,18 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
       {/* The holiday answer arrives before the date is picked: this sits above the step-2 panel, not
           inside it (UpcomingHolidays renders its own card; no card-in-a-card), and only on step 2
           (step 3 has its own reactive note for the selected dates). Desktop shows it in the rail. */}
-      {!isDesktop && step === 2 ? (
+      {step === 2 ? (
         <UpcomingHolidays from={holidayWindowFrom} to={holidayWindowTo} />
       ) : null}
 
       <SafeForm
         onSubmit={handleSubmit(onSubmit)}
-        canSubmit={isDesktop || step === 3}
-        onKeyDown={isDesktop ? blockEnterSubmit : undefined}
+        canSubmit={step === 3}
         noValidate
-        className="grid gap-[18px] min-[1041px]:grid-cols-[minmax(0,1fr)_340px] min-[1041px]:items-start"
+        className="grid gap-[18px]"
       >
-        {isDesktop ? (
-          <>
-            <Panel className="grid min-w-0 gap-5">
-              <div className="grid gap-4">
-                <h2 className="m-0 text-lg font-bold text-text">ประเภทการลา</h2>
-                {typeFields}
-              </div>
-              {detailFields}
-              {contactSection}
-              <div className="flex justify-end gap-[10px] border-t border-border-subtle pt-4">
-                <Button type="button" variant="secondary" onClick={() => goBackToSurface(true)}>ยกเลิก</Button>
-                {submitButton}
-              </div>
-            </Panel>
-            <aside className="grid min-w-0 gap-[18px]">
-              <Panel title="ตรวจสอบก่อนส่ง">
-                <div className="grid gap-4">
-                  {step3Params ? reviewBody : (
-                    <p className="m-0 text-sm text-text-muted">เลือกประเภทการลาและวันที่ เพื่อตรวจสอบคำขอ</p>
-                  )}
-                </div>
-              </Panel>
-              <Panel title="ผู้พิจารณา">
-                <ol className="m-0 grid list-none gap-3 p-0">
-                  {approverSteps.map(([title, detail], index) => (
-                    <li key={title} className="flex items-start gap-3 text-sm">
-                      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-pill border border-border-input text-xs font-bold text-text-muted">
-                        {index + 1}
-                      </span>
-                      <span className="grid min-w-0 gap-0.5">
-                        <strong className="text-text">{title}</strong>
-                        <span className="text-xs text-text-muted">{detail}</span>
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </Panel>
-              <UpcomingHolidays from={holidayWindowFrom} to={holidayWindowTo} />
-            </aside>
-          </>
-        ) : null}
-
         {/* ── Step 1: เลือกประเภท ───────────────────────────────────────────── */}
-        {!isDesktop && step === 1 ? (
+        {step === 1 ? (
           <Panel>
             <StepHeading innerRef={step1HeadingRef} step={1} total={3} title="เลือกประเภทการลา" />
             <div className="mt-4 grid gap-4">
@@ -1248,7 +1627,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
         ) : null}
 
         {/* ── Step 2: วันที่และรายละเอียด ────────────────────────────────────── */}
-        {!isDesktop && step === 2 ? (
+        {step === 2 ? (
           <Panel>
             <StepHeading innerRef={step2HeadingRef} step={2} total={3} title={`วันที่และรายละเอียด · ${selectedLeaveType?.nameTh || ''}`} />
             {detailFields}
@@ -1261,7 +1640,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
         ) : null}
 
         {/* ── Step 3: ตรวจสอบก่อนส่ง ─────────────────────────────────────────── */}
-        {!isDesktop && step === 3 ? (
+        {step === 3 ? (
           <Panel>
             <StepHeading innerRef={step3HeadingRef} step={3} total={3} title="ตรวจสอบก่อนส่ง" />
 
