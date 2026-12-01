@@ -517,6 +517,12 @@ describe('AppShell phone shell', () => {
     expect(within(screen.getByTestId('phone-bar')).getByRole('link', { name: 'เมนู' }).getAttribute('href')).toBe('/menu');
     expect(within(screen.getByTestId('phone-bar')).getByRole('heading').textContent).toBe('เวลาทำงาน');
   });
+  it('puts the unread count on เมนู for a role without a แจ้งเตือน tab', async () => {
+    api.notifications.list.mockResolvedValueOnce({ notifications: [{ id: 1, read: false }] });
+    stubPhone();
+    render(phoneTree({ role: 'hr', employeeId: 4, name: 'ทดสอบ', email: 'x@test.local' }, '/employees'));
+    expect(await screen.findByRole('link', { name: 'เมนู 1 รายการใหม่' })).toBeTruthy();
+  });
 });
 
 describe('desktop UserMenu release notice', () => {

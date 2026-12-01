@@ -72,11 +72,13 @@ export function PhoneLargeTitle({ title, subtitle }) {
 }
 
 export function PhoneTabBar({ tabs, activeId, unread }) {
+  // Without a แจ้งเตือน tab (hr, ceo, sales manager) the count rides on เมนู, where the notifications page is listed.
+  const countOn = tabs.some((tab) => tab.id === 'notifications') ? 'notifications' : 'menu';
   return (
     <nav aria-label="เมนูหลัก" className="flex flex-none border-t border-border bg-surface pb-[max(calc(var(--spacing)*4.5),env(safe-area-inset-bottom))]">
       {tabs.map((tab) => {
         const on = tab.id === activeId;
-        const badge = tab.id === 'notifications' && unread > 0 ? (unread > 9 ? '9+' : String(unread)) : null;
+        const badge = tab.id === countOn && unread > 0 ? (unread > 9 ? '9+' : String(unread)) : null;
         return (
           <Link
             key={tab.id}

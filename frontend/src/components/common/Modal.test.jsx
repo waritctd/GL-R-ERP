@@ -19,4 +19,13 @@ describe('Modal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ยกเลิก' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('drops a footer button that only closes, on the sheet: the header already has ยกเลิก', () => {
+    vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(max-width: 720px)', addEventListener: () => {}, removeEventListener: () => {} }));
+    const onClose = vi.fn();
+    const footer = <><button type="button" onClick={onClose}>ปิดหน้าต่าง</button><button type="button">บันทึก</button></>;
+    render(<Modal title="พักงาน" onClose={onClose} footer={footer}>เนื้อหา</Modal>);
+    expect(screen.queryByRole('button', { name: 'ปิดหน้าต่าง' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'บันทึก' })).toBeTruthy();
+  });
 });

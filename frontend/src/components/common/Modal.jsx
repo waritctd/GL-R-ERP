@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { Children, Fragment, isValidElement, useRef } from 'react';
 import { Icon } from './Icon.jsx';
 import { useDialogFocus } from '../../hooks/useDialogFocus.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
@@ -15,7 +15,17 @@ const SIZE_CLASSNAMES = {
 // On a phone (the `mobile` band) every dialog is a bottom sheet, as drawn on M07, M40-M45, M86, M89, M96:
 // grab handle, ยกเลิก / title header, sticky full-width footer. Wider screens keep the centred
 // dialog unchanged. `closeLabel` names the sheet's dismiss link (ปิด for a read-only sheet, M86).
+// The sheet header already carries ยกเลิก, so a footer button whose only job is closing (onClick === onClose) is
+// dropped on the sheet, as the boards draw one cancel. Looks one fragment level deep, where footers group buttons.
+function withoutCloseButtons(footer, onClose) {
+  const keep = (node) => !(isValidElement(node) && node.props.onClick === onClose);
+  return Children.toArray(footer).flatMap((node) => (
+    isValidElement(node) && node.type === Fragment ? Children.toArray(node.props.children) : [node]
+  )).filter(keep);
+}
+
 function SheetPanel({ title, subtitle, children, footer, onClose, closeLabel }) {
+  const sheetFooter = footer ? withoutCloseButtons(footer, onClose) : [];
   return (
     <>
       <div aria-hidden="true" className="mx-auto mt-2 h-1.25 w-9 flex-none rounded-full bg-border-muted" />
@@ -35,9 +45,9 @@ function SheetPanel({ title, subtitle, children, footer, onClose, closeLabel }) 
         {subtitle ? <p className="m-0 mb-4 text-md text-text-muted">{subtitle}</p> : null}
         {children}
       </div>
-      {footer ? (
+      {sheetFooter.length ? (
         <footer className="modal-footer flex flex-none flex-col-reverse gap-2 border-t border-border-subtle px-4 pt-3 pb-[max(calc(var(--spacing)*7),env(safe-area-inset-bottom))] [&>*]:w-full">
-          {footer}
+          {sheetFooter}
         </footer>
       ) : null}
     </>
