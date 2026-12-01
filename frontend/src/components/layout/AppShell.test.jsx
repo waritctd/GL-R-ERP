@@ -355,3 +355,105 @@ describe('AppShell navigation: วิเคราะห์การลาแล�
     expect(screen.queryByText('วิเคราะห์การลาและเวลาเข้างาน')).toBeNull();
   });
 });
+
+// From 1041px the shell is a top bar (design board NV5). jsdom has no matchMedia, so everything above runs the
+// phone shell; these stub it.
+describe('AppShell desktop top bar', () => {
+  const stubDesktop = () => vi.stubGlobal('matchMedia', (query) => ({
+    matches: query === '(min-width: 1041px)', addEventListener: () => {}, removeEventListener: () => {},
+  }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const topNav = () => screen.getByRole('navigation', { name: 'เมนูหลัก' });
+  const barLabels = () => within(topNav()).queryAllByRole('link').map((l) => l.textContent);
+  const person = (user) => ({ employeeId: 4, name: 'ทดสอบ', email: 'x@test.local', ...user });
+
+  function desktopHrefs() {
+    const found = hrefsIn(topNav());
+    const more = screen.queryByRole('button', { name: 'เพิ่มเติม' });
+    if (more) {
+      fireEvent.click(more);
+      found.push(...hrefsIn(topNav()));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'เมนูผู้ใช้' }));
+    const menu = screen.getByRole('menu', { name: 'เมนูผู้ใช้' });
+    found.push(...within(menu).queryAllByRole('menuitem').map((item) => item.getAttribute('href')).filter(Boolean));
+    return found;
+  }
+
+  it.each([
+    [{ role: 'sales' }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'แคตตาล็อกสินค้า', 'นัดเข้าพบ']],
+    [{ role: 'sales_manager' }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'ค่าคอมมิชชัน', 'คิวขอราคา']],
+    [{ role: 'ceo', admin: true }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'ค่าคอมมิชชัน', 'คิวขอราคา']],
+    [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'นำเข้าราคา', 'การขนส่ง']],
+    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'เอกสารขาย']],
+    [{ role: 'hr' }, ['ภาพรวม HR', 'พนักงานทั้งหมด', 'เงินเดือน', 'คำขอแก้ไขข้อมูล', 'การลา']],
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['งานคลัง', 'การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'qc', canCreateQuotation: true }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'employee', manager: true, canViewPeopleInsights: true }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+  ])('places %o as drawn and keeps every launcher destination reachable', (role, bar) => {
+    const user = person(role);
+    const phone = renderShell(user);
+    const launcher = hrefsIn(launcherNav());
+    phone.unmount();
+
+    stubDesktop();
+    renderShell(user, ['/'], { open: false });
+    expect(screen.queryByRole('button', { name: 'เมนู' })).toBeNull();
+    expect(barLabels()).toEqual(bar);
+    expect(desktopHrefs()).toEqual(expect.arrayContaining([...launcher, '/profile', '/tax-allowance']));
+  });
+
+  it('marks the active link and closes เพิ่มเติม on Escape and on an outside click', () => {
+    stubDesktop();
+    renderShell(person({ role: 'sales' }), ['/tickets'], { open: false });
+    expect(within(topNav()).getByRole('link', { name: 'งานทั้งหมด' }).getAttribute('aria-current')).toBe('page');
+    const more = screen.getByRole('button', { name: 'เพิ่มเติม' });
+    fireEvent.click(more);
+    expect(document.activeElement.getAttribute('href')).toBe('/my-orders');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(more);
+    fireEvent.click(more);
+    fireEvent.mouseDown(document.body);
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('finds a page by name with Ctrl K and opens it on Enter', async () => {
+    stubDesktop();
+    renderShell(person({ role: 'sales' }), ['/'], { open: false });
+    fireEvent.keyDown(document, { code: 'KeyK', ctrlKey: true });
+    const search = screen.getByRole('combobox', { name: 'ค้นหาเมนู' });
+    fireEvent.change(search, { target: { value: 'คอมมิช' } });
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['ค่าคอมมิชชัน']);
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect((await screen.findByTestId('pathname')).textContent).toBe('/commissions');
+  });
+
+  // Production builds are locked: a role keeps its own bar, minus what the lock hides, and falls back to the
+  // staff bar when no work link is left. The lock itself must hide exactly what the phone launcher hides.
+  it.each([
+    [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'การขนส่ง']],
+    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน']],
+    // The phone launcher hides การขนส่ง from a locked planner too; the bar follows it.
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['งานคลัง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'warehouse' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'qc' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+  ])('under the lock, places %o and shows nothing the launcher hides', async (role, bar) => {
+    vi.stubEnv('VITE_SELF_SERVICE_ONLY', 'true');
+    vi.resetModules();
+    const { AppShell: LockedShell } = await import('./AppShell.jsx');
+    const user = person(role);
+    const phone = render(shellTree(LockedShell, user, ['/']));
+    openLauncher();
+    const allowed = [...hrefsIn(launcherNav()), '/profile', '/tax-allowance'];
+    phone.unmount();
+
+    stubDesktop();
+    render(shellTree(LockedShell, user, ['/']));
+    expect(barLabels()).toEqual(bar);
+    expect(new Set(desktopHrefs())).toEqual(new Set(allowed));
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+});

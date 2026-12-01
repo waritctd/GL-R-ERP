@@ -50,6 +50,11 @@ import UserCog from 'lucide-react/dist/esm/icons/user-cog.mjs';
 import UserPlus from 'lucide-react/dist/esm/icons/user-plus.mjs';
 import Users from 'lucide-react/dist/esm/icons/users.mjs';
 import X from 'lucide-react/dist/esm/icons/x.mjs';
+import CalendarPlain from 'lucide-react/dist/esm/icons/calendar.mjs';
+import CircleDollarSign from 'lucide-react/dist/esm/icons/circle-dollar-sign.mjs';
+import List from 'lucide-react/dist/esm/icons/list.mjs';
+import Tag from 'lucide-react/dist/esm/icons/tag.mjs';
+import UserRound from 'lucide-react/dist/esm/icons/user-round.mjs';
 
 const icons = {
   badge: Badge,
@@ -105,6 +110,11 @@ const icons = {
   userCog: UserCog,
   userPlus: UserPlus,
   users: Users,
+  calendarPlain: CalendarPlain,
+  circleDollar: CircleDollarSign,
+  list: List,
+  tag: Tag,
+  userRound: UserRound,
 };
 
 export function Icon({ name, size = 18, strokeWidth = 2, ...props }) {
