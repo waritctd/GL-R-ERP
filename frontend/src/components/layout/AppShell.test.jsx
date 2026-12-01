@@ -430,17 +430,29 @@ describe('AppShell desktop top bar', () => {
     expect((await screen.findByTestId('pathname')).textContent).toBe('/commissions');
   });
 
-  // Production builds are locked: a locked role gets the staff bar, and its released pages stay under เพิ่มเติม.
-  it('gives a locked import user the staff bar and keeps the released pages', async () => {
-    stubDesktop();
+  // Production builds are locked: a role keeps its own bar, minus what the lock hides, and falls back to the
+  // staff bar when no work link is left. The lock itself must hide exactly what the phone launcher hides.
+  it.each([
+    [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'การขนส่ง']],
+    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน']],
+    // The phone launcher hides การขนส่ง from a locked planner too; the bar follows it.
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['งานคลัง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'warehouse' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'qc' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+  ])('under the lock, places %o and shows nothing the launcher hides', async (role, bar) => {
     vi.stubEnv('VITE_SELF_SERVICE_ONLY', 'true');
     vi.resetModules();
     const { AppShell: LockedShell } = await import('./AppShell.jsx');
-    render(shellTree(LockedShell, person({ role: 'import' }), ['/']));
+    const user = person(role);
+    const phone = render(shellTree(LockedShell, user, ['/']));
+    openLauncher();
+    const allowed = [...hrefsIn(launcherNav()), '/profile', '/tax-allowance'];
+    phone.unmount();
 
-    expect(barLabels()).toEqual(['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']);
-    fireEvent.click(screen.getByRole('button', { name: 'เพิ่มเติม' }));
-    expect(hrefsIn(topNav()).slice(4)).toEqual(['/pricing-requests', '/fulfilment']);
+    stubDesktop();
+    render(shellTree(LockedShell, user, ['/']));
+    expect(barLabels()).toEqual(bar);
+    expect(new Set(desktopHrefs())).toEqual(new Set(allowed));
     vi.unstubAllEnvs();
     vi.resetModules();
   });

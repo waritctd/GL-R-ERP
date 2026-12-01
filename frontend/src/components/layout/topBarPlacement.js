@@ -57,11 +57,23 @@ const PROFILES = {
   },
 };
 
-export function topBarProfile(user, navLocked) {
-  if (navLocked) return 'staff';
+// Bar entries that are not work: the personal pages, and `/` unless the user has a work landing of their own.
+const PERSONAL = ['leave', 'attendance', 'extra'];
+
+function roleProfile(user) {
   if (user.role === 'sales') return 'rep';
   if (user.role === 'sales_manager' || user.role === 'ceo') return 'manager';
   return ['import', 'account', 'hr', 'warehouse'].includes(user.role) ? user.role : 'staff';
+}
+
+/** Under the release lockdown a role keeps its own bar (items are already filtered), unless no work link is left. */
+export function topBarProfile(user, { locked, ownLanding, items }) {
+  const name = roleProfile(user);
+  if (!locked) return name;
+  const works = PROFILES[name].bar.some((id) => !PERSONAL.includes(id)
+    && (id !== 'home' || ownLanding)
+    && items.some((item) => item.id === id));
+  return works ? name : 'staff';
 }
 
 const DESK_ICONS = {

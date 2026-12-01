@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { SALES_ENABLED } from '../../app/features.js';
-import { canAccessPath, hasPermission, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked } from '../../app/permissions.js';
+import { canAccessPath, hasPermission, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
 import { PRODUCT_NAME } from '../../app/product.js';
 import { cn } from '../../utils/cn.js';
 import { headerRoleLabel } from '../../utils/format.js';
@@ -383,7 +383,12 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
         {isDesktop ? (
           <DesktopTopBar
             items={[...navItems, ...accountItems]}
-            profile={topBarProfile(user, navLocked)}
+            profile={topBarProfile(user, {
+              locked: navLocked,
+              // `/` is a work page: the user's own role landing, or the warehouse planner's WarehouseHome.
+              ownLanding: !landsOnSelfService(user) || Boolean(user.canPlanDeliveries && SALES_ENABLED),
+              items: navItems,
+            })}
             canCreateJob={SALES_ENABLED && hasPermission(user.role, 'canCreateTickets')}
             user={user}
             employee={employee}
