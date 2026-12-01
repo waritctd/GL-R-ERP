@@ -24,6 +24,7 @@ import {
 import { TaxAllowanceActionRow } from '../taxAllowance/TaxAllowanceActionRow.jsx';
 import { cn } from '../../utils/cn.js';
 import {
+  addDaysIso,
   bangkokTodayIso,
   formatBangkokTime,
   formatShortDate,
@@ -133,9 +134,14 @@ export function EmployeeSelfService({ user, employee, profileRequests = [], taxA
     queryKey: queryKeys.leaveRequests({}),
     queryFn: () => api.leave.list({}).then((response) => response.requests || []),
   });
+  // OvertimeService#list with no dates is only the 1st of this month to today. Desktop shows a pending COUNT,
+  // which must not miss last month's or a future-dated request, so it asks for 90 days either side.
+  const overtimeParams = isDesktop
+    ? { from: addDaysIso(todayIso, -90), to: addDaysIso(todayIso, 90) }
+    : {};
   const ownOvertimeQuery = useQuery({
-    queryKey: queryKeys.overtimeRequests({}),
-    queryFn: () => api.overtime.list({}).then((response) => response.requests || []),
+    queryKey: queryKeys.overtimeRequests(overtimeParams),
+    queryFn: () => api.overtime.list(overtimeParams).then((response) => response.requests || []),
   });
 
   const allRequests = useMemo(() => {
@@ -302,7 +308,8 @@ export function EmployeeSelfService({ user, employee, profileRequests = [], taxA
       <TaxAllowanceActionRow summary={taxAllowanceSummary} />
 
       {/* The three stat tiles that used to sit here (เวลาทำงานเดือนนี้ / วันลาคงเหลือ / สลิปเงินเดือน) were removed
-       * on 2026-08-10, owner call: they did not earn the space. The leave tile was worse than merely redundant. */}
+       * on 2026-08-10, owner call: they did not earn the space. The leave tile was worse than merely redundant.
+       * That is the phone layout; the approved desktop design (DK01) shows leave balance in its stat strip. */}
 
       <Panel
         title="คำขอของฉัน"

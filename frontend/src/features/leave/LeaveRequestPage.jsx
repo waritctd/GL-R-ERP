@@ -591,6 +591,13 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   // terminal FULL preview right before submit, so it is authoritative, not step 2's QUICK snapshot.
   const step3Warnings = !step3Blocking ? (step3Preview?.ruleWarnings ?? []) : [];
 
+  // What the panels beside the fields read: the phone's QUICK check, or desktop's one live check, so a blocked
+  // submit is explained next to the field and not only in the rail.
+  const fieldBlocking = isDesktop ? step3Blocking : step2Blocking;
+  const fieldBlockingTarget = isDesktop
+    ? (step3Blocking ? step2FieldTarget(step3Blocking.code) : null)
+    : step2BlockingTarget;
+
   const previewCounters = (isDesktop ? step3Preview : step2Preview)?.counters
     ?? (eligibilityByCode.get(leaveTypeCode)?.data?.counters)
     ?? null;
@@ -808,9 +815,9 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
           />
         </FormField>
       </div>
-      {step2BlockingTarget === 'dates' && step2Blocking ? (
+      {fieldBlockingTarget === 'dates' && fieldBlocking ? (
         <div className={formGridSpan2}>
-          <LeaveRulePanel outcome={step2Blocking} tone="blocking" />
+          <LeaveRulePanel outcome={fieldBlocking} tone="blocking" />
         </div>
       ) : null}
 
@@ -940,7 +947,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
               label="ลากิจฉุกเฉิน (แจ้งหัวหน้างานก่อนเริ่มงานแล้ว และจะยื่นใบลาในวันแรกที่กลับมาทำงาน)"
               htmlFor="leave-requested-as-emergency"
               hint={previewCounters ? `เหลือสิทธิ์ลากิจฉุกเฉินเดือนนี้ ${previewCounters.emergencyFilingsRemaining} ครั้ง` : undefined}
-              error={step2BlockingTarget === 'emergency' && step2Blocking ? step2Blocking.messageTh : undefined}
+              error={fieldBlockingTarget === 'emergency' && fieldBlocking ? fieldBlocking.messageTh : undefined}
             >
               <input
                 id="leave-requested-as-emergency"
@@ -949,8 +956,8 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
                 {...register('requestedAsEmergency', { onChange: handleEmergencyToggle })}
               />
             </FormField>
-            {step2BlockingTarget === 'emergency' && step2Blocking ? (
-              <LeaveRulePanel outcome={step2Blocking} tone="blocking" className="mt-2" />
+            {fieldBlockingTarget === 'emergency' && fieldBlocking ? (
+              <LeaveRulePanel outcome={fieldBlocking} tone="blocking" className="mt-2" />
             ) : null}
           </div>
         </>
@@ -963,7 +970,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
           hint={leaveTypeCode === 'SICK' && previewCounters
             ? `เหลือสิทธิ์ลาป่วยไม่มีใบรับรองแพทย์เดือนนี้ ${previewCounters.noCertificateOccasionsRemaining} ครั้ง`
             : undefined}
-          error={step2BlockingTarget === 'attachment' && step2Blocking ? step2Blocking.messageTh : undefined}
+          error={fieldBlockingTarget === 'attachment' && fieldBlocking ? fieldBlocking.messageTh : undefined}
         >
           <FileUploadField
             id="leave-attachment-file"
@@ -972,8 +979,8 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
             helperText="PDF, JPG หรือ PNG · ลาป่วยต้องแนบใบรับรองแพทย์"
           />
         </FormField>
-        {step2BlockingTarget === 'attachment' && step2Blocking ? (
-          <LeaveRulePanel outcome={step2Blocking} tone="blocking" className="mt-2" />
+        {fieldBlockingTarget === 'attachment' && fieldBlocking ? (
+          <LeaveRulePanel outcome={fieldBlocking} tone="blocking" className="mt-2" />
         ) : null}
       </div>
 

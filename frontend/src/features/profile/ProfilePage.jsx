@@ -19,7 +19,7 @@ const SIGNATURE_CARD_ROLES = new Set(['ceo', 'sales_manager', 'sales']);
 
 const MY_REQUESTS_TABLE_GRID = 'grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,0.9fr)_minmax(0,1fr)] nav-drawer:min-w-[900px] reflow-cards';
 // Desktop only, so it needs no reflow classes.
-const CONTACT_TABLE_GRID = 'grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1.6fr)_minmax(0,0.8fr)] [overflow-wrap:anywhere]';
+const CONTACT_TABLE_GRID = 'grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1.6fr)_minmax(0,0.8fr)] [overflow-wrap:anywhere] [&>span]:whitespace-normal';
 
 export function ProfilePage({ user, employee, profileRequests, onCreateRequest, taxAllowanceSummary }) {
   const [requestField, setRequestField] = useState(null);

@@ -4,6 +4,7 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { bangkokTodayIso } from '../../utils/format.js';
+import { formatDays, formatDaysOrDash } from '../leave/leaveFormatting.js';
 
 export function moneySum(items, pick) {
   return items.reduce((sum, item) => sum + (Number(pick(item)) || 0), 0);
@@ -158,8 +159,8 @@ export function LeaveBalanceFigure({ employeeId }) {
   return (
     <Figure
       label="วันลาคงเหลือ"
-      value={vacation == null ? '-' : `${Number(vacation)} วัน`}
-      caption={personal == null ? 'ลาพักร้อน' : `ลาพักร้อน · ลากิจเหลือ ${Number(personal)} วัน`}
+      value={formatDaysOrDash(vacation)}
+      caption={personal == null ? 'ลาพักร้อน' : `ลาพักร้อน · ลากิจเหลือ ${formatDays(personal)}`}
     />
   );
 }
