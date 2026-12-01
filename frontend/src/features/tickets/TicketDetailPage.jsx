@@ -19,6 +19,7 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { Skeleton, SkeletonText } from '../../components/common/Skeleton.jsx';
 import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
 import {
@@ -80,7 +81,7 @@ import {
 import { visibleSections } from './salesViewScope.js';
 import { isOversightReader } from './dealOwnership.js';
 import {
-  findStage, nextOnRoute, offRoutePartiesFor, stageIndexIn, useStageCatalog,
+  findStage, nextOnRoute, offRoutePartiesFor, routePositionForChannel, stageIndexIn, useStageCatalog,
 } from './stageCatalog.js';
 import { PARTY_LABEL } from './salesActions.js';
 import {
@@ -197,6 +198,7 @@ const TERMINAL = ['closed', 'cancelled'];
 // docStatusColors lives in DealLegacyQuotations.jsx, its only caller.
 
 export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
+  const isPhone = useIsMobile();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   // Ticket-detail IA rebuild Phase 2: the active tab lives in the URL, not local state — list → detail → back
@@ -1742,6 +1744,10 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       }),
     },
     can.revise && { key: 'revise', label: 'ขอแก้ไข', icon: 'pencil', onSelect: handleOpenRevise },
+    // M51: on a phone the quiet links join the sheet, behind the SAME gates and opening the same dialogs.
+    isPhone && canHoldDeal && { key: 'hold', label: 'พักงาน', icon: 'clock', disabled: actionLoading, onSelect: handleOpenHold },
+    isPhone && canLostDeal && { key: 'lose', label: 'ปิดงาน (เสียงาน)', icon: 'close', tone: 'danger', disabled: actionLoading, onSelect: handleOpenMarkLost },
+    isPhone && can.cancel && { key: 'cancel', label: 'ยกเลิกงาน', icon: 'close', tone: 'danger', disabled: actionLoading, onSelect: () => setConfirm({ kind: 'cancelTicket' }) },
   ].filter(Boolean);
 
   async function handleUploadAttachment(e) {
@@ -1857,7 +1863,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       <div ref={expandSentinelRef} data-testid="deal-chrome-expand-sentinel" aria-hidden="true" className="pointer-events-none absolute left-0 top-0 h-px w-px" />
       <div ref={condenseSentinelRef} data-testid="deal-chrome-condense-sentinel" aria-hidden="true" className="pointer-events-none absolute left-0 top-14 h-px w-px" />
       {/* The breadcrumb is the single up-nav: its first crumb (งานทั้งหมด, the deal list) still runs onBack. */}
-      <Breadcrumbs items={[{ label: 'งานทั้งหมด', onClick: onBack }, { label: summary.code || summary.customerName || summary.title }]} />
+      {isPhone ? null : <Breadcrumbs items={[{ label: 'งานทั้งหมด', onClick: onBack }, { label: summary.code || summary.customerName || summary.title }]} />}
 
       {/* The deal page header (DealHeader.jsx, drawing a-deal): identity, โทรแล้ว / นัดเข้าพบ / ⋯, the S stepper and
           the ขั้นต่อไป card with the ONE primary button; the tab bar closes the same card. Sticky and condensing as
@@ -1880,7 +1886,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             bannerText={bannerText}
             primaryAction={cardAction}
             overflowItems={overflowItems}
-            quickActions={(
+            quickActions={isPhone ? null : (
               <DealQuickActions
                 deal={quickActionDeal}
                 canLogCall={canAddActivity}
@@ -1899,6 +1905,13 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             condensed={ticketChromeCondensed}
             onMenuOpenChange={onHeaderMenuOpenChange}
             onRefresh={refreshTicket}
+            stageLine={isPhone && stageCatalog?.stages?.length ? {
+              ...routePositionForChannel(stageCatalog, summary.salesStage, summary.entryChannel),
+              label: dealStageLabel(summary.salesStage, summary.entryChannel).label,
+            } : null}
+            onViewSteps={() => dealStagePanelRef.current?.openSteps()}
+            orderCount={projectOrders.length}
+            compact={isPhone && activeTab !== 'overview'}
           />
           {/* Tap targets: the shared Tabs strip is 40px tall; the deal page's tabs are 44px on every screen. */}
           <div className="border-t border-border bg-surface px-4 sm:px-5 [&_[role=tab]]:min-h-[44px]">
@@ -1911,6 +1924,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               onChange={setActiveTab}
               ariaLabel="รายละเอียดงาน"
               idPrefix="ticket-detail"
+              tabClassName="mobile:flex-1 mobile:justify-center mobile:px-1 mobile:text-phone-md"
             />
           </div>
         </div>
@@ -1932,6 +1946,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         events={ticket.events}
         quoteParties={workStateAction?.key === 'quote_next_party' ? workStateAction.parties : null}
         ctaStage={ctaStage}
+        collapsed={isPhone && activeTab !== 'overview'}
         // Its "ถัดไป" line is shown in the ขั้นต่อไป card (one "what's next" statement on the page).
         showNextLine={false}
         // primaryAction lives solely in the ขั้นต่อไป card ("one primary CTA"); not passed here too.
@@ -2042,7 +2057,16 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               showToast={showToast}
             />
           ) : null}
-          quietLinks={(
+          contact={isPhone ? (
+            <DealQuickActions
+              deal={quickActionDeal}
+              canLogCall={canAddActivity}
+              canPlanVisit={canAddActivity && isActiveLifecycle}
+              canSetFollowUp={canAddActivity && isActiveLifecycle}
+              showToast={showToast}
+            />
+          ) : null}
+          quietLinks={isPhone ? null : (
             // พักงาน / ปิดงาน (เสียงาน) / ยกเลิกงาน — the old ⋯ "พักดีลไว้" and the red "จัดการดีล" danger zone's
             // เสียงาน / ยกเลิก, behind the SAME gates (canHoldDeal, canLostDeal, can.cancel), opening the same dialogs.
             <DealQuietLinks

@@ -3,6 +3,8 @@ import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { dealLifecycleLabel } from '../../utils/format.js';
 import { baht, quarterLabel } from '../salesBoard/boardFormat.js';
 import { DealStepper } from './DealStepper.jsx';
@@ -44,7 +46,14 @@ export function DealHeader({
   condensed = false,
   onMenuOpenChange,
   onRefresh,
+  // Phone only (M05): "ขั้น N จาก M · name" as { position, total, label }, the ดูขั้นตอน handler and the order count.
+  stageLine = null,
+  onViewSteps,
+  orderCount = 1,
+  // Phone, tabs other than ภาพรวม: the bar carries the project name and the body shrinks to the action bar button.
+  compact = false,
 }) {
+  const isPhone = useIsMobile();
   const lifecycle = dealLifecycleLabel(summary.lifecycle ?? 'ACTIVE');
   const expectedQuarterLabel = quarterLabel(summary.expectedQuarter);
   const step = stepIndex >= 0 ? REP_STEPS[stepIndex] : null;
@@ -66,6 +75,53 @@ export function DealHeader({
     // DOWN — upward it pushed its first items off the top of the screen (fix round 1, M0).
     ? <OverflowMenu items={overflowItems} mobilePlacement="down" onOpenChange={onMenuOpenChange} />
     : null;
+
+  if (isPhone) {
+    return (
+      <section data-testid="deal-state-header" data-condensed="false" className={`flex flex-col bg-surface ${compact ? '' : 'gap-3 px-4 pt-3 pb-3.5'}`}>
+        <PhoneHeader
+          back={{ label: 'งาน' }}
+          title={compact ? title : <code className="font-mono text-md font-bold">{summary.code}</code>}
+          action={overflowItems.length > 0
+            ? <OverflowMenu items={overflowItems} sheetTitle="จัดการงานนี้" onOpenChange={onMenuOpenChange} />
+            : null}
+        />
+        {compact ? null : <h1 className="m-0 text-xl-minus font-bold leading-tight [overflow-wrap:anywhere]">{title}</h1>}
+        <div className={`flex flex-wrap gap-1.5 ${compact ? 'hidden' : ''}`}>
+          <StatusBadge tone={lifecycle.tone}>{lifecycle.label}</StatusBadge>
+          {orderCount > 1 ? <StatusBadge tone="neutral">{`${orderCount} ออเดอร์`}</StatusBadge> : null}
+          {prePortal ? <StatusBadge tone="neutral">ก่อนใช้ระบบ</StatusBadge> : null}
+        </div>
+        {sub.length > 0 && !compact ? (
+          <p data-testid="deal-header-sub" className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-text-muted [&>*+*]:before:mr-2 [&>*+*]:before:content-['·']">{sub}</p>
+        ) : null}
+        {stageLine && !compact ? (
+          <>
+            <div className="flex items-center justify-between gap-3 text-phone-md">
+              <span className="text-text-muted">{`ขั้น ${stageLine.position} จาก ${stageLine.total} · ${stageLine.label}`}</span>
+              {onViewSteps ? <Button type="button" variant="text" className="min-h-11 flex-none font-bold" onClick={onViewSteps}>ดูขั้นตอน</Button> : null}
+            </div>
+            <div role="img" aria-label={`ขั้น ${stageLine.position} จาก ${stageLine.total}`} className="h-1.5 overflow-hidden rounded-full bg-surface-subtle">
+              <i className="block h-full bg-success" style={{ width: `${Math.round((stageLine.position / Math.max(stageLine.total, 1)) * 100)}%` }} />
+            </div>
+          </>
+        ) : null}
+        {compact ? (
+          // Only the button, which the card portals into the shell's action bar.
+          <NextStepCard actionOnly primaryAction={primaryAction} />
+        ) : (
+          <NextStepCard
+            title={nextStep?.title ?? null}
+            hint={nextStep?.hint ?? null}
+            facts={facts}
+            nextLine={nextLine}
+            bannerText={bannerText}
+            primaryAction={primaryAction}
+          />
+        )}
+      </section>
+    );
+  }
 
   return (
     <section
