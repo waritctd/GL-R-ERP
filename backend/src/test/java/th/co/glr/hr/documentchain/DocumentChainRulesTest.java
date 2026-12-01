@@ -51,7 +51,8 @@ class DocumentChainRulesTest {
             text(f, "status"), text(f, "lifecycle"), text(f, "depositPolicy"), text(f, "paymentStatus"),
             text(f, "fulfillmentStatus"),
             f.path("noticeDraft").asBoolean(false), f.path("noticeIssued").asBoolean(false),
-            f.path("invoiceDraft").asBoolean(false), f.path("invoiceIssued").asBoolean(false));
+            f.path("invoiceDraft").asBoolean(false), f.path("invoiceIssued").asBoolean(false),
+            f.path("soldFromStock").asBoolean(false));
     }
 
     private static String text(JsonNode node, String field) {

@@ -111,6 +111,7 @@ export function DealDocumentRegister({
   ticketId,
   user,
   summary,
+  chain = null,
   sections,
   canViewPricingRequests,
   canViewDocumentsTab,
@@ -225,7 +226,7 @@ export function DealDocumentRegister({
   );
   const quotationDocCount = chainGroups.length + legacyGroups.length + directGroups.length;
 
-  const remainingInvoiceReady = isRemainingInvoiceReady(summary);
+  const remainingInvoiceReady = isRemainingInvoiceReady(summary, chain);
 
   async function handleDownload(key, run) {
     setBusyKey(key);

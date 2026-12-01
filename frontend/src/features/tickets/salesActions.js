@@ -265,7 +265,7 @@ function routeChoiceAction(ownPrs, quotationOf, offRouteParties) {
  * while the route is unknown. `quotationByRequest`: a Map, pricingRequestId -> the newest
  * PRICING_REQUEST-origin quotation `{ id, number, docStatus }`; only the deal page has it.
  */
-export function nextSalesAction(deal, pricingRequests = [], { reviseTarget = null, offRouteParties = null, quotationByRequest = null, depositNotice = null, remainingInvoice, importRequests, items, procurementSource } = {}) {
+export function nextSalesAction(deal, pricingRequests = [], { reviseTarget = null, offRouteParties = null, quotationByRequest = null, depositNotice = null, remainingInvoice, chain = null, importRequests, items, procurementSource } = {}) {
   if (!deal || deal.lifecycle !== 'ACTIVE') return null;
 
   // 0. A LIVE direct quotation. Checked BEFORE bucket 1 on purpose: a deal whose price is written
@@ -427,7 +427,7 @@ export function nextSalesAction(deal, pricingRequests = [], { reviseTarget = nul
   //    workState.test.js's 'still offers create_pcr after ... FROM_STOCK'.
   // ขั้น 13: the invoice is made at นัดส่งสินค้า, before บันทึกส่งมอบ, until it is issued.
   // `remainingInvoice` undefined = the caller (dashboard worklist) doesn't know -> never offered.
-  if (remainingInvoice !== undefined && isRemainingInvoiceReady(deal)
+  if (remainingInvoice !== undefined && isRemainingInvoiceReady(deal, chain)
       && (remainingInvoice === null || remainingInvoice.status === 'DRAFT')) {
     return {
       key: SALES_ACTION.CREATE_REMAINING_INVOICE,

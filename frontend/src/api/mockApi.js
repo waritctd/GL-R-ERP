@@ -5480,6 +5480,7 @@ function mockChainFacts(ticket) {
     paymentStatus: ticket.paymentStatus ?? null, fulfillmentStatus: ticket.fulfillmentStatus ?? null,
     noticeDraft: notices.some((d) => d.status === 'DRAFT'), noticeIssued: notices.some((d) => d.status === 'ISSUED'),
     invoiceDraft: invoices.some((r) => r.status === 'DRAFT'), invoiceIssued: invoices.some((r) => r.status === 'ISSUED'),
+    soldFromStock: ticket.soldFromStock === true, // mock-only field, set on a seeded in-stock deal
   };
 }
 
@@ -5619,7 +5620,7 @@ function mockDocumentChainFor(ticket, user) {
       state: remainingState, blockedReason: remainingReason,
       canCreate: remainingState === 'TO_CREATE' && remainingReason == null,
       invoiceId: invoice?.id ?? null, docNumber: invoice?.docNumber ?? null, docDate: invoice?.docDate ?? null,
-      draftExists: f.invoiceDraft,
+      draftExists: f.invoiceDraft, soldFromStock: f.soldFromStock,
     },
     viewer: { mayConfirmOrder: mayConfirm, mayWriteDepositNotice: mayWrite, mayWriteRemainingInvoice: mayWrite },
   };
