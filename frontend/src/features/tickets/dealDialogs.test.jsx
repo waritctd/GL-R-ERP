@@ -74,6 +74,13 @@ describe('PauseDealModal — พักงาน (m-hold)', () => {
 describe('MoveToS2Modal — ย้ายไป S2 · สเปคผ่าน (m-stage)', () => {
   const deal = { id: 5, projectName: 'โครงการบ้านสวนลุมพินี', title: 'งาน A', salesStage: 'PRESENTATION' };
 
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-16T03:00:00Z')); // the follow-up date typed below must stay in the future
+  });
+
+  afterEach(() => { vi.useRealTimers(); });
+
   it('when the readiness gate is unmet it asks for exactly what is missing — a follow-up date and the note', () => {
     const onSubmit = vi.fn();
     render(<MoveToS2Modal deal={deal} needsFollowUp needsActivity onClose={vi.fn()} onSubmit={onSubmit} />);
