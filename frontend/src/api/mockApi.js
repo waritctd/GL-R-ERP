@@ -9755,13 +9755,11 @@ async function mockConfirmDepositPaid(id, options = {}, receivedAmount = null) {
   let amount = notice?.totalPayable ?? moneyValue(payableAmount(ticket) * 0.5); // VAT-inclusive
   if (amount <= 0) fail('ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ', 409);
   let note = 'ยืนยันรับมัดจำ';
-  // TicketService#confirmDepositPaid: a received amount within DEPOSIT_RECEIVED_TOLERANCE (1 baht) of the notice
+  // TicketService#confirmDepositPaid: any received amount above 0 (Ploy 12-01)
   if (receivedAmount != null) {
     const received = round2(Number(receivedAmount));
-    if (!notice || !(received > 0) || Math.abs(received - amount) >= 1) {
-      fail(`ยอดที่รับจริงต้องต่างจากยอดในใบแจ้งมัดจำไม่ถึง 1 บาท (ยอดในใบแจ้ง ${amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท) ถ้าต่างมากกว่านั้น ให้บันทึกเป็นรายการรับเงิน`, 400);
-    }
-    if (received !== amount) note = `ยืนยันรับมัดจำ (รับจริง ${received.toLocaleString('en-US', { minimumFractionDigits: 2 })} จากยอดแจ้ง ${amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท)`;
+    if (!notice || !(received > 0)) fail('ยอดที่รับจริงต้องมากกว่า 0', 400);
+    note = mockDepositConfirmNote(received, amount);
     amount = received;
   }
   recordPaymentForTicket(ticket, user, {
@@ -9772,6 +9770,45 @@ async function mockConfirmDepositPaid(id, options = {}, receivedAmount = null) {
     confirmPossibleDuplicate: options.confirmPossibleDuplicate === true,
   });
   return delay({ ticket: buildTicketDetail(ticket) });
+}
+
+// TicketService#depositConfirmNote: the note also marks the receipt mockEditableDepositReceipt finds.
+function mockDepositConfirmNote(received, noticeTotal) {
+  const m = (v) => v.toLocaleString('en-US', { minimumFractionDigits: 2 });
+  return noticeTotal == null || received === noticeTotal ? 'ยืนยันรับมัดจำ' : `ยืนยันรับมัดจำ (รับจริง ${m(received)} จากยอดแจ้ง ${m(noticeTotal)} บาท)`;
+}
+
+// TicketRepository#editableDepositReceipt: the latest typed ยืนยันรับมัดจำ receipt, none once a remaining invoice is issued.
+function mockEditableDepositReceipt(ticketId) {
+  if (mockRemainingInvoices.some((r) => r.ticketId === ticketId && r.status !== 'DRAFT')) return null;
+  return (db.paymentReceipts ?? [])
+    .filter((r) => r.ticketId === ticketId && r.kind === 'DEPOSIT' && r.source === 'MANUAL' && (r.note ?? '').startsWith('ยืนยันรับมัดจำ'))
+    .sort((a, b) => b.receiptId - a.receiptId)[0] ?? null;
+}
+
+// TicketService#editDepositAmount: account only, any amount above 0, until a remaining invoice is issued; the stage and
+// payment status never move back. (Expected-payment rows are not re-balanced here.)
+function mockEditDepositAmount(id, newAmount) {
+  const user = hasRole('account');
+  const ticket = findTicketRaw(Number(id));
+  requireMockAccountScope(user, ticket);
+  requireActive(ticket);
+  const amount = round2(Number(newAmount));
+  if (!(amount > 0)) fail('ยอดที่รับจริงต้องมากกว่า 0', 400);
+  const receipt = mockEditableDepositReceipt(ticket.id);
+  if (!receipt) fail('แก้ยอดรับมัดจำไม่ได้แล้ว: ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว หรือยังไม่ได้ยืนยันรับมัดจำ', 409);
+  const before = Number(receipt.amount);
+  if (amount === before) return;
+  const payable = payableAmount(ticket);
+  if (amount > before && moneyValue(sumPaid(ticket.id) + amount - before) - payable >= 1) {
+    fail(`ยอดนี้ทำให้รับชำระเกินยอดที่ต้องชำระ (${payable.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท)`, 400);
+  }
+  const notice = (db.depositNotices ?? []).find((d) => d.id === receipt.depositNoticeId);
+  receipt.amount = amount;
+  receipt.note = mockDepositConfirmNote(amount, notice?.totalPayable ?? null);
+  const m = (v) => v.toLocaleString('en-US', { minimumFractionDigits: 2 });
+  pushEvent(ticket, user, 'PAYMENT_RECORDED', ticket.status, ticket.status, `แก้ยอดรับมัดจำจาก ${m(before)} เป็น ${m(amount)} บาท`);
+  reconcilePaymentStatus(ticket, user);
 }
 
 // Owner ruling 2026-11-07 (mirrors TicketService#canConfirmFinalPaymentNow): closed until DELIVERY_SCHEDULING+.
@@ -9991,6 +10028,9 @@ function mockFinanceAvailableActions(user, ticket) {
     // RECORD_INVOICE is not a ticket action: FinanceDealService appends it when actor is account AND the deal is
     // CLOSED_PAID AND no live SALE commission exists (the write itself is the existing POST
     // /api/commissions/from-deal).
+    .concat(user.role === 'account' && mockEditableDepositReceipt(ticket.id)
+      ? [{ action: 'EDIT_DEPOSIT_AMOUNT', label: 'แก้ยอดรับมัดจำ', targetStage: null, requiredFields: [] }]
+      : [])
     .concat(user.role === 'account' && ticket.salesStage === 'CLOSED_PAID' && !hasRecordedCommission(ticket)
       ? [{ action: 'RECORD_INVOICE', label: 'บันทึกใบกำกับ', targetStage: null, requiredFields: [] }]
       : []);
@@ -17674,6 +17714,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async confirmDepositPaid(id, options = {}, body) {
       const { user, raw } = requireMockFinanceAccess(id);
       await mockConfirmDepositPaid(id, options, body?.amount);
+      return delay({ deal: buildFinanceDeal(raw, user) });
+    },
+
+    async editDepositAmount(id, body) {
+      const { user, raw } = requireMockFinanceAccess(id);
+      mockEditDepositAmount(id, body?.amount);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 

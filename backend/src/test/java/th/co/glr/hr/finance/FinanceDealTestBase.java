@@ -80,7 +80,8 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
             new EmployeeAuthRepository(jdbc), new th.co.glr.hr.customer.ContactRepository(jdbc), new th.co.glr.hr.customer.ProjectRepository(jdbc),
             new th.co.glr.hr.dealquotation.DealQuotationRepository(jdbc, new th.co.glr.hr.catalog.CatalogRepository(jdbc)));
         service = new FinanceDealService(tickets, new FinanceDealRepository(jdbc), depositNotices,
-            remainingInvoices, attachments, ticketService);
+            remainingInvoices, attachments, ticketService, new th.co.glr.hr.audit.AuditService(
+                new th.co.glr.hr.audit.AuditLogRepository(jdbc), new ObjectMapper().findAndRegisterModules()));
         financeMvc = MockMvcBuilders.standaloneSetup(new FinanceDealController(service, new SessionContext()))
             .setControllerAdvice(new ApiExceptionHandler()).build();
 

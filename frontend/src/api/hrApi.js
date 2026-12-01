@@ -932,6 +932,7 @@ export const api = {
     // is already on the deal, review H1); it travels as a query parameter.
     // body { amount }: what actually came in, when it differs from the notice by under 1 baht (omit: the notice total)
     confirmDepositPaid: (id, options = {}, body) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'deposit-paid'), duplicateQuery(options)), { method: 'POST', body }),
+    editDepositAmount: (id, body) => apiRequest(API_ROUTES.finance.action(id, 'deposit-amount'), { method: 'POST', body }),
     confirmFinalPayment: (id, options = {}) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'final-payment'), duplicateQuery(options)), { method: 'POST' }),
     recordPayment: (id, payload) => {
       const { confirmPossibleDuplicate, ...body } = payload ?? {};
