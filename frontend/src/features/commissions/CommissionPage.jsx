@@ -5,20 +5,22 @@ import { api, ROLE_PERMISSIONS } from '../../api/index.js';
 import { Button } from '../../components/common/Button.jsx';
 import { CompactStatRow } from '../../components/common/CompactStatRow.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
+import { DeskHead, deskCols, deskPage } from '../../components/common/desk.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { FormGrid, formGridSpan2, Panel } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { InvoiceFromDealForm } from './InvoiceFromDealForm.jsx';
 import { emptyInvoiceForm, prepareInvoiceAttachment, toCreateFromDealPayload } from './invoiceFromDeal.js';
-import { commissionStatusLabel as statusInfo, dealStageLabel, formatMoney, formatThaiMonthYearFromMonthInputValue } from '../../utils/format.js';
+import { commissionStatusLabel as statusInfo, dealStageLabel, formatMoney, formatThaiMonthYearFromMonthInputValue, formatThaiMonthYearLongFromMonthInputValue } from '../../utils/format.js';
 import { ApprovalBoard } from './ApprovalBoard.jsx';
-import { CommissionStatement } from './CommissionStatement.jsx';
+import { CommissionStatement, DeskCommissionStatement } from './CommissionStatement.jsx';
 import { MANUAL_KIND_LABELS, MANUAL_KINDS, isManualKind, monthOf } from './commissionRecord.js';
-import { ReceiptLedger } from './ReceiptLedger.jsx';
+import { DeskReceiptLedger, ReceiptLedger } from './ReceiptLedger.jsx';
 import { WeightSegmented } from './WeightSegmented.jsx';
 
 /* Hallmark · redesign · system: design.md (Operations Control Desk) · pre-emit critique: P4 H4 E3 S4 R4 V3 (V: design.md locks the system, so variety is deliberately low; E3: the stock-line segmented states are proven by tests, but only the locked import-line state was seen in a browser) */
@@ -144,6 +146,8 @@ export function CommissionPage({ user, showToast }) {
   const canCreateManual = ROLE_PERMISSIONS.canCreateManualCommission.includes(user.role); // sales_manager, ceo
   const payrollOnly = ROLE_PERMISSIONS.canViewPayrollCommissions.includes(user.role); // hr
   const isSales = user.role === 'sales';
+  const isDesktop = useIsDesktop();
+  const repDesktop = isSales && isDesktop; // the rep's own desktop layout; every other view is unchanged
   const loadRequestId = useRef(0);
   const viewParam = searchParams.get('view');
   async function loadPending({ jumpToEarliest = false } = {}) {
@@ -616,13 +620,49 @@ export function CommissionPage({ user, showToast }) {
   })();
   const monthScoped = !canCreateFromDeal && !canReview; // sales + hr keep the free month input
 
-  return (
-    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
-      <PageHeader title="ค่าคอมมิชชัน" subtitle={canReview ? 'อนุมัติค่าคอมของฝ่ายขายสำหรับรอบจ่ายเงินเดือน' : 'ตรวจสอบ อนุมัติ และติดตามค่าคอมมิชชันของฝ่ายขาย'} />
+  function nextRound() {
+    const [y, m] = month.split('-').map(Number);
+    const next = new Date(Date.UTC(y, m, 1));
+    setMonth(next.toISOString().slice(0, 7));
+  }
 
-      {monthScoped ? (
-        // Desktop, rep's own view: the round line on the left, the month controls on the right.
-        <div className={cn('grid gap-2 border-b border-border pb-4', isSales && 'min-[1041px]:flex min-[1041px]:items-end min-[1041px]:justify-between')}>
+  return (
+    <div className={repDesktop ? deskPage : 'grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]'}>
+      {repDesktop ? (
+        <DeskHead
+          title="ค่าคอมมิชชัน"
+          sub={receiptMonth ? (
+            <>
+              <b className="text-text">{`รอบจ่าย ${formatThaiMonthYearFromMonthInputValue(month)}`}</b>
+              {` · จากยอดรับเงินเดือน ${formatThaiMonthYearFromMonthInputValue(receiptMonth)} · `}
+              <b className="text-text">{records.length}</b> รายการ
+            </>
+          ) : null}
+        >
+          {/* A month input prints the browser's own language and CE year, so the Thai month is laid over it
+           * while it is not focused. */}
+          <label className="relative block w-[190px]">
+            <span className="sr-only">รอบเดือน</span>
+            <input
+              type="month"
+              value={month}
+              onChange={(event) => setMonth(event.target.value)}
+              onClick={(event) => { try { event.currentTarget.showPicker?.(); } catch { /* picker unavailable: typing still works */ } }}
+              className="peer text-md font-normal text-transparent focus:text-text [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-datetime-edit]:opacity-0 [&:focus::-webkit-datetime-edit]:opacity-100"
+            />
+            <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[13px] flex items-center text-md font-normal text-text peer-focus:hidden">
+              {formatThaiMonthYearLongFromMonthInputValue(month)}
+            </span>
+          </label>
+          <Button type="button" variant="secondary" className="whitespace-nowrap text-sm" data-testid="commission-next-cycle" title="ค่าคอมจากใบกำกับที่บันทึกเดือนนี้ จะอยู่ในรอบเดือนถัดไป" aria-label="ไปรอบถัดไป" onClick={nextRound}>
+            รอบถัดไป
+            <Icon name="chevronRight" size={16} />
+          </Button>
+        </DeskHead>
+      ) : <PageHeader title="ค่าคอมมิชชัน" subtitle={canReview ? 'อนุมัติค่าคอมของฝ่ายขายสำหรับรอบจ่ายเงินเดือน' : 'ตรวจสอบ อนุมัติ และติดตามค่าคอมมิชชันของฝ่ายขาย'} />}
+
+      {monthScoped && !repDesktop ? (
+        <div className="grid gap-2 border-b border-border pb-4">
           <div className="flex flex-wrap items-end gap-x-3 gap-y-3">
             <label className="grid w-[220px] gap-1.5 text-sm font-bold mobile:w-full">
               รอบเดือน
@@ -637,18 +677,14 @@ export function CommissionPage({ user, showToast }) {
               className="whitespace-nowrap pointer-coarse:min-h-11 mobile:flex-1"
               data-testid="commission-next-cycle"
               title="ค่าคอมจากใบกำกับที่บันทึกเดือนนี้ จะอยู่ในรอบเดือนถัดไป"
-              onClick={() => {
-                const [y, m] = month.split('-').map(Number);
-                const next = new Date(Date.UTC(y, m, 1));
-                setMonth(next.toISOString().slice(0, 7));
-              }}
+              onClick={nextRound}
             >
               รอบถัดไป
               <Icon name="chevronRight" size={14} />
             </Button>
           </div>
           {receiptMonth ? (
-            <p className={cn('m-0 text-md font-bold text-text-secondary [overflow-wrap:anywhere]', isSales && 'min-[1041px]:order-first')}>
+            <p className="m-0 text-md font-bold text-text-secondary [overflow-wrap:anywhere]">
               {`รอบจ่าย ${formatThaiMonthYearFromMonthInputValue(month)} · จากยอดรับเงินเดือน ${formatThaiMonthYearFromMonthInputValue(receiptMonth)}`}
             </p>
           ) : null}
@@ -718,18 +754,16 @@ export function CommissionPage({ user, showToast }) {
           saving={saving}
           recentlyCreated={recentlyCreated}
         />
-      ) : isSales ? (
-        // `contents` below desktop, so this wrapper changes nothing there. On desktop the statement (first in the
-        // DOM, as on a phone) moves into a right rail beside the receipts.
-        <div
-          className={cn(
-            'contents',
-            monthlyTierSummary && 'min-[1041px]:grid min-[1041px]:grid-cols-[minmax(0,1fr)_340px] min-[1041px]:items-start min-[1041px]:gap-[18px] min-[1041px]:[&>*]:row-start-1 min-[1041px]:[&>:first-child]:col-start-2 min-[1041px]:[&>:last-child]:col-start-1',
-          )}
-        >
-          {monthlyTierSummary ? <CommissionStatement summary={monthlyTierSummary} rail /> : null}
-          <ReceiptLedger records={records} loading={loading} />
+      ) : repDesktop ? (
+        <div className={monthlyTierSummary ? deskCols : undefined}>
+          <DeskReceiptLedger records={records} loading={loading} summary={monthlyTierSummary} />
+          {monthlyTierSummary ? <DeskCommissionStatement summary={monthlyTierSummary} /> : null}
         </div>
+      ) : isSales ? (
+        <>
+          {monthlyTierSummary ? <CommissionStatement summary={monthlyTierSummary} /> : null}
+          <ReceiptLedger records={records} loading={loading} />
+        </>
       ) : null}
 
       <ConfirmDialog
