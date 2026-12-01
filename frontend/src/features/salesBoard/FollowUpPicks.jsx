@@ -1,6 +1,8 @@
 import { useId, useState } from 'react';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
-import { addDaysIso } from '../../utils/format.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { addDaysIso, formatThaiDate } from '../../utils/format.js';
+import { Optional } from './fieldMarks.jsx';
 import { shortDayLabel } from './visitWeek.js';
 
 // Slice 6.4 (prototype screens E and F): ตามครั้งถัดไป on โทรแล้ว, ตามต่อ on the visit dialogs. The picked date is the
@@ -29,6 +31,7 @@ const OFF = 'border-border-input bg-surface text-text-secondary hover:bg-surface
  */
 export function FollowUpPicks({ label = 'ตามครั้งถัดไป', todayIso, value, onChange }) {
   const ids = useId();
+  const phone = useIsMobile();
   const [picking, setPicking] = useState(false);
   const preset = value
     ? (CHOICES.find((option) => option.days != null && addDaysIso(todayIso, option.days) === value)?.key ?? 'pick')
@@ -48,7 +51,7 @@ export function FollowUpPicks({ label = 'ตามครั้งถัดไป
   return (
     <fieldset className="m-0 grid gap-2 border-0 p-0">
       <legend className="mb-2 p-0 text-sm font-bold text-text">
-        {label} <em className="font-normal not-italic text-text-muted">(ไม่บังคับ)</em>
+        {label} <Optional />
       </legend>
       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={label}>
         {CHOICES.map((option) => (
@@ -75,8 +78,8 @@ export function FollowUpPicks({ label = 'ตามครั้งถัดไป
         />
       ) : null}
       {value ? (
-        <p className="m-0 text-xs text-text-muted" aria-live="polite">
-          {`ตามครั้งถัดไป ${shortDayLabel(value, todayIso)} · แสดงในข้อมูลงาน`}
+        <p className={phone ? 'm-0 text-md text-text-muted' : 'm-0 text-xs text-text-muted'} aria-live="polite">
+          {phone ? `ตามวันที่ ${formatThaiDate(value)}` : `ตามครั้งถัดไป ${shortDayLabel(value, todayIso)} · แสดงในข้อมูลงาน`}
         </p>
       ) : null}
     </fieldset>

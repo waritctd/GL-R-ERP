@@ -1634,6 +1634,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     ticketId: Number(ticketId),
     title: summary.projectName || summary.title,
     customerName: summary.customerName,
+    code: summary.code,
     designerName: designerNames[0] ?? summary.designerName ?? '',
   };
   // What the old paused / lost banners said (fix round 1, M2): the stage the deal was left at, and for a lost deal
