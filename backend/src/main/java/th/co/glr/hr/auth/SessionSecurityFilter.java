@@ -33,6 +33,10 @@ public class SessionSecurityFilter extends OncePerRequestFilter {
                                  @Value("${app.session.signed-in-timeout}") Duration signedInTimeout) {
         this.accounts = accounts;
         this.viewAs = viewAs;
+        // Zero is "already expired"; a negative interval survives Spring Session's logout delete.
+        if (signedInTimeout.toSeconds() <= 0) {
+            throw new IllegalStateException("app.session.signed-in-timeout must be positive, was " + signedInTimeout);
+        }
         this.signedInSeconds = Math.toIntExact(signedInTimeout.toSeconds());
     }
 
