@@ -12,8 +12,10 @@
  */
 import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 export function NextStepCard({
-  title, hint, facts = [], nextLine = null, bannerText, primaryAction,
+  title, hint, facts = [], nextLine = null, bannerText, primaryAction, actionOnly = false,
 }) {
+  // Phone tabs other than ภาพรวม: just the button, in the action bar.
+  if (actionOnly) return primaryAction ? <PhoneActionBar data-testid="ticket-action-bar" className="flex shrink-0 items-center gap-2">{primaryAction}</PhoneActionBar> : null;
   if (!title && !bannerText && !primaryAction) return null;
   return (
     <section

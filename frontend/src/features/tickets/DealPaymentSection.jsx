@@ -9,6 +9,7 @@ import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { SkeletonText } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { downloadBlob } from '../../utils/download.js';
 import {
@@ -165,6 +166,7 @@ export function DealPaymentSection({
   actionLoading = false, showToast,
 }) {
   const queryClient = useQueryClient();
+  const isPhone = useIsMobile();
   const isOwnerSales = isSalesOwner(summary, user);
   const ps = summary.paymentStatus;
   const hasAction = (action) => availableActions.some((item) => item.action === action);
@@ -342,6 +344,20 @@ export function DealPaymentSection({
   // same timeline rows as the one-panel layout this replaces.
   return (
     <div className="flex flex-col gap-4">
+      {isPhone ? (
+        // M09: the three figures as one summary card.
+        <div data-testid="money-kpis" className="flex flex-col gap-2.5 rounded-md border border-border bg-surface px-4 py-3.5">
+          <div className="flex items-baseline justify-between gap-3 text-phone-md"><span className="text-text-muted">มูลค่างาน</span><b className="tabular-nums">{formatMoney(payable)}</b></div>
+          <div className="flex items-baseline justify-between gap-3 text-phone-md"><span className="text-text-muted">รับแล้ว</span><b className="tabular-nums text-success-dark">{formatMoney(paidAmount)}</b></div>
+          <div
+            role="progressbar" aria-label={`ชำระแล้ว ${percentPaid}%`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentPaid}
+            className="h-1.5 overflow-hidden rounded-full bg-surface-subtle"
+          >
+            <div className="h-full rounded-full bg-success" style={{ width: `${percentPaid}%` }} />
+          </div>
+          <div className="flex items-baseline justify-between gap-3 text-phone-md"><span className="text-text-muted">ค้างรับ</span><b className={`text-xl tabular-nums ${outstanding > 0 ? 'text-danger' : 'text-text'}`}>{formatMoney(outstanding)}</b></div>
+        </div>
+      ) : (
       <div data-testid="money-kpis" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Kpi label="มูลค่างาน" value={formatMoney(payable)} sub={stage.label} />
         <Kpi label="รับแล้ว" value={formatMoney(paidAmount)} valueClassName="text-success-dark" sub={`ชำระแล้ว ${percentPaid}%`}>
@@ -355,6 +371,7 @@ export function DealPaymentSection({
         </Kpi>
         <Kpi label="คงค้าง" value={formatMoney(outstanding)} valueClassName={outstanding > 0 ? 'text-danger' : 'text-text'} />
       </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
         <section data-testid="money-received" className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4">

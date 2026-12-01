@@ -10,7 +10,8 @@ import { PageStack } from '../../components/common/Layout.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { LeavePolicyBar } from './LeavePolicyBar.jsx';
 import { deskBtn, deskBtnPrimary } from './leaveDesktop.jsx';
 import { useLeaveReport } from './LeaveReportDownload.jsx';
@@ -70,6 +71,7 @@ export function LeaveSurfacePage({ user, currentEmployee, showToast }) {
 
   // Desktop "ของฉัน" has its own header: counts line (portalled in by MyLeaveTab), policy link, own report.
   const isDesktop = useIsDesktop();
+  const isMobile = useIsMobile();
   const deskMine = isDesktop && activeTab === 'me';
   const [statsSlot, setStatsSlot] = useState(null);
   const report = useLeaveReport('own', showToast);
@@ -149,7 +151,36 @@ export function LeaveSurfacePage({ user, currentEmployee, showToast }) {
       {/* Part 3 bug fix (owner's explicit, repeated request): this used to be `sticky top-0`. Reproduced exactly in
        * the browser (container top y=66, sticky pinned at y=94, elementFromPoint in the band returned page content,
        * not the header). */}
-      {deskMine ? (
+      {isMobile ? (
+        <>
+          <PhoneHeader
+            title="การลา"
+            action={(
+              <Button type="button" variant="icon" aria-label="รีเฟรช" className="border-0 bg-transparent text-primary" onClick={refreshAll}>
+                <Icon name="refresh" size={22} />
+              </Button>
+            )}
+          />
+          {visibleTabs.length > 1 ? (
+            <div role="tablist" aria-label="การลา" className="-mx-4 -mt-4 flex border-0 border-b border-solid border-border bg-surface px-2">
+              {visibleTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  id={`${TAB_ID_PREFIX}-tab-${tab.id}`}
+                  aria-selected={activeTab === tab.id}
+                  aria-controls={`${TAB_ID_PREFIX}-panel-${tab.id}`}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-11 flex-1 cursor-pointer appearance-none whitespace-nowrap border-0 border-b-[3px] border-solid bg-transparent px-1 font-[inherit] text-phone-md font-semibold ${activeTab === tab.id ? 'border-primary text-primary' : 'border-transparent text-text-muted'}`}
+                >
+                  {resolveTabLabel(tab, user)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </>
+      ) : deskMine ? (
         <>
           <DeskHead title="การลา" sub={<p ref={setStatsSlot} className="m-0 text-md" />}>
             <LeavePolicyBar compact compactClassName={deskBtn} />
@@ -180,7 +211,7 @@ export function LeaveSurfacePage({ user, currentEmployee, showToast }) {
       {/* Replaces the "กฎการลา" tab (2026-08-10 restructure, owner ruling) -- the source document is reference
        * material for every tab, not a destination of its own, so it sits once above all of them rather than behind a
        * fourth tab nobody opens mid-task. */}
-      {deskMine ? null : <LeavePolicyBar />}
+      {deskMine || isMobile ? null : <LeavePolicyBar />}
 
       {bareMine ? mine : (
         <TabPanel id="me" idPrefix={TAB_ID_PREFIX} active={activeTab === 'me'}>

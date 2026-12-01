@@ -323,7 +323,7 @@ export function DeskHistory({
   );
 }
 
-function progressSteps(request) {
+export function progressSteps(request) {
   const { status } = request;
   const submitted = {
     state: 'done', title: 'ส่งคำขอ',

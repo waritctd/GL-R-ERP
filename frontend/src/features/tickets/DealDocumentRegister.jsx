@@ -20,6 +20,7 @@ import { canViewDealQuotation, dealQuotationStatusLabel, depositTermsSummary } f
 import { depositNoticeFileName } from '../deposits/createDepositNoticeDraft.js';
 import { isRemainingInvoiceReady } from './remainingInvoiceReadiness.js';
 import { buttonVariants } from '../../components/common/Button.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { RemainingInvoiceDialog } from './RemainingInvoiceDialog.jsx';
 import { attachTypeLabel } from './dealTrackingMeta.js';
@@ -585,6 +586,45 @@ const TOUCH_TARGET = 'nav-drawer:min-h-11 nav-drawer:min-w-11';
 function DocumentRow({ testId, icon, title, meta, status, date, amount, recipient, flag, terms, actions = [], muted = false, to }) {
   const hasAmount = amount !== undefined && amount !== null;
   const metaText = [date ? formatThaiDate(date) : null, meta].filter(Boolean).join(' · ');
+  const phone = useIsMobile();
+  if (phone) {
+    // M06 / M19: a tappable row (number, date · meta, status pills, amount), its downloads under it as full-width buttons.
+    const name = <b className={cn('text-phone-md [overflow-wrap:anywhere]', muted && 'font-semibold text-text-muted')}>{title}</b>;
+    return (
+      <div data-testid={testId} className="flex flex-col gap-2 py-2">
+        <div className="flex min-h-12 items-center gap-3">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            {to ? <Link to={to} className="text-text no-underline">{name}</Link> : name}
+            {metaText ? <small className="text-sm text-text-muted">{metaText}</small> : null}
+            {terms ? <small data-testid="document-terms" className="text-sm text-text-secondary">{terms}</small> : null}
+            <span className="mt-1 flex flex-wrap gap-1.5">
+              {status ? <StatusBadge tone={status.tone}>{status.label}</StatusBadge> : null}
+              {flag ? <span data-testid="document-flag" className="rounded-pill bg-primary-bg px-2 text-sm font-bold text-primary">{flag}</span> : null}
+              {recipient && !muted ? (
+                <span data-testid="document-recipient" className="max-w-full truncate rounded-pill bg-surface-subtle px-2 text-sm font-bold text-text-secondary">
+                  <span className="sr-only">สำหรับ: </span>{recipient}
+                </span>
+              ) : null}
+            </span>
+          </span>
+          {hasAmount ? <span className="whitespace-nowrap text-right text-phone-md font-bold tabular-nums">{formatMoney(amount)}</span> : null}
+          {to ? <Icon name="chevronRight" size={18} className="flex-none text-text-muted" aria-hidden="true" /> : null}
+        </div>
+        {actions.length > 0 ? (
+          <div className="flex gap-2">
+            {actions.map((action) => (action.href ? (
+              <a key={action.label} href={action.href} target="_blank" rel="noreferrer"
+                className={cn(buttonVariants({ variant: 'secondary' }), 'min-h-11 flex-1')}>{action.label}</a>
+            ) : (
+              <Button key={action.label} type="button" variant="secondary" className="min-h-11 flex-1" disabled={action.busy} onClick={action.onClick}>
+                {action.busy ? 'กำลังดาวน์โหลด…' : action.label}
+              </Button>
+            )))}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     // Line 1: number + status + recipient (wraps). Line 2: date/meta. Line 3 (mobile) / right side
     // of line 2 (desktop): amount on the left, actions on the right.

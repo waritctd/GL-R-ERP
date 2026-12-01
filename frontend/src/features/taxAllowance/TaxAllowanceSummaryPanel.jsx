@@ -3,7 +3,8 @@ import { Button } from '../../components/common/Button.jsx';
 import { deskFoot, DeskPanel, DeskTag } from '../../components/common/desk.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
+import { PHONE_BTN, PILL_TONE, PHONE_PAD, PhoneCard, PhoneKv, PhonePill, PhoneSection } from '../../components/common/phone.jsx';
 import { cn } from '../../utils/cn.js';
 import { formatMoney, formatShortDate } from '../../utils/format.js';
 
@@ -27,6 +28,7 @@ const TAG_TONES = { success: 'ok', warning: 'warn', danger: 'bad', info: 'now' }
 export function TaxAllowanceSummaryPanel({ summary }) {
   const navigate = useNavigate();
   const isDesktop = useIsDesktop();
+  const isMobile = useIsMobile();
   const statusInfo = summary?.statusInfo ?? { label: 'ยังไม่ได้ยื่น', tone: 'neutral', key: 'NONE' };
   const statusKey = statusInfo.key ?? 'NONE';
   const needsAction = ACTIONABLE_KEYS.has(statusKey) && statusKey !== 'NONE';
@@ -68,6 +70,22 @@ export function TaxAllowanceSummaryPanel({ summary }) {
           </Button>
         </div>
       </DeskPanel>
+    );
+  }
+
+  if (isMobile) {
+    return (
+      <PhoneSection title="ค่าลดหย่อนภาษี (แบบ ล.ย.01)" meta={<PhonePill tone={PILL_TONE[statusInfo.tone]}>{statusInfo.label}</PhonePill>}>
+        <PhoneCard className={PHONE_PAD}>
+          {needsAction ? <p className="m-0 border-0 border-l-2 border-solid border-danger-border pl-3 text-sm font-bold text-danger">{needsActionText}</p> : null}
+          <PhoneKv label="ค่าลดหย่อนที่ประกาศ">{declared}</PhoneKv>
+          <PhoneKv label="หลักฐานที่แนบ">{evidence}</PhoneKv>
+          <PhoneKv label="หมดอายุ">{expires}</PhoneKv>
+          <Button type="button" variant="secondary" className={`${PHONE_BTN} text-link`} onClick={() => navigate('/tax-allowance')}>
+            {ctaLabel(statusKey)}
+          </Button>
+        </PhoneCard>
+      </PhoneSection>
     );
   }
 

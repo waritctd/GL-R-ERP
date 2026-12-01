@@ -15,28 +15,28 @@ export const DESK_BUTTON = 'inline-flex min-h-[38px] cursor-pointer items-center
 const DESK_BUTTON_PRIMARY = '!border-primary !bg-primary !text-surface';
 const LINK = 'font-bold text-link no-underline';
 
-const PENDING_STATUSES = new Set(['SUBMITTED', 'MANAGER_APPROVED', 'pending', 'PENDING']);
+export const PENDING_STATUSES = new Set(['SUBMITTED', 'MANAGER_APPROVED', 'pending', 'PENDING']);
 // Withdrawn or stopped before anyone decided: a chain would claim a progress that never happened.
-const NO_CHAIN = new Set(['CANCELLED', 'AUTO_REJECTED', 'EXPIRED']);
+export const NO_CHAIN = new Set(['CANCELLED', 'AUTO_REJECTED', 'EXPIRED']);
 const TAG_TONES = { warning: 'warn', info: 'now', success: 'ok', danger: 'bad' };
 const REQUEST_PAGES = { leave: '/leave', ot: '/employee-requests?tab=ot', profile: '/profile', taxAllowance: '/tax-allowance' };
 
 // ponytail: copy of the PROMPTS in taxAllowance/TaxAllowanceActionRow.jsx (the phone row). Export it from there
 // and import it here when that folder is next open.
-const TAX_TASKS = {
+export const TAX_TASKS = {
   NONE: ['ยังไม่ได้ยื่นแบบแจ้ง ล.ย.01', 'ยื่นค่าลดหย่อนเพื่อให้หักภาษีเงินเดือนได้ถูกต้อง', 'ยื่นแบบแจ้ง ล.ย.01'],
   REJECTED: ['แบบแจ้ง ล.ย.01 ถูกปฏิเสธ', 'แก้ไขตามเหตุผลที่ HR แจ้ง แล้วยื่นฉบับใหม่', 'ยื่นฉบับใหม่'],
   EXPIRED: ['แบบแจ้ง ล.ย.01 หมดอายุแล้ว', 'ยืนยันใหม่เพื่อให้ยังได้รับสิทธิลดหย่อนในปีภาษีนี้', 'ยื่นฉบับใหม่'],
 };
 
 const WEEKDAYS = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
-const WEEKDAYS_SHORT = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
-const weekdayIndex = (iso) => new Date(`${iso}T00:00:00Z`).getUTCDay();
+export const WEEKDAYS_SHORT = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+export const weekdayIndex = (iso) => new Date(`${iso}T00:00:00Z`).getUTCDay();
 // A bare date is read as local midnight, not UTC midnight.
-const thaiDate = (value) => formatThaiDate(value && value.length === 10 ? `${value}T00:00:00` : value);
+export const thaiDate = (value) => formatThaiDate(value && value.length === 10 ? `${value}T00:00:00` : value);
 
 /** Approval steps as [{ label, now }]: `now` marks who the request is waiting on. Never invents an approver. */
-function chainSteps({ type, status, request, chain }) {
+export function chainSteps({ type, status, request, chain }) {
   let steps = chain;
   if (type === 'leave') {
     // Leave has one stage: the direct manager, or HR when there is none (LeaveRepository#resolvePendingApproverRole).

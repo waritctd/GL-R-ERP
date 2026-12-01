@@ -464,6 +464,22 @@ export function seedMockFill(ctx) {
     });
   });
 
+  // A second order (ออเดอร์เพิ่ม) under PR-…-0013, so the phone's order chips and the project card have something to show.
+  const root = findTicketRaw(13);
+  if (root && !db.tickets.some((x) => x.parentTicketId === root.id && x.childKind === 'ADD_ON')) {
+    const stage = stamp(t(-1));
+    db.tickets.unshift({
+      ...structuredClone({ ...root, events: [], items: [], quotations: [], quotation: null }),
+      id: Math.max(...db.tickets.map((x) => x.id)) + 1, code: `${root.code}-2`, parentTicketId: root.id, childKind: 'ADD_ON',
+      status: 'draft', paymentStatus: null, fulfillmentStatus: null, lifecycle: 'ACTIVE', lostReason: null, lostAt: null,
+      quotationOnly: true, orderConfirmedQuotationId: null, salesStage: 'ORDER_RECEIVED', stageUpdatedAt: stage,
+      createdAt: t(-2), updatedAt: t(-1), closedAt: null, estimatedValue: null, importedValue: null, expectedQuarter: null,
+      buyerName: null, pauseReturnOn: null, lastFollowUpAt: null,
+      quotations: [{ id: 9901, docStatus: 'ACCEPTED', totalAmount: 37450, recipientType: 'BUYER', issuedAt: stage, acceptedAt: stage }],
+      events: [],
+    });
+  }
+
   return {
     importRequestSeq: irId, shipmentRoundSeq: roundId, shipmentLotSeq: lotId, shipmentDocSeq: docId, noProjectDocSeq: noProjectSeq,
     deliveryRequestSeq: requestId, receiptImportSeq: 2, receiptRowSeq: 4,

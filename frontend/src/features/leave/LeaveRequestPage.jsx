@@ -28,7 +28,9 @@ import { LeaveRulePanel, LeaveRuleWarningList } from './LeaveRulePanel.jsx';
 import { LEAVE_PURPOSE_OPTIONS } from './leaveRequestTable.jsx';
 import { carryPoolYearsBe, formatDate, formatDays, todayIso, yearFrom } from './leaveFormatting.js';
 import { ThaiDateController } from '../../components/common/ThaiDateInput.jsx';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
+import { PHONE_BTN, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { cn } from '../../utils/cn.js';
 
 // Leave-request composer. The same gate chain as submit runs as a dry-run
@@ -364,7 +366,7 @@ const deskChoice = 'grid w-full content-start gap-0.5 rounded-md border-[1.5px] 
 const deskChoiceTone = (selected) => (selected ? 'border-primary bg-primary-bg' : 'border-border-input bg-surface');
 
 function DeskChoice({
-  type, outcomeQuery, selected, onSelect, detail,
+  type, outcomeQuery, selected, onSelect, detail, radio = false,
 }) {
   const loading = outcomeQuery.isPending;
   const blocking = outcomeQuery.data?.blocking ?? null;
@@ -376,10 +378,15 @@ function DeskChoice({
         disabled={loading || Boolean(blocking) || Boolean(previewError)}
         onClick={() => onSelect(type.code)}
         aria-pressed={selected}
-        className={cn(deskChoice, deskChoiceTone(selected), !blocking && !previewError && 'grow')}
+        className={cn(deskChoice, deskChoiceTone(selected), !blocking && !previewError && 'grow', radio && 'min-h-14 grid-cols-[24px_minmax(0,1fr)] items-center gap-x-3 px-3.5')}
       >
-        <strong className="text-md">{type.nameTh || type.nameEn}</strong>
-        {loading ? <Skeleton width={64} height={14} /> : <span className="text-xs text-text-muted">{detail}</span>}
+        {radio ? (
+          <span aria-hidden="true" className={cn('row-span-2 grid size-6 place-items-center rounded-full border-2 border-solid text-surface', selected ? 'border-primary bg-primary' : 'border-border-muted bg-surface')}>
+            {selected ? <Icon name="check" size={14} /> : null}
+          </span>
+        ) : null}
+        <strong className={radio ? 'text-lg' : 'text-md'}>{type.nameTh || type.nameEn}</strong>
+        {loading ? <Skeleton width={64} height={14} /> : <span className={cn('text-text-muted', radio ? 'text-sm' : 'text-xs')}>{detail}</span>}
       </button>
       {!loading && blocking ? <LeaveRulePanel desk outcome={blocking} tone="blocking" /> : null}
       {!loading && previewError ? <PreviewErrorNotice message={previewError} /> : null}
@@ -427,6 +434,9 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   const [searchParams] = useSearchParams();
   const returnTab = searchParams.get('returnTab') || 'me';
   const isDesktop = useIsDesktop();
+  // The phone fills the same single scroll as desktop (board M85): one live FULL check, no wizard steps.
+  const isPhone = useIsMobile();
+  const onePage = isDesktop || isPhone;
 
   const prefillType = searchParams.get('type') || '';
   const prefillStart = searchParams.get('start') || '';
@@ -565,7 +575,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
       year: yearFrom(startDate),
     }).then((r) => r.balances || []),
     // Desktop shows the remaining days on every type card, before a type is picked.
-    enabled: Boolean(employeeId) && (isDesktop || Boolean(leaveTypeCode)),
+    enabled: Boolean(employeeId) && (onePage || Boolean(leaveTypeCode)),
   });
   const balances = useMemo(() => balancesQuery.data ?? [], [balancesQuery.data]);
   const selectedTypeBalance = useMemo(
@@ -610,7 +620,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   const step2PreviewQuery = useQuery({
     queryKey: queryKeys.leavePreview(debouncedStep2Params ?? {}),
     queryFn: ({ signal }) => api.leave.preview(debouncedStep2Params, { signal }).then((r) => r.preview),
-    enabled: !isDesktop && step === 2 && Boolean(debouncedStep2Params),
+    enabled: !onePage && step === 2 && Boolean(debouncedStep2Params),
   });
   const step2Preview = step2PreviewQuery.data ?? null;
   const step2Blocking = step2Preview?.blocking ?? null;
@@ -637,7 +647,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
     queryKey: queryKeys.leaveCalendarContext(
       debouncedCalendarContextParams?.from, debouncedCalendarContextParams?.to),
     queryFn: () => api.leave.calendarContext(debouncedCalendarContextParams).then((r) => r.calendarContext),
-    enabled: (isDesktop || step === 2) && Boolean(debouncedCalendarContextParams),
+    enabled: (onePage || step === 2) && Boolean(debouncedCalendarContextParams),
   });
   const nonWorkingDates = calendarContextQuery.data?.nonWorkingDates ?? [];
   const holidaysInRange = calendarContextQuery.data?.holidays ?? [];
@@ -652,7 +662,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   const contactDefaultsQuery = useQuery({
     queryKey: queryKeys.leaveContactDefaults(employeeId),
     queryFn: () => api.leave.contactDefaults({ ...(employeeId ? { employeeId } : {}) }).then((r) => r.contactDefaults || null),
-    enabled: (isDesktop || step === 3) && !!employeeId,
+    enabled: (onePage || step === 3) && !!employeeId,
   });
   useEffect(() => {
     const defaults = contactDefaultsQuery.data;
@@ -667,7 +677,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
 
   const step3Params = useMemo(() => {
     // Desktop has no step transition: the FULL check follows the form, debounced.
-    if (isDesktop) return debouncedStep2Params ? { ...debouncedStep2Params, depth: 'FULL' } : null;
+    if (onePage) return debouncedStep2Params ? { ...debouncedStep2Params, depth: 'FULL' } : null;
     if (step !== 3 || !employeeId || !leaveTypeCode || !startDate || !endDate) return null;
     return {
       employeeId: Number(employeeId),
@@ -685,7 +695,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
       quotaPoolPreference,
     };
   }, [
-    isDesktop, debouncedStep2Params, step, employeeId, leaveTypeCode, startDate, endDate, allDay, startTime, endTime, purposeCode,
+    onePage, debouncedStep2Params, step, employeeId, leaveTypeCode, startDate, endDate, allDay, startTime, endTime, purposeCode,
     requestedAsEmergency, attachmentFile, quotaPoolPreference,
   ]);
   const step3PreviewQuery = useQuery({
@@ -704,19 +714,19 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
 
   // What the panels beside the fields read: the phone's QUICK check, or desktop's one live check, so a blocked
   // submit is explained next to the field and not only in the rail.
-  const fieldBlocking = isDesktop ? step3Blocking : step2Blocking;
-  const fieldBlockingTarget = isDesktop
+  const fieldBlocking = onePage ? step3Blocking : step2Blocking;
+  const fieldBlockingTarget = onePage
     ? (step3Blocking ? step2FieldTarget(step3Blocking.code) : null)
     : step2BlockingTarget;
   const blockingAt = (target) => (fieldBlockingTarget === target ? fieldBlocking : null);
 
-  const previewCounters = (isDesktop ? step3Preview : step2Preview)?.counters
+  const previewCounters = (onePage ? step3Preview : step2Preview)?.counters
     ?? (eligibilityByCode.get(leaveTypeCode)?.data?.counters)
     ?? null;
 
   // The guards the phone applies on the way to step 3. `step2Params !== debouncedStep2Params` means the
   // preview on screen answers an older version of the form.
-  const desktopNotReady = isDesktop && (
+  const desktopNotReady = onePage && (
     !canAdvanceStep1 || startDateInPast || step2Params !== debouncedStep2Params || !step3Preview
   );
 
@@ -1590,6 +1600,96 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
   // LeaveRequestPage.test.jsx. Desktop has no steps; blockEnterSubmit covers Enter there.
 
   if (isDesktop) return renderDesktop();
+
+  if (onePage) {
+    const rareSelectedPhone = rareTypes.some((t) => t.code === leaveTypeCode);
+    const showRarePhone = rareOpen ?? rareSelectedPhone;
+    const phoneChoice = (type, detail) => (
+      <DeskChoice
+        radio
+        key={type.code}
+        type={type}
+        outcomeQuery={eligibilityByCode.get(type.code) ?? { isPending: true }}
+        selected={leaveTypeCode === type.code}
+        onSelect={selectType}
+        detail={detail}
+      />
+    );
+    const phoneTypes = (
+      <div className="grid gap-2" role="group" aria-label="ประเภทการลา">
+        {hasMultipleSubmitOptions ? (
+          <FormField label="พนักงาน" htmlFor="leave-employee" error={errors.employeeId?.message} required>
+            <select id="leave-employee" {...register('employeeId')} aria-invalid={Boolean(errors.employeeId)} required>
+              <option value="">เลือกพนักงาน</option>
+              {submitEmployeeOptions.map((employee) => (
+                <option key={employee.employeeId} value={employee.employeeId}>
+                  {employee.employeeName} · {employee.employeeCode}{employee.directReport ? ' · ลูกทีม' : ''}
+                </option>
+              ))}
+            </select>
+          </FormField>
+        ) : null}
+        {leaveTypesQuery.isPending ? (
+          <div className="grid gap-2" aria-busy="true" aria-label="กำลังโหลดประเภทการลา">
+            {[0, 1, 2].map((i) => <Skeleton key={i} height={62} />)}
+          </div>
+        ) : (
+          <>
+            {DESKTOP_TYPE_ORDER.map((code) => everydayTypes.find((t) => t.code === code)).filter(Boolean).map((type) => {
+              const left = balances.find((b) => b.leaveTypeCode === type.code)?.remainingDays;
+              return phoneChoice(type, [left != null ? `เหลือ ${formatDays(left)}` : null, type.requiresAttachment ? 'ต้องแนบเอกสาร' : null].filter(Boolean).join(' · '));
+            })}
+            {rareTypes.length > 0 ? (
+              <button
+                type="button"
+                aria-expanded={showRarePhone}
+                onClick={() => setRareOpen(!showRarePhone)}
+                className={cn(deskChoice, deskChoiceTone(rareSelectedPhone), 'border-dashed')}
+              >
+                <strong className="text-md">ประเภทอื่นๆ</strong>
+                <span className="text-xs text-text-muted">ลาคลอด ลาทหาร ลาอุปสมบท</span>
+              </button>
+            ) : null}
+            {showRarePhone ? rareTypes.map((type) => phoneChoice(type, typeGatingConditionText(type))) : null}
+          </>
+        )}
+      </div>
+    );
+    const phoneSubmit = (
+      <Button
+        type="submit"
+        form="leave-request-form"
+        className={PHONE_BTN}
+        disabled={createMutation.isPending || Boolean(step3Blocking) || Boolean(step3Error) || step3PreviewQuery.isFetching || desktopNotReady}
+      >
+        {step3Warnings.length > 0 ? 'ส่งคำขอ (ไม่รับค่าจ้าง)' : 'ส่งคำขอ'}
+      </Button>
+    );
+    return (
+      <PhoneStack>
+        <PhoneHeader title="ยื่นคำขอลา" back={{ to: `/leave?tab=${encodeURIComponent(returnTab)}`, label: 'การลา' }} />
+        <p className="m-0 px-1 text-md text-text-muted">ระบบตรวจเงื่อนไขทั้งหมดให้ก่อนคุณกดส่ง จะได้ไม่ต้องแก้แล้วแก้อีก</p>
+        <SafeForm id="leave-request-form" onSubmit={handleSubmit(onSubmit)} canSubmit onKeyDown={blockEnterSubmit} noValidate className="grid gap-4">
+          <PhoneSection title="ขั้นตอนที่ 1/3 · เลือกประเภทการลา">
+            {phoneTypes}
+          </PhoneSection>
+          <PhoneSection title={`ขั้นตอนที่ 2/3 · วันที่และรายละเอียด${selectedLeaveType?.nameTh ? ` · ${selectedLeaveType.nameTh}` : ''}`}>
+            <div className="rounded-md border border-solid border-border bg-surface px-4 pb-4">{detailFields}</div>
+          </PhoneSection>
+          <PhoneSection title="ขั้นตอนที่ 3/3 · ตรวจสอบก่อนส่ง">
+            <div className="grid gap-4">
+              {reviewBody}
+              {contactSection}
+            </div>
+          </PhoneSection>
+        </SafeForm>
+        <PhoneActionBar>
+          {phoneSubmit}
+          <Button type="button" variant="secondary" className={`${PHONE_BTN} text-link`} onClick={() => goBackToSurface(true)}>ยกเลิก</Button>
+        </PhoneActionBar>
+      </PhoneStack>
+    );
+  }
 
   return (
     <PageStack className="relative">

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { bangkokTodayIso } from '../../utils/format.js';
 import { FollowUpPicks } from './FollowUpPicks.jsx';
 
@@ -22,6 +23,7 @@ const CALL_OUTCOMES = ['คุยแล้ว ยังสนใจ', 'ขอใ
  * is not ACTIVE (TicketService#addActivity) — and the control is not offered when it would not.
  */
 export function CallModal({ deal, submitting, onClose, onSubmit, followUpAllowed = true }) {
+  const phone = useIsMobile();
   const [outcome, setOutcome] = useState(null);
   const [note, setNote] = useState('');
   const [followUp, setFollowUp] = useState('');
@@ -39,7 +41,7 @@ export function CallModal({ deal, submitting, onClose, onSubmit, followUpAllowed
           <span className="mr-auto text-xs text-text-muted mobile:hidden">บันทึกแล้วงานนี้ออกจาก “ควรตามต่อ”</span>
           <Button type="button" variant="secondary" onClick={onClose}>ยกเลิก</Button>
           {/* An outcome is required (review M4): an empty save would clear the quiet clock with nothing logged. */}
-          <Button type="button" disabled={submitting || !outcome} onClick={submit}>{submitting ? 'กำลังบันทึก…' : 'บันทึก'}</Button>
+          <Button type="button" disabled={submitting || !outcome} onClick={submit}>{submitting ? 'กำลังบันทึก…' : phone ? 'บันทึกการโทร' : 'บันทึก'}</Button>
         </>
       )}
     >
@@ -73,6 +75,7 @@ export function CallModal({ deal, submitting, onClose, onSubmit, followUpAllowed
           />
         </label>
         {followUpAllowed ? <FollowUpPicks todayIso={bangkokTodayIso()} value={followUp} onChange={setFollowUp} /> : null}
+        {phone ? <p className="m-0 text-md text-text-muted">บันทึกแล้วงานนี้ออกจาก “ควรตามต่อ”</p> : null}
       </div>
     </Modal>
   );

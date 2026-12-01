@@ -9,6 +9,8 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { addDaysIso, bangkokTodayIso } from '../../utils/format.js';
 import { withFollowUp } from './FollowUpPicks.jsx';
@@ -61,6 +63,7 @@ function weekOffsetFromParam(param, todayIso) {
 
 function RepWeek({ showToast, initialWeekOffset }) {
   const queryClient = useQueryClient();
+  const isPhone = useIsMobile();
   const todayIso = bangkokTodayIso();
   const thisMonday = weekStartIso(todayIso);
   const [weekOffset, setWeekOffset] = useState(initialWeekOffset);
@@ -139,30 +142,55 @@ function RepWeek({ showToast, initialWeekOffset }) {
 
   return (
     <>
-      <PageHeader
-        title="นัดเข้าพบ"
-        subtitle="วางแผนเข้าพบลูกค้า แล้วติ๊กเมื่อไปจริง"
-        actions={(
-          <>
-            <Button type="button" variant="secondary" onClick={() => setPlanning(true)}>
-              <Icon name="plus" size={16} />
-              นัดเข้าพบ
-            </Button>
-            <Button type="button" onClick={() => setLogging(true)}>
-              <Icon name="calendar" size={16} />
-              บันทึกเข้าพบ
-            </Button>
-          </>
-        )}
-      />
+      {isPhone ? (
+        <>
+          <PhoneHeader
+            title="นัดเข้าพบ"
+            back={{ to: '/menu', label: 'เมนู' }}
+            action={(
+              <Button type="button" variant="icon" aria-label="นัดเข้าพบใหม่" onClick={() => setPlanning(true)}>
+                <Icon name="plus" size={22} />
+              </Button>
+            )}
+          />
+          <p className="m-0 px-1 text-md text-text-muted">วางแผนเข้าพบลูกค้า แล้วติ๊กเมื่อไปจริง</p>
+          <div className="flex items-center justify-between gap-1 rounded-md border border-border bg-surface px-1 py-1" role="group" aria-label="เลือกสัปดาห์">
+            <Button type="button" variant="icon" aria-label="สัปดาห์ก่อน" onClick={() => showWeek(weekOffset - 1)}><Icon name="chevronLeft" size={22} /></Button>
+            <button type="button" aria-label="กลับมาสัปดาห์นี้" onClick={() => showWeek(0)} className="min-h-11 flex-1 cursor-pointer border-0 bg-transparent text-lg font-bold text-text">{label}</button>
+            <Button type="button" variant="icon" aria-label="สัปดาห์หน้า" onClick={() => showWeek(weekOffset + 1)}><Icon name="chevronRight" size={22} /></Button>
+          </div>
+          <PhoneActionBar>
+            <Button type="button" className="min-h-12" onClick={() => setLogging(true)}>บันทึกเข้าพบ</Button>
+          </PhoneActionBar>
+        </>
+      ) : (
+        <>
+          <PageHeader
+            title="นัดเข้าพบ"
+            subtitle="วางแผนเข้าพบลูกค้า แล้วติ๊กเมื่อไปจริง"
+            actions={(
+              <>
+                <Button type="button" variant="secondary" onClick={() => setPlanning(true)}>
+                  <Icon name="plus" size={16} />
+                  นัดเข้าพบ
+                </Button>
+                <Button type="button" onClick={() => setLogging(true)}>
+                  <Icon name="calendar" size={16} />
+                  บันทึกเข้าพบ
+                </Button>
+              </>
+            )}
+          />
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface px-5 py-3 mobile:px-3.5">
-        <span className="grid gap-0.5">
-          <b className="text-base text-text">{label}</b>
-          {visits ? <small className="text-xs text-text-muted">{`${done} จาก ${planned} ไปแล้ว`}</small> : null}
-        </span>
-        <WeekNav weekOffset={weekOffset} onWeek={showWeek} />
-      </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface px-5 py-3 mobile:px-3.5">
+            <span className="grid gap-0.5">
+              <b className="text-base text-text">{label}</b>
+              {visits ? <small className="text-xs text-text-muted">{`${done} จาก ${planned} ไปแล้ว`}</small> : null}
+            </span>
+            <WeekNav weekOffset={weekOffset} onWeek={showWeek} />
+          </div>
+        </>
+      )}
 
       {landed ? (
         <p className="m-0">

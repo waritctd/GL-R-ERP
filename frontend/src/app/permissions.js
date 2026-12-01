@@ -142,6 +142,7 @@ const PATH_GUARDS = [
     can: (u) => !!u.employeeId || hasPermission(u.role, 'canViewAllOvertime') || hasPermission(u.role, 'canViewAllSpecialMoney'),
   },
   { test: (p) => p === '/leave', can: (u) => !!u.employeeId || hasPermission(u.role, 'canViewAllLeave') },
+  { test: (p) => p === '/leave/policy', can: (u) => !!u.employeeId || hasPermission(u.role, 'canViewAllLeave') },
   // /leave/new: the same audience as /leave, minus hr/ceo: they do not file leave
   // (LeaveService SELF_SUBMIT_BLOCKED_ROLES), so the composer is refused outright.
   // Inlined rather than importing canSubmitOwnLeave: leaveSurfaceTabs.js imports this module.

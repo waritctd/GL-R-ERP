@@ -7,6 +7,8 @@ import { Button } from '../../components/common/Button.jsx';
 import { StatCard } from '../../components/common/StatCard.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel, StatGrid } from '../../components/common/Layout.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { HrPhoneHome } from './HrPhoneHome.jsx';
 import { bangkokMonthStartIso, formatThaiDate, payrollStatusLabel } from '../../utils/format.js';
 import { ActionQueue } from './ActionQueue.jsx';
 import { buildHrDashboardStats, DivisionHeadcountPanel } from './hrHeadcount.jsx';
@@ -58,8 +60,9 @@ function MonitorRow({ label, value, onClick }) {
   );
 }
 
-export function HrOverview({ employees, dashboardSummary }) {
+export function HrOverview({ employees, dashboardSummary, profileRequests }) {
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
 
   // PayrollController requires payrollMonth (RC-04); Bangkok month, not UTC. Own key suffix:
   // PayrollPage caches a different shape under payrollCurrent(month).
@@ -97,6 +100,10 @@ export function HrOverview({ employees, dashboardSummary }) {
     : payrollPeriod
       ? `${formatThaiDate(payrollPeriod.payrollMonth)} · ${payrollStatusLabel(payrollPeriod.status).label}`
       : 'ยังไม่เริ่มรอบเงินเดือนเดือนนี้';
+
+  if (isMobile) {
+    return <HrPhoneHome stats={stats} pendingTaxAllowance={pendingTaxAllowance} payrollDetail={payrollDetail} profileRequests={profileRequests} />;
+  }
 
   return (
     <PageStack>

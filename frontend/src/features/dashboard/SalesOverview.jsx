@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneToday } from './PhoneToday.jsx';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -11,6 +13,7 @@ import { Panel } from '../../components/common/Layout.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { addDaysIso, bangkokMonthStartIso, formatMoney } from '../../utils/format.js';
 import { MyWork } from '../salesBoard/MyWork.jsx';
+import { weekEndDay } from '../salesBoard/cashFormat.js';
 import { bangkokNowHm, carryOverRange, dayLineLabel, weekStartIso } from '../salesBoard/visitWeek.js';
 import { newestQuotationByRequest } from '../quotations/quotationMeta.js';
 import { InvoiceQueue } from '../tickets/delivery/InvoiceQueue.jsx';
@@ -53,6 +56,7 @@ export function SalesOverview(props) {
 
 function SalesToday({ user, switcher, ctx }) {
   const navigate = useNavigate();
+  const isPhone = useIsMobile();
   const { work, todayIso } = ctx;
   const payrollMonth = bangkokMonthStartIso();
   const thisMonday = weekStartIso(todayIso);
@@ -176,6 +180,30 @@ function SalesToday({ user, switcher, ctx }) {
 
   const dateLine = `${dayLineLabel(todayIso)} ${Number(todayIso.slice(0, 4)) + 543}`;
   const summaryLine = `${dateLine} · นัดหมาย ${todaysVisits.length} นัด · ต้องอัปเดต ${rows.length} รายการ · รอฝ่ายอื่น ${waiting.length} รายการ`;
+
+  if (isPhone) {
+    const month = new Intl.DateTimeFormat('th-TH-u-ca-buddhist', { month: 'short', year: 'numeric', timeZone: 'Asia/Bangkok' }).format(new Date());
+    return (
+      <PhoneToday
+        greeting={[dateLine, user?.name].filter(Boolean).join(' · ')}
+        nextVisit={todaysVisits.find((v) => v.status === 'PLANNED') ?? null}
+        tomorrowCount={(tomorrowQuery.data ?? []).filter((v) => v.status !== 'CANCELLED').length}
+        followRows={rows.filter((r) => !r.key.startsWith('visit-'))}
+        dueRows={rows.filter((r) => r.key.startsWith('visit-'))}
+        ledger={report?.ledger ?? null}
+        nextRound={(() => {
+          const weeks = report?.ledger?.weeks ?? [];
+          const i = weeks.findIndex((w) => w.weekStart > thisMonday && (w.deliveredAwaiting + w.deliveriesScheduled + w.depositsExpected) > 0);
+          return i < 0 ? null : weekEndDay(weeks[i].weekStart, report.ledger.month, i === weeks.length - 1);
+        })()}
+        monthLabel={month}
+        ctx={ctx}
+        busy={ctx.resuming}
+        onAct={act}
+        onQuote={() => navigate('/quotations/new')}
+      />
+    );
+  }
 
   return (
     <>
