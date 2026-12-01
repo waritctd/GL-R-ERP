@@ -2117,8 +2117,14 @@ public class TicketRepository {
         }
     }
 
+    /** After taking {@code :added} off, the row is short of its amount by more than the matcher's tolerance (±1% or ±฿10,
+     * as {@link #applyReceiptToExpectedPayments}). */
+    private static final String SHORT_AFTER =
+        "GREATEST(0, received_amount - :added) < amount - GREATEST(amount * 0.01, 10)";
+
     /** Moves the expected payments back by a receipt's stored deltas (never below 0); the rows the receipt closed reopen and
-     * lose it; rows now cancelled or gone are skipped. Null or empty deltas: nothing. */
+     * lose it, and so does a row another receipt closed that is now short; rows now cancelled or gone are skipped. Null or
+     * empty deltas: nothing. */
     public void reverseExpectedDeltas(long ticketId, long receiptId, String deltasJson) {
         if (deltasJson == null) {
             return;
@@ -2130,11 +2136,13 @@ public class TicketRepository {
             jdbc.update("""
                 UPDATE sales.expected_payment
                    SET received_amount = GREATEST(0, received_amount - :added),
-                       status = CASE WHEN :closed AND status = 'RECEIVED' AND receipt_id = :r THEN 'OPEN' ELSE status END,
-                       receipt_id = CASE WHEN :closed AND status = 'RECEIVED' AND receipt_id = :r THEN NULL ELSE receipt_id END,
+                       status = CASE WHEN status = 'RECEIVED' AND ((:closed AND receipt_id = :r) OR %1$s)
+                                     THEN 'OPEN' ELSE status END,
+                       receipt_id = CASE WHEN status = 'RECEIVED' AND ((:closed AND receipt_id = :r) OR %1$s)
+                                         THEN NULL ELSE receipt_id END,
                        updated_at = now()
                  WHERE expected_payment_id = :id AND ticket_id = :t AND status <> 'CANCELLED'
-                """, new MapSqlParameterSource().addValue("added", d.get("added")).addValue("closed", d.get("closed"))
+                """.formatted(SHORT_AFTER), new MapSqlParameterSource().addValue("added", d.get("added")).addValue("closed", d.get("closed"))
                     .addValue("r", receiptId).addValue("id", d.get("id")).addValue("t", ticketId));
         }
     }
