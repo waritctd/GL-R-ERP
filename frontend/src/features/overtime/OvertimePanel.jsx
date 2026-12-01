@@ -24,7 +24,10 @@ import {
   pendingApproverText,
 } from '../../utils/format.js';
 import { ThaiDateController, ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
+import { Modal } from '../../components/common/Modal.jsx';
+import { PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCallout, PhoneCard, PhoneChips, PhoneKv, PhonePill, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 import { cn } from '../../utils/cn.js';
 import {
   DeskListHead, StatusTag, deskButton, deskForm, deskLink, deskMore,
@@ -242,6 +245,8 @@ function useDebouncedValue(value, delayMs) {
 export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) {
   const queryClient = useQueryClient();
   const isDesktop = useIsDesktop();
+  const isMobile = useIsMobile();
+  const [formOpen, setFormOpen] = useState(false);
   const initialFilters = {
     from: monthStartIso(),
     to: addDaysIso(30),
@@ -431,6 +436,7 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
     mutationFn: (payload) => api.overtime.create(payload).then((response) => response.request),
     onSuccess: () => {
       reset(defaultForm(currentEmployee?.id || user.employeeId || ''));
+      setFormOpen(false);
       showToast('success', 'ส่งคำขอ OT แล้ว');
       invalidateOvertime();
     },
@@ -1123,6 +1129,145 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
         </div>
         {dialogs}
       </>
+    );
+  }
+
+  if (isMobile) {
+    const ownOnly = !canSubmitForTeam && !hasMultipleEmployeeOptions;
+    const anyReviewable = requests.some(canReviewRequest);
+    const phoneRow = (request) => {
+      const status = statusInfo(request.status, request.pendingApproverRole);
+      const isPending = request.status === 'SUBMITTED' || request.status === 'MANAGER_APPROVED';
+      const waitsOnCeo = request.status === 'MANAGER_APPROVED' || request.pendingApproverRole === 'ceo' || !hasManagerStage(request);
+      const reviewable = canReviewRequest(request);
+      const approveTitle = canCeoApprove(request) ? 'CEO อนุมัติ' : 'ผู้จัดการอนุมัติ';
+      const canCancel = request.status === 'SUBMITTED' && Number(request.employeeId) === Number(user.employeeId);
+      const cancellable = canCancel || canManagerCancel(request);
+      const own = Number(request.employeeId) === Number(user.employeeId);
+      const approvals = [
+        isPending ? `ขั้นอนุมัติ: ${waitsOnCeo ? 'รอ CEO' : 'รอผู้จัดการ'}${request.pendingApproverName ? ` (${greetingName(request.pendingApproverName)})` : ''}` : null,
+        request.managerApprovedAt ? `ผู้จัดการ: ${request.managerApprovedByName || '-'} · ${formatDateTime(request.managerApprovedAt)}` : null,
+        request.ceoApprovedAt ? `CEO: ${request.ceoApprovedByName || '-'} · ${formatDateTime(request.ceoApprovedAt)}` : null,
+      ].filter(Boolean);
+      return (
+        <div key={request.id} className="grid gap-1 border-0 border-t border-solid border-border-subtle px-4 py-3 first:border-t-0">
+          <span className="flex items-start justify-between gap-3">
+            <b className="text-lg">{own ? formatWorkDate(request.workDate) : (request.employeeName || request.employeeCode || request.employeeId)}</b>
+            <PhonePill tone={PILL_TONE[status.tone]}>{request.status === 'SUBMITTED' && !waitsOnCeo ? 'รออนุมัติ' : status.label}</PhonePill>
+          </span>
+          {own ? null : <small className="text-sm text-text-muted">{formatWorkDate(request.workDate)}</small>}
+          <small className="text-sm text-text-muted">
+            แผน OT {formatBangkokTime(request.plannedStartAt)}–{formatBangkokTime(request.plannedEndAt)} น.{isOvernightWindow(request) ? ' (+1 วัน)' : ''} · {formatMinutes(request.plannedMinutes)} · {request.dayType === 'HOLIDAY' ? '3x วันหยุด' : '1.5x'}
+            {isPending && hasDayTypeFlag(request) ? (
+              <span className="ml-1 inline-flex items-center gap-1 text-warning-dark">
+                <Icon name="triangleAlert" size={11} />
+                {request.suggestedDayType && request.suggestedDayType !== request.dayType ? `แนะนำ ${request.suggestedDayType === 'HOLIDAY' ? '3x' : '1.5x'}` : 'ตรวจสอบ'}
+              </span>
+            ) : null}
+          </small>
+          <small className="text-sm text-text-secondary [overflow-wrap:anywhere]">{request.reason}</small>
+          {request.reviewerNote || request.calculationNote ? <small className="text-sm text-text-muted">{request.reviewerNote || request.calculationNote}</small> : null}
+          {approvals.map((line) => <small key={line} className="text-sm text-text-muted">{line}</small>)}
+          {reviewable || cancellable ? (
+            <span className="mt-1.5 flex flex-wrap gap-2">
+              {reviewable ? (
+                <>
+                  <Button type="button" variant="success" className="min-h-11 flex-1" aria-label={approveTitle} disabled={saving} onClick={() => approve(request.id)}>อนุมัติ</Button>
+                  <Button type="button" variant="danger" className="min-h-11 flex-1" aria-label="ปฏิเสธ" disabled={saving} onClick={() => reject(request.id)}>ปฏิเสธ</Button>
+                </>
+              ) : null}
+              {cancellable ? (
+                <Button type="button" variant="secondary" className="min-h-11 flex-1 text-link" disabled={saving} onClick={() => cancel(request.id)}>ยกเลิกคำขอ OT</Button>
+              ) : null}
+            </span>
+          ) : null}
+        </div>
+      );
+    };
+    return (
+      <PhoneStack>
+        <PhoneChips label="กรองตามสถานะ" items={STATUS_FILTERS.map(([id, label]) => ({ id, label }))} value={appliedFilters.status} onChange={chooseStatus} />
+        {user.role === 'hr' && !anyReviewable ? (
+          <PhoneCallout tone="info" icon="info">OT อนุมัติโดยหัวหน้าฝ่ายและ CEO — ฝ่ายบุคคลติดตามสถานะเท่านั้น เงินสวัสดิการอนุมัติโดย CEO</PhoneCallout>
+        ) : null}
+        <PhoneSection title={ownOnly ? 'คำขอ OT ของฉัน' : 'สรุป'} meta={ownOnly ? 'ยื่นคำขอ OT และดูประวัติของคุณ' : 'ในช่วงที่เลือก'}>
+          <PhoneCard className={PHONE_PAD}>
+            <PhoneKv label="คำขอทั้งหมด">{requests.length} รายการ</PhoneKv>
+            {ownOnly ? null : (
+              <>
+                <PhoneKv label="รออนุมัติ">{totals.submitted}</PhoneKv>
+                <PhoneKv label="รอ CEO">{totals.managerApproved}</PhoneKv>
+                <PhoneKv label="อนุมัติแล้ว">{totals.approved}</PhoneKv>
+              </>
+            )}
+            <PhoneKv label="ชั่วโมงจ่ายได้">{formatMinutes(totals.payableMinutes)}</PhoneKv>
+          </PhoneCard>
+        </PhoneSection>
+        <PhoneSection title="รายการ" meta="ใหม่สุดก่อน">
+          <PhoneCard>
+            {loading ? <p className="m-0 px-4 py-6 text-center text-text-muted">กำลังโหลดคำขอ OT</p>
+              : requests.length === 0 ? <p className="m-0 px-4 py-6 text-center text-text-muted">ยังไม่มีคำขอ OT</p>
+                : requests.map(phoneRow)}
+          </PhoneCard>
+        </PhoneSection>
+        {ownOnly ? null : (
+          <PhoneSection title="ตัวกรอง">
+            <SafeForm className="grid gap-2.5 rounded-md border border-solid border-border bg-surface px-4 py-3.5" onSubmit={submitFilters}>
+              <div className="grid grid-cols-2 gap-2">
+                <FilterField label="จากวันที่"><ThaiDateInput value={filters.from} onChange={(event) => updateFilter('from', event.target.value)} /></FilterField>
+                <FilterField label="ถึงวันที่"><ThaiDateInput value={filters.to} onChange={(event) => updateFilter('to', event.target.value)} /></FilterField>
+              </div>
+              {hasMultipleEmployeeOptions ? (
+                <FilterField label="พนักงาน">
+                  <select value={filters.employeeId} onChange={(event) => updateFilter('employeeId', event.target.value)}>
+                    <option value="">ทุกคน</option>
+                    {employeeOptions.map((employee) => <option key={employee.employeeId} value={employee.employeeId}>{employee.employeeName} · {employee.employeeCode}</option>)}
+                  </select>
+                </FilterField>
+              ) : null}
+              <Button type="submit" variant="secondary" className="min-h-12" disabled={loading}>ค้นหา</Button>
+            </SafeForm>
+          </PhoneSection>
+        )}
+        <PhoneActionBar>
+          <Button type="button" className={PHONE_BTN} onClick={() => setFormOpen(true)}><Icon name="plus" size={18} />ยื่นคำขอ OT</Button>
+        </PhoneActionBar>
+        {formOpen ? (
+          <Modal
+            title="ยื่นคำขอ OT"
+            onClose={() => setFormOpen(false)}
+            footer={<Button type="submit" form="ot-request-form" className={PHONE_BTN} disabled={saving || hasTimeRangeError}>ส่งคำขอ</Button>}
+          >
+            <SafeForm id="ot-request-form" className="grid gap-4" onSubmit={handleSubmit(submitOvertime)} noValidate>
+              {hasMultipleSubmitOptions ? employeeSelectField : (
+                <FormField label="พนักงาน" htmlFor="ot-employee-display">
+                  <input id="ot-employee-display" value={currentEmployee?.nameTh || user.name || '-'} disabled />
+                </FormField>
+              )}
+              {workDateField}
+              <div aria-live="polite" aria-busy={dayTypeVerdictQuery.isFetching}>{verdictBadge}</div>
+              <FormField label="ประเภท OT" htmlFor="ot-day-type" error={errors.dayType?.message} required>
+                <select
+                  id="ot-day-type"
+                  {...register('dayType')}
+                  value={selectedDayType ?? ''}
+                  onChange={(event) => chooseDayType(event.target.value)}
+                  aria-invalid={Boolean(errors.dayType)}
+                >
+                  <option value="WORKDAY">วันทำงานปกติ · 1.5x</option>
+                  <option value="HOLIDAY">วันหยุด/วันหยุดนักขัตฤกษ์ · 3x</option>
+                </select>
+              </FormField>
+              {dayTypeMismatch ? mismatchNote : null}
+              {startTimeField}
+              {endDateField}
+              {endTimeField}
+              {reasonField}
+            </SafeForm>
+          </Modal>
+        ) : null}
+        {dialogs}
+      </PhoneStack>
     );
   }
 

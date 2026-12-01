@@ -50,6 +50,7 @@ const RequestsPage = lazy(() => import('./features/requests/RequestsPage.jsx').t
 const LeaveSurfacePage = lazy(() => import('./features/leave/LeaveSurfacePage.jsx').then(toDefault('LeaveSurfacePage')));
 // The 3-step /leave/new route the "ยื่นคำขอลา" CTA navigates to -- see LeaveRequestPage.jsx's doc comment.
 const LeaveRequestPage = lazy(() => import('./features/leave/LeaveRequestPage.jsx').then(toDefault('LeaveRequestPage')));
+const LeavePolicyPage = lazy(() => import('./features/leave/LeavePolicyPage.jsx').then(toDefault('LeavePolicyPage')));
 const AllDealsPage = lazy(() => import('./features/tickets/AllDealsPage.jsx').then(toDefault('AllDealsPage')));
 const VisitsPage = lazy(() => import('./features/salesBoard/VisitsPage.jsx').then(toDefault('VisitsPage')));
 import { AccountFinanceRedirect, TicketDetailRoute } from './features/tickets/TicketDetailRoute.jsx';
@@ -330,6 +331,7 @@ export function App() {
                 <HrOverview
                   employees={employees}
                   dashboardSummary={dashboardSummary}
+                  profileRequests={profileRequests}
                 />
               ) : user.role === 'sales_manager' && SALES_ENABLED ? (
                 <ManagerOverview user={user} employee={currentEmployee} dashboardSummary={dashboardSummary} showToast={showToast} />
@@ -425,6 +427,8 @@ export function App() {
                   profileRequests={ownRequests}
                   onCreateRequest={createProfileRequest}
                   taxAllowanceSummary={taxAllowanceSummary}
+                  onChangePassword={handleChangePassword}
+                  changingPassword={changingPassword}
                 />
               )}
             />
@@ -458,6 +462,7 @@ export function App() {
               path="/leave/new"
               element={<LeaveRequestPage user={user} currentEmployee={currentEmployee} showToast={showToast} />}
             />
+            <Route path="/leave/policy" element={<LeavePolicyPage />} />
             <Route path="/people-insights" element={<PeopleInsightsPage />} />
             <Route
               path="/payroll"

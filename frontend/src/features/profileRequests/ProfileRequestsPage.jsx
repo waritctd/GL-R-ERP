@@ -7,12 +7,16 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel, RowActions } from '../../components/common/Layout.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { PILL_TONE, PhoneCard, PhonePill, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { formatShortDate, requestStatus } from '../../utils/format.js';
 
 export function ProfileRequestsPage({ profileRequests, onReview, showToast }) {
   const pendingCount = profileRequests.filter((request) => request.status === 'pending').length;
   const [confirmState, setConfirmState] = useState(null);
   const [busy, setBusy] = useState(false);
+  const isMobile = useIsMobile();
 
   function approve(id) {
     setConfirmState({ kind: 'approve', id });
@@ -50,6 +54,114 @@ export function ProfileRequestsPage({ profileRequests, onReview, showToast }) {
   const confirmRequest = confirmState
     ? profileRequests.find((request) => request.id === confirmState.id)
     : null;
+
+  const pending = profileRequests.filter((request) => request.status === 'pending');
+  const decided = profileRequests.filter((request) => request.status !== 'pending');
+
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={confirmState?.kind === 'approve'}
+        title="ยืนยันการอนุมัติคำขอแก้ไขข้อมูล"
+        message={confirmRequest ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <p className="confirm-dialog-message text-text-secondary leading-normal" style={{ margin: 0 }}>
+              การอนุมัติจะบันทึกข้อมูลนี้ลงในทะเบียนพนักงานของ{' '}
+              <strong>{confirmRequest.employee?.nameTh || confirmRequest.employeeId}</strong> ทันที
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, borderTop: '1px solid var(--color-border)', paddingTop: 8 }}>
+              <span style={{ color: 'var(--color-icon-muted)' }}>{confirmRequest.fieldLabel}</span>
+              <span className="font-mono">{confirmRequest.oldValue} → {confirmRequest.newValue}</span>
+            </div>
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--color-icon-muted)' }}>
+              สถานะจะเปลี่ยนเป็น &quot;อนุมัติแล้ว&quot; และไม่สามารถย้อนกลับได้
+            </p>
+          </div>
+        ) : 'ยืนยันการอนุมัติคำขอแก้ไขข้อมูลนี้? การอนุมัติจะบันทึกลงทะเบียนพนักงานทันที'}
+        confirmLabel="อนุมัติ"
+        busy={busy}
+        onConfirm={confirmApprove}
+        onCancel={() => setConfirmState(null)}
+      />
+      <ConfirmDialog
+        open={confirmState?.kind === 'reject'}
+        title="ปฏิเสธคำขอแก้ไขข้อมูล"
+        message={confirmRequest ? (
+          <p className="confirm-dialog-message text-text-secondary leading-normal" style={{ margin: 0 }}>
+            ยืนยันการปฏิเสธคำขอแก้ไข <strong>{confirmRequest.fieldLabel}</strong> ของ{' '}
+            <strong>{confirmRequest.employee?.nameTh || confirmRequest.employeeId}</strong>?
+            สถานะจะเปลี่ยนเป็น &quot;ปฏิเสธแล้ว&quot; และไม่สามารถอนุมัติย้อนหลังได้
+          </p>
+        ) : 'ยืนยันการปฏิเสธคำขอนี้? สถานะจะเปลี่ยนเป็น "ปฏิเสธแล้ว" และไม่สามารถอนุมัติย้อนหลังได้'}
+        confirmLabel="ปฏิเสธคำขอ"
+        tone="danger"
+        busy={busy}
+        requireReason
+        reasonLabel="เหตุผลการปฏิเสธ"
+        reasonPlaceholder="ระบุเหตุผลที่ปฏิเสธคำขอนี้"
+        onConfirm={confirmReject}
+        onCancel={() => setConfirmState(null)}
+      />
+    </>
+  );
+
+  if (isMobile) {
+    const kv = (label, value, muted) => (
+      <div className="flex justify-between gap-3 text-phone-md">
+        <span className="text-text-muted">{label}</span>
+        <b className={muted ? 'text-right font-mono text-text-secondary [overflow-wrap:anywhere]' : 'text-right [overflow-wrap:anywhere]'}>{value || '-'}</b>
+      </div>
+    );
+    return (
+      <PhoneStack>
+        <PhoneHeader title="คำขอแก้ไขข้อมูล" back={{ to: '/', label: 'หน้าหลัก' }} />
+        <p className="m-0 -mx-4 -mt-4 bg-surface px-4 py-3 text-md text-text-muted">{pendingCount} คำขอรอการอนุมัติ</p>
+        {pending.length === 0 && decided.length === 0 ? <EmptyState icon="clipboard" title="ยังไม่มีคำขอ" /> : null}
+        {pending.length > 0 ? (
+          <PhoneSection title="รออนุมัติ">
+            {pending.map((request) => (
+              <PhoneCard key={request.id} className="grid gap-2 px-4 py-3.5">
+                <span className="flex items-start justify-between gap-3">
+                  <span className="grid min-w-0">
+                    <b className="text-lg-plus">{request.employee?.nameTh}</b>
+                    <small className="font-mono text-md text-text-muted">{request.employee?.code}</small>
+                  </span>
+                  <PhonePill tone="info">{request.fieldLabel}</PhonePill>
+                </span>
+                {kv('ค่าเดิม', request.oldValue, true)}
+                {kv('ค่าใหม่', request.newValue)}
+                {kv('วันที่', formatShortDate(request.requestedAt))}
+                <span className="mt-1 grid grid-cols-2 gap-2">
+                  <Button type="button" variant="danger" className="min-h-12" onClick={() => reject(request.id)}>ปฏิเสธ</Button>
+                  <Button type="button" variant="secondary" className="min-h-12 !border-success !text-success-dark" onClick={() => approve(request.id)}>อนุมัติ</Button>
+                </span>
+              </PhoneCard>
+            ))}
+            <p className="m-0 px-1 text-md text-text-muted">อนุมัติแล้วข้อมูลจะบันทึกลงทะเบียนพนักงานทันทีและย้อนกลับไม่ได้ ปฏิเสธต้องระบุเหตุผล</p>
+          </PhoneSection>
+        ) : null}
+        {decided.length > 0 ? (
+          <PhoneSection title="ตัดสินแล้ว">
+            <PhoneCard>
+              {decided.map((request) => {
+                const status = requestStatus(request.status);
+                return (
+                  <PhoneRow
+                    key={request.id}
+                    align="start"
+                    title={request.employee?.nameTh}
+                    lines={[`${request.fieldLabel} · ${formatShortDate(request.requestedAt)}`, `${request.oldValue || '-'} → ${request.newValue}`]}
+                    trailing={<PhonePill tone={PILL_TONE[status.tone]}>{status.label}</PhonePill>}
+                  />
+                );
+              })}
+            </PhoneCard>
+          </PhoneSection>
+        ) : null}
+        {dialogs}
+      </PhoneStack>
+    );
+  }
 
   return (
     <PageStack>
@@ -104,48 +216,7 @@ export function ProfileRequestsPage({ profileRequests, onReview, showToast }) {
         })}
       </Panel>
 
-      <ConfirmDialog
-        open={confirmState?.kind === 'approve'}
-        title="ยืนยันการอนุมัติคำขอแก้ไขข้อมูล"
-        message={confirmRequest ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <p className="confirm-dialog-message text-text-secondary leading-normal" style={{ margin: 0 }}>
-              การอนุมัติจะบันทึกข้อมูลนี้ลงในทะเบียนพนักงานของ{' '}
-              <strong>{confirmRequest.employee?.nameTh || confirmRequest.employeeId}</strong> ทันที
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, borderTop: '1px solid var(--color-border)', paddingTop: 8 }}>
-              <span style={{ color: 'var(--color-icon-muted)' }}>{confirmRequest.fieldLabel}</span>
-              <span className="font-mono">{confirmRequest.oldValue} → {confirmRequest.newValue}</span>
-            </div>
-            <p style={{ margin: 0, fontSize: 12, color: 'var(--color-icon-muted)' }}>
-              สถานะจะเปลี่ยนเป็น &quot;อนุมัติแล้ว&quot; และไม่สามารถย้อนกลับได้
-            </p>
-          </div>
-        ) : 'ยืนยันการอนุมัติคำขอแก้ไขข้อมูลนี้? การอนุมัติจะบันทึกลงทะเบียนพนักงานทันที'}
-        confirmLabel="อนุมัติ"
-        busy={busy}
-        onConfirm={confirmApprove}
-        onCancel={() => setConfirmState(null)}
-      />
-      <ConfirmDialog
-        open={confirmState?.kind === 'reject'}
-        title="ปฏิเสธคำขอแก้ไขข้อมูล"
-        message={confirmRequest ? (
-          <p className="confirm-dialog-message text-text-secondary leading-normal" style={{ margin: 0 }}>
-            ยืนยันการปฏิเสธคำขอแก้ไข <strong>{confirmRequest.fieldLabel}</strong> ของ{' '}
-            <strong>{confirmRequest.employee?.nameTh || confirmRequest.employeeId}</strong>?
-            สถานะจะเปลี่ยนเป็น &quot;ปฏิเสธแล้ว&quot; และไม่สามารถอนุมัติย้อนหลังได้
-          </p>
-        ) : 'ยืนยันการปฏิเสธคำขอนี้? สถานะจะเปลี่ยนเป็น "ปฏิเสธแล้ว" และไม่สามารถอนุมัติย้อนหลังได้'}
-        confirmLabel="ปฏิเสธคำขอ"
-        tone="danger"
-        busy={busy}
-        requireReason
-        reasonLabel="เหตุผลการปฏิเสธ"
-        reasonPlaceholder="ระบุเหตุผลที่ปฏิเสธคำขอนี้"
-        onConfirm={confirmReject}
-        onCancel={() => setConfirmState(null)}
-      />
+      {dialogs}
     </PageStack>
   );
 }

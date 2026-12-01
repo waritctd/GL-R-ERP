@@ -9,8 +9,9 @@ import { STAT_ICON_TILE_CLASSES, STAT_TONE_CLASSES } from '../../components/comm
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { EmployeeDeskHome } from './EmployeeDeskHome.jsx';
+import { EmployeePhoneHome } from './EmployeePhoneHome.jsx';
 import { TaxAllowanceActionRow } from '../taxAllowance/TaxAllowanceActionRow.jsx';
 import { cn } from '../../utils/cn.js';
 import {
@@ -95,6 +96,7 @@ function MyRequestRow({ row }) {
 export function EmployeeSelfService({ user, employee, profileRequests = [], taxAllowanceSummary, desktopActions, desktopRail }) {
   const navigate = useNavigate();
   const isDesktop = useIsDesktop();
+  const isMobile = useIsMobile();
 
   // Omitting from/to gives the current calendar month (mirrors AttendancePage.monthBounds()'s self-view range
   // and mockApi's own default when params are omitted), so today's row and the month tile come from one fetch
@@ -210,6 +212,10 @@ export function EmployeeSelfService({ user, employee, profileRequests = [], taxA
         extraRail={desktopRail}
       />
     );
+  }
+
+  if (isMobile) {
+    return <EmployeePhoneHome title={title} subtitle={subtitle} rows={allRequests} today={today} user={user} taxAllowanceSummary={taxAllowanceSummary} />;
   }
 
   return (

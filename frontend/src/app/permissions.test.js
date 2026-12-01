@@ -221,6 +221,7 @@ describe('canAccessPath under the release lockdown', () => {
     '/attendance',
     '/leave',
     '/leave/new',
+    '/leave/policy',
     '/employee-requests',
     '/overtime',
     '/tax-allowance',
