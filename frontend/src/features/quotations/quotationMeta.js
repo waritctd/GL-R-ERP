@@ -172,17 +172,19 @@ export function canPromoteDealQuotationToDeal(user, quotation) {
  * Two conditions, and no third:
  *   - the viewer may start a quotation at all — canCreateDealQuotationStandalone, the gate the
  *     "สร้างใบเสนอราคา" entry already uses, because saving a copy IS that same inline create;
- *   - the source is a direct-deal quotation. Never one written from a คำขอราคา: its prices are the
- *     CEO's decision for THAT request and are not the rep's to re-issue to another customer.
- *     Stated as "is DEAL_DIRECT", not "is not PRICING_REQUEST", so an origin added later is
- *     refused until someone decides otherwise.
+ *   - the source is a direct-deal or a คำขอราคา quotation (feedback #86), and nothing else.
+ *     A คำขอราคา quotation's prices are the CEO's decision for THAT request, so its copy carries
+ *     the items and terms only and every price starts blank (quotationCopy#copyFromQuotation).
+ *     Stated as "is DEAL_DIRECT or PRICING_REQUEST", so an origin added later is refused until
+ *     someone decides otherwise.
  *
  * Deliberately no status condition: the source is only read, never changed, so a draft, a
  * superseded or a cancelled quotation is as good a starting point as an approved one. And no
  * ownership condition of its own: the server decides who may READ the source
  * (DealQuotationService#requireViewAccess), and a reader who may create gets their own new deal. */
 export function canCopyDealQuotation(user, quotation) {
-  return quotation?.origin === 'DEAL_DIRECT' && canCreateDealQuotationStandalone(user);
+  return (quotation?.origin === 'DEAL_DIRECT' || quotation?.origin === 'PRICING_REQUEST')
+    && canCreateDealQuotationStandalone(user);
 }
 
 /** "เปลี่ยนลูกค้า": whether `user` may re-point `ticket`'s deal at another customer while
