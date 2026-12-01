@@ -10,7 +10,9 @@ import { DataTable, expandedRowRegionId } from '../../components/common/DataTabl
 import { Icon } from '../../components/common/Icon.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { downloadBlob } from '../../utils/download.js';
+import { LeaveDecisionSheet, ReviewQueuePhone } from './leavePhone.jsx';
 import { addDaysIso, leaveStatusLabel as statusInfo } from '../../utils/format.js';
 import { formatDateRange, formatDays, todayIso } from './leaveFormatting.js';
 import { LeaveRuleWarningList } from './LeaveRulePanel.jsx';
@@ -34,6 +36,8 @@ export function ReviewQueueTab({ user, showToast }) {
   const queryClient = useQueryClient();
   const [confirmState, setConfirmState] = useState(null); // { kind: 'approve'|'reject'|'cancel', id }
   const [expandedId, setExpandedId] = useState(null);
+  const isMobile = useIsMobile();
+  const [sheetId, setSheetId] = useState(null);
   // LeaveService has no @Version / optimistic lock: two approvers (or one stale tab) can both
   // attempt to decide the same SUBMITTED request, and requireStatus() 409s the loser. That must
   // not be a transient toast that vanishes unread: `conflict` pins an inline explanation to the
@@ -360,6 +364,7 @@ export function ReviewQueueTab({ user, showToast }) {
 
   return (
     <>
+      {isMobile ? null : (
       <CompactStatRow
         items={[
           { key: 'awaiting', label: 'รอคุณพิจารณา', value: totals.awaitingDecision, helper: 'อนุมัติ / ปฏิเสธได้' },
@@ -370,6 +375,7 @@ export function ReviewQueueTab({ user, showToast }) {
           { key: 'people', label: 'พนักงาน', value: totals.people, helper: 'ที่ยื่นคำขอ' },
         ]}
       />
+      )}
 
       {refreshing ? (
         <span className="inline-flex items-center gap-1 text-xs text-text-muted" aria-live="polite">
@@ -385,6 +391,15 @@ export function ReviewQueueTab({ user, showToast }) {
           state="empty"
           title="ไม่มีคำขอที่ต้องพิจารณาในตอนนี้"
           description="คำขอลาของลูกทีมที่รอการอนุมัติ หรือที่คุณยกเลิกแทนได้ จะแสดงที่นี่"
+        />
+      ) : isMobile && !loading && !hasError ? (
+        <ReviewQueuePhone
+          rows={actionableRequests.filter((request) => canReviewRequest(request, user, canReviewAll))}
+          cancelOnly={actionableRequests.filter((request) => !canReviewRequest(request, user, canReviewAll))}
+          totals={totals}
+          onOpen={setSheetId}
+          onCancel={requestCancel}
+          savingId={pendingRowId}
         />
       ) : (
         <DataTable
@@ -445,6 +460,23 @@ export function ReviewQueueTab({ user, showToast }) {
         />
       )}
 
+      {isMobile && sheetId != null && actionableRequests.find((request) => request.id === sheetId) ? (() => {
+        const request = actionableRequests.find((item) => item.id === sheetId);
+        return (
+          <LeaveDecisionSheet
+            request={request}
+            canReview={canReviewRequest(request, user, canReviewAll)}
+            canCancel={canManagerCancelRequest(request, user, canReviewAll)}
+            busy={saving}
+            onApprove={approve}
+            onReject={reject}
+            onCancel={requestCancel}
+            onClose={() => setSheetId(null)}
+            onDownload={downloadAttachment}
+            downloading={downloadingAttachmentId === request.id}
+          />
+        );
+      })() : null}
       <ConfirmDialog
         open={confirmState?.kind === 'approve'}
         title="ยืนยันการอนุมัติวันลา"
