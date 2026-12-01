@@ -7,6 +7,7 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { cn } from '../../utils/cn.js';
 import { addDaysIso, bangkokTodayIso, formatBangkokTime, formatThaiDate } from '../../utils/format.js';
 import { formatDays, formatDaysOrDash } from '../leave/leaveFormatting.js';
+import { canSubmitOwnLeave } from '../leave/leaveSurfaceTabs.js';
 
 // The employee home at >=1041px (board DK01). The phone layout stays in EmployeeSelfService/EmployeeDashboard.
 
@@ -74,7 +75,7 @@ function Stat({ label, value, children }) {
   );
 }
 
-export function EmployeeDeskHome({ title, rows, requestsLoaded, today, employeeId, taxAllowanceSummary, extraActions, extraRail }) {
+export function EmployeeDeskHome({ title, rows, requestsLoaded, today, employeeId, user, taxAllowanceSummary, extraActions, extraRail }) {
   const todayIso = bangkokTodayIso();
   const year = Number(todayIso.slice(0, 4));
   const balances = useQuery({
@@ -90,7 +91,7 @@ export function EmployeeDeskHome({ title, rows, requestsLoaded, today, employeeI
 
   // The leave/OT lists also return direct reports (and everything, for HR/CEO): this page is the caller's own.
   const own = rows.filter((row) => row.request.employeeId == null || !['leave', 'ot'].includes(row.type)
-    || row.request.employeeId === employeeId);
+    || Number(row.request.employeeId) === Number(employeeId));
   const listed = own.slice(0, 8);
   const pending = own.filter((row) => PENDING_STATUSES.has(row.status));
   const pendingByKind = Object.entries(pending.reduce((counts, row) => ({ ...counts, [row.kind]: (counts[row.kind] ?? 0) + 1 }), {}))
@@ -127,10 +128,13 @@ export function EmployeeDeskHome({ title, rows, requestsLoaded, today, employeeI
       >
         {extraActions}
         <Link to="/employee-requests?tab=ot" className={DESK_BUTTON}>ขอ OT</Link>
-        <Link to="/leave/new" className={cn(DESK_BUTTON, DESK_BUTTON_PRIMARY)}>
-          <Icon name="plus" size={16} />
-          ขอลา
-        </Link>
+        {/* hr/ceo cannot file their own leave (/leave/new refuses them). */}
+        {canSubmitOwnLeave(user) ? (
+          <Link to="/leave/new" className={cn(DESK_BUTTON, DESK_BUTTON_PRIMARY)}>
+            <Icon name="plus" size={16} />
+            ขอลา
+          </Link>
+        ) : null}
       </DeskHead>
 
       <DeskPanel aria-label="วันนี้">
@@ -180,7 +184,10 @@ export function EmployeeDeskHome({ title, rows, requestsLoaded, today, employeeI
           </table>
           <div className="flex items-center justify-between gap-3 border-0 border-t border-solid border-border-subtle px-5 py-2.5 text-sm text-text-muted">
             <span>รวมคำขอลา OT และคำขอแก้ไขข้อมูล</span>
-            <Link to="/employee-requests" className={LINK}>ดูคำขอทั้งหมด</Link>
+            <span className="flex gap-4">
+              <Link to="/leave" className={LINK}>ดูคำขอลา</Link>
+              <Link to="/employee-requests" className={LINK}>ดูคำขอ OT</Link>
+            </span>
           </div>
         </DeskPanel>
 

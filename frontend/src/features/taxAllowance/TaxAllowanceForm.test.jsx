@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { api } from '../../api/index.js';
 import { TaxAllowanceForm } from './TaxAllowanceForm.jsx';
 import {
   emptyAllowanceValues,
@@ -53,5 +54,19 @@ describe('TaxAllowanceForm — desktop layout', () => {
     expect(document.getElementById('ta-lifeInsuranceAllowance')).not.toBeNull();
     expect(document.getElementById('ta-lorYor01-otherDonationNote')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'ยื่นแบบแจ้ง' }).disabled).toBe(true);
+  });
+
+  it('still offers a signed-form upload when the only stored one belongs to the previous filing', async () => {
+    vi.spyOn(api.payroll, 'listTaxAllowanceAttachments').mockResolvedValue({
+      items: [{ attachmentId: 1, fileName: 'old-signed.pdf', sectionKey: 'signed_form' }],
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TaxAllowanceForm defaultValues={emptyAllowanceValues()} onSubmit={vi.fn()} desktop
+          evidenceMode="staging" evidenceDeclarationId={5} onStageEvidence={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/old-signed\.pdf/)).toBeInTheDocument();
+    expect(screen.getByLabelText('แนบแบบ ล.ย.01 ที่ลงนามแล้ว')).toBeInTheDocument();
   });
 });

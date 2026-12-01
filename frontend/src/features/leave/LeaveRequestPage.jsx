@@ -1310,7 +1310,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
             required
           />
         ) : (
-          // All day: the standard workday, shown only; nothing is sent.
+          // All day: nothing is sent. Hours differ per schedule, so none are claimed.
           <input key="all-day" id={id} className={cn(deskInput, 'bg-surface-subtle text-text-muted')} value={standard} disabled />
         )}
       </DeskField>
@@ -1447,8 +1447,8 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
                   {...register('allDay', { onChange: handleAllDayToggle })}
                 />
                 <div className="grid grid-cols-2 gap-x-[18px]">
-                  {timeField('startTime', 'leave-start-time', 'เวลาเริ่ม', startDate, '08:30')}
-                  {timeField('endTime', 'leave-end-time', 'เวลาสิ้นสุด', endDate, '17:30')}
+                  {timeField('startTime', 'leave-start-time', 'เวลาเริ่ม', startDate, 'ทั้งวัน')}
+                  {timeField('endTime', 'leave-end-time', 'เวลาสิ้นสุด', endDate, 'ทั้งวัน')}
                 </div>
 
                 {showQuotaPoolSelector ? (

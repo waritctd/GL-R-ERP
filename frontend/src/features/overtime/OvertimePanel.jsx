@@ -997,9 +997,13 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
   // Board DK05. Everything below desktop is the second return.
   if (isDesktop) {
     // A ผู้จัดการ's own request, or an employee whose rows say so, has no manager stage (server decides).
-    const noManagerStage = (isFilingForSelf && user.manager) || requests.some((request) => (
-      Number(request.employeeId) === Number(selectedEmployeeId || user.employeeId) && request.hasManagerApprover === false
-    ));
+    // The route is the server's call and is only known from this employee's rows; without one, name no stage.
+    const targetRows = requests.filter((request) => Number(request.employeeId) === Number(selectedEmployeeId || user.employeeId));
+    const noManagerStage = (isFilingForSelf && user.manager) || targetRows.some((request) => request.hasManagerApprover === false);
+    const managerStage = !noManagerStage && targetRows.some((request) => request.hasManagerApprover === true);
+    const routeNote = noManagerStage
+      ? 'ส่งให้ CEO อนุมัติ'
+      : managerStage ? 'ส่งให้ผู้จัดการอนุมัติ แล้วต่อให้ CEO' : 'ส่งให้ผู้อนุมัติตามสายอนุมัติ';
     const payable = `${Math.floor(totals.payableMinutes / 60)}:${String(totals.payableMinutes % 60).padStart(2, '0')}`;
     const ownOnly = !canSubmitForTeam && !hasMultipleEmployeeOptions;
     return (
@@ -1056,7 +1060,7 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
                 </div>
                 <div className={deskFoot}>
                   <span className="flex-1 text-sm text-text-muted">
-                    {noManagerStage ? 'ส่งให้ CEO อนุมัติ' : 'ส่งให้ผู้จัดการอนุมัติ แล้วต่อให้ CEO'}
+                    {routeNote}
                   </span>
                   <Button type="submit" className={deskButton} disabled={saving || hasTimeRangeError}>ส่งคำขอ</Button>
                 </div>

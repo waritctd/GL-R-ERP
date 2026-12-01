@@ -204,6 +204,7 @@ export function EmployeeSelfService({ user, employee, profileRequests = [], taxA
         requestsLoaded={Boolean(ownLeaveQuery.data && ownOvertimeQuery.data)}
         today={today}
         employeeId={user?.employeeId}
+        user={user}
         taxAllowanceSummary={taxAllowanceSummary}
         extraActions={desktopActions}
         extraRail={desktopRail}

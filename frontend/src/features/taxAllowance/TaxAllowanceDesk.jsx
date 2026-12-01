@@ -417,7 +417,6 @@ export function TaxAllowanceDesk({
     .map((section) => ({ section, total: sectionDeclaredTotal(section, values) }))
     .filter((row) => row.total > 0);
   const hasOffForm = OFF_FORM_MONEY_KEYS.some((key) => Number(values[key] || 0) > 0);
-  const signedFile = evidence.signed[0];
   const steps = [
     { title: 'สร้างไฟล์ PDF แบบ ล.ย.01', note: 'จากข้อมูลที่กรอกไว้' },
     { title: 'พิมพ์และลงลายมือชื่อ', note: 'ในช่อง “ลงชื่อ...ผู้มีเงินได้”' },
@@ -433,7 +432,8 @@ export function TaxAllowanceDesk({
               ) : null}
             </span>
           ))}
-          {!signedFile && evidence.canAttach ? (
+          {/* Only a STAGED file counts as signed for this filing: a revision's stored copy is the previous one. */}
+          {!evidence.signed.some((file) => file.pending) && evidence.canAttach ? (
             <label className="m-0 block cursor-pointer text-xs font-bold text-link focus-within:underline">
               เลือกไฟล์ (PDF, JPG หรือ PNG)
               <input type="file" accept={ACCEPT} className="sr-only" aria-label="แนบแบบ ล.ย.01 ที่ลงนามแล้ว"
