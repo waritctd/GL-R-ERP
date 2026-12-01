@@ -14,8 +14,8 @@ import { apiSessionFor, apiWrite, disposeSessions } from './helpers/api.js';
 // LeaveRequestPage.jsx or ReviewQueueTab.jsx at all, so this file does not duplicate it.
 //
 // HOW A WARNING IS RAISED: PERSONAL (ลากิจ) requires 1 day of advance notice, VACATION (ลาพักร้อน)
-// requires 3 -- see V116__leave_type_rule_columns.sql. A same-day PERSONAL request on a weekday
-// (or a next-working-day VACATION one on a weekend, see NOTICE_SHORT) therefore always
+// requires 3 -- see V116__leave_type_rule_columns.sql. A PERSONAL request on the first working day
+// on or after today (see NOTICE_SHORT) therefore always
 // trips ADVANCE_NOTICE (WARN_UNPAID_ALL, LeaveRuleCode.java) for the seeded `employee` persona,
 // whose hire_date (V139) is three years back -- well past every other categorical gate (probation,
 // min-service, once-per-employment), so ADVANCE_NOTICE is the ONE gate this persona can trip via a
@@ -92,24 +92,13 @@ function firstWorkingDayOnOrAfterToday() {
   throw new Error('no Mon-Fri day found within 10 days of today');
 }
 
-/** Today in Asia/Bangkok is a Saturday or Sunday. */
-function weekendInBangkok() {
-  const dow = new Date(`${todayInBangkok()}T00:00:00Z`).getUTCDay();
-  return dow === 0 || dow === 6;
-}
-
 /**
- * A one-working-day request that is short of its type's advance notice, so ADVANCE_NOTICE fires.
+ * A one-working-day PERSONAL request that is short of its 1 day of notice, so ADVANCE_NOTICE fires.
  *
- * Notice counts the employee's WORKING days after today up to the leave's first working day
- * (LeaveService). On a weekday a PERSONAL request starting today has 0
- * days -- under PERSONAL's 1. On a Sat/Sun there is no such PERSONAL request: the earliest working
- * day is Monday, and Monday itself already counts as 1 day of notice. So on a weekend this uses
- * VACATION (3 days' notice) on that Monday instead: 1 < 3, the same warning and pay consequence.
+ * Notice counts the employee's WORKING days after today and before the leave starts (LeaveService).
+ * The first working day on or after today has none: today on a weekday, Monday on a weekend.
  */
-const NOTICE_SHORT = weekendInBangkok()
-  ? { typeCode: 'VACATION', typeNameTh: 'ลาพักร้อน', date: firstWorkingDayOnOrAfterToday() }
-  : { typeCode: 'PERSONAL', typeNameTh: 'ลากิจ', date: todayInBangkok() };
+const NOTICE_SHORT = { typeCode: 'PERSONAL', typeNameTh: 'ลากิจ', date: firstWorkingDayOnOrAfterToday() };
 
 // ── Composer navigation helpers ─────────────────────────────────────────────
 

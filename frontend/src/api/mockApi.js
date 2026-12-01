@@ -13007,7 +13007,7 @@ export const api = {
         systemNote = `โควตาคงเหลือ ${remainingBefore} วัน ไม่พอสำหรับคำขอ ${totalDays} วัน กรุณาติดต่อ HR เพื่อปรับโควตาหรือดำเนินการลาไม่รับค่าจ้าง`;
       } else if (leaveType.code === 'SICK' && !hasAttachment) {
         systemNote = 'ลาป่วยต้องแนบใบรับรองแพทย์ กรุณาแนบเอกสารหรือติดต่อ HR';
-      } else if (noticeDays > 0 && payload.startDate < noticeCutoff && payload.startDate >= today) {
+      } else if (noticeDays > 0 && payload.startDate <= noticeCutoff && payload.startDate >= today) {
         systemNote = `ต้องยื่นคำขอลาล่วงหน้าอย่างน้อย ${noticeDays} วัน กรุณาติดต่อหัวหน้าหรือ HR หากเป็นเหตุเร่งด่วน`;
       }
       // Leave requires approval: mirrors LeaveService#submit -- a rule-passing request lands
