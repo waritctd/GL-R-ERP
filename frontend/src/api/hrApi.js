@@ -930,7 +930,8 @@ export const api = {
     addComment: (id, payload) => apiRequest(API_ROUTES.finance.action(id, 'comments'), { method: 'POST', body: payload }),
     // { confirmPossibleDuplicate: true } re-sends after the 409 POSSIBLE_DUPLICATE warning (a matching Express receipt
     // is already on the deal, review H1); it travels as a query parameter.
-    confirmDepositPaid: (id, options = {}) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'deposit-paid'), duplicateQuery(options)), { method: 'POST' }),
+    // body { amount }: what actually came in, when it differs from the notice by under 1 baht (omit: the notice total)
+    confirmDepositPaid: (id, options = {}, body) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'deposit-paid'), duplicateQuery(options)), { method: 'POST', body }),
     confirmFinalPayment: (id, options = {}) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'final-payment'), duplicateQuery(options)), { method: 'POST' }),
     recordPayment: (id, payload) => {
       const { confirmPossibleDuplicate, ...body } = payload ?? {};

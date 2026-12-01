@@ -70,6 +70,38 @@ describe('FinanceDealPage — a manual receipt that may duplicate an Express one
   });
 });
 
+// LINE 30 Nov: a customer paid a satang under the notice. The amount field starts at the notice total (sent as before),
+// refuses 1 baht or more off, and a satang-off amount is sent as { amount } on the first try and on the duplicate retry.
+describe('FinanceDealPage — ยืนยันรับมัดจำ with the amount actually received', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({ availableActions: [action('DEPOSIT_PAID', 'รับมัดจำ')] }) });
+  });
+
+  it('prefills the notice total, blocks a 1-baht gap, sends a satang-off amount', async () => {
+    api.finance.confirmDepositPaid
+      .mockRejectedValueOnce(new ApiError('อาจซ้ำ', 409, { code: 'POSSIBLE_DUPLICATE', expressDocNo: 'RE-1' }))
+      .mockResolvedValueOnce({ deal: makeFinanceDeal({ availableActions: [] }) });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันรับมัดจำ' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const field = dialog.getByLabelText('ยอดที่รับจริง (บาท)');
+    expect(field.value).toBe('42800.00');
+    const confirmBtn = dialog.getByRole('button', { name: 'ยืนยันรับมัดจำ' });
+    fireEvent.change(field, { target: { value: '42799' } });
+    expect(confirmBtn.disabled).toBe(true);
+    fireEvent.change(field, { target: { value: '42799.99' } });
+    expect(confirmBtn.disabled).toBe(false);
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(api.finance.confirmDepositPaid).toHaveBeenCalledTimes(1));
+    expect(api.finance.confirmDepositPaid).toHaveBeenLastCalledWith(501, {}, { amount: 42799.99 });
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'อาจซ้ำกับรายการที่อัปโหลดแล้ว' }))
+      .getByRole('button', { name: 'เป็นคนละรายการ บันทึกต่อ' }));
+    await waitFor(() => expect(api.finance.confirmDepositPaid).toHaveBeenCalledTimes(2));
+    expect(api.finance.confirmDepositPaid).toHaveBeenLastCalledWith(501, { confirmPossibleDuplicate: true }, { amount: 42799.99 });
+  });
+});
+
 // Slice 5 prefills the บันทึกรับชำระ modal; sales-cash's 409 retry must survive that: the hand-typed receipt is
 // re-sent with the SAME body plus confirmPossibleDuplicate, and the Express-fallback header follows the upload flag.
 describe('FinanceDealPage — บันทึกรับชำระ (prefilled modal) still honours the possible-duplicate retry', () => {
