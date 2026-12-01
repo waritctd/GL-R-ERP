@@ -24,6 +24,7 @@ const ROUTES = [
   '/overtime', // Navigate alias → /employee-requests?tab=ot
   '/leave',
   '/leave/new',
+  '/leave/policy', // ประกาศวันลา summary (phone board M87), every self-service role (reads the leave policy document)
   '/payroll',
   '/payroll/deduction-shortfalls', // Garnishment shortfall ledger (read surface)
   '/payroll/deduction-consents', // Written-consent register (read + write surface)
