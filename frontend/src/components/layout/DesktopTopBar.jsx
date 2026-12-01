@@ -5,6 +5,7 @@ import { api } from '../../api/index.js';
 import { PRODUCT_NAME } from '../../app/product.js';
 import { cn } from '../../utils/cn.js';
 import { Button } from '../common/Button.jsx';
+import { ErrorBoundary } from '../common/ErrorBoundary.jsx';
 import { Icon } from '../common/Icon.jsx';
 import { NotificationBell } from '../common/NotificationBell.jsx';
 import { isItemActive, SECTIONS } from './Launcher.jsx';
@@ -191,14 +192,14 @@ function MenuSearch({ items, open, onOpenChange }) {
   );
 }
 
-function NewJobButton({ user, showToast }) {
-  const [creating, setCreating] = useState(false);
+/** Rendered beside the header, not inside it: Modal is not portalled and would inherit the bar's text styles. */
+function NewJobModal({ user, showToast, onClose }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const createMutation = useMutation({
     mutationFn: (payload) => api.tickets.create(payload),
     onSuccess: (response) => {
-      setCreating(false);
+      onClose();
       showToast?.('success', 'สร้างงานเรียบร้อย');
       queryClient.invalidateQueries({ queryKey: ['tickets'] });
       const id = response?.ticket?.summary?.id;
@@ -206,18 +207,12 @@ function NewJobButton({ user, showToast }) {
     },
   });
   return (
-    <>
-      <Button type="button" className="flex-none text-sm" onClick={() => setCreating(true)}>
-        <Icon name="plus" size={16} />
-        งานใหม่
-      </Button>
-      {creating ? (
-        <Suspense fallback={null}>
-          {/* The modal reports a failed create itself, from the rejected promise. */}
-          <TicketCreateModal user={user} onClose={() => setCreating(false)} onSubmit={(payload) => createMutation.mutateAsync(payload)} />
-        </Suspense>
-      ) : null}
-    </>
+    <ErrorBoundary>
+      <Suspense fallback={null}>
+        {/* The modal reports a failed create itself, from the rejected promise. */}
+        <TicketCreateModal user={user} onClose={onClose} onSubmit={(payload) => createMutation.mutateAsync(payload)} />
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 
@@ -227,8 +222,9 @@ export function DesktopTopBar({
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const navRef = useRef(null);
+  const [creating, setCreating] = useState(false);
   const arranged = arrangeTopBar(items, profile, SECTIONS);
-  const hidden = useOverflowCount(navRef, arranged.bar.map((item) => `${item.label}:${item.badge ?? 0}`).join());
+  const hidden = useOverflowCount(navRef, pathname + arranged.bar.map((item) => `${item.label}:${item.badge ?? 0}`).join());
   const bar = arranged.bar.slice(0, arranged.bar.length - Math.min(hidden, arranged.bar.length));
   const groups = arranged.withOverflow(arranged.bar.slice(bar.length));
   const toggle = (name) => (open) => setPopover((current) => (open ? name : current === name ? null : current));
@@ -238,39 +234,47 @@ export function DesktopTopBar({
   ];
 
   return (
-    <header className="topbar flex h-14 max-w-full flex-none items-stretch gap-3.5 border-0 border-b border-solid border-border bg-surface px-8 text-md leading-[1.4]">
-      <Link to="/" className="flex flex-none items-center gap-2.5 font-extrabold text-text no-underline">
-        <i data-testid="brand-mark" aria-hidden="true" className="size-[26px] flex-none rounded-[6px] bg-primary" />
-        <span translate="no" className="whitespace-nowrap">{PRODUCT_NAME}</span>
-      </Link>
-      <nav ref={navRef} aria-label="เมนูหลัก" className="ml-3 flex min-w-0 flex-1 items-stretch gap-0.5">
-        {bar.map((item) => {
-          const active = isItemActive(item, pathname);
-          return (
-            <Link key={item.id} to={item.path} aria-current={active ? 'page' : undefined} className={cn(TAB, active && 'border-primary font-bold text-primary')}>
-              {item.label}
-              <Badge count={item.badge} />
-            </Link>
-          );
-        })}
-        {groups.length ? <MoreMenu groups={groups} pathname={pathname} open={popover === 'more'} onOpenChange={toggle('more')} /> : null}
-      </nav>
-      <div className="flex flex-none items-center gap-3.5">
-        {canCreateJob ? <NewJobButton user={user} showToast={showToast} /> : null}
-        <MenuSearch items={searchItems} open={popover === 'search'} onOpenChange={toggle('search')} />
-        <NotificationBell compact open={popover === 'notifications'} onOpenChange={toggle('notifications')} onNavigate={(link) => navigate(link)} />
-        <UserMenu
-          desktop
-          items={arranged.mine}
-          open={popover === 'user'}
-          onOpenChange={toggle('user')}
-          user={user}
-          employee={employee}
-          onNavigate={(link) => navigate(link)}
-          onLogout={onLogout}
-          onViewAs={onViewAs}
-        />
-      </div>
-    </header>
+    <>
+      <header className="topbar flex h-14 max-w-full flex-none items-stretch gap-3.5 border-0 border-b border-solid border-border bg-surface px-8 text-md leading-[1.4]">
+        <Link to="/" className="flex flex-none items-center gap-2.5 font-extrabold text-text no-underline">
+          <i data-testid="brand-mark" aria-hidden="true" className="size-[26px] flex-none rounded-[6px] bg-primary" />
+          <span translate="no" className="whitespace-nowrap">{PRODUCT_NAME}</span>
+        </Link>
+        <nav ref={navRef} aria-label="เมนูหลัก" className="ml-3 flex min-w-0 flex-1 items-stretch gap-0.5">
+          {bar.map((item) => {
+            const active = isItemActive(item, pathname);
+            return (
+              <Link key={item.id} to={item.path} aria-current={active ? 'page' : undefined} className={cn(TAB, active && 'border-primary font-bold text-primary')}>
+                {item.label}
+                <Badge count={item.badge} />
+              </Link>
+            );
+          })}
+          {groups.length ? <MoreMenu groups={groups} pathname={pathname} open={popover === 'more'} onOpenChange={toggle('more')} /> : null}
+        </nav>
+        <div className="flex flex-none items-center gap-3.5">
+          {canCreateJob ? (
+            <Button type="button" className="flex-none text-sm" onClick={() => setCreating(true)}>
+              <Icon name="plus" size={16} />
+              งานใหม่
+            </Button>
+          ) : null}
+          <MenuSearch items={searchItems} open={popover === 'search'} onOpenChange={toggle('search')} />
+          <NotificationBell compact open={popover === 'notifications'} onOpenChange={toggle('notifications')} onNavigate={(link) => navigate(link)} />
+          <UserMenu
+            desktop
+            items={arranged.mine}
+            open={popover === 'user'}
+            onOpenChange={toggle('user')}
+            user={user}
+            employee={employee}
+            onNavigate={(link) => navigate(link)}
+            onLogout={onLogout}
+            onViewAs={onViewAs}
+          />
+        </div>
+      </header>
+      {creating ? <NewJobModal user={user} showToast={showToast} onClose={() => setCreating(false)} /> : null}
+    </>
   );
 }

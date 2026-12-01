@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { APP_VERSION } from '../../app/version.js';
 import { cn } from '../../utils/cn.js';
 import { initialsFromName } from '../../utils/format.js';
 import { Avatar } from '../common/Avatar.jsx';
@@ -132,6 +133,7 @@ export function UserMenu({
               {onViewAs ? desktopButton('ดูในมุมมองพนักงาน', onViewAs) : null}
               {desktopButton('ออกจากระบบ', onLogout)}
             </div>
+            <p className="m-0 mt-1.5 border-0 border-t border-solid border-border-subtle px-2.5 pt-2 text-2xs text-text-muted">v{APP_VERSION}</p>
           </div>
         ) : null}
       </div>
