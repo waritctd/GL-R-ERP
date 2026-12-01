@@ -18447,6 +18447,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         const repointItems = mockDepositNoticeItemsFromDealQuotation(repointTo);
         if (!repointItems.length) fail(`ใบเสนอราคา ${repointTo.number} ไม่มีรายการสินค้า จึงเปลี่ยนมาอ้างอิงไม่ได้`, 409);
         Object.assign(doc, {
+          // a re-point is a new buyer's document: เรียน starts from that quotation's customer, this save's choice on top
+          addresseeCustomerId: null,
           items: repointItems,
           depositPercent: (repointTo.depositPercent ?? MOCK_DEFAULT_DEPOSIT_PERCENT) / 100,
           customerName: repointTo.customerName ?? doc.customerName,
@@ -18459,6 +18461,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         mockApplyIssueNames(doc, payload, ticketForName);
         Object.assign(doc, buildMockDoc(doc));
         return delay({ depositNotice: structuredClone(doc) });
+      }
+      // A quotation-sourced draft keeps its reference: anything that is not another billable quotation of this deal
+      // (free text included) is refused, never written alone.
+      if (payload.reference && payload.reference !== doc.reference
+          && mockDealQuotations.some((q) => q.ticketId === doc.ticketId && q.number === doc.reference)) {
+        fail('เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของงานนี้', 409);
       }
       Object.assign(doc, {
         customerName:    payload.customerName    ?? doc.customerName,

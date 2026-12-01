@@ -1322,8 +1322,12 @@ public class TicketService {
             }
             amount = received;
         }
+        // A surplus inside the tolerance (a 100% deposit paid a few satang over) is this same deposit, not an
+        // overpayment to acknowledge; the note above already says what came in.
+        boolean surplusWithinTolerance = receivedAmount != null && notice != null
+            && amount.compareTo(notice.totalPayable()) > 0;
         RecordPaymentRequest request = new RecordPaymentRequest(
-            "DEPOSIT", amount, null, note, notice != null ? notice.id() : null, null, false);
+            "DEPOSIT", amount, null, note, notice != null ? notice.id() : null, null, surplusWithinTolerance);
         return recordPaymentInternal(ticketId, request, actor, confirmPossibleDuplicate);
     }
 

@@ -205,6 +205,22 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
             java.util.Map.of("t", ticketId), BigDecimal.class)).isEqualByComparingTo(received);
     }
 
+    /** A 100% deposit paid a satang over the notice is the same deposit, not an overpayment to acknowledge. */
+    @Test
+    void confirmDeposit_acceptsASurplusWithinToleranceOnAFullDeposit() {
+        DealFixture fixture = buildAcceptedDeal(salesActor, "Surplus");
+        long ticketId = fixture.ticketId();
+        // the notice bills the whole payable
+        jdbc.update("UPDATE sales.deposit_notice SET total_payable = :p WHERE deposit_notice_id = :id",
+            java.util.Map.of("p", tickets.payableAmount(ticketId), "id", fixture.depositNoticeId()));
+        BigDecimal received = tickets.payableAmount(ticketId).add(new BigDecimal("0.01"));
+
+        ticketService.confirmDepositPaid(ticketId, accountActor, false, received);
+
+        assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE ticket_id = :t AND kind = 'DEPOSIT'",
+            java.util.Map.of("t", ticketId), BigDecimal.class)).isEqualByComparingTo(received);
+    }
+
     /**
      * Each tax invoice's VAT is rounded on its own net, so deposit + remaining can
      * differ from the deal's VAT-inclusive payable by a satang -- and outstanding + the final BALANCE receipt then
