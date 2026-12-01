@@ -317,7 +317,7 @@ describe('DepositNoticePage', () => {
       expect(api.depositNotices.update.mock.calls.at(-1)[1]).toMatchObject({ addresseeCustomerId: 77, customerName: 'บริษัท ผู้ซื้อ ทดสอบ จำกัด' });
     });
 
-    it('lets a draft be re-pointed to another party quotation of the deal (a select with number and customer)', async () => {
+    it('lets a draft be re-pointed to another party quotation of the deal, from a sheet listing number and customer', async () => {
       draftWith({ customerFromQuotation: true });
       api.dealQuotations.listForTicket.mockResolvedValue({ items: [
         { ...quotation, partyId: 1, docStatus: 'APPROVED', origin: 'DEAL_DIRECT', customerName: 'บริษัท เอ' },
@@ -327,9 +327,20 @@ describe('DepositNoticePage', () => {
       ] });
       renderDepositNoticePage();
 
-      const select = await screen.findByLabelText(/อ้างอิง PO/);
-      await waitFor(() => expect(select.tagName).toBe('SELECT'));
-      expect([...select.options].map((o) => o.textContent)).toEqual(['QT-2026-0042 — บริษัท เอ', 'QT-2026-0043 — บริษัท บี']);
+      fireEvent.click(await screen.findByRole('button', { name: /อ้างอิง PO/ }));
+      const sheet = await screen.findByTestId('reference-quotation-sheet');
+      // only the quotations the server would bill: an approved or issued one with a party
+      expect(within(sheet).getAllByRole('radio')).toHaveLength(2);
+      expect(within(sheet).getByTestId('reference-use').disabled).toBe(true);
+
+      fireEvent.click(within(sheet).getByRole('radio', { name: /QT-2026-0043/ }));
+      expect(within(sheet).getByTestId('reference-change-warning').textContent).toContain('บริษัท บี');
+      fireEvent.click(within(sheet).getByTestId('reference-use'));
+      expect(screen.queryByTestId('reference-quotation-sheet')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: 'บันทึกร่าง' }));
+      await waitFor(() => expect(api.depositNotices.update).toHaveBeenCalled());
+      expect(api.depositNotices.update.mock.calls.at(-1)[1]).toMatchObject({ reference: 'QT-2026-0043' });
     });
 
     it('keeps the customer fields editable when the server did not take them from a quotation party', async () => {

@@ -27,6 +27,7 @@ import {
 } from './createDepositNoticeDraft.js';
 import { DocumentPreparerSelect } from './DocumentPreparerSelect.jsx';
 import { AddresseeSection, KEEP_NAMES } from './AddresseePicker.jsx';
+import { ReferenceQuotationSheet } from './ReferenceQuotationSheet.jsx';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 
 // CustomerPrintRule#addressWithBranch: a branch prints only for a customer with a tax id (feedback #72).
@@ -309,6 +310,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
   // `items.<index>.<field>` | 'total'. Populated only by handleIssue() below — see the SCOPING DECISION comment
   // on validateIssueForm().
   const [fieldErrors, setFieldErrors] = useState({});
+  const [referenceSheetOpen, setReferenceSheetOpen] = useState(false);
   const fieldRefs = useRef({});
   function clearFieldError(key) {
     setFieldErrors((prev) => {
@@ -471,6 +473,12 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
   // A 409 means the server's copy moved on (saved elsewhere, or issued): reload it, form included,
   // and show the server's message.
   async function onSaveError(err, fallback) {
+    // An issued notice cannot go below the money already received: the server's own reason sits under มัดจำ %, the
+    // form keeps what was typed (board Q06). The server stays the judge: it knows the received amount, the notice does not.
+    if (err.status === 409 && String(err.message).includes('ลดยอดมัดจำต่ำกว่า')) {
+      setFieldErrors({ depositPercent: err.message });
+      return;
+    }
     showToast('error', err.message || fallback);
     if (err.status !== 409) return;
     const { data } = await depositNoticesQuery.refetch();
@@ -750,6 +758,18 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
         <DocumentDownloadSheet kind="deposit" documentId={doc.id} ticketId={ticketId} reference={form.reference} canSave={canWrite}
           onClose={() => setPdfSheetOpen(false)} onDownload={() => handleDownload('pdf', true)} />
       ) : null}
+      {referenceSheetOpen ? (
+        <ReferenceQuotationSheet
+          quotations={partyQuotations}
+          current={form.reference}
+          onClose={() => setReferenceSheetOpen(false)}
+          onConfirm={(number) => {
+            // a re-point starts from the new quotation's เรียน (the server applies its default)
+            setForm((f) => ({ ...f, reference: number, names: KEEP_NAMES, addresseeName: 'ลูกค้าตามใบเสนอราคา' }));
+            setReferenceSheetOpen(false);
+          }}
+        />
+      ) : null}
       <PageHeader
         title={`ใบแจ้งยอดเงินรับมัดจำ${doc?.docNumber ? ` ${doc.docNumber}` : ''}`}
         subtitle={doc
@@ -760,6 +780,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
             <StatusBadge tone={depositNoticeStatusLabel(doc.status).tone}>
               {depositNoticeStatusLabel(doc.status).label}
             </StatusBadge>
+            {isIssued && editingIssued ? <StatusBadge tone="warning">กำลังแก้ไข</StatusBadge> : null}
             {doc.version > 1 ? <span className="text-sm text-text-muted">ครั้งที่ {doc.version}</span> : null}
           </>
         ) : null}
@@ -818,6 +839,13 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
         </button>
       </div>
 
+      {doc && isIssued && editingIssued ? (
+        <p className="m-0 flex items-start gap-2 rounded-md border border-info-border bg-info-bg-alt px-3 py-2.5 text-sm text-text-secondary" data-testid="issued-edit-callout">
+          <Icon name="info" size={16} className="mt-0.5 shrink-0 text-info" />
+          <span>แก้ไขเอกสารที่ออกเลขแล้ว <b>เลขที่เอกสารและสถานะคงเดิม</b> ระบบจะบันทึกประวัติการแก้ไข</span>
+        </p>
+      ) : null}
+
       {loadError && !doc ? (
         <Panel>
           <EmptyState icon="fileText" title="โหลดข้อมูลไม่สำเร็จ" description={loadError.message || 'โหลดไม่สำเร็จ'} />
@@ -875,6 +903,12 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1">
+                {customerFromQuotation && doc?.status === 'ISSUED' ? (
+                  <p className="col-span-full m-0 flex items-start gap-2 text-xs text-text-muted" data-testid="customer-from-quotation-note">
+                    <Icon name="info" size={14} className="mt-0.5 shrink-0" />
+                    <span>{`ชื่อ เลขผู้เสียภาษี และที่อยู่ดึงจากใบเสนอราคา ${form.reference} (แก้ไม่ได้) ถ้าข้อมูลลูกค้าผิด ให้แก้ที่ใบเสนอราคา`}</span>
+                  </p>
+                ) : null}
                 {customerFromQuotation ? (
                   <AddresseeSection idPrefix="doc" showToast={showToast}
                     addressee={{
@@ -934,25 +968,30 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
                   <input id="doc-project" value={form.projectName}
                     onChange={(e) => setField('projectName', e.target.value)} placeholder="โครงการ…" />
                 </FormField>
+                {customerFromQuotation && doc?.status === 'DRAFT' && partyQuotations.length > 1 ? (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-sm font-bold text-text-secondary">อ้างอิง PO / ใบเสนอราคา</span>
+                    <button
+                      type="button"
+                      id="doc-reference"
+                      aria-label="อ้างอิง PO / ใบเสนอราคา: เปลี่ยนใบเสนอราคาอ้างอิง"
+                      onClick={() => setReferenceSheetOpen(true)}
+                      className="flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 rounded-md border border-border bg-surface-muted px-3 py-2 text-left"
+                    >
+                      <Icon name="fileText" size={16} className="shrink-0 text-icon-muted" />
+                      <span className="flex min-w-0 flex-1 flex-col text-sm font-bold text-text">
+                        {form.reference}
+                        <small className="text-xs font-normal text-text-muted">แตะเพื่อเปลี่ยนใบเสนอราคาอ้างอิง (เลือกได้ {partyQuotations.length} ราย)</small>
+                      </span>
+                      <Icon name="chevronRight" size={16} className="shrink-0 text-icon-muted" />
+                    </button>
+                  </div>
+                ) : (
                 <FormField label="อ้างอิง PO / ใบเสนอราคา" htmlFor="doc-reference">
-                  {customerFromQuotation && doc?.status === 'DRAFT' && partyQuotations.length > 0 ? (
-                    <select id="doc-reference" value={form.reference}
-                      onChange={(e) => {
-                        // a re-point starts from the new quotation's เรียน (the server applies its default)
-                        setForm((f) => ({ ...f, reference: e.target.value, names: KEEP_NAMES,
-                          addresseeName: 'ลูกค้าตามใบเสนอราคา' }));
-                      }}>
-                      {partyQuotations.some((q) => q.number === form.reference) ? null
-                        : <option value={form.reference}>{form.reference}</option>}
-                      {partyQuotations.map((q) => (
-                        <option key={q.id} value={q.number}>{q.number}{q.customerName ? ` — ${q.customerName}` : ''}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input id="doc-reference" value={form.reference} readOnly={customerFromQuotation}
-                      onChange={(e) => setField('reference', e.target.value)} placeholder="PO-XXXX" />
-                  )}
+                  <input id="doc-reference" value={form.reference} readOnly={customerFromQuotation}
+                    onChange={(e) => setField('reference', e.target.value)} placeholder="PO-XXXX" />
                 </FormField>
+                )}
                 <DocumentPreparerSelect ticketId={ticketId} id="doc-preparer" value={form.preparerId}
                   storedName={doc?.preparerName} onChange={(v) => setField('preparerId', v)} />
               </div>
@@ -1154,15 +1193,17 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
             </div>
           ) : null}
           {isIssued && editingIssued ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-muted bg-surface p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-muted bg-surface p-4 mobile:sticky mobile:bottom-0 mobile:z-10 mobile:flex-col mobile:items-stretch mobile:rounded-b-none">
               <p className="m-0 text-xs text-text-muted">
-                แก้ไขเอกสารที่ออกเลขแล้ว — เลขที่เอกสารและสถานะคงเดิม ระบบจะบันทึกประวัติการแก้ไข
+                {fieldErrors.depositPercent
+                  ? 'แก้ % มัดจำให้ไม่ต่ำกว่าเงินที่รับแล้วก่อนบันทึก'
+                  : 'แก้ไขเอกสารที่ออกเลขแล้ว — เลขที่เอกสารและสถานะคงเดิม ระบบจะบันทึกประวัติการแก้ไข'}
               </p>
-              <div className="flex gap-2">
+              <div className="flex gap-2 mobile:flex-col-reverse [&>button]:mobile:w-full">
                 <Button variant="secondary" onClick={() => { setEditingIssued(false); populateForm(doc, customers); }} disabled={saving}>
                   ยกเลิก
                 </Button>
-                <Button variant="primary" onClick={handleSave} disabled={saving}>บันทึก</Button>
+                <Button variant="primary" onClick={handleSave} disabled={saving || Boolean(fieldErrors.depositPercent)}>บันทึก</Button>
               </div>
             </div>
           ) : null}

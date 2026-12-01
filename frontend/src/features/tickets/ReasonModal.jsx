@@ -19,7 +19,6 @@ export function ReasonModal({
       title={title}
       subtitle={subtitle}
       onClose={onClose}
-      placement="sheet-on-phone"
       footer={(
         <>
           <Button type="button" variant="secondary" onClick={onClose}>{closeLabel}</Button>

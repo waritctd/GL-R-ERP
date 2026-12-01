@@ -50,7 +50,6 @@ export function PickupSheet({ round, onClose, onDone }) {
       <Modal
         title="บันทึกการรับของแล้ว"
         onClose={onDone}
-        placement="sheet-on-phone"
         testId="pickup-sheet"
         footer={(
           <div className="flex w-full flex-col gap-1">
@@ -68,7 +67,6 @@ export function PickupSheet({ round, onClose, onDone }) {
     <Modal
       title="ลูกค้ารับของแล้ว"
       onClose={save.isPending ? () => {} : onClose}
-      placement="sheet-on-phone"
       testId="pickup-sheet"
       footer={(
         <div className="flex w-full flex-col gap-1">

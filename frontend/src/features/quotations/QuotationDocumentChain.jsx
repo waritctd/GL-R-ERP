@@ -141,7 +141,7 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
         </>
       ) : null}
       <Marker state={step.state} n={index + 1} />
-      <div className={cn('flex min-w-0 flex-col items-start gap-1 mobile:flex-row mobile:flex-wrap mobile:items-baseline mobile:gap-x-1.5 mobile:gap-y-0', muted && 'opacity-80', step.state !== 'current' && 'mobile:py-0.5')}>
+      <div className={cn('flex min-w-0 flex-col items-start gap-1', !folded && 'mobile:flex-row mobile:flex-wrap mobile:items-baseline mobile:gap-x-1.5 mobile:gap-y-0', muted && 'opacity-80', step.state !== 'current' && 'mobile:py-0.5')}>
         <strong
           className={cn(
             'text-sm leading-snug',
@@ -155,7 +155,7 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
             <span aria-hidden="true" className="hidden text-text-muted mobile:inline">· </span>{step.detail}
           </span>
         ) : null}
-        {step.meta ? <span className={cn('text-xs leading-snug text-text-muted', folded && step.detail ? 'mobile:hidden' : null, step.state === 'current' && 'mobile:hidden')}>{step.meta}</span> : null}
+        {step.meta ? <span className={cn('text-xs leading-snug text-text-muted', step.state === 'current' && 'mobile:hidden')}>{step.meta}</span> : null}
         {step.waitingOn ? (
           <span className="inline-flex items-center gap-1 text-xs font-bold leading-snug text-info">
             <Icon name="clock" size={12} className="shrink-0" />
@@ -185,7 +185,7 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
           </Button>
         ) : null}
         {edit || download ? (
-          <span className="mt-1 flex flex-wrap gap-2 mobile:hidden">
+          <span className="mt-1 flex w-full flex-wrap gap-2 mobile:mt-1.5 mobile:grid mobile:grid-cols-2 [&>*]:mobile:w-full">
             {edit ? <EditControl edit={edit} variant="secondary" size="sm" className="gap-1.5"><Icon name="pencil" size={14} />{edit.text}</EditControl> : null}
             {download ? (
               <Button
@@ -199,19 +199,7 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
           </span>
         ) : null}
       </div>
-      {edit || download ? (
-        <span className="hidden shrink-0 gap-1 mobile:inline-flex">
-          {edit ? <EditControl edit={edit} variant="icon" className="shrink-0"><Icon name="pencil" size={16} /></EditControl> : null}
-          {download ? (
-            <Button
-              type="button" variant="icon" onClick={download.onClick}
-              aria-label={download.label} title={download.label} className="shrink-0"
-            >
-              <Icon name="download" size={16} />
-            </Button>
-          ) : null}
-        </span>
-      ) : <span className="hidden mobile:block" aria-hidden="true" />}
+      <span className="hidden mobile:block" aria-hidden="true" />
     </li>
   );
 }
@@ -439,7 +427,6 @@ function DepositNoticeIssueDialog({ ticketId, quotationNumber, onClose, onIssued
       subtitle={`ฉบับร่างจากใบเสนอราคา ${quotationNumber}`}
       onClose={onClose}
       testId="quotation-chain-deposit-dialog"
-      placement="sheet-on-phone"
       footer={(
         <div className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <Link

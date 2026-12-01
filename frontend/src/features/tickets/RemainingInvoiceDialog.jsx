@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { DialogSummary } from '../../components/common/DocumentDialogParts.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
@@ -15,12 +17,52 @@ import { downloadBlob } from '../../utils/download.js';
 import { DocumentDownloadSheet } from './DocumentDownloadSheet.jsx';
 import { warnIfBundleSkipped } from '../../utils/userMessages.js';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
-import { formatMoney } from '../../utils/format.js';
+import { formatMoney, formatThaiDate } from '../../utils/format.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { paymentTermsLine } from '../finance/paymentDueText.js';
 
 const STATUS_LABEL = { DRAFT: 'ร่าง', ISSUED: 'ออกแล้ว', SUPERSEDED: 'ถูกแทนที่แล้ว' };
 const STATUS_TONE = { DRAFT: 'neutral', ISSUED: 'success', SUPERSEDED: 'neutral' };
+
+/** The sheets' "จากใบเสนอราคา" row (boards Q05, Q08): the quotation the invoice is for, a link where a router is mounted. */
+function ReferenceRow({ number, sub, quotationId }) {
+  const inRouter = useInRouterContext();
+  const className = 'flex min-h-[44px] w-full min-w-0 items-center gap-2.5 rounded-md bg-surface-muted px-3 py-2 text-left text-text no-underline';
+  const body = (
+    <>
+      <Icon name="fileText" size={16} className="shrink-0 text-icon-muted" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <small className="text-xs text-text-muted">จากใบเสนอราคา</small>
+        <code className="text-sm font-bold text-text">{number || '-'}</code>
+        {sub ? <small className="text-xs text-text-muted [overflow-wrap:anywhere]">{sub}</small> : null}
+      </span>
+      {quotationId != null && inRouter ? <Icon name="chevronRight" size={16} className="shrink-0 text-icon-muted" /> : null}
+    </>
+  );
+  return quotationId != null && inRouter
+    ? <Link to={`/quotations/${quotationId}`} className={className} data-testid="remaining-invoice-reference">{body}</Link>
+    : <div className={className} data-testid="remaining-invoice-reference">{body}</div>;
+}
+
+/** One choice of the edit sheet (board Q05): title, what it does, chevron. */
+function ChoiceOption({ icon, title, hint, onClick, disabled, testId }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      data-testid={testId}
+      className="flex min-h-[56px] w-full cursor-pointer items-center gap-3 rounded-md border border-border bg-surface px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      <Icon name={icon} size={18} className="shrink-0 text-primary" />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <b className="text-sm text-text">{title}</b>
+        <small className="text-xs text-text-muted [overflow-wrap:anywhere]">{hint}</small>
+      </span>
+      <Icon name="chevronRight" size={16} className="shrink-0 text-icon-muted" />
+    </button>
+  );
+}
 
 /**
  * A titled section of either form. Inside the dialog a full Panel (its own border and padding) would sit as a box in
@@ -151,8 +193,11 @@ function DialogFooterRow({ children }) {
  * This is UI convenience only (hides buttons that would otherwise just 403), never the actual
  * security boundary — that is, and stays, the backend gate above.
  */
-export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onDownloaded, showToast, initialQuotationId = null, quotationId = null, scopeQuotationId }) {
+export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onDownloaded, showToast, initialQuotationId = null, quotationId = null, scopeQuotationId, initialAction }) {
   const queryClient = useQueryClient();
+  // initialAction: 'choice' opens the แก้ไข choice sheet (board Q05) on an issued invoice, 'edit' goes straight to แก้ไขฉบับปัจจุบัน.
+  const [choosing, setChoosing] = useState(initialAction === 'choice');
+  const [editingIssued, setEditingIssued] = useState(initialAction === 'edit');
 
   // Slice 6.1: the payment terms and due date, READ-ONLY, from the summary the server already serves
   // (TicketSummaryDto#paymentDueBasis / #paymentDueCreditDays / #paymentDueDate). Same key and fn as the deal page's
@@ -212,6 +257,12 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
 
   if (!ticketId) return null;
 
+  // The issued invoice's own sheet (board Q08): ดาวน์โหลด is its footer. The choice sheet (Q05) is titled with the number
+  // and closes with ยกเลิก.
+  const issuedSheet = !listQuery.isLoading && !listQuery.isError && !(draft && canWrite) && Boolean(issued);
+  const choiceSheet = issuedSheet && canWrite && choosing && !editingIssued;
+  const issuedSummaryFooter = issuedSheet && !editingIssued && !choiceSheet;
+
   return (
     <>
     {versionSheet ? (
@@ -219,11 +270,16 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
         onClose={() => setVersionSheet(null)} onDownload={downloadVersion} />
     ) : null}
     <Modal
-      title="ใบแจ้งหนี้ส่วนที่เหลือ"
-      subtitle={issued?.docNumber ? `เลขที่เอกสารล่าสุด ${issued.docNumber}` : undefined}
+      title={choiceSheet ? `แก้ไข ${issued.docNumber}` : 'ใบแจ้งหนี้ส่วนที่เหลือ'}
+      subtitle={!choiceSheet && !issuedSummaryFooter && issued?.docNumber ? `เลขที่เอกสารล่าสุด ${issued.docNumber}` : undefined}
       onClose={onClose}
       testId="remaining-invoice-dialog"
-      footer={<Button type="button" variant="secondary" onClick={onClose}>ปิด</Button>}
+      footer={issuedSummaryFooter ? (
+        <Button type="button" variant="primary" className="mobile:w-full" onClick={() => handleDownloadVersion(issued.id, issued.docNumber)}
+          data-testid="remaining-invoice-download">
+          <Icon name="download" size={16} />ดาวน์โหลด
+        </Button>
+      ) : <Button type="button" variant="secondary" onClick={onClose} className="mobile:w-full">{choiceSheet ? 'ยกเลิก' : 'ปิด'}</Button>}
     >
       {listQuery.isLoading ? (
         <Skeleton height={220} />
@@ -245,7 +301,10 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
               onDeleted={invalidateList} onDownloaded={onDownloaded} showToast={showToast} />
           ) : issued ? (
             <IssuedSummary issued={issued} canWrite={canWrite} onRevised={invalidateList} onDownloaded={onDownloaded}
-              showToast={showToast} />
+              showToast={showToast} editing={editingIssued} setEditing={setEditingIssued} choosing={choiceSheet}
+              onChoose={() => { setChoosing(false); setEditingIssued(true); }}
+              reference={{ number: issued.reference, quotationId: quotationId ?? issued.customerQuotationId ?? null,
+                sub: [issued.customerName, dealQuery.data?.summary?.code ? `งาน ${dealQuery.data.summary.code}` : null].filter(Boolean).join(' · ') }} />
           ) : canWrite ? (
             <CreateForm ticketId={ticketId} onCreated={invalidateList} initialQuotationId={initialQuotationId} />
           ) : (
@@ -256,7 +315,7 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
               Javadoc) must not hide the live ISSUED document AND its download. `history` already
               includes every non-DRAFT row (the live ISSUED one included), so a revision in progress
               still shows the predecessor's own download button here. */}
-          {history.length > 0 ? (
+          {history.length > 0 && !choiceSheet ? (
             <VersionHistory versions={history} onDownload={handleDownloadVersion} />
           ) : null}
         </>
@@ -278,21 +337,25 @@ function WaitingForSalesState() {
   );
 }
 
-/** Every past ISSUED/SUPERSEDED version, newest first, each individually downloadable. */
+/** Every past ISSUED/SUPERSEDED version, newest first, each individually downloadable (board Q08's ประวัติเอกสาร). */
 function VersionHistory({ versions, onDownload }) {
   return (
     <div className="mt-4 flex flex-col gap-2 border-t border-border-subtle pt-4" data-testid="remaining-invoice-history">
-      <h4 className="m-0 text-sm font-bold text-text-secondary">ประวัติเอกสาร</h4>
-      <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+      <h4 className="m-0 flex items-baseline gap-2 text-sm font-bold text-text-secondary">
+        ประวัติเอกสาร <span className="text-xs font-normal text-text-muted">{`${versions.length} ฉบับ`}</span>
+      </h4>
+      <ul className="m-0 flex list-none flex-col overflow-hidden rounded-md border border-border-subtle p-0">
         {versions.map((v) => (
-          <li key={v.id} className="flex items-center justify-between gap-2 rounded-md border border-border-subtle p-2 text-sm">
-            <span>
-              <span className="font-bold">{v.docNumber}</span>{' '}
-              <StatusBadge tone={STATUS_TONE[v.status] ?? 'neutral'}>{STATUS_LABEL[v.status] ?? v.status}</StatusBadge>
+          <li key={v.id} className="flex items-center gap-2 border-b border-border-subtle px-3 py-2 text-sm last:border-b-0">
+            <span className="flex min-w-0 flex-1 flex-col">
+              <code className="font-bold text-text">{v.docNumber}</code>
+              <small className="text-xs text-text-muted">{[v.docDate ? formatThaiDate(v.docDate) : null, v.grandTotal != null ? formatMoney(v.grandTotal) : null].filter(Boolean).join(' · ')}</small>
             </span>
-            <Button type="button" variant="secondary" onClick={() => onDownload(v.id, v.docNumber)}
+            <StatusBadge tone={STATUS_TONE[v.status] ?? 'neutral'}>{STATUS_LABEL[v.status] ?? v.status}</StatusBadge>
+            <Button type="button" variant="icon" size="sm" onClick={() => onDownload(v.id, v.docNumber)}
+              aria-label={`ดาวน์โหลด ${v.docNumber}`} title={`ดาวน์โหลด ${v.docNumber}`}
               data-testid={`remaining-invoice-download-version-${v.id}`}>
-              ดาวน์โหลด
+              <Icon name="download" size={14} />
             </Button>
           </li>
         ))}
@@ -303,11 +366,8 @@ function VersionHistory({ versions, onDownload }) {
 
 /** Read-only summary of the currently-live ISSUED document, plus the "ออกฉบับใหม่" action —
  * hidden when `canWrite` is false: a non-owning viewer still reads/downloads, never revises. */
-function IssuedSummary({ issued, canWrite, onRevised, onDownloaded, showToast }) {
+function IssuedSummary({ issued, canWrite, onRevised, onDownloaded, showToast, editing, setEditing, choosing, onChoose, reference }) {
   const [revising, setRevising] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
   const [error, setError] = useState(null);
 
   async function handleRevise() {
@@ -323,19 +383,6 @@ function IssuedSummary({ issued, canWrite, onRevised, onDownloaded, showToast })
     }
   }
 
-  async function handleDownload() {
-    setError(null);
-    setDownloading(true);
-    try {
-      const blob = await api.storedRemainingInvoices.download(issued.id);
-      downloadBlob(blob, issued.docNumber || `remaining-invoice-${issued.id}`, 'pdf');
-      warnIfBundleSkipped(blob, showToast);
-      onDownloaded?.();
-    } finally {
-      setDownloading(false); // an error reaches the download sheet, which shows it and stays open
-    }
-  }
-
   if (editing) {
     return (
       <DraftEditor draft={issued} issuedMode onCancel={() => setEditing(false)} onDownloaded={onDownloaded} showToast={showToast}
@@ -343,51 +390,59 @@ function IssuedSummary({ issued, canWrite, onRevised, onDownloaded, showToast })
     );
   }
 
+  const nextNumber = issued.baseNumber ? `${issued.baseNumber}-${Number(issued.version ?? 1) + 1}` : null;
+  const editHint = `แก้ในเอกสาร ${issued.docNumber} ใช้เลขที่เดิม ระบบบันทึกประวัติการแก้ไข`;
+  const reviseHint = `เปิดร่างฉบับถัดไป${nextNumber ? ` เลขที่ ${nextNumber}` : ''} เมื่อออกแล้ว ฉบับ ${issued.docNumber} จะถูกแทนที่`;
+
+  if (choosing) {
+    return (
+      <div className="flex flex-col gap-3" data-testid="remaining-invoice-choice">
+        <ReferenceRow {...reference} />
+        <div className="flex flex-col gap-2">
+          <ChoiceOption icon="pencil" title="แก้ไขฉบับปัจจุบัน" hint={editHint} onClick={onChoose} testId="remaining-invoice-edit" />
+          <ChoiceOption icon="copy" title="ออกฉบับใหม่" hint={reviseHint} onClick={handleRevise} disabled={revising} testId="remaining-invoice-revise" />
+        </div>
+        {error ? <p className="m-0 text-sm font-bold text-danger" role="alert">{error}</p> : null}
+        <p className="m-0 text-sm text-text-muted">ลูกค้าได้รับเอกสารฉบับนี้ไปแล้วหรือยัง ถ้าได้รับแล้วและยอดเปลี่ยน ควรออกฉบับใหม่</p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4">
-      <RemainingSummaryLine net={issued.netAmount} itemsTotal={issued.itemsTotal} deposit={issued.depositDeduction} />
-      <div className="flex flex-col gap-1 rounded-md border border-border-subtle bg-surface-muted p-3 text-sm" data-testid="remaining-invoice-issued-summary">
-        <div className="flex justify-between"><span className="text-text-muted">เลขที่เอกสาร</span><span className="font-bold">{issued.docNumber}</span></div>
-        <div className="flex justify-between"><span className="text-text-muted">วันที่</span><span>{issued.docDate}</span></div>
-        <div className="flex justify-between"><span className="text-text-muted">อ้างอิง</span><span>{issued.reference || '-'}</span></div>
-        <div className="flex justify-between"><span className="text-text-muted">ผู้จัดทำ</span><span>{issued.preparerName || issued.createdByName || '-'}</span></div>
-        <div className="flex justify-between"><span className="text-text-muted">ยอดสินค้า</span><span>{formatMoney(issued.itemsTotal)}</span></div>
-        <div className="flex justify-between"><span className="text-text-muted">หักมัดจำ</span><span>{formatMoney(issued.depositDeduction)}</span></div>
-        <div className="flex justify-between font-bold"><span>รวมเป็นเงิน</span><span>{formatMoney(issued.netAmount)}</span></div>
-        <div className="flex justify-between"><span className="text-text-muted">ภาษีมูลค่าเพิ่ม 7%</span><span>{formatMoney(issued.vatAmount)}</span></div>
-        <div className="flex justify-between border-t border-border-subtle pt-1 text-base font-extrabold">
-          <span>ยอดชำระ</span><span>{formatMoney(issued.grandTotal)}</span>
+      <div className="flex flex-wrap gap-1.5">
+        <StatusBadge tone="success">ออกแล้ว</StatusBadge>
+        {issued.version > 1 ? <StatusBadge tone="neutral">{`ฉบับที่ ${issued.version}`}</StatusBadge> : null}
+      </div>
+      <ReferenceRow {...reference} />
+      <section className="flex flex-col gap-2">
+        <h3 className="m-0 text-sm font-bold text-text">ฉบับปัจจุบัน</h3>
+        <div className="flex flex-col gap-1 rounded-md border border-border-subtle bg-surface-muted p-3 text-sm" data-testid="remaining-invoice-issued-summary">
+          <div className="flex justify-between"><span className="text-text-muted">เลขที่เอกสาร</span><b>{issued.docNumber}</b></div>
+          <div className="flex justify-between"><span className="text-text-muted">วันที่</span><b>{formatThaiDate(issued.docDate)}</b></div>
+          <div className="flex justify-between"><span className="text-text-muted">ผู้จัดทำ</span><b>{issued.preparerName || issued.createdByName || '-'}</b></div>
+          <div className="flex justify-between"><span className="text-text-muted">ยอดสินค้า</span><b className="tabular-nums">{formatMoney(issued.itemsTotal)}</b></div>
+          <div className="flex justify-between"><span className="text-text-muted">หักมัดจำ</span><b className="tabular-nums">{formatMoney(issued.depositDeduction)}</b></div>
+          <div className="flex justify-between font-bold"><span>รวมเป็นเงิน</span><span className="tabular-nums">{formatMoney(issued.netAmount)}</span></div>
+          <div className="flex justify-between"><span className="text-text-muted">ภาษีมูลค่าเพิ่ม 7%</span><b className="tabular-nums">{formatMoney(issued.vatAmount)}</b></div>
+          <div className="flex justify-between border-t border-border-subtle pt-2 text-md font-bold">
+            <span>ยอดชำระ</span><span className="tabular-nums">{formatMoney(issued.grandTotal)}</span>
+          </div>
         </div>
-      </div>
+      </section>
       {error ? <p className="m-0 text-sm font-bold text-danger" role="alert">{error}</p> : null}
-      {/* Phone: one full-width button per line (the draft footer's DialogFooterRow does the same), not three squeezed boxes. */}
-      <div className="flex gap-2 mobile:flex-col mobile:items-stretch [&>button]:mobile:w-full" data-testid="remaining-invoice-issued-actions">
-        <Button type="button" variant="primary" disabled={downloading} onClick={() => setSheetOpen(true)}
-          data-testid="remaining-invoice-download">
-          {downloading ? 'กำลังดาวน์โหลด…' : 'ดาวน์โหลด'}
-        </Button>
-        {sheetOpen ? (
-          <DocumentDownloadSheet kind="remaining" documentId={issued.id} ticketId={issued.ticketId} canSave={canWrite}
-            onClose={() => setSheetOpen(false)} onDownload={handleDownload} />
-        ) : null}
-        {canWrite ? (
-          <Button type="button" variant="secondary" onClick={() => setEditing(true)}
-            data-testid="remaining-invoice-edit">
-            แก้ไขฉบับปัจจุบัน
-          </Button>
-        ) : null}
-        {canWrite ? (
-          <Button type="button" variant="secondary" disabled={revising} onClick={handleRevise}
-            data-testid="remaining-invoice-revise">
-            {revising ? 'กำลังออกฉบับใหม่…' : 'ออกฉบับใหม่'}
-          </Button>
-        ) : null}
-      </div>
       {canWrite ? (
-        <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs text-text-muted" data-testid="remaining-invoice-action-help">
-          <li><b className="text-text-secondary">แก้ไขฉบับปัจจุบัน</b> — แก้ในเอกสาร {issued.docNumber} ใช้เลขที่เดิม ระบบบันทึกประวัติการแก้ไขไว้</li>
-          <li><b className="text-text-secondary">ออกฉบับใหม่</b> — เปิดร่างฉบับถัดไป (เลขที่ใหม่) เมื่อออกแล้ว ฉบับ {issued.docNumber} จะถูกแทนที่</li>
-        </ul>
+        <section className="flex flex-col gap-2" data-testid="remaining-invoice-issued-actions">
+          <Button type="button" variant="secondary" onClick={() => setEditing(true)} data-testid="remaining-invoice-edit">
+            <Icon name="pencil" size={14} />แก้ไขฉบับปัจจุบัน
+          </Button>
+          <Button type="button" variant="secondary" disabled={revising} onClick={handleRevise} data-testid="remaining-invoice-revise">
+            <Icon name="copy" size={14} />{revising ? 'กำลังออกฉบับใหม่…' : 'ออกฉบับใหม่'}
+          </Button>
+          <p className="m-0 text-xs text-text-muted" data-testid="remaining-invoice-action-help">
+            <b className="text-text-secondary">แก้ไขฉบับปัจจุบัน</b> {editHint} · <b className="text-text-secondary">ออกฉบับใหม่</b> {reviseHint}
+          </p>
+        </section>
       ) : null}
     </div>
   );

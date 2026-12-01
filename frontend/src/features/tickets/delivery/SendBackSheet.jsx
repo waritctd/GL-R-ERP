@@ -40,7 +40,6 @@ export function SendBackSheet({ ticketId, order, round, onClose }) {
       title="ส่งกลับฝ่ายขาย"
       // Modal calls onClose with the click event; our onClose(notice) takes a message, so never pass the event on.
       onClose={sendBack.isPending ? () => {} : () => onClose()}
-      placement="sheet-on-phone"
       testId="send-back-sheet"
       footer={(
         <div className="flex w-full flex-col gap-2">

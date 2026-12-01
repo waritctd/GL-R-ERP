@@ -37,12 +37,21 @@ export const notificationsQueryOptions = {
   refetchInterval: 30_000,
 };
 
-function timeAgo(iso) {
+export function timeAgo(iso) {
   const diff = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
   if (diff < 60) return 'เมื่อกี้';
   if (diff < 3600) return `${Math.floor(diff / 60)} นาทีที่แล้ว`;
   if (diff < 86400) return `${Math.floor(diff / 3600)} ชั่วโมงที่แล้ว`;
   return `${Math.floor(diff / 86400)} วันที่แล้ว`;
+}
+
+/** Marks the given notification ids read and refreshes the shared cache (the bell and the แจ้งเตือน page). */
+export function useMarkNotificationsRead() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ids) => Promise.all(ids.map((id) => api.notifications.markRead(id))),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.notifications() }),
+  });
 }
 
 export function NotificationBell({
@@ -51,7 +60,6 @@ export function NotificationBell({
   onOpenChange,
   compact = false,
 }) {
-  const queryClient = useQueryClient();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const ref = useRef(null);
   const triggerRef = useRef(null);
@@ -79,18 +87,7 @@ export function NotificationBell({
   // component has no showToast prop to report through).
   const items = notificationsQuery.data ?? [];
 
-  const markReadMutation = useMutation({
-    mutationFn: (id) => api.notifications.markRead(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.notifications() }),
-  });
-
-  const markAllReadMutation = useMutation({
-    mutationFn: (ids) => Promise.all(ids.map((id) => api.notifications.markRead(id))),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.notifications() });
-      closeAndRestore();
-    },
-  });
+  const markRead = useMarkNotificationsRead();
 
   useEffect(() => {
     if (!open) return;
@@ -140,7 +137,7 @@ export function NotificationBell({
 
   function handleClick(item) {
     if (!item.read) {
-      markReadMutation.mutate(item.id);
+      markRead.mutate([item.id]);
     }
     setOpen(false);
     if (item.link) onNavigate(item.link);
@@ -149,7 +146,7 @@ export function NotificationBell({
   function markAllRead() {
     const unread = items.filter((n) => !n.read).map((n) => n.id);
     if (unread.length === 0) return;
-    markAllReadMutation.mutate(unread);
+    markRead.mutate(unread, { onSuccess: closeAndRestore });
   }
 
   const unreadCount = items.filter((n) => !n.read).length;

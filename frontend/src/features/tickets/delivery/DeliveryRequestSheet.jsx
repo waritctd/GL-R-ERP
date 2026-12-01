@@ -242,7 +242,6 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
       title="ขอออกใบกำกับ / ส่งของ"
       subtitle={`${order.displayCode}${round ? ` · รอบส่งที่ ${round.roundNo}` : ''}`}
       onClose={sending ? () => {} : onClose}
-      placement="sheet-on-phone"
       testId="delivery-request-sheet"
       footer={(
         <div className="flex w-full flex-col gap-2">

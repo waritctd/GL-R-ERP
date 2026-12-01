@@ -25,7 +25,6 @@ export function MoveToS2Modal({ deal, needsFollowUp = false, needsActivity = fal
       title="ย้ายไป S2 · สเปคผ่าน"
       subtitle={deal?.projectName || deal?.title}
       onClose={onClose}
-      placement="sheet-on-phone"
       testId="move-s2-modal"
       footer={(
         <>

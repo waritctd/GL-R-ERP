@@ -48,7 +48,7 @@ export function LotModal({ round, lot, targets, onClose, showToast }) {
   const target = targets.find((t) => t.id === Number(to));
   const moveRewinds = target && importStepIndex(target.importStep) < importStepIndex(round.importStep);
   return (
-    <Modal title="จัดการล็อต" subtitle={`${lotWho(lot)} · ${lot.docNumber}`} onClose={onClose} placement="sheet-on-phone" testId="lot-modal">
+    <Modal title="จัดการล็อต" subtitle={`${lotWho(lot)} · ${lot.docNumber}`} onClose={onClose} testId="lot-modal">
       <div className="flex flex-col gap-5">
         <p className="m-0 text-sm text-text-muted">{lotProduct(lot)} · สั่ง {formatQty(lot.itemQty)} {lot.unit ?? ''}</p>
         <div className="flex flex-col gap-2">

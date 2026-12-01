@@ -47,7 +47,6 @@ export function SampleSentModal({
     <Modal
       title="ส่งตัวอย่าง"
       subtitle={deal ? dealName(deal) : 'เลือกงาน แล้วบันทึกว่าส่งอะไรไป'}
-      placement="sheet-on-phone"
       onClose={onClose}
       footer={(
         <>

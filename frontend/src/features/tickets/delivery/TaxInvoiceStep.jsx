@@ -29,7 +29,6 @@ function ConfirmSheet({ values, invoiceable, pending, error, onConfirm, onClose 
     <Modal
       title="ยืนยันใบกำกับภาษี"
       onClose={pending ? () => {} : onClose}
-      placement="sheet-on-phone"
       testId="invoice-confirm-sheet"
       footer={(
         <div className="flex w-full flex-col gap-1">

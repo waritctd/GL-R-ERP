@@ -1,6 +1,7 @@
-import { useRef } from 'react';
+import { Children, Fragment, isValidElement, useRef } from 'react';
 import { Icon } from './Icon.jsx';
 import { useDialogFocus } from '../../hooks/useDialogFocus.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { Button } from './Button.jsx';
 import { cn } from '../../utils/cn.js';
 
@@ -11,15 +12,52 @@ const SIZE_CLASSNAMES = {
   lg: 'w-[min(1040px,100%)] max-h-[calc(100dvh-40px)]',
 };
 
-// placement="sheet-on-phone": below 640px the panel docks to the bottom edge, full width, as a bottom sheet (the
-// one-step visit log, spec 2026-11-15 §7.3); at 640px and up it stays the centred dialog.
-const SHEET_BACKDROP = 'phone:place-items-end phone:p-0';
-const SHEET_PANEL = 'phone:w-full phone:max-h-[88dvh] phone:rounded-b-none';
+// On a phone (the `mobile` band) every dialog is a bottom sheet, as drawn on M07, M40-M45, M86, M89, M96:
+// grab handle, ยกเลิก / title header, sticky full-width footer. Wider screens keep the centred
+// dialog unchanged. `closeLabel` names the sheet's dismiss link (ปิด for a read-only sheet, M86).
+// The sheet header already carries ยกเลิก, so a footer button whose only job is closing (onClick === onClose) is
+// dropped on the sheet, as the boards draw one cancel. Looks one fragment level deep, where footers group buttons.
+function withoutCloseButtons(footer, onClose) {
+  const keep = (node) => !(isValidElement(node) && node.props.onClick === onClose);
+  return Children.toArray(footer).flatMap((node) => (
+    isValidElement(node) && node.type === Fragment ? Children.toArray(node.props.children) : [node]
+  )).filter(keep);
+}
+
+function SheetPanel({ title, subtitle, children, footer, onClose, closeLabel }) {
+  const sheetFooter = footer ? withoutCloseButtons(footer, onClose) : [];
+  return (
+    <>
+      <div aria-hidden="true" className="mx-auto mt-2 h-1.25 w-9 flex-none rounded-full bg-border-muted" />
+      <header className="modal-header flex min-h-13 flex-none items-center border-b border-border-subtle px-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex min-h-11 min-w-18 items-center rounded-md border-0 bg-transparent pr-2 pl-0.5 text-lg font-semibold text-primary cursor-pointer focus-visible:outline-none focus-visible:shadow-[var(--shadow-focus-ring)]"
+        >
+          {closeLabel}
+        </button>
+        <h2 className="m-0 min-w-0 flex-1 truncate text-center text-phone-title font-bold">{title}</h2>
+        <span className="min-w-18" />
+      </header>
+      <div className="modal-body min-h-0 overflow-auto p-4">
+        {/* The sheet's subtitle opens the body, as M40 draws it, so a long one wraps instead of clipping. */}
+        {subtitle ? <p className="m-0 mb-4 text-md text-text-muted">{subtitle}</p> : null}
+        {children}
+      </div>
+      {sheetFooter.length ? (
+        <footer className="modal-footer flex flex-none flex-col-reverse gap-2 border-t border-border-subtle px-4 pt-3 pb-[max(calc(var(--spacing)*7),env(safe-area-inset-bottom))] [&>*]:w-full">
+          {sheetFooter}
+        </footer>
+      ) : null}
+    </>
+  );
+}
 
 export function Modal({
-  title, subtitle, children, footer, onClose, testId, size = 'md', initialFocusRef, placement = 'center',
+  title, subtitle, children, footer, onClose, testId, size = 'md', initialFocusRef, closeLabel = 'ยกเลิก',
 }) {
-  const sheet = placement === 'sheet-on-phone';
+  const sheet = useIsMobile();
   const panelRef = useRef(null);
   // Modal is only ever mounted while shown, so the trap is unconditionally active for its lifetime (see
   // useDialogFocus.js -- the payroll detail panel is the other consumer, and gates this on its >=1280px
@@ -28,7 +66,7 @@ export function Modal({
 
   return (
     <div
-      className={cn('modal-backdrop fixed inset-0 z-50 grid place-items-center p-5 bg-overlay', sheet && SHEET_BACKDROP)}
+      className={cn('modal-backdrop fixed inset-0 z-50 grid bg-overlay', sheet ? 'place-items-end' : 'place-items-center p-5')}
       role="presentation"
       onMouseDown={onClose}
     >
@@ -36,11 +74,12 @@ export function Modal({
       <section
         ref={panelRef}
         className={cn(
-          'modal-panel flex flex-col overflow-hidden rounded-md bg-surface shadow-[var(--shadow-lg-heavy)]',
-          SIZE_CLASSNAMES[size] || SIZE_CLASSNAMES.md,
-          sheet && SHEET_PANEL,
+          'modal-panel flex flex-col overflow-hidden bg-surface',
+          sheet
+            ? 'w-full max-h-[calc(100dvh-var(--spacing)*11)] rounded-t-lg shadow-lg'
+            : cn('rounded-md shadow-[var(--shadow-lg-heavy)]', SIZE_CLASSNAMES[size] || SIZE_CLASSNAMES.md),
         )}
-        data-placement={placement}
+        data-placement={sheet ? 'sheet' : 'center'}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -48,21 +87,29 @@ export function Modal({
         onMouseDown={(event) => event.stopPropagation()}
         data-testid={testId}
       >
-        <header className="modal-header flex items-center justify-between gap-4 px-5 py-[18px] border-b border-border">
-          <div className="min-w-0">
-            <h2 className="m-0">{title}</h2>
-            {subtitle ? <p className="m-0 text-text-muted text-[length:var(--text-sm)]">{subtitle}</p> : null}
-          </div>
-          <Button variant="icon" onClick={onClose} title="ปิด" aria-label="ปิด" className="shrink-0">
-            <Icon name="close" />
-          </Button>
-        </header>
-        <div className="modal-body overflow-auto p-5">{children}</div>
-        {footer ? (
-          <footer className="modal-footer flex items-center justify-end gap-4 px-5 py-[18px] border-t border-border">
-            {footer}
-          </footer>
-        ) : null}
+        {sheet ? (
+          <SheetPanel title={title} subtitle={subtitle} footer={footer} onClose={onClose} closeLabel={closeLabel}>
+            {children}
+          </SheetPanel>
+        ) : (
+          <>
+            <header className="modal-header flex items-center justify-between gap-4 px-5 py-[18px] border-b border-border">
+              <div className="min-w-0">
+                <h2 className="m-0">{title}</h2>
+                {subtitle ? <p className="m-0 text-text-muted text-[length:var(--text-sm)]">{subtitle}</p> : null}
+              </div>
+              <Button variant="icon" onClick={onClose} title="ปิด" aria-label="ปิด" className="shrink-0">
+                <Icon name="close" />
+              </Button>
+            </header>
+            <div className="modal-body overflow-auto p-5">{children}</div>
+            {footer ? (
+              <footer className="modal-footer flex items-center justify-end gap-4 px-5 py-[18px] border-t border-border">
+                {footer}
+              </footer>
+            ) : null}
+          </>
+        )}
       </section>
     </div>
   );

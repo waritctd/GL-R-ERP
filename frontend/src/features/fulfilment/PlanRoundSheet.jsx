@@ -64,7 +64,6 @@ export function PlanRoundSheet({ waiting, round, onClose, onDone, showToast }) {
       title={round ? 'เพิ่มใบขอซื้อเข้ารอบนี้' : 'จัดรอบขนส่ง'}
       subtitle={round ? round.factoryName : undefined}
       onClose={onClose}
-      placement="sheet-on-phone"
       testId="plan-round-sheet"
       footer={(
         <Button type="button" variant="primary" className="w-full sm:w-auto" disabled={invalid || save.isPending} data-testid="plan-round-submit" onClick={() => save.mutate()}>

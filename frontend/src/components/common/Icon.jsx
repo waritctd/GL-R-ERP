@@ -45,6 +45,7 @@ import Upload from 'lucide-react/dist/esm/icons/upload.mjs';
 import Paperclip from 'lucide-react/dist/esm/icons/paperclip.mjs';
 import Copy from 'lucide-react/dist/esm/icons/copy.mjs';
 import Download from 'lucide-react/dist/esm/icons/download.mjs';
+import Eye from 'lucide-react/dist/esm/icons/eye.mjs';
 import Calculator from 'lucide-react/dist/esm/icons/calculator.mjs';
 import UserCog from 'lucide-react/dist/esm/icons/user-cog.mjs';
 import UserPlus from 'lucide-react/dist/esm/icons/user-plus.mjs';
@@ -106,6 +107,7 @@ const icons = {
   calculator: Calculator,
   copy: Copy,
   download: Download,
+  eye: Eye,
   user: CircleUserRound,
   userCog: UserCog,
   userPlus: UserPlus,

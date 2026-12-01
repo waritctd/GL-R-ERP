@@ -42,7 +42,6 @@ export function TripFormSheet({ trip, today, routes, waiting, initialIds, pendin
     <Modal
       title={trip ? 'แก้ไขรอบส่ง' : 'สร้างรอบส่ง'}
       onClose={pending ? () => {} : onClose}
-      placement="sheet-on-phone"
       testId="trip-form"
       footer={(
         <div className="flex w-full flex-col gap-1">

@@ -45,7 +45,6 @@ function DocumentModal({ round, doc, onClose, showToast }) {
     <Modal
       title={doc ? 'แก้ไขเอกสาร' : 'เพิ่มเอกสาร'}
       onClose={onClose}
-      placement="sheet-on-phone"
       testId="round-document-modal"
       footer={(
         <>

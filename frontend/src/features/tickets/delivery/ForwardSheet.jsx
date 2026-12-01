@@ -8,7 +8,6 @@ export function ForwardSheet({ round, pending, onConfirm, onClose }) {
     <Modal
       title="ส่งต่อให้ออกใบกำกับ"
       onClose={pending ? () => {} : onClose}
-      placement="sheet-on-phone"
       testId="forward-sheet"
       footer={(
         <div className="flex w-full flex-col gap-1">

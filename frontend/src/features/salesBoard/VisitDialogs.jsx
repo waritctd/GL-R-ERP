@@ -269,7 +269,6 @@ export function LogVisitModal({ todaysPlanned, deals, submitting, onClose, onSub
     <Modal
       title="บันทึกเข้าพบ"
       subtitle="หลังเข้าพบลูกค้า — เลือกจากนัดวันนี้ หรือบันทึกที่ไม่ได้นัด"
-      placement="sheet-on-phone"
       onClose={onClose}
       footer={(
         <>

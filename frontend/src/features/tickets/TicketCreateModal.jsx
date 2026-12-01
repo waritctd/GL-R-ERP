@@ -317,7 +317,6 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
       subtitle="กรอกเท่าที่รู้ตอนนี้ ที่เหลือเติมจากใบเสนอราคาเอง"
       onClose={onClose}
       testId="ticket-create-modal"
-      placement="sheet-on-phone"
       footer={(
         <>
           <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>ยกเลิก</Button>
