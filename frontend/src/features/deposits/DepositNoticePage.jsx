@@ -686,15 +686,15 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
     return buildPayloadFrom(form, stampRef.current);
   }
 
-  // Recalculate summary from form items, rounding each step to the satang as
-  // DepositNoticeRepository does (HALF_UP), so the screen matches the stored document.
+  // Recalculate summary from form items as DepositNoticeRepository#depositAmounts does (HALF_UP to the satang), so
+  // the screen matches the stored document: the percent of the VAT-inclusive total, then VAT backed out of it.
   const subtotal = round2(form.items.reduce((sum, it) => sum + lineAmount(it), 0));
-  const deposit = round2(subtotal * (Number(form.depositPercent) || 0));
   // the served document's own vatPercent always wins once one exists — only before that (no `doc` yet) does this
   // fall back to FALLBACK_VAT_PERCENT above.
   const vatPercent = Number(doc?.vatPercent ?? FALLBACK_VAT_PERCENT);
-  const vat = round2(deposit * vatPercent);
-  const total = round2(deposit + vat);
+  const total = round2(round2(subtotal + round2(subtotal * vatPercent)) * (Number(form.depositPercent) || 0));
+  const vat = round2((total * vatPercent) / (1 + vatPercent));
+  const deposit = round2(total - vat);
 
   if (loading) return <DepositNoticeSkeleton />;
 

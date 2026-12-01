@@ -79,7 +79,10 @@ public record FinanceDealDto(
 
     public record DepositNoticeDoc(long id, String docNumber, int version, String status, LocalDate issueDate,
                                    BigDecimal depositAmount, BigDecimal totalPayable, String totalPayableVatBasis,
-                                   String downloadPath) {}
+                                   String downloadPath,
+                                   // who the notice is addressed to (เรียน, feedback #74), so accounting can match the
+                                   // payer when it differs from the deal's customer (feedback #80)
+                                   String customerName) {}
 
     public record RemainingInvoiceDoc(long id, String docNumber, int version, String status, LocalDate docDate,
                                       BigDecimal grandTotal, String grandTotalVatBasis, String downloadPath) {}

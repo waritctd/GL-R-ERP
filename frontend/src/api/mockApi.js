@@ -2293,9 +2293,10 @@ function buildMockDoc(doc) {
   const depositPct = doc.depositPercent ?? 0.5;
   // The subtotal is the sum of the per-line 2 dp amounts (a line's stored amount, else net x qty).
   const subtotal = round2(items.reduce((s, it) => s + round2(it.amount ?? (Number(it.netUnitPrice) || 0) * (Number(it.qty) || 0)), 0));
-  const deposit  = Math.round(subtotal * depositPct * 100) / 100;
-  const vat      = Math.round(deposit * 0.07 * 100) / 100;
-  const total    = Math.round((deposit + vat) * 100) / 100;
+  // As DepositNoticeRepository#depositAmounts: the percent of the VAT-inclusive total, VAT backed out of it.
+  const total    = round2(round2(subtotal + round2(subtotal * 0.07)) * depositPct);
+  const vat      = round2((total * 0.07) / 1.07);
+  const deposit  = round2(total - vat);
   return { ...doc, subtotal, depositAmount: deposit, vatAmount: vat, totalPayable: total };
 }
 
@@ -10090,7 +10091,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
         .map((d) => ({
           id: d.id, docNumber: d.docNumber ?? null, version: d.version ?? 1, status: d.status,
           issueDate: d.issueDate ?? null, depositAmount: d.depositAmount ?? null, totalPayable: d.totalPayable ?? null, totalPayableVatBasis: 'INCLUDING_VAT',
-          downloadPath: `/api/deposit-notices/${d.id}/file`,
+          downloadPath: `/api/deposit-notices/${d.id}/file`, customerName: d.customerName ?? null,
         })),
       remainingInvoices: mockRemainingInvoices
         .filter((r) => r.ticketId === ticket.id && r.status !== 'DRAFT')
@@ -18425,6 +18426,30 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail('ไม่พบลูกค้าที่เลือก', 400);
       }
       applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
+      // DepositNoticeService#update re-point: a reference naming another quotation of this deal brings that
+      // quotation's lines, % and customer (never the reference alone); one it cannot bill from is refused.
+      const repointTo = payload.reference && payload.reference !== doc.reference
+        ? mockDealQuotations.find((q) => q.ticketId === doc.ticketId && q.number === payload.reference) : null;
+      if (repointTo) {
+        const billable = mockApprovedQuotationsOf(doc.ticketId).find((q) => q.id === repointTo.id);
+        if (!billable) fail('เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของดีลนี้', 409);
+        if (billable.depositBlockedReason) fail(billable.depositBlockedReason, 409);
+        const repointItems = mockDepositNoticeItemsFromDealQuotation(repointTo);
+        if (!repointItems.length) fail(`ใบเสนอราคา ${repointTo.number} ไม่มีรายการสินค้า จึงเปลี่ยนมาอ้างอิงไม่ได้`, 409);
+        Object.assign(doc, {
+          items: repointItems,
+          depositPercent: (repointTo.depositPercent ?? MOCK_DEFAULT_DEPOSIT_PERCENT) / 100,
+          customerName: repointTo.customerName ?? doc.customerName,
+          customerTaxId: repointTo.customerTaxId ?? doc.customerTaxId,
+          customerAddress: repointTo.customerAddress ?? doc.customerAddress,
+          reference: repointTo.number,
+          notes: payload.notes ?? doc.notes,
+          updatedAt: new Date(Math.max(Date.now(), (Date.parse(doc.updatedAt) || 0) + 1)).toISOString(),
+        });
+        mockApplyIssueNames(doc, payload, ticketForName);
+        Object.assign(doc, buildMockDoc(doc));
+        return delay({ depositNotice: structuredClone(doc) });
+      }
       Object.assign(doc, {
         customerName:    payload.customerName    ?? doc.customerName,
         customerTaxId:   payload.customerTaxId   ?? doc.customerTaxId,
