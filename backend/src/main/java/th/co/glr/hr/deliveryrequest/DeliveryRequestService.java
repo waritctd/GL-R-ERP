@@ -636,12 +636,14 @@ public class DeliveryRequestService {
         var names = rounds.fileNames(list.stream().map(DeliveryRequestRepository.Row::invoiceAttachmentId)
             .filter(java.util.Objects::nonNull).toList());
         Map<Long, VoidCtx> ctx = new java.util.HashMap<>();
+        Map<Long, TicketSummaryDto> summaries = new java.util.HashMap<>();
         return list.stream().map(r -> {
-            TicketSummaryDto s = summary(r.ticketId());
+            TicketSummaryDto s = summaries.computeIfAbsent(r.ticketId(), this::summary);
             VoidCtx vctx = ctx.computeIfAbsent(r.ticketId(), t -> voidCtx(t, true));
             return new DeliveryRequestDtos.IssuedInvoiceItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
                 buyerName(s, r.quotationNumber()), s.projectName(), r.invoiceNumber(), r.invoiceDate(),
-                r.invoiceAttachmentId(), names.get(r.invoiceAttachmentId()), r.invoiceTotal(), r.paymentState(),
+                r.invoiceAttachmentId(), names.get(r.invoiceAttachmentId()), r.invoiceTotal(), r.recordedAmount(),
+                r.paymentState(),
                 r.invoicedAt(), vctx.blocked(r) == null);
         }).toList();
     }

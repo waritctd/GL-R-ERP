@@ -50,7 +50,7 @@ function IssuedInvoices() {
         ))}
       </ul>
       {voiding ? (
-        <VoidInvoiceSheet round={{ id: voiding.roundId, invoice: { number: voiding.invoiceNumber } }} ticketId={voiding.ticketId} onClose={() => setVoiding(null)} />
+        <VoidInvoiceSheet round={{ id: voiding.roundId, invoice: { number: voiding.invoiceNumber, recordedAmount: voiding.recordedAmount } }} ticketId={voiding.ticketId} onClose={() => setVoiding(null)} />
       ) : null}
     </>
   );

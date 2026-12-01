@@ -66,8 +66,8 @@ public final class DeliveryRequestDtos {
     /** One confirmed invoice in the issuer's list. {@code fileName}/{@code attachmentId}: the attached invoice file. */
     public record IssuedInvoiceItem(long roundId, long ticketId, int roundNo, String displayCode, String buyerName,
                                     String projectName, String invoiceNumber, java.time.LocalDate invoiceDate,
-                                    Long attachmentId, String fileName, BigDecimal invoiceTotal, String paymentState,
-                                    Instant invoicedAt, boolean canVoid) {}
+                                    Long attachmentId, String fileName, BigDecimal invoiceTotal, BigDecimal recordedAmount,
+                                    String paymentState, Instant invoicedAt, boolean canVoid) {}
 
     public record IssuedInvoicesResponse(List<IssuedInvoiceItem> items) {}
 

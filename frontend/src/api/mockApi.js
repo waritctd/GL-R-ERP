@@ -17798,7 +17798,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
             roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
             buyerName: ticket.customerName ?? null, projectName: ticket.projectName ?? null, invoiceNumber: round.invoice.number,
             invoiceDate: round.invoice.date, attachmentId: file?.id ?? null, fileName: file?.fileName ?? null,
-            invoiceTotal: round.invoice.total, paymentState: round.invoice.paymentState ?? null, invoicedAt: round.invoice.invoicedAt,
+            invoiceTotal: round.invoice.total, recordedAmount: round.invoice.recordedAmount ?? null, paymentState: round.invoice.paymentState ?? null, invoicedAt: round.invoice.invoicedAt,
             canVoid: mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
           };
         });

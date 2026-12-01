@@ -234,7 +234,9 @@ public class AttachmentController {
             return false;
         }
         // The warehouse is refused every deal; it reads the files of a round sales has sent, and nothing else.
-        if (WarehouseStaff.is(actor) && attachments.roundStatus(dto.id()).filter(st -> !"DRAFT".equals(st)).isPresent()) {
+        // Never a payment proof: the warehouse sees no money.
+        if (WarehouseStaff.is(actor) && !AttachType.PAYMENT_PROOF.equals(dto.attachType())
+                && attachments.roundStatus(dto.id()).filter(st -> !"DRAFT".equals(st)).isPresent()) {
             return false;
         }
         // The invoice issuer (a per-person grant, any role) reads the files of a round forwarded to it, and nothing else.

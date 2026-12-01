@@ -91,6 +91,24 @@ class AttachmentControllerTest {
             .andExpect(status().isForbidden());
     }
 
+    /** The warehouse reads a sent round's files but never a payment proof: it sees no money (request #85). */
+    @Test
+    void warehouseReadsARoundFileButNotAPaymentProof() throws Exception {
+        AttachmentDto proof = new AttachmentDto(ATTACHMENT_ID, TICKET_ID, null, "slip.pdf", "PAYMENT_PROOF",
+            "application/pdf", 123L, UPLOADER_ID, Instant.parse("2026-07-01T00:00:00Z"), null);
+        when(attachmentRepository.roundStatus(ATTACHMENT_ID)).thenReturn(Optional.of("FORWARDED"));
+        when(attachmentRepository.findFilePathById(ATTACHMENT_ID)).thenReturn(missingFilePath());
+        when(ticketRepository.findById(TICKET_ID)).thenReturn(Optional.of(ticket()));
+
+        when(attachmentRepository.findById(ATTACHMENT_ID)).thenReturn(Optional.of(attachment()));
+        mvc.perform(get("/api/attachments/{id}/file", ATTACHMENT_ID).session(session(STRANGER_ID, "warehouse")))
+            .andExpect(status().isNotFound()); // admitted; 404 is the missing file on disk
+
+        when(attachmentRepository.findById(ATTACHMENT_ID)).thenReturn(Optional.of(proof));
+        mvc.perform(get("/api/attachments/{id}/file", ATTACHMENT_ID).session(session(STRANGER_ID, "warehouse")))
+            .andExpect(status().isForbidden());
+    }
+
     // the guard's DECISION (resolveScope-style) — every collaborator mocked, proving the branch
     // AttachmentController#delete takes for a given backsLiveCommission() answer.
 
