@@ -201,7 +201,7 @@ export function AttendancePhoneFilters({ selectedDate, monthStart, today, loadin
       <FilterField label="วันที่" htmlFor="attendance-selected-date">
         <div className="flex min-w-0 items-center gap-2">
           <Button variant="secondary" onClick={() => onStep(-1)} disabled={loading || selectedDate <= monthStart} aria-label="วันก่อนหน้า" className="shrink-0"><Icon name="chevronLeft" /></Button>
-          <ThaiDateInput id="attendance-selected-date" wrapperClassName="min-w-0 flex-1" value={selectedDate} min={monthStart} max={today} onChange={(event) => onDate(event.target.value || today)} />
+          <ThaiDateInput id="attendance-selected-date" className="text-center" wrapperClassName="min-w-0 flex-1" value={selectedDate} min={monthStart} max={today} onChange={(event) => onDate(event.target.value || today)} />
           <Button variant="secondary" onClick={() => onStep(1)} disabled={loading || selectedDate >= today} aria-label="วันถัดไป" className="shrink-0"><Icon name="chevronRight" /></Button>
         </div>
       </FilterField>

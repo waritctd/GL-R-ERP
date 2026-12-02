@@ -16,6 +16,7 @@ import { PHONE_BTN, PHONE_PAD, PhoneCard, PhoneRow, PhoneSection } from '../../c
 import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 import {
   AUTO_GRANTED_ROWS,
+  UNCATEGORIZED_EVIDENCE_KEY,
   LAW_SOURCES,
   LOR_YOR_01_ADDRESS_KEYS,
   LOR_YOR_01_SECTIONS,
@@ -540,6 +541,24 @@ export function TaxAllowanceForm({
             </PhoneCard>
           </PhoneSection>
           <PhoneSection title="เอกสารอ้างอิง"><PhoneCard className={PHONE_PAD}>{declarationFields}</PhoneCard></PhoneSection>
+          {evidenceMode ? (
+            // The general bucket: files that belong to no single ข้อ. Same panel and same upload as every ข้อ, with a null section.
+            <PhoneSection title="หลักฐานแสดงสิทธิ (สำเนา)">
+              <PhoneCard className={PHONE_PAD}>
+                <TaxAllowanceEvidencePanel
+                  mode={evidenceMode}
+                  declarationId={evidenceDeclarationId}
+                  sectionKey={null}
+                  showUncategorized
+                  staged={stagedEvidenceBySection?.[UNCATEGORIZED_EVIDENCE_KEY] ?? []}
+                  onStageFile={onStageEvidence ? (file) => onStageEvidence(null, file) : undefined}
+                  onUnstageFile={onUnstageEvidence ? (tempId) => onUnstageEvidence(null, tempId) : undefined}
+                  showToast={showToast}
+                  title="ไฟล์ที่ไม่ผูกกับข้อใด"
+                />
+              </PhoneCard>
+            </PhoneSection>
+          ) : null}
           <PhoneSection title="ตรวจทาน ลงนาม และยื่น" meta={signedFormAttached ? 'แนบแบบที่ลงนามแล้ว' : 'ยังไม่ได้แนบ'}>
             <PhoneCard className={PHONE_PAD}>
               <ol className="m-0 grid list-decimal gap-1.5 pl-5 text-phone-md">
