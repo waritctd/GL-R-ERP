@@ -185,6 +185,7 @@ function SalesToday({ user, switcher, ctx }) {
     const month = new Intl.DateTimeFormat('th-TH-u-ca-buddhist', { month: 'short', year: 'numeric', timeZone: 'Asia/Bangkok' }).format(new Date());
     return (
       <PhoneToday
+        queue={user?.canIssueTaxInvoice ? <InvoiceQueue /> : null}
         greeting={[dateLine, user?.name].filter(Boolean).join(' · ')}
         nextVisit={todaysVisits.find((v) => v.status === 'PLANNED') ?? null}
         tomorrowCount={(tomorrowQuery.data ?? []).filter((v) => v.status !== 'CANCELLED').length}
