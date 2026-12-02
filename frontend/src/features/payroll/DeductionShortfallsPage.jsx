@@ -9,6 +9,8 @@ import { FieldList } from '../../components/common/FieldList.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { ShortfallsPhone } from './DeductionPhone.jsx';
 import {
   formatMoney,
   formatThaiDate,
@@ -31,6 +33,7 @@ function monthLabel(payrollMonth) {
 // hr + ceo), which mirrors the endpoint's @PreAuthorize("hasAnyRole('HR','CEO')").
 export function DeductionShortfallsPage() {
   const [searchParams] = useSearchParams();
+  const isMobile = useIsMobile();
   const employeeId = searchParams.get('employeeId') || '';
   // DataTable's `renderExpanded` is caller-driven: the page owns the open row and returns null when collapsed
   // (same shape as CommissionPage and the leave tables). shortfallReason is a paragraph of legal Thai, so it
@@ -103,6 +106,19 @@ export function DeductionShortfallsPage() {
       labelFor: (row) => `เหตุผลที่หักไม่ครบของ ${row.employeeName} เดือน ${monthLabel(row.payrollMonth)}`,
     }),
   ];
+
+  if (isMobile) {
+    return (
+      <ShortfallsPhone
+        rows={rows}
+        loading={shortfallsQuery.isLoading}
+        error={shortfallsQuery.isError}
+        onRetry={() => shortfallsQuery.refetch()}
+        totals={totals}
+        monthLabel={monthLabel}
+      />
+    );
+  }
 
   return (
     <PageStack>
