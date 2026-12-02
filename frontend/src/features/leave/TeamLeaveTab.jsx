@@ -9,6 +9,8 @@ import { CompactStatRow } from '../../components/common/CompactStatRow.jsx';
 import { FilterField, Panel } from '../../components/common/Layout.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { addDaysIso } from '../../utils/format.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PHONE_PAD, PhoneCard, PhoneKv, PhoneSection } from '../../components/common/phone.jsx';
 import { LeaveFilterBar } from './LeaveFilterBar.jsx';
 import { LeaveReportDownload } from './LeaveReportDownload.jsx';
 import {
@@ -42,6 +44,7 @@ export function TeamLeaveTab({ user, showToast }) {
   } = useLeaveFilters(initialFilters);
   const { requestCancel, cancelDialog } = useCancelLeave(showToast);
   const [expandedId, setExpandedId] = useState(null);
+  const isPhone = useIsMobile();
 
   // hr/ceo see every active employee here (canViewAllLeave), so titles and copy drop the "direct reports" wording.
   const canViewAllLeave = hasPermission(user?.role, 'canViewAllLeave');
@@ -103,6 +106,16 @@ export function TeamLeaveTab({ user, showToast }) {
 
   return (
     <>
+      {isPhone ? (
+        <PhoneSection title="สรุป" meta="ในช่วงที่เลือก">
+          <PhoneCard className={PHONE_PAD}>
+            <PhoneKv label="คำขอทั้งหมด">{requests.length}</PhoneKv>
+            <PhoneKv label="รออนุมัติ">{totals.submitted}</PhoneKv>
+            <PhoneKv label="อนุมัติแล้ว">{formatDays(totals.approvedDays)}</PhoneKv>
+            <PhoneKv label="พนักงานที่ลา">{totals.peopleAway}</PhoneKv>
+          </PhoneCard>
+        </PhoneSection>
+      ) : (
       <CompactStatRow
         items={[
           { key: 'total', label: 'คำขอทั้งหมด', value: requests.length, helper: 'ในช่วงที่เลือก' },
@@ -111,12 +124,14 @@ export function TeamLeaveTab({ user, showToast }) {
           { key: 'people', label: 'พนักงานที่ลา', value: totals.peopleAway, helper: 'อนุมัติแล้ว + รออนุมัติ' },
         ]}
       />
+      )}
 
       <UpcomingLeaveList
         title={canViewAllLeave ? 'วันลาที่กำลังจะถึงของพนักงานทั้งหมด' : 'วันลาที่กำลังจะถึงของทีม'}
         requests={upcomingRequests}
         loading={upcomingQuery.isPending}
         showEmployee
+        meta={`${UPCOMING_LEAVE_WINDOW_DAYS} วัน`}
         emptyTitle="ยังไม่มีวันลาที่กำลังจะถึง"
         emptyDescription="วันลาที่อนุมัติแล้วหรือรออนุมัติในช่วง 90 วันข้างหน้าจะแสดงที่นี่"
       />
