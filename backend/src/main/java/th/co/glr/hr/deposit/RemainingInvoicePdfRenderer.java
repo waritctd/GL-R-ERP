@@ -39,6 +39,11 @@ public class RemainingInvoicePdfRenderer {
             lines.add(new DocumentSheet.Line(0, "หัก  มัดจำ  " + (m.depositReference() == null ? "" : m.depositReference()),
                 BigDecimal.ONE.negate(), null, deposit, deposit, deposit.negate(), null));
         }
+        BigDecimal adjustment = m.adjustment();
+        if (adjustment != null && adjustment.signum() != 0) {
+            lines.add(new DocumentSheet.Line(0, "ส่วนลด / ปรับยอด", BigDecimal.ONE.negate(), null, adjustment.negate(),
+                adjustment.negate(), adjustment, null));
+        }
         List<int[]> blocks = new ArrayList<>();
         int d = DocumentSheet.fillItems(sh, lines, NOTES_ROW, blocks);
 

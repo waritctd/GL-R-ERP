@@ -250,17 +250,21 @@ public class DepositNoticeService {
         // Sales may change the deposit percent on a DRAFT or an ISSUED notice (a SUPERSEDED one is refused by
         // requireEditable above). docs.update recomputes the amount from it. A request without a percent keeps the
         // notice's own.
+        // feedback #88: depositTotal = typed mode; else a percent = percent mode (typed cleared); neither keeps the stored.
+        BigDecimal typedTotal = req.depositTotal() != null ? req.depositTotal()
+            : req.depositPercent() != null ? null : doc.typedTotal();
         BigDecimal depositPercent = req.depositPercent() != null ? req.depositPercent() : doc.depositPercent();
-        if (depositPercent.signum() <= 0) {
+        boolean percentRules = typedTotal == null;
+        if (percentRules && depositPercent.signum() <= 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "เปอร์เซ็นต์มัดจำต้องมากกว่า 0");
         }
-        if (depositPercent.compareTo(BigDecimal.ONE) > 0) {
+        if (percentRules && depositPercent.compareTo(BigDecimal.ONE) > 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "เปอร์เซ็นต์มัดจำต้องไม่เกิน 100");
         }
         // Whole percents only: the document prints the percent rounded (40.5% shows as "41%"). A
         // percent stored before that rule (0.3330) still saves while it is sent back unchanged;
         // issue() refuses it until sales picks a whole one.
-        if (depositPercent.compareTo(doc.depositPercent()) != 0 && !isWholePercent(depositPercent)) {
+        if (percentRules && depositPercent.compareTo(doc.depositPercent()) != 0 && !isWholePercent(depositPercent)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "เปอร์เซ็นต์มัดจำต้องเป็นจำนวนเต็ม");
         }
         // The customer always comes from the quotation the STORED reference names (a new-engine quotation with a
@@ -289,6 +293,7 @@ public class DepositNoticeService {
                 throw new ApiException(HttpStatus.CONFLICT, "ใบเสนอราคา " + requested + " ไม่มีรายการสินค้า จึงเปลี่ยนมาอ้างอิงไม่ได้");
             }
             depositPercent = target.depositPercent();
+            typedTotal = null; // a re-point follows the new quotation's percent
             reference = requested;
             quotationHeader = resolveCustomerHeader(summary, null, null, null, doc.ticketId(), reference);
             fromQuotation = true; // findRepointTarget takes only a quotation with a party, so its customer resolves
@@ -309,7 +314,7 @@ public class DepositNoticeService {
             fromMaster ? quotationHeader.address() : req.customerAddress(),
             req.projectName(), fromQuotation ? reference : req.reference(),
             depositPercent,
-            req.notes(), items, req.expectedUpdatedAt(), req.preparerId()
+            req.notes(), items, req.expectedUpdatedAt(), req.preparerId(), null, null, typedTotal
         );
         docs.update(docId, effective, doc.items(), doc.status(), names);
         DepositNoticeDto updated = docs.findById(docId).orElseThrow();
@@ -408,7 +413,8 @@ public class DepositNoticeService {
                 if (resolved.blockingReason() != null) {
                     skipReason = resolved.blockingReason();
                 } else {
-                    RemainingInvoiceMoney money = computeRemainingInvoiceMoney(resolved);
+                    requireTypedWithinRemainder(resolved, inv.typedTotal());
+                    RemainingInvoiceMoney money = computeRemainingInvoiceMoney(resolved, inv.typedTotal());
                     CustomerHeaderInfo header = snap.header();
                     BigDecimal deduction = resolved.depositAmount() == null ? BigDecimal.ZERO : resolved.depositAmount();
                     int rows = remainingInvoices.updateSnapshot(inv.id(), resolved.matchedDepositNoticeId(),
@@ -521,7 +527,7 @@ public class DepositNoticeService {
         // The stored percent is what the document prints: outside a whole 1-100 (a 0% ticket-route
         // draft, a 0.3330 typed before whole percents) it takes no number until fixed on the draft.
         BigDecimal pct = doc.depositPercent();
-        if (pct.signum() <= 0 || pct.compareTo(BigDecimal.ONE) > 0 || !isWholePercent(pct)) {
+        if (doc.typedTotal() == null && (pct.signum() <= 0 || pct.compareTo(BigDecimal.ONE) > 0 || !isWholePercent(pct))) {
             throw new ApiException(HttpStatus.CONFLICT, "ใบแจ้งรับมัดจำนี้มีเปอร์เซ็นต์มัดจำ "
                 + pct.movePointRight(2).stripTrailingZeros().toPlainString()
                 + "% จึงออกเอกสารไม่ได้ (ต้องเป็นจำนวนเต็ม 1–100)");
@@ -789,6 +795,28 @@ public class DepositNoticeService {
     RemainingInvoiceMoney computeRemainingInvoiceMoney(ResolvedRemainingInvoice r) {
         return computeRemainingInvoiceMoney(r.itemsTotal(), r.depositAmount() == null ? BigDecimal.ZERO : r.depositAmount(),
             r.vatRate() != null ? r.vatRate() : VAT_RATE);
+    }
+
+    /** Feedback #88: the stored typed grand total, when there is one, replaces the computed money (VAT backed out with the
+     * invoice's own rate, EN = 0 gives none); null computes as before. */
+    RemainingInvoiceMoney computeRemainingInvoiceMoney(ResolvedRemainingInvoice r, BigDecimal typedTotal) {
+        if (typedTotal == null) return computeRemainingInvoiceMoney(r);
+        BigDecimal rate = r.vatRate() != null ? r.vatRate() : VAT_RATE;
+        BigDecimal grand = typedTotal.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal vat = grand.multiply(rate).divide(BigDecimal.ONE.add(rate), 2, RoundingMode.HALF_UP);
+        return new RemainingInvoiceMoney(grand.subtract(vat), vat, grand);
+    }
+
+    /** Refuses (400) a typed grand total that is 0 or less, or over the computed remainder (Ploy, feedback #88: the
+     * remainder or less, never more, so deposit + remainder never asks for more than the quotation). */
+    void requireTypedWithinRemainder(ResolvedRemainingInvoice r, BigDecimal typedTotal) {
+        if (typedTotal == null) return;
+        BigDecimal cap = computeRemainingInvoiceMoney(r).grandTotal();
+        BigDecimal typed = typedTotal.setScale(2, RoundingMode.HALF_UP);
+        if (typed.signum() <= 0 || typed.compareTo(cap) > 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                "ยอดชำระต้องมากกว่า 0 และไม่เกินยอดคงเหลือ (฿" + String.format(java.util.Locale.US, "%,.2f", cap) + ")");
+        }
     }
 
     RemainingInvoiceMoney computeRemainingInvoiceMoney(BigDecimal itemsTotal, BigDecimal depositAmount, BigDecimal vatRate) {

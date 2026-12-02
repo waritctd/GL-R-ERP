@@ -519,6 +519,8 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
   const [docDate, setDocDate] = useState(draft.docDate ?? '');
   const [notes, setNotes] = useState(draft.notes ?? []);
   const [preparerId, setPreparerId] = useState(draft.preparerId ?? null);
+  // feedback #88: the VAT-inclusive total the rep types ('' = คำนวณอัตโนมัติ); sent as typedTotal (null when empty)
+  const [typedTotal, setTypedTotal] = useState(draft.typedTotal != null ? String(draft.typedTotal) : '');
   // เรียน (feedback #74): the pending choice sent on save, and what the picker shows meanwhile
   const [names, setNames] = useState(KEEP_NAMES);
   const [shown, setShown] = useState(() => shownNames(draft));
@@ -538,6 +540,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     setDepositReference(draft.depositReference ?? '');
     setDocDate(draft.docDate ?? '');
     setPreparerId(draft.preparerId ?? null);
+    setTypedTotal(draft.typedTotal != null ? String(draft.typedTotal) : '');
     setNames(KEEP_NAMES);
     setShown(shownNames(draft));
     setNotes(draft.notes ?? []);
@@ -551,7 +554,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     setError(null);
     setSaving(true);
     try {
-      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, ...names });
+      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...names });
       await onSaved?.();
     } catch (err) {
       setError(err.message || 'บันทึกไม่สำเร็จ');
@@ -569,7 +572,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     setError(null);
     setIssuing(true);
     try {
-      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, ...names });
+      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...names });
       await api.storedRemainingInvoices.issue(draft.id);
       await onIssued?.();
     } catch (err) {
@@ -606,6 +609,13 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
   }
 
   const busy = saving || issuing || deleting;
+  // feedback #88: the typed total as the server issues it (DepositNoticeService#computeRemainingInvoiceMoney), VAT
+  // backed out at the invoice's own rate (none when the preview has no VAT), in whole satang
+  const typedMoney = typedTotal === '' || !freshPreview ? null : (() => {
+    const total = Math.round(Number(typedTotal) * 100);
+    const vat = Number(freshPreview.vatAmount) === 0 ? 0 : Math.round((total * 7) / 107);
+    return { total: total / 100, vat: vat / 100 };
+  })();
 
   return (
     <div className="flex flex-col gap-4" data-testid="remaining-invoice-draft-editor">
@@ -652,6 +662,11 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
           </FormField>
           <DocumentPreparerSelect ticketId={draft.ticketId} id="remaining-invoice-preparer" value={preparerId}
             storedName={draft.preparerName} onChange={setPreparerId} />
+          <FormField label="ยอดชำระ (รวม VAT)" htmlFor="remaining-invoice-typed-total"
+            hint="เว้นว่างให้ระบบคำนวณเอง หรือกรอกยอดกลมที่ลูกค้าจะโอน (ไม่เกินยอดคงเหลือ)">
+            <input id="remaining-invoice-typed-total" type="number" min="0" step="0.01" inputMode="decimal"
+              placeholder="คำนวณอัตโนมัติ" value={typedTotal} onChange={(e) => setTypedTotal(e.target.value)} />
+          </FormField>
         </div>
       </Section>
 
@@ -734,8 +749,11 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
               <>
                 <div className="flex justify-between"><span className="text-text-muted">ยอดสินค้า</span><span>{formatMoney(freshPreview.itemsTotal)}</span></div>
                 <div className="flex justify-between"><span className="text-text-muted">หักมัดจำ</span><span>{formatMoney(freshPreview.depositAmount)}</span></div>
-                <div className="flex justify-between"><span className="text-text-muted">ภาษีมูลค่าเพิ่ม 7%</span><span>{formatMoney(freshPreview.vatAmount)}</span></div>
-                <div className="flex justify-between font-bold"><span>ยอดชำระ</span><span>{formatMoney(freshPreview.totalPayable)}</span></div>
+                {typedMoney ? (
+                  <div className="flex justify-between"><span className="text-text-muted">ส่วนลด / ปรับยอด</span><span>{formatMoney(typedMoney.total - Number(freshPreview.totalPayable))}</span></div>
+                ) : null}
+                <div className="flex justify-between"><span className="text-text-muted">ภาษีมูลค่าเพิ่ม 7%</span><span>{formatMoney(typedMoney ? typedMoney.vat : freshPreview.vatAmount)}</span></div>
+                <div className="flex justify-between font-bold"><span>ยอดชำระ</span><span>{formatMoney(typedMoney ? typedMoney.total : freshPreview.totalPayable)}</span></div>
               </>
             ) : null}
             <p className="m-0 pt-2 text-text-secondary">

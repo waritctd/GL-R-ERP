@@ -187,7 +187,9 @@ public class RemainingInvoiceService {
         List<String> notes = req != null && req.notes() != null ? req.notes() : defaultNotes();
 
         BigDecimal itemsTotal = resolved.itemsTotal();
-        DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved);
+        BigDecimal typedTotal = req == null ? null : req.typedTotal();
+        depositNoticeService.requireTypedWithinRemainder(resolved, typedTotal);
+        DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved, typedTotal);
 
         DepositNoticeService.CustomerHeaderInfo header = snap.header();
         TicketSummaryDto s = snap.ticketSummary();
@@ -206,8 +208,8 @@ public class RemainingInvoiceService {
             id = stored.insertDraft(ticketId, quotationId, resolved.matchedDepositNoticeId(),
                 reference, depositReference, docDate, notes,
                 header.customerNameOr(s.customerName()), header.taxId(), header.branch(), header.addressOnly(), header.projectName(),
-                itemsTotal, depositAmount, money.netAmount(), money.vatAmount(), money.grandTotal(), snap.names(),
-                actor.id(), actor.name());
+                itemsTotal, depositAmount, money.netAmount(), money.vatAmount(), money.grandTotal(), typedTotal == null ? null : typedTotal.setScale(2, java.math.RoundingMode.HALF_UP),
+                snap.names(), actor.id(), actor.name());
         } catch (DataIntegrityViolationException e) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว กรุณาออกหรือลบร่างเดิมก่อน");
@@ -241,13 +243,17 @@ public class RemainingInvoiceService {
         List<String> notes = req != null && req.notes() != null ? req.notes() : existing.notes();
 
         BigDecimal itemsTotal = resolved.itemsTotal();
-        DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved);
+        // the dialog sends its whole body, so a null typedTotal clears it (computed again); no body keeps the stored one
+        BigDecimal typedTotal = req == null ? existing.typedTotal() : req.typedTotal();
+        depositNoticeService.requireTypedWithinRemainder(resolved, typedTotal);
+        DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved, typedTotal);
 
         DepositNoticeService.CustomerHeaderInfo header = snap.header();
         TicketSummaryDto s = snap.ticketSummary();
         requireRowUpdated(stored.updateSnapshot(id, resolved.matchedDepositNoticeId(), header.customerNameOr(s.customerName()), header.taxId(),
             header.branch(), header.addressOnly(), header.projectName(),
             itemsTotal, depositAmount, money.netAmount(), money.vatAmount(), money.grandTotal(), existing.status()), id);
+        stored.setTypedTotal(id, typedTotal);
         stored.replaceItems(id, items);
 
         String reference = req != null && req.reference() != null ? req.reference() : existing.reference();
@@ -327,7 +333,8 @@ public class RemainingInvoiceService {
         BigDecimal depositAmount = nz(resolved.depositAmount());
 
         BigDecimal itemsTotal = resolved.itemsTotal();
-        DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved);
+        depositNoticeService.requireTypedWithinRemainder(resolved, draft.typedTotal());
+        DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved, draft.typedTotal());
         DepositNoticeService.CustomerHeaderInfo header = snap.header();
         TicketSummaryDto snapSummary = snap.ticketSummary();
 
@@ -438,7 +445,7 @@ public class RemainingInvoiceService {
                 issued.reference(), issued.depositReference(), issued.docDate(), issued.notes(),
                 issued.customerName(), issued.customerTaxId(), issued.customerBranch(), issued.customerAddress(),
                 issued.projectName(), issued.itemsTotal(), issued.depositDeduction(), issued.netAmount(),
-                issued.vatAmount(), issued.grandTotal(), issued.names(), actor.id(), actor.name());
+                issued.vatAmount(), issued.grandTotal(), issued.typedTotal(), issued.names(), actor.id(), actor.name());
             if (issued.preparerId() != null) stored.copyPreparer(draftId, issued.preparerId(), issued.preparerName());
         } catch (DataIntegrityViolationException e) {
             throw new ApiException(HttpStatus.CONFLICT,
@@ -480,7 +487,10 @@ public class RemainingInvoiceService {
             doc.reference(), doc.depositReference(), items,
             nz(doc.depositDeduction()), doc.netAmount(), doc.vatAmount(), doc.grandTotal(),
             doc.preparerName() != null ? doc.preparerName() : doc.createdByName(),
-            sig.map(x -> x.image()).orElse(null));
+            sig.map(x -> x.image()).orElse(null),
+            // feedback #88: a typed total prints a ปรับยอด line so items - deposit + adjustment = net
+            doc.typedTotal() == null || doc.itemsTotal() == null ? null
+                : doc.netAmount().subtract(doc.itemsTotal().subtract(nz(doc.depositDeduction()))));
     }
 
     private List<String> defaultNotes() {

@@ -127,7 +127,7 @@ public class DepositNoticeRepository {
                    d.notes, d.pdf_path, d.xlsx_path,
                    d.issued_by_name, d.preparer_name, d.preparer_id,
                    d.created_at, d.updated_at, (qc.name IS NOT NULL) AS customer_from_quotation,
-                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name
+                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name, d.typed_total
               FROM sales.deposit_notice d
               """ + QUOTATION_CUSTOMER_JOIN + OWN_CUSTOMER_JOIN + """
              WHERE d.deposit_notice_id = :id
@@ -156,7 +156,7 @@ public class DepositNoticeRepository {
                    d.notes, d.pdf_path, d.xlsx_path,
                    d.issued_by_name, d.preparer_name, d.preparer_id,
                    d.created_at, d.updated_at, (qc.name IS NOT NULL) AS customer_from_quotation,
-                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name
+                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name, d.typed_total
               FROM sales.deposit_notice d
               """ + QUOTATION_CUSTOMER_JOIN + OWN_CUSTOMER_JOIN + """
              WHERE d.ticket_id = :ticketId
@@ -246,10 +246,36 @@ public class DepositNoticeRepository {
      * VAT is then backed out of that total and the deposit is what is left, so deposit + VAT always equals the total.
      */
     static DepositAmounts depositAmounts(BigDecimal subtotal, BigDecimal depositPct, BigDecimal vatPct) {
-        BigDecimal gross = subtotal.add(subtotal.multiply(vatPct).setScale(2, RoundingMode.HALF_UP));
+        BigDecimal gross = grossTotal(subtotal, vatPct);
         BigDecimal total = gross.multiply(depositPct).setScale(2, RoundingMode.HALF_UP);
         BigDecimal vat = total.multiply(vatPct).divide(BigDecimal.ONE.add(vatPct), 2, RoundingMode.HALF_UP);
         return new DepositAmounts(total.subtract(vat), vat, total);
+    }
+
+    /** The quotation's VAT-inclusive total: the subtotal plus its once-rounded VAT. */
+    static BigDecimal grossTotal(BigDecimal subtotal, BigDecimal vatPct) {
+        return subtotal.add(subtotal.multiply(vatPct).setScale(2, RoundingMode.HALF_UP));
+    }
+
+    /**
+     * Feedback #88: the rep typed the VAT-inclusive total. VAT is backed out of it and the deposit is what is left, the
+     * same way {@link #depositAmounts} does. Refuses (400) a total that rounds to 0 or less, or over the quotation's total.
+     */
+    static DepositAmounts typedDepositAmounts(BigDecimal subtotal, BigDecimal typed, BigDecimal vatPct) {
+        BigDecimal total = typed.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal gross = grossTotal(subtotal, vatPct);
+        if (total.signum() <= 0 || total.compareTo(gross) > 0) {
+            throw new th.co.glr.hr.common.ApiException(HttpStatus.BAD_REQUEST,
+                "ยอดมัดจำต้องมากกว่า 0 และไม่เกินยอดรวมใบเสนอราคา (฿" + String.format(java.util.Locale.US, "%,.2f", gross) + ")");
+        }
+        BigDecimal vat = total.multiply(vatPct).divide(BigDecimal.ONE.add(vatPct), 2, RoundingMode.HALF_UP);
+        return new DepositAmounts(total.subtract(vat), vat, total);
+    }
+
+    /** The percent a typed total stands for, shown on the notice: total / gross at scale 4. */
+    static BigDecimal typedPercent(BigDecimal subtotal, BigDecimal total, BigDecimal vatPct) {
+        // floored at 0.0001 so a tiny typed deposit never reads as a 0% (no deposit) notice
+        return total.divide(grossTotal(subtotal, vatPct), 4, RoundingMode.HALF_UP).max(new BigDecimal("0.0001"));
     }
 
     @Transactional
@@ -355,7 +381,16 @@ public class DepositNoticeRepository {
                 : items.stream().map(DepositNoticeRepository::lineAmount))
             .reduce(BigDecimal.ZERO, BigDecimal::add)
             .setScale(2, RoundingMode.HALF_UP);
-        DepositAmounts amounts = depositAmounts(subtotal, depositPct, vatPct);
+        // feedback #88: a typed total (set by the service) wins; the percent shown follows it
+        BigDecimal typed = req.depositTotal();
+        DepositAmounts amounts;
+        if (typed != null) {
+            amounts = typedDepositAmounts(subtotal, typed, vatPct);
+            typed = amounts.total();
+            depositPct = typedPercent(subtotal, typed, vatPct);
+        } else {
+            amounts = depositAmounts(subtotal, depositPct, vatPct);
+        }
         BigDecimal deposit = amounts.deposit();
         BigDecimal vat = amounts.vat();
         BigDecimal total = amounts.total();
@@ -371,6 +406,7 @@ public class DepositNoticeRepository {
                 project_name     = :projectName,
                 reference        = :reference,
                 deposit_percent  = :depositPercent,
+                typed_total      = :typedTotal,
                 subtotal         = :subtotal,
                 deposit_amount   = :depositAmount,
                 vat_amount       = :vatAmount,
@@ -394,6 +430,7 @@ public class DepositNoticeRepository {
                 .addValue("projectName",     req.projectName())
                 .addValue("reference",       req.reference())
                 .addValue("depositPercent",  depositPct)
+                .addValue("typedTotal",      typed)
                 .addValue("subtotal",        subtotal)
                 .addValue("depositAmount",   deposit)
                 .addValue("vatAmount",       vat)
@@ -821,7 +858,8 @@ public class DepositNoticeRepository {
             (Long) rs.getObject("addressee_customer_id"),
             rs.getString("cancel_reason"),
             rs.getObject("cancelled_at", OffsetDateTime.class),
-            rs.getString("cancelled_by_name")
+            rs.getString("cancelled_by_name"),
+            rs.getBigDecimal("typed_total")
         );
     }
 
@@ -835,7 +873,7 @@ public class DepositNoticeRepository {
             doc.notes(), doc.hasPdf(), doc.hasXlsx(),
             doc.issuedByName(), doc.preparerName(), doc.preparerId(),
             doc.createdAt(), doc.updatedAt(), items, doc.customerFromQuotation(), doc.addresseeCustomerId(),
-            doc.cancelReason(), doc.cancelledAt(), doc.cancelledByName()
+            doc.cancelReason(), doc.cancelledAt(), doc.cancelledByName(), doc.typedTotal()
         );
     }
 }

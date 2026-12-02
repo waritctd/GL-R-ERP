@@ -25,8 +25,21 @@ public record DepositNoticeDraftRequest(
     // เรียน choice (feedback #74), see IssueNames.Choice; both null keeps what is stored. Update only: create starts from
     // the quotation's customer.
     Long addresseeCustomerId,
-    Boolean addresseeReset
+    Boolean addresseeReset,
+    // feedback #88: the VAT-inclusive deposit the rep typed (typed mode). null with depositPercent set = percent mode;
+    // both null keeps what is stored.
+    BigDecimal depositTotal
 ) {
+    /** Without a typed total (percent mode / keep). */
+    public DepositNoticeDraftRequest(String customerName, String customerTaxId, String customerAddress,
+                                     String projectName, String reference, BigDecimal depositPercent,
+                                     List<String> notes, List<DepositNoticeItemRequest> items,
+                                     OffsetDateTime expectedUpdatedAt, Long preparerId, Long addresseeCustomerId,
+                                     Boolean addresseeReset) {
+        this(customerName, customerTaxId, customerAddress, projectName, reference, depositPercent, notes, items,
+            expectedUpdatedAt, preparerId, addresseeCustomerId, addresseeReset, null);
+    }
+
     /** Keeps the stored เรียน. */
     public DepositNoticeDraftRequest(String customerName, String customerTaxId, String customerAddress,
                                      String projectName, String reference, BigDecimal depositPercent,
