@@ -347,7 +347,7 @@ export function DealPaymentSection({
       {isPhone ? (
         // M09: the three figures as one summary card.
         <div data-testid="money-kpis" className="flex flex-col gap-2.5 rounded-md border border-border bg-surface px-4 py-3.5">
-          <div className="flex items-baseline justify-between gap-3 text-phone-md"><span className="text-text-muted">มูลค่างาน</span><b className="tabular-nums">{formatMoney(payable)}</b></div>
+          <div className="flex items-baseline justify-between gap-3 text-phone-md"><span className="text-text-muted">มูลค่ารวม VAT</span><b className="tabular-nums">{formatMoney(payable)}</b></div>
           <div className="flex items-baseline justify-between gap-3 text-phone-md"><span className="text-text-muted">รับแล้ว</span><b className="tabular-nums text-success-dark">{formatMoney(paidAmount)}</b></div>
           <div
             role="progressbar" aria-label={`ชำระแล้ว ${percentPaid}%`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentPaid}
@@ -355,7 +355,7 @@ export function DealPaymentSection({
           >
             <div className="h-full rounded-full bg-success" style={{ width: `${percentPaid}%` }} />
           </div>
-          <div className="flex items-baseline justify-between gap-3 text-phone-md"><span className="text-text-muted">ค้างรับ</span><b className={`text-xl tabular-nums ${outstanding > 0 ? 'text-danger' : 'text-text'}`}>{formatMoney(outstanding)}</b></div>
+          <div className="flex items-baseline justify-between gap-3 text-phone-md"><span className="text-text-muted">ค้างรับ</span><b className="text-xl tabular-nums">{formatMoney(outstanding)}</b></div>
         </div>
       ) : (
       <div data-testid="money-kpis" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -376,7 +376,7 @@ export function DealPaymentSection({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
         <section data-testid="money-received" className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="m-0 text-md font-extrabold text-text">รับแล้ว</h3>
+            <h3 className="m-0 text-md font-extrabold text-text">{isPhone ? 'รายการรับเงิน' : 'รับแล้ว'}</h3>
             <span className="text-2xs text-text-muted">รับเงินและความเคลื่อนไหวการชำระ ล่าสุดก่อน</span>
           </div>
           {paymentsLoading ? (

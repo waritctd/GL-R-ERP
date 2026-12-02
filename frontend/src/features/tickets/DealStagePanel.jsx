@@ -510,7 +510,8 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
         {showSteps && !isPhone ? <div className="border-t border-border pt-4">{stepsBody}</div> : null}
         {showSteps && isPhone ? (
           // M30: the whole route as one numbered list, each step with where the deal stands on it.
-          <Modal title="ขั้นตอนของงาน" closeLabel="ปิด" onClose={() => setShowSteps(false)}>
+          <Modal title="ขั้นตอนของงาน" closeLabel="ปิด" onClose={() => setShowSteps(false)}
+            footer={<Button type="button" variant="primary" className="w-full" onClick={() => setShowSteps(false)}>กลับไปที่งาน</Button>}>
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
                 <p className="m-0 text-md text-text-muted"><b className="text-text">{summary.title || summary.customerName}</b>{` · ${summary.code}`}</p>
@@ -532,7 +533,10 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
                   return (
                     <li key={stage.code} data-state={state} className="flex items-center gap-3 border-t border-border-subtle px-4 py-3.5 first:border-t-0">
                       <span className={`grid h-7 w-7 flex-none place-items-center rounded-full text-md font-bold ${state === 'done' ? 'bg-success text-surface' : state === 'now' ? 'bg-info text-surface' : 'bg-surface-subtle text-text-muted'}`}>{stage.no}</span>
-                      <b className={`min-w-0 flex-1 text-lg ${state === 'todo' || state === 'next' ? 'font-semibold text-text-muted' : ''}`}>{dealStageLabel(stage.code, summary.entryChannel).label}</b>
+                      <span className="min-w-0 flex-1">
+                        <b className={`block text-lg ${state === 'todo' || state === 'next' ? 'font-semibold text-text-muted' : ''}`}>{dealStageLabel(stage.code, summary.entryChannel).label}</b>
+                        {state === 'now' && AUTO_STAGE_HINT[stage.code] ? <small className="block text-sm text-text-secondary">{AUTO_STAGE_HINT[stage.code]}</small> : null}
+                      </span>
                       <StatusBadge tone={pill[0]}>{pill[1]}</StatusBadge>
                     </li>
                   );

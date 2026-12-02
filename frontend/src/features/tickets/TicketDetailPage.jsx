@@ -20,6 +20,7 @@ import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneFold } from './PhoneFold.jsx';
 import { Skeleton, SkeletonText } from '../../components/common/Skeleton.jsx';
 import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
 import {
@@ -490,6 +491,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const parties = canViewDealTracking ? (partiesQuery.data ?? []) : [];
   const [bidOutcomeOpen, setBidOutcomeOpen] = useState(false);
   const [addOnOpen, setAddOnOpen] = useState(false);
+  // Phone ส่งของ (M10/M17): the older import/delivery panel folds under the round cards.
+  const [shipDetailsOpen, setShipDetailsOpen] = useState(false);
   // The project's orders (root + add-ons): the overview box, the order chips on เงิน / ส่งของ / ไฟล์ and the quotation
   // tab's per-order lists. Same audience as the whole-deal read (sales, sales_manager, ceo).
   const ordersQuery = useProjectOrders(ticketId, canViewDealTracking && !!ticket);
@@ -1490,7 +1493,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           // บันทึกส่งมอบ opens the record sheet itself (the round's, or the no-invoice one): the delivery panel has no button of its own.
           actionKey === 'record_delivery' || actionKey === 'recordDelivery'
             ? setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('record', 'next'); return next; })
-            : scrollToSection(jumpId)))}>
+            : (jumpId === 'deal-fulfilment-panel' && setShipDetailsOpen(true), scrollToSection(jumpId))))}>
           {workStateAction.label}
           <Icon name="chevronRight" size={14} />
         </Button>
@@ -1845,11 +1848,15 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       ) : null}
       {/* Legacy ticket-native quotation rows (DealLegacyQuotations.jsx); null when there are none. */}
       {sections.quotation ? (
-        <DealLegacyQuotations
-          quotationGroups={quotationGroups}
-          downloadingQuotationKey={downloadingQuotationKey}
-          handleDownloadQuotation={handleDownloadQuotation}
-        />
+        quotationGroups.length > 0 ? (
+          <PhoneFold title="ใบเสนอราคา (เอกสารเดิม)" testId="legacy-quotations-fold">
+            <DealLegacyQuotations
+              quotationGroups={quotationGroups}
+              downloadingQuotationKey={downloadingQuotationKey}
+              handleDownloadQuotation={handleDownloadQuotation}
+            />
+          </PhoneFold>
+        ) : null
       ) : null}
     </>
   );
@@ -2218,10 +2225,10 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 warehouseUserId={role === 'warehouse' ? user.id : null}
                 canRecordNoInvoice={actionNames.has('RECORD_PARTIAL_DELIVERY')}
                 showToast={showToast}
-                onCreateIr={() => fulfilmentPanelRef.current?.createIrDrafts()}
+                onCreateIr={() => { setShipDetailsOpen(true); return fulfilmentPanelRef.current?.createIrDrafts(); }}
               /></div> : null}
               {sections.delivery ? (
-                <div className="mobile:order-3"><DealFulfilmentPanel
+                <div className="mobile:order-3"><PhoneFold title="การนำเข้าและการส่งมอบ (รายละเอียด)" open={shipDetailsOpen} onToggle={setShipDetailsOpen} testId="ship-details-fold"><DealFulfilmentPanel
                   ref={fulfilmentPanelRef}
                   ticketId={ticketId}
                   prePortal={deliveryRoundsQuery.data?.order?.prePortal === true}
@@ -2232,7 +2239,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                   procurementSource={procurementSource}
                   onChooseProcurementSource={() => setProcurementDialogOpen(true)}
                   showToast={showToast}
-                /></div>
+                /></PhoneFold></div>
               ) : null}
             </div>
           )}
