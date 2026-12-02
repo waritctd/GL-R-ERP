@@ -354,4 +354,11 @@ public final class PricingRequestRequests {
                 null, null, null, null, null, null, null, null, items);
         }
     }
+
+    /** Import/CEO line correction: existing lines only, each carrying its id and the full editable item. */
+    public record UpdatePricingRequestItemsRequest(
+        @NotEmpty @Valid List<ItemEdit> items
+    ) {
+        public record ItemEdit(@NotNull Long pricingRequestItemId, @NotNull @Valid PricingRequestItemRequest item) {}
+    }
 }

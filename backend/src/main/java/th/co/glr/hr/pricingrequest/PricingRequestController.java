@@ -27,6 +27,7 @@ import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.pricingrequest.PricingRequestDtos.PricingRequestAttachmentDto;
 import th.co.glr.hr.pricingrequest.PricingRequestDtos.PricingRequestSummaryDto;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.CancelPricingRequestRequest;
+import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestItemsRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.CreatePricingRequestRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.CustomerChangeRevisionRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.SetItemFactoryRequest;
@@ -115,6 +116,17 @@ public class PricingRequestController {
     ) {
         UserPrincipal user = sessions.requireUser(session);
         return new PricingRequestDetailResponse(pricingRequests.setItemFactory(id, itemId, request, user));
+    }
+
+    /** Import / CEO corrects existing lines in place — see PricingRequestService#editItems. */
+    @PutMapping("/pricing-requests/{id}/items")
+    PricingRequestDetailResponse editItems(
+        @PathVariable long id,
+        @Valid @RequestBody UpdatePricingRequestItemsRequest request,
+        HttpSession session
+    ) {
+        UserPrincipal user = sessions.requireUser(session);
+        return new PricingRequestDetailResponse(pricingRequests.editItems(id, request, user));
     }
 
     @PostMapping("/pricing-requests/{id}/cancel")

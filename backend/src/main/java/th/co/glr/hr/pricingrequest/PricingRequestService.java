@@ -37,6 +37,7 @@ import th.co.glr.hr.pricingrequest.PricingRequestRequests.CreatePricingRequestRe
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.CustomerChangeRevisionRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.PricingRequestItemRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.SetItemFactoryRequest;
+import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestItemsRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestAttachmentRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestRequest;
 import th.co.glr.hr.ticket.DealLifecycle;
@@ -531,6 +532,123 @@ public class PricingRequestService {
             PricingRequestEventKind.PRICING_REQUEST_ITEM_FACTORY_SET, summary.status(), summary.status(),
             "ระบุโรงงาน '" + factory + "' ให้รายการ " + item.displayName(), null);
         return detail(id);
+    }
+
+    /**
+     * Import / CEO corrects the typed specs of EXISTING lines after submission. UPDATE in place (ids stay, so factory
+     * quotes, costings and decisions keep pointing at the line); no add/remove; nothing downstream is reset. Same
+     * validation and derived quantities as the draft path. Source/product/variant/stock source are kept from the row.
+     */
+    @Transactional
+    public PricingRequestDetailDto editItems(long id, UpdatePricingRequestItemsRequest request, UserPrincipal actor) {
+        if (!"import".equals(actor.role()) && !"ceo".equals(actor.role())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        PricingRequestSummaryDto summary = requireViewable(id, actor);
+        if (!FACTORY_ROUTING_STATUSES.contains(summary.status())) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "แก้ไขรายการสินค้าได้เฉพาะคำขอราคาที่อยู่ระหว่างการดำเนินการของฝ่ายนำเข้าเท่านั้น (สถานะปัจจุบัน: '"
+                    + summary.status() + "')");
+        }
+        requireActive(requireTicket(summary.ticketId()));
+        Map<Long, PricingRequestItemDto> existing = new java.util.HashMap<>();
+        requests.findItems(id).forEach(i -> existing.put(i.id(), i));
+        Set<Long> seen = new HashSet<>();
+        List<PricingRequestItemRequest> raw = new ArrayList<>();
+        for (var edit : request.items()) {
+            PricingRequestItemDto old = existing.get(edit.pricingRequestItemId());
+            if (old == null) {
+                throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "ไม่พบรายการสินค้า " + edit.pricingRequestItemId() + " ในคำขอราคานี้");
+            }
+            if (!seen.add(old.id())) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "มีรายการสินค้าซ้ำกัน");
+            }
+            raw.add(withPersistedIdentity(edit.item(), old));
+        }
+        validateItems(raw);
+        List<PricingRequestItemRequest> resolved = resolveItems(raw);
+        List<String> changes = new ArrayList<>();
+        for (int i = 0; i < resolved.size(); i++) {
+            PricingRequestItemDto old = existing.get(request.items().get(i).pricingRequestItemId());
+            List<String> fields = changedFields(old, resolved.get(i));
+            if (fields.isEmpty()) {
+                continue;
+            }
+            if (!requests.updateItemInPlace(id, old.id(), resolved.get(i))) {
+                throw new ApiException(HttpStatus.CONFLICT, "คำขอราคาถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+            }
+            changes.add(old.displayName() + " (" + String.join(", ", fields) + ")");
+        }
+        if (!changes.isEmpty()) {
+            if (!requests.touchWhileIn(id, FACTORY_ROUTING_STATUSES)) {
+                throw new ApiException(HttpStatus.CONFLICT, "คำขอราคาถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+            }
+            requests.addEvent(id, summary.ticketId(), actor.id(), actor.name(),
+                PricingRequestEventKind.PRICING_REQUEST_ITEMS_EDITED, summary.status(), summary.status(),
+                "ฝ่ายนำเข้าแก้ไขรายการ: " + String.join(", ", changes), null);
+        }
+        return detail(id);
+    }
+
+    /** Identity and routing stay as persisted; a stock line is resolved as a stock line (its source is not editable). */
+    private static PricingRequestItemRequest withPersistedIdentity(PricingRequestItemRequest i, PricingRequestItemDto o) {
+        return new PricingRequestItemRequest(
+            o.sourceTicketItemId(), o.productId(), o.variantId(), i.brand(), i.model(),
+            i.productDescription(), i.color(), i.texture(), i.size(), i.factory(), i.requestedQty(),
+            i.requestedQtySqm(), i.requestedUnit(), i.requestedUnitBasis(), i.quantityType(),
+            i.targetDeliveryDate(), i.deliveryLocation(), i.specialRequirement(), i.productCode(),
+            i.thicknessMm(), i.sqmPerPiece(), i.quantityMode(), i.areaSqm(), i.piecesInput(),
+            i.wastageMode(), i.wastageValue(), i.piecesPerBox(), i.sqmPerBox(), i.roundToFullBox(),
+            i.originCountry(), i.leadTimeMinDays(), i.leadTimeMaxDays(), i.piecesBeforeWastage(),
+            i.piecesAfterWastage(), i.boxes(), i.originCountryOther(),
+            o.stockSource() == null ? null : STOCK_IN_THAILAND,
+            i.requestedCurrency(), i.requestedPriceUnitBasis());
+    }
+
+    private static List<String> changedFields(PricingRequestItemDto o, PricingRequestItemRequest n) {
+        List<String> out = new ArrayList<>();
+        diff(out, "ยี่ห้อ", o.brand(), n.brand());
+        diff(out, "รุ่น", o.model(), n.model());
+        diff(out, "รายละเอียด", o.productDescription(), n.productDescription());
+        diff(out, "สี", o.color(), n.color());
+        diff(out, "พื้นผิว", o.texture(), n.texture());
+        diff(out, "ขนาด", o.size(), n.size());
+        diff(out, "โรงงาน", o.factory(), n.factory());
+        diff(out, "รหัสสินค้า", o.productCode(), n.productCode());
+        diff(out, "ความหนา", o.thicknessMm(), n.thicknessMm());
+        diff(out, "ตร.ม./แผ่น", o.sqmPerPiece(), n.sqmPerPiece());
+        diff(out, "จำนวน", o.requestedQty(), n.requestedQty());
+        diff(out, "ตร.ม.", o.requestedQtySqm(), n.requestedQtySqm());
+        diff(out, "วิธีกรอกจำนวน", o.quantityMode(), n.quantityMode());
+        diff(out, "พื้นที่", o.areaSqm(), n.areaSqm());
+        diff(out, "จำนวนแผ่น", o.piecesInput(), n.piecesInput());
+        diff(out, "เผื่อ", o.wastageMode() + "/" + o.wastageValue(), n.wastageMode() + "/" + n.wastageValue());
+        diff(out, "แผ่น/กล่อง", o.piecesPerBox(), n.piecesPerBox());
+        diff(out, "ตร.ม./กล่อง", o.sqmPerBox(), n.sqmPerBox());
+        diff(out, "ปัดเต็มกล่อง", o.roundToFullBox(), n.roundToFullBox() == null || n.roundToFullBox());
+        diff(out, "ประเภทจำนวน", o.quantityType(), n.quantityType());
+        diff(out, "วันที่ต้องการ", o.targetDeliveryDate(), n.targetDeliveryDate());
+        diff(out, "สถานที่ส่ง", o.deliveryLocation(), n.deliveryLocation());
+        diff(out, "ข้อกำหนดพิเศษ", o.specialRequirement(), n.specialRequirement());
+        diff(out, "ประเทศต้นทาง", o.originCountry(), n.originCountry());
+        diff(out, "ประเทศต้นทาง (ระบุ)", o.originCountryOther(), n.originCountryOther());
+        diff(out, "ระยะเวลานำเข้า", o.leadTimeMinDays() + "-" + o.leadTimeMaxDays(),
+            n.leadTimeMinDays() + "-" + n.leadTimeMaxDays());
+        diff(out, "สกุลเงิน", o.requestedCurrency(), n.requestedCurrency());
+        diff(out, "หน่วยราคา", o.requestedPriceUnitBasis(), n.requestedPriceUnitBasis());
+        return out;
+    }
+
+    private static void diff(List<String> out, String label, Object a, Object b) {
+        if (a instanceof BigDecimal x && b instanceof BigDecimal y ? x.compareTo(y) != 0
+                : !java.util.Objects.equals(blankToNull(a), blankToNull(b))) {
+            out.add(label);
+        }
+    }
+
+    private static Object blankToNull(Object v) {
+        return v instanceof String s && s.isBlank() ? null : v;
     }
 
     /** Once the customer's order is confirmed (payment track started) no new pricing round may start on the deal. */

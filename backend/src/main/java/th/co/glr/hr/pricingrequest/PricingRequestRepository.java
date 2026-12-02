@@ -208,6 +208,67 @@ public class PricingRequestRepository {
             """, batch);
     }
 
+    /** Import/CEO line correction: UPDATE one line in place so its id (and every FK into it) survives. Identity and
+     * routing columns (source/product/variant, stock_source, sort_order, catalog snapshot) are left as they are.
+     * Returns false when the line is not on this request. */
+    public boolean updateItemInPlace(long pricingRequestId, long itemId, PricingRequestItemRequest item) {
+        return jdbc.update("""
+            UPDATE sales.pricing_request_item
+               SET brand = :brand, model = :model, product_description = :productDescription,
+                   color = :color, texture = :texture, size = :size, factory = :factory,
+                   requested_qty = :requestedQty, requested_qty_sqm = :requestedQtySqm,
+                   requested_unit = :requestedUnit, requested_unit_basis = :requestedUnitBasis,
+                   quantity_type = :quantityType, target_delivery_date = :targetDeliveryDate,
+                   delivery_location = :deliveryLocation, special_requirement = :specialRequirement,
+                   product_code = :productCode, thickness_mm = :thicknessMm, sqm_per_piece = :sqmPerPiece,
+                   quantity_mode = :quantityMode, area_sqm = :areaSqm, pieces_input = :piecesInput,
+                   wastage_mode = :wastageMode, wastage_value = :wastageValue,
+                   pieces_per_box = :piecesPerBox, sqm_per_box = :sqmPerBox,
+                   pieces_before_wastage = :piecesBeforeWastage, pieces_after_wastage = :piecesAfterWastage,
+                   boxes = :boxes, round_to_full_box = :roundToFullBox, origin_country = :originCountry,
+                   lead_time_min_days = :leadTimeMinDays, lead_time_max_days = :leadTimeMaxDays,
+                   origin_country_other = :originCountryOther,
+                   requested_currency = :requestedCurrency, requested_price_unit_basis = :requestedPriceUnitBasis
+             WHERE pricing_request_item_id = :itemId AND pricing_request_id = :id
+            """,
+            new MapSqlParameterSource()
+                .addValue("id", pricingRequestId).addValue("itemId", itemId)
+                .addValue("brand", item.brand()).addValue("model", item.model())
+                .addValue("productDescription", item.productDescription())
+                .addValue("color", item.color()).addValue("texture", item.texture())
+                .addValue("size", item.size()).addValue("factory", item.factory())
+                .addValue("requestedQty", item.requestedQty()).addValue("requestedQtySqm", item.requestedQtySqm())
+                .addValue("requestedUnit", item.requestedUnit())
+                .addValue("requestedUnitBasis", item.requestedUnitBasis())
+                .addValue("quantityType", item.quantityType())
+                .addValue("targetDeliveryDate", item.targetDeliveryDate())
+                .addValue("deliveryLocation", item.deliveryLocation())
+                .addValue("specialRequirement", item.specialRequirement())
+                .addValue("productCode", item.productCode()).addValue("thicknessMm", item.thicknessMm())
+                .addValue("sqmPerPiece", item.sqmPerPiece()).addValue("quantityMode", item.quantityMode())
+                .addValue("areaSqm", item.areaSqm()).addValue("piecesInput", item.piecesInput())
+                .addValue("wastageMode", item.wastageMode()).addValue("wastageValue", item.wastageValue())
+                .addValue("piecesPerBox", item.piecesPerBox()).addValue("sqmPerBox", item.sqmPerBox())
+                .addValue("piecesBeforeWastage", item.piecesBeforeWastage())
+                .addValue("piecesAfterWastage", item.piecesAfterWastage())
+                .addValue("boxes", item.boxes())
+                .addValue("roundToFullBox", item.roundToFullBox() == null || item.roundToFullBox())
+                .addValue("originCountry", item.originCountry())
+                .addValue("leadTimeMinDays", item.leadTimeMinDays())
+                .addValue("leadTimeMaxDays", item.leadTimeMaxDays())
+                .addValue("originCountryOther", item.originCountryOther())
+                .addValue("requestedCurrency", item.requestedCurrency())
+                .addValue("requestedPriceUnitBasis", item.requestedPriceUnitBasis())) == 1;
+    }
+
+    /** Bumps updated_at only while the request is still in one of {@code statuses}; 0 rows = someone moved it. */
+    public boolean touchWhileIn(long id, java.util.Collection<String> statuses) {
+        return jdbc.update("""
+            UPDATE sales.pricing_request SET updated_at = now()
+             WHERE pricing_request_id = :id AND status IN (:statuses)
+            """, new MapSqlParameterSource().addValue("id", id).addValue("statuses", statuses)) == 1;
+    }
+
     /** Compare-and-set status transition. Returns the rowcount (0 or 1); the caller (service) must throw a 409 when
      * it returns 0 rather than following up with a SELECT to build a nicer error message — that would reintroduce
      * the race this WHERE status = :expected clause exists to close. */

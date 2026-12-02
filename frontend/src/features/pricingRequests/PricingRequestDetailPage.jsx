@@ -936,6 +936,8 @@ export function PricingRequestDetailPage({ user, showToast }) {
   // The customer-change revision UI reuses PricingRequestCreateModal in mode="revision" (seeded
   // from the current request, full item editing).
   const [revisionModalOpen, setRevisionModalOpen] = useState(false);
+  // Import/CEO correcting the specs of existing lines (mode="lines" of the create modal).
+  const [linesModalOpen, setLinesModalOpen] = useState(false);
   // Which factory group's "ร่างอีเมล" modal is open, by factory-quote id (not the quote object),
   // looked up fresh against `factoryQuotes` on every render so it never shows a stale snapshot.
   const [emailModalQuoteId, setEmailModalQuoteId] = useState(null);
@@ -1801,6 +1803,8 @@ export function PricingRequestDetailPage({ user, showToast }) {
   // Import owns this field, and only while the request is in its hands. NOT an authorization decision —
   // PricingRequestService#setItemFactory is — just whether to offer an input that would otherwise be refused.
   const canSetItemFactory = isImport(user) && FACTORY_ROUTING_STATUSES.includes(summary?.status);
+  // Offer-only gate; PricingRequestService#editItems is the authority.
+  const canEditLines = (isImport(user) || isCeo(user)) && FACTORY_ROUTING_STATUSES.includes(summary?.status);
   // Whether FactoryQuoteService.send (and updateDraft, guarded by the same DRAFT_STATUSES) would
   // still accept an action against this request: whether the request itself, not any one quote,
   // sits inside FACTORY_ROUTING_STATUSES (mirrors FactoryQuoteService.DRAFT_STATUSES). Hoisted
@@ -3409,6 +3413,13 @@ export function PricingRequestDetailPage({ user, showToast }) {
       </div>
 
       <div className={cn('contents desktop:grid desktop:min-w-0 desktop:grid-cols-2 desktop:items-start desktop:gap-[18px] desktop:*:col-span-2 desktop:*:min-w-0', !ceoNewForm && 'desktop:col-start-1 desktop:row-start-1')}>
+      {canEditLines ? (
+        <div>
+          <Button type="button" variant="secondary" className="mobile:min-h-[44px]" onClick={() => setLinesModalOpen(true)}>
+            <Icon name="pencil" size={14} /> แก้ไขรายการสินค้า
+          </Button>
+        </div>
+      ) : null}
       {importModel ? <ImportPricingWorkspace model={importModel} /> : null}
       {importModel ? null : ceoNewForm ? <CeoPricingWorkspace model={ceoModel} /> : (
       <Panel
@@ -4343,6 +4354,21 @@ export function PricingRequestDetailPage({ user, showToast }) {
             { decision: priceOverrideItem.decision, item: priceOverrideItem.item, ...payload },
             { onSuccess: () => setPriceOverrideItem(null) },
           )}
+        />
+      ) : null}
+
+      {linesModalOpen ? (
+        <PricingRequestCreateModal
+          mode="lines"
+          initialValue={request}
+          showToast={showToast}
+          onClose={() => setLinesModalOpen(false)}
+          onCreated={() => {
+            setLinesModalOpen(false);
+            invalidate();
+            showToast?.('success', 'บันทึกการแก้ไขรายการแล้ว');
+          }}
+          updateFn={(id, payload) => api.pricingRequests.editItems(id, payload)}
         />
       ) : null}
 

@@ -1431,6 +1431,11 @@ export const api = {
     // factoryId does not resolve (PricingRequestService#setItemFactory).
     setItemFactory: (id, itemId, payload) =>
       apiRequest(API_ROUTES.pricingRequests.itemFactory(id, itemId), { method: 'PUT', body: payload }),
+    // Import/CEO only, IMPORT_REVIEWING / AWAITING_FACTORY_RESPONSE only. `payload` is
+    // { items: [{ pricingRequestItemId, item: <PricingRequestItemRequest> }] }: existing lines are updated in place,
+    // none added or removed (PricingRequestService#editItems).
+    editItems: (id, payload) =>
+      apiRequest(API_ROUTES.pricingRequests.items(id), { method: 'PUT', body: payload }),
     generateFactoryEmailDrafts: (id) => apiRequest(API_ROUTES.pricingRequests.factoryEmailDrafts(id), { method: 'POST' }),
     listFactoryQuotes: (id) => apiRequest(API_ROUTES.pricingRequests.factoryQuotes(id)),
     getFactoryQuote: (id) => apiRequest(API_ROUTES.pricingRequests.factoryQuote(id)),
