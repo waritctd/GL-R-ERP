@@ -136,7 +136,7 @@ export function PlanRoundSheet({ waiting, round, onClose, onDone, showToast }) {
             })}
           </div>
         ) : null}
-        <p className="m-0 rounded-md bg-surface-subtle px-3 py-2 text-xs text-text-muted">ใส่จำนวนน้อยกว่าที่สั่ง = แบ่งล็อต ส่วนที่เหลือกลับไปอยู่ที่ รอจัดรอบ</p>
+        <p className="m-0 rounded-md bg-info-bg px-3 py-2 text-xs text-text-secondary">ใส่จำนวนน้อยกว่าที่สั่ง = แบ่งล็อต ส่วนที่เหลือกลับไปอยู่ที่ รอจัดรอบ</p>
       </div>
     </Modal>
   );

@@ -40,7 +40,7 @@ export function RadioCards({ label, options, value, onChange, columns = 2 }) {
       <div
         role="radiogroup"
         aria-labelledby={labelId}
-        className={`grid gap-2 ${columns === 2 ? 'sm:grid-cols-2' : ''}`}
+        className={`grid gap-2 ${columns === 3 ? 'sm:grid-cols-3' : columns === 2 ? 'sm:grid-cols-2' : ''}`}
       >
         {options.map((option) => {
           const selected = option.value === value;

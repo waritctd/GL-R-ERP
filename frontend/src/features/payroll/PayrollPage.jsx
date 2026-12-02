@@ -2234,7 +2234,7 @@ export function PayrollPage({ user, showToast }) {
               <Group>
               <Section
                 title="ประวัติการยื่นแบบ ล.ย.01"
-                subtitle="อาจไม่ตรงกับค่าลดหย่อนรวมด้านบน ซึ่งคำนวณจากข้อมูลที่ใช้จริงในระบบเงินเดือน"
+                subtitle="อาจไม่ตรงกับค่าลดหย่อนรวมด้านบน"
                 defaultOpen={false}
               >
                 <TaxAllowanceDrilldown

@@ -1,4 +1,4 @@
-import { Children, Fragment, isValidElement, useRef } from 'react';
+import { Children, cloneElement, Fragment, isValidElement, useRef } from 'react';
 import { Icon } from './Icon.jsx';
 import { useDialogFocus } from '../../hooks/useDialogFocus.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
@@ -16,12 +16,15 @@ const SIZE_CLASSNAMES = {
 // grab handle, ยกเลิก / title header, sticky full-width footer. Wider screens keep the centred
 // dialog unchanged. `closeLabel` names the sheet's dismiss link (ปิด for a read-only sheet, M86).
 // The sheet header already carries ยกเลิก, so a footer button whose only job is closing (onClick === onClose) is
-// dropped on the sheet, as the boards draw one cancel. Looks one fragment level deep, where footers group buttons.
+// dropped on the sheet, as the boards draw one cancel. Looks one level into a fragment or a
+// wrapping div, where footers group buttons.
 function withoutCloseButtons(footer, onClose) {
   const keep = (node) => !(isValidElement(node) && node.props.onClick === onClose);
   return Children.toArray(footer).flatMap((node) => (
     isValidElement(node) && node.type === Fragment ? Children.toArray(node.props.children) : [node]
-  )).filter(keep);
+  )).filter(keep).map((node) => (
+    isValidElement(node) && node.type === 'div' ? cloneElement(node, undefined, Children.toArray(node.props.children).filter(keep)) : node
+  ));
 }
 
 function SheetPanel({ title, subtitle, children, footer, onClose, closeLabel }) {

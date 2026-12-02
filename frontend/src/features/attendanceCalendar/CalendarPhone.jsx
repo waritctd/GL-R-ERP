@@ -112,7 +112,7 @@ export function HolidaysPhone({
             />
           ))}
         </PhoneCard>
-        <p className="m-0 px-1 text-sm text-text-muted">แตะวันหยุดเพื่อ แก้ไข หรือ ลบ (ลบแล้วมีผลต่อการนับวันทำงานและการลา ระบบจะถามยืนยันก่อน)</p>
+        <p className="m-0 px-1 text-sm text-text-muted">ปุ่ม ⋯ ของแต่ละวัน: แก้ไข หรือ ลบวันหยุด (ลบแล้วมีผลต่อการนับวันทำงานและการลา ระบบจะถามยืนยันก่อน)</p>
       </PhoneSection>
       <PhoneActionBar>
         <Button type="button" className={PHONE_BTN} onClick={onCreate}><Icon name="plus" size={18} />เพิ่มวันหยุด</Button>

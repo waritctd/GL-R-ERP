@@ -20,12 +20,12 @@ export const LEAVE_STATUS_CHIPS = STATUS_CHIPS;
 const QUOTA_ORDER = ['VACATION', 'PERSONAL', 'SICK'];
 
 /** The pills of a request row: its status, and the unpaid-days flag when some days carry no pay. */
-export function LeavePills({ request }) {
+export function LeavePills({ request, inline = false }) {
   const status = leaveStatusLabel(request.status);
   const unpaid = Number(request.unpaidDays || 0) > 0;
   const label = request.status === 'AUTO_REJECTED' ? 'โควตาไม่พอ' : status.label;
   return (
-    <span className="flex flex-none flex-col items-end gap-1">
+    <span className={inline ? 'mt-1 flex flex-wrap gap-1' : 'flex flex-none flex-col items-end gap-1'}>
       <PhonePill tone={PILL_TONE[status.tone]}>{label}</PhonePill>
       {unpaid ? <PhonePill tone="warn">ไม่รับค่าจ้าง {formatDays(request.unpaidDays)}</PhonePill> : null}
     </span>
@@ -33,7 +33,7 @@ export function LeavePills({ request }) {
 }
 
 /** One leave request as a tappable row: dates, type and days, reason, who it waits on. */
-export function LeaveRequestRow({ request, onOpen, extra, withEmployee = false }) {
+export function LeaveRequestRow({ request, onOpen, extra, withEmployee = false, review = false }) {
   const waiting = request.status === 'SUBMITTED' ? pendingApproverText(request.pendingApproverRole, request.pendingApproverName) : null;
   const rejection = request.status === 'AUTO_REJECTED' && request.systemNote;
   return (
@@ -48,8 +48,11 @@ export function LeaveRequestRow({ request, onOpen, extra, withEmployee = false }
         rejection ? <span key="auto" className="font-bold text-danger-dark">{request.systemNote}</span> : null,
         request.reviewerNote && ['REJECTED'].includes(request.status) ? `หมายเหตุผู้พิจารณา: ${request.reviewerNote}` : null,
         extra,
+        // H07: the review queue puts the pills under the text and a chevron on the right.
+        review ? <LeavePills key="pills" request={request} inline /> : null,
       ]}
-      trailing={<LeavePills request={request} />}
+      trailing={review ? null : <LeavePills request={request} />}
+      chevron={review}
     />
   );
 }
@@ -231,7 +234,7 @@ export function ReviewQueuePhone({ rows, cancelOnly, totals, onOpen, onCancel, s
       {rows.length > 0 ? (
         <PhoneSection title="คำขอลา" meta="เริ่มก่อน อยู่บน">
           <PhoneCard>
-            {rows.map((request) => <LeaveRequestRow key={request.id} request={request} withEmployee onOpen={() => onOpen(request.id)} />)}
+            {rows.map((request) => <LeaveRequestRow key={request.id} request={request} withEmployee review onOpen={() => onOpen(request.id)} />)}
           </PhoneCard>
         </PhoneSection>
       ) : null}
@@ -243,7 +246,7 @@ export function ReviewQueuePhone({ rows, cancelOnly, totals, onOpen, onCancel, s
                 key={request.id}
                 align="start"
                 title={formatCompactDateRange(request.startDate, request.endDate)}
-                lines={[`${request.employeeName || request.employeeCode} · ${request.leaveTypeNameTh || request.leaveTypeCode} · ${formatDays(request.totalDays)}`, <LeavePills key="p" request={request} />]}
+                lines={[`${request.employeeName || request.employeeCode} · ${request.leaveTypeNameTh || request.leaveTypeCode} · ${formatDays(request.totalDays)}`, <LeavePills key="p" request={request} inline />]}
                 trailing={<Button type="button" variant="text" className="min-h-11" disabled={savingId === request.id} onClick={() => onCancel(request.id)}>ยกเลิกคำขอ</Button>}
               />
             ))}

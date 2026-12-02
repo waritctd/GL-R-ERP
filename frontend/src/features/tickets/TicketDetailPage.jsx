@@ -1752,9 +1752,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     },
     can.revise && { key: 'revise', label: 'ขอแก้ไข', icon: 'pencil', onSelect: handleOpenRevise },
     // M51: on a phone the quiet links join the sheet, behind the SAME gates and opening the same dialogs.
-    isPhone && canHoldDeal && { key: 'hold', label: 'พักงาน', icon: 'clock', disabled: actionLoading, onSelect: handleOpenHold },
-    isPhone && canLostDeal && { key: 'lose', label: 'ปิดงาน (เสียงาน)', icon: 'close', tone: 'danger', disabled: actionLoading, onSelect: handleOpenMarkLost },
-    isPhone && can.cancel && { key: 'cancel', label: 'ยกเลิกงาน', icon: 'close', tone: 'danger', disabled: actionLoading, onSelect: () => setConfirm({ kind: 'cancelTicket' }) },
+    isPhone && canHoldDeal && { key: 'hold', label: 'พักงาน', icon: 'bookmark', disabled: actionLoading, onSelect: handleOpenHold },
+    isPhone && canLostDeal && { key: 'lose', label: 'ปิดงาน (เสียงาน)', icon: 'circleX', tone: 'danger', disabled: actionLoading, onSelect: handleOpenMarkLost },
+    isPhone && can.cancel && { key: 'cancel', label: 'ยกเลิกงาน', icon: 'trash', tone: 'danger', disabled: actionLoading, onSelect: () => setConfirm({ kind: 'cancelTicket' }) },
   ].filter(Boolean);
 
   async function handleUploadAttachment(e) {

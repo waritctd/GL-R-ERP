@@ -104,11 +104,11 @@ export function WeekCounts({ reps, orders, weekStart, weekEnd }) {
     ['ปิดการขายไม่สำเร็จ', `${sum('lost')}`, 'งาน'],
     ['เข้าพบแล้ว / นัดหมาย', `${sum('visitsDone')} / ${sum('visitsPlanned')}`, '', waiting > 0 ? `รอบันทึกผล ${waiting}` : ''],
   ];
-  // A phone draws them as tiles (WR2): the number and unit large, the detail under them.
+  // Desktop draws label/value rows (WR1); a phone draws tiles (WR2): the number large, the detail under it.
   return (
-    <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-3 mobile:gap-2">
+    <dl className="m-0 grid grid-cols-1 mobile:grid-cols-2 mobile:gap-2">
       {rows.map(([label, number, unit, detail]) => (
-        <div key={label} className="grid gap-0.5 mobile:content-start mobile:rounded-md mobile:border mobile:border-solid mobile:border-border-subtle mobile:p-3">
+        <div key={label} className="flex items-baseline justify-between gap-3 border-0 border-b border-solid border-border-subtle py-2.5 last:border-b-0 mobile:grid mobile:justify-normal mobile:gap-0.5 mobile:content-start mobile:rounded-md mobile:border mobile:border-solid mobile:border-border-subtle mobile:p-3">
           <dt className="text-xs font-bold text-text-muted">{label}</dt>
           <dd className="m-0 text-sm font-bold tabular-nums">
             <span className="mobile:text-2xl">{number}{unit ? ` ${unit}` : ''}</span>
