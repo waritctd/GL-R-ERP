@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
@@ -677,8 +677,11 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
-// Phone (H21) draws the same disclosures as board rows grouped in one card; desktop wraps in nothing.
-const PHONE_GROUP = 'overflow-hidden rounded-md border border-solid border-border bg-surface';
+// Phone (H21) draws the same disclosures as board rows grouped in one card. Desktop uses a Fragment: any real
+// element would break CollapsibleSection's sibling spacing.
+function PhoneGroup({ children }) {
+  return <div className="overflow-hidden rounded-md border border-solid border-border bg-surface">{children}</div>;
+}
 
 export function PayrollPage({ user, showToast }) {
   const isMobile = useIsMobile();
@@ -1424,6 +1427,7 @@ export function PayrollPage({ user, showToast }) {
           ? 'รอบันทึกอัตโนมัติ'
           : 'บันทึกแล้ว';
   const Section = isMobile ? PayrollPhoneSection : CollapsibleSection;
+  const Group = isMobile ? PhoneGroup : Fragment;
   const SpecialSection = isMobile ? PayrollPhoneSpecial : CollapsibleSection;
   const taxAndSsoTotal = Number(period?.totalWithholdingTax || 0) + Number(period?.totalSocialSecurity || 0);
   const payrollSummaryItems = [
@@ -1890,7 +1894,7 @@ export function PayrollPage({ user, showToast }) {
                   PayrollLineDto for this purpose. */}
               {isMobile && <PhoneSection title="รายได้" meta="แตะที่ช่องเพื่อแก้ไข" />}
               {selectedLine.payType === 'D' && (
-                <div className={isMobile ? PHONE_GROUP : 'contents'}>
+                <Group>
                 <Section title="ค่าจ้างรายวัน" defaultOpen fixed>
                   <FormGrid>
                     <label htmlFor="payroll-days-worked">
@@ -1930,7 +1934,7 @@ export function PayrollPage({ user, showToast }) {
                     )}
                   </FormGrid>
                 </Section>
-                </div>
+                </Group>
               )}
 
               <SpecialSection
@@ -1961,7 +1965,7 @@ export function PayrollPage({ user, showToast }) {
                 </div>
               </SpecialSection>
 
-              <div className={isMobile ? PHONE_GROUP : 'contents'}>
+              <Group>
               <Section
                 title="ค่าอาหาร / เบี้ยเลี้ยง"
                 hint="ค่าอาหาร · เบี้ยเลี้ยงยกเว้นภาษี (ม.42) · ส่วนเกิน · ฐานเบี้ยเลี้ยง"
@@ -2053,10 +2057,10 @@ export function PayrollPage({ user, showToast }) {
                 </FormGrid>
               </Section>
 
-              </div>
+              </Group>
 
               {isMobile && <PhoneSection title="รายการหัก" />}
-              <div className={isMobile ? PHONE_GROUP : 'contents'}>
+              <Group>
               {isMobile && (
                 <>
                   <PhoneRow title="ประกันสังคม (SSO)" lines={[`ฐาน ปกส. ${formatMoney(selectedLine.ssoWageBase)}`]} trailing={<b className="text-md tabular-nums">{formatMoney(selectedLine.socialSecurity)}</b>} />
@@ -2185,7 +2189,7 @@ export function PayrollPage({ user, showToast }) {
                   </label>
                 </FormGrid>
               </Section>
-              </div>
+              </Group>
 
               {isMobile ? (
                 <PhoneSection title="รายละเอียดการคำนวณ">
@@ -2226,7 +2230,7 @@ export function PayrollPage({ user, showToast }) {
                   can disagree with (e.g. a grandfathered employee shows "no declaration" under a
                   non-zero total). The HR register it links out to ("ดูในหน้าตรวจสอบของ HR") holds the
                   full reconciliation. */}
-              <div className={isMobile ? PHONE_GROUP : 'contents'}>
+              <Group>
               <Section
                 title="ประวัติการยื่นแบบ ล.ย.01"
                 subtitle="อาจไม่ตรงกับค่าลดหย่อนรวมด้านบน ซึ่งคำนวณจากข้อมูลที่ใช้จริงในระบบเงินเดือน"
@@ -2238,7 +2242,7 @@ export function PayrollPage({ user, showToast }) {
                   taxYear={Number(month.slice(0, 4))}
                 />
               </Section>
-              </div>
+              </Group>
             </>
           ) : (
             <EmptyState icon="badgeDollar" title="เลือกพนักงาน" description="เลือกแถวเงินเดือนเพื่อดูรายละเอียดและปรับเงินพิเศษ" />
