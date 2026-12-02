@@ -7,6 +7,9 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
+import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { InfoNote } from '../tickets/dealDialogParts.jsx';
 import { bangkokTodayIso } from '../../utils/format.js';
 import { baht } from './boardFormat.js';
 import {
@@ -50,6 +53,8 @@ function Radios({ label, options, value, onChange }) {
  */
 function ExpectedPaymentDialog({ initial, dealValue, plannedOthers, title, submitting, onClose, onSubmit }) {
   const ids = useId();
+  const phone = useIsMobile();
+  const [pickedDay, setPickedDay] = useState('');
   const today = bangkokTodayIso();
   const picks = nextMondays(today, 4);
   const [kind, setKind] = useState(initial?.kind ?? 'DEPOSIT');
@@ -103,7 +108,7 @@ function ExpectedPaymentDialog({ initial, dealValue, plannedOthers, title, submi
         <div className="grid gap-2">
           <label htmlFor={`${ids}-amount`} className="text-sm font-bold text-text">จำนวนเงิน</label>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-[200px] mobile-xs:w-full">
+            <div className="relative w-[200px] mobile:w-full">
               <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-text-muted">฿</span>
               <input
                 id={`${ids}-amount`}
@@ -130,7 +135,7 @@ function ExpectedPaymentDialog({ initial, dealValue, plannedOthers, title, submi
           <legend className="mb-2 p-0 text-sm font-bold text-text">สัปดาห์ที่คาด</legend>
           <div className="flex flex-wrap items-center gap-2">
             <Radios label="สัปดาห์ที่คาด" options={weekOptions} value={week} onChange={setWeek} />
-            <label className="flex items-center gap-2 text-sm text-text-secondary">
+            {phone ? null : <label className="flex items-center gap-2 text-sm text-text-secondary">
               <span>เลือกวัน</span>
               <input
                 type="date"
@@ -138,12 +143,29 @@ function ExpectedPaymentDialog({ initial, dealValue, plannedOthers, title, submi
                 onChange={(e) => { if (e.target.value) setWeek(snapToMonday(e.target.value)); }}
                 className={`${INPUT} w-auto`}
               />
-            </label>
+            </label>}
           </div>
         </fieldset>
-        <p className="m-0 rounded-md bg-info-bg px-3 py-2 text-sm text-text">
-          ยอดนี้ไปรวมใน “เงินที่จะเข้า” ของคุณและของทีม เมื่อบัญชีอัปโหลดไฟล์ Express แล้วจับคู่ได้ จะขึ้นเป็น “รับแล้ว” เอง
-        </p>
+        {phone ? (
+          // M60: เลือกวัน is its own field on a phone, a Buddhist-era date that snaps to that week's Monday.
+          <div className="grid gap-1.5">
+            <label htmlFor={`${ids}-day`} className="text-sm font-bold text-text">
+              เลือกวัน <span className="font-normal text-text-muted">ระบบเลือกวันจันทร์ของสัปดาห์นั้นให้</span>
+            </label>
+            <ThaiDateInput
+              id={`${ids}-day`}
+              value={pickedDay}
+              onChange={(e) => { setPickedDay(e.target.value); if (e.target.value) setWeek(snapToMonday(e.target.value)); }}
+            />
+          </div>
+        ) : null}
+        {phone ? (
+          <InfoNote>ยอดนี้ไปรวมใน “เงินที่จะเข้า” ของคุณและของทีม เมื่อบัญชีอัปโหลดไฟล์ Express แล้วจับคู่ได้ จะขึ้นเป็น “รับแล้ว” เอง</InfoNote>
+        ) : (
+          <p className="m-0 rounded-md bg-info-bg px-3 py-2 text-sm text-text">
+            ยอดนี้ไปรวมใน “เงินที่จะเข้า” ของคุณและของทีม เมื่อบัญชีอัปโหลดไฟล์ Express แล้วจับคู่ได้ จะขึ้นเป็น “รับแล้ว” เอง
+          </p>
+        )}
       </div>
     </Modal>
   );

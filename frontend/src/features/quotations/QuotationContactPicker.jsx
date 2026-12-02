@@ -521,7 +521,7 @@ export const QuotationContactPicker = forwardRef(function QuotationContactPicker
           )}
         >
           <div className="grid grid-cols-2 gap-3.5 mobile:grid-cols-1">
-            <FormField label="ชื่อ" htmlFor={`${idPrefix}-new-first-name`} required>
+            <FormField label="ชื่อ" htmlFor={`${idPrefix}-new-first-name`} required phoneMarks>
               <input
                 id={`${idPrefix}-new-first-name`}
                 ref={firstNameRef}
@@ -555,9 +555,10 @@ export const QuotationContactPicker = forwardRef(function QuotationContactPicker
             </FormField>
           </div>
           {customerName ? (
-            <label className="mt-3.5 flex cursor-pointer items-center gap-2.5 text-sm font-medium text-text">
+            <label className="mt-3.5 flex cursor-pointer items-center gap-2.5 text-sm font-medium text-text mobile:min-h-12 mobile:gap-3 mobile:rounded-md mobile:border mobile:border-border-input mobile:px-3.5 mobile:text-base mobile:font-bold">
               <input
                 type="checkbox"
+                className="mobile:size-6"
                 checked={sameAsCustomer}
                 onChange={(e) => setSameAsCustomer(e.target.checked)}
               />

@@ -96,7 +96,7 @@ export function PauseDealModal({
               min={today}
               onChange={(event) => setReturnOn(event.target.value)}
               onErrorChange={(message) => setDateRefused(Boolean(message))}
-              wrapperClassName="w-44"
+              wrapperClassName="w-44 mobile:w-full"
             />
             {chips.map((chip) => (
               <button

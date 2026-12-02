@@ -4,11 +4,11 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { bangkokTodayIso } from '../../utils/format.js';
 import { dealName, dealPickGroups } from './dealPickGroups.js';
+import { Required } from './fieldMarks.jsx';
 import { FollowUpPicks } from './FollowUpPicks.jsx';
 
 const INPUT = 'w-full rounded-md border border-border-input bg-surface px-2.5 py-2 text-base font-normal text-text';
 const LABEL = 'grid gap-1.5 text-sm font-bold text-text';
-const Required = () => <span className="text-danger" aria-hidden="true">*</span>;
 
 // The server's cap on an activity's note (DealActivityRequest.note, @Size(max = 2000)) — what was sent IS that note.
 const NOTE_MAX = 2000;
@@ -48,7 +48,7 @@ export function SampleSentModal({
   return (
     <Modal
       title="ส่งตัวอย่าง"
-      subtitle={deal ? dealName(deal) : 'เลือกงาน แล้วบันทึกว่าส่งอะไรไป'}
+      subtitle={deal ? [dealName(deal), phone ? deal.code : null].filter(Boolean).join(' · ') : 'เลือกงาน แล้วบันทึกว่าส่งอะไรไป'}
       onClose={onClose}
       footer={(
         <>

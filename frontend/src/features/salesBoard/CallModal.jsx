@@ -3,6 +3,7 @@ import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { bangkokTodayIso } from '../../utils/format.js';
+import { Optional } from './fieldMarks.jsx';
 import { FollowUpPicks } from './FollowUpPicks.jsx';
 
 // The m-call dialog's four outcomes. Stored as the activity note's first line (deal_activity has no outcome
@@ -47,7 +48,9 @@ export function CallModal({ deal, submitting, onClose, onSubmit, followUpAllowed
     >
       <div className="grid gap-4">
         <fieldset className="m-0 grid gap-2 border-0 p-0">
-          <legend className="mb-2 p-0 text-sm font-bold text-text">ผลการโทร</legend>
+          <legend className="mb-2 p-0 text-sm font-bold text-text">
+            ผลการโทร{phone ? <> <em className="font-normal not-italic text-text-muted">เลือก 1 ข้อ</em></> : null}
+          </legend>
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="ผลการโทร">
             {CALL_OUTCOMES.map((label) => (
               <button
@@ -66,7 +69,7 @@ export function CallModal({ deal, submitting, onClose, onSubmit, followUpAllowed
           </div>
         </fieldset>
         <label className="grid gap-1.5 text-sm font-bold text-text">
-          <span>โน้ต <em className="font-normal not-italic text-text-muted">(ไม่บังคับ)</em></span>
+          <span>โน้ต <Optional /></span>
           <textarea
             value={note}
             onChange={(event) => setNote(event.target.value)}

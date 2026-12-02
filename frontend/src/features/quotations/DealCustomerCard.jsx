@@ -7,6 +7,7 @@ import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { dealStageLabel, entryChannelLabel } from '../../utils/format.js';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
@@ -15,6 +16,8 @@ import { DealPicker } from './DealPicker.jsx';
 import { QUOTATION_RECIPIENT_OPTIONS } from './quotationMeta.js';
 import { DESK_PICK } from './deskForm.js';
 import { recipientRouteRefusal, useStageCatalog } from '../tickets/stageCatalog.js';
+import { InfoNote } from '../tickets/dealDialogParts.jsx';
+import { PhoneMark } from '../salesBoard/fieldMarks.jsx';
 
 // The app's one pill-choice voice (ช่องทางรับงาน below, and the ดีล / ผู้รับ choices): indigo tint
 // when chosen, --radius-md, 38px desktop / 44px phone. `whitespace-nowrap` keeps a Thai label on
@@ -217,6 +220,8 @@ export function ExistingDealNotice({
 // (nothing pressed) until the rep picks one.
 const ENTRY_CHANNEL_CODES = ['DESIGNER_LED', 'OWNER_DIRECT', 'BUYER_DIRECT'];
 
+const PlainShell = ({ children }) => <div>{children}</div>;
+
 function emptyNewCustomer() {
   return { name: '', taxId: '', phone: '', address: '', ...emptyThaiAddress() };
 }
@@ -258,6 +263,7 @@ export function DealCustomerCard({
   desk = false, jobExtra = null,
 }) {
   const { customer, project, entryChannel } = value;
+  const phone = useIsMobile();
   const creating = mode === 'create';
 
   // ── ลูกค้า typeahead ──────────────────────────────────────────────────────────────────────
@@ -474,6 +480,30 @@ export function DealCustomerCard({
     }
   }
 
+  // The new-customer and new-project dialogs keep their buttons in the body on wider screens and in the sheet's footer on a
+  // phone (M55); the same two buttons either way.
+  const newCustomerFooter = (
+    <>
+      <Button variant="primary" size={phone ? 'md' : 'sm'} loading={savingCustomer} disabled={!newCustomer.name.trim() || (!foreignCustomer && !completeThaiAddress(newCustomer)) || savingCustomer} onClick={handleCreateCustomer}>
+        บันทึกลูกค้าใหม่
+      </Button>
+      <Button variant="secondary" size={phone ? 'md' : 'sm'} disabled={savingCustomer} onClick={closeNewCustomer}>
+        ยกเลิก
+      </Button>
+    </>
+  );
+  const newProjectFooter = (
+    <>
+      <Button variant="primary" size={phone ? 'md' : 'sm'} loading={savingProject} disabled={!newProjectName.trim() || savingProject} onClick={handleCreateProject}>
+        เพิ่มโครงการ
+      </Button>
+      <Button variant="secondary" size={phone ? 'md' : 'sm'} disabled={savingProject} onClick={closeNewProject}>
+        ยกเลิก
+      </Button>
+    </>
+  );
+  // M54: เปลี่ยนลูกค้า on a phone is a plain sheet body, not a titled card inside the sheet.
+  const Shell = pickOnly && phone ? PlainShell : Panel;
   const channelBlock = creating && !pickOnly && !attachingToDeal;
   const pickedChannel = !creating && selectedDeal?.entryChannel && selectedDeal.entryChannel !== 'UNSPECIFIED'
     ? entryChannelLabel(selectedDeal.entryChannel).label : null;
@@ -518,7 +548,7 @@ export function DealCustomerCard({
 
   return (
     <>
-    <Panel title="งาน" actions={desk && !selectedDeal ? <span className="text-xs text-text-muted">ต้องเลือกงานก่อน</span> : null}>
+    <Shell title="งาน" actions={desk && !selectedDeal ? <span className="text-xs text-text-muted">ต้องเลือกงานก่อน</span> : null}>
       {onModeChange ? (
         // A segmented choice, not a modal (DESIGN.md §16): both branches live on this one panel. aria-pressed toggle
         // buttons in the same pill voice as ช่องทางรับงาน.
@@ -545,7 +575,7 @@ export function DealCustomerCard({
       <>
       <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1">
         <div className="relative">
-          <FormField label="ลูกค้า" htmlFor="deal-customer" required error={errors?.customer}>
+          <FormField label="ลูกค้า" htmlFor="deal-customer" required phoneMarks error={errors?.customer}>
             {customer ? (
               <div className="flex items-center gap-2 rounded-md border border-border-muted bg-surface-muted px-2.5 py-1.5 text-sm">
                 <span className="flex-1">
@@ -555,10 +585,10 @@ export function DealCustomerCard({
                 <button
                   type="button"
                   onClick={clearCustomer}
-                  className="cursor-pointer border-0 bg-transparent p-0 text-text-faint"
+                  className="cursor-pointer border-0 bg-transparent p-0 text-text-faint mobile:min-h-11 mobile:px-2 mobile:text-base mobile:font-bold mobile:text-link"
                   aria-label="ล้างลูกค้าที่เลือก"
                 >
-                  <Icon name="close" size={14} />
+                  {phone && pickOnly ? 'ล้าง' : <Icon name="close" size={14} />}
                 </button>
               </div>
             ) : (
@@ -589,7 +619,7 @@ export function DealCustomerCard({
               <li className="sticky top-0 z-10 border-b border-border-subtle bg-surface-muted">
                 <button
                   type="button"
-                  className="flex w-full items-center gap-1.5 border-0 bg-transparent px-3 py-2 text-left text-xs font-bold text-link"
+                  className="flex w-full items-center gap-1.5 border-0 bg-transparent px-3 py-2 text-left text-xs font-bold text-link mobile:min-h-11 mobile:text-base"
                   onMouseDown={(e) => {
                     e.preventDefault();
                     // Keep the name the rep already typed in the search box when opening the create form, so adding a new customer
@@ -615,7 +645,7 @@ export function DealCustomerCard({
                     type="button"
                     role="option"
                     aria-selected={false}
-                    className="block w-full border-0 bg-transparent px-3 py-2 text-left text-xs text-text hover:bg-surface-hover"
+                    className="block w-full border-0 bg-transparent px-3 py-2 text-left text-xs text-text hover:bg-surface-hover mobile:min-h-11 mobile:text-base"
                     onMouseDown={(e) => { e.preventDefault(); selectCustomer(c); }}
                   >
                     <strong>{c.name}</strong>
@@ -628,7 +658,7 @@ export function DealCustomerCard({
         </div>
 
         <div className="relative">
-          <FormField label="โครงการ" htmlFor="deal-project" required error={errors?.project}>
+          <FormField label="โครงการ" htmlFor="deal-project" required phoneMarks error={errors?.project}>
             {project ? (
               <div className="flex items-center gap-2 rounded-md border border-border-muted bg-surface-muted px-2.5 py-1.5 text-sm">
                 <span className="flex-1">{project.name}</span>
@@ -667,7 +697,7 @@ export function DealCustomerCard({
               id="project-typeahead-list"
               role="listbox"
               aria-label="ผลการค้นหาโครงการ"
-              className="absolute z-10 mt-1 max-h-64 w-full list-none overflow-auto rounded-md border border-border bg-surface pl-0 shadow-[var(--shadow-lg-heavy)]"
+              className={cn('absolute z-10 mt-1 max-h-64 w-full list-none overflow-auto rounded-md border border-border bg-surface pl-0 shadow-[var(--shadow-lg-heavy)]', pickOnly && 'mobile:static mobile:shadow-none')}
             >
               <li className="sticky top-0 z-10 border-b border-border-subtle bg-surface-muted">
                 <button
@@ -675,7 +705,7 @@ export function DealCustomerCard({
                   id="project-new-option"
                   role="option"
                   aria-selected={projectActiveIndex === 0}
-                  className="flex w-full items-center gap-1.5 border-0 bg-transparent px-3 py-2 text-left text-xs font-bold text-link"
+                  className="flex w-full items-center gap-1.5 border-0 bg-transparent px-3 py-2 text-left text-xs font-bold text-link mobile:min-h-11 mobile:text-base"
                   onMouseEnter={() => setProjectActiveIndex(0)}
                   onMouseDown={(e) => { e.preventDefault(); openNewProjectFromDropdown(); }}
                 >
@@ -694,7 +724,7 @@ export function DealCustomerCard({
                     id={`project-option-${idx + 1}`}
                     role="option"
                     aria-selected={idx + 1 === projectActiveIndex}
-                    className={`block w-full border-0 px-3 py-2 text-left text-xs text-text hover:bg-surface-hover ${idx + 1 === projectActiveIndex ? 'bg-surface-hover' : 'bg-transparent'}`}
+                    className={`block w-full border-0 px-3 py-2 text-left text-xs text-text hover:bg-surface-hover mobile:min-h-11 mobile:text-base ${idx + 1 === projectActiveIndex ? 'bg-surface-hover' : 'bg-transparent'}`}
                     onMouseEnter={() => setProjectActiveIndex(idx + 1)}
                     onMouseDown={(e) => { e.preventDefault(); selectProject(p); }}
                   >
@@ -711,6 +741,12 @@ export function DealCustomerCard({
         </div>
       </div>
 
+      {pickOnly ? (
+        <div className="mt-3 hidden mobile:block">
+          <InfoNote>ถ้าแค่พิมพ์ชื่อลูกค้าผิด ให้แก้ที่ช่อง “ชื่อลูกค้า” ในสรุปใบเสนอราคา ไม่ต้องเปลี่ยนลูกค้า</InfoNote>
+        </div>
+      ) : null}
+
       {customer && !pickOnly ? (
         // Present, prefilled and editable the moment a customer is selected — deliberately NOT behind an "แก้ไข"
         // affordance, because the point is that the rep sees what the document is about to print, and a repeat
@@ -723,29 +759,35 @@ export function DealCustomerCard({
       {existingDealNotice}
 
       {showNewCustomer && !customer ? (
-        <Modal title="เพิ่มลูกค้าใหม่" onClose={closeNewCustomer}>
-          <div className="grid grid-cols-2 gap-2 mobile:grid-cols-1">
+        <Modal title="เพิ่มลูกค้าใหม่" onClose={closeNewCustomer} footer={phone ? newCustomerFooter : null}>
+          <div className="grid grid-cols-2 gap-2 mobile:grid-cols-1 mobile:gap-4">
+            {phone ? <h3 className="m-0 text-md font-bold text-text">ข้อมูลลูกค้า</h3> : null}
             <label className="col-span-2 m-0 mobile:col-span-1">
-              <span className="text-2xs">ชื่อบริษัท / ลูกค้า *</span>
+              <span className="text-2xs mobile:text-sm mobile:font-bold">ชื่อบริษัท / ลูกค้า {phone ? <PhoneMark required /> : '*'}</span>
               <input value={newCustomer.name} onChange={(e) => setNewCustomer((p) => ({ ...p, name: e.target.value }))} placeholder="บริษัท … จำกัด" />
             </label>
             <label className="m-0">
-              <span className="text-2xs">เลขประจำตัวผู้เสียภาษี</span>
+              <span className="text-2xs mobile:text-sm mobile:font-bold">เลขประจำตัวผู้เสียภาษี {phone ? <PhoneMark /> : null}</span>
               <input value={newCustomer.taxId} onChange={(e) => setNewCustomer((p) => ({ ...p, taxId: e.target.value }))} placeholder="0105xxxxxxxxx" />
             </label>
             <label className="m-0">
-              <span className="text-2xs">โทรศัพท์</span>
+              <span className="text-2xs mobile:text-sm mobile:font-bold">โทรศัพท์ {phone ? <PhoneMark /> : null}</span>
               <input value={newCustomer.phone} onChange={(e) => setNewCustomer((p) => ({ ...p, phone: e.target.value }))} placeholder="02-xxx-xxxx" />
             </label>
-            <label className="col-span-full m-0 flex items-center gap-1.5 text-2xs">
+            <label className="col-span-full m-0 flex items-center gap-1.5 text-2xs mobile:min-h-14 mobile:gap-3 mobile:rounded-md mobile:border mobile:border-border-input mobile:px-3.5 mobile:py-2.5 mobile:text-base">
               <input
                 type="checkbox"
+                className="mobile:size-6"
                 checked={foreignCustomer}
                 disabled={savingCustomer}
                 onChange={(e) => setForeignCustomer(e.target.checked)}
               />
-              ลูกค้าต่างประเทศ / ที่อยู่นอกประเทศไทย
+              <span className="grid">
+                <span className="mobile:font-bold">ลูกค้าต่างประเทศ / ที่อยู่นอกประเทศไทย</span>
+                {phone ? <small className="text-sm font-normal text-text-muted">ติ๊กแล้วพิมพ์ที่อยู่เองได้ ไม่ต้องเลือกจังหวัด</small> : null}
+              </span>
             </label>
+            {phone && foreignCustomer ? <h3 className="m-0 mt-2 text-md font-bold text-text">ที่อยู่</h3> : null}
             <div className="col-span-full">
               {foreignCustomer ? (
                 <FormField label="ที่อยู่" htmlFor="new-customer-foreign-address">
@@ -765,33 +807,19 @@ export function DealCustomerCard({
               )}
             </div>
           </div>
-          <div className="mt-4 flex flex-wrap justify-end gap-2">
-            <Button variant="primary" size="sm" loading={savingCustomer} disabled={!newCustomer.name.trim() || (!foreignCustomer && !completeThaiAddress(newCustomer)) || savingCustomer} onClick={handleCreateCustomer}>
-              บันทึกลูกค้าใหม่
-            </Button>
-            <Button variant="secondary" size="sm" disabled={savingCustomer} onClick={closeNewCustomer}>
-              ยกเลิก
-            </Button>
-          </div>
+          {phone ? <p className="m-0 mt-4 text-md text-text-muted">ต้องกรอกชื่อ และเลือกจังหวัด เขต/อำเภอ แขวง/ตำบล (หรือติ๊กลูกค้าต่างประเทศ) จึงจะบันทึกได้</p> : <div className="mt-4 flex flex-wrap justify-end gap-2">{newCustomerFooter}</div>}
         </Modal>
       ) : null}
 
       {showNewProject && customer ? (
-        <Modal title="โครงการใหม่" onClose={closeNewProject}>
+        <Modal title="โครงการใหม่" onClose={closeNewProject} footer={phone ? newProjectFooter : null}>
           <div className="flex flex-col gap-3">
             <label className="m-0">
-              <span className="text-2xs">ชื่อโครงการ *</span>
+              <span className="text-2xs mobile:text-sm mobile:font-bold">ชื่อโครงการ {phone ? <PhoneMark required /> : '*'}</span>
               <input value={newProjectName} onChange={(e) => setNewProjectName(e.target.value)} placeholder="ชื่อโครงการ" />
             </label>
           </div>
-          <div className="mt-4 flex flex-wrap justify-end gap-2">
-            <Button variant="primary" size="sm" loading={savingProject} disabled={!newProjectName.trim() || savingProject} onClick={handleCreateProject}>
-              เพิ่มโครงการ
-            </Button>
-            <Button variant="secondary" size="sm" disabled={savingProject} onClick={closeNewProject}>
-              ยกเลิก
-            </Button>
-          </div>
+          {phone ? null : <div className="mt-4 flex flex-wrap justify-end gap-2">{newProjectFooter}</div>}
         </Modal>
       ) : null}
 
@@ -804,7 +832,7 @@ export function DealCustomerCard({
           {recipient ? <div className="mt-4">{recipient}</div> : null}
         </>
       )}
-    </Panel>
+    </Shell>
     {desk && recipient ? (
       <Panel title="ผู้รับใบเสนอราคา">
         <div className="grid gap-3.5">

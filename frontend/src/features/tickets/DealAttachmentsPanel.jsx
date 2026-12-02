@@ -94,7 +94,7 @@ export function DealAttachmentsPanel({
                   // already carries att.fileName, so the name is derived, not invented.
                   aria-label={`ลบไฟล์แนบ ${att.fileName}`}
                   title={`ลบไฟล์แนบ ${att.fileName}`}
-                  onClick={() => onDeleteAttachment(att.id, att.fileName)}
+                  onClick={() => onDeleteAttachment(att.id, att.fileName, att.fileSize)}
                 >
                   <Icon name="close" size={13} />
                 </Button>

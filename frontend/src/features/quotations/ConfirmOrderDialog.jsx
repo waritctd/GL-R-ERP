@@ -1,5 +1,38 @@
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { WarnNote } from '../tickets/dealDialogParts.jsx';
 import { CONFIRM_ORDER_FROM_QUOTATION_COPY } from './quotationMeta.js';
+
+/** M52: on a phone the same facts read as a lead line, a next-steps card, a warning and a note. */
+function PhoneMessage({ number, depositPercent, cancelledNumbers, undoable }) {
+  const zero = depositPercent != null && Number(depositPercent) === 0;
+  const steps = [
+    ...(zero ? [] : [['ขั้นต่อไป', 'ออกใบแจ้งรับมัดจำ']]),
+    [zero ? 'ขั้นต่อไป' : 'จากนั้น', 'สั่งสินค้า และส่งมอบ'],
+  ];
+  return (
+    <div className="grid gap-4">
+      <p className="m-0 text-lg leading-normal text-text">
+        {CONFIRM_ORDER_FROM_QUOTATION_COPY.lead(number)} <strong>{CONFIRM_ORDER_FROM_QUOTATION_COPY.stage}</strong>
+        {' '}พร้อมรายการสินค้าตามใบเสนอราคานี้
+      </p>
+      <dl className="m-0 grid gap-2 rounded-md border border-border bg-surface px-4 py-3.5">
+        {steps.map(([term, value]) => (
+          <div key={term} className="flex items-baseline justify-between gap-3">
+            <dt className="text-sm text-text-muted">{term}</dt>
+            <dd className="m-0 text-right text-base font-bold text-text">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {cancelledNumbers?.length > 0 ? <WarnNote>{CONFIRM_ORDER_FROM_QUOTATION_COPY.cancels(cancelledNumbers)}</WarnNote> : null}
+      <p className="m-0 text-md text-text-muted">
+        {undoable
+          ? `กดผิดยกเลิกได้ที่ “ยกเลิกการยืนยันคำสั่งซื้อ” ในหน้าใบเสนอราคา ${zero ? 'จนกว่างานจะเดินหน้าต่อ' : 'จนกว่าจะออกใบแจ้งรับมัดจำหรืองานเดินหน้าต่อ'}`
+          : 'การดำเนินการนี้ย้อนกลับไม่ได้'}
+      </p>
+    </div>
+  );
+}
 
 /**
  * The one confirm dialog in front of every door to ยืนยันคำสั่งซื้อ (deal-page panel, pricing-request
@@ -9,11 +42,14 @@ import { CONFIRM_ORDER_FROM_QUOTATION_COPY } from './quotationMeta.js';
  * open direct quotations the confirm cancels (direct-quotation doors only).
  */
 export function ConfirmOrderDialog({ open, number, depositPercent, cancelledNumbers, undoable, busy, onCancel, onConfirm, cancelLabel }) {
+  const phone = useIsMobile();
   return (
     <ConfirmDialog
       open={open}
       title="ยืนยันคำสั่งซื้อ"
-      message={(
+      message={phone ? (
+        <PhoneMessage number={number} depositPercent={depositPercent} cancelledNumbers={cancelledNumbers} undoable={undoable} />
+      ) : (
         <>
           <p className="confirm-dialog-message m-0 leading-normal text-text-secondary">
             {CONFIRM_ORDER_FROM_QUOTATION_COPY.lead(number)} <strong>{CONFIRM_ORDER_FROM_QUOTATION_COPY.stage}</strong>
