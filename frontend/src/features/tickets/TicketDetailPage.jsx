@@ -1888,7 +1888,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         ref={ticketStickyChromeRef}
         data-testid="ticket-detail-sticky-chrome"
         data-sticky-chrome=""
-        className="sticky top-[calc(var(--deal-scroll-pad-y)*-1)] z-10 bg-[var(--color-bg)] pt-[var(--deal-scroll-pad-y)] mobile:static mobile:bg-transparent mobile:pt-0"
+        className="sticky top-[calc(var(--deal-scroll-pad-y)*-1)] z-10 bg-[var(--color-bg)] mobile:static mobile:bg-transparent"
       >
         <div className="overflow-hidden rounded-md border border-border bg-surface mobile:overflow-visible mobile:border-0 mobile:bg-transparent">
           <DealHeader
