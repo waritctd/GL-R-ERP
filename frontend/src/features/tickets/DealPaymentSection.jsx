@@ -422,101 +422,101 @@ export function DealPaymentSection({
         {/* Phone (M09): folded once the deposit is settled; open while a deposit step still needs the rep. Closed until the
           * chain has loaded, because a details that opened once stays open. */}
         <PhoneFold title="ขั้นตอนเอกสาร" testId="money-documents-fold" open={docsOpen ?? Boolean(chain && !depositDone)} onToggle={setDocsOpen}>
-        <section data-testid="money-documents" className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="m-0 text-md font-extrabold text-text">เอกสาร</h3>
-            <div className="flex flex-wrap gap-2">
-              <StatusBadge tone={stage.tone}>{stage.label}</StatusBadge>
-              {summary.overdue && <StatusBadge tone={overdueBadgeLabel(true).tone}>{overdueBadgeLabel(true).label}</StatusBadge>}
+          <section data-testid="money-documents" className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="m-0 text-md font-extrabold text-text">เอกสาร</h3>
+              <div className="flex flex-wrap gap-2">
+                <StatusBadge tone={stage.tone}>{stage.label}</StatusBadge>
+                {summary.overdue && <StatusBadge tone={overdueBadgeLabel(true).tone}>{overdueBadgeLabel(true).label}</StatusBadge>}
+              </div>
             </div>
-          </div>
-          <div className="flex flex-col gap-2">
-            <Step
-              no={1} id="deposit" title="ใบแจ้งยอดเงินรับมัดจำ" done={depositDone} muted={dep === 'skipped'}
-              current={currentIndex === 0}
-              badge={depositLoading ? { label: 'กำลังโหลด…', tone: 'neutral' } : depositError ? ERROR_BADGE : depositBadge(chain)}
-              meta={depositLoading || depositError ? null : docMeta} hint={depositLoading || depositError ? null : depositStepHint}
-              extra={previewHtml ? (
-                <div className="flex flex-col gap-1 pl-8 mobile:pl-0">
-                  <div className="flex items-center justify-between">
-                    <span className="text-2xs font-bold text-text-muted">ตัวอย่างเอกสาร</span>
-                    <Button type="button" variant="icon" onClick={() => setPreviewHtml('')} aria-label="ปิดตัวอย่าง">×</Button>
+            <div className="flex flex-col gap-2">
+              <Step
+                no={1} id="deposit" title="ใบแจ้งยอดเงินรับมัดจำ" done={depositDone} muted={dep === 'skipped'}
+                current={currentIndex === 0}
+                badge={depositLoading ? { label: 'กำลังโหลด…', tone: 'neutral' } : depositError ? ERROR_BADGE : depositBadge(chain)}
+                meta={depositLoading || depositError ? null : docMeta} hint={depositLoading || depositError ? null : depositStepHint}
+                extra={previewHtml ? (
+                  <div className="flex flex-col gap-1 pl-8 mobile:pl-0">
+                    <div className="flex items-center justify-between">
+                      <span className="text-2xs font-bold text-text-muted">ตัวอย่างเอกสาร</span>
+                      <Button type="button" variant="icon" onClick={() => setPreviewHtml('')} aria-label="ปิดตัวอย่าง">×</Button>
+                    </div>
+                    <iframe srcDoc={previewHtml} title="Deposit notice preview" className="h-64 w-full rounded border border-border-subtle" />
                   </div>
-                  <iframe srcDoc={previewHtml} title="Deposit notice preview" className="h-64 w-full rounded border border-border-subtle" />
-                </div>
-              ) : null}
-            >
-              {depositLoading ? null : depositError ? <ListError onRetry={() => { depositQuery.refetch(); chainQuery.refetch(); }} /> : (
-                <>
-                  {dep === 'create' && !mainButtonCreatesNotice && (canCreateNotice || chainCreate) ? (
-                    <Button type="button" variant="primary" disabled={actionLoading} onClick={() => onCreateDepositNotice?.()}>
-                      สร้างใบแจ้งยอดเงินรับมัดจำ
-                    </Button>
-                  ) : null}
-                  {dep === 'create' && !mainButtonCreatesNotice && legacyCreate ? (
-                    <Link to={`/tickets/${ticketId}/deposit`} className={buttonVariants({ variant: 'primary' })}>
-                      สร้างใบแจ้งยอดเงินรับมัดจำ
-                    </Link>
-                  ) : null}
-                  {dep === 'draft' ? (
-                    <>
-                      <Button type="button" variant="secondary" disabled={previewMutation.isPending}
-                        onClick={() => previewMutation.mutate()}>
-                        {previewMutation.isPending ? 'กำลังโหลดตัวอย่าง…' : 'ตัวอย่าง'}
+                ) : null}
+              >
+                {depositLoading ? null : depositError ? <ListError onRetry={() => { depositQuery.refetch(); chainQuery.refetch(); }} /> : (
+                  <>
+                    {dep === 'create' && !mainButtonCreatesNotice && (canCreateNotice || chainCreate) ? (
+                      <Button type="button" variant="primary" disabled={actionLoading} onClick={() => onCreateDepositNotice?.()}>
+                        สร้างใบแจ้งยอดเงินรับมัดจำ
                       </Button>
-                      {isOwnerSales ? (
-                        <>
-                          <Link to={`/tickets/${ticketId}/deposit`} className={buttonVariants({ variant: 'secondary' })}>แก้ไขรายการ</Link>
-                          <Button type="button" variant="primary" disabled={issueMutation.isPending}
-                            onClick={() => setConfirmIssue(true)} data-testid="deal-deposit-issue-notice">
-                            ออกเอกสาร
-                          </Button>
-                        </>
-                      ) : null}
-                    </>
-                  ) : null}
-                  {(dep === 'issued' || dep === 'paid') && doc?.status === 'ISSUED' ? (
-                    <>
-                      {downloadButton('dep-pdf', 'PDF', () => api.depositNotices.downloadPdf(doc.id), depositNoticeFileName(doc, ticketId), 'pdf')}
-                      {downloadButton('dep-xlsx', 'Excel', () => api.depositNotices.downloadXlsx(doc.id), depositNoticeFileName(doc, ticketId), 'xlsx')}
-                    </>
-                  ) : null}
-                </>
-              )}
-            </Step>
-            <Step
-              no={2} id="remaining" title="ใบแจ้งหนี้ส่วนที่เหลือ" done={remDone} current={currentIndex === 1}
-              badge={remainingLoading ? { label: 'กำลังโหลด…', tone: 'neutral' } : remainingError ? ERROR_BADGE : remainingBadge(chain)}
-              meta={invoice && !remainingLoading && !remainingError ? (
-                <>
-                  {invoice.docNumber ? mono(invoice.docNumber) : <span>ฉบับร่าง — ยังไม่ออกเลขที่เอกสาร</span>}
-                  {invoice.docDate ? <span>{invoice.status === 'ISSUED' ? 'ออกเมื่อ' : 'วันที่'} {formatThaiDate(invoice.docDate)}</span> : null}
-                </>
-              ) : null}
-              hint={remainingLoading || remainingError ? null : remainingStepHint}
-            >
-              {remainingLoading ? null : remainingError ? <ListError onRetry={() => { remainingQuery.refetch(); chainQuery.refetch(); }} /> : (
-                <>
-                  {rem === 'create' && canManageRemainingInvoice && chain?.remaining?.canCreate ? (
-                    <Button type="button" variant="primary" onClick={() => onManageRemainingInvoice?.()}>สร้างใบแจ้งหนี้ส่วนที่เหลือ</Button>
-                  ) : null}
-                  {invoice?.status === 'ISSUED' ? downloadButton(
-                    'rem-pdf', 'PDF', () => api.storedRemainingInvoices.download(invoice.id), invoice.docNumber, 'pdf',
-                  ) : null}
-                  {invoice && canManageRemainingInvoice ? (
-                    <Button type="button" variant="secondary" onClick={() => onManageRemainingInvoice?.()}>จัดการเอกสาร</Button>
-                  ) : null}
-                </>
-              )}
-            </Step>
+                    ) : null}
+                    {dep === 'create' && !mainButtonCreatesNotice && legacyCreate ? (
+                      <Link to={`/tickets/${ticketId}/deposit`} className={buttonVariants({ variant: 'primary' })}>
+                        สร้างใบแจ้งยอดเงินรับมัดจำ
+                      </Link>
+                    ) : null}
+                    {dep === 'draft' ? (
+                      <>
+                        <Button type="button" variant="secondary" disabled={previewMutation.isPending}
+                          onClick={() => previewMutation.mutate()}>
+                          {previewMutation.isPending ? 'กำลังโหลดตัวอย่าง…' : 'ตัวอย่าง'}
+                        </Button>
+                        {isOwnerSales ? (
+                          <>
+                            <Link to={`/tickets/${ticketId}/deposit`} className={buttonVariants({ variant: 'secondary' })}>แก้ไขรายการ</Link>
+                            <Button type="button" variant="primary" disabled={issueMutation.isPending}
+                              onClick={() => setConfirmIssue(true)} data-testid="deal-deposit-issue-notice">
+                              ออกเอกสาร
+                            </Button>
+                          </>
+                        ) : null}
+                      </>
+                    ) : null}
+                    {(dep === 'issued' || dep === 'paid') && doc?.status === 'ISSUED' ? (
+                      <>
+                        {downloadButton('dep-pdf', 'PDF', () => api.depositNotices.downloadPdf(doc.id), depositNoticeFileName(doc, ticketId), 'pdf')}
+                        {downloadButton('dep-xlsx', 'Excel', () => api.depositNotices.downloadXlsx(doc.id), depositNoticeFileName(doc, ticketId), 'xlsx')}
+                      </>
+                    ) : null}
+                  </>
+                )}
+              </Step>
+              <Step
+                no={2} id="remaining" title="ใบแจ้งหนี้ส่วนที่เหลือ" done={remDone} current={currentIndex === 1}
+                badge={remainingLoading ? { label: 'กำลังโหลด…', tone: 'neutral' } : remainingError ? ERROR_BADGE : remainingBadge(chain)}
+                meta={invoice && !remainingLoading && !remainingError ? (
+                  <>
+                    {invoice.docNumber ? mono(invoice.docNumber) : <span>ฉบับร่าง — ยังไม่ออกเลขที่เอกสาร</span>}
+                    {invoice.docDate ? <span>{invoice.status === 'ISSUED' ? 'ออกเมื่อ' : 'วันที่'} {formatThaiDate(invoice.docDate)}</span> : null}
+                  </>
+                ) : null}
+                hint={remainingLoading || remainingError ? null : remainingStepHint}
+              >
+                {remainingLoading ? null : remainingError ? <ListError onRetry={() => { remainingQuery.refetch(); chainQuery.refetch(); }} /> : (
+                  <>
+                    {rem === 'create' && canManageRemainingInvoice && chain?.remaining?.canCreate ? (
+                      <Button type="button" variant="primary" onClick={() => onManageRemainingInvoice?.()}>สร้างใบแจ้งหนี้ส่วนที่เหลือ</Button>
+                    ) : null}
+                    {invoice?.status === 'ISSUED' ? downloadButton(
+                      'rem-pdf', 'PDF', () => api.storedRemainingInvoices.download(invoice.id), invoice.docNumber, 'pdf',
+                    ) : null}
+                    {invoice && canManageRemainingInvoice ? (
+                      <Button type="button" variant="secondary" onClick={() => onManageRemainingInvoice?.()}>จัดการเอกสาร</Button>
+                    ) : null}
+                  </>
+                )}
+              </Step>
 
-            <Step
-              no={3} id="final" title="รับชำระครบ" done={fullyPaid} current={currentIndex === 2}
-              badge={fullyPaid ? { label: 'ชำระครบแล้ว', tone: 'success' } : { label: `คงเหลือ ${formatMoney(outstanding)}`, tone: 'neutral' }}
-              hint={finalHint}
-            />
-          </div>
-        </section>
+              <Step
+                no={3} id="final" title="รับชำระครบ" done={fullyPaid} current={currentIndex === 2}
+                badge={fullyPaid ? { label: 'ชำระครบแล้ว', tone: 'success' } : { label: `คงเหลือ ${formatMoney(outstanding)}`, tone: 'neutral' }}
+                hint={finalHint}
+              />
+            </div>
+          </section>
         </PhoneFold>
       </div>
 

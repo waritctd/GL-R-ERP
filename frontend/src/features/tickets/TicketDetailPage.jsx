@@ -2042,7 +2042,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                   audit trail and the comment box (`can.comment`) are backed by requireViewAccess, which every viewer
                   passes; only the follow-up feed (`activities`) and its add-activity form stay gated on
                   requireDealOwnership (TicketIaAuthzMatrixIntegrationTest's activities_* cases). */}
-              <PhoneFold title="ประวัติ" open={timelineOpen} onToggle={setTimelineOpen} testId="timeline-fold"><DealHistoryPanel
+              <PhoneFold title="ประวัติและบันทึก" open={timelineOpen} onToggle={setTimelineOpen} testId="timeline-fold"><DealHistoryPanel
                 events={events}
                 activities={activities}
                 loading={activitiesQuery.isLoading}
