@@ -2065,7 +2065,7 @@ export function PayrollPage({ user, showToast }) {
               {isMobile && (
                 <>
                   <PhoneRow title="ประกันสังคม (SSO)" lines={[`ฐาน ปกส. ${formatMoney(selectedLine.ssoWageBase)}`]} trailing={<b className="text-md tabular-nums">{formatMoney(selectedLine.socialSecurity)}</b>} />
-                  <PhoneRow title="ภาษีงวดนี้ที่ใช้จริง" lines={['ภาษีหัก ณ ที่จ่าย (กำหนดเอง): เว้นว่าง = คำนวณอัตโนมัติ']} trailing={<b className="text-md tabular-nums">{formatMoney(selectedLine.withholdingTax)}</b>} />
+                  <PhoneRow title="ภาษีงวดนี้ที่ใช้จริง" lines={canManage ? ['ภาษีหัก ณ ที่จ่าย (กำหนดเอง): เว้นว่าง = คำนวณอัตโนมัติ'] : []} trailing={<b className="text-md tabular-nums">{formatMoney(selectedLine.withholdingTax)}</b>} />
                 </>
               )}
               <Section
