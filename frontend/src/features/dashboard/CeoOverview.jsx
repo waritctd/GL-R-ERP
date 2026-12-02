@@ -14,6 +14,9 @@ import { defaultRange } from '../tickets/movementRange.js';
 import { TeamMovementPanel } from './TeamMovementPanel.jsx';
 import { InsightLanding } from './InsightSwitch.jsx';
 import { SALES_ENABLED } from '../../app/features.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneFigures, PhoneLanding, PhoneWorklist } from './ExecPhone.jsx';
+import { PhoneCard, PhoneKv, PhoneSection, PHONE_PAD } from '../../components/common/phone.jsx';
 import { TeamOverview } from '../salesBoard/TeamOverview.jsx';
 
 /** CEO exec-cockpit landing (plan: docs/agent-handoffs/valiant-watching-map.md "6. Every row here deep-links to
@@ -74,6 +77,7 @@ export function CeoOverview(props) {
 
 function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const onOpen = useCallback((to) => navigate(to), [navigate]);
 
   // Shares the same cache entries PricingRequestQueuePage
@@ -274,6 +278,53 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
   const today = formatThaiDate(new Date().toISOString());
   const greeting = `สวัสดี, ${greetingName(employee?.nickName || employee?.nameTh || user?.name)}`;
   const money = (value) => (value == null ? '—' : formatMoney(value));
+
+  if (isMobile) {
+    const PILL = { price: ['info', 'ตั้งราคา'], close: ['ok', 'ตรวจปิดงาน'], commission: ['info', 'เปิดหน้าอนุมัติ'], ot: ['info', 'อนุมัติ'], leave: ['info', 'อนุมัติ'] };
+    const phoneGroups = groups.filter(([, rows, count, isFailed]) => isFailed || rows === null || count > 0).map(([key, rows, count, isFailed]) => ({
+      key, label: GROUP_META[key].label, sub: GROUP_META[key].sub, count, failed: isFailed, to: GROUP_META[key].to,
+      pill: PILL[key][0], rows: rows?.map((r) => ({ ...r, cta: PILL[key][1] })) ?? null,
+    }));
+    return (
+      <PhoneLanding title={CEO_TITLE} switcher={switcher} subtitle={`${greeting} · ${today}`}>
+        <div className="grid gap-4" {...panelProps}>
+          <PhoneSection title="รอคุณตัดสินใจ" meta={allLoaded ? `รวม ${total} รายการ` : null}>
+            {!anyLoaded ? <PhoneCard className={PHONE_PAD} role="status" aria-busy="true"><Skeleton height={36} /></PhoneCard> : allLoaded && allEmpty ? (
+              <PhoneCard className={PHONE_PAD}><span className="text-md font-bold text-text-muted">ไม่มีรายการที่รอการตัดสินใจจากคุณตอนนี้</span></PhoneCard>
+            ) : <PhoneWorklist groups={phoneGroups} onOpen={onOpen} />}
+          </PhoneSection>
+          <PhoneSection title="ผลบริษัทเดือนนี้">
+            <PhoneFigures figures={[
+              { lead: true, label: 'เงินรับแล้ว (เดือนนี้)', value: money(cashReceived), caption: 'เงินที่บัญชียืนยันรับแล้ว' },
+              { label: 'ค้างรับ', value: money(outstanding), caption: 'ยอดคงค้างรวม (หน้าการเงิน)' },
+              { label: 'เกินกำหนดชำระ', value: money(overdue), caption: 'งานที่เลยกำหนดชำระ', danger: true },
+              { label: 'ยอดคาดการณ์', value: money(forecast), caption: 'งานที่ยังไม่ได้รับคำสั่งซื้อ' },
+            ]} />
+          </PhoneSection>
+          <TeamMovementPanel deals={projectTicketsQuery.data ?? null} orders={ticketsQuery.data ?? null} ordersFailed={failed(ticketsQuery)} range={teamRange} />
+          <PhoneSection title="เงินรับตามพนักงานขาย" meta="เทียบกับคนที่ยอดสูงสุดเดือนนี้">
+            <PhoneCard className={PHONE_PAD}>
+              {repBreakdown.length === 0 ? <p className="m-0 text-sm text-text-muted">ยังไม่มีเงินรับเข้าเดือนนี้</p> : repBreakdown.map((row, index) => (
+                <div key={`${row.name}-${index}`} data-testid="rep-row" className="grid gap-1">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <b data-testid="rep-name" className="min-w-0 truncate text-md">{index + 1}. {row.name}</b>
+                    <b data-testid="rep-amount" className="shrink-0 text-md tabular-nums">{formatMoney(row.amount)}</b>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-pill bg-surface-subtle"><i className="block h-full bg-primary" style={{ width: `${repBreakdownMax > 0 ? Math.max(4, (row.amount / repBreakdownMax) * 100) : 0}%` }} /></div>
+                </div>
+              ))}
+            </PhoneCard>
+          </PhoneSection>
+          <PhoneSection title="ทีมงานวันนี้">
+            <PhoneCard className={PHONE_PAD}>
+              <PhoneKv label="กำลังพล">{headcountActive != null ? `${headcountActive} คน` : '-'}</PhoneKv>
+              <PhoneKv label="มาสายวันนี้">{lateToday != null ? `${lateToday} คน` : '-'}</PhoneKv>
+            </PhoneCard>
+          </PhoneSection>
+        </div>
+      </PhoneLanding>
+    );
+  }
 
   return (
     <PageStack>

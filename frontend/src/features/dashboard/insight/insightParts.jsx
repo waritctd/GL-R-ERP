@@ -59,10 +59,24 @@ export function Pairs({ rows, a, b }) {
   );
 }
 
-/** Semantic table in the dashboards' style; `cols` = [label, rightAligned?]. */
+// On a phone (board H42) each row becomes a card: the first cell is its title, every other cell a label / value line
+// whose label is its column header, fed to CSS through --l2..--l9 (CSS only, so the semantic table stays for desktop).
+const NTH = [2, 3, 4, 5, 6, 7, 8, 9];
+const CARD = [
+  'mobile:[&_table]:block mobile:[&_thead]:hidden mobile:[&_tbody]:block',
+  'mobile:[&_tr]:block mobile:[&_tr]:border-b mobile:[&_tr]:border-border-subtle mobile:[&_tr]:px-3.5 mobile:[&_tr]:py-2.5',
+  'mobile:[&_td]:flex mobile:[&_td]:items-baseline mobile:[&_td]:justify-between mobile:[&_td]:gap-3 mobile:[&_td]:border-0 mobile:[&_td]:px-0 mobile:[&_td]:py-0.5',
+  'mobile:[&_td:first-child]:text-lg mobile:[&_td:first-child]:pb-1',
+  'mobile:[&_td:not(:first-child)]:before:text-left mobile:[&_td:not(:first-child)]:before:text-sm mobile:[&_td:not(:first-child)]:before:text-text-muted',
+  'mobile:[&_td:nth-child(2)]:before:content-[var(--l2)] mobile:[&_td:nth-child(3)]:before:content-[var(--l3)] mobile:[&_td:nth-child(4)]:before:content-[var(--l4)] mobile:[&_td:nth-child(5)]:before:content-[var(--l5)]',
+  'mobile:[&_td:nth-child(6)]:before:content-[var(--l6)] mobile:[&_td:nth-child(7)]:before:content-[var(--l7)] mobile:[&_td:nth-child(8)]:before:content-[var(--l8)] mobile:[&_td:nth-child(9)]:before:content-[var(--l9)]',
+].join(' ');
+
+/** Semantic table in the dashboards' style; `cols` = [label, rightAligned?]. Cards on a phone. */
 export function InsightTable({ cols, children, testId }) {
+  const labels = Object.fromEntries(NTH.map((n) => [`--l${n}`, JSON.stringify(cols[n - 1]?.[0] ?? '')]));
   return (
-    <div className="overflow-x-auto">
+    <div className={cn('overflow-x-auto mobile:overflow-visible', CARD)} style={labels}>
       <table data-testid={testId} className="w-full border-collapse text-sm">
         <thead>
           <tr>{cols.map(([label, right]) => <th key={label} className={cn('border-b border-border px-5 py-2.5 text-xs font-bold text-text-muted mobile:px-3.5', right ? 'text-right' : 'text-left')}>{label}</th>)}</tr>
