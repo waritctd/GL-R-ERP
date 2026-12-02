@@ -3,6 +3,7 @@
  * (anti-patterns). The ใบเสนอราคา panel's route choice is two sibling header buttons (no
  * dialog, §16); ใบเสนอราคาตรง is hidden while the deal holds a live คำขอราคา.
  */
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -2225,7 +2226,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 warehouseUserId={role === 'warehouse' ? user.id : null}
                 canRecordNoInvoice={actionNames.has('RECORD_PARTIAL_DELIVERY')}
                 showToast={showToast}
-                onCreateIr={() => { setShipDetailsOpen(true); return fulfilmentPanelRef.current?.createIrDrafts(); }}
+                // The fold must be open in the DOM before createIrDrafts scrolls into it.
+                onCreateIr={() => { flushSync(() => setShipDetailsOpen(true)); return fulfilmentPanelRef.current?.createIrDrafts(); }}
               /></div> : null}
               {sections.delivery ? (
                 <div className="mobile:order-3"><PhoneFold title="การนำเข้าและการส่งมอบ (รายละเอียด)" open={shipDetailsOpen} onToggle={setShipDetailsOpen} testId="ship-details-fold"><DealFulfilmentPanel

@@ -141,7 +141,7 @@ export function ProjectOrdersCard({ ordersQuery, currentId, canAddOn, onAddOn })
   const orders = ordersQuery.data?.orders ?? [];
   const multiple = orders.length > 1;
   const addOn = canAddOn ? (
-    <Button type="button" variant="secondary" className="w-full" data-testid="project-orders-add-on" onClick={onAddOn}>
+    <Button type="button" variant="secondary" className="w-full lg:w-auto" data-testid="project-orders-add-on" onClick={onAddOn}>
       <Icon name="plus" size={16} />
       สั่งเพิ่ม (ออเดอร์ใหม่)
     </Button>
@@ -158,7 +158,7 @@ export function ProjectOrdersCard({ ordersQuery, currentId, canAddOn, onAddOn })
   if (ordersQuery.isLoading) {
     return <div className="h-40 animate-pulse rounded-md bg-surface-subtle" data-testid="project-orders-skeleton" aria-busy="true" />;
   }
-  if (!multiple) return addOn ? <div data-testid="project-orders-single">{addOn}</div> : null;
+  if (!multiple) return addOn ? <div className="lg:flex lg:justify-end" data-testid="project-orders-single">{addOn}</div> : null;
   const totals = ordersQuery.data?.totals;
   if (!isPhone) {
     return (
