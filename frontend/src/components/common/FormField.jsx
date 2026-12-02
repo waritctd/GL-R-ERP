@@ -59,7 +59,7 @@ function augmentControl(child, { fieldId, errorId, hintId, hasError, hasHint, re
  * `phoneMarks="paren"` (the HR forms, H24-H30) says a muted (จำเป็น), or (จำเป็น · `requiredNote`); `"none"` drops the mark
  * where the board draws none (M83, M94, M97).
  */
-export function FormField({ label, htmlFor, id, error, hint, required = false, optional = false, phoneMarks = false, requiredNote, children }) {
+export function FormField({ label, htmlFor, id, error, hint, required = false, optional = false, phoneMarks = false, requiredNote, phoneNote, children }) {
   const phone = useIsMobile() && phoneMarks;
   const fieldId = htmlFor ?? id;
   const errorId = fieldId ? fieldErrorId(fieldId) : undefined;
@@ -95,6 +95,7 @@ export function FormField({ label, htmlFor, id, error, hint, required = false, o
               ? (phoneMark === undefined ? <span className="ml-1 text-danger-dark">จำเป็น</span> : phoneMark)
               : <span className="field-required text-danger ml-0.5" aria-hidden="true"> *</span>) : null}
             {optional && phone ? <span className="ml-1 font-normal text-text-muted">ไม่บังคับ</span> : null}
+            {phoneNote && phone ? <span className="font-normal text-text-muted"> · {phoneNote}</span> : null}
           </span>
         </label>
       ) : null}

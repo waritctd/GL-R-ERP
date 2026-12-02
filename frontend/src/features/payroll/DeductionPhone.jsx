@@ -89,7 +89,7 @@ export function ShortfallsPhone({ rows, loading, error, onRetry, totals, monthLa
   return (
     <PhoneStack>
       <PhoneHeader title="ยอดค้างหักตามหมายฯ" back={BACK} />
-      <PhoneCallout tone="warn" icon="triangleAlert">
+      <PhoneCallout tone="warn" icon="info">
         <span className="grid gap-2 text-sm">
           <p className="m-0"><b>รายการนี้คือรอบที่ระบบหักเงินตามหมายบังคับคดีได้ไม่ครบ</b> เพราะติดเพดานการอายัดตาม ป.วิ.พ. ม.302 ส่วนต่างที่หักไม่ได้จึงยังไม่ได้นำส่งเจ้าหนี้</p>
           <p className="m-0">ฝ่ายบุคคลต้องพิจารณายกยอดไปหักในงวดถัดไป หรือแจ้งเจ้าพนักงานบังคับคดีให้ทราบ</p>
@@ -104,8 +104,8 @@ export function ShortfallsPhone({ rows, loading, error, onRetry, totals, monthLa
         </PhoneCard>
       </PhoneSection>
       <PhoneSection title="รายการ" meta={`${shown.length} รายการ`}>
-        <SearchBox value={search} onChange={setSearch} />
         <PhoneCard>
+          <div className="px-3 py-2.5"><SearchBox value={search} onChange={setSearch} /></div>
           {loading ? <div className="px-4 py-3.5 text-sm text-text-muted">กำลังโหลด…</div> : null}
           {error ? <div className="grid gap-2 px-4 py-3.5 text-sm text-danger">โหลดรายการยอดค้างหักไม่สำเร็จ<Button type="button" variant="secondary" onClick={onRetry}>ลองใหม่</Button></div> : null}
           {!loading && !error && !shown.length ? <div className="px-4 py-3.5 text-sm text-text-muted">ไม่มียอดค้างหัก ทุกรอบที่ผ่านมา ระบบหักเงินตามหมายบังคับคดีได้ครบ</div> : null}

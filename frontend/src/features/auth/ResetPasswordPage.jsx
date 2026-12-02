@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { AuthBody, AuthFrame, AuthNotice, AuthTitle } from './authLayout.jsx';
 
 const PASSWORD_TOO_SHORT_MESSAGE = 'รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร';
@@ -19,6 +20,7 @@ const RESET_BAR = { title: 'ตั้งรหัสผ่านใหม่' };
 /** Self-service "forgot password" step 2 — lands here from the emailed /reset-password?token=... link. Rendered
  * by App.jsx's logged-out branch alongside LoginPage / ForgotPasswordPage (see that file's routing comment). */
 export function ResetPasswordPage({ onNavigateToLogin, onNavigateToForgotPassword }) {
+  const isMobile = useIsMobile();
   const location = useLocation();
   const token = useMemo(() => new URLSearchParams(location.search).get('token'), [location.search]);
 
@@ -125,7 +127,7 @@ export function ResetPasswordPage({ onNavigateToLogin, onNavigateToForgotPasswor
           {error ? <div className="py-2.5 px-3 rounded-md bg-danger-bg text-danger-dark font-bold text-[length:var(--text-sm)]">{error}</div> : null}
 
           <Button type="submit" data-testid="reset-password-submit" disabled={loading}>
-            <Icon name="check" />
+            {isMobile ? null : <Icon name="check" />}
             {loading ? 'กำลังบันทึก…' : 'ตั้งรหัสผ่านใหม่'}
           </Button>
 

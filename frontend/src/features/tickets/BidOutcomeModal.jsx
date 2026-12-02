@@ -206,6 +206,8 @@ export function BidOutcomeModal({
               ))}
             </div>
             {othersOutcome === 'NOT_AWARDED' ? (
+              <>
+              {phone ? <p aria-hidden="true" className="m-0 mt-1 w-full text-sm font-bold text-text">เหตุผลที่ไม่ได้งาน</p> : null}
               <div role="radiogroup" aria-label="เหตุผลที่ไม่ได้งาน" className="flex flex-wrap gap-2">
                 {BID_OUTCOME_REASONS.map((code_) => (
                   <label key={code_} className={cn(PILL, 'text-xs', reason === code_ ? PILL_ON : PILL_OFF)}>
@@ -214,6 +216,7 @@ export function BidOutcomeModal({
                   </label>
                 ))}
               </div>
+              </>
             ) : null}
           </Fieldset>
         ) : null}

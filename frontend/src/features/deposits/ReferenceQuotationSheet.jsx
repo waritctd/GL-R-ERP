@@ -21,7 +21,8 @@ export function ReferenceQuotationSheet({ quotations, current, onClose, onConfir
   const buyers = quotations.length;
   return (
     <Modal
-      title="เลือกใบเสนอราคาอ้างอิง"
+      title="ใบเสนอราคาอ้างอิง"
+      closeLabel="ปิด"
       onClose={onClose}
       testId="reference-quotation-sheet"
       footer={(

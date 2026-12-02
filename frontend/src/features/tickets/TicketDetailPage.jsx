@@ -2404,7 +2404,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           <div className="grid gap-4">
             <p className="m-0 text-xl font-bold text-text">ลบไฟล์นี้ออก?</p>
             <div className="flex items-center gap-3 rounded-md border border-border bg-surface px-4 py-3">
-              <Icon name="paperclip" size={20} className="flex-none text-icon-muted" />
+              <span className="grid size-10 flex-none place-items-center rounded-md bg-surface-subtle">
+                <Icon name={/\.(png|jpe?g|gif|webp|heic)$/i.test(confirm?.name ?? '') ? 'image' : 'paperclip'} size={20} className="text-icon-muted" />
+              </span>
               <span className="grid min-w-0">
                 <b className="text-base [overflow-wrap:anywhere]">{confirm?.name}</b>
                 {confirm?.size != null ? <small className="text-sm text-text-muted">{formatFileSize(confirm.size)}</small> : null}

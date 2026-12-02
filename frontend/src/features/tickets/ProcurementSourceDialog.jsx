@@ -121,7 +121,7 @@ export function ProcurementSourceDialog({ open, ticketId, items = [], procuremen
         </ul>
       )}
 
-      {!editable && procurementSource?.quotationNumber ? (
+      {(phone || !editable) && procurementSource?.quotationNumber ? (
         <p className="mt-[10px] mb-0 text-text-muted text-[length:var(--text-sm)]">
           ตามใบเสนอราคา {procurementSource.quotationNumber}
           {phone ? ' เมื่อมีรายการนำเข้า ระบบจะเปิดขั้นตอนฝ่ายนำเข้าต่อ' : null}

@@ -124,6 +124,7 @@ export function DocumentDownloadSheet({ kind, documentId, docNumber, ticketId, r
   return (
     <Modal
       title="ดาวน์โหลด PDF"
+      closeLabel="ปิด"
       onClose={onClose}
       testId="document-download-sheet"
       footer={(

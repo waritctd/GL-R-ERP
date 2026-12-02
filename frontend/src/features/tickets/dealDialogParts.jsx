@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { Icon } from '../../components/common/Icon.jsx';
+import { PhoneRadioMark } from '../../components/common/phone.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 
 // The small building blocks the five rebuilt deal dialogs share (owner-approved drawings m-create / m-stage /
@@ -32,6 +33,7 @@ export function FieldError({ id, children }) {
  */
 export function RadioCards({ label, options, value, onChange, columns = 2 }) {
   const labelId = useId();
+  const phone = useIsMobile();
   return (
     <div className="grid gap-1.5">
       <span id={labelId} className="text-sm font-bold text-text-secondary">{label}</span>
@@ -54,14 +56,16 @@ export function RadioCards({ label, options, value, onChange, columns = 2 }) {
                 selected ? 'border-primary bg-primary/10' : 'border-border bg-surface hover:bg-surface-hover'
               }`}
             >
-              <span
-                aria-hidden="true"
-                className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border ${
-                  selected ? 'border-primary bg-primary' : 'border-border-strong bg-surface'
-                }`}
-              >
-                {selected ? <span className="h-1.5 w-1.5 rounded-full bg-surface" /> : null}
-              </span>
+              {phone ? <PhoneRadioMark on={selected} /> : (
+                <span
+                  aria-hidden="true"
+                  className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border ${
+                    selected ? 'border-primary bg-primary' : 'border-border-strong bg-surface'
+                  }`}
+                >
+                  {selected ? <span className="h-1.5 w-1.5 rounded-full bg-surface" /> : null}
+                </span>
+              )}
               <span className="grid min-w-0 gap-0.5">
                 <b className="text-sm font-extrabold text-text">{option.title}</b>
                 {option.sub ? <span className="text-xs text-text-muted">{option.sub}</span> : null}

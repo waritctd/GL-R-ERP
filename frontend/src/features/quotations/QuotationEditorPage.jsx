@@ -3976,7 +3976,7 @@ export function QuotationEditorPage({ user, showToast }) {
           dialog says exactly where the deal lands and what it carries over. */}
       {undoOpen ? (
         <Modal
-          title="ยกเลิกการยืนยันคำสั่งซื้อ"
+          title={isMobile ? 'ยกเลิกการยืนยัน' : 'ยกเลิกการยืนยันคำสั่งซื้อ'}
           closeLabel="ปิด"
           onClose={closeUndo}
           testId="quotation-undo-confirm-dialog"
@@ -3998,12 +3998,15 @@ export function QuotationEditorPage({ user, showToast }) {
           {/* M53: on a phone the four consequences are the rows of one card. */}
           <ul className="m-0 mt-2 grid list-disc gap-1 pl-5 mobile:list-none mobile:gap-0 mobile:divide-y mobile:divide-border-subtle mobile:rounded-md mobile:border mobile:border-border mobile:p-0 mobile:[&>li]:px-4 mobile:[&>li]:py-3">
             <li>ย้ายงานกลับไปขั้นใบเสนอราคา และให้แก้ไขใบเสนอราคา {quotation?.number} ได้อีก</li>
-            <li>ลบใบแจ้งยอดเงินรับมัดจำที่ยังเป็นฉบับร่าง (ฉบับที่ออกเลขแล้วจะยกเลิกให้ไม่ได้)</li>
+            <li>
+              ลบใบแจ้งยอดเงินรับมัดจำที่ยังเป็นฉบับร่าง
+              {isMobile ? <small className="block text-sm text-text-muted">ฉบับที่ออกเลขแล้วจะยกเลิกให้ไม่ได้</small> : ' (ฉบับที่ออกเลขแล้วจะยกเลิกให้ไม่ได้)'}
+            </li>
             <li>ใบเสนอราคาฉบับอื่นที่ถูกยกเลิกอัตโนมัติตอนยืนยัน จะยังคงเป็นยกเลิกอยู่</li>
             <li>ไม่มีการแจ้งเตือนถึงใคร แต่บันทึกไว้ในประวัติงาน</li>
           </ul>
           <div className="mt-3">
-            <FormField label="เหตุผล (ไม่บังคับ)" htmlFor="undo-confirm-reason">
+            <FormField label={isMobile ? 'เหตุผล' : 'เหตุผล (ไม่บังคับ)'} optional phoneMarks htmlFor="undo-confirm-reason">
               <textarea
                 id="undo-confirm-reason" className="min-h-20" maxLength={500}
                 value={undoReason} onChange={(e) => setUndoReason(e.target.value)}

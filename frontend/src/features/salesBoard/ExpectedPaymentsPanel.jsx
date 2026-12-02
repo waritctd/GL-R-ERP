@@ -149,7 +149,7 @@ function ExpectedPaymentDialog({ initial, dealValue, plannedOthers, title, submi
         {phone ? (
           // M60: เลือกวัน is its own field on a phone, a Buddhist-era date that snaps to that week's Monday.
           <div className="grid gap-1.5">
-            <label htmlFor={`${ids}-day`} className="text-sm font-bold text-text">
+            <label htmlFor={`${ids}-day`} className="!block text-sm font-bold text-text">
               เลือกวัน <span className="font-normal text-text-muted">ระบบเลือกวันจันทร์ของสัปดาห์นั้นให้</span>
             </label>
             <ThaiDateInput

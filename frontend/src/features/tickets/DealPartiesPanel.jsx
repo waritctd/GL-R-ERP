@@ -105,6 +105,7 @@ function PartyActions({ ticketId, party, canEdit, onUpdate, onRemove, busy }) {
  * A 409 (the customer is already a contractor on this deal) stays in the dialog, in the server's words.
  */
 function AddPartyModal({ ticketId, onClose, showToast }) {
+  const phone = useIsMobile();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [results, setResults] = useState([]);
@@ -207,8 +208,8 @@ function AddPartyModal({ ticketId, onClose, showToast }) {
             </ul>
           ) : null}
         </div>
-        <FormField label="ผู้ติดต่อ" htmlFor="add-party-contact" optional phoneMarks hint={customer ? undefined : 'เลือกผู้รับเหมาก่อน'}>
-          <select id="add-party-contact" value={contactId} disabled={!customer} onChange={(e) => setContactId(e.target.value)}>
+        <FormField label="ผู้ติดต่อ" htmlFor="add-party-contact" optional phoneMarks hint={customer || phone ? undefined : 'เลือกผู้รับเหมาก่อน'} phoneNote={customer ? undefined : 'เลือกผู้รับเหมาก่อน'}>
+          <select id="add-party-contact" className="mobile:disabled:bg-surface-subtle" value={contactId} disabled={!customer} onChange={(e) => setContactId(e.target.value)}>
             <option value="">ไม่ระบุ</option>
             {contacts.map((c) => (
               <option key={c.id} value={c.id}>{`${c.firstName ?? ''} ${c.lastName ?? ''}`.trim()}</option>

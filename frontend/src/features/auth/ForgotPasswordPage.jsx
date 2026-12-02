@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { api } from '../../api/index.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { AuthBody, AuthFrame, AuthNotice, AuthTitle } from './authLayout.jsx';
 
 const GENERIC_RETRY_MESSAGE = 'ส่งคำขอไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
@@ -9,6 +10,7 @@ const GENERIC_RETRY_MESSAGE = 'ส่งคำขอไม่สำเร็จ 
 /** Self-service "forgot password" entry (ลืมรหัสผ่าน?) — step 1 of the flow. Only a genuine network/unexpected
  * failure (a REJECTED promise) gets a different, retry-shaped message. */
 export function ForgotPasswordPage({ onNavigateToLogin }) {
+  const isMobile = useIsMobile();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -70,7 +72,7 @@ export function ForgotPasswordPage({ onNavigateToLogin }) {
           {error ? <div className="py-2.5 px-3 rounded-md bg-danger-bg text-danger-dark font-bold text-[length:var(--text-sm)]">{error}</div> : null}
 
           <Button type="submit" data-testid="forgot-password-submit" disabled={loading}>
-            <Icon name="mail" />
+            {isMobile ? null : <Icon name="mail" />}
             {loading ? 'กำลังส่ง…' : 'ส่งลิงก์ตั้งรหัสผ่านใหม่'}
           </Button>
 

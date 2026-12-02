@@ -541,6 +541,7 @@ export const QuotationContactPicker = forwardRef(function QuotationContactPicker
               <input
                 id={`${idPrefix}-new-phone`}
                 type="tel"
+                placeholder="08x-xxx-xxxx"
                 value={newContact.phone}
                 onChange={(e) => setNewContact((p) => ({ ...p, phone: e.target.value }))}
               />
