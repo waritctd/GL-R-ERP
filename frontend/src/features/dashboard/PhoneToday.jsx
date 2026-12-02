@@ -95,6 +95,8 @@ function Visits({ visits, tomorrowCount, onDone, onMove }) {
 }
 
 function Worklist({ rows, busy, onAct }) {
+  // The board names a row by its job only; two orders of one job still need their codes to be told apart.
+  const shared = (name) => rows.filter((r) => r.name === name).length > 1;
   return TODAY_GROUPS.map((g) => {
     const list = rows.filter((r) => r.group === g.key);
     if (!list.length) return null;
@@ -108,6 +110,7 @@ function Worklist({ rows, busy, onAct }) {
             const text = (
               <>
                 <b className="text-lg">{row.name}</b>
+                {row.code && shared(row.name) ? <small className="font-mono text-sm text-text-muted">{row.code}</small> : null}
                 <small className="text-sm text-text-muted">{row.reason}</small>
                 {row.amount && row.amount !== '—' ? <small className="text-sm tabular-nums text-text-muted">{row.amount}</small> : null}
               </>
