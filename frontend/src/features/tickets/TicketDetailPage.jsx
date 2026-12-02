@@ -494,6 +494,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const [addOnOpen, setAddOnOpen] = useState(false);
   // Phone ส่งของ (M10/M17): the older import/delivery panel folds under the round cards.
   const [shipDetailsOpen, setShipDetailsOpen] = useState(false);
+  // Phone folds (M05): ประวัติ opens before the main button scrolls to it.
+  const [timelineOpen, setTimelineOpen] = useState(false);
   // The project's orders (root + add-ons): the overview box, the order chips on เงิน / ส่งของ / ไฟล์ and the quotation
   // tab's per-order lists. Same audience as the whole-deal read (sales, sales_manager, ceo).
   const ordersQuery = useProjectOrders(ticketId, canViewDealTracking && !!ticket);
@@ -1494,7 +1496,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           // บันทึกส่งมอบ opens the record sheet itself (the round's, or the no-invoice one): the delivery panel has no button of its own.
           actionKey === 'record_delivery' || actionKey === 'recordDelivery'
             ? setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('record', 'next'); return next; })
-            : (jumpId === 'deal-fulfilment-panel' && setShipDetailsOpen(true), scrollToSection(jumpId))))}>
+            : (jumpId === 'deal-fulfilment-panel' && setShipDetailsOpen(true),
+              jumpId === 'deal-timeline-panel' && flushSync(() => setTimelineOpen(true)), scrollToSection(jumpId))))}>
           {workStateAction.label}
           <Icon name="chevronRight" size={14} />
         </Button>
@@ -2039,7 +2042,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                   audit trail and the comment box (`can.comment`) are backed by requireViewAccess, which every viewer
                   passes; only the follow-up feed (`activities`) and its add-activity form stay gated on
                   requireDealOwnership (TicketIaAuthzMatrixIntegrationTest's activities_* cases). */}
-              <DealHistoryPanel
+              <PhoneFold title="ประวัติ" open={timelineOpen} onToggle={setTimelineOpen} testId="timeline-fold"><DealHistoryPanel
                 events={events}
                 activities={activities}
                 loading={activitiesQuery.isLoading}
@@ -2054,7 +2057,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 addingActivity={addActivityMutation.isPending}
                 plannedVisits={plannedVisits}
                 visitsHref={canAccessPath('/visits', user) ? '/visits' : null}
-              />
+              /></PhoneFold>
             </div>
           )}
           info={(
@@ -2078,13 +2081,13 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           )}
           parties={canViewDealTracking ? (
             // ผู้รับเหมาที่เสนอราคา: one row per bidding contractor (deal-party-model.md).
-            <DealPartiesPanel
+            <PhoneFold title="ผู้รับเหมาที่เสนอราคา" testId="parties-fold"><DealPartiesPanel
               ticketId={ticketId}
               parties={parties}
               loading={partiesQuery.isLoading}
               canEdit={canEditParties && isActiveLifecycle}
               showToast={showToast}
-            />
+            /></PhoneFold>
           ) : null}
           contact={isPhone ? (
             <DealQuickActions
@@ -2127,7 +2130,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           quotations={showOrderSwitcher ? null : quotationsNode}
           latestItems={<DealLatestQuotationItems quotation={latestPricedQuotation(dealQuotationRows)} />}
           items={(
-            <DealItemsPanel
+            <PhoneFold title={`รายการสินค้า (${items.length} รายการ)`} testId="items-fold"><DealItemsPanel
               ticketId={ticketId}
               role={role}
               items={items}
@@ -2139,7 +2142,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               actionLoading={actionLoading}
               onAction={doAction}
               edit={itemsEdit}
-            />
+            /></PhoneFold>
           )}
           pricingRequests={(
             // id: kept as an in-page anchor. The panel's render condition is `Boolean(sections.pricingRequest) &&
@@ -2180,6 +2183,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           // เงินที่คาดว่าจะเข้า (spec 2026-11-15 §7.7): the deal's writers only — owner/keyer, sales_manager, ceo — the
           // same set ExpectedPaymentService lets write.
           expected={role === 'ceo' || role === 'sales_manager' || (isSalesOwner(summary, user)) || reader ? (
+            <PhoneFold title="เงินที่คาดว่าจะเข้า" testId="expected-fold"
+              open={searchParams.get('add') === ADD_EXPECTED_PARAM || undefined}>
             <ExpectedPaymentsPanel
               ticketId={ticketId}
               dealValue={summary.amountPayable ?? null}
@@ -2189,6 +2194,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               startAdding={searchParams.get('add') === ADD_EXPECTED_PARAM}
               onStartedAdding={clearAddParam}
             />
+            </PhoneFold>
           ) : null}
           // A close-lifecycle action, so it belongs with เงิน (gate: `can.revokeCloseConfirm`, the server's
           // canRevokeCloseConfirmation, account/ceo-only).

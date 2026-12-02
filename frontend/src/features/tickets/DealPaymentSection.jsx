@@ -27,6 +27,7 @@ import { depositBadge, depositHint, remainingBadge, remainingHint } from '../doc
 import { EVENT_KIND_LABEL, PAYMENT_TRACK_KINDS } from './DealHistoryPanel.jsx';
 import { pickRemainingInvoice } from './remainingInvoiceReadiness.js';
 import { isSalesOwner } from './dealOwnership.js';
+import { PhoneFold } from './PhoneFold.jsx';
 import { ReceiptSourceChip } from '../finance/ReceiptSourceChip.jsx';
 import { deliveryRoundsQueryOptions } from './delivery/deliveryRoundsQuery.js';
 
@@ -167,6 +168,7 @@ export function DealPaymentSection({
 }) {
   const queryClient = useQueryClient();
   const isPhone = useIsMobile();
+  const [docsOpen, setDocsOpen] = useState(null);
   const isOwnerSales = isSalesOwner(summary, user);
   const ps = summary.paymentStatus;
   const hasAction = (action) => availableActions.some((item) => item.action === action);
@@ -417,6 +419,9 @@ export function DealPaymentSection({
           ) : null}
         </section>
 
+        {/* Phone (M09): folded once the deposit is settled; open while a deposit step still needs the rep. Closed until the
+          * chain has loaded, because a details that opened once stays open. */}
+        <PhoneFold title="ขั้นตอนเอกสาร" testId="money-documents-fold" open={docsOpen ?? Boolean(chain && !depositDone)} onToggle={setDocsOpen}>
         <section data-testid="money-documents" className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="m-0 text-md font-extrabold text-text">เอกสาร</h3>
@@ -512,6 +517,7 @@ export function DealPaymentSection({
             />
           </div>
         </section>
+        </PhoneFold>
       </div>
 
       {doc ? (
