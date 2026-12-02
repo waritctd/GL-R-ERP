@@ -37,12 +37,13 @@ function WeekStepper({ weeks, weekStart, currentWeek, onChange }) {
   const step = (delta) => onChange(weeks[i + delta]);
   return (
     <div className="flex flex-wrap items-center gap-2.5">
-      <div role="group" aria-label="เลือกสัปดาห์" className="inline-flex items-center gap-1 rounded-md border border-border bg-surface">
+      <div role="group" aria-label="เลือกสัปดาห์" className="inline-flex items-center gap-1 rounded-md border border-border bg-surface mobile:flex mobile:w-full mobile:justify-between">
         <Button variant="icon" aria-label="สัปดาห์ก่อนหน้า" disabled={i <= 0} onClick={() => step(-1)} className="border-0"><Icon name="chevronLeft" size={16} /></Button>
         <b className="min-w-[8.5rem] text-center text-sm tabular-nums" aria-live="polite">{weekRange(weekStart)}</b>
+        {weekStart === currentWeek ? <span className="hidden mobile:inline-flex"><StatusBadge tone="teal">สัปดาห์นี้</StatusBadge></span> : null}
         <Button variant="icon" aria-label="สัปดาห์ถัดไป" disabled={i < 0 || i >= weeks.length - 1} onClick={() => step(1)} className="border-0"><Icon name="chevronRight" size={16} /></Button>
       </div>
-      {weekStart === currentWeek ? <StatusBadge tone="teal">สัปดาห์นี้</StatusBadge> : null}
+      {weekStart === currentWeek ? <span className="mobile:hidden"><StatusBadge tone="teal">สัปดาห์นี้</StatusBadge></span> : null}
     </div>
   );
 }
@@ -187,9 +188,9 @@ export function WeeklyReport({ user, showToast }) {
             <Icon name="chevronLeft" size={16} />กลับไปรายงานทีม
           </Link>
         ) : null}
-        <h2 className="m-0 text-xl font-extrabold">{title}</h2>
+        <h2 className={repId ? 'm-0 text-xl font-extrabold' : 'm-0 text-xl font-extrabold mobile:hidden'}>{title}</h2>
         <WeekStepper weeks={weeks} weekStart={weekStart} currentWeek={currentWeek} onChange={setWeek} />
-        <p className="m-0 text-xs text-text-muted">
+        <p className="m-0 text-xs text-text-muted mobile:hidden">
           ระบบจัดทำรายงานนี้จากข้อมูลงาน ใบเสนอราคา นัดเข้าพบ และยอดรับชำระที่ฝ่ายบัญชีบันทึกในพอร์ทัล
         </p>
       </header>

@@ -96,19 +96,20 @@ export function WeekCounts({ reps, orders, weekStart, weekEnd }) {
   const confirmed = orders.filter((o) => o.orderConfirmedAt && bangkokDay(o.orderConfirmedAt) >= weekStart && bangkokDay(o.orderConfirmedAt) <= weekEnd);
   const waiting = sum('visitsDue') - sum('visitsDueWithResult');
   const rows = [
-    ['งานใหม่', `${sum('newDeals')} งาน`],
-    ['งานที่เลื่อนขั้น', `${sum('stageMoves')} ครั้ง`],
-    ['ใบเสนอราคาที่ออก', `${sum('quotationsIssued')} ใบ`],
-    ['ยืนยันคำสั่งซื้อ', `${confirmed.length} งาน · ${formatMoney(confirmed.reduce((t, o) => t + o.value, 0))}`],
-    ['ปิดการขายไม่สำเร็จ', `${sum('lost')} งาน`],
-    ['เข้าพบแล้ว / นัดหมาย', `${sum('visitsDone')} / ${sum('visitsPlanned')}${waiting > 0 ? ` · รอบันทึกผล ${waiting}` : ''}`],
+    ['งานใหม่', `${sum('newDeals')}`, ' งาน'],
+    ['งานที่เลื่อนขั้น', `${sum('stageMoves')}`, ' ครั้ง'],
+    ['ใบเสนอราคาที่ออก', `${sum('quotationsIssued')}`, ' ใบ'],
+    ['ยืนยันคำสั่งซื้อ', `${confirmed.length}`, ` งาน · ${formatMoney(confirmed.reduce((t, o) => t + o.value, 0))}`],
+    ['ปิดการขายไม่สำเร็จ', `${sum('lost')}`, ' งาน'],
+    ['เข้าพบแล้ว / นัดหมาย', `${sum('visitsDone')} / ${sum('visitsPlanned')}`, waiting > 0 ? ` · รอบันทึกผล ${waiting}` : ''],
   ];
+  // A phone draws them as tiles (WR2): the number large, its unit under it.
   return (
-    <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-3 mobile:grid-cols-1 mobile:gap-y-0 mobile:divide-y mobile:divide-border-subtle">
-      {rows.map(([label, value]) => (
-        <div key={label} className="grid gap-0.5 mobile:flex mobile:items-baseline mobile:justify-between mobile:py-2.5">
+    <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-3 mobile:gap-2">
+      {rows.map(([label, number, rest]) => (
+        <div key={label} className="grid gap-0.5 mobile:content-start mobile:rounded-md mobile:border mobile:border-solid mobile:border-border-subtle mobile:p-3">
           <dt className="text-xs font-bold text-text-muted">{label}</dt>
-          <dd className="m-0 text-sm font-bold tabular-nums">{value}</dd>
+          <dd className="m-0 text-sm font-bold tabular-nums"><span className="mobile:text-2xl">{number}</span><span className="mobile:block mobile:text-xs mobile:font-normal mobile:text-text-muted">{rest}</span></dd>
         </div>
       ))}
     </dl>
@@ -285,13 +286,28 @@ export function RepTable({ reps, orders, hrefFor, todayIso }) {
       rows={reps}
       getRowKey={(r) => r.ownerId}
       gridClassName="grid-cols-[minmax(0,1.6fr)_minmax(0,1.7fr)_minmax(0,1.1fr)_repeat(4,minmax(4.5rem,0.8fr))_minmax(5rem,0.9fr)]"
-      mobileCard={(r) => (
-        <Link to={hrefFor(r.ownerId)} className="grid gap-1 px-3.5 py-3 text-text no-underline">
-          <span className="flex items-baseline justify-between gap-3"><b className="text-sm">{r.name}</b><small className="text-xs text-text-muted">อัปเดตล่าสุด {!r.lastEntryAt ? '–' : bangkokDay(r.lastEntryAt) === todayIso ? 'วันนี้' : dayMonth(bangkokDay(r.lastEntryAt))}</small></span>
-          <small className="text-xs text-text-muted">สั่งซื้อแล้ว {r.ordersOpen} งาน · ระบุวันรับเงิน {r.ordersWithDate} / {r.ordersOpen}</small>
-          <small className="text-xs text-text-muted">ยืนยันคำสั่งซื้อ {r.ordersConfirmed} · เลื่อนขั้น {r.stageMoves} · ใบเสนอราคา {r.quotationsIssued} · เข้าพบ {r.visitsDone} / {r.visitsPlanned}</small>
-        </Link>
-      )}
+      mobileCard={(r) => {
+        const value = orders.filter((o) => o.ownerId === r.ownerId).reduce((t, o) => t + o.value, 0);
+        const pct = r.ordersOpen > 0 ? Math.round((r.ordersWithDate / r.ordersOpen) * 100) : 0;
+        return (
+          <Link to={hrefFor(r.ownerId)} className="grid gap-2 px-3.5 py-3 text-text no-underline">
+            <b className="text-base">{r.name}</b>
+            <b className="text-xl tabular-nums">{formatMoney(value)}</b>
+            <div className="h-2 overflow-hidden rounded-full bg-surface-subtle" role="img" aria-label={`ระบุวันรับเงินแล้ว ${pct} เปอร์เซ็นต์`}>
+              <i className="block h-full bg-accent" style={{ width: `${pct}%` }} />
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+              <span className="flex justify-between gap-2"><span className="text-text-muted">สั่งซื้อแล้ว</span><b>{r.ordersOpen} งาน</b></span>
+              <span className="flex justify-between gap-2"><span className="text-text-muted">ระบุวันรับเงิน</span><b>{r.ordersWithDate} / {r.ordersOpen}</b></span>
+              <span className="flex justify-between gap-2"><span className="text-text-muted">เลื่อนขั้น</span><b>{r.stageMoves}</b></span>
+              <span className="flex justify-between gap-2"><span className="text-text-muted">ใบเสนอราคา</span><b>{r.quotationsIssued}</b></span>
+              <span className="flex justify-between gap-2"><span className="text-text-muted">ยืนยันคำสั่งซื้อ</span><b>{r.ordersConfirmed}</b></span>
+              <span className="flex justify-between gap-2"><span className="text-text-muted">เข้าพบ</span><b>{r.visitsDone} / {r.visitsPlanned}</b></span>
+            </div>
+            <small className="text-xs text-text-muted">อัปเดตล่าสุด {!r.lastEntryAt ? '–' : bangkokDay(r.lastEntryAt) === todayIso ? 'วันนี้' : dayMonth(bangkokDay(r.lastEntryAt))}</small>
+          </Link>
+        );
+      }}
       emptyState={{ title: 'ยังไม่มีพนักงานขายในทีม' }}
     />
   );
@@ -311,7 +327,7 @@ export function MovementTable({ orders }) {
       rows={orders}
       getRowKey={(o) => o.ticketId}
       gridClassName="grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(6rem,1fr)]"
-      mobileCard={(o) => <Card id={o.ticketId} title={nameOf(o)} sub={[o.code, o.ownerName].filter(Boolean).join(' · ')} lines={['ยืนยันคำสั่งซื้อ']} right={formatMoney(o.value)} />}
+      mobileCard={(o) => <Card id={o.ticketId} title={nameOf(o)} sub={[o.code, o.ownerName].filter(Boolean).join(' · ')} right={formatMoney(o.value)} rightSub={<StatusBadge tone="success">ยืนยันคำสั่งซื้อ</StatusBadge>} />}
       emptyState={{ title: 'สัปดาห์นี้ยังไม่มีการยืนยันคำสั่งซื้อ' }}
     />
   );
