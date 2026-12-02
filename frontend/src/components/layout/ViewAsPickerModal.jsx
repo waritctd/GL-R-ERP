@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api/index.js';
 import { roleLabel } from '../../utils/format.js';
 import { Modal } from '../common/Modal.jsx';
+import { Icon } from '../common/Icon.jsx';
+import { cn } from '../../utils/cn.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 
 // H52 names roles in Thai on the phone sheet (the desktop dialog keeps roleLabel). Keys: DivisionAccessPolicy.roleFor.
@@ -45,15 +47,18 @@ export function ViewAsPickerModal({ onClose }) {
 
   return (
     <Modal title="ดูในมุมมองพนักงาน" subtitle="อ่านอย่างเดียว — ทำรายการแทนพนักงานไม่ได้ · แตะชื่อเพื่อเปลี่ยนมุมมองทันที" onClose={onClose} initialFocusRef={searchRef}>
-      <input
-        ref={searchRef}
-        type="search"
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
-        placeholder="ค้นหาชื่อหรือรหัสพนักงาน"
-        aria-label="ค้นหาพนักงาน"
-        className="mb-3 w-full min-h-11 rounded-md border border-border-input bg-surface px-3 text-sm"
-      />
+      <div className="relative mb-3">
+        {isMobile ? <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-icon-muted" /> : null}
+        <input
+          ref={searchRef}
+          type="search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="ค้นหาชื่อหรือรหัสพนักงาน"
+          aria-label="ค้นหาพนักงาน"
+          className={cn('w-full min-h-11 rounded-md border border-border-input bg-surface px-3 text-sm', isMobile && 'pl-10')}
+        />
+      </div>
       {error ? <p role="alert" className="text-danger">{error}</p> : null}
       {candidates === null && !error ? <p className="text-text-muted">กำลังโหลด…</p> : null}
       {candidates !== null && shown.length === 0 ? (

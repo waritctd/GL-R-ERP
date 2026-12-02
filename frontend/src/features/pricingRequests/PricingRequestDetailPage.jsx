@@ -2740,7 +2740,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
           ส่งให้ฝ่ายนำเข้า
         </Button>
       ) : null}
-      <Button type="button" variant="secondary" className="mobile:hidden" onClick={() => navigate(-1)}>
+      <Button type="button" variant="secondary" data-back="" onClick={() => navigate(-1)}>
         <Icon name="chevronLeft" size={14} />
         กลับ
       </Button>

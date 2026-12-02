@@ -67,7 +67,7 @@ function Steps({ states, id }) {
       {STEP_LABELS.map((label, i) => (
         <Fragment key={label}>
           {i > 0 ? <span aria-hidden="true" className="h-px w-3 bg-border-strong mobile:hidden" /> : null}
-          <span data-testid="pcr-factory-step" data-state={states[i]} className={cn('inline-flex items-center gap-1 font-bold mobile:rounded-pill mobile:bg-surface-subtle mobile:px-2 mobile:py-1', states[i] === 'done' && 'mobile:bg-success-bg', states[i] === 'now' && 'mobile:bg-info-bg', states[i] === 'todo' ? 'text-text-muted' : states[i] === 'declined' ? 'text-danger-dark' : 'text-text')}>
+          <span data-testid="pcr-factory-step" data-state={states[i]} className={cn('inline-flex items-center gap-1 font-bold mobile:rounded-pill mobile:bg-surface mobile:px-2 mobile:py-1', states[i] === 'done' && 'mobile:bg-success-bg', states[i] === 'now' && 'mobile:bg-info-bg', states[i] === 'todo' ? 'text-text-muted' : states[i] === 'declined' ? 'text-danger-dark' : 'text-text')}>
             <i className={cn('inline-grid h-5 w-5 place-items-center rounded-full text-2xs not-italic', STEP_TONE[states[i]])}>{states[i] === 'done' ? '✓' : states[i] === 'declined' ? '✕' : i + 1}</i>
             {states[i] === 'declined' ? 'แจ้งไม่พร้อมเสนอราคา' : label}
           </span>
@@ -327,7 +327,7 @@ function CardFooter({ card, confirmInBar }) {
             {f.attachments.list.map((a) => (
               <a key={a.id} className="text-info underline" href={a.href} target="_blank" rel="noreferrer">{a.fileName}</a>
             ))}
-            {f.attachments.list.length === 0 ? <span className="text-text-muted">-</span> : null}
+            {f.attachments.list.length === 0 ? <span className="text-text-muted mobile:hidden">-</span> : null}
           </div>
         ) : null}
         {f.editable ? (
@@ -426,14 +426,16 @@ function LeadTimeBlock({ block }) {
 
 // H46: a factory already confirmed folds to what it quoted; one tap opens the whole card again.
 function FoldedFactory({ card, onOpen }) {
+  const id = card.quoteId;
   return (
     <button type="button" onClick={onOpen} className="grid w-full cursor-pointer gap-1 rounded-md border border-solid border-border bg-surface px-4 py-3 text-left font-[inherit] text-text">
       <span className="flex items-start justify-between gap-3">
         <b className="text-lg">{card.name}</b>
-        <PhonePill tone="ok">ยืนยันราคาแล้ว</PhonePill>
+        <span data-testid={`pcr-factory-confirmed-${id}`}><PhonePill tone="ok">ยืนยันราคาแล้ว</PhonePill></span>
       </span>
+      <span hidden><Steps states={card.steps} id={id} /></span>
       {card.rows.map((row) => (
-        <span key={row.itemId} className="text-sm text-text-muted">
+        <span key={row.itemId} data-testid={`pcr-factory-row-${row.itemId}`} className="text-sm text-text-muted">
           {[row.name, row.qty, row.approved && `ราคาที่โรงงานเสนอ ${row.approved}`, `นำเข้า ${row.lead}`].filter(Boolean).join(' · ')}
         </span>
       ))}

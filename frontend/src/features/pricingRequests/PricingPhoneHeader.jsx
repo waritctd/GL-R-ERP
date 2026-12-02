@@ -23,14 +23,15 @@ export function PricingPhoneHeader({ testId, summary, status, jobPath, peopleLin
       <div><PhonePill tone={PILL_TONE[status.tone]}>{status.label}</PhonePill></div>
       <p className="m-0 text-sm text-text-muted">
         งาน <Link to={jobPath} className="font-bold text-link">{summary.ticketCode}</Link>
-        {` · ${pricingRequestRecipientLabel(summary.recipientType)}${summary.recipientLabel ? ` · ${summary.recipientLabel}` : ''} · ต้องการภายใน ${formatThaiDate(summary.requiredDate)}`}
+        {` · ${pricingRequestRecipientLabel(summary.recipientType)}${summary.recipientLabel ? ` · ${summary.recipientLabel}` : ''} ${summary.requiredDate ? ` · ต้องการภายใน ${formatThaiDate(summary.requiredDate)}` : ''}`}
       </p>
       {peopleLine ? <p className="m-0 text-sm text-text-muted">{peopleLine}</p> : null}
       <details>
         <summary className="flex min-h-11 cursor-pointer items-center text-phone-md font-bold text-link">เงื่อนไขจากฝ่ายขาย</summary>
         <div className="grid gap-1.5">{terms.map(([label, value]) => <PhoneKv key={label} label={label}>{value}</PhoneKv>)}</div>
       </details>
-      {actions}
+      {/* The phone bar above already goes back; drop the page's own กลับ here only. */}
+      <div className="grid gap-2 empty:hidden [&>[data-back]]:hidden">{actions}</div>
     </header>
   );
 }
