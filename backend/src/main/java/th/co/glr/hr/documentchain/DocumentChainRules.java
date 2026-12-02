@@ -18,8 +18,8 @@ import th.co.glr.hr.ticket.TicketStatus;
  * <ul>
  *   <li>{@link #ORDER_NOT_CONFIRMED} on the remaining invoice = the deal is not {@code quotation_issued}:
  *       {@code DepositNoticeService#requireQuotationIssuedForRemainingInvoice}, which
- *       {@code RemainingInvoiceService#createDraft} runs; or the order is not yet confirmed (no payment track). The
- *       server does not refuse that second case itself, so the chain is the stricter of the two, never the looser;</li>
+ *       {@code RemainingInvoiceService#createDraft} runs; or the order is not yet confirmed (no payment track), which
+ *       createDraft and issue refuse through {@link #remainingPrerequisiteReason};</li>
  *   <li>{@link #DEAL_NOT_ACTIVE} = a paused / closed lifecycle, or a dead deal (lost, cancelled, or the legacy
  *       {@code status = 'cancelled'} on an ACTIVE lifecycle): both create paths and both issue paths run
  *       {@code requireActiveLifecycle}, and the deposit create's {@code requireApprovedTicket} refuses a cancelled
@@ -119,8 +119,18 @@ public final class DocumentChainRules {
         if (!TO_CREATE.equals(state)) return null;
         if (!active(f)) return DEAL_NOT_ACTIVE;
         if (!quotationIssued) return ORDER_NOT_CONFIRMED;
-        // Goods readiness is not a gate: a stock job bills before delivery, an import job once the deposit is in (12-02).
-        return orderConfirmed(f) ? null : ORDER_NOT_CONFIRMED;
+        return remainingPrerequisiteReason(f.depositPolicy(), f.paymentStatus());
+    }
+
+    /** The remaining invoice's own prerequisites, shared with RemainingInvoiceService's create and issue guards: the order
+     * is confirmed, and the deposit is not required or accounting has confirmed it. Goods readiness is not a gate: a stock
+     * job bills before delivery, an import job once the deposit is in (12-02). Null when both hold. */
+    public static String remainingPrerequisiteReason(String depositPolicy, String paymentStatus) {
+        if (paymentStatus == null) return ORDER_NOT_CONFIRMED;
+        if (!DepositPolicy.bypassesDepositNotice(depositPolicy) && !DEPOSIT_PAID_STATUSES.contains(paymentStatus)) {
+            return DEPOSIT_NOT_RECEIVED;
+        }
+        return null;
     }
 
     private static boolean dead(Facts f) {

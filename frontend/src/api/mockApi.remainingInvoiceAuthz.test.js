@@ -32,6 +32,8 @@ describe('mockApi.storedRemainingInvoices — write gate (mirrors requireRemaini
 
   it('update/issue/revise/deleteDraft refuse a non-owning sales rep with 403, and leave the row unchanged', async () => {
     const ticketId = 20;
+    await loginRole('account'); // seeded at DEPOSIT_NOTICE_ISSUED: the deposit must be in first (Ploy 12-02)
+    await api.finance.confirmDepositPaid(ticketId);
     await loginRole('sales');
     const { remainingInvoice: draft } = await api.storedRemainingInvoices.createDraft(ticketId, {});
 

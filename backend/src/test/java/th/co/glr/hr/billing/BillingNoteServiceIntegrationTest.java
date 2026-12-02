@@ -272,6 +272,7 @@ class BillingNoteServiceIntegrationTest extends AbstractPostgresIntegrationTest 
     void candidates_listsIssuedRemainingInvoiceAndDepositNoticeAcrossDeals_withFullOutstandingAmounts() {
         CustomerDto customer = createCustomer("Cand1");
         DealFixture dealA = buildAcceptedDeal(customer, salesActor, "CandA");
+        ticketService.confirmDepositPaid(dealA.ticketId(), accountActor); // a remaining invoice needs the deposit in
         RemainingInvoiceDocumentDto ri = remainingInvoiceService.issue(
             remainingInvoiceService.createDraft(dealA.ticketId(), null, salesActor).id(), salesActor);
         DealFixture dealB = buildAcceptedDeal(customer, salesActor, "CandB");
@@ -286,8 +287,8 @@ class BillingNoteServiceIntegrationTest extends AbstractPostgresIntegrationTest 
         assertThat(riCandidates).hasSize(1);
         assertThat(riCandidates.get(0).sourceId()).isEqualTo(ri.id());
         assertThat(riCandidates.get(0).outstandingAmount()).isEqualByComparingTo(ri.grandTotal());
-        // Both deals' deposit notices show up (dealA's own + dealB's own) — 2 DEPOSIT_NOTICE rows.
-        assertThat(dnCandidates).hasSize(2);
+        // dealA's deposit is paid, so only dealB's deposit notice is still owed.
+        assertThat(dnCandidates).singleElement().satisfies(c -> assertThat(c.sourceId()).isEqualTo(dealB.depositNoticeId()));
         assertThat(result.alreadyBilled()).isEmpty();
 
         // เรียน (feedback #74): an invoice addressed to another customer-list row bills under that customer instead, and

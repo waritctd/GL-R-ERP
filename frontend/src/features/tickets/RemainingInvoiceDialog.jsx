@@ -160,7 +160,29 @@ function TotalsBlock({ rows, payable }) {
  * deduction is the notice's deposit (pre-VAT). With no deduction on the row
  * the equation is left out rather than completed with a zero the server did not send.
  */
-function RemainingSummaryLine({ net, itemsTotal, deposit, payable }) {
+/**
+ * Feedback #88: the draft's money as it will be saved, live while the rep types ยอดชำระ, in whole satang as
+ * DepositNoticeService#computeRemainingInvoiceMoney does it: computed = items − deposit plus its own VAT; a typed total
+ * replaces it with VAT backed out, and `adjustment` (net minus items minus deposit, the PDF's ส่วนลด / ปรับยอด line) is
+ * null when nothing is typed (a never-typed draft shows its stored figures). No VAT when the stored draft has none (EN).
+ */
+function liveRemainingMoney(draft, typedTotal) {
+  const cents = (v) => Math.round(Number(v ?? 0) * 100);
+  const noVat = Number(draft.vatAmount) === 0 && Number(draft.netAmount) !== 0;
+  const computedNet = cents(draft.itemsTotal) - cents(draft.depositDeduction);
+  const typed = typedTotal === '' ? NaN : cents(typedTotal);
+  if (!(typed > 0) && draft.typedTotal == null) {
+    return { net: draft.netAmount, vat: draft.vatAmount, grand: draft.grandTotal, adjustment: null };
+  }
+  if (!(typed > 0)) {
+    const vat = noVat ? 0 : Math.round((computedNet * 7) / 100);
+    return { net: computedNet / 100, vat: vat / 100, grand: (computedNet + vat) / 100, adjustment: null };
+  }
+  const vat = noVat ? 0 : Math.round((typed * 7) / 107);
+  return { net: (typed - vat) / 100, vat: vat / 100, grand: typed / 100, adjustment: (typed - vat - computedNet) / 100 };
+}
+
+function RemainingSummaryLine({ net, itemsTotal, deposit, payable, adjustment = null }) {
   const phone = useIsMobile();
   const hasDeduction = deposit !== null && deposit !== undefined;
   if (phone && payable != null) {
@@ -172,6 +194,7 @@ function RemainingSummaryLine({ net, itemsTotal, deposit, payable }) {
           ยอดชำระ <b className="tabular-nums">{formatMoney(payable)}</b>
           {` · ยอดสินค้า ${formatMoney(itemsTotal)}`}
           {hasDeduction ? ` หักมัดจำ ${formatMoney(deposit)}` : null}
+          {adjustment != null ? ` ปรับยอด ${formatMoney(adjustment)}` : null}
         </span>
       </div>
     );
@@ -180,6 +203,7 @@ function RemainingSummaryLine({ net, itemsTotal, deposit, payable }) {
     <DialogSummary testId="remaining-invoice-summary">
       {`ส่วนที่เหลือ ${formatMoney(net)} (ก่อน VAT)`}
       {hasDeduction ? ` = มูลค่า ${formatMoney(itemsTotal)} − มัดจำ ${formatMoney(deposit)}` : null}
+      {adjustment != null ? `${hasDeduction ? '' : ` = มูลค่า ${formatMoney(itemsTotal)}`} ${adjustment < 0 ? '−' : '+'} ปรับยอด ${formatMoney(Math.abs(adjustment))}` : null}
     </DialogSummary>
   );
 }
@@ -609,6 +633,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
   }
 
   const busy = saving || issuing || deleting;
+  const live = liveRemainingMoney(draft, typedTotal);
   // feedback #88: the typed total as the server issues it (DepositNoticeService#computeRemainingInvoiceMoney), VAT
   // backed out at the invoice's own rate (none when the preview has no VAT), in whole satang
   const typedMoney = typedTotal === '' || !freshPreview ? null : (() => {
@@ -621,7 +646,8 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     <div className="flex flex-col gap-4" data-testid="remaining-invoice-draft-editor">
       {/* The draft's own stored figures, as the preview box below already shows them; the issue confirm still
           re-reads the server's fresh preview before anything is issued. */}
-      <RemainingSummaryLine net={draft.netAmount} itemsTotal={draft.itemsTotal} deposit={draft.depositDeduction} payable={draft.grandTotal} />
+      <RemainingSummaryLine net={live.net} itemsTotal={draft.itemsTotal} deposit={draft.depositDeduction} payable={live.grand}
+        adjustment={live.adjustment} />
       <Section title="ลูกค้า">
         <AddresseeSection idPrefix="remaining-invoice" showToast={showToast}
           addressee={{
@@ -692,10 +718,11 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
           rows={[
             { label: 'ยอดสินค้า', value: formatMoney(draft.itemsTotal) },
             { label: 'หักมัดจำ', value: formatMoney(draft.depositDeduction) },
-            { label: 'รวมเป็นเงิน', value: formatMoney(draft.netAmount), bold: true },
-            { label: 'ภาษีมูลค่าเพิ่ม 7%', value: formatMoney(draft.vatAmount) },
+            ...(live.adjustment != null ? [{ label: 'ส่วนลด / ปรับยอด', value: formatMoney(live.adjustment) }] : []),
+            { label: 'รวมเป็นเงิน', value: formatMoney(live.net), bold: true },
+            { label: 'ภาษีมูลค่าเพิ่ม 7%', value: formatMoney(live.vat) },
           ]}
-          payable={{ label: 'ยอดชำระ', value: formatMoney(draft.grandTotal) }} />
+          payable={{ label: 'ยอดชำระ', value: formatMoney(live.grand) }} />
       </Section>
 
       {error ? <p className="m-0 text-sm font-bold text-danger" role="alert">{error}</p> : null}

@@ -188,7 +188,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
      * this receipt gave the expected payments (a 100 row stays filled by a larger deposit), and never goes net negative. */
     @Test
     void confirmDeposit_takesAnyAmountAndStaysEditableUntilTheRemainingInvoiceIssues() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "Received");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Received");
         long ticketId = fixture.ticketId();
         BigDecimal noticeTotal = new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow().totalPayable();
         var receipt = "SELECT amount || '|' || note FROM sales.payment_receipt WHERE ticket_id = :t AND kind = 'DEPOSIT'";
@@ -234,7 +234,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
     /** A 100% deposit paid a satang over the notice is the same deposit, not an overpayment to acknowledge. */
     @Test
     void confirmDeposit_acceptsASurplusWithinToleranceOnAFullDeposit() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "Surplus");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Surplus");
         long ticketId = fixture.ticketId();
         // the notice bills the whole payable
         jdbc.update("UPDATE sales.deposit_notice SET total_payable = :p WHERE deposit_notice_id = :id",
@@ -250,7 +250,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
     /** The sub-baht allowance covers only this receipt's surplus: a deal already over its payable is refused as before. */
     @Test
     void confirmDeposit_doesNotWaveThroughADealAlreadyOverItsPayable() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "Excess");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Excess");
         long ticketId = fixture.ticketId();
         BigDecimal payable = tickets.payableAmount(ticketId);
         jdbc.update("UPDATE sales.deposit_notice SET total_payable = :p WHERE deposit_notice_id = :id",
@@ -276,9 +276,12 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
      */
     @Test
     void issuedRemainingInvoice_outstandingAndFinalPaymentFollowTheIssuedDocuments() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "FollowDocs");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "FollowDocs");
         long ticketId = fixture.ticketId();
         BigDecimal depositNoticeTotal = new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow().totalPayable();
+        // Ploy 12-02: an issued deposit notice is not enough, accounting must confirm the money first.
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, null, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("ยืนยันรับมัดจำ"));
         ticketService.confirmDepositPaid(ticketId, accountActor);
 
         BigDecimal payableBeforeInvoice = tickets.payableAmount(ticketId);
@@ -534,7 +537,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
      * full notice (max of notice and received), and payable = notice total + invoice -- no double billing. */
     @Test
     void partialDepositReceipt_invoiceStillDeductsTheNotice_andPayableFollowsTheFrozenDeduction() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "PartialDeposit");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "PartialDeposit");
         long ticketId = fixture.ticketId();
         var dn = new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow();
         ticketService.confirmDepositPaid(ticketId, accountActor);
@@ -587,7 +590,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
     /** Once the deposit is paid in full the notice cannot be edited BELOW what was received (account refunds first). */
     @Test
     void editingTheIssuedDepositNotice_belowTheReceivedDeposit_isRefused() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "EditBelowReceived");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "EditBelowReceived");
         ticketService.confirmDepositPaid(fixture.ticketId(), accountActor);
         DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
 
@@ -603,7 +606,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
      * account refunds the excess as an ADJUSTMENT receipt, only the invoice is outstanding (the refund is never left unbilled). */
     @Test
     void overpaidDeposit_invoiceDeductsTheNotice_andRefundLeavesNothingOutstanding() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "OverpaidDeposit");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "OverpaidDeposit");
         long ticketId = fixture.ticketId();
         var dn = new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow();
         ticketService.confirmDepositPaid(ticketId, accountActor);
@@ -669,7 +672,8 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         DealFixture fixture = buildAcceptedDeal(salesActor, "CascadeDraftRi");
         RemainingInvoiceDocumentDto draft = remainingInvoiceService.createDraft(fixture.ticketId(), null, salesActor);
         DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
-        String newPercent = notice.depositPercent().compareTo(new BigDecimal("0.40")) == 0 ? "0.20" : "0.40";
+        // raised, never lowered: the deposit is already received, and a notice may not drop below it
+        String newPercent = notice.depositPercent().add(new BigDecimal("0.10")).toPlainString();
 
         DepositNoticeDto editedNotice = depositNoticeService.update(
             fixture.depositNoticeId(), noticeWithPercent(notice, newPercent), salesActor);
@@ -685,7 +689,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
      * refused; a % save clears it. */
     @Test
     void typedDepositTotal_isStored_overLimitRefused_andAPercentSaveClearsIt() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "TypedDeposit");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "TypedDeposit");
         DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
         BigDecimal gross = notice.subtotal().add(notice.subtotal().multiply(new BigDecimal("0.07")).setScale(2, RoundingMode.HALF_UP));
         BigDecimal typed = gross.divide(new BigDecimal("3"), 0, RoundingMode.DOWN).setScale(2);
@@ -737,7 +741,8 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThat(draft.netAmount()).isEqualByComparingTo(typed.subtract(vat));
 
         DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
-        String newPercent = notice.depositPercent().compareTo(new BigDecimal("0.40")) == 0 ? "0.20" : "0.40";
+        // raised, never lowered: the deposit is already received, and a notice may not drop below it
+        String newPercent = notice.depositPercent().add(new BigDecimal("0.10")).toPlainString();
         depositNoticeService.update(fixture.depositNoticeId(), noticeWithPercent(notice, newPercent), salesActor);
         assertThat(remainingInvoiceService.get(draft.id(), salesActor).grandTotal()).isEqualByComparingTo(typed);
         assertThat(remainingInvoiceService.issue(draft.id(), salesActor).grandTotal()).isEqualByComparingTo(typed);
@@ -771,7 +776,15 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
 
     private record DealFixture(long ticketId, long pricingRequestId, long depositNoticeId) {}
 
+    /** An issued deposit notice whose money accounting has confirmed: a remaining invoice may be created (Ploy 12-02). */
     private DealFixture buildAcceptedDeal(UserPrincipal owner, String label) {
+        DealFixture fixture = buildDealWithIssuedNotice(owner, label);
+        ticketService.confirmDepositPaid(fixture.ticketId(), accountActor);
+        return fixture;
+    }
+
+    /** The deposit notice is issued but its money is not confirmed yet. */
+    private DealFixture buildDealWithIssuedNotice(UserPrincipal owner, String label) {
         long catalogProductId = insertCatalogProduct(FACTORY, "IT",
             "TEST-RI-" + label + "-" + UUID.randomUUID().toString().substring(0, 8),
             new BigDecimal("100.00"), "THB", "per_piece");
