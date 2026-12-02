@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { PhoneBell, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { PILL_TONE, PHONE_PAD, PhoneCard, PhonePill, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
 import { formatShortDate, requestStatus } from '../../utils/format.js';
 
@@ -22,6 +23,7 @@ export function HrPhoneHome({ stats, pendingTaxAllowance, payrollDetail, profile
   const recent = profileRequests.slice(0, 3);
   return (
     <PhoneStack>
+      <PhoneHeader title="หน้าหลัก" action={<PhoneBell />} />
       <header className={`grid gap-2 bg-surface px-4 pt-3 pb-3.5 ${BLEED}`}>
         <h2 className="m-0 text-xl-minus font-bold leading-[1.25]">สวัสดี ฝ่ายบุคคล</h2>
         <p className="m-0 text-md text-text-muted">งานบุคคลวันนี้ · การลงเวลา · รอบเงินเดือน</p>

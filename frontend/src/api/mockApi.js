@@ -1525,7 +1525,7 @@ function reconcileTicketItemsFromPricingRequest(ticket, pr, user) {
         id: nextId, ticketId: ticket.id,
         brand: item.brand || item.model || item.productDescription || 'รายการใหม่จากคำขอราคา',
         model: item.model ?? null, color: item.color ?? null, texture: item.texture ?? null,
-        size: item.size ?? null, factory: item.factory ?? null,
+        size: item.size ?? null,
         qty: newQty, qtySqm: item.requestedQtySqm ?? null,
         proposedPrice: null, approvedPrice: null,
         currency: 'THB', sortOrder: ticket.items.length,
@@ -20101,6 +20101,53 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       pr.updatedAt = new Date().toISOString();
       pushPricingRequestEvent(pr, user, 'PRICING_REQUEST_ITEM_FACTORY_SET', pr.status, pr.status);
+      return delay({ pricingRequest: buildPricingRequestDetail(pr) });
+    },
+
+    // Mirrors PricingRequestService.editItems: import/ceo, IMPORT_REVIEWING / AWAITING_FACTORY_RESPONSE only, existing
+    // lines updated in place (id kept), one audit event naming the lines that changed. Authorization is NOT
+    // authoritative here; the Java service is.
+    async editItems(id, payload) {
+      const user = hasRole('import', 'ceo');
+      const pr = findPricingRequestRaw(id);
+      if (!['IMPORT_REVIEWING', 'AWAITING_FACTORY_RESPONSE'].includes(pr.status)) {
+        fail(`แก้ไขรายการสินค้าได้เฉพาะคำขอราคาที่อยู่ระหว่างการดำเนินการของฝ่ายนำเข้าเท่านั้น (สถานะปัจจุบัน: '${pr.status}')`, 409);
+      }
+      requirePricingRequestDealActive(db.tickets.find((t) => t.id === pr.ticketId));
+      const edits = payload?.items ?? [];
+      if (edits.length === 0) fail('items ต้องไม่ว่าง', 400);
+      requirePricingRequestItemFieldsComplete(edits.map((e) => e.item));
+      const changed = [];
+      edits.forEach((edit, i) => {
+        const line = pr.items.find((candidate) => candidate.id === edit.pricingRequestItemId);
+        if (!line) fail(`ไม่พบรายการสินค้า ${edit.pricingRequestItemId} ในคำขอราคานี้`, 400);
+        const item = edit.item;
+        const next = {
+          brand: item.brand ?? null, model: item.model ?? null, productDescription: item.productDescription ?? null,
+          color: item.color ?? null, texture: item.texture ?? null, size: item.size ?? null,
+          ...resolvePricingRequestItem(item, i),
+          quantityType: item.quantityType, targetDeliveryDate: item.targetDeliveryDate ?? null,
+          deliveryLocation: item.deliveryLocation ?? null, specialRequirement: item.specialRequirement ?? null,
+          productCode: item.productCode ?? null, thicknessMm: item.thicknessMm ?? null,
+          sqmPerPiece: item.sqmPerPiece ?? null, quantityMode: item.quantityMode ?? null,
+          areaSqm: item.areaSqm ?? null, piecesInput: item.piecesInput ?? null,
+          wastageMode: item.wastageMode ?? null, wastageValue: item.wastageValue ?? null,
+          piecesPerBox: item.piecesPerBox ?? null, sqmPerBox: item.sqmPerBox ?? null,
+          roundToFullBox: item.roundToFullBox !== false, originCountry: item.originCountry ?? null,
+          leadTimeMinDays: item.leadTimeMinDays ?? null, leadTimeMaxDays: item.leadTimeMaxDays ?? null,
+          originCountryOther: item.originCountry === 'อื่นๆ' ? (item.originCountryOther ?? null) : null,
+          requestedCurrency: item.requestedCurrency ?? null, requestedPriceUnitBasis: item.requestedPriceUnitBasis ?? null,
+        };
+        const fields = Object.keys(next).filter((key) => String(line[key] ?? '') !== String(next[key] ?? ''));
+        if (fields.length === 0) return;
+        Object.assign(line, next);
+        changed.push(line.model ?? line.productDescription ?? `#${line.id}`);
+      });
+      if (changed.length > 0) {
+        pr.updatedAt = new Date().toISOString();
+        pushPricingRequestEvent(pr, user, 'PRICING_REQUEST_ITEMS_EDITED', pr.status, pr.status,
+          `แก้ไขรายการสินค้า: ${changed.join(', ')}`);
+      }
       return delay({ pricingRequest: buildPricingRequestDetail(pr) });
     },
 

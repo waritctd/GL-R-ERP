@@ -853,7 +853,7 @@ export function CeoSettingsPage({ showToast }) {
 
   return (
     <PageStack>
-      {isMobile ? <PhoneHeader title="ตั้งค่าคำนวณราคา" /> : null}
+      {isMobile ? <PhoneHeader title="ตั้งค่าการคำนวณราคา" back={{ to: '/menu', label: 'เมนู' }} /> : null}
       <header>
         <h1 className="m-0 mb-1 text-xl font-extrabold mobile:hidden">ตั้งค่าการคำนวณราคา</h1>
         <p className="m-0 text-text-muted text-sm">CEO สามารถปรับค่าได้ตลอดเวลา — ระบบเก็บประวัติทุกเวอร์ชัน</p>

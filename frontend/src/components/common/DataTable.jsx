@@ -200,6 +200,8 @@ export function DataTable({
   // message BELOW it instead of replacing the whole table. Default false, so every existing caller keeps the
   // full-table EmptyState swap unchanged.
   retainHeaderWhenEmpty = false,
+  // Drop the footer when everything fits on one page (the phone document lists).
+  hideSinglePage = false,
   // FIX G: the pre-DataTable `.ticket-result-count` band showed "ตรงเงื่อนไข N จาก M รายการ" (N matched out of M
   // total), so a filter's own effect (how much it hid) stayed visible. Omit it, or pass a value equal to the
   // matched count, to render the footer exactly as before.
@@ -506,7 +508,7 @@ export function DataTable({
   }
 
   function renderPagination() {
-    if (loading || sortedRows.length === 0) return null;
+    if (loading || sortedRows.length === 0 || (hideSinglePage && totalPages === 1)) return null;
     return (
       <footer className="pagination">
         {/* FIX F1: no `aria-live` here any more — the single, always-mounted region above the toolbar (see

@@ -85,7 +85,7 @@ export function HolidayFormModal({
           </div>
         ) : null}
 
-        <FormField label="วันที่" htmlFor="holiday-date" error={dateError} required>
+        <FormField phoneMarks="paren" label="วันที่" htmlFor="holiday-date" error={dateError} required>
           <ThaiDateInput
             id="holiday-date"
             value={holidayDate}
@@ -94,7 +94,7 @@ export function HolidayFormModal({
           />
         </FormField>
 
-        <FormField label="ชื่อวันหยุด" htmlFor="holiday-name" error={nameError} required>
+        <FormField phoneMarks="paren" label="ชื่อวันหยุด" htmlFor="holiday-name" requiredNote="ไม่เกิน 500 ตัวอักษร" hint={isMobile ? 'ตัวอย่างชื่อ: วันหยุดชดเชยสงกรานต์' : undefined} error={nameError} required>
           <input
             id="holiday-name"
             type="text"

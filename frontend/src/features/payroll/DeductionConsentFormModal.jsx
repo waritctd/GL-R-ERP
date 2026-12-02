@@ -76,7 +76,7 @@ export function DeductionConsentFormModal({
       )}
     >
       <SafeForm id="deduction-consent-form" onSubmit={handleSubmit} className="grid gap-3.5">
-        <FormField label="พนักงาน" htmlFor="consent-employee" error={employeeError} required>
+        <FormField phoneMarks="paren" label="พนักงาน" htmlFor="consent-employee" error={employeeError} required>
           <select
             id="consent-employee"
             value={employeeId}
@@ -94,7 +94,7 @@ export function DeductionConsentFormModal({
           </select>
         </FormField>
 
-        <FormField label="ประเภทการหัก" htmlFor="consent-kind" error={kindError} required>
+        <FormField phoneMarks="paren" label="ประเภทการหัก" htmlFor="consent-kind" requiredNote="แก้ไขไม่ได้เมื่อเปิดรายการเดิม" error={kindError} required>
           <select
             id="consent-kind"
             value={deductionKind}
@@ -130,7 +130,7 @@ export function DeductionConsentFormModal({
           </p>
         </div>
 
-        <FormField
+        <FormField phoneMarks="paren"
           label="เลขที่เอกสาร"
           htmlFor="consent-reference"
           hint="คัดลอกจากเอกสารจริงเท่านั้น ไม่ต้องกรอกถ้ายังไม่มีเอกสาร"
@@ -144,7 +144,7 @@ export function DeductionConsentFormModal({
           />
         </FormField>
 
-        <FormField label="วันที่ในหนังสือ" htmlFor="consent-date">
+        <FormField phoneMarks="paren" label="วันที่ในหนังสือ" htmlFor="consent-date">
           <ThaiDateInput
             id="consent-date"
             value={consentDate}
@@ -152,7 +152,7 @@ export function DeductionConsentFormModal({
           />
         </FormField>
 
-        <FormField label="หมายเหตุ" htmlFor="consent-notes">
+        <FormField phoneMarks="paren" label="หมายเหตุ" htmlFor="consent-notes">
           <textarea
             id="consent-notes"
             rows={3}

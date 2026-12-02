@@ -412,9 +412,11 @@ export function PricingRequestCreateModal({
 }) {
   const isEdit = mode === 'edit';
   const isRevision = mode === 'revision';
+  // Import/CEO correcting existing lines of a submitted request: lines only, no add/remove, request fields hidden.
+  const isLines = mode === 'lines';
   // Both edit and revision mode seed every field from a PERSISTED request (edit's own DRAFT, or revision's
   // current/parent request); only plain create mode seeds from the deal's raw ticket_item rows instead.
-  const seedsFromExisting = isEdit || isRevision;
+  const seedsFromExisting = isEdit || isRevision || isLines;
   const initialSummary = initialValue?.summary ?? null;
   // The backend (requireUnchangedRecipientType) 409s any recipientType change on a revision child,
   // in createCustomerChangeRevision and updateDraft alike.
@@ -810,6 +812,23 @@ export function PricingRequestCreateModal({
     }
   }
 
+  // Lines mode: only the lines, each keyed by its persisted id; the server updates them in place.
+  async function handleSaveLines() {
+    if (!validateItemFields()) { setError('กรุณากรอกข้อมูลรายการสินค้าให้ครบถ้วน'); return; }
+    setError('');
+    setSaving(true);
+    try {
+      await updateFn(initialSummary.id, {
+        items: items.map((row) => ({ pricingRequestItemId: row.id, item: pricingRequestItemInputFromRow(row) })),
+      });
+      onCreated();
+    } catch (err) {
+      setError(err.message || 'บันทึกการแก้ไขไม่สำเร็จ');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   // Revision mode: creates a brand-new DRAFT customer-change revision from the edited form state,
   // never an UPDATE against initialSummary.id (the immutable parent). createCustomerChangeRevision
   // is a single atomic backend call, so there is no half-done state to guard against on retry: a
@@ -834,14 +853,24 @@ export function PricingRequestCreateModal({
 
   return (
     <Modal
-      title={isEdit ? 'แก้ไขร่างคำขอราคา' : isRevision ? 'สร้างรอบแก้ไขตามการเปลี่ยนแปลงของลูกค้า' : 'สร้างคำขอราคา'}
-      subtitle={isEdit
+      title={isLines ? 'แก้ไขรายการสินค้า' : isEdit ? 'แก้ไขร่างคำขอราคา' : isRevision ? 'สร้างรอบแก้ไขตามการเปลี่ยนแปลงของลูกค้า' : 'สร้างคำขอราคา'}
+      subtitle={isLines
+        ? 'แก้ไขข้อมูลสินค้าที่ฝ่ายขายกรอกไม่ถูกต้อง — ราคาโรงงานที่บันทึกไว้ไม่เปลี่ยน หากสเปกเปลี่ยนให้ขอราคาโรงงานใหม่'
+        : isEdit
         ? 'แก้ไขรายละเอียดคำขอราคานี้ก่อนส่งให้ฝ่ายนำเข้า — บันทึกแล้วยังคงเป็นร่างจนกว่าจะกดส่ง'
         : isRevision
           ? 'แก้ไขสินค้า/จำนวน/ผู้รับ/วันที่ตามที่ลูกค้าต้องการ — คำขอราคาเดิมจะถูกเก็บไว้ไม่เปลี่ยนแปลง และรายการนี้จะเริ่มเป็นร่างใหม่'
           : 'ส่งรายการสินค้าให้ฝ่ายนำเข้าเสนอราคา — แนบไฟล์ประกอบได้หลังบันทึกร่าง'}
       onClose={onClose}
-      footer={isEdit ? (
+      footer={isLines ? (
+        <>
+          <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>ยกเลิก</Button>
+          <Button type="button" variant="primary" disabled={saving} onClick={handleSaveLines}>
+            <Icon name="check" size={14} />
+            {saving ? 'กำลังบันทึก…' : 'บันทึกการแก้ไข'}
+          </Button>
+        </>
+      ) : isEdit ? (
         <>
           <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>ยกเลิก</Button>
           <Button type="button" variant="primary" disabled={saving} onClick={handleUpdate}>
@@ -882,6 +911,7 @@ export function PricingRequestCreateModal({
             />
           </label>
         ) : null}
+        {isLines ? null : (<>
         <div>
           <span className="mb-1.5 block text-sm font-bold text-text-secondary">ผู้รับคำขอราคา *</span>
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="ผู้รับคำขอราคา">
@@ -957,6 +987,8 @@ export function PricingRequestCreateModal({
           <textarea className="min-h-16" value={note} onChange={(e) => setNote(e.target.value)} placeholder="ข้อมูลเพิ่มเติมสำหรับฝ่ายนำเข้า (ถ้ามี)" />
         </label>
 
+        </>)}
+
         {/* No input for the quotation header terms (payment term / validity / display-name /
             dept-unit) or the read-only ช่องทางรับงาน line: Sales does not set them at คำขอราคา time.
             They are still carried on the wire (see the header-terms constants above), so a saved
@@ -977,7 +1009,9 @@ export function PricingRequestCreateModal({
                 hideLeadTime
                 errors={itemFieldErrors[index] ?? {}}
                 onChange={(patch) => updateItem(index, patch)}
-                onRemove={items.length > 1 ? () => removeItem(index) : undefined}
+                onRemove={items.length > 1 && !isLines ? () => removeItem(index) : undefined}
+                hideDuplicate={isLines}
+                hideCatalogSearch={isLines}
                 onDuplicate={() => duplicateItem(index)}
                 // A catalogue pick auto-fills the currency + unit; sales may still change them.
                 onCatalogPicked={(cat) => updateItem(index, catalogPickPatch(cat))}
@@ -1002,11 +1036,11 @@ export function PricingRequestCreateModal({
                           {UNIT_BASIS_OPTIONS.map((option) => <option key={option.code} value={option.code}>{`ต่อ ${option.label}`}</option>)}
                         </select>
                       </FormField>
-                      <label className="col-span-2 flex items-center gap-2 text-sm font-bold text-text-secondary">
+                      {isLines ? null : <label className="col-span-2 flex items-center gap-2 text-sm font-bold text-text-secondary">
                         <input type="checkbox" checked={Boolean(row.stockSource)}
                           onChange={(e) => updateItem(rowIndex, { stockSource: e.target.checked ? (row.loadedStockSource ?? 'IN_THAILAND') : null })} />
                         จากสต็อก
-                      </label>
+                      </label>}
                     </div>
                   );
                 }}
@@ -1015,11 +1049,14 @@ export function PricingRequestCreateModal({
           </ul>
           {/* Under the rows (UAT item 1): a rep adding a third line is looking at the second, not at
               the section header 760px above it — the direct-quotation editor made the same move. */}
-          <Button type="button" variant="secondary" className="mt-3" style={{ fontSize: 12 }} onClick={addItem}>
-            <Icon name="plus" size={13} /> เพิ่มรายการ
-          </Button>
+          {isLines ? null : (
+            <Button type="button" variant="secondary" className="mt-3" style={{ fontSize: 12 }} onClick={addItem}>
+              <Icon name="plus" size={13} /> เพิ่มรายการ
+            </Button>
+          )}
         </div>
 
+        {isLines ? null : (
         <div>
           <div className="mb-2 flex items-center justify-between">
             <span className="text-sm font-bold text-text-secondary">ไฟล์แนบประกอบคำขอราคา (ไม่บังคับ)</span>
@@ -1070,6 +1107,7 @@ export function PricingRequestCreateModal({
           )}
           {attachmentsError ? <p role="alert" className="text-2xs font-bold text-danger-dark">{attachmentsError}</p> : null}
         </div>
+        )}
 
         {info ? <div className="text-xs font-bold text-info" role="status">{info}</div> : null}
         {error ? <div className="py-2.5 px-3 rounded-md bg-danger-bg text-danger-dark font-bold text-[length:var(--text-sm)]" role="alert">{error}</div> : null}

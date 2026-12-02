@@ -1,4 +1,7 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
+import { Button } from '../../components/common/Button.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
 import { deskPage } from '../../components/common/desk.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
@@ -21,6 +24,7 @@ export function RequestsPage({ user, currentEmployee, showToast }) {
   const activeTab = rawTab === 'welfare' ? 'welfare' : 'ot';
   const isDesktop = useIsDesktop();
   const isMobile = useIsMobile();
+  const queryClient = useQueryClient();
 
   function selectTab(key) {
     const next = new URLSearchParams(searchParams);
@@ -67,7 +71,15 @@ export function RequestsPage({ user, currentEmployee, showToast }) {
           {/* Renamed from "คำขอ" (owner, 2026-08-10). The subtitle no longer has to carry the whole meaning, so it drops
            * "ในที่เดียว": with the correction tab gone to /attendance (#643) there are only two tabs left, and "in one
            * place" was describing a three-tab page that no longer exists. */}
-          {isMobile ? <PhoneHeader title={activeTab === 'welfare' ? (user.role === 'ceo' ? 'สวัสดิการ / เงินพิเศษ' : 'ขอเงินสวัสดิการ') : 'คำขอเงินพิเศษ'} back={activeTab === 'welfare' ? { to: '/employee-requests', label: user.role === 'ceo' ? 'คำขอเงินพิเศษ' : 'คำขอ' } : { to: '/', label: 'หน้าหลัก' }} /> : <PageHeader title="คำขอเงินพิเศษ" subtitle="ค่าล่วงเวลา และสวัสดิการ/เงินพิเศษ" />}
+          {isMobile ? <PhoneHeader
+            title={activeTab === 'welfare' ? (user.role === 'ceo' ? 'สวัสดิการ / เงินพิเศษ' : 'ขอเงินสวัสดิการ') : 'คำขอเงินพิเศษ'} back={activeTab === 'welfare' ? { to: '/employee-requests', label: user.role === 'ceo' ? 'คำขอเงินพิเศษ' : 'คำขอ' } : user.role === 'hr' ? undefined : { to: '/', label: 'หน้าหลัก' }}
+            // hr's อนุมัติ tab (board H06): no back, one refresh.
+            action={activeTab !== 'welfare' && user.role === 'hr' ? (
+              <Button type="button" variant="icon" aria-label="รีเฟรช" className="border-0 bg-transparent text-primary" onClick={() => { queryClient.invalidateQueries({ queryKey: ['overtime'] }); queryClient.invalidateQueries({ queryKey: ['specialMoney'] }); }}>
+                <Icon name="refresh" size={22} />
+              </Button>
+            ) : undefined}
+          /> : <PageHeader title="คำขอเงินพิเศษ" subtitle="ค่าล่วงเวลา และสวัสดิการ/เงินพิเศษ" />}
 
           <div role="tablist" aria-label="ประเภทคำขอ" className="flex gap-2 border-b border-border mobile:-mx-4 mobile:gap-0 mobile:bg-surface mobile:px-2">
             {TABS.map((tab) => (

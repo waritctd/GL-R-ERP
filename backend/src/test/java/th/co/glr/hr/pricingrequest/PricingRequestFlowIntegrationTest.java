@@ -154,6 +154,44 @@ class PricingRequestFlowIntegrationTest extends AbstractPostgresIntegrationTest 
     }
 
 
+    // Import corrects a submitted line in place: same id, event written, sales refused, wrong status refused.
+    @Test
+    void editItems_importUpdatesTheLineInPlace_salesAndWrongStatusAreRefused() {
+        long id = pricingRequestService.createDraft(ticketId, designerCreateRequest(), salesActor).summary().id();
+        pricingRequestService.submit(id, salesActor);
+        pricingRequestService.pickup(id, importActor);
+        long itemId = pricingRequests.findItems(id).get(0).id();
+        PricingRequestItemRequest fixed = pricingItem("Toyota", "Hilux");
+        fixed = new PricingRequestItemRequest(null, catalogProductId, null, "Toyota", "Hilux", "Toyota Hilux",
+            "สีทดสอบ", "ผิวทดสอบ", "80x80", null, null, null, null, null, QuantityType.REFERENCE, null, null, null,
+            null, new BigDecimal("10"), new BigDecimal("0.64"), WastageCalculator.QUANTITY_MODE_PIECES,
+            null, 5, WastageCalculator.WASTAGE_MODE_NONE, null, 4, null,
+            null, "ไทย-สต็อก", 3, 7, null, null, null);
+        var body = new PricingRequestRequests.UpdatePricingRequestItemsRequest(
+            List.of(new PricingRequestRequests.UpdatePricingRequestItemsRequest.ItemEdit(itemId, fixed)));
+
+        assertThatThrownBy(() -> pricingRequestService.editItems(id, body, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        pricingRequestService.editItems(id, body, importActor);
+
+        var items = pricingRequests.findItems(id);
+        assertThat(items).hasSize(1);
+        assertThat(items.get(0).id()).isEqualTo(itemId);
+        assertThat(items.get(0).size()).isEqualTo("80x80");
+        assertThat(items.get(0).piecesInput()).isEqualTo(5);
+        String message = jdbc.queryForObject("""
+            SELECT message FROM sales.pricing_request_event
+             WHERE pricing_request_id = :id AND event_kind = 'PRICING_REQUEST_ITEMS_EDITED'
+            """, Map.of("id", id), String.class);
+        assertThat(message).contains("ขนาด").contains("จำนวน");
+
+        jdbc.update("UPDATE sales.pricing_request SET status = 'READY_FOR_CEO_REVIEW' WHERE pricing_request_id = :id",
+            Map.of("id", id));
+        assertThatThrownBy(() -> pricingRequestService.editItems(id, body, importActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
     // Checks statuses and retained assignment data through pickup, information request, and response.
 
 

@@ -165,7 +165,7 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
       )}
     >
       <SafeForm id="attendance-correction-form" className={FORM_GRID_CLASS} onSubmit={handleSubmit(submitCorrection)} noValidate>
-        <FormField label="วันที่ที่ต้องการแก้ไข" htmlFor="ac-work-date" error={errors.workDate?.message} required>
+        <FormField phoneMarks="none" label="วันที่ที่ต้องการแก้ไข" htmlFor="ac-work-date" error={errors.workDate?.message} required>
           <ThaiDateController
             id="ac-work-date"
             control={control}
@@ -189,7 +189,7 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
             ))}
           </div>
         ) : (
-        <FormField label="รายการที่ต้องแก้ไข" htmlFor="ac-type" error={errors.correctionType?.message} required>
+        <FormField phoneMarks="none" label="รายการที่ต้องแก้ไข" htmlFor="ac-type" error={errors.correctionType?.message} required>
           <select
             id="ac-type"
             {...register('correctionType')}
@@ -207,7 +207,7 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
         {isPhone ? (
           <div className="grid grid-cols-2 gap-3">
             {showCheckIn ? (
-              <FormField label="เวลาเข้างานที่ถูกต้อง" htmlFor="ac-check-in" error={errors.requestedCheckIn?.message} required>
+              <FormField phoneMarks="none" label="เวลาเข้างานที่ถูกต้อง" htmlFor="ac-check-in" error={errors.requestedCheckIn?.message} required>
                 <input
                   id="ac-check-in"
                   type="time"
@@ -219,7 +219,7 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
               </FormField>
             ) : null}
             {showCheckOut ? (
-              <FormField label="เวลาออกงานที่ถูกต้อง" htmlFor="ac-check-out" error={errors.requestedCheckOut?.message} required>
+              <FormField phoneMarks="none" label="เวลาออกงานที่ถูกต้อง" htmlFor="ac-check-out" error={errors.requestedCheckOut?.message} required>
                 <input
                   id="ac-check-out"
                   type="time"
@@ -234,7 +234,7 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
         ) : (
           <>
         {showCheckIn ? (
-          <FormField label="เวลาเข้างานที่ถูกต้อง" htmlFor="ac-check-in" error={errors.requestedCheckIn?.message} required>
+          <FormField phoneMarks="none" label="เวลาเข้างานที่ถูกต้อง" htmlFor="ac-check-in" error={errors.requestedCheckIn?.message} required>
             <input
               id="ac-check-in"
               type="datetime-local"
@@ -245,7 +245,7 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
           </FormField>
         ) : null}
         {showCheckOut ? (
-          <FormField label="เวลาออกงานที่ถูกต้อง" htmlFor="ac-check-out" error={errors.requestedCheckOut?.message} required>
+          <FormField phoneMarks="none" label="เวลาออกงานที่ถูกต้อง" htmlFor="ac-check-out" error={errors.requestedCheckOut?.message} required>
             <input
               id="ac-check-out"
               type="datetime-local"
@@ -258,7 +258,7 @@ export function AttendanceCorrectionRequestModal({ showToast, onClose }) {
           </>
         )}
         <div className={formGridSpan2}>
-          <FormField label="เหตุผล" htmlFor="ac-reason" error={errors.reason?.message} required>
+          <FormField phoneMarks="none" label="เหตุผล" htmlFor="ac-reason" error={errors.reason?.message} required>
             <textarea
               id="ac-reason"
               rows={3}

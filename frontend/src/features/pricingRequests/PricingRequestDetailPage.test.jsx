@@ -22,6 +22,7 @@ vi.mock('../../api/index.js', () => ({
       attachmentUrl: (id) => `#attachment-${id}`,
       factoryQuoteAttachmentUrl: (id) => `#quote-attachment-${id}`,
       setItemFactory: vi.fn(),
+      editItems: vi.fn(),
       pickup: vi.fn(),
       submit: vi.fn(),
       generateFactoryEmailDrafts: vi.fn(),
@@ -273,6 +274,7 @@ function setApiDefaults() {
   api.pricingRequests.listCostings.mockResolvedValue({ items: [] });
   api.pricingRequests.listAttachments.mockResolvedValue({ items: [] });
   api.pricingRequests.setItemFactory.mockResolvedValue({});
+  api.pricingRequests.editItems.mockResolvedValue({});
   api.pricingRequests.generateFactoryEmailDrafts.mockResolvedValue({});
   api.pricingRequests.updateFactoryQuote.mockResolvedValue({});
   api.pricingRequests.markFactoryQuoteContacted.mockResolvedValue({});
@@ -702,6 +704,36 @@ describe('PricingRequestDetailPage Import factory-quote workflow', () => {
     expect(screen.queryByLabelText('ระยะเวลาผลิต/ส่งมอบ')).toBeNull();
   });
 
+});
+
+describe('PricingRequestDetailPage Import line edit', () => {
+  beforeEach(() => setApiDefaults());
+
+  it('import corrects an existing line after submission: the save sends the line id, and sales never sees the button', async () => {
+    const base = buildRequest();
+    const request = buildRequest({
+      summary: { status: 'AWAITING_FACTORY_RESPONSE' },
+      items: [{ ...base.items[0], requestedCurrency: 'USD', requestedPriceUnitBasis: 'PER_SQM' }],
+    });
+    const { showToast } = renderDetailPage({ request });
+    await waitForLoaded(request);
+
+    fireEvent.click(await screen.findByRole('button', { name: /แก้ไขรายการสินค้า/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /บันทึกการแก้ไข/ }));
+
+    await waitFor(() => expect(api.pricingRequests.editItems).toHaveBeenCalledTimes(1));
+    const [id, payload] = api.pricingRequests.editItems.mock.calls[0];
+    expect(id).toBe(501);
+    expect(payload.items).toHaveLength(1);
+    expect(payload.items[0].pricingRequestItemId).toBe(1);
+    expect(payload.items[0].item.size).toBe('60x60');
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', 'บันทึกการแก้ไขรายการแล้ว'));
+
+    cleanup();
+    renderDetailPage({ user: salesOwner, request });
+    await waitForLoaded(request);
+    expect(screen.queryByRole('button', { name: /แก้ไขรายการสินค้า/ })).toBeNull();
+  });
 });
 
 describe('PricingRequestDetailPage Import costing workflow', () => {

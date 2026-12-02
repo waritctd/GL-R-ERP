@@ -7,6 +7,8 @@ import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { TabPanel, Tabs } from '../../components/common/Tabs.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { ROLE_LABEL, allTabSections, withRole, canManageReleaseNotes, entriesForViewer } from './audiences.js';
 import { FeedbackInbox, useFeedbackInbox } from './FeedbackInbox.jsx';
 import { FeedbackTab } from './FeedbackTab.jsx';
@@ -110,11 +112,13 @@ export function WhatsNewPage({ user, showToast }) {
   useEffect(() => { if (urlTab === 'feedback') setTab('feedback'); }, [urlTab]);
   const isAdmin = Boolean(user?.admin);
   const inbox = useFeedbackInbox(isAdmin);
+  const isMobile = useIsMobile();
   useMarkReleaseRead(release);
 
   if (!release) {
     return (
       <PageStack>
+        {isMobile ? <PhoneHeader title="มีอะไรใหม่" back={{ to: '/menu', label: 'เมนู' }} /> : null}
         <PageHeader title="มีอะไรใหม่" />
         <EmptyState icon="info" title="ไม่พบประกาศนี้" description="ลิงก์อาจไม่ถูกต้อง หรือประกาศถูกนำออกแล้ว" />
         {latestRelease() ? (
@@ -147,11 +151,15 @@ export function WhatsNewPage({ user, showToast }) {
 
   return (
     <PageStack>
-      <PageHeader
-        eyebrow="มีอะไรใหม่"
-        title={release.dateLabel}
-        subtitle={`${release.title} · ${withRole('สำหรับ', roleLabel)}`}
-      />
+      {isMobile ? <PhoneHeader title="มีอะไรใหม่" back={{ to: '/menu', label: 'เมนู' }} /> : null}
+      {/* The phone's feedback tab opens straight on the form (board M91). */}
+      {isMobile && tab === 'feedback' ? null : (
+        <PageHeader
+          eyebrow={isMobile ? undefined : 'มีอะไรใหม่'}
+          title={release.dateLabel}
+          subtitle={`${release.title} · ${withRole('สำหรับ', roleLabel)}`}
+        />
+      )}
       {canManageReleaseNotes(user) ? <ReleaseNoticeAdmin release={release} showToast={showToast} /> : null}
       <div>
         <Tabs items={tabs} value={tab} onChange={setTab} ariaLabel="มุมมองประกาศ" idPrefix={TAB_PREFIX} />

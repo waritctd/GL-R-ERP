@@ -153,14 +153,19 @@ export function LeaveSurfacePage({ user, currentEmployee, showToast }) {
        * not the header). */}
       {isMobile ? (
         <>
-          <PhoneHeader
-            title="การลา"
-            action={(
-              <Button type="button" variant="icon" aria-label="รีเฟรช" className="border-0 bg-transparent text-primary" onClick={refreshAll}>
-                <Icon name="refresh" size={22} />
-              </Button>
-            )}
-          />
+          {/* hr / ceo have no ลา tab: they come from home or เมนู (boards H07, H09). Others: their own tab (M84). */}
+          {user.role === 'hr' || user.role === 'ceo' ? (
+            <PhoneHeader title="วันลา" back={{ to: '/', label: 'หน้าหลัก' }} />
+          ) : (
+            <PhoneHeader
+              title="การลา"
+              action={(
+                <Button type="button" variant="icon" aria-label="รีเฟรช" className="border-0 bg-transparent text-primary" onClick={refreshAll}>
+                  <Icon name="refresh" size={22} />
+                </Button>
+              )}
+            />
+          )}
           {visibleTabs.length > 1 ? (
             <div role="tablist" aria-label="การลา" className="-mx-4 -mt-4 flex border-0 border-b border-solid border-border bg-surface px-2">
               {visibleTabs.map((tab) => (

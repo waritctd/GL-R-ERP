@@ -8,6 +8,7 @@ import { DataTable } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { DealPickSheet } from '../tickets/delivery/DealPickSheet.jsx';
 import { TicketCreateModal } from '../tickets/TicketCreateModal.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
@@ -921,6 +922,7 @@ function QuotationsTab({ user }) {
           // genuinely no quotations still gets the plain empty-state panel.
           retainHeaderWhenEmpty={seesAll || emailFilter !== '' || periodFilter !== ''}
           loading={listQuery.isLoading}
+          hideSinglePage={isMobile}
           // `?page=` keeps the page across opening a quotation and pressing back; a tab change drops it.
           page={Math.floor(Number(searchParams.get('page'))) || 1}
           onPageChange={(next) => setSearchParams((prev) => {
@@ -994,8 +996,33 @@ export function QuotationListPage({ user, showToast }) {
     keys.forEach((queryKey) => queryClient.invalidateQueries({ queryKey }));
   }
 
+  // Phone (boards Q01-Q13, M03): the header bar is the title, with one + ; ขอออกใบกำกับ is pinned above the tabs.
+  const isMobile = useIsMobile();
+  const canCreate = canCreateDealQuotationStandalone(user);
+  const requestInvoice = canRequestInvoice ? (
+    <Button type="button" variant="secondary" size={isMobile ? undefined : 'sm'} data-testid="request-invoice-button" onClick={() => setPicking(true)}>
+      {isMobile ? <Icon name="truck" size={18} /> : null}
+      ขอออกใบกำกับ / ส่งของ
+    </Button>
+  ) : null;
+
   return (
     <PageStack>
+      {isMobile ? (
+        <>
+          <PhoneHeader
+            title="เอกสารขาย"
+            // เอกสารขาย is the rep's own tab; every other role opens it from เมนู (board Q13).
+            back={user?.role === 'sales' ? undefined : { to: '/menu', label: 'เมนู' }}
+            action={canCreate ? (
+              <Link to="/quotations/new" aria-label="สร้างใบเสนอราคา" className={buttonVariants({ variant: 'icon' })}>
+                <Icon name="plus" size={22} />
+              </Link>
+            ) : undefined}
+          />
+          {requestInvoice ? <PhoneActionBar>{requestInvoice}</PhoneActionBar> : null}
+        </>
+      ) : (
       <PageHeader
         title="เอกสารขาย"
         // "ของคุณ" is only true for the rep whose own rows these are. import/account are read-only
@@ -1009,12 +1036,8 @@ export function QuotationListPage({ user, showToast }) {
             : 'ใบเสนอราคา ใบแจ้งมัดจำ และใบแจ้งหนี้ส่วนที่เหลือของคุณ แก้ไขได้ทุกฉบับจากหน้านี้'}
         actions={(
           <>
-            {canRequestInvoice ? (
-              <Button type="button" variant="secondary" size="sm" data-testid="request-invoice-button" onClick={() => setPicking(true)}>
-                ขอออกใบกำกับ / ส่งของ
-              </Button>
-            ) : null}
-            {canCreateDealQuotationStandalone(user) ? (
+            {requestInvoice}
+            {canCreate ? (
               // The entry point into /quotations/new with no ?ticket=: the same role-only gate the
               // editor page checks before rendering DealCustomerCard for that URL, so this link and
               // the page it leads to never disagree about who may land there.
@@ -1035,6 +1058,7 @@ export function QuotationListPage({ user, showToast }) {
           </>
         )}
       />
+      )}
 
       {hasLists ? (
         <div role="tablist" aria-label="ประเภทเอกสาร" className="flex gap-1 border-b border-border mobile:grid mobile:grid-cols-3 mobile:gap-0">

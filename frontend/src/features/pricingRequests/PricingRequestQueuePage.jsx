@@ -505,7 +505,7 @@ export function PricingRequestQueuePage({ user, showToast }) {
   return (
     <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
       {isMobile ? (
-        <PhoneHeader title="คิวขอราคา" action={<Button type="button" variant="icon" className="border-0 bg-transparent text-primary" onClick={() => queryClient.invalidateQueries({ queryKey: ['pricingRequests', 'queue'] })} aria-label="รีเฟรช"><Icon name="refresh" size={22} /></Button>} />
+        <PhoneHeader title="คิวขอราคา" back={user.role === 'import' ? undefined : { to: '/menu', label: 'เมนู' }} action={<Button type="button" variant="icon" className="border-0 bg-transparent text-primary" onClick={() => queryClient.invalidateQueries({ queryKey: ['pricingRequests', 'queue'] })} aria-label="รีเฟรช"><Icon name="refresh" size={22} /></Button>} />
       ) : <SalesTabs role={user.role} />}
       <PageHeader
         className="mobile:hidden"

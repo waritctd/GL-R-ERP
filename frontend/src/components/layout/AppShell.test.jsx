@@ -485,7 +485,7 @@ describe('AppShell phone shell', () => {
   const tabLabels = () => within(screen.getByRole('navigation', { name: 'เมนูหลัก' })).getAllByRole('link').map((l) => l.textContent);
 
   it.each([
-    [{ role: 'sales' }, ['งาน', 'ใบเสนอราคา', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'sales' }, ['งาน', 'เอกสารขาย', 'แจ้งเตือน', 'เมนู']],
     [{ role: 'employee' }, ['หน้าหลัก', 'ลา', 'แจ้งเตือน', 'เมนู']],
     [{ role: 'hr' }, ['หน้าหลัก', 'อนุมัติ', 'พนักงาน', 'เมนู']],
     [{ role: 'ceo' }, ['ภาพรวม', 'อนุมัติ', 'งาน', 'เมนู']],

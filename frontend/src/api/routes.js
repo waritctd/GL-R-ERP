@@ -640,6 +640,8 @@ export const API_ROUTES = {
     // Import fills in the factory on one line Sales left blank — mirrors PricingRequestController.setItemFactory.
     // Shaped like the CEO's per-item overrides above (PUT .../items/{itemId}/...) because it writes exactly one
     // field on one line.
+    // Import/CEO corrects the specs of existing lines in place (PricingRequestController.editItems).
+    items: (id) => `/api/pricing-requests/${id}/items`,
     itemFactory: (id, itemId) => `/api/pricing-requests/${id}/items/${itemId}/factory`,
     // CEO price-review fixes (PricingDecisionController): re-point a quote's factory, set a line's
     // origin country, rename a line. CEO only, open DRAFT decision only.

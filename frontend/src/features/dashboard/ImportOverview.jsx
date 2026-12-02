@@ -6,7 +6,7 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
-import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { PhoneBell, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
@@ -203,7 +203,7 @@ export function ImportOverview({ user, showToast }) {
     <PageStack>
       {isMobile ? (
         <>
-          <PhoneHeader title="งานนำเข้า" />
+          <PhoneHeader title="งานนำเข้า" action={<PhoneBell />} />
           <div className="flex gap-2" role="group" aria-label="งานของใคร">{scopeButton('mine', 'ของฉัน')}{scopeButton('team', 'ทั้งทีม')}</div>
           <p className="m-0 px-1 text-md text-text-muted">{settled ? `จัดกลุ่มตามขั้นต่อไป · ${total} งาน` : 'จัดกลุ่มตามขั้นต่อไป'}</p>
         </>

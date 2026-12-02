@@ -110,7 +110,7 @@ function Report({ data, scope, onScope, onYear, busy, failed }) {
     <PageStack>
       {isMobile ? (
         <>
-          <PhoneHeader title="การลาและเวลาเข้างาน" />
+          <PhoneHeader title="การลาและเวลาเข้างาน" back={{ to: '/menu', label: 'เมนู' }} />
           {data.scopes.length > 1 ? <PhoneChips label="ขอบเขตข้อมูล" scroll items={data.scopes.map((x) => ({ id: x.id, label: x.label }))} value={scope ?? data.scope.id} onChange={onScope} /> : null}
           <p className="m-0 px-1 text-md text-text-muted">{data.scope.label}{data.asOf ? ` · ข้อมูล ณ ${formatThaiDate(data.asOf)}` : ''}</p>
         </>

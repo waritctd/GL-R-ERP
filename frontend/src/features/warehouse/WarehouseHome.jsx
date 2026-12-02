@@ -10,7 +10,7 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { PHONE_BTN, PhonePill } from '../../components/common/phone.jsx';
-import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
+import { PhoneActionBar, PhoneBell, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { TripFormSheet } from './TripFormSheet.jsx';
@@ -221,6 +221,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5" data-testid="warehouse-home">
+      {phone && !embedded && !onPage ? <PhoneHeader title="หน้าหลัก" action={<PhoneBell />} /> : null}
       {onPage ? null : (
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div>

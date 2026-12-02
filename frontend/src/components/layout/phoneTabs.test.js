@@ -5,7 +5,7 @@ const nav = (...paths) => paths.map((path) => ({ id: path, path, label: `หน�
 
 describe('phoneTabs', () => {
   it('falls back to the employee set when a drawn tab is locked away', () => {
-    expect(phoneTabs({ role: 'sales' }, nav('/tickets', '/quotations', '/leave')).map((t) => t.label)).toEqual(['งาน', 'ใบเสนอราคา', 'แจ้งเตือน', 'เมนู']);
+    expect(phoneTabs({ role: 'sales' }, nav('/tickets', '/quotations', '/leave')).map((t) => t.label)).toEqual(['งาน', 'เอกสารขาย', 'แจ้งเตือน', 'เมนู']);
     // Release lockdown keeps only self-service items: no /tickets, so the rep gets หน้าหลัก / ลา.
     expect(phoneTabs({ role: 'sales' }, nav('/leave')).map((t) => t.label)).toEqual(['หน้าหลัก', 'ลา', 'แจ้งเตือน', 'เมนู']);
     expect(phoneTabs({ role: 'employee' }, []).map((t) => t.label)).toEqual(['หน้าหลัก', 'แจ้งเตือน', 'เมนู']);
