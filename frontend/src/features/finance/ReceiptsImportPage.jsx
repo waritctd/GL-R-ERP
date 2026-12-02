@@ -2,10 +2,14 @@ import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/index.js';
-import { Button } from '../../components/common/Button.jsx';
+import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { PHONE_BTN, PHONE_PAD, PhoneCallout, PhoneCard, PhonePill, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { cn } from '../../utils/cn.js';
 import { downloadBlob } from '../../utils/download.js';
 import { formatBangkokTime, formatThaiDate } from '../../utils/format.js';
 import { baht } from '../salesBoard/boardFormat.js';
@@ -34,10 +38,40 @@ const LINK_BUTTON = 'inline-flex min-h-[38px] items-center justify-center rounde
  * still works without it).
  */
 export function ExpressUploadCard() {
+  const isMobile = useIsMobile();
   const query = useQuery({ queryKey: receiptImportLatestKey(), queryFn: () => api.receiptImports.latest() });
   // Hidden while the owner has not switched the upload on (app.receipts.express-upload.enabled, review H4).
   if (query.isError || !query.data || !query.data.uploadEnabled) return null;
   const { latest, openUnmatched } = query.data;
+  if (isMobile) {
+    // Board M72: the summary card, plus the page's one filled button in the sticky bar.
+    return (
+      <>
+        <PhoneSection title="รับเงินมาจากไฟล์ Express">
+          <PhoneCard className={PHONE_PAD}>
+            <p className="m-0 text-md text-text-muted">
+              {latest ? `ล่าสุด ${latestLine(latest)}` : 'ยังไม่เคยอัปโหลด — รับเงินจะขึ้นเองเมื่อจับคู่ได้'}
+            </p>
+            {latest ? (
+              <div className="flex flex-wrap gap-2">
+                <PhonePill tone="ok">จับคู่แล้ว {latest.matched} · {baht(latest.matchedAmount)}</PhonePill>
+                <PhonePill>ซ้ำ {latest.duplicates}</PhonePill>
+                <PhonePill tone="warn">ยังจับคู่ไม่ได้ {openUnmatched}</PhonePill>
+              </div>
+            ) : null}
+            {openUnmatched > 0 ? (
+              <Link to="/finance/receipts-import" className={cn(buttonVariants({ variant: 'secondary' }), PHONE_BTN, 'no-underline')}>
+                จับคู่ {openUnmatched} รายการ
+              </Link>
+            ) : null}
+          </PhoneCard>
+        </PhoneSection>
+        <PhoneActionBar>
+          <Link to="/finance/receipts-import" className={cn(buttonVariants({ variant: 'primary' }), PHONE_BTN, 'no-underline')}>อัปโหลดไฟล์รับเงินจาก Express</Link>
+        </PhoneActionBar>
+      </>
+    );
+  }
   return (
     <section
       aria-labelledby="express-upload-card"
@@ -71,20 +105,51 @@ export function ExpressUploadCard() {
   );
 }
 
-function OutcomeTable({ result }) {
+function outcomeRows(result) {
   const rows = [
-    { label: 'จับคู่แล้ว', tone: 'text-success', count: result.matched, sum: result.matchedAmount, next: 'บันทึกเป็นรับเงินของงานแล้ว' },
-    { label: 'อาจซ้ำกับรายการที่บันทึกเอง', tone: 'text-warning-dark', count: result.possibleManualDuplicates ?? 0, sum: null, next: 'ยังไม่บันทึก — เลือกด้านล่างว่าเป็นรายการเดียวกันหรือคนละรายการ' },
-    { label: 'ซ้ำ (เคยนำเข้าแล้ว)', tone: 'text-text', count: result.duplicates, sum: result.duplicateAmount, next: 'ไม่นับซ้ำ' },
-    { label: 'ยังจับคู่ไม่ได้', tone: 'text-warning-dark', count: result.unmatched, sum: result.unmatchedAmount, next: 'จับคู่เองด้านล่าง' },
-    { label: 'ไม่ใช่ใบเสร็จรับเงิน', tone: 'text-text-muted', count: result.nonCash ?? 0, sum: null, next: 'เช่น ใบแจ้งหนี้ (IV) ไม่นับเป็นเงินเข้า' },
+    { label: 'จับคู่แล้ว', tone: 'text-success', count: result.matched, sum: result.matchedAmount, next: 'บันทึกเป็นรับเงินของงานแล้ว', pill: ['ok', 'จับคู่แล้ว'] },
+    { label: 'อาจซ้ำกับรายการที่บันทึกเอง', tone: 'text-warning-dark', count: result.possibleManualDuplicates ?? 0, sum: null, next: 'ยังไม่บันทึก — เลือกด้านล่างว่าเป็นรายการเดียวกันหรือคนละรายการ', phoneNext: 'ยังไม่บันทึก — เลือกเอง', pill: ['warn', 'ตรวจสอบ'] },
+    { label: 'ซ้ำ (เคยนำเข้าแล้ว)', tone: 'text-text', count: result.duplicates, sum: result.duplicateAmount, next: 'ไม่นับซ้ำ', pill: ['neutral', 'ซ้ำ'] },
+    { label: 'ยังจับคู่ไม่ได้', tone: 'text-warning-dark', count: result.unmatched, sum: result.unmatchedAmount, next: 'จับคู่เองด้านล่าง', pill: ['warn', 'รอจับคู่'] },
+    { label: 'ไม่ใช่ใบเสร็จรับเงิน', tone: 'text-text-muted', count: result.nonCash ?? 0, sum: null, next: 'เช่น ใบแจ้งหนี้ (IV) ไม่นับเป็นเงินเข้า', phoneNext: 'เช่น ใบแจ้งหนี้ (IV) ไม่นับเป็นเงินรับ', pill: ['neutral', 'ข้าม'] },
   ];
   if (result.invalid > 0) {
-    rows.push({ label: 'อ่านไม่ได้', tone: 'text-danger', count: result.invalid, sum: null, next: 'แก้ไฟล์แล้วอัปโหลดใหม่ได้' });
+    rows.push({ label: 'อ่านไม่ได้', tone: 'text-danger', count: result.invalid, sum: null, next: 'แก้ไฟล์แล้วอัปโหลดใหม่ได้', pill: ['bad', 'อ่านไม่ได้'] });
   }
   if (result.failed > 0) {
-    rows.push({ label: 'บันทึกไม่สำเร็จ', tone: 'text-danger', count: result.failed, sum: null, next: 'อัปโหลดไฟล์เดิมซ้ำได้ — รายการที่บันทึกแล้วจะไม่นับซ้ำ' });
+    rows.push({ label: 'บันทึกไม่สำเร็จ', tone: 'text-danger', count: result.failed, sum: null, next: 'อัปโหลดไฟล์เดิมซ้ำได้ — รายการที่บันทึกแล้วจะไม่นับซ้ำ', pill: ['bad', 'ไม่สำเร็จ'] });
   }
+  return rows;
+}
+
+/** Board M76 step 2: one row per outcome (count, amount where there is one, a word-and-tint pill). */
+function PhoneOutcome({ result }) {
+  return (
+    <>
+      <PhoneCard>
+        {outcomeRows(result).map((r) => (
+          <PhoneRow
+            key={r.label}
+            title={r.label}
+            lines={[r.phoneNext ?? r.next]}
+            trailing={(
+              <>
+                <span className="whitespace-nowrap text-right text-phone-md font-bold tabular-nums">
+                  {r.count}{r.sum == null ? null : <><br /><small className="text-sm font-normal">{`฿${amount(r.sum)}`}</small></>}
+                </span>
+                <PhonePill tone={r.pill[0]}>{r.pill[1]}</PhonePill>
+              </>
+            )}
+          />
+        ))}
+      </PhoneCard>
+      {result.errors?.map((e) => <PhoneCallout key={e.line} tone="warn" icon="triangleAlert">บรรทัด {e.line}: {e.message}</PhoneCallout>)}
+    </>
+  );
+}
+
+function OutcomeTable({ result }) {
+  const rows = outcomeRows(result);
   return (
     <div className="grid gap-2">
       <div className="overflow-x-auto">
@@ -157,6 +222,54 @@ export function ReceiptsImportPage({ showToast = () => {} }) {
     } catch (error) {
       showToast('error', error?.message || 'ดาวน์โหลดแม่แบบไม่สำเร็จ');
     }
+  }
+
+  const isMobile = useIsMobile();
+  if (isMobile) {
+    const fileName = file ? `เลือกแล้ว: ${file.name}` : latest ? `ล่าสุด ${latestLine(latest)}` : 'ยังไม่เคยอัปโหลด';
+    return (
+      <PhoneStack>
+        <PhoneHeader title="ไฟล์รับเงินจาก Express" back={{ to: '/finance', label: 'งานการเงิน' }} />
+        <p className="m-0 -mt-[var(--deal-scroll-pad-y)] -mr-[var(--deal-scroll-pad-x)] -ml-[var(--deal-scroll-pad-left)] bg-surface px-4 pt-3 pb-1 text-md text-text-muted">
+          ไฟล์ส่งออก RE / AI / IV · อัปโหลดซ้ำได้ ระบบนับรายการละครั้งเดียว
+        </p>
+        {latestQuery.data && !enabled ? (
+          <PhoneCallout tone="info" icon="info">ยังไม่เปิดใช้การอัปโหลดไฟล์ Express — ระหว่างนี้บันทึกรับชำระที่หน้ารายละเอียดงานตามเดิม</PhoneCallout>
+        ) : null}
+        {enabled ? (
+          <>
+            <PhoneSection title="1 · เลือกไฟล์">
+              <PhoneCard className={PHONE_PAD}>
+                <label htmlFor={`${ids}-file`} className="flex min-h-14 cursor-pointer items-center justify-center gap-2 rounded-md border-[1.5px] border-dashed border-border-muted bg-surface font-bold text-primary">
+                  <Icon name="upload" size={22} />เลือกไฟล์
+                  <input id={`${ids}-file`} type="file" accept=".xlsx,.csv" className="sr-only" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setResult(null); }} />
+                </label>
+                <p className="m-0 text-md text-text-muted">
+                  .xlsx หรือ .csv ·{' '}
+                  <button type="button" className="min-h-11 cursor-pointer border-0 bg-transparent p-0 text-phone-md font-bold text-link" onClick={template}>ดาวน์โหลดแม่แบบ</button>
+                </p>
+                <p className="m-0 text-sm text-text-muted">{fileName}</p>
+                <p className="m-0 text-md text-text-muted">จับคู่จากเลขใบแจ้งหนี้ก่อน แล้วเลขใบเสนอราคา แล้วลูกค้า + ยอดเงิน</p>
+              </PhoneCard>
+            </PhoneSection>
+            {result ? (
+              <PhoneSection title="2 · ผลการอัปโหลด" meta={result.totalRows != null ? `${result.totalRows} รายการ` : null}>
+                <PhoneOutcome result={result} />
+              </PhoneSection>
+            ) : null}
+          </>
+        ) : null}
+        <UnmatchedReceipts showToast={showToast} />
+        {enabled ? (
+          <PhoneActionBar>
+            <Button type="button" disabled={!file || upload.isPending} onClick={submit} className={PHONE_BTN}>
+              {upload.isPending ? 'กำลังอ่านไฟล์…' : 'อัปโหลดไฟล์'}
+            </Button>
+            <p className="m-0 text-center text-sm text-text-muted">รายการที่จับคู่ได้จะบันทึกเป็นรับเงินของงานโดยอัตโนมัติ</p>
+          </PhoneActionBar>
+        ) : null}
+      </PhoneStack>
+    );
   }
 
   return (

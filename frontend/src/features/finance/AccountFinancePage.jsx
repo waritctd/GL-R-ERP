@@ -1,6 +1,6 @@
 /* Hallmark · genre: modern-minimal · macrostructure: grouped worklist (a-fin-land) · tone: utilitarian · theme: project system (Sarabun + indigo, owner-locked) · redesign */
 /* Hallmark · pre-emit critique: groups mirror ImportOverview's pattern; the server's ค้างรับทั้งหมด lead figure and the subgrid table moved to ทั้งหมด, unchanged */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -11,6 +11,9 @@ import { FilterBar, FilterField, PageStack } from '../../components/common/Layou
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { TabPanel, Tabs } from '../../components/common/Tabs.jsx';
+import { PhoneCard, PhoneChips, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { fetchDashboardSummary } from '../../hooks/useHrData.js';
 import { cn } from '../../utils/cn.js';
 import { bangkokTodayIso, dealStageLabel, formatMoney, formatThaiDate } from '../../utils/format.js';
@@ -21,7 +24,7 @@ import { findStage, useStageCatalog } from '../tickets/stageCatalog.js';
 import { MONEY_TRACK, moneyMilestoneOf } from './moneyMilestone.js';
 import { ExpressUploadCard } from './ReceiptsImportPage.jsx';
 import { canPerformFinanceStep } from './financeActionPerformers.js';
-import { groupFinanceWork } from './financeWorkGroups.js';
+import { FINANCE_WORK_GROUPS, groupFinanceWork } from './financeWorkGroups.js';
 
 // The next-action filter. Keys are exactly nextAccountAction()'s own `action.key`, so filtering never drifts
 // from what a row's action column shows.
@@ -187,6 +190,46 @@ function WorkRow({ group, row, role }) {
   );
 }
 
+// Phone (board M72): one tappable row per deal — name, code · rep (or the step), a status pill, and the balance. The
+// pill is the due chip for a chase, else the group's own name; the row opens the deal exactly as the button did.
+function phonePill(group, ticket) {
+  if (group.key === 'chase') {
+    if (ticket.overdue) {
+      const days = ticket.paymentDueDate ? daysPast(ticket.paymentDueDate) : 0;
+      return <PhonePill tone="bad">{days > 0 ? `เกินกำหนด ${days} วัน` : 'เกินกำหนดชำระ'}</PhonePill>;
+    }
+    return ticket.paymentDueDate ? <PhonePill tone="warn">{`ครบกำหนด ${formatThaiDate(ticket.paymentDueDate)}`}</PhonePill> : null;
+  }
+  return <PhonePill tone={group.key === 'closeReady' ? 'ok' : 'info'}>{group.label}</PhonePill>;
+}
+
+function PhoneWorkGroup({ group, role }) {
+  return (
+    <PhoneSection title={group.label} meta={[group.hint, group.rows.length].filter((x) => x != null).join(' · ')}>
+      <PhoneCard data-testid={`fin-group-${group.key}`}>
+        {group.rows.length === 0 ? <p className="m-0 px-4 py-3 text-md text-text-muted">ไม่มีรายการ</p> : group.rows.map((row) => {
+          const { ticket } = row;
+          const button = rowButton(group, row.action, role);
+          const { step } = workDetail(row, button.label);
+          return (
+            <PhoneRow
+              key={ticket.id}
+              data-testid={`fin-work-row-${ticket.id}`}
+              to={`/finance/deals/${ticket.id}`}
+              title={ticket.customerName || ticket.title || ticket.code}
+              lines={[
+                <><span className="font-mono">{ticket.code}</span>{step || ticket.createdByName ? ` · ${step ?? `ฝ่ายขาย ${ticket.createdByName}`}` : ''}</>,
+                phonePill(group, ticket),
+              ]}
+              trailing={<span className="whitespace-nowrap text-right text-phone-md font-bold tabular-nums"><span className="block">คงค้าง</span>{money(ticket.amountOutstanding)}</span>}
+            />
+          );
+        })}
+      </PhoneCard>
+    </PhoneSection>
+  );
+}
+
 function WorkGroup({ group, role }) {
   return (
     <section data-testid={`fin-group-${group.key}`} aria-label={group.label} className="border-b border-border last:border-b-0">
@@ -221,6 +264,8 @@ export function AccountFinancePage({ user, showToast }) {
   // `?action=` is the param; the old `?stage=` (the filter's former name) is still read so existing links work.
   const actionFilter = searchParams.get('action') ?? searchParams.get('stage') ?? '';
   const { catalog } = useStageCatalog();
+  const isMobile = useIsMobile();
+  const [chip, setChip] = useState('all');
 
   const { scopedQuery, closedPaidQuery } = useAccountTickets(showToast);
 
@@ -303,22 +348,49 @@ export function AccountFinancePage({ user, showToast }) {
     });
   }
 
+  const tabItems = [
+    { id: 'todo', label: 'ต้องดำเนินการ', badge: loading ? null : actionable.length, badgeLabel: `${actionable.length} งาน` },
+    { id: 'all', label: 'ทั้งหมด', badge: loading ? null : allRows.length, badgeLabel: `${allRows.length} งาน` },
+  ];
+  // Board M72: the tabs read "ต้องดำเนินการ 6" and share the row; the chips narrow the groups (todo view only).
+  const phoneTabs = tabItems.map(({ id, label, badge }) => ({ id, label: badge == null ? label : `${label} ${badge}` }));
+  const chipItems = [{ id: 'all', label: 'ทุกขั้น' }, ...FINANCE_WORK_GROUPS.map((g) => ({ id: g.key, label: g.label }))];
+  const shownGroups = chip === 'all' ? groups : groups.filter((g) => g.key === chip);
+  const tabsOnChange = (v) => setParam('view', v === 'all' ? 'all' : '');
+
   return (
-    <PageStack>
-      <PageHeader title="งานการเงิน" subtitle="รับเงินมาจากไฟล์ Express · ที่เหลือคือสิ่งที่ต้องทำต่อ" />
+    <PageStack className="mobile:gap-4">
+      {isMobile ? <PhoneHeader title="งานการเงิน" /> : <PageHeader title="งานการเงิน" subtitle="รับเงินมาจากไฟล์ Express · ที่เหลือคือสิ่งที่ต้องทำต่อ" />}
+      {isMobile ? (
+        <div className="-mt-[var(--deal-scroll-pad-y)] bg-surface">
+          <Tabs
+            items={phoneTabs}
+            value={view}
+            onChange={tabsOnChange}
+            ariaLabel="มุมมองรายการ"
+            idPrefix="fin-view"
+            onSurface
+            tabClassName="min-h-11 flex-1 justify-center text-phone-md"
+          />
+          {showGroups ? (
+            <div className="-mx-4 px-4 pb-3 pt-3">
+              <PhoneChips items={chipItems} value={chip} onChange={setChip} label="กรองตามขั้น" scroll />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {/* Receipts come in from the Express file first (spec 2026-11-15 §7.11 item 5); the worklist follows. */}
       <ExpressUploadCard />
 
+      {isMobile ? null : (
       <Tabs
-        items={[
-          { id: 'todo', label: 'ต้องดำเนินการ', badge: loading ? null : actionable.length, badgeLabel: `${actionable.length} งาน` },
-          { id: 'all', label: 'ทั้งหมด', badge: loading ? null : allRows.length, badgeLabel: `${allRows.length} งาน` },
-        ]}
+        items={tabItems}
         value={view}
-        onChange={(v) => setParam('view', v === 'all' ? 'all' : '')}
+        onChange={tabsOnChange}
         ariaLabel="มุมมองรายการ"
         idPrefix="fin-view"
       />
+      )}
 
       <TabPanel id={view} idPrefix="fin-view" active>
       {/* The drawing drops the receivable figures from the landing; they stay with the full list. */}
@@ -396,9 +468,15 @@ export function AccountFinancePage({ user, showToast }) {
             <span className="text-sm">ดูงานที่เสร็จแล้วได้ที่มุมมอง &quot;ทั้งหมด&quot;</span>
           </div>
         ) : (
-          <div className="overflow-hidden rounded-md border border-border bg-surface">
-            {groups.map((group) => <WorkGroup key={group.key} group={group} role={user?.role} />)}
-          </div>
+          isMobile ? (
+            <div className="grid gap-4">
+              {shownGroups.map((group) => <PhoneWorkGroup key={group.key} group={group} role={user?.role} />)}
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-md border border-border bg-surface">
+              {groups.map((group) => <WorkGroup key={group.key} group={group} role={user?.role} />)}
+            </div>
+          )
         )
       ) : rows.length === 0 ? (
         <div className="grid justify-items-center gap-3">
