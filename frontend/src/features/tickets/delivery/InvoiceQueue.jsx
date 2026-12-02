@@ -97,7 +97,7 @@ export function InvoiceQueue() {
             {phone ? (
               <Link to={to} className="flex min-h-[56px] items-center gap-3 py-2.5 text-text no-underline">{text}<Icon name="chevronRight" size={18} /></Link>
             ) : (
-              <div className="flex min-h-[56px] items-center gap-3 py-2.5">{text}<Link to={to} className={`${buttonVariants({ variant: 'secondary' })} no-underline`}>แนบใบกำกับ</Link></div>
+              <div className="flex min-h-[56px] items-center gap-3 py-2.5">{text}<Link to={to} className={`${buttonVariants({ variant: 'primary' })} no-underline`}>แนบใบกำกับ</Link></div>
             )}
           </li>
         );

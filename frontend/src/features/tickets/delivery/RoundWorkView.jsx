@@ -51,7 +51,9 @@ export function RoundWorkView({ user, ticketId, onBack }) {
           <div className="flex min-w-0 flex-col gap-1">
             {order ? <code className="self-start rounded-sm bg-surface-subtle px-2 py-0.5 text-xs text-text-muted">{order.displayCode}</code> : null}
             <h1 className="m-0 text-2xl [overflow-wrap:anywhere]">{name}</h1>
-            {order ? <small className="text-sm text-text-muted">{[order.customerName, order.ownerName ? `ฝ่ายขาย ${order.ownerName}` : null].filter(Boolean).join(' · ')}</small> : null}
+            {order ? <small className="text-sm text-text-muted">{[order.customerName, order.ownerName ? `ฝ่ายขาย ${order.ownerName}` : null,
+              // The panel below drops the round heading while issuing.
+              ...(issuing ? [`รอบส่งที่ ${issuing.roundNo}`, issuing.requestedDate ? `ต้องการให้ส่ง ${formatThaiDate(issuing.requestedDate)}` : null] : [])].filter(Boolean).join(' · ')}</small> : null}
           </div>
         </div>
         <span className="self-start border-b-[3px] border-primary px-3 py-2 text-sm font-bold text-primary">{issuing ? 'ออกใบกำกับ' : 'ส่งของ'}</span>

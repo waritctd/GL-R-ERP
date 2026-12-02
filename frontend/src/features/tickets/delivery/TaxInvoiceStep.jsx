@@ -87,7 +87,7 @@ function BuyerCard({ round }) {
 
 /** `round`: a FORWARDED round the viewer may issue (viewer.canIssue). */
 /** `primary`: false when another round of the order is also waiting on this viewer; its action then sits on the card as a secondary button. */
-export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = true, pinActions = true }) {
+export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = true, pinActions = true, heading = true }) {
   const queryClient = useQueryClient();
   const pickerRef = useRef(null);
   const file = round.files.find((f) => f.kind === 'INVOICE') ?? null;
@@ -177,6 +177,7 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
 
   return (
     <section className="flex flex-col gap-3" data-testid="tax-invoice-step">
+      {heading ? <h3 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">ใบกำกับภาษีที่ออกแล้ว</h3> : null}
       {round.customerName ? <BuyerCard round={round} /> : null}
       {file ? (
         <div className="flex min-h-14 items-center gap-3 rounded-md border border-border bg-surface px-4 py-2" data-testid="invoice-file">
