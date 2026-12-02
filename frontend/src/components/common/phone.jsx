@@ -144,3 +144,35 @@ export function PhoneChips({ items, value, onChange, label, scroll = false, clas
     </div>
   );
 }
+
+/** `.seg`: a full-bleed row of underlined tabs (H26-H29). Sits first in a page's content, flush under the header. */
+export function PhoneSegmented({ items, value, onChange, label, idPrefix }) {
+  return (
+    <div
+      role="tablist"
+      aria-label={label}
+      className="-mt-[var(--deal-scroll-pad-y)] -mr-[var(--deal-scroll-pad-x)] -ml-[var(--deal-scroll-pad-left)] flex border-0 border-b border-solid border-border bg-surface px-2"
+    >
+      {items.map((item) => {
+        const on = item.id === value;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={idPrefix ? `${idPrefix}-tab-${item.id}` : undefined}
+            aria-selected={on}
+            aria-controls={idPrefix ? `${idPrefix}-panel-${item.id}` : undefined}
+            onClick={() => onChange(item.id)}
+            className={cn(
+              'grid min-h-11 flex-1 cursor-pointer place-items-center whitespace-nowrap border-0 border-b-[3px] border-solid bg-transparent font-[inherit] text-md font-semibold',
+              on ? 'border-primary text-primary' : 'border-transparent text-text-muted',
+            )}
+          >
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
