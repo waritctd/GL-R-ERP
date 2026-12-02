@@ -13,7 +13,7 @@ import { PILL_TONE, PhoneCard, PhonePill, PhoneRow, PhoneSection, PhoneStack } f
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal.jsx';
 import { cn } from '../../utils/cn.js';
-import { formatAddress, formatShortDate, initialsFromName, requestStatus } from '../../utils/format.js';
+import { formatAddress, formatShortDate, employeeInitials, requestStatus } from '../../utils/format.js';
 import { TaxAllowanceSummaryPanel } from '../taxAllowance/TaxAllowanceSummaryPanel.jsx';
 import { ChangeRequestModal } from './ChangeRequestModal.jsx';
 import { SignatureCard } from './SignatureCard.jsx';
@@ -142,7 +142,7 @@ export function ProfilePage({ user, employee, profileRequests, onCreateRequest, 
             <DeskPanel aria-label="พนักงาน" className="[&_dt]:leading-[1.45]">
               <div className="flex items-center gap-3.5 px-5 py-[18px]">
                 <span aria-hidden="true" className="grid h-14 w-14 flex-none place-items-center rounded-pill bg-primary-bg text-xl-minus font-bold text-primary">
-                  {employee?.initials || initialsFromName(employee?.nameTh)}
+                  {employeeInitials(employee)}
                 </span>
                 <div className="min-w-0 [overflow-wrap:anywhere]">
                   <h2 className="m-0 text-lg-plus font-bold leading-[1.45]">{employee?.nameTh}</h2>
@@ -247,7 +247,7 @@ export function ProfilePage({ user, employee, profileRequests, onCreateRequest, 
         <PhoneHeader title="ข้อมูลของฉัน" back={{ to: '/menu', label: 'เมนู' }} />
         <section aria-label="พนักงาน" className="-mx-4 -mt-4 flex items-center gap-3.5 bg-surface px-4 py-4">
           <span aria-hidden="true" className="grid size-14 flex-none place-items-center rounded-pill bg-primary-bg text-xl-minus font-bold text-primary">
-            {employee?.initials || initialsFromName(employee?.nameTh)}
+            {employeeInitials(employee)}
           </span>
           <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             <h2 className="m-0 text-lg-plus font-bold leading-[1.3]">{employee?.nameTh}</h2>

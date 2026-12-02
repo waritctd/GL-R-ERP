@@ -85,6 +85,8 @@ export function ImportRequestFactoryCard({
   // COALESCE kept the OLD value with a 200 OK and no error anywhere.
   const [emailDraft, setEmailDraft] = useState({ emailTo: row.emailTo ?? '', emailSubject: row.emailSubject ?? '', emailBody: row.emailBody ?? '' });
   const [footerOpen, setFooterOpen] = useState(false);
+  // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
+  const closeFooter = () => setFooterOpen(false);
   const [linking, setLinking] = useState(null);
   const [footerDraft, setFooterDraft] = useState(() => footerDraftOf(row));
   // Nit: window.confirm() replaced with the app's own ConfirmDialog pattern (see that component's own
@@ -447,10 +449,10 @@ export function ImportRequestFactoryCard({
         <Modal
           title="ท้ายฟอร์ม (CEO เท่านั้น)"
           subtitle={row.factoryName}
-          onClose={() => setFooterOpen(false)}
+          onClose={closeFooter}
           footer={(
             <>
-              <Button type="button" variant="secondary" onClick={() => setFooterOpen(false)}>ยกเลิก</Button>
+              <Button type="button" variant="secondary" onClick={closeFooter}>ยกเลิก</Button>
               <Button type="button" variant="primary" disabled={updateFooterMutation.isPending}
                 onClick={() => updateFooterMutation.mutate(footerDraft)} data-testid={`ir-footer-save-${row.id}`}>
                 บันทึก

@@ -1,4 +1,4 @@
-import { apiRequest, csrfHeaders } from './client.js';
+import { apiFetch, apiRequest, csrfHeaders } from './client.js';
 import { API_ROUTES } from './routes.js';
 
 function withQuery(path, params = {}) {
@@ -74,7 +74,7 @@ export const api = {
     uploadSignature: async (id, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.employees.signature(id), {
+      const res = await apiFetch(API_ROUTES.employees.signature(id), {
         method: 'PUT',
         credentials: 'include',
         // csrfHeaders('PUT') is required, not decorative -- CsrfCookieFilter 403s any unsafe /api/ method missing
@@ -102,7 +102,7 @@ export const api = {
     // Probe-only existence check, used by SignatureCard.jsx to decide whether to render an image at all (#M1)
     // instead of finding out via the browser's onerror handler AFTER a broken-image box already flashed.
     hasSignature: async (id) => {
-      const res = await fetch(API_ROUTES.employees.signature(id), { method: 'HEAD', credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.employees.signature(id), { method: 'HEAD', credentials: 'include' });
       return res.ok;
     },
     deleteSignature: (id) => apiRequest(API_ROUTES.employees.signature(id), { method: 'DELETE' }),
@@ -131,7 +131,7 @@ export const api = {
     // HR monthly attendance summary (xlsx). Plain fetch + res.blob(), same shape as payroll.exportFile above --
     // apiRequest's JSON handling is wrong for a binary download.
     monthlySummary: async (params) => {
-      const res = await fetch(withQuery(API_ROUTES.attendance.monthlySummary, params), { credentials: 'include' });
+      const res = await apiFetch(withQuery(API_ROUTES.attendance.monthlySummary, params), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -191,7 +191,7 @@ export const api = {
     addAttachment: async (id, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const response = await fetch(API_ROUTES.specialMoney.attachments(id), {
+      const response = await apiFetch(API_ROUTES.specialMoney.attachments(id), {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders(),
@@ -243,7 +243,7 @@ export const api = {
       // no file was chosen), so `hasOwnProperty('attachmentFile')` above is ALWAYS true and every
       // leave submit takes this branch. This bare fetch() must attach the XSRF header like
       // `apiRequest()` does, or the real backend 403s "Invalid CSRF token" (mocks never enforce CSRF).
-      const res = await fetch(API_ROUTES.leave.create, {
+      const res = await apiFetch(API_ROUTES.leave.create, {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -300,7 +300,7 @@ export const api = {
     policyDocumentAvailable: async () => {
       let res;
       try {
-        res = await fetch(API_ROUTES.leave.policyDocument, { method: 'HEAD', credentials: 'include' });
+        res = await apiFetch(API_ROUTES.leave.policyDocument, { method: 'HEAD', credentials: 'include' });
       } catch {
         return 'unverified';
       }
@@ -310,7 +310,7 @@ export const api = {
       return contentType.includes('application/pdf') ? 'available' : 'unverified';
     },
     downloadPolicyDocument: async () => {
-      const res = await fetch(API_ROUTES.leave.policyDocument, { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.leave.policyDocument, { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -338,7 +338,7 @@ export const api = {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('effectiveFrom', effectiveFrom);
-      const res = await fetch(API_ROUTES.leave.policyDocument, {
+      const res = await apiFetch(API_ROUTES.leave.policyDocument, {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -353,7 +353,7 @@ export const api = {
     // Phase A4: certificate download for a review row (ReviewQueueTab.jsx) or the requester's own expanded row
     // (MyLeaveTab.jsx).
     downloadAttachment: async (attachmentId) => {
-      const res = await fetch(API_ROUTES.leave.attachmentDownload(attachmentId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.leave.attachmentDownload(attachmentId), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดเอกสารไม่สำเร็จ');
@@ -369,7 +369,7 @@ export const api = {
     // same fetch-not-apiRequest shape as downloadPayslip/downloadAttachment above. Mirrors
     // LeaveController#ownReportPdf / #teamReportPdf.
     downloadMyReport: async (params) => {
-      const res = await fetch(withQuery(API_ROUTES.leave.reportMe, params), { credentials: 'include' });
+      const res = await apiFetch(withQuery(API_ROUTES.leave.reportMe, params), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดรายงานใบลาไม่สำเร็จ');
@@ -377,7 +377,7 @@ export const api = {
       return res.blob();
     },
     downloadTeamReport: async (params) => {
-      const res = await fetch(withQuery(API_ROUTES.leave.reportTeam, params), { credentials: 'include' });
+      const res = await apiFetch(withQuery(API_ROUTES.leave.reportTeam, params), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดรายงานใบลาไม่สำเร็จ');
@@ -456,12 +456,12 @@ export const api = {
     setEntryChannel: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'entry-channel'), { method: 'POST', body: payload }),
     setDepositPolicy: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-policy'), { method: 'POST', body: payload }),
     downloadQuotationXlsx: async (id, quotationId) => {
-      const res = await fetch(API_ROUTES.tickets.quotationFile(id, quotationId, 'xlsx'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.tickets.quotationFile(id, quotationId, 'xlsx'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
     downloadQuotationPdf: async (id, quotationId) => {
-      const res = await fetch(API_ROUTES.tickets.quotationFile(id, quotationId, 'pdf'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.tickets.quotationFile(id, quotationId, 'pdf'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -504,7 +504,7 @@ export const api = {
     // ISSUED -> CANCELLED (#77): owner / sales_manager / ceo, only while no money is recorded; `reason` 5-500 chars.
     cancel: (id, reason) => apiRequest(API_ROUTES.depositNotices.cancel(id), { method: 'POST', body: { reason } }),
     downloadXlsx: async (id) => {
-      const res = await fetch(API_ROUTES.depositNotices.file(id, 'xlsx'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.depositNotices.file(id, 'xlsx'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -513,7 +513,7 @@ export const api = {
     saveBundleSelection: (id, selection) =>
       apiRequest(API_ROUTES.depositNotices.bundleSelection(id), { method: 'PUT', body: selection }),
     downloadPdf: async (id) => {
-      const res = await fetch(API_ROUTES.depositNotices.file(id, 'pdf'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.depositNotices.file(id, 'pdf'), { credentials: 'include' });
       if (!res.ok) {
         // e.g. 413 "chosen files too large": the server's own Thai message reaches the sheet
         const err = await res.json().catch(() => ({}));
@@ -555,7 +555,7 @@ export const api = {
     saveBundleSelection: (id, selection) =>
       apiRequest(API_ROUTES.storedRemainingInvoices.bundleSelection(id), { method: 'PUT', body: selection }),
     download: async (id) => {
-      const res = await fetch(API_ROUTES.storedRemainingInvoices.file(id), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.storedRemainingInvoices.file(id), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดใบแจ้งหนี้ส่วนที่เหลือไม่สำเร็จ');
@@ -582,7 +582,7 @@ export const api = {
     remove: (id) => apiRequest(API_ROUTES.billingNotes.get(id), { method: 'DELETE' }),
     // Binary, so it goes through fetch directly — same shape as storedRemainingInvoices.download above.
     download: async (id) => {
-      const res = await fetch(API_ROUTES.billingNotes.file(id), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.billingNotes.file(id), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดใบวางบิลไม่สำเร็จ');
@@ -599,7 +599,7 @@ export const api = {
     // Binary, so it goes through fetch directly rather than apiRequest — same shape as
     // tickets.downloadRemainingInvoice above, which is the other PDF this app hands over.
     download: async (ticketId, brand, ref, requiredBy) => {
-      const res = await fetch(API_ROUTES.importRequests.file(ticketId, brand, ref, requiredBy),
+      const res = await apiFetch(API_ROUTES.importRequests.file(ticketId, brand, ref, requiredBy),
         { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
@@ -648,7 +648,7 @@ export const api = {
     // Binary, so it goes through fetch directly — same shape as importRequests.download above. `copy`: 'factory' |
     // undefined (internal, the default).
     download: async (id, copy) => {
-      const res = await fetch(API_ROUTES.storedImportRequests.file(id, copy), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.storedImportRequests.file(id, copy), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดใบขอซื้อไม่สำเร็จ');
@@ -697,7 +697,7 @@ export const api = {
       if (docDate) formData.append('docDate', docDate);
       if (note) formData.append('note', note);
       if (file) formData.append('file', file);
-      const res = await fetch(API_ROUTES.shipmentRounds.documents(id), {
+      const res = await apiFetch(API_ROUTES.shipmentRounds.documents(id), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) {
@@ -712,7 +712,7 @@ export const api = {
     attachFile: async (id, docId, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.shipmentRounds.documentFile(id, docId), {
+      const res = await apiFetch(API_ROUTES.shipmentRounds.documentFile(id, docId), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) {
@@ -723,7 +723,7 @@ export const api = {
     },
     removeFile: (id, docId) => apiRequest(API_ROUTES.shipmentRounds.documentFile(id, docId), { method: 'DELETE' }),
     downloadFile: async (id, docId) => {
-      const res = await fetch(API_ROUTES.shipmentRounds.documentFile(id, docId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.shipmentRounds.documentFile(id, docId), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดไฟล์ไม่สำเร็จ');
@@ -785,7 +785,7 @@ export const api = {
     pipelineImport: async (file, dryRun) => {
       const formData = new FormData();
       formData.append('file', file);
-      const response = await fetch(withQuery(API_ROUTES.salesBoard.pipelineImports, { dryRun: dryRun !== false }), {
+      const response = await apiFetch(withQuery(API_ROUTES.salesBoard.pipelineImports, { dryRun: dryRun !== false }), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!response.ok) {
@@ -820,7 +820,7 @@ export const api = {
     upload: async (file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.receiptImports.upload, {
+      const res = await apiFetch(API_ROUTES.receiptImports.upload, {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
@@ -828,7 +828,7 @@ export const api = {
     },
     latest: () => apiRequest(API_ROUTES.receiptImports.latest),
     template: async () => {
-      const res = await fetch(API_ROUTES.receiptImports.template, { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.receiptImports.template, { credentials: 'include' });
       if (!res.ok) throw new Error('ดาวน์โหลดแม่แบบไม่สำเร็จ');
       return res.blob();
     },
@@ -964,7 +964,7 @@ export const api = {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('invoiceIssuance', invoiceIssuance);
-      const res = await fetch(API_ROUTES.deliveryRequests.paymentProof(rid), {
+      const res = await apiFetch(API_ROUTES.deliveryRequests.paymentProof(rid), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
@@ -977,7 +977,7 @@ export const api = {
     addFile: async (rid, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.deliveryRequests.files(rid), {
+      const res = await apiFetch(API_ROUTES.deliveryRequests.files(rid), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
@@ -993,7 +993,7 @@ export const api = {
     attachTaxInvoice: async (rid, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.deliveryRequests.taxInvoice(rid), {
+      const res = await apiFetch(API_ROUTES.deliveryRequests.taxInvoice(rid), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
@@ -1012,7 +1012,7 @@ export const api = {
       formData.append('file', file);
       formData.append('attachType', attachType || 'OTHER');
       if (quotationId) formData.append('quotationId', String(quotationId));
-      const res = await fetch(API_ROUTES.attachments.upload(ticketId), {
+      const res = await apiFetch(API_ROUTES.attachments.upload(ticketId), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
@@ -1021,7 +1021,7 @@ export const api = {
     fileUrl: (id) => API_ROUTES.attachments.file(id),
     // The file's bytes, to show in a tab (the route answers Content-Disposition: attachment, which only downloads).
     fileBlob: async (id) => {
-      const res = await fetch(API_ROUTES.attachments.file(id), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.attachments.file(id), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -1080,7 +1080,7 @@ export const api = {
       formData.append('cutFee', String(payload.cutFee ?? 0));
       formData.append('shortfall', String(payload.shortfall ?? 0));
       if (payload.invoiceAttachment) formData.append('invoiceAttachment', payload.invoiceAttachment);
-      const res = await fetch(API_ROUTES.commissions.create, {
+      const res = await apiFetch(API_ROUTES.commissions.create, {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -1111,7 +1111,7 @@ export const api = {
       formData.append('withholdingTax', String(payload.withholdingTax ?? 0));
       formData.append('overpayment', String(payload.overpayment ?? 0));
       if (payload.invoiceAttachment) formData.append('invoiceAttachment', payload.invoiceAttachment);
-      const res = await fetch(API_ROUTES.commissions.createFromDeal, {
+      const res = await apiFetch(API_ROUTES.commissions.createFromDeal, {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -1156,7 +1156,7 @@ export const api = {
     // CP874/TIS-620 Thai bytes survive intact; a UTF-8 text wrap would corrupt every fixed-width
     // offset after a Thai name.
     exportFile: async (periodId, kind, effectiveDate) => {
-      const res = await fetch(API_ROUTES.payroll.export(periodId, kind, effectiveDate), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.payroll.export(periodId, kind, effectiveDate), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -1164,7 +1164,7 @@ export const api = {
     // an unprocessed month) and reads the response as a binary blob so the xlsx bytes survive.
     // Mirrors PayrollController#exportPreview.
     exportPreviewFile: async (payload, kind, effectiveDate) => {
-      const res = await fetch(API_ROUTES.payroll.exportPreview(kind, effectiveDate), {
+      const res = await apiFetch(API_ROUTES.payroll.exportPreview(kind, effectiveDate), {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -1177,19 +1177,19 @@ export const api = {
       return res.blob();
     },
     downloadPayslip: async (periodId, lineId) => {
-      const res = await fetch(API_ROUTES.payroll.payslip(periodId, lineId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.payroll.payslip(periodId, lineId), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
     downloadOwnPayslip: async (periodId) => {
-      const res = await fetch(API_ROUTES.payroll.ownPayslip(periodId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.payroll.ownPayslip(periodId), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
     // Bulk payslip ZIP: every payslip for a processed period, so HR can review the batch before
     // distributePayslips() emails it. Mirrors PayrollController#bulkPayslipZip.
     downloadPayslipsZip: async (periodId) => {
-      const res = await fetch(API_ROUTES.payroll.payslipsZip(periodId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.payroll.payslipsZip(periodId), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -1216,7 +1216,7 @@ export const api = {
     // แบบ ล.ย.01 as a flattened PDF of the government's own form. Both return a Blob rather than JSON, so they use
     // fetch directly — the same shape downloadTaxAllowanceAttachment uses.
     renderMyTaxAllowanceForm: async (declaration) => {
-      const res = await fetch(API_ROUTES.payroll.taxAllowanceDeclarations.formDraft, {
+      const res = await apiFetch(API_ROUTES.payroll.taxAllowanceDeclarations.formDraft, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...csrfHeaders('POST') },
@@ -1226,7 +1226,7 @@ export const api = {
       return res.blob();
     },
     downloadTaxAllowanceForm: async (declarationId) => {
-      const res = await fetch(API_ROUTES.payroll.taxAllowanceDeclarations.form(declarationId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.payroll.taxAllowanceDeclarations.form(declarationId), { credentials: 'include' });
       if (!res.ok) throw new Error('ดาวน์โหลดแบบ ล.ย.01 ไม่สำเร็จ');
       return res.blob();
     },
@@ -1261,7 +1261,7 @@ export const api = {
       const formData = new FormData();
       formData.append('file', file);
       if (sectionKey) formData.append('sectionKey', sectionKey);
-      const res = await fetch(API_ROUTES.payroll.taxAllowanceDeclarations.attachments(declarationId), {
+      const res = await apiFetch(API_ROUTES.payroll.taxAllowanceDeclarations.attachments(declarationId), {
         method: 'POST',
         credentials: 'include',
         headers: { ...csrfHeaders('POST') },
@@ -1276,7 +1276,7 @@ export const api = {
     listTaxAllowanceAttachments: (declarationId) =>
       apiRequest(API_ROUTES.payroll.taxAllowanceDeclarations.attachments(declarationId)),
     downloadTaxAllowanceAttachment: async (attachmentId) => {
-      const res = await fetch(API_ROUTES.payroll.taxAllowanceAttachmentFile(attachmentId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.payroll.taxAllowanceAttachmentFile(attachmentId), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -1373,7 +1373,7 @@ export const api = {
       const csrfToken = document.cookie.split('; ')
         .find((c) => c.startsWith('XSRF-TOKEN='))
         ?.split('=')[1];
-      const res = await fetch(API_ROUTES.priceImport.upload, {
+      const res = await apiFetch(API_ROUTES.priceImport.upload, {
         method: 'POST',
         credentials: 'include',
         headers: csrfToken ? { 'X-XSRF-TOKEN': csrfToken } : {},
@@ -1393,7 +1393,7 @@ export const api = {
       const csrfToken = document.cookie.split('; ')
         .find((c) => c.startsWith('XSRF-TOKEN='))
         ?.split('=')[1];
-      const res = await fetch(API_ROUTES.priceImport.uploadCommit, {
+      const res = await apiFetch(API_ROUTES.priceImport.uploadCommit, {
         method: 'POST',
         credentials: 'include',
         headers: csrfToken ? { 'X-XSRF-TOKEN': csrfToken } : {},
@@ -1498,12 +1498,12 @@ export const api = {
     confirmOrder: (id, payload = {}) => apiRequest(API_ROUTES.pricingRequests.confirmOrder(id), { method: 'POST', body: payload }),
     createDepositNoticeFromQuotation: (id, payload = {}) => apiRequest(API_ROUTES.pricingRequests.depositNoticeFromQuotation(id), { method: 'POST', body: payload }),
     downloadCustomerQuotationPdf: async (id) => {
-      const res = await fetch(API_ROUTES.pricingRequests.customerQuotationFile(id, 'pdf'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.pricingRequests.customerQuotationFile(id, 'pdf'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
     downloadCustomerQuotationXlsx: async (id) => {
-      const res = await fetch(API_ROUTES.pricingRequests.customerQuotationFile(id, 'xlsx'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.pricingRequests.customerQuotationFile(id, 'xlsx'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -1513,7 +1513,7 @@ export const api = {
     uploadFactoryQuoteAttachment: async (id, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.pricingRequests.factoryQuoteAttachments(id), {
+      const res = await apiFetch(API_ROUTES.pricingRequests.factoryQuoteAttachments(id), {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -1536,7 +1536,7 @@ export const api = {
     uploadAttachment: async (id, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.pricingRequests.attachments(id), {
+      const res = await apiFetch(API_ROUTES.pricingRequests.attachments(id), {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -1625,7 +1625,7 @@ export const api = {
     uploadAttachment: async (id, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.dealQuotations.attachments(id), {
+      const res = await apiFetch(API_ROUTES.dealQuotations.attachments(id), {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -1643,18 +1643,18 @@ export const api = {
     // A link's address, not a request. The server answers it as a download.
     attachmentUrl: (attachmentId) => API_ROUTES.dealQuotations.attachmentFile(attachmentId),
     downloadPdf: async (id) => {
-      const res = await fetch(API_ROUTES.dealQuotations.file(id, 'pdf'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.dealQuotations.file(id, 'pdf'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
     // The quotation as clean text for the "คัดลอกข้อมูล" button (same render model as the PDF).
     downloadText: async (id) => {
-      const res = await fetch(API_ROUTES.dealQuotations.file(id, 'text'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.dealQuotations.file(id, 'text'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.text();
     },
     downloadXlsx: async (id) => {
-      const res = await fetch(API_ROUTES.dealQuotations.file(id, 'xlsx'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.dealQuotations.file(id, 'xlsx'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },

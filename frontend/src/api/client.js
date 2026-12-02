@@ -17,9 +17,19 @@ function readCookie(name) {
   return entry ? decodeURIComponent(entry.slice(prefix.length)) : null;
 }
 
+/** `fetch`, but a request that never reaches the server says so in Thai, not "Failed to fetch". */
+export async function apiFetch(url, init) {
+  try {
+    return await fetch(url, init);
+  } catch (error) {
+    if (error instanceof TypeError) throw new ApiError('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง', 0);
+    throw error;
+  }
+}
+
 export async function apiRequest(path, options = {}) {
   const { method = 'GET', body, headers, signal } = options;
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await apiFetch(`${API_BASE_URL}${path}`, {
     method,
     credentials: 'include',
     headers: {

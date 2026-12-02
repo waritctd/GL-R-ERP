@@ -1685,6 +1685,8 @@ export function QuotationEditorPage({ user, showToast }) {
   }, [runUpdateAsync]);
 
   const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
+  // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
+  const closeSubmitConfirm = () => setSubmitConfirmOpen(false);
   // The deal page's sticky CTA and the sales worklist key on the deal summary's liveDirectQuotation,
   // so every docStatus change of a direct quotation (submit / approve / reject / revise / reorder /
   // cancel) changes the DEAL's data too. Invalidating only ['dealQuotations'] left the deal page
@@ -1913,7 +1915,11 @@ export function QuotationEditorPage({ user, showToast }) {
   }
 
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
+  // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
+  const closeApproveConfirm = () => setApproveConfirmOpen(false);
   const [rejectOpen, setRejectOpen] = useState(false);
+  // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
+  const closeReject = () => setRejectOpen(false);
   const [rejectReason, setRejectReason] = useState('');
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   // "ยืนยันคำสั่งซื้อ" confirm dialog.
@@ -3792,10 +3798,10 @@ export function QuotationEditorPage({ user, showToast }) {
       {submitConfirmOpen ? (
         <Modal
           title="ส่งขออนุมัติใบเสนอราคา"
-          onClose={() => setSubmitConfirmOpen(false)}
+          onClose={closeSubmitConfirm}
           footer={(
             <>
-              <Button variant="secondary" onClick={() => setSubmitConfirmOpen(false)}>ยกเลิก</Button>
+              <Button variant="secondary" onClick={closeSubmitConfirm}>ยกเลิก</Button>
               {/* Disabled while any OTHER save is in flight: the open dialog suppresses the next
                   autosave tick but does not cancel one already on the wire. */}
               <Button
@@ -3856,10 +3862,10 @@ export function QuotationEditorPage({ user, showToast }) {
         // Same confirm-Modal shape as ส่งขออนุมัติ/ยกเลิกร่าง above, so อนุมัติ doesn't fire straight off a click.
         <Modal
           title="อนุมัติใบเสนอราคา"
-          onClose={() => setApproveConfirmOpen(false)}
+          onClose={closeApproveConfirm}
           footer={(
             <>
-              <Button variant="secondary" onClick={() => setApproveConfirmOpen(false)}>ยกเลิก</Button>
+              <Button variant="secondary" onClick={closeApproveConfirm}>ยกเลิก</Button>
               <Button
                 variant="success"
                 loading={approveMutation.isPending}
@@ -3936,10 +3942,10 @@ export function QuotationEditorPage({ user, showToast }) {
       {rejectOpen ? (
         <Modal
           title="ไม่อนุมัติใบเสนอราคา"
-          onClose={() => setRejectOpen(false)}
+          onClose={closeReject}
           footer={(
             <>
-              <Button variant="secondary" onClick={() => setRejectOpen(false)}>ยกเลิก</Button>
+              <Button variant="secondary" onClick={closeReject}>ยกเลิก</Button>
               <Button
                 variant="danger"
                 loading={rejectMutation.isPending}

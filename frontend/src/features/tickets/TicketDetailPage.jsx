@@ -1729,12 +1729,13 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     },
     // พักงาน (was "พักดีลไว้" here) is a quiet link at the foot of ภาพรวม now. พัก dormant stays here, and on a
     // paused deal it also takes over the old paused banner's button (canDormantPausedDeal).
-    (canDormantDeal || canDormantPausedDeal) && { key: 'dormant', label: 'พัก dormant', disabled: actionLoading, onSelect: handleOpenDormant },
+    (canDormantDeal || canDormantPausedDeal) && { key: 'dormant', label: 'พักยาว', icon: 'clock', disabled: actionLoading, onSelect: handleOpenDormant },
     // A sent designer/owner quotation's outcome is recorded on its request page, whatever the
     // primary is ("always in ⋯").
     outcomeSecondary && {
       key: 'recordQuotationOutcome',
       label: outcomeSecondary.label,
+      icon: 'clipboard',
       onSelect: () => navigate(`/pricing-requests/${outcomeSecondary.pricingRequestId}`),
     },
     reviseSecondary && {
@@ -1748,6 +1749,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     confirmDirectSecondary && {
       key: 'confirmOrderDirect',
       label: confirmDirectSecondary.label,
+      icon: 'check',
       disabled: confirmOrderDirectMutation.isPending,
       onSelect: () => setConfirm({
         kind: 'confirmOrderDirect', quotationId: confirmDirectSecondary.quotationId, number: confirmDirectSecondary.quotationNumber,
@@ -1972,7 +1974,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         onMarkLost={(payload) => doAction(() => api.tickets.markLost(ticketId, payload), 'บันทึกเสียงานแล้ว')}
         onReopen={() => doAction(() => api.tickets.reopen(ticketId, {}), 'เปิดงานอีกครั้งแล้ว')}
         onHold={(payload) => doAction(() => api.tickets.hold(ticketId, payload), 'พักงานไว้แล้ว')}
-        onDormant={(payload) => doAction(() => api.tickets.dormant(ticketId, payload), 'พัก dormant แล้ว')}
+        onDormant={(payload) => doAction(() => api.tickets.dormant(ticketId, payload), 'พักยาวแล้ว')}
         onResume={(payload) => doAction(() => api.tickets.resume(ticketId, payload), 'ดำเนินการต่อแล้ว')}
         onSetTenderRequirement={(payload) => doAction(() => api.tickets.setTenderRequirement(ticketId, payload), 'บันทึกสถานะประมูลแล้ว')}
         onSetEntryChannel={(payload) => doAction(() => api.tickets.setEntryChannel(ticketId, payload), 'บันทึกช่องทางรับงานแล้ว')}
