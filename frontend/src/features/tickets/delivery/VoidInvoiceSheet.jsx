@@ -44,7 +44,7 @@ export function VoidInvoiceSheet({ round, ticketId, onClose }) {
           <Button type="button" variant="danger" className="w-full" disabled={empty || mutation.isPending} data-testid="void-go" onClick={() => { setError(null); mutation.mutate(); }}>
             {mutation.isPending ? 'กำลังยกเลิก…' : 'ยกเลิกใบกำกับ'}
           </Button>
-          <Button type="button" variant="text" className="min-h-12 w-full" disabled={mutation.isPending} onClick={onClose}>ไม่ยกเลิก</Button>
+          <Button type="button" variant="text" className="min-h-12 w-full" disabled={mutation.isPending} onClick={() => onClose()}>ไม่ยกเลิก</Button>
         </div>
       )}
     >

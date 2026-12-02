@@ -127,7 +127,7 @@ const SALES_MANAGER = { id: 3, name: 'ผจก.ขาย', role: 'sales_manager
 
 // ออกใบขอซื้อ (IR) mints one numbered IR per factory and cannot be undone, so the click only opens
 // this confirm; createDrafts runs when it is confirmed.
-const IR_CONFIRM_TITLE = 'ยืนยันการออกใบขอซื้อ (IR)';
+const IR_CONFIRM_TITLE = 'สร้างใบขอซื้อ (IR)';
 // Opening the confirm re-checks which factories are uncovered; the dialog is ready once that settles.
 const IR_COVERAGE_LOADING = 'กำลังตรวจสอบโรงงาน';
 async function openIrConfirm(button) {

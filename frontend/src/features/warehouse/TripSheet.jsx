@@ -46,12 +46,12 @@ export function TripSheet({ asPage = false, readOnly = false, trip, today, onClo
     <div className="grid gap-4" data-testid="trip-page">
       <PhoneHeader title={`รอบส่ง ${formatThaiDate(trip.deliveryDate).replace(/ \d{4}$/, '')}`} back={{ to: closeTo, label: 'กลับ' }}
         action={open ? <Button type="button" variant="text" className="min-h-11 px-3" disabled={busy} onClick={onEdit}>แก้ไข</Button> : undefined} />
-      <header className="flex flex-wrap items-center gap-2">
-        <h1 className="m-0 text-2xl font-bold leading-[1.25]">{trip.route}</h1>
-        <PhonePill tone={tripDayLabel(trip, today) === 'ส่งแล้ว' ? 'ok' : tripDayLabel(trip, today) === 'ค้างส่ง' ? 'bad' : 'info'}>{tripDayLabel(trip, today)}</PhonePill>
-      </header>
       <PhoneCard>
         <div className="grid gap-2 px-4 py-3.5">
+          <header className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="m-0 text-lg font-bold leading-[1.25]">{trip.route}</h1>
+            <PhonePill tone={tripDayLabel(trip, today) === 'ส่งแล้ว' ? 'ok' : tripDayLabel(trip, today) === 'ค้างส่ง' ? 'bad' : 'info'}>{tripDayLabel(trip, today)}</PhonePill>
+          </header>
           <PhoneKv label="วันที่ส่ง">{formatThaiDate(trip.deliveryDate)}</PhoneKv>
           {trip.timeSlot ? <PhoneKv label="ช่วงเวลา">{trip.timeSlot}</PhoneKv> : null}
           {trip.vehicle ? <PhoneKv label="รถและคนขับ">{trip.vehicle}</PhoneKv> : null}

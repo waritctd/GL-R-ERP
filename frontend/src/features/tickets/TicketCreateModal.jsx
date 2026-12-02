@@ -48,10 +48,9 @@ const START_OPTIONS = [
   // A deal ordered before the portal (pre_portal): starts at the import stage and may ask for an invoice at once.
   {
     value: 'PROCUREMENT',
-    title: 'สั่งซื้อแล้ว / งานที่เดินมาก่อนใช้ระบบ',
-    phone: { title: 'สั่งซื้อแล้ว', sub: 'งานที่เดินมาก่อนใช้ระบบ ไปที่ขั้นนำเข้า / ส่งของเลย' },
-    phoneNote: 'ไม่ต้องย้อนทำใบเสนอราคาหรือรับมัดจำในระบบ ออกใบขอซื้อ (IR) หรือขอออกใบกำกับได้ทันที',
-    sub: 'ไปที่ขั้นนำเข้า / ส่งของเลย ไม่ต้องย้อนทำใบเสนอราคาหรือรับมัดจำในระบบ ออกใบขอซื้อ (IR) หรือขอออกใบกำกับได้ทันที',
+    title: 'สั่งซื้อแล้ว',
+    sub: 'งานที่เดินมาก่อนใช้ระบบ ไปที่ขั้นนำเข้า / ส่งของเลย',
+    note: 'ไม่ต้องย้อนทำใบเสนอราคาหรือรับมัดจำในระบบ ออกใบขอซื้อ (IR) หรือขอออกใบกำกับได้ทันที',
   },
 ];
 
@@ -461,6 +460,7 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
 
         <RadioCards
           label="เริ่มที่"
+          columns={3}
           // Starting at S2 needs the stage write access a hand move to S2 needs (TicketService.requireStageWriteAccess:
           // sales owner/keyer, sales_manager, ceo); offered to no one the server would refuse.
           options={START_OPTIONS.map((option) => ({
@@ -471,8 +471,8 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
           value={startStage}
           onChange={setStartStage}
         />
-        {isMobile && startStage === 'PROCUREMENT' ? (
-          <PhoneCallout tone="info" icon="info">{START_OPTIONS.find((option) => option.value === startStage).phoneNote}</PhoneCallout>
+        {startStage === 'PROCUREMENT' ? (
+          <PhoneCallout tone="info" icon="info">{START_OPTIONS.find((option) => option.value === startStage).note}</PhoneCallout>
         ) : null}
         {startStage === 'PROCUREMENT' ? (
           <PreDepositField

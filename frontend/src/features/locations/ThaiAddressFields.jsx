@@ -12,7 +12,8 @@ export function completeThaiAddress(value) {
   return Boolean(value.provinceCode && value.districtCode && value.subdistrictCode);
 }
 
-export function ThaiAddressFields({ value, onChange, disabled = false }) {
+/** `hideLegend`: the caller already shows the ที่อยู่ heading; the legend stays for screen readers. */
+export function ThaiAddressFields({ value, onChange, disabled = false, hideLegend = false }) {
   const id = useId();
   const provinces = useQuery({ queryKey: ['locations', 'provinces'], queryFn: () => api.locations.provinces(), staleTime: Infinity });
   const districts = useQuery({ queryKey: ['locations', 'districts', value.provinceCode],
@@ -25,7 +26,7 @@ export function ThaiAddressFields({ value, onChange, disabled = false }) {
   const postcodes = selected?.postalCodes ?? [];
   const failed = [provinces, districts, subdistricts].filter((q) => q.isError);
   return <fieldset className="m-0 min-w-0 border-0 p-0" disabled={disabled}>
-    <legend className="mb-2 text-sm font-bold text-text-secondary mobile:text-md mobile:text-text">ที่อยู่</legend>
+    <legend className={hideLegend ? 'sr-only' : "mb-2 text-sm font-bold text-text-secondary mobile:text-md mobile:text-text"}>ที่อยู่</legend>
     <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1">
       <div className="col-span-full"><FormField label="เลขที่ / อาคาร / หมู่ / ซอย / ถนน" htmlFor={`${id}-line`}>
         <input id={`${id}-line`} maxLength={1500} value={value.addressLine} onChange={(e) => onChange({ addressLine: e.target.value })} />

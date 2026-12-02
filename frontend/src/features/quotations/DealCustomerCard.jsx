@@ -777,6 +777,7 @@ export function DealCustomerCard({
               <span className="text-2xs mobile:text-sm mobile:font-bold">โทรศัพท์ {phone ? <PhoneMark /> : null}</span>
               <input value={newCustomer.phone} onChange={(e) => setNewCustomer((p) => ({ ...p, phone: e.target.value }))} placeholder="02-xxx-xxxx" />
             </label>
+            {phone ? <h3 aria-hidden="true" className="m-0 mt-2 text-md font-bold text-text">ที่อยู่</h3> : null}
             <label className="col-span-full m-0 flex items-center gap-1.5 text-2xs mobile:min-h-14 mobile:gap-3 mobile:rounded-md mobile:border mobile:border-border-input mobile:px-3.5 mobile:py-2.5 mobile:text-base">
               <input
                 type="checkbox"
@@ -790,7 +791,6 @@ export function DealCustomerCard({
                 {phone ? <small className="text-sm font-normal text-text-muted">ติ๊กแล้วพิมพ์ที่อยู่เองได้ ไม่ต้องเลือกจังหวัด</small> : null}
               </span>
             </label>
-            {phone && foreignCustomer ? <h3 className="m-0 mt-2 text-md font-bold text-text">ที่อยู่</h3> : null}
             <div className="col-span-full">
               {foreignCustomer ? (
                 <FormField label="ที่อยู่" htmlFor="new-customer-foreign-address">
@@ -806,7 +806,7 @@ export function DealCustomerCard({
                   />
                 </FormField>
               ) : (
-                <ThaiAddressFields value={newCustomer} onChange={(patch) => setNewCustomer((prev) => ({ ...prev, ...patch }))} disabled={savingCustomer} />
+                <ThaiAddressFields hideLegend={phone} value={newCustomer} onChange={(patch) => setNewCustomer((prev) => ({ ...prev, ...patch }))} disabled={savingCustomer} />
               )}
             </div>
           </div>

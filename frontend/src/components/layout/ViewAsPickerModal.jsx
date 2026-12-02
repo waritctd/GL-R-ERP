@@ -64,7 +64,7 @@ export function ViewAsPickerModal({ onClose }) {
       {candidates !== null && shown.length === 0 ? (
         <p className="m-0 grid gap-0.5 py-4 text-center"><b>ไม่พบพนักงาน</b><span className="text-sm text-text-muted">เมื่อค้นหาแล้วไม่มีชื่อตรงกัน</span></p>
       ) : null}
-      <ul className="m-0 flex list-none flex-col p-0">
+      <ul className={cn('m-0 flex list-none flex-col p-0', isMobile && shown.length > 0 && 'overflow-hidden rounded-md border border-solid border-border [&>li:first-child>button]:border-t-0 [&>li>button]:px-3.5')}>
         {shown.map((c) => (
           <li key={c.employeeId}>
             <button

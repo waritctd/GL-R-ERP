@@ -37,8 +37,8 @@ function Group({ title, rows }) {
         {rows.map((row) => (
           <li key={row.key} className="border-t border-border-subtle first:border-t-0">
             {row.to
-              ? <Link to={row.to} className={ROW}><RowBody {...row} /></Link>
-              : <button type="button" className={ROW} onClick={row.onClick}><RowBody {...row} /></button>}
+              ? <Link to={row.to} className={ROW}><RowBody icon={row.icon} label={row.label} sub={row.sub} badge={row.badge} /></Link>
+              : <button type="button" className={ROW} onClick={row.onClick}><RowBody icon={row.icon} label={row.label} sub={row.sub} badge={row.badge} /></button>}
           </li>
         ))}
       </ul>
@@ -52,7 +52,12 @@ export function PhoneMenuPage() {
   if (!shell) return null;
   const { user, employee, navItems, accountItems, tabs, unread, onLogout, onViewAs } = shell;
   const release = unreadReleases.length ? releaseToShow(unreadReleases) : null;
-  const toRow = (item) => ({ key: item.id, to: item.path, icon: item.icon, label: item.label, badge: item.badge });
+  // M31's wording for the rows it names differently from the desktop bar.
+  const phoneText = {
+    ...(user.role === 'sales' ? { home: { label: 'หน้าหลัก', sub: 'วันนี้ของฉัน', icon: 'home' } } : null),
+    extra: { sub: 'ล่วงเวลา และสวัสดิการ' },
+  };
+  const toRow = (item) => ({ key: item.id, to: item.path, icon: item.icon, label: item.label, badge: item.badge, ...phoneText[item.id] });
   const own = [
     ...accountItems.map(toRow),
     { key: 'whatsNew', to: release ? releaseLink(release.id) : '/whats-new', icon: 'sparkles', label: 'มีอะไรใหม่', badge: release ? 'ใหม่' : null },

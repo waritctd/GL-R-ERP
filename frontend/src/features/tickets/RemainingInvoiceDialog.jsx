@@ -331,6 +331,7 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
       title={choiceSheet ? `แก้ไข ${issued.docNumber}` : 'ใบแจ้งหนี้ส่วนที่เหลือ'}
       subtitle={!choiceSheet && !issuedSummaryFooter && issued?.docNumber ? `เลขที่เอกสารล่าสุด ${issued.docNumber}` : undefined}
       onClose={onClose}
+      closeLabel={choiceSheet || issuedSummaryFooter ? 'ปิด' : undefined}
       testId="remaining-invoice-dialog"
       footer={issuedSummaryFooter ? (
         <Button type="button" variant="primary" className="mobile:w-full" onClick={() => handleDownloadVersion(issued.id, issued.docNumber)}

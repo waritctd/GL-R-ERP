@@ -14,11 +14,24 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { PHONE_BTN, PhoneCard, PhoneKv, PhonePill, PhoneRow, PhoneSection, PhoneSegmented, PILL_TONE } from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { formatAddress, formatMoney, formatThaiDate } from '../../utils/format.js';
 import { TaxAllowanceDrilldown } from '../taxAllowance/TaxAllowanceDrilldown.jsx';
 import { EmployeeFormModal } from './EmployeeFormModal.jsx';
 import { ResetPasswordDialog } from './ResetPasswordDialog.jsx';
+
+// H03: the shorter phone tab words and what each other section holds.
+const PHONE_TABS = {
+  personal: { label: 'ส่วนตัว' },
+  employment: { label: 'การจ้างงาน', hint: 'ฝ่าย แผนก ตำแหน่ง ระดับ วันที่เริ่มงาน และค่าตอบแทน' },
+  history: { label: 'ประวัติ', hint: 'การมอบหมายงาน และเงินเดือน' },
+  sensitive: { label: 'อ่อนไหว', title: 'ข้อมูลอ่อนไหว', hint: 'บัตรประชาชน ภาษี ประกันสังคม กองทุน และ ล.ย.01' },
+};
+// The record's field lists read as label-left / value-right rows on a phone.
+const PHONE_FIELDS = 'mobile:[&_dl>div]:flex mobile:[&_dl>div]:items-baseline mobile:[&_dl>div]:justify-between mobile:[&_dl>div]:gap-3 mobile:[&_dd]:m-0 mobile:[&_dd]:text-right';
 
 const tabDefs = [
   { id: 'personal', label: 'ข้อมูลส่วนตัว', icon: 'user' },
@@ -30,6 +43,7 @@ const tabDefs = [
 export function EmployeeDetailPage({ user, onUpdateEmployee, showToast }) {
   const { id } = useParams();
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [activeTab, setActiveTab] = useState('personal');
   const [editing, setEditing] = useState(false);
   const [resettingPassword, setResettingPassword] = useState(false);
@@ -65,6 +79,29 @@ export function EmployeeDetailPage({ user, onUpdateEmployee, showToast }) {
 
   return (
     <PageStack>
+      {isMobile ? (
+        <>
+          <PhoneHeader title={employee.nameTh} back={{ to: '/employees', label: 'พนักงาน' }} />
+          <header className="grid gap-1.5 px-1">
+            <Avatar employee={employee} size="xl" />
+            <h2 className="m-0 text-2xl font-extrabold">{employee.nameTh}</h2>
+            <p className="m-0 text-md text-text-muted">{employee.nameEn} · ชื่อเล่น {employee.nickName}</p>
+            <span className="flex flex-wrap gap-2">
+              <PhonePill tone={PILL_TONE[employee.statusTone] ?? 'neutral'}>{employee.statusTh}</PhonePill>
+              <PhonePill><code>{employee.code}</code></PhonePill>
+            </span>
+            <PhoneKv label="ตำแหน่ง">{employee.positionTh}</PhoneKv>
+            <PhoneKv label="ฝ่าย · แผนก">{employee.divisionTh} · {employee.departmentTh}</PhoneKv>
+          </header>
+          <PhoneSegmented
+            items={visibleTabs.map((tab) => ({ id: tab.id, label: PHONE_TABS[tab.id].label }))}
+            value={activeTab}
+            onChange={setActiveTab}
+            label="ส่วนของข้อมูลพนักงาน"
+          />
+        </>
+      ) : (
+        <>
       <Breadcrumbs items={[{ label: 'พนักงานทั้งหมด', onClick: onBack }, { label: employee.nameTh }]} />
       <Button type="button" variant="text" onClick={onBack}>
         <Icon name="chevronLeft" />
@@ -122,11 +159,39 @@ export function EmployeeDetailPage({ user, onUpdateEmployee, showToast }) {
           </button>
         ))}
       </nav>
+        </>
+      )}
 
-      {activeTab === 'personal' ? <PersonalTab employee={employee} /> : null}
-      {activeTab === 'employment' ? <EmploymentTab employee={employee} canSeeSalary={canSeeSensitive} /> : null}
-      {activeTab === 'history' ? <HistoryTab employee={employee} canSeeSalary={canSeeSensitive} /> : null}
-      {activeTab === 'sensitive' && canSeeSensitive ? <SensitiveTab employee={employee} /> : null}
+      <div className={cn('grid min-w-0 gap-4', PHONE_FIELDS)}>
+        {activeTab === 'personal' ? <PersonalTab employee={employee} /> : null}
+        {activeTab === 'employment' ? <EmploymentTab employee={employee} canSeeSalary={canSeeSensitive} /> : null}
+        {activeTab === 'history' ? <HistoryTab employee={employee} canSeeSalary={canSeeSensitive} /> : null}
+        {activeTab === 'sensitive' && canSeeSensitive ? <SensitiveTab employee={employee} /> : null}
+      </div>
+
+      {isMobile && activeTab === 'personal' ? (
+        <PhoneSection title="ส่วนอื่นของข้อมูลพนักงาน" meta="แตะแถบด้านบนเพื่อสลับ">
+          <PhoneCard>
+            {visibleTabs.filter((tab) => tab.id !== 'personal').map((tab) => (
+              <PhoneRow
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                title={PHONE_TABS[tab.id].title ?? PHONE_TABS[tab.id].label}
+                lines={[PHONE_TABS[tab.id].hint]}
+                trailing={tab.restricted ? <PhonePill tone="info">PDPA</PhonePill> : null}
+                chevron
+              />
+            ))}
+          </PhoneCard>
+        </PhoneSection>
+      ) : null}
+
+      {isMobile && canManage ? (
+        <PhoneActionBar>
+          <Button type="button" className={PHONE_BTN} onClick={() => setEditing(true)}><Icon name="pencil" />แก้ไขข้อมูลพนักงาน</Button>
+          <Button type="button" variant="secondary" className={cn(PHONE_BTN, 'text-danger')} data-testid="reset-password-action" onClick={() => setResettingPassword(true)}><Icon name="lock" />ตั้งรหัสผ่านชั่วคราว</Button>
+        </PhoneActionBar>
+      ) : null}
 
       {editing ? <EmployeeFormModal employee={employee} onClose={() => setEditing(false)} onSubmit={submitEdit} /> : null}
 

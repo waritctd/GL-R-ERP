@@ -32,6 +32,9 @@ import Mail from 'lucide-react/dist/esm/icons/mail.mjs';
 import Menu from 'lucide-react/dist/esm/icons/menu.mjs';
 import Minus from 'lucide-react/dist/esm/icons/minus.mjs';
 import Pencil from 'lucide-react/dist/esm/icons/pencil.mjs';
+import Bookmark from 'lucide-react/dist/esm/icons/bookmark.mjs';
+import CircleX from 'lucide-react/dist/esm/icons/circle-x.mjs';
+import Trash2 from 'lucide-react/dist/esm/icons/trash-2.mjs';
 import Phone from 'lucide-react/dist/esm/icons/phone.mjs';
 import Plus from 'lucide-react/dist/esm/icons/plus.mjs';
 import RefreshCcw from 'lucide-react/dist/esm/icons/refresh-ccw.mjs';
@@ -93,6 +96,9 @@ const icons = {
   menu: Menu,
   minus: Minus,
   pencil: Pencil,
+  bookmark: Bookmark,
+  circleX: CircleX,
+  trash: Trash2,
   phone: Phone,
   plus: Plus,
   refresh: RefreshCcw,

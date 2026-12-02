@@ -17,7 +17,7 @@ export function AuthFrame({ bar, children }) {
   const isMobile = useIsMobile();
   if (isMobile) {
     return (
-      <main className="flex min-h-[100dvh] flex-col bg-surface">
+      <main className="flex min-h-[100dvh] flex-col bg-bg">
         {bar ? (
           <header className="flex min-h-13 flex-none items-center gap-1 border-0 border-b border-solid border-border bg-surface px-2 py-1">
             {bar.back ? (

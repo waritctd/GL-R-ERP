@@ -18,10 +18,12 @@ import { PickupSheet } from './PickupSheet.jsx';
 import { TripSheet } from './TripSheet.jsx';
 import { dowLong, dowShort, RoundText, tripDayLabel, weekOf, weekRangeText } from './tripText.jsx';
 
-function Section({ title, hint, children, testId }) {
+// WH1: on desktop the title sits inside its card; WH2: on a phone it sits above.
+const DESK_SECTION = 'flex flex-col overflow-hidden rounded-md border border-border bg-surface [&>:not(h2)]:rounded-none [&>:not(h2)]:border-0';
+function Section({ title, hint, children, testId, phone }) {
   return (
-    <section className="flex flex-col gap-2" data-testid={testId} aria-label={title}>
-      <h2 className="m-0 flex flex-wrap items-baseline justify-between gap-2 px-1 text-sm font-bold text-text-secondary">
+    <section className={phone ? 'flex flex-col gap-2' : DESK_SECTION} data-testid={testId} aria-label={title}>
+      <h2 className={`m-0 flex flex-wrap items-baseline justify-between gap-2 text-sm font-bold text-text-secondary ${phone ? 'px-1' : 'border-0 border-b border-solid border-border-subtle px-4 py-3'}`}>
         {title}
         {hint ? <span className="font-normal text-text-muted">{hint}</span> : null}
       </h2>
@@ -132,7 +134,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
   const onPage = phone && !embedded && openTrip && !form; // WH4: one trip fills the phone, in place of the home
 
   const checkSection = (
-    <Section title={`ขอออกใบกำกับแล้ว · ${checkWho}`} hint={`${toCheck.length} รายการ`} testId="to-check">
+    <Section phone={phone} title={`ขอออกใบกำกับแล้ว · ${checkWho}`} hint={`${toCheck.length} รายการ`} testId="to-check">
       {toCheck.length ? (
         <ul className={CARD}>
           {toCheck.map((r) => (
@@ -142,7 +144,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
               ) : (
                 <button type="button" className="flex min-h-14 w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-text" onClick={() => openOrder(r)}>
                   <RoundText round={r} handover extra={r.sentAt ? `ส่งเรื่อง ${formatThaiDate(r.sentAt)}` : null} />
-                  {phone ? <PhonePill tone="warn">ตรวจเอกสาร</PhonePill> : <span className="inline-flex min-h-11 flex-none items-center rounded-md border border-solid border-border-input px-4 text-sm font-bold">ตรวจเอกสาร</span>}
+                  {phone ? <PhonePill tone="info">ถึงคิวคุณ</PhonePill> : <span className="inline-flex min-h-11 flex-none items-center rounded-md border border-solid border-border-input px-4 text-sm font-bold">ตรวจเอกสาร</span>}
                 </button>
               )}
             </li>
@@ -152,7 +154,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
     </Section>
   );
   const invoiceSection = toInvoice.length ? (
-    <Section title="รอออกใบกำกับ" hint={`${toInvoice.length} รายการ`} testId="to-invoice">
+    <Section phone={phone} title="รอออกใบกำกับ" hint={`${toInvoice.length} รายการ`} testId="to-invoice">
       <ul className={CARD}>
         {toInvoice.map((r) => (
           <li key={r.roundId} className="flex items-center gap-3 px-4 py-2">
@@ -164,7 +166,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
     </Section>
   ) : null;
   const pickupSection = (
-    <Section title="ลูกค้ามารับเอง" hint={`${pickups.length} ออเดอร์`} testId="pickups">
+    <Section phone={phone} title="ลูกค้ามารับเอง" hint={`${pickups.length} ออเดอร์`} testId="pickups">
       {pickups.length ? (
         <ul className={CARD}>
           {pickups.map((r) => (
@@ -187,7 +189,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
     </Button>
   ) : null;
   const waitingSection = (
-    <Section title="ได้ใบกำกับแล้ว · รอจัดรอบส่ง" hint={phone ? (selected.length ? `เลือกแล้ว ${selected.length} จาก ${waiting.length}` : `${waiting.length} ออเดอร์`) : 'เลือกออเดอร์ที่ส่งด้วยกัน แล้วกดจัดรอบส่ง'} testId="waiting">
+    <Section phone={phone} title="ได้ใบกำกับแล้ว · รอจัดรอบส่ง" hint={phone ? (selected.length ? `เลือกแล้ว ${selected.length} จาก ${waiting.length}` : `${waiting.length} ออเดอร์`) : 'เลือกออเดอร์ที่ส่งด้วยกัน แล้วกดจัดรอบส่ง'} testId="waiting">
       {waiting.length ? (
         <div className={CARD}>
           <ul className="m-0 list-none divide-y divide-border-subtle p-0">
@@ -214,7 +216,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
     </Section>
   );
   const tripsSection = (
-    <Section title="รอบส่งสัปดาห์นี้" hint={weekRangeText(week)} testId="trips">
+    <Section phone={phone} title="รอบส่งสัปดาห์นี้" hint={weekRangeText(week)} testId="trips">
       <WeekTrips trips={trips} today={today} week={week} readOnly={readOnly} phone={phone} onOpen={setOpenId} onCreate={() => openForm(null)} />
     </Section>
   );
@@ -237,9 +239,9 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
       {onPage ? null : phone ? (
         <div className="flex min-w-0 flex-col gap-5">
           {checkSection}
+          {pickupSection}
           {invoiceSection}
           {waitingSection}
-          {pickupSection}
           {tripsSection}
           {readOnly ? null : <Button type="button" variant="secondary" className={PHONE_BTN} onClick={() => openForm(null)} data-testid="new-trip"><Icon name="plus" size={18} />สร้างรอบส่งใหม่</Button>}
         </div>

@@ -3,6 +3,8 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
+import { cn } from '../../utils/cn.js';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
@@ -41,18 +43,27 @@ export function LotSheet({ ticketId, ir, lot, wantedBy, canMessage, showToast, o
     onError: (e) => showToast?.('error', e?.message ?? 'ส่งข้อความไม่สำเร็จ'),
   });
   const current = importStepIndex(lot.step);
+  const isDone = (i) => i < current || lot.step === 'RECEIVED';
   return (
-    <Modal title="รายละเอียดล็อต" subtitle={`${ir.docNumber} · ${lot.product}`} onClose={onClose} testId="incoming-lot-sheet">
+    <Modal title={`ล็อต ${lot.lotNo} จาก ${lot.lotCount}`} closeLabel="ปิด" onClose={onClose} testId="incoming-lot-sheet">
       <div className="flex flex-col gap-4">
+        <div>
+          <p className="m-0 text-xl font-bold leading-[1.3]">{lot.product} · {lotQtyText(lot)}</p>
+          <p className="m-0 mt-1 text-sm text-text-muted">{ir.factoryName} · {ir.docNumber}</p>
+        </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <StatusBadge tone={stepTone(lot.step)}>{stepLabel(lot.step)}</StatusBadge>
-          <span>{lotNote(lot)} · {lotQtyText(lot)}</span>
+          <span>{lotNote(lot)}</span>
           {lotShortfall(lot) ? <b className="text-danger-dark" data-testid="lot-shortfall">{lotShortfall(lot)}</b> : null}
         </div>
         <ol className="m-0 flex list-none flex-col p-0" aria-label="ขั้นตอนของล็อต">
           {IMPORT_STEPS.map((s, i) => (
             <li key={s.code} data-step={s.code} className="flex min-h-11 items-center justify-between gap-3 border-t border-border-subtle py-2 first:border-t-0">
-              <b className={i <= current ? 'text-sm' : 'text-sm text-text-muted'}>{i < current ? '✓ ' : ''}{s.label}</b>
+              <span aria-hidden="true" className={cn('grid size-7 shrink-0 place-items-center rounded-full text-sm font-bold',
+                isDone(i) ? 'bg-success text-surface' : i === current ? 'bg-primary text-surface' : 'bg-surface-subtle text-text-muted')}>
+                {isDone(i) ? <Icon name="check" size={16} /> : i + 1}
+              </span>
+              <b className={cn('flex-1 text-sm', i > current && 'text-text-muted')}>{s.label}</b>
               <span className="text-xs text-text-muted">{lot[STEP_DATE_KEY[s.code]] ? formatThaiDate(lot[STEP_DATE_KEY[s.code]]) : i > current ? 'ยังไม่ถึง' : '-'}</span>
             </li>
           ))}

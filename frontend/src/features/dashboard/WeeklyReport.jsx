@@ -5,8 +5,10 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import { PhoneCard, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { addDaysIso, bangkokTodayIso, formatMoney, formatThaiDate, formatThaiMonthYearFromMonthInputValue } from '../../utils/format.js';
 import { timeLabel, visitIsDue, weekStartIso } from '../salesBoard/visitWeek.js';
 import { addExpectedPaymentPath } from '../salesBoard/cashFormat.js';
@@ -14,7 +16,7 @@ import { isOrderedIn } from '../tickets/movementRange.js';
 import { stageIndexIn, useStageCatalog } from '../tickets/stageCatalog.js';
 import { WeeklyLedger } from './WeeklyLedger.jsx';
 import {
-  ExpectedTable, MovementTable, OrdersTable, RepTable, SectionTitle, SlipTable, VisitsByDay, WeekCounts, Worklist, bangkokDay, weekRange,
+  ExpectedTable, MovementTable, OrderCards, OrdersTable, RepTable, SectionTitle, SlipTable, VisitsByDay, WeekCounts, Worklist, bangkokDay, weekRange,
 } from './weeklyReportParts.jsx';
 
 const TEAM_ROLES = ['sales_manager', 'ceo'];
@@ -30,6 +32,21 @@ function monthWeeks(monday) {
   return weeks;
 }
 
+// DataTable's phone cards read as rows of the section card, not cards inside a card.
+const FLAT_ROWS = '[&_ul]:!gap-0 [&_ul]:!p-0 [&_.record-card]:!rounded-none [&_.record-card]:!border-0 [&_.record-card]:!border-b [&_.record-card]:!border-solid [&_.record-card]:!border-border-subtle [&_.record-card]:!p-0';
+
+/** One report section: a desktop panel, or on a phone a heading outside its card (WR2, WR4). */
+function Block({ phone, id, title, meta, panelTitle, actions, pad, children }) {
+  if (!phone) return <Panel id={id} title={panelTitle ?? title} actions={actions}>{children}</Panel>;
+  return (
+    <div id={id} className="min-w-0">
+      <PhoneSection title={title} meta={meta}><PhoneCard className={pad ? 'p-3.5' : FLAT_ROWS}>{children}</PhoneCard></PhoneSection>
+    </div>
+  );
+}
+
+const countMeta = (text) => <span className="text-xs text-text-muted">{text}</span>;
+
 const asList = (data) => (Array.isArray(data) ? data : data?.visits ?? []);
 
 function WeekStepper({ weeks, weekStart, currentWeek, onChange }) {
@@ -39,8 +56,10 @@ function WeekStepper({ weeks, weekStart, currentWeek, onChange }) {
     <div className="flex flex-wrap items-center gap-2.5">
       <div role="group" aria-label="เลือกสัปดาห์" className="inline-flex items-center gap-1 rounded-md border border-border bg-surface mobile:flex mobile:w-full mobile:justify-between">
         <Button variant="icon" aria-label="สัปดาห์ก่อนหน้า" disabled={i <= 0} onClick={() => step(-1)} className="border-0"><Icon name="chevronLeft" size={16} /></Button>
-        <b className="min-w-[8.5rem] text-center text-sm tabular-nums" aria-live="polite">{weekRange(weekStart)}</b>
-        {weekStart === currentWeek ? <span className="hidden mobile:inline-flex"><StatusBadge tone="teal">สัปดาห์นี้</StatusBadge></span> : null}
+        <span className="grid justify-items-center gap-1 mobile:py-1.5">
+          <b className="min-w-[8.5rem] text-center text-sm tabular-nums" aria-live="polite">{weekRange(weekStart)}</b>
+          {weekStart === currentWeek ? <span className="hidden mobile:inline-flex"><StatusBadge tone="teal">สัปดาห์นี้</StatusBadge></span> : null}
+        </span>
         <Button variant="icon" aria-label="สัปดาห์ถัดไป" disabled={i < 0 || i >= weeks.length - 1} onClick={() => step(1)} className="border-0"><Icon name="chevronRight" size={16} /></Button>
       </div>
       {weekStart === currentWeek ? <span className="mobile:hidden"><StatusBadge tone="teal">สัปดาห์นี้</StatusBadge></span> : null}
@@ -66,6 +85,7 @@ function LoadingBody() {
  */
 export function WeeklyReport({ user, showToast }) {
   const queryClient = useQueryClient();
+  const phone = useIsMobile();
   const [params, setParams] = useSearchParams();
   const isTeamRole = TEAM_ROLES.includes(user?.role);
   const repId = isTeamRole ? Number(params.get('rep')) || null : null;
@@ -129,14 +149,12 @@ export function WeeklyReport({ user, showToast }) {
   const undated = orders.filter((o) => !o.nextPayment && !o.estimate && o.outstanding > 0);
   const slipped = orders.filter((o) => o.slipped && o.nextPayment);
   const items = [];
-  if (undated.length) {
-    items.push({
-      key: 'undated', count: undated.length, title: 'งานที่ยังไม่ระบุวันคาดว่าจะรับเงิน',
-      detail: `สั่งซื้อแล้ว ${undated.length} งาน · ${formatMoney(undated.reduce((t, o) => t + o.outstanding, 0))} ยังไม่รวมในประมาณการ`,
-      ...(team ? { to: '/tickets', action: 'ดูรายการ' }
-        : undated.length === 1 ? { to: addExpectedPaymentPath(undated[0].ticketId), action: 'ระบุวันที่' }
-          : { onClick: () => document.getElementById('weekly-orders')?.scrollIntoView({ behavior: 'smooth' }), action: 'ดูรายการ' }),
-    });
+  if (team && weekStart === currentWeek) {
+    report.reps.filter((r) => r.entriesToday === 0 && (!r.lastEntryAt || bangkokDay(r.lastEntryAt) < weekStart)).forEach((r) => items.push({
+      key: `quiet-${r.ownerId}`, count: 1, title: 'พนักงานขายที่ยังไม่มีการบันทึกในสัปดาห์นี้',
+      detail: `${r.name} · อัปเดตล่าสุด ${r.lastEntryAt ? formatThaiDate(bangkokDay(r.lastEntryAt)) : 'ยังไม่มี'}`,
+      to: hrefFor(r.ownerId), action: 'เปิดรายงาน',
+    }));
   }
   if (team && slipped.length) {
     items.push({
@@ -145,12 +163,14 @@ export function WeeklyReport({ user, showToast }) {
       onClick: () => document.getElementById('weekly-slips')?.scrollIntoView({ behavior: 'smooth' }), action: 'ดูรายการ',
     });
   }
-  if (team && weekStart === currentWeek) {
-    report.reps.filter((r) => r.entriesToday === 0 && (!r.lastEntryAt || bangkokDay(r.lastEntryAt) < weekStart)).forEach((r) => items.push({
-      key: `quiet-${r.ownerId}`, count: 1, title: 'พนักงานขายที่ยังไม่มีการบันทึกในสัปดาห์นี้',
-      detail: `${r.name} · อัปเดตล่าสุด ${r.lastEntryAt ? formatThaiDate(bangkokDay(r.lastEntryAt)) : 'ยังไม่มี'}`,
-      to: hrefFor(r.ownerId), action: 'เปิดรายงาน',
-    }));
+  if (undated.length) {
+    items.push({
+      key: 'undated', count: undated.length, title: 'งานที่ยังไม่ระบุวันคาดว่าจะรับเงิน',
+      detail: `สั่งซื้อแล้ว ${undated.length} งาน · ${formatMoney(undated.reduce((t, o) => t + o.outstanding, 0))} ยังไม่รวมในประมาณการ`,
+      ...(team ? { to: '/tickets', action: 'ดูรายการ' }
+        : undated.length === 1 ? { to: addExpectedPaymentPath(undated[0].ticketId), action: 'ระบุวันที่' }
+          : { onClick: () => document.getElementById('weekly-orders')?.scrollIntoView({ behavior: 'smooth' }), action: 'ดูรายการ' }),
+    });
   }
   if (team) {
     // A manager does not tick a rep's visit: one line per rep, opening that rep's report.
@@ -175,10 +195,55 @@ export function WeeklyReport({ user, showToast }) {
     .filter((d) => (repId == null || d.ownerId === repId) && !isOrdered(d))
     .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0));
   const expectedTotal = expectedAll.reduce((t, d) => t + (Number(d.value) || 0), 0);
-  const expectedRest = expectedAll.slice(EXPECTED_SHOWN);
 
   const title = team ? 'รายงานประจำสัปดาห์ของทีมขาย' : repId ? `รายงานประจำสัปดาห์ของ ${report.reps[0]?.name ?? ''}` : 'รายงานประจำสัปดาห์';
   const confirmed = orders.filter((o) => o.orderConfirmedAt && bangkokDay(o.orderConfirmedAt) >= weekStart && bangkokDay(o.orderConfirmedAt) <= weekEnd);
+
+  const lostText = `ยืนยันคำสั่งซื้อ ${confirmed.length} งาน · ปิดการขายไม่สำเร็จ ${report.reps.reduce((t, r) => t + r.lost, 0)} งาน`;
+  const slipText = `${slipped.length} รายการ · ${formatMoney(slipped.reduce((t, o) => t + o.nextPayment.amount, 0))}`;
+  const visitText = `เข้าพบแล้ว ${visits.filter((v) => v.status === 'DONE').length} จาก ${visits.filter((v) => v.status !== 'CANCELLED').length} นัด`;
+  const weekCounts = (
+    <Block phone={phone} pad title={`${team ? 'สัปดาห์นี้ทั้งทีม' : 'สัปดาห์นี้'} ${weekRange(weekStart).replace(/ \d{4}$/, '')}`}>
+      <WeekCounts reps={report.reps} orders={orders} weekStart={weekStart} weekEnd={weekEnd} />
+    </Block>
+  );
+  const visitsBlock = (
+    <Block phone={phone} title="การเข้าพบลูกค้า" meta={visitText} actions={countMeta(visitText)}>
+      {visitsQuery.isError ? (
+        <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p>
+      ) : visitsQuery.isLoading ? (
+        <Skeleton height={100} />
+      ) : (
+        <VisitsByDay visits={visits} weekStart={weekStart} todayIso={todayIso} onDone={canMarkDone ? (id) => markDone.mutate(id) : null} busyId={markDone.isPending ? markDone.variables : null} showOwner={team} />
+      )}
+    </Block>
+  );
+  const shown = EXPECTED_SHOWN;
+  const rest = expectedAll.slice(shown);
+  const restTotal = formatMoney(rest.reduce((t, d) => t + (Number(d.value) || 0), 0));
+  const expected = (
+    <>
+      {phone ? null : <SectionTitle title="ยอดคาดหวัง" aside={`${expectedAll.length} งาน · ${formatMoney(expectedTotal)} · เรียงตามมูลค่า`} />}
+      {boardQuery.isError ? (
+        <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p>
+      ) : boardQuery.isLoading || !catalogReady ? (
+        <Skeleton height={120} />
+      ) : phone ? (
+        <>
+          <ExpectedTable rows={expectedAll.slice(0, shown)} catalog={catalog} />
+          <PhoneRow to="/tickets" chevron title="ดูงานคาดหวังทั้งหมด" lines={rest.length ? [`อีก ${rest.length} งานรวม ${restTotal}`] : []} />
+        </>
+      ) : (
+        <>
+          <ExpectedTable rows={expectedAll.slice(0, shown)} catalog={catalog} />
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
+            <span>แสดง {Math.min(shown, expectedAll.length)} จาก {expectedAll.length} งาน{rest.length ? ` · อีก ${rest.length} งานรวม ${restTotal}` : ''}</span>
+            <Link to="/tickets" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>ดูงานคาดหวังทั้งหมด</Link>
+          </div>
+        </>
+      )}
+    </>
+  );
 
   return (
     <div className="grid min-w-0 gap-[18px]">
@@ -196,73 +261,74 @@ export function WeeklyReport({ user, showToast }) {
       </header>
 
       <div className="grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] items-start gap-[18px] nav-drawer:grid-cols-1">
-        <Panel title={`${team ? 'ยอดรับเงินของทีม' : 'ยอดรับเงิน'} ${formatThaiMonthYearFromMonthInputValue(report.ledger.month)}`} actions={<span className="text-xs text-text-muted">ยอดเงินทั้งหมดรวม VAT</span>}>
+        <Block
+          phone={phone}
+          pad
+          title={`${team ? 'ยอดรับเงินของทีม' : 'ยอดรับเงิน'} ${formatThaiMonthYearFromMonthInputValue(report.ledger.month)}`}
+          meta={`รวม VAT · ${team ? `${report.reps.length} คน` : `อัปเดต ${new Date(reportQuery.dataUpdatedAt).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' })} น.`}`}
+          actions={countMeta('ยอดเงินทั้งหมดรวม VAT')}
+        >
           <WeeklyLedger ledger={report.ledger} moneyFrom={report.moneyFrom} formatDate={formatThaiDate} />
-        </Panel>
+        </Block>
         <div className="grid gap-[18px]">
-          <Panel title="รายการที่ควรติดตาม" actions={<span className="text-xs text-text-muted">{items.length} รายการ</span>}>
+          <Block phone={phone} title="รายการที่ควรติดตาม" meta={`${items.length} รายการ`} actions={countMeta(`${items.length} รายการ`)}>
             {markDone.isError ? <p className="mb-2 mt-0 text-sm font-bold text-danger" role="alert">บันทึกการเข้าพบไม่สำเร็จ</p> : null}
-            <Worklist items={items} />
-          </Panel>
-          <Panel title={`${team ? 'สัปดาห์นี้ทั้งทีม' : 'สัปดาห์นี้'} ${weekRange(weekStart).replace(/ \d{4}$/, '')}`}>
-            <WeekCounts reps={report.reps} orders={orders} weekStart={weekStart} weekEnd={weekEnd} />
-          </Panel>
+            <div className="mobile:px-3.5"><Worklist items={items} /></div>
+          </Block>
+          {phone && team ? null : weekCounts}
         </div>
       </div>
 
       {team ? (
-        <Panel title="รายบุคคล" actions={<span className="text-xs text-text-muted">เลือกชื่อเพื่อเปิดรายงานรายบุคคล</span>}>
+        <Block phone={phone} title="รายบุคคล" meta="เลือกชื่อเพื่อเปิดรายงานรายบุคคล" actions={countMeta('เลือกชื่อเพื่อเปิดรายงานรายบุคคล')}>
           <RepTable reps={report.reps} orders={orders} hrefFor={hrefFor} todayIso={todayIso} />
-        </Panel>
-      ) : null}
-
-      <Panel id="weekly-orders" title={team ? 'งานที่สั่งซื้อแล้ว' : 'งานของฉัน'}>
-        <SectionTitle title="ยอดที่สั่งซื้อแล้ว" aside={`${orders.length} งาน · ${formatMoney(orders.reduce((t, o) => t + o.value, 0))}`} />
-        <OrdersTable orders={orders} catalog={catalog} showOwner={team} />
-        {showExpected ? (
-          <div className="mt-5">
-            <SectionTitle title="ยอดคาดหวัง" aside={`${expectedAll.length} งาน · ${formatMoney(expectedTotal)} · เรียงตามมูลค่า`} />
-            {boardQuery.isError ? (
-              <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p>
-            ) : boardQuery.isLoading || !catalogReady ? (
-              <Skeleton height={120} />
-            ) : (
+        </Block>
+      ) : (
+        <>
+          <Block phone={phone} id="weekly-orders" panelTitle="งานของฉัน" title="ยอดที่สั่งซื้อแล้ว" meta={`${orders.length} งาน`}>
+            {phone ? <OrderCards orders={orders} catalog={catalog} weekStart={weekStart} weekEnd={weekEnd} /> : (
               <>
-                <ExpectedTable rows={expectedAll.slice(0, EXPECTED_SHOWN)} catalog={catalog} />
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
-                  <span>แสดง {Math.min(EXPECTED_SHOWN, expectedAll.length)} จาก {expectedAll.length} งาน{expectedRest.length ? ` · อีก ${expectedRest.length} งานรวม ${formatMoney(expectedRest.reduce((t, d) => t + (Number(d.value) || 0), 0))}` : ''}</span>
-                  <Link to="/tickets" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>ดูงานคาดหวังทั้งหมด</Link>
-                </div>
+                <SectionTitle title="ยอดที่สั่งซื้อแล้ว" aside={`${orders.length} งาน · ${formatMoney(orders.reduce((t, o) => t + o.value, 0))}`} />
+                <OrdersTable orders={orders} catalog={catalog} />
+                {showExpected ? <div className="mt-5">{expected}</div> : null}
               </>
             )}
-          </div>
-        ) : null}
-      </Panel>
+          </Block>
+          {phone && showExpected ? (
+            <Block phone title="ยอดคาดหวัง" meta={`${expectedAll.length} งาน · ${formatMoney(expectedTotal)}`}>{expected}</Block>
+          ) : null}
+        </>
+      )}
 
       {team ? (
+        <>
         <div className="grid grid-cols-2 items-start gap-[18px] nav-drawer:grid-cols-1">
-          <Panel title="ความเคลื่อนไหวของงานสัปดาห์นี้" actions={<span className="text-xs text-text-muted">ยืนยันคำสั่งซื้อ {confirmed.length} งาน · ปิดการขายไม่สำเร็จ {report.reps.reduce((t, r) => t + r.lost, 0)} งาน</span>}>
-            <MovementTable orders={confirmed} />
-          </Panel>
-          <Panel id="weekly-slips" title="ยอดรับเงินที่เลื่อนกำหนด" actions={<span className="text-xs text-text-muted">{slipped.length} รายการ · {formatMoney(slipped.reduce((t, o) => t + o.nextPayment.amount, 0))}</span>}>
-            <SlipTable orders={slipped} />
-            <p className="mb-0 mt-2 text-xs text-text-muted">การเลื่อนกำหนดไม่ถือเป็นข้อผิดพลาด ส่วนนี้แสดงเพื่อให้ทราบว่ายอดใดมีการเปลี่ยนกำหนดรับเงิน</p>
-          </Panel>
-        </div>
-      ) : null}
-
-      <Panel
-        title="การเข้าพบลูกค้า"
-        actions={<span className="text-xs text-text-muted">เข้าพบแล้ว {visits.filter((v) => v.status === 'DONE').length} จาก {visits.filter((v) => v.status !== 'CANCELLED').length} นัด</span>}
-      >
-        {visitsQuery.isError ? (
-          <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p>
-        ) : visitsQuery.isLoading ? (
-          <Skeleton height={100} />
-        ) : (
-          <VisitsByDay visits={visits} weekStart={weekStart} todayIso={todayIso} onDone={canMarkDone ? (id) => markDone.mutate(id) : null} busyId={markDone.isPending ? markDone.variables : null} showOwner={team} />
-        )}
-      </Panel>
+            <Block phone={phone} title="ความเคลื่อนไหวของงานสัปดาห์นี้" meta={lostText} actions={countMeta(lostText)}>
+              <MovementTable orders={confirmed} />
+              <Link to="/tickets" className="flex min-h-11 items-center justify-end px-3.5 text-sm font-bold text-link no-underline">ดูทั้งหมดในรายการงาน</Link>
+            </Block>
+            <Block phone={phone} id="weekly-slips" title="ยอดรับเงินที่เลื่อนกำหนด" meta={slipText} actions={countMeta(slipText)}>
+              <SlipTable orders={slipped} />
+              <p className="mb-0 mt-2 text-xs text-text-muted mobile:px-3.5 mobile:pb-3">การเลื่อนกำหนดไม่ถือเป็นข้อผิดพลาด ส่วนนี้แสดงเพื่อให้ทราบว่ายอดใดมีการเปลี่ยนกำหนดรับเงิน</p>
+            </Block>
+          </div>
+          <Block phone={phone} id="weekly-orders" panelTitle="งานที่สั่งซื้อแล้ว" title="ยอดที่สั่งซื้อแล้ว" meta={`${orders.length} งาน`}>
+            {phone ? <OrderCards orders={orders} catalog={catalog} weekStart={weekStart} weekEnd={weekEnd} showOwner /> : (
+              <>
+                <SectionTitle title="ยอดที่สั่งซื้อแล้ว" aside={`${orders.length} งาน · ${formatMoney(orders.reduce((t, o) => t + o.value, 0))}`} />
+                <OrdersTable orders={orders} catalog={catalog} showOwner />
+              </>
+            )}
+          </Block>
+          {visitsBlock}
+          {phone ? weekCounts : null}
+        </>
+      ) : visitsBlock}
+      <p className="m-0 hidden px-1 text-xs text-text-muted mobile:block">
+        {team
+          ? 'ใช้ตัวเลขชุดเดียวกับที่พนักงานขายแต่ละคนเห็นในหน้าของตนเอง ยอดรับชำระแล้วอ้างอิงจากที่ฝ่ายบัญชีบันทึกในพอร์ทัล'
+          : 'ระบบจัดทำรายงานนี้จากข้อมูลงาน ใบเสนอราคา นัดเข้าพบ และยอดรับชำระที่ฝ่ายบัญชีบันทึกในพอร์ทัล'}
+      </p>
     </div>
   );
 }

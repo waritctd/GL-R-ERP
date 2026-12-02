@@ -162,7 +162,7 @@ export function RevokeCloseModal({ deal, busy, error, onSubmit, onClose }) {
   const footer = phone ? (
     // The footer stacks bottom-up, so the keep button comes first in the source and sits last on screen.
     <>
-      <Button type="button" variant="secondary" className="whitespace-nowrap" disabled={busy} onClick={() => onClose()}>ไม่ยกเลิก เก็บไว้ตามเดิม</Button>
+      <Button type="button" variant="secondary" className="whitespace-nowrap !text-primary" disabled={busy} onClick={() => onClose()}>ไม่ยกเลิก เก็บไว้ตามเดิม</Button>
       <Button type="button" variant="secondary" className="whitespace-nowrap !border-danger-border !text-danger-dark" loading={busy} onClick={submit}>ยกเลิกการยืนยันปิดงาน</Button>
     </>
   ) : (

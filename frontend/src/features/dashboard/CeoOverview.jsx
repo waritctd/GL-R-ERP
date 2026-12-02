@@ -1,6 +1,8 @@
 import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { buttonVariants } from '../../components/common/Button.jsx';
+import { cn } from '../../utils/cn.js';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Icon } from '../../components/common/Icon.jsx';
@@ -16,7 +18,7 @@ import { InsightLanding } from './InsightSwitch.jsx';
 import { SALES_ENABLED } from '../../app/features.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { PhoneFigures, PhoneLanding, PhoneWorklist } from './ExecPhone.jsx';
-import { PhoneCard, PhoneKv, PhoneSection, PHONE_PAD } from '../../components/common/phone.jsx';
+import { PhoneCard, PhoneKv, PhonePill, PhoneSection, PHONE_BTN, PHONE_PAD } from '../../components/common/phone.jsx';
 import { TeamOverview } from '../salesBoard/TeamOverview.jsx';
 
 /** CEO exec-cockpit landing (plan: docs/agent-handoffs/valiant-watching-map.md "6. Every row here deep-links to
@@ -292,16 +294,20 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
             {!anyLoaded ? <PhoneCard className={PHONE_PAD} role="status" aria-busy="true"><Skeleton height={36} /></PhoneCard> : allLoaded && allEmpty ? (
               <PhoneCard className={PHONE_PAD}><span className="text-md font-bold text-text-muted">ไม่มีรายการที่รอการตัดสินใจจากคุณตอนนี้</span></PhoneCard>
             ) : <PhoneWorklist groups={phoneGroups} onOpen={onOpen} />}
+            {phoneGroups.some((g) => g.key === 'price') ? (
+              <Link to={GROUP_META.price.to} className="inline-flex min-h-11 items-center justify-self-start px-1 text-phone-md font-bold text-link no-underline">ดูทั้งหมด (ตั้งราคา) →</Link>
+            ) : null}
           </PhoneSection>
           <PhoneSection title="ผลบริษัทเดือนนี้">
             <PhoneFigures figures={[
               { lead: true, label: 'เงินรับแล้ว (เดือนนี้)', value: money(cashReceived), caption: 'เงินที่บัญชียืนยันรับแล้ว' },
               { label: 'ค้างรับ', value: money(outstanding), caption: 'ยอดคงค้างรวม (หน้าการเงิน)' },
-              { label: 'เกินกำหนดชำระ', value: money(overdue), caption: 'งานที่เลยกำหนดชำระ', danger: true },
+              { label: 'เกินกำหนดชำระ', value: money(overdue), caption: 'งานที่เลยกำหนดชำระ', danger: true, tag: overdue > 0 ? <PhonePill tone="bad">ต้องตาม</PhonePill> : null },
               { label: 'ยอดคาดการณ์', value: money(forecast), caption: 'งานที่ยังไม่ได้รับคำสั่งซื้อ' },
             ]} />
           </PhoneSection>
           <TeamMovementPanel deals={projectTicketsQuery.data ?? null} orders={ticketsQuery.data ?? null} ordersFailed={failed(ticketsQuery)} range={teamRange} />
+          {SALES_ENABLED ? <Link to="?view=report" className={cn(buttonVariants({ variant: 'secondary' }), PHONE_BTN, 'no-underline')}>ดูภาพรวมทีมขาย</Link> : null}
           <PhoneSection title="เงินรับตามพนักงานขาย" meta="เทียบกับคนที่ยอดสูงสุดเดือนนี้">
             <PhoneCard className={PHONE_PAD}>
               {repBreakdown.length === 0 ? <p className="m-0 text-sm text-text-muted">ยังไม่มีเงินรับเข้าเดือนนี้</p> : repBreakdown.map((row, index) => (

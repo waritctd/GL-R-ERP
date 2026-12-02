@@ -58,18 +58,19 @@ export function PhoneWorklist({ groups, onOpen }) {
 }
 
 /** Figures as label / value rows with a muted caption (board `.kv`). */
-export function PhoneFigures({ figures, children }) {
+export function PhoneFigures({ figures, header, children }) {
   return (
     <PhoneCard className={PHONE_PAD}>
+      {header}
       {figures.map((f, i) => (
-        <div key={f.label} className={i === 0 ? 'grid gap-0.5' : 'grid gap-0.5 border-0 border-t border-solid border-border-subtle pt-2.5'}>
+        <div key={f.label} className={i === 0 && !header ? 'grid gap-0.5' : 'grid gap-0.5 border-0 border-t border-solid border-border-subtle pt-2.5'}>
           {f.lead ? (
             <>
               <Sub>{f.label}</Sub>
               <b className="text-3xl leading-[1.2] tabular-nums">{f.value}</b>
             </>
           ) : (
-            <PhoneKv label={f.label}><span className={f.danger ? 'text-danger-dark' : undefined}>{f.value}</span></PhoneKv>
+            <PhoneKv label={f.tag ? <span className="inline-flex items-center gap-2">{f.label}{f.tag}</span> : f.label}><span className={f.danger ? 'text-danger-dark' : undefined}>{f.value}</span></PhoneKv>
           )}
           {f.caption ? <Sub>{f.caption}</Sub> : null}
         </div>

@@ -54,7 +54,7 @@ export function PickupSheet({ round, onClose, onDone }) {
         footer={(
           <div className="flex w-full flex-col gap-1">
             <Button type="button" variant="primary" className="w-full" onClick={() => { setPhotoFailed(null); attach(); }}>แนบรูปอีกครั้ง</Button>
-            <Button type="button" variant="text" className="min-h-12 w-full" onClick={onDone}>เสร็จ ไม่แนบรูป</Button>
+            <Button type="button" variant="text" className="min-h-12 w-full" onClick={() => onDone()}>เสร็จ ไม่แนบรูป</Button>
           </div>
         )}
       >
@@ -82,19 +82,19 @@ export function PickupSheet({ round, onClose, onDone }) {
       <div className="flex flex-col gap-4">
         <div className="rounded-md border border-border bg-surface px-3 py-2"><RoundText round={round} /></div>
         <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
-          ชื่อผู้มารับของ
+          <span>ชื่อผู้มารับของ <span className="font-normal text-text-muted">บังคับ</span></span>
           <input className={FIELD} maxLength={255} autoComplete="off" value={name} data-testid="pickup-name" onChange={(e) => setName(e.target.value)} />
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
           <span>เบอร์โทร <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
-          <input className={FIELD} type="tel" inputMode="tel" maxLength={30} autoComplete="off" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          <input className={FIELD} type="tel" inputMode="tel" placeholder="08x-xxx-xxxx" maxLength={30} autoComplete="off" value={phone} onChange={(e) => setPhone(e.target.value)} />
         </label>
         <label htmlFor="pickup-date" className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
           วันที่รับของ
           <ThaiDateInput id="pickup-date" value={collectedOn} min={addDaysIso(today, -MAX_DELIVERY_BACK_DAYS)} max={today} onChange={(e) => setCollectedOn(e.target.value || today)} className="min-h-12 w-full text-base" />
         </label>
         <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-bold text-text-secondary">รูปหลักฐาน <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
+          <span className="text-sm font-bold text-text-secondary">รูปถ่ายตอนรับของ <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
           {photo ? (
             <div className="flex min-h-12 items-center gap-2 rounded-md border border-border bg-surface px-3">
               <Icon name="image" size={18} />
@@ -104,12 +104,13 @@ export function PickupSheet({ round, onClose, onDone }) {
           ) : (
             <Button type="button" variant="secondary" className="min-h-12 w-full gap-2 border-dashed" data-testid="pickup-photo" onClick={() => pickerRef.current?.click()}>
               <Icon name="camera" size={18} />
-              ถ่ายรูปหรือเลือกไฟล์
+              ถ่ายรูปใบส่งของที่เซ็นแล้ว หรือรถที่มารับ
             </Button>
           )}
           <input ref={pickerRef} type="file" accept="image/*,.pdf" className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="pickup-photo-input"
             onChange={(e) => { setPhoto(e.target.files?.[0] ?? null); e.target.value = ''; }} />
         </div>
+        <p className="m-0 text-sm text-text-muted">ระบบบันทึกว่าส่งครบทุกรายการของรอบนี้ และแจ้งฝ่ายขายเจ้าของงานทางแจ้งเตือนและอีเมล</p>
       </div>
     </Modal>
   );

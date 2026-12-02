@@ -1095,7 +1095,7 @@ describe('TicketDetailPage', () => {
       fireEvent.click(primary());
 
       // ออกใบขอซื้อ (IR) is irreversible -> the handle opens the panel's confirm; nothing is sent yet.
-      const dialog = await screen.findByRole('dialog', { name: 'ยืนยันการออกใบขอซื้อ (IR)' });
+      const dialog = await screen.findByRole('dialog', { name: 'สร้างใบขอซื้อ (IR)' });
       expect(api.storedImportRequests.createDrafts).not.toHaveBeenCalled();
       const confirm = within(dialog).getByRole('button', { name: 'ออกใบขอซื้อ' });
       await waitFor(() => expect(confirm.disabled).toBe(false));

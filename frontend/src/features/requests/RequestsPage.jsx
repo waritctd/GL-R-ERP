@@ -73,8 +73,8 @@ export function RequestsPage({ user, currentEmployee, showToast }) {
            * place" was describing a three-tab page that no longer exists. */}
           {isMobile ? <PhoneHeader
             title={activeTab === 'welfare' ? (user.role === 'ceo' ? 'สวัสดิการ / เงินพิเศษ' : 'ขอเงินสวัสดิการ') : 'คำขอเงินพิเศษ'} back={activeTab === 'welfare' ? { to: '/employee-requests', label: user.role === 'ceo' ? 'คำขอเงินพิเศษ' : 'คำขอ' } : user.role === 'hr' ? undefined : { to: '/', label: 'หน้าหลัก' }}
-            // hr's อนุมัติ tab (board H06): no back, one refresh.
-            action={activeTab !== 'welfare' && user.role === 'hr' ? (
+            // One header refresh (boards H06, M95); hr's อนุมัติ tab has no back.
+            action={activeTab !== 'welfare' ? (
               <Button type="button" variant="icon" aria-label="รีเฟรช" className="border-0 bg-transparent text-primary" onClick={() => { queryClient.invalidateQueries({ queryKey: ['overtime'] }); queryClient.invalidateQueries({ queryKey: ['specialMoney'] }); }}>
                 <Icon name="refresh" size={22} />
               </Button>

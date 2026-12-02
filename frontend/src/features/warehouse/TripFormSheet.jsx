@@ -49,7 +49,9 @@ export function TripFormSheet({ trip, today, routes, waiting, initialIds, pendin
           <Button type="submit" form="trip-form-fields" variant="primary" className="w-full" disabled={pending || Boolean(blocked)}>
             {pending ? 'กำลังบันทึก…' : trip ? 'บันทึกการแก้ไข' : 'สร้างรอบส่งและแจ้งฝ่ายขาย'}
           </Button>
-          <small className="text-center text-xs text-text-muted">{blocked ?? 'ฝ่ายขายเจ้าของออเดอร์จะได้รับการแจ้งเตือนและอีเมล'}</small>
+          <small className="text-center text-xs text-text-muted">{blocked ?? (trip
+            ? 'ฝ่ายขายเจ้าของออเดอร์จะได้รับการแจ้งเตือนและอีเมล'
+            : `ฝ่ายขายเจ้าของออเดอร์ทั้ง ${ids.length} ออเดอร์จะได้รับการแจ้งเตือนและอีเมล วันส่งและสายส่ง`)}</small>
         </div>
       )}
     >
@@ -73,7 +75,8 @@ export function TripFormSheet({ trip, today, routes, waiting, initialIds, pendin
             <input className={FIELD} maxLength={120} placeholder="เช่น สายบางนา–สมุทรปราการ" {...register('route')} />
           </label>
           {routes.length ? (
-            <div className="flex flex-wrap gap-2" aria-label="สายที่เคยใช้">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="สายที่เคยใช้">
+              <small className="w-full text-xs text-text-muted" aria-hidden="true">สายที่เคยใช้</small>
               {routes.map((route) => (
                 <Button key={route} type="button" variant="secondary" aria-pressed={values.route === route} className={values.route === route ? 'border-primary bg-primary-bg text-primary' : ''} onClick={() => setValue('route', route)}>
                   {route}
@@ -85,7 +88,9 @@ export function TripFormSheet({ trip, today, routes, waiting, initialIds, pendin
         {OPTIONAL.map(([key, label, placeholder, max]) => (
           <label key={key} className="flex flex-col gap-1 text-sm font-bold">
             <span>{label} <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
-            <input className={FIELD} maxLength={max} placeholder={placeholder} {...register(key)} />
+            {key === 'note'
+              ? <textarea rows={3} className={`${FIELD} py-2`} maxLength={max} placeholder={placeholder} {...register(key)} />
+              : <input className={FIELD} maxLength={max} placeholder={placeholder} {...register(key)} />}
           </label>
         ))}
         <fieldset className="m-0 flex flex-col border-0 p-0">

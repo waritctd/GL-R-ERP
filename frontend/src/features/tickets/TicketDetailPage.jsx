@@ -1752,9 +1752,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     },
     can.revise && { key: 'revise', label: 'ขอแก้ไข', icon: 'pencil', onSelect: handleOpenRevise },
     // M51: on a phone the quiet links join the sheet, behind the SAME gates and opening the same dialogs.
-    isPhone && canHoldDeal && { key: 'hold', label: 'พักงาน', icon: 'clock', disabled: actionLoading, onSelect: handleOpenHold },
-    isPhone && canLostDeal && { key: 'lose', label: 'ปิดงาน (เสียงาน)', icon: 'close', tone: 'danger', disabled: actionLoading, onSelect: handleOpenMarkLost },
-    isPhone && can.cancel && { key: 'cancel', label: 'ยกเลิกงาน', icon: 'close', tone: 'danger', disabled: actionLoading, onSelect: () => setConfirm({ kind: 'cancelTicket' }) },
+    isPhone && canHoldDeal && { key: 'hold', label: 'พักงาน', icon: 'bookmark', disabled: actionLoading, onSelect: handleOpenHold },
+    isPhone && canLostDeal && { key: 'lose', label: 'ปิดงาน (เสียงาน)', icon: 'circleX', tone: 'danger', disabled: actionLoading, onSelect: handleOpenMarkLost },
+    isPhone && can.cancel && { key: 'cancel', label: 'ยกเลิกงาน', icon: 'trash', tone: 'danger', disabled: actionLoading, onSelect: () => setConfirm({ kind: 'cancelTicket' }) },
   ].filter(Boolean);
 
   async function handleUploadAttachment(e) {
@@ -2404,7 +2404,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           <div className="grid gap-4">
             <p className="m-0 text-xl font-bold text-text">ลบไฟล์นี้ออก?</p>
             <div className="flex items-center gap-3 rounded-md border border-border bg-surface px-4 py-3">
-              <Icon name="paperclip" size={20} className="flex-none text-icon-muted" />
+              <span className="grid size-10 flex-none place-items-center rounded-md bg-surface-subtle">
+                <Icon name={/\.(png|jpe?g|gif|webp|heic)$/i.test(confirm?.name ?? '') ? 'image' : 'paperclip'} size={20} className="text-icon-muted" />
+              </span>
               <span className="grid min-w-0">
                 <b className="text-base [overflow-wrap:anywhere]">{confirm?.name}</b>
                 {confirm?.size != null ? <small className="text-sm text-text-muted">{formatFileSize(confirm.size)}</small> : null}

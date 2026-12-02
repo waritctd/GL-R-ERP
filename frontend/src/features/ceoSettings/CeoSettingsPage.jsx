@@ -12,7 +12,7 @@ import { FormField, fieldErrorId } from '../../components/common/FormField.jsx';
 import { Panel, PageStack } from '../../components/common/Layout.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
-import { PHONE_CARD_TABLE, PhoneChips } from '../../components/common/phone.jsx';
+import { PhoneChips } from '../../components/common/phone.jsx';
 import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 // Shared with HolidaysTab's identical "ดึงข้อมูลจาก ธปท." cooldown affordance: BotFxFetchService
 // and BotHolidayFetchService throw the same "...(ประมาณ N วินาที)" 429 shape, so this
@@ -654,10 +654,30 @@ function isFxRateStale(effectiveDate) {
   return ageDays > FX_RATE_MAX_AGE_DAYS;
 }
 
+// H50: currency, rate and แก้ไขเอง on one line, then the date and the source under the currency.
+const PHONE_FX_ROWS = [
+  'mobile:overflow-visible mobile:[&_table]:block mobile:[&_thead]:hidden mobile:[&_tbody]:block',
+  'mobile:[&_tr]:grid mobile:[&_tr]:grid-cols-[minmax(0,1fr)_auto_auto] mobile:[&_tr]:items-center mobile:[&_tr]:gap-x-3 mobile:[&_tr]:px-4 mobile:[&_tr]:py-2.5',
+  'mobile:[&_td]:block mobile:[&_td]:border-0 mobile:[&_td]:p-0',
+  'mobile:[&_td:nth-child(2)]:text-right mobile:[&_td:nth-child(3)]:col-start-1 mobile:[&_td:nth-child(4)]:col-start-1',
+  'mobile:[&_td:nth-child(5)]:col-start-3 mobile:[&_td:nth-child(5)]:row-start-1 mobile:[&_td:nth-child(5)]:row-span-3',
+].join(' ');
+
+// H50: country and version as the block's heading with แก้ไข beside them, then one label / value line per cost.
+const PHONE_COUNTRY_ROWS = [
+  'mobile:overflow-visible mobile:[&_table]:block mobile:[&_thead]:hidden mobile:[&_tbody]:block',
+  'mobile:[&_tr]:grid mobile:[&_tr]:grid-cols-[minmax(0,1fr)_auto] mobile:[&_tr]:border-b mobile:[&_tr]:border-border-subtle mobile:[&_tr]:px-4 mobile:[&_tr]:py-2.5',
+  'mobile:[&_td]:col-span-2 mobile:[&_td]:flex mobile:[&_td]:justify-between mobile:[&_td]:gap-3 mobile:[&_td]:border-0 mobile:[&_td]:px-0 mobile:[&_td]:py-0.5',
+  'mobile:[&_td]:before:content-[attr(data-label)] mobile:[&_td]:before:text-sm mobile:[&_td]:before:text-text-muted',
+  'mobile:[&_td:nth-child(-n+2)]:col-span-1 mobile:[&_td:nth-child(-n+2)]:col-start-1 mobile:[&_td:nth-child(-n+2)]:justify-start mobile:[&_td:nth-child(-n+2)]:before:hidden',
+  'mobile:[&_td:last-child]:col-span-1 mobile:[&_td:last-child]:col-start-2 mobile:[&_td:last-child]:row-start-1 mobile:[&_td:last-child]:row-span-2 mobile:[&_td:last-child]:before:hidden',
+].join(' ');
+
 export function CeoSettingsPage({ showToast }) {
   const isMobile = useIsMobile();
   const [seg, setSeg] = useState('fx');
-  const show = (id) => !isMobile || seg === id;
+  // H50: a phone stacks every section; the chips jump to one.
+  const jumpTo = (id) => { setSeg(id); document.getElementById(`ceo-settings-${id}`)?.scrollIntoView?.({ behavior: 'smooth' }); };
   const queryClient = useQueryClient();
 
   // FX rate inline edit: currency → draftRate string
@@ -859,11 +879,11 @@ export function CeoSettingsPage({ showToast }) {
         <p className="m-0 text-text-muted text-sm">CEO สามารถปรับค่าได้ตลอดเวลา — ระบบเก็บประวัติทุกเวอร์ชัน</p>
       </header>
       {isMobile ? (
-        <PhoneChips label="หมวดการตั้งค่า" scroll value={seg} onChange={setSeg} items={[{ id: 'fx', label: 'อัตราแลกเปลี่ยน' }, { id: 'country', label: 'สูตรรายประเทศ' }, { id: 'formula', label: 'สูตรราคาขาย' }]} />
+        <PhoneChips label="หมวดการตั้งค่า" scroll value={seg} onChange={jumpTo} items={[{ id: 'fx', label: 'อัตราแลกเปลี่ยน' }, { id: 'country', label: 'สูตรรายประเทศ' }, { id: 'formula', label: 'สูตรราคาขาย' }]} />
       ) : null}
 
       {/* FX Rates */}
-      {show('fx') ? <Panel
+      <div id="ceo-settings-fx"><Panel
         flush
         title="อัตราแลกเปลี่ยน (1 หน่วย = ? บาท)"
         actions={(
@@ -880,7 +900,7 @@ export function CeoSettingsPage({ showToast }) {
       >
         {/* A "กรอกเอง" rate below is fully usable for costing right now (FxResolver no longer
             requires source === 'BOT'); the daily BOT fetch is only a convenience on top. */}
-        <div className="px-[18px] py-2 text-2xs text-text-muted border-b border-surface-subtle flex flex-wrap gap-x-3 gap-y-1">
+        <div className="px-[18px] py-2 text-2xs text-text-muted border-b border-surface-subtle flex flex-wrap gap-x-3 gap-y-1 mobile:m-3 mobile:rounded-md mobile:border mobile:border-solid mobile:border-info-border mobile:bg-info-bg mobile:px-3.5 mobile:py-3 mobile:text-sm mobile:text-text">
           <span>ดึงอัตโนมัติจากธนาคารแห่งประเทศไทยทุกวัน 18:00 (เวลาไทย) เป็นความสะดวกเสริมเท่านั้น</span>
           <span>• อัตราที่กรอกเอง (กรอกเอง) ใช้คำนวณต้นทุนได้ตามปกติทันที ไม่ต้องรอเปิดใช้งานการดึงอัตราอัตโนมัติ</span>
         </div>
@@ -895,7 +915,7 @@ export function CeoSettingsPage({ showToast }) {
             รอสักครู่ก่อนลองดึงเรตจาก BOT อีกครั้ง (เหลืออีกประมาณ {fxCooldownSecondsLeft} วินาที) — {fxCooldownMessage}
           </div>
         ) : null}
-        <div className={`overflow-x-auto ${PHONE_CARD_TABLE}`}>
+        <div className={`overflow-x-auto ${PHONE_FX_ROWS}`}>
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="bg-surface-muted">
@@ -996,11 +1016,11 @@ export function CeoSettingsPage({ showToast }) {
           </tbody>
         </table>
         </div>
-      </Panel> : null}
+      </Panel></div>
 
       {/* Price Calc Config */}
-      {show('country') ? <Panel flush title="สูตรคำนวณราคา (ต่อ ตร.ม.) แต่ละประเทศ">
-        <div className={`overflow-x-auto ${PHONE_CARD_TABLE}`}>
+      <div id="ceo-settings-country"><Panel flush title="สูตรคำนวณราคา (ต่อ ตร.ม.) แต่ละประเทศ">
+        <div className={`overflow-x-auto ${PHONE_COUNTRY_ROWS}`}>
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr className="bg-surface-muted">
@@ -1034,11 +1054,11 @@ export function CeoSettingsPage({ showToast }) {
         <div className="px-4 py-2.5 border-t border-surface-subtle text-2xs text-text-muted">
           สูตร: CIF = ค่าสินค้า(THB/ตร.ม.) + ค่าเรือ + ประกัน → ต้นทุน = CIF + ภาษี + ขนส่งภายใน → ราคาขาย = ต้นทุน × (1 + อัตรากำไร)
         </div>
-      </Panel> : null}
+      </Panel></div>
 
       {/* สูตรคำนวณราคาขาย (ดีล) — sales.pricing_formula_config + its 3 child tables. Deliberately
           below the per-country price-calc table above; a distinct config that does not touch it. */}
-      {show('formula') ? <Panel
+      <div id="ceo-settings-formula"><Panel
         flush
         title="สูตรคำนวณราคาขายของงาน"
         actions={formulaConfig && (
@@ -1215,8 +1235,8 @@ export function CeoSettingsPage({ showToast }) {
             </div>
           </>
         )}
-      </Panel> : null}
-      {isMobile && seg === 'formula' && formulaConfig ? (
+      </Panel></div>
+      {isMobile && formulaConfig ? (
         <PhoneActionBar><Button type="button" variant="primary" onClick={() => setEditingFormulaConfig(true)}>แก้ไขสูตรคำนวณราคาขาย</Button></PhoneActionBar>
       ) : null}
 

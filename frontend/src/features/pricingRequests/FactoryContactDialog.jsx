@@ -68,7 +68,7 @@ export function FactoryContactDialog({ factoryName, itemCount, pending, onCancel
             onChange={(event) => setContactedOn(event.target.value)}
           />
         </FormField>
-        <FormField label="หมายเหตุ (ไม่บังคับ)" htmlFor="pcr-contact-note" hint="เช่น ติดต่อใคร ผ่านช่องทางไหน">
+        <FormField label={isMobile ? 'หมายเหตุ' : 'หมายเหตุ (ไม่บังคับ)'} optional phoneMarks htmlFor="pcr-contact-note" hint="เช่น ติดต่อใคร ผ่านช่องทางไหน">
           <textarea
             id="pcr-contact-note"
             className="min-h-20"

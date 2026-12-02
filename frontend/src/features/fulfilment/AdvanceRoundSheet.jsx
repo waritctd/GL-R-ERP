@@ -77,7 +77,7 @@ export function AdvanceRoundSheet({ round, onClose, onAdvanced, showToast }) {
       footer={(
         <Button type="button" variant="primary" className={phone ? PHONE_BTN : 'w-full sm:w-auto'} disabled={advance.isPending || noteMissing || numbersMissing || receiptsBad || !target}
           onClick={submit} data-testid="advance-round-submit">
-          {`บันทึก ${label}`}
+          {`เลื่อนไปขั้น ${label}`}
         </Button>
       )}
     >
@@ -143,7 +143,7 @@ export function AdvanceRoundSheet({ round, onClose, onAdvanced, showToast }) {
         {shortArrival ? (
           <LotReceiptFields idPrefix="advance" lots={round.lots ?? []} values={received} onChange={(id, v) => setReceived((cur) => ({ ...cur, [id]: v }))} />
         ) : null}
-        <p className={`m-0 rounded-md bg-surface-subtle px-3 py-2 text-xs text-text-muted`}>
+        <p className={`m-0 rounded-md bg-info-bg px-3 py-2 text-xs text-text-secondary`}>
           ถามเฉพาะข้อมูลของขั้นที่เลือก · ใบขอซื้อ {roundIrCount(round)} ใบในรอบนี้ขยับพร้อมกัน
         </p>
       </div>

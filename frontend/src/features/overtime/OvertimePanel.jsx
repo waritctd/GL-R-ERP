@@ -26,7 +26,7 @@ import {
 import { ThaiDateController, ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { Modal } from '../../components/common/Modal.jsx';
-import { PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCallout, PhoneCard, PhoneChips, PhoneKv, PhoneOption, PhonePill, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCallout, PhoneCard, PhoneChips, PhoneKv, PhoneOption, PhonePill, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
 import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 import { cn } from '../../utils/cn.js';
 import {
@@ -246,6 +246,8 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
   const queryClient = useQueryClient();
   const isDesktop = useIsDesktop();
   const isMobile = useIsMobile();
+  // H06: a phone row with nothing to press is one compact line; tapping it opens the reason and approval trail.
+  const [openRows, setOpenRows] = useState(() => new Set());
   const [formOpen, setFormOpen] = useState(false);
   const initialFilters = {
     from: monthStartIso(),
@@ -1150,11 +1152,30 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
         request.managerApprovedAt ? `ผู้จัดการ: ${request.managerApprovedByName || '-'} · ${formatDateTime(request.managerApprovedAt)}` : null,
         request.ceoApprovedAt ? `CEO: ${request.ceoApprovedByName || '-'} · ${formatDateTime(request.ceoApprovedAt)}` : null,
       ].filter(Boolean);
+      const name = own ? formatWorkDate(request.workDate) : (request.employeeName || request.employeeCode || request.employeeId);
+      const statusPill = <PhonePill tone={PILL_TONE[status.tone]}>{request.status === 'SUBMITTED' && !waitsOnCeo ? 'รออนุมัติ' : status.label}</PhonePill>;
+      const actionless = !reviewable && !cancellable;
+      if (actionless && !openRows.has(request.id)) {
+        return (
+          <PhoneRow
+            key={request.id}
+            aria-expanded="false"
+            onClick={() => setOpenRows((prev) => new Set(prev).add(request.id))}
+            title={name}
+            lines={[
+              `${own ? '' : `${formatWorkDate(request.workDate)} · `}${formatBangkokTime(request.plannedStartAt)}-${formatBangkokTime(request.plannedEndAt)}${isOvernightWindow(request) ? ' (+1 วัน)' : ''} · ${formatMinutes(request.plannedMinutes)}`,
+              request.dayType === 'HOLIDAY' ? 'วันหยุด · 3x' : 'วันทำงานปกติ · 1.5x',
+            ]}
+            trailing={statusPill}
+            chevron
+          />
+        );
+      }
       return (
         <div key={request.id} className="grid gap-1 border-0 border-t border-solid border-border-subtle px-4 py-3 first:border-t-0">
           <span className="flex items-start justify-between gap-3">
-            <b className="text-lg">{own ? formatWorkDate(request.workDate) : (request.employeeName || request.employeeCode || request.employeeId)}</b>
-            <PhonePill tone={PILL_TONE[status.tone]}>{request.status === 'SUBMITTED' && !waitsOnCeo ? 'รออนุมัติ' : status.label}</PhonePill>
+            <b className="text-lg">{name}</b>
+            {statusPill}
           </span>
           {own ? null : <small className="text-sm text-text-muted">{formatWorkDate(request.workDate)}</small>}
           <small className="text-sm text-text-muted">
@@ -1204,7 +1225,7 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
             <PhoneKv label="ชั่วโมงจ่ายได้">{formatMinutes(totals.payableMinutes)}</PhoneKv>
           </PhoneCard>
         </PhoneSection>
-        <PhoneSection title="รายการ" meta="ใหม่สุดก่อน">
+        <PhoneSection title={ownOnly ? 'รายการ' : 'คำขอ OT'} meta={ownOnly ? 'ใหม่สุดก่อน' : null}>
           <PhoneCard>
             {loading ? <p className="m-0 px-4 py-6 text-center text-text-muted">กำลังโหลดคำขอ OT</p>
               : requests.length === 0 ? <p className="m-0 px-4 py-6 text-center text-text-muted">ยังไม่มีคำขอ OT</p>

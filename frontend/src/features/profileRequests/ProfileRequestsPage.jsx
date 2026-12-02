@@ -10,7 +10,7 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { PILL_TONE, PhoneCard, PhonePill, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
-import { formatShortDate, requestStatus } from '../../utils/format.js';
+import { formatShortDate, requestStatus, formatThaiDate } from '../../utils/format.js';
 
 export function ProfileRequestsPage({ profileRequests, onReview, showToast }) {
   const pendingCount = profileRequests.filter((request) => request.status === 'pending').length;
@@ -130,7 +130,7 @@ export function ProfileRequestsPage({ profileRequests, onReview, showToast }) {
                 </span>
                 {kv('ค่าเดิม', request.oldValue, true)}
                 {kv('ค่าใหม่', request.newValue)}
-                {kv('วันที่', formatShortDate(request.requestedAt))}
+                {kv('วันที่', formatThaiDate(request.requestedAt))}
                 <span className="mt-1 grid grid-cols-2 gap-2">
                   <Button type="button" variant="danger" className="min-h-12" onClick={() => reject(request.id)}>ปฏิเสธ</Button>
                   <Button type="button" variant="secondary" className="min-h-12 !border-success !text-success-dark" onClick={() => approve(request.id)}>อนุมัติ</Button>
@@ -150,7 +150,7 @@ export function ProfileRequestsPage({ profileRequests, onReview, showToast }) {
                     key={request.id}
                     align="start"
                     title={request.employee?.nameTh}
-                    lines={[`${request.fieldLabel} · ${formatShortDate(request.requestedAt)}`, `${request.oldValue || '-'} → ${request.newValue}`]}
+                    lines={[`${request.fieldLabel} · ${formatThaiDate(request.requestedAt)}`, `${request.oldValue || '-'} → ${request.newValue}`]}
                     trailing={<PhonePill tone={PILL_TONE[status.tone]}>{status.label}</PhonePill>}
                   />
                 );

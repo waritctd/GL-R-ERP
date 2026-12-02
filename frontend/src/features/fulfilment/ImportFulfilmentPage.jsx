@@ -278,7 +278,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
       ) : null}
       {embedded || phone ? null : <PageHeader
         title="การขนส่ง"
-        subtitle="เลื่อนทีละรอบ ทุกใบขอซื้อในรอบขยับพร้อมกัน"
+        subtitle="เลื่อนขั้นตอนทีละรอบขนส่ง ทุกใบขอซื้อในรอบขยับพร้อมกัน"
         actions={refreshButton}
       />}
 
