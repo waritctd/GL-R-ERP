@@ -3317,6 +3317,14 @@ export function PricingRequestDetailPage({ user, showToast }) {
         </div>
       ) : null}
 
+      {/* Decisions load for import/ceo only, so only they see why the CEO sent the request back. */}
+      {currentDecision?.status === 'RETURNED' && currentDecision.returnReason
+        && ['IMPORT_REVIEWING', 'AWAITING_FACTORY_RESPONSE'].includes(summary?.status) ? (
+        <p role="status" className="rounded-md border border-warning-border bg-warning-bg p-3 text-sm text-warning-dark">
+          <strong>CEO ตีกลับให้แก้ไข:</strong> {currentDecision.returnReason}
+        </p>
+      ) : null}
+
       {/* `contents` below desktop: phones keep one stack in DOM order. */}
       {/* The CEO's editable pricing table does not fit beside a rail at 1280px (its last columns get clipped), so for it
           สถานะ and ภาพรวม sit side by side above a full-width workspace. */}

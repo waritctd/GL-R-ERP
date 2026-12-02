@@ -651,6 +651,14 @@ describe('PricingRequestDetailPage Import factory-quote workflow', () => {
     expect(screen.queryByRole('button', { name: 'ยืนยันราคาเสนอ' })).toBeNull();
   });
 
+  it('shows import why the CEO returned the request', async () => {
+    api.pricingRequests.listPricingDecisions.mockResolvedValue({
+      items: [buildDecision({ status: 'RETURNED', returnReason: 'ระบุสเปกสินค้าไม่ครบ' })],
+    });
+    renderDetailPage({ user: importUser });
+    expect((await screen.findByText(/CEO ตีกลับให้แก้ไข/)).parentElement.textContent).toContain('ระบุสเปกสินค้าไม่ครบ');
+  });
+
   it('unlocks the price grid once the factory is contacted (REQUESTED)', async () => {
     renderDetailPage({ user: importUser, factoryQuotes: [buildFactoryQuote({ status: 'REQUESTED' })] });
     await waitForLoaded();
