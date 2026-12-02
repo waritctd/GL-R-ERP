@@ -88,7 +88,7 @@ function BuyerCard({ round }) {
 
 /** `round`: a FORWARDED round the viewer may issue (viewer.canIssue). */
 /** `primary`: false when another round of the order is also waiting on this viewer; its action then sits on the card as a secondary button. */
-export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = true, pinActions = true, heading = true }) {
+export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = true, pinActions = true, pinToShell = false, heading = true }) {
   const queryClient = useQueryClient();
   const pickerRef = useRef(null);
   const file = round.files.find((f) => f.kind === 'INVOICE') ?? null;
@@ -174,8 +174,9 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
   // A confirm during a proof upload would unmount this step and swallow the upload's error.
   const problem = proofBusy ? 'กำลังอัปโหลดหลักฐานการรับเงิน รอสักครู่'
     : !file ? 'แนบไฟล์ใบกำกับภาษีก่อน' : invoiceFormProblem({ number, date, total });
-  // The one primary round pins its confirm above the phone tabs (board IV2); other rounds keep theirs on their card.
-  const Actions = primary && pinActions ? PhoneActionBar : 'div';
+  // On the round page the one primary round pins its confirm above the phone tabs (board IV2). Deal pages pin their
+  // own bar, so there it only sticks inside its card.
+  const Actions = primary && pinActions && pinToShell ? PhoneActionBar : 'div';
   const fieldClass = 'min-h-12 w-full rounded-md border border-border-input bg-surface px-3 text-base';
 
   return (
