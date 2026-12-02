@@ -88,7 +88,7 @@ export function PayrollPhoneHome({
         </PhoneCard>
       </PhoneSection>
 
-      <PhoneSection title={`พนักงาน ${count} คน`} meta="แตะเพื่อดูและแก้ไขรายตัว">
+      <PhoneSection title={`พนักงาน ${count} คน`} meta={canManage ? 'แตะเพื่อดูและแก้ไขรายตัว' : 'แตะเพื่อดูรายตัว'}>
         <label className="relative block">
           <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-icon-muted" />
           <input type="search" aria-label="ค้นหาพนักงาน" placeholder="ค้นหาพนักงาน" value={search} onChange={(event) => setSearch(event.target.value)} className={cn(FIELD, 'pl-10')} />
@@ -235,7 +235,7 @@ export function PayrollPhoneSection({ title, hint, subtitle, amount, pill, defau
 }
 
 /** H21 เงินพิเศษบริษัท: only the non-zero slots until the person asks for all of them. */
-export function PayrollPhoneSpecial({ rows, total, children }) {
+export function PayrollPhoneSpecial({ rows, total, canManage, children }) {
   const [all, setAll] = useState(false);
   const paid = rows.filter((row) => row.value !== 0);
   const zero = rows.length - paid.length;
@@ -247,7 +247,7 @@ export function PayrollPhoneSpecial({ rows, total, children }) {
       </h3>
       {all ? children : paid.map((row) => <PhoneKv key={row.label} label={row.label}>{formatMoney(row.value)}</PhoneKv>)}
       <Button type="button" variant="secondary" className={cn(PHONE_BTN, '!px-2 !text-sm')} aria-expanded={all} onClick={() => setAll(!all)}>
-        {all ? 'ย่อเงินพิเศษ' : `แก้ไขเงินพิเศษทั้ง ${rows.length} ช่อง${zero ? ` (อีก ${zero} ช่องเป็น ฿0.00)` : ''}`}
+        {all ? 'ย่อเงินพิเศษ' : `${canManage ? 'แก้ไข' : 'ดู'}เงินพิเศษทั้ง ${rows.length} ช่อง${zero ? ` (อีก ${zero} ช่องเป็น ฿0.00)` : ''}`}
       </Button>
     </PhoneCard>
   );
