@@ -77,7 +77,7 @@ export function AdvanceRoundSheet({ round, onClose, onAdvanced, showToast }) {
       footer={(
         <Button type="button" variant="primary" className={phone ? PHONE_BTN : 'w-full sm:w-auto'} disabled={advance.isPending || noteMissing || numbersMissing || receiptsBad || !target}
           onClick={submit} data-testid="advance-round-submit">
-          {`บันทึก ${label}`}
+          {`เลื่อนไปขั้น ${label}`}
         </Button>
       )}
     >
