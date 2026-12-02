@@ -124,9 +124,9 @@ export function PhoneOption({ selected, onSelect, title, hint, disabled }) {
 }
 
 /** `.chip` filter row: items = [{ id, label }], one on. */
-export function PhoneChips({ items, value, onChange, label }) {
+export function PhoneChips({ items, value, onChange, label, scroll = false, className }) {
   return (
-    <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+    <div role="group" aria-label={label} className={cn('flex gap-2', scroll ? 'flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'flex-wrap', className)}>
       {items.map((item) => (
         <button
           key={item.id}

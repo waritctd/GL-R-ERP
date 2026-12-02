@@ -256,9 +256,9 @@ describe('ImportDealPage', () => {
     });
   });
 
-  // Desktop only (jsdom has no matchMedia, so every test above renders the phone layout).
+  // Desktop only (jsdom has no matchMedia, so every test above renders the tablet layout; the phone band is off here too).
   it('desktop: the IR table footer issues the single draft through the card\'s own confirm', async () => {
-    window.matchMedia = (query) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} });
+    window.matchMedia = (query) => ({ matches: !query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {} });
     try {
       api.importDeals.get.mockResolvedValue({
         deal: dealFixture({ importRequests: [irRow({ status: 'DRAFT', docNumber: null, importStep: null })] }),
@@ -267,6 +267,17 @@ describe('ImportDealPage', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'ออกเลขใบขอซื้อ' }));
       expect(await screen.findByRole('dialog')).toBeTruthy();
       expect(api.storedImportRequests.issue).not.toHaveBeenCalled();
+    } finally {
+      delete window.matchMedia;
+    }
+  });
+  it('phone: each factory is a row that opens its card in a sheet', async () => {
+    window.matchMedia = (query) => ({ matches: query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {} });
+    try {
+      api.importDeals.get.mockResolvedValue({ deal: dealFixture({ importRequests: [irRow({ id: 14 })] }) });
+      renderPage({ role: 'import' });
+      fireEvent.click(await screen.findByTestId('import-deal-ir-open-14'));
+      expect(await screen.findByTestId('ir-factory-card-14')).toBeTruthy();
     } finally {
       delete window.matchMedia;
     }

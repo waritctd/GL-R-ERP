@@ -10,6 +10,9 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
+import { PHONE_BTN, PhoneCard, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { dealStageLabel, formatBangkokTime, formatThaiDate } from '../../utils/format.js';
 import { InvoiceFromDealForm } from '../commissions/InvoiceFromDealForm.jsx';
@@ -23,6 +26,7 @@ import {
 import { MilestoneSections, money, vatCaption } from './FinanceMilestoneSections.jsx';
 import { round2 } from '../quotations/quotationMeta.js';
 import { orderActions, pickPrimaryAction } from './financeDealActions.js';
+import { PhoneDealHero, PhoneMoneyBand, PhonePayments, PhoneSteps } from './FinanceDealPhone.jsx';
 import { paymentPrefill } from './paymentPrefill.js';
 import { paymentDueBasisText } from './paymentDueText.js';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
@@ -160,6 +164,32 @@ function CommentsSection({ deal, onPosted, canPost }) {
     onError: (err) => setError(err.message || 'ส่งบันทึกไม่สำเร็จ'),
   });
   const empty = text.trim().length === 0;
+  const isMobile = useIsMobile();
+  if (isMobile) {
+    // Board M73: the notes as rows (author, message · date), then the field and a full-width send.
+    return (
+      <PhoneSection title="บันทึกถึงฝ่ายขาย" meta={deal.comments.length ? `${deal.comments.length} รายการ` : null}>
+        {deal.comments.length ? (
+          <PhoneCard>
+            {deal.comments.map((c) => (
+              <PhoneRow key={c.id} title={c.authorName ?? '—'} lines={[`${c.message} · ${formatThaiDate(c.createdAt)}`]} />
+            ))}
+          </PhoneCard>
+        ) : <p className="m-0 px-1 text-md text-text-muted">ยังไม่มีบันทึก</p>}
+        {canPost ? (
+          <>
+            <FormField label="ข้อความถึงฝ่ายขาย" htmlFor="fin-comment-text" error={error} hint={empty ? 'พิมพ์ข้อความก่อนจึงจะส่งบันทึกได้' : undefined}>
+              <textarea id="fin-comment-text" rows={3} placeholder="พิมพ์ข้อความ" value={text} onChange={(e) => { setText(e.target.value); setError(''); }} />
+            </FormField>
+            <Button type="button" variant="secondary" className={PHONE_BTN} disabled={empty} loading={mutation.isPending}
+              onClick={() => { if (!empty && !mutation.isPending) mutation.mutate(text.trim()); }}>
+              ส่งบันทึก
+            </Button>
+          </>
+        ) : null}
+      </PhoneSection>
+    );
+  }
   return (
     <section aria-labelledby="fin-comments-title" className="grid gap-3 rounded-md border border-border bg-surface p-5 mobile:p-4">
       <h2 id="fin-comments-title" className="m-0 text-lg font-extrabold text-text">บันทึกถึงฝ่ายขาย</h2>
@@ -201,6 +231,7 @@ export function FinanceDealPage({ user }) {
   const { id } = useParams();
   const queryClient = useQueryClient();
   const { catalog } = useStageCatalog();
+  const isMobile = useIsMobile();
   const key = queryKeys.financeDeal(id);
   const [flow, setFlow] = useState(null);
   const [flowError, setFlowError] = useState('');
@@ -353,8 +384,9 @@ export function FinanceDealPage({ user }) {
     </FormField>
   );
 
+  const revoke = isMobile ? actions.find((a) => a.action === 'REVOKE_CLOSE_CONFIRM') : null;
   const overflowItems = actions
-    .filter((a) => a !== primary)
+    .filter((a) => a !== primary && a !== revoke)
     .map((a) => ({ key: a.action + (a.targetStage ?? ''), label: actionLabel(a), onSelect: () => startAction(a) }));
 
   function run(call) {
@@ -415,89 +447,8 @@ export function FinanceDealPage({ user }) {
   // Design m-payment: the open notice/invoice's outstanding amount and kind (paymentPrefill's header has the rule).
   const recordPaymentPrefill = paymentPrefill(deal);
 
-  return (
-    <div className="grid w-full min-w-0 max-w-[1200px] items-start gap-x-6 gap-y-4 grid-cols-[minmax(17rem,21rem)_minmax(0,1fr)] nav-drawer:grid-cols-[minmax(0,1fr)]">
-      {/* Sticky identity + money pane: the figures and the primary action stay in view while the five milestones
-       * scroll past. Below the nav-drawer breakpoint it is an ordinary first block. */}
-      <aside className="grid min-w-0 gap-4 self-start rounded-md border border-border bg-surface p-5 sticky top-4 nav-drawer:static mobile:p-4">
-        <header className="grid gap-2">
-          <BackLink />
-          <div className="grid min-w-0 gap-1.5">
-            <h1 className="m-0 min-w-0 text-xl font-extrabold leading-snug text-text [overflow-wrap:anywhere]">
-              <span className="tabular-nums">{deal.code}</span>{' '}<span className="font-bold">{deal.title}</span>
-            </h1>
-            <p className="m-0 grid min-w-0 gap-0.5 text-sm text-text-muted [overflow-wrap:anywhere]">
-              {[deal.customerName, deal.projectName].filter(Boolean).map((part, i) => (
-                <span key={i} className="min-w-0">{part}</span>
-              ))}
-            </p>
-            <p className="m-0 text-sm font-bold text-text-secondary">
-              {stageCode ? `${stageCode} · ` : ''}{stageText}
-            </p>
-          </div>
-        </header>
-
-        <MoneyBand deal={deal} />
-
-        {primary || overflowItems.length ? (
-          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-            {primary ? (
-              <Button type="button" className="min-w-0 flex-1 whitespace-nowrap pointer-coarse:min-h-11" onClick={() => startAction(primary)}>
-                {actionLabel(primary)}
-              </Button>
-            ) : null}
-            {overflowItems.length ? <OverflowMenu items={overflowItems} /> : null}
-          </div>
-        ) : null}
-      </aside>
-
-      <div className="grid min-w-0 gap-4">
-      <OrderSwitcher
-        orders={ordersQuery.data?.orders}
-        currentId={id}
-        hrefFor={(order) => `/finance/deals/${order.ticketId}`}
-      />
-      {downloadError ? (
-        <p role="alert" className="m-0 flex items-start gap-2 text-sm font-bold text-danger">
-          <Icon name="triangleAlert" size={16} className="mt-0.5 shrink-0" />
-          <span>{downloadError}</span>
-        </p>
-      ) : null}
-      {activeAction?.action === 'RECORD_INVOICE' && invoiceForm ? (
-        <section aria-labelledby="fin-invoice-title" className="grid gap-4 rounded-md border-2 border-primary bg-surface p-5 mobile:p-4">
-          <div className="grid gap-1">
-            <h2 id="fin-invoice-title" className="m-0 text-lg font-extrabold text-text">บันทึกใบกำกับภาษี</h2>
-            <p className="m-0 text-sm text-text-muted">กรอกข้อมูลเอกสาร แล้วตามด้วยยอดและรายการหัก ระบบจะสร้างคำขอค่าคอมมิชชันจากใบกำกับนี้</p>
-          </div>
-          {flowError ? (
-            <p role="alert" className="m-0 flex items-start gap-2 text-sm font-bold text-danger">
-              <Icon name="triangleAlert" size={16} className="mt-0.5 shrink-0" />
-              <span>{flowError}</span>
-            </p>
-          ) : null}
-          <InvoiceFromDealForm
-            form={invoiceForm}
-            onChange={(field, value) => setInvoiceForm((current) => ({ ...current, [field]: value }))}
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!invoiceMutation.isPending) invoiceMutation.mutate({ ticketId: deal.id, form: invoiceForm });
-            }}
-            saving={invoiceMutation.isPending}
-            fileInputKey={invoiceFileKey}
-            fileInputId="fin-invoice-file"
-            submitLabel="บันทึกใบกำกับ"
-            onCancel={() => { setFlow(null); setInvoiceForm(null); setFlowError(''); }}
-          />
-        </section>
-      ) : null}
-      {/* ส่งของ: the order's delivery rounds. Account sees them (view only); an account person who holds the invoice-issuer
-          grant also gets the tax-invoice step here, where the bell notice lands. Nothing for an order with no rounds. */}
-      <DeliveryRoundsPanel ticketId={deal.id} dealless quiet />
-      <MilestoneSections deal={deal} onError={setDownloadError} />
-
-      <CommentsSection deal={deal} onPosted={applyDeal} canPost={['account', 'ceo'].includes(user?.role)} />
-      </div>
-
+  const modals = (
+    <>
       {confirm ? (
         <ConfirmDialog
           open
@@ -550,7 +501,7 @@ export function FinanceDealPage({ user }) {
 
       {activeAction?.action === 'REVOKE_CLOSE_CONFIRM' ? (
         <RevokeCloseModal
-          busy={busy} error={flowError}
+          deal={deal} busy={busy} error={flowError}
           onSubmit={(body) => run(() => api.finance.revokeCloseConfirmation(deal.id, body))}
           onClose={() => setFlow(null)}
         />
@@ -564,6 +515,140 @@ export function FinanceDealPage({ user }) {
           onClose={() => setFlow(null)}
         />
       ) : null}
+    </>
+  );
+
+  const switcher = (
+      <OrderSwitcher
+        orders={ordersQuery.data?.orders}
+        currentId={id}
+        hrefFor={(order) => `/finance/deals/${order.ticketId}`}
+      />
+  );
+  const invoiceBlock = (
+    <>
+      {downloadError ? (
+        <p role="alert" className="m-0 flex items-start gap-2 text-sm font-bold text-danger">
+          <Icon name="triangleAlert" size={16} className="mt-0.5 shrink-0" />
+          <span>{downloadError}</span>
+        </p>
+      ) : null}
+      {activeAction?.action === 'RECORD_INVOICE' && invoiceForm ? (
+        <section aria-labelledby="fin-invoice-title" className="grid gap-4 rounded-md border-2 border-primary bg-surface p-5 mobile:p-4">
+          <div className="grid gap-1">
+            <h2 id="fin-invoice-title" className="m-0 text-lg font-extrabold text-text">บันทึกใบกำกับภาษี</h2>
+            <p className="m-0 text-sm text-text-muted">กรอกข้อมูลเอกสาร แล้วตามด้วยยอดและรายการหัก ระบบจะสร้างคำขอค่าคอมมิชชันจากใบกำกับนี้</p>
+          </div>
+          {flowError ? (
+            <p role="alert" className="m-0 flex items-start gap-2 text-sm font-bold text-danger">
+              <Icon name="triangleAlert" size={16} className="mt-0.5 shrink-0" />
+              <span>{flowError}</span>
+            </p>
+          ) : null}
+          <InvoiceFromDealForm
+            form={invoiceForm}
+            onChange={(field, value) => setInvoiceForm((current) => ({ ...current, [field]: value }))}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!invoiceMutation.isPending) invoiceMutation.mutate({ ticketId: deal.id, form: invoiceForm });
+            }}
+            saving={invoiceMutation.isPending}
+            fileInputKey={invoiceFileKey}
+            fileInputId="fin-invoice-file"
+            submitLabel="บันทึกใบกำกับ"
+            onCancel={() => { setFlow(null); setInvoiceForm(null); setFlowError(''); }}
+          />
+        </section>
+      ) : null}
+    </>
+  );
+  const rounds = (
+    <>
+      {/* ส่งของ: the order's delivery rounds. Account sees them (view only); an account person who holds the invoice-issuer
+          grant also gets the tax-invoice step here, where the bell notice lands. Nothing for an order with no rounds. */}
+      <DeliveryRoundsPanel ticketId={deal.id} dealless quiet />
+    </>
+  );
+  const extras = <>{switcher}{invoiceBlock}{rounds}</>;
+
+  if (isMobile) {
+    return (
+      <PhoneStack>
+        <PhoneHeader
+          title={<span className="font-mono">{deal.code}</span>}
+          back={{ to: '/finance', label: 'งานการเงิน' }}
+          action={overflowItems.length ? <OverflowMenu items={overflowItems} label="เมนูอื่น ๆ" sheetTitle="เมนูอื่น ๆ" triggerClassName="border-0 bg-transparent text-primary" /> : null}
+        />
+        <PhoneDealHero deal={deal} />
+        {invoiceBlock}
+        <PhoneMoneyBand deal={deal} />
+        <PhoneSteps deal={deal} waiting={Boolean(primary)} />
+        <PhonePayments deal={deal} />
+        {switcher}
+        {rounds}
+        <CommentsSection deal={deal} onPosted={applyDeal} canPost={['account', 'ceo'].includes(user?.role)} />
+        <details className="group grid gap-2">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-md border border-border bg-surface px-4 text-phone-md font-bold text-text">
+            เอกสารและรายละเอียดงาน
+            <Icon name="chevronDown" size={18} className="text-text-muted group-open:rotate-180" />
+          </summary>
+          <MilestoneSections deal={deal} onError={setDownloadError} />
+        </details>
+        {primary || revoke ? (
+          <PhoneActionBar>
+            {primary ? <Button type="button" className={PHONE_BTN} onClick={() => startAction(primary)}>{actionLabel(primary)}</Button> : null}
+            {revoke ? <Button type="button" variant="text" className="min-h-11 !w-auto self-center text-danger-dark" onClick={() => startAction(revoke)}>{actionLabel(revoke)}</Button> : null}
+          </PhoneActionBar>
+        ) : null}
+        {modals}
+      </PhoneStack>
+    );
+  }
+
+  return (
+    <div className="grid w-full min-w-0 max-w-[1200px] items-start gap-x-6 gap-y-4 grid-cols-[minmax(17rem,21rem)_minmax(0,1fr)] nav-drawer:grid-cols-[minmax(0,1fr)]">
+      {/* Sticky identity + money pane: the figures and the primary action stay in view while the five milestones
+       * scroll past. Below the nav-drawer breakpoint it is an ordinary first block. */}
+      <aside className="grid min-w-0 gap-4 self-start rounded-md border border-border bg-surface p-5 sticky top-4 nav-drawer:static mobile:p-4">
+        <header className="grid gap-2">
+          <BackLink />
+          <div className="grid min-w-0 gap-1.5">
+            <h1 className="m-0 min-w-0 text-xl font-extrabold leading-snug text-text [overflow-wrap:anywhere]">
+              <span className="tabular-nums">{deal.code}</span>{' '}<span className="font-bold">{deal.title}</span>
+            </h1>
+            <p className="m-0 grid min-w-0 gap-0.5 text-sm text-text-muted [overflow-wrap:anywhere]">
+              {[deal.customerName, deal.projectName].filter(Boolean).map((part, i) => (
+                <span key={i} className="min-w-0">{part}</span>
+              ))}
+            </p>
+            <p className="m-0 text-sm font-bold text-text-secondary">
+              {stageCode ? `${stageCode} · ` : ''}{stageText}
+            </p>
+          </div>
+        </header>
+
+        <MoneyBand deal={deal} />
+
+        {primary || overflowItems.length ? (
+          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+            {primary ? (
+              <Button type="button" className="min-w-0 flex-1 whitespace-nowrap pointer-coarse:min-h-11" onClick={() => startAction(primary)}>
+                {actionLabel(primary)}
+              </Button>
+            ) : null}
+            {overflowItems.length ? <OverflowMenu items={overflowItems} /> : null}
+          </div>
+        ) : null}
+      </aside>
+
+      <div className="grid min-w-0 gap-4">
+      {extras}
+      <MilestoneSections deal={deal} onError={setDownloadError} />
+
+      <CommentsSection deal={deal} onPosted={applyDeal} canPost={['account', 'ceo'].includes(user?.role)} />
+      </div>
+
+      {modals}
     </div>
   );
 }

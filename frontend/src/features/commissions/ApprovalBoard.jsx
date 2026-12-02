@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/common/Button.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
@@ -11,34 +12,17 @@ import {
   formatThaiMonthYearFromMonthInputValue as shortMonth,
   formatThaiMonthYearLongFromMonthInputValue as longMonth,
 } from '../../utils/format.js';
+import { CHIPS, COUNTED, STAGES, baseOf, shiftMonth } from './approvalShared.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneApproval, PhoneInvoiceDetail } from './ApprovalBoardPhone.jsx';
 import { CommissionStatement } from './CommissionStatement.jsx';
 import { InvoiceDetailPanel } from './InvoiceDetailPanel.jsx';
-import { MANUAL_KIND_LABELS, baseContribution, countsTowardBase, describeCommissionWeight, isManualKind, kindLabel, monthOf } from './commissionRecord.js';
+import { MANUAL_KIND_LABELS, describeCommissionWeight, isManualKind, kindLabel, monthOf } from './commissionRecord.js';
 
-const STAGES = [
-  { status: 'SUBMITTED', label: 'รอผู้จัดการ', dot: 'bg-warning-border' },
-  { status: 'MANAGER_APPROVED', label: 'รอ CEO', dot: 'bg-info' },
-  { status: 'APPROVED', label: 'อนุมัติแล้ว · พร้อมเข้า Payroll', dot: 'bg-success' },
-];
-const CHIPS = [
-  { key: 'all', label: 'ทั้งหมด' },
-  { key: 'SUBMITTED', label: 'รอผู้จัดการ' },
-  { key: 'MANAGER_APPROVED', label: 'รอ CEO' },
-  { key: 'APPROVED', label: 'อนุมัติแล้ว' },
-  { key: 'REJECTED', label: 'ไม่อนุมัติ' },
-];
 // Whole literal (Tailwind JIT): expand, invoice, rep, base, status, approved-by, actions.
 // Fixed tracks fit the 44px icon buttons (two side by side in actions) and the mismatch badge.
 const ALL_RECORDS_GRID = 'grid-cols-[2.875rem_minmax(0,2.4fr)_minmax(0,1.1fr)_minmax(9.75rem,1fr)_minmax(0,0.9fr)_minmax(0,1.3fr)_6.25rem] nav-drawer:min-w-[960px]';
-const COUNTED = STAGES.map((stage) => stage.status);
-
-function shiftMonth(yearMonth, delta) {
-  const [year, month] = yearMonth.split('-').map(Number);
-  const index = year * 12 + (month - 1) + delta;
-  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
-}
 const byMonth = (a, b) => monthOf(a.commission).localeCompare(monthOf(b.commission));
-const baseOf = (record) => (countsTowardBase(record) ? baseContribution(record) : 0);
 
 function CycleHeader({ month, currentMonth, onMonth, records, stage, canCreateManual, onManual }) {
   const counts = COUNTED.map((status) => {
@@ -315,6 +299,10 @@ export function ApprovalBoard({
   canCreateManual, onManual, manualForm, onApprove, onReject, onClawback, onEdit, editor, onAdjust, onEntryUpdate, onSaved,
 }) {
   const isCeo = user.role === 'ceo';
+  const isMobile = useIsMobile();
+  // Phone: the standalone invoice view (board H49) is `?invoice=<id>`, so back and the tab bar behave like a page.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const invoiceParam = Number(searchParams.get('invoice')) || null;
   const stage = isCeo ? 'MANAGER_APPROVED' : 'SUBMITTED';
   const [queueOpen, setQueueOpen] = useState(null);
   const [tableOpen, setTableOpen] = useState(null);
@@ -518,6 +506,41 @@ export function ApprovalBoard({
       </div>
     );
   };
+
+  if (isMobile) {
+    const counts = COUNTED.map((status) => {
+      const list = counted.filter((r) => r.status === status);
+      const manualSum = list.filter((r) => isManualKind(r.kind)).reduce((total, r) => total + Number(r.manualAmount || 0), 0);
+      return { status, n: list.length, sum: list.reduce((total, r) => total + baseOf(r), 0), manualSum };
+    });
+    const openInvoice = (id) => setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('invoice', String(id)); return next; });
+    if (invoiceParam != null) {
+      const record = records.find((r) => r.id === invoiceParam) ?? entries.find((e) => e.commission.id === invoiceParam)?.commission ?? null;
+      return (
+        <PhoneInvoiceDetail
+          record={record}
+          entry={record ? pendingById.get(record.id) : null}
+          panel={record ? panelFor(record, true) : null}
+          canReview={Boolean(record) && canReview(record)}
+          stageWho={stageWho}
+          busy={saving || (record ? savingIds.has(record.id) : false)}
+          onApprove={() => onApprove(record.id)}
+          onReject={() => onReject(record.id)}
+          onClawback={() => onClawback(record.id)}
+        />
+      );
+    }
+    return (
+      <PhoneApproval
+        data={{
+          month, currentMonth, counts, stage, isCeo, stageWho, queue, pending, carry, upcoming, reps, summaries, pickedRepId,
+          counted, rejectedRows, saving, savingIds, canCreateManual, manualForm,
+          statement: pickedRep && summaries[pickedRep.id] ? <CommissionStatement summary={summaries[pickedRep.id]} heading={`ค่าคอมของ ${pickedRep.name}`} /> : null,
+        }}
+        on={{ month: onMonth, manual: onManual, approve: onApprove, reject: onReject, open: openInvoice, pickRep: onPickRep }}
+      />
+    );
+  }
 
   return (
     <>

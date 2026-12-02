@@ -7,6 +7,8 @@ import { formatMoney, formatThaiDate, greetingName } from '../../utils/format.js
 import { accountMoneyBucket, awaitingGoodsForFinalPayment, nextAccountAction } from '../tickets/accountActions.js';
 import { dedupeById, useAccountTickets } from '../finance/accountTickets.js';
 import { moneyMilestoneOf } from '../finance/moneyMilestone.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { AccountPhoneHome } from './AccountPhoneHome.jsx';
 import { Figure, WorklistGroup, WorklistTotal, failed, moneySum } from './dashboardParts.jsx';
 
 // Worklist groups in money order, keyed by nextAccountAction's own key (also the /finance ?action= value).
@@ -40,6 +42,7 @@ function rowMeta(key, t) {
  */
 export function AccountOverview({ user, employee, dashboardSummary, showToast }) {
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const { scopedQuery, closedPaidQuery } = useAccountTickets(showToast);
 
   const allTickets = useMemo(
@@ -95,6 +98,42 @@ export function AccountOverview({ user, employee, dashboardSummary, showToast })
   const firstName = employee?.nickName || employee?.nameTh || user?.name || '';
   const today = formatThaiDate(new Date().toISOString());
   const onOpen = (to) => navigate(to);
+
+  if (isMobile) {
+    const rowOf = (g) => g.list?.map(({ ticket: t, action }) => ({
+      testId: `worklist-row-${g.key}-${t.id}`,
+      entity: t.customerName || t.title,
+      meta: rowMeta(g.key, t),
+      amount: formatMoney(Number(t[g.field] ?? 0)),
+      to: action.to,
+    })) ?? null;
+    return (
+      <AccountPhoneHome
+        subtitle={`สวัสดี, ${greetingName(firstName)} · ${today}`}
+        band={{
+          outstanding: money(dashboardSummary?.financeOutstanding),
+          overdue: money(overdue),
+          overdueCount: overdueTickets?.length ?? 0,
+          overdueCaption,
+          deposit: money(depositTickets && moneySum(depositTickets, (t) => t.depositDue)),
+          depositCaption: depositTickets ? `ใบแจ้งมัดจำที่ออกแล้ว ${depositTickets.length} ใบ` : '',
+          received: money(received),
+          receivedCaption: received == null ? '' : received > 0 ? 'เงินที่บัญชียืนยันรับแล้ว' : 'ยังไม่มีรับเข้าเดือนนี้',
+        }}
+        groups={groups.map((g) => ({
+          key: g.key, label: g.label, isFailed: g.isFailed, count: g.count, to: `/finance?action=${g.key}`,
+          summary: `${g.count} งาน · ${g.sumLabel} ${formatMoney(moneySum(g.list ?? [], ({ ticket }) => ticket[g.field]))}`,
+          rows: rowOf(g),
+        }))}
+        settled={settled}
+        total={total}
+        allEmpty={allEmpty}
+        held={dealsReady ? held.map((t) => ({ id: t.id, entity: t.customerName || t.title, meta: rowMeta('hold', t), amount: money(t.amountOutstanding) })) : []}
+        heldTotal={formatMoney(moneySum(held, owed))}
+        heldFailed={scopedFailed}
+      />
+    );
+  }
 
   return (
     <PageStack>
