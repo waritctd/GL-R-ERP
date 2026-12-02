@@ -16,7 +16,7 @@ import { dayLineLabel, timeLabel, weekStartIso } from '../salesBoard/visitWeek.j
 import { Figure, failed, moneySum } from './dashboardParts.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { Code, PhoneFigures, PhoneLanding } from './ExecPhone.jsx';
-import { PHONE_BTN, PHONE_PAD, PhoneCard, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
+import { PHONE_BTN, PHONE_PAD, PhoneCard, PhonePill, PhoneRow, PhoneSection, PhoneKv } from '../../components/common/phone.jsx';
 import { InsightLanding } from './InsightSwitch.jsx';
 import { daysSince } from './repToday.js';
 import { ReportBlock, Row } from './repTodayParts.jsx';
@@ -144,6 +144,33 @@ export function ManagerOverview(props) {
   );
 }
 
+/** TD4: the team report's completeness on a phone — big count, the two measures as rows, this week's entries inset. */
+function TeamReportSummary({ rep }) {
+  const total = rep.ordersOpen + rep.visitsDue;
+  const done = rep.ordersWithDate + rep.visitsDueWithResult;
+  const counts = [['เลื่อนขั้น', rep.stageMoves, 'งาน'], ['ใบเสนอราคา', rep.quotationsIssued, 'ใบ'], ['เข้าพบ', rep.visitsDone, 'นัด'], ['ยืนยันคำสั่งซื้อ', rep.ordersConfirmed, 'งาน']];
+  return (
+    <div className="grid gap-2.5">
+      <div className="grid gap-0.5">
+        <small className="text-sm text-text-muted">ข้อมูลที่ใช้จัดทำรายงานของทีม</small>
+        <span className="text-md text-text-muted"><b className="text-3xl leading-[1.2] tabular-nums text-text">{done}</b> จาก {total} รายการ ครบถ้วน</span>
+      </div>
+      {total > 0 ? <Meter done={done} total={total} /> : null}
+      <PhoneKv label="กำหนดรับเงินของงานที่สั่งซื้อ">{rep.ordersWithDate} จาก {rep.ordersOpen} งาน</PhoneKv>
+      <PhoneKv label="ผลการเข้าพบที่ถึงกำหนด">{rep.visitsDueWithResult} จาก {rep.visitsDue} นัด</PhoneKv>
+      <div className="grid gap-1.5 rounded-md bg-surface-subtle p-3">
+        <b className="text-sm">สัปดาห์นี้ทีมบันทึกแล้ว</b>
+        <span className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+          {counts.map(([label, n, unit]) => (
+            <span key={label} className="flex justify-between gap-2"><span className="text-text-muted">{label}</span><b className="tabular-nums">{n} {unit}</b></span>
+          ))}
+        </span>
+        <small className="text-sm text-text-muted">ระบบสรุปรายงานสัปดาห์นี้จากข้อมูลที่ทีมบันทึก อัปเดตทันทีทุกครั้งที่บันทึก</small>
+      </div>
+    </div>
+  );
+}
+
 function ManagerToday({ user, employee, switcher, panelProps }) {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -230,8 +257,6 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
   const visitsDone = visits.filter((v) => v.status === 'DONE').length;
 
   if (isMobile) {
-    const wonLost = ticketsQuery.data ? [ticketsQuery.data.filter(isDealWon).length, ticketsQuery.data.filter(isDealLost).length] : null;
-    const rate = wonLost && wonLost[0] + wonLost[1] > 0 ? Math.round((wonLost[0] / (wonLost[0] + wonLost[1])) * 100) : null;
     const PHONE_BUTTON = { 'ตรวจและอนุมัติ': 'อนุมัติ', 'ตรวจค่าคอม': 'ตรวจ', 'เปิดรายงาน': 'ดูรายงาน' };
     // TD4: the text on the left, its amount under it, and the button that does it on the right (never a full-width row).
     const actionRow = (row) => (
@@ -252,14 +277,13 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
     );
     const bad = (query, key) => (failed(query) ? <p key={key} className="m-0 px-4 py-3"><Failed /></p> : null);
     return (
-      <PhoneLanding title="ภาพรวมทีมขาย" switcher={switcher} subtitle={`${greeting} · ${dateLine} · รอคุณดำเนินการ ${actionCount} รายการ`}>
+      <PhoneLanding title="ภาพรวมทีมขาย" switcher={switcher} subtitle={`${dateLine} · รอคุณดำเนินการ ${actionCount} รายการ · นัดหมายของทีม ${visits.length} นัด`}>
         {importing ? <PipelineImportDialog onClose={() => setImporting(false)} /> : null}
         <div className="grid gap-4" {...panelProps}>
           <PhoneSection title="รายงานสัปดาห์ของทีม" meta={`${reps.length} คน`}>
             {failed(reportQuery) ? <PhoneCard className={PHONE_PAD}><Failed /></PhoneCard> : !report ? <Skeleton height={140} /> : (
               <>
-                <PhoneCard className={PHONE_PAD}><ReportBlock team rep={teamRep} /></PhoneCard>
-                <PhoneFigures figures={[
+                <PhoneFigures header={<TeamReportSummary rep={teamRep} />} figures={[
                   { label: 'รับชำระแล้วสัปดาห์นี้', value: formatMoney(week?.received ?? 0), caption: `จากประมาณการสัปดาห์ ${formatMoney((week?.received ?? 0) + weekOpen)}` },
                   { label: 'ยังไม่นับในประมาณการ', value: formatMoney(undated.reduce((t, o) => t + o.outstanding, 0)), caption: `${undated.length} งานยังไม่ระบุวันรับเงิน` },
                   { label: 'ค่าคอมรอตรวจ', value: failed(commissionsQuery) ? '—' : formatMoney(commissionBase), caption: `${pendingCommissions?.length ?? 0} รายการ` },
@@ -318,19 +342,7 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
               ))}
             </PhoneCard>
           </PhoneSection>
-          <PhoneSection title="อัตราปิดงาน">
-            <PhoneCard className={PHONE_PAD}>
-              {failed(ticketsQuery) ? <Failed /> : !wonLost ? <Skeleton height={28} /> : (
-                <>
-                  <p className="m-0 flex items-baseline justify-between"><span className="text-md text-text-muted">อัตราปิดงาน</span><b className="text-2xl tabular-nums">{rate == null ? '—' : `${rate}%`}</b></p>
-                  {rate == null ? null : <Meter done={wonLost[0]} total={wonLost[0] + wonLost[1]} />}
-                  <small className="text-sm text-text-muted">ปิดสำเร็จ {wonLost[0]} · เสีย {wonLost[1]}</small>
-                </>
-              )}
-            </PhoneCard>
-          </PhoneSection>
           <div className="grid gap-2">
-            {quotationCount > 0 ? <Button type="button" className={PHONE_BTN} onClick={() => navigate('/quotations?status=PENDING_APPROVAL')}>เปิดหน้าอนุมัติ</Button> : null}
             <Button type="button" variant="secondary" className={PHONE_BTN} onClick={() => navigate('/tickets')}>ดูงานทั้งหมด</Button>
             <Button type="button" variant="secondary" className={PHONE_BTN} onClick={() => setImporting(true)}><Icon name="upload" size={14} />นำเข้าจากชีท</Button>
           </div>
