@@ -171,13 +171,20 @@ describe('RemainingInvoiceDialog — a live DRAFT exists', () => {
       expect.objectContaining({ reference: 'PO-EDIT-1', addresseeCustomerId: 77 })));
   });
 
-  it('feedback #88: a typed ยอดชำระ is sent as typedTotal, and emptying it sends null', async () => {
+  it('feedback #88: a typed ยอดชำระ previews live and is sent as typedTotal, and emptying it sends null', async () => {
     api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [docRow({ typedTotal: 45000 })] });
     api.storedRemainingInvoices.update.mockResolvedValue({ remainingInvoice: docRow() });
     renderDialog();
 
     const input = await screen.findByLabelText('ยอดชำระ (รวม VAT)');
     expect(input.value).toBe('45000');
+    // the summary shows the typed figure live, with the difference as ปรับยอด; empty goes back to the computed one
+    fireEvent.change(input, { target: { value: '19000' } });
+    expect(screen.getByTestId('remaining-invoice-summary').textContent).toMatch(/17,757\.01.*ปรับยอด ฿800\.08/);
+    fireEvent.change(input, { target: { value: '' } });
+    expect(screen.getByTestId('remaining-invoice-summary').textContent).toContain('18,557.09');
+    expect(screen.getByTestId('remaining-invoice-summary').textContent).not.toContain('ปรับยอด');
+    fireEvent.change(input, { target: { value: '45000' } });
     fireEvent.click(screen.getByTestId('remaining-invoice-save-draft'));
     await waitFor(() => expect(api.storedRemainingInvoices.update).toHaveBeenCalledWith(900,
       expect.objectContaining({ typedTotal: 45000 })));
