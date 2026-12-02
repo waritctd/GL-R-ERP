@@ -463,6 +463,8 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
   const noInvoiceSheet = noInvoiceOpen || (recordNext && !recordRound && salesNoInvoice);
   const orderLabel = order.orderNo > 1 || order.parentCode ? `ออเดอร์ ${order.orderNo} · ` : '';
 
+  const issueOnly = (round) => dealless && openRounds.length === 1 && Boolean(round.viewer?.canIssue);
+
   return (
     <section className="flex flex-col gap-4" data-testid="delivery-rounds-panel">
       {doneNotice ? <p role="status" className="m-0 rounded-md border border-success bg-success-bg px-3 py-2 text-sm font-bold text-success" data-testid="record-done">{doneNotice}</p> : null}
@@ -502,10 +504,10 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
             round={round}
             orderLabel={orderLabel}
             warehouse={isWarehouse ? { ticketId, userId: warehouseUserId } : null}
-            issuing={dealless && openRounds.length === 1 && Boolean(round.viewer?.canIssue)}
+            issuing={issueOnly(round)}
           />
           {round.viewer?.canIssue ? (
-            <TaxInvoiceStep round={round} ticketId={ticketId} invoiceable={roundsQuery.data.invoiceable ?? null} primary={round.id === primaryId} pinActions={pinInvoiceActions} heading={!issuing} />
+            <TaxInvoiceStep round={round} ticketId={ticketId} invoiceable={roundsQuery.data.invoiceable ?? null} primary={round.id === primaryId} pinActions={pinInvoiceActions} heading={!issueOnly(round)} />
           ) : null}
           {isWarehouse && round.viewer?.canReview && round.id !== primaryId ? (
             <div className="flex flex-col gap-1" data-testid={`review-actions-${round.roundNo}`}>
