@@ -75,7 +75,7 @@ export function RequestsPage({ user, currentEmployee, showToast }) {
             title={activeTab === 'welfare' ? (user.role === 'ceo' ? 'สวัสดิการ / เงินพิเศษ' : 'ขอเงินสวัสดิการ') : 'คำขอเงินพิเศษ'} back={activeTab === 'welfare' ? { to: '/employee-requests', label: user.role === 'ceo' ? 'คำขอเงินพิเศษ' : 'คำขอ' } : user.role === 'hr' ? undefined : { to: '/', label: 'หน้าหลัก' }}
             // hr's อนุมัติ tab (board H06): no back, one refresh.
             action={activeTab !== 'welfare' && user.role === 'hr' ? (
-              <Button type="button" variant="icon" aria-label="รีเฟรช" className="border-0 bg-transparent text-primary" onClick={() => queryClient.invalidateQueries()}>
+              <Button type="button" variant="icon" aria-label="รีเฟรช" className="border-0 bg-transparent text-primary" onClick={() => { queryClient.invalidateQueries({ queryKey: ['overtime'] }); queryClient.invalidateQueries({ queryKey: ['specialMoney'] }); }}>
                 <Icon name="refresh" size={22} />
               </Button>
             ) : undefined}

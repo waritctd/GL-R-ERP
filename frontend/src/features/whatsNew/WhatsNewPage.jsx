@@ -118,6 +118,7 @@ export function WhatsNewPage({ user, showToast }) {
   if (!release) {
     return (
       <PageStack>
+        {isMobile ? <PhoneHeader title="มีอะไรใหม่" back={{ to: '/menu', label: 'เมนู' }} /> : null}
         <PageHeader title="มีอะไรใหม่" />
         <EmptyState icon="info" title="ไม่พบประกาศนี้" description="ลิงก์อาจไม่ถูกต้อง หรือประกาศถูกนำออกแล้ว" />
         {latestRelease() ? (

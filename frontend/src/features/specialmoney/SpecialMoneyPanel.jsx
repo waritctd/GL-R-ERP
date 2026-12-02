@@ -1208,7 +1208,6 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
               <div className="grid gap-[7px]">
                 <span id="smr-type-label" className="text-sm font-bold text-text">
                   ประเภทคำขอ <span className="font-normal text-text-muted">เลือกจากกลุ่ม</span>
-                  <span className="field-required text-danger ml-0.5" aria-hidden="true"> *</span>
                 </span>
                 <PhoneTypeSelect
                   groups={groupedTypeOptions}
