@@ -270,12 +270,13 @@ describe('nextSalesAction — สร้างใบแจ้งยอดเง�
   });
 
   // ขั้น 13
-  const readyDeal = (overrides = {}) => baseDeal({ status: 'quotation_issued', fulfillmentStatus: 'FULLY_DELIVERED', paymentStatus: 'DEPOSIT_PAID', ...overrides });
+  // IR issued, goods still in transit: the remaining invoice is not gated on the goods (12-02).
+  const readyDeal = (overrides = {}) => baseDeal({ status: 'quotation_issued', fulfillmentStatus: 'IR_ISSUED', paymentStatus: 'DEPOSIT_PAID', ...overrides });
 
   it('ขั้น 13, ready deal with no remaining invoice -> สร้างใบแจ้งหนี้; a DRAFT one -> ออกใบแจ้งหนี้', () => {
-    expect(nextSalesAction(readyDeal(), [orderConfirmedPr()], { remainingInvoice: null }))
+    expect(nextSalesAction(readyDeal(), [orderConfirmedPr()], { remainingInvoice: null, chain: { remaining: { state: 'TO_CREATE', canCreate: true } } }))
       .toEqual({ key: 'create_remaining_invoice', label: 'สร้างใบแจ้งหนี้' });
-    expect(nextSalesAction(readyDeal(), [orderConfirmedPr()], { remainingInvoice: { status: 'DRAFT' } }))
+    expect(nextSalesAction(readyDeal(), [orderConfirmedPr()], { remainingInvoice: { status: 'DRAFT' }, chain: { remaining: { state: 'DRAFT', canCreate: false } } }))
       .toEqual({ key: 'create_remaining_invoice', label: 'ออกใบแจ้งหนี้' });
   });
 });
