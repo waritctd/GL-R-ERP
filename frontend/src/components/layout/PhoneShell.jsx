@@ -5,8 +5,9 @@
  * API for page builders (all render nothing off the phone unless noted):
  *   <PhoneHeader title back={{ to, label }} action />  replaces the default top bar. `back.to` omitted = history
  *       back. `action` is one 44px control (Button variant="icon"). `title` omitted = empty centre.
- *   <PhoneHeader hidden />  no top bar, for pages that open with <PhoneLargeTitle> (M20, M92, M31).
+ *   <PhoneHeader hidden />  no top bar, for pages that open with <PhoneLargeTitle> (M92, M31).
  *   <PhoneLargeTitle title subtitle />  the large page title block; on wider screens a plain h1 + p.
+ *   <PhoneBell />  the home boards' header action.
  *   <PhoneActionBar>buttons</PhoneActionBar>  sticky bar above the tabs (M22, M24, M84); children stretch full
  *       width, the filled one first. Off the phone the children render in place, wrapped in `className`.
  * Without a PhoneHeader a page gets the default bar: its tab's name, or ‹ เมนู / ‹ parent (phoneTabs.js).
@@ -51,6 +52,17 @@ export function PhoneHeader({ hidden = false, ...bar }) {
   useLayoutEffect(() => claim?.(), [claim]);
   if (!shell?.headerSlot || hidden) return null;
   return createPortal(<PhoneBar {...bar} />, shell.headerSlot);
+}
+
+/** The header's bell (home boards): opens the notifications page, with the unread count. */
+export function PhoneBell() {
+  const unread = usePhoneShell()?.unread ?? 0;
+  return (
+    <Link to="/notifications" aria-label={unread > 0 ? `แจ้งเตือน ${unread} รายการใหม่` : 'แจ้งเตือน'} className={cn('relative grid size-11 flex-none place-items-center rounded-md text-text', FOCUS)}>
+      <Icon name="bell" size={22} />
+      {unread > 0 ? <span aria-hidden="true" className="absolute top-0.5 right-0 grid h-4.5 min-w-4.5 place-items-center rounded-full bg-danger px-1 text-xs font-bold text-surface">{unread > 9 ? '9+' : unread}</span> : null}
+    </Link>
+  );
 }
 
 export function PhoneActionBar({ children, className, ...rest }) {

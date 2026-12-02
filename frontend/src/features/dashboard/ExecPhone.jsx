@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { PHONE_PAD, PhoneCard, PhoneKv, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
-import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { PhoneBell, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { formatMoney } from '../../utils/format.js';
 import { WORKLIST_MAX_ROWS } from './dashboardParts.jsx';
 
@@ -12,8 +12,8 @@ import { WORKLIST_MAX_ROWS } from './dashboardParts.jsx';
 export function PhoneLanding({ title, switcher, subtitle, children }) {
   return (
     <div className="grid min-w-0 gap-4">
-      <PhoneHeader title={title} />
-      <div className="-mx-4 -mt-3.5 border-b border-border bg-surface px-4">{switcher}</div>
+      <PhoneHeader title={title} action={<PhoneBell />} />
+      {switcher}
       {subtitle ? <p className="m-0 px-1 text-md text-text-muted">{subtitle}</p> : null}
       {children}
     </div>
