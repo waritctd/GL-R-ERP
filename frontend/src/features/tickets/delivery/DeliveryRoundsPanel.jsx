@@ -334,7 +334,7 @@ function PastRound({ round }) {
  * order with no rounds, or when the rounds cannot be read.
  * Whoever holds the issuer grant gets the TaxInvoiceStep on a FORWARDED round (`round.viewer.canIssue`, the server's call).
  */
-export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false }) {
+export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = false, hostShowsSummary = false }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [localOpen, setLocalOpen] = useState(false);
   const isWarehouse = warehouseUserId != null;

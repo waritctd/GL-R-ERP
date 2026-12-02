@@ -81,8 +81,8 @@ export function TaxAllowanceSummaryPhone({
               {AUTO_GRANTED_ROWS.map((row) => {
                 const cap = capByCategory.get(row.capCategory);
                 return (
-                  <PhoneRow key={row.key} title={row.label} lines={['หักให้อัตโนมัติ']}
-                    trailing={cap?.ownCap != null ? <b className="flex-none text-lg tabular-nums">{formatMoney(cap.ownCap)}</b> : null} />
+                  <PhoneRow key={row.key} title={row.label}
+                    lines={[cap?.ownCap != null ? `หักให้อัตโนมัติ · เพดาน ${formatMoney(cap.ownCap)}` : 'หักให้อัตโนมัติ']} />
                 );
               })}
               {rows.length === 0 ? <PhoneRow title="ไม่ได้ประกาศรายการใด" /> : rows.map(({ section, total }) => (
