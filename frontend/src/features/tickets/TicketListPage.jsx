@@ -605,7 +605,7 @@ function buildDealColumns({ role, isManagerView, catalog }) {
           <span className="block truncate text-2xs text-text-muted">
             {[deal.projectName, deal.code].filter(Boolean).join(' · ')}
           </span>
-          {deal.orderCount > 1 ? <span className="mt-0.5 inline-block rounded-full bg-surface-subtle px-2 text-xs font-bold text-text-secondary">{`${deal.orderCount} ออเดอร์`}</span> : null}
+          {deal.orderCount > 1 ? <span className="mt-0.5 inline-block w-fit self-start rounded-full bg-surface-subtle px-2 text-xs font-bold text-text-secondary">{`${deal.orderCount} ออเดอร์`}</span> : null}
         </span>
       ),
     },
