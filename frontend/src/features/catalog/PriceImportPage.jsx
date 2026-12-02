@@ -11,6 +11,7 @@ import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { ProductFormModal } from './ProductFormModal.jsx';
 
 // Default quoting unit for a factory's RFQ (price_catalog.factories.unit, V163).
@@ -523,10 +524,13 @@ export function PriceImportPage({ showToast }) {
 
   return (
     <PageStack>
+      {isMobile ? <PhoneHeader title="จัดการราคาสินค้า" /> : null}
       <PageHeader
+        className="mobile:hidden"
         title="จัดการราคาสินค้า"
         subtitle="อัปโหลดรายการราคาหรือแก้ไขรายสินค้าด้วยตนเอง"
       />
+      {isMobile ? <p className="m-0 px-1 text-md text-text-muted">อัปโหลดรายการราคาหรือแก้ไขรายสินค้าด้วยตนเอง</p> : null}
 
       {/* Factory selection */}
       <Panel>
