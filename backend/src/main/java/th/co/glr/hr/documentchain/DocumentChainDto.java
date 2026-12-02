@@ -63,11 +63,10 @@ public record DocumentChainDto(
      * @param state {@link DocumentChainRules#remainingState}
      * @param blockedReason {@link DocumentChainRules#remainingBlockedReason}
      * @param canCreate state TO_CREATE and nothing blocks it
-     * @param soldFromStock every goods line of the answered quotation(s) is from stock: the goods gate is open at order confirmation
      * @param invoiceId the ISSUED invoice, else the DRAFT (the deal page's pick)
      */
     public record Remaining(String state, String blockedReason, boolean canCreate, Long invoiceId, String docNumber,
-                            LocalDate docDate, boolean draftExists, boolean soldFromStock) {}
+                            LocalDate docDate, boolean draftExists) {}
 
     /**
      * Which of the chain's actions THIS viewer is authorised to take — the identity half only, decided by the same

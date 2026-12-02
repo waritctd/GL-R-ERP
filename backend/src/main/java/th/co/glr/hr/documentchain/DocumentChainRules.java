@@ -18,9 +18,8 @@ import th.co.glr.hr.ticket.TicketStatus;
  * <ul>
  *   <li>{@link #ORDER_NOT_CONFIRMED} on the remaining invoice = the deal is not {@code quotation_issued}:
  *       {@code DepositNoticeService#requireQuotationIssuedForRemainingInvoice}, which
- *       {@code RemainingInvoiceService#createDraft} runs. That is the guard, not the payment track: a pricing-request
- *       deal already at {@code quotation_issued} whose order is not yet confirmed is NOT refused by it (fix round 1,
- *       F-4 — the earlier comment claimed it was);</li>
+ *       {@code RemainingInvoiceService#createDraft} runs; or the order is not yet confirmed (no payment track). The
+ *       server does not refuse that second case itself, so the chain is the stricter of the two, never the looser;</li>
  *   <li>{@link #DEAL_NOT_ACTIVE} = a paused / closed lifecycle, or a dead deal (lost, cancelled, or the legacy
  *       {@code status = 'cancelled'} on an ACTIVE lifecycle): both create paths and both issue paths run
  *       {@code requireActiveLifecycle}, and the deposit create's {@code requireApprovedTicket} refuses a cancelled
@@ -46,7 +45,6 @@ public final class DocumentChainRules {
     // ── why a step cannot be taken yet (stable codes; the frontend words them) ──
     public static final String ORDER_NOT_CONFIRMED = "ORDER_NOT_CONFIRMED";
     public static final String DEPOSIT_NOT_RECEIVED = "DEPOSIT_NOT_RECEIVED";
-    public static final String GOODS_NOT_READY = "GOODS_NOT_READY";
     public static final String DEAL_NOT_ACTIVE = "DEAL_NOT_ACTIVE";
 
     // ── the quotation list's per-row chain mark ──
@@ -60,16 +58,10 @@ public final class DocumentChainRules {
     static final Set<String> DEPOSIT_PAID_STATUSES =
         Set.of(PaymentTrack.DEPOSIT_PAID, PaymentTrack.AWAITING_FINAL_PAYMENT, PaymentTrack.FULLY_PAID);
 
-    /** When the remaining invoice becomes available (remainingInvoiceReadiness.js, unchanged). */
-    static final Set<String> REMAINING_INVOICE_READY_FULFILMENT =
-        Set.of("GOODS_RECEIVED", "FROM_STOCK", "PARTIALLY_DELIVERED", "FULLY_DELIVERED");
-
-    /** The deal facts every state is a function of: the deal's own columns, plus which document rows exist.
-     * {@code soldFromStock}: every goods line of the answered quotation(s) is marked IN_THAILAND (DocumentChainRepository#soldFromStock). */
+    /** The deal facts every state is a function of: the deal's own columns, plus which document rows exist. */
     public record Facts(
-        String status, String lifecycle, String depositPolicy, String paymentStatus, String fulfillmentStatus,
-        boolean noticeDraft, boolean noticeIssued, boolean invoiceDraft, boolean invoiceIssued,
-        boolean soldFromStock
+        String status, String lifecycle, String depositPolicy, String paymentStatus,
+        boolean noticeDraft, boolean noticeIssued, boolean invoiceDraft, boolean invoiceIssued
     ) {}
 
     private DocumentChainRules() {}
@@ -127,10 +119,8 @@ public final class DocumentChainRules {
         if (!TO_CREATE.equals(state)) return null;
         if (!active(f)) return DEAL_NOT_ACTIVE;
         if (!quotationIssued) return ORDER_NOT_CONFIRMED;
-        // Request #79: an in-stock deal needs no reserve-stock step first; imported deals still wait for the goods.
-        boolean ready = (f.soldFromStock() && orderConfirmed(f))
-            || (f.fulfillmentStatus() != null && REMAINING_INVOICE_READY_FULFILMENT.contains(f.fulfillmentStatus()));
-        return ready ? null : GOODS_NOT_READY;
+        // Goods readiness is not a gate: a stock job bills before delivery, an import job once the deposit is in (12-02).
+        return orderConfirmed(f) ? null : ORDER_NOT_CONFIRMED;
     }
 
     private static boolean dead(Facts f) {

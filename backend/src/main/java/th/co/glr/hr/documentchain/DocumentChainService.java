@@ -66,12 +66,11 @@ public class DocumentChainService {
         List<RemainingInvoiceDocumentDto> invoices = remainingInvoices.findByTicket(ticketId);
 
         DocumentChainRules.Facts facts = new DocumentChainRules.Facts(s.status(), s.lifecycle(), s.depositPolicy(),
-            s.paymentStatus(), s.fulfillmentStatus(),
+            s.paymentStatus(),
             notices.stream().anyMatch(d -> "DRAFT".equals(d.status())),
             notices.stream().anyMatch(d -> "ISSUED".equals(d.status())),
             invoices.stream().anyMatch(r -> "DRAFT".equals(r.status())),
-            invoices.stream().anyMatch(r -> "ISSUED".equals(r.status())),
-            chain.soldFromStock(ticketId));
+            invoices.stream().anyMatch(r -> "ISSUED".equals(r.status())));
 
         // ── order ──
         boolean promoted = tickets.hasPromotionFromQuotationEvent(ticketId);
@@ -115,7 +114,7 @@ public class DocumentChainService {
         DocumentChainDto.Remaining remaining = new DocumentChainDto.Remaining(remainingState, remainingReason,
             DocumentChainRules.TO_CREATE.equals(remainingState) && remainingReason == null,
             invoice == null ? null : invoice.id(), invoice == null ? null : invoice.docNumber(),
-            invoice == null ? null : invoice.docDate(), facts.invoiceDraft(), facts.soldFromStock());
+            invoice == null ? null : invoice.docDate(), facts.invoiceDraft());
 
         // ── who may act: the write endpoints' own decisions ──
         boolean mayWriteDocuments = depositNoticeService.mayWriteDealDocuments(s, actor);

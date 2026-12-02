@@ -147,7 +147,7 @@ export function QuotationDocuments({ row, card = false, heading = card }) {
   const otherNumber = notice && !notice.forThisQuotation ? noticeQuotationOf?.get(row.ticketId) ?? null : null;
   const lineClass = 'inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs';
   const invoiceNumber = (invoice) => invoice.docNumber ?? (invoice.version ? `ฉบับร่าง -${invoice.version}` : null);
-  const noInvoiceNote = notice && invoices.length === 0 ? 'ออกได้เมื่อสินค้าถึงขั้นรับ/ส่งมอบ' : null;
+  const noInvoiceNote = notice && invoices.length === 0 && !received ? 'ออกได้หลังฝ่ายบัญชียืนยันรับมัดจำ' : null;
 
   return (
     <span className={cn('flex min-w-0 flex-col items-start', card ? 'gap-1.5' : 'gap-1')} data-testid="quotation-documents">
@@ -262,7 +262,7 @@ const KINDS = {
     dateOf: (row) => (row.status === 'DRAFT' ? row.updatedAt : row.docDate ?? row.updatedAt),
     dateLabel: (row) => (row.status === 'DRAFT' ? 'บันทึกล่าสุด' : 'ออก'),
     emptyTitle: 'ยังไม่มีใบแจ้งหนี้ส่วนที่เหลือ',
-    emptyHint: 'ออกได้จากใบเสนอราคาที่ยืนยันคำสั่งซื้อแล้ว เมื่อสินค้าถึงขั้นรับ/ส่งมอบ เอกสารที่ออกจะมาอยู่ที่นี่พร้อมใบเสนอราคาที่อ้างอิง',
+    emptyHint: 'ออกได้จากใบเสนอราคาที่ยืนยันคำสั่งซื้อแล้ว (งานที่มีมัดจำ ออกได้หลังฝ่ายบัญชียืนยันรับมัดจำ) เอกสารที่ออกจะมาอยู่ที่นี่พร้อมใบเสนอราคาที่อ้างอิง',
     footNote: 'แก้ไขฉบับปัจจุบัน ใช้เลขที่เดิมและเก็บประวัติ · ออกฉบับใหม่ เปิดร่างเลขถัดไป (-2, -3) เมื่อออกแล้วฉบับเดิมจะถูกแทนที่',
   },
 };

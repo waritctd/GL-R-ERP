@@ -7,7 +7,6 @@
 
 const BYPASS_POLICIES = ['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER']; // DepositPolicy.bypassesDepositNotice
 const DEPOSIT_PAID_STATUSES = ['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'];
-const READY_FULFILMENT = ['GOODS_RECEIVED', 'FROM_STOCK', 'PARTIALLY_DELIVERED', 'FULLY_DELIVERED'];
 
 // DocumentChainRules#dead / #active: a lost / cancelled lifecycle or the legacy cancelled status is dead; active means
 // an ACTIVE lifecycle on a deal that is not dead.
@@ -53,7 +52,7 @@ export function chainRemainingBlockedReason(f) {
   if (state !== 'TO_CREATE') return null;
   if (!active(f)) return 'DEAL_NOT_ACTIVE';
   if (!quotationIssued) return 'ORDER_NOT_CONFIRMED';
-  return (f.soldFromStock && chainOrderConfirmed(f)) || READY_FULFILMENT.includes(f.fulfillmentStatus) ? null : 'GOODS_NOT_READY';
+  return chainOrderConfirmed(f) ? null : 'ORDER_NOT_CONFIRMED';
 }
 
 export function chainListStage(f, promoted, confirmedQuotationId, quotationId) {
