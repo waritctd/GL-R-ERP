@@ -39,6 +39,16 @@ const EVENT_LABEL = {
   MORE_INFO_REQUESTED: 'ฝ่ายนำเข้าขอข้อมูลเพิ่มเติม',
   MORE_INFO_RESPONDED: 'ตอบข้อมูลเพิ่มเติมแล้ว',
   PRICING_REQUEST_CANCELLED: 'ยกเลิกคำขอราคา',
+  PRICING_REQUEST_REVISED: 'คำขอราคามีรอบแก้ไขใหม่',
+  PRICING_REQUEST_ITEMS_EDITED: 'ฝ่ายนำเข้าแก้ไขรายการสินค้า',
+  FACTORY_RESPONSE_RECEIVED: 'ได้รับราคาโรงงานแล้ว',
+  FACTORY_RESPONSE_REVISED: 'ราคาโรงงานมีฉบับแก้ไข',
+  FACTORY_RESPONSE_READY_FOR_COSTING: 'ราคาโรงงานพร้อมคำนวณต้นทุน',
+  FACTORY_NOT_AVAILABLE: 'โรงงานไม่สามารถเสนอราคาได้',
+  PRICING_DECISION_STARTED: 'CEO เริ่มพิจารณาราคาขาย',
+  PRICING_DECISION_APPROVED: 'ราคาขายได้รับการอนุมัติแล้ว',
+  PRICING_DECISION_RETURNED: 'CEO ตีกลับให้แก้ไขต้นทุน',
+  PRICING_DECISION_UPDATED: 'CEO แก้ไขราคาขาย',
 };
 
 /** Per-deal PricingRequest section (commit 6): the deal's own pricing requests, with per-row expansion showing
@@ -227,7 +237,7 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({ tic
                           {(detail?.events ?? []).map((event) => (
                             <div key={event.id} className="flex flex-wrap items-baseline gap-2 text-xs">
                               <span className="text-text-muted">{formatThaiDate(event.createdAt)}</span>
-                              <strong>{EVENT_LABEL[event.eventKind] ?? event.eventKind}</strong>
+                              <strong>{EVENT_LABEL[event.eventKind] ?? 'อัปเดตคำขอราคา'}</strong>
                               <span className="text-text-muted">{event.actorName}</span>
                               {event.message ? <span className="text-text-muted">— {event.message}</span> : null}
                             </div>

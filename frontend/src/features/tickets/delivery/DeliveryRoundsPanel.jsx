@@ -12,6 +12,7 @@ import { queryKeys } from '../../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../../components/common/Button.jsx';
 import { Icon } from '../../../components/common/Icon.jsx';
 import { cn } from '../../../utils/cn.js';
+import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { DeliveryRequestSheet } from './DeliveryRequestSheet.jsx';
 import { ForwardSheet } from './ForwardSheet.jsx';
 import { RecordDeliverySheet } from './RecordDeliverySheet.jsx';
@@ -196,6 +197,20 @@ function TripPlan({ trip }) {
 
 function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecord = null }) {
   const qty = roundQtyText(round);
+  const isPhone = useIsMobile();
+  // M17: on a phone the round's goods sit under its four steps.
+  const lines = round.status === 'INVOICED' ? (
+    <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0" data-testid="round-lines">
+      {round.lines.map((line) => (
+        <li key={line.itemId} className="flex items-start justify-between gap-3 px-4 py-2">
+          <span className="min-w-0 flex-1 text-[0.9375rem] font-bold [overflow-wrap:anywhere]">{line.description}</span>
+          <span className="shrink-0 text-sm tabular-nums text-text-secondary">
+            ส่งแล้ว {Number(line.deliveredQty || 0).toLocaleString('en-US')} / {Number(line.coveredQty).toLocaleString('en-US')} {line.unit}
+          </span>
+        </li>
+      ))}
+    </ul>
+  ) : null;
   return (
     <section className="flex flex-col gap-2" data-testid="open-round">
       <h3 className="m-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
@@ -226,18 +241,7 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
           ) : null}
         </div>
       ) : null}
-      {round.status === 'INVOICED' ? (
-        <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0" data-testid="round-lines">
-          {round.lines.map((line) => (
-            <li key={line.itemId} className="flex items-start justify-between gap-3 px-4 py-2">
-              <span className="min-w-0 flex-1 text-[0.9375rem] font-bold [overflow-wrap:anywhere]">{line.description}</span>
-              <span className="shrink-0 text-sm tabular-nums text-text-secondary">
-                ส่งแล้ว {Number(line.deliveredQty || 0).toLocaleString('en-US')} / {Number(line.coveredQty).toLocaleString('en-US')} {line.unit}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {isPhone ? null : lines}
       <ol className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
         {ROUND_STEPS.map((step, index) => (
           <Step
@@ -250,6 +254,7 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
           />
         ))}
       </ol>
+      {isPhone ? lines : null}
       {round.status !== 'DRAFT' && round.customerName ? (
         <p className="m-0 px-1 text-sm text-text-secondary" data-testid="round-buyer">ผู้ซื้อ · <b className="text-text">{round.customerName}</b></p>
       ) : null}

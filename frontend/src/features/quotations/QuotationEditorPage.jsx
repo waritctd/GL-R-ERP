@@ -14,10 +14,11 @@ import { Panel, PageStack } from '../../components/common/Layout.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { PHONE_BTN, PHONE_RADIO_ROW, PhoneRadioMark } from '../../components/common/phone.jsx';
 import { RouteFallback } from '../../components/common/RouteFallback.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { downloadBlob } from '../../utils/download.js';
 import { addDaysIso, bangkokTodayIso, dealStageLabel, entryChannelLabel, formatThaiDate } from '../../utils/format.js';
 import {
@@ -60,6 +61,7 @@ import {
   itemInputFromRow, newItemClientId, QuotationItemRow,
 } from './QuotationItemRow.jsx';
 import { QuotationPlainItemRow } from './QuotationPlainItemRow.jsx';
+import { QuotationItemSummary } from './QuotationItemSummary.jsx';
 import { QuotationDeskItems } from './QuotationDeskItems.jsx';
 import { DESK_FORM_COLUMN, DESK_PICK } from './deskForm.js';
 import { ApprovalBasisPill } from './ApprovalBasisPill.jsx';
@@ -213,6 +215,11 @@ function defaultDocSettings() {
  * per-action gates below are quotationMeta.js predicates, re-checked server-side regardless. */
 export function QuotationEditorPage({ user, showToast }) {
   const isDesktop = useIsDesktop();
+  const isMobile = useIsMobile();
+  // Phone only: the tile row open in the add/edit sheet (M23). The row lives in `items` as always, so every
+  // calculation, validation and save path is the inline editor's; the sheet only changes where it is drawn.
+  const [itemSheet, setItemSheet] = useState(null); // { rowId, isNew }
+  const [discardRowId, setDiscardRowId] = useState(null);
   const { id } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const ticketIdParam = searchParams.get('ticket');
@@ -469,6 +476,8 @@ export function QuotationEditorPage({ user, showToast }) {
   // contact is read from a ref, not from the render's `contact`.
   const contactRef = useRef(contact);
   useEffect(() => { contactRef.current = contact; }, [contact]);
+  // The item sheet is phone only: leaving phone width must not leave it waiting to reopen.
+  useEffect(() => { if (!isMobile) setItemSheet(null); }, [isMobile]);
   // Every rep-driven change of the contact (pick, edit, revert, drop with the customer) carries the
   // printed โทร./อีเมล boxes along. A reopened draft (applyEditorState, onResolve) must never refill.
   const changeContact = (next) => {
@@ -1070,6 +1079,7 @@ export function QuotationEditorPage({ user, showToast }) {
     };
     pendingFocusRef.current = { rowId: row.clientId };
     setItems((prev) => insertIntoGroup(prev, row, groupId));
+    if (isMobile) setItemSheet({ rowId: row.clientId, isNew: true });
   }
 
   /** A new group is born BLANK, so adding one while an existing group is also blank would create two
@@ -2815,7 +2825,7 @@ export function QuotationEditorPage({ user, showToast }) {
       label="ภาษาเอกสาร"
       hint={DOCUMENT_LANGUAGE_OPTIONS.find((opt) => opt.code === docSettings.documentLanguage)?.hint}
     >
-      <div className={deskEdit ? DESK_PICK : 'flex flex-wrap gap-2'} role="group" aria-label="ภาษาเอกสาร">
+      <div className={deskEdit ? DESK_PICK : isMobile ? 'grid grid-cols-2 gap-2' : 'flex flex-wrap gap-2'} role="group" aria-label="ภาษาเอกสาร">
         {DOCUMENT_LANGUAGE_OPTIONS.map((opt) => (
           <button
             key={opt.code}
@@ -2846,7 +2856,7 @@ export function QuotationEditorPage({ user, showToast }) {
         {!deskEdit && mixedPriceModeAvailable(docSettings.documentLanguage, quotation?.origin) ? (
           <span className="text-2xs font-bold text-text-muted">ใช้วิธีเดียวทั้งใบ</span>
         ) : null}
-        <div className={deskEdit ? DESK_PICK : 'flex flex-wrap gap-2'}>
+        <div className={deskEdit ? DESK_PICK : isMobile ? 'grid gap-2' : 'flex flex-wrap gap-2'}>
           {/* SPECIAL_SQM is not rendered on an English document (not merely disabled): a
               greyed-out option still invites the question and can never be accepted. */}
           {availablePriceModes(docSettings.documentLanguage).map((opt) => (
@@ -2854,9 +2864,10 @@ export function QuotationEditorPage({ user, showToast }) {
               key={opt.code}
               type="button"
               aria-pressed={docSettings.priceMode === opt.code}
-              className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${docSettings.priceMode === opt.code ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'}`}
+              className={`min-h-[38px] mobile:min-h-[44px] rounded-md border px-3 text-xs font-bold ${docSettings.priceMode === opt.code ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface'} ${isMobile ? PHONE_RADIO_ROW : ''}`}
               onClick={() => changePriceMode(opt.code)}
             >
+              {isMobile ? <PhoneRadioMark on={docSettings.priceMode === opt.code} /> : null}
               {opt.label}
             </button>
           ))}
@@ -2942,7 +2953,7 @@ export function QuotationEditorPage({ user, showToast }) {
     </div>
   ) : null;
   const jobChannel = deskEdit && ticket?.entryChannel && ticket.entryChannel !== 'UNSPECIFIED' ? entryChannelLabel(ticket.entryChannel).label : null;
-  const renderItemRow = (item) => {
+  const renderItemRow = (item, sheet = null) => {
     // The FLAT index — what "รายการที่ N" in the validation summary counts, and the order the document prints —
     // never the index within the group.
     const index = items.indexOf(item);
@@ -2963,8 +2974,23 @@ export function QuotationEditorPage({ user, showToast }) {
         />
       );
     }
+    if (isMobile && !sheet) {
+      return (
+        <QuotationItemSummary
+          key={item.clientId}
+          item={item}
+          index={index}
+          priceMode={rowPriceMode(docSettings.priceMode, item)}
+          documentLanguage={docSettings.documentLanguage}
+          currency={currency}
+          incomplete={touchedRowIds.has(item.clientId) && Object.keys(submitItemErrorsByRow[index] ?? {}).length > 0}
+          onOpen={() => setItemSheet({ rowId: item.clientId, isNew: false })}
+        />
+      );
+    }
     return (
       <QuotationItemRow
+        sheet={sheet}
         // The mode THIS row is in; on a single-mode document that is the document's.
         priceMode={rowPriceMode(docSettings.priceMode, item)}
         mixedPriceModes={isMixedPriceMode(docSettings.priceMode)}
@@ -2992,6 +3018,30 @@ export function QuotationEditorPage({ user, showToast }) {
       />
     );
   };
+  // Gone from `items` (removed from inside the sheet) closes it by itself.
+  const sheetItem = isMobile && itemSheet ? items.find((it) => it.clientId === itemSheet.rowId) : null;
+  const sheetGroup = sheetItem ? groups.find((group) => group.groupId === sheetItem.groupId) : null;
+  const closeItemSheet = () => setItemSheet(null);
+  // ยกเลิก on a new row discards it, asking first once something has been typed. An existing row edits live,
+  // so its sheet only closes.
+  const dismissItemSheet = () => {
+    if (!itemSheet?.isNew) closeItemSheet();
+    else if (touchedRowIds.has(itemSheet.rowId)) setDiscardRowId(itemSheet.rowId);
+    else { removeItem(itemSheet.rowId); closeItemSheet(); }
+  };
+  const itemSheetDialog = sheetItem ? (
+    <Modal
+      title={itemSheet.isNew ? 'เพิ่มรายการสินค้า' : 'แก้ไขรายการสินค้า'}
+      subtitle={`ตำแหน่งติดตั้ง: ${sheetGroup?.label?.trim() || UNLABELLED_LOCATION_TEXT}`}
+      closeLabel={itemSheet.isNew ? 'ยกเลิก' : 'ปิด'}
+      onClose={dismissItemSheet}
+      testId="quotation-item-sheet"
+      // Keeping a blank new row marks it touched, so the list flags what it is missing.
+      footer={<Button className={PHONE_BTN} onClick={() => { setTouchedRowIds((prev) => new Set(prev).add(itemSheet.rowId)); closeItemSheet(); }}>{itemSheet.isNew ? 'เพิ่มรายการ' : 'เสร็จสิ้น'}</Button>}
+    >
+      <ul className="m-0 list-none pl-0">{renderItemRow(sheetItem, itemSheet.isNew ? 'new' : 'edit')}</ul>
+    </Modal>
+  ) : null;
   const adjustmentList = adjustments.length ? (
     <ul className="m-0 grid list-none gap-3 pl-0">
       {adjustments.map((adjustment, adjIndex) => {
@@ -3550,7 +3600,7 @@ export function QuotationEditorPage({ user, showToast }) {
                       </p>
                     ) : (
                       <ul className="m-0 grid list-none gap-3 pl-0">
-                        {groupItems.map(renderItemRow)}
+                        {groupItems.map((it) => renderItemRow(it))}
                       </ul>
                     )}
 
@@ -3571,7 +3621,7 @@ export function QuotationEditorPage({ user, showToast }) {
                         note above). */}
                     {!isPricingRequestOrigin ? (
                       <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
-                        <Button variant="secondary" size="sm" onClick={() => addItem(group.groupId)}>
+                        <Button variant="secondary" size="sm" className={isMobile ? PHONE_BTN : undefined} onClick={() => addItem(group.groupId)}>
                           <Icon name="plus" size={13} />
                           เพิ่มรายการในตำแหน่งนี้
                         </Button>
@@ -3581,6 +3631,7 @@ export function QuotationEditorPage({ user, showToast }) {
                         <Button
                           variant="secondary"
                           size="sm"
+                          className={isMobile ? PHONE_BTN : undefined}
                           aria-label="เพิ่มสินค้าหรือบริการอื่นในตำแหน่งนี้"
                           onClick={() => addPlainItem(group.groupId)}
                         >
@@ -3598,7 +3649,7 @@ export function QuotationEditorPage({ user, showToast }) {
                   เพิ่มส่วนลดพิเศษ's below and tells a ตำแหน่ง apart from a รายการ. */}
               {!isPricingRequestOrigin ? (
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-dashed border-border-muted p-3">
-                  <Button variant="secondary" size="sm" onClick={addGroup}>
+                  <Button variant="secondary" size="sm" className={isMobile ? PHONE_BTN : undefined} onClick={addGroup}>
                     <Icon name="plus" size={14} />
                     เพิ่มตำแหน่ง
                   </Button>
@@ -3991,6 +4042,17 @@ export function QuotationEditorPage({ user, showToast }) {
       {/* "ผสมหลายวิธี" → one mode for the whole document. Asked only when it would re-price rows
           (#changePriceMode); the title names the mode and the body the number of rows. Cancelling
           leaves every row, and the mix, as they were. */}
+      {itemSheetDialog}
+      <ConfirmDialog
+        open={discardRowId != null}
+        title="ทิ้งรายการนี้?"
+        message="ข้อมูลที่กรอกในรายการนี้จะหายไป"
+        confirmLabel="ทิ้งรายการ"
+        cancelLabel="กรอกต่อ"
+        tone="danger"
+        onConfirm={() => { removeItem(discardRowId); setDiscardRowId(null); closeItemSheet(); }}
+        onCancel={() => setDiscardRowId(null)}
+      />
       <ConfirmDialog
         open={leaveMixedConfirm != null}
         title={`ใช้ “${availablePriceModes(docSettings.documentLanguage).find((opt) => opt.code === leaveMixedConfirm?.priceMode)?.label ?? ''}” ทั้งใบ?`}

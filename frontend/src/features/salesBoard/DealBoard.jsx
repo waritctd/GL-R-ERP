@@ -65,8 +65,8 @@ function DealCard({ deal, showCode, showOwner }) {
         className="min-w-0 break-words text-sm font-bold text-text no-underline after:absolute after:inset-0 after:rounded-md after:content-[''] hover:underline focus-visible:underline focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-primary"
       >
         {deal.title || deal.customerName}
-        {deal.orderCount > 1 ? <span className="font-normal text-text-muted">{` · ${deal.orderCount} ออเดอร์`}</span> : null}
       </Link>
+      {deal.orderCount > 1 ? <span className="w-fit rounded-full bg-surface-subtle px-2 text-xs font-bold text-text-secondary">{`${deal.orderCount} ออเดอร์`}</span> : null}
       {buyer ? (
         <span className="flex min-w-0 items-baseline text-xs text-text-muted">
           <span className="min-w-0 truncate" title={buyer}>{buyer}</span>

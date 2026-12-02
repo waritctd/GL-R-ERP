@@ -7,10 +7,11 @@ export function DealOverviewTab({ timeline, projectOrders = null, info, parties 
   // On a phone (M05) the right column dissolves and `order` puts the timeline after the facts and the contact buttons.
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:items-start">
+      {/* Desktop (drawing DealOverview): the orders table spans both columns. */}
+      <div className="min-w-0 empty:hidden mobile:order-1 lg:col-span-2">{projectOrders}</div>
       <div className="min-w-0 mobile:order-5">{timeline}</div>
       <div className="flex min-w-0 flex-col gap-4 mobile:contents">
         {banner ? <div className="min-w-0 mobile:order-0">{banner}</div> : null}
-        <div className="min-w-0 empty:hidden mobile:order-1">{projectOrders}</div>
         <div className="min-w-0 mobile:order-2">{info}</div>
         <div className="min-w-0 empty:hidden mobile:order-3">{parties}</div>
         {contact ? (
@@ -31,12 +32,13 @@ export function DealQuoteTab({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
+      {/* Desktop (drawing DealQuotes): สั่งเพิ่ม heads the list; on a phone it stays under the orders. */}
+      {addOn ? <div className="flex justify-end mobile:order-1 mobile:block">{addOn}</div> : null}
       {orderQuotations}
-      {addOn}
       {quotations}
-      {latestItems}
-      {items}
-      {pricingRequests}
+      <div className="empty:hidden mobile:order-2">{latestItems}</div>
+      <div className="empty:hidden mobile:order-2">{items}</div>
+      <div className="empty:hidden mobile:order-2">{pricingRequests}</div>
     </div>
   );
 }

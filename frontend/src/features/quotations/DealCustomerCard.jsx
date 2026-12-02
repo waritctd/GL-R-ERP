@@ -5,6 +5,7 @@ import { api } from '../../api/index.js';
 import { Button } from '../../components/common/Button.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
+import { PHONE_RADIO_ROW, PhoneRadioMark } from '../../components/common/phone.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
@@ -57,6 +58,7 @@ export function QuotationRecipientField({ value, onChange, error, idPrefix = 'qu
   const checkedIndex = QUOTATION_RECIPIENT_OPTIONS.findIndex((o) => o.code === value);
   const focusIndex = enabledIndexes.includes(checkedIndex) ? checkedIndex : enabledIndexes[0];
   const optionRefs = useRef([]);
+  const phone = useIsMobile();
 
   function choose(index) {
     const option = QUOTATION_RECIPIENT_OPTIONS[index];
@@ -87,7 +89,7 @@ export function QuotationRecipientField({ value, onChange, error, idPrefix = 'qu
         id={groupId}
         role="radiogroup"
         aria-label="ผู้รับใบเสนอราคา"
-        className={desk ? DESK_PICK : 'flex flex-wrap gap-2'}
+        className={desk ? DESK_PICK : phone ? 'grid gap-2' : 'flex flex-wrap gap-2'}
       >
         {QUOTATION_RECIPIENT_OPTIONS.map((option, index) => (
           <button
@@ -100,10 +102,11 @@ export function QuotationRecipientField({ value, onChange, error, idPrefix = 'qu
             disabled={Boolean(reasons[index])}
             title={reasons[index] ?? undefined}
             tabIndex={index === focusIndex ? 0 : -1}
-            className={cn(PILL_BASE, value === option.code ? PILL_ON : PILL_OFF, reasons[index] && 'cursor-not-allowed opacity-50')}
+            className={cn(PILL_BASE, value === option.code ? PILL_ON : PILL_OFF, phone && PHONE_RADIO_ROW, reasons[index] && 'cursor-not-allowed opacity-50')}
             onClick={() => choose(index)}
             onKeyDown={(event) => handleKeyDown(event, index)}
           >
+            {phone ? <PhoneRadioMark on={value === option.code} /> : null}
             {option.label}
           </button>
         ))}

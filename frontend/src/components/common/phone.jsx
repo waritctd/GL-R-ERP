@@ -98,6 +98,17 @@ export function PhoneCallout({ tone = 'info', icon, children, className }) {
   );
 }
 
+/** `.opt` look for an existing radio/toggle button that keeps its own roles and handlers: add the class, then the mark. */
+export const PHONE_RADIO_ROW = 'flex min-h-14 w-full items-center gap-3 border-[1.5px] border-solid px-3.5 text-left text-lg';
+
+export function PhoneRadioMark({ on }) {
+  return (
+    <span aria-hidden="true" className={cn('grid size-6 flex-none place-items-center rounded-full border-2 border-solid text-surface', on ? 'border-primary bg-primary' : 'border-border-muted bg-surface')}>
+      {on ? <Icon name="check" size={14} /> : null}
+    </span>
+  );
+}
+
 /** `.opt`: a radio card (one of several choices). Put the cards in a `role="radiogroup"` wrapper. */
 export function PhoneOption({ selected, onSelect, title, hint, disabled }) {
   return (

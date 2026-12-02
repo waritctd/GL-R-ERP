@@ -26,7 +26,7 @@ import {
 import { ThaiDateController, ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { Modal } from '../../components/common/Modal.jsx';
-import { PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCallout, PhoneCard, PhoneChips, PhoneKv, PhonePill, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCallout, PhoneCard, PhoneChips, PhoneKv, PhoneOption, PhonePill, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
 import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 import { cn } from '../../utils/cn.js';
 import {
@@ -676,7 +676,7 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
       htmlFor="ot-work-date"
       error={errors.workDate?.message}
       // Desktop states the window here and moves the backdated note to the reason field.
-      hint={isDesktop ? OT_WINDOW_MESSAGE : isBackdated ? BACKDATED_HINT : undefined}
+      hint={isDesktop ? OT_WINDOW_MESSAGE : isMobile ? [OT_WINDOW_MESSAGE, isBackdated ? BACKDATED_HINT : null].filter(Boolean).join(' · ') : isBackdated ? BACKDATED_HINT : undefined}
       required
     >
       <ThaiDateController
@@ -749,7 +749,7 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
       label="วันที่สิ้นสุด"
       htmlFor="ot-end-date"
       error={errors.endDate?.message}
-      hint={isDesktop ? 'วันเดียวกันหรือวันถัดไป' : undefined}
+      hint={isDesktop ? 'วันเดียวกันหรือวันถัดไป' : isMobile ? 'เป็นวันที่ทำ OT หรือวันถัดไปเท่านั้น' : undefined}
       required
     >
       <ThaiDateController
@@ -1000,16 +1000,17 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
     );
   }
 
+  // A ผู้จัดการ's own request, or an employee whose rows say so, has no manager stage (server decides).
+  // The route is the server's call and is only known from this employee's rows; without one, name no stage.
+  const targetRows = requests.filter((request) => Number(request.employeeId) === Number(selectedEmployeeId || user.employeeId));
+  const noManagerStage = (isFilingForSelf && user.manager) || targetRows.some((request) => request.hasManagerApprover === false);
+  const managerStage = !noManagerStage && targetRows.some((request) => request.hasManagerApprover === true);
+  const routeNote = noManagerStage
+    ? 'ส่งให้ CEO อนุมัติ'
+    : managerStage ? 'ส่งให้ผู้จัดการอนุมัติ แล้วต่อให้ CEO' : 'ส่งให้ผู้อนุมัติตามสายอนุมัติ';
+
   // Board DK05. Everything below desktop is the second return.
   if (isDesktop) {
-    // A ผู้จัดการ's own request, or an employee whose rows say so, has no manager stage (server decides).
-    // The route is the server's call and is only known from this employee's rows; without one, name no stage.
-    const targetRows = requests.filter((request) => Number(request.employeeId) === Number(selectedEmployeeId || user.employeeId));
-    const noManagerStage = (isFilingForSelf && user.manager) || targetRows.some((request) => request.hasManagerApprover === false);
-    const managerStage = !noManagerStage && targetRows.some((request) => request.hasManagerApprover === true);
-    const routeNote = noManagerStage
-      ? 'ส่งให้ CEO อนุมัติ'
-      : managerStage ? 'ส่งให้ผู้จัดการอนุมัติ แล้วต่อให้ CEO' : 'ส่งให้ผู้อนุมัติตามสายอนุมัติ';
     const payable = `${Math.floor(totals.payableMinutes / 60)}:${String(totals.payableMinutes % 60).padStart(2, '0')}`;
     const ownOnly = !canSubmitForTeam && !hasMultipleEmployeeOptions;
     return (
@@ -1245,24 +1246,27 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
                 </FormField>
               )}
               {workDateField}
-              <div aria-live="polite" aria-busy={dayTypeVerdictQuery.isFetching}>{verdictBadge}</div>
-              <FormField label="ประเภท OT" htmlFor="ot-day-type" error={errors.dayType?.message} required>
-                <select
-                  id="ot-day-type"
-                  {...register('dayType')}
-                  value={selectedDayType ?? ''}
-                  onChange={(event) => chooseDayType(event.target.value)}
-                  aria-invalid={Boolean(errors.dayType)}
-                >
-                  <option value="WORKDAY">วันทำงานปกติ · 1.5x</option>
-                  <option value="HOLIDAY">วันหยุด/วันหยุดนักขัตฤกษ์ · 3x</option>
-                </select>
-              </FormField>
+              <div aria-live="polite" aria-busy={dayTypeVerdictQuery.isFetching}>
+                {verdictResolved && !verdictIsNonWorkday ? (
+                  <PhoneCallout tone="ok" icon="check"><b className="block">วันทำงานปกติ · 1.5x</b>ระบบเสนออัตราจากปฏิทินของวันที่เลือก</PhoneCallout>
+                ) : verdictBadge}
+              </div>
+              <div className="grid gap-2">
+                <span id="ot-day-type-label" className="text-sm font-bold text-text-secondary">ประเภท OT</span>
+                <div role="radiogroup" aria-labelledby="ot-day-type-label" className="grid gap-2">
+                  <PhoneOption title="วันทำงานปกติ · 1.5x" selected={selectedDayType === 'WORKDAY'} onSelect={() => chooseDayType('WORKDAY')} />
+                  <PhoneOption title="วันหยุด/วันหยุดนักขัตฤกษ์ · 3x" selected={selectedDayType === 'HOLIDAY'} onSelect={() => chooseDayType('HOLIDAY')} />
+                </div>
+                {errors.dayType ? <p role="alert" className="m-0 text-sm text-danger">{errors.dayType.message}</p> : null}
+              </div>
               {dayTypeMismatch ? mismatchNote : null}
-              {startTimeField}
+              <div className="grid grid-cols-2 items-start gap-3">
+                {startTimeField}
+                {endTimeField}
+              </div>
               {endDateField}
-              {endTimeField}
               {reasonField}
+              <p className="m-0 text-sm text-text-muted">คำขอจะ{routeNote}{managerStage || noManagerStage ? ' ตามขั้นที่ระบบกำหนด' : ''}</p>
             </SafeForm>
           </Modal>
         ) : null}

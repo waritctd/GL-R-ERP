@@ -219,6 +219,9 @@ export function QuotationItemRow({
   // preview and the re-preview), so the row does not patch itself.
   mixedPriceModes = false,
   onChangePriceMode = null,
+  // Phone add/edit sheet (M23): the same fields in the board's order, results listed under the search box.
+  // 'new' also drops the row header (number, move, duplicate, remove): the sheet's ยกเลิก discards the row.
+  sheet = null,
 }) {
   // V232: a line reusing an approved item keeps its approved price; the server enforces it too.
   const priceLocked = priceLockedProp || item.sourceQuotationItemId != null;
@@ -396,6 +399,8 @@ export function QuotationItemRow({
       ...(effectiveSqmPerBox > 0 && item.roundToFullBox === false ? { roundToFullBox: true } : {}),
     });
     onCatalogPicked?.(cat);
+    // The sheet keeps the results listed, ticking the picked one, so a near miss is one tap to fix.
+    if (sheet) return;
     setCatalogResults([]);
     setCatalogOpen(false);
   }
@@ -433,8 +438,17 @@ export function QuotationItemRow({
           ? { tone: 'text-warning', icon: 'pencil', text: 'แก้ไขเอง' }
           : null;
 
+  const brandField = (
+    <FormField label={brandLabel} htmlFor={`brand-${index}`}>
+      <input id={`brand-${index}`} disabled={readOnly} value={item.brand ?? ''} onChange={(e) => patch({ brand: e.target.value })} />
+    </FormField>
+  );
+  // A full-width cell on the sheet's two-column grid; invisible (`contents`) everywhere else.
+  const wide = sheet ? 'col-span-2' : 'contents';
+
   return (
-    <li className="grid gap-3 rounded-md border border-border bg-surface p-3.5">
+    <li className={sheet ? 'grid gap-3' : 'grid gap-3 rounded-md border border-border bg-surface p-3.5'}>
+      {sheet === 'new' ? null : (
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-subtle text-2xs font-extrabold text-text-muted">
           {index + 1}
@@ -508,6 +522,7 @@ export function QuotationItemRow({
           </div>
         ) : null}
       </div>
+      )}
 
       {/* "ใช้ล่าสุด": the rep's own last catalog picks, one click each. Same pickCatalog path as the
           typeahead, so a chip and a search result fill the same fields; the chips are per-browser
@@ -516,16 +531,18 @@ export function QuotationItemRow({
           more likely a misclick than an intent. */}
       {!readOnly && !hideCatalogSearch && recentPicks.length > 0 && !item.model ? (
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted">ใช้ล่าสุด</span>
+          <span className={sheet ? 'basis-full text-sm font-bold text-text-secondary' : 'text-2xs font-extrabold uppercase tracking-wide text-text-muted'}>ใช้ล่าสุด</span>
           {recentPicks.map((cat) => (
             <button
               key={cat.priceId ?? `${cat.productCode}-${cat.collection}`}
               type="button"
               title={`${cat.factoryName ?? cat.factory ?? '-'} · ${cat.color ?? '-'} · ${sizeTextFromCatalog(cat) || '-'}`}
-              className="inline-flex min-h-7 max-w-[16rem] items-center gap-1 truncate rounded-full border border-border bg-surface-subtle px-2.5 text-2xs font-bold text-text-muted hover:border-primary hover:text-primary"
+              className={sheet
+                ? 'inline-flex min-h-11 max-w-full cursor-pointer items-center truncate rounded-pill border-[1.5px] border-solid border-border-input bg-surface px-3.5 font-[inherit] text-phone-md font-semibold text-text-secondary'
+                : 'inline-flex min-h-7 max-w-[16rem] items-center gap-1 truncate rounded-full border border-border bg-surface-subtle px-2.5 text-2xs font-bold text-text-muted hover:border-primary hover:text-primary'}
               onClick={() => pickCatalog(cat)}
             >
-              <Icon name="clock" size={11} />
+              {sheet ? null : <Icon name="clock" size={11} />}
               <span className="truncate">{cat.collection ?? cat.productName ?? cat.productCode}</span>
             </button>
           ))}
@@ -534,7 +551,7 @@ export function QuotationItemRow({
 
       <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1">
         <div className="relative col-span-full">
-          <FormField label="รุ่น / ค้นหาแคตตาล็อก" htmlFor={`model-${index}`} required error={errors.model}>
+          <FormField label="รุ่น / ค้นหาแคตตาล็อก" htmlFor={`model-${index}`} required error={errors.model} phoneMarks={sheet != null}>
             <input
               id={`model-${index}`}
               disabled={readOnly}
@@ -542,7 +559,8 @@ export function QuotationItemRow({
               autoComplete="off"
               onChange={(e) => onCatalogQuery(e.target.value)}
               onFocus={() => setCatalogOpen(catalogResults.length > 0)}
-              onBlur={() => setTimeout(() => setCatalogOpen(false), 150)}
+              onBlur={sheet ? undefined : () => setTimeout(() => setCatalogOpen(false), 150)}
+              placeholder={sheet ? 'พิมพ์ชื่อรุ่นหรือรหัสสินค้า' : undefined}
             />
           </FormField>
           {catalogOpen && !hideCatalogSearch && catalogResults.length > 0 ? (
@@ -553,25 +571,43 @@ export function QuotationItemRow({
               id={`catalog-typeahead-${index}`}
               role="listbox"
               aria-label="ผลการค้นหาแคตตาล็อก"
-              className="absolute z-10 mt-1 max-h-64 w-full list-none overflow-auto rounded-md border border-border bg-surface pl-0 shadow-[var(--shadow-lg-heavy)]"
+              className={sheet
+                ? 'm-0 mt-2 max-h-64 w-full list-none overflow-auto rounded-md border border-solid border-border bg-surface pl-0'
+                : 'absolute z-10 mt-1 max-h-64 w-full list-none overflow-auto rounded-md border border-border bg-surface pl-0 shadow-[var(--shadow-lg-heavy)]'}
             >
-              {catalogResults.map((cat) => (
-                <li key={cat.priceId ?? `${cat.productCode}-${cat.collection}`} role="presentation">
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={false}
-                    className="block w-full border-0 bg-transparent px-3 py-2 text-left text-xs text-text hover:bg-surface-hover"
-                    onMouseDown={(e) => { e.preventDefault(); pickCatalog(cat); }}
-                  >
-                    <strong>{cat.collection ?? cat.productName ?? cat.productCode}</strong>
-                    <span className="block text-2xs text-text-muted">
-                      {(cat.factoryName ?? cat.factory ?? '-')} · {cat.color ?? '-'} · {sizeTextFromCatalog(cat) || '-'}
-                      {cat.price != null ? ` · ${formatMoney(cat.price)}` : ''}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {catalogResults.map((cat) => {
+                const picked = sheet != null && cat.priceId != null && cat.priceId === item.catalogPriceId;
+                const name = cat.collection ?? cat.productName ?? cat.productCode;
+                const size = sizeTextFromCatalog(cat);
+                const factory = cat.factoryName ?? cat.factory ?? '-';
+                const price = cat.price != null ? ` · ${formatMoney(cat.price)}` : '';
+                return (
+                  <li key={cat.priceId ?? `${cat.productCode}-${cat.collection}`} role="presentation">
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={picked}
+                      className={sheet
+                        ? `flex min-h-14 w-full cursor-pointer items-center gap-2 border-0 border-t border-solid border-border-subtle px-4 py-2.5 text-left font-[inherit] text-text ${picked ? 'bg-primary-bg' : 'bg-transparent'}`
+                        : 'block w-full border-0 bg-transparent px-3 py-2 text-left text-xs text-text hover:bg-surface-hover'}
+                      onMouseDown={(e) => { e.preventDefault(); pickCatalog(cat); }}
+                      // Keyboard / assistive-tech activation (detail 0); a pointer already picked on mousedown.
+                      onClick={sheet ? (e) => { if (e.detail === 0) pickCatalog(cat); } : undefined}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <strong className={sheet ? 'block text-lg' : undefined}>{sheet && size ? `${name} ${size} ซม.` : name}</strong>
+                        <span className={`block text-text-muted ${sheet ? 'text-sm' : 'text-2xs'}`}>
+                          {sheet
+                            ? [factory, cat.surface ? `ผิว${cat.surface}` : null, cat.color, cat.productCode].filter(Boolean).join(' · ')
+                            : `${factory} · ${cat.color ?? '-'} · ${size || '-'}`}
+                          {price}
+                        </span>
+                      </span>
+                      {picked ? <Icon name="check" size={18} className="shrink-0 text-primary" /> : null}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           ) : null}
         </div>
@@ -584,14 +620,12 @@ export function QuotationItemRow({
       {item.catalogPriceId ? (
         <p role="status" className="m-0 flex items-center gap-1 text-2xs font-bold text-info">
           <Icon name="badgeCheck" size={12} />
-          จาก catalog{item.productCode ? ` · ${item.productCode}` : ''}
+          จาก catalog{item.productCode ? ` · ${item.productCode}` : ''}{sheet ? ' · แก้ไขข้อมูลด้านล่างได้' : ''}
         </p>
       ) : null}
 
-      <div className="grid grid-cols-4 gap-3 mobile:grid-cols-1">
-        <FormField label={brandLabel} htmlFor={`brand-${index}`}>
-          <input id={`brand-${index}`} disabled={readOnly} value={item.brand ?? ''} onChange={(e) => patch({ brand: e.target.value })} />
-        </FormField>
+      <div className={sheet ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-4 gap-3 mobile:grid-cols-1'}>
+        {sheet ? null : brandField}
         <FormField label="สี" htmlFor={`color-${index}`} required error={errors.color}>
           <input id={`color-${index}`} disabled={readOnly} value={item.color ?? ''} onChange={(e) => patch({ color: e.target.value })} />
         </FormField>
@@ -733,9 +767,12 @@ export function QuotationItemRow({
             onChange={(e) => patch({ piecesPerBox: e.target.value === '' ? null : Number(e.target.value) })}
           />
         </FormField>
-        <FormField label="รหัสสินค้า" htmlFor={`code-${index}`}>
-          <input id={`code-${index}`} disabled={readOnly} value={item.productCode ?? ''} onChange={(e) => patch({ productCode: e.target.value })} />
-        </FormField>
+        <div className={wide}>
+          <FormField label="รหัสสินค้า" htmlFor={`code-${index}`}>
+            <input id={`code-${index}`} disabled={readOnly} value={item.productCode ?? ''} onChange={(e) => patch({ productCode: e.target.value })} />
+          </FormField>
+        </div>
+        {sheet ? <div className={wide}>{brandField}</div> : null}
       </div>
 
       <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1">
@@ -891,7 +928,12 @@ export function QuotationItemRow({
           layout-containment and stacking boundary, and the <li> holds the catalogue dropdown, which
           must stay free to overlap the row beneath it. Nothing in here pops out. */}
       <div className="@container">
-        <div className="grid grid-cols-2 gap-3 @min-[45rem]:grid-cols-4 mobile:grid-cols-1">
+        <div className={sheet ? 'grid grid-cols-2 items-start gap-3' : 'grid grid-cols-2 gap-3 @min-[45rem]:grid-cols-4 mobile:grid-cols-1'}>
+          {sheet && !hidePricing && !mixedPriceModes ? (
+            <p className="col-span-2 m-0 text-sm font-bold text-text-secondary">
+              วิธีคิดราคา <span className="font-normal text-text-muted">{availablePriceModes(documentLanguage).find((opt) => opt.code === priceMode)?.label}</span>
+            </p>
+          ) : null}
           {/* Mixed price modes: the row's own "วิธีคิดราคา", first in the price row so it reads as
               what the boxes after it depend on. A <select>, not three buttons: it repeats on every
               row, must fit one grid cell at every width, and is native on a phone. Same three labels
@@ -1114,17 +1156,19 @@ export function QuotationItemRow({
               )}
             </div>
           ) : null}
-          <FormField
-            label="ประเทศต้นทาง"
-            htmlFor={`origin-${index}`}
-            required={requireOriginCountry}
-            error={errors.originCountry}
-          >
-            <select id={`origin-${index}`} disabled={readOnly} value={item.originCountry ?? ''} onChange={(e) => onOriginChange(e.target.value)}>
-              <option value="">-</option>
-              {ORIGIN_COUNTRY_OPTIONS.map((opt) => <option key={opt.code} value={opt.code}>{opt.label}</option>)}
-            </select>
-          </FormField>
+          <div className={wide}>
+            <FormField
+              label="ประเทศต้นทาง"
+              htmlFor={`origin-${index}`}
+              required={requireOriginCountry}
+              error={errors.originCountry}
+            >
+              <select id={`origin-${index}`} disabled={readOnly} value={item.originCountry ?? ''} onChange={(e) => onOriginChange(e.target.value)}>
+                <option value="">-</option>
+                {ORIGIN_COUNTRY_OPTIONS.map((opt) => <option key={opt.code} value={opt.code}>{opt.label}</option>)}
+              </select>
+            </FormField>
+          </div>
           {/* "อื่นๆ" (ORIGIN_COUNTRY_OPTIONS' sentinel code, with no default lead time) reveals a typed
               name, required on the PCR form (validateQuotationItem's requireOriginCountry). This box
               must render ONLY when requireOriginCountry is on: sales.quotation_item has no
@@ -1154,7 +1198,7 @@ export function QuotationItemRow({
               (QuotationEditorPage.jsx's touchedRowIds, set on load for an existing draft or on first
               edit for a new row), like every other field's error here. */}
           {showStockOption ? (
-            <label className="flex items-center gap-2 text-sm font-bold text-text-secondary">
+            <label className={`flex items-center gap-2 text-sm font-bold text-text-secondary ${sheet ? 'col-span-2 min-h-11' : ''}`}>
               <input
                 type="checkbox" disabled={readOnly} checked={item.stockSource === 'IN_THAILAND'}
                 onChange={(e) => patch(e.target.checked
@@ -1165,6 +1209,7 @@ export function QuotationItemRow({
             </label>
           ) : null}
           {hideLeadTime || (showStockOption && item.stockSource === 'IN_THAILAND') ? null : (
+          <div className={wide}>
           <FormField label="ระยะเวลานำเข้า (วัน)" htmlFor={`lead-${index}`} error={errors.leadTimeMinDays}>
             <div className="flex flex-wrap items-center gap-1.5">
               <input
@@ -1191,6 +1236,7 @@ export function QuotationItemRow({
               />
             </div>
           </FormField>
+          </div>
           )}
         </div>
       </div>
