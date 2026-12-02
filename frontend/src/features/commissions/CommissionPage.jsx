@@ -12,7 +12,7 @@ import { FormGrid, formGridSpan2, Panel } from '../../components/common/Layout.j
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { InvoiceFromDealForm } from './InvoiceFromDealForm.jsx';
 import { emptyInvoiceForm, prepareInvoiceAttachment, toCreateFromDealPayload } from './invoiceFromDeal.js';
@@ -147,6 +147,7 @@ export function CommissionPage({ user, showToast }) {
   const payrollOnly = ROLE_PERMISSIONS.canViewPayrollCommissions.includes(user.role); // hr
   const isSales = user.role === 'sales';
   const isDesktop = useIsDesktop();
+  const isMobile = useIsMobile();
   const repDesktop = isSales && isDesktop; // the rep's own desktop layout; every other view is unchanged
   const loadRequestId = useRef(0);
   const viewParam = searchParams.get('view');
@@ -659,7 +660,7 @@ export function CommissionPage({ user, showToast }) {
             <Icon name="chevronRight" size={16} />
           </Button>
         </DeskHead>
-      ) : <PageHeader title="ค่าคอมมิชชัน" subtitle={canReview ? 'อนุมัติค่าคอมของฝ่ายขายสำหรับรอบจ่ายเงินเดือน' : 'ตรวจสอบ อนุมัติ และติดตามค่าคอมมิชชันของฝ่ายขาย'} />}
+      ) : isMobile && canReview ? null : <PageHeader title="ค่าคอมมิชชัน" subtitle={canReview ? 'อนุมัติค่าคอมของฝ่ายขายสำหรับรอบจ่ายเงินเดือน' : 'ตรวจสอบ อนุมัติ และติดตามค่าคอมมิชชันของฝ่ายขาย'} />}
 
       {monthScoped && !repDesktop ? (
         <div className="grid gap-2 border-b border-border pb-4">
@@ -1052,10 +1053,12 @@ function ManualCommissionForm({ form, onChange, repOptions, onSubmit, onCancel, 
  * requires a reason, and the recomputed actualReceived/commissionableBase previews live as the reviewer types
  * — the final commission itself is never hand-entered. */
 function ManagerReviewEditPanel({ record, draft, onChange, preview, saving, onSave, onCancel }) {
+  // Board H49 names the fields in Thai on a phone; the wider layouts keep their labels.
+  const phone = useIsMobile();
   const fields = [
-    ['grossAmount', 'Gross Amount'],
-    ['bankFees', 'Bank Fees'],
-    ['suspenseVat', 'Suspense VAT'],
+    ['grossAmount', phone ? 'ยอดรับจริง (รวม VAT)' : 'Gross Amount'],
+    ['bankFees', phone ? 'ค่าธรรมเนียมธนาคาร' : 'Bank Fees'],
+    ['suspenseVat', phone ? 'ภาษีพัก (Suspense VAT)' : 'Suspense VAT'],
     ['transportFee', 'ค่าขนส่ง'],
     ['cutFee', 'ค่าตัด'],
     ['shortfall', 'รับเงินขาด'],
