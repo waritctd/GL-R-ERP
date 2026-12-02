@@ -59,9 +59,9 @@ export function RoundQueuePhone({ rounds, canOpenDeal, advanceButton }) {
         <PhoneCard data-testid="round-card" data-round-id={r.id}>
           <div className={PHONE_PAD}>
             <div className="flex items-start justify-between gap-3">
+              <p className="m-0 min-w-0 flex-1 text-sm text-text-muted">{line || 'ยังไม่ระบุกำหนด'}</p>
               <PhonePill tone={PILL_TONE[stepTone(r.importStep)]}>{stepPillText(r.importStep)}</PhonePill>
             </div>
-            {line ? <p className="m-0 text-sm text-text-muted">{line}</p> : null}
           </div>
           {rows.map((row) => {
             const to = row.ticketId != null && canOpenDeal ? `/import/deals/${row.ticketId}` : null;
@@ -71,7 +71,7 @@ export function RoundQueuePhone({ rounds, canOpenDeal, advanceButton }) {
                   <b className="text-lg">{row.who}</b>
                   <small className="text-sm text-text-muted"><code className="font-mono">{row.docNumber}</code> · {row.lotText}</small>
                 </span>
-                <b className="flex-none text-right text-phone-md tabular-nums">{row.qtyText}</b>
+                <b className="max-w-[45%] flex-none text-right text-phone-md tabular-nums">{row.qtyText}</b>
               </>
             );
             return to
