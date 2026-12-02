@@ -7,10 +7,11 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../../api/index.js';
 import { Button } from '../../../components/common/Button.jsx';
+import { cn } from '../../../utils/cn.js';
+import { PhoneRow, PhoneSection } from '../../../components/common/phone.jsx';
 import { Modal } from '../../../components/common/Modal.jsx';
 import { dealStageLabel } from '../../../utils/format.js';
 
-const ROW = 'flex min-h-14 w-full flex-col items-start gap-0.5 rounded-md border border-border bg-surface px-3 py-2 text-left hover:bg-surface-hover';
 
 /** "PR-2026-0013-1" for a root order, the child's own code for an add-on order; "ออเดอร์ n" from its tail. */
 export function orderOf(ticket) {
@@ -65,18 +66,22 @@ export function DealPickSheet({ onClose, onCreateNew }) {
         {listQuery.isLoading ? <p className="m-0 text-sm text-text-muted" role="status">กำลังโหลด…</p> : null}
         {listQuery.isError ? <p className="m-0 text-sm text-danger" role="alert">โหลดรายการงานไม่สำเร็จ</p> : null}
         {!listQuery.isLoading && !listQuery.isError ? (
-          <p className="m-0 text-sm font-bold text-text-secondary">งานที่ตรง {rows.length} ออเดอร์</p>
+          <PhoneSection title="งานที่ตรง" meta={`${rows.length} ออเดอร์`}>
+            <ul className={cn('m-0 list-none p-0', rows.length && 'overflow-hidden rounded-md border border-solid border-border bg-surface')} data-testid="deal-pick-list">
+              {rows.map(({ t, displayCode, orderNo }) => (
+                <li key={t.id} className="border-0 border-t border-solid border-border-subtle first:border-t-0">
+                  <PhoneRow
+                    title={t.customerName ?? '-'}
+                    lines={[<span key="code" className="tabular-nums">{displayCode} · ออเดอร์ {orderNo}</span>, dealStageLabel(t.salesStage, t.entryChannel).label]}
+                    chevron
+                    data-testid={`pick-deal-${t.id}`}
+                    onClick={() => navigate(`/tickets/${t.id}?tab=ship&request=open`)}
+                  />
+                </li>
+              ))}
+            </ul>
+          </PhoneSection>
         ) : null}
-        <ul className="m-0 flex list-none flex-col gap-2 p-0" data-testid="deal-pick-list">
-          {rows.map(({ t, displayCode, orderNo }) => (
-            <li key={t.id}>
-              <button type="button" className={ROW} data-testid={`pick-deal-${t.id}`} onClick={() => navigate(`/tickets/${t.id}?tab=ship&request=open`)}>
-                <b className="text-[0.9375rem]">{t.customerName ?? '-'} <span className="tabular-nums">{displayCode}</span> · ออเดอร์ {orderNo}</b>
-                <small className="text-xs text-text-muted">{dealStageLabel(t.salesStage, t.entryChannel).label}</small>
-              </button>
-            </li>
-          ))}
-        </ul>
         {matched > rows.length ? <p className="m-0 text-xs text-text-muted" data-testid="pick-more">พิมพ์เพื่อค้นหาเพิ่ม (แสดง {rows.length} จาก {matched} ออเดอร์)</p> : null}
       </div>
     </Modal>
