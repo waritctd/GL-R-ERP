@@ -127,7 +127,6 @@ export function ResetPasswordDialog({ employee, onConfirm, onClose }) {
           </div>
           <PhoneCallout tone="warn" icon="triangleAlert">รหัสผ่านเดิมจะใช้ไม่ได้ทันที</PhoneCallout>
           <p className="m-0 text-sm leading-normal text-text-muted">ระบบจะแสดงรหัสผ่านใหม่เพียงครั้งเดียว กรุณาเตรียมส่งให้พนักงานทันที พนักงานต้องตั้งรหัสผ่านใหม่ก่อนใช้งานต่อ</p>
-          <p className="m-0 text-sm leading-normal text-text-muted">หลังตั้งแล้ว ระบบแสดงรหัสใหม่พร้อมปุ่มคัดลอก และปุ่มเสร็จสิ้น</p>
           {error ? <p className="m-0 text-danger" role="alert">{error}</p> : null}
         </div>
       ) : (
