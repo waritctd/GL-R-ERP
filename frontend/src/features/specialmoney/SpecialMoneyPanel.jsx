@@ -18,7 +18,7 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import {
   pendingApproverText, specialMoneyStatusLabel as statusInfo, SPECIAL_MONEY_STATUSES,
 } from '../../utils/format.js';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import {
   DeskListHead, StatusTag, deskButton, deskForm, deskLink, deskMore, deskPanelHead,
@@ -29,6 +29,9 @@ import { EntitlementPanel } from './EntitlementPanel.jsx';
 import { RuleCard } from './RuleCard.jsx';
 import { THAI_PROVINCES, isExcludedProvince } from './thaiProvinces.js';
 import { TypePicker } from './TypePicker.jsx';
+import { PhoneEvidencePicker, PhoneTypeSelect } from './SpecialMoneyPhone.jsx';
+import { PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCallout, PhoneCard, PhonePill, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 import {
   AID_TYPES,
   TYPE_GROUPS,
@@ -206,6 +209,7 @@ function splitViolations(message) {
 export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead }) {
   const queryClient = useQueryClient();
   const isDesktop = useIsDesktop();
+  const isPhone = useIsMobile();
   const [confirmState, setConfirmState] = useState(null);
   const [statusFilter, setStatusFilter] = useState('');
   const [historyPeriod, setHistoryPeriod] = useState('THIS_YEAR');
@@ -659,7 +663,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
         )}
       </Panel>
     ) : null;
-  const formFields = (
+  const typeField = (
     <>
       <div className={formGridSpan2}>
         {/* TypePicker replaces the flat 12-option <select> (plan §"Type grouping"). The hidden input keeps
@@ -687,7 +691,10 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
           <p id="smr-type-error" className="m-0 mt-1.5 text-xs font-bold text-danger" role="alert">{requestTypeError}</p>
         ) : null}
       </div>
-
+    </>
+  );
+  const ruleField = (
+    <>
       {requestType ? (
         <div className={formGridSpan2}>
           <RuleCard requestType={requestType} typeMeta={selectedTypeMeta} className="border-t border-border pt-3" />
@@ -699,7 +706,10 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
           ) : null}
         </div>
       ) : null}
-
+    </>
+  );
+  const detailFields = (
+    <>
       {['TRAVEL_PER_DIEM', 'TRAVEL_LODGING'].includes(requestType) ? (
         <>
           <FormField label="วันที่เริ่มเดินทาง" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
@@ -831,7 +841,10 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
           </FormField>
         </>
       ) : null}
-
+    </>
+  );
+  const estimateField = (
+    <>
       {requestType ? (
         <div className={formGridSpan2}>
           {/* The tax chip lives in RuleCard's "ภาษี" row now (rendered just above, once per type) -- it used to also
@@ -848,13 +861,19 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
           ))}
         </div>
       ) : null}
-
+    </>
+  );
+  const reasonField = (
+    <>
       <div className={formGridSpan2}>
         <FormField label="เหตุผล / รายละเอียด" htmlFor="smr-reason" error={errors.reason?.message} required>
           <textarea id="smr-reason" rows={3} {...register('reason')} required />
         </FormField>
       </div>
-
+    </>
+  );
+  const evidenceField = (
+    <>
       {requestType ? (
         <div className={formGridSpan2}>
           <FormField
@@ -876,7 +895,10 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
           </FormField>
         </div>
       ) : null}
-
+    </>
+  );
+  const noticeFields = (
+    <>
       {/* Submit errors arrive as ONE 400 string with every violation joined by "; " -- split into a real list instead
        * of one run-on sentence (plan §"Backend contract"). */}
       {submitViolations.length > 0 ? (
@@ -929,6 +951,17 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
           </div>
         </div>
       ) : null}
+    </>
+  );
+  const formFields = (
+    <>
+      {typeField}
+      {ruleField}
+      {detailFields}
+      {estimateField}
+      {reasonField}
+      {evidenceField}
+      {noticeFields}
     </>
   );
   const periodOptions = Object.entries(HISTORY_PERIODS).map(([value, label]) => (
@@ -1135,6 +1168,149 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
         </div>
         {dialogs}
       </>
+    );
+  }
+
+  if (isPhone) {
+    const pillTone = (status) => PILL_TONE[status.tone] || 'neutral';
+    const evidenceNeeded = selectedTypeMeta?.evidenceRequired !== false;
+    return (
+      <PhoneStack>
+        {ceoQueue}
+        <PhoneCallout tone="info" icon="calendar">
+          ตัดรอบเงินเดือนวันที่ 25 · เหลืออีก <b>{cutoff.daysRemaining}</b> วัน — คำขอที่อนุมัติหลังวันที่ 25
+          จะจ่ายในงวดถัดไป (จ่ายในงวด {formatThaiMonthYear(cutoff.targetMonth)})
+        </PhoneCallout>
+        <a
+          href={POLICY_PDF_HREF}
+          target="_blank"
+          rel="noopener noreferrer"
+          download={POLICY_PDF_DOWNLOAD_NAME}
+          className="flex min-h-12 w-full items-center justify-center gap-2 rounded-md border-[1.5px] border-solid border-border-input bg-surface font-bold text-icon-muted no-underline"
+        >
+          <Icon name="fileText" size={18} />
+          ระเบียบสวัสดิการ (PDF)
+        </a>
+
+        <PhoneSection title={`โควตาคงเหลือปี ${currentBuddhistYear()}`}>
+          <PhoneCard className={PHONE_PAD}>
+            <EntitlementPanel phone usage={usage} typeOptions={typeOptions} year={currentBuddhistYear()} loading={usageQuery.isLoading} />
+          </PhoneCard>
+        </PhoneSection>
+
+        <SafeForm id="smr-form" className="grid min-w-0 gap-4" onSubmit={handleSubmit(submitSpecialMoney)} noValidate>
+          <PhoneSection title="ยื่นคำขอเงินสวัสดิการ">
+            <PhoneCard className={PHONE_PAD}>
+              <FormField label="พนักงาน" htmlFor="smr-employee-display">
+                <input id="smr-employee-display" value={currentEmployee?.nameTh || user.name || '-'} disabled />
+              </FormField>
+              <input type="hidden" {...register('requestType')} />
+              <div className="grid gap-[7px]">
+                <span id="smr-type-label" className="text-sm font-bold text-text">
+                  ประเภทคำขอ <span className="font-normal text-text-muted">เลือกจากกลุ่ม</span>
+                  <span className="field-required text-danger ml-0.5" aria-hidden="true"> *</span>
+                </span>
+                <PhoneTypeSelect
+                  groups={groupedTypeOptions}
+                  value={requestType}
+                  labelledBy="smr-type-label"
+                  onSelect={(value) => setValue('requestType', value, { shouldValidate: true, shouldDirty: true })}
+                />
+                <span className="text-sm text-text-muted">กลุ่ม: {groupedTypeOptions.filter((group) => group.items.length > 0).map((group) => group.label).join(' · ')}</span>
+                {requestTypeError ? <p className="m-0 text-xs font-bold text-danger" role="alert">{requestTypeError}</p> : null}
+              </div>
+            </PhoneCard>
+          </PhoneSection>
+
+          {requestType ? <RuleCard phone requestType={requestType} typeMeta={selectedTypeMeta} /> : null}
+          {uniformAlreadyClaimedThisYear ? (
+            <PhoneCallout tone="warn" icon="triangleAlert">เบิกชุดฟอร์มประจำปีนี้ไปแล้ว — ปีนี้เบิกซ้ำไม่ได้</PhoneCallout>
+          ) : null}
+
+          {requestType ? (
+            <PhoneSection title="รายละเอียดคำขอ">
+              <PhoneCard className={PHONE_PAD}>
+                {detailFields}
+                <PhoneCallout tone={estimate.warnings.length ? 'warn' : 'ok'}>
+                  <b className="text-xl tabular-nums" data-testid="smr-computed-amount">{formatMoney(finalAmount)}</b>
+                  {estimate.working ? <><br />{estimate.working}</> : null}
+                  <br />จ่ายในงวด {formatThaiMonthYear(cutoff.targetMonth)}
+                  {estimate.warnings.map((warning) => <span key={warning} className="mt-1 block font-bold" role="alert">{warning}</span>)}
+                </PhoneCallout>
+                {reasonField}
+              </PhoneCard>
+            </PhoneSection>
+          ) : null}
+
+          {requestType ? (
+            <PhoneSection title="หลักฐานประกอบ" meta={evidenceNeeded ? 'จำเป็น' : 'ไม่บังคับ'}>
+              <PhoneCard className={PHONE_PAD}>
+                <p className="m-0 text-sm text-text-muted">
+                  {evidenceLabel(requestType)} — ไฟล์ PDF, JPG หรือ PNG
+                  {evidenceNeeded ? ' คำขอประเภทที่ต้องมีหลักฐานจะอนุมัติไม่ได้จนกว่าจะแนบเอกสาร' : ''}
+                </p>
+                <PhoneEvidencePicker key={evidenceFieldKey} file={evidenceFile} onFile={setEvidenceFile} />
+              </PhoneCard>
+            </PhoneSection>
+          ) : null}
+          {noticeFields}
+        </SafeForm>
+
+        <PhoneSection
+          title="คำขอเงินสวัสดิการของฉัน"
+          meta={(
+            <select value={historyPeriod} onChange={(event) => setHistoryPeriod(event.target.value)} aria-label="กรองตามช่วงเวลา" className="w-auto min-h-9 text-sm">
+              {periodOptions}
+            </select>
+          )}
+        >
+          <PhoneCard>
+            {loading ? <PhoneRow title="กำลังโหลดคำขอ" /> : requests.length === 0 ? <PhoneRow title="ยังไม่มีคำขอเงินสวัสดิการ" lines={['ยื่นคำขอใหม่ด้านบน']} /> : requests.map((request) => {
+              const status = statusInfo(request.status);
+              const typeMeta = typeOptions.find((item) => item.requestType === request.requestType);
+              const attachable = canAttach(request);
+              const isRejected = request.status === 'REJECTED';
+              const isPending = request.status === 'SUBMITTED' || request.status === 'MANAGER_APPROVED';
+              const approver = isPending && request.pendingApproverName ? pendingApproverText(request.pendingApproverRole, request.pendingApproverName) : null;
+              const showFiles = isRejected || attachable || Number(request.attachmentCount || 0) > 0;
+              return (
+                <div key={request.id} className="border-0 border-t border-solid border-border-subtle first:border-t-0">
+                  <PhoneRow
+                    align="start"
+                    className="border-t-0"
+                    title={typeMeta?.thaiLabel || request.requestType}
+                    lines={[
+                      `${formatMoney(request.approvedAmount ?? request.requestedAmount)} · ${request.payrollMonth ? `งวด ${formatThaiMonthYear(new Date(`${request.payrollMonth}T00:00:00`))}` : 'ยังไม่กำหนดงวด'}`,
+                      `${formatDate(request.eventDate)}${Number(request.employeeId) !== Number(user.employeeId) ? ` · ${request.employeeName || request.employeeCode}` : ''}`,
+                      approver,
+                      typeMeta?.evidenceRequired && request.status === 'SUBMITTED' && !request.attachmentCount
+                        ? <span key="ev" className="text-warning-dark">ยังไม่ได้แนบเอกสาร — อนุมัติไม่ได้</span> : null,
+                      canCancel(request) ? (
+                        <Button key="cancel" type="button" variant="secondary" size="sm" className="mt-1.5 self-start" disabled={saving} onClick={() => cancel(request.id)}>ยกเลิกคำขอ</Button>
+                      ) : null,
+                    ]}
+                    trailing={<PhonePill tone={pillTone(status)}>{status.label}</PhonePill>}
+                  />
+                  {showFiles ? (
+                    <div className="grid gap-2.5 px-4 pb-3.5">
+                      {isRejected && request.reviewerNote ? (
+                        <PhoneCallout tone="warn" icon="triangleAlert"><b>เหตุผลที่ CEO ปฏิเสธ</b><br />{request.reviewerNote}</PhoneCallout>
+                      ) : null}
+                      {isRejected ? <RuleCard phone requestType={request.requestType} typeMeta={typeMeta} /> : null}
+                      <AttachmentList requestId={request.id} canUpload={!isRejected && attachable} showToast={showToast} />
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </PhoneCard>
+        </PhoneSection>
+
+        <PhoneActionBar>
+          <Button type="submit" form="smr-form" variant="primary" className={PHONE_BTN} disabled={saving || !requestType || blockingWarning}>ส่งคำขอ</Button>
+        </PhoneActionBar>
+        {dialogs}
+      </PhoneStack>
     );
   }
 

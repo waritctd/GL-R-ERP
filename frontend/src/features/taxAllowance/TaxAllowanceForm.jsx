@@ -10,8 +10,13 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { FormGrid } from '../../components/common/Layout.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { formatMoney } from '../../utils/format.js';
+import { PhoneRadioGroup } from './TaxAllowancePhone.jsx';
+import { Modal } from '../../components/common/Modal.jsx';
+import { PHONE_BTN, PHONE_PAD, PhoneCard, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 import {
   AUTO_GRANTED_ROWS,
+  UNCATEGORIZED_EVIDENCE_KEY,
   LAW_SOURCES,
   LOR_YOR_01_ADDRESS_KEYS,
   LOR_YOR_01_SECTIONS,
@@ -130,13 +135,16 @@ export function TaxAllowanceForm({
   showToast,
   /** The three-column desktop arrangement, see TaxAllowanceDesk.jsx. */
   desktop = false,
+  /** The phone layout, board M99. */
+  phone = false,
 }) {
+  const [openSection, setOpenSection] = useState(null);
   /** Bumped when a submit or PDF is refused, so the desktop can focus the field once it has unfolded. */
   const [focusRequest, setFocusRequest] = useState(0);
   const schema = useMemo(() => lorYor01Schema(), []);
   /** `mode: 'onTouched'` — validate a field the first time it is left, then on every change. The per-field error
    * wiring already existed (`FormField error=…`); only the trigger was missing. */
-  const { register, handleSubmit, reset, control, trigger, formState: { errors, isDirty } } = useForm({
+  const { register, handleSubmit, reset, control, trigger, setValue, formState: { errors, isDirty } } = useForm({
     resolver: zodResolver(schema),
     mode: 'onTouched',
     defaultValues,
@@ -195,8 +203,8 @@ export function TaxAllowanceForm({
     );
   };
 
-  const identityFields = (
-    <div className="grid gap-4">
+  const identityTopFields = (
+    <>
       <FormGrid>
         <FormField label="เลขประจำตัวผู้เสียภาษีอากร" htmlFor="ta-taxpayer-id"
           hint="13 หลัก" error={errors.lorYor01?.taxpayerId?.message}>
@@ -210,6 +218,10 @@ export function TaxAllowanceForm({
           <input id="ta-last-name" type="text" disabled={readOnly} {...register('lorYor01.lastNameTh')} />
         </FormField>
       </FormGrid>
+    </>
+  );
+  const addressFields = (
+    <>
       <p className="m-0 text-2xs font-extrabold uppercase tracking-wide text-text-muted">ที่อยู่</p>
       <FormGrid>
         {LOR_YOR_01_ADDRESS_KEYS.map((key) => (
@@ -224,6 +236,12 @@ export function TaxAllowanceForm({
       <p className="m-0 text-xs text-text-muted">
         ข้อมูลนี้กรอกให้อัตโนมัติจากทะเบียนพนักงาน แก้ไขได้ และจะบันทึกกลับเข้าทะเบียนก็ต่อเมื่อฝ่ายบุคคลอนุมัติแล้วเท่านั้น
       </p>
+    </>
+  );
+  const identityFields = (
+    <div className="grid gap-4">
+      {identityTopFields}
+      {addressFields}
     </div>
   );
 
@@ -457,6 +475,151 @@ export function TaxAllowanceForm({
       </Button>
     </div>
   ));
+
+  if (phone) {
+    const valueAt = (path) => path.split('.').reduce((node, key) => node?.[key], watchedValues);
+    const choose = (name) => (value) => setValue(name, value, { shouldDirty: true, shouldValidate: true });
+    const phoneStatusFields = (
+      <div className="grid gap-4">
+        <PhoneRadioGroup legend="ข้อ 1 · สถานภาพ" columns={2} options={MARITAL_STATE_OPTIONS} value={valueAt('lorYor01.maritalState')} onChange={choose('lorYor01.maritalState')} />
+        <PhoneRadioGroup legend="ข้อ 1 · สถานภาพการสมรส" options={SPOUSAL_STATUS_OPTIONS} value={valueAt('lorYor01.spousalStatus')} onChange={choose('lorYor01.spousalStatus')} />
+        <PhoneRadioGroup legend="ข้อ 2 · สถานะการมีเงินได้ของคู่สมรส" columns={2} options={[{ value: 'true', label: 'มีเงินได้' }, { value: 'false', label: 'ไม่มีเงินได้' }]} value={valueAt('lorYor01.spouseHasIncome')} onChange={choose('lorYor01.spouseHasIncome')} />
+        <p className="m-0 text-sm text-text-muted">แบบ ล.ย.01 ถามเฉพาะสถานภาพ ไม่มีช่องจำนวนเงินค่าลดหย่อนคู่สมรส</p>
+      </div>
+    );
+    const evidenceFor = (section) => (evidenceMode && section.fields.length > 0 ? (
+      <TaxAllowanceEvidencePanel
+        mode={evidenceMode}
+        declarationId={evidenceDeclarationId}
+        sectionKey={section.key}
+        showUncategorized={false}
+        staged={stagedEvidenceBySection?.[section.key] ?? []}
+        onStageFile={onStageEvidence ? (file) => onStageEvidence(section.key, file) : undefined}
+        onUnstageFile={onUnstageEvidence ? (tempId) => onUnstageEvidence(section.key, tempId) : undefined}
+        showToast={showToast}
+        title={`หลักฐานแสดงสิทธิ — ข้อ ${section.no}`}
+      />
+    ) : null);
+    const heading = (section) => (section.no ? `ข้อ ${section.no} · ${section.title}` : section.title);
+    const stateText = (section) => {
+      if (section.fields.length === 0) return section.no === '13' ? 'หักให้อัตโนมัติ' : 'ไม่ต้องกรอก';
+      const total = sectionDeclaredTotal(section, watchedValues);
+      if (total > 0) return formatMoney(total);
+      return sectionHasValue(section, watchedValues) ? 'กรอกแล้ว' : 'ไม่ได้ประกาศ';
+    };
+    const inline = LOR_YOR_01_SECTIONS.filter((section) => ['identity', 'status', 'item3'].includes(section.key));
+    const drill = LOR_YOR_01_SECTIONS.filter((section) => !['identity', 'status', 'item3'].includes(section.key));
+    const sheetSection = LOR_YOR_01_SECTIONS.find((section) => section.key === openSection);
+    const declaredSections = LOR_YOR_01_SECTIONS.filter((section) => section.no && sectionDeclaredTotal(section, watchedValues) > 0);
+    return (
+      <>
+        <SafeForm id={formId} noValidate onSubmit={handleSubmit(submit)} canSubmit={canSubmit} className="grid min-w-0 gap-4">
+          {inline.map((section) => (
+            <PhoneSection key={section.key} title={section.key === 'status' ? 'ข้อ 1–2 · สถานภาพ' : heading(section)} meta={section.key === 'item3' ? stateText(section) : null}>
+              <PhoneCard className={PHONE_PAD}>
+                {section.kind === 'status' ? phoneStatusFields : section.kind === 'identity' ? identityTopFields : sectionBody(section)}
+                {section.kind === 'identity' ? (
+                  <PhoneRow className="min-h-12 px-0" onClick={() => setOpenSection('address')} title="ที่อยู่" lines={['กรอกให้อัตโนมัติจากทะเบียนพนักงาน แก้ไขได้']} chevron />
+                ) : null}
+                {evidenceFor(section)}
+              </PhoneCard>
+            </PhoneSection>
+          ))}
+          <PhoneSection title="ข้อ 4–15" meta="แตะเพื่อกรอกแต่ละข้อ">
+            <PhoneCard>
+              {drill.map((section) => (
+                <PhoneRow key={section.key} className="min-h-12" onClick={() => setOpenSection(section.key)} title={heading(section)} trailing={<small className="flex-none text-sm text-text-muted">{stateText(section)}</small>} chevron />
+              ))}
+            </PhoneCard>
+          </PhoneSection>
+          <PhoneSection title="รวมค่าลดหย่อนที่ประกาศ">
+            <PhoneCard className={PHONE_PAD}>
+              <div className="flex justify-between gap-3 text-phone-md">
+                <span className="text-text-muted">{declaredSections.length ? declaredSections.map((section) => `ข้อ ${section.no}`).join(' และ ') : 'ยังไม่ได้ประกาศ'}</span>
+                <b className="tabular-nums">{declaredTotal}</b>
+              </div>
+            </PhoneCard>
+          </PhoneSection>
+          <PhoneSection title="เอกสารอ้างอิง"><PhoneCard className={PHONE_PAD}>{declarationFields}</PhoneCard></PhoneSection>
+          {evidenceMode ? (
+            // The general bucket: files that belong to no single ข้อ. Same panel and same upload as every ข้อ, with a null section.
+            <PhoneSection title="หลักฐานแสดงสิทธิ (สำเนา)">
+              <PhoneCard className={PHONE_PAD}>
+                <TaxAllowanceEvidencePanel
+                  mode={evidenceMode}
+                  declarationId={evidenceDeclarationId}
+                  sectionKey={null}
+                  showUncategorized
+                  staged={stagedEvidenceBySection?.[UNCATEGORIZED_EVIDENCE_KEY] ?? []}
+                  onStageFile={onStageEvidence ? (file) => onStageEvidence(null, file) : undefined}
+                  onUnstageFile={onUnstageEvidence ? (tempId) => onUnstageEvidence(null, tempId) : undefined}
+                  showToast={showToast}
+                  title="ไฟล์ที่ไม่ผูกกับข้อใด"
+                />
+              </PhoneCard>
+            </PhoneSection>
+          ) : null}
+          <PhoneSection title="ตรวจทาน ลงนาม และยื่น" meta={signedFormAttached ? 'แนบแบบที่ลงนามแล้ว' : 'ยังไม่ได้แนบ'}>
+            <PhoneCard className={PHONE_PAD}>
+              <ol className="m-0 grid list-decimal gap-1.5 pl-5 text-phone-md">
+                <li>สร้างไฟล์ PDF แบบ ล.ย.01 จากข้อมูลที่กรอกไว้</li>
+                <li>พิมพ์ออกมาและลงลายมือชื่อในช่อง “ลงชื่อ...ผู้มีเงินได้”</li>
+                <li>สแกนหรือถ่ายรูปแบบที่ลงนามแล้ว และแนบกลับที่ด้านล่าง</li>
+                <li>กด “{submitLabel}” เพื่อส่งให้ฝ่ายบุคคลตรวจสอบ</li>
+              </ol>
+              <Button type="button" variant="secondary" className={PHONE_BTN} loading={generatingPdf} disabled={generatingPdf} onClick={generatePdf}>
+                <Icon name="fileText" size={18} />
+                สร้างไฟล์ PDF แบบ ล.ย.01
+              </Button>
+              {evidenceMode ? (
+                <TaxAllowanceEvidencePanel
+                  mode={evidenceMode}
+                  declarationId={evidenceDeclarationId}
+                  sectionKey="signed_form"
+                  showUncategorized={false}
+                  staged={stagedEvidenceBySection?.signed_form ?? []}
+                  onStageFile={onStageEvidence ? (file) => onStageEvidence('signed_form', file) : undefined}
+                  onUnstageFile={onUnstageEvidence ? (tempId) => onUnstageEvidence('signed_form', tempId) : undefined}
+                  showToast={showToast}
+                  title="แบบ ล.ย.01 ที่ลงนามแล้ว (บังคับ)"
+                  emptyLabel="ต้องแนบแบบที่ลงนามแล้วก่อนจึงจะยื่นได้"
+                />
+              ) : null}
+            </PhoneCard>
+          </PhoneSection>
+          {autoGranted}
+          {lawReferences}
+        </SafeForm>
+        {openSection === 'address' ? (
+          <Modal
+            title="ที่อยู่"
+            onClose={() => setOpenSection(null)}
+            closeLabel="ปิด"
+            footer={<Button type="button" variant="primary" onClick={() => setOpenSection(null)}>เสร็จสิ้น</Button>}
+          >
+            {addressFields}
+          </Modal>
+        ) : null}
+        {sheetSection ? (
+          <Modal
+            title={heading(sheetSection)}
+            onClose={() => setOpenSection(null)}
+            closeLabel="ปิด"
+            footer={<Button type="button" variant="primary" onClick={() => setOpenSection(null)}>เสร็จสิ้น</Button>}
+          >
+            <div className="grid gap-4">
+              {sectionBody(sheetSection)}
+              {evidenceFor(sheetSection)}
+            </div>
+          </Modal>
+        ) : null}
+        <PhoneActionBar>
+          {submitBlockedReason ? <p className="m-0 text-center text-sm text-text-muted">{submitBlockedReason}</p> : null}
+          <Button type="submit" form={formId} variant="primary" className={PHONE_BTN} loading={submitting} disabled={submitting || !canSubmit}>{submitLabel}</Button>
+        </PhoneActionBar>
+      </>
+    );
+  }
 
   if (desktop) {
     return (

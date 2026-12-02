@@ -10,7 +10,11 @@ import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { DeskHead, DeskTag } from '../../components/common/desk.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
+import { PHONE_PAD, PhoneCard, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { TaxAllowanceEvidencePanel } from './TaxAllowanceEvidencePanel.jsx';
+import { TaxAllowanceSummaryPhone } from './TaxAllowancePhone.jsx';
 import { TaxAllowanceForm } from './TaxAllowanceForm.jsx';
 import { buildAllowanceSubmitBody, defaultAllowanceValues, SIGNED_FORM_EVIDENCE_KEY, UNCATEGORIZED_EVIDENCE_KEY } from './taxAllowanceSchema.js';
 import { selectCurrentDeclaration, selectResumableDeclaration, taxAllowanceStatusInfo } from './taxAllowanceStatus.js';
@@ -57,6 +61,7 @@ const STATUS_EXPLANATIONS = {
 export function TaxAllowancePage({ user, showToast }) {
   const queryClient = useQueryClient();
   const isDesktop = useIsDesktop();
+  const isPhone = useIsMobile();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const currentYear = new Date().getFullYear();
@@ -68,7 +73,7 @@ export function TaxAllowancePage({ user, showToast }) {
   );
 
   // Desktop follows the boards and shows Buddhist era years; the stored and requested year stays CE.
-  const shownYear = (year) => (isDesktop ? year + 543 : year);
+  const shownYear = (year) => (isDesktop || isPhone ? year + 543 : year);
 
   // `year`/`view` live in the URL (same `updateParams` idiom as TaxAllowanceReviewPage.jsx's
   // register): shareable, survives a reload, and gives HUB/SECTION/REVIEW a real address.
@@ -506,51 +511,10 @@ export function TaxAllowancePage({ user, showToast }) {
   // The revision's way out is the header "ยกเลิก" on desktop.
   const regionAction = isDesktop && editing ? null : statusAction;
 
-  return (
-    <PageStack className={isDesktop ? 'text-md leading-[1.45]' : undefined}>
-      {isDesktop ? deskHeader : <PageHeader
-        title="ค่าลดหย่อนภาษี (แบบ ล.ย.01)"
-        subtitle="แจ้งรายการเพื่อการหักลดหย่อนภาษี พร้อมแนบสำเนาหลักฐานแสดงสิทธิ"
-        actions={(
-          <FormField label="ปีภาษี" htmlFor="tax-allowance-year">
-            {yearSelect}
-          </FormField>
-        )}
-      />}
-
-      {unfiled ? null : (
-      <div className="grid gap-2 rounded-md border border-border bg-surface-subtle p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge tone={statusInfo.tone}>{statusInfo.label}</StatusBadge>
-            {statusExplanation ? <span className="text-sm text-text-muted">{statusExplanation}</span> : null}
-          </div>
-          {regionAction ? (
-            <Button
-              type="button"
-              variant={regionAction.variant}
-              className="mobile:w-full"
-              onClick={regionAction.onClick}
-            >
-              {regionAction.label}
-            </Button>
-          ) : null}
-        </div>
-        {/* The rejection reason folds into this same region as an extra line: one status region,
-            not a status region plus a second panel that only sometimes appears. */}
-        {statusInfo.key === 'REJECTED' && statusInfo.note ? (
-          <p className="m-0 text-sm font-bold text-danger">เหตุผลที่ปฏิเสธ: {statusInfo.note}</p>
-        ) : null}
-      </div>
-      )}
-
-      {/* No `title` here: it would repeat the PageHeader above, and TaxAllowanceForm's own
-          HUB/SECTION/REVIEW heading would repeat it a third time. The Panel stays: the form
-          still earns a bordered card. */}
-      {/* Desktop's columns are their own cards, so the outer one drops away by CSS only (never remount the form). */}
-      <Panel className="desktop:border-0 desktop:bg-transparent desktop:p-0">
+  const taxForm = (
         <TaxAllowanceForm
           desktop={isDesktop}
+          phone={isPhone}
           caps={caps}
           defaultValues={defaultValues}
           readOnly={!editing}
@@ -574,8 +538,9 @@ export function TaxAllowancePage({ user, showToast }) {
           onUnstageEvidence={unstageEvidence}
           showToast={showToast}
         />
-      </Panel>
-
+  );
+  const dialogs = (
+    <>
       {/* Filing is the one action on this page that HR has to undo for you, so it asks first. The
           copy states the two consequences plainly rather than asking "are you sure": the
           declaration goes to HR, and the form locks until it is withdrawn. */}
@@ -640,6 +605,97 @@ export function TaxAllowancePage({ user, showToast }) {
         onConfirm={confirmYearChange}
         onCancel={() => setPendingYearChange(null)}
       />
+    </>
+  );
+
+  if (isPhone) {
+    const showSummary = !editing && !declarationsQuery.isLoading;
+    return (
+      <PhoneStack>
+        {editing ? (
+          <>
+            <PhoneHeader
+              title="ยื่นแบบแจ้ง ล.ย.01"
+              back={{ label: 'หน้าหลัก' }}
+              action={<Button type="button" variant="text" className="min-h-11 px-3 text-lg" onClick={cancelDesktop}>ยกเลิก</Button>}
+            />
+            {taxForm}
+          </>
+        ) : null}
+        {showSummary ? (
+          <TaxAllowanceSummaryPhone
+            statusInfo={statusInfo}
+            statusExplanation={statusExplanation}
+            taxYearLabel={`ปีภาษี ${shownYear(taxYear)}`}
+            yearSelect={yearSelect}
+            current={current}
+            values={defaultValues}
+            statusAction={statusAction}
+            onDownload={current?.declarationId ? () => downloadFiledFormMutation.mutate(current.declarationId) : undefined}
+            downloading={downloadFiledFormMutation.isPending}
+            onStartEdit={statusAction && statusAction.variant !== 'danger' ? statusAction.onClick : undefined}
+            startEditLabel={statusAction?.label}
+            evidence={evidenceMode === 'direct' ? (
+              <PhoneSection title="หลักฐานแสดงสิทธิ">
+                <PhoneCard className={PHONE_PAD}>
+                  <TaxAllowanceEvidencePanel mode="direct" declarationId={current?.declarationId ?? null} sectionKey={null} showUncategorized showToast={showToast} />
+                </PhoneCard>
+              </PhoneSection>
+            ) : null}
+          />
+        ) : null}
+        {dialogs}
+      </PhoneStack>
+    );
+  }
+
+  return (
+    <PageStack className={isDesktop ? 'text-md leading-[1.45]' : undefined}>
+      {isDesktop ? deskHeader : <PageHeader
+        title="ค่าลดหย่อนภาษี (แบบ ล.ย.01)"
+        subtitle="แจ้งรายการเพื่อการหักลดหย่อนภาษี พร้อมแนบสำเนาหลักฐานแสดงสิทธิ"
+        actions={(
+          <FormField label="ปีภาษี" htmlFor="tax-allowance-year">
+            {yearSelect}
+          </FormField>
+        )}
+      />}
+
+      {unfiled ? null : (
+      <div className="grid gap-2 rounded-md border border-border bg-surface-subtle p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone={statusInfo.tone}>{statusInfo.label}</StatusBadge>
+            {statusExplanation ? <span className="text-sm text-text-muted">{statusExplanation}</span> : null}
+          </div>
+          {regionAction ? (
+            <Button
+              type="button"
+              variant={regionAction.variant}
+              className="mobile:w-full"
+              onClick={regionAction.onClick}
+            >
+              {regionAction.label}
+            </Button>
+          ) : null}
+        </div>
+        {/* The rejection reason folds into this same region as an extra line: one status region,
+            not a status region plus a second panel that only sometimes appears. */}
+        {statusInfo.key === 'REJECTED' && statusInfo.note ? (
+          <p className="m-0 text-sm font-bold text-danger">เหตุผลที่ปฏิเสธ: {statusInfo.note}</p>
+        ) : null}
+      </div>
+      )}
+
+      {/* No `title` here: it would repeat the PageHeader above, and TaxAllowanceForm's own
+          HUB/SECTION/REVIEW heading would repeat it a third time. The Panel stays: the form
+          still earns a bordered card. */}
+      {/* Desktop's columns are their own cards, so the outer one drops away by CSS only (never remount the form). */}
+      <Panel className="desktop:border-0 desktop:bg-transparent desktop:p-0">
+        {taxForm}
+      </Panel>
+
+      {dialogs}
     </PageStack>
   );
 }

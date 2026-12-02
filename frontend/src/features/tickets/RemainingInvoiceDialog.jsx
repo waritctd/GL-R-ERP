@@ -11,6 +11,7 @@ import { FormField } from '../../components/common/FormField.jsx';
 import { AddresseeSection, KEEP_NAMES } from '../deposits/AddresseePicker.jsx';
 import { DocumentPreparerSelect } from '../deposits/DocumentPreparerSelect.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { downloadBlob } from '../../utils/download.js';
@@ -72,7 +73,7 @@ function ChoiceOption({ icon, title, hint, onClick, disabled, testId }) {
 function Section({ title, children }) {
   return (
     <section className="flex flex-col gap-3">
-      <h3 className="m-0 min-w-0 border-b border-border-subtle pb-2 text-lg break-words">{title}</h3>
+      <h3 className="m-0 min-w-0 border-b border-border-subtle pb-2 text-lg break-words mobile:border-0 mobile:px-1 mobile:pb-0 mobile:text-sm mobile:font-bold mobile:text-text-secondary">{title}</h3>
       {children}
     </section>
   );
@@ -121,6 +122,24 @@ function StoredItems({ items }) {
 
 /** The deposit notice page's totals block: right-aligned figures, the payable row emphasised. */
 function TotalsBlock({ rows, payable }) {
+  const phone = useIsMobile();
+  if (phone) {
+    // M59: the figures are one card of label / value rows, money right-aligned, the payable row ruled off and larger.
+    return (
+      <div className="flex flex-col gap-2 rounded-md border border-border bg-surface px-4 py-3.5" data-testid="remaining-invoice-preview">
+        {rows.map((r) => (
+          <div key={r.label} className={`flex justify-between gap-3 text-base ${r.bold ? 'font-bold text-text' : 'text-text-muted'}`}>
+            <span>{r.label}</span>
+            <b className="font-bold tabular-nums text-text">{r.value}</b>
+          </div>
+        ))}
+        <div className="flex justify-between gap-3 border-t border-border-subtle pt-2.5 text-lg font-bold text-text">
+          <span>{payable.label}</span>
+          <b className="tabular-nums">{payable.value}</b>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col items-end gap-1" data-testid="remaining-invoice-preview">
       {rows.map((r) => (
@@ -141,8 +160,22 @@ function TotalsBlock({ rows, payable }) {
  * deduction is the notice's deposit (pre-VAT). With no deduction on the row
  * the equation is left out rather than completed with a zero the server did not send.
  */
-function RemainingSummaryLine({ net, itemsTotal, deposit }) {
+function RemainingSummaryLine({ net, itemsTotal, deposit, payable }) {
+  const phone = useIsMobile();
   const hasDeduction = deposit !== null && deposit !== undefined;
+  if (phone && payable != null) {
+    // M59 draws the payable amount first, in a green banner, with what it is made of.
+    return (
+      <div data-testid="remaining-invoice-summary" className="flex items-start gap-2.5 rounded-md border border-success-border bg-success-bg px-3.5 py-3 text-base text-text">
+        <Icon name="check" size={18} className="mt-0.5 flex-none text-success-dark" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          ยอดชำระ <b className="tabular-nums">{formatMoney(payable)}</b>
+          {` · ยอดสินค้า ${formatMoney(itemsTotal)}`}
+          {hasDeduction ? ` หักมัดจำ ${formatMoney(deposit)}` : null}
+        </span>
+      </div>
+    );
+  }
   return (
     <DialogSummary testId="remaining-invoice-summary">
       {`ส่วนที่เหลือ ${formatMoney(net)} (ก่อน VAT)`}
@@ -160,7 +193,8 @@ function RemainingSummaryLine({ net, itemsTotal, deposit }) {
  */
 function DialogFooterRow({ children }) {
   return (
-    <div className="flex items-center justify-between gap-2 border-t border-border pt-3 mobile:flex-col-reverse mobile:items-stretch [&>button]:mobile:w-full" data-testid="remaining-invoice-footer">
+    // On a phone the row sticks to the bottom of the sheet's scrolling body, as M59's บันทึกร่าง bar does.
+    <div className="flex items-center justify-between gap-2 border-t border-border pt-3 mobile:sticky mobile:bottom-[calc(var(--spacing)*-4)] mobile:z-10 mobile:-mx-4 mobile:-mb-4 mobile:flex-col-reverse mobile:items-stretch mobile:bg-surface mobile:px-4 mobile:pb-7 [&>button]:mobile:w-full" data-testid="remaining-invoice-footer">
       {children}
     </div>
   );
@@ -577,7 +611,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     <div className="flex flex-col gap-4" data-testid="remaining-invoice-draft-editor">
       {/* The draft's own stored figures, as the preview box below already shows them; the issue confirm still
           re-reads the server's fresh preview before anything is issued. */}
-      <RemainingSummaryLine net={draft.netAmount} itemsTotal={draft.itemsTotal} deposit={draft.depositDeduction} />
+      <RemainingSummaryLine net={draft.netAmount} itemsTotal={draft.itemsTotal} deposit={draft.depositDeduction} payable={draft.grandTotal} />
       <Section title="ลูกค้า">
         <AddresseeSection idPrefix="remaining-invoice" showToast={showToast}
           addressee={{
@@ -799,7 +833,7 @@ function CreateForm({ ticketId, onCreated, initialQuotationId = null }) {
         <>
           {/* A blocked preview is a document the server will not issue, so it gets no headline figures. */}
           {!blockingReason ? (
-            <RemainingSummaryLine net={options.netAmount} itemsTotal={options.itemsTotal} deposit={options.depositAmount} />
+            <RemainingSummaryLine net={options.netAmount} itemsTotal={options.itemsTotal} deposit={options.depositAmount} payable={options.totalPayable} />
           ) : null}
 
           {blockingReason ? (

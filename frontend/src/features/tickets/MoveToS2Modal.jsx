@@ -54,7 +54,7 @@ export function MoveToS2Modal({ deal, needsFollowUp = false, needsActivity = fal
               value={nextFollowUpAt}
               min={bangkokTodayIso()}
               onChange={(event) => setNextFollowUpAt(event.target.value)}
-              wrapperClassName="w-44"
+              wrapperClassName="w-44 mobile:w-full"
             />
           </div>
         ) : null}

@@ -171,7 +171,7 @@ function AddPartyModal({ ticketId, onClose, showToast }) {
     >
       <div className="grid gap-4">
         <div className="relative">
-          <FormField label="ผู้รับเหมา" htmlFor="add-party-customer" required>
+          <FormField label="ผู้รับเหมา" htmlFor="add-party-customer" required phoneMarks>
             {customer ? (
               <div className="flex items-center gap-2 rounded-md border border-border-muted bg-surface-muted px-2.5 py-1.5 text-sm">
                 <strong className="flex-1">{customer.name}</strong>
@@ -207,7 +207,7 @@ function AddPartyModal({ ticketId, onClose, showToast }) {
             </ul>
           ) : null}
         </div>
-        <FormField label="ผู้ติดต่อ" htmlFor="add-party-contact" hint={customer ? undefined : 'เลือกผู้รับเหมาก่อน'}>
+        <FormField label="ผู้ติดต่อ" htmlFor="add-party-contact" optional phoneMarks hint={customer ? undefined : 'เลือกผู้รับเหมาก่อน'}>
           <select id="add-party-contact" value={contactId} disabled={!customer} onChange={(e) => setContactId(e.target.value)}>
             <option value="">ไม่ระบุ</option>
             {contacts.map((c) => (
@@ -215,6 +215,7 @@ function AddPartyModal({ ticketId, onClose, showToast }) {
             ))}
           </select>
         </FormField>
+        <p className="m-0 hidden text-md text-text-muted mobile:block">ถ้าผู้รับเหมารายนี้อยู่ในงานแล้ว ระบบจะแจ้งไว้ตรงนี้</p>
         {error ? <p role="alert" className="m-0 text-sm font-bold text-danger">{error}</p> : null}
       </div>
     </Modal>

@@ -37,6 +37,7 @@ export function ReasonModal({
         <PickChips
           label={ariaLabel}
           tone="danger"
+          rowsOnPhone
           value={reason}
           onChange={setReason}
           options={reasons.map((r) => ({ value: r.code, label: r.label, code: r.tag }))}
