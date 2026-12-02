@@ -426,7 +426,8 @@ export function DealDocumentList({ kind, user, onGoToQuotations }) {
   // account and ceo never receive drafts, so a ฉบับร่าง chip would only ever read 0.
   const seesDrafts = user?.role !== 'account' && user?.role !== 'ceo';
   const isAccount = user?.role === 'account';
-  const showMoneyChips = kind === 'deposit' && user?.role !== 'sales';
+  // Money chips follow the money: everyone but a plain rep; a canManageAllSalesDocuments holder works every deal (#89).
+  const showMoneyChips = kind === 'deposit' && (user?.role !== 'sales' || user?.canManageAllSalesDocuments === true);
   const chips = STATUS_CHIPS.filter((chip) => (chip.key !== 'DRAFT' || seesDrafts)
     && (!chip.depositOnly || showMoneyChips)
     // account's board (Q12) starts at ออกแล้ว: with no drafts, ทั้งหมด would read the same
