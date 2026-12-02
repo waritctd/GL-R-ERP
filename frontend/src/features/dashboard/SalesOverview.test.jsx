@@ -10,6 +10,9 @@ import { expectFigure } from '../../test/fixtures/dashboardMoney.js';
 
 globalThis.React = React;
 
+const phone = vi.hoisted(() => ({ on: false }));
+vi.mock('../../hooks/useIsMobile.js', () => ({ useIsMobile: () => phone.on }));
+
 // Spec 0003 slice 3: the rep landing is งานวันนี้. The worklist is still nextSalesAction / sortWorklist; this file pins
 // which group each action reads under and the labels, plus the new report block and the right-hand column.
 
@@ -149,7 +152,17 @@ function setUp(over = {}) {
 }
 
 describe('SalesOverview', () => {
-  beforeEach(() => setUp());
+  beforeEach(() => { phone.on = false; setUp(); });
+
+  it('draws the TD2 phone home: the same grouped rows, the report measures and the sticky actions', async () => {
+    phone.on = true;
+    renderOverview();
+    await screen.findByTestId('today-row-deal-601');
+    expect(screen.getByRole('tab', { name: 'งานวันนี้' })).toBeTruthy();
+    expect(screen.getByText('กำหนดรับเงินของงานที่สั่งซื้อ')).toBeTruthy();
+    expect(screen.getByTestId('log-visit-sticky')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'บันทึกการโทร' })).toBeTruthy();
+  });
 
   it('leads with this month\'s commission estimate and base, straight from the server summary', async () => {
     setUp({ summary: { ...defaultCommissionSummary, commissionableBase: 100000, totalCommission: 250 } });

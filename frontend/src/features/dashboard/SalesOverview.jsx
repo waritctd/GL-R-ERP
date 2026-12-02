@@ -8,12 +8,10 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
-import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { addDaysIso, bangkokMonthStartIso, formatMoney } from '../../utils/format.js';
 import { MyWork } from '../salesBoard/MyWork.jsx';
-import { weekEndDay } from '../salesBoard/cashFormat.js';
 import { bangkokNowHm, carryOverRange, dayLineLabel, weekStartIso } from '../salesBoard/visitWeek.js';
 import { newestQuotationByRequest } from '../quotations/quotationMeta.js';
 import { InvoiceQueue } from '../tickets/delivery/InvoiceQueue.jsx';
@@ -45,16 +43,16 @@ export function SalesOverview(props) {
       user={props.user}
       showToast={props.showToast}
       insight={false}
-      renderToday={(switcher) => (
+      renderToday={(switcher, panelProps) => (
         <MyWork user={props.user} showToast={props.showToast}>
-          {(ctx) => <SalesToday {...props} switcher={switcher} ctx={ctx} />}
+          {(ctx) => <SalesToday {...props} switcher={switcher} panelProps={panelProps} ctx={ctx} />}
         </MyWork>
       )}
     />
   );
 }
 
-function SalesToday({ user, switcher, ctx }) {
+function SalesToday({ user, switcher, panelProps, ctx }) {
   const navigate = useNavigate();
   const isPhone = useIsMobile();
   const { work, todayIso } = ctx;
@@ -182,26 +180,27 @@ function SalesToday({ user, switcher, ctx }) {
   const summaryLine = `${dateLine} · นัดหมาย ${todaysVisits.length} นัด · ต้องอัปเดต ${rows.length} รายการ · รอฝ่ายอื่น ${waiting.length} รายการ`;
 
   if (isPhone) {
-    const month = new Intl.DateTimeFormat('th-TH-u-ca-buddhist', { month: 'short', year: 'numeric', timeZone: 'Asia/Bangkok' }).format(new Date());
     return (
       <PhoneToday
+        switcher={switcher}
+        panelProps={panelProps}
         queue={user?.canIssueTaxInvoice ? <InvoiceQueue /> : null}
-        greeting={[dateLine, user?.name].filter(Boolean).join(' · ')}
-        nextVisit={todaysVisits.find((v) => v.status === 'PLANNED') ?? null}
+        summaryLine={loading ? dateLine : `${dateLine} · นัดหมาย ${todaysVisits.length} นัด · ต้องอัปเดต ${rows.length} รายการ`}
+        rep={rep}
+        reportFailed={failed(reportQuery)}
+        undated={undated.reduce((t, o) => t + o.outstanding, 0)}
+        undatedCount={undated.length}
+        commission={dash(commissionSummaryQuery, summary && formatMoney(summary.totalCommission ?? 0))}
+        onCommission={() => navigate('/commissions')}
+        visits={todaysVisits}
         tomorrowCount={(tomorrowQuery.data ?? []).filter((v) => v.status !== 'CANCELLED').length}
-        followRows={rows.filter((r) => !r.key.startsWith('visit-'))}
-        dueRows={rows.filter((r) => r.key.startsWith('visit-'))}
-        ledger={report?.ledger ?? null}
-        nextRound={(() => {
-          const weeks = report?.ledger?.weeks ?? [];
-          const i = weeks.findIndex((w) => w.weekStart > thisMonday && (w.deliveredAwaiting + w.deliveriesScheduled + w.depositsExpected) > 0);
-          return i < 0 ? null : weekEndDay(weeks[i].weekStart, report.ledger.month, i === weeks.length - 1);
-        })()}
-        monthLabel={month}
+        rows={rows}
+        rowsFailed={dealsFailed}
+        rowsLoading={loading || !work}
+        entries={report?.today}
+        waiting={waiting}
         ctx={ctx}
-        busy={ctx.resuming}
         onAct={act}
-        onQuote={() => navigate('/quotations/new')}
       />
     );
   }
@@ -294,14 +293,6 @@ function SalesToday({ user, switcher, ctx }) {
         </div>
       </div>
 
-      {/* The header's actions move to the shell's sticky action bar on a phone (TD2). */}
-      <PhoneActionBar className="hidden">
-        <div className="grid grid-cols-2 gap-2">
-          <Button type="button" variant="secondary" className="min-h-[48px] whitespace-nowrap" onClick={ctx.openCallPicker}>บันทึกการโทร</Button>
-          <Button type="button" variant="secondary" className="min-h-[48px] whitespace-nowrap" onClick={ctx.openCreate}>งานใหม่</Button>
-          <Button type="button" data-testid="log-visit-sticky" className="col-span-2 min-h-[48px] whitespace-nowrap" onClick={ctx.openLog}>บันทึกเข้าพบ</Button>
-        </div>
-      </PhoneActionBar>
     </>
   );
 }

@@ -2,6 +2,7 @@ import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { Tabs } from '../../components/common/Tabs.jsx';
+import { PhoneSegmented } from '../../components/common/phone.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { PhoneLanding } from './ExecPhone.jsx';
 import { SalesInsights } from './SalesInsights.jsx';
@@ -37,7 +38,9 @@ export function InsightLanding({ title, user, renderToday, insight = true, showT
   const isMobile = useIsMobile();
   const items = insight ? [TODAY, REPORT, INSIGHT] : [TODAY, REPORT];
   const [view, setView] = useLandingView(items.map((item) => item.id));
-  const switcher = <Tabs items={items} value={view} onChange={setView} ariaLabel="มุมมองหน้าแรก" idPrefix="landing-view" onSurface tabClassName="mobile:min-h-11" />;
+  const switcher = isMobile
+    ? <PhoneSegmented items={items} value={view} onChange={setView} label="มุมมองหน้าแรก" idPrefix="landing-view" />
+    : <Tabs items={items} value={view} onChange={setView} ariaLabel="มุมมองหน้าแรก" idPrefix="landing-view" onSurface />;
   const panelProps = { role: 'tabpanel', id: `landing-view-panel-${view}`, 'aria-labelledby': `landing-view-tab-${view}` };
   if (view === 'today') return renderToday(switcher, panelProps);
   if (isMobile) {
