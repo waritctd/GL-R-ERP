@@ -210,6 +210,8 @@ export function QuotationItemRow({
   // PRICING_REQUEST-origin quotation (DealQuotationService#update); the control is hidden instead
   // of left as a dead end. Defaults false, so DEAL_DIRECT is unchanged.
   hideDuplicate = false,
+  // PCR line edit by import/CEO: typed fields only, a catalogue pick would not re-point the stored product.
+  hideCatalogSearch = false,
   // Mixed price modes. On a MIXED document the page passes `priceMode` as THIS ROW's mode
   // (quotationMeta#rowPriceMode), so everything below keeps reading "the price mode" as usual, and
   // sets `mixedPriceModes`, which only adds the row's own "วิธีคิดราคา" picker. Choosing there calls
@@ -512,7 +514,7 @@ export function QuotationItemRow({
           and best-effort (see quotationPrefs.js) and do not render when there are none. Only offered
           on an untouched row: once a row names a product, replacing it wholesale from a chip is far
           more likely a misclick than an intent. */}
-      {!readOnly && recentPicks.length > 0 && !item.model ? (
+      {!readOnly && !hideCatalogSearch && recentPicks.length > 0 && !item.model ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted">ใช้ล่าสุด</span>
           {recentPicks.map((cat) => (
@@ -543,7 +545,7 @@ export function QuotationItemRow({
               onBlur={() => setTimeout(() => setCatalogOpen(false), 150)}
             />
           </FormField>
-          {catalogOpen && catalogResults.length > 0 ? (
+          {catalogOpen && !hideCatalogSearch && catalogResults.length > 0 ? (
             // `list-none pl-0` + listbox/option roles, as for the customer typeahead in
             // DealCustomerCard: without them this popup renders as a bulleted, 40 px-indented <ul>
             // and announces as a list of text rather than a set of choices.

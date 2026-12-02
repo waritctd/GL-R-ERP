@@ -215,7 +215,7 @@ public class PricingRequestRepository {
         return jdbc.update("""
             UPDATE sales.pricing_request_item
                SET brand = :brand, model = :model, product_description = :productDescription,
-                   color = :color, texture = :texture, size = :size, factory = :factory,
+                   color = :color, texture = :texture, size = :size,
                    requested_qty = :requestedQty, requested_qty_sqm = :requestedQtySqm,
                    requested_unit = :requestedUnit, requested_unit_basis = :requestedUnitBasis,
                    quantity_type = :quantityType, target_delivery_date = :targetDeliveryDate,
@@ -236,7 +236,7 @@ public class PricingRequestRepository {
                 .addValue("brand", item.brand()).addValue("model", item.model())
                 .addValue("productDescription", item.productDescription())
                 .addValue("color", item.color()).addValue("texture", item.texture())
-                .addValue("size", item.size()).addValue("factory", item.factory())
+                .addValue("size", item.size())
                 .addValue("requestedQty", item.requestedQty()).addValue("requestedQtySqm", item.requestedQtySqm())
                 .addValue("requestedUnit", item.requestedUnit())
                 .addValue("requestedUnitBasis", item.requestedUnitBasis())

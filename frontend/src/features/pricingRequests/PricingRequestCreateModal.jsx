@@ -516,7 +516,7 @@ export function PricingRequestCreateModal({
   // Pricing Request attachments (V69, review remediation COMMIT 4): Sales may optionally attach supporting files
   // while the request is a DRAFT (also true in edit mode, since editing a pricing request only ever happens
   // while it is still DRAFT).
-  const attachablePricingRequestId = isEdit || isLines ? initialSummary?.id ?? null : createdId;
+  const attachablePricingRequestId = isEdit ? initialSummary?.id ?? null : createdId;
   const [attachments, setAttachments] = useState([]);
   const [attachmentsError, setAttachmentsError] = useState('');
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
@@ -1011,6 +1011,7 @@ export function PricingRequestCreateModal({
                 onChange={(patch) => updateItem(index, patch)}
                 onRemove={items.length > 1 && !isLines ? () => removeItem(index) : undefined}
                 hideDuplicate={isLines}
+                hideCatalogSearch={isLines}
                 onDuplicate={() => duplicateItem(index)}
                 // A catalogue pick auto-fills the currency + unit; sales may still change them.
                 onCatalogPicked={(cat) => updateItem(index, catalogPickPatch(cat))}

@@ -586,7 +586,7 @@ public class PricingRequestService {
             }
             requests.addEvent(id, summary.ticketId(), actor.id(), actor.name(),
                 PricingRequestEventKind.PRICING_REQUEST_ITEMS_EDITED, summary.status(), summary.status(),
-                "ฝ่ายนำเข้าแก้ไขรายการ: " + String.join(", ", changes), null);
+                "แก้ไขรายการสินค้า: " + String.join(", ", changes), null);
         }
         return detail(id);
     }
@@ -595,7 +595,7 @@ public class PricingRequestService {
     private static PricingRequestItemRequest withPersistedIdentity(PricingRequestItemRequest i, PricingRequestItemDto o) {
         return new PricingRequestItemRequest(
             o.sourceTicketItemId(), o.productId(), o.variantId(), i.brand(), i.model(),
-            i.productDescription(), i.color(), i.texture(), i.size(), i.factory(), i.requestedQty(),
+            i.productDescription(), i.color(), i.texture(), i.size(), o.factory(), i.requestedQty(),
             i.requestedQtySqm(), i.requestedUnit(), i.requestedUnitBasis(), i.quantityType(),
             i.targetDeliveryDate(), i.deliveryLocation(), i.specialRequirement(), i.productCode(),
             i.thicknessMm(), i.sqmPerPiece(), i.quantityMode(), i.areaSqm(), i.piecesInput(),
@@ -614,12 +614,16 @@ public class PricingRequestService {
         diff(out, "สี", o.color(), n.color());
         diff(out, "พื้นผิว", o.texture(), n.texture());
         diff(out, "ขนาด", o.size(), n.size());
-        diff(out, "โรงงาน", o.factory(), n.factory());
         diff(out, "รหัสสินค้า", o.productCode(), n.productCode());
         diff(out, "ความหนา", o.thicknessMm(), n.thicknessMm());
         diff(out, "ตร.ม./แผ่น", o.sqmPerPiece(), n.sqmPerPiece());
         diff(out, "จำนวน", o.requestedQty(), n.requestedQty());
         diff(out, "ตร.ม.", o.requestedQtySqm(), n.requestedQtySqm());
+        diff(out, "หน่วยจำนวน", o.requestedUnit(), n.requestedUnit());
+        diff(out, "หน่วยจำนวน (basis)", o.requestedUnitBasis(), n.requestedUnitBasis());
+        diff(out, "ก่อนเผื่อ", o.piecesBeforeWastage(), n.piecesBeforeWastage());
+        diff(out, "หลังเผื่อ", o.piecesAfterWastage(), n.piecesAfterWastage());
+        diff(out, "กล่อง", o.boxes(), n.boxes());
         diff(out, "วิธีกรอกจำนวน", o.quantityMode(), n.quantityMode());
         diff(out, "พื้นที่", o.areaSqm(), n.areaSqm());
         diff(out, "จำนวนแผ่น", o.piecesInput(), n.piecesInput());

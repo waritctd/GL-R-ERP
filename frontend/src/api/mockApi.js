@@ -1525,7 +1525,7 @@ function reconcileTicketItemsFromPricingRequest(ticket, pr, user) {
         id: nextId, ticketId: ticket.id,
         brand: item.brand || item.model || item.productDescription || 'รายการใหม่จากคำขอราคา',
         model: item.model ?? null, color: item.color ?? null, texture: item.texture ?? null,
-        size: item.size ?? null, factory: item.factory ?? null,
+        size: item.size ?? null,
         qty: newQty, qtySqm: item.requestedQtySqm ?? null,
         proposedPrice: null, approvedPrice: null,
         currency: 'THB', sortOrder: ticket.items.length,
@@ -20124,7 +20124,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         const item = edit.item;
         const next = {
           brand: item.brand ?? null, model: item.model ?? null, productDescription: item.productDescription ?? null,
-          color: item.color ?? null, texture: item.texture ?? null, size: item.size ?? null, factory: item.factory ?? null,
+          color: item.color ?? null, texture: item.texture ?? null, size: item.size ?? null,
           ...resolvePricingRequestItem(item, i),
           quantityType: item.quantityType, targetDeliveryDate: item.targetDeliveryDate ?? null,
           deliveryLocation: item.deliveryLocation ?? null, specialRequirement: item.specialRequirement ?? null,
@@ -20146,7 +20146,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (changed.length > 0) {
         pr.updatedAt = new Date().toISOString();
         pushPricingRequestEvent(pr, user, 'PRICING_REQUEST_ITEMS_EDITED', pr.status, pr.status,
-          `ฝ่ายนำเข้าแก้ไขรายการ: ${changed.join(', ')}`);
+          `แก้ไขรายการสินค้า: ${changed.join(', ')}`);
       }
       return delay({ pricingRequest: buildPricingRequestDetail(pr) });
     },
