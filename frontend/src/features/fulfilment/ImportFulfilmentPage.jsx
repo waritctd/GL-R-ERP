@@ -9,6 +9,10 @@ import { DataTable } from '../../components/common/DataTable.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { PhoneChips } from '../../components/common/phone.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { LegacyDealsPhone, RoundQueuePhone } from './fulfilmentPhone.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
@@ -68,6 +72,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
   const [advancing, setAdvancing] = useState(null);
   const [planning, setPlanning] = useState(false);
   const navigate = useNavigate();
+  const phone = useIsMobile();
   const undo = useRoundUndo({ showToast });
 
   const listQuery = useQuery({
@@ -257,17 +262,24 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
   const canToggleWaiting = chip === 'WAITING' ? step !== 'ALL' || rounds.length > 0 : !waitingOpen;
   const nothing = !listQuery.isLoading && !listQuery.isError && !ticketsQuery.isLoading && !ticketsQuery.isError && rounds.length === 0 && waiting.length === 0
     && (ticketsQuery.data ?? []).every((t) => !['IR_ISSUED', 'IR_SENT', 'SHIPPING'].includes(t.fulfillmentStatus));
+  const refreshButton = (
+    <Button type="button" variant="icon" className={phone ? 'border-0 bg-transparent' : undefined} onClick={() => queryClient.invalidateQueries({ queryKey: queryKeys.shipmentRounds() })} title="รีเฟรช" aria-label="รีเฟรช">
+      <Icon name="refresh" />
+    </Button>
+  );
   return (
     <PageStack>
       {embedded ? null : <ShippingSwitch user={user} current="rounds" />}
-      {embedded ? null : <PageHeader
+      {phone && !embedded ? (
+        <>
+          <PhoneHeader title="การขนส่ง" action={refreshButton} />
+          <p className="m-0 text-sm text-text-muted">ที่เดียวที่เลื่อนขั้นตอนการนำเข้าได้ · หนึ่งแถวต่อใบขอซื้อ</p>
+        </>
+      ) : null}
+      {embedded || phone ? null : <PageHeader
         title="การขนส่ง"
         subtitle="เลื่อนทีละรอบ ทุกใบขอซื้อในรอบขยับพร้อมกัน"
-        actions={(
-          <Button type="button" variant="icon" onClick={() => queryClient.invalidateQueries({ queryKey: queryKeys.shipmentRounds() })} title="รีเฟรช" aria-label="รีเฟรช">
-            <Icon name="refresh" />
-          </Button>
-        )}
+        actions={refreshButton}
       />}
 
       {waiting.length > 0 ? (
@@ -289,6 +301,12 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
         </section>
       ) : null}
 
+      {phone ? (
+        <div className="[&>div]:flex-nowrap [&>div]:overflow-x-auto">
+          <PhoneChips label="กรองตามขั้นตอน" items={STEP_CHIPS.map((o) => ({ id: o.key, label: o.label }))} value={chip}
+            onChange={(key) => { setStep(key); setWaitingPicked(false); }} />
+        </div>
+      ) : (
       <div role="group" aria-label="กรองตามขั้นตอน"
         className="flex min-w-0 max-w-full gap-2 overflow-x-auto min-[1041px]:grid min-[1041px]:grid-cols-[minmax(6.5rem,0.7fr)_repeat(6,minmax(0,1fr))] min-[1041px]:gap-0 min-[1041px]:overflow-hidden min-[1041px]:rounded-md min-[1041px]:border min-[1041px]:border-border min-[1041px]:bg-surface">
         {STEP_CHIPS.map((o) => {
@@ -313,10 +331,11 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
           );
         })}
       </div>
+      )}
 
-      <label className="flex justify-end">
-        <span className="sr-only">ค้นหารอบขนส่ง</span>
-        <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหาโครงการ / โรงงาน / IR / ลูกค้า / เรือ"
+      <label className={phone ? 'flex flex-col gap-1.5' : 'flex justify-end'}>
+        <span className={phone ? 'text-sm font-bold text-text-secondary' : 'sr-only'}>{phone ? 'ค้นหางาน' : 'ค้นหารอบขนส่ง'}</span>
+        <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={phone ? 'ค้นหาลูกค้า / เลขที่งาน' : 'ค้นหาโครงการ / โรงงาน / IR / ลูกค้า / เรือ'}
           className="min-h-11 w-80 rounded-md border border-border-input bg-surface px-3 text-sm mobile:w-full mobile:text-base" data-testid="fulfilment-search" />
       </label>
 
@@ -356,7 +375,10 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
               />
             </section>
           ) : null}
-          {chip !== 'WAITING' && (visibleRounds.length > 0 || listQuery.isLoading) ? (
+          {phone && chip !== 'WAITING' && visibleRounds.length > 0 ? (
+            <RoundQueuePhone rounds={visibleRounds} canOpenDeal={canOpenDeal} advanceButton={advanceButton} showDone={chip === 'ALL'} />
+          ) : null}
+          {!phone && chip !== 'WAITING' && (visibleRounds.length > 0 || listQuery.isLoading) ? (
             <section className="flex flex-col gap-2" data-testid="rounds-section">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="m-0 flex items-baseline gap-2 text-base font-bold">
@@ -378,7 +400,8 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
               />
             </section>
           ) : null}
-          {chip === 'ALL' && legacyDeals.length > 0 ? (
+          {phone && chip === 'ALL' && legacyDeals.length > 0 ? <LegacyDealsPhone deals={legacyDeals} /> : null}
+          {!phone && chip === 'ALL' && legacyDeals.length > 0 ? (
             <section className="rounded-xl border border-dashed border-border bg-surface p-3" data-testid="fulfilment-legacy">
               <p className="mb-2 text-xs font-bold text-text-muted">
                 งานอื่นที่ยังไม่ติดตามแบบรายโรงงาน — เปิดที่หน้ารายละเอียดงานเพื่อดำเนินการ
