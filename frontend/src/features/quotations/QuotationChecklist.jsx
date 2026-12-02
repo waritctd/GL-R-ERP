@@ -15,7 +15,14 @@ function prefersReducedMotion() {
 export function focusQuotationField(targetId) {
   if (!targetId || typeof document === 'undefined') return false;
   const element = document.getElementById(targetId);
-  if (!element) return false;
+  if (!element) {
+    // Phone: a tile row's fields exist only in its sheet, so open that row first, then focus the field.
+    const opener = document.querySelector(`[data-open-item="${/-(\d+)$/.exec(targetId)?.[1]}"]`);
+    if (!opener) return false;
+    opener.click();
+    setTimeout(() => document.getElementById(targetId)?.focus(), 50);
+    return true;
+  }
   element.scrollIntoView?.({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   element.focus({ preventScroll: true });
   return true;
