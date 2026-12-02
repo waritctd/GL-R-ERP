@@ -18,7 +18,7 @@ import { MarkLostModal } from './MarkLostModal.jsx';
 import { MoveToS2Modal } from './MoveToS2Modal.jsx';
 import { PauseDealModal } from './PauseDealModal.jsx';
 import {
-  EMPTY_STAGE_CATALOG, findStage, nextOnRoute, routePath, stageIndexIn,
+  EMPTY_STAGE_CATALOG, findStage, nextOnRoute, routePath, routePosition, stageIndexIn,
 } from './stageCatalog.js';
 import {
   AUTO_STAGE_HINT, GATE_LABEL, manualMoveLabel, routeName, STAGE_HEADLINE, STAGE_OWNER_DISPLAY,
@@ -208,6 +208,8 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   });
   const route = routeName(summary.entryChannel);
   const routeStageCount = routePath(catalog, stageDecisions).length;
+  // Where the deal stands ON its route, not the catalogue's step number (which can exceed the route's count).
+  const routeStep = routePosition(catalog, summary.salesStage, stageDecisions).position;
   const days = daysSince(summary.stageUpdatedAt);
   // Every gate below is read off the server's answer, never recomputed. `hasAction` is the
   // backend's availableActions list (TicketService.actions) and `stageDecisions` is its per-stage
@@ -521,22 +523,22 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
                 <p className="m-0 text-md text-text-muted"><b className="text-text">{summary.title || summary.customerName}</b>{` · ${summary.code}`}</p>
                 {routeStageCount > 0 && meta ? (
                   <>
-                    <p className="m-0 text-md text-text-muted">{`ขั้น ${meta.no} จาก ${routeStageCount} · ${label.label}`}</p>
-                    <div role="img" aria-label={`ขั้น ${meta.no} จาก ${routeStageCount}`} className="h-1.5 overflow-hidden rounded-full bg-surface-subtle">
-                      <i className="block h-full bg-success" style={{ width: `${Math.round((meta.no / routeStageCount) * 100)}%` }} />
+                    <p className="m-0 text-md text-text-muted">{`ขั้น ${routeStep} จาก ${routeStageCount} · ${label.label}`}</p>
+                    <div role="img" aria-label={`ขั้น ${routeStep} จาก ${routeStageCount}`} className="h-1.5 overflow-hidden rounded-full bg-surface-subtle">
+                      <i className="block h-full bg-success" style={{ width: `${Math.round((routeStep / routeStageCount) * 100)}%` }} />
                     </div>
                   </>
                 ) : null}
               </div>
               <ol className="m-0 list-none overflow-hidden rounded-md border border-border p-0" aria-label="ขั้นตอนของงาน">
-                {routePath(catalog, stageDecisions).map((stage) => {
+                {routePath(catalog, stageDecisions).map((stage, row) => {
                   const idx = stageIndexIn(catalog, stage.code);
                   const here = stageIndexIn(catalog, summary.salesStage);
                   const state = skippedAll.has(stage.code) ? 'skip' : idx < here ? 'done' : idx === here ? 'now' : stage.code === next?.code ? 'next' : 'todo';
                   const pill = { done: ['success', 'เสร็จแล้ว'], now: ['info', 'ขั้นปัจจุบัน'], next: ['warning', 'ขั้นถัดไป'], todo: ['neutral', 'ยังไม่ถึง'], skip: ['neutral', 'ข้าม'] }[state];
                   return (
                     <li key={stage.code} data-state={state} className="flex items-center gap-3 border-t border-border-subtle px-4 py-3.5 first:border-t-0">
-                      <span className={`grid h-7 w-7 flex-none place-items-center rounded-full text-md font-bold ${state === 'done' ? 'bg-success text-surface' : state === 'now' ? 'bg-info text-surface' : 'bg-surface-subtle text-text-muted'}`}>{stage.no}</span>
+                      <span className={`grid h-7 w-7 flex-none place-items-center rounded-full text-md font-bold ${state === 'done' ? 'bg-success text-surface' : state === 'now' ? 'bg-info text-surface' : 'bg-surface-subtle text-text-muted'}`}>{row + 1}</span>
                       <span className="min-w-0 flex-1">
                         <b className={`block text-lg ${state === 'todo' || state === 'next' ? 'font-semibold text-text-muted' : ''}`}>{dealStageLabel(stage.code, summary.entryChannel).label}</b>
                         {state === 'now' && AUTO_STAGE_HINT[stage.code] ? <small className="block text-sm text-text-secondary">{AUTO_STAGE_HINT[stage.code]}</small> : null}
