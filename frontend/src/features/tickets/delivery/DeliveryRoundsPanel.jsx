@@ -11,6 +11,7 @@ import { api } from '../../../api/index.js';
 import { queryKeys } from '../../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../../components/common/Button.jsx';
 import { Icon } from '../../../components/common/Icon.jsx';
+import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { cn } from '../../../utils/cn.js';
 import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { DeliveryRequestSheet } from './DeliveryRequestSheet.jsx';
@@ -127,6 +128,7 @@ function RoundFiles({ round, warehouse = null }) {
                     <b className="truncate text-[0.9375rem]">{file.fileName}</b>
                     <small className="text-xs text-text-muted">{fileCaption(file)}</small>
                   </span>
+                  {removable ? null : <Icon name="chevronRight" size={18} />}
                 </a>
                 {removable ? (
                   <Button
@@ -158,7 +160,7 @@ function RoundFiles({ round, warehouse = null }) {
             data-testid="warehouse-attach"
             onClick={() => pickerRef.current?.click()}
           >
-            <Icon name="paperclip" size={18} />
+            <Icon name="plus" size={18} />
             แนบไฟล์เพิ่ม
           </Button>
           <input
@@ -195,7 +197,8 @@ function TripPlan({ trip }) {
   );
 }
 
-function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecord = null }) {
+// `issuing` (IV2): the host shows the round's summary card, so no heading, steps or buyer line here.
+function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecord = null, issuing = false }) {
   const qty = roundQtyText(round);
   const isPhone = useIsMobile();
   // M17: on a phone the round's goods sit under its four steps.
@@ -213,17 +216,19 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
   ) : null;
   return (
     <section className="flex flex-col gap-2" data-testid="open-round">
-      <h3 className="m-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
-        {orderLabel}รอบส่งที่ {round.roundNo}
-        {qty ? <span className="font-normal text-text-muted">{qty}</span> : null}
-      </h3>
+      {issuing ? null : (
+        <h3 className="m-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
+          {orderLabel}รอบส่งที่ {round.roundNo}
+          {qty ? <span className="font-normal text-text-muted">{qty}</span> : null}
+        </h3>
+      )}
       {round.customerPickup ? (
         <p role="status" className="m-0 rounded-md border border-border bg-surface px-3 py-2 text-sm" data-testid="pickup-plan">
           <b className="block text-base">{round.status === 'INVOICED' ? 'รอลูกค้ามารับ' : 'ลูกค้ามารับเอง'}</b>
           {round.status === 'INVOICED' && round.requestedDate ? <span className="text-text-muted">วันที่ลูกค้าจะมารับ {formatThaiDate(round.requestedDate)}</span> : null}
         </p>
       ) : <TripPlan trip={round.trip} />}
-      {!round.customerPickup && round.requestedDate && round.trip?.state !== 'PLANNED' ? <p className="m-0 text-sm text-text-muted">ต้องการให้ส่ง {formatThaiDate(round.requestedDate)}</p> : null}
+      {!issuing && !round.customerPickup && round.requestedDate && round.trip?.state !== 'PLANNED' ? <p className="m-0 text-sm text-text-muted">ต้องการให้ส่ง {formatThaiDate(round.requestedDate)}</p> : null}
       {round.status === 'INVOICED' ? (
         <div role="status" className="rounded-md border border-success bg-success-bg px-3 py-2 text-sm text-text" data-testid="invoiced-callout">
           <b className="block text-base">ออกใบกำกับแล้ว ส่งของได้</b>
@@ -242,20 +247,22 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
         </div>
       ) : null}
       {isPhone ? null : lines}
-      <ol className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
-        {ROUND_STEPS.map((step, index) => (
-          <Step
-            key={step.key}
-            index={index}
-            state={stepState(round.status, index)}
-            label={index === 0 && stepState(round.status, 0) === 'done' ? 'ฝ่ายขายส่งเรื่อง' : step.label}
-            caption={stepCaption(round, index, Boolean(warehouse))}
-            pill={(index === 1 && warehouse && round.viewer?.canReview) || (index === 2 && round.viewer?.canIssue) ? 'ถึงคิวคุณ' : null}
-          />
-        ))}
-      </ol>
+      {issuing ? null : (
+        <ol className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
+          {ROUND_STEPS.map((step, index) => (
+            <Step
+              key={step.key}
+              index={index}
+              state={stepState(round.status, index)}
+              label={index === 0 && stepState(round.status, 0) === 'done' ? 'ฝ่ายขายส่งเรื่อง' : step.label}
+              caption={stepCaption(round, index, Boolean(warehouse))}
+              pill={(index === 1 && warehouse && round.viewer?.canReview) || (index === 2 && round.viewer?.canIssue) ? 'ถึงคิวคุณ' : null}
+            />
+          ))}
+        </ol>
+      )}
       {isPhone ? lines : null}
-      {round.status !== 'DRAFT' && round.customerName ? (
+      {!issuing && round.status !== 'DRAFT' && round.customerName ? (
         <p className="m-0 px-1 text-sm text-text-secondary" data-testid="round-buyer">ผู้ซื้อ · <b className="text-text">{round.customerName}</b></p>
       ) : null}
       {round.status === 'RETURNED' && returnReasonText(round) ? (
@@ -495,6 +502,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
             round={round}
             orderLabel={orderLabel}
             warehouse={isWarehouse ? { ticketId, userId: warehouseUserId } : null}
+            issuing={dealless && openRounds.length === 1 && Boolean(round.viewer?.canIssue)}
           />
           {round.viewer?.canIssue ? (
             <TaxInvoiceStep round={round} ticketId={ticketId} invoiceable={roundsQuery.data.invoiceable ?? null} primary={round.id === primaryId} pinActions={pinInvoiceActions} />
@@ -531,10 +539,8 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
       {pastRounds.map((round) => <PastRound key={round.id} round={round} />)}
 
       {isWarehouse && actionable.find((r) => r.id === primaryId)?.viewer?.canReview ? (
-        <div
-          className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-1 border-t border-border bg-surface px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-3"
-          data-testid="review-actions"
-        >
+        // M14: pinned above the tabs on a phone; in the card elsewhere.
+        <PhoneActionBar className="flex flex-col gap-1" data-testid="review-actions">
           <Button
             type="button"
             variant="primary"
@@ -547,7 +553,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
           <Button type="button" variant="text" className="min-h-12 w-full" data-testid="send-back-button" onClick={() => setSendBackFor(actionable.find((r) => r.id === primaryId))}>
             เอกสารไม่ครบ ส่งกลับฝ่ายขาย
           </Button>
-        </div>
+        </PhoneActionBar>
       ) : null}
       {isWarehouse && uninvoiced ? (
         <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid="record-no-invoice-button" onClick={() => setNoInvoiceOpen(true)}>

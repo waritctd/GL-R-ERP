@@ -177,7 +177,6 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
 
   return (
     <section className="flex flex-col gap-3" data-testid="tax-invoice-step">
-      <h3 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">ใบกำกับภาษีที่ออกแล้ว</h3>
       {round.customerName ? <BuyerCard round={round} /> : null}
       {file ? (
         <div className="flex min-h-14 items-center gap-3 rounded-md border border-border bg-surface px-4 py-2" data-testid="invoice-file">
