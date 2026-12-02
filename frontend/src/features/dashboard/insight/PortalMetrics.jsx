@@ -2,7 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../../api/index.js';
 import { queryKeys } from '../../../api/queryKeys.js';
 import { Skeleton } from '../../../components/common/Skeleton.jsx';
-import { formatThaiDate } from '../../../utils/format.js';
+import { formatMoney, formatThaiDate } from '../../../utils/format.js';
+import { useIsMobile } from '../../../hooks/useIsMobile.js';
+import { PHONE_PAD, PhoneCard, PhoneKv, PhoneRow, PhoneSection } from '../../../components/common/phone.jsx';
+import { BarRow } from './insightPhone.jsx';
 import { Figure, failed } from '../dashboardParts.jsx';
 import { isNum, ml, num, pct, pctOf } from './insightFormat.js';
 import { FigureBand, InsightPanel, InsightTable, Td } from './insightParts.jsx';
@@ -48,6 +51,7 @@ export function PortalMetrics() {
 }
 
 function Week({ d }) {
+  const isMobile = useIsMobile();
   const metrics = d.metrics ?? [];
   const by = new Map(metrics.map((m) => [`${m.key}|${m.dimension}`, m]));
   const get = (key, dim = '') => by.get(`${key}|${dim}`);
@@ -64,6 +68,57 @@ function Week({ d }) {
   const quoted = (dim) => val('quoted_value', dim);
   const brands = withLabel('brand=').sort((a, b) => (isNum(quoted(b[0])) ? quoted(b[0]) : -1) - (isNum(quoted(a[0])) ? quoted(a[0]) : -1));
   const quotedTotal = brands.reduce((sum, [dim]) => sum + (isNum(quoted(dim)) ? quoted(dim) : 0), 0);
+  const baht = (v) => (isNum(v) ? formatMoney(v) : '—');
+  const phoneFig = (key, label, fmt, [diff, delta] = [baht]) => {
+    const m = get(key);
+    return (
+      <div>
+        <PhoneKv label={label}>{fmt(m?.value)}</PhoneKv>
+        <small className="text-sm text-text-muted">{change(m?.value, m?.previous, diff, delta)}</small>
+      </div>
+    );
+  };
+  if (isMobile) {
+    const brandTop = Math.max(0, ...brands.map(([dim]) => (isNum(quoted(dim)) ? quoted(dim) : 0)));
+    return (
+      <>
+        <PhoneCard className={PHONE_PAD}>
+          <small data-testid="portal-week" className="text-sm text-text-muted">{`สัปดาห์เริ่ม ${formatThaiDate(`${d.weekStart}T00:00:00`)} · คำนวณเมื่อ ${formatThaiDate(d.computedAt)} · มูลค่าทั้งหมดไม่รวม VAT`}</small>
+          {phoneFig('pipeline_value_dedup', 'มูลค่า pipeline (นับโครงการละครั้ง)', baht)}
+          {phoneFig('pipeline_value_raw', 'มูลค่า pipeline (รวมทุกงาน)', baht)}
+          {phoneFig('pipeline_stale_share', 'สัดส่วน pipeline ที่เงียบเกิน 14 วัน', pct, STALE)}
+        </PhoneCard>
+        {failedChecks.length ? (
+          <div role="status" data-testid="portal-checks" className="rounded-md border border-solid border-warning-border bg-warning-bg-soft p-3.5 text-sm">
+            <b>ตรวจพบข้อมูลที่ต้องตรวจสอบก่อนใช้ตัวเลขนี้</b>
+            <ul className="m-0 mt-1 list-disc pl-5">{failedChecks.map((c) => <li key={c.key}>{CHECK_LABEL[c.key] ?? c.key}: {c.detail}</li>)}</ul>
+          </div>
+        ) : null}
+        {reps.length ? (
+          <PhoneSection title="ทีมขายสัปดาห์นี้">
+            <PhoneCard data-testid="portal-team">
+              {reps.map(([dim, label]) => (
+                <PhoneRow key={dim} title={label} lines={[
+                  `เลื่อนขั้นงาน ${num(val('rep_stage_moves_week', dim))} ครั้ง · กิจกรรม ${num(val('rep_activities_week', dim))}`,
+                  `เงียบเกิน 14 วัน ${pct(val('rep_quiet_deal_share', dim))} · ข้อมูลครบถ้วน ${pct(val('hygiene_score', dim))}`,
+                ]} />
+              ))}
+            </PhoneCard>
+          </PhoneSection>
+        ) : null}
+        {brands.length ? (
+          <PhoneSection title="เสนอราคาตามแบรนด์" meta="มูลค่าที่เสนอราคา">
+            <PhoneCard data-testid="portal-brands">
+              {brands.map(([dim, label]) => (
+                <BarRow key={dim} label={label} value={`${baht(quoted(dim))} · ${pctOf(quoted(dim), quotedTotal)}`} part={isNum(quoted(dim)) ? quoted(dim) : 0} whole={brandTop}
+                  line={`${sqm(val('quoted_sqm', dim))} · ได้รับคำสั่งซื้อ ${baht(val('ordered_value', dim))}`} />
+              ))}
+            </PhoneCard>
+          </PhoneSection>
+        ) : null}
+      </>
+    );
+  }
   return (
     <>
       <div className="grid gap-1">

@@ -1,5 +1,7 @@
 import { Button } from '../../../components/common/Button.jsx';
 import { StatusBadge } from '../../../components/common/StatusBadge.jsx';
+import { useIsMobile } from '../../../hooks/useIsMobile.js';
+import { PhoneMonthDetail, PhoneMonthPicker } from './insightPhone.jsx';
 import { Figure } from '../dashboardParts.jsx';
 import { FigureBand, InsightPanel, InsightTable, Pad, ProgressBar, Small, Td } from './insightParts.jsx';
 import { barWidth, ml, num, pct, pctOf, ratio, signed } from './insightFormat.js';
@@ -10,6 +12,8 @@ const ratioTone = (r) => (r >= 0.8 && r <= 1.2 ? 'success' : r >= 0.5 && r <= 2 
 
 /** Clickable monthly revenue columns + prev/next. `sel` is a month index or 'now'. */
 export function MonthPicker({ K, sel, onSelect }) {
+  const isMobile = useIsMobile();
+  if (isMobile) return <PhoneMonthPicker K={K} sel={sel} onSelect={onSelect} />;
   const n = K.months.length;
   const max = Math.max(0, ...K.monthly_total);
   const idx = sel === 'now' ? n : sel;
@@ -92,6 +96,8 @@ export function CustomerList({ id, title, side, rows, total, testId }) {
 
 /** A closed month: figures, per-rep table, forecast vs actual, customer figures, top customers. */
 export function MonthDetail({ K, sel }) {
+  const isMobile = useIsMobile();
+  if (isMobile) return <PhoneMonthDetail K={K} sel={sel} />;
   const d = K.monthly[sel];
   const lead = d.reps[0];
   const top = Math.max(0, ...d.reps.map((r) => Number(r.rev) || 0));
