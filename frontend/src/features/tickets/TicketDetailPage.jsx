@@ -90,7 +90,7 @@ import {
   resolveTicketDetailTab, TICKET_DETAIL_TABS, visibleTicketDetailTabIds,
 } from './ticketDetailTabs.js';
 import { isRemainingInvoiceReady, pickRemainingInvoice } from './remainingInvoiceReadiness.js';
-import { actsAsOwner, isSalesOwner } from './dealOwnership.js';
+import { actsAsOwner, holdsAllSalesDocumentsGrant, isSalesOwner } from './dealOwnership.js';
 import { invalidateDealDocuments, useDocumentChain } from '../documentChain/documentChain.js';
 import { manualMoveLabel } from './stageMeta.js';
 import { quoteNextPartyBanner, resolveWorkState, secondaryWorkActions } from './workState.js';
@@ -966,8 +966,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // The items table's price columns (showProposed / showApproved / showCalcBreakdown) are decided in DealItemsPanel.
 
   const ps = summary.paymentStatus;
-  // A sales-role reader (read-all grant) who does not own the deal gets no sales-side control.
-  const isSales   = ROLE_PERMISSIONS.canCreateTickets.includes(role) && !(reader && !isOwner);
+  // A sales-role reader (read-all grant) who does not own the deal gets no sales-side control. An all-sales-documents
+  // grant holder (a sales_manager too) acts as the sales owner, as on the server (DepositNoticeService#mayWriteDealDocuments).
+  const isSales   = (ROLE_PERMISSIONS.canCreateTickets.includes(role) || holdsAllSalesDocumentsGrant(user)) && !(reader && !isOwner);
   // Recording ANY payment (confirmFinalPayment/recordPayment alike) is account ONLY, no CEO
   // fallback; mirrors TicketService's PAYMENT_RECORD_ROLES. canConfirmPayments still includes ceo
   // and backs /finance visibility, so it is deliberately NOT used for the flags below.
@@ -1017,7 +1018,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     // recordDelivery/completeDelivery) in DealFulfilmentPanel, which owns its own mutations against
     // the same hrApi methods rather than this page's shared actionMutation.
     // Not once the order is confirmed (ps set, ขั้น 10+): no new pricing round can start on the deal.
-    revise:            (st === 'approved' || st === 'quotation_issued' || st === 'document_issued') && ps == null && ROLE_PERMISSIONS.canCreateTickets.includes(role) && isOwner,
+    revise:            (st === 'approved' || st === 'quotation_issued' || st === 'document_issued') && ps == null && isSalesOwner(summary, user),
     // Three-party close: ฝ่ายบัญชี confirms, then the CEO verifies. Sales is not part of the
     // sequence, so there is no owner/canCreateTickets gate: the server decides and we mirror its
     // availableActions.
@@ -1030,7 +1031,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     // A fallback (fromPricingChain) grid shows borrowed quotation lines, not real ticket_item rows,
     // so there is nothing for editItems to save: the affordance (and the add-item control inside
     // edit mode) is hidden rather than left to fail server-side.
-    editItems: hasAction('EDIT_ITEMS') && EDITABLE_STATUSES.includes(st) && ROLE_PERMISSIONS.canCreateTickets.includes(role) && isOwner && !fromPricingChain,
+    editItems: hasAction('EDIT_ITEMS') && EDITABLE_STATUSES.includes(st) && isSalesOwner(summary, user) && !fromPricingChain,
     // Dual-track (ข้อ 13)
     confirmCustomer:    hasAction('CONFIRM_CUSTOMER') && st === 'quotation_issued' && ps == null && isSales, // not at CUSTOMER_CONFIRMED: a re-confirm moves nothing and would hide สร้างใบแจ้งยอดเงินรับมัดจำ (2026-10-28)
     confirmFinalPayment:hasAction('FINAL_PAYMENT') && st === 'quotation_issued' && isMoneyRecorder,
