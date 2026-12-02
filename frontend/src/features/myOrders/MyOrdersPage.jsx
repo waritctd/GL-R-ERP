@@ -98,7 +98,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
     .filter((r) => !term || [r.who, r.ticketCode, r.docNumber, r.product, r.factoryName, r.requesterName, r.repName].some((f) => (f ?? '').toLowerCase().includes(term))), [rows, chip, term, rep, project, status]);
   const reps = useMemo(() => [...new Map(rows.filter((r) => r.repId != null).map((r) => [String(r.repId), r.repName ?? `#${r.repId}`])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'th')), [rows]);
   const projects = useMemo(() => [...new Set(rows.filter((r) => r.kind === 'PROJECT').map((r) => r.who))].sort((a, b) => a.localeCompare(b, 'th')), [rows]);
-  const statuses = useMemo(() => [...new Set(rows.map(statusKey))], [rows]);
+  const statuses = useMemo(() => [...new Set(allRows.map(statusKey))], [allRows]);
   const incoming = visible.filter((r) => !isArrived(r));
   const arrived = visible.filter(isArrived);
   const counts = useMemo(() => Object.fromEntries(CHIPS.map((c) => [c.key, c.key === 'ALL' ? rows.length : rows.filter((r) => r.kind === c.key).length])), [rows]);

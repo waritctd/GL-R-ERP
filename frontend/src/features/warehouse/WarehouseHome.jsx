@@ -38,8 +38,8 @@ const DAY_PILL = { 'ส่งแล้ว': 'ok', 'ค้างส่ง': 'bad'
 
 /** Trips grouped by day: this week's (and any older one still open), then a nudge when next week has none. */
 function WeekTrips({ trips, today, week, readOnly, phone, onOpen, onCreate }) {
-  const rows = trips.filter((t) => t.status !== 'DONE' || t.deliveryDate >= week.from)
-    .filter((t) => t.deliveryDate <= week.to)
+  // This week's trips, any older one still open, and every open trip planned further ahead.
+  const rows = trips.filter((t) => t.status !== 'DONE' || (t.deliveryDate >= week.from && t.deliveryDate <= week.to))
     .sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate) || a.id - b.id);
   const nextWeek = trips.some((t) => t.deliveryDate >= week.nextFrom && t.deliveryDate <= week.nextTo);
   return (
@@ -210,7 +210,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
           ) : null}
         </div>
       ) : <p className={EMPTY}>ไม่มีออเดอร์ที่รอจัดรอบส่ง</p>}
-      {phone ? <PhoneActionBar>{planButton}</PhoneActionBar> : null}
+      {phone && planButton ? <PhoneActionBar>{planButton}</PhoneActionBar> : null}
     </Section>
   );
   const tripsSection = (
