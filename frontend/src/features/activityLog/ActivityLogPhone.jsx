@@ -10,6 +10,13 @@ import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 const FIRST = 6;
 const STEP = 25;
 
+// H32 "มุมมองอื่น": what the other tabs hold, so the person knows before switching.
+const OTHER_VIEWS = [
+  ['summary', 'สรุป', 'พนักงาน · จำนวนการใช้งาน · เข้าใช้ครั้งแรก · ล่าสุด'],
+  ['requests', 'คำขอทั้งหมด', 'เวลา · พนักงาน · วิธี · ปลายทาง · ผล'],
+  ['system', 'ระบบและข้อผิดพลาด', 'เวลา · งานเบื้องหลัง/ข้อความระบบ · ระดับ · ที่มา · รายละเอียด · ใช้เวลา'],
+];
+
 export function ActivityLogPhone({ tabs, tab, onTab, from, to, onFrom, onTo, items, heading, loading, error, onRetry, emptyMessage }) {
   const [shown, setShown] = useState(FIRST);
   useEffect(() => setShown(FIRST), [tab, from, to]);
@@ -25,7 +32,7 @@ export function ActivityLogPhone({ tabs, tab, onTab, from, to, onFrom, onTo, ite
         </div>
       </div>
       <PhoneChips label="มุมมองบันทึกการใช้งาน" items={tabs} value={tab} onChange={onTab} className="[&>*]:flex-[1_1_calc(50%-0.25rem)] [&>*]:justify-center" />
-      <PhoneSection title={heading} meta={`${items.length} รายการ`}>
+      <PhoneSection title={heading} meta={tab === 'actions' && items.length > visible.length ? `${visible.length} รายการล่าสุด` : `${items.length} รายการ`}>
         <PhoneCard>
           {loading ? <div className="px-4 py-3.5 text-sm text-text-muted">กำลังโหลด…</div> : null}
           {error ? <div className="grid gap-2 px-4 py-3.5 text-sm text-danger">โหลดบันทึกการใช้งานไม่สำเร็จ<Button type="button" variant="secondary" onClick={onRetry}>ลองใหม่</Button></div> : null}
@@ -42,6 +49,14 @@ export function ActivityLogPhone({ tabs, tab, onTab, from, to, onFrom, onTo, ite
         </PhoneCard>
         {items.length > shown ? <Button type="button" variant="secondary" className={PHONE_BTN} onClick={() => setShown(shown + STEP)}>แสดงเพิ่ม</Button> : null}
       </PhoneSection>
+      {tab === 'actions' ? (
+        <PhoneSection title="มุมมองอื่น" meta="แตะแท็บด้านบนเพื่อสลับ">
+          <PhoneCard>
+            {OTHER_VIEWS.map(([id, label, columns]) => <PhoneRow key={id} title={label} lines={[columns]} />)}
+          </PhoneCard>
+          <p className="m-0 px-1 text-sm text-text-muted">ถ้าไม่มีรายการในช่วงเวลานี้ จะขึ้นว่า “ไม่มีการดำเนินการในช่วงเวลานี้”</p>
+        </PhoneSection>
+      ) : null}
     </PhoneStack>
   );
 }

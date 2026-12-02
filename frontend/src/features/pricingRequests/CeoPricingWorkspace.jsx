@@ -10,6 +10,7 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { pricingRequestRecipientLabel } from './pricingRequestMeta.js';
+import { PricingPhoneHeader } from './PricingPhoneHeader.jsx';
 
 // CEO pricing workspace for a NEW-FORM decision (redesign, 2026-11): header, summary bar (scrolls with the page — owner 2026-11-06),
 // pricing table (desktop) / cards (mobile), details row, ONE save. Presentational only: the page
@@ -27,6 +28,13 @@ const INPUT = 'min-w-0 rounded-md border border-border-input bg-surface px-2 tex
 const CARD_INPUT = `${INPUT} w-full min-h-[44px]`;
 
 export function CeoPricingHeader({ summary, status, actions }) {
+  const isMobile = useIsMobile();
+  if (isMobile) {
+    return (
+      <PricingPhoneHeader testId="pcr-ceo-header" summary={summary} status={status} jobPath={`/tickets/${summary.ticketId}`}
+        extraTerms={[['ฝ่ายนำเข้า', summary.assignedImportName || 'ผู้รับเรื่องและประสานราคาโรงงาน']]} />
+    );
+  }
   return (
     <header data-testid="pcr-ceo-header" className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
@@ -443,7 +451,7 @@ function CeoPricingPhone({ model }) {
             <i className="block h-full bg-success" style={{ width: `${rows.length ? (summary.priced / rows.length) * 100 : 0}%` }} />
           </div>
           <PhoneKv label="ราคาขายรวม (ก่อน VAT)"><span data-testid="pcr-ceo-sum-total">{fmt(summary.sellTotal)}</span></PhoneKv>
-          <PhoneKv label="ต้นทุนรวม"><span data-testid="pcr-ceo-sum-cost">{fmt(summary.costTotal, 'THB')}</span></PhoneKv>
+          <PhoneKv label="ต้นทุนรวม (รายการที่มีต้นทุน)"><span data-testid="pcr-ceo-sum-cost">{fmt(summary.costTotal, 'THB')}</span></PhoneKv>
           <PhoneKv label="กำไรรวม">
             <span data-testid="pcr-ceo-sum-profit" className={summary.profitTotal >= 0 ? 'text-success-dark' : 'text-danger-dark'}>
               {fmt(summary.profitTotal, 'THB')}{summary.profitPct != null ? ` (${summary.profitPct.toFixed(1)}%)` : ''}
@@ -456,7 +464,7 @@ function CeoPricingPhone({ model }) {
       {model.factoryWarning}
       {model.startReview}
 
-      <PhoneSection title="วิธีกรอกราคา" meta="เลือกครั้งเดียว ใช้กับทุกรายการ">
+      <PhoneSection title="วิธีกรอกราคา" meta="เลือกครั้งเดียวต่อคำขอนี้">
         <div role="radiogroup" aria-label="วิธีกรอกราคา" className="grid gap-2">
           {MODES.map(([code, label, hint]) => (
             <PhoneOption

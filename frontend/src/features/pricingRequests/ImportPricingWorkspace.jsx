@@ -7,6 +7,10 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { pricingRequestRecipientLabel } from './pricingRequestMeta.js';
+import { PricingPhoneHeader } from './PricingPhoneHeader.jsx';
+import { PHONE_BTN, PhoneCard, PhonePill, PhoneRow, PhoneSection, PILL_TONE } from '../../components/common/phone.jsx';
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 
 // Import pricing workspace for /pricing-requests/:id (redesign, 2026-11): header, progress strip,
 // unassigned-factory callout, ONE factory section (a card per factory: header / terms row / table /
@@ -19,6 +23,11 @@ const SEG_TONE = { confirmed: 'bg-success', contacted: 'bg-info', none: 'bg-bord
 const TD = 'px-3 py-3 align-top mobile:flex mobile:flex-col mobile:gap-1 mobile:px-4 mobile:py-2 mobile:before:content-[attr(data-label)] mobile:before:text-2xs mobile:before:font-bold mobile:before:text-text-muted';
 
 export function ImportPricingHeader({ summary, status, actions }) {
+  const isMobile = useIsMobile();
+  if (isMobile) {
+    const people = [summary.requestedByName && `ฝ่ายขาย: ${summary.requestedByName}`, summary.assignedImportName && `ผู้รับเรื่อง: ${summary.assignedImportName}`].filter(Boolean).join(' · ');
+    return <PricingPhoneHeader testId="pcr-import-header" summary={summary} status={status} jobPath={`/import/deals/${summary.ticketId}`} peopleLine={people} actions={actions} />;
+  }
   return (
     <header data-testid="pcr-import-header" className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
@@ -57,8 +66,8 @@ function Steps({ states, id }) {
     <span role="group" data-testid={id != null ? `pcr-factory-steps-${id}` : undefined} aria-label="ขั้นตอนโรงงานนี้" className="inline-flex flex-wrap items-center gap-1.5 text-xs">
       {STEP_LABELS.map((label, i) => (
         <Fragment key={label}>
-          {i > 0 ? <span aria-hidden="true" className="h-px w-3 bg-border-strong" /> : null}
-          <span data-testid="pcr-factory-step" data-state={states[i]} className={cn('inline-flex items-center gap-1 font-bold', states[i] === 'todo' ? 'text-text-muted' : states[i] === 'declined' ? 'text-danger-dark' : 'text-text')}>
+          {i > 0 ? <span aria-hidden="true" className="h-px w-3 bg-border-strong mobile:hidden" /> : null}
+          <span data-testid="pcr-factory-step" data-state={states[i]} className={cn('inline-flex items-center gap-1 font-bold mobile:rounded-pill mobile:bg-surface mobile:px-2 mobile:py-1', states[i] === 'done' && 'mobile:bg-success-bg', states[i] === 'now' && 'mobile:bg-info-bg', states[i] === 'todo' ? 'text-text-muted' : states[i] === 'declined' ? 'text-danger-dark' : 'text-text')}>
             <i className={cn('inline-grid h-5 w-5 place-items-center rounded-full text-2xs not-italic', STEP_TONE[states[i]])}>{states[i] === 'done' ? '✓' : states[i] === 'declined' ? '✕' : i + 1}</i>
             {states[i] === 'declined' ? 'แจ้งไม่พร้อมเสนอราคา' : label}
           </span>
@@ -72,16 +81,16 @@ function ProgressStrip({ progress }) {
   const figs = [['factories', 'โรงงาน'], ['contacted', 'ติดต่อแล้ว'], ['confirmed', 'ยืนยันราคาแล้ว'], ['items', 'สินค้า']];
   return (
     <section aria-label="ความคืบหน้าการขอราคา" className="grid gap-3 rounded-md border border-border bg-surface p-4">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <dl className="m-0 flex flex-wrap gap-x-6 gap-y-2">
+      <div className="flex flex-wrap items-start justify-between gap-4 mobile:contents">
+        <dl className="m-0 flex flex-wrap gap-x-6 gap-y-2 mobile:grid mobile:grid-cols-4 mobile:gap-2 mobile:text-center">
           {figs.map(([key, label]) => (
-            <div key={key}>
+            <div key={key} className="mobile:flex mobile:flex-col-reverse mobile:justify-end">
               <dt className="text-xs text-text-muted">{label}</dt>
               <dd data-testid={`pcr-import-fig-${key}`} className="m-0 text-lg font-extrabold tabular-nums">{progress.figs[key]}</dd>
             </div>
           ))}
         </dl>
-        <div role="status" className="min-w-0 max-w-[60ch]">
+        <div role="status" className="min-w-0 max-w-[60ch] mobile:order-last">
           <span className="text-xs font-bold text-text-muted">ขั้นต่อไป</span>
           <div data-testid="pcr-import-next-step" className="font-bold">{progress.next}</div>
           <small data-testid="pcr-import-next-sub" className="block text-xs text-text-muted">{progress.sub}</small>
@@ -156,6 +165,8 @@ function PriceCell({ row, quoteId }) {
                 editLabel={`แก้${p.unitSwitch.ariaLabel}`} onEdit={() => setUnitRevealed(true)}
               />
             ) : (
+            <>
+            <span aria-hidden="true" className="hidden text-sm font-bold text-text-secondary mobile:block">หน่วยของราคา</span>
             <span role="group" aria-label={p.unitSwitch.ariaLabel} className="inline-flex w-full overflow-hidden rounded-md border border-border-muted">
               {p.unitSwitch.options.map((o) => (
                 <button
@@ -169,6 +180,7 @@ function PriceCell({ row, quoteId }) {
                 </button>
               ))}
             </span>
+            </>
             )}
           </span>
           {p.sqm ? (
@@ -207,25 +219,29 @@ function PriceCell({ row, quoteId }) {
   );
 }
 
-function FactoryRow({ row, quoteId }) {
+const KV = 'mobile:flex-row mobile:items-baseline mobile:justify-between';
+
+function FactoryRow({ row, quoteId, position }) {
+  const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
   return (
     <>
       <tr role="row" data-testid={`pcr-factory-row-${row.itemId}`} className="border-t border-border-subtle mobile:block mobile:border-t-4">
         <td role="cell" className="px-3 py-3 align-top mobile:block mobile:px-4">
-          <div className="break-words text-sm font-bold text-text">{row.name}</div>
+          <div className="break-words text-sm font-bold text-text mobile:text-lg">{isMobile ? `${position}. ` : null}{row.name}</div>
+          {isMobile ? <div className="text-sm text-text-muted">{[row.qty, row.qtyDetail].filter(Boolean).join(' · ')}</div> : null}
           <div className="break-words text-xs text-text-secondary"><span>{row.variant || '-'}</span> · <span>{row.code}</span></div>
           <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-1 inline-flex min-h-6 items-center gap-1 border-0 bg-transparent p-0 text-xs font-bold text-primary">
             <Icon name={open ? 'chevronUp' : 'chevronDown'} size={13} />
             สเปกจากฝ่ายขาย
           </button>
         </td>
-        <td role="cell" data-label="จำนวน" className={cn(TD, 'text-right mobile:text-left')}>
+        <td role="cell" data-label="จำนวน" className={cn(TD, 'text-right mobile:hidden')}>
           <b className="text-sm">{row.qty}</b>
           {row.qtyDetail ? <small className="block text-xs text-text-muted">{row.qtyDetail}</small> : null}
         </td>
         <td role="cell" data-label="ราคาที่โรงงานเสนอ" className={TD}><PriceCell row={row} quoteId={quoteId} /></td>
-        <td role="cell" data-label="ระยะเวลานำเข้า" className={cn(TD, 'text-sm text-text-secondary')}>
+        <td role="cell" data-label="ระยะเวลานำเข้า" className={cn(TD, KV, 'text-sm text-text-secondary')}>
           <div data-testid={quoteId != null ? `pcr-lt-value-${quoteId}-${row.itemId}` : undefined}>
             {row.leadPending ? (
               <>
@@ -235,8 +251,8 @@ function FactoryRow({ row, quoteId }) {
             ) : <span className="tabular-nums">{row.lead}</span>}
           </div>
         </td>
-        <td role="cell" data-label="ราคาที่ยืนยันแล้ว" className={cn(TD, 'text-right mobile:text-left')}>
-          <span className="text-sm font-bold text-text">{row.approved ?? '–'}</span>
+        <td role="cell" data-label="ราคาที่ยืนยันแล้ว" className={cn(TD, KV, 'text-right')}>
+          <span className="text-sm font-bold text-text">{row.approved ?? (isMobile ? 'ยังไม่ยืนยัน' : '–')}</span>
         </td>
       </tr>
       {open ? <SpecRow id={row.itemId} spec={row.spec} /> : null}
@@ -287,15 +303,16 @@ function CardTerms({ card }) {
   );
 }
 
-function CardFooter({ card }) {
+function CardFooter({ card, confirmInBar }) {
+  const isMobile = useIsMobile();
   const f = card.footer;
   const id = card.quoteId;
   return (
     <div data-testid={`pcr-factory-footer-${id}`} className="grid gap-3 px-5 py-3 mobile:px-4 md:grid-cols-[1fr_auto]">
       <div className="grid gap-2">
         {f.attachments ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-bold text-text-muted">ไฟล์แนบ</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs mobile:[&>label]:w-full mobile:[&>label]:min-h-11 mobile:[&>label]:justify-center">
+            <span className="font-bold text-text-muted mobile:w-full">ไฟล์แนบ</span>
             {f.attachments.canUpload ? (
               <label className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'cursor-pointer')}>
                 <input type="file" className="hidden" onChange={(event) => {
@@ -310,7 +327,7 @@ function CardFooter({ card }) {
             {f.attachments.list.map((a) => (
               <a key={a.id} className="text-info underline" href={a.href} target="_blank" rel="noreferrer">{a.fileName}</a>
             ))}
-            {f.attachments.list.length === 0 ? <span className="text-text-muted">-</span> : null}
+            {f.attachments.list.length === 0 ? <span className="text-text-muted mobile:hidden">-</span> : null}
           </div>
         ) : null}
         {f.editable ? (
@@ -320,15 +337,20 @@ function CardFooter({ card }) {
         ) : f.note ? <p className="m-0 text-xs text-text-muted"><strong>หมายเหตุราคา:</strong> {f.note}</p> : null}
         {f.history ? <p className="m-0 text-xs text-text-muted">ประวัติ: {f.history}</p> : null}
       </div>
-      <div className="grid content-start justify-items-end gap-2">
-        <div className="flex flex-wrap justify-end gap-2">
+      <div className="grid content-start justify-items-end gap-2 mobile:justify-items-stretch">
+        <div className="flex flex-wrap justify-end gap-2 mobile:grid mobile:w-full mobile:justify-stretch">
           {f.canNegotiate ? (
             <Button type="button" variant="secondary" className="mobile:min-h-11" disabled={f.negotiating} onClick={f.onNegotiate}>บันทึกว่ากำลังเจรจา</Button>
           ) : null}
           {f.showCancel ? <Button type="button" variant="secondary" className="mobile:min-h-11" onClick={f.onCancel}>ยกเลิก</Button> : null}
-          {f.canConfirm ? (
+          {f.canConfirm && !confirmInBar ? (
             <Button type="button" variant="primary" className="mobile:min-h-11" disabled={f.confirming} onClick={f.onConfirm} data-testid="pcr-submit-to-ceo">
               {f.confirming ? 'กำลังยืนยัน…' : 'ยืนยันราคาเสนอ'}
+            </Button>
+          ) : null}
+          {isMobile && card.contact ? (
+            <Button type="button" variant="secondary" className={PHONE_BTN} disabled={card.contact.busy} onClick={card.contact.onClick} data-testid={card.contact.testId}>
+              ติดต่อโรงงานแล้ว (บันทึกวันที่ติดต่อ)
             </Button>
           ) : null}
         </div>
@@ -366,7 +388,7 @@ function LeadTimeBlock({ block }) {
       ) : null}
       {request ? (
         <div>
-          <Button type="button" size="sm" variant="secondary" data-testid={`pcr-lt-open-${id}`} onClick={request.onClick}>
+          <Button type="button" size="sm" variant="secondary" className="mobile:w-full" data-testid={`pcr-lt-open-${id}`} onClick={request.onClick}>
             <Icon name="pencil" size={13} />
             ขอเปลี่ยนระยะเวลานำเข้า
           </Button>
@@ -402,9 +424,43 @@ function LeadTimeBlock({ block }) {
   );
 }
 
-function FactoryCard({ card }) {
+// H46: a factory already confirmed folds to what it quoted; one tap opens the whole card again.
+function FoldedFactory({ card, onOpen }) {
   const id = card.quoteId;
   return (
+    <button type="button" onClick={onOpen} className="grid w-full cursor-pointer gap-1 rounded-md border border-solid border-border bg-surface px-4 py-3 text-left font-[inherit] text-text">
+      <span className="flex items-start justify-between gap-3">
+        <b className="text-lg">{card.name}</b>
+        <span data-testid={`pcr-factory-confirmed-${id}`}><PhonePill tone="ok">ยืนยันราคาแล้ว</PhonePill></span>
+      </span>
+      <span hidden><Steps states={card.steps} id={id} /></span>
+      {card.rows.map((row) => (
+        <span key={row.itemId} data-testid={`pcr-factory-row-${row.itemId}`} className="text-sm text-text-muted">
+          {[row.name, row.qty, row.approved && `ราคาที่โรงงานเสนอ ${row.approved}`, `นำเข้า ${row.lead}`].filter(Boolean).join(' · ')}
+        </span>
+      ))}
+      <span className="text-sm font-bold text-link">ดูรายละเอียด</span>
+    </button>
+  );
+}
+
+function FactoryCard({ card, position, confirmInBar }) {
+  const id = card.quoteId;
+  const isMobile = useIsMobile();
+  const [unfolded, setUnfolded] = useState(false);
+  const folded = isMobile && card.isConfirmed && !card.footer?.canConfirm && !card.leadBlock?.pending && !unfolded;
+  const heading = isMobile ? <PhoneSection title={`โรงงาน ${position}`} meta={`${card.rows.length} รายการ`} className="mb-2" /> : null;
+  if (folded) {
+    return (
+      <div className="mb-3" data-testid={`pcr-factory-card-${id}`}>
+        {heading}
+        <FoldedFactory card={card} onOpen={() => setUnfolded(true)} />
+      </div>
+    );
+  }
+  return (
+    <>
+    {heading}
     <article
       className="mb-3 overflow-hidden rounded-md border border-border bg-surface"
       data-testid={id != null ? `pcr-factory-card-${id}` : 'pcr-price-preview-group'}
@@ -426,7 +482,7 @@ function FactoryCard({ card }) {
               {card.mail.label}
             </Button>
           ) : null}
-          {card.contact ? (
+          {card.contact && !(isMobile && card.footer) ? (
             <Button type="button" size="sm" variant="primary" disabled={card.contact.busy} onClick={card.contact.onClick} data-testid={card.contact.testId}>
               <Icon name="check" size={14} />
               ติดต่อโรงงานแล้ว
@@ -453,18 +509,21 @@ function FactoryCard({ card }) {
         </thead>
         {/* eslint-disable-next-line jsx-a11y/no-redundant-roles -- kept for mobile display:block */}
         <tbody role="rowgroup" className="mobile:block">
-          {card.rows.map((row) => <FactoryRow key={row.itemId} row={row} quoteId={id} />)}
+          {card.rows.map((row, index) => <FactoryRow key={row.itemId} row={row} quoteId={id} position={index + 1} />)}
         </tbody>
       </table>
       {card.leadBlock ? <LeadTimeBlock block={card.leadBlock} /> : null}
-      {card.footer ? <CardFooter card={card} /> : (
+      {card.footer ? <CardFooter card={card} confirmInBar={confirmInBar} /> : (
         <p data-testid={card.helperTestId} className="m-0 px-5 py-3 text-right text-xs text-text-muted mobile:px-4 mobile:text-left">{card.helper}</p>
       )}
     </article>
+    </>
   );
 }
 
 export function ImportPricingWorkspace({ model }) {
+  const isMobile = useIsMobile();
+  const barCard = isMobile ? model.quoteCards.find((card) => card.footer?.canConfirm) : null;
   return (
     <>
       <ProgressStrip progress={model.progress} />
@@ -490,22 +549,33 @@ export function ImportPricingWorkspace({ model }) {
         </div>
       ) : null}
       <section aria-label="ขอราคาจากโรงงาน" className="grid">
-        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 mobile:grid mobile:justify-stretch">
           <h2 className="m-0 text-lg font-extrabold">ขอราคาจากโรงงาน</h2>
           {model.showFactoryChangeHint ? <span className="text-xs text-text-muted">เปลี่ยนโรงงานของรายการที่ระบุแล้วต้องสร้างคำขอราคารอบใหม่</span> : null}
           {model.generate ? (
-            <Button type="button" variant="secondary" disabled={model.generate.pending} onClick={model.generate.onClick} data-testid="pcr-generate-drafts">
+            <Button type="button" variant="secondary" className={isMobile ? PHONE_BTN : undefined} disabled={model.generate.pending} onClick={model.generate.onClick} data-testid="pcr-generate-drafts">
               สร้างเมลให้ทุกโรงงาน
             </Button>
           ) : null}
         </div>
         {model.previewCards.length > 0 ? (
           <div data-testid="pcr-price-preview">
-            {model.previewCards.map((card) => <FactoryCard key={card.key} card={card} />)}
+            {model.previewCards.map((card, index) => <FactoryCard key={card.key} card={card} position={index + 1} />)}
           </div>
         ) : null}
-        {model.quoteCards.map((card) => <FactoryCard key={card.key} card={card} />)}
+        {model.quoteCards.map((card, index) => (
+          <FactoryCard key={card.key} card={card} position={model.previewCards.length + index + 1} confirmInBar={card === barCard} />
+        ))}
         {model.stock.length > 0 ? (
+          isMobile ? (
+            <PhoneSection title="จากสต็อก · ไม่ต้องขอราคา" meta={`${model.stock.length} รายการ`}>
+              <PhoneCard data-testid="pcr-stock-card">
+                {model.stock.map((item) => (
+                  <PhoneRow key={item.id} title={item.name} lines={[[item.variant, item.qty].filter(Boolean).join(' · ')]} trailing={<PhonePill tone={PILL_TONE.warning}>จากสต็อก</PhonePill>} />
+                ))}
+              </PhoneCard>
+            </PhoneSection>
+          ) : (
           <article data-testid="pcr-stock-card" className="mb-3 overflow-hidden rounded-md border border-border bg-surface">
             <div className="bg-surface-subtle px-5 py-3 font-bold mobile:px-4">{`จากสต็อก · ไม่ต้องขอราคา (${model.stock.length} รายการ)`}</div>
             <ul className="m-0 grid list-none gap-2 p-0 px-5 py-3 mobile:px-4">
@@ -519,8 +589,17 @@ export function ImportPricingWorkspace({ model }) {
               ))}
             </ul>
           </article>
+          )
         ) : null}
       </section>
+      {barCard ? (
+        <PhoneActionBar>
+          <p className="m-0 text-center text-phone-sm text-text-muted">ยืนยันโรงงานนี้แล้วคำขอนี้จะส่งถึง CEO อัตโนมัติเมื่อครบทุกโรงงาน</p>
+          <Button type="button" variant="primary" className={PHONE_BTN} disabled={barCard.footer.confirming} onClick={barCard.footer.onConfirm} data-testid="pcr-submit-to-ceo">
+            {barCard.footer.confirming ? 'กำลังยืนยัน…' : `ยืนยันราคาเสนอ โรงงาน ${barCard.name}`}
+          </Button>
+        </PhoneActionBar>
+      ) : null}
     </>
   );
 }
