@@ -1,5 +1,8 @@
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { PhoneSegmented } from '../../components/common/phone.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
 import { ATTENDANCE_CALENDAR_TABS, resolveAttendanceCalendarTab } from './attendanceCalendarTabs.js';
@@ -14,6 +17,7 @@ const TAB_ID_PREFIX = 'attendance-calendar';
 export function AttendanceCalendarPage({ showToast }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = resolveAttendanceCalendarTab(searchParams.get('tab'));
+  const isMobile = useIsMobile();
 
   function setActiveTab(tabId) {
     setSearchParams((prev) => {
@@ -25,18 +29,30 @@ export function AttendanceCalendarPage({ showToast }) {
 
   return (
     <PageStack>
-      <PageHeader
-        title="ปฏิทินวันหยุดและตารางเวลาทำงาน"
-        subtitle="วันหยุดบริษัท ตารางเวลาทำงาน และการมอบหมายตารางให้พนักงาน/แผนก/ฝ่าย"
-      />
+      {isMobile ? (
+        <>
+          <PhoneHeader title="ปฏิทินและตารางเวลาทำงาน" back={{ to: '/menu', label: 'เมนู' }} />
+          <PhoneSegmented items={ATTENDANCE_CALENDAR_TABS} value={activeTab} onChange={setActiveTab} label="ปฏิทินวันหยุดและตารางเวลาทำงาน" idPrefix={TAB_ID_PREFIX} />
+          {activeTab === 'workSchedules' ? (
+            <p className="m-0 text-sm text-text-muted">วันหยุดบริษัท ตารางเวลาทำงาน และการมอบหมายตารางให้พนักงาน/แผนก/ฝ่าย</p>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <PageHeader
+            title="ปฏิทินวันหยุดและตารางเวลาทำงาน"
+            subtitle="วันหยุดบริษัท ตารางเวลาทำงาน และการมอบหมายตารางให้พนักงาน/แผนก/ฝ่าย"
+          />
 
-      <Tabs
-        items={ATTENDANCE_CALENDAR_TABS}
-        value={activeTab}
-        onChange={setActiveTab}
-        ariaLabel="ปฏิทินวันหยุดและตารางเวลาทำงาน"
-        idPrefix={TAB_ID_PREFIX}
-      />
+          <Tabs
+            items={ATTENDANCE_CALENDAR_TABS}
+            value={activeTab}
+            onChange={setActiveTab}
+            ariaLabel="ปฏิทินวันหยุดและตารางเวลาทำงาน"
+            idPrefix={TAB_ID_PREFIX}
+          />
+        </>
+      )}
 
       <TabPanel id="holidays" idPrefix={TAB_ID_PREFIX} active={activeTab === 'holidays'}>
         <HolidaysTab showToast={showToast} />

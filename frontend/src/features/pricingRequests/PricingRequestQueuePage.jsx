@@ -9,6 +9,9 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PILL_TONE, PhoneChips, PhonePill } from '../../components/common/phone.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { SalesTabs } from '../sales/SalesTabs.jsx';
 import { formatThaiDate, pricingRequestStatusLabel } from '../../utils/format.js';
 import { canPickupPricingRequest, pricingRequestRecipientLabel } from './pricingRequestMeta.js';
@@ -164,10 +167,11 @@ function QueueCard({ row, user, onPickup, canPickup, pickingUp }) {
   return (
     <>
       <div className="flex min-w-0 items-start justify-between gap-3">
-        <Link to={`/pricing-requests/${row.id}`} className="min-w-0 truncate text-xs text-info underline" onClick={(event) => event.stopPropagation()}>
-          <code>{row.requestCode}</code>
+        <Link to={`/pricing-requests/${row.id}`} className="min-w-0 truncate text-xs text-info underline mobile:text-sm mobile:font-bold mobile:text-primary mobile:no-underline" onClick={(event) => event.stopPropagation()}>
+          <code className="font-mono">{row.requestCode}</code>
         </Link>
-        <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+        <span className="mobile:hidden"><StatusBadge tone={status.tone}>{status.label}</StatusBadge></span>
+        <span className="hidden mobile:inline"><PhonePill tone={PILL_TONE[status.tone] ?? 'neutral'}>{status.label}</PhonePill></span>
       </div>
       <strong className="min-w-0 truncate text-md leading-snug font-extrabold text-text">
         {row.customerName ?? '-'}
@@ -188,7 +192,7 @@ function QueueCard({ row, user, onPickup, canPickup, pickingUp }) {
         <Button
           type="button"
           variant="primary"
-          className="mt-1"
+          className="mt-1 mobile:min-h-12 mobile:w-full"
           disabled={pickingUp}
           onClick={() => onPickup(row.id)}
         >
@@ -231,6 +235,7 @@ function QueueCard({ row, user, onPickup, canPickup, pickingUp }) {
  */
 export function PricingRequestQueuePage({ user, showToast }) {
   const queryClient = useQueryClient();
+  const isMobile = useIsMobile();
   const taskTabs = TASK_TABS_BY_ROLE[user.role] ?? null;
   const hasTaskTabs = !!taskTabs;
   const [activeTab, setActiveTab] = useState(taskTabs ? taskTabs[0].key : null);
@@ -431,7 +436,10 @@ export function PricingRequestQueuePage({ user, showToast }) {
 
   const chipsAndTable = (
     <>
-      {allTabActive ? (
+      {allTabActive && isMobile ? (
+        <PhoneChips label="สถานะ" scroll value={filterKey} onChange={setFilterKey} items={STATUS_FILTERS.map((o) => ({ id: o.key, label: statusFilterLabel(o) }))} />
+      ) : null}
+      {allTabActive && !isMobile ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3">
           <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted">สถานะ</span>
           {STATUS_FILTERS.map((option) => {
@@ -496,8 +504,11 @@ export function PricingRequestQueuePage({ user, showToast }) {
 
   return (
     <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
-      <SalesTabs role={user.role} />
+      {isMobile ? (
+        <PhoneHeader title="คิวขอราคา" action={<Button type="button" variant="icon" className="border-0 bg-transparent text-primary" onClick={() => queryClient.invalidateQueries({ queryKey: ['pricingRequests', 'queue'] })} aria-label="รีเฟรช"><Icon name="refresh" size={22} /></Button>} />
+      ) : <SalesTabs role={user.role} />}
       <PageHeader
+        className="mobile:hidden"
         title="คิวขอราคา"
         subtitle="คำขอราคาที่รอฝ่ายนำเข้าดำเนินการ"
         actions={(
@@ -512,6 +523,8 @@ export function PricingRequestQueuePage({ user, showToast }) {
           </Button>
         )}
       />
+
+      {isMobile ? <p className="m-0 px-1 text-md text-text-muted">คำขอราคาที่รอฝ่ายนำเข้าดำเนินการ · เรียงจากรอนานที่สุดก่อน</p> : null}
 
       {taskTabs ? (
         <>

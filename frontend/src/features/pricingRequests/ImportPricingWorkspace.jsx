@@ -255,9 +255,9 @@ function CardTerms({ card }) {
       <div className="grid w-full gap-2 sm:w-auto" data-testid={`pcr-factory-currency-${card.quoteId}`}>
         <div className="flex flex-wrap items-center gap-3">
           {currencyChip ? (
-            <span className="font-bold text-text mobile:text-base">สกุลเงินที่โรงงานเสนอ</span>
+            <span className="font-bold text-text mobile:text-md">สกุลเงินที่โรงงานเสนอ</span>
           ) : (
-            <label htmlFor={`pcr-currency-${card.quoteId}`} className="font-bold text-text mobile:text-base">สกุลเงินที่โรงงานเสนอ</label>
+            <label htmlFor={`pcr-currency-${card.quoteId}`} className="font-bold text-text mobile:text-md">สกุลเงินที่โรงงานเสนอ</label>
           )}
           {currencyChip ? (
             <SalesSetChip
@@ -273,7 +273,7 @@ function CardTerms({ card }) {
           {t.fxNote ? <span className="text-sm text-text-secondary" data-testid={`pcr-factory-fx-${card.quoteId}`}>{t.fxNote}</span> : null}
           {t.requestedCurrencies ? <span className="text-sm text-text-muted">ฝ่ายขายขอ: {t.requestedCurrencies}</span> : null}
         </div>
-        <p id={`pcr-currency-hint-${card.quoteId}`} className="m-0 text-sm text-text-muted mobile:text-base">
+        <p id={`pcr-currency-hint-${card.quoteId}`} className="m-0 text-sm text-text-muted">
           {t.editable && !currencyChip ? 'ใช้กับทุกรายการในโรงงานนี้ · เปลี่ยนสกุลเงินแล้วตรวจสอบราคาก่อนยืนยัน · ' : ''}ยอดบาทเป็นค่าประมาณตามอัตราในระบบ ยังไม่รวมค่าขนส่งและภาษี
         </p>
       </div>

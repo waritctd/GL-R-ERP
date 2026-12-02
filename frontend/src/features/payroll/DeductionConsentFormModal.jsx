@@ -162,6 +162,8 @@ export function DeductionConsentFormModal({
           />
         </FormField>
 
+        <p className="m-0 hidden text-center text-sm text-text-muted mobile:block">บันทึกว่าได้เอกสารมาเก็บไว้ ไม่ใช่การอนุมัติ</p>
+
         {formError ? (
           <p role="alert" className="m-0 rounded-md border border-danger-border bg-surface p-3 text-xs font-bold text-danger">
             {formError}

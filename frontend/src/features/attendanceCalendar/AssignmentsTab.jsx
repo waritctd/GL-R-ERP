@@ -9,7 +9,9 @@ import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { formatShortDate } from '../../utils/format.js';
+import { AssignmentsPhone } from './CalendarPhone.jsx';
 import { AssignmentFormModal } from './AssignmentFormModal.jsx';
 import { todayIso } from './dateHelpers.js';
 import { SCOPE_TYPES, scopeTypeLabel } from './scopeTypes.js';
@@ -22,6 +24,7 @@ const GRID = 'grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,
  * present in BOTH snapshots whose `effectiveTo` changed. */
 export function AssignmentsTab({ showToast }) {
   const queryClient = useQueryClient();
+  const isMobile = useIsMobile();
 
   const assignmentsQuery = useQuery({
     queryKey: queryKeys.workScheduleAssignments(),
@@ -150,8 +153,24 @@ export function AssignmentsTab({ showToast }) {
     },
   ];
 
+  const body = isMobile ? (
+    <AssignmentsPhone
+      rows={rows}
+      loading={assignmentsQuery.isLoading}
+      error={assignmentsQuery.error}
+      onRetry={() => assignmentsQuery.refetch()}
+      autoClosed={lastAutoClosed}
+      onAck={() => setLastAutoClosed(null)}
+      onCreate={() => { setCreateError(''); setCreateOpen(true); }}
+      onEnd={openEnd}
+    />
+  ) : null;
+
   return (
     <div className="grid gap-4">
+      {body}
+      {!isMobile && (
+      <>
       <StatePanel
         state="denied"
         compact
@@ -192,6 +211,8 @@ export function AssignmentsTab({ showToast }) {
         onRetry={() => assignmentsQuery.refetch()}
         emptyState={{ icon: 'calendar', title: 'ยังไม่มีการมอบหมายตารางเวลาทำงาน' }}
       />
+      </>
+      )}
 
       {createOpen ? (
         <AssignmentFormModal

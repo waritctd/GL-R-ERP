@@ -10,7 +10,9 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { formatShortDate } from '../../utils/format.js';
+import { HolidaysPhone } from './CalendarPhone.jsx';
 import { HolidayFormModal } from './HolidayFormModal.jsx';
 import { parseCooldownSeconds, summarizeFetchOutcomes } from './holidayFetch.js';
 
@@ -33,6 +35,7 @@ function isDuplicateDateError(error) {
  * trigger. */
 export function HolidaysTab({ showToast }) {
   const queryClient = useQueryClient();
+  const isMobile = useIsMobile();
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(currentYear);
   const from = `${year}-01-01`;
@@ -218,8 +221,37 @@ export function HolidaysTab({ showToast }) {
     ? rows.find((row) => row.holidayDate === formTarget.pendingDate)
     : null;
 
+  const cooldownPanel = cooldownSecondsLeft > 0 ? (
+    <StatePanel
+      state="denied"
+      icon="clock"
+      compact
+      title={`รอสักครู่ก่อนลองดึงข้อมูลจาก ธปท. อีกครั้ง (เหลืออีกประมาณ ${cooldownSecondsLeft} วินาที)`}
+      description={cooldownMessage}
+    />
+  ) : null;
+
   return (
     <div className="grid gap-4">
+      {isMobile ? (
+        <HolidaysPhone
+          year={year}
+          years={yearOptions(currentYear)}
+          onYear={setYear}
+          onFetch={() => fetchMutation.mutate()}
+          fetching={fetchMutation.isPending}
+          fetchBlocked={cooldownSecondsLeft > 0}
+          cooldown={cooldownPanel}
+          fetchResult={fetchResult}
+          rows={rows}
+          loading={holidaysQuery.isLoading}
+          error={holidaysQuery.error}
+          onRetry={() => holidaysQuery.refetch()}
+          onCreate={openCreate}
+          onEdit={openEdit}
+        />
+      ) : (
+      <>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <FormField label="ปี" htmlFor="holiday-year">
           <select id="holiday-year" value={year} onChange={(event) => setYear(Number(event.target.value))}>
@@ -245,15 +277,7 @@ export function HolidaysTab({ showToast }) {
         </div>
       </div>
 
-      {cooldownSecondsLeft > 0 ? (
-        <StatePanel
-          state="denied"
-          icon="clock"
-          compact
-          title={`รอสักครู่ก่อนลองดึงข้อมูลจาก ธปท. อีกครั้ง (เหลืออีกประมาณ ${cooldownSecondsLeft} วินาที)`}
-          description={cooldownMessage}
-        />
-      ) : null}
+      {cooldownPanel}
 
       {fetchResult ? (
         <StatePanel
@@ -289,6 +313,8 @@ export function HolidaysTab({ showToast }) {
         onRetry={() => holidaysQuery.refetch()}
         emptyState={{ icon: 'calendar', title: `ยังไม่มีข้อมูลวันหยุดของปี ${year + 543}` }}
       />
+      </>
+      )}
 
       {formTarget ? (
         <HolidayFormModal
@@ -300,6 +326,7 @@ export function HolidaysTab({ showToast }) {
           source={formTarget.mode === 'edit' ? formTarget.row.source : undefined}
           busy={createMutation.isPending || updateMutation.isPending}
           formError={formError}
+          onDelete={formTarget.mode === 'edit' ? () => { setDeleteTarget(formTarget.row); setFormTarget(null); setFormError(''); } : null}
           onUseExisting={conflictRow ? () => {
             setFormTarget({ mode: 'edit', row: conflictRow });
             setFormError('');

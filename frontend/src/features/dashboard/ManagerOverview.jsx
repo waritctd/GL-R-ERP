@@ -14,6 +14,9 @@ import { defaultRange } from '../tickets/movementRange.js';
 import { PipelineImportDialog } from '../salesBoard/PipelineImportDialog.jsx';
 import { dayLineLabel, timeLabel, weekStartIso } from '../salesBoard/visitWeek.js';
 import { Figure, failed, moneySum } from './dashboardParts.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { Code, PhoneFigures, PhoneLanding } from './ExecPhone.jsx';
+import { PHONE_BTN, PHONE_PAD, PhoneCard, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
 import { InsightLanding } from './InsightSwitch.jsx';
 import { daysSince } from './repToday.js';
 import { ReportBlock, Row } from './repTodayParts.jsx';
@@ -143,6 +146,7 @@ export function ManagerOverview(props) {
 
 function ManagerToday({ user, employee, switcher, panelProps }) {
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [importing, setImporting] = useState(false);
   const todayIso = bangkokTodayIso();
   const thisMonday = weekStartIso(todayIso);
@@ -224,6 +228,80 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
     })),
   ];
   const visitsDone = visits.filter((v) => v.status === 'DONE').length;
+
+  if (isMobile) {
+    const wonLost = ticketsQuery.data ? [ticketsQuery.data.filter(isDealWon).length, ticketsQuery.data.filter(isDealLost).length] : null;
+    const rate = wonLost && wonLost[0] + wonLost[1] > 0 ? Math.round((wonLost[0] / (wonLost[0] + wonLost[1])) * 100) : null;
+    const actionRow = (row) => (
+      <PhoneRow key={row.key} data-testid={row.key} onClick={() => act(row.act)} title={row.name}
+        lines={[row.code ? <Code key="c">{row.code}</Code> : null, row.reason]}
+        trailing={row.amount ? <b className="whitespace-nowrap text-phone-md tabular-nums">{row.amount}</b> : null} chevron />
+    );
+    return (
+      <PhoneLanding title="ภาพรวมทีมขาย" switcher={switcher} subtitle={`${greeting} · ${dateLine}`}>
+        {importing ? <PipelineImportDialog onClose={() => setImporting(false)} /> : null}
+        <div className="grid gap-4" {...panelProps}>
+          <PhoneSection title="รายงานสัปดาห์ของทีม" meta={`${reps.length} คน`}>
+            {failed(reportQuery) ? <PhoneCard className={PHONE_PAD}><Failed /></PhoneCard> : !report ? <Skeleton height={140} /> : (
+              <PhoneFigures figures={[
+                { lead: true, label: 'รับชำระแล้วสัปดาห์นี้', value: formatMoney(week?.received ?? 0), caption: `จากประมาณการสัปดาห์ ${formatMoney((week?.received ?? 0) + weekOpen)}` },
+                { label: 'คาดว่าจะรับอีกสัปดาห์นี้', value: formatMoney(weekOpen), caption: `ถึง${dayLineLabel(addDaysIso(thisMonday, 4))}` },
+                { label: 'ยังไม่นับในประมาณการ', value: formatMoney(undated.reduce((t, o) => t + o.outstanding, 0)), caption: `${undated.length} งานยังไม่ระบุวันรับเงิน` },
+                { label: 'ข้อมูลรายงานครบถ้วน', value: `${doneOf(teamRep)} จาก ${totalOf(teamRep)}` },
+              ]}>
+                <Meter done={doneOf(teamRep)} total={totalOf(teamRep)} />
+              </PhoneFigures>
+            )}
+          </PhoneSection>
+          <PhoneSection title="รายคน" meta="เลือกชื่อเพื่อเปิดรายงาน">
+            <PhoneCard>
+              {reps.length === 0 ? <p className="m-0 px-4 py-3 text-sm text-text-muted">ยังไม่มีพนักงานขายในทีม</p> : reps.map((r) => (
+                <PhoneRow key={r.ownerId} to={hrefFor(r.ownerId)} align="start" title={r.name}
+                  lines={[`ข้อมูลครบ ${doneOf(r)} จาก ${totalOf(r)} · บันทึกวันนี้ ${dash(r.entriesToday, ' รายการ')}`, `เลื่อนขั้น ${dash(r.stageMoves)} · ใบเสนอราคา ${dash(r.quotationsIssued)} · เข้าพบ ${dash(r.visitsDone, ' นัด')} · รอคุณอนุมัติ ${dash(pendingByRep.get(r.ownerId))}`]}
+                  trailing={hasNoEntries(r) ? <PhonePill tone="warn">ไม่มีบันทึก</PhonePill> : null} />
+              ))}
+            </PhoneCard>
+          </PhoneSection>
+          {quotationRows.length ? (
+            <PhoneSection title="ใบเสนอราคารออนุมัติ" meta={`${quotationCount} รายการ · ${formatMoney(moneySum(quotations, (q) => q.grandTotal))}`}>
+              <PhoneCard>{quotationRows.map(actionRow)}</PhoneCard>
+            </PhoneSection>
+          ) : null}
+          {report && followRows.length ? <PhoneSection title="งานที่ควรโทรตาม" meta={`${followCount} รายการ`}><PhoneCard>{followRows.map(actionRow)}</PhoneCard></PhoneSection> : null}
+          <PhoneSection title="อัตราปิดงาน">
+            <PhoneCard className={PHONE_PAD}>
+              {failed(ticketsQuery) ? <Failed /> : !wonLost ? <Skeleton height={28} /> : (
+                <>
+                  <p className="m-0 flex items-baseline justify-between"><span className="text-md text-text-muted">อัตราปิดงาน</span><b className="text-2xl tabular-nums">{rate == null ? '—' : `${rate}%`}</b></p>
+                  {rate == null ? null : <Meter done={wonLost[0]} total={wonLost[0] + wonLost[1]} />}
+                  <small className="text-sm text-text-muted">ปิดสำเร็จ {wonLost[0]} · เสีย {wonLost[1]}</small>
+                </>
+              )}
+            </PhoneCard>
+          </PhoneSection>
+          <PhoneSection title="ค่าคอมรอตรวจ" meta={pendingCommissions ? `${pendingCommissions.length} รายการ` : null}>
+            <PhoneCard>
+              {failed(commissionsQuery) ? <p className="m-0 px-4 py-3"><Failed /></p> : pendingCommissions === null ? <div className="px-4 py-3"><Skeleton height={36} /></div> : pendingCommissions.length === 0 ? <p className="m-0 px-4 py-3 text-sm font-bold text-text-muted">ไม่มีค่าคอมรออนุมัติตอนนี้</p> : (
+                <>
+                  {pendingCommissions.slice(0, MAX_COMMISSIONS).map(({ commission: record, ticketCode }) => (
+                    <PhoneRow key={record.id} data-testid={`commission-row-${record.id}`} onClick={() => navigate('/commissions?view=pending')} title={record.salesRepName || `#${record.salesRepId}`}
+                      lines={[<Code key="c">{[record.invoiceDetails?.invoiceNumber, ticketCode].filter(Boolean).join(' · ') || '-'}</Code>, 'ฐานคิดค่าคอม']}
+                      trailing={<b className="whitespace-nowrap text-phone-md tabular-nums">{formatMoney(record.commissionableBase)}</b>} />
+                  ))}
+                  <PhoneRow title="รวมฐาน" trailing={<b className="tabular-nums">{formatMoney(commissionBase)}</b>} />
+                </>
+              )}
+            </PhoneCard>
+          </PhoneSection>
+          <div className="grid gap-2">
+            {quotationCount > 0 ? <Button type="button" className={PHONE_BTN} onClick={() => navigate('/quotations?status=PENDING_APPROVAL')}>เปิดหน้าอนุมัติ</Button> : null}
+            <Button type="button" variant="secondary" className={PHONE_BTN} onClick={() => navigate('/tickets')}>ดูงานทั้งหมด</Button>
+            <Button type="button" variant="secondary" className={PHONE_BTN} onClick={() => setImporting(true)}><Icon name="upload" size={14} />นำเข้าจากชีท</Button>
+          </div>
+        </div>
+      </PhoneLanding>
+    );
+  }
 
   return (
     <PageStack>

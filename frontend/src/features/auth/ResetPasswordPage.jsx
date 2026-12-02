@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { api } from '../../api/index.js';
-import { PRODUCT_MARK, PRODUCT_PORTAL_LABEL } from '../../app/product.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
-import { SafeForm } from '../../components/common/SafeForm.jsx';
+import { AuthBody, AuthFrame, AuthNotice, AuthTitle } from './authLayout.jsx';
 
 const PASSWORD_TOO_SHORT_MESSAGE = 'รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร';
 const PASSWORD_MISMATCH_MESSAGE = 'รหัสผ่านใหม่และการยืนยันไม่ตรงกัน';
@@ -14,6 +13,8 @@ const GENERIC_RETRY_MESSAGE = 'ตั้งรหัสผ่านใหม่�
 // Non-jarring auto-redirect after a successful reset: long enough to read the confirmation, short enough not
 // to feel stuck. The manual "เข้าสู่ระบบ" button below always works immediately regardless of this timer.
 const AUTO_REDIRECT_MS = 4000;
+
+const RESET_BAR = { title: 'ตั้งรหัสผ่านใหม่' };
 
 /** Self-service "forgot password" step 2 — lands here from the emailed /reset-password?token=... link. Rendered
  * by App.jsx's logged-out branch alongside LoginPage / ForgotPasswordPage (see that file's routing comment). */
@@ -69,36 +70,22 @@ export function ResetPasswordPage({ onNavigateToLogin, onNavigateToForgotPasswor
 
   if (succeeded) {
     return (
-      <main className="min-h-[100dvh] grid place-items-center p-7 bg-bg-alt">
-        <section className="w-[min(440px,100%)] flex flex-col bg-surface border border-border-strong rounded-md overflow-hidden shadow-lg">
-          <BrandHeader />
-          <div className="pt-7 px-[34px] pb-[34px] flex flex-col gap-[18px] mobile:pt-5 mobile:px-6 mobile:pb-7">
-            <div>
-              <h1 className="m-0 text-[length:var(--text-2xl)] leading-[1.2] [overflow-wrap:anywhere] text-balance">ตั้งรหัสผ่านใหม่เรียบร้อย</h1>
-            </div>
-            <div className="flex items-start gap-2.5 py-3 px-3.5 rounded-md bg-success-bg text-success-dark text-[length:var(--text-sm)]">
-              <Icon name="check" className="mt-0.5 shrink-0" />
-              <p className="m-0">ตั้งรหัสผ่านใหม่เรียบร้อยแล้ว กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่ของคุณ</p>
-            </div>
-            <Button type="button" variant="text" onClick={onNavigateToLogin} data-testid="reset-password-go-to-login">
-              เข้าสู่ระบบ
-            </Button>
-          </div>
-        </section>
-      </main>
+      <AuthFrame bar={RESET_BAR}>
+        <AuthBody>
+          <AuthTitle title="ตั้งรหัสผ่านใหม่เรียบร้อย" inBar />
+          <AuthNotice tone="success" title="ตั้งรหัสผ่านใหม่เรียบร้อย">ตั้งรหัสผ่านใหม่เรียบร้อยแล้ว กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่ของคุณ</AuthNotice>
+          <Button type="button" variant="text" className="mobile:self-center mobile:text-lg" onClick={onNavigateToLogin} data-testid="reset-password-go-to-login">
+            เข้าสู่ระบบ
+          </Button>
+        </AuthBody>
+      </AuthFrame>
     );
   }
 
   return (
-    <main className="min-h-[100dvh] grid place-items-center p-7 bg-bg-alt">
-      <section className="w-[min(440px,100%)] flex flex-col bg-surface border border-border-strong rounded-md overflow-hidden shadow-lg">
-        <BrandHeader />
-
-        <SafeForm className="pt-7 px-[34px] pb-[34px] flex flex-col gap-[18px] mobile:pt-5 mobile:px-6 mobile:pb-7" onSubmit={submit}>
-          <div>
-            <h1 className="m-0 text-[length:var(--text-2xl)] leading-[1.2] [overflow-wrap:anywhere] text-balance">ตั้งรหัสผ่านใหม่</h1>
-            <p className="mt-1 mr-0 mb-0 ml-0 max-w-[72ch] text-text-muted [overflow-wrap:anywhere]">กรุณากำหนดรหัสผ่านใหม่สำหรับบัญชีของคุณ</p>
-          </div>
+    <AuthFrame bar={RESET_BAR}>
+      <AuthBody onSubmit={submit}>
+        <AuthTitle title="ตั้งรหัสผ่านใหม่" subtitle="กรุณากำหนดรหัสผ่านใหม่สำหรับบัญชีของคุณ" inBar />
 
           <label>
             รหัสผ่านใหม่
@@ -115,6 +102,7 @@ export function ResetPasswordPage({ onNavigateToLogin, onNavigateToForgotPasswor
                 className="pl-10"
               />
             </span>
+            <small className="hidden font-normal text-text-muted mobile:block">อย่างน้อย 8 ตัวอักษร</small>
           </label>
 
           <label>
@@ -141,54 +129,28 @@ export function ResetPasswordPage({ onNavigateToLogin, onNavigateToForgotPasswor
             {loading ? 'กำลังบันทึก…' : 'ตั้งรหัสผ่านใหม่'}
           </Button>
 
-          <Button type="button" variant="text" className="self-start" onClick={onNavigateToLogin}>
+          <Button type="button" variant="text" className="self-start mobile:self-center mobile:text-lg" onClick={onNavigateToLogin}>
             กลับไปหน้าเข้าสู่ระบบ
           </Button>
-        </SafeForm>
-      </section>
-    </main>
-  );
-}
-
-function BrandHeader() {
-  return (
-    <div className="bg-surface-muted pt-7 px-[34px] pb-6 flex gap-3 items-start border-b border-border mobile:pt-6 mobile:px-6 mobile:pb-5">
-      <span className="brand-mark">
-        <i />
-        <i />
-        <i />
-        <i />
-      </span>
-      <span>
-        <strong className="block text-[length:var(--text-xl)] leading-none">{PRODUCT_MARK}</strong>
-        <small className="text-text-muted text-[length:var(--text-xs)]">{PRODUCT_PORTAL_LABEL}</small>
-      </span>
-    </div>
+      </AuthBody>
+    </AuthFrame>
   );
 }
 
 function InvalidLinkCard({ onNavigateToForgotPassword, onNavigateToLogin }) {
   return (
-    <main className="min-h-[100dvh] grid place-items-center p-7 bg-bg-alt">
-      <section className="w-[min(440px,100%)] flex flex-col bg-surface border border-border-strong rounded-md overflow-hidden shadow-lg">
-        <BrandHeader />
-        <div className="pt-7 px-[34px] pb-[34px] flex flex-col gap-[18px] mobile:pt-5 mobile:px-6 mobile:pb-7">
-          <div>
-            <h1 className="m-0 text-[length:var(--text-2xl)] leading-[1.2] [overflow-wrap:anywhere] text-balance">ลิงก์ไม่ถูกต้อง</h1>
-          </div>
-          <div className="flex items-start gap-2.5 py-3 px-3.5 rounded-md bg-danger-bg text-danger-dark text-[length:var(--text-sm)]">
-            <Icon name="triangleAlert" className="mt-0.5 shrink-0" />
-            <p className="m-0" data-testid="reset-password-invalid">{INVALID_LINK_MESSAGE}</p>
-          </div>
-          <Button type="button" onClick={onNavigateToForgotPassword} data-testid="reset-password-request-new">
-            <Icon name="mail" />
-            ขอลิงก์ใหม่
-          </Button>
-          <Button type="button" variant="text" className="self-start" onClick={onNavigateToLogin}>
-            กลับไปหน้าเข้าสู่ระบบ
-          </Button>
-        </div>
-      </section>
-    </main>
+    <AuthFrame bar={RESET_BAR}>
+      <AuthBody>
+        <AuthTitle title="ลิงก์ไม่ถูกต้อง" inBar />
+        <AuthNotice tone="danger" title="ลิงก์ไม่ถูกต้อง" testId="reset-password-invalid">{INVALID_LINK_MESSAGE}</AuthNotice>
+        <Button type="button" onClick={onNavigateToForgotPassword} data-testid="reset-password-request-new">
+          <Icon name="mail" />
+          ขอลิงก์ใหม่
+        </Button>
+        <Button type="button" variant="text" className="self-start mobile:self-center mobile:text-lg" onClick={onNavigateToLogin}>
+          กลับไปหน้าเข้าสู่ระบบ
+        </Button>
+      </AuthBody>
+    </AuthFrame>
   );
 }

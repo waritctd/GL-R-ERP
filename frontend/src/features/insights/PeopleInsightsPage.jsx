@@ -8,6 +8,9 @@ import { PageStack } from '../../components/common/Layout.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { Tabs } from '../../components/common/Tabs.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneChips } from '../../components/common/phone.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { formatThaiDate } from '../../utils/format.js';
 import { cn } from '../../utils/cn.js';
 import { Figure } from '../dashboard/dashboardParts.jsx';
@@ -82,6 +85,7 @@ function buildFindings(people, year, quota) {
 }
 
 function Report({ data, scope, onScope, onYear, busy, failed }) {
+  const isMobile = useIsMobile();
   const [picked, setPicked] = useState(null);
   const last = latestMonthIndex(data);
   const month = Math.min(picked ?? last, last);
@@ -104,6 +108,13 @@ function Report({ data, scope, onScope, onYear, busy, failed }) {
 
   return (
     <PageStack>
+      {isMobile ? (
+        <>
+          <PhoneHeader title="การลาและเวลาเข้างาน" />
+          {data.scopes.length > 1 ? <PhoneChips label="ขอบเขตข้อมูล" scroll items={data.scopes.map((x) => ({ id: x.id, label: x.label }))} value={scope ?? data.scope.id} onChange={onScope} /> : null}
+          <p className="m-0 px-1 text-md text-text-muted">{data.scope.label}{data.asOf ? ` · ข้อมูล ณ ${formatThaiDate(data.asOf)}` : ''}</p>
+        </>
+      ) : (
       <PageHeader
         title={TITLE}
         subtitle={busy ? (data.scopes.find((s) => s.id === (scope ?? data.scope.id))?.label ?? data.scope.label) : data.scope.label}
@@ -111,9 +122,10 @@ function Report({ data, scope, onScope, onYear, busy, failed }) {
           ? <Tabs items={data.scopes} value={scope ?? data.scope.id} onChange={onScope} ariaLabel="ขอบเขตข้อมูล" idPrefix="people-scope" onSurface />
           : null}
       />
+      )}
       {failed ? <p role="alert" className="m-0 text-sm text-danger">{LOAD_FAILED_KEPT}</p> : null}
       <div className={cn('grid gap-[18px]', busy && 'opacity-50')} data-testid="people-insights" aria-busy={busy}>
-        {data.asOf ? <small className="text-xs text-text-muted">ข้อมูล ณ {formatThaiDate(data.asOf)}</small> : null}
+        {data.asOf && !isMobile ? <small className="text-xs text-text-muted">ข้อมูล ณ {formatThaiDate(data.asOf)}</small> : null}
         <MonthColumns totals={monthTotals(data, null, last + 1)} year={data.year} years={data.years ?? [data.year]} sel={month} onSelect={setPicked} onYear={(y) => { setPicked(null); onYear(y); }} />
         <InsightPanel title={`${MONTH_LABELS[month]} ${yearBE}`} side={`${data.people.length} คน`}>
           <FigureBand>
@@ -192,7 +204,7 @@ function Report({ data, scope, onScope, onYear, busy, failed }) {
 
 /** วิเคราะห์การลาและเวลาเข้างาน: ceo/hr see the whole company or any team, a team head only their team (the server decides). */
 const TITLE = 'วิเคราะห์การลาและเวลาเข้างาน';
-const Shell = ({ children }) => <PageStack><PageHeader title={TITLE} />{children}</PageStack>;
+const Shell = ({ children }) => <PageStack><PageHeader title={TITLE} className="mobile:hidden" />{children}</PageStack>;
 
 export function PeopleInsightsPage() {
   const [scope, setScope] = useState(undefined);

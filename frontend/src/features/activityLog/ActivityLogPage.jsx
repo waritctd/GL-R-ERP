@@ -7,6 +7,8 @@ import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { Tabs } from '../../components/common/Tabs.jsx';
 import { actionLabel, actionTone } from './actionLabels.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { ActivityLogPhone } from './ActivityLogPhone.jsx';
 
 /** Admin-only view of what everyone has been doing in the portal. Three tabs, because there are genuinely three
  * different questions and one table cannot answer all of them: - **สรุป** — who was in the portal at all, and
@@ -71,7 +73,9 @@ function personLabel(row) {
 }
 
 export function ActivityLogPage() {
-  const [tab, setTab] = useState('summary');
+  const isMobile = useIsMobile();
+  // The phone board (H32) opens on the action list; the desktop page keeps opening on the summary.
+  const [tab, setTab] = useState(isMobile ? 'actions' : 'summary');
   const [from, setFrom] = useState(todayInBangkok);
   const [to, setTo] = useState(todayInBangkok);
 
@@ -210,6 +214,62 @@ export function ActivityLogPage() {
   const rows = active.data ?? [];
   const columns = COLUMNS[tab];
   const emptyMessage = EMPTY[tab];
+
+  if (isMobile) {
+    const actionPill = (action) => {
+      const tone = actionTone(action);
+      if (tone === 'positive') return { tone: 'ok', label: 'อนุมัติ' };
+      if (tone === 'negative') return { tone: 'bad', label: 'ไม่อนุมัติ' };
+      if (tone === 'muted') return { tone: 'neutral', label: 'ยกเลิก' };
+      return /^(SUBMIT|CREATE_)/.test(action || '') ? { tone: 'info', label: 'ยื่นคำขอ' } : { tone: 'neutral', label: 'บันทึก' };
+    };
+    const toItem = {
+      summary: (row) => ({
+        key: row.id ?? `emp-${row.employeeId}`,
+        title: personLabel(row),
+        lines: [`ใช้งาน ${row.requestCount?.toLocaleString('th-TH') ?? '-'} ครั้ง`, `เข้าใช้ครั้งแรก ${formatTime(row.firstSeen)} · ล่าสุด ${formatTime(row.lastSeen)}`],
+      }),
+      actions: (row) => ({
+        key: row.id,
+        title: actionLabel(row.action),
+        lines: [`ผู้ดำเนินการ ${personLabel(row)} · เกี่ยวกับ ${row.subjectName || (row.entityId ? `${row.entity} #${row.entityId}` : '-')}`, formatDateTime(row.at)],
+        pill: actionPill(row.action),
+      }),
+      requests: (row) => ({
+        key: row.id,
+        title: `${row.method} ${row.path}`,
+        lines: [personLabel(row), formatDateTime(row.at)],
+        pill: { tone: row.status >= 400 ? 'bad' : 'neutral', label: String(row.status) },
+      }),
+      system: (row) => ({
+        key: row.id,
+        title: row.message,
+        lines: [
+          `${formatDateTime(row.at)} · ${row.kind === 'JOB' ? 'งานเบื้องหลัง' : 'ข้อความระบบ'}${row.logger ? ` · ${row.logger}` : ''}${row.durationMs == null ? '' : ` · ${row.durationMs.toLocaleString('th-TH')} ms`}`,
+          row.exceptionType ? `${row.exceptionType}${row.exceptionMessage ? `: ${row.exceptionMessage}` : ''}` : null,
+          row.firstFrame,
+        ],
+        pill: { tone: row.level === 'ERROR' ? 'bad' : row.level === 'WARN' ? 'warn' : 'neutral', label: row.level },
+      }),
+    }[tab];
+    return (
+      <ActivityLogPhone
+        tabs={TABS}
+        tab={tab}
+        onTab={setTab}
+        from={from}
+        to={to}
+        onFrom={setFrom}
+        onTo={setTo}
+        items={rows.map(toItem)}
+        heading={TABS.find((entry) => entry.id === tab).label}
+        loading={active.isLoading}
+        error={active.isError}
+        onRetry={active.refetch}
+        emptyMessage={emptyMessage}
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">

@@ -144,3 +144,44 @@ export function PhoneChips({ items, value, onChange, label, scroll = false, clas
     </div>
   );
 }
+
+/** `.seg`: a full-bleed row of underlined tabs (H26-H29). Sits first in a page's content, flush under the header. */
+export function PhoneSegmented({ items, value, onChange, label, idPrefix }) {
+  return (
+    <div
+      role="tablist"
+      aria-label={label}
+      className="-mt-[var(--deal-scroll-pad-y)] -mr-[var(--deal-scroll-pad-x)] -ml-[var(--deal-scroll-pad-left)] flex border-0 border-b border-solid border-border bg-surface px-2"
+    >
+      {items.map((item) => {
+        const on = item.id === value;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={idPrefix ? `${idPrefix}-tab-${item.id}` : undefined}
+            aria-selected={on}
+            aria-controls={idPrefix ? `${idPrefix}-panel-${item.id}` : undefined}
+            onClick={() => onChange(item.id)}
+            className={cn(
+              'grid min-h-11 flex-1 cursor-pointer place-items-center whitespace-nowrap border-0 border-b-[3px] border-solid bg-transparent font-[inherit] text-md font-semibold',
+              on ? 'border-primary text-primary' : 'border-transparent text-text-muted',
+            )}
+          >
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Wrap a plain <table> to read as a stack of cards on a phone: put `data-label` on each <td> (the column header) and
+ * the label is drawn left of the value. Desktop and tablet keep the table. */
+export const PHONE_CARD_TABLE = [
+  'mobile:[&_table]:block mobile:[&_thead]:hidden mobile:[&_tbody]:block mobile:overflow-visible',
+  'mobile:[&_tr]:block mobile:[&_tr]:border-b mobile:[&_tr]:border-border-subtle mobile:[&_tr]:px-4 mobile:[&_tr]:py-2.5',
+  'mobile:[&_td]:flex mobile:[&_td]:items-baseline mobile:[&_td]:justify-between mobile:[&_td]:gap-3 mobile:[&_td]:border-0 mobile:[&_td]:px-0 mobile:[&_td]:py-1',
+  'mobile:[&_td]:before:content-[attr(data-label)] mobile:[&_td]:before:text-sm mobile:[&_td]:before:text-text-muted',
+].join(' ');

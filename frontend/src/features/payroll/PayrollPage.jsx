@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -22,6 +22,9 @@ import { useIsMobile, useMediaQuery } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { bangkokMonthStartIso, formatMoney, formatShortDate, formatThaiMonthYearFromMonthInputValue, payrollStatusLabel as statusInfo } from '../../utils/format.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
+import { PHONE_BTN } from '../../components/common/phone.jsx';
+import { PayrollPhoneActions, PayrollPhoneHome, PayrollPhonePersonHead } from './PayrollPhone.jsx';
 
 // Reproduces `.panel` for the detail sidebar, which must stay a real <aside> element — Layout.jsx's Panel
 // always renders a <section> and has no `as` prop, so the exact utility string is duplicated here rather than
@@ -689,6 +692,11 @@ export function PayrollPage({ user, showToast }) {
   const [adjustments, setAdjustments] = useState({});
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  // Phone: the person page is `?employee=<id>` so the header's back link and the browser back both return to the month.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const phoneEmployee = isMobile ? searchParams.get('employee') : null;
+  const personOpen = isMobile ? phoneEmployee !== null : detailOpen;
+  const [actionsSheet, setActionsSheet] = useState(null);
   // The detail panel has two presentations: >=1366px is a persistent side panel next to the table;
   // below that it is a fixed slide-over overlay. The query is the JS-side mirror of the CSS
   // `payroll-wide:` custom variant (`min-width: 1366px`, see index.css's `@custom-variant`) so the
@@ -739,8 +747,8 @@ export function PayrollPage({ user, showToast }) {
   const queryClient = useQueryClient();
 
   const selectedLine = useMemo(
-    () => (period?.lines || []).find((line) => Number(line.employeeId) === Number(selectedEmployeeId)) || period?.lines?.[0] || null,
-    [period, selectedEmployeeId],
+    () => (period?.lines || []).find((line) => Number(line.employeeId) === Number(phoneEmployee ?? selectedEmployeeId)) || period?.lines?.[0] || null,
+    [period, selectedEmployeeId, phoneEmployee],
   );
   const selectedAdjustment = selectedLine
     ? adjustments[selectedLine.employeeId] || adjustmentFromLine(selectedLine)
@@ -794,6 +802,10 @@ export function PayrollPage({ user, showToast }) {
 
   function selectPayrollLine(line) {
     setSelectedEmployeeId(line.employeeId);
+    if (isMobile) {
+      setSearchParams({ employee: String(line.employeeId) });
+      return;
+    }
     setDetailOpen(true);
   }
 
@@ -804,7 +816,7 @@ export function PayrollPage({ user, showToast }) {
   // Focus trap + Escape-to-close + focus restoration, shared with Modal.jsx via useDialogFocus.
   // `active` is false in the >=1366px persistent side panel, which must not steal Tab or respond to
   // Escape since the rest of the page beside it is not hidden.
-  useDialogFocus({ active: isOverlayPanel && detailOpen, containerRef: detailPanelRef, onClose: closeDetailPanel });
+  useDialogFocus({ active: isOverlayPanel && !isMobile && detailOpen, containerRef: detailPanelRef, onClose: closeDetailPanel });
 
   // react-query so this page shares the cache (approvals elsewhere invalidate the `['payroll']`
   // prefix) and gets a 60s poll + window-focus refetch. One combined queryFn (period + suggestions +
@@ -1370,6 +1382,7 @@ export function PayrollPage({ user, showToast }) {
         key: `export-${kind.value}`,
         label: `ดาวน์โหลด ${kind.label}`,
         icon: 'fileText',
+        hint: kind.extension === 'txt' ? 'ไฟล์ .txt' : 'ไฟล์ Excel',
         onSelect: () => generateExportFile(kind.value),
         disabled: Boolean(disabledReason),
         disabledReason,
@@ -1390,6 +1403,7 @@ export function PayrollPage({ user, showToast }) {
       key: 'email-payslips',
       label: 'ส่งอีเมลสลิปเงินเดือน',
       icon: 'mail',
+      hint: 'เฉพาะฝ่ายบุคคล · ต้องมีรอบที่บันทึกแล้ว',
       onSelect: distributePayslips,
       disabled: Boolean(disabledBecauseBusy || !hasSavedPeriod),
       disabledReason: disabledBecauseBusy || (!hasSavedPeriod ? needsSavedPeriod : null),
@@ -1414,8 +1428,68 @@ export function PayrollPage({ user, showToast }) {
     { key: 'net', label: 'ยอดโอนสุทธิ', value: formatMoney(period?.totalNet), helper: 'Net transfer' },
   ];
 
+  if (isMobile && !personOpen) {
+    const draftTone = draftSaveStatus === 'conflict' || draftSaveStatus === 'error' ? 'bad' : draftDirty || draftSaving ? 'warn' : 'ok';
+    return (
+      <>
+        <PayrollPhoneHome
+          month={month}
+          onMonth={setMonth}
+          period={period}
+          status={status}
+          loading={loading}
+          canManage={canManage}
+          draftLabel={canSaveDraft ? draftStatusLabel : null}
+          draftTone={draftTone}
+          pendingLeaveCount={pendingSubmittedLeaveCount}
+          reconciled={payrollReconciliation.mismatches.length === 0}
+          lines={periodLines}
+          lineWarning={(line) => {
+            if (line.payType !== 'D') return null;
+            const adjustment = adjustments[line.employeeId] || adjustmentFromLine(line);
+            return parsePayrollNumber(adjustment.daysWorked) > 0 ? null : 'ยังไม่ได้ระบุจำนวนวันทำงาน';
+          }}
+          onSelect={selectPayrollLine}
+          saving={saving}
+          onSave={canManage ? saveDraftAndPreview : preview}
+          onOpenActions={(withProcess) => setActionsSheet({ process: withProcess })}
+          processReady={!emptyPeriod}
+          readOnlyNote={canManage ? null : 'มุมมองสำหรับผู้บริหาร — อ่านอย่างเดียว'}
+          conflict={canSaveDraft && draftSaveStatus === 'conflict' ? (
+            <div role="alert" className="grid gap-2 rounded-md border border-solid border-danger-border bg-danger-bg px-3.5 py-3 text-phone-md font-bold text-danger">
+              <span>{draftConflictMessage || 'มีผู้ใช้อื่นบันทึกร่างเงินเดือนของงวดนี้ไปแล้ว ข้อมูลที่คุณพิมพ์ไว้ยังไม่ได้บันทึกและยังอยู่ในฟอร์ม กรุณาโหลดข้อมูลใหม่ก่อนบันทึกอีกครั้ง'}</span>
+              <Button type="button" variant="secondary" className={PHONE_BTN} onClick={reloadAfterDraftConflict}><Icon name="refresh" />โหลดข้อมูลใหม่</Button>
+            </div>
+          ) : null}
+          taxSection={<TaxTreatmentMatrixSection payrollMonth={month} showToast={showToast} canManage={canManage} />}
+        />
+        {actionsSheet ? (
+          <PayrollPhoneActions
+            open
+            onClose={() => setActionsSheet(null)}
+            month={month}
+            period={period}
+            payDate={payDate}
+            onPayDate={setPayDate}
+            payDateDisabled={saving || !(period?.lineCount > 0)}
+            documentItems={payrollDocumentItems}
+            canSaveDraft={canSaveDraft}
+            onReload={reloadAfterDraftConflict}
+            onConfirm={canManage ? async () => { await confirmProcessPayroll(); setActionsSheet(null); } : null}
+            confirmBlockedReason={processBlockedReason}
+            busy={saving}
+            phrase={MOBILE_PROCESS_CONFIRM_PHRASE}
+            totals={{ gross: period?.totalGross, deductions: period?.totalDeductions, net: period?.totalNet }}
+          />
+        ) : null}
+      </>
+    );
+  }
+
   return (
     <PageStack className="mobile:gap-3">
+      {!isMobile && (
+      <>
       <PageHeader
         title="ประมวลผลเงินเดือน"
         subtitle="Payroll Processing"
@@ -1641,6 +1715,8 @@ export function PayrollPage({ user, showToast }) {
           `minmax(0, ...)` on both tracks, never a bare `1fr`: a bare fr track floors at min-content
           and pushed the panel off-canvas. The 310px floor lets 1366px keep the persistent panel
           while paying for the table's 714px floor and the 16px gap; 1280px stays overlay. */}
+      </>
+      )}
       <section className="grid grid-cols-[minmax(0,1fr)] payroll-wide:grid-cols-[minmax(0,1fr)_minmax(310px,0.3fr)] gap-4 items-start">
         {/* While the detail panel is an open overlay dialog (<1366px), the page behind the backdrop
             must be unreachable, not just dimmed, or Tab walks a keyboard/screen-reader user into
@@ -1648,7 +1724,7 @@ export function PayrollPage({ user, showToast }) {
             and tab order. `'' : undefined`, not a boolean: React 18 only renders the bare `inert`
             attribute for a truthy STRING; `inert={true}` is dropped. */}
         <div
-          className="payroll-table-region"
+          className="payroll-table-region mobile:hidden"
           style={{ '--payroll-table-columns': payrollGridColumns }}
           inert={isOverlayPanel && detailOpen ? '' : undefined}
         >
@@ -1694,7 +1770,7 @@ export function PayrollPage({ user, showToast }) {
             <button aria-hidden="true">: an interactive element hidden from the accessibility tree is
             the anti-pattern Modal's backdrop avoids. A click still closes the panel. */}
         <div
-          className={cn('payroll-detail-backdrop', detailOpen && 'is-open')}
+          className={cn('payroll-detail-backdrop mobile:hidden', detailOpen && 'is-open')}
           role="presentation"
           onClick={closeDetailPanel}
         />
@@ -1712,19 +1788,31 @@ export function PayrollPage({ user, showToast }) {
             PANEL_CLASS,
             'payroll-detail-panel',
             '@container',
-            'mobile:inset-0 mobile:max-h-[100dvh] mobile:w-full mobile:rounded-none mobile:border-0 mobile:p-4 mobile:pt-0 mobile:[&_input:not([type=checkbox])]:min-h-[44px] mobile:[&_select]:min-h-[44px]',
-            detailOpen && 'is-open',
+            // Phone: the person page sits in the shell's page area, not over it (H21).
+            'mobile:static mobile:grid mobile:gap-3 mobile:inset-auto mobile:max-h-none mobile:w-full mobile:translate-y-0 mobile:overflow-visible mobile:rounded-none mobile:border-0 mobile:bg-transparent mobile:p-0 mobile:shadow-none mobile:[&_input:not([type=checkbox])]:min-h-[44px] mobile:[&_select]:min-h-[44px]',
+            personOpen && 'is-open',
           )}
           onBlurCapture={handleAdjustmentBlur}
           // Dialog semantics apply ONLY in overlay mode (<1366px). At >=1366px this is a persistent
           // side panel that never traps focus or blocks the page, so role/aria-modal/aria-labelledby
           // must be absent there.
-          role={isOverlayPanel && detailOpen ? 'dialog' : undefined}
-          aria-modal={isOverlayPanel && detailOpen ? 'true' : undefined}
-          aria-labelledby={isOverlayPanel && detailOpen ? 'payroll-detail-title' : undefined}
+          role={isOverlayPanel && !isMobile && detailOpen ? 'dialog' : undefined}
+          aria-modal={isOverlayPanel && !isMobile && detailOpen ? 'true' : undefined}
+          aria-labelledby={isOverlayPanel && !isMobile && detailOpen ? 'payroll-detail-title' : undefined}
         >
           {selectedLine && selectedAdjustment ? (
             <>
+              {isMobile && (
+                <PayrollPhonePersonHead
+                  line={selectedLine}
+                  month={month}
+                  status={status}
+                  draftLabel={canSaveDraft ? draftStatusLabel : null}
+                  saved={draftStatusLabel === 'บันทึกแล้ว'}
+                />
+              )}
+              {!isMobile && (
+              <>
               <Panel.Header className="payroll-detail-panel-header mobile:sticky mobile:top-0 mobile:z-10 mobile:-mx-4 mobile:mb-4 mobile:border-b mobile:border-border mobile:bg-surface mobile:px-4 mobile:py-3">
                 <div>
                   <h2 id="payroll-detail-title" className="m-0 text-lg">{selectedLine.employeeName}</h2>
@@ -1771,7 +1859,18 @@ export function PayrollPage({ user, showToast }) {
                 <MiniMetric label="เงินโอนสุทธิ" value={formatMoney(selectedLine.netPay)} />
               </div>
 
-              {period?.id && selectedLine.id ? (
+              </>
+              )}
+
+              {period?.id && selectedLine.id && isMobile ? (
+                <PhoneActionBar>
+                  <Button type="button" className={PHONE_BTN} onClick={() => downloadPayslip(selectedLine)} disabled={saving}>
+                    <Icon name="fileText" />
+                    ดาวน์โหลดสลิป
+                  </Button>
+                </PhoneActionBar>
+              ) : null}
+              {period?.id && selectedLine.id && !isMobile ? (
                 <div className="payroll-detail-actions">
                   <Button type="button" variant="secondary" onClick={() => downloadPayslip(selectedLine)} disabled={saving}>
                     <Icon name="fileText" />
