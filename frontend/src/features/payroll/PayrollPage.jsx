@@ -1892,7 +1892,7 @@ export function PayrollPage({ user, showToast }) {
                   employee's PER-DAY rate, so "ฐานเงินเดือน" above is really rate * daysWorked and HR
                   types the day count each run. Gated on selectedLine.payType, echoed onto
                   PayrollLineDto for this purpose. */}
-              {isMobile && <PhoneSection title="รายได้" meta="แตะที่ช่องเพื่อแก้ไข" />}
+              {isMobile && <PhoneSection title="รายได้" meta={canManage ? 'แตะที่ช่องเพื่อแก้ไข' : undefined} />}
               {selectedLine.payType === 'D' && (
                 <Group>
                 <Section title="ค่าจ้างรายวัน" defaultOpen fixed>
@@ -1940,6 +1940,7 @@ export function PayrollPage({ user, showToast }) {
               <SpecialSection
                 key={isMobile ? selectedLine.employeeId : 'special'}
                 {...(isMobile ? {
+                  canManage,
                   total: specialPayKeys.reduce((sum, key) => sum + parsePayrollNumber(selectedAdjustment[key]), 0),
                   rows: specialPayFields.map((field) => ({ label: field.label, value: parsePayrollNumber(selectedAdjustment[field.key]) })),
                 } : {
@@ -2387,7 +2388,8 @@ function TaxTreatmentMatrixSection({ payrollMonth, showToast, canManage }) {
       )}
       {...(isMobile ? {
         title: 'จัดประเภทภาษีหัก ณ ที่จ่าย (ป.96/2543)',
-        hint: 'เปิดทีละพนักงาน เลือกประเภทของแต่ละส่วนประกอบ แล้วกดบันทึกการจัดประเภท',
+        hint: canManage ? 'เปิดทีละพนักงาน เลือกประเภทของแต่ละส่วนประกอบ แล้วกดบันทึกการจัดประเภท'
+          : 'เปิดทีละพนักงานเพื่อดูประเภทของแต่ละส่วนประกอบ',
         pill: <PhonePill tone={totalUnclassified > 0 ? 'warn' : 'ok'}>{totalUnclassified > 0 ? `ยังไม่จัดประเภท ${totalUnclassified}` : 'จัดประเภทครบแล้ว'}</PhonePill>,
       } : null)}
     >

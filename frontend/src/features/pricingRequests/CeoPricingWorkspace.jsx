@@ -464,7 +464,7 @@ function CeoPricingPhone({ model }) {
       {model.factoryWarning}
       {model.startReview}
 
-      <PhoneSection title="วิธีกรอกราคา" meta="เลือกครั้งเดียวต่อคำขอนี้">
+      <PhoneSection title="วิธีกรอกราคา" meta={editable ? 'เลือกครั้งเดียวต่อคำขอนี้' : undefined}>
         <div role="radiogroup" aria-label="วิธีกรอกราคา" className="grid gap-2">
           {MODES.map(([code, label, hint]) => (
             <PhoneOption
@@ -479,7 +479,7 @@ function CeoPricingPhone({ model }) {
         </div>
       </PhoneSection>
 
-      <PhoneSection title="ตั้งราคารายการ" meta="แตะรายการเพื่อเปลี่ยน">
+      <PhoneSection title="ตั้งราคารายการ" meta={editable ? 'แตะรายการเพื่อเปลี่ยน' : 'แตะรายการเพื่อดู'}>
         <PhoneCard>
           {rows.map((r, i) => {
             const [tone, text] = itemState(r);
