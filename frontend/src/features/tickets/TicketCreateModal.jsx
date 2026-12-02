@@ -10,6 +10,8 @@ import {
   addDaysIso, bangkokTodayIso, dealStageLabel, OFFERED_TO_LABEL, ticketPriorityLabel,
 } from '../../utils/format.js';
 // Imported, not modified: the quotation editor's ผู้ออกแบบ directory picker, with its own "+ เพิ่มผู้ออกแบบใหม่".
+import { PhoneCallout } from '../../components/common/phone.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { DesignerPicker } from '../quotations/DesignerPicker.jsx';
 import {
   canEditDealItemsAfterCreate, CreateDealItems, createItemsPayload, validateCreateItems,
@@ -41,12 +43,14 @@ import { PRE_DEPOSIT_ERROR, PreDepositField, parsePreDeposit, preDepositDateErro
  */
 
 const START_OPTIONS = [
-  { value: 'LEAD_APPROACH', title: 'S1 · อยู่ระหว่างเสนอสินค้า', sub: 'เพิ่งเริ่มคุยหรือส่งตัวอย่าง' },
-  { value: 'SPEC_APPROVED', title: 'S2 · ผู้ออกแบบตกลงสเปค', sub: 'เลือกสินค้าได้แล้ว รอทำราคา' },
+  { value: 'LEAD_APPROACH', title: 'S1 · อยู่ระหว่างเสนอสินค้า', sub: 'เพิ่งเริ่มคุยหรือส่งตัวอย่าง', phone: { title: 'เสนอสินค้า' } },
+  { value: 'SPEC_APPROVED', title: 'S2 · ผู้ออกแบบตกลงสเปค', sub: 'เลือกสินค้าได้แล้ว รอทำราคา', phone: { title: 'ตกลงสเปคแล้ว' } },
   // A deal ordered before the portal (pre_portal): starts at the import stage and may ask for an invoice at once.
   {
     value: 'PROCUREMENT',
     title: 'สั่งซื้อแล้ว / งานที่เดินมาก่อนใช้ระบบ',
+    phone: { title: 'สั่งซื้อแล้ว', sub: 'งานที่เดินมาก่อนใช้ระบบ ไปที่ขั้นนำเข้า / ส่งของเลย' },
+    phoneNote: 'ไม่ต้องย้อนทำใบเสนอราคาหรือรับมัดจำในระบบ ออกใบขอซื้อ (IR) หรือขอออกใบกำกับได้ทันที',
     sub: 'ไปที่ขั้นนำเข้า / ส่งของเลย ไม่ต้องย้อนทำใบเสนอราคาหรือรับมัดจำในระบบ ออกใบขอซื้อ (IR) หรือขอออกใบกำกับได้ทันที',
   },
 ];
@@ -154,6 +158,7 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
   const [customerSaving, setCustomerSaving] = useState(false);
   const [designerCode, setDesignerCode] = useState('');
   const [estimatedValue, setEstimatedValue] = useState('');
+  const isMobile = useIsMobile();
   const [startStage, setStartStage] = useState(initialStartStage);
   const [preDeposit, setPreDeposit] = useState('');
   const [preDepositDate, setPreDepositDate] = useState('');
@@ -460,11 +465,15 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
           // sales owner/keyer, sales_manager, ceo); offered to no one the server would refuse.
           options={START_OPTIONS.map((option) => ({
             ...option,
+            ...(isMobile ? option.phone : null),
             disabled: option.value !== 'LEAD_APPROACH' && !['sales', 'sales_manager', 'ceo'].includes(user?.role),
           }))}
           value={startStage}
           onChange={setStartStage}
         />
+        {isMobile && startStage === 'PROCUREMENT' ? (
+          <PhoneCallout tone="info" icon="info">{START_OPTIONS.find((option) => option.value === startStage).phoneNote}</PhoneCallout>
+        ) : null}
         {startStage === 'PROCUREMENT' ? (
           <PreDepositField
             id="deal-pre-deposit"

@@ -11,6 +11,7 @@ import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneCard, PhoneSection } from '../../components/common/phone.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { addDaysIso, bangkokTodayIso } from '../../utils/format.js';
 import { withFollowUp } from './FollowUpPicks.jsx';
@@ -32,15 +33,23 @@ function Loading({ label }) {
 }
 
 /** One column of the week: planned, done or cancelled. `empty` = the line shown when the column has none. */
-function VisitColumn({ testId, title, visits, empty, todayIso, onDone, onCancel }) {
+function VisitColumn({ testId, title, visits, empty, todayIso, onDone, onCancel, phone = false, meta }) {
+  const rows = visits.map((visit) => (
+    <VisitRow key={visit.id} visit={visit} todayIso={todayIso} onDone={onDone} onCancel={onCancel} phone={phone} />
+  ));
+  if (phone) {
+    return (
+      <PhoneSection title={title} meta={meta}>
+        <PhoneCard data-testid={testId}>
+          {visits.length === 0 ? <p className="m-0 px-4 py-3 text-sm text-text-muted">{empty}</p> : <ul className="m-0 list-none p-0">{rows}</ul>}
+        </PhoneCard>
+      </PhoneSection>
+    );
+  }
   return (
     <Panel flush data-testid={testId} title={`${title} (${visits.length})`}>
       {visits.length === 0 ? <p className={`m-0 text-sm text-text-muted ${PAD}`}>{empty}</p> : (
-        <ul className="m-0 list-none p-0">
-          {visits.map((visit) => (
-            <VisitRow key={visit.id} visit={visit} todayIso={todayIso} onDone={onDone} onCancel={onCancel} />
-          ))}
-        </ul>
+        <ul className="m-0 list-none p-0">{rows}</ul>
       )}
     </Panel>
   );
@@ -135,7 +144,9 @@ function RepWeek({ showToast, initialWeekOffset }) {
 
   const visits = weekQuery.data ?? null;
   const { done, planned } = visitCounts(visits);
-  const label = weekOffset === 0 ? `สัปดาห์นี้ · ${weekRangeLabel(monday)}` : weekRangeLabel(monday, todayIso);
+  // The phone board writes the พ.ศ. year on the week bar.
+  const range = isPhone ? `${weekRangeLabel(monday)} ${Number(sunday.slice(0, 4)) + 543}` : null;
+  const label = weekOffset === 0 ? `สัปดาห์นี้ · ${range ?? weekRangeLabel(monday)}` : range ?? weekRangeLabel(monday, todayIso);
   const plannedRows = (visits ?? []).filter((v) => v.status === 'PLANNED');
   const doneRows = (visits ?? []).filter((v) => v.status === 'DONE');
   const cancelledRows = (visits ?? []).filter((v) => v.status === 'CANCELLED');
@@ -205,7 +216,7 @@ function RepWeek({ showToast, initialWeekOffset }) {
       ) : null}
 
       {weekOffset === 0 ? (
-        <CarriedOverVisits visits={carriedOver} todayIso={todayIso} onDone={setTicking} onCancel={setCancelling} />
+        <CarriedOverVisits phone={isPhone} visits={carriedOver} todayIso={todayIso} onDone={setTicking} onCancel={setCancelling} />
       ) : null}
 
       {weekQuery.isError ? <Panel flush><Failed /></Panel> : !visits ? <Loading label="กำลังโหลดนัดเข้าพบ" /> : visits.length === 0 ? (
@@ -222,6 +233,8 @@ function RepWeek({ showToast, initialWeekOffset }) {
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] items-start gap-[18px]">
             <VisitColumn
               testId="visits-planned"
+              phone={isPhone}
+              meta={`${plannedRows.length} นัด`}
               title="นัดไว้"
               visits={plannedRows}
               empty="ไม่มีนัดที่รอไปในสัปดาห์นี้"
@@ -231,6 +244,8 @@ function RepWeek({ showToast, initialWeekOffset }) {
             />
             <VisitColumn
               testId="visits-done"
+              phone={isPhone}
+              meta={`${done} จาก ${planned} ไปแล้ว`}
               title="ไปแล้ว"
               visits={doneRows}
               empty="ยังไม่มีนัดที่ติ๊กว่าไปแล้ว"
@@ -242,6 +257,7 @@ function RepWeek({ showToast, initialWeekOffset }) {
           {cancelledRows.length ? (
             <VisitColumn
               testId="visits-cancelled"
+              phone={isPhone}
               title="ยกเลิก"
               visits={cancelledRows}
               todayIso={todayIso}

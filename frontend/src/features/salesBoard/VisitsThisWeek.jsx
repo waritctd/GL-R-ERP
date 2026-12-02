@@ -1,7 +1,8 @@
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
-import { isOverdue, shortWeekday, timeLabel } from './visitWeek.js';
+import { PhoneCard, PhonePill, PhoneSection } from '../../components/common/phone.jsx';
+import { dayLineLabel, displayStatus, isOverdue, shortWeekday, timeLabel, VISIT_STATUS_LABEL } from './visitWeek.js';
 
 function DayBadge({ iso, isToday }) {
   return (
@@ -59,9 +60,37 @@ function VisitState({ visit, todayIso, onDone, onCancel }) {
   );
 }
 
+/** The phone's row (M29): who · deal, the date line, a status pill, and the two actions under a planned visit. */
+function PhoneVisitRow({ visit, todayIso, onDone, onCancel }) {
+  const status = displayStatus(visit, todayIso);
+  const today = status === 'PLANNED' && visit.plannedDate === todayIso;
+  const tone = { OVERDUE: 'warn', DONE: 'ok' }[status] ?? (today ? 'info' : 'neutral');
+  return (
+    <li data-testid={`visit-${visit.id}`} className="flex flex-wrap items-center gap-2 border-0 border-t border-solid border-border-subtle px-4 py-3 first:border-t-0">
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <b className="text-lg break-words">{[visit.contactName, visit.ticketTitle].filter(Boolean).join(' · ')}</b>
+        <small className="text-sm break-words text-text-muted">
+          {[today ? 'วันนี้' : null, dayLineLabel(visit.plannedDate), timeLabel(visit.plannedTime), visit.note].filter(Boolean).join(' · ')}
+        </small>
+      </span>
+      <PhonePill tone={tone}>{today ? 'วันนี้' : VISIT_STATUS_LABEL[status]}</PhonePill>
+      {visit.status === 'PLANNED' ? (
+        <span className="flex w-full gap-2 [&>*]:min-h-11 [&>*]:flex-1">
+          {/* Never ahead of its day (review M2; VisitService refuses it too). */}
+          {visit.plannedDate <= todayIso ? (
+            <Button type="button" variant="secondary" aria-label={`เข้าพบแล้ว: ${visit.contactName}`} onClick={() => onDone(visit)}>เข้าพบแล้ว</Button>
+          ) : null}
+          <Button type="button" variant="secondary" aria-label={`ยกเลิกนัด: ${visit.contactName}`} onClick={() => onCancel(visit)}>ยกเลิกนัด</Button>
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
 /** One visit row: day badge, who, time · deal · note, and its state. Overdue = PLANNED and its day has passed. */
-export function VisitRow({ visit, todayIso, onDone, onCancel }) {
+export function VisitRow({ visit, todayIso, onDone, onCancel, phone = false }) {
   const overdue = isOverdue(visit, todayIso);
+  if (phone) return <PhoneVisitRow visit={visit} todayIso={todayIso} onDone={onDone} onCancel={onCancel} />;
   return (
     <li
       data-testid={`visit-${visit.id}`}
@@ -112,8 +141,18 @@ export function WeekNav({ weekOffset, onWeek }) {
 }
 
 /** ค้างจากสัปดาห์ก่อน — the rep's PLANNED visits dated before this week, still to tick or cancel (review H1). */
-export function CarriedOverVisits({ visits, todayIso, onDone, onCancel }) {
+export function CarriedOverVisits({ visits, todayIso, onDone, onCancel, phone = false }) {
   if (!visits?.length) return null;
+  const rows = visits.map((visit) => (
+    <VisitRow key={visit.id} visit={visit} todayIso={todayIso} onDone={onDone} onCancel={onCancel} phone={phone} />
+  ));
+  if (phone) {
+    return (
+      <PhoneSection title={`ค้างจากสัปดาห์ก่อน (${visits.length})`} meta="ยังไม่ได้ติ๊ก">
+        <PhoneCard data-testid="visits-carried-over"><ul className="m-0 list-none p-0">{rows}</ul></PhoneCard>
+      </PhoneSection>
+    );
+  }
   return (
     <Panel
       flush
@@ -125,11 +164,7 @@ export function CarriedOverVisits({ visits, todayIso, onDone, onCancel }) {
         </span>
       )}
     >
-      <ul className="m-0 list-none p-0">
-        {visits.map((visit) => (
-          <VisitRow key={visit.id} visit={visit} todayIso={todayIso} onDone={onDone} onCancel={onCancel} />
-        ))}
-      </ul>
+      <ul className="m-0 list-none p-0">{rows}</ul>
     </Panel>
   );
 }
