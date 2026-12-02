@@ -11,6 +11,7 @@ import {
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { Skeleton, SkeletonText } from '../../components/common/Skeleton.jsx';
@@ -119,16 +120,34 @@ export function quotationDiffersText(quotation, noticeSubtotal) {
 export function DepositIssueSummary({
   customerName, depositPercent, subtotal, reference, deposit, vatPercent, vat, total, estimate = false, quotation = null,
 }) {
+  const phone = useIsMobile();
   const percent = Math.round(Number(depositPercent) * 100);
   const differs = quotation != null && subtotalsDiffer(subtotal, quotation.subtotalAmount);
+  // M58: on a phone the warning carries an icon, the summary is one bold line and the figures are a card of rows.
+  const rows = [
+    ...(estimate ? [] : [{ label: 'มูลค่าสินค้า', sub: reference ? `อ้างอิง ${reference}` : null, value: subtotal }]),
+    { label: `มัดจำ ${percent}% (ก่อน VAT)`, value: deposit },
+    { label: `VAT ${formatVatPercent(vatPercent)}%`, value: vat },
+  ];
   return (
-    <div className="flex flex-col gap-3.5">
-      <DialogCallout tone="warn" testId="deposit-issue-warning">
-        ออกเลขที่เอกสารแล้ว <strong>หลังจากนี้จะไม่สามารถแก้ไขได้</strong>
-      </DialogCallout>
+    <div className="flex flex-col gap-3.5 mobile:gap-4">
+      {phone ? (
+        <p data-testid="deposit-issue-warning" role="note" className="m-0 flex items-start gap-2.5 rounded-md border border-warning-border bg-warning-bg-soft px-3.5 py-3 text-base text-text">
+          <Icon name="triangleAlert" size={18} className="mt-0.5 flex-none text-warning-dark" />
+          <span>ออกเลขที่เอกสารแล้ว <strong>หลังจากนี้จะไม่สามารถแก้ไขได้</strong></span>
+        </p>
+      ) : (
+        <DialogCallout tone="warn" testId="deposit-issue-warning">
+          ออกเลขที่เอกสารแล้ว <strong>หลังจากนี้จะไม่สามารถแก้ไขได้</strong>
+        </DialogCallout>
+      )}
       {estimate ? (
         <p className="m-0 text-sm text-text-secondary" data-testid="deposit-issue-estimate">
           ยอดโดยประมาณ · ยอดจริงตามเอกสารที่ระบบออก
+        </p>
+      ) : phone ? (
+        <p data-testid="deposit-issue-summary" className="m-0 font-bold text-text">
+          {`มัดจำ ${percent}% · ${money(total)} บาท รวม VAT · ถึง ${customerName || 'ลูกค้า'}`}
         </p>
       ) : (
         <DialogSummary testId="deposit-issue-summary">
@@ -140,6 +159,20 @@ export function DepositIssueSummary({
           {quotationDiffersText(quotation, subtotal)}
         </p>
       ) : null}
+      {phone ? (
+        <dl aria-label="ยอดในใบแจ้งยอดเงินรับมัดจำ" className="m-0 grid gap-2.5 rounded-md border border-border bg-surface px-4 py-3.5 text-base">
+          {rows.map((row) => (
+            <div key={row.label} className="flex justify-between gap-3">
+              <dt className="text-text-muted">{row.label}{row.sub ? <span className="block text-sm">{row.sub}</span> : null}</dt>
+              <dd className="m-0 font-bold tabular-nums">{money(row.value)} บาท</dd>
+            </div>
+          ))}
+          <div className="flex justify-between gap-3 border-t border-border-subtle pt-2.5 font-bold text-text">
+            <dt>ยอดที่ลูกค้าต้องชำระ</dt>
+            <dd className="m-0 tabular-nums">{money(total)} บาท</dd>
+          </div>
+        </dl>
+      ) : (
       <DialogTable label="ยอดในใบแจ้งยอดเงินรับมัดจำ">
         <tbody>
           {estimate ? null : (
@@ -165,7 +198,8 @@ export function DepositIssueSummary({
           </tr>
         </tbody>
       </DialogTable>
-      <p className="m-0 text-xs text-text-muted">ยอดเริ่มต้นเติมจากใบเสนอราคาของงานนี้ แก้รายการได้จนกว่าจะออกเอกสาร</p>
+      )}
+      <p className="m-0 text-xs text-text-muted mobile:text-md">ยอดเริ่มต้นเติมจากใบเสนอราคาของงานนี้ แก้รายการได้จนกว่าจะออกเอกสาร</p>
     </div>
   );
 }

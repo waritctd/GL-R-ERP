@@ -25,22 +25,22 @@ export function ThaiAddressFields({ value, onChange, disabled = false }) {
   const postcodes = selected?.postalCodes ?? [];
   const failed = [provinces, districts, subdistricts].filter((q) => q.isError);
   return <fieldset className="m-0 min-w-0 border-0 p-0" disabled={disabled}>
-    <legend className="mb-2 text-sm font-bold text-text-secondary">ที่อยู่</legend>
+    <legend className="mb-2 text-sm font-bold text-text-secondary mobile:text-md mobile:text-text">ที่อยู่</legend>
     <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1">
       <div className="col-span-full"><FormField label="เลขที่ / อาคาร / หมู่ / ซอย / ถนน" htmlFor={`${id}-line`}>
         <input id={`${id}-line`} maxLength={1500} value={value.addressLine} onChange={(e) => onChange({ addressLine: e.target.value })} />
       </FormField></div>
-      <FormField label="จังหวัด" htmlFor={`${id}-province`} required>
+      <FormField label="จังหวัด" htmlFor={`${id}-province`} required phoneMarks>
         <SearchableCombobox id={`${id}-province`} label="จังหวัด" value={value.provinceCode} disabled={disabled}
           options={provinces.data?.items ?? []} loading={provinces.isPending}
           onChange={(provinceCode) => onChange({ provinceCode, districtCode: '', subdistrictCode: '', postalCode: '' })} />
       </FormField>
-      <FormField label={districtLabel} htmlFor={`${id}-district`} required>
+      <FormField label={districtLabel} htmlFor={`${id}-district`} required phoneMarks>
         <SearchableCombobox id={`${id}-district`} label={districtLabel} value={value.districtCode} disabled={disabled || !value.provinceCode}
           options={districts.data?.items ?? []} loading={districts.isPending} placeholder={value.provinceCode ? 'พิมพ์ค้นหา…' : 'เลือกจังหวัดก่อน'}
           onChange={(districtCode) => onChange({ districtCode, subdistrictCode: '', postalCode: '' })} />
       </FormField>
-      <FormField label={subdistrictLabel} htmlFor={`${id}-subdistrict`} required>
+      <FormField label={subdistrictLabel} htmlFor={`${id}-subdistrict`} required phoneMarks>
         <SearchableCombobox id={`${id}-subdistrict`} label={subdistrictLabel} value={value.subdistrictCode} disabled={disabled || !value.districtCode}
           options={subdistricts.data?.items ?? []} loading={subdistricts.isPending} placeholder={value.districtCode ? 'พิมพ์ค้นหา…' : 'เลือกเขต / อำเภอก่อน'}
           onChange={(subdistrictCode) => {

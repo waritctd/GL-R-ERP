@@ -25,6 +25,7 @@ import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
 import {
   dealLostReasonLabel,
   dealStageLabel,
+  formatFileSize,
   formatThaiDate,
   formatMoney,
   quotationRecipientLabel,
@@ -1766,8 +1767,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     }
   }
 
-  function handleDeleteAttachment(id, name) {
-    setConfirm({ kind: 'deleteAttachment', id, name });
+  function handleDeleteAttachment(id, name, size) {
+    setConfirm({ kind: 'deleteAttachment', id, name, size });
   }
 
   async function confirmDeleteAttachment(id) {
@@ -2389,7 +2390,24 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         open={confirm?.kind === 'deleteAttachment'}
         tone="danger"
         title="ลบไฟล์"
-        message={`ลบไฟล์ "${confirm?.name}" ออก?`}
+        message={isPhone ? (
+          // M62: a question, the file as a row, and what cannot be undone.
+          <div className="grid gap-4">
+            <p className="m-0 text-xl font-bold text-text">ลบไฟล์นี้ออก?</p>
+            <div className="flex items-center gap-3 rounded-md border border-border bg-surface px-4 py-3">
+              <Icon name="paperclip" size={20} className="flex-none text-icon-muted" />
+              <span className="grid min-w-0">
+                <b className="text-base [overflow-wrap:anywhere]">{confirm?.name}</b>
+                {confirm?.size != null ? <small className="text-sm text-text-muted">{formatFileSize(confirm.size)}</small> : null}
+              </span>
+            </div>
+            <p className="m-0 text-md text-text-muted">ไฟล์ที่ลบแล้วกู้คืนไม่ได้</p>
+          </div>
+        ) : `ลบไฟล์ "${confirm?.name}" ออก?`}
+        confirmLabel={isPhone ? 'ลบไฟล์' : undefined}
+        cancelLabel={isPhone ? 'เก็บไฟล์ไว้' : undefined}
+        // A dismiss of its own (not the cancel handler) keeps the sheet's เก็บไฟล์ไว้ button next to its ยกเลิก header.
+        onDismiss={() => setConfirm(null)}
         busy={deletingAttachment}
         onCancel={() => setConfirm(null)}
         onConfirm={() => confirmDeleteAttachment(confirm?.id)}

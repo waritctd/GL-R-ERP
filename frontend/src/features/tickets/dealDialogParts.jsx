@@ -170,7 +170,7 @@ export function InfoNote({ children, testId }) {
 export function WarnNote({ children, testId }) {
   const phone = useIsMobile();
   return (
-    <p data-testid={testId} role="note" className="m-0 rounded-lg border border-warning-border bg-warning-bg px-3 py-2.5 text-xs font-bold leading-relaxed text-warning-dark mobile:flex mobile:items-start mobile:gap-2 mobile:text-md">
+    <p data-testid={testId} role="note" className="m-0 rounded-lg border border-warning-border bg-warning-bg px-3 py-2.5 text-xs font-bold leading-relaxed text-warning-dark mobile:flex mobile:items-start mobile:gap-2 mobile:text-md mobile:font-normal">
       {phone ? <Icon name="triangleAlert" size={18} className="mt-0.5 flex-none" /> : null}
       {phone ? <span>{children}</span> : children}
     </p>

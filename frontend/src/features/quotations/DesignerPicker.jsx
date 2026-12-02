@@ -3,6 +3,8 @@ import { api } from '../../api/index.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneMark } from '../salesBoard/fieldMarks.jsx';
 
 /** ผู้ออกแบบ (designer) picker for the quotation editor's combined designer/D.Co. Picking a designer displays
  * NAME + CODE to the user, while the parent receives the CODE ONLY for saving. 🚨 THE NAME IS CONFIDENTIAL
@@ -22,6 +24,7 @@ export function DesignerPicker({ value, onSelectCode, disabled = false, idPrefix
 
   // ── "+ เพิ่มผู้ออกแบบใหม่" (reversal, see this file's class doc) ─────────────────────────────
   const [showNewDesigner, setShowNewDesigner] = useState(false);
+  const phone = useIsMobile();
   const [newDesigner, setNewDesigner] = useState({ code: '', name: '' });
   const [savingDesigner, setSavingDesigner] = useState(false);
 
@@ -75,6 +78,24 @@ export function DesignerPicker({ value, onSelectCode, disabled = false, idPrefix
     setShowNewDesigner(true);
     closeDropdown();
   }
+
+  // The two buttons sit in the sheet's footer on a phone (M57) and under the fields on wider screens.
+  const newDesignerButtons = (
+    <>
+      <Button
+        variant="primary"
+        size={phone ? 'md' : 'sm'}
+        loading={savingDesigner}
+        disabled={!newDesigner.code.trim() || !newDesigner.name.trim() || savingDesigner}
+        onClick={handleCreateDesigner}
+      >
+        บันทึกผู้ออกแบบใหม่
+      </Button>
+      <Button variant="secondary" size={phone ? 'md' : 'sm'} disabled={savingDesigner} onClick={closeNewDesigner}>
+        ยกเลิก
+      </Button>
+    </>
+  );
 
   function closeNewDesigner() {
     if (savingDesigner) return;
@@ -198,10 +219,10 @@ export function DesignerPicker({ value, onSelectCode, disabled = false, idPrefix
         </ul>
       ) : null}
       {showNewDesigner ? (
-        <Modal title="เพิ่มผู้ออกแบบใหม่" onClose={closeNewDesigner}>
+        <Modal title="เพิ่มผู้ออกแบบใหม่" onClose={closeNewDesigner} footer={phone ? newDesignerButtons : null}>
           <div className="grid grid-cols-2 gap-2 mobile:grid-cols-1">
             <label className="m-0">
-              <span className="text-2xs">รหัสผู้ออกแบบ *</span>
+              <span className="text-2xs mobile:text-sm mobile:font-bold">รหัสผู้ออกแบบ {phone ? <PhoneMark required /> : '*'}</span>
               <input
                 value={newDesigner.code}
                 disabled={savingDesigner}
@@ -210,7 +231,7 @@ export function DesignerPicker({ value, onSelectCode, disabled = false, idPrefix
               />
             </label>
             <label className="m-0">
-              <span className="text-2xs">ชื่อผู้ออกแบบ *</span>
+              <span className="text-2xs mobile:text-sm mobile:font-bold">ชื่อผู้ออกแบบ {phone ? <PhoneMark required /> : '*'}</span>
               <input
                 value={newDesigner.name}
                 disabled={savingDesigner}
@@ -219,20 +240,7 @@ export function DesignerPicker({ value, onSelectCode, disabled = false, idPrefix
               />
             </label>
           </div>
-          <div className="mt-4 flex flex-wrap justify-end gap-2">
-            <Button
-              variant="primary"
-              size="sm"
-              loading={savingDesigner}
-              disabled={!newDesigner.code.trim() || !newDesigner.name.trim() || savingDesigner}
-              onClick={handleCreateDesigner}
-            >
-              บันทึกผู้ออกแบบใหม่
-            </Button>
-            <Button variant="secondary" size="sm" disabled={savingDesigner} onClick={closeNewDesigner}>
-              ยกเลิก
-            </Button>
-          </div>
+          {phone ? null : <div className="mt-4 flex flex-wrap justify-end gap-2">{newDesignerButtons}</div>}
         </Modal>
       ) : null}
     </div>

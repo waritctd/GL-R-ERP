@@ -7,6 +7,13 @@ export function Optional() {
   return <em className="font-normal not-italic text-text-muted">{phone ? 'ไม่บังคับ' : '(ไม่บังคับ)'}</em>;
 }
 
+/** The same two marks for markup that only renders on a phone and so needs no breakpoint check of its own. */
+export function PhoneMark({ required = false }) {
+  return required
+    ? <span className="font-bold text-danger-dark">จำเป็น</span>
+    : <em className="font-normal not-italic text-text-muted">ไม่บังคับ</em>;
+}
+
 export function Required() {
   const phone = useIsMobile();
   return phone
