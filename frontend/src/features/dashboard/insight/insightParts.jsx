@@ -66,7 +66,7 @@ const CARD = [
   'mobile:[&_table]:block mobile:[&_thead]:hidden mobile:[&_tbody]:block',
   'mobile:[&_tr]:block mobile:[&_tr]:border-b mobile:[&_tr]:border-border-subtle mobile:[&_tr]:px-3.5 mobile:[&_tr]:py-2.5',
   'mobile:[&_td]:flex mobile:[&_td]:items-baseline mobile:[&_td]:justify-between mobile:[&_td]:gap-3 mobile:[&_td]:border-0 mobile:[&_td]:px-0 mobile:[&_td]:py-0.5',
-  'mobile:[&_td:first-child]:text-lg mobile:[&_td:first-child]:pb-1',
+  'mobile:[&_td:first-child]:text-lg mobile:[&_td:first-child]:pb-1 mobile:[&_td>[role=img]]:w-1/2 mobile:[&_td>[role=img]]:self-center',
   'mobile:[&_td:not(:first-child)]:before:text-left mobile:[&_td:not(:first-child)]:before:text-sm mobile:[&_td:not(:first-child)]:before:text-text-muted',
   'mobile:[&_td:nth-child(2)]:before:content-[var(--l2)] mobile:[&_td:nth-child(3)]:before:content-[var(--l3)] mobile:[&_td:nth-child(4)]:before:content-[var(--l4)] mobile:[&_td:nth-child(5)]:before:content-[var(--l5)]',
   'mobile:[&_td:nth-child(6)]:before:content-[var(--l6)] mobile:[&_td:nth-child(7)]:before:content-[var(--l7)] mobile:[&_td:nth-child(8)]:before:content-[var(--l8)] mobile:[&_td:nth-child(9)]:before:content-[var(--l9)]',
