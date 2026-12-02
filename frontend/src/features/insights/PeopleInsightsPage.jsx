@@ -9,7 +9,7 @@ import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { Tabs } from '../../components/common/Tabs.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
-import { PhoneChips } from '../../components/common/phone.jsx';
+import { PHONE_PAD, PhoneCard, PhoneChips, PhoneKv, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { formatThaiDate } from '../../utils/format.js';
 import { cn } from '../../utils/cn.js';
@@ -84,6 +84,139 @@ function buildFindings(people, year, quota) {
   return out;
 }
 
+const FINDING_TAG = { 'bg-danger': ['bad', 'มาสาย'], 'bg-warning': ['warn', 'เกินสิทธิ์'], 'bg-text-muted': ['neutral', 'ข้อสังเกต'] };
+const Meter = ({ part, whole }) => (
+  <span aria-hidden="true" className="mt-1 block h-1.5 overflow-hidden rounded-pill bg-surface-subtle"><i className="block h-full bg-primary" style={{ width: `${barWidth(part, whole)}%` }} /></span>
+);
+const BarRow = ({ label, value, part, whole, line, ...rest }) => (
+  <PhoneRow
+    {...rest}
+    title={<span className="flex items-baseline justify-between gap-3"><span className="min-w-0">{label}</span><span className="tabular-nums">{value}</span></span>}
+    lines={[line, <Meter key="bar" part={part} whole={whole} />]}
+  />
+);
+
+/** H43: the same figures as the desktop report, as a month stepper over compact rows. */
+function PhoneReport({ data, cur, prev, month, last, totals, onSelect, onYear, monthPeople, yearPeople, exemptPeople, lateFolk, typeRows, findings, teams, quota }) {
+  const [allMonths, setAllMonths] = useState(false);
+  const years = data.years ?? [data.year];
+  const at = years.indexOf(data.year);
+  const yearBE = data.year + 543;
+  const top = Math.max(0, ...totals);
+  const from = Math.max(0, Math.min(month - 1, totals.length - 3));
+  const months = totals.map((v, i) => [i, v]).slice(allMonths ? 0 : from, allMonths ? totals.length : from + 3);
+  const leaveTop = Math.max(0, ...monthPeople.map((p) => p.leaveDays));
+  const typeTop = Math.max(0, ...typeRows.map((r) => r[1]));
+  const lateRate = cur.late > 0 && cur.late / cur.scanDays >= 0.1;
+  const leavers = monthPeople.filter((p) => p.leaveDays > 0).sort((a, b) => b.leaveDays - a.leaveDays);
+  const scanners = monthPeople.filter((p) => p.scanDays > 0).sort((a, b) => b.late - a.late || a.nick.localeCompare(b.nick, 'th'));
+  const over = (p) => ['SICK', 'PERSONAL'].some((t) => quota[t] != null && (p.quotaUsed[t] || 0) > quota[t]);
+  const used = (p, t) => `${days(p.quotaUsed[t] || 0)}${quota[t] == null ? '' : ` จาก ${days(quota[t])}`} วัน`;
+  const empty = (text) => <p className="m-0 px-4 py-3 text-sm text-text-muted">{text}</p>;
+  const note = (text) => <p className="m-0 px-1 text-sm text-text-muted">{text}</p>;
+  return (
+    <>
+      <PhoneSection title={`${MONTH_LABELS[month]} ${yearBE}`} meta={`${data.people.length} คน`}>
+        <PhoneCard className="flex items-center justify-between gap-2 px-2 py-1">
+          <Button variant="icon" aria-label="ปีก่อนหน้า" disabled={at <= 0} onClick={() => onYear(years[at - 1])}>‹</Button>
+          <b className="text-lg">วันลารายเดือน ปี {yearBE}</b>
+          <Button variant="icon" aria-label="ปีถัดไป" disabled={at < 0 || at >= years.length - 1} onClick={() => onYear(years[at + 1])}>›</Button>
+        </PhoneCard>
+        <PhoneCard className={PHONE_PAD}>
+          <div className="grid gap-0.5" data-testid="fig-leave">
+            <small className="text-sm text-text-muted">วันลารวม</small>
+            <b className="text-3xl leading-[1.2] tabular-nums">{days(cur.leaveDays)} วัน</b>
+            <small className="text-sm text-text-muted">{prev ? `${MONTH_LABELS[month - 1]} ${days(prev.leaveDays)} วัน` : 'ไม่มีเดือนก่อนหน้า'}</small>
+          </div>
+          <div>
+            <PhoneKv label="ลาป่วย">{days(cur.byType.SICK || 0)} วัน</PhoneKv>
+            <small className="text-sm text-text-muted">{pctOf(cur.byType.SICK || 0, cur.leaveDays)} ของวันลาเดือนนี้</small>
+          </div>
+          <div data-testid="fig-late">
+            <PhoneKv label={<span className="inline-flex items-center gap-2">มาสาย{lateRate ? <PhonePill tone="warn">ควรดู</PhonePill> : null}</span>}>{cur.late} ครั้ง</PhoneKv>
+            <small className="text-sm text-text-muted">{lateFolk} คน · {pctOf(cur.late, cur.scanDays)} ของวันที่สแกน</small>
+          </div>
+          <div>
+            <PhoneKv label="ไม่สแกนออก">{cur.noOut} ครั้ง</PhoneKv>
+            <small className="text-sm text-text-muted">กลับก่อนเวลา {cur.early} ครั้ง</small>
+          </div>
+        </PhoneCard>
+        {note('นับเฉพาะใบลาที่อนุมัติแล้ว หน่วยเป็นวัน · เลือกเดือนที่ต้องการดู')}
+        <PhoneCard>
+          {months.map(([i, v]) => (
+            <BarRow key={MONTH_LABELS[i]} onClick={() => onSelect(i)} aria-pressed={i === month} label={`${MONTH_LABELS[i]}${i === month ? ' (เดือนที่เลือก)' : ''}`} value={`${days(v)} วัน`} part={v} whole={top} />
+          ))}
+          {!allMonths && last > 2 ? <PhoneRow onClick={() => setAllMonths(true)} className="min-h-12" title={<span className="text-phone-md text-link">ดูเดือนอื่น</span>} /> : null}
+        </PhoneCard>
+      </PhoneSection>
+      {findings.length ? (
+        <PhoneSection title="สิ่งที่ควรดู" meta={`ตั้งแต่ต้นปี ${yearBE}`}>
+          <PhoneCard>
+            {findings.map(([dot, head, detail]) => (
+              <PhoneRow key={head} title={head} lines={[detail]} trailing={<PhonePill tone={FINDING_TAG[dot][0]}>{FINDING_TAG[dot][1]}</PhonePill>} />
+            ))}
+          </PhoneCard>
+        </PhoneSection>
+      ) : null}
+      <PhoneSection title="การลารายคน" meta={MONTH_LABELS[month]}>
+        <PhoneCard>
+          {cur.leaveDays === 0 ? empty('ไม่มีการลาในเดือนนี้') : leavers.map((p) => (
+            <BarRow key={p.employeeId} label={<Name p={p} />} value={`${days(p.leaveDays)} วัน`} part={p.leaveDays} whole={leaveTop} line={`ป่วย ${days(p.byType.SICK || 0)} · กิจ ${days(p.byType.PERSONAL || 0)} · พักร้อน ${days(p.byType.VACATION || 0)}`} />
+          ))}
+        </PhoneCard>
+      </PhoneSection>
+      <PhoneSection title="เวลาเข้างานรายคน" meta={MONTH_LABELS[month]}>
+        <PhoneCard data-testid="checkin-table">
+          {scanners.map((p) => (
+            <PhoneRow
+              key={p.employeeId}
+              title={<Name p={p} />}
+              lines={[`วันที่สแกน ${p.scanDays} · เข้างานเฉลี่ย ${clock(p.avgIn)}`, `สาย ${p.late} ครั้ง · รวม ${p.lateMin || 0} นาที`]}
+              trailing={p.late ? <PhonePill tone={p.late / p.scanDays >= 0.3 ? 'bad' : 'warn'}>สาย {p.late}</PhonePill> : <PhonePill tone="ok">ตรงเวลา</PhonePill>}
+            />
+          ))}
+          {exemptPeople.map((p) => <PhoneRow key={p.employeeId} title={<Name p={p} />} lines={[EXEMPT_NOTE]} />)}
+          {cur.scanDays === 0 && !exemptPeople.length ? empty('ไม่มีข้อมูลสแกนในเดือนนี้') : null}
+        </PhoneCard>
+        {note('สาย = เข้างานหลังเวลาผ่อนผัน 15 นาทีของตารางงาน · เวลาเฉลี่ยนับเฉพาะวันที่สแกนเข้าก่อนเที่ยง · พนักงานที่ได้รับยกเว้นไม่นับสายและไม่นับการสแกนออก')}
+      </PhoneSection>
+      {typeRows.length ? (
+        <PhoneSection title="วันลาตามประเภท" meta={MONTH_LABELS[month]}>
+          <PhoneCard>{typeRows.map(([name, d, text]) => <BarRow key={name} label={name} value={text} part={d} whole={typeTop} />)}</PhoneCard>
+        </PhoneSection>
+      ) : null}
+      {teams.length ? (
+        <PhoneSection title="เทียบตามสายงาน" meta={`ตั้งแต่ต้นปี ${yearBE}`}>
+          <PhoneCard>
+            {teams.map((t) => (
+              <PhoneRow
+                key={t.id}
+                title={t.label}
+                lines={[`${t.n} คน · ลาป่วยต่อคน ${t.n ? days((t.byType.SICK || 0) / t.n) : '—'} วัน`, `${t.heads.join(' + ')} · มาสาย ${t.late} (${pctOf(t.late, t.scanDays)})`]}
+                trailing={<b className="text-phone-md tabular-nums">{t.n ? days(t.leaveDays / t.n) : '—'} วัน/คน</b>}
+              />
+            ))}
+          </PhoneCard>
+          {note('สายงาน = ผู้ใต้บังคับบัญชาทุกระดับตามช่อง “รายงานต่อ” ในทะเบียนพนักงาน')}
+        </PhoneSection>
+      ) : null}
+      <PhoneSection title="สิทธิ์ลาที่ใช้ไป" meta={`ปี ${yearBE}`}>
+        <PhoneCard data-testid="quota-table">
+          {[...yearPeople].sort((a, b) => b.leaveDays - a.leaveDays).map((p) => (
+            <PhoneRow
+              key={p.employeeId}
+              title={<Name p={p} />}
+              lines={[`ลาป่วย ${used(p, 'SICK')} · ลากิจ ${used(p, 'PERSONAL')}`, `พักร้อน ${days(p.quotaUsed.VACATION || 0)} · ไม่รับค่าจ้าง ${days(p.unpaid)} · มาสายทั้งปี ${p.timeExempt ? '—' : p.late}`]}
+              trailing={over(p) ? <PhonePill tone="warn">เกินสิทธิ์</PhonePill> : <PhonePill tone="ok">ในสิทธิ์</PhonePill>}
+            />
+          ))}
+        </PhoneCard>
+        {note('ลาพักร้อนแสดงเฉพาะวันที่ใช้ เพราะสิทธิ์แต่ละคนรวมยอดยกมาไม่เท่ากัน')}
+      </PhoneSection>
+    </>
+  );
+}
+
 function Report({ data, scope, onScope, onYear, busy, failed }) {
   const isMobile = useIsMobile();
   const [picked, setPicked] = useState(null);
@@ -125,6 +258,13 @@ function Report({ data, scope, onScope, onYear, busy, failed }) {
       )}
       {failed ? <p role="alert" className="m-0 text-sm text-danger">{LOAD_FAILED_KEPT}</p> : null}
       <div className={cn('grid gap-[18px]', busy && 'opacity-50')} data-testid="people-insights" aria-busy={busy}>
+        {isMobile ? (
+          <PhoneReport
+            data={data} cur={cur} prev={prev} month={month} last={last} totals={monthTotals(data, null, last + 1)}
+            onSelect={setPicked} onYear={(y) => { setPicked(null); onYear(y); }} monthPeople={monthPeople} yearPeople={yearPeople}
+            exemptPeople={exemptPeople} lateFolk={lateFolk} typeRows={typeRows} findings={buildFindings(yearPeople, year, quota)} teams={teams} quota={quota}
+          />
+        ) : (<>
         {data.asOf && !isMobile ? <small className="text-xs text-text-muted">ข้อมูล ณ {formatThaiDate(data.asOf)}</small> : null}
         <MonthColumns totals={monthTotals(data, null, last + 1)} year={data.year} years={data.years ?? [data.year]} sel={month} onSelect={setPicked} onYear={(y) => { setPicked(null); onYear(y); }} />
         <InsightPanel title={`${MONTH_LABELS[month]} ${yearBE}`} side={`${data.people.length} คน`}>
@@ -197,6 +337,7 @@ function Report({ data, scope, onScope, onYear, busy, failed }) {
             ))}
           </InsightTable>
         </InsightPanel>
+        </>)}
       </div>
     </PageStack>
   );
