@@ -616,7 +616,6 @@ export function TaxAllowancePage({ user, showToast }) {
           <>
             <PhoneHeader
               title="ยื่นแบบแจ้ง ล.ย.01"
-              back={{ label: 'หน้าหลัก' }}
               action={<Button type="button" variant="text" className="min-h-11 px-3 text-lg" onClick={cancelDesktop}>ยกเลิก</Button>}
             />
             {taxForm}
@@ -635,6 +634,7 @@ export function TaxAllowancePage({ user, showToast }) {
             downloading={downloadFiledFormMutation.isPending}
             onStartEdit={statusAction && statusAction.variant !== 'danger' ? statusAction.onClick : undefined}
             startEditLabel={statusAction?.label}
+            caps={caps}
             evidence={evidenceMode === 'direct' ? (
               <PhoneSection title="หลักฐานแสดงสิทธิ">
                 <PhoneCard className={PHONE_PAD}>

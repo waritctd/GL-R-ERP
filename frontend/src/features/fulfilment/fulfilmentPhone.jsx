@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCard, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
+import { importStepMeta } from '../importProgress/importSteps.js';
 import { cn } from '../../utils/cn.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { DownloadIrButton } from './DownloadIrButton.jsx';
@@ -59,9 +60,10 @@ export function RoundQueuePhone({ rounds, canOpenDeal, advanceButton }) {
         <PhoneCard data-testid="round-card" data-round-id={r.id}>
           <div className={PHONE_PAD}>
             <div className="flex items-start justify-between gap-3">
-              <p className="m-0 min-w-0 flex-1 text-sm text-text-muted">{line || 'ยังไม่ระบุกำหนด'}</p>
+              <b className="min-w-0 flex-1 text-lg">{importStepMeta(r.importStep)?.label ?? stepPillText(r.importStep)}</b>
               <PhonePill tone={PILL_TONE[stepTone(r.importStep)]}>{stepPillText(r.importStep)}</PhonePill>
             </div>
+            <p className="m-0 text-sm text-text-muted">{line || 'ยังไม่ระบุกำหนด'}</p>
           </div>
           {rows.map((row) => {
             const to = row.ticketId != null && canOpenDeal ? `/import/deals/${row.ticketId}` : null;

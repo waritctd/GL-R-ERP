@@ -462,6 +462,8 @@ export function PricingRequestQueuePage({ user, showToast }) {
         </div>
       ) : null}
 
+      {isMobile ? <p className="m-0 mb-2.5 px-1 text-md text-text-muted">คำขอราคาที่รอฝ่ายนำเข้าดำเนินการ · เรียงจากรอนานที่สุดก่อน</p> : null}
+
       {showEmptyWorkPrompt ? (
         // Not DataTable's own emptyState (EmptyState.jsx has no action/button slot, and this is one specific page's
         // prompt, not a case for widening a shared component) — a small local block reusing the same visual rhythm
@@ -523,8 +525,6 @@ export function PricingRequestQueuePage({ user, showToast }) {
           </Button>
         )}
       />
-
-      {isMobile ? <p className="m-0 px-1 text-md text-text-muted">คำขอราคาที่รอฝ่ายนำเข้าดำเนินการ · เรียงจากรอนานที่สุดก่อน</p> : null}
 
       {taskTabs ? (
         <>

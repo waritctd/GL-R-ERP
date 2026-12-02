@@ -81,6 +81,7 @@ function ProgressStrip({ progress }) {
   const figs = [['factories', 'โรงงาน'], ['contacted', 'ติดต่อแล้ว'], ['confirmed', 'ยืนยันราคาแล้ว'], ['items', 'สินค้า']];
   return (
     <section aria-label="ความคืบหน้าการขอราคา" className="grid gap-3 rounded-md border border-border bg-surface p-4">
+      <h2 aria-hidden="true" className="m-0 hidden text-sm font-bold text-text-secondary mobile:block">ความคืบหน้าการขอราคา</h2>
       <div className="flex flex-wrap items-start justify-between gap-4 mobile:contents">
         <dl className="m-0 flex flex-wrap gap-x-6 gap-y-2 mobile:grid mobile:grid-cols-4 mobile:gap-2 mobile:text-center">
           {figs.map(([key, label]) => (

@@ -11,7 +11,7 @@ import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
-import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { ProductFormModal } from './ProductFormModal.jsx';
 
 // Default quoting unit for a factory's RFQ (price_catalog.factories.unit, V163).
@@ -309,7 +309,7 @@ function ProductCard({ product, onEdit, onDelete }) {
 // factory table below, reflowed by hand — same pattern as ProductCard above for the products table.
 function FactoryCard({ factory, countries, onEdit }) {
   return (
-    <div className="mt-2.5 flex w-full min-w-0 flex-col items-stretch gap-2 rounded-md border border-solid border-border bg-surface p-4 first:mt-0">
+    <div className="flex w-full min-w-0 flex-col items-stretch gap-1 border-0 border-t border-solid border-border-subtle px-4 py-3 first:border-t-0">
       <div className="flex min-w-0 items-start justify-between gap-3">
         <strong className="min-w-0 truncate text-md font-extrabold text-text">{factory.name}</strong>
         <Button size="sm" variant="secondary" onClick={() => onEdit(factory)}>
@@ -571,7 +571,7 @@ export function PriceImportPage({ showToast }) {
         {factories.length === 0 ? (
           <p className="p-4 text-sm text-muted">ยังไม่มีโรงงาน</p>
         ) : isMobile ? (
-          <div className="flex flex-col px-4 pb-4">
+          <div className="flex flex-col">
             {factories.map((f) => (
               <FactoryCard key={f.factoryId} factory={f} countries={countries} onEdit={setEditingFactory} />
             ))}
@@ -655,15 +655,19 @@ export function PriceImportPage({ showToast }) {
           </div>
 
           <StepLabel n={4}>อัปโหลดและบันทึกราคาใช้งาน</StepLabel>
-          <Button
-            variant="primary"
-            onClick={() => setConfirmUpload(true)}
-            disabled={!file || uploading}
-            className="mobile:min-h-11 mobile:w-full"
-          >
-            <Icon name="upload" />
-            {uploading ? 'กำลังอัปโหลด…' : 'อัปโหลดและบันทึกราคาใช้งาน'}
-          </Button>
+          {/* Phone: pinned above the tabs (board H51). */}
+          <PhoneActionBar>
+            {isMobile ? <small className="text-center text-sm text-text-muted">ราคาที่บันทึกจะมีผลใช้งานจริงทันที</small> : null}
+            <Button
+              variant="primary"
+              onClick={() => setConfirmUpload(true)}
+              disabled={!file || uploading}
+              className="mobile:min-h-12 mobile:w-full"
+            >
+              <Icon name="upload" />
+              {uploading ? 'กำลังอัปโหลด…' : 'อัปโหลดและบันทึกราคาใช้งาน'}
+            </Button>
+          </PhoneActionBar>
         </Panel>
       )}
 

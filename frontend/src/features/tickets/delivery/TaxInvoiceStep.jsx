@@ -9,6 +9,7 @@ import { Button } from '../../../components/common/Button.jsx';
 import { Icon } from '../../../components/common/Icon.jsx';
 import { Modal } from '../../../components/common/Modal.jsx';
 import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
+import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../../utils/format.js';
 import { fileSizeText, MAX_UPLOAD_BYTES, PAYMENT_STATES } from './deliveryRound.js';
 
@@ -173,6 +174,8 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
   // A confirm during a proof upload would unmount this step and swallow the upload's error.
   const problem = proofBusy ? 'กำลังอัปโหลดหลักฐานการรับเงิน รอสักครู่'
     : !file ? 'แนบไฟล์ใบกำกับภาษีก่อน' : invoiceFormProblem({ number, date, total });
+  // The one primary round pins its confirm above the phone tabs (board IV2); other rounds keep theirs on their card.
+  const Actions = primary && pinActions ? PhoneActionBar : 'div';
   const fieldClass = 'min-h-12 w-full rounded-md border border-border-input bg-surface px-3 text-base';
 
   return (
@@ -256,12 +259,12 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
         </>
       ) : null}
 
-      <div className={primary && pinActions ? 'sticky bottom-0 z-10 -mx-1 flex flex-col gap-1 border-t border-border bg-surface px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-3' : 'flex flex-col gap-1'} data-testid="invoice-actions">
+      <Actions className={primary && pinActions ? 'sticky bottom-0 z-10 -mx-1 flex flex-col gap-1 border-t border-border bg-surface px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-3' : 'flex flex-col gap-1'} data-testid="invoice-actions">
         {problem ? <p role="status" className="m-0 text-center text-sm text-text-secondary" data-testid="invoice-blocked">{problem}</p> : null}
         <Button type="button" variant={primary ? 'primary' : 'secondary'} className="w-full" disabled={Boolean(problem) || uploading} data-testid="invoice-confirm" onClick={() => { setConfirmError(null); setConfirmOpen(true); }}>
           ยืนยันและแจ้งคลัง
         </Button>
-      </div>
+      </Actions>
       {confirmOpen ? (
         <ConfirmSheet
           values={{ number, date, total }}

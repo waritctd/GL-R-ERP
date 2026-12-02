@@ -5,6 +5,8 @@ import { Button } from '../../components/common/Button.jsx';
 import { PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCard, PhoneKv, PhoneOption, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
 import { PhoneActionBar, PhoneHeader, PhoneLargeTitle } from '../../components/layout/PhoneShell.jsx';
 import { formatMoney, formatShortDate } from '../../utils/format.js';
+import { SHORT_TITLES } from './taxAllowanceDeskLabels.js';
+import { capMapFrom, fieldCapCaption } from './taxAllowanceCaps.js';
 import { AUTO_GRANTED_ROWS, LOR_YOR_01_SECTIONS, declaredAllowanceTotalFromValues, sectionDeclaredTotal } from './taxAllowanceSchema.js';
 
 // Phone (≤720px) pieces of the ล.ย.01 page: M98 (summary-first) and M99 (form). The form itself stays in
@@ -26,8 +28,14 @@ export function PhoneRadioGroup({ legend, options, value, onChange, columns = 1,
 
 /** M98: what was filed. `values` are the declaration's own values; nothing here is editable. */
 export function TaxAllowanceSummaryPhone({
-  statusInfo, statusExplanation, taxYearLabel, yearSelect, current, values, statusAction, onDownload, downloading, evidence, onStartEdit, startEditLabel,
+  statusInfo, statusExplanation, taxYearLabel, yearSelect, current, values, statusAction, onDownload, downloading, evidence, onStartEdit, startEditLabel, caps,
 }) {
+  const capByCategory = capMapFrom(caps);
+  // A caption only where the section has one cap category; the amounts come from the server's cap catalogue.
+  const sectionCaption = (section) => {
+    const categories = [...new Set(section.fields.map((field) => field.capCategory).filter(Boolean))];
+    return categories.length === 1 ? fieldCapCaption(capByCategory.get(categories[0])) : null;
+  };
   const attachmentsQuery = useQuery({
     queryKey: queryKeys.taxAllowanceAttachments(current?.declarationId),
     queryFn: () => api.payroll.listTaxAllowanceAttachments(current.declarationId).then((response) => response.items || []),
@@ -68,13 +76,20 @@ export function TaxAllowanceSummaryPhone({
               <PhoneKv label="หมดอายุ">{current.expiresOn ? formatShortDate(current.expiresOn) : '-'}</PhoneKv>
             </PhoneCard>
           </PhoneSection>
-          <PhoneSection title="รายการที่ยื่นไว้" meta="ยื่นไว้">
+          <PhoneSection title="รายการที่ยื่นไว้" meta="ยื่นไว้ · เพดาน">
             <PhoneCard>
+              {AUTO_GRANTED_ROWS.map((row) => {
+                const cap = capByCategory.get(row.capCategory);
+                return (
+                  <PhoneRow key={row.key} title={row.label} lines={['หักให้อัตโนมัติ']}
+                    trailing={cap?.ownCap != null ? <b className="flex-none text-lg tabular-nums">{formatMoney(cap.ownCap)}</b> : null} />
+                );
+              })}
               {rows.length === 0 ? <PhoneRow title="ไม่ได้ประกาศรายการใด" /> : rows.map(({ section, total }) => (
-                <PhoneRow key={section.key} title={`ข้อ ${section.no} · ${section.title}`} trailing={<b className="flex-none text-lg tabular-nums">{formatMoney(total)}</b>} />
+                <PhoneRow key={section.key} title={SHORT_TITLES[section.key] ?? section.title} lines={[sectionCaption(section)]}
+                  trailing={<b className="flex-none text-lg tabular-nums">{formatMoney(total)}</b>} />
               ))}
             </PhoneCard>
-            <p className="m-0 px-1 text-sm text-text-muted">{AUTO_GRANTED_ROWS.map((row) => row.label).join(' · ')} — หักให้อัตโนมัติ</p>
           </PhoneSection>
           {evidence}
           {onDownload ? (
