@@ -20,7 +20,7 @@ export function RoundWorkView({ user, ticketId, onBack }) {
   const open = data ? openRoundsOf(data) : [];
   const issuing = user.role !== 'warehouse' && open.length === 1 && open[0].viewer?.canIssue ? open[0] : null;
   const name = order ? order.projectName || order.customerName || order.displayCode : 'รอบส่งของ';
-  const panel = <DeliveryRoundsPanel ticketId={ticketId} warehouseUserId={user.role === 'warehouse' ? user.id : null} dealless={user.role !== 'warehouse'} pinInvoiceActions={false} />;
+  const panel = <DeliveryRoundsPanel ticketId={ticketId} warehouseUserId={user.role === 'warehouse' ? user.id : null} dealless={user.role !== 'warehouse'} hostShowsSummary={user.role !== 'warehouse'} pinInvoiceActions={false} />;
   const summary = issuing && order ? (
     <PhoneCard className={PHONE_PAD} data-testid="issue-summary">
       <b className="block text-lg [overflow-wrap:anywhere]">{name}</b>
