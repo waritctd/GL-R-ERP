@@ -2363,7 +2363,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       {remainingInvoiceDialogOpen ? (
         // mirrors RemainingInvoiceService's own write gate — sales role + this deal's own owner, see
         // DealDocumentRegister.jsx's identical predicate.
-        <RemainingInvoiceDialog ticketId={ticketId} canWrite={role === 'sales' && isOwner} showToast={showToast}
+        <RemainingInvoiceDialog ticketId={ticketId} canWrite={isSalesOwner(summary, user)} showToast={showToast}
           onClose={() => setRemainingInvoiceDialogOpen(false)} />
       ) : null}
 
