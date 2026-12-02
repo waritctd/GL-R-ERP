@@ -24,6 +24,9 @@ import { NewOrderPanel, NewOrderSheet, useNewOrderForm } from './NewOrderSheet.j
 // Whole literal, one track per column (7): for / who, product + lot, factory, quantity, status, expected, the open control.
 const ORDERS_GRID = 'grid-cols-[minmax(0,1.2fr)_minmax(0,1.4fr)_minmax(0,0.9fr)_6rem_7.5rem_minmax(0,1fr)_5rem]';
 
+// Board ID4: the company view names each order's rep in its own column.
+const ORDERS_GRID_ALL = 'grid-cols-[minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.3fr)_minmax(0,0.9fr)_6rem_7.5rem_minmax(0,1fr)_5rem]';
+
 const CHIPS = [{ key: 'ALL', label: 'ทั้งหมด' }, { key: 'PROJECT', label: 'โครงการ' }, { key: 'SAMPLE', label: 'ตัวอย่าง' },
   { key: 'SHOWROOM', label: 'โชว์รูม' }, { key: 'STOCK', label: 'สต็อก' }];
 
@@ -112,13 +115,16 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
           : <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(r)} data-testid={`order-open-${r.lot.lotId}`}>ดู</Button>}
       </span>));
 
+  const companyView = scope === 'all' && hasOthers;
+  const repOf = (r) => r.repName ?? r.requesterName;
   const columns = [
     { key: 'who', header: 'เพื่อ', render: (r) => (
       <span className="flex flex-col gap-0.5">
         <b className="text-sm">{r.who}</b>
-        <small className="text-text-muted">{kindLabel(r.kind)}{r.ticketCode ? ` · ${r.ticketCode}` : ''}{r.repName ?? r.requesterName ? ` · ${r.repName ?? r.requesterName}` : ''}</small>
+        <small className="text-text-muted">{kindLabel(r.kind)}{r.ticketCode ? ` · ${r.ticketCode}` : ''}{!companyView && repOf(r) ? ` · ${repOf(r)}` : ''}</small>
       </span>
     ) },
+    ...(companyView ? [{ key: 'rep', header: 'ฝ่ายขาย', render: (r) => <span className="whitespace-normal text-sm">{repOf(r) ?? '-'}</span> }] : []),
     { key: 'product', header: 'สินค้า', render: (r) => <span className="flex flex-col"><b className="text-sm">{r.product}</b><small className="text-text-muted"><code>{r.docNumber}</code> · {lotNote(r)}</small></span> },
     { key: 'factory', header: 'โรงงาน', render: (r) => <span className="whitespace-normal [overflow-wrap:anywhere]">{r.factoryName}</span> },
     { key: 'qty', header: 'จำนวน', render: (r) => <b className="whitespace-normal tabular-nums">{qtyText(r)}</b> },
@@ -141,7 +147,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
   const table = (list, title, testId) => (list.length > 0 ? (
     <section className="flex flex-col gap-2" data-testid={testId}>
       <h2 className="m-0 flex items-baseline gap-2 text-base font-bold">{title}<span className="text-2xs font-normal text-text-muted">{list.length} รายการ</span></h2>
-      <DataTable columns={columns} rows={list} getRowKey={rowKey} gridClassName={ORDERS_GRID} mobileCard={card} emptyState={{ icon: 'check', title: 'ไม่มีรายการ' }} />
+      <DataTable columns={columns} rows={list} getRowKey={rowKey} gridClassName={companyView ? ORDERS_GRID_ALL : ORDERS_GRID} mobileCard={card} emptyState={{ icon: 'check', title: 'ไม่มีรายการ' }} />
     </section>
   ) : null);
 

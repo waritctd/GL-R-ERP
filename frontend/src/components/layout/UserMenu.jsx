@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { APP_VERSION } from '../../app/version.js';
 import { cn } from '../../utils/cn.js';
-import { initialsFromName } from '../../utils/format.js';
+import { employeeInitials } from '../../utils/format.js';
 import { Avatar } from '../common/Avatar.jsx';
 import { Button } from '../common/Button.jsx';
 import { Icon } from '../common/Icon.jsx';
@@ -115,7 +115,7 @@ export function UserMenu({
           aria-label={releaseTarget ? 'เมนูผู้ใช้ (มีอัปเดตที่ยังไม่ได้อ่าน)' : 'เมนูผู้ใช้'}
           title={`${employee?.nameTh || user.name} · ${user.email}`}
         >
-          <span>{employee?.initials || initialsFromName(user.name || employee?.nameTh)}</span>
+          <span>{employeeInitials(employee, user.name)}</span>
           <Icon name="chevronDown" size={16} />
           {releaseTarget ? (
             <span data-testid="whats-new-unread-dot" aria-hidden="true" className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-danger ring-2 ring-surface" />

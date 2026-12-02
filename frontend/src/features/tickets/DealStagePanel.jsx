@@ -173,11 +173,15 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   const [pauseChanging, setPauseChanging] = useState(false);
   const [moveS2Open, setMoveS2Open] = useState(false);
   const [note, setNote] = useState('');
+  // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
+  const closeNote = () => { setNoteAction(null); setNote(''); };
   const [showSteps, setShowSteps] = useState(false);
   const isPhone = useIsMobile();
   // Guided advance: the readiness gate stays, but instead of a dead hint the
   // rep gets one flow that collects the two things it needs, then advances.
   const [guidedOpen, setGuidedOpen] = useState(false);
+  // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
+  const closeGuided = () => setGuidedOpen(false);
   // The stage the ขั้น 12 skip confirm was opened for; confirm posts this, never a re-derived `next`.
   const [procurementSkipTarget, setProcurementSkipTarget] = useState(null);
   // A deal that left ขั้น 12 drops the captured target, so coming back never reopens the dialog.
@@ -412,7 +416,7 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   return (
     // data-stage-no: the catalogue's absolute stage number, which the visible numbered pip used to carry (the e2e
     // suite pins the 15-stage position through it; the S stepper only shows the rep code).
-    <section data-testid="deal-stage-panel" data-stage-no={meta?.no ?? ''} aria-label="รายละเอียดขั้นตอน" className={`rounded-md border border-border bg-surface ${collapsed && isPhone ? '!-mb-4 !border-0 !bg-transparent' : ''}`}>
+    <section data-testid="deal-stage-panel" data-stage-no={meta?.no ?? ''} aria-label="รายละเอียดขั้นตอน" className={`rounded-md border border-border bg-surface ${collapsed && isPhone ? 'contents' : ''}`}>
       <div className={`flex flex-col gap-3 px-4 py-3 sm:px-5 ${collapsed && isPhone ? 'hidden' : ''}`}>
         {/* Closing the deal does NOT create the rep's commission. Only the accountant recording
             the tax invoice does (POST /api/commissions/from-deal, account-only), and that same
@@ -594,10 +598,10 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
       {noteAction ? (
         <Modal
           title="ดำเนินการต่อ"
-          onClose={() => { setNoteAction(null); setNote(''); }}
+          onClose={closeNote}
           footer={(
             <>
-              <Button type="button" variant="secondary" onClick={() => { setNoteAction(null); setNote(''); }}>ยกเลิก</Button>
+              <Button type="button" variant="secondary" onClick={closeNote}>ยกเลิก</Button>
               <Button type="button" variant="primary" disabled={actionLoading} onClick={submitNoteAction}>บันทึก</Button>
             </>
           )}
@@ -624,11 +628,11 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
         <Modal
           title={`เลื่อนไปขั้น ${next.no}. ${dealStageLabel(next.code, summary.entryChannel).label}`}
           subtitle="ก่อนเลื่อนขั้น ระบุวันติดตามครั้งถัดไป และบันทึกกิจกรรมล่าสุดอย่างน้อย 1 รายการ"
-          onClose={() => setGuidedOpen(false)}
+          onClose={closeGuided}
           testId="guided-advance-modal"
           footer={(
             <>
-              <Button type="button" variant="secondary" onClick={() => setGuidedOpen(false)}>ยกเลิก</Button>
+              <Button type="button" variant="secondary" onClick={closeGuided}>ยกเลิก</Button>
               <Button
                 type="button"
                 variant="primary"

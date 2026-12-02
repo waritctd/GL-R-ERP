@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { cn } from '../../utils/cn.js';
 import { CHANGE_KINDS, audienceLabels } from './audiences.js';
@@ -48,8 +49,10 @@ function StepScreenshot({ step }) {
 
 /** One page this release changed: what, where, why, numbered steps (each with its screenshot, unless the release marks
  * the step image-less), and who to ask. */
-export function ChangeCard({ release, entry, anchorId }) {
+export function ChangeCard({ release, entry, anchorId, collapsed = false }) {
   const [ref, revealed] = useReveal();
+  const [open, setOpen] = useState(false);
+  const folded = collapsed && !open;
   const labels = audienceLabels(release, entry);
 
   return (
@@ -78,7 +81,12 @@ export function ChangeCard({ release, entry, anchorId }) {
         <p className="m-0 max-w-[68ch] text-text-secondary">{entry.why}</p>
       </header>
 
-      <ol className="m-0 grid list-none gap-4 px-[18px] pb-4 pt-1 mobile:px-4">
+      {folded ? (
+        <div className="px-4 pb-4">
+          <Button type="button" variant="secondary" className="min-h-12 w-full" onClick={() => setOpen(true)}>ดูขั้นตอน ({entry.steps.length} ขั้น)</Button>
+        </div>
+      ) : null}
+      <ol hidden={folded} className="m-0 grid list-none gap-4 px-[18px] pb-4 pt-1 mobile:px-4 [&[hidden]]:hidden">
         {entry.steps.map((step, index) => (
           <li
             // Keyed by position: a step may have no image (null), so the image path is not a key.
@@ -103,7 +111,7 @@ export function ChangeCard({ release, entry, anchorId }) {
         ))}
       </ol>
 
-      {entry.help ? (
+      {entry.help && !folded ? (
         <p className="mx-[18px] mb-4 mt-0 rounded-md bg-surface-muted px-3 py-2.5 text-sm text-text-muted mobile:mx-4">
           <strong className="text-text">ถ้าเจอปัญหา:</strong> {entry.help}
         </p>

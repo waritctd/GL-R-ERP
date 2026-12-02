@@ -171,15 +171,23 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
         <ul className={CARD}>
           {pickups.map((r) => (
             <li key={r.roundId} className="flex flex-col gap-1 px-4 py-2">
-              <RoundText round={r} />
+              {phone && !readOnly ? (
+                // Board PK2: the whole row records the handover.
+                <button type="button" className="flex min-h-14 w-full cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left font-[inherit] text-text" data-testid={`pickup-done-${r.roundId}`} onClick={() => setPickupRound(r)}>
+                  <RoundText round={r} />
+                  <PhonePill tone="neutral">มารับเอง</PhonePill>
+                  <Icon name="chevronRight" size={16} className="flex-none text-text-muted" />
+                </button>
+              ) : <RoundText round={r} />}
               {readOnly ? null : <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" variant="primary" className="min-h-12" data-testid={`pickup-done-${r.roundId}`} onClick={() => setPickupRound(r)}>ลูกค้ารับของแล้ว</Button>
+                {phone ? null : <Button type="button" variant="primary" className="min-h-12" data-testid={`pickup-done-${r.roundId}`} onClick={() => setPickupRound(r)}>ลูกค้ารับของแล้ว</Button>}
                 <Button type="button" variant="text" className="min-h-12" disabled={switchPickup.isPending} onClick={() => switchPickup.mutate({ roundId: r.roundId, pickup: false })}>เปลี่ยนเป็นส่งให้ลูกค้า</Button>
               </div>}
             </li>
           ))}
         </ul>
       ) : <p className={EMPTY}>ไม่มีออเดอร์ที่รอลูกค้ามารับ</p>}
+      {phone && !readOnly && pickups.length ? <p className="m-0 px-1 text-sm text-text-muted">ลูกค้ามาถึงแล้ว แตะรายการเพื่อบันทึกการรับของ</p> : null}
       {switchPickup.error ? <p role="alert" className="m-0 px-1 text-sm text-danger">{switchPickup.error.message}</p> : null}
     </Section>
   );
@@ -200,7 +208,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
                   <RoundText round={r} />
                   {r.delayed ? <span className="shrink-0 rounded-full bg-warning-bg px-2 py-0.5 text-xs font-bold text-warning-dark">เลื่อนส่ง</span> : null}
                 </label>
-                {readOnly ? null : <Button type="button" variant="text" className="ml-11 min-h-12" disabled={switchPickup.isPending} onClick={() => switchPickup.mutate({ roundId: r.roundId, pickup: true })}>เปลี่ยนเป็นลูกค้ามารับเอง</Button>}
+                {readOnly ? null : <Button type="button" variant="text" className="mb-1 ml-11 min-h-12" disabled={switchPickup.isPending} onClick={() => switchPickup.mutate({ roundId: r.roundId, pickup: true })}>เปลี่ยนเป็นลูกค้ามารับเอง</Button>}
               </li>
             ))}
           </ul>
@@ -212,6 +220,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
           ) : null}
         </div>
       ) : <p className={EMPTY}>ไม่มีออเดอร์ที่รอจัดรอบส่ง</p>}
+      {phone && pickups.length ? <p className="m-0 px-1 text-sm text-text-muted">รายการลูกค้ามารับเองไม่อยู่ในส่วนนี้ จึงไม่ถูกจัดขึ้นรถโดยไม่ตั้งใจ</p> : null}
       {phone && planButton ? <PhoneActionBar>{planButton}</PhoneActionBar> : null}
     </Section>
   );

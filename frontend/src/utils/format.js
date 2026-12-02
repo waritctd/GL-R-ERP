@@ -84,6 +84,11 @@ export function greetingName(name) {
   return THAI_HONORIFICS.some((title) => trimmed.startsWith(title)) ? trimmed : `คุณ${trimmed}`;
 }
 
+/** The server's initials, unless it built them from the "-" it stores for a blank English name. */
+export function employeeInitials(employee, name) {
+  return employee?.initials && employee.initials !== '-' ? employee.initials : initialsFromName(name || employee?.nameTh);
+}
+
 export function initialsFromName(name = '') {
   return name
     .split(/\s+/)
@@ -469,7 +474,7 @@ export function dealLifecycleLabel(value) {
   const map = {
     ACTIVE:      { label: 'กำลังดำเนินการ', tone: 'success' },
     ON_HOLD:     { label: 'พักไว้ชั่วคราว', tone: 'warning' },
-    DORMANT:     { label: 'พักยาว (dormant)', tone: 'neutral' },
+    DORMANT:     { label: 'พักยาว', tone: 'neutral' },
     CLOSED_LOST: { label: 'เสียงาน', tone: 'danger' },
     CANCELLED:   { label: 'ยกเลิก', tone: 'danger' },
     COMPLETED:   { label: 'เสร็จสมบูรณ์', tone: 'success' },

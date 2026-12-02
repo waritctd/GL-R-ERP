@@ -72,6 +72,8 @@ function Contents({ items }) {
 }
 
 function ChangeList({ release, groups, note = null }) {
+  // Phone (board M90): the first page is open, the rest fold their steps behind one button.
+  const phone = useIsMobile();
   const items = groups.flatMap((group) => group.entries.map((entry) => ({
     anchorId: `c-${group.key}-${entry.id}`,
     entry,
@@ -84,9 +86,12 @@ function ChangeList({ release, groups, note = null }) {
       <div className="grid min-w-0 gap-6">
         {groups.map((group) => (
           <section key={group.key} aria-labelledby={`${TAB_PREFIX}-group-${group.key}`} className="grid min-w-0 gap-4">
-            <h2 id={`${TAB_PREFIX}-group-${group.key}`} className="m-0 text-base font-extrabold text-text-secondary">{group.label}</h2>
-            {group.entries.map((entry) => (
-              <ChangeCard key={entry.id} release={release} entry={entry} anchorId={`c-${group.key}-${entry.id}`} />
+            <h2 id={`${TAB_PREFIX}-group-${group.key}`} className="m-0 flex items-baseline justify-between gap-3 text-base font-extrabold text-text-secondary">
+              {group.label}
+              {phone ? <span className="text-sm font-normal text-text-muted">ในฉบับนี้ {group.entries.length} เรื่อง</span> : null}
+            </h2>
+            {group.entries.map((entry, index) => (
+              <ChangeCard key={entry.id} release={release} entry={entry} anchorId={`c-${group.key}-${entry.id}`} collapsed={phone && index > 0} />
             ))}
           </section>
         ))}

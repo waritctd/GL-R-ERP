@@ -6,6 +6,7 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneSegmented } from '../../components/common/phone.jsx';
 import { PhoneBell, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
@@ -63,9 +64,9 @@ function Group({ groupKey, label, hint, rows, isFailed, children }) {
       data-testid={`import-group-${groupKey}`}
       aria-busy={busy ? 'true' : undefined}
       aria-label={label}
-      className="border-b border-border last:border-b-0"
+      className="border-b border-border last:border-b-0 mobile:border-b-0"
     >
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 bg-surface-subtle px-5 py-2.5 mobile:px-3.5">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 bg-surface-subtle px-5 py-2.5 mobile:justify-between mobile:bg-transparent mobile:px-1 mobile:py-2">
         <h2 className="m-0 text-sm font-extrabold text-text">{label}</h2>
         {rows !== null && !isFailed ? (
           <span data-testid="group-count" className="rounded-full bg-surface-muted px-2 text-xs font-bold tabular-nums text-text-secondary">
@@ -82,7 +83,7 @@ function Group({ groupKey, label, hint, rows, isFailed, children }) {
         </div>
       ) : rows.length === 0 ? (
         <p className="m-0 px-5 py-3 text-sm text-text-muted mobile:px-3.5">ไม่มีรายการ</p>
-      ) : children}
+      ) : <div className="mobile:overflow-hidden mobile:rounded-md mobile:border mobile:border-solid mobile:border-border mobile:bg-surface">{children}</div>}
     </section>
   );
 }
@@ -204,7 +205,7 @@ export function ImportOverview({ user, showToast }) {
       {isMobile ? (
         <>
           <PhoneHeader title="งานนำเข้า" action={<PhoneBell />} />
-          <div className="flex gap-2" role="group" aria-label="งานของใคร">{scopeButton('mine', 'ของฉัน')}{scopeButton('team', 'ทั้งทีม')}</div>
+          <PhoneSegmented label="งานของใคร" value={scope} onChange={setScope} items={[{ id: 'mine', label: 'ของฉัน' }, { id: 'team', label: 'ทั้งทีม' }]} />
           <p className="m-0 px-1 text-md text-text-muted">{settled ? `จัดกลุ่มตามขั้นต่อไป · ${total} งาน` : 'จัดกลุ่มตามขั้นต่อไป'}</p>
         </>
       ) : (
@@ -239,7 +240,7 @@ export function ImportOverview({ user, showToast }) {
           <span className="text-sm font-bold">ไม่มีงานนำเข้าที่ต้องทำตอนนี้</span>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-md border border-border bg-surface">
+        <div className="overflow-hidden rounded-md border border-border bg-surface mobile:grid mobile:gap-2 mobile:overflow-visible mobile:border-0 mobile:bg-transparent">
           <Group groupKey="pickup" label="รอรับเรื่อง" hint="คำขอราคาใหม่จากฝ่ายขาย"
             rows={queueReady ? pickup : null} isFailed={queueFailed}>
             {pickup.map((pr) => (
@@ -252,7 +253,7 @@ export function ImportOverview({ user, showToast }) {
                 detail={`${pr.itemCount ?? 0} รายการ`}
                 chip={pr.ticketCode ? <span className="text-xs text-text-muted">{pr.ticketCode}</span> : null}
                 action={(
-                  <Button type="button" variant="primary" size="sm" className="mobile:min-h-11"
+                  <Button type="button" variant={isMobile ? 'secondary' : 'primary'} size="sm" className="mobile:min-h-11"
                     disabled={claim.isPending} onClick={() => claim.mutate(pr)}>
                     รับเรื่อง
                   </Button>

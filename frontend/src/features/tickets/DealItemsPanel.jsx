@@ -48,6 +48,7 @@ export function useDealItemsEdit() {
 }
 
 export function DealItemsPanel({
+  hideTitle = false,
   ticketId, role, items, st, isOwner, canEditItems, fromPricingChain = false, fxRatesByCurrency = { THB: 1 },
   actionLoading = false, onAction,
   // useDealItemsEdit() from the page, so an unsaved edit survives a tab switch; a panel without one keeps its own.
@@ -141,7 +142,7 @@ export function DealItemsPanel({
           border-border-subtle), the same small shift as the CommissionPage port. */}
       <Panel
         flush
-        title={`รายการสินค้า (${editMode ? editDraft.length : items.length} รายการ)`}
+        title={hideTitle ? null : `รายการสินค้า (${editMode ? editDraft.length : items.length} รายการ)`}
         actions={can.editItems && !editMode ? (
           <Button type="button" variant="secondary" disabled={actionLoading}
             onClick={() => {
@@ -572,9 +573,9 @@ export function DealItemsPanel({
         {/* The empty-draft hint travels with can.editItems into the items panel. */}
         {st === 'draft' && isOwner && items.length === 0 && (
           <div className="p-[0_18px_16px]">
-            <span className="rounded-md border border-border bg-surface-subtle px-3 py-2 text-xs text-text-muted">
+            <p className="m-0 rounded-md border border-border bg-surface-subtle px-3 py-2 text-xs text-text-muted">
               งานนี้ยังไม่มีรายการสินค้า — กด “แก้ไขรายการสินค้า” เพื่อเพิ่มก่อนส่งขอราคา
-            </span>
+            </p>
           </div>
         )}
       </Panel>

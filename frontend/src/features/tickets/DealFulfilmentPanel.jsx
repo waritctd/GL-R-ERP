@@ -342,6 +342,8 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
   // stock-declaration modal above, matching the backend's separate authorization boundary
   // (TicketService#setItemWeightMultipliers, gated to a DIFFERENT role set than reserveStock).
   const [weightOpen, setWeightOpen] = useState(false);
+  // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
+  const closeWeight = () => setWeightOpen(false);
   const [weightDraft, setWeightDraft] = useState({});
 
   const st = summary?.status;
@@ -1257,10 +1259,10 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
       {weightOpen ? (
         <Modal
           title="ตั้งน้ำหนักคอมมิชชั่นต่อรายการ"
-          onClose={() => setWeightOpen(false)}
+          onClose={closeWeight}
           footer={(
             <>
-              <Button type="button" variant="secondary" onClick={() => setWeightOpen(false)}>ยกเลิก</Button>
+              <Button type="button" variant="secondary" onClick={closeWeight}>ยกเลิก</Button>
               <Button type="button" variant="primary" disabled={setItemWeightMutation.isPending}
                 onClick={handleSetItemWeight} data-testid="deal-fulfilment-set-item-weight-submit">
                 บันทึก

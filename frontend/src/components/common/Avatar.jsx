@@ -1,5 +1,5 @@
 import { cn } from '../../utils/cn.js';
-import { initialsFromName } from '../../utils/format.js';
+import { employeeInitials } from '../../utils/format.js';
 
 /** Size -> dimension/font-size utilities. Font-size deliberately uses the `text-[length:...]` form: the named
  * `text-*` scale utilities (text-sm/text-xl/text-3xl) bundle a Tailwind default line-height via
@@ -13,7 +13,7 @@ const AVATAR_SIZE_CLASSES = {
 };
 
 export function Avatar({ employee, name, size = 'md' }) {
-  const label = employee?.initials || initialsFromName(name || employee?.nameTh);
+  const label = employeeInitials(employee, name);
   return (
     <div
       className={cn('grid flex-none place-items-center rounded-md font-extrabold', AVATAR_SIZE_CLASSES[size])}

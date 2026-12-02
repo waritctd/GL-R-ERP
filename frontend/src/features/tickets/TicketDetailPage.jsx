@@ -494,6 +494,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const [addOnOpen, setAddOnOpen] = useState(false);
   // Phone ส่งของ (M10/M17): the older import/delivery panel folds under the round cards.
   const [shipDetailsOpen, setShipDetailsOpen] = useState(false);
+  // Phone folds (M05): ประวัติ opens before the main button scrolls to it.
+  const [timelineOpen, setTimelineOpen] = useState(false);
   // The project's orders (root + add-ons): the overview box, the order chips on เงิน / ส่งของ / ไฟล์ and the quotation
   // tab's per-order lists. Same audience as the whole-deal read (sales, sales_manager, ceo).
   const ordersQuery = useProjectOrders(ticketId, canViewDealTracking && !!ticket);
@@ -1494,7 +1496,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           // บันทึกส่งมอบ opens the record sheet itself (the round's, or the no-invoice one): the delivery panel has no button of its own.
           actionKey === 'record_delivery' || actionKey === 'recordDelivery'
             ? setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('record', 'next'); return next; })
-            : (jumpId === 'deal-fulfilment-panel' && setShipDetailsOpen(true), scrollToSection(jumpId))))}>
+            : (jumpId === 'deal-fulfilment-panel' && setShipDetailsOpen(true),
+              jumpId === 'deal-timeline-panel' && flushSync(() => setTimelineOpen(true)), scrollToSection(jumpId))))}>
           {workStateAction.label}
           <Icon name="chevronRight" size={14} />
         </Button>
@@ -1726,12 +1729,13 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     },
     // พักงาน (was "พักดีลไว้" here) is a quiet link at the foot of ภาพรวม now. พัก dormant stays here, and on a
     // paused deal it also takes over the old paused banner's button (canDormantPausedDeal).
-    (canDormantDeal || canDormantPausedDeal) && { key: 'dormant', label: 'พัก dormant', disabled: actionLoading, onSelect: handleOpenDormant },
+    (canDormantDeal || canDormantPausedDeal) && { key: 'dormant', label: 'พักยาว', icon: 'clock', disabled: actionLoading, onSelect: handleOpenDormant },
     // A sent designer/owner quotation's outcome is recorded on its request page, whatever the
     // primary is ("always in ⋯").
     outcomeSecondary && {
       key: 'recordQuotationOutcome',
       label: outcomeSecondary.label,
+      icon: 'clipboard',
       onSelect: () => navigate(`/pricing-requests/${outcomeSecondary.pricingRequestId}`),
     },
     reviseSecondary && {
@@ -1745,6 +1749,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     confirmDirectSecondary && {
       key: 'confirmOrderDirect',
       label: confirmDirectSecondary.label,
+      icon: 'check',
       disabled: confirmOrderDirectMutation.isPending,
       onSelect: () => setConfirm({
         kind: 'confirmOrderDirect', quotationId: confirmDirectSecondary.quotationId, number: confirmDirectSecondary.quotationNumber,
@@ -1883,7 +1888,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         ref={ticketStickyChromeRef}
         data-testid="ticket-detail-sticky-chrome"
         data-sticky-chrome=""
-        className="sticky top-[calc(var(--deal-scroll-pad-y)*-1)] z-10 bg-surface pt-[var(--deal-scroll-pad-y)] mobile:static mobile:bg-transparent mobile:pt-0"
+        className="sticky top-[calc(var(--deal-scroll-pad-y)*-1)] z-10 bg-[var(--color-bg)] pt-[var(--deal-scroll-pad-y)] mobile:static mobile:bg-transparent mobile:pt-0"
       >
         <div className="overflow-hidden rounded-md border border-border bg-surface mobile:overflow-visible mobile:border-0 mobile:bg-transparent">
           <DealHeader
@@ -1941,13 +1946,14 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-col gap-4 min-[721px]:[&_*:not([role=dialog]_*)]:scroll-mt-[calc(var(--deal-header-h,18rem)_+_var(--space-4))]">
+      <div className={`flex min-w-0 flex-col gap-4 ${isPhone && activeTab !== 'overview' ? '-mt-[18px]' : ''} min-[721px]:[&_*:not([role=dialog]_*)]:scroll-mt-[calc(var(--deal-header-h,18rem)_+_var(--space-4))]`}>
 
       {/* DealStagePanel: no longer the "สถานะดีล (Pipeline)" panel (the S stepper and ขั้นต่อไป card above replace
           it) but still mounted on every tab — it owns the stage / hold / dormant / lost / resume modals the header,
           the card and the quiet links open through its ref — and shows the slim "ถัดไป: …" strip with the full
           route behind ดูขั้นตอนทั้งหมด. Generation buttons reuse the exact handlers/permissions of the action row. */}
-      <div className="min-w-0">
+      {/* Collapsed (phone, not ภาพรวม) it draws nothing, only its dialogs: `contents`, so it takes no gap. */}
+      <div className={isPhone && activeTab !== 'overview' ? 'contents' : 'min-w-0'}>
       <DealStagePanel
         ref={dealStagePanelRef}
         summary={summary}
@@ -1969,7 +1975,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         onMarkLost={(payload) => doAction(() => api.tickets.markLost(ticketId, payload), 'บันทึกเสียงานแล้ว')}
         onReopen={() => doAction(() => api.tickets.reopen(ticketId, {}), 'เปิดงานอีกครั้งแล้ว')}
         onHold={(payload) => doAction(() => api.tickets.hold(ticketId, payload), 'พักงานไว้แล้ว')}
-        onDormant={(payload) => doAction(() => api.tickets.dormant(ticketId, payload), 'พัก dormant แล้ว')}
+        onDormant={(payload) => doAction(() => api.tickets.dormant(ticketId, payload), 'พักยาวแล้ว')}
         onResume={(payload) => doAction(() => api.tickets.resume(ticketId, payload), 'ดำเนินการต่อแล้ว')}
         onSetTenderRequirement={(payload) => doAction(() => api.tickets.setTenderRequirement(ticketId, payload), 'บันทึกสถานะประมูลแล้ว')}
         onSetEntryChannel={(payload) => doAction(() => api.tickets.setEntryChannel(ticketId, payload), 'บันทึกช่องทางรับงานแล้ว')}
@@ -2039,7 +2045,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                   audit trail and the comment box (`can.comment`) are backed by requireViewAccess, which every viewer
                   passes; only the follow-up feed (`activities`) and its add-activity form stay gated on
                   requireDealOwnership (TicketIaAuthzMatrixIntegrationTest's activities_* cases). */}
-              <DealHistoryPanel
+              <PhoneFold title="ประวัติและบันทึก" open={timelineOpen} onToggle={setTimelineOpen} testId="timeline-fold"><DealHistoryPanel
                 events={events}
                 activities={activities}
                 loading={activitiesQuery.isLoading}
@@ -2054,7 +2060,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 addingActivity={addActivityMutation.isPending}
                 plannedVisits={plannedVisits}
                 visitsHref={canAccessPath('/visits', user) ? '/visits' : null}
-              />
+              /></PhoneFold>
             </div>
           )}
           info={(
@@ -2078,13 +2084,14 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           )}
           parties={canViewDealTracking ? (
             // ผู้รับเหมาที่เสนอราคา: one row per bidding contractor (deal-party-model.md).
-            <DealPartiesPanel
+            <PhoneFold title="ผู้รับเหมาที่เสนอราคา" testId="parties-fold"><DealPartiesPanel
+              hideTitle={isPhone}
               ticketId={ticketId}
               parties={parties}
               loading={partiesQuery.isLoading}
               canEdit={canEditParties && isActiveLifecycle}
               showToast={showToast}
-            />
+            /></PhoneFold>
           ) : null}
           contact={isPhone ? (
             <DealQuickActions
@@ -2127,7 +2134,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           quotations={showOrderSwitcher ? null : quotationsNode}
           latestItems={<DealLatestQuotationItems quotation={latestPricedQuotation(dealQuotationRows)} />}
           items={(
-            <DealItemsPanel
+            <PhoneFold title={`รายการสินค้า (${items.length} รายการ)`} testId="items-fold"><DealItemsPanel
+              hideTitle={isPhone}
               ticketId={ticketId}
               role={role}
               items={items}
@@ -2139,7 +2147,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               actionLoading={actionLoading}
               onAction={doAction}
               edit={itemsEdit}
-            />
+            /></PhoneFold>
           )}
           pricingRequests={(
             // id: kept as an in-page anchor. The panel's render condition is `Boolean(sections.pricingRequest) &&
@@ -2180,6 +2188,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           // เงินที่คาดว่าจะเข้า (spec 2026-11-15 §7.7): the deal's writers only — owner/keyer, sales_manager, ceo — the
           // same set ExpectedPaymentService lets write.
           expected={role === 'ceo' || role === 'sales_manager' || (isSalesOwner(summary, user)) || reader ? (
+            <PhoneFold title="เงินที่คาดว่าจะเข้า" testId="expected-fold"
+              open={searchParams.get('add') === ADD_EXPECTED_PARAM || undefined}>
             <ExpectedPaymentsPanel
               ticketId={ticketId}
               dealValue={summary.amountPayable ?? null}
@@ -2189,6 +2199,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               startAdding={searchParams.get('add') === ADD_EXPECTED_PARAM}
               onStartedAdding={clearAddParam}
             />
+            </PhoneFold>
           ) : null}
           // A close-lifecycle action, so it belongs with เงิน (gate: `can.revokeCloseConfirm`, the server's
           // canRevokeCloseConfirmation, account/ceo-only).

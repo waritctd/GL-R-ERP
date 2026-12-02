@@ -37,7 +37,8 @@ export function PayrollPhoneHome({
 
   return (
     <PhoneStack>
-      <PhoneHeader title="ประมวลผลเงินเดือน" back={{ to: '/menu', label: 'เมนู' }} />
+      <PhoneHeader title="ประมวลผลเงินเดือน" back={{ to: '/menu', label: 'เมนู' }}
+        action={<Button type="button" variant="icon" className="border-0 bg-transparent text-primary" aria-label="การดำเนินการเพิ่มเติม" onClick={() => onOpenActions(false)}><Icon name="moreHorizontal" size={22} /></Button>} />
       <div className="grid gap-2">
         <label className="grid gap-1.5 text-sm font-bold text-text-secondary">
           <span>รอบเดือน <span className="font-normal text-text-muted">(เปลี่ยนรอบเพื่อดูงวดอื่น)</span></span>

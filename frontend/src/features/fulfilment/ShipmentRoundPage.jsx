@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api/index.js';
@@ -8,7 +8,7 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
-import { PHONE_BTN, PILL_TONE, PhonePill } from '../../components/common/phone.jsx';
+import { PHONE_BTN, PILL_TONE, PhoneCard, PhonePill } from '../../components/common/phone.jsx';
 import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
@@ -226,8 +226,14 @@ export function ShipmentRoundPage({ user, showToast }) {
         </div>
         <section className="flex min-w-0 flex-col gap-2" aria-label="ใบขอซื้อในรอบนี้">
           <h2 className="m-0 flex items-baseline gap-2 text-base font-bold">ใบขอซื้อในรอบนี้ <span className="text-2xs font-normal text-text-muted">{roundIrCount(round)} ใบ</span></h2>
-          <DataTable columns={lotColumns} rows={round.lots} getRowKey={(l) => l.lotId} gridClassName={canEditLots ? LOTS_GRID_EDIT : LOTS_GRID} mobileCard={lotCard}
-            emptyState={{ icon: 'check', title: 'ยังไม่มีใบขอซื้อในรอบนี้' }} />
+          {phone && round.lots.length ? (
+            <PhoneCard className="divide-y divide-border-subtle [&>*]:rounded-none [&>*]:border-0">
+              {round.lots.map((l) => <Fragment key={l.lotId}>{lotCard(l)}</Fragment>)}
+            </PhoneCard>
+          ) : (
+            <DataTable columns={lotColumns} rows={round.lots} getRowKey={(l) => l.lotId} gridClassName={canEditLots ? LOTS_GRID_EDIT : LOTS_GRID} mobileCard={lotCard}
+              emptyState={{ icon: 'check', title: 'ยังไม่มีใบขอซื้อในรอบนี้' }} />
+          )}
           {canEditLots ? (
             <Button type="button" variant="secondary" className="w-full sm:w-auto min-[1041px]:hidden" onClick={() => setPlanning(true)} data-testid="round-add-ir">เพิ่มใบขอซื้อเข้ารอบนี้</Button>
           ) : null}

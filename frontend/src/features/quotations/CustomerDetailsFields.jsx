@@ -26,6 +26,7 @@ export function CustomerDetailsFields({ customer, onChange, showToast, disabled 
   // a save would snapshot.
   const [edits, setEdits] = useState(() => editsFrom(customer));
   const [savingField, setSavingField] = useState(null);
+  const closeAddressEdit = () => { if (!savingField) setAddressEdit(null); };
   const queryClient = useQueryClient();
   const [addressEdit, setAddressEdit] = useState(null);
   // "ลูกค้าต่างประเทศ / ที่อยู่นอกประเทศไทย" — see the component doc above. Only meaningful while
@@ -189,13 +190,14 @@ export function CustomerDetailsFields({ customer, onChange, showToast, disabled 
           Object.keys(draft).forEach((key) => { draft[key] = customer[key] ?? ''; });
           setAddressEdit(draft);
         }}>แก้ไขที่อยู่แบบแยกจังหวัด</Button>
-        {addressEdit ? <Modal title="แก้ไขที่อยู่ลูกค้า" onClose={() => { if (!savingField) setAddressEdit(null); }}>
+        {addressEdit ? <Modal title="แก้ไขที่อยู่ลูกค้า" onClose={closeAddressEdit} footer={(
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button disabled={!completeThaiAddress(addressEdit) || Boolean(savingField)} loading={savingField === 'address'} onClick={saveAddress}>บันทึกที่อยู่</Button>
+            <Button variant="secondary" disabled={Boolean(savingField)} onClick={closeAddressEdit}>ยกเลิก</Button>
+          </div>
+        )}>
           {!customer.provinceCode && customer.address ? <p className="mb-3 whitespace-pre-wrap text-sm text-text-muted">ที่อยู่เดิม: {customer.address}</p> : null}
           <ThaiAddressFields value={addressEdit} onChange={(patch) => setAddressEdit((prev) => ({ ...prev, ...patch }))} disabled={Boolean(savingField)} />
-          <div className="mt-4 flex flex-wrap justify-end gap-2">
-            <Button disabled={!completeThaiAddress(addressEdit) || Boolean(savingField)} loading={savingField === 'address'} onClick={saveAddress}>บันทึกที่อยู่</Button>
-            <Button variant="secondary" disabled={Boolean(savingField)} onClick={() => setAddressEdit(null)}>ยกเลิก</Button>
-          </div>
         </Modal> : null}
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { apiRequest, ApiError } from './client.js';
+import { apiRequest, ApiError, apiFetch } from './client.js';
 
 function fakeResponse({ status = 200, json, text, contentType = 'application/json' }) {
   return {
@@ -88,5 +88,12 @@ describe('apiRequest', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error.status).toBe(500);
     expect(error.details).toEqual({ detail: true });
+  });
+});
+
+describe('apiFetch', () => {
+  it('says a request that never reached the server in Thai, not "Failed to fetch"', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(apiFetch('/api/x')).rejects.toMatchObject({ name: 'ApiError', status: 0, message: expect.stringContaining('เชื่อมต่อ') });
   });
 });

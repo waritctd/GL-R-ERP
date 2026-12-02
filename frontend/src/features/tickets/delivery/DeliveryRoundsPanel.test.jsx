@@ -409,11 +409,15 @@ describe('DeliveryRoundsPanel', () => {
       order: ORDER, approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 1000,
       rounds: [round('FORWARDED', { id: 6, roundNo: 2, viewer: issuerView }), round('FORWARDED', { id: 5, roundNo: 1, viewer: issuerView })],
     });
-    renderPanel({ dealless: true });
+    const roundPage = renderPanel({ dealless: true, hostShowsSummary: true });
     const bars = await screen.findAllByTestId('invoice-actions');
     expect(bars).toHaveLength(2);
     expect(bars.filter((b) => b.className.includes('sticky'))).toHaveLength(1);
     expect(bars[0].className).toContain('sticky');
+    roundPage.unmount();
+    // A deal page pins its own bar, so the confirm just sits in the card.
+    renderPanel({ dealless: true });
+    expect((await screen.findAllByTestId('invoice-actions')).filter((b) => b.className.includes('sticky'))).toHaveLength(0);
   });
 
   const invoicedRound = (extra = {}) => round('INVOICED', {

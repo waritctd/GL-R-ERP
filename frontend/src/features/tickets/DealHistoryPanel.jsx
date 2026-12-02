@@ -24,7 +24,7 @@ export const EVENT_KIND_LABEL = {
   MARKED_LOST:        'เสียงาน',
   REOPENED:           'เปิดงานอีกครั้ง',
   ON_HOLD:            'พักงานไว้',
-  DORMANT:            'พัก dormant',
+  DORMANT:            'พักยาว',
   RESUMED:            'ดำเนินการต่อ',
   POLICY_CHANGED:     'เปลี่ยนนโยบายงาน',
   PAYMENT_RECORDED:   'บันทึกรับชำระเงิน',
