@@ -591,6 +591,9 @@ export function DealDocumentList({ kind, user, onGoToQuotations }) {
     downloadBlob(await api.depositNotices.downloadXlsx(row.id), depositNoticeFileName({ docNumber: row.docNumber, reference: row.origin.quotationNumber }, row.origin.ticketId), 'xlsx');
   }
 
+  // Phone, nothing at all yet (board Q10): the empty card stands alone, with no chips or search above it.
+  const bare = isMobile && !listQuery.isLoading && !listQuery.isError && rows.length === 0;
+
   function renderCard(row) {
     const lock = lockNote(row);
     const owner = ownerLine(row);
@@ -654,8 +657,10 @@ export function DealDocumentList({ kind, user, onGoToQuotations }) {
           onClose={() => setDialog(null)}
         />
       ) : null}
-      <div className="mb-3 flex flex-wrap items-end gap-3">
+      {/* Desktop: the chips sit in a card under a สถานะ label (boards QD2 / QD3, as QD1). */}
+      <div className={cn('mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3 mobile:border-0 mobile:bg-transparent mobile:p-0', bare && 'hidden')}>
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="กรองตามสถานะเอกสาร">
+          <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted mobile:hidden">สถานะ</span>
           {chips.map((chip) => {
             const active = status === chip.key;
             const count = chip.match ? rows.filter(chip.match).length : counts?.[chip.countKey];
@@ -690,7 +695,8 @@ export function DealDocumentList({ kind, user, onGoToQuotations }) {
         rowClassName={(row) => cn(CARD_ROW_CLASS, row.isHistory && 'border-dashed bg-surface-muted')}
         mobileCard={renderCard}
         mobileSkeleton={<DocCardSkeleton />}
-        searchable
+        searchable={!bare}
+        hideSinglePage={isMobile}
         searchPlaceholder="ค้นหาลูกค้า / เลขที่เอกสาร / เลขใบเสนอราคา"
         // The rep filter is not in the boards' sales view; managers and account get it (they read everyone's documents).
         toolbarExtra={repOptions.length > 0 ? (

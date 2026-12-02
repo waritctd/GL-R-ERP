@@ -671,7 +671,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
          * TypePicker.onSelect writes through setValue(), same as every other controlled field in this form. */}
         <input type="hidden" {...register('requestType')} />
         <span id="smr-type-label" className="mb-1.5 block text-sm font-bold text-text">
-          ประเภทคำขอ<span className="field-required text-danger ml-0.5" aria-hidden="true"> *</span>
+          ประเภทคำขอ<span className="field-required text-danger ml-0.5 mobile:hidden" aria-hidden="true"> *</span>
         </span>
         {/* `role="group"` is required for `aria-labelledby` to mean anything here -- a bare `<div>` has no role that
          * exposes an accessible-name slot, so the label association was previously a no-op for assistive tech despite
@@ -712,13 +712,13 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
     <>
       {['TRAVEL_PER_DIEM', 'TRAVEL_LODGING'].includes(requestType) ? (
         <>
-          <FormField label="วันที่เริ่มเดินทาง" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
+          <FormField phoneMarks="none" label="วันที่เริ่มเดินทาง" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
             <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
           </FormField>
-          <FormField label="วันที่สิ้นสุด" htmlFor="smr-event-end-date" error={errors.eventEndDate?.message} required>
+          <FormField phoneMarks="none" label="วันที่สิ้นสุด" htmlFor="smr-event-end-date" error={errors.eventEndDate?.message} required>
             <ThaiDateController id="smr-event-end-date" control={control} name="eventEndDate" required />
           </FormField>
-          <FormField
+          <FormField phoneMarks="none"
             label="จังหวัดปลายทาง"
             htmlFor="smr-province"
             error={errors.province?.message}
@@ -733,7 +733,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
             </select>
           </FormField>
           {requestType === 'TRAVEL_PER_DIEM' ? (
-            <FormField label="บทบาท" htmlFor="smr-role" error={errors.role?.message} required>
+            <FormField phoneMarks="none" label="บทบาท" htmlFor="smr-role" error={errors.role?.message} required>
               <select id="smr-role" {...register('role')} required>
                 <option value="">เลือกบทบาท</option>
                 <option value="driver">คนขับ</option>
@@ -741,7 +741,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
               </select>
             </FormField>
           ) : (
-            <FormField label="จำนวนเงินค่าที่พัก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
+            <FormField phoneMarks="none" label="จำนวนเงินค่าที่พัก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
               <input id="smr-amount" type="number" min="0" step="1" {...register('requestedAmountInput')} required />
             </FormField>
           )}
@@ -750,10 +750,10 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
 
       {requestType === 'MEDICAL' ? (
         <>
-          <FormField label="วันที่ใบเสร็จ" htmlFor="smr-receipt-date" error={errors.receiptDate?.message} required>
+          <FormField phoneMarks="none" label="วันที่ใบเสร็จ" htmlFor="smr-receipt-date" error={errors.receiptDate?.message} required>
             <ThaiDateController id="smr-receipt-date" control={control} name="receiptDate" required />
           </FormField>
-          <FormField label="จำนวนเงินที่ขอเบิก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
+          <FormField phoneMarks="none" label="จำนวนเงินที่ขอเบิก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
             <input id="smr-amount" type="number" min="0" step="1" {...register('requestedAmountInput')} required />
           </FormField>
         </>
@@ -761,11 +761,11 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
 
       {AID_TYPES.includes(requestType) ? (
         <>
-          <FormField label="วันที่เกิดเหตุการณ์" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
+          <FormField phoneMarks="none" label="วันที่เกิดเหตุการณ์" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
             <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
           </FormField>
           {requestType === 'AID_FUNERAL' ? (
-            <FormField label="ความสัมพันธ์กับผู้เสียชีวิต" htmlFor="smr-relation" error={errors.relation?.message} required>
+            <FormField phoneMarks="none" label="ความสัมพันธ์กับผู้เสียชีวิต" htmlFor="smr-relation" error={errors.relation?.message} required>
               <select id="smr-relation" {...register('relation')} required>
                 <option value="">เลือกความสัมพันธ์</option>
                 <option value="parent">บิดา/มารดา</option>
@@ -780,18 +780,18 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
       {UNIFORM_TYPES.includes(requestType) ? (
         <>
           {requestType === 'UNIFORM_ANNUAL' ? (
-            <FormField label="วิธีเบิก" htmlFor="smr-uniform-mode" required>
+            <FormField phoneMarks="none" label="วิธีเบิก" htmlFor="smr-uniform-mode" required>
               <select id="smr-uniform-mode" {...register('uniformMode')}>
                 <option value="SELF_BUY">ซื้อเอง (ใบเสร็จเดือนพฤษภาคม)</option>
                 <option value="TAILORED">ตัดชุดกับร้านที่บริษัทกำหนด</option>
               </select>
             </FormField>
           ) : null}
-          <FormField label="วันที่เบิก" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
+          <FormField phoneMarks="none" label="วันที่เบิก" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
             <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
           </FormField>
           {requestType === 'UNIFORM_ANNUAL' && watched.uniformMode !== 'TAILORED' ? (
-            <FormField label="วันที่ใบเสร็จ" htmlFor="smr-receipt-date" error={errors.receiptDate?.message} required>
+            <FormField phoneMarks="none" label="วันที่ใบเสร็จ" htmlFor="smr-receipt-date" error={errors.receiptDate?.message} required>
               <ThaiDateController id="smr-receipt-date" control={control} name="receiptDate" required />
             </FormField>
           ) : null}
@@ -800,10 +800,10 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
            * shirtCount/trouserCount. */}
           {requestType !== 'UNIFORM_PREPROBATION_KIT' ? (
             <>
-              <FormField label="จำนวนเสื้อ (ชิ้น)" htmlFor="smr-shirt-count" error={errors.shirtCount?.message}>
+              <FormField phoneMarks="none" label="จำนวนเสื้อ (ชิ้น)" htmlFor="smr-shirt-count" error={errors.shirtCount?.message}>
                 <input id="smr-shirt-count" type="number" min="0" step="1" {...register('shirtCount')} />
               </FormField>
-              <FormField label="จำนวนกางเกง (ชิ้น)" htmlFor="smr-trouser-count" error={errors.trouserCount?.message}>
+              <FormField phoneMarks="none" label="จำนวนกางเกง (ชิ้น)" htmlFor="smr-trouser-count" error={errors.trouserCount?.message}>
                 <input id="smr-trouser-count" type="number" min="0" step="1" {...register('trouserCount')} />
               </FormField>
             </>
@@ -819,7 +819,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
           {requestType === 'UNIFORM_NEW_STAFF'
             || requestType === 'UNIFORM_PREPROBATION_KIT'
             || (requestType === 'UNIFORM_ANNUAL' && watched.uniformMode === 'TAILORED') ? (
-            <FormField
+            <FormField phoneMarks="none"
               label={requestType === 'UNIFORM_ANNUAL' ? 'จำนวนเงินที่ขอเบิก (ตามใบแจ้งหนี้ร้านตัด)' : 'จำนวนเงินที่ขอเบิก'}
               htmlFor="smr-amount"
               error={errors.requestedAmountInput?.message}
@@ -833,10 +833,10 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
 
       {(requestType === 'TRAINING' || requestType === 'OTHER') ? (
         <>
-          <FormField label="วันที่" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
+          <FormField phoneMarks="none" label="วันที่" htmlFor="smr-event-date" error={errors.eventDate?.message} required>
             <ThaiDateController id="smr-event-date" control={control} name="eventDate" required />
           </FormField>
-          <FormField label="จำนวนเงินที่ขอเบิก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
+          <FormField phoneMarks="none" label="จำนวนเงินที่ขอเบิก" htmlFor="smr-amount" error={errors.requestedAmountInput?.message} required>
             <input id="smr-amount" type="number" min="0" step="1" {...register('requestedAmountInput')} required />
           </FormField>
         </>
@@ -866,7 +866,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
   const reasonField = (
     <>
       <div className={formGridSpan2}>
-        <FormField label="เหตุผล / รายละเอียด" htmlFor="smr-reason" error={errors.reason?.message} required>
+        <FormField phoneMarks="none" label="เหตุผล / รายละเอียด" htmlFor="smr-reason" error={errors.reason?.message} required>
           <textarea id="smr-reason" rows={3} {...register('reason')} required />
         </FormField>
       </div>
@@ -876,7 +876,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
     <>
       {requestType ? (
         <div className={formGridSpan2}>
-          <FormField
+          <FormField phoneMarks="none"
             label="หลักฐานประกอบ"
             htmlFor="smr-evidence"
             // Type-aware: TRAVEL_PER_DIEM is evidenceRequired=false, so telling its requester the request

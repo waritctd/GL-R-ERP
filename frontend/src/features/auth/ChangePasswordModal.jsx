@@ -143,7 +143,7 @@ export function ChangePasswordModal({ forced = false, loading = false, onSubmit,
   const form = (
           <SafeForm id="change-password-form" onSubmit={handleSubmit(submitPassword)} noValidate>
             <FormGrid single>
-              <FormField
+              <FormField phoneMarks="none"
                 label="รหัสผ่านปัจจุบัน"
                 htmlFor="change-password-current"
                 error={errors.currentPassword?.message}
@@ -160,7 +160,7 @@ export function ChangePasswordModal({ forced = false, loading = false, onSubmit,
                   required
                 />
               </FormField>
-              <FormField
+              <FormField phoneMarks="none"
                 label="รหัสผ่านใหม่"
                 htmlFor="change-password-new"
                 error={newPasswordTooShort ? NEW_PASSWORD_TOO_SHORT_MESSAGE : undefined}
@@ -178,7 +178,7 @@ export function ChangePasswordModal({ forced = false, loading = false, onSubmit,
                   required
                 />
               </FormField>
-              <FormField
+              <FormField phoneMarks="none"
                 label="ยืนยันรหัสผ่านใหม่"
                 htmlFor="change-password-confirm"
                 error={confirmPasswordFieldError}
