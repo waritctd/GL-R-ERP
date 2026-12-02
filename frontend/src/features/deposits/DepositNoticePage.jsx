@@ -78,10 +78,29 @@ function isBlankRow(item) {
  * VAT-inclusive total, VAT backed out, the deposit what is left. Floats would miss a half-satang boundary
  * (50% of 20.15 = 10.075 must show 10.08, as stored).
  */
+const divHalfUp = (n, d) => (2n * n + d) / (2n * d);
+
+/**
+ * Feedback #88, DepositNoticeRepository#typedDepositAmounts: the rep typed the VAT-inclusive total; VAT is backed out of
+ * it, the deposit is what is left, and `percent` (total / the quotation's VAT-inclusive total, a fraction) is what the
+ * notice shows. `gross` is that quotation total, the most a typed amount may be.
+ */
+export function typedDepositAmounts(subtotal, typedTotal, vatPercent) {
+  if (![subtotal * 100, typedTotal * 100, vatPercent * 10000].every(Number.isFinite)) return null;
+  const sub = BigInt(Math.round(subtotal * 100));
+  const vatBp = BigInt(Math.round(vatPercent * 10000));
+  const gross = sub + divHalfUp(sub * vatBp, 10000n);
+  const total = BigInt(Math.round(typedTotal * 100));
+  const vat = divHalfUp(total * vatBp, 10000n + vatBp);
+  return {
+    deposit: Number(total - vat) / 100, vat: Number(vat) / 100, total: Number(total) / 100,
+    gross: Number(gross) / 100, percent: gross > 0n ? Number(total) / Number(gross) : 0,
+  };
+}
+
 export function depositAmounts(subtotal, depositPercent, vatPercent) {
   // null for an amount that is not a number (a mistyped quantity or price can overflow to Infinity): BigInt would throw
   if (![subtotal * 100, depositPercent * 1e6, vatPercent * 10000].every(Number.isFinite)) return null;
-  const divHalfUp = (n, d) => (2n * n + d) / (2n * d);
   const sub = BigInt(Math.round(subtotal * 100));
   const vatBp = BigInt(Math.round(vatPercent * 10000));
   const pctMicro = BigInt(Math.round(depositPercent * 1e6));
@@ -227,7 +246,7 @@ function makeLineItemSchema(rowNumber) {
 /** Validates the deposit notice at ISSUE time only. Returns every invalid field plus `order` — those same keys
  * in on-screen top-to-bottom order — so handleIssue() can scroll/focus the first one without depending on
  * zod's internal issue ordering. */
-function validateIssueForm({ customerName, items, total, depositPercent }) {
+function validateIssueForm({ customerName, items, total, depositPercent, typedMode = false, typedError = null }) {
   const errors = {};
   const order = [];
 
@@ -257,7 +276,13 @@ function validateIssueForm({ customerName, items, total, depositPercent }) {
   // The % sits after the items on screen. A whole 1–100 is what the backend issues; outside it the
   // ฿0 rule below would blame the unit price (0%) or the backend would refuse behind the dialog (150%).
   const percent = depositPercent === '' ? NaN : Math.round(Number(depositPercent) * 100);
-  if (!(percent >= 1 && percent <= 100)) {
+  if (typedMode) {
+    // a typed amount has no whole-percent rule, only the limit
+    if (typedError) {
+      errors.depositTotal = typedError;
+      order.push('depositTotal');
+    }
+  } else if (!(percent >= 1 && percent <= 100)) {
     errors.depositPercent = 'กรุณากรอก % มัดจำเป็นจำนวนเต็ม 1–100';
     order.push('depositPercent');
   }
@@ -280,7 +305,9 @@ function buildPayloadFrom(form, expectedUpdatedAt) {
     projectName:     form.projectName,
     reference:       form.reference,
     // A cleared field keeps the stored % (null) rather than failing the whole save at 0.
-    depositPercent:  form.depositPercent === '' ? null : Number(form.depositPercent),
+    // feedback #88: a typed amount wins (the server ignores the percent then); no amount = percent mode
+    depositPercent:  form.depositTotal !== '' || form.depositPercent === '' ? null : Number(form.depositPercent),
+    depositTotal:    form.depositTotal === '' ? null : Number(form.depositTotal),
     notes:           form.notes,
     preparerId:      form.preparerId ?? null,
     ...form.names,
@@ -460,6 +487,8 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
       reference:       d.reference     ?? '',
       // As stored (null -> blank, which saves as "keep"): a save of another field must not rewrite it.
       depositPercent:  d.depositPercent ?? '',
+      // feedback #88: set while the rep typed the amount (a string, so "45000." can be typed); '' = percent mode
+      depositTotal:    d.typedTotal != null ? String(d.typedTotal) : '',
       notes:           d.notes         ?? [],
       preparerId:      d.preparerId    ?? null,
       names:           KEEP_NAMES,
@@ -568,6 +597,11 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
 
   function handleSave() {
     if (!doc || refusesClearedItems()) return;
+    if (typedError) {
+      setFieldErrors({ depositTotal: typedError });
+      fieldRefs.current.depositTotal?.focus();
+      return;
+    }
     saveMutation.mutate();
   }
 
@@ -578,6 +612,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
     // comment on that block.
     const { errors, order } = validateIssueForm({
       customerName: form.customerName, items: form.items, total, depositPercent: form.depositPercent,
+      typedMode, typedError,
     });
     if (order.length > 0) {
       setFieldErrors(errors);
@@ -631,9 +666,10 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
     // The deposit % field feeds directly into `deposit`/`total` below —
     // clear a stale "total must be > 0" error so it can be re-checked fresh
     // on the next issue attempt.
-    if (key === 'depositPercent') {
+    if (key === 'depositPercent' || key === 'depositTotal') {
       clearFieldError('total');
       clearFieldError('depositPercent');
+      clearFieldError('depositTotal');
     }
   }
 
@@ -752,7 +788,13 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
   // the served document's own vatPercent always wins once one exists — only before that (no `doc` yet) does this
   // fall back to FALLBACK_VAT_PERCENT above.
   const vatPercent = Number(doc?.vatPercent ?? FALLBACK_VAT_PERCENT);
-  const live = depositAmounts(subtotal, Number(form.depositPercent) || 0, vatPercent);
+  // feedback #88: typing the ยอดมัดจำ (รวม VAT) switches to amount mode; typing the % switches back (form.depositTotal '')
+  const typedMode = form.depositTotal !== '';
+  const live = typedMode
+    ? typedDepositAmounts(subtotal, Number(form.depositTotal), vatPercent)
+    : depositAmounts(subtotal, Number(form.depositPercent) || 0, vatPercent);
+  const typedError = typedMode && live && !(live.total > 0 && live.total <= live.gross)
+    ? `ยอดมัดจำต้องมากกว่า 0 และไม่เกินยอดรวมใบเสนอราคา (฿${money(live.gross)})` : null;
   const liveTotal = live?.total ?? 0;
   const liveVat = live?.vat ?? 0;
 
@@ -771,7 +813,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
   const deposit = stored ? Number(doc.depositAmount) : live?.deposit ?? 0;
   const amountInvalid = !stored && live == null;
   const referencedQuotation = resolveNoticeQuotation(dealQuotationsQuery.data, form.reference);
-  const noticePercent = Math.round(Number(form.depositPercent) * 100);
+  const noticePercent = typedMode && !stored ? Math.round((live?.percent ?? 0) * 100) : Math.round(Number(form.depositPercent) * 100);
   // A quotation with no % stored means the 30% default (as everywhere else).
   const quotationPercent = referencedQuotation ? (referencedQuotation.depositPercent ?? 30) : null;
   // The server says when the header is the referenced quotation's party customer (it then ignores typed values and
@@ -781,7 +823,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
   // status the server bills (it refuses any other).
   const partyQuotations = (dealQuotationsQuery.data?.items ?? []).filter((q) => q.partyId != null
     && (['ACCEPTED', 'ISSUED'].includes(q.docStatus) || (q.docStatus === 'APPROVED' && q.origin === 'DEAL_DIRECT')));
-  const percentDiffers = !locked && form.depositPercent !== '' && quotationPercent != null
+  const percentDiffers = !locked && !typedMode && form.depositPercent !== '' && quotationPercent != null
     && quotationPercent !== noticePercent;
   const subtotalDiffers = !locked && referencedQuotation != null
     && subtotalsDiffer(subtotal, referencedQuotation.subtotalAmount);
@@ -1143,7 +1185,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
                   <span className="block text-2xs font-bold uppercase text-text-muted">มัดจำ</span>
                   <strong>{noticePercent}%</strong>
                 </div>
-              ) : (
+              ) : (<>
                 <FormField
                   label="มัดจำ %"
                   htmlFor="doc-deposit-percent"
@@ -1169,10 +1211,26 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
                   <input type="number" min="1" max="100" step="1"
                     id="doc-deposit-percent"
                     ref={(el) => { fieldRefs.current.depositPercent = el; }}
-                    value={form.depositPercent === '' ? '' : Math.round(Number(form.depositPercent) * 100)}
-                    onChange={(e) => setField('depositPercent', e.target.value === '' ? '' : Math.round(Number(e.target.value)) / 100)} />
+                    value={typedMode ? (typedError ? '' : noticePercent) : form.depositPercent === '' ? '' : Math.round(Number(form.depositPercent) * 100)}
+                    onChange={(e) => {
+                      // typing the % switches back to percent mode
+                      setField('depositTotal', '');
+                      setField('depositPercent', e.target.value === '' ? '' : Math.round(Number(e.target.value)) / 100);
+                    }} />
                 </FormField>
-              )}
+                <FormField
+                  label="หรือระบุยอดมัดจำ (รวม VAT)"
+                  htmlFor="doc-deposit-total"
+                  error={typedError ?? fieldErrors.depositTotal ?? (typedMode ? fieldErrors.depositPercent : undefined)}
+                  hint="กรอกยอดที่ลูกค้าจะโอน ระบบแยก VAT ให้ และคำนวณ % ให้ใหม่"
+                >
+                  <input type="number" min="0" step="0.01" inputMode="decimal"
+                    id="doc-deposit-total"
+                    ref={(el) => { fieldRefs.current.depositTotal = el; }}
+                    value={form.depositTotal}
+                    onChange={(e) => setField('depositTotal', e.target.value)} />
+                </FormField>
+              </>)}
               <div className="col-span-full">
                 <span className="mb-1.5 block text-sm font-bold text-text-secondary">หมายเหตุในเอกสาร</span>
                 <div className="flex flex-col gap-2">
@@ -1286,7 +1344,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backLabel = 'เป�
         open={confirmIssue}
         title="ยืนยันการออกเอกสาร"
         message={(
-          <DepositIssueSummary estimate customerName={form.customerName} depositPercent={form.depositPercent}
+          <DepositIssueSummary estimate customerName={form.customerName} depositPercent={noticePercent / 100}
             subtotal={subtotal} quotation={referencedQuotation}
             deposit={deposit} vatPercent={vatPercent} vat={vat} total={total} />
         )}

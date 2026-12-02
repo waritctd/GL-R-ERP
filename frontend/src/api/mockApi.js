@@ -2295,11 +2295,24 @@ function buildMockDoc(doc) {
   const depositPct = doc.depositPercent ?? 0.5;
   // The subtotal is the sum of the per-line 2 dp amounts (a line's stored amount, else net x qty).
   const subtotal = round2(items.reduce((s, it) => s + round2(it.amount ?? (Number(it.netUnitPrice) || 0) * (Number(it.qty) || 0)), 0));
+  // feedback #88 (DepositNoticeRepository#typedDepositAmounts): a typed total wins and the percent follows it.
+  const gross    = round2(subtotal + round2(subtotal * 0.07));
+  const typed    = doc.typedTotal != null ? round2(Number(doc.typedTotal)) : null;
   // As DepositNoticeRepository#depositAmounts: the percent of the VAT-inclusive total, VAT backed out of it.
-  const total    = round2(round2(subtotal + round2(subtotal * 0.07)) * depositPct);
+  const total    = typed ?? round2(gross * depositPct);
   const vat      = round2((total * 0.07) / 1.07);
   const deposit  = round2(total - vat);
-  return { ...doc, subtotal, depositAmount: deposit, vatAmount: vat, totalPayable: total };
+  const percent  = typed != null && gross > 0 ? Math.round((typed / gross) * 10000) / 10000 : doc.depositPercent;
+  return { ...doc, depositPercent: percent, typedTotal: typed, subtotal, depositAmount: deposit, vatAmount: vat, totalPayable: total };
+}
+
+// DepositNoticeRepository#typedDepositAmounts' limit: 0 < typed <= the quotation's VAT-inclusive total, else 400.
+function requireMockTypedWithin(subtotal, typed) {
+  const gross = round2(subtotal + round2(subtotal * 0.07));
+  const total = round2(Number(typed));
+  if (!(total > 0) || total > gross) {
+    fail(`ยอดมัดจำต้องมากกว่า 0 และไม่เกินยอดรวมใบเสนอราคา (฿${gross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`, 400);
+  }
 }
 
 function mockPreviewHtml(doc) {
@@ -2652,7 +2665,8 @@ function findStoredRemainingInvoiceRaw(id) {
  * show two different numbers for the same deal. NOT evidence for the real deduction/negative-net
  * rules -- see this section's header comment.
  */
-function mockRemainingInvoiceSnapshot(ticket) {
+// typedTotal (feedback #88): the rep's VAT-inclusive total replaces the computed money, VAT backed out at the invoice's own rate.
+function mockRemainingInvoiceSnapshot(ticket, typedTotal = null) {
   const priceItems = ticket.items.filter((it) => it.approvedPrice != null);
   const items = priceItems.map((it, idx) => {
     const desc = [it.brand, it.model, it.color, it.texture, it.size].filter(Boolean).join(' ');
@@ -2671,7 +2685,17 @@ function mockRemainingInvoiceSnapshot(ticket) {
   const netAmount = Math.round((itemsTotal - depositDeduction) * 100) / 100;
   const vatAmount = Math.round(netAmount * vatRate * 100) / 100;
   const grandTotal = Math.round((netAmount + vatAmount) * 100) / 100;
-  return { items, itemsTotal, depositDeduction, netAmount, vatAmount, grandTotal };
+  if (typedTotal != null) {
+    // DepositNoticeService#requireTypedWithinRemainder: 0 < typed <= the computed remainder
+    const grandTyped = round2(Number(typedTotal));
+    if (!(grandTyped > 0) || grandTyped > grandTotal) {
+      fail(`ยอดชำระต้องมากกว่า 0 และไม่เกินยอดคงเหลือ (฿${grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`, 400);
+    }
+    const vatTyped = round2((grandTyped * vatRate) / (1 + vatRate));
+    return { items, itemsTotal, depositDeduction, netAmount: round2(grandTyped - vatTyped), vatAmount: vatTyped,
+      grandTotal: grandTyped, typedTotal: grandTyped };
+  }
+  return { items, itemsTotal, depositDeduction, netAmount, vatAmount, grandTotal, typedTotal: null };
 }
 
 // ── The STORED ใบวางบิล aggregate ──
@@ -18591,11 +18615,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!doc) fail('ไม่พบใบแจ้งรับมัดจำนี้', 404);
       if (doc.status !== 'DRAFT') fail('ใบแจ้งรับมัดจำนี้ไม่ได้อยู่ในสถานะร่าง (DRAFT)', 409);
       if (!actsAsOwner(findTicketRaw(doc.ticketId), user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      // feedback #88: a typed amount wins; a percent alone switches back; neither keeps what is stored. Typed has no % rules.
+      const typedNext = payload.depositTotal != null ? round2(Number(payload.depositTotal))
+        : payload.depositPercent != null ? null : (doc.typedTotal ?? null);
       const stored = Number(doc.depositPercent) * 100;
       const pct = sent ?? stored;
-      if (!(pct > 0)) fail('เปอร์เซ็นต์มัดจำต้องมากกว่า 0', 400);
+      if (typedNext == null && !(pct > 0)) fail('เปอร์เซ็นต์มัดจำต้องมากกว่า 0', 400);
       // A stored legacy fraction sent back unchanged still saves.
-      if (pct !== stored && Math.abs(pct - Math.round(pct)) > 1e-9) fail('เปอร์เซ็นต์มัดจำต้องเป็นจำนวนเต็ม', 400);
+      if (typedNext == null && pct !== stored && Math.abs(pct - Math.round(pct)) > 1e-9) fail('เปอร์เซ็นต์มัดจำต้องเป็นจำนวนเต็ม', 400);
       // DepositNoticeRepository#update: a save over someone else's newer one is refused.
       if (payload.expectedUpdatedAt != null && payload.expectedUpdatedAt !== doc.updatedAt) {
         fail('ใบแจ้งรับมัดจำนี้ถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง', 409);
@@ -18620,6 +18647,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           addresseeCustomerId: null,
           items: repointItems,
           depositPercent: (repointTo.depositPercent ?? MOCK_DEFAULT_DEPOSIT_PERCENT) / 100,
+          typedTotal: null,
           customerName: repointTo.customerName ?? doc.customerName,
           customerTaxId: repointTo.customerTaxId ?? doc.customerTaxId,
           customerAddress: repointTo.customerAddress ?? doc.customerAddress,
@@ -18639,8 +18667,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       // only after every refusal: a refused save (the line check below included) changes nothing, the preparer included
       const nextItems = payload.items?.length ? mockEchoOnlyDepositItems(payload.items, doc.items) : doc.items;
+      if (typedNext != null) requireMockTypedWithin(buildMockDoc({ ...doc, items: nextItems, typedTotal: null }).subtotal, typedNext);
       applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
       Object.assign(doc, {
+        typedTotal:      typedNext,
         customerName:    payload.customerName    ?? doc.customerName,
         customerTaxId:   payload.customerTaxId   ?? doc.customerTaxId,
         customerAddress: payload.customerAddress ?? doc.customerAddress,
@@ -18676,7 +18706,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // DepositNoticeService.issue: sales only, the deal owner, and a stored % the document can print.
       if (user.role !== 'sales' || !actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const pct = Number(doc.depositPercent) * 100;
-      if (!(pct > 0 && pct <= 100) || Math.abs(pct - Math.round(pct)) > 1e-9) {
+      if (doc.typedTotal == null && (!(pct > 0 && pct <= 100) || Math.abs(pct - Math.round(pct)) > 1e-9)) {
         fail(`ใบแจ้งรับมัดจำนี้มีเปอร์เซ็นต์มัดจำ ${+pct.toFixed(4)}% จึงออกเอกสารไม่ได้ (ต้องเป็นจำนวนเต็ม 1–100)`, 409);
       }
 
@@ -18868,7 +18898,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (anotherDraftLive) {
         fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
       }
-      const snap = mockRemainingInvoiceSnapshot(ticket);
+      const snap = mockRemainingInvoiceSnapshot(ticket, payload.typedTotal ?? null);
       const firstQ = (ticket.quotations ?? [])[0];
       const notes = payload.notes ?? mockNoteTemplates.filter((t) => t.defaultSelected).map((t) => t.text);
       const now = new Date().toISOString();
@@ -18883,7 +18913,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         customerName: ticket.customerName ?? null, customerTaxId: null, customerBranch: null,
         customerAddress: null, projectName: ticket.projectName ?? null, addresseeCustomerId: null,
         itemsTotal: snap.itemsTotal, depositDeduction: snap.depositDeduction, netAmount: snap.netAmount,
-        vatAmount: snap.vatAmount, grandTotal: snap.grandTotal,
+        vatAmount: snap.vatAmount, grandTotal: snap.grandTotal, typedTotal: snap.typedTotal,
         createdById: user.id, createdByName: user.name,
         // ผู้จัดทำ defaults to the deal's owner
         preparerId: ticket.createdById ?? user.id, preparerName: ticket.createdByName ?? user.name,
@@ -18918,10 +18948,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       requireRemainingInvoiceWriteGate(ticket);
       if (row.status !== 'DRAFT') fail('ใบแจ้งหนี้ส่วนที่เหลือนี้ไม่ได้อยู่ในสถานะร่าง (DRAFT)', 409);
       mockApplyIssueNames(row, payload, ticket);
-      const snap = mockRemainingInvoiceSnapshot(ticket);
+      // the dialog sends its whole body, so an absent typedTotal clears it (RemainingInvoiceService#updateDraft)
+      const snap = mockRemainingInvoiceSnapshot(ticket, payload.typedTotal ?? null);
       row.items = snap.items.map((it, i) => ({ id: `${row.id}-${i + 1}`, remainingInvoiceId: row.id, ...it }));
       row.itemsTotal = snap.itemsTotal; row.depositDeduction = snap.depositDeduction;
       row.netAmount = snap.netAmount; row.vatAmount = snap.vatAmount; row.grandTotal = snap.grandTotal;
+      row.typedTotal = snap.typedTotal;
       if (payload.reference != null) row.reference = payload.reference;
       if (payload.depositReference != null) row.depositReference = payload.depositReference;
       if (payload.docDate != null) row.docDate = payload.docDate;

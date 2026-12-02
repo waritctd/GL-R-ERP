@@ -2,7 +2,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DepositNoticePage, depositAmounts } from './DepositNoticePage.jsx';
+import { DepositNoticePage, depositAmounts, typedDepositAmounts } from './DepositNoticePage.jsx';
 import { api } from '../../api/index.js';
 
 globalThis.React = React;
@@ -64,6 +64,16 @@ describe('depositAmounts', () => {
     // an overflowed amount is reported, not thrown (BigInt(Infinity) would crash the page)
     expect(depositAmounts(2 * 1e308, 0.5, 0.07)).toBeNull();
     expect(depositAmounts(Number.NaN, 0.5, 0.07)).toBeNull();
+  });
+});
+
+// feedback #88: a typed total is VAT-inclusive; VAT is backed out and the % follows the quotation total.
+describe('typedDepositAmounts', () => {
+  it('backs VAT out of the typed total and recomputes the percent', () => {
+    expect(typedDepositAmounts(84112.15, 45000, 0.07)).toEqual({
+      deposit: 42056.07, vat: 2943.93, total: 45000, gross: 90000, percent: 0.5,
+    });
+    expect(typedDepositAmounts(2 * 1e308, 45000, 0.07)).toBeNull();
   });
 });
 
@@ -545,7 +555,7 @@ describe('DepositNoticePage', () => {
       await waitFor(() => expect(api.depositNotices.issue).toHaveBeenCalledTimes(1));
       expect(api.depositNotices.update.mock.calls).toEqual([[9002, {
         customerName: 'บริษัท ลุมพินี จำกัด', customerTaxId: '0105551234567', customerAddress: 'กรุงเทพฯ',
-        projectName: 'บ้านชะอำ', reference: 'QT-2026-0201', depositPercent: 0.4, notes: ['หมายเหตุมาตรฐาน'], preparerId: null, addresseeCustomerId: null, addresseeReset: null,
+        projectName: 'บ้านชะอำ', reference: 'QT-2026-0201', depositPercent: 0.4, depositTotal: null, notes: ['หมายเหตุมาตรฐาน'], preparerId: null, addresseeCustomerId: null, addresseeReset: null,
         expectedUpdatedAt: 'T1',
         items: [{ seq: 1, description: 'กระเบื้อง Raku', qty: 3, unit: 'ตร.ม.', unitPrice: 1500, discountLabel: '-', netUnitPrice: 1234.57, amount: null }],
       }]]);

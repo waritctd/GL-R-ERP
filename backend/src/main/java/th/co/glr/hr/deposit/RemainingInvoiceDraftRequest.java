@@ -18,19 +18,27 @@ public record RemainingInvoiceDraftRequest(
     // เรียน choice (feedback #74), as DepositNoticeDraftRequest's; both null keeps what is stored (create: the default,
     // the เรียน chosen on the deal's notice for this quotation, else the quotation's customer, with the choice on top)
     Long addresseeCustomerId,
-    Boolean addresseeReset
+    Boolean addresseeReset,
+    // feedback #88: the VAT-inclusive total the rep typed; null = computed (the dialog always sends the whole body)
+    java.math.BigDecimal typedTotal
 ) {
     IssueNames.Choice nameChoice() {
         return new IssueNames.Choice(addresseeCustomerId, addresseeReset);
     }
 
+    /** Without a typed total (computed). */
+    public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference, LocalDate docDate,
+                                        List<String> notes, Long preparerId, Long addresseeCustomerId, Boolean addresseeReset) {
+        this(quotationId, reference, depositReference, docDate, notes, preparerId, addresseeCustomerId, addresseeReset, null);
+    }
+
     public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference,
                                         LocalDate docDate, List<String> notes) {
-        this(quotationId, reference, depositReference, docDate, notes, null, null, null);
+        this(quotationId, reference, depositReference, docDate, notes, null, null, null, null);
     }
 
     public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference,
                                         LocalDate docDate, List<String> notes, Long preparerId) {
-        this(quotationId, reference, depositReference, docDate, notes, preparerId, null, null);
+        this(quotationId, reference, depositReference, docDate, notes, preparerId, null, null, null);
     }
 }

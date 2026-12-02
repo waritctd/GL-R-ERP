@@ -26,4 +26,19 @@ class DepositAmountsTest {
         assertThat(amounts.deposit()).isEqualByComparingTo(deposit);
         assertThat(amounts.deposit().add(amounts.vat())).isEqualByComparingTo(amounts.total());
     }
+
+    // feedback #88: a typed total is VAT-inclusive; VAT is backed out; 0 and anything over the quotation total is refused
+    @org.junit.jupiter.api.Test
+    void typedTotalBacksVatOut_andIsLimitedToTheQuotationTotal() {
+        var vatPct = new BigDecimal("0.07");
+        var amounts = DepositNoticeRepository.typedDepositAmounts(new BigDecimal("84112.15"), new BigDecimal("45000"), vatPct);
+        assertThat(amounts.total()).isEqualByComparingTo("45000.00");
+        assertThat(amounts.vat()).isEqualByComparingTo("2943.93");
+        assertThat(amounts.deposit()).isEqualByComparingTo("42056.07");
+        assertThat(DepositNoticeRepository.typedPercent(new BigDecimal("84112.15"), amounts.total(), vatPct)).isEqualByComparingTo("0.5000");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> DepositNoticeRepository.typedDepositAmounts(
+            new BigDecimal("84112.15"), new BigDecimal("90000.01"), vatPct)).isInstanceOf(th.co.glr.hr.common.ApiException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> DepositNoticeRepository.typedDepositAmounts(
+            new BigDecimal("84112.15"), new BigDecimal("0.004"), vatPct)).isInstanceOf(th.co.glr.hr.common.ApiException.class);
+    }
 }

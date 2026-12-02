@@ -47,6 +47,9 @@ public record RemainingInvoiceDocumentDto(
     // เรียน picked from the customer list instead of the quotation's customer (feedback #74); null = the quotation's
     Long              addresseeCustomerId,
 
+    // V255 (feedback #88): the VAT-inclusive grand total the rep typed; null = computed
+    BigDecimal        typedTotal,
+
     List<RemainingInvoiceDocumentItemDto> items
 ) {
     public IssueNames names() {

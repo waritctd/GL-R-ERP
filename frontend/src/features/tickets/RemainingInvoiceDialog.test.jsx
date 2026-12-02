@@ -171,6 +171,22 @@ describe('RemainingInvoiceDialog — a live DRAFT exists', () => {
       expect.objectContaining({ reference: 'PO-EDIT-1', addresseeCustomerId: 77 })));
   });
 
+  it('feedback #88: a typed ยอดชำระ is sent as typedTotal, and emptying it sends null', async () => {
+    api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [docRow({ typedTotal: 45000 })] });
+    api.storedRemainingInvoices.update.mockResolvedValue({ remainingInvoice: docRow() });
+    renderDialog();
+
+    const input = await screen.findByLabelText('ยอดชำระ (รวม VAT)');
+    expect(input.value).toBe('45000');
+    fireEvent.click(screen.getByTestId('remaining-invoice-save-draft'));
+    await waitFor(() => expect(api.storedRemainingInvoices.update).toHaveBeenCalledWith(900,
+      expect.objectContaining({ typedTotal: 45000 })));
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('remaining-invoice-save-draft'));
+    await waitFor(() => expect(api.storedRemainingInvoices.update).toHaveBeenLastCalledWith(900,
+      expect.objectContaining({ typedTotal: null })));
+  });
+
   it('ออกใบแจ้งหนี้ calls issue', async () => {
     api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [docRow()] });
     api.storedRemainingInvoices.issue.mockResolvedValue({ remainingInvoice: docRow({ status: 'ISSUED', docNumber: 'GLR6900001-1' }) });

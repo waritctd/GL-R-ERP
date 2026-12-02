@@ -41,7 +41,7 @@ public class RemainingInvoiceRepository {
                r.items_total, r.deposit_deduction, r.net_amount, r.vat_amount, r.grand_total,
                r.created_by_id, r.created_by_name, r.preparer_id, r.preparer_name, r.created_at, r.updated_at,
                r.issued_by_id, r.issued_by_name, r.issued_at,
-               r.addressee_customer_id
+               r.addressee_customer_id, r.typed_total
           FROM sales.remaining_invoice r
           LEFT JOIN LATERAL (
               SELECT c.name, c.tax_id, c.address, c.branch
@@ -100,7 +100,7 @@ public class RemainingInvoiceRepository {
             r.customerName(), r.customerTaxId(), r.customerBranch(), r.customerAddress(), r.projectName(),
             r.itemsTotal(), r.depositDeduction(), r.netAmount(), r.vatAmount(), r.grandTotal(),
             r.createdById(), r.createdByName(), r.preparerId(), r.preparerName(), r.createdAt(), r.updatedAt(),
-            r.issuedById(), r.issuedByName(), r.issuedAt(), r.addresseeCustomerId(), items);
+            r.issuedById(), r.issuedByName(), r.issuedAt(), r.addresseeCustomerId(), r.typedTotal(), items);
     }
 
     @SuppressWarnings("unchecked")
@@ -123,7 +123,7 @@ public class RemainingInvoiceRepository {
             (Long) rs.getObject("preparer_id"), rs.getString("preparer_name"),
             offsetDateTime(rs, "created_at"), offsetDateTime(rs, "updated_at"),
             (Long) rs.getObject("issued_by_id"), rs.getString("issued_by_name"), offsetDateTime(rs, "issued_at"),
-            (Long) rs.getObject("addressee_customer_id"), List.of());
+            (Long) rs.getObject("addressee_customer_id"), rs.getBigDecimal("typed_total"), List.of());
     }
 
     private static LocalDate localDate(java.sql.ResultSet rs, String col) throws java.sql.SQLException {
@@ -142,19 +142,19 @@ public class RemainingInvoiceRepository {
             String reference, String depositReference, LocalDate docDate, List<String> notes,
             String customerName, String customerTaxId, String customerBranch, String customerAddress,
             String projectName, BigDecimal itemsTotal, BigDecimal depositDeduction, BigDecimal netAmount,
-            BigDecimal vatAmount, BigDecimal grandTotal, IssueNames names, long actorId, String actorName) {
+            BigDecimal vatAmount, BigDecimal grandTotal, BigDecimal typedTotal, IssueNames names, long actorId, String actorName) {
         KeyHolder keys = new GeneratedKeyHolder();
         jdbc.update("""
             INSERT INTO sales.remaining_invoice
                 (ticket_id, customer_quotation_id, deposit_notice_id, status,
                  reference, deposit_reference, doc_date, notes,
                  customer_name, customer_tax_id, customer_branch, customer_address, project_name,
-                 items_total, deposit_deduction, net_amount, vat_amount, grand_total,
+                 items_total, deposit_deduction, net_amount, vat_amount, grand_total, typed_total,
                  created_by_id, created_by_name, addressee_customer_id, preparer_id, preparer_name)
             VALUES (:ticketId, :quotationId, :depositNoticeId, 'DRAFT',
                     :reference, :depositReference, :docDate, :notes,
                     :customerName, :customerTaxId, :customerBranch, :customerAddress, :projectName,
-                    :itemsTotal, :depositDeduction, :netAmount, :vatAmount, :grandTotal,
+                    :itemsTotal, :depositDeduction, :netAmount, :vatAmount, :grandTotal, :typedTotal,
                     :actorId, :actorName, :addresseeCustomerId,
                     -- ผู้จัดทำ defaults to the deal's owner (the actor only when the ticket has none)
                     COALESCE((SELECT t.created_by FROM sales.ticket t WHERE t.ticket_id = :ticketId), :actorId),
@@ -173,9 +173,17 @@ public class RemainingInvoiceRepository {
                 .addValue("projectName", projectName)
                 .addValue("itemsTotal", itemsTotal).addValue("depositDeduction", depositDeduction)
                 .addValue("netAmount", netAmount).addValue("vatAmount", vatAmount).addValue("grandTotal", grandTotal)
+                .addValue("typedTotal", typedTotal)
                 .addValue("actorId", actorId).addValue("actorName", actorName),
             keys, new String[] {"id"});
         return keys.getKey().longValue();
+    }
+
+    /** Feedback #88: the rep's typed VAT-inclusive total (null = computed), stored beside the snapshot it produced. */
+    public void setTypedTotal(long id, BigDecimal typedTotal) {
+        jdbc.update("UPDATE sales.remaining_invoice SET typed_total = :t WHERE id = :id",
+            new MapSqlParameterSource().addValue("t", typedTotal == null ? null : typedTotal.setScale(2, java.math.RoundingMode.HALF_UP))
+                .addValue("id", id));
     }
 
     /** A revision keeps the preparer chosen on the document it corrects. */

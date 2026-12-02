@@ -681,6 +681,68 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThat(refreshed.grandTotal()).isNotEqualByComparingTo(draft.grandTotal());
     }
 
+    /** Feedback #88: the typed deposit is VAT-inclusive, VAT is backed out, the % follows; over the quotation total is
+     * refused; a % save clears it. */
+    @Test
+    void typedDepositTotal_isStored_overLimitRefused_andAPercentSaveClearsIt() {
+        DealFixture fixture = buildAcceptedDeal(salesActor, "TypedDeposit");
+        DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
+        BigDecimal gross = notice.subtotal().add(notice.subtotal().multiply(new BigDecimal("0.07")).setScale(2, RoundingMode.HALF_UP));
+        BigDecimal typed = gross.divide(new BigDecimal("3"), 0, RoundingMode.DOWN).setScale(2);
+
+        DepositNoticeDto edited = depositNoticeService.update(fixture.depositNoticeId(), noticeWithTotal(notice, typed), salesActor);
+        BigDecimal vat = typed.multiply(new BigDecimal("0.07")).divide(new BigDecimal("1.07"), 2, RoundingMode.HALF_UP);
+        assertThat(edited.typedTotal()).isEqualByComparingTo(typed);
+        assertThat(edited.totalPayable()).isEqualByComparingTo(typed);
+        assertThat(edited.vatAmount()).isEqualByComparingTo(vat);
+        assertThat(edited.depositAmount()).isEqualByComparingTo(typed.subtract(vat));
+        assertThat(edited.depositPercent()).isEqualByComparingTo(typed.divide(gross, 4, RoundingMode.HALF_UP));
+
+        // a save that sends neither keeps the typed amount
+        DepositNoticeDto kept = depositNoticeService.update(fixture.depositNoticeId(), new DepositNoticeDraftRequest(
+            edited.customerName(), edited.customerTaxId(), edited.customerAddress(), edited.projectName(),
+            edited.reference(), null, edited.notes(), null), salesActor);
+        assertThat(kept.totalPayable()).isEqualByComparingTo(typed);
+
+        assertThatThrownBy(() -> depositNoticeService.update(fixture.depositNoticeId(),
+            noticeWithTotal(notice, gross.add(new BigDecimal("0.01"))), salesActor))
+            .isInstanceOfSatisfying(ApiException.class,
+                e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        DepositNoticeDto back = depositNoticeService.update(fixture.depositNoticeId(), noticeWithPercent(notice, "0.40"), salesActor);
+        assertThat(back.typedTotal()).isNull();
+        assertThat(back.depositPercent()).isEqualByComparingTo("0.40");
+    }
+
+    /** Feedback #88: a typed invoice total is the grand total, VAT backed out, never above the computed remainder, and
+     * survives a deposit-notice edit. */
+    @Test
+    void typedRemainingTotal_isSnapshotted_andSurvivesADepositNoticeEdit() {
+        DealFixture fixture = buildAcceptedDeal(salesActor, "TypedRemaining");
+        RemainingInvoiceDocumentDto computed = remainingInvoiceService.createDraft(fixture.ticketId(), null, salesActor);
+        BigDecimal typed = computed.grandTotal().divide(new BigDecimal("2"), 0, RoundingMode.DOWN).setScale(2);
+
+        assertThatThrownBy(() -> remainingInvoiceService.updateDraft(computed.id(),
+            new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null,
+                computed.grandTotal().add(new BigDecimal("0.01"))),
+            salesActor)).isInstanceOfSatisfying(ApiException.class,
+                e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        RemainingInvoiceDocumentDto draft = remainingInvoiceService.updateDraft(computed.id(),
+            new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null, typed), salesActor);
+        BigDecimal vat = typed.multiply(new BigDecimal("0.07")).divide(new BigDecimal("1.07"), 2, RoundingMode.HALF_UP);
+        assertThat(draft.typedTotal()).isEqualByComparingTo(typed);
+        assertThat(draft.grandTotal()).isEqualByComparingTo(typed);
+        assertThat(draft.vatAmount()).isEqualByComparingTo(vat);
+        assertThat(draft.netAmount()).isEqualByComparingTo(typed.subtract(vat));
+
+        DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
+        String newPercent = notice.depositPercent().compareTo(new BigDecimal("0.40")) == 0 ? "0.20" : "0.40";
+        depositNoticeService.update(fixture.depositNoticeId(), noticeWithPercent(notice, newPercent), salesActor);
+        assertThat(remainingInvoiceService.get(draft.id(), salesActor).grandTotal()).isEqualByComparingTo(typed);
+        assertThat(remainingInvoiceService.issue(draft.id(), salesActor).grandTotal()).isEqualByComparingTo(typed);
+    }
+
     @Test
     void issue_accountAndSalesManager_areRefused_rowStaysDraft() {
         DealFixture fixture = buildAcceptedDeal(salesActor, "IssueAuthz1");
@@ -692,6 +754,11 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
                     e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
         }
         assertThat(remainingInvoiceService.get(draft.id(), salesActor).status()).isEqualTo("DRAFT");
+    }
+
+    private DepositNoticeDraftRequest noticeWithTotal(DepositNoticeDto n, BigDecimal total) {
+        return new DepositNoticeDraftRequest(n.customerName(), n.customerTaxId(), n.customerAddress(),
+            n.projectName(), n.reference(), null, n.notes(), null, null, null, null, null, total);
     }
 
     private DepositNoticeDraftRequest noticeWithPercent(DepositNoticeDto n, String percent) {

@@ -44,7 +44,9 @@ public record DepositNoticeDto(
     // V252: set only on a CANCELLED notice (#77)
     String            cancelReason,
     OffsetDateTime    cancelledAt,
-    String            cancelledByName
+    String            cancelledByName,
+    // V255 (feedback #88): the VAT-inclusive total the rep typed; null = computed from depositPercent
+    BigDecimal        typedTotal
 ) {
     /** The pre-V252 shape (never cancelled) -- kept so every existing construction site compiles unchanged. */
     public DepositNoticeDto(long id, long ticketId, String docType, int version, String docNumber, LocalDate issueDate,
@@ -58,7 +60,7 @@ public record DepositNoticeDto(
         this(id, ticketId, docType, version, docNumber, issueDate, status, customerName, customerTaxId,
             customerAddress, projectName, reference, currency, depositPercent, subtotal, depositAmount, vatPercent,
             vatAmount, totalPayable, notes, hasPdf, hasXlsx, issuedByName, preparerName, preparerId, createdAt,
-            updatedAt, items, customerFromQuotation, addresseeCustomerId, null, null, null);
+            updatedAt, items, customerFromQuotation, addresseeCustomerId, null, null, null, null);
     }
 
     public IssueNames names() {
