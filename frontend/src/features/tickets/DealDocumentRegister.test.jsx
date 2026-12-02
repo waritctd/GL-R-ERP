@@ -229,7 +229,7 @@ describe('DealDocumentRegister', () => {
     expect(api.pricingRequests.listCustomerQuotations).not.toHaveBeenCalled();
   });
 
-  it('shows the remaining-invoice row as ready only once quotation_issued + GOODS_RECEIVED, still under the deposit/invoice gate', async () => {
+  it('shows the remaining-invoice row as ready once quotation_issued and the chain can create it, goods or not', async () => {
     const { rerender } = renderRegister({
       user: { id: 5, role: 'account' },
       sections: ACCOUNT_SECTIONS,
@@ -253,7 +253,8 @@ describe('DealDocumentRegister', () => {
           legacyQuotations={[]}
           attachments={[]}
           attachLoading={false}
-          summary={{ status: 'quotation_issued', fulfillmentStatus: 'GOODS_RECEIVED' }}
+          summary={{ status: 'quotation_issued', fulfillmentStatus: null }}
+          chain={{ remaining: { state: 'TO_CREATE', canCreate: true } }}
         />
       </QueryClientProvider>,
     );
