@@ -182,7 +182,7 @@ export function LeaveDecisionSheet({ request, canReview, canCancel, busy, onAppr
         <div className="grid gap-1">
           <p className="m-0 text-xl font-bold leading-[1.3]">คำขอลาของ{request.employeeName || request.employeeCode}</p>
           <p className="m-0 text-md text-text-muted">ตรวจสอบคำขอก่อนอนุมัติ</p>
-          {request.status === 'SUBMITTED' ? null : <div className="mt-2 flex flex-wrap gap-1.5"><PhonePill tone={PILL_TONE[status.tone]}>{status.label}</PhonePill></div>}
+          <div className="mt-2 flex flex-wrap gap-1.5"><PhonePill tone={PILL_TONE[status.tone]}>{status.label}</PhonePill></div>
         </div>
         {request.ruleWarnings?.length > 0 ? <LeaveRuleWarningList warnings={request.ruleWarnings} /> : null}
         <PhoneCard className={PHONE_PAD}>
@@ -191,7 +191,8 @@ export function LeaveDecisionSheet({ request, canReview, canCancel, busy, onAppr
           {timed ? <PhoneKv label={request.startDate === request.endDate ? 'ช่วงเวลา (ลาบางส่วนของวัน)' : 'ช่วงเวลา (วันเริ่ม - วันสิ้นสุด)'}>{request.startTime || '-'} - {request.endTime || '-'}</PhoneKv> : null}
           <PhoneKv label="เหตุผล">{request.reason || '-'}</PhoneKv>
           {request.purposeCode ? <PhoneKv label="เหตุผลการลากิจ">{LEAVE_PURPOSE_LABEL_BY_CODE.get(request.purposeCode) || request.purposeCode}</PhoneKv> : null}
-          {request.emergencyFiling ? <PhoneKv label="ลากิจฉุกเฉิน">ใช่</PhoneKv> : null}
+          <PhoneKv label="ลากิจฉุกเฉิน">{request.emergencyFiling ? 'ใช่' : 'ไม่ใช่'}</PhoneKv>
+          <PhoneKv label="พิจารณาเมื่อ">{formatDateTime(request.reviewedAt)}</PhoneKv>
           <PhoneKv label="วันลาที่รับค่าจ้าง / ไม่รับค่าจ้าง">{formatDaysOrDash(request.paidDays)} / {formatDaysOrDash(request.unpaidDays)}</PhoneKv>
           <PhoneKv label="โควตาก่อนคำขอ / คงเหลือหลังคำขอ">{formatDays(request.quotaRemainingBefore)} / {formatDays(request.quotaRemainingAfter)}</PhoneKv>
         </PhoneCard>

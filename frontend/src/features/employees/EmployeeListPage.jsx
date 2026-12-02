@@ -127,7 +127,7 @@ function PhoneEmployeeList({ rows, loading, onOpen }) {
             key={employee.id}
             onClick={() => onOpen(employee)}
             aria-label={`เปิดข้อมูลพนักงาน ${employee.nameTh}`}
-            title={employee.nameTh}
+            title={<span className="flex min-w-0 items-center gap-2"><Avatar employee={employee} size="xs" />{employee.nameTh}</span>}
             lines={[
               <>
                 {hasNoNickname(employee) ? <span className="text-warning">ไม่มีชื่อเล่น</span> : employee.nickName}

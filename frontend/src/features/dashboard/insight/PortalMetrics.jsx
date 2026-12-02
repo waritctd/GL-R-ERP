@@ -114,6 +114,7 @@ function Week({ d }) {
                   line={`${sqm(val('quoted_sqm', dim))} · ได้รับคำสั่งซื้อ ${baht(val('ordered_value', dim))}`} />
               ))}
             </PhoneCard>
+            <p className="m-0 px-1 text-sm text-text-muted">ได้รับคำสั่งซื้อ = งานที่อยู่ขั้นรับคำสั่งซื้อหรือหลังจากนั้น · นับโครงการละครั้ง</p>
           </PhoneSection>
         ) : null}
       </>

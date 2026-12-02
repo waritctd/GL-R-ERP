@@ -257,6 +257,8 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
   const visitsDone = visits.filter((v) => v.status === 'DONE').length;
 
   if (isMobile) {
+    const wonLost = ticketsQuery.data ? [ticketsQuery.data.filter(isDealWon).length, ticketsQuery.data.filter(isDealLost).length] : null;
+    const rate = wonLost && wonLost[0] + wonLost[1] > 0 ? Math.round((wonLost[0] / (wonLost[0] + wonLost[1])) * 100) : null;
     const PHONE_BUTTON = { 'ตรวจและอนุมัติ': 'อนุมัติ', 'ตรวจค่าคอม': 'ตรวจ', 'เปิดรายงาน': 'ดูรายงาน' };
     // TD4: the text on the left, its amount under it, and the button that does it on the right (never a full-width row).
     const actionRow = (row) => (
@@ -277,7 +279,7 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
     );
     const bad = (query, key) => (failed(query) ? <p key={key} className="m-0 px-4 py-3"><Failed /></p> : null);
     return (
-      <PhoneLanding title="ภาพรวมทีมขาย" switcher={switcher} subtitle={`${dateLine} · รอคุณดำเนินการ ${actionCount} รายการ · นัดหมายของทีม ${visits.length} นัด`}>
+      <PhoneLanding title="ภาพรวมทีมขาย" switcher={switcher} subtitle={`${greeting} · ${dateLine} · รอคุณดำเนินการ ${actionCount} รายการ · นัดหมายของทีม ${visits.length} นัด`}>
         {importing ? <PipelineImportDialog onClose={() => setImporting(false)} /> : null}
         <div className="grid gap-4" {...panelProps}>
           <PhoneSection title="รายงานสัปดาห์ของทีม" meta={`${reps.length} คน`}>
@@ -342,7 +344,19 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
               ))}
             </PhoneCard>
           </PhoneSection>
+          <PhoneSection title="อัตราปิดงาน">
+            <PhoneCard className={PHONE_PAD}>
+              {failed(ticketsQuery) ? <Failed /> : !wonLost ? <Skeleton height={28} /> : (
+                <>
+                  <p className="m-0 flex items-baseline justify-between"><span className="text-md text-text-muted">อัตราปิดงาน</span><b className="text-2xl tabular-nums">{rate == null ? '—' : `${rate}%`}</b></p>
+                  {rate == null ? null : <Meter done={wonLost[0]} total={wonLost[0] + wonLost[1]} />}
+                  <small className="text-sm text-text-muted">ปิดสำเร็จ {wonLost[0]} · เสีย {wonLost[1]}</small>
+                </>
+              )}
+            </PhoneCard>
+          </PhoneSection>
           <div className="grid gap-2">
+            {quotationCount > 0 ? <Button type="button" className={PHONE_BTN} onClick={() => navigate('/quotations?status=PENDING_APPROVAL')}>เปิดหน้าอนุมัติ</Button> : null}
             <Button type="button" variant="secondary" className={PHONE_BTN} onClick={() => navigate('/tickets')}>ดูงานทั้งหมด</Button>
             <Button type="button" variant="secondary" className={PHONE_BTN} onClick={() => setImporting(true)}><Icon name="upload" size={14} />นำเข้าจากชีท</Button>
           </div>

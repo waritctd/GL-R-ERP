@@ -1,5 +1,6 @@
 import { Button } from '../../../components/common/Button.jsx';
 import { StatusBadge } from '../../../components/common/StatusBadge.jsx';
+import { PhoneCard } from '../../../components/common/phone.jsx';
 import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { PhoneMonthDetail, PhoneMonthPicker } from './insightPhone.jsx';
 import { Figure } from '../dashboardParts.jsx';
@@ -13,33 +14,10 @@ const ratioTone = (r) => (r >= 0.8 && r <= 1.2 ? 'success' : r >= 0.5 && r <= 2 
 /** Clickable monthly revenue columns + prev/next. `sel` is a month index or 'now'. */
 export function MonthPicker({ K, sel, onSelect }) {
   const isMobile = useIsMobile();
-  if (isMobile) return <PhoneMonthPicker K={K} sel={sel} onSelect={onSelect} />;
   const n = K.months.length;
   const max = Math.max(0, ...K.monthly_total);
   const idx = sel === 'now' ? n : sel;
-  return (
-    <InsightPanel
-      id="months"
-      title="รายเดือน"
-      side={(
-        <span className="flex items-center gap-2">
-          <Button variant="secondary" aria-label="เดือนก่อนหน้า" disabled={idx <= 0} onClick={() => onSelect(sel === 'now' ? n - 1 : sel - 1)}>‹</Button>
-          <Button variant="secondary" aria-label="เดือนถัดไป" disabled={sel === 'now' || sel >= n - 1} onClick={() => onSelect(sel + 1)}>›</Button>
-          {K.now ? (
-            <button
-              type="button"
-              data-testid="insight-month-now"
-              aria-pressed={sel === 'now'}
-              onClick={() => onSelect('now')}
-              className={cn('min-h-8 rounded-pill border px-3 text-xs font-bold', sel === 'now' ? 'border-primary bg-primary text-surface' : 'border-border bg-surface text-text-secondary')}
-            >
-              ยังไม่จบเดือน
-            </button>
-          ) : null}
-        </span>
-      )}
-      foot="รายรับไม่รวม VAT หน่วยล้านบาท · กดแท่งเพื่อดูเดือนนั้น"
-    >
+  const columns = (
       <Pad>
         <div className="flex h-40 items-end gap-1.5">
           {K.monthly_total.map((v, i) => (
@@ -66,6 +44,39 @@ export function MonthPicker({ K, sel, onSelect }) {
           {K.months.map((m, i) => <span key={`${i}-${m}`} data-testid={`insight-month-label-${i}`} className={cn('min-w-0 flex-1', sel === i && 'font-extrabold text-primary', sel !== i && i % 3 !== 0 && 'mobile:sr-only')}>{m.split(' ')[0]}</span>)}
         </div>
       </Pad>
+  );
+  if (isMobile) {
+    return (
+      <div className="grid gap-2">
+        <PhoneMonthPicker K={K} sel={sel} onSelect={onSelect} />
+        <PhoneCard>{columns}</PhoneCard>
+      </div>
+    );
+  }
+  return (
+    <InsightPanel
+      id="months"
+      title="รายเดือน"
+      side={(
+        <span className="flex items-center gap-2">
+          <Button variant="secondary" aria-label="เดือนก่อนหน้า" disabled={idx <= 0} onClick={() => onSelect(sel === 'now' ? n - 1 : sel - 1)}>‹</Button>
+          <Button variant="secondary" aria-label="เดือนถัดไป" disabled={sel === 'now' || sel >= n - 1} onClick={() => onSelect(sel + 1)}>›</Button>
+          {K.now ? (
+            <button
+              type="button"
+              data-testid="insight-month-now"
+              aria-pressed={sel === 'now'}
+              onClick={() => onSelect('now')}
+              className={cn('min-h-8 rounded-pill border px-3 text-xs font-bold', sel === 'now' ? 'border-primary bg-primary text-surface' : 'border-border bg-surface text-text-secondary')}
+            >
+              ยังไม่จบเดือน
+            </button>
+          ) : null}
+        </span>
+      )}
+      foot="รายรับไม่รวม VAT หน่วยล้านบาท · กดแท่งเพื่อดูเดือนนั้น"
+    >
+      {columns}
     </InsightPanel>
   );
 }

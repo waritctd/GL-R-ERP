@@ -161,7 +161,7 @@ function PhoneReport({ data, cur, prev, month, last, totals, onSelect, onYear, m
       <PhoneSection title="การลารายคน" meta={MONTH_LABELS[month]}>
         <PhoneCard>
           {cur.leaveDays === 0 ? empty('ไม่มีการลาในเดือนนี้') : leavers.map((p) => (
-            <BarRow key={p.employeeId} label={<Name p={p} />} value={`${days(p.leaveDays)} วัน`} part={p.leaveDays} whole={leaveTop} line={`ป่วย ${days(p.byType.SICK || 0)} · กิจ ${days(p.byType.PERSONAL || 0)} · พักร้อน ${days(p.byType.VACATION || 0)}`} />
+            <BarRow key={p.employeeId} label={<Name p={p} />} value={`${days(p.leaveDays)} วัน`} part={p.leaveDays} whole={leaveTop} line={`${p.code} · ป่วย ${days(p.byType.SICK || 0)} · กิจ ${days(p.byType.PERSONAL || 0)} · พักร้อน ${days(p.byType.VACATION || 0)}`} />
           ))}
         </PhoneCard>
       </PhoneSection>
@@ -171,14 +171,14 @@ function PhoneReport({ data, cur, prev, month, last, totals, onSelect, onYear, m
             <PhoneRow
               key={p.employeeId}
               title={<Name p={p} />}
-              lines={[`วันที่สแกน ${p.scanDays} · เข้างานเฉลี่ย ${clock(p.avgIn)}`, `สาย ${p.late} ครั้ง · รวม ${p.lateMin || 0} นาที`]}
+              lines={[`${p.code} · วันที่สแกน ${p.scanDays} · เข้างานเฉลี่ย ${clock(p.avgIn)}`, `สาย ${p.late} ครั้ง · รวม ${p.lateMin || 0} นาที`]}
               trailing={p.late ? <PhonePill tone={p.late / p.scanDays >= 0.3 ? 'bad' : 'warn'}>สาย {p.late}</PhonePill> : <PhonePill tone="ok">ตรงเวลา</PhonePill>}
             />
           ))}
-          {exemptPeople.map((p) => <PhoneRow key={p.employeeId} title={<Name p={p} />} lines={[EXEMPT_NOTE]} />)}
+          {exemptPeople.map((p) => <PhoneRow key={p.employeeId} title={<Name p={p} />} lines={[p.code, EXEMPT_NOTE]} />)}
           {cur.scanDays === 0 && !exemptPeople.length ? empty('ไม่มีข้อมูลสแกนในเดือนนี้') : null}
         </PhoneCard>
-        {note('สาย = เข้างานหลังเวลาผ่อนผัน 15 นาทีของตารางงาน · เวลาเฉลี่ยนับเฉพาะวันที่สแกนเข้าก่อนเที่ยง · พนักงานที่ได้รับยกเว้นไม่นับสายและไม่นับการสแกนออก')}
+        {note('สาย = เข้างานหลังเวลาผ่อนผัน 15 นาทีของตารางงาน · เวลาเฉลี่ยนับเฉพาะวันที่สแกนเข้าก่อนเที่ยง · พนักงานที่ได้รับยกเว้น (เช่น พนักงานขายนอกสถานที่) ไม่นับสายและไม่นับการสแกนออก')}
       </PhoneSection>
       {typeRows.length ? (
         <PhoneSection title="วันลาตามประเภท" meta={MONTH_LABELS[month]}>
@@ -206,7 +206,7 @@ function PhoneReport({ data, cur, prev, month, last, totals, onSelect, onYear, m
             <PhoneRow
               key={p.employeeId}
               title={<Name p={p} />}
-              lines={[`ลาป่วย ${used(p, 'SICK')} · ลากิจ ${used(p, 'PERSONAL')}`, `พักร้อน ${days(p.quotaUsed.VACATION || 0)} · ไม่รับค่าจ้าง ${days(p.unpaid)} · มาสายทั้งปี ${p.timeExempt ? '—' : p.late}`]}
+              lines={[p.code, `ลาป่วย ${used(p, 'SICK')} · ลากิจ ${used(p, 'PERSONAL')}`, `พักร้อน ${days(p.quotaUsed.VACATION || 0)} · ไม่รับค่าจ้าง ${days(p.unpaid)} · มาสายทั้งปี ${p.timeExempt ? '—' : p.late}`]}
               trailing={over(p) ? <PhonePill tone="warn">เกินสิทธิ์</PhonePill> : <PhonePill tone="ok">ในสิทธิ์</PhonePill>}
             />
           ))}

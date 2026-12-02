@@ -202,7 +202,23 @@ export function WeeklyReport({ user, showToast }) {
   const lostText = `ยืนยันคำสั่งซื้อ ${confirmed.length} งาน · ปิดการขายไม่สำเร็จ ${report.reps.reduce((t, r) => t + r.lost, 0)} งาน`;
   const slipText = `${slipped.length} รายการ · ${formatMoney(slipped.reduce((t, o) => t + o.nextPayment.amount, 0))}`;
   const visitText = `เข้าพบแล้ว ${visits.filter((v) => v.status === 'DONE').length} จาก ${visits.filter((v) => v.status !== 'CANCELLED').length} นัด`;
-  const shown = phone ? 3 : EXPECTED_SHOWN;
+  const weekCounts = (
+    <Block phone={phone} pad title={`${team ? 'สัปดาห์นี้ทั้งทีม' : 'สัปดาห์นี้'} ${weekRange(weekStart).replace(/ \d{4}$/, '')}`}>
+      <WeekCounts reps={report.reps} orders={orders} weekStart={weekStart} weekEnd={weekEnd} />
+    </Block>
+  );
+  const visitsBlock = (
+    <Block phone={phone} title="การเข้าพบลูกค้า" meta={visitText} actions={countMeta(visitText)}>
+      {visitsQuery.isError ? (
+        <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p>
+      ) : visitsQuery.isLoading ? (
+        <Skeleton height={100} />
+      ) : (
+        <VisitsByDay visits={visits} weekStart={weekStart} todayIso={todayIso} onDone={canMarkDone ? (id) => markDone.mutate(id) : null} busyId={markDone.isPending ? markDone.variables : null} showOwner={team} />
+      )}
+    </Block>
+  );
+  const shown = EXPECTED_SHOWN;
   const rest = expectedAll.slice(shown);
   const restTotal = formatMoney(rest.reduce((t, d) => t + (Number(d.value) || 0), 0));
   const expected = (
@@ -259,11 +275,7 @@ export function WeeklyReport({ user, showToast }) {
             {markDone.isError ? <p className="mb-2 mt-0 text-sm font-bold text-danger" role="alert">บันทึกการเข้าพบไม่สำเร็จ</p> : null}
             <div className="mobile:px-3.5"><Worklist items={items} /></div>
           </Block>
-          {phone && team ? null : (
-            <Block phone={phone} pad title={`${team ? 'สัปดาห์นี้ทั้งทีม' : 'สัปดาห์นี้'} ${weekRange(weekStart).replace(/ \d{4}$/, '')}`}>
-              <WeekCounts reps={report.reps} orders={orders} weekStart={weekStart} weekEnd={weekEnd} />
-            </Block>
-          )}
+          {phone && team ? null : weekCounts}
         </div>
       </div>
 
@@ -289,27 +301,29 @@ export function WeeklyReport({ user, showToast }) {
       )}
 
       {team ? (
+        <>
         <div className="grid grid-cols-2 items-start gap-[18px] nav-drawer:grid-cols-1">
-          <Block phone={phone} title="ความเคลื่อนไหวของงานสัปดาห์นี้" meta={lostText} actions={countMeta(lostText)}>
-            <MovementTable orders={confirmed} />
-            <Link to="/tickets" className="flex min-h-11 items-center justify-end px-3.5 text-sm font-bold text-link no-underline">ดูทั้งหมดในรายการงาน</Link>
+            <Block phone={phone} title="ความเคลื่อนไหวของงานสัปดาห์นี้" meta={lostText} actions={countMeta(lostText)}>
+              <MovementTable orders={confirmed} />
+              <Link to="/tickets" className="flex min-h-11 items-center justify-end px-3.5 text-sm font-bold text-link no-underline">ดูทั้งหมดในรายการงาน</Link>
+            </Block>
+            <Block phone={phone} id="weekly-slips" title="ยอดรับเงินที่เลื่อนกำหนด" meta={slipText} actions={countMeta(slipText)}>
+              <SlipTable orders={slipped} />
+              <p className="mb-0 mt-2 text-xs text-text-muted mobile:px-3.5 mobile:pb-3">การเลื่อนกำหนดไม่ถือเป็นข้อผิดพลาด ส่วนนี้แสดงเพื่อให้ทราบว่ายอดใดมีการเปลี่ยนกำหนดรับเงิน</p>
+            </Block>
+          </div>
+          <Block phone={phone} id="weekly-orders" panelTitle="งานที่สั่งซื้อแล้ว" title="ยอดที่สั่งซื้อแล้ว" meta={`${orders.length} งาน`}>
+            {phone ? <OrderCards orders={orders} catalog={catalog} weekStart={weekStart} weekEnd={weekEnd} showOwner /> : (
+              <>
+                <SectionTitle title="ยอดที่สั่งซื้อแล้ว" aside={`${orders.length} งาน · ${formatMoney(orders.reduce((t, o) => t + o.value, 0))}`} />
+                <OrdersTable orders={orders} catalog={catalog} showOwner />
+              </>
+            )}
           </Block>
-          <Block phone={phone} id="weekly-slips" title="ยอดรับเงินที่เลื่อนกำหนด" meta={slipText} actions={countMeta(slipText)}>
-            <SlipTable orders={slipped} />
-            <p className="mb-0 mt-2 text-xs text-text-muted mobile:px-3.5 mobile:pb-3">การเลื่อนกำหนดไม่ถือเป็นข้อผิดพลาด ส่วนนี้แสดงเพื่อให้ทราบว่ายอดใดมีการเปลี่ยนกำหนดรับเงิน</p>
-          </Block>
-        </div>
-      ) : (
-        <Block phone={phone} title="การเข้าพบลูกค้า" meta={visitText} actions={countMeta(visitText)}>
-          {visitsQuery.isError ? (
-            <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p>
-          ) : visitsQuery.isLoading ? (
-            <Skeleton height={100} />
-          ) : (
-            <VisitsByDay visits={visits} weekStart={weekStart} todayIso={todayIso} onDone={canMarkDone ? (id) => markDone.mutate(id) : null} busyId={markDone.isPending ? markDone.variables : null} />
-          )}
-        </Block>
-      )}
+          {visitsBlock}
+          {phone ? weekCounts : null}
+        </>
+      ) : visitsBlock}
       <p className="m-0 hidden px-1 text-xs text-text-muted mobile:block">
         {team
           ? 'ใช้ตัวเลขชุดเดียวกับที่พนักงานขายแต่ละคนเห็นในหน้าของตนเอง ยอดรับชำระแล้วอ้างอิงจากที่ฝ่ายบัญชีบันทึกในพอร์ทัล'

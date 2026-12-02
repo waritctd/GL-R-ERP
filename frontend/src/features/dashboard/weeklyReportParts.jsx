@@ -203,7 +203,7 @@ export function OrdersTable({ orders, catalog, showOwner = false }) {
 }
 
 /** WR2's phone list: one card of ordered jobs, each saying what is due next, with the totals under them. */
-export function OrderCards({ orders, catalog, weekStart, weekEnd }) {
+export function OrderCards({ orders, catalog, weekStart, weekEnd, showOwner = false }) {
   if (!orders.length) return <p className="m-0 px-3.5 py-3 text-sm text-text-muted">ยังไม่มีงานที่สั่งซื้อ</p>;
   const total = (key) => formatMoney(orders.reduce((t, o) => t + o[key], 0));
   return (
@@ -218,7 +218,7 @@ export function OrderCards({ orders, catalog, weekStart, weekEnd }) {
             id={o.ticketId}
             to={undated ? addExpectedPaymentPath(o.ticketId) : undefined}
             title={nameOf(o)}
-            sub={`${o.code} · ${stageText(catalog, o.salesStage)}`}
+            sub={[o.code, showOwner ? o.ownerName : null, stageText(catalog, o.salesStage)].filter(Boolean).join(' · ')}
             lines={[next ? `${PAYMENT_KIND[next.kind]} ${formatMoney(next.amount)} · กำหนดรับ ${dueWeek(next.week)}` : undated ? `${formatMoney(o.outstanding)} ยังไม่ระบุวันรับเงิน` : o.value > 0 ? 'รับชำระครบ' : 'ยังไม่มียอดสั่งซื้อ']}
             right={formatMoney(o.value)}
             rightSub={(
@@ -290,6 +290,7 @@ export function VisitsByDay({ visits, weekStart, todayIso, onDone, busyId, showO
               <h4 className="m-0 grid content-start justify-items-start text-xl font-extrabold leading-tight">
                 {Number(iso.slice(8))}
                 <small className="text-xs font-normal text-text-muted">{DAY_NAMES[isoWeekdayIndex(iso)]}</small>
+                <small className="text-xs font-normal tabular-nums text-text-muted">{done} / {mine.length}</small>
                 {iso === todayIso ? <small className="text-xs font-bold text-primary">วันนี้</small> : null}
               </h4>
             ) : (

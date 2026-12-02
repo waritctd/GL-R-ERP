@@ -83,6 +83,7 @@ export function EmployeeDetailPage({ user, onUpdateEmployee, showToast }) {
         <>
           <PhoneHeader title={employee.nameTh} back={{ to: '/employees', label: 'พนักงาน' }} />
           <header className="grid gap-1.5 px-1">
+            <Avatar employee={employee} size="xl" />
             <h2 className="m-0 text-2xl font-extrabold">{employee.nameTh}</h2>
             <p className="m-0 text-md text-text-muted">{employee.nameEn} · ชื่อเล่น {employee.nickName}</p>
             <span className="flex flex-wrap gap-2">
