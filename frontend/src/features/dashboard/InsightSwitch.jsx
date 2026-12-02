@@ -35,6 +35,7 @@ function useLandingView(allowed) {
  * below it, so the tablist is never inside the panel it controls.
  */
 export function InsightLanding({ title, user, renderToday, insight = true, showToast }) {
+  const phoneReportTitle = user?.role === 'sales' ? 'หน้าหลัก' : 'ภาพรวมทีมขาย'; // WR2, WR4
   const isMobile = useIsMobile();
   const items = insight ? [TODAY, REPORT, INSIGHT] : [TODAY, REPORT];
   const [view, setView] = useLandingView(items.map((item) => item.id));
@@ -45,7 +46,7 @@ export function InsightLanding({ title, user, renderToday, insight = true, showT
   if (view === 'today') return renderToday(switcher, panelProps);
   if (isMobile) {
     return (
-      <PhoneLanding title={view === 'insight' ? 'วิเคราะห์ยอดขาย' : 'รายงานสัปดาห์'} switcher={switcher}>
+      <PhoneLanding title={view === 'insight' ? 'วิเคราะห์ยอดขาย' : phoneReportTitle} switcher={switcher}>
         <div {...panelProps}>{view === 'report' ? <WeeklyReport user={user} showToast={showToast} /> : <SalesInsights user={user} />}</div>
       </PhoneLanding>
     );

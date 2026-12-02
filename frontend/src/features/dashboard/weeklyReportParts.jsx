@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { findStage } from '../tickets/stageCatalog.js';
 import { addDaysIso, bangkokTodayIso, dealStageLabel, formatMoney, formatThaiDate } from '../../utils/format.js';
@@ -37,9 +38,9 @@ function Sub({ children }) {
   return <small className="block truncate text-xs font-normal text-text-muted">{children}</small>;
 }
 
-function Card({ id, title, sub, right, rightSub, lines = [] }) {
+function Card({ id, to, title, sub, right, rightSub, lines = [] }) {
   return (
-    <Link to={`/tickets/${id}`} className="flex min-h-11 items-start justify-between gap-3 px-3.5 py-3 text-text no-underline">
+    <Link to={to ?? `/tickets/${id}`} className="flex min-h-11 items-start justify-between gap-3 px-3.5 py-3 text-text no-underline">
       <span className="grid min-w-0 gap-0.5">
         <b className="text-sm">{title}</b>
         {sub ? <small className="text-xs text-text-muted">{sub}</small> : null}
@@ -80,7 +81,7 @@ export function Worklist({ items }) {
             <small className="text-xs text-text-muted">{item.detail}</small>
           </span>
           {item.to ? (
-            <Link to={item.to} className={buttonVariants({ variant: 'secondary' })}>{item.action}</Link>
+            <Link to={item.to} className={`${buttonVariants({ variant: 'secondary' })} no-underline`}>{item.action}</Link>
           ) : (
             <Button variant="secondary" onClick={item.onClick} disabled={item.busy}>{item.action}</Button>
           )}
@@ -96,20 +97,23 @@ export function WeekCounts({ reps, orders, weekStart, weekEnd }) {
   const confirmed = orders.filter((o) => o.orderConfirmedAt && bangkokDay(o.orderConfirmedAt) >= weekStart && bangkokDay(o.orderConfirmedAt) <= weekEnd);
   const waiting = sum('visitsDue') - sum('visitsDueWithResult');
   const rows = [
-    ['งานใหม่', `${sum('newDeals')}`, ' งาน'],
-    ['งานที่เลื่อนขั้น', `${sum('stageMoves')}`, ' ครั้ง'],
-    ['ใบเสนอราคาที่ออก', `${sum('quotationsIssued')}`, ' ใบ'],
-    ['ยืนยันคำสั่งซื้อ', `${confirmed.length}`, ` งาน · ${formatMoney(confirmed.reduce((t, o) => t + o.value, 0))}`],
-    ['ปิดการขายไม่สำเร็จ', `${sum('lost')}`, ' งาน'],
-    ['เข้าพบแล้ว / นัดหมาย', `${sum('visitsDone')} / ${sum('visitsPlanned')}`, waiting > 0 ? ` · รอบันทึกผล ${waiting}` : ''],
+    ['งานใหม่', `${sum('newDeals')}`, 'งาน'],
+    ['งานที่เลื่อนขั้น', `${sum('stageMoves')}`, 'ครั้ง'],
+    ['ใบเสนอราคาที่ออก', `${sum('quotationsIssued')}`, 'ใบ'],
+    ['ยืนยันคำสั่งซื้อ', `${confirmed.length}`, 'งาน', formatMoney(confirmed.reduce((t, o) => t + o.value, 0))],
+    ['ปิดการขายไม่สำเร็จ', `${sum('lost')}`, 'งาน'],
+    ['เข้าพบแล้ว / นัดหมาย', `${sum('visitsDone')} / ${sum('visitsPlanned')}`, '', waiting > 0 ? `รอบันทึกผล ${waiting}` : ''],
   ];
-  // A phone draws them as tiles (WR2): the number large, its unit under it.
+  // A phone draws them as tiles (WR2): the number and unit large, the detail under them.
   return (
     <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-3 mobile:gap-2">
-      {rows.map(([label, number, rest]) => (
+      {rows.map(([label, number, unit, detail]) => (
         <div key={label} className="grid gap-0.5 mobile:content-start mobile:rounded-md mobile:border mobile:border-solid mobile:border-border-subtle mobile:p-3">
           <dt className="text-xs font-bold text-text-muted">{label}</dt>
-          <dd className="m-0 text-sm font-bold tabular-nums"><span className="mobile:text-2xl">{number}</span><span className="mobile:block mobile:text-xs mobile:font-normal mobile:text-text-muted">{rest}</span></dd>
+          <dd className="m-0 text-sm font-bold tabular-nums">
+            <span className="mobile:text-2xl">{number}{unit ? ` ${unit}` : ''}</span>
+            {detail ? <span className="mobile:block mobile:text-xs mobile:font-normal mobile:text-text-muted"><span className="mobile:hidden"> · </span>{detail}</span> : null}
+          </dd>
         </div>
       ))}
     </dl>
@@ -198,6 +202,44 @@ export function OrdersTable({ orders, catalog, showOwner = false }) {
   );
 }
 
+/** WR2's phone list: one card of ordered jobs, each saying what is due next, with the totals under them. */
+export function OrderCards({ orders, catalog, weekStart, weekEnd }) {
+  if (!orders.length) return <p className="m-0 px-3.5 py-3 text-sm text-text-muted">ยังไม่มีงานที่สั่งซื้อ</p>;
+  const total = (key) => formatMoney(orders.reduce((t, o) => t + o[key], 0));
+  return (
+    <div className="divide-y divide-border-subtle">
+      {orders.map((o) => {
+        const next = o.nextPayment ?? o.estimate;
+        const undated = !next && o.outstanding > 0;
+        const confirmedDay = o.orderConfirmedAt ? bangkokDay(o.orderConfirmedAt) : null;
+        return (
+          <Card
+            key={o.ticketId}
+            id={o.ticketId}
+            to={undated ? addExpectedPaymentPath(o.ticketId) : undefined}
+            title={nameOf(o)}
+            sub={`${o.code} · ${stageText(catalog, o.salesStage)}`}
+            lines={[next ? `${PAYMENT_KIND[next.kind]} ${formatMoney(next.amount)} · กำหนดรับ ${dueWeek(next.week)}` : undated ? `${formatMoney(o.outstanding)} ยังไม่ระบุวันรับเงิน` : o.value > 0 ? 'รับชำระครบ' : 'ยังไม่มียอดสั่งซื้อ']}
+            right={formatMoney(o.value)}
+            rightSub={(
+              <>
+                {undated ? <span className={buttonVariants({ variant: 'secondary', size: 'sm' })}>ระบุวันที่</span> : null}
+                {o.slipped ? <StatusBadge tone="warning">เลื่อนกำหนด</StatusBadge> : null}
+                {!o.nextPayment && o.estimate ? <StatusBadge tone="info">ระบบประมาณให้</StatusBadge> : null}
+                {confirmedDay && confirmedDay >= weekStart && confirmedDay <= weekEnd ? <StatusBadge tone="success">ยืนยัน {dayMonth(confirmedDay)}</StatusBadge> : null}
+              </>
+            )}
+          />
+        );
+      })}
+      <div className="flex items-start justify-between gap-3 px-3.5 py-3 text-sm font-extrabold">
+        <span>รวม {orders.length} งาน<small className="block text-xs font-normal text-text-muted">รับชำระแล้วรวม {total('received')}</small></span>
+        <span className="tabular-nums">{total('value')}</span>
+      </div>
+    </div>
+  );
+}
+
 /** ยอดคาดหวัง: the first five pre-order rows by value, the rest behind the all-deals link. */
 export function ExpectedTable({ rows, catalog }) {
   const columns = [
@@ -234,19 +276,29 @@ export function ExpectedTable({ rows, catalog }) {
 
 /** Visits grouped by day; a due PLANNED visit offers เข้าพบแล้ว when `onDone` is given (not for a manager). */
 export function VisitsByDay({ visits, weekStart, todayIso, onDone, busyId, showOwner = false }) {
+  const phone = useIsMobile();
   const days = Array.from({ length: 7 }, (_, i) => addDaysIso(weekStart, i))
     .filter((iso) => isoWeekdayIndex(iso) < 5 || visits.some((v) => v.plannedDate === iso && v.status !== 'CANCELLED'));
   return (
-    <div className="grid grid-cols-5 gap-3 nav-drawer:grid-cols-1">
+    <div className="grid grid-cols-5 gap-3 nav-drawer:grid-cols-1 mobile:gap-0 mobile:divide-y mobile:divide-border-subtle">
       {days.map((iso) => {
         const mine = visits.filter((v) => v.plannedDate === iso && v.status !== 'CANCELLED');
         const done = mine.filter((v) => v.status === 'DONE').length;
         return (
-          <div key={iso} className="grid content-start gap-1.5 rounded-md border border-border-subtle p-3">
+          <div key={iso} className={phone ? `grid grid-cols-[3.25rem_minmax(0,1fr)] gap-2 px-3.5 py-3 ${iso === todayIso ? 'bg-primary-bg' : ''}` : 'grid content-start gap-1.5 rounded-md border border-border-subtle p-3'}>
+            {phone ? (
+              <h4 className="m-0 grid content-start justify-items-start text-xl font-extrabold leading-tight">
+                {Number(iso.slice(8))}
+                <small className="text-xs font-normal text-text-muted">{DAY_NAMES[isoWeekdayIndex(iso)]}</small>
+                {iso === todayIso ? <small className="text-xs font-bold text-primary">วันนี้</small> : null}
+              </h4>
+            ) : (
             <h4 className="m-0 flex items-baseline justify-between gap-2 text-sm font-extrabold">
-              <span>{DAY_NAMES[isoWeekdayIndex(iso)]} {Number(iso.slice(8))}{iso === todayIso ? <small className="ml-1 text-xs font-bold text-primary">วันนี้</small> : null}</span>
-              <small className="text-xs font-normal tabular-nums text-text-muted">{done} / {mine.length}</small>
-            </h4>
+                <span>{DAY_NAMES[isoWeekdayIndex(iso)]} {Number(iso.slice(8))}{iso === todayIso ? <small className="ml-1 text-xs font-bold text-primary">วันนี้</small> : null}</span>
+                <small className="text-xs font-normal tabular-nums text-text-muted">{done} / {mine.length}</small>
+              </h4>
+            )}
+            <div className="grid min-w-0 content-start gap-1.5">
             {mine.length === 0 ? <small className="text-xs text-text-faint">ไม่มีนัด</small> : null}
             {mine.map((v) => (
               <div key={v.id} className="flex items-start gap-2 text-sm">
@@ -260,6 +312,7 @@ export function VisitsByDay({ visits, weekStart, todayIso, onDone, busyId, showO
                 </span>
               </div>
             ))}
+            </div>
           </div>
         );
       })}

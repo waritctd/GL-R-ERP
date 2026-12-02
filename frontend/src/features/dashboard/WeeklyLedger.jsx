@@ -151,7 +151,7 @@ function PhoneWeeks({ ledger }) {
                 <i className="block w-full bg-accent" style={{ height: px(w.received) }} />
               </span>
               {weekShort(w.weekStart, month)}
-              <small className="max-w-full truncate text-2xs font-normal tabular-nums text-text-muted">{cell(weekTotal(w))}</small>
+              <small className="max-w-full truncate text-2xs font-normal tabular-nums text-text-muted">{cell(weekTotal(w)).replace(/\.00$/, '')}</small>
             </button>
           );
         })}
