@@ -296,18 +296,18 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.getByTestId('invoice-dialog').textContent).toBe('ticket 91 quotation 1/1 write true');
   });
 
-  it('request #84: รอรับเงิน / รับเงินแล้ว chips filter the deposit list and count from its rows', async () => {
+  it('requests #84/#89: รอรับเงิน / รับเงินแล้ว chips filter the deposit list for a manage-all rep, not a plain rep', async () => {
     api.depositNotices.listAll.mockResolvedValue({ depositNotices: [
       noticeRow({}, { id: 501, docNumber: 'GLRD69041', moneyReceived: true }),
       noticeRow({}, { id: 502, docNumber: 'GLRD69042', moneyReceived: false }),
       noticeRow({}, { id: 503, docNumber: 'GLRD69043', status: 'DRAFT', moneyReceived: false }),
     ] });
-    // the money chips are for the people who follow the money; sales (board QD2) has ทั้งหมด / ฉบับร่าง / ออกแล้ว only
+    // the money chips are for the people who follow the money; a plain rep (board QD2) has ทั้งหมด / ฉบับร่าง / ออกแล้ว only
     renderListPage(salesUser, '/quotations?doc=deposit');
     await screen.findByText('GLRD69041');
     expect(screen.queryByRole('button', { name: /รอรับเงิน/ })).toBeNull();
     cleanup();
-    renderListPage(salesManagerUser, '/quotations?doc=deposit');
+    renderListPage({ ...salesUser, canManageAllSalesDocuments: true }, '/quotations?doc=deposit');
     await screen.findByText('GLRD69041');
     const waiting = screen.getByRole('button', { name: /รอรับเงิน/ });
     expect(waiting.textContent).toBe('รอรับเงิน1');
@@ -316,6 +316,9 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.queryByText('GLRD69041')).toBeNull();
     expect(screen.getAllByText('GLRD69042').length).toBeGreaterThan(0);
     expect(screen.queryByText('GLRD69043')).toBeNull();
+    cleanup();
+    renderListPage(salesManagerUser, '/quotations?doc=deposit');
+    expect(await screen.findByRole('button', { name: /รอรับเงิน/ })).toBeTruthy();
   });
 
   it('a writable issued notice offers แก้ไข into edit mode; a read-only one offers เปิดดู', async () => {
