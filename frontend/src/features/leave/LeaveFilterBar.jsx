@@ -31,8 +31,32 @@ export function LeaveFilterBar({
   onSubmit,
   submitDisabled = false,
   refreshing = false,
+  phone = false,
   children,
 }) {
+  if (phone) {
+    // Board H09: dates side by side, the rest stacked, a full-width ค้นหา.
+    return (
+      <SafeForm className="grid gap-2.5 rounded-md border border-solid border-border bg-surface px-4 py-3.5" onSubmit={onSubmit}>
+        <div className="grid grid-cols-2 gap-3">
+          <FilterField label="จากวันที่">
+            <ThaiDateInput value={values.from} onChange={(event) => onChange('from', event.target.value)} />
+          </FilterField>
+          <FilterField label="ถึงวันที่">
+            <ThaiDateInput value={values.to} onChange={(event) => onChange('to', event.target.value)} />
+          </FilterField>
+        </div>
+        {children}
+        <FilterField label="สถานะ">
+          <select value={values.status} onChange={(event) => onChange('status', event.target.value)}>
+            {LEAVE_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </FilterField>
+        <Button type="submit" variant="secondary" className="min-h-12 w-full" disabled={submitDisabled}>ค้นหา</Button>
+        {refreshing ? <span className="text-sm text-text-muted" aria-live="polite">กำลังอัปเดต…</span> : null}
+      </SafeForm>
+    );
+  }
   return (
     <SafeForm className={FILTER_BAR_CLASS} onSubmit={onSubmit}>
       <FilterField label="จากวันที่">

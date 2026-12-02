@@ -14,6 +14,8 @@ import { FilterField, Panel, RowActions } from '../../components/common/Layout.j
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { attendanceCorrectionStatusLabel as statusInfo } from '../../utils/format.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { AttendanceCorrectionPhone } from './AttendanceCorrectionPhone.jsx';
 
 const CORRECTION_TABLE_GRID = 'grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1.4fr)_minmax(0,0.9fr)_minmax(0,0.75fr)] nav-drawer:min-w-[860px] reflow-cards';
 const CORRECTION_TYPE_LABELS = {
@@ -48,7 +50,8 @@ function formatDateTime(value) {
 /** The list/review half of "ขอแก้ไขเวลาเข้า-ออกงาน" -- the submit half moved into
  * AttendanceCorrectionRequestModal.jsx, opened from a button on AttendancePage.jsx
  * (fix/attendance-correction-on-attendance-page). */
-export function AttendanceCorrectionPanel({ user, showToast }) {
+export function AttendanceCorrectionPanel({ user, showToast, mine = false }) {
+  const isPhone = useIsMobile();
   const queryClient = useQueryClient();
   const isCeo = user.role === 'ceo';
   const [confirmState, setConfirmState] = useState(null);
@@ -141,6 +144,23 @@ export function AttendanceCorrectionPanel({ user, showToast }) {
     // page of its own, and a bare fragment lets its sections become direct children of that outer grid. The header
     // keeps the pending count so collapsing never hides WORK.
     <>
+    {isPhone ? (
+      <AttendanceCorrectionPhone
+        mine={mine}
+        requests={requests}
+        loading={loading}
+        pending={totals.submitted}
+        statusFilter={statusFilter}
+        onStatusFilter={setStatusFilter}
+        user={user}
+        saving={saving}
+        onApprove={approve}
+        onReject={reject}
+        onCancel={cancel}
+        formatWorkDate={formatWorkDate}
+        formatTime={formatTime}
+      />
+    ) : (
     <CollapsibleSection
       title="คำขอแก้ไขเวลาเข้า-ออกงาน"
       subtitle={isCeo
@@ -271,6 +291,7 @@ export function AttendanceCorrectionPanel({ user, showToast }) {
         })}
       </Panel>
       </CollapsibleSection>
+    )}
 
 
       <ConfirmDialog

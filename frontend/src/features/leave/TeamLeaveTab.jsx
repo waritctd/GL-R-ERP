@@ -9,10 +9,17 @@ import { CompactStatRow } from '../../components/common/CompactStatRow.jsx';
 import { FilterField, Panel } from '../../components/common/Layout.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { addDaysIso } from '../../utils/format.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PHONE_PAD, PhoneCard, PhoneKv, PhoneSection } from '../../components/common/phone.jsx';
 import { LeaveFilterBar } from './LeaveFilterBar.jsx';
-import { LeaveReportDownload } from './LeaveReportDownload.jsx';
+import { LeaveReportDownload, useLeaveReport } from './LeaveReportDownload.jsx';
+import { Button } from '../../components/common/Button.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
+import { PHONE_BTN, PhoneRow } from '../../components/common/phone.jsx';
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
+import { LeaveDetailSheet, LeavePills } from './leavePhone.jsx';
 import {
-  formatDays, todayIso,
+  formatCompactDateRange, formatDays, todayIso,
 } from './leaveFormatting.js';
 import { LeaveRequestsSection } from './leaveRequestTable.jsx';
 import { summarizeLeaveRequests, useCancelLeave, useLeaveFilters } from './useLeaveTabState.jsx';
@@ -42,6 +49,9 @@ export function TeamLeaveTab({ user, showToast }) {
   } = useLeaveFilters(initialFilters);
   const { requestCancel, cancelDialog } = useCancelLeave(showToast);
   const [expandedId, setExpandedId] = useState(null);
+  const isPhone = useIsMobile();
+  const [openId, setOpenId] = useState(null);
+  const report = useLeaveReport('team', showToast);
 
   // hr/ceo see every active employee here (canViewAllLeave), so titles and copy drop the "direct reports" wording.
   const canViewAllLeave = hasPermission(user?.role, 'canViewAllLeave');
@@ -103,6 +113,16 @@ export function TeamLeaveTab({ user, showToast }) {
 
   return (
     <>
+      {isPhone ? (
+        <PhoneSection title="สรุป" meta="ในช่วงที่เลือก">
+          <PhoneCard className={PHONE_PAD}>
+            <PhoneKv label="คำขอทั้งหมด">{requests.length}</PhoneKv>
+            <PhoneKv label="รออนุมัติ">{totals.submitted}</PhoneKv>
+            <PhoneKv label="อนุมัติแล้ว">{formatDays(totals.approvedDays)}</PhoneKv>
+            <PhoneKv label="พนักงานที่ลา">{totals.peopleAway}</PhoneKv>
+          </PhoneCard>
+        </PhoneSection>
+      ) : (
       <CompactStatRow
         items={[
           { key: 'total', label: 'คำขอทั้งหมด', value: requests.length, helper: 'ในช่วงที่เลือก' },
@@ -111,12 +131,14 @@ export function TeamLeaveTab({ user, showToast }) {
           { key: 'people', label: 'พนักงานที่ลา', value: totals.peopleAway, helper: 'อนุมัติแล้ว + รออนุมัติ' },
         ]}
       />
+      )}
 
       <UpcomingLeaveList
         title={canViewAllLeave ? 'วันลาที่กำลังจะถึงของพนักงานทั้งหมด' : 'วันลาที่กำลังจะถึงของทีม'}
         requests={upcomingRequests}
         loading={upcomingQuery.isPending}
         showEmployee
+        meta={`${UPCOMING_LEAVE_WINDOW_DAYS} วัน`}
         emptyTitle="ยังไม่มีวันลาที่กำลังจะถึง"
         emptyDescription="วันลาที่อนุมัติแล้วหรือรออนุมัติในช่วง 90 วันข้างหน้าจะแสดงที่นี่"
       />
@@ -131,6 +153,78 @@ export function TeamLeaveTab({ user, showToast }) {
           : 'เมื่อมีพนักงานที่รายงานตรงต่อคุณ โควตาวันลาคงเหลือของแต่ละคนจะแสดงที่นี่'}
       />
 
+      {isPhone ? (
+        <>
+          <PhoneSection title={canViewAllLeave ? 'ประวัติการลาพนักงานทั้งหมด' : 'ประวัติการลาของทีม'}>
+            <LeaveFilterBar
+              phone
+              values={filters}
+              onChange={updateFilter}
+              onSubmit={submitFilters}
+              submitDisabled={requestsQuery.isPending}
+              refreshing={refreshing}
+            >
+              {hasMultipleEmployeeOptions ? (
+                <FilterField label="พนักงาน">
+                  <select value={filters.employeeId} onChange={(event) => updateFilter('employeeId', event.target.value)}>
+                    <option value="">ทุกคน</option>
+                    {employeeOptions.map((employee) => (
+                      <option key={employee.employeeId} value={employee.employeeId}>{employee.employeeName} · {employee.employeeCode}</option>
+                    ))}
+                  </select>
+                </FilterField>
+              ) : null}
+            </LeaveFilterBar>
+            <PhoneCard>
+              {requestsQuery.isPending ? <PhoneRow title="กำลังโหลด…" />
+                : requestsQuery.isError ? <PhoneRow title="โหลดคำขอลาไม่สำเร็จ" />
+                  : requests.length === 0 ? (
+                    <PhoneRow
+                      title={canViewAllLeave ? 'ยังไม่มีคำขอลาของพนักงาน' : 'ยังไม่มีคำขอลาของทีม'}
+                      trailing={hasCustomFilters ? <Button type="button" variant="text" onClick={clearFilters}>ล้างตัวกรอง</Button> : null}
+                    />
+                  ) : requests.map((request) => (
+                    <PhoneRow
+                      key={request.id}
+                      align="start"
+                      onClick={() => setOpenId(request.id)}
+                      title={`${request.employeeName || request.employeeCode} · ${request.leaveTypeNameTh || request.leaveTypeCode}`}
+                      lines={[`${formatCompactDateRange(request.startDate, request.endDate)} · ${formatDays(request.totalDays)}`]}
+                      trailing={<LeavePills request={request} />}
+                    />
+                  ))}
+            </PhoneCard>
+          </PhoneSection>
+          <PhoneSection title="รายงานสรุปใบลางาน">
+            <PhoneCard className={PHONE_PAD}>
+              <div className="grid grid-cols-2 gap-3">
+                <FilterField label="ปี">
+                  <select value={report.year} onChange={(event) => report.setYear(event.target.value)}>
+                    {report.yearOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
+                </FilterField>
+                <FilterField label="เดือน">
+                  <select value={report.month} onChange={(event) => report.setMonth(event.target.value)}>
+                    {report.monthOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
+                </FilterField>
+              </div>
+              <p className="m-0 text-sm text-text-muted">ไฟล์ PDF เดียว รวมใบลาของพนักงานทุกคน</p>
+            </PhoneCard>
+          </PhoneSection>
+          <PhoneActionBar>
+            <Button type="button" variant="primary" className={PHONE_BTN} onClick={report.download} disabled={report.downloading}>
+              <Icon name="fileText" size={18} />
+              {report.label}
+            </Button>
+          </PhoneActionBar>
+          {(() => {
+            const open = requests.find((request) => request.id === openId) ?? upcomingRequests.find((request) => request.id === openId);
+            return open ? <LeaveDetailSheet request={open} user={user} onCancel={requestCancel} onClose={() => setOpenId(null)} showToast={showToast} /> : null;
+          })()}
+        </>
+      ) : (
+        <>
       <LeaveReportDownload scope="team" showToast={showToast} />
 
       {/* Directly above the history table -- the one section it governs. */}
@@ -179,6 +273,8 @@ export function TeamLeaveTab({ user, showToast }) {
           )}
         />
       </Panel>
+        </>
+      )}
 
       {cancelDialog}
     </>

@@ -98,6 +98,31 @@ export function PhoneCallout({ tone = 'info', icon, children, className }) {
   );
 }
 
+/** `.opt`: a radio card (one of several choices). Put the cards in a `role="radiogroup"` wrapper. */
+export function PhoneOption({ selected, onSelect, title, hint, disabled }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      disabled={disabled}
+      onClick={onSelect}
+      className={cn(
+        'flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-md border-[1.5px] border-solid px-3.5 py-2.5 text-left font-[inherit] text-text disabled:cursor-not-allowed disabled:opacity-55',
+        selected ? 'border-primary bg-primary-bg' : 'border-border-input bg-surface',
+      )}
+    >
+      <span aria-hidden="true" className={cn('grid size-6 flex-none place-items-center rounded-full border-2 border-solid text-surface', selected ? 'border-primary bg-primary' : 'border-border-muted bg-surface')}>
+        {selected ? <Icon name="check" size={14} /> : null}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <b className="text-lg">{title}</b>
+        {hint ? <small className="text-sm text-text-muted">{hint}</small> : null}
+      </span>
+    </button>
+  );
+}
+
 /** `.chip` filter row: items = [{ id, label }], one on. */
 export function PhoneChips({ items, value, onChange, label }) {
   return (
