@@ -81,7 +81,7 @@ export function Worklist({ items }) {
             <small className="text-xs text-text-muted">{item.detail}</small>
           </span>
           {item.to ? (
-            <Link to={item.to} className={`${buttonVariants({ variant: 'secondary' })} no-underline`}>{item.action}</Link>
+            <Link to={item.to} className={`${buttonVariants({ variant: 'secondary' })} border-solid no-underline`}>{item.action}</Link>
           ) : (
             <Button variant="secondary" onClick={item.onClick} disabled={item.busy}>{item.action}</Button>
           )}

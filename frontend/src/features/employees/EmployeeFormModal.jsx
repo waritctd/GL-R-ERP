@@ -30,7 +30,8 @@ const employeeFormSchema = z.object({
   withholdingTaxOverride: z.union([z.string(), z.number()]),
   statusId: z.string(),
   hireDate: z.string(),
-  locationTh: z.string(),
+  // Blank would null the stored location (EmployeeRepository), so require it.
+  locationTh: z.string().trim().min(1, 'กรุณาระบุสถานที่ทำงาน'),
   address: z.string(),
   emergencyName: z.string(),
   emergencyPhone: z.string(),
@@ -220,7 +221,7 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
           </FormField>
           </Group>
           <Group title="ที่อยู่และผู้ติดต่อฉุกเฉิน" phone={isMobile}>
-          <FormField label="สถานที่ทำงาน" htmlFor="employee-locationTh">
+          <FormField label="สถานที่ทำงาน" htmlFor="employee-locationTh" error={errors.locationTh?.message}>
             <input id="employee-locationTh" {...register('locationTh')} />
           </FormField>
           <div className={formGridSpan2}>
