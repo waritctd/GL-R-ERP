@@ -1487,6 +1487,15 @@ describe('TicketDetailPage', () => {
       expect(await screen.findByRole('button', { name: INVOICE_BUTTON })).not.toBeNull();
     });
 
+    it('offers it to a sales_manager holding the all-sales-documents grant on a deal they do not own', async () => {
+      api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [{ id: 901, ticketId: 701, status: 'ISSUED', docNumber: 'GLRI69001' }] });
+      api.tickets.get.mockResolvedValueOnce({
+        ticket: buildTicket({ summary: { status: 'quotation_issued', fulfillmentStatus: 'FROM_STOCK', createdById: 1 } }),
+      });
+      renderTicketDetailPage({ id: 11, employeeId: 11, name: 'ผจก.ขาย', role: 'sales_manager', canManageAllSalesDocuments: true });
+      expect(await screen.findByRole('button', { name: INVOICE_BUTTON })).not.toBeNull();
+    });
+
     it('withholds the download from a non-sales role even on a delivered stock deal', async () => {
       api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [{ id: 901, ticketId: 701, status: 'ISSUED', docNumber: 'GLRI69001' }] });
       api.tickets.get.mockResolvedValueOnce({
