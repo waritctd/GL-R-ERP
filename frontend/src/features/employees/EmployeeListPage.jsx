@@ -8,6 +8,8 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { FilterBar, PageStack } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { PhoneCard, PhonePill, PhoneRow, PhoneSection, PHONE_PAD, PILL_TONE } from '../../components/common/phone.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
 import { statuses } from '../../data/referenceData.js';
@@ -107,55 +109,49 @@ const baseColumns = [
   },
 ];
 
-/** Mobile record card for one employee. Card mode has no column header to click, so sorting would silently
- * become desktop-only; the page carries its own เรียงตาม control in the filter panel rather than dropping the
- * affordance. */
-function EmployeeCard({ employee, onOpen }) {
+const PAGE_SIZE = 12;
+
+/** H02: the phone list. Compact rows that open the record, then ก่อนหน้า / ถัดไป. Sorting is the page's เรียงตาม. */
+function PhoneEmployeeList({ rows, loading, onOpen }) {
+  const [page, setPage] = useState(0);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const at = Math.min(page, pages - 1);
+  const shown = rows.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE);
   return (
-    <>
-      <div className="flex min-w-0 items-start justify-between gap-3">
-        <span className="flex min-w-0 items-center gap-2">
-          <Avatar employee={employee} size="xs" />
-          <strong className="min-w-0 truncate text-sm font-extrabold text-text">
-            {employee.nameTh}
-          </strong>
-        </span>
-        <span className="shrink-0">
-          <StatusBadge tone={employee.statusTone}>{employee.statusTh}</StatusBadge>
-        </span>
-      </div>
-
-      <span className="min-w-0 truncate text-xs text-text-muted">
-        {hasNoNickname(employee) ? (
-          <span className="text-warning">ไม่มีชื่อเล่น</span>
-        ) : employee.nickName}
-        {/* Separator only when there's a position/department to join to it -- unconditional here regressed to a
-         * trailing " · " for anyone missing both (review #pending-approver-info). */}
-        {employee.positionTh || employee.departmentTh
-          ? <>{' · '}{[employee.positionTh, employee.departmentTh].filter(Boolean).join(' · ')}</>
-          : null}
-      </span>
-
-      <span className="flex min-w-0 items-baseline justify-between gap-3">
-        <span className="min-w-0 truncate text-2xs text-text-muted">
-          {[employee.code, formatThaiDate(employee.hireDate)].filter(Boolean).join(' · ')}
-        </span>
-        <span className="shrink-0 text-sm font-extrabold text-text">
-          {formatMoney(employee.salary)}
-        </span>
-      </span>
-
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        className="mt-1 w-full"
-        onClick={() => onOpen(employee)}
-        aria-label={`เปิดข้อมูลพนักงาน ${employee.nameTh}`}
-      >
-        เปิดข้อมูล
-      </Button>
-    </>
+    <PhoneSection title="รายชื่อ" meta={rows.length ? `${at * PAGE_SIZE + 1}-${at * PAGE_SIZE + shown.length} จาก ${rows.length}` : null}>
+      <PhoneCard>
+        {loading ? <p className="m-0 px-4 py-3 text-sm text-text-muted" role="status">กำลังโหลด…</p> : rows.length === 0 ? (
+          <div className={PHONE_PAD}><b>ไม่พบพนักงาน</b><small className="text-sm text-text-muted">ลองปรับคำค้นหาหรือตัวกรอง</small></div>
+        ) : shown.map((employee) => (
+          <PhoneRow
+            key={employee.id}
+            onClick={() => onOpen(employee)}
+            aria-label={`เปิดข้อมูลพนักงาน ${employee.nameTh}`}
+            title={employee.nameTh}
+            lines={[
+              <>
+                {hasNoNickname(employee) ? <span className="text-warning">ไม่มีชื่อเล่น</span> : employee.nickName}
+                {[employee.positionTh, employee.departmentTh].filter(Boolean).map((part) => ` · ${part}`).join('')}
+              </>,
+              [employee.code, employee.hireDate ? `เริ่มงาน ${formatThaiDate(employee.hireDate)}` : null].filter(Boolean).join(' · '),
+            ]}
+            trailing={(
+              <span className="grid flex-none justify-items-end gap-0.5">
+                <PhonePill tone={PILL_TONE[employee.statusTone] ?? 'neutral'}>{employee.statusTh}</PhonePill>
+                <b className="text-phone-md tabular-nums">{formatMoney(employee.salary)}</b>
+              </span>
+            )}
+            chevron
+          />
+        ))}
+      </PhoneCard>
+      {pages > 1 ? (
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="button" variant="secondary" className="min-h-11" disabled={at === 0} onClick={() => setPage(at - 1)}>ก่อนหน้า</Button>
+          <Button type="button" variant="secondary" className="min-h-11" disabled={at >= pages - 1} onClick={() => setPage(at + 1)}>ถัดไป</Button>
+        </div>
+      ) : null}
+    </PhoneSection>
   );
 }
 
@@ -286,20 +282,30 @@ export function EmployeeListPage({ user, employees, onCreateEmployee, loading })
 
   return (
     <PageStack>
-      <PageHeader
-        title="พนักงานทั้งหมด"
-        subtitle="ค้นหา กรอง และดูข้อมูลพนักงาน"
-        actions={canCreate ? (
-          <Button type="button" onClick={() => setCreating(true)}>
-            <Icon name="plus" />
-            เพิ่มพนักงาน
-          </Button>
-        ) : null}
-      />
+      {isMobile ? (
+        <>
+          <PhoneHeader
+            title="พนักงานทั้งหมด"
+            action={canCreate ? <Button type="button" variant="icon" aria-label="เพิ่มพนักงาน" onClick={() => setCreating(true)}><Icon name="plus" size={22} /></Button> : null}
+          />
+          <p className="m-0 px-1 text-md text-text-muted">ค้นหา กรอง และดูข้อมูลพนักงาน · {employees.length} คน</p>
+        </>
+      ) : (
+        <PageHeader
+          title="พนักงานทั้งหมด"
+          subtitle="ค้นหา กรอง และดูข้อมูลพนักงาน"
+          actions={canCreate ? (
+            <Button type="button" onClick={() => setCreating(true)}>
+              <Icon name="plus" />
+              เพิ่มพนักงาน
+            </Button>
+          ) : null}
+        />
+      )}
 
       <FilterBar>
         <div className="flex w-full flex-wrap items-center gap-[10px]">
-          <label className="relative flex-1 min-w-[240px] [&_svg]:absolute [&_svg]:left-3 [&_svg]:top-1/2 [&_svg]:-translate-y-1/2 [&_svg]:text-text-faint [&_input]:pl-10">
+          <label className="relative flex-1 min-w-[240px] mobile:min-w-full [&_svg]:absolute [&_svg]:left-3 [&_svg]:top-1/2 [&_svg]:-translate-y-1/2 [&_svg]:text-text-faint [&_input]:pl-10">
             <Icon name="search" />
             <input
               value={search}
@@ -308,6 +314,11 @@ export function EmployeeListPage({ user, employees, onCreateEmployee, loading })
               aria-label="ค้นหาพนักงาน"
             />
           </label>
+          {isMobile && sortValue === DEFAULT_SORT ? (
+            <Button type="button" variant="secondary" className="mobile:flex-1" onClick={() => setFiltersOpen(true)}>
+              เรียง: {SORT_OPTIONS[0].label}
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant="secondary"
@@ -415,6 +426,7 @@ export function EmployeeListPage({ user, employees, onCreateEmployee, loading })
         ) : null}
       </FilterBar>
 
+      {isMobile ? <PhoneEmployeeList rows={filteredEmployees} loading={loading} onOpen={(employee) => navigate(`/employees/${employee.id}`)} /> : (
       <DataTable
         columns={columns}
         rows={filteredEmployees}
@@ -423,11 +435,11 @@ export function EmployeeListPage({ user, employees, onCreateEmployee, loading })
         searchable={false}
         sort={{ key: sortKey, dir: sortDir }}
         onSortChange={(next) => updateParams({ sort: next ? `${next.key}.${next.dir}` : '' })}
-        mobileCard={(employee) => <EmployeeCard employee={employee} onOpen={() => navigate(`/employees/${employee.id}`)} />}
         pageSize={12}
         loading={loading}
         emptyState={{ icon: 'users', title: 'ไม่พบพนักงาน', description: 'ลองปรับคำค้นหาหรือตัวกรอง' }}
       />
+      )}
 
       {creating ? <EmployeeFormModal employees={employees} onClose={() => setCreating(false)} onSubmit={submitCreate} /> : null}
     </PageStack>
