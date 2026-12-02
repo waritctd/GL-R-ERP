@@ -8,7 +8,6 @@ export const CHAIN_STEP_TITLES = ['ใบเสนอราคา', 'ยืน�
 export const CHAIN_BLOCKED_TEXT = {
   ORDER_NOT_CONFIRMED: 'ยืนยันคำสั่งซื้อก่อน',
   DEPOSIT_NOT_RECEIVED: 'ออกได้หลังฝ่ายบัญชียืนยันรับมัดจำ',
-  GOODS_NOT_READY: 'ออกได้เมื่อสินค้าถึงขั้นรับ/ส่งมอบแล้ว',
   DEAL_NOT_ACTIVE: 'งานพักหรือปิดอยู่ — ทำต่อได้เมื่องานกลับมาดำเนินการ',
 };
 
@@ -79,7 +78,7 @@ export function remainingHint(chain) {
 /**
  * The chain's next step, for BOTH pages: `{ index, waitingOn, viewerCanAct, line }`.
  *   index       0-3 — the card's step the chain is at (null when nothing is left or nothing applies)
- *   waitingOn   'sales' | 'account' | 'goods' | 'deal' | 'customer' | null — who or what the step waits on
+ *   waitingOn   'sales' | 'account' | 'deal' | 'customer' | null — who or what the step waits on
  *   viewerCanAct  the viewer may take this step now (the server's flag AND nothing blocks it)
  *   line        one sentence naming the step and who takes it; null when the chain is complete
  */
@@ -101,9 +100,6 @@ export function chainNextStep(chain) {
     case 'WAITING':
       return step(3, 'account', false, 'ขั้นถัดไป: ฝ่ายบัญชียืนยันรับมัดจำที่หน้าการเงิน');
     case 'TO_CREATE':
-      if (remaining.blockedReason === 'GOODS_NOT_READY') {
-        return step(3, 'goods', false, 'ขั้นถัดไป: รอสินค้าถึงขั้นรับ/ส่งมอบ แล้วออกใบแจ้งหนี้ส่วนที่เหลือ');
-      }
       if (remaining.blockedReason) return step(3, 'deal', false, `ขั้นถัดไป: ${blockedText(remaining.blockedReason)}`);
       return step(3, 'sales', Boolean(viewer.mayWriteRemainingInvoice),
         'ขั้นถัดไป: ฝ่ายขายเจ้าของงานออกใบแจ้งหนี้ส่วนที่เหลือ');

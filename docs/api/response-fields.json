@@ -1589,7 +1589,6 @@
     "Remaining.docNumber",
     "Remaining.draftExists",
     "Remaining.invoiceId",
-    "Remaining.soldFromStock",
     "RemainingInvoiceDoc.docDate",
     "RemainingInvoiceDoc.docNumber",
     "RemainingInvoiceDoc.downloadPath",

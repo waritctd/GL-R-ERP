@@ -296,15 +296,13 @@ describe('DealPaymentSection — step 2 ใบแจ้งหนี้ส่ว�
 
 describe('DealPaymentSection — fix round 1: never a button the server refuses', () => {
   // Surviving mutation F17: the create button follows the server's canCreate, not merely the TO_CREATE state.
-  it('deposit received but the goods are not in: no สร้างใบแจ้งหนี้ส่วนที่เหลือ even for the manager, and the reason', async () => {
+  it('import job: deposit received, goods not in yet: สร้างใบแจ้งหนี้ส่วนที่เหลือ is offered (12-02)', async () => {
     renderSection({
       summary: summaryOf({ paymentStatus: 'DEPOSIT_PAID', status: 'quotation_issued', fulfillmentStatus: null }),
       depositNotices: [issuedNotice], canManageRemainingInvoice: true,
     });
     await settled();
-    expect(remaining().getByText('ยังไม่ออก')).toBeTruthy();
-    expect(remaining().queryByRole('button', { name: 'สร้างใบแจ้งหนี้ส่วนที่เหลือ' })).toBeNull();
-    expect(remaining().getByText('ออกได้เมื่อสินค้าถึงขั้นรับ/ส่งมอบแล้ว')).toBeTruthy();
+    expect(remaining().getByRole('button', { name: 'สร้างใบแจ้งหนี้ส่วนที่เหลือ' })).toBeTruthy();
   });
 });
 

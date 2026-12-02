@@ -62,7 +62,7 @@ function WeekTrips({ trips, today, week, readOnly, phone, onOpen, onCreate }) {
               <small className="block text-sm text-text-muted">{sub.filter(Boolean).join(' · ')}</small>
               {phone ? null : <span className="mt-1.5 inline-flex min-h-9 items-center rounded-md border border-solid border-border-input px-3 text-sm font-bold">{t.status === 'DONE' ? 'ดูรอบส่ง' : 'เปิดรอบส่ง'}</span>}
             </span>
-            {phone || label === 'พรุ่งนี้' ? <PhonePill tone={DAY_PILL[label] ?? 'neutral'}>{label}</PhonePill> : null}
+            {phone ? <PhonePill tone={DAY_PILL[label] ?? 'neutral'}>{label}</PhonePill> : null}
             {phone ? <Icon name="chevronRight" size={16} className="mt-1 flex-none text-text-muted" /> : null}
           </button>
         );
@@ -129,7 +129,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
   const nextTrip = trips.filter((t) => t.status !== 'DONE' && t.deliveryDate >= today).sort((x, y) => x.deliveryDate.localeCompare(y.deliveryDate))[0];
   const delayedCount = waiting.filter((r) => r.delayed).length;
   const oldest = (list, key) => list.map((r) => r[key]).filter(Boolean).sort()[0];
-  const onPage = phone && !embedded && openTrip; // WH4: one trip fills the phone, in place of the home
+  const onPage = phone && !embedded && openTrip && !form; // WH4: one trip fills the phone, in place of the home
 
   const checkSection = (
     <Section title={`ขอออกใบกำกับแล้ว · ${checkWho}`} hint={`${toCheck.length} รายการ`} testId="to-check">

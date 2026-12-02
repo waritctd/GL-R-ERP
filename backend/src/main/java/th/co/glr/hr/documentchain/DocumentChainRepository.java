@@ -30,22 +30,6 @@ public class DocumentChainRepository {
             (rs, n) -> rs.getTimestamp("created_at").toInstant()).stream().findFirst();
     }
 
-    /**
-     * Request #79: the deal is sold from stock when the answered quotation(s) ({@link TicketRepository#ANSWERED_QUOTATION_SQL})
-     * hold at least one goods line (TILE / PLAIN; a NULL line_type is TILE; ADJUSTMENT lines are ignored) and every goods
-     * line is marked IN_THAILAND. IN_TRANSIT does not count.
-     */
-    public boolean soldFromStock(long ticketId) {
-        Boolean v = jdbc.queryForObject("""
-            SELECT COUNT(*) > 0 AND COUNT(*) = COUNT(*) FILTER (WHERE qi.stock_source = 'IN_THAILAND')
-              FROM sales.quotation q
-              JOIN sales.quotation_item qi ON qi.quotation_id = q.quotation_id
-             WHERE q.ticket_id = :ticketId AND COALESCE(qi.line_type, 'TILE') <> 'ADJUSTMENT'
-               AND\s""" + TicketRepository.ANSWERED_QUOTATION_SQL,
-            new MapSqlParameterSource("ticketId", ticketId), Boolean.class);
-        return Boolean.TRUE.equals(v);
-    }
-
     /** One list row's chain facts. */
     public record ListFacts(DocumentChainRules.Facts facts, boolean promoted, Long confirmedQuotationId) {}
 
@@ -78,7 +62,7 @@ public class DocumentChainRepository {
         Map<Long, ListFacts> out = new HashMap<>();
         jdbc.query("""
             SELECT q.quotation_id,
-                   t.status, t.lifecycle, t.deposit_policy, t.payment_status, t.fulfillment_status,
+                   t.status, t.lifecycle, t.deposit_policy, t.payment_status,
                    pe.event_id IS NOT NULL AS promoted, pe.related_document_id AS confirmed_quotation_id,
                    EXISTS (SELECT 1 FROM sales.deposit_notice d
                             WHERE d.ticket_id = t.ticket_id AND d.status = 'DRAFT') AS notice_draft,
@@ -100,9 +84,9 @@ public class DocumentChainRepository {
             """ + scopeClause, params, rs -> {
             out.put(rs.getLong("quotation_id"), new ListFacts(
                 new DocumentChainRules.Facts(rs.getString("status"), rs.getString("lifecycle"),
-                    rs.getString("deposit_policy"), rs.getString("payment_status"), rs.getString("fulfillment_status"),
+                    rs.getString("deposit_policy"), rs.getString("payment_status"),
                     rs.getBoolean("notice_draft"), rs.getBoolean("notice_issued"),
-                    rs.getBoolean("invoice_draft"), rs.getBoolean("invoice_issued"), false),
+                    rs.getBoolean("invoice_draft"), rs.getBoolean("invoice_issued")),
                 rs.getBoolean("promoted"), (Long) rs.getObject("confirmed_quotation_id", Long.class)));
         });
         return out;

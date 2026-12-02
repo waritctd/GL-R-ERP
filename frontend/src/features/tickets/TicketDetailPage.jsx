@@ -966,7 +966,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // The items table's price columns (showProposed / showApproved / showCalcBreakdown) are decided in DealItemsPanel.
 
   const ps = summary.paymentStatus;
-  const fs = summary.fulfillmentStatus;
   // A sales-role reader (read-all grant) who does not own the deal gets no sales-side control.
   const isSales   = ROLE_PERMISSIONS.canCreateTickets.includes(role) && !(reader && !isOwner);
   // Recording ANY payment (confirmFinalPayment/recordPayment alike) is account ONLY, no CEO
@@ -1035,7 +1034,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     // Dual-track (ข้อ 13)
     confirmCustomer:    hasAction('CONFIRM_CUSTOMER') && st === 'quotation_issued' && ps == null && isSales, // not at CUSTOMER_CONFIRMED: a re-confirm moves nothing and would hide สร้างใบแจ้งยอดเงินรับมัดจำ (2026-10-28)
     confirmFinalPayment:hasAction('FINAL_PAYMENT') && st === 'quotation_issued' && isMoneyRecorder,
-    downloadRemainingInvoice: isRemainingInvoiceReady({ status: st, fulfillmentStatus: fs }, documentChain) && isSales,
+    downloadRemainingInvoice: isRemainingInvoiceReady({ status: st }, documentChain) && isSales,
   };
 
   // No tab is per-instance gated: `tabItems`/`activeTab` are role-level only and used directly. The attachments

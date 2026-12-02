@@ -281,7 +281,7 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
                 </>
               ) : bad(commissionsQuery, 'cf')}
               {report && followRows.length ? <>{groupHead('ควรช่วยติดตาม', `${followCount} รายการ`)}{followRows.map(actionRow)}</> : null}
-              {actionCount === 0 && !failed(quotationsQuery) && !failed(commissionsQuery) ? <p className="m-0 px-4 py-3 text-sm font-bold text-text-muted">ไม่มีรายการที่รอคุณดำเนินการ</p> : null}
+              {quotations && pendingCommissions && actionCount === 0 ? <p className="m-0 px-4 py-3 text-sm font-bold text-text-muted">ไม่มีรายการที่รอคุณดำเนินการ</p> : null}
             </PhoneCard>
           </PhoneSection>
           <PhoneSection title="นัดหมายของทีมวันนี้" meta={`เข้าพบแล้ว ${visitsDone} จาก ${visits.length}`}>
