@@ -3,14 +3,17 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
-import { Button } from '../../components/common/Button.jsx';
+import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
-import { PHONE_BTN, PHONE_PAD, PhoneCallout, PhoneCard, PhoneKv } from '../../components/common/phone.jsx';
+import { PHONE_BTN, PHONE_PAD, PhoneCallout, PhoneCard, PhoneKv, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
+import { Link } from 'react-router-dom';
+import { cn } from '../../utils/cn.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { importStepMeta } from '../importProgress/importSteps.js';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { formatThaiDate } from '../../utils/format.js';
+import { addDaysIso, bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 import { FactoryProgressBar } from '../importProgress/FactoryProgressBar.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 
@@ -64,6 +67,12 @@ export function ImportRequestFactoryCard({
   dealNoun = 'งาน', showReadOnlyChip = false,
   // { received, ordered, unit } while only part of the IR is in the warehouse (from the deal's incoming data); else null.
   arrival = null,
+  // "<customer> · <deal code>": the line under M68's question and on M67's header.
+  dealLabel = null,
+  // M67: the phone's own draft page (IrDraftPage) instead of the card. Same mutations and dialogs.
+  page = false,
+  // Where the draft's own page is, for a host that has one (the deal tab).
+  pageLink = null,
 }) {
   const queryClient = useQueryClient();
   const phone = useIsMobile();
@@ -334,125 +343,8 @@ export function ImportRequestFactoryCard({
     </Button>
   ) : null;
 
-  // The card is the ONE per-factory unit on both surfaces (the deal tab and import's own page), so its frame,
-  // header and rhythm are defined here only: 16px padding (12px on a phone), 12px between blocks, hairline rules
-  // between the supporting blocks so the tracker (header + bar) leads.
-  return (
-    <div className="flex min-w-0 flex-col gap-3 rounded-md border border-border-strong bg-surface p-4 mobile:p-3" data-testid={`ir-factory-card-${row.id}`}>
-      {isIssued ? (
-        <FactoryProgressBar
-          bare
-          titleExtra={docMeta}
-          row={{
-            id: row.id, factoryName: row.factoryName, importStep: row.importStep, importStepAt: row.importStepAt,
-            expectedArrivalFrom: row.expectedArrivalFrom, expectedArrivalTo: row.expectedArrivalTo,
-            leadTimeMinDays: row.leadTimeMinDays, leadTimeMaxDays: row.leadTimeMaxDays,
-          }}
-          editable={false}
-          arrival={arrival}
-        />
-      ) : (
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-          <strong className="min-w-0 text-md font-extrabold text-text [overflow-wrap:anywhere]">{row.factoryName}</strong>
-          {docMeta}
-        </div>
-      )}
-
-      {isIssued ? (
-        <p className="m-0 text-xs text-text-muted" data-testid={`ir-step-readonly-${row.id}`}>
-          ฝ่ายนำเข้าเลื่อนขั้นตอนนี้ที่หน้า การขนส่ง เท่านั้น หน้านี้แสดงผลให้เห็นตรงกัน
-        </p>
-      ) : null}
-
-      {/* QA BUG-21: a DRAFT has no import step, so the tracker's slot says why instead of sitting
-          empty. The wording is the same for every viewer and names no one to wait for: issuing can
-          still be gated on the deposit, and the deal may be advancing on the deal-level chain.
-          ออกเลข sits here rather than in the collapsed details because it is the one action that
-          moves a draft forward. */}
-      {isDraft ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-subtle pt-3">
-          <p className="m-0 min-w-0 flex-1 basis-64 text-xs text-text-muted" data-testid={`ir-draft-hint-${row.id}`}>
-            {isRevisionDraft ? REVISION_DRAFT_HINT : firstDraftHint(dealNoun)}
-          </p>
-          {canFullWrite ? (
-            <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" disabled={issueMutation.isPending}
-              onClick={() => setIssueConfirmOpen(true)} data-testid={`ir-issue-${row.id}`}>
-              ออกเลข
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* Primary visible content for an ISSUED row (Yang-style compact card): the progress bar
-          with its → next-step advance, plus the order-email action on its own row right below it.
-          Every document-heavy control (PDF downloads, ลบร่าง/ออกฉบับแก้ไข, the lead-time editor,
-          the CEO footer) lives in the collapsed-by-default details block further down. */}
-      {isIssued && showOrderEmail ? (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-border-subtle pt-3 text-xs">
-          <strong className="text-text-secondary">อีเมลสั่งซื้อ:</strong>
-          {row.emailSentAt ? (
-            <StatusBadge tone="success">ส่งแล้ว {formatThaiDate(row.emailSentAt)}{row.emailSentByName ? ` · ${row.emailSentByName}` : ''}</StatusBadge>
-          ) : (
-            <StatusBadge tone="info">ยังไม่ได้ส่ง</StatusBadge>
-          )}
-          {canEmailWrite ? (
-            <Button type="button" size="sm" variant="secondary" className="ml-auto whitespace-nowrap mobile:ml-0"
-              onClick={() => { setEmailDraft({ emailTo: row.emailTo ?? '', emailSubject: row.emailSubject ?? '', emailBody: row.emailBody ?? '' }); setEmailOpen(true); }}
-              data-testid={`ir-email-open-${row.id}`}>
-              อีเมลสั่งซื้อ
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* Per-factory ใบขอซื้อ download, surfaced on the import page (showInlineDownload) so import can grab each
-       * factory's F-SM-001 without opening the details expander. Same download as the details block (internal copy —
-       * import's working reference); both copies stay there. */}
-      {showInlineDownload && isIssued ? (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-border-subtle pt-3 text-xs">
-          <strong className="text-text-secondary">ใบขอซื้อ (F-SM-001):</strong>
-          <Button type="button" size="sm" variant="secondary" className="ml-auto whitespace-nowrap mobile:ml-0"
-            disabled={downloadMutation.isPending}
-            onClick={() => downloadMutation.mutate(undefined)} data-testid={`ir-download-inline-${row.id}`}>
-            ดาวน์โหลด PDF
-          </Button>
-        </div>
-      ) : null}
-
-      {isDraft && canFullWrite ? (
-        <label className="flex flex-col gap-1 text-xs font-bold text-text-secondary">
-          กำหนดวันที่ต้องการของ (ฉบับนี้)
-          <input type="text" value={requiredByDraft}
-            onChange={(e) => setRequiredByDraft(e.target.value)}
-            onBlur={() => { if (requiredByDraft !== (row.requiredByNote ?? '')) updateBodyMutation.mutate({ requiredByNote: requiredByDraft }); }}
-            placeholder="เช่น Within 21/5/26"
-            data-testid={`ir-required-by-${row.id}`} />
-        </label>
-      ) : row.requiredByNote ? (
-        <p className="m-0 text-2xs text-text-muted">กำหนดวันที่ต้องการของ: {row.requiredByNote}</p>
-      ) : null}
-
-      <div className="flex flex-col gap-1 border-t border-border-subtle pt-3 text-2xs text-text-muted">
-        {row.items.map((it) => (
-          <div key={it.id} className="flex flex-wrap items-baseline gap-x-2">
-            <strong className="text-text">{it.code}</strong>
-            {it.size ? <span>{it.size}</span> : null}
-            <span>{Number(it.qty).toLocaleString('en-US')} {it.unit ?? ''}</span>
-            {it.note ? <span>· {it.note}</span> : null}
-            {isIssued && it.ticketItemId == null ? (
-              <span className="flex flex-wrap items-center gap-2 text-warning-dark" data-testid={`ir-unlinked-${it.id}`}>
-                ยังไม่อยู่ในรายการของงาน
-                {canSetLeadTime
-                  ? <Button type="button" size="sm" variant="secondary" onClick={() => setLinking(it)} data-testid={`ir-link-${it.id}`}>ผูกกับรายการของงาน</Button>
-                  : <span>· ติดต่อฝ่ายนำเข้าหรือผู้ดูแลระบบ</span>}
-              </span>
-            ) : null}
-          </div>
-        ))}
-      </div>
-
-      {documentDetails}
-
+  const dialogs = (
+    <>
       {linking ? <LinkIrLineSheet ticketId={ticketId} line={linking} showToast={showToast} onClose={() => setLinking(null)} onLinked={invalidate} /> : null}
 
       {leadOpen && phone ? (
@@ -489,9 +381,12 @@ export function ImportRequestFactoryCard({
                   data-testid={`ir-lead-max-${row.id}`} />
               </label>
             </div>
-            {row.expectedArrivalFrom && row.expectedArrivalTo ? (
+            {row.firstIssuedDate || (row.expectedArrivalFrom && row.expectedArrivalTo) ? (
               <PhoneCard className={PHONE_PAD}>
-                <PhoneKv label="คาดว่าถึง">{formatThaiDate(row.expectedArrivalFrom)} – {formatThaiDate(row.expectedArrivalTo)}</PhoneKv>
+                {row.firstIssuedDate ? <PhoneKv label="ออกเลขเมื่อ">{formatThaiDate(row.firstIssuedDate)}</PhoneKv> : null}
+                {row.expectedArrivalFrom && row.expectedArrivalTo ? (
+                  <PhoneKv label="คาดว่าถึง">{formatThaiDate(row.expectedArrivalFrom)} – {formatThaiDate(row.expectedArrivalTo)}</PhoneKv>
+                ) : null}
               </PhoneCard>
             ) : null}
             <p className="m-0 text-md text-text-muted">ระบุทั้งค่าต่ำสุดและสูงสุด (1–365 วัน) ต่ำสุดต้องไม่เกินสูงสุด</p>
@@ -602,7 +497,10 @@ export function ImportRequestFactoryCard({
         title="ยืนยันการออกเลขใบขอซื้อ"
         message={phone ? (
           <div className="grid gap-4">
-            <p className="m-0 text-xl font-bold leading-[1.3]">ออกเลขใบขอซื้อของโรงงาน {row.factoryName}?</p>
+            <div>
+              <p className="m-0 text-xl font-bold leading-[1.3]">ออกเลขใบขอซื้อของโรงงาน {row.factoryName}?</p>
+              {dealLabel ? <p className="m-0 mt-1 text-md text-text-muted">{dealLabel}</p> : null}
+            </div>
             <PhoneCallout tone="warn" icon="triangleAlert">การออกเลขย้อนกลับไม่ได้ หลังออกเลขจะติดตามขั้นตอนนำเข้าได้ที่หน้า การขนส่ง</PhoneCallout>
           </div>
         ) : `ออกเลขใบขอซื้อของโรงงาน ${row.factoryName}? การออกเลขย้อนกลับไม่ได้`}
@@ -622,6 +520,220 @@ export function ImportRequestFactoryCard({
         onConfirm={() => deleteMutation.mutate()}
         onCancel={() => setDeleteConfirmOpen(false)}
       />
+    </>
+  );
+
+  if (page) {
+    // Before issue no arrival is stored: show what today's issue would give.
+    const min = Number(leadTimeDraft.min);
+    const max = Number(leadTimeDraft.max);
+    const arrives = (days) => formatThaiDate(addDaysIso(bangkokTodayIso(), days));
+    const footerText = [row.checkedByName ? `ตรวจสอบโดย ${row.checkedByName}` : 'ยังไม่ตรวจสอบ', row.approvedByName ? `อนุมัติโดย ${row.approvedByName}` : 'ยังไม่อนุมัติ'].join(' · ');
+    const field = 'min-h-12 w-full text-base font-normal';
+    return (
+      <div className="flex flex-col gap-4" data-testid={`ir-draft-page-${row.id}`}>
+        <div>
+          <p className="m-0 text-2xl font-bold leading-[1.3]">{row.factoryName}</p>
+          <p className="m-0 mt-1 flex flex-wrap items-center gap-2 text-sm text-text-muted">{docMeta}{dealLabel ? <span>{dealLabel}</span> : null}</p>
+        </div>
+        <div data-testid={`ir-draft-hint-${row.id}`}>
+          <PhoneCallout tone="info" icon="info">{isRevisionDraft ? REVISION_DRAFT_HINT : firstDraftHint(dealNoun)}</PhoneCallout>
+        </div>
+        <PhoneSection title="สินค้าของโรงงานนี้" meta={`${row.items.length} รายการ`}>
+          <PhoneCard>
+            {row.items.map((it) => (
+              <PhoneRow key={it.id} title={[it.code, it.size].filter(Boolean).join(' ')} lines={[it.note].filter(Boolean)}
+                trailing={<b className="tabular-nums">{Number(it.qty).toLocaleString('en-US')} {it.unit ?? ''}</b>} />
+            ))}
+          </PhoneCard>
+        </PhoneSection>
+        <PhoneSection title="เนื้อหาใบขอซื้อ">
+          <PhoneCard className={`${PHONE_PAD} flex flex-col gap-3`}>
+            {canFullWrite ? (
+              <>
+                <label className="flex flex-col gap-1.5 text-md font-bold text-text-secondary">
+                  กำหนดวันที่ต้องการของ (ฉบับนี้)
+                  <input type="text" className={field} value={requiredByDraft} placeholder="เช่น Within 21/5/26" data-testid={`ir-required-by-${row.id}`}
+                    onChange={(e) => setRequiredByDraft(e.target.value)}
+                    onBlur={() => { if (requiredByDraft !== (row.requiredByNote ?? '')) updateBodyMutation.mutate({ requiredByNote: requiredByDraft }); }} />
+                </label>
+                <div className="flex gap-3">
+                  <label className="flex flex-1 flex-col gap-1.5 text-md font-bold text-text-secondary">
+                    ระยะเวลานำเข้า ต่ำสุด (วัน)
+                    <input type="number" min="1" max="365" inputMode="numeric" className={field} value={leadTimeDraft.min} data-testid={`ir-lead-min-${row.id}`}
+                      onChange={(e) => setLeadTimeDraft((d) => ({ ...d, min: e.target.value }))} />
+                  </label>
+                  <label className="flex flex-1 flex-col justify-end gap-1.5 text-md font-bold text-text-secondary">
+                    สูงสุด (วัน)
+                    <input type="number" min="1" max="365" inputMode="numeric" className={field} value={leadTimeDraft.max} data-testid={`ir-lead-max-${row.id}`}
+                      onChange={(e) => setLeadTimeDraft((d) => ({ ...d, max: e.target.value }))} />
+                  </label>
+                </div>
+                {min > 0 && max >= min && max <= 365 ? <p className="m-0 text-sm text-text-muted">คาดว่าถึง {arrives(min)} – {arrives(max)} (นับจากวันออกเลข)</p> : null}
+                <Button type="button" variant="secondary" className="min-h-12 w-full" disabled={setLeadTimeMutation.isPending} onClick={saveLeadTime} data-testid={`ir-lead-save-${row.id}`}>
+                  บันทึกระยะเวลา
+                </Button>
+              </>
+            ) : (
+              <>
+                <PhoneKv label="กำหนดวันที่ต้องการของ">{row.requiredByNote || '—'}</PhoneKv>
+                <PhoneKv label="ระยะเวลานำเข้า">{row.leadTimeMinDays != null ? `${row.leadTimeMinDays}–${row.leadTimeMaxDays} วัน` : 'ยังไม่ระบุ'}</PhoneKv>
+              </>
+            )}
+          </PhoneCard>
+        </PhoneSection>
+        <PhoneSection title="รายละเอียดใบขอซื้อ" meta="เอกสาร / PDF">
+          <PhoneCard>
+            <PhoneRow title="PDF (ภายใน)" chevron onClick={() => downloadMutation.mutate(undefined)} data-testid={`ir-download-internal-${row.id}`} />
+            <PhoneRow title="PDF (ให้โรงงาน)" chevron onClick={() => downloadMutation.mutate('factory')} data-testid={`ir-download-factory-${row.id}`} />
+            <PhoneRow title="ท้ายฟอร์ม (CEO)" lines={[footerText]}
+              trailing={canFooterWrite ? (
+                <Button type="button" variant="text" className="min-h-11" onClick={() => { setFooterDraft(footerDraftOf(row)); setFooterOpen(true); }} data-testid={`ir-footer-open-${row.id}`}>แก้ไข</Button>
+              ) : null} />
+          </PhoneCard>
+        </PhoneSection>
+        {canFullWrite ? (
+          <Button type="button" variant="text" className="min-h-11 self-start text-danger" disabled={deleteMutation.isPending} onClick={() => setDeleteConfirmOpen(true)} data-testid={`ir-delete-${row.id}`}>
+            ลบร่างใบขอซื้อนี้
+          </Button>
+        ) : null}
+        {canFullWrite ? (
+          <PhoneActionBar>
+            <Button type="button" variant="primary" disabled={issueMutation.isPending} onClick={() => setIssueConfirmOpen(true)} data-testid={`ir-issue-${row.id}`}>
+              ออกเลขใบขอซื้อ
+            </Button>
+            <p className="m-0 text-center text-sm text-text-muted">ออกเลขแล้วย้อนกลับไม่ได้</p>
+          </PhoneActionBar>
+        ) : null}
+        {dialogs}
+      </div>
+    );
+  }
+
+  // The card is the ONE per-factory unit on both surfaces (the deal tab and import's own page), so its frame,
+  // header and rhythm are defined here only: 16px padding (12px on a phone), 12px between blocks, hairline rules
+  // between the supporting blocks so the tracker (header + bar) leads.
+  return (
+    <div className="flex min-w-0 flex-col gap-3 rounded-md border border-border-strong bg-surface p-4 mobile:p-3" data-testid={`ir-factory-card-${row.id}`}>
+      {isIssued ? (
+        <FactoryProgressBar
+          bare
+          titleExtra={docMeta}
+          row={{
+            id: row.id, factoryName: row.factoryName, importStep: row.importStep, importStepAt: row.importStepAt,
+            expectedArrivalFrom: row.expectedArrivalFrom, expectedArrivalTo: row.expectedArrivalTo,
+            leadTimeMinDays: row.leadTimeMinDays, leadTimeMaxDays: row.leadTimeMaxDays,
+          }}
+          editable={false}
+          arrival={arrival}
+        />
+      ) : (
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+          <strong className="min-w-0 text-md font-extrabold text-text [overflow-wrap:anywhere]">{row.factoryName}</strong>
+          {docMeta}
+        </div>
+      )}
+
+      {isIssued ? (
+        <p className="m-0 text-xs text-text-muted" data-testid={`ir-step-readonly-${row.id}`}>
+          ฝ่ายนำเข้าเลื่อนขั้นตอนนี้ที่หน้า การขนส่ง เท่านั้น หน้านี้แสดงผลให้เห็นตรงกัน
+        </p>
+      ) : null}
+
+      {/* QA BUG-21: a DRAFT has no import step, so the tracker's slot says why instead of sitting
+          empty. The wording is the same for every viewer and names no one to wait for: issuing can
+          still be gated on the deposit, and the deal may be advancing on the deal-level chain.
+          ออกเลข sits here rather than in the collapsed details because it is the one action that
+          moves a draft forward. */}
+      {isDraft ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-subtle pt-3">
+          <p className="m-0 min-w-0 flex-1 basis-64 text-xs text-text-muted" data-testid={`ir-draft-hint-${row.id}`}>
+            {isRevisionDraft ? REVISION_DRAFT_HINT : firstDraftHint(dealNoun)}
+          </p>
+          {canFullWrite ? (
+            <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" disabled={issueMutation.isPending}
+              onClick={() => setIssueConfirmOpen(true)} data-testid={`ir-issue-${row.id}`}>
+              ออกเลข
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Primary visible content for an ISSUED row (Yang-style compact card): the progress bar
+          with its → next-step advance, plus the order-email action on its own row right below it.
+          Every document-heavy control (PDF downloads, ลบร่าง/ออกฉบับแก้ไข, the lead-time editor,
+          the CEO footer) lives in the collapsed-by-default details block further down. */}
+      {isIssued && showOrderEmail ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-border-subtle pt-3 text-xs">
+          <strong className="text-text-secondary">อีเมลสั่งซื้อ:</strong>
+          {row.emailSentAt ? (
+            <StatusBadge tone="success">ส่งแล้ว {formatThaiDate(row.emailSentAt)}{row.emailSentByName ? ` · ${row.emailSentByName}` : ''}</StatusBadge>
+          ) : (
+            <StatusBadge tone="info">ยังไม่ได้ส่ง</StatusBadge>
+          )}
+          {canEmailWrite ? (
+            <Button type="button" size="sm" variant="secondary" className="ml-auto whitespace-nowrap mobile:ml-0"
+              onClick={() => { setEmailDraft({ emailTo: row.emailTo ?? '', emailSubject: row.emailSubject ?? '', emailBody: row.emailBody ?? '' }); setEmailOpen(true); }}
+              data-testid={`ir-email-open-${row.id}`}>
+              อีเมลสั่งซื้อ
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Per-factory ใบขอซื้อ download, surfaced on the import page (showInlineDownload) so import can grab each
+       * factory's F-SM-001 without opening the details expander. Same download as the details block (internal copy —
+       * import's working reference); both copies stay there. */}
+      {showInlineDownload && isIssued ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-border-subtle pt-3 text-xs">
+          <strong className="text-text-secondary">ใบขอซื้อ (F-SM-001):</strong>
+          <Button type="button" size="sm" variant="secondary" className="ml-auto whitespace-nowrap mobile:ml-0"
+            disabled={downloadMutation.isPending}
+            onClick={() => downloadMutation.mutate(undefined)} data-testid={`ir-download-inline-${row.id}`}>
+            ดาวน์โหลด PDF
+          </Button>
+        </div>
+      ) : null}
+
+      {isDraft && phone && pageLink ? (
+        <Link to={pageLink} className={cn(buttonVariants({ variant: 'secondary' }), 'w-full no-underline')} data-testid={`ir-open-page-${row.id}`}>เปิดร่างใบขอซื้อ</Link>
+      ) : null}
+
+      {isDraft && canFullWrite ? (
+        <label className="flex flex-col gap-1 text-xs font-bold text-text-secondary">
+          กำหนดวันที่ต้องการของ (ฉบับนี้)
+          <input type="text" value={requiredByDraft}
+            onChange={(e) => setRequiredByDraft(e.target.value)}
+            onBlur={() => { if (requiredByDraft !== (row.requiredByNote ?? '')) updateBodyMutation.mutate({ requiredByNote: requiredByDraft }); }}
+            placeholder="เช่น Within 21/5/26"
+            data-testid={`ir-required-by-${row.id}`} />
+        </label>
+      ) : row.requiredByNote ? (
+        <p className="m-0 text-2xs text-text-muted">กำหนดวันที่ต้องการของ: {row.requiredByNote}</p>
+      ) : null}
+
+      <div className="flex flex-col gap-1 border-t border-border-subtle pt-3 text-2xs text-text-muted">
+        {row.items.map((it) => (
+          <div key={it.id} className="flex flex-wrap items-baseline gap-x-2">
+            <strong className="text-text">{it.code}</strong>
+            {it.size ? <span>{it.size}</span> : null}
+            <span>{Number(it.qty).toLocaleString('en-US')} {it.unit ?? ''}</span>
+            {it.note ? <span>· {it.note}</span> : null}
+            {isIssued && it.ticketItemId == null ? (
+              <span className="flex flex-wrap items-center gap-2 text-warning-dark" data-testid={`ir-unlinked-${it.id}`}>
+                ยังไม่อยู่ในรายการของงาน
+                {canSetLeadTime
+                  ? <Button type="button" size="sm" variant="secondary" onClick={() => setLinking(it)} data-testid={`ir-link-${it.id}`}>ผูกกับรายการของงาน</Button>
+                  : <span>· ติดต่อฝ่ายนำเข้าหรือผู้ดูแลระบบ</span>}
+              </span>
+            ) : null}
+          </div>
+        ))}
+      </div>
+
+      {documentDetails}
+
+      {dialogs}
     </div>
   );
 }

@@ -30,6 +30,8 @@ const NotificationsPage = lazy(() => import('./features/notifications/Notificati
 const PhoneMenuPage = lazy(() => import('./components/layout/PhoneMenuPage.jsx').then(toDefault('PhoneMenuPage')));
 const WarehouseHome = lazy(() => import('./features/warehouse/WarehouseHome.jsx').then(toDefault('WarehouseHome')));
 const EmployeeDashboard = lazy(() => import('./features/dashboard/EmployeeDashboard.jsx').then(toDefault('EmployeeDashboard')));
+const InvoiceQueue = lazy(() => import('./features/tickets/delivery/InvoiceQueue.jsx').then(toDefault('InvoiceQueue')));
+const IrDraftPage = lazy(() => import('./features/tickets/IrDraftPage.jsx').then(toDefault('IrDraftPage')));
 const SalesOverview = lazy(() => import('./features/dashboard/SalesOverview.jsx').then(toDefault('SalesOverview')));
 // CEO's exec-cockpit landing (docs/role-scoped-views.md).
 const CeoOverview = lazy(() => import('./features/dashboard/CeoOverview.jsx').then(toDefault('CeoOverview')));
@@ -305,7 +307,13 @@ export function App() {
               // Role-scoped views: each role's landing branches off `/` to its own Overview instead of the generic
               // EmployeeDashboard — this generalizes into a role -> Overview map as more roles ship their own (see
               // docs/role-scoped-views.md).
-              user.canPlanDeliveries && SALES_ENABLED ? (
+              <>
+              {/* IV1/IV3: the invoice issuer's queue on every home (DeliveryRequestService#requireIssuer: any role but
+                  import with the grant). The sales home mounts its own. */}
+              {user.canIssueTaxInvoice && user.role !== 'import' && SALES_ENABLED && !(user.role === 'sales' && !user.canPlanDeliveries) ? (
+                <div className="mb-[18px] mobile:mb-4"><InvoiceQueue /></div>
+              ) : null}
+              {user.canPlanDeliveries && SALES_ENABLED ? (
                 <WarehouseHome />
               ) : selfServiceLocked ? (
                 user.employeeId ? (
@@ -372,7 +380,8 @@ export function App() {
                   taxAllowanceSummary={taxAllowanceSummary}
                   showToast={showToast}
                 />
-              )
+              )}
+              </>
             )}
           />
           {/* The phone tab bar's แจ้งเตือน and เมนู (components/layout/PhoneShell.jsx): open to everyone, like `/`. */}
@@ -505,6 +514,10 @@ export function App() {
                 <Route
                   path="/tickets/:id"
                   element={<TicketDetailRoute user={user} showToast={showToast} />}
+                />
+                <Route
+                  path="/tickets/:ticketId/import-requests/:irId"
+                  element={<AccountFinanceRedirect user={user}><IrDraftPage user={user} showToast={showToast} /></AccountFinanceRedirect>}
                 />
                 <Route
                   path="/tickets/:ticketId/deposit"

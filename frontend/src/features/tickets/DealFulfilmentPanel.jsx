@@ -1019,6 +1019,8 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
                     canSetLeadTime={canAdvanceStoredIr}
                     canEmailWrite={canEmailWriteStoredIr}
                     showOrderEmail={role !== 'sales'}
+                    dealLabel={[summary?.customerName, summary?.code].filter(Boolean).join(' · ')}
+                    pageLink={`/tickets/${ticketId}/import-requests/${row.id}`}
                     showToast={showToast}
                     dealNoun="งาน"
                     showReadOnlyChip
@@ -1314,7 +1316,8 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
 
       <ConfirmDialog
         open={confirmingCreate}
-        title="ยืนยันการออกใบขอซื้อ (IR)"
+        title="สร้างใบขอซื้อ (IR)"
+        cancelLabel="กลับ"
         message={createConfirmMessage}
         confirmLabel="ออกใบขอซื้อ"
         busy={createDraftsMutation.isPending}
