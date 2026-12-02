@@ -446,7 +446,7 @@ function FactoryCard({ card, position, confirmInBar }) {
   const id = card.quoteId;
   const isMobile = useIsMobile();
   const [unfolded, setUnfolded] = useState(false);
-  const folded = isMobile && card.isConfirmed && !card.footer?.canConfirm && !unfolded;
+  const folded = isMobile && card.isConfirmed && !card.footer?.canConfirm && !card.leadBlock?.pending && !unfolded;
   const heading = isMobile ? <PhoneSection title={`โรงงาน ${position}`} meta={`${card.rows.length} รายการ`} className="mb-2" /> : null;
   if (folded) {
     return (

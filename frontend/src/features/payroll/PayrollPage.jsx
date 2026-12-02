@@ -23,8 +23,7 @@ import { cn } from '../../utils/cn.js';
 import { bangkokMonthStartIso, formatMoney, formatShortDate, formatThaiMonthYearFromMonthInputValue, payrollStatusLabel as statusInfo } from '../../utils/format.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
-import { PHONE_PAD, PhoneCard, PhoneKv, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
-import { PHONE_BTN } from '../../components/common/phone.jsx';
+import { PHONE_BTN, PHONE_PAD, PhoneCard, PhoneKv, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
 import { PayrollPhoneActions, PayrollPhoneHome, PayrollPhonePersonHead, PayrollPhoneSection, PayrollPhoneSpecial } from './PayrollPhone.jsx';
 
 // Reproduces `.panel` for the detail sidebar, which must stay a real <aside> element — Layout.jsx's Panel
@@ -1935,7 +1934,7 @@ export function PayrollPage({ user, showToast }) {
               )}
 
               <SpecialSection
-                key={selectedLine.employeeId}
+                key={isMobile ? selectedLine.employeeId : 'special'}
                 {...(isMobile ? {
                   total: specialPayKeys.reduce((sum, key) => sum + parsePayrollNumber(selectedAdjustment[key]), 0),
                   rows: specialPayFields.map((field) => ({ label: field.label, value: parsePayrollNumber(selectedAdjustment[field.key]) })),
@@ -2066,6 +2065,12 @@ export function PayrollPage({ user, showToast }) {
               )}
               <Section
                 title="รายการหักรายบุคคล"
+                pill={isMobile && (parsePayrollNumber(selectedAdjustment.unpaidLeaveDays) > 0 || String(selectedAdjustment.withholdingTaxOverride ?? '') !== '') ? (
+                  <PhonePill tone="warn">
+                    {[parsePayrollNumber(selectedAdjustment.unpaidLeaveDays) > 0 && `ลา ${parsePayrollNumber(selectedAdjustment.unpaidLeaveDays)} วัน`,
+                      String(selectedAdjustment.withholdingTaxOverride ?? '') !== '' && 'กำหนดภาษีเอง'].filter(Boolean).join(' · ')}
+                  </PhonePill>
+                ) : null}
                 hint="วันลาไม่รับค่าจ้าง · หัก กยศ. · หักอายัดกรมบังคับคดี · ประเภทเงินที่ถูกอายัด · หักอื่นๆ หลังภาษี · ภาษีหัก ณ ที่จ่าย (กำหนดเอง)"
                 amount={['studentLoanDeduction', 'legalExecutionDeduction', 'otherPostTaxDeductions'].reduce((sum, key) => sum + parsePayrollNumber(selectedAdjustment[key]), 0)}
                 defaultOpen={false}
@@ -2146,6 +2151,7 @@ export function PayrollPage({ user, showToast }) {
                 defaultOpen={false}
                 headerRight={<InfoTip label="รายการหักก่อนภาษี" text="รายการเหล่านี้จะถูกหักออกจากรายได้ก่อนคำนวณภาษี ต่างจากรายการหักหลังภาษีด้านบน" />}
               >
+                {isMobile && <p className="mt-0 mb-2 text-sm text-text-muted">รายการเหล่านี้จะถูกหักออกจากรายได้ก่อนคำนวณภาษี ต่างจากรายการหักหลังภาษีด้านบน</p>}
                 <FormGrid>
                   <label htmlFor="payroll-warning-letter-deduction">
                     หักตามใบเตือน
