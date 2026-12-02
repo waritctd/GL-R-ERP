@@ -152,26 +152,23 @@ export function LeaveDetailSheet({ request, user, onCancel, onClose, showToast }
   );
 }
 
-/** H08: one request to decide, as a sheet. The buttons open the page's own confirm dialogs, so the approve /
- * reject / cancel rules and the 409 handling are the ones ReviewQueueTab already has. */
+/** H08: one request to decide, as a sheet. The buttons open the page's own confirm dialogs (the reject reason is typed
+ * there), so the approve / reject / cancel rules and the 409 handling are the ones ReviewQueueTab already has. */
 export function LeaveDecisionSheet({ request, canReview, canCancel, busy, onApprove, onReject, onCancel, onClose, onDownload, downloading }) {
   const status = leaveStatusLabel(request.status);
   const unpaidByRule = Number(request.unpaidByRuleDays || 0);
+  const timed = request.startTime || request.endTime;
   return (
     <Modal
       title="พิจารณาคำขอลา"
-      closeLabel="ปิด"
       onClose={onClose}
       testId="leave-decision-sheet"
       footer={canReview || canCancel ? (
         <>
           {canReview ? (
-            <>
-              <Button type="button" variant="success" className={PHONE_BTN} disabled={busy} onClick={() => onApprove(request.id)}>
-                {unpaidByRule > 0 ? `อนุมัติ (ไม่จ่ายค่าจ้าง ${formatDays(unpaidByRule)})` : 'อนุมัติ'}
-              </Button>
-              <Button type="button" variant="danger" className={PHONE_BTN} disabled={busy} onClick={() => onReject(request.id)}>ปฏิเสธ</Button>
-            </>
+            <Button type="button" className={PHONE_BTN} disabled={busy} onClick={() => onApprove(request.id)}>
+              {unpaidByRule > 0 ? `อนุมัติ (ไม่จ่ายค่าจ้าง ${formatDays(unpaidByRule)})` : 'อนุมัติ'}
+            </Button>
           ) : null}
           {canCancel ? (
             <Button type="button" variant="danger" className={PHONE_BTN} disabled={busy} onClick={() => onCancel(request.id)}>
@@ -183,24 +180,42 @@ export function LeaveDecisionSheet({ request, canReview, canCancel, busy, onAppr
     >
       <div className="grid gap-4.5">
         <div className="grid gap-1">
-          <p className="m-0 text-xl font-bold leading-[1.3]">{formatCompactDateRange(request.startDate, request.endDate)}</p>
-          <p className="m-0 text-md text-text-muted">{request.employeeName || request.employeeCode} · {request.leaveTypeNameTh || request.leaveTypeCode} · {formatDays(request.totalDays)}</p>
-          <div className="mt-2 flex flex-wrap gap-1.5"><PhonePill tone={PILL_TONE[status.tone]}>{status.label}</PhonePill></div>
+          <p className="m-0 text-xl font-bold leading-[1.3]">คำขอลาของ{request.employeeName || request.employeeCode}</p>
+          <p className="m-0 text-md text-text-muted">ตรวจสอบคำขอก่อนอนุมัติ</p>
+          {request.status === 'SUBMITTED' ? null : <div className="mt-2 flex flex-wrap gap-1.5"><PhonePill tone={PILL_TONE[status.tone]}>{status.label}</PhonePill></div>}
         </div>
         {request.ruleWarnings?.length > 0 ? <LeaveRuleWarningList warnings={request.ruleWarnings} /> : null}
-        <PhoneSection title="รายละเอียด"><LeaveFacts request={request} /></PhoneSection>
+        <PhoneCard className={PHONE_PAD}>
+          <PhoneKv label="ประเภท / ช่วงวันที่">{request.leaveTypeNameTh || request.leaveTypeCode} · {formatCompactDateRange(request.startDate, request.endDate)}</PhoneKv>
+          <PhoneKv label="จำนวนวันลา">{formatDays(request.totalDays)}</PhoneKv>
+          {timed ? <PhoneKv label={request.startDate === request.endDate ? 'ช่วงเวลา (ลาบางส่วนของวัน)' : 'ช่วงเวลา (วันเริ่ม - วันสิ้นสุด)'}>{request.startTime || '-'} - {request.endTime || '-'}</PhoneKv> : null}
+          <PhoneKv label="เหตุผล">{request.reason || '-'}</PhoneKv>
+          {request.purposeCode ? <PhoneKv label="เหตุผลการลากิจ">{LEAVE_PURPOSE_LABEL_BY_CODE.get(request.purposeCode) || request.purposeCode}</PhoneKv> : null}
+          {request.emergencyFiling ? <PhoneKv label="ลากิจฉุกเฉิน">ใช่</PhoneKv> : null}
+          <PhoneKv label="วันลาที่รับค่าจ้าง / ไม่รับค่าจ้าง">{formatDaysOrDash(request.paidDays)} / {formatDaysOrDash(request.unpaidDays)}</PhoneKv>
+          <PhoneKv label="โควตาก่อนคำขอ / คงเหลือหลังคำขอ">{formatDays(request.quotaRemainingBefore)} / {formatDays(request.quotaRemainingAfter)}</PhoneKv>
+        </PhoneCard>
         {request.attachmentId ? (
           <Button type="button" variant="secondary" className={PHONE_BTN} disabled={downloading} onClick={() => onDownload(request)}>
             <Icon name="fileText" size={18} />{downloading ? 'กำลังดาวน์โหลด…' : `ดาวน์โหลด ${request.attachmentFileName || 'เอกสารแนบ'}`}
           </Button>
+        ) : null}
+        {canReview ? (
+          <>
+            <p className="m-0 text-md text-text-muted">สถานะจะเปลี่ยนเป็น “อนุมัติแล้ว”</p>
+            <PhoneSection title="ปฏิเสธคำขอนี้">
+              <PhoneCard className={PHONE_PAD}>
+                <Button type="button" variant="danger" className={PHONE_BTN} disabled={busy} onClick={() => onReject(request.id)}>ปฏิเสธคำขอ</Button>
+                <small className="text-sm text-text-muted">ระบุเหตุผลในขั้นถัดไป สถานะจะเปลี่ยนเป็น “ปฏิเสธแล้ว” และพนักงานจะเห็นเหตุผล</small>
+              </PhoneCard>
+            </PhoneSection>
+          </>
         ) : null}
       </div>
     </Modal>
   );
 }
 
-/** H07: the review queue on a phone. `rows` are the requests this user may decide, `cancelOnly` the approved ones
- * they may only void. */
 export function ReviewQueuePhone({ rows, cancelOnly, totals, onOpen, onCancel, savingId }) {
   return (
     <>
