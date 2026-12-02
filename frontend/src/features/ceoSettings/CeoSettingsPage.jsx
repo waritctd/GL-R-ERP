@@ -11,6 +11,9 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { FormField, fieldErrorId } from '../../components/common/FormField.jsx';
 import { Panel, PageStack } from '../../components/common/Layout.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PHONE_CARD_TABLE, PhoneChips } from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 // Shared with HolidaysTab's identical "ดึงข้อมูลจาก ธปท." cooldown affordance: BotFxFetchService
 // and BotHolidayFetchService throw the same "...(ประมาณ N วินาที)" 429 shape, so this
 // dependency-free helper is reused across features rather than duplicated or moved.
@@ -652,6 +655,9 @@ function isFxRateStale(effectiveDate) {
 }
 
 export function CeoSettingsPage({ showToast }) {
+  const isMobile = useIsMobile();
+  const [seg, setSeg] = useState('fx');
+  const show = (id) => !isMobile || seg === id;
   const queryClient = useQueryClient();
 
   // FX rate inline edit: currency → draftRate string
@@ -847,13 +853,17 @@ export function CeoSettingsPage({ showToast }) {
 
   return (
     <PageStack>
+      {isMobile ? <PhoneHeader title="ตั้งค่าคำนวณราคา" /> : null}
       <header>
-        <h1 className="m-0 mb-1 text-xl font-extrabold">ตั้งค่าการคำนวณราคา</h1>
+        <h1 className="m-0 mb-1 text-xl font-extrabold mobile:hidden">ตั้งค่าการคำนวณราคา</h1>
         <p className="m-0 text-text-muted text-sm">CEO สามารถปรับค่าได้ตลอดเวลา — ระบบเก็บประวัติทุกเวอร์ชัน</p>
       </header>
+      {isMobile ? (
+        <PhoneChips label="หมวดการตั้งค่า" scroll value={seg} onChange={setSeg} items={[{ id: 'fx', label: 'อัตราแลกเปลี่ยน' }, { id: 'country', label: 'สูตรรายประเทศ' }, { id: 'formula', label: 'สูตรราคาขาย' }]} />
+      ) : null}
 
       {/* FX Rates */}
-      <Panel
+      {show('fx') ? <Panel
         flush
         title="อัตราแลกเปลี่ยน (1 หน่วย = ? บาท)"
         actions={(
@@ -885,7 +895,7 @@ export function CeoSettingsPage({ showToast }) {
             รอสักครู่ก่อนลองดึงเรตจาก BOT อีกครั้ง (เหลืออีกประมาณ {fxCooldownSecondsLeft} วินาที) — {fxCooldownMessage}
           </div>
         ) : null}
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto ${PHONE_CARD_TABLE}`}>
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="bg-surface-muted">
@@ -906,10 +916,10 @@ export function CeoSettingsPage({ showToast }) {
               const stale = fx.currency !== 'THB' && isFxRateStale(fx.effectiveDate);
               return (
                 <tr key={fx.currency} className={`border-b border-surface-subtle${stale ? ' bg-warning-bg-soft' : ''}`}>
-                  <td className="px-4 py-2 font-bold">
+                  <td data-label="สกุลเงิน" className="px-4 py-2 font-bold">
                     <code className="bg-surface-subtle px-1.5 py-0.5 rounded-[4px]">{fx.currency}</code>
                   </td>
-                  <td className="px-4 py-2">
+                  <td data-label="อัตรา (THB)" className="px-4 py-2">
                     {isEditing ? (
                       <div>
                         <div className="flex gap-1.5 items-center">
@@ -948,7 +958,7 @@ export function CeoSettingsPage({ showToast }) {
                       <strong>{fx.currency === 'THB' ? '1.0000' : moneyDisplay(fx.rateToThb)}</strong>
                     )}
                   </td>
-                  <td className="px-4 py-2 text-text-muted text-xs">
+                  <td data-label="วันที่มีผล" className="px-4 py-2 text-text-muted text-xs">
                     <div className="flex flex-col items-start gap-1">
                       <span>{fx.effectiveDate}</span>
                       {stale ? (
@@ -966,13 +976,13 @@ export function CeoSettingsPage({ showToast }) {
                       ) : null}
                     </div>
                   </td>
-                  <td className="px-4 py-2">
+                  <td data-label="แหล่งข้อมูล" className="px-4 py-2">
                     {isBot
                       ? <span className="bg-info-bg text-info px-2 py-0.5 rounded-[10px] text-2xs font-semibold">ธปท. อัตโนมัติ</span>
                       : <span className="bg-surface-subtle text-text-muted px-2 py-0.5 rounded-[10px] text-2xs">กรอกเอง</span>
                     }
                   </td>
-                  <td className="px-4 py-2">
+                  <td data-label="แก้ไขเอง" className="px-4 py-2">
                     {fx.currency !== 'THB' && !isEditing && (
                       <Button type="button" variant="secondary" className="text-2xs px-2 py-[3px]"
                         onClick={() => setEditFx((p) => ({ ...p, [fx.currency]: String(fx.rateToThb) }))}>
@@ -986,11 +996,11 @@ export function CeoSettingsPage({ showToast }) {
           </tbody>
         </table>
         </div>
-      </Panel>
+      </Panel> : null}
 
       {/* Price Calc Config */}
-      <Panel flush title="สูตรคำนวณราคา (ต่อ ตร.ม.) แต่ละประเทศ">
-        <div className="overflow-x-auto">
+      {show('country') ? <Panel flush title="สูตรคำนวณราคา (ต่อ ตร.ม.) แต่ละประเทศ">
+        <div className={`overflow-x-auto ${PHONE_CARD_TABLE}`}>
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr className="bg-surface-muted">
@@ -1002,15 +1012,15 @@ export function CeoSettingsPage({ showToast }) {
             <tbody>
               {configs.map((cfg) => (
                 <tr key={cfg.configId} className="border-b border-surface-subtle">
-                  <td className="px-[14px] py-2 font-bold">{cfg.country}</td>
-                  <td className="px-[14px] py-2 text-text-muted">เวอร์ชัน {cfg.version}</td>
-                  <td className="px-[14px] py-2">{moneyDisplay(cfg.freightPerSqm)}</td>
-                  <td className="px-[14px] py-2">{moneyDisplay(cfg.insurancePerSqm)}</td>
-                  <td className="px-[14px] py-2">{moneyDisplay(cfg.inlandFactoryToPortPerSqm)}</td>
-                  <td className="px-[14px] py-2">{moneyDisplay(cfg.inlandPortToWarehousePerSqm)}</td>
-                  <td className="px-[14px] py-2">{pctDisplay(cfg.importDutyPct)}</td>
-                  <td className="px-[14px] py-2 font-semibold text-success">{pctDisplay(cfg.marginPct)}</td>
-                  <td className="px-[14px] py-2">
+                  <td data-label="ประเทศ" className="px-[14px] py-2 font-bold">{cfg.country}</td>
+                  <td data-label="เวอร์ชัน" className="px-[14px] py-2 text-text-muted">เวอร์ชัน {cfg.version}</td>
+                  <td data-label="ค่าเรือ/ตร.ม." className="px-[14px] py-2">{moneyDisplay(cfg.freightPerSqm)}</td>
+                  <td data-label="ประกัน/ตร.ม." className="px-[14px] py-2">{moneyDisplay(cfg.insurancePerSqm)}</td>
+                  <td data-label="โรงงาน→ท่าเรือ" className="px-[14px] py-2">{moneyDisplay(cfg.inlandFactoryToPortPerSqm)}</td>
+                  <td data-label="ท่าเรือ→โกดัง" className="px-[14px] py-2">{moneyDisplay(cfg.inlandPortToWarehousePerSqm)}</td>
+                  <td data-label="ภาษีนำเข้า" className="px-[14px] py-2">{pctDisplay(cfg.importDutyPct)}</td>
+                  <td data-label="อัตรากำไร" className="px-[14px] py-2 font-semibold text-success">{pctDisplay(cfg.marginPct)}</td>
+                  <td data-label="แก้ไข" className="px-[14px] py-2">
                     <Button type="button" variant="secondary" className="text-2xs px-2 py-[3px]"
                       onClick={() => openConfigEdit(cfg)}>
                       แก้ไข
@@ -1024,11 +1034,11 @@ export function CeoSettingsPage({ showToast }) {
         <div className="px-4 py-2.5 border-t border-surface-subtle text-2xs text-text-muted">
           สูตร: CIF = ค่าสินค้า(THB/ตร.ม.) + ค่าเรือ + ประกัน → ต้นทุน = CIF + ภาษี + ขนส่งภายใน → ราคาขาย = ต้นทุน × (1 + อัตรากำไร)
         </div>
-      </Panel>
+      </Panel> : null}
 
       {/* สูตรคำนวณราคาขาย (ดีล) — sales.pricing_formula_config + its 3 child tables. Deliberately
           below the per-country price-calc table above; a distinct config that does not touch it. */}
-      <Panel
+      {show('formula') ? <Panel
         flush
         title="สูตรคำนวณราคาขายของงาน"
         actions={formulaConfig && (
@@ -1205,7 +1215,10 @@ export function CeoSettingsPage({ showToast }) {
             </div>
           </>
         )}
-      </Panel>
+      </Panel> : null}
+      {isMobile && seg === 'formula' && formulaConfig ? (
+        <PhoneActionBar><Button type="button" variant="primary" onClick={() => setEditingFormulaConfig(true)}>แก้ไขสูตรคำนวณราคาขาย</Button></PhoneActionBar>
+      ) : null}
 
       {/* Config Edit Modal */}
       {editingConfig && (

@@ -1,4 +1,7 @@
 import { useRef, useState } from 'react';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PHONE_PAD, PILL_TONE, PhoneCallout, PhoneCard, PhoneKv, PhoneOption, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 import { Link } from 'react-router-dom';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
@@ -408,7 +411,149 @@ function Details({ row, model }) {
   );
 }
 
+
+const PHONE_MODE_LABEL = { NET: 'ราคาตั้ง − ส่วนลด %', SPECIAL_SQM: 'ราคาพิเศษ/ตร.ม.', DIRECT_NET: 'ราคาสุทธิ/แผ่น' };
+
+/**
+ * The guided CEO workspace on a phone (board H45): summary, how to enter prices, the item list, then ONE item at a time
+ * in three steps (cost, price, result) with a sticky save-and-next bar. Presentational only: every number, gate and
+ * handler is the page's `model`, exactly what the desktop table uses.
+ */
+function CeoPricingPhone({ model }) {
+  const { rows, summary, blockers, priceMode, editable, fmt } = model;
+  const [picked, setPicked] = useState(0);
+  const at = Math.min(picked, Math.max(rows.length - 1, 0));
+  const row = rows[at];
+  const last = at >= rows.length - 1;
+  const lock = model.savingAll;
+  const itemState = (r) => (r.blocker ? ['warn', r.blocker] : r.dirty ? ['warn', 'กำลังตั้งราคา'] : r.item.netUnitPrice != null ? ['ok', 'ตั้งราคาแล้ว'] : ['info', 'ยังไม่ได้ตั้งราคา']);
+  const saveAndNext = async () => {
+    if (model.dirtyCount > 0) await model.onSaveAll();
+    if (!last) setPicked(at + 1);
+  };
+  const cells = row ? priceFields(row, model, true) : [];
+  const unpriced = rows.length - summary.priced;
+
+  return (
+    <div className="grid min-w-0 gap-4">
+      <PhoneSection title="สรุปราคาคำขอนี้" meta="ราคาก่อน VAT">
+        <PhoneCard className={PHONE_PAD} data-testid="pcr-ceo-summary">
+          <PhoneKv label="ตั้งราคาแล้ว"><span data-testid="pcr-ceo-sum-priced">{summary.priced} จาก {rows.length} รายการ</span></PhoneKv>
+          <div role="img" aria-label={`${summary.priced} จาก ${rows.length} รายการ`} className="h-1.5 overflow-hidden rounded-pill bg-surface-subtle">
+            <i className="block h-full bg-success" style={{ width: `${rows.length ? (summary.priced / rows.length) * 100 : 0}%` }} />
+          </div>
+          <PhoneKv label="ราคาขายรวม (ก่อน VAT)"><span data-testid="pcr-ceo-sum-total">{fmt(summary.sellTotal)}</span></PhoneKv>
+          <PhoneKv label="ต้นทุนรวม"><span data-testid="pcr-ceo-sum-cost">{fmt(summary.costTotal, 'THB')}</span></PhoneKv>
+          <PhoneKv label="กำไรรวม">
+            <span data-testid="pcr-ceo-sum-profit" className={summary.profitTotal >= 0 ? 'text-success-dark' : 'text-danger-dark'}>
+              {fmt(summary.profitTotal, 'THB')}{summary.profitPct != null ? ` (${summary.profitPct.toFixed(1)}%)` : ''}
+            </span>
+          </PhoneKv>
+        </PhoneCard>
+      </PhoneSection>
+
+      {model.costingError}
+      {model.factoryWarning}
+      {model.startReview}
+
+      <PhoneSection title="วิธีกรอกราคา" meta="เลือกครั้งเดียว ใช้กับทุกรายการ">
+        <div role="radiogroup" aria-label="วิธีกรอกราคา" className="grid gap-2">
+          {MODES.map(([code, label, hint]) => (
+            <PhoneOption
+              key={code}
+              selected={priceMode === code}
+              disabled={!editable || model.modePending || lock}
+              onSelect={() => { if (priceMode !== code) model.onPickMode(code); }}
+              title={PHONE_MODE_LABEL[code] ?? label}
+              hint={hint}
+            />
+          ))}
+        </div>
+      </PhoneSection>
+
+      <PhoneSection title="ตั้งราคารายการ" meta="แตะรายการเพื่อเปลี่ยน">
+        <PhoneCard>
+          {rows.map((r, i) => {
+            const [tone, text] = itemState(r);
+            return (
+              <PhoneRow
+                key={r.item.id}
+                onClick={() => setPicked(i)}
+                data-testid={`pcr-ceo-card-${r.item.id}`}
+                aria-current={i === at ? 'true' : undefined}
+                className={i === at ? 'bg-info-bg' : undefined}
+                title={`${r.position}. ${r.name}`}
+                lines={[`${r.qtyText} · ${r.sqmText}`]}
+                trailing={<PhonePill tone={PILL_TONE[tone] ?? tone}>{text}</PhonePill>}
+              />
+            );
+          })}
+          {model.missingRows.map((m) => (
+            <PhoneRow key={m.requestItem.id} data-testid={`pcr-ceo-card-req-${m.requestItem.id}`} title={`${m.position}. ${m.name}`} lines={[`${m.qtyText} · ไม่อยู่ในมติราคานี้`]} />
+          ))}
+        </PhoneCard>
+      </PhoneSection>
+
+      {row ? (
+        <PhoneSection title={`รายการที่ ${at + 1} จาก ${rows.length}`} meta={`${model.decisionCode} · เวอร์ชัน ${model.versionNo}`}>
+          <PhoneCard className={PHONE_PAD} data-testid={`pcr-ceo-row-${row.item.id}`}>
+            <div>
+              <b className="block text-xl">{row.name}</b>
+              <span className="text-sm text-text-muted">{[row.factoryLabel, row.size, row.qtyText, row.sqmText].filter(Boolean).join(' · ')}</span>
+              <Tags row={row} />
+            </div>
+            <div className="grid gap-1 border-0 border-t border-solid border-border-subtle pt-2.5">
+              <b className="text-lg">1. ต้นทุน</b>
+              <div className="[&>div]:text-left"><CostCell row={row} model={model} /></div>
+            </div>
+            <div className="grid gap-2.5 border-0 border-t border-solid border-border-subtle pt-2.5">
+              <b className="text-lg">2. ตั้งราคา</b>
+              {priceMode == null ? <span className="text-sm text-danger">เลือกวิธีกรอกราคาก่อน</span> : cells.map((cell, i) => <div key={i} className="min-w-0">{cell}</div>)}
+            </div>
+            <div className="grid gap-1.5 border-0 border-t border-solid border-border-subtle pt-2.5">
+              <b className="text-lg">3. ราคาที่ได้</b>
+              <PhoneKv label="ราคาสุทธิ/แผ่น"><span className="[&>div]:text-right"><NetCell row={row} model={model} /></span></PhoneKv>
+              <PhoneKv label="รวม (ก่อน VAT)"><span data-testid={`pcr-ceo-total-${row.item.id}`}>{row.netPending ? '–' : fmt(row.total)}</span></PhoneKv>
+              <PhoneKv label="กำไร"><ProfitCell row={row} model={model} /></PhoneKv>
+            </div>
+            <details open={row.blocker != null} className="border-0 border-t border-solid border-border-subtle pt-2.5">
+              <summary className="flex min-h-11 cursor-pointer items-center text-phone-md font-bold text-link">วิธีคำนวณและรายละเอียดรายการนี้</summary>
+              <Details row={row} model={model} />
+            </details>
+          </PhoneCard>
+        </PhoneSection>
+      ) : null}
+
+      {blockers.length || model.modeBlocker ? (
+        <PhoneCallout tone="warn" icon="triangleAlert">
+          <b className="block">ยังอนุมัติไม่ได้</b>
+          {model.modeBlocker ? <span className="block">ยังไม่ได้เลือกวิธีกรอกราคา</span> : null}
+          {blockers.map((r) => <span key={r.item.id} className="block">{`รายการที่ ${r.position} ${r.name} — ${r.blocker}`}</span>)}
+        </PhoneCallout>
+      ) : null}
+      <p className="m-0 px-1 text-sm text-text-muted">{model.fxText}</p>
+
+      {editable ? (
+        <PhoneActionBar>
+          <Button type="button" variant="primary" disabled={model.saveDisabled || (model.dirtyCount === 0 && last)} loading={model.savingAll} onClick={saveAndNext} data-testid="pcr-ceo-mobile-save">
+            {model.dirtyCount > 0 ? `บันทึกราคารายการที่ ${at + 1}${last ? '' : ' และไปรายการถัดไป'}` : last ? 'ครบทุกรายการแล้ว' : `ไปรายการที่ ${at + 2}`}
+          </Button>
+          {model.canReturn ? <Button type="button" variant="secondary" disabled={model.returnPending} onClick={model.onReturn} data-testid="pcr-ceo-mobile-return">ตีกลับฝ่ายนำเข้า</Button> : null}
+          <Button type="button" variant="secondary" disabled={model.approveDisabled} onClick={model.onApprove} data-testid="pcr-ceo-mobile-approve">
+            {unpriced > 0 ? `อนุมัติราคาขาย (ครบ ${rows.length} รายการจึงจะอนุมัติได้)` : 'อนุมัติราคาขาย'}
+          </Button>
+        </PhoneActionBar>
+      ) : null}
+    </div>
+  );
+}
+
 export function CeoPricingWorkspace({ model }) {
+  const isMobile = useIsMobile();
+  return isMobile ? <CeoPricingPhone model={model} /> : <CeoPricingTable model={model} />;
+}
+
+function CeoPricingTable({ model }) {
   const { rows, summary, blockers, priceMode, editable, fmt } = model;
   // Explicit toggles win; otherwise a row with a cost blocker starts open. State is keyed by item
   // id and read per render, so a costing query landing late still opens its blocked row.

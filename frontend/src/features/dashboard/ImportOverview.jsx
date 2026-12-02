@@ -5,6 +5,8 @@ import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
@@ -109,6 +111,7 @@ export function ImportOverview({ user, showToast }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [scope, setScope] = useState('mine');
+  const isMobile = useIsMobile();
 
   const queueQuery = useQuery({
     queryKey: queryKeys.pricingRequestQueue({ activeOnly: true }),
@@ -198,11 +201,19 @@ export function ImportOverview({ user, showToast }) {
 
   return (
     <PageStack>
-      <PageHeader
-        title="งานนำเข้า"
-        subtitle={settled ? `จัดกลุ่มตามขั้นต่อไป · ${total} งาน` : 'จัดกลุ่มตามขั้นต่อไป'}
-        actions={<div className="flex gap-2" role="group" aria-label="งานของใคร">{scopeButton('mine', 'ของฉัน')}{scopeButton('team', 'ทั้งทีม')}</div>}
-      />
+      {isMobile ? (
+        <>
+          <PhoneHeader title="งานนำเข้า" />
+          <div className="flex gap-2" role="group" aria-label="งานของใคร">{scopeButton('mine', 'ของฉัน')}{scopeButton('team', 'ทั้งทีม')}</div>
+          <p className="m-0 px-1 text-md text-text-muted">{settled ? `จัดกลุ่มตามขั้นต่อไป · ${total} งาน` : 'จัดกลุ่มตามขั้นต่อไป'}</p>
+        </>
+      ) : (
+        <PageHeader
+          title="งานนำเข้า"
+          subtitle={settled ? `จัดกลุ่มตามขั้นต่อไป · ${total} งาน` : 'จัดกลุ่มตามขั้นต่อไป'}
+          actions={<div className="flex gap-2" role="group" aria-label="งานของใคร">{scopeButton('mine', 'ของฉัน')}{scopeButton('team', 'ทั้งทีม')}</div>}
+        />
+      )}
 
       {partial ? (
         <div className="grid gap-2 rounded-md border border-danger-border bg-danger-bg p-4" data-testid="import-rows-error">

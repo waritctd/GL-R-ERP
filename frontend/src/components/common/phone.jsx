@@ -176,3 +176,12 @@ export function PhoneSegmented({ items, value, onChange, label, idPrefix }) {
     </div>
   );
 }
+
+/** Wrap a plain <table> to read as a stack of cards on a phone: put `data-label` on each <td> (the column header) and
+ * the label is drawn left of the value. Desktop and tablet keep the table. */
+export const PHONE_CARD_TABLE = [
+  'mobile:[&_table]:block mobile:[&_thead]:hidden mobile:[&_tbody]:block mobile:overflow-visible',
+  'mobile:[&_tr]:block mobile:[&_tr]:border-b mobile:[&_tr]:border-border-subtle mobile:[&_tr]:px-4 mobile:[&_tr]:py-2.5',
+  'mobile:[&_td]:flex mobile:[&_td]:items-baseline mobile:[&_td]:justify-between mobile:[&_td]:gap-3 mobile:[&_td]:border-0 mobile:[&_td]:px-0 mobile:[&_td]:py-1',
+  'mobile:[&_td]:before:content-[attr(data-label)] mobile:[&_td]:before:text-sm mobile:[&_td]:before:text-text-muted',
+].join(' ');
