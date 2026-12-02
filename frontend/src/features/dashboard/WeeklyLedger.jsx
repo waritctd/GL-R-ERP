@@ -126,22 +126,35 @@ function PhoneWeeks({ ledger }) {
   const [picked, setPicked] = useState(null);
   const chosen = weeks.find((w) => w.weekStart === picked) ?? weeks.find((w) => w.isCurrent) ?? weeks[0];
   if (!chosen) return null;
+  const max = Math.max(1, ...weeks.map(weekTotal));
   const label = `${weekShort(chosen.weekStart, month)} ${formatThaiMonthYearLongFromMonthInputValue(month).split(' ')[0]}`;
   return (
     <div className="hidden gap-3 mobile:grid">
-      <div role="group" aria-label="เลือกสัปดาห์" className="grid auto-cols-fr grid-flow-col gap-1.5">
-        {weeks.map((w) => (
-          <button
-            key={w.weekStart}
-            type="button"
-            aria-pressed={w === chosen}
-            onClick={() => setPicked(w.weekStart)}
-            className={`grid min-h-11 min-w-0 cursor-pointer content-center rounded-md border px-0.5 py-1 text-center text-xs font-bold ${w === chosen ? 'border-primary bg-primary-bg text-text' : 'border-border bg-surface text-text-secondary'}`}
-          >
-            {weekShort(w.weekStart, month)}
-            <small className="truncate text-2xs font-normal tabular-nums text-text-muted">{cell(weekTotal(w))}</small>
-          </button>
-        ))}
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
+        <span className="flex items-center gap-1.5"><i className="size-2 rounded-full bg-accent" />รับชำระแล้ว</span>
+        <span className="flex items-center gap-1.5"><i className="size-2 rounded-full bg-info-border" />คาดว่าจะรับ</span>
+      </div>
+      <div role="group" aria-label="เลือกสัปดาห์" className="grid auto-cols-fr grid-flow-col items-end gap-1.5">
+        {weeks.map((w) => {
+          const expected = weekTotal(w) - w.received;
+          const px = (v) => `${Math.round((v / max) * 64)}px`;
+          return (
+            <button
+              key={w.weekStart}
+              type="button"
+              aria-pressed={w === chosen}
+              onClick={() => setPicked(w.weekStart)}
+              className={`grid min-h-11 min-w-0 cursor-pointer content-end justify-items-center gap-1 rounded-md border px-0.5 py-1 text-center text-xs font-bold ${w === chosen ? 'border-primary bg-primary-bg text-text' : 'border-border bg-surface text-text-secondary'}`}
+            >
+              <span className="flex h-16 w-full max-w-9 flex-col justify-end" aria-hidden="true">
+                <i className="block w-full bg-info-border" style={{ height: px(expected) }} />
+                <i className="block w-full bg-accent" style={{ height: px(w.received) }} />
+              </span>
+              {weekShort(w.weekStart, month)}
+              <small className="max-w-full truncate text-2xs font-normal tabular-nums text-text-muted">{cell(weekTotal(w))}</small>
+            </button>
+          );
+        })}
       </div>
       <dl className="m-0 grid divide-y divide-border-subtle">
         {LINES.map((line) => (

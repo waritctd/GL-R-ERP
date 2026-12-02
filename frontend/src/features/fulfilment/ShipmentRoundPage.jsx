@@ -8,6 +8,9 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { PHONE_BTN, PILL_TONE, PhonePill } from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { SkeletonText } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
@@ -23,7 +26,7 @@ import { PlanRoundSheet } from './PlanRoundSheet.jsx';
 import { RoundDocuments } from './RoundDocuments.jsx';
 import { RoundFactsModal } from './RoundFactsModal.jsx';
 import {
-  factLabel, formatQty, lotArrivalText, lotLabel, lotProduct, lotsEditable, lotWho, lotWhoSub, roundIrCount, roundTitle, STEP_DATE_KEY, stepPillText, stepTone,
+  factLabel, formatQty, lotArrivalText, lotLabel, lotProduct, lotsEditable, lotWho, lotWhoSub, roundIrCount, roundIrSummary, roundTitle, STEP_DATE_KEY, stepPillText, stepTone,
 } from './shipmentRounds.js';
 import { invalidateAfterRoundChange, useRoundUndo } from './useRoundUndo.jsx';
 
@@ -32,7 +35,15 @@ const LOTS_GRID = 'grid-cols-[minmax(0,0.9fr)_minmax(0,1.5fr)_minmax(0,1.3fr)_mi
 // With the lot actions column (round not yet left): 6 tracks.
 const LOTS_GRID_EDIT = 'grid-cols-[minmax(0,0.9fr)_minmax(0,1.5fr)_minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1.2fr)_minmax(0,0.8fr)]';
 
-function StepList({ round }) {
+/** What the board prints under a step on a phone besides its date: the ship's departure, the expected arrival, or "not yet". */
+function stepNote(round, code, state) {
+  const f = round.facts ?? {};
+  if (code === 'IN_TRANSIT' && f.etdActualOn) return `${f.vessel ? `เรือ ${f.vessel} · ` : ''}ออก ${formatThaiDate(f.etdActualOn)}`;
+  if (code === 'AWAITING_CUSTOMS' && state !== 'done' && f.etaOn) return `คาดว่าถึง ${formatThaiDate(f.etaOn)}`;
+  return null;
+}
+
+function StepList({ round, phone }) {
   const current = importStepIndex(round.importStep);
   return (
     <ol className="m-0 flex list-none flex-col p-0" aria-label="ขั้นตอนของรอบ">
@@ -47,7 +58,7 @@ function StepList({ round }) {
             </span>
             <span className="flex min-w-0 flex-col">
               <b className="text-sm">{s.label}</b>
-              <small className="text-text-muted">{date ? formatThaiDate(date) : state === 'todo' ? 'ยังไม่ถึง' : '-'}</small>
+              <small className="text-text-muted">{(phone && stepNote(round, s.code, state)) || (date ? formatThaiDate(date) : state === 'todo' ? 'ยังไม่ถึง' : '-')}</small>
             </span>
           </li>
         );
@@ -75,6 +86,7 @@ export function ShipmentRoundPage({ user, showToast }) {
   const [returning, setReturning] = useState(null); // a lot recorded as 0 received, asking to go back to รอจัดรอบ
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const phone = useIsMobile();
   const returnLot = useMutation({
     mutationFn: (lot) => api.shipmentRounds.returnLotToWaiting(id, lot.lotId),
     onSuccess: (data) => {
@@ -148,6 +160,24 @@ export function ShipmentRoundPage({ user, showToast }) {
 
   return (
     <PageStack>
+      {phone ? (
+        <>
+          <PhoneHeader title="รอบขนส่ง" back={{ to: '/fulfilment', label: 'การขนส่ง' }} />
+          <header className="grid gap-1.5">
+            <h1 className="m-0 text-2xl font-bold leading-[1.25]">{[round.factoryName, f.label].filter(Boolean).join(' · ') || roundTitle(round)}</h1>
+            <p className="m-0 flex flex-wrap items-center gap-2 text-md text-text-muted">
+              <PhonePill tone={PILL_TONE[stepTone(round.importStep)]}>{stepPillText(round.importStep)}</PhonePill>
+              {roundIrCount(round)} ใบขอซื้อ · {roundIrSummary(round).qty}
+            </p>
+          </header>
+          {editable && round.importStep !== 'RECEIVED' ? (
+            <PhoneActionBar>
+              <Button type="button" variant="primary" className={PHONE_BTN} onClick={() => setAdvancing(true)} data-testid="round-advance">เลื่อนขั้นตอน</Button>
+              <small className="text-center text-sm text-text-muted">ฝ่ายขายของทั้ง {roundIrCount(round)} ใบได้รับแจ้งเตือนเมื่อของถึงโกดัง</small>
+            </PhoneActionBar>
+          ) : null}
+        </>
+      ) : (
       <PageHeader
         title={roundTitle(round)}
         breadcrumbs={[{ label: 'การขนส่ง', to: '/fulfilment' }, { label: 'รอบขนส่ง' }]}
@@ -168,9 +198,10 @@ export function ShipmentRoundPage({ user, showToast }) {
           </>
         ) : null}
       />
+      )}
       <div className="grid grid-cols-1 gap-4 min-[1041px]:grid-cols-[22rem_minmax(0,1fr)] min-[1041px]:items-start">
         <div className="flex min-w-0 flex-col gap-4">
-          <Panel title="ขั้นตอน"><StepList round={round} /></Panel>
+          <Panel title="ขั้นตอน"><StepList round={round} phone={phone} /></Panel>
           {/* Documents (factory numbers, notes, files) are for import and the CEO only: the server sends them nothing else. */}
           {editable ? <Panel title="เอกสาร"><RoundDocuments round={round} editable={editable} showToast={showToast} /></Panel> : null}
           <Panel

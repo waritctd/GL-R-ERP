@@ -21,12 +21,14 @@ function Section({ title, hint, children }) {
 
 const CARD = 'm-0 list-none overflow-hidden rounded-md border border-border bg-surface p-0';
 
-export function PhoneToday({ greeting, nextVisit, tomorrowCount, followRows, dueRows, ledger, nextRound, monthLabel, ctx, busy, onAct, onQuote }) {
+/** `queue`: the invoice issuer's รอคุณออกใบกำกับ list (IV1), above everything else. */
+export function PhoneToday({ queue = null, greeting, nextVisit, tomorrowCount, followRows, dueRows, ledger, nextRound, monthLabel, ctx, busy, onAct, onQuote }) {
   const share = ledger?.total > 0 ? Math.min(100, Math.round((ledger.received / ledger.total) * 100)) : 0;
   return (
     <>
       <PhoneHeader hidden />
-      <PhoneLargeTitle title="วันนี้ของฉัน" subtitle={greeting} />
+      <PhoneLargeTitle title={queue ? 'งานวันนี้' : 'วันนี้ของฉัน'} subtitle={greeting} />
+      {queue}
       <Section title="นัดถัดไป" hint={nextVisit ? (timeLabel(nextVisit.plannedTime) ? `วันนี้ ${timeLabel(nextVisit.plannedTime)}` : 'วันนี้') : null}>
         <div className="flex flex-col gap-2.5 rounded-md border border-border bg-surface px-4 py-3.5">
           {nextVisit ? (

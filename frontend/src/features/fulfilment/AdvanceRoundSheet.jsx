@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
-import { PHONE_BTN, PhoneCallout, PhoneOption, PhonePill, PILL_TONE } from '../../components/common/phone.jsx';
+import { PHONE_BTN, PhoneOption, PhonePill, PILL_TONE } from '../../components/common/phone.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
@@ -12,7 +12,7 @@ import { importStepMeta, stepsAhead } from '../importProgress/importSteps.js';
 import { invalidateAfterRoundChange } from './useRoundUndo.jsx';
 import { CompletePerInvoiceField, LotReceiptFields, receiptsValid, RoundFactField } from './RoundFactFields.jsx';
 import {
-  docKindLabel, factLabel, hasNumberedDoc, irRows, roundIrCount, roundProjectNames, roundTitle, STEP_DOC_KIND, STEP_FACT_FIELDS, stepPillText, stepTone,
+  docKindLabel, factLabel, hasNumberedDoc, roundIrCount, roundTitle, STEP_DOC_KIND, STEP_FACT_FIELDS, stepPillText, stepTone,
 } from './shipmentRounds.js';
 
 const isReceivedTarget = (t) => t === 'RECEIVED';
@@ -77,18 +77,16 @@ export function AdvanceRoundSheet({ round, onClose, onAdvanced, showToast }) {
       footer={(
         <Button type="button" variant="primary" className={phone ? PHONE_BTN : 'w-full sm:w-auto'} disabled={advance.isPending || noteMissing || numbersMissing || receiptsBad || !target}
           onClick={submit} data-testid="advance-round-submit">
-          {phone ? `เลื่อนไปขั้น ${label}` : `บันทึก ${label}`}
+          {`บันทึก ${label}`}
         </Button>
       )}
     >
       <div className="flex flex-col gap-4">
         {phone ? (
           <div>
-            <p className="m-0 text-xl font-bold leading-[1.3]">{round.factoryName || roundTitle(round)}</p>
+            <p className="m-0 text-xl font-bold leading-[1.3]">{[round.factoryName, round.facts?.label].filter(Boolean).join(' · ') || roundTitle(round)}</p>
             <p className="m-0 mt-1 flex flex-wrap items-center gap-x-1.5 text-md text-text-muted">
-              <code className="font-mono">{irRows(round).map((r) => r.docNumber).join(', ')}</code>
-              {roundProjectNames(round) ? <span>· {roundProjectNames(round)}</span> : null}
-              <span>· ตอนนี้</span>
+              <span>{roundIrCount(round)} ใบขอซื้อ · ตอนนี้</span>
               <PhonePill tone={PILL_TONE[stepTone(round.importStep)]}>{stepPillText(round.importStep)}</PhonePill>
             </p>
           </div>
@@ -115,7 +113,6 @@ export function AdvanceRoundSheet({ round, onClose, onAdvanced, showToast }) {
           ))}
         </fieldset>
         )}
-        {phone ? <PhoneCallout icon="clock">เลิกทำได้ภายใน 30 วินาทีหลังเลื่อน · ข้ามขั้นไปข้างหน้าได้ ถอยหลังไม่ได้</PhoneCallout> : null}
         <div className="flex flex-col gap-1">
           <label htmlFor="advance-event-date" className="text-xs font-bold text-text-secondary">
             {isReceived ? 'วันที่ของเข้าโกดัง' : 'วันที่ของขั้นตอนนี้'}
@@ -146,7 +143,7 @@ export function AdvanceRoundSheet({ round, onClose, onAdvanced, showToast }) {
         {shortArrival ? (
           <LotReceiptFields idPrefix="advance" lots={round.lots ?? []} values={received} onChange={(id, v) => setReceived((cur) => ({ ...cur, [id]: v }))} />
         ) : null}
-        <p className={`m-0 rounded-md bg-surface-subtle px-3 py-2 text-xs text-text-muted ${phone ? 'hidden' : ''}`}>
+        <p className={`m-0 rounded-md bg-surface-subtle px-3 py-2 text-xs text-text-muted`}>
           ถามเฉพาะข้อมูลของขั้นที่เลือก · ใบขอซื้อ {roundIrCount(round)} ใบในรอบนี้ขยับพร้อมกัน
         </p>
       </div>

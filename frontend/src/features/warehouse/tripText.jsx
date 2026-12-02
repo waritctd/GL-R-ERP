@@ -15,8 +15,29 @@ export function RoundText({ round, extra = null, handover = false }) {
   );
 }
 
+const DOW_SHORT = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+const DOW_LONG = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+const parse = (iso) => new Date(`${iso}T00:00:00Z`);
+const shift = (iso, days) => new Date(parse(iso).getTime() + days * 86400000).toISOString().slice(0, 10);
+export const dowShort = (iso) => DOW_SHORT[parse(iso).getUTCDay()];
+export const dowLong = (iso) => DOW_LONG[parse(iso).getUTCDay()];
+/** "ศ. 27 พ.ย. 2569", the weekday in front of formatThaiDate. */
+export const dowDate = (iso) => `${dowShort(iso)} ${formatThaiDate(iso)}`;
+/** Monday to Sunday of the week holding `today`: { from, to } as ISO dates, and the next week's bounds. */
+export function weekOf(today) {
+  const from = shift(today, -((parse(today).getUTCDay() + 6) % 7));
+  return { from, to: shift(from, 6), nextFrom: shift(from, 7), nextTo: shift(from, 13) };
+}
+/** "23–29 พ.ย. 2569" (the month and year of the last day; both months when the week straddles two). */
+export function weekRangeText(week) {
+  const [, m1, d1] = week.from.split('-');
+  const last = formatThaiDate(week.to).split(' ');
+  return m1 === week.to.split('-')[1] ? `${Number(d1)}–${last.join(' ')}` : `${formatThaiDate(week.from).replace(/ \d{4}$/, '')} – ${last.join(' ')}`;
+}
+
 export function tripDayLabel(trip, today) {
   if (trip.status === 'DONE') return 'ส่งแล้ว';
   if (trip.deliveryDate === today) return 'วันนี้';
+  if (trip.deliveryDate === shift(today, 1)) return 'พรุ่งนี้';
   return trip.deliveryDate < today ? 'ค้างส่ง' : 'วางแผนแล้ว';
 }

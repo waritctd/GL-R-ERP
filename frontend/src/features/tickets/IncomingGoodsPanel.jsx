@@ -6,7 +6,9 @@ import { Button } from '../../components/common/Button.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import { PHONE_PAD, PILL_TONE, PhoneCard, PhonePill } from '../../components/common/phone.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { IMPORT_STEPS, importStepIndex } from '../importProgress/importSteps.js';
 import { formatQty, STEP_DATE_KEY, stepLabel, stepTone } from '../fulfilment/shipmentRounds.js';
@@ -83,6 +85,7 @@ export function LotSheet({ ticketId, ir, lot, wantedBy, canMessage, showToast, o
  */
 export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast }) {
   const [open, setOpen] = useState(null); // { ir, lot }
+  const phone = useIsMobile();
   const query = useQuery({
     queryKey: queryKeys.ticketIncoming(ticketId),
     queryFn: () => api.tickets.incoming(ticketId),
@@ -161,14 +164,40 @@ export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast }) 
                   <div className="h-full bg-success" style={{ width: `${pct}%` }} />
                 </div>
               ) : null}
+              {phone && rows.length > 0 ? (
+                <PhoneCard>
+                  <div className={PHONE_PAD}>
+                    <small className="text-sm text-text-muted">{[...new Set(rows.map((r) => r.product))].join(', ')} · สั่ง {formatQty(ir.ordered)} {ir.unit ?? ''}{ir.lots.length > 1 ? ` · แบ่ง ${ir.lots.length} ล็อต` : ''}</small>
+                  </div>
+                  {rows.map((r) => {
+                    const pill = r.waiting ? { tone: 'warn', text: 'รอจัดรอบ' } : { tone: PILL_TONE[stepTone(r.step)], text: r.step === 'RECEIVED' ? 'ถึงโกดัง ✓' : stepLabel(r.step) };
+                    const body = (
+                      <>
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <b className="text-lg">{r.waiting ? 'ส่วนที่ยังไม่จัดรอบ' : lotNote(r)} · {r.waiting ? `${formatQty(r.remainingQty)} ${r.unit ?? ''}` : lotQtyText(r)}</b>
+                          <small className="text-sm text-text-muted">{r.waiting ? 'ยังไม่มีกำหนด · ฝ่ายนำเข้ายังไม่จัดรอบ' : [r.vessel && r.step !== 'RECEIVED' ? `เรือ ${r.vessel}` : null, lotWhen(r)].filter(Boolean).join(' · ')}</small>
+                          {!r.waiting && lotShortfall(r) ? <small className="text-sm text-danger-dark">{lotShortfall(r)}</small> : null}
+                        </span>
+                        <PhonePill tone={pill.tone}>{pill.text}</PhonePill>
+                      </>
+                    );
+                    const cls = 'flex min-h-14 w-full items-center gap-3 border-0 border-t border-solid border-border-subtle px-4 py-2.5 text-left text-text';
+                    return r.waiting
+                      ? <div key={r.lotId} className={cls} data-testid="incoming-waiting">{body}</div>
+                      : <button key={r.lotId} type="button" onClick={() => setOpen({ ir, lot: r })} className={`${cls} cursor-pointer border-x-0 border-b-0 bg-transparent font-[inherit]`} data-testid={`incoming-open-${r.lotId}`}>{body}</button>;
+                  })}
+                </PhoneCard>
+              ) : (
               <DataTable columns={columns(ir)} rows={rows} getRowKey={(r) => r.lotId} gridClassName={INCOMING_GRID} mobileCard={(r) => renderCard(ir, r)}
                 emptyState={Number(ir.notDelivered) > 0
                   ? { icon: 'triangleAlert', title: ir.ordered == null ? 'ไม่ได้รับของ' : `ไม่ได้รับของ ${formatQty(ir.notDelivered)} ${ir.unit ?? ''}`.trim() }
                   : { icon: 'check', title: 'ยังไม่มีล็อต' }} />
+              )}
             </section>
           );
         })}
       </div>
+      {phone ? <p className="m-0 mt-3 text-center text-sm text-text-muted">ฝ่ายนำเข้าเป็นผู้อัปเดต · คุณได้รับแจ้งเตือนทุกครั้งที่ล็อตของคุณถึงโกดัง</p> : null}
       {open ? <LotSheet ticketId={ticketId} ir={open.ir} lot={open.lot} wantedBy={data.wantedBy} canMessage={canMessage} showToast={showToast} onClose={() => setOpen(null)} /> : null}
     </Panel>
   );

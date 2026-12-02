@@ -36,7 +36,7 @@ export function ViewAsPickerModal({ onClose }) {
   }
 
   return (
-    <Modal title="ดูในมุมมองพนักงาน" subtitle="อ่านอย่างเดียว — ทำรายการแทนพนักงานไม่ได้" onClose={onClose} initialFocusRef={searchRef}>
+    <Modal title="ดูในมุมมองพนักงาน" subtitle="อ่านอย่างเดียว — ทำรายการแทนพนักงานไม่ได้ · แตะชื่อเพื่อเปลี่ยนมุมมองทันที" onClose={onClose} initialFocusRef={searchRef}>
       <input
         ref={searchRef}
         type="search"
@@ -48,17 +48,19 @@ export function ViewAsPickerModal({ onClose }) {
       />
       {error ? <p role="alert" className="text-danger">{error}</p> : null}
       {candidates === null && !error ? <p className="text-text-muted">กำลังโหลด…</p> : null}
-      {candidates !== null && shown.length === 0 ? <p className="text-text-muted">ไม่พบพนักงาน</p> : null}
+      {candidates !== null && shown.length === 0 ? (
+        <p className="m-0 grid gap-0.5 py-4 text-center"><b>ไม่พบพนักงาน</b><span className="text-sm text-text-muted">เมื่อค้นหาแล้วไม่มีชื่อตรงกัน</span></p>
+      ) : null}
       <ul className="m-0 flex list-none flex-col p-0">
         {shown.map((c) => (
           <li key={c.employeeId}>
             <button
               type="button"
               onClick={() => choose(c)}
-              className="flex w-full min-h-11 cursor-pointer items-center justify-between gap-3 border-0 bg-transparent px-2 text-left hover:bg-surface-hover"
+              className="flex w-full min-h-14 cursor-pointer items-center justify-between gap-3 border-0 border-t border-solid border-border-subtle bg-transparent px-2 py-2 text-left hover:bg-surface-hover"
             >
-              <span>{c.name} <span className="text-xs text-text-muted">{c.employeeCode}</span></span>
-              <span className="text-xs text-text-muted">{roleLabel(c.role)}{c.divisionName ? ` · ${c.divisionName}` : ''}</span>
+              <span className="flex min-w-0 flex-col"><b>{c.name}</b><span className="text-xs text-text-muted">{c.employeeCode}</span></span>
+              <span className="text-right text-xs text-text-muted">{roleLabel(c.role)}{c.divisionName ? ` · ${c.divisionName}` : ''}</span>
             </button>
           </li>
         ))}
