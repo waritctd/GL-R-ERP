@@ -14,7 +14,12 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { SkeletonText } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { useIsDesktop } from '../../hooks/useIsMobile.js';
+import { Modal } from '../../components/common/Modal.jsx';
+import {
+  PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCard, PhoneKv, PhonePill, PhoneRow, PhoneSection,
+} from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import {
   dealLifecycleLabel, dealStageLabel, formatThaiDate, fulfilmentStatusLabel,
 } from '../../utils/format.js';
@@ -253,6 +258,7 @@ export function ImportDealPage({ user, showToast }) {
   const queryClient = useQueryClient();
   const role = user?.role;
   const isDesktop = useIsDesktop();
+  const phone = useIsMobile();
   const [commentText, setCommentText] = useState('');
 
   const dealQuery = useQuery({
@@ -503,6 +509,18 @@ export function ImportDealPage({ user, showToast }) {
     />
   );
 
+  if (phone) {
+    return (
+      <ImportDealPhone
+        deal={deal} stage={stage} fulfilment={fulfilment} liveRows={liveRows} issuedCount={issuedRows.length} arrivedCount={arrivedCount}
+        items={items} comments={comments} attachments={attachments} attachmentsLoading={attachmentsQuery.isLoading}
+        deliveryPct={deliveryPct} cardProps={cardProps} legacyAction={legacyAction}
+        showGoToShipping={canAdvance && liveRows.length > 0}
+        commentText={commentText} onCommentText={setCommentText} onSubmitComment={submitComment} commentBusy={commentMutation.isPending}
+      />
+    );
+  }
+
   if (isDesktop) {
     const rollup = issuedRows.length > 0 ? `ถึงไทย ${arrivedCount}/${issuedRows.length} โรงงาน` : null;
     const fulfilmentText = deal.fulfillmentStatus ? fulfilment.label : null;
@@ -747,5 +765,124 @@ export function ImportDealPage({ user, showToast }) {
         {attachmentsPanel}
       </div>
     </PageStack>
+  );
+}
+
+// ── phone (≤720px), board M66: hero, IRs by factory (each opens its card in a sheet), delivery, items, comments, files ──
+const HERO_BLEED = 'mobile:-mt-[var(--deal-scroll-pad-y)] mobile:-mr-[var(--deal-scroll-pad-x)] mobile:-ml-[var(--deal-scroll-pad-left)]';
+
+function irLine(row) {
+  if (row.status === 'DRAFT') return 'ร่าง · ยังไม่ออกเลข';
+  const when = row.importStep === 'RECEIVED' || !arrivalWindow(row) ? (row.importStepAt ? `อัปเดต ${formatThaiDate(row.importStepAt)}` : null) : `ETA ${arrivalWindow(row)}`;
+  return [row.docNumber, row.importStep === 'RECEIVED' ? 'ออกเลขแล้ว' : null, when].filter(Boolean).join(' · ');
+}
+
+function ImportDealPhone({
+  deal, stage, fulfilment, liveRows, issuedCount, arrivedCount, items, comments, attachments, attachmentsLoading, deliveryPct,
+  cardProps, legacyAction, showGoToShipping, commentText, onCommentText, onSubmitComment, commentBusy,
+}) {
+  const [openId, setOpenId] = useState(null);
+  const open = liveRows.find((r) => r.id === openId);
+  return (
+    <div className="grid min-w-0 gap-4" data-testid="import-deal-phone">
+      <PhoneHeader back={{ to: '/fulfilment', label: 'การขนส่ง' }} title={deal.code} />
+      <header className={cn('grid gap-2 bg-surface px-4 pt-3 pb-3.5', HERO_BLEED)}>
+        <h2 className="m-0 text-xl font-bold leading-tight [overflow-wrap:anywhere]">{deal.customerName || deal.title}</h2>
+        <p className="m-0 text-md text-text-muted">{[deal.projectName || deal.title, deal.createdByName ? `ฝ่ายขาย: ${deal.createdByName}` : null].filter(Boolean).join(' · ')}</p>
+        <div className="flex flex-wrap gap-2">
+          <PhonePill tone={PILL_TONE[stage.tone]}>{stage.label}</PhonePill>
+          {deal.fulfillmentStatus || issuedCount > 0 ? (
+            <PhonePill tone={PILL_TONE[fulfilment.tone]}>{[deal.fulfillmentStatus ? fulfilment.label : null, issuedCount > 0 ? `ถึงไทย ${arrivedCount}/${issuedCount} โรงงาน` : null].filter(Boolean).join(' · ')}</PhonePill>
+          ) : null}
+        </div>
+      </header>
+
+      <PhoneSection title="ใบขอซื้อรายโรงงาน" meta={liveRows.length > 0 ? `${liveRows.length} โรงงาน` : null}>
+        {liveRows.length === 0 ? (
+          <p className="m-0 px-1 text-md text-text-muted" data-testid="import-deal-no-ir">{NO_IR_TEXT}</p>
+        ) : (
+          <PhoneCard data-testid="import-deal-tracking">
+            {liveRows.map((row) => (
+              <PhoneRow key={row.id} onClick={() => setOpenId(row.id)} data-testid={`import-deal-ir-open-${row.id}`}
+                title={row.factoryName} lines={[irLine(row)]}
+                trailing={<PhonePill tone={row.status === 'DRAFT' ? 'neutral' : row.importStep === 'RECEIVED' ? 'ok' : 'info'}>
+                  {row.status === 'DRAFT' ? 'ร่าง' : row.importStep === 'RECEIVED' ? 'ถึงโกดัง ✓' : (importStepMeta(row.importStep)?.label ?? 'ออกเลขแล้ว')}
+                </PhonePill>} />
+            ))}
+          </PhoneCard>
+        )}
+        {liveRows.length > 0 ? <p className="m-0 px-1 text-md text-text-muted">ฝ่ายนำเข้าเลื่อนขั้นตอนที่หน้า การขนส่ง เท่านั้น หน้านี้แสดงผลให้เห็น</p> : null}
+        {legacyAction}
+      </PhoneSection>
+
+      <PhoneSection title="สถานะการส่งมอบ" meta={deliveryPct != null ? `ส่งแล้ว ${deliveryPct}%` : null}>
+        <PhoneCard className={PHONE_PAD} data-testid="import-deal-delivery">
+          {items.length === 0 ? <p className="m-0 text-md text-text-muted">ยังไม่มีรายการสินค้า</p> : items.map((item) => {
+            const { ordered, pct } = itemDelivery(item);
+            return (
+              <div key={item.id} className="grid gap-1.5" data-testid={`import-deal-delivery-item-${item.id}`}>
+                <PhoneKv label={<b className="text-text">{itemTitle(item)}</b>}><span className="font-normal text-text-muted"><DeliveredText item={item} ordered={ordered} /></span></PhoneKv>
+                <DeliveryBar pct={pct} />
+              </div>
+            );
+          })}
+        </PhoneCard>
+        <p className="m-0 px-1 text-md text-text-muted">การส่งมอบเป็นของฝ่ายขาย — ฝ่ายนำเข้าดูสถานะเท่านั้น</p>
+      </PhoneSection>
+
+      <PhoneSection title="รายการสินค้า" meta="ไม่แสดงราคา">
+        <PhoneCard data-testid="import-deal-items">
+          {items.length === 0 ? <PhoneRow title="ยังไม่มีรายการสินค้า" /> : items.map((item) => (
+            <PhoneRow key={item.id} title={itemTitle(item)}
+              lines={[<>{itemSpec(item) || '-'}{item.code ? <> · <code className="font-mono">{item.code}</code></> : null}</>]}
+              trailing={<span className="text-right text-lg font-bold tabular-nums"><OrderedQty item={item} /></span>} />
+          ))}
+        </PhoneCard>
+      </PhoneSection>
+
+      <PhoneSection title="ความคิดเห็น" meta={comments.length ? `${comments.length} รายการ` : null}>
+        <PhoneCard data-testid="import-deal-comments">
+          {comments.length === 0 ? <PhoneRow title="ยังไม่มีความคิดเห็น" /> : comments.map((c) => (
+            <PhoneRow key={c.id} title={c.actorName} lines={[`${c.message} · ${formatThaiDate(c.createdAt)}`]} />
+          ))}
+        </PhoneCard>
+        <label className="grid gap-1.5 text-md font-bold text-text-secondary">
+          เพิ่มความคิดเห็น
+          <textarea className="form-input min-h-21 text-lg font-normal" placeholder="พิมพ์ข้อความถึงฝ่ายขาย" value={commentText}
+            onChange={(e) => onCommentText(e.target.value)} data-testid="import-deal-comment-input" />
+        </label>
+        <Button type="button" variant="secondary" className={PHONE_BTN} disabled={commentBusy || !commentText.trim()} onClick={onSubmitComment} data-testid="import-deal-comment-submit">
+          ส่งความคิดเห็น
+        </Button>
+      </PhoneSection>
+
+      <PhoneSection title="ไฟล์แนบ" meta="ดูและดาวน์โหลดเท่านั้น">
+        <PhoneCard data-testid="import-deal-attachments">
+          {attachmentsLoading ? <PhoneRow title="กำลังโหลด…" /> : attachments.length === 0 ? <PhoneRow title="ยังไม่มีไฟล์แนบสำหรับงานนี้" /> : attachments.map((att) => (
+            <a key={att.id} href={api.attachments.fileUrl(att.id)} target="_blank" rel="noreferrer"
+              className="flex min-h-14 items-center gap-3 border-0 border-t border-solid border-border-subtle px-4 py-2 text-text no-underline first:border-t-0">
+              <span className="grid size-9 flex-none place-items-center rounded-md bg-surface-subtle text-icon-muted"><Icon name="fileText" size={20} /></span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <b className="text-phone-md [overflow-wrap:anywhere]">{att.fileName}</b>
+                <small className="text-sm text-text-muted">{attachTypeLabel(att.attachType)}{att.uploadedAt ? ` · ${formatThaiDate(att.uploadedAt)}` : ''}</small>
+              </span>
+              <Icon name="chevronRight" size={18} className="flex-none text-text-muted" />
+            </a>
+          ))}
+        </PhoneCard>
+      </PhoneSection>
+
+      {showGoToShipping ? (
+        <PhoneActionBar>
+          <Link to="/fulfilment" className={cn(buttonVariants({ variant: 'primary' }), PHONE_BTN, 'no-underline')}>ไปหน้า การขนส่ง</Link>
+        </PhoneActionBar>
+      ) : null}
+
+      {open ? (
+        <Modal title="ใบขอซื้อรายโรงงาน" onClose={() => setOpenId(null)} testId="import-deal-ir-sheet">
+          <ImportRequestFactoryCard row={open} {...cardProps} />
+        </Modal>
+      ) : null}
+    </div>
   );
 }

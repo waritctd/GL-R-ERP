@@ -6,6 +6,9 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { PHONE_BTN, PHONE_PAD, PhoneCallout, PhoneCard, PhoneKv } from '../../components/common/phone.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { importStepMeta } from '../importProgress/importSteps.js';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { formatThaiDate } from '../../utils/format.js';
 import { FactoryProgressBar } from '../importProgress/FactoryProgressBar.jsx';
@@ -63,6 +66,8 @@ export function ImportRequestFactoryCard({
   arrival = null,
 }) {
   const queryClient = useQueryClient();
+  const phone = useIsMobile();
+  const [leadOpen, setLeadOpen] = useState(false);
   const [leadTimeDraft, setLeadTimeDraft] = useState({ min: row.leadTimeMinDays ?? '', max: row.leadTimeMaxDays ?? '' });
   const [requiredByDraft, setRequiredByDraft] = useState(row.requiredByNote ?? '');
   const [emailOpen, setEmailOpen] = useState(false);
@@ -121,7 +126,7 @@ export function ImportRequestFactoryCard({
     mutationFn: (payload) => (row.status === 'DRAFT'
       ? api.storedImportRequests.update(row.id, payload)
       : api.storedImportRequests.setLeadTime(row.id, { leadTimeMinDays: payload.leadTimeMinDays, leadTimeMaxDays: payload.leadTimeMaxDays })),
-    onSuccess: () => { showToast?.('success', 'บันทึกระยะเวลานำเข้าแล้ว'); invalidate(); },
+    onSuccess: () => { showToast?.('success', 'บันทึกระยะเวลานำเข้าแล้ว'); setLeadOpen(false); invalidate(); },
     onError,
   });
   const updateEmailMutation = useMutation({
@@ -224,6 +229,14 @@ export function ImportRequestFactoryCard({
               </div>
             );
           }
+          if (phone) {
+            return (
+              <button type="button" className="inline-flex min-h-11 items-center self-start border-0 bg-transparent p-0 font-[inherit] text-phone-md font-bold text-link"
+                onClick={() => setLeadOpen(true)} data-testid={`ir-lead-open-${row.id}`}>
+                {row.leadTimeMinDays != null && row.leadTimeMaxDays != null ? `แก้ระยะเวลา ${row.leadTimeMinDays}–${row.leadTimeMaxDays} วัน` : 'ระบุระยะเวลานำเข้า'}
+              </button>
+            );
+          }
           return (
             <div className="flex flex-wrap items-end gap-3 text-xs">
               <label className="flex flex-col gap-1 font-bold text-text-secondary">
@@ -298,6 +311,28 @@ export function ImportRequestFactoryCard({
       ) ? <StatusBadge tone="neutral">ดูอย่างเดียว</StatusBadge> : null}
     </>
   );
+
+  const emailSaveButton = !row.emailSentAt ? (
+    <Button type="button" variant="secondary" disabled={updateEmailMutation.isPending}
+      onClick={() => updateEmailMutation.mutate(emailDraft)} data-testid={`ir-email-save-${row.id}`}>
+      บันทึก
+    </Button>
+  ) : null; // hidden once sent: ImportRequestService#updateEmailDraft 409s after emailSentAt, so an enabled save would imply a refused edit
+  const emailCopyButton = (
+    <Button type="button" variant="secondary"
+      onClick={async () => {
+        try { await navigator.clipboard.writeText(emailDraft.emailBody ?? ''); showToast?.('success', 'คัดลอกข้อความอีเมลแล้ว'); }
+        catch { showToast?.('error', 'คัดลอกไม่สำเร็จ — เลือกข้อความแล้วคัดลอกเอง'); }
+      }}>
+      คัดลอกข้อความ
+    </Button>
+  );
+  const emailSentButton = !row.emailSentAt && canEmailWrite ? (
+    <Button type="button" variant="primary" disabled={markEmailSentMutation.isPending}
+      onClick={() => markEmailSentMutation.mutate()} data-testid={`ir-email-mark-sent-${row.id}`}>
+      ส่งแล้ว
+    </Button>
+  ) : null;
 
   // The card is the ONE per-factory unit on both surfaces (the deal tab and import's own page), so its frame,
   // header and rhythm are defined here only: 16px padding (12px on a phone), 12px between blocks, hairline rules
@@ -420,41 +455,79 @@ export function ImportRequestFactoryCard({
 
       {linking ? <LinkIrLineSheet ticketId={ticketId} line={linking} showToast={showToast} onClose={() => setLinking(null)} onLinked={invalidate} /> : null}
 
+      {leadOpen && phone ? (
+        <Modal
+          title="ระยะเวลานำเข้า"
+          onClose={() => setLeadOpen(false)}
+          testId={`ir-lead-sheet-${row.id}`}
+          footer={(
+            <Button type="button" variant="primary" className={PHONE_BTN} disabled={setLeadTimeMutation.isPending}
+              onClick={saveLeadTime} data-testid={`ir-lead-save-${row.id}`}>
+              บันทึกระยะเวลา
+            </Button>
+          )}
+        >
+          <div className="grid gap-4">
+            <div>
+              <p className="m-0 text-xl font-bold leading-[1.3]">{row.factoryName}</p>
+              <p className="m-0 mt-1 text-md text-text-muted">
+                {row.docNumber ? <code className="font-mono">{row.docNumber}</code> : null}
+                {row.importStep ? <>{row.docNumber ? ' · ' : ''}{importStepMeta(row.importStep)?.s} · {importStepMeta(row.importStep)?.label}</> : null}
+              </p>
+            </div>
+            <div className="flex gap-3">
+              <label className="flex flex-1 flex-col gap-1.5 text-md font-bold text-text-secondary">
+                <span>ต่ำสุด <span className="font-normal text-text-muted">(วัน)</span></span>
+                <input type="number" min="1" max="365" inputMode="numeric" className="min-h-12 text-lg font-normal"
+                  value={leadTimeDraft.min} onChange={(e) => setLeadTimeDraft((d) => ({ ...d, min: e.target.value }))}
+                  data-testid={`ir-lead-min-${row.id}`} />
+              </label>
+              <label className="flex flex-1 flex-col gap-1.5 text-md font-bold text-text-secondary">
+                <span>สูงสุด <span className="font-normal text-text-muted">(วัน)</span></span>
+                <input type="number" min="1" max="365" inputMode="numeric" className="min-h-12 text-lg font-normal"
+                  value={leadTimeDraft.max} onChange={(e) => setLeadTimeDraft((d) => ({ ...d, max: e.target.value }))}
+                  data-testid={`ir-lead-max-${row.id}`} />
+              </label>
+            </div>
+            {row.expectedArrivalFrom && row.expectedArrivalTo ? (
+              <PhoneCard className={PHONE_PAD}>
+                <PhoneKv label="คาดว่าถึง">{formatThaiDate(row.expectedArrivalFrom)} – {formatThaiDate(row.expectedArrivalTo)}</PhoneKv>
+              </PhoneCard>
+            ) : null}
+            <p className="m-0 text-md text-text-muted">ระบุทั้งค่าต่ำสุดและสูงสุด (1–365 วัน) ต่ำสุดต้องไม่เกินสูงสุด</p>
+          </div>
+        </Modal>
+      ) : null}
+
       {emailOpen && showOrderEmail ? (
         <Modal
           title="อีเมลสั่งซื้อ (ร่าง)"
-          subtitle={row.factoryName}
+          subtitle={phone ? [row.factoryName, row.docNumber].filter(Boolean).join(' · ') : row.factoryName}
           onClose={() => setEmailOpen(false)}
           testId={`ir-email-modal-${row.id}`}
-          footer={(
+          closeLabel="ปิด"
+          footer={phone ? (
+            <>
+              <div className="flex gap-2 [&>*]:flex-1">{emailCopyButton}{emailSaveButton}</div>
+              {emailSentButton}
+            </>
+          ) : (
             <>
               <Button type="button" variant="secondary" onClick={() => setEmailOpen(false)}>ปิด</Button>
-              {/* Nit: hide "บันทึก" once sent — the fields are already readOnly below, but an enabled save button next to
-               * them still implied an edit that PATCH would refuse (ImportRequestService#updateEmailDraft 409s once
-               * emailSentAt is set). */}
-              {!row.emailSentAt ? (
-                <Button type="button" variant="secondary" disabled={updateEmailMutation.isPending}
-                  onClick={() => updateEmailMutation.mutate(emailDraft)} data-testid={`ir-email-save-${row.id}`}>
-                  บันทึก
-                </Button>
-              ) : null}
-              <Button type="button" variant="secondary"
-                onClick={async () => {
-                  try { await navigator.clipboard.writeText(emailDraft.emailBody ?? ''); showToast?.('success', 'คัดลอกข้อความอีเมลแล้ว'); }
-                  catch { showToast?.('error', 'คัดลอกไม่สำเร็จ — เลือกข้อความแล้วคัดลอกเอง'); }
-                }}>
-                คัดลอกข้อความ
-              </Button>
-              {!row.emailSentAt && canEmailWrite ? (
-                <Button type="button" variant="primary" disabled={markEmailSentMutation.isPending}
-                  onClick={() => markEmailSentMutation.mutate()} data-testid={`ir-email-mark-sent-${row.id}`}>
-                  ส่งแล้ว
-                </Button>
-              ) : null}
+              {emailSaveButton}
+              {emailCopyButton}
+              {emailSentButton}
             </>
           )}
         >
           <div className="grid gap-2.5">
+            {phone ? (
+              <ol className="m-0 pl-5 text-md text-text-muted">
+                <li>คัดลอกข้อความด้านล่าง (แก้ไขได้ก่อนคัดลอก)</li>
+                <li>วางในอีเมล/ช่องทางที่ใช้ส่งโรงงานเอง แล้วส่ง</li>
+                <li>กลับมากด “ส่งแล้ว”</li>
+              </ol>
+            ) : null}
             <label className="flex flex-col gap-1 text-xs font-bold text-text-secondary">
               ถึง
               <input type="email" value={emailDraft.emailTo} disabled={Boolean(row.emailSentAt)}
@@ -527,7 +600,12 @@ export function ImportRequestFactoryCard({
       <ConfirmDialog
         open={issueConfirmOpen}
         title="ยืนยันการออกเลขใบขอซื้อ"
-        message={`ออกเลขใบขอซื้อของโรงงาน ${row.factoryName}? การออกเลขย้อนกลับไม่ได้`}
+        message={phone ? (
+          <div className="grid gap-4">
+            <p className="m-0 text-xl font-bold leading-[1.3]">ออกเลขใบขอซื้อของโรงงาน {row.factoryName}?</p>
+            <PhoneCallout tone="warn" icon="triangleAlert">การออกเลขย้อนกลับไม่ได้ หลังออกเลขจะติดตามขั้นตอนนำเข้าได้ที่หน้า การขนส่ง</PhoneCallout>
+          </div>
+        ) : `ออกเลขใบขอซื้อของโรงงาน ${row.factoryName}? การออกเลขย้อนกลับไม่ได้`}
         confirmLabel="ออกเลข"
         busy={issueMutation.isPending}
         // Close first: a second click on the open dialog would send twice.
