@@ -511,7 +511,7 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
         {showSteps && isPhone ? (
           // M30: the whole route as one numbered list, each step with where the deal stands on it.
           <Modal title="ขั้นตอนของงาน" closeLabel="ปิด" onClose={() => setShowSteps(false)}
-            footer={<Button type="button" variant="primary" className="w-full" onClick={() => setShowSteps(false)}>กลับไปที่งาน</Button>}>
+            footer={<Button type="button" variant="primary" className="w-full" onClick={() => setShowSteps(false)}>กลับสู่งาน</Button>}>
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
                 <p className="m-0 text-md text-text-muted"><b className="text-text">{summary.title || summary.customerName}</b>{` · ${summary.code}`}</p>
