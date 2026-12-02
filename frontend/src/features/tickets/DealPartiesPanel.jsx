@@ -228,7 +228,7 @@ function AddPartyModal({ ticketId, onClose, showToast }) {
  * add / price / ⋯ controls only to its editors (`canEdit`: owner or keyer sales, sales_manager, ceo,
  * the gate DealPartyService re-checks).
  */
-export function DealPartiesPanel({ ticketId, parties = [], loading = false, canEdit = false, showToast }) {
+export function DealPartiesPanel({ hideTitle = false, ticketId, parties = [], loading = false, canEdit = false, showToast }) {
   const queryClient = useQueryClient();
   const [adding, setAdding] = useState(false);
   const buyers = buyerParties(parties);
@@ -258,7 +258,7 @@ export function DealPartiesPanel({ ticketId, parties = [], loading = false, canE
     <Panel
       flush
       data-testid="deal-parties-panel"
-      title={(
+      title={hideTitle ? null : (
         <span className="flex items-start gap-2">
           <Icon name="building" size={18} className="mt-1 shrink-0 text-text-muted" />
           <span className="flex flex-col">

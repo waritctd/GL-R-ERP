@@ -416,7 +416,7 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   return (
     // data-stage-no: the catalogue's absolute stage number, which the visible numbered pip used to carry (the e2e
     // suite pins the 15-stage position through it; the S stepper only shows the rep code).
-    <section data-testid="deal-stage-panel" data-stage-no={meta?.no ?? ''} aria-label="รายละเอียดขั้นตอน" className={`rounded-md border border-border bg-surface ${collapsed && isPhone ? '!-mb-4 !border-0 !bg-transparent' : ''}`}>
+    <section data-testid="deal-stage-panel" data-stage-no={meta?.no ?? ''} aria-label="รายละเอียดขั้นตอน" className={`rounded-md border border-border bg-surface ${collapsed && isPhone ? 'contents' : ''}`}>
       <div className={`flex flex-col gap-3 px-4 py-3 sm:px-5 ${collapsed && isPhone ? 'hidden' : ''}`}>
         {/* Closing the deal does NOT create the rep's commission. Only the accountant recording
             the tax invoice does (POST /api/commissions/from-deal, account-only), and that same

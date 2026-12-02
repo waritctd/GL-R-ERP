@@ -33,6 +33,8 @@ export function ConfirmDialog({
   message,
   confirmLabel = 'ยืนยัน',
   cancelLabel = 'ยกเลิก',
+  // The phone sheet's header link (Modal `closeLabel`), for when "ยกเลิก" would read as the confirm.
+  closeLabel,
   tone = 'default',
   busy = false,
   confirmDisabled: confirmBlocked = false,
@@ -96,6 +98,7 @@ export function ConfirmDialog({
   return (
     <Modal
       title={title}
+      closeLabel={closeLabel}
       onClose={busy ? undefined : (onDismiss ?? onCancel)}
       footer={
         <>

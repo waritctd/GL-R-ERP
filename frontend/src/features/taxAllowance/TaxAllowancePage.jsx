@@ -565,7 +565,8 @@ export function TaxAllowancePage({ user, showToast }) {
         message="ข้อมูลที่แก้ไขไว้และไฟล์ที่เตรียมแนบจะถูกละทิ้ง แบบแจ้งฉบับที่ยื่นไว้เดิมจะยังคงอยู่และมีผลตามเดิม ต้องการยกเลิกการแก้ไขหรือไม่"
         tone="danger"
         confirmLabel="ยกเลิกการแก้ไข"
-        cancelLabel="กลับไปแก้ไขต่อ"
+        cancelLabel="กรอกต่อ"
+        closeLabel="กรอกต่อ"
         onConfirm={confirmCancelRevision}
         onCancel={() => setCancellingRevision(false)}
       />
@@ -576,7 +577,8 @@ export function TaxAllowancePage({ user, showToast }) {
         message="ข้อมูลที่กรอกไว้และไฟล์ที่เตรียมแนบซึ่งยังไม่ได้ยื่นจะถูกละทิ้ง ต้องการยกเลิกหรือไม่"
         tone="danger"
         confirmLabel="ยกเลิกการกรอก"
-        cancelLabel="กลับไปแก้ไขต่อ"
+        cancelLabel="กรอกต่อ"
+        closeLabel="กรอกต่อ"
         onConfirm={() => navigate('/')}
         onCancel={() => setLeaving(false)}
       />

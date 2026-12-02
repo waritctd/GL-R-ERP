@@ -1888,7 +1888,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         ref={ticketStickyChromeRef}
         data-testid="ticket-detail-sticky-chrome"
         data-sticky-chrome=""
-        className="sticky top-[calc(var(--deal-scroll-pad-y)*-1)] z-10 bg-surface pt-[var(--deal-scroll-pad-y)] mobile:static mobile:bg-transparent mobile:pt-0"
+        className="sticky top-[calc(var(--deal-scroll-pad-y)*-1)] z-10 bg-[var(--color-bg)] pt-[var(--deal-scroll-pad-y)] mobile:static mobile:bg-transparent mobile:pt-0"
       >
         <div className="overflow-hidden rounded-md border border-border bg-surface mobile:overflow-visible mobile:border-0 mobile:bg-transparent">
           <DealHeader
@@ -1946,13 +1946,14 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-col gap-4 min-[721px]:[&_*:not([role=dialog]_*)]:scroll-mt-[calc(var(--deal-header-h,18rem)_+_var(--space-4))]">
+      <div className={`flex min-w-0 flex-col gap-4 ${isPhone && activeTab !== 'overview' ? '-mt-[18px]' : ''} min-[721px]:[&_*:not([role=dialog]_*)]:scroll-mt-[calc(var(--deal-header-h,18rem)_+_var(--space-4))]`}>
 
       {/* DealStagePanel: no longer the "สถานะดีล (Pipeline)" panel (the S stepper and ขั้นต่อไป card above replace
           it) but still mounted on every tab — it owns the stage / hold / dormant / lost / resume modals the header,
           the card and the quiet links open through its ref — and shows the slim "ถัดไป: …" strip with the full
           route behind ดูขั้นตอนทั้งหมด. Generation buttons reuse the exact handlers/permissions of the action row. */}
-      <div className="min-w-0">
+      {/* Collapsed (phone, not ภาพรวม) it draws nothing, only its dialogs: `contents`, so it takes no gap. */}
+      <div className={isPhone && activeTab !== 'overview' ? 'contents' : 'min-w-0'}>
       <DealStagePanel
         ref={dealStagePanelRef}
         summary={summary}
@@ -2084,6 +2085,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           parties={canViewDealTracking ? (
             // ผู้รับเหมาที่เสนอราคา: one row per bidding contractor (deal-party-model.md).
             <PhoneFold title="ผู้รับเหมาที่เสนอราคา" testId="parties-fold"><DealPartiesPanel
+              hideTitle={isPhone}
               ticketId={ticketId}
               parties={parties}
               loading={partiesQuery.isLoading}
@@ -2133,6 +2135,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           latestItems={<DealLatestQuotationItems quotation={latestPricedQuotation(dealQuotationRows)} />}
           items={(
             <PhoneFold title={`รายการสินค้า (${items.length} รายการ)`} testId="items-fold"><DealItemsPanel
+              hideTitle={isPhone}
               ticketId={ticketId}
               role={role}
               items={items}
