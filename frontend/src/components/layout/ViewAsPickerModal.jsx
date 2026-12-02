@@ -2,6 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api/index.js';
 import { roleLabel } from '../../utils/format.js';
 import { Modal } from '../common/Modal.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+
+// H52 names roles in Thai on the phone sheet (the desktop dialog keeps roleLabel). Keys: DivisionAccessPolicy.roleFor.
+const PHONE_ROLE = {
+  sales: 'พนักงานขาย', sales_manager: 'ผู้จัดการฝ่ายขาย', ceo: 'CEO', hr: 'ฝ่ายบุคคล', import: 'ฝ่ายนำเข้า',
+  account: 'ฝ่ายบัญชี', warehouse: 'คลังสินค้า', qc: 'QC', employee: 'พนักงาน',
+};
 
 /** Owner-only: pick an employee to view the portal as, read-only. Starting reloads at '/'. */
 export function ViewAsPickerModal({ onClose }) {
@@ -9,6 +16,7 @@ export function ViewAsPickerModal({ onClose }) {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const searchRef = useRef(null);
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     let alive = true;
@@ -60,7 +68,7 @@ export function ViewAsPickerModal({ onClose }) {
               className="flex w-full min-h-14 cursor-pointer items-center justify-between gap-3 border-0 border-t border-solid border-border-subtle bg-transparent px-2 py-2 text-left hover:bg-surface-hover"
             >
               <span className="flex min-w-0 flex-col"><b>{c.name}</b><span className="text-xs text-text-muted">{c.employeeCode}</span></span>
-              <span className="text-right text-xs text-text-muted">{roleLabel(c.role)}{c.divisionName ? ` · ${c.divisionName}` : ''}</span>
+              <span className="text-right text-xs text-text-muted">{(isMobile && PHONE_ROLE[c.role]) || roleLabel(c.role)}{c.divisionName ? ` · ${c.divisionName}` : ''}</span>
             </button>
           </li>
         ))}

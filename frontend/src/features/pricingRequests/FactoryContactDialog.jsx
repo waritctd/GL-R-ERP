@@ -5,11 +5,14 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { bangkokToday } from './factoryContactMeta.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
+import { PHONE_BTN, PhoneCallout } from '../../components/common/phone.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 
 /** CR-1 (GLA-167) R3 / R5 / R7 — "ติดต่อโรงงานแล้ว". A small dialog, not a confirm: import (or the CEO) already
  * contacted the factory outside the system and records WHEN (date, default today in Asia/Bangkok, never later
  * than today — the same zone FactoryQuoteService checks) and, optionally, a note. */
-export function FactoryContactDialog({ factoryName, pending, onCancel, onConfirm }) {
+export function FactoryContactDialog({ factoryName, itemCount, pending, onCancel, onConfirm }) {
+  const isMobile = useIsMobile();
   const today = bangkokToday();
   const [contactedOn, setContactedOn] = useState(today);
   const [note, setNote] = useState('');
@@ -23,13 +26,20 @@ export function FactoryContactDialog({ factoryName, pending, onCancel, onConfirm
     onConfirm(trimmed ? { contactedOn, note: trimmed } : { contactedOn });
   }
 
+  const warning = 'บันทึกแล้วแก้ไขหรือยกเลิกไม่ได้ — หลังจากนี้ฝ่ายนำเข้าจึงจะกรอกราคาจากโรงงานได้';
+
   return (
     <Modal
       title="ติดต่อโรงงานแล้ว"
-      subtitle={factoryName}
+      subtitle={isMobile ? undefined : factoryName}
+      closeLabel={isMobile ? 'ยกเลิก' : undefined}
       onClose={onCancel}
       testId="factory-contact-dialog"
-      footer={(
+      footer={isMobile ? (
+        <Button type="button" variant="primary" className={PHONE_BTN} disabled={!valid || pending} onClick={submit}>
+          {pending ? 'กำลังบันทึก…' : 'บันทึกว่าติดต่อโรงงานแล้ว'}
+        </Button>
+      ) : (
         <>
           <Button type="button" variant="secondary" onClick={onCancel}>ยกเลิก</Button>
           <Button type="button" variant="primary" disabled={!valid || pending} onClick={submit}>
@@ -39,10 +49,16 @@ export function FactoryContactDialog({ factoryName, pending, onCancel, onConfirm
       )}
     >
       <SafeForm className="grid gap-4" onSubmit={submit}>
+        {isMobile ? (
+          <div>
+            <b className="block text-xl">บันทึกว่าติดต่อโรงงานแล้ว</b>
+            <span className="text-sm text-text-muted">{factoryName}{itemCount ? ` · ${itemCount} รายการ` : ''}</span>
+          </div>
+        ) : null}
         <FormField
           label="วันที่ติดต่อ"
           htmlFor="pcr-contact-date"
-          hint="ค่าเริ่มต้นเป็นวันนี้ เปลี่ยนได้"
+          hint={isMobile ? 'ค่าเริ่มต้นเป็นวันนี้ เปลี่ยนได้ · เลือกวันที่หลังวันนี้ไม่ได้' : 'ค่าเริ่มต้นเป็นวันนี้ เปลี่ยนได้'}
           error={contactedOn && contactedOn > today ? 'เลือกวันที่หลังวันนี้ไม่ได้' : undefined}
         >
           <ThaiDateInput
@@ -61,9 +77,9 @@ export function FactoryContactDialog({ factoryName, pending, onCancel, onConfirm
             onChange={(event) => setNote(event.target.value)}
           />
         </FormField>
-        <p className="m-0 rounded-md border border-border-subtle bg-surface-subtle p-3 text-xs text-text-secondary">
-          บันทึกแล้วแก้ไขหรือยกเลิกไม่ได้ — หลังจากนี้ฝ่ายนำเข้าจึงจะกรอกราคาจากโรงงานได้
-        </p>
+        {isMobile ? <PhoneCallout tone="warn" icon="triangleAlert">{warning}</PhoneCallout> : (
+          <p className="m-0 rounded-md border border-border-subtle bg-surface-subtle p-3 text-xs text-text-secondary">{warning}</p>
+        )}
       </SafeForm>
     </Modal>
   );

@@ -118,7 +118,7 @@ export function PayrollPhoneHome({
             );
           })}
           {count > 0 && !loading ? (
-            <div className="flex min-h-14 items-center gap-3 border-t border-solid border-border-subtle bg-surface-subtle px-4 py-2.5">
+            <div className="flex min-h-14 items-center gap-3 border-0 border-t border-solid border-border-subtle bg-surface-subtle px-4 py-2.5">
               <span className="flex min-w-0 flex-1 flex-col">
                 <b className="text-lg">รวมทั้งงวด</b>
                 <small className="text-sm text-text-muted">{count} คน{!query && !showAll && matches.length > SHOWN_FIRST ? ` · แสดง ${SHOWN_FIRST} คนแรก` : ''}</small>
@@ -135,7 +135,7 @@ export function PayrollPhoneHome({
         ) : null}
       </PhoneSection>
 
-      <PhoneSection title="ภาษีหัก ณ ที่จ่าย">{taxSection}</PhoneSection>
+      <PhoneSection title="ภาษีหัก ณ ที่จ่าย"><PhoneCard>{taxSection}</PhoneCard></PhoneSection>
 
       <PhoneSection title="ทะเบียนที่เกี่ยวข้อง">
         <PhoneCard>
@@ -205,6 +205,54 @@ function FileRow({ icon, title, hint, onClick, disabled, doc, trailing }) {
   );
 }
 
+/** H20/H21 disclosure: title, small hint, then a value or pill and a chevron. Takes CollapsibleSection's props so
+ * PayrollPage can swap one for the other around the same inputs. `fixed` is always open with no toggle. */
+export function PayrollPhoneSection({ title, hint, subtitle, amount, pill, defaultOpen = false, fixed = false, children }) {
+  const [open, setOpen] = useState(defaultOpen);
+  const note = hint ?? subtitle;
+  const head = (
+    <>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <b className="text-lg font-bold">{title}</b>
+        {note ? <small className="text-sm text-text-muted">{note}</small> : null}
+      </span>
+      {pill}
+      {amount != null ? <Money value={amount} /> : null}
+      {fixed ? null : <Icon name={open ? 'chevronDown' : 'chevronRight'} size={18} className="flex-none text-text-muted" />}
+    </>
+  );
+  const row = 'flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left text-text';
+  return (
+    <section className="border-0 border-t border-solid border-border-subtle first:border-t-0">
+      {fixed ? <h3 className={cn(row, 'm-0')}>{head}</h3> : (
+        <h3 className="m-0">
+          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn(row, 'cursor-pointer border-0 bg-transparent font-[inherit]')}>{head}</button>
+        </h3>
+      )}
+      {fixed || open ? <div className="px-4 pb-3.5">{children}</div> : null}
+    </section>
+  );
+}
+
+/** H21 เงินพิเศษบริษัท: only the non-zero slots until the person asks for all of them. */
+export function PayrollPhoneSpecial({ rows, total, children }) {
+  const [all, setAll] = useState(false);
+  const paid = rows.filter((row) => row.value !== 0);
+  const zero = rows.length - paid.length;
+  return (
+    <PhoneCard className={PHONE_PAD}>
+      <h3 className="m-0 flex items-baseline justify-between gap-3 text-lg">
+        <b>เงินพิเศษบริษัท</b>
+        <b className="tabular-nums">{formatMoney(total)}</b>
+      </h3>
+      {all ? children : paid.map((row) => <PhoneKv key={row.label} label={row.label}>{formatMoney(row.value)}</PhoneKv>)}
+      <Button type="button" variant="secondary" className={cn(PHONE_BTN, '!px-2 !text-sm')} aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? 'ย่อเงินพิเศษ' : `แก้ไขเงินพิเศษทั้ง ${rows.length} ช่อง${zero ? ` (อีก ${zero} ช่องเป็น ฿0.00)` : ''}`}
+      </Button>
+    </PhoneCard>
+  );
+}
+
 /** H22: documents of the month, the other actions, and the typed-confirm processing step (the phrase gate
  * is the same one the desktop dialog uses; nothing here loosens it). */
 export function PayrollPhoneActions({
@@ -215,7 +263,7 @@ export function PayrollPhoneActions({
   if (!open) return null;
   const armed = typed === phrase && !confirmBlockedReason && !busy;
   const monthName = formatThaiMonthYearLongFromMonthInputValue(month);
-  const shortName = monthName.replace('พฤศจิกายน', 'พ.ย.');
+  const shortName = new Intl.DateTimeFormat('th-TH', { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`)).replace('พ.ศ. ', '');
   return (
     <Modal
       title="เอกสารและการดำเนินการ"

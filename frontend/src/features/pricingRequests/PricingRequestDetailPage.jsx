@@ -2740,7 +2740,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
           ส่งให้ฝ่ายนำเข้า
         </Button>
       ) : null}
-      <Button type="button" variant="secondary" onClick={() => navigate(-1)}>
+      <Button type="button" variant="secondary" className="mobile:hidden" onClick={() => navigate(-1)}>
         <Icon name="chevronLeft" size={14} />
         กลับ
       </Button>
@@ -4278,6 +4278,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       {previewContactFactory ? (
         <FactoryContactDialog
           factoryName={previewContactFactory}
+          itemCount={pricePreviewGroups.find((group) => group.factoryName === previewContactFactory)?.items.length}
           pending={previewBusyFactory === previewContactFactory}
           onCancel={() => setPreviewContactFactory(null)}
           onConfirm={(body) => contactFromPreview(previewContactFactory, body)}
@@ -4287,6 +4288,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       {contactQuote ? (
         <FactoryContactDialog
           factoryName={contactQuote.factoryName}
+          itemCount={contactQuote.items?.length}
           pending={markContacted.isPending}
           onCancel={() => setContactQuoteId(null)}
           onConfirm={(body) => markContacted.mutate({ quote: contactQuote, body })}
