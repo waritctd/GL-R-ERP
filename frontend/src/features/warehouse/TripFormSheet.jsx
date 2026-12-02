@@ -49,7 +49,9 @@ export function TripFormSheet({ trip, today, routes, waiting, initialIds, pendin
           <Button type="submit" form="trip-form-fields" variant="primary" className="w-full" disabled={pending || Boolean(blocked)}>
             {pending ? 'กำลังบันทึก…' : trip ? 'บันทึกการแก้ไข' : 'สร้างรอบส่งและแจ้งฝ่ายขาย'}
           </Button>
-          <small className="text-center text-xs text-text-muted">{blocked ?? `ฝ่ายขายเจ้าของออเดอร์ทั้ง ${ids.length} ออเดอร์จะได้รับการแจ้งเตือนและอีเมล วันส่งและสายส่ง`}</small>
+          <small className="text-center text-xs text-text-muted">{blocked ?? (trip
+            ? 'ฝ่ายขายเจ้าของออเดอร์จะได้รับการแจ้งเตือนและอีเมล'
+            : `ฝ่ายขายเจ้าของออเดอร์ทั้ง ${ids.length} ออเดอร์จะได้รับการแจ้งเตือนและอีเมล วันส่งและสายส่ง`)}</small>
         </div>
       )}
     >

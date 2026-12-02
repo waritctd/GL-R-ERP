@@ -54,7 +54,7 @@ export function PickupSheet({ round, onClose, onDone }) {
         footer={(
           <div className="flex w-full flex-col gap-1">
             <Button type="button" variant="primary" className="w-full" onClick={() => { setPhotoFailed(null); attach(); }}>แนบรูปอีกครั้ง</Button>
-            <Button type="button" variant="text" className="min-h-12 w-full" onClick={onDone}>เสร็จ ไม่แนบรูป</Button>
+            <Button type="button" variant="text" className="min-h-12 w-full" onClick={() => onDone()}>เสร็จ ไม่แนบรูป</Button>
           </div>
         )}
       >

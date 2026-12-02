@@ -36,7 +36,7 @@ function ConfirmSheet({ values, invoiceable, pending, error, onConfirm, onClose 
           <Button type="button" variant="primary" className="w-full" disabled={pending} data-testid="invoice-confirm-go" onClick={onConfirm}>
             {pending ? 'กำลังบันทึก…' : 'ยืนยันและแจ้งคลัง'}
           </Button>
-          <Button type="button" variant="text" className="min-h-12 w-full" disabled={pending} onClick={onClose}>กลับไปแก้</Button>
+          <Button type="button" variant="text" className="min-h-12 w-full" disabled={pending} onClick={() => onClose()}>กลับไปแก้</Button>
         </div>
       )}
     >

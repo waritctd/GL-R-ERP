@@ -19,7 +19,8 @@ const SIZE_CLASSNAMES = {
 // dropped on the sheet, as the boards draw one cancel. Looks one level into a fragment or a
 // wrapping div, where footers group buttons.
 function withoutCloseButtons(footer, onClose) {
-  const keep = (node) => !(isValidElement(node) && node.props.onClick === onClose);
+  // A busy dialog passes no onClose; then drop nothing, or every button without an onClick would go.
+  const keep = (node) => !(onClose && isValidElement(node) && node.props.onClick === onClose);
   return Children.toArray(footer).flatMap((node) => (
     isValidElement(node) && node.type === Fragment ? Children.toArray(node.props.children) : [node]
   )).filter(keep).map((node) => (
