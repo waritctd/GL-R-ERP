@@ -10,6 +10,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import th.co.glr.hr.documentchain.DocumentChainRules;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.common.ThaiText;
@@ -151,6 +152,7 @@ public class RemainingInvoiceService {
             depositNoticeService.resolveRemainingInvoiceSnapshot(ticketId, req == null ? null : req.quotationId(), actor,
                 null, req == null ? IssueNames.Choice.KEEP : req.nameChoice());
         depositNoticeService.requireActiveLifecycle(snap.ticketSummary());
+        requirePrerequisites(snap.ticketSummary());
         DepositNoticeService.ResolvedRemainingInvoice resolved = snap.resolved();
         if (resolved.blockingReason() != null) {
             throw new ApiException(HttpStatus.CONFLICT, resolved.blockingReason());
@@ -286,6 +288,18 @@ public class RemainingInvoiceService {
         return updated;
     }
 
+    /** The document chain's own rule (DocumentChainRules#remainingPrerequisiteReason), so the deal page never offers what
+     * this refuses and this never allows what the page holds back (Ploy 12-02). */
+    private static void requirePrerequisites(TicketSummaryDto s) {
+        String reason = DocumentChainRules.remainingPrerequisiteReason(s.depositPolicy(), s.paymentStatus());
+        if (DocumentChainRules.ORDER_NOT_CONFIRMED.equals(reason)) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยืนยันคำสั่งซื้อก่อน จึงออกใบแจ้งหนี้ส่วนที่เหลือได้");
+        }
+        if (DocumentChainRules.DEPOSIT_NOT_RECEIVED.equals(reason)) {
+            throw new ApiException(HttpStatus.CONFLICT, "ออกใบแจ้งหนี้ส่วนที่เหลือได้หลังฝ่ายบัญชียืนยันรับมัดจำ");
+        }
+    }
+
     /** DRAFT → ISSUED: mints (first issue) or carries forward (revision) the {@code base_number},
      * bumps {@code version}, computes {@code doc_number = base_number + "-" + version}, and
      * supersedes the predecessor this issue replaces — same shape {@code
@@ -318,6 +332,7 @@ public class RemainingInvoiceService {
         depositNoticeService.requireDepositNoticeIssueGate(draft.ticketId(), actor);
         TicketSummaryDto s = requireTicketSummary(draft.ticketId());
         depositNoticeService.requireActiveLifecycle(s);
+        requirePrerequisites(s);
 
         // Refresh the snapshot from the current live state before freezing anything.
         DepositNoticeService.RemainingInvoiceSnapshot snap = depositNoticeService.resolveRemainingInvoiceSnapshot(

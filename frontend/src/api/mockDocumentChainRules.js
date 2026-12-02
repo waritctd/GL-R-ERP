@@ -52,7 +52,14 @@ export function chainRemainingBlockedReason(f) {
   if (state !== 'TO_CREATE') return null;
   if (!active(f)) return 'DEAL_NOT_ACTIVE';
   if (!quotationIssued) return 'ORDER_NOT_CONFIRMED';
-  return chainOrderConfirmed(f) ? null : 'ORDER_NOT_CONFIRMED';
+  return chainRemainingPrerequisiteReason(f.depositPolicy, f.paymentStatus);
+}
+
+// DocumentChainRules#remainingPrerequisiteReason: also RemainingInvoiceService's create and issue guard.
+export function chainRemainingPrerequisiteReason(depositPolicy, paymentStatus) {
+  if (paymentStatus == null) return 'ORDER_NOT_CONFIRMED';
+  if (!BYPASS_POLICIES.includes(depositPolicy) && !DEPOSIT_PAID_STATUSES.includes(paymentStatus)) return 'DEPOSIT_NOT_RECEIVED';
+  return null;
 }
 
 export function chainListStage(f, promoted, confirmedQuotationId, quotationId) {

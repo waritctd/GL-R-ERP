@@ -6,7 +6,7 @@ import { docBelongsToRound, MAX_UPLOAD_BYTES } from '../features/tickets/deliver
 import { actsAsOwner, holdsAllSalesDocumentsGrant, isOwnerOrKeyer, isSalesOwner } from '../features/tickets/dealOwnership.js';
 import {
   chainDepositBlockedReason, chainDepositState, chainListStage, chainOrderConfirmed, chainRemainingBlockedReason,
-  chainRemainingState,
+  chainRemainingPrerequisiteReason, chainRemainingState,
 } from './mockDocumentChainRules.js';
 // Mock backend for VITE_USE_MOCKS=true — the default verification surface for the
 // `frontend-mock` launch config that devs, QA and coding agents drive.
@@ -5532,6 +5532,13 @@ function mockChainFacts(ticket) {
     noticeDraft: notices.some((d) => d.status === 'DRAFT'), noticeIssued: notices.some((d) => d.status === 'ISSUED'),
     invoiceDraft: invoices.some((r) => r.status === 'DRAFT'), invoiceIssued: invoices.some((r) => r.status === 'ISSUED'),
   };
+}
+
+// Mirrors RemainingInvoiceService#requirePrerequisites (create and issue).
+function mockRequireRemainingPrerequisites(ticket) {
+  const reason = chainRemainingPrerequisiteReason(ticket.depositPolicy ?? 'REQUIRED', ticket.paymentStatus ?? null);
+  if (reason === 'ORDER_NOT_CONFIRMED') fail('ยืนยันคำสั่งซื้อก่อน จึงออกใบแจ้งหนี้ส่วนที่เหลือได้', 409);
+  if (reason === 'DEPOSIT_NOT_RECEIVED') fail('ออกใบแจ้งหนี้ส่วนที่เหลือได้หลังฝ่ายบัญชียืนยันรับมัดจำ', 409);
 }
 
 // Mirrors DepositNoticeService#dealDocumentScope: whose deals' documents a role may read.
@@ -18882,6 +18889,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (ticket.status !== 'quotation_issued') {
         fail('ออกใบกำกับภาษีส่วนที่เหลือได้เฉพาะงานที่อยู่ในสถานะ quotation_issued เท่านั้น', 409);
       }
+      mockRequireRemainingPrerequisites(ticket);
       const quotationId = payload.quotationId ?? null;
       const alreadyLive = mockRemainingInvoices.some((r) => r.ticketId === ticket.id
         && (r.status === 'DRAFT' || r.status === 'ISSUED')
@@ -18972,6 +18980,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireRemainingInvoiceWriteGate(ticket);
       requireActive(ticket);
       if (row.status !== 'DRAFT') fail('ใบแจ้งหนี้ส่วนที่เหลือนี้ไม่ได้อยู่ในสถานะร่าง (DRAFT)', 409);
+      mockRequireRemainingPrerequisites(ticket);
       if (!row.items.length) fail('ใบแจ้งหนี้ส่วนที่เหลือยังไม่มีรายการสินค้า', 409);
 
       const predecessor = mockRemainingInvoices.find((r) => r.ticketId === row.ticketId

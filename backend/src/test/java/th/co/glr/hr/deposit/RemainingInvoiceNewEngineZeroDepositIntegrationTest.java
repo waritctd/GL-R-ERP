@@ -62,6 +62,11 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         long q = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.00");
         line(q, 1, "กระเบื้อง A", "10", "60.00");
         line(q, 2, "กระเบื้อง B", "5", "80.00");
+        // Ploy 12-02: no confirmed order (no payment track), no remaining invoice.
+        jdbc.update("UPDATE sales.ticket SET payment_status = NULL WHERE ticket_id = :t", Map.of("t", ticket));
+        assertThatThrownBy(() -> remainingInvoices.createDraft(ticket, null, owner))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("ยืนยันคำสั่งซื้อ"));
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'CUSTOMER_CONFIRMED' WHERE ticket_id = :t", Map.of("t", ticket));
 
         var draft = remainingInvoices.createDraft(ticket, null, owner);
 
