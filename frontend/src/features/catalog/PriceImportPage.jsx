@@ -524,7 +524,7 @@ export function PriceImportPage({ showToast }) {
 
   return (
     <PageStack>
-      {isMobile ? <PhoneHeader title="จัดการราคาสินค้า" /> : null}
+      {isMobile ? <PhoneHeader title="จัดการราคาสินค้า" back={{ to: '/menu', label: 'เมนู' }} /> : null}
       <PageHeader
         className="mobile:hidden"
         title="จัดการราคาสินค้า"
