@@ -221,7 +221,7 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
           </FormField>
           </Group>
           <Group title="ที่อยู่และผู้ติดต่อฉุกเฉิน" phone={isMobile}>
-          <FormField label="สถานที่ทำงาน" htmlFor="employee-locationTh" error={errors.locationTh?.message}>
+          <FormField label="สถานที่ทำงาน" htmlFor="employee-locationTh" error={errors.locationTh?.message} required>
             <input id="employee-locationTh" {...register('locationTh')} />
           </FormField>
           <div className={formGridSpan2}>
