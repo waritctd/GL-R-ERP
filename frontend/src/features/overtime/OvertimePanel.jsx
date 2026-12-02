@@ -1257,6 +1257,7 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
                   <PhoneOption title="วันทำงานปกติ · 1.5x" selected={selectedDayType === 'WORKDAY'} onSelect={() => chooseDayType('WORKDAY')} />
                   <PhoneOption title="วันหยุด/วันหยุดนักขัตฤกษ์ · 3x" selected={selectedDayType === 'HOLIDAY'} onSelect={() => chooseDayType('HOLIDAY')} />
                 </div>
+                {errors.dayType ? <p role="alert" className="m-0 text-sm text-danger">{errors.dayType.message}</p> : null}
               </div>
               {dayTypeMismatch ? mismatchNote : null}
               <div className="grid grid-cols-2 items-start gap-3">

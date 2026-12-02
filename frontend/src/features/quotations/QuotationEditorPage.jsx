@@ -476,6 +476,8 @@ export function QuotationEditorPage({ user, showToast }) {
   // contact is read from a ref, not from the render's `contact`.
   const contactRef = useRef(contact);
   useEffect(() => { contactRef.current = contact; }, [contact]);
+  // The item sheet is phone only: leaving phone width must not leave it waiting to reopen.
+  useEffect(() => { if (!isMobile) setItemSheet(null); }, [isMobile]);
   // Every rep-driven change of the contact (pick, edit, revert, drop with the customer) carries the
   // printed โทร./อีเมล boxes along. A reopened draft (applyEditorState, onResolve) must never refill.
   const changeContact = (next) => {
@@ -3034,7 +3036,8 @@ export function QuotationEditorPage({ user, showToast }) {
       closeLabel={itemSheet.isNew ? 'ยกเลิก' : 'ปิด'}
       onClose={dismissItemSheet}
       testId="quotation-item-sheet"
-      footer={<Button className={PHONE_BTN} onClick={closeItemSheet}>{itemSheet.isNew ? 'เพิ่มรายการ' : 'เสร็จสิ้น'}</Button>}
+      // Keeping a blank new row marks it touched, so the list flags what it is missing.
+      footer={<Button className={PHONE_BTN} onClick={() => { setTouchedRowIds((prev) => new Set(prev).add(itemSheet.rowId)); closeItemSheet(); }}>{itemSheet.isNew ? 'เพิ่มรายการ' : 'เสร็จสิ้น'}</Button>}
     >
       <ul className="m-0 list-none pl-0">{renderItemRow(sheetItem, itemSheet.isNew ? 'new' : 'edit')}</ul>
     </Modal>

@@ -145,7 +145,8 @@ function RepWeek({ showToast, initialWeekOffset }) {
   const visits = weekQuery.data ?? null;
   const { done, planned } = visitCounts(visits);
   // The phone board writes the พ.ศ. year on the week bar.
-  const range = isPhone ? `${weekRangeLabel(monday)} ${Number(sunday.slice(0, 4)) + 543}` : null;
+  // A week spanning two years keeps the shared label, which names both.
+  const range = isPhone && monday.slice(0, 4) === sunday.slice(0, 4) ? `${weekRangeLabel(monday)} ${Number(sunday.slice(0, 4)) + 543}` : null;
   const label = weekOffset === 0 ? `สัปดาห์นี้ · ${range ?? weekRangeLabel(monday)}` : range ?? weekRangeLabel(monday, todayIso);
   const plannedRows = (visits ?? []).filter((v) => v.status === 'PLANNED');
   const doneRows = (visits ?? []).filter((v) => v.status === 'DONE');
