@@ -12,7 +12,7 @@ import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PhoneChips } from '../../components/common/phone.jsx';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
-import { LegacyDealsPhone, RoundQueuePhone } from './fulfilmentPhone.jsx';
+import { LegacyDealsPhone, RoundQueuePhone, WaitingPhone } from './fulfilmentPhone.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
@@ -273,7 +273,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
       {phone && !embedded ? (
         <>
           <PhoneHeader title="การขนส่ง" action={refreshButton} />
-          <p className="m-0 text-sm text-text-muted">ที่เดียวที่เลื่อนขั้นตอนการนำเข้าได้ · หนึ่งแถวต่อใบขอซื้อ</p>
+          <p className="m-0 text-sm text-text-muted">เลื่อนขั้นตอนทีละรอบขนส่ง · ทุกใบขอซื้อในรอบขยับพร้อมกัน</p>
         </>
       ) : null}
       {embedded || phone ? null : <PageHeader
@@ -282,7 +282,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
         actions={refreshButton}
       />}
 
-      {waiting.length > 0 ? (
+      {waiting.length > 0 && !phone ? (
         <section className="flex flex-wrap items-center gap-3 rounded-md border border-warning-border bg-warning-bg-soft px-4 py-2.5 mobile:flex-col mobile:items-stretch" data-testid="waiting-banner">
           <p className="m-0 min-w-0 flex-1 text-sm">
             <b className="text-warning-dark">{waiting.length} ใบขอซื้อรอจัดรอบ</b>{' '}
@@ -302,10 +302,9 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
       ) : null}
 
       {phone ? (
-        <div className="[&>div]:flex-nowrap [&>div]:overflow-x-auto">
-          <PhoneChips label="กรองตามขั้นตอน" items={STEP_CHIPS.map((o) => ({ id: o.key, label: o.label }))} value={chip}
-            onChange={(key) => { setStep(key); setWaitingPicked(false); }} />
-        </div>
+        <PhoneChips scroll label="กรองตามขั้นตอน" value={chip}
+          items={[STEP_CHIPS[0], ...(waiting.length > 0 ? [{ key: 'WAITING', label: 'รอจัดรอบ' }] : []), ...STEP_CHIPS.slice(1)].map((o) => ({ id: o.key, label: o.label }))}
+          onChange={(key) => { if (key === 'WAITING') { setWaitingPicked(true); } else { setStep(key); setWaitingPicked(false); } }} />
       ) : (
       <div role="group" aria-label="กรองตามขั้นตอน"
         className="flex min-w-0 max-w-full gap-2 overflow-x-auto min-[1041px]:grid min-[1041px]:grid-cols-[minmax(6.5rem,0.7fr)_repeat(6,minmax(0,1fr))] min-[1041px]:gap-0 min-[1041px]:overflow-hidden min-[1041px]:rounded-md min-[1041px]:border min-[1041px]:border-border min-[1041px]:bg-surface">
@@ -358,7 +357,11 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
         <EmptyState icon="check" title="ยังไม่มีรอบขนส่ง" description="เมื่อมีการออกใบขอซื้อ ใบขอซื้อจะขึ้นที่นี่ให้จัดรอบและเลื่อนขั้นตอน" />
       ) : (
         <>
-          {waitingOpen && visibleWaiting.length > 0 ? (
+          {phone && (chip === 'ALL' || chip === 'WAITING') && visibleWaiting.length > 0 ? (
+            <WaitingPhone waiting={visibleWaiting} canOpenDeal={canOpenDeal} canDownloadIr={canDownloadIr} showToast={showToast}
+              onPlan={editable && waitingFactories(waiting).length > 0 ? () => setPlanning(true) : null} />
+          ) : null}
+          {!phone && waitingOpen && visibleWaiting.length > 0 ? (
             <section className="flex flex-col gap-2" data-testid="waiting-section">
               <h2 className="m-0 flex items-baseline gap-2 text-base font-bold">
                 รอจัดรอบขนส่ง
@@ -376,7 +379,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
             </section>
           ) : null}
           {phone && chip !== 'WAITING' && visibleRounds.length > 0 ? (
-            <RoundQueuePhone rounds={visibleRounds} canOpenDeal={canOpenDeal} advanceButton={advanceButton} showDone={chip === 'ALL'} />
+            <RoundQueuePhone rounds={visibleRounds} canOpenDeal={canOpenDeal} advanceButton={advanceButton} />
           ) : null}
           {!phone && chip !== 'WAITING' && (visibleRounds.length > 0 || listQuery.isLoading) ? (
             <section className="flex flex-col gap-2" data-testid="rounds-section">
@@ -432,7 +435,9 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
         </>
       )}
 
-      {embedded ? null : <p className="text-2xs text-text-muted">การส่งมอบสินค้าให้ลูกค้าไม่ได้อยู่ในหน้านี้ — บันทึกที่แท็บ ส่งของ ของงานนั้น</p>}
+      {embedded ? null : <p className="text-2xs text-text-muted mobile:text-center mobile:text-sm">{phone
+        ? 'หนึ่งใบขอซื้อแบ่งไปได้หลายรอบ และหนึ่งรอบมีได้หลายใบขอซื้อของโรงงานเดียวกัน'
+        : 'การส่งมอบสินค้าให้ลูกค้าไม่ได้อยู่ในหน้านี้ — บันทึกที่แท็บ ส่งของ ของงานนั้น'}</p>}
 
       {advancing ? (
         <AdvanceRoundSheet

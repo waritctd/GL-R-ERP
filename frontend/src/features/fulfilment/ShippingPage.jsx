@@ -7,6 +7,8 @@ import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { MyOrdersPage } from '../myOrders/MyOrdersPage.jsx';
 import { WarehouseHome } from '../warehouse/WarehouseHome.jsx';
@@ -27,6 +29,7 @@ const READ_ONLY_NOTE = {
  */
 export function ShippingPage({ user, showToast, sales = false }) {
   const queryClient = useQueryClient();
+  const phone = useIsMobile();
   const [params, setParams] = useSearchParams();
   const planner = Boolean(user.canPlanDeliveries);
   const twoLegs = canReadOutbound(user);
@@ -50,19 +53,19 @@ export function ShippingPage({ user, showToast, sales = false }) {
     out: { title: 'ขาออก', sub: 'โกดัง → ลูกค้า · ฝ่ายคลังสินค้า', count: home.isError ? '—' : home.data ? `รอตรวจ ${home.data.toCheck.length} · รอจัดรอบส่ง ${home.data.waiting.length}` : '…' },
   };
 
+  const refresh = (
+    <Button type="button" variant="icon" className={phone ? 'border-0 bg-transparent' : undefined} title="รีเฟรช" aria-label="รีเฟรช"
+      onClick={() => Promise.all([queryClient.invalidateQueries({ queryKey: inKey }), queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() })])}>
+      <Icon name="refresh" />
+    </Button>
+  );
+
   return (
     <PageStack>
       <ShippingSwitch user={user} current={sales ? 'orders' : 'rounds'} />
-      <PageHeader
-        title="การขนส่ง"
-        subtitle="ของเข้าโกดังและของออกถึงลูกค้า อยู่ในหน้าเดียว"
-        actions={(
-          <Button type="button" variant="icon" title="รีเฟรช" aria-label="รีเฟรช"
-            onClick={() => Promise.all([queryClient.invalidateQueries({ queryKey: inKey }), queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() })])}>
-            <Icon name="refresh" />
-          </Button>
-        )}
-      />
+      {phone ? <PhoneHeader title="การขนส่ง" back={{ to: '/menu', label: 'เมนู' }} action={refresh} /> : (
+        <PageHeader title="การขนส่ง" subtitle="ของเข้าโกดังและของออกถึงลูกค้า อยู่ในหน้าเดียว" actions={refresh} />
+      )}
       <div role="group" aria-label="ขาของการขนส่ง" className="grid grid-cols-2 gap-2 min-[1041px]:grid-cols-[6fr_4fr] min-[1041px]:gap-0 min-[1041px]:overflow-hidden min-[1041px]:rounded-md min-[1041px]:border min-[1041px]:border-border">
         {['in', 'out'].map((key) => (
           <button

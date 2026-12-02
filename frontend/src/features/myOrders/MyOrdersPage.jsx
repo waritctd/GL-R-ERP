@@ -9,12 +9,15 @@ import { DataTable } from '../../components/common/DataTable.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { FilterBar, PageStack, Panel } from '../../components/common/Layout.jsx';
+import { PHONE_BTN, PhoneCard, PhoneChips, PhoneSection, PhoneSegmented, PhonePill } from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
 import { cn } from '../../utils/cn.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { formatQty, PURPOSE_LABELS, stepLabel, stepTone } from '../fulfilment/shipmentRounds.js';
 import { LotSheet } from '../tickets/IncomingGoodsPanel.jsx';
-import { useMediaQuery } from '../../hooks/useIsMobile.js';
+import { useIsMobile, useMediaQuery } from '../../hooks/useIsMobile.js';
 import { ShippingSwitch } from '../fulfilment/ShippingSwitch.jsx';
 import { NewOrderPanel, NewOrderSheet, useNewOrderForm } from './NewOrderSheet.jsx';
 
@@ -34,6 +37,10 @@ const whenText = (r) => {
   if (r.lot.step === 'RECEIVED') return `ถึง ${formatThaiDate(r.lot.receivedOn ?? r.lot.arrivedOn)}`;
   return r.lot.expectedOn ? `คาดว่าถึง ${formatThaiDate(r.lot.expectedOn)}` : 'ยังไม่มีกำหนด';
 };
+/** The pill the phone board prints: "สั่งซื้อแล้ว", "รอออกของ", "ถึงโกดัง ✓". */
+const PHONE_STEP = { ORDERED: 'สั่งซื้อแล้ว', AWAITING_CUSTOMS: 'รอออกของ', RECEIVED: 'ถึงโกดัง ✓' };
+const phoneStatus = (r) => (r.waiting ? { tone: 'warn', text: 'รอจัดรอบ' }
+  : { tone: r.lot.step === 'RECEIVED' ? 'ok' : 'info', text: PHONE_STEP[r.lot.step] ?? stepLabel(r.lot.step) });
 const qtyText = (r) => {
   const q = `${formatQty(r.qty)} ${r.unit ?? ''}`.trim();
   const got = r.lot?.receivedQty;
@@ -51,6 +58,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
   const [rep, setRep] = useState('');
   const [project, setProject] = useState('');
   const [status, setStatus] = useState('');
+  const [picked, setPicked] = useState(null);
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState(null);
   const [withdrawing, setWithdrawing] = useState(null);
@@ -68,12 +76,19 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
   const query = useQuery({ queryKey: queryKeys.myIncoming(), queryFn: () => api.myIncoming.get(), retry: false });
   const canCreate = ['sales', 'sales_manager'].includes(user?.role) || Boolean(user?.canCreateQuotation);
   // From the desktop breakpoint the create form is a side panel beside the list (ND4); below it, the same form in a sheet.
+  const phone = useIsMobile();
   const desktop = useMediaQuery('(min-width: 1041px)');
   const sidePanel = canCreate && desktop;
   // Held here so a draft survives crossing the breakpoint (a tablet rotated mid-order).
   const orderForm = useNewOrderForm({ onDone: () => setCreating(false), showToast, wide: sidePanel, enabled: canCreate });
 
-  const rows = useMemo(() => query.data?.rows ?? [], [query.data]);
+  const allRows = useMemo(() => query.data?.rows ?? [], [query.data]);
+  // ID4 / IM4: the backend sends the whole company's orders; a rep opens on their own and can widen to everyone's. The toggle
+  // only appears when the list holds someone else's.
+  const mineOf = useMemo(() => allRows.filter((r) => r.repId === user?.id), [allRows, user?.id]);
+  const hasOthers = allRows.some((r) => r.repId != null && r.repId !== user?.id);
+  const scope = hasOthers ? (picked ?? (user?.role === 'sales' ? 'mine' : 'all')) : 'all';
+  const rows = scope === 'mine' ? mineOf : allRows;
   const term = search.trim().toLowerCase();
   const visible = useMemo(() => rows
     .filter((r) => chip === 'ALL' || r.kind === chip)
@@ -130,6 +145,101 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
     </section>
   ) : null);
 
+  const scopeItems = [{ id: 'mine', label: `ของฉัน · ${mineOf.length}` }, { id: 'all', label: `ทั้งบริษัท · ${allRows.length}` }];
+  const phoneNewOrder = canCreate ? (
+    <PhoneActionBar>
+      <Button type="button" variant="primary" className={PHONE_BTN} onClick={() => setCreating(true)} data-testid="new-order"><Icon name="plus" size={18} />สั่งของไม่มีโครงการ</Button>
+    </PhoneActionBar>
+  ) : null;
+  const phoneRow = (r) => {
+    const status = phoneStatus(r);
+    const who = [kindLabel(r.kind), r.who].join(' · ');
+    const lines = [
+      r.repName ?? r.requesterName ? `${who} · ${r.repName ?? r.requesterName}` : who,
+      `${lotNote(r)} · ${r.factoryName} · ${whenText(r)}`,
+    ];
+    const body = (
+      <>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <b className="text-lg">{r.product} · {qtyText(r)}</b>
+          {lines.map((line) => <small key={line} className="text-sm text-text-muted">{line}</small>)}
+          <small className="text-sm text-text-muted"><code>{r.docNumber}</code></small>
+        </span>
+        <PhonePill tone={status.tone}>{status.text}</PhonePill>
+      </>
+    );
+    const cls = 'flex min-h-14 items-center gap-3 border-0 border-t border-solid border-border-subtle px-4 py-2.5 text-left text-text no-underline first:border-t-0';
+    const openable = r.ticketId != null && r.canOpenDeal !== false;
+    return (
+      <div key={rowKey(r)} data-testid="order-card">
+        {openable
+          ? <Link to={`/tickets/${r.ticketId}?tab=ship`} className={cls}>{body}</Link>
+          : r.ticketId == null && !r.waiting
+            ? <button type="button" onClick={() => setOpen(r)} className={cn(cls, 'w-full cursor-pointer border-x-0 border-b-0 bg-transparent font-[inherit]')} data-testid={`order-open-${r.lot.lotId}`}>{body}</button>
+            : <div className={cls}>{body}</div>}
+        {r.waiting && r.ticketId == null && r.canWithdraw ? (
+          <div className="px-4 pb-2.5"><Button type="button" size="sm" variant="secondary" onClick={() => setWithdrawing(r)} data-testid={`order-withdraw-${r.importRequestId}`}>ยกเลิกคำขอ</Button></div>
+        ) : null}
+      </div>
+    );
+  };
+  const phoneList = (list, title, testId) => (list.length > 0 ? (
+    <PhoneSection title={title} meta={`${list.length} รายการ`}>
+      <PhoneCard data-testid={testId}>{list.map(phoneRow)}</PhoneCard>
+    </PhoneSection>
+  ) : null);
+
+  if (phone) {
+    return (
+      <PageStack>
+        {embedded ? null : <PhoneHeader title="ของที่ฉันสั่ง" back={{ to: '/menu', label: 'เมนู' }} />}
+        {hasOthers && !embedded ? <PhoneSegmented label="ขอบเขตรายการ" items={scopeItems} value={scope} onChange={setPicked} /> : null}
+        <p className="m-0 text-sm text-text-muted">{scope === 'all' && hasOthers ? 'ของนำเข้าทุกใบขอซื้อของทั้งบริษัท ดูความคืบหน้าได้อย่างเดียว' : 'ของนำเข้าทุกออเดอร์ของคุณในที่เดียว ทั้งงานโครงการ ตัวอย่าง โชว์รูม และสต็อก'}</p>
+        {hasOthers && embedded ? <PhoneChips label="ขอบเขตรายการ" items={scopeItems} value={scope} onChange={setPicked} /> : null}
+        <PhoneChips scroll label="กรองตามประเภท" value={chip} onChange={setChip}
+          items={CHIPS.map((c) => ({ id: c.key, label: c.label }))} />
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-bold text-text-secondary">ค้นหา</span>
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ลูกค้า โครงการ สินค้า หรือเลขที่ใบขอซื้อ"
+            className="min-h-11 w-full rounded-md border border-border-input bg-surface px-3 text-base" data-testid="orders-search" />
+        </label>
+        {statuses.length > 1 ? (
+          <label className="flex items-center gap-3">
+            <span className="flex-none text-sm font-bold text-text-secondary">ขั้นตอน</span>
+            <select value={status} onChange={(e) => setStatus(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-md border border-border-input px-2 text-base" data-testid="orders-filter-status">
+              <option value="">ทุกขั้นตอน</option>
+              {statuses.map((v) => <option key={v} value={v}>{v === 'WAITING' ? 'รอจัดรอบ' : stepLabel(v)}</option>)}
+            </select>
+          </label>
+        ) : null}
+        {query.isError ? <Panel className="border-danger-border bg-danger-bg"><p className="m-0 text-sm text-danger-dark">โหลดรายการไม่สำเร็จ — {query.error?.message}</p></Panel> : null}
+        {!query.isLoading && !query.isError && allRows.length === 0 ? (
+          <EmptyState icon="check" title="ยังไม่มีของที่สั่ง" description="ของนำเข้าจากงานของคุณและคำขอสั่งของไม่มีโครงการจะขึ้นที่นี่" />
+        ) : (
+          <>
+            {phoneList(incoming, 'กำลังมา', 'orders-incoming')}
+            {phoneList(arrived, 'ถึงโกดังแล้ว · 30 วันล่าสุด', 'orders-arrived')}
+            {!query.isLoading && rows.length > 0 && visible.length === 0 ? <EmptyState icon="check" title="ไม่มีรายการในตัวกรองนี้" /> : null}
+          </>
+        )}
+        <p className="m-0 text-center text-sm text-text-muted">แตะรายการของโครงการเพื่อไปที่แท็บ ส่งของ ของงานนั้น · ผู้จัดการฝ่ายขายเห็นของทุกคนในทีม</p>
+        {phoneNewOrder}
+        <ConfirmDialog
+          open={Boolean(withdrawing)}
+          title="ยกเลิกคำขอสั่งของ"
+          message={withdrawing ? `ยกเลิกคำขอ ${withdrawing.docNumber} (${withdrawing.product}) ใช่ไหม ใบขอซื้อจะถูกถอนออกจากคิวของฝ่ายนำเข้า` : ''}
+          confirmLabel="ยกเลิกคำขอ"
+          cancelLabel="ไม่ยกเลิก"
+          busy={withdraw.isPending}
+          onConfirm={() => withdraw.mutate(withdrawing)}
+          onCancel={() => setWithdrawing(null)}
+        />
+        {creating ? <NewOrderSheet form={orderForm} onClose={() => setCreating(false)} /> : null}
+        {open ? <LotSheet ticketId={null} ir={{ docNumber: open.docNumber }} lot={open.lot} wantedBy={open.wantedBy} canMessage={false} showToast={showToast} onClose={() => setOpen(null)} /> : null}
+      </PageStack>
+    );
+  }
+
   return (
     <PageStack>
       {embedded ? null : <ShippingSwitch user={user} current="orders" />}
@@ -140,6 +250,17 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
       />}
       <div className={cn('grid grid-cols-1 gap-4', sidePanel && 'min-[1041px]:grid-cols-[minmax(0,1fr)_24rem] min-[1041px]:items-start')}>
         <div className="flex min-w-0 flex-col gap-4">
+      {hasOthers ? (
+        <div role="group" aria-label="ขอบเขตรายการ" className="flex gap-2">
+          {scopeItems.map((item) => (
+            <button key={item.id} type="button" aria-pressed={scope === item.id} onClick={() => setPicked(item.id)} data-testid={`orders-scope-${item.id}`}
+              className={cn('inline-flex min-h-11 items-center rounded-full border px-4 text-sm font-bold',
+                scope === item.id ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface text-text hover:bg-surface-hover')}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <FilterBar>
         <div className="flex min-w-0 max-w-full gap-2 overflow-x-auto" role="group" aria-label="กรองตามประเภท">
           {CHIPS.map((c) => (
@@ -168,7 +289,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
         </label>
       </FilterBar>
       {query.isError ? <Panel className="border-danger-border bg-danger-bg"><p className="m-0 text-sm text-danger-dark">โหลดรายการไม่สำเร็จ — {query.error?.message}</p></Panel> : null}
-      {!query.isLoading && !query.isError && rows.length === 0 ? (
+      {!query.isLoading && !query.isError && allRows.length === 0 ? (
         <EmptyState icon="check" title="ยังไม่มีของที่สั่ง" description="ของนำเข้าจากงานของคุณและคำขอสั่งของไม่มีโครงการจะขึ้นที่นี่" />
       ) : (
         <>

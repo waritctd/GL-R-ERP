@@ -4,6 +4,8 @@ import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { PhoneCallout } from '../../components/common/phone.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { bangkokTodayIso } from '../../utils/format.js';
 import { cn } from '../../utils/cn.js';
@@ -22,6 +24,7 @@ const blankLine = () => ({ key: Math.random().toString(36).slice(2), code: '', s
  */
 export function useNewOrderForm({ onDone, showToast, wide = false, enabled = true }) {
   const queryClient = useQueryClient();
+  const phone = useIsMobile();
   const [purpose, setPurpose] = useState('');
   const [note, setNote] = useState('');
   const [factoryId, setFactoryId] = useState('');
@@ -89,7 +92,7 @@ export function useNewOrderForm({ onDone, showToast, wide = false, enabled = tru
           </select>
         </div>
         <div className="flex flex-col gap-3">
-          <span className="text-xs font-bold text-text-secondary">สินค้าและจำนวน *</span>
+          <span className="text-xs font-bold text-text-secondary">{phone ? `สินค้า ${lines.length} รายการ *` : 'สินค้าและจำนวน *'}</span>
           {lines.map((l, i) => (
             <div key={l.key} className="flex flex-col gap-2 rounded-md border border-border p-3" data-testid="order-line">
               <div className="flex flex-col gap-1">
@@ -113,13 +116,15 @@ export function useNewOrderForm({ onDone, showToast, wide = false, enabled = tru
               {lines.length > 1 ? <Button type="button" size="sm" variant="text" className="self-end" onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))}>ลบรายการที่ {i + 1}</Button> : null}
             </div>
           ))}
-          <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={() => setLines((cur) => [...cur, blankLine()])} data-testid="order-add-line">+ เพิ่มรายการ</Button>
+          <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={() => setLines((cur) => [...cur, blankLine()])} data-testid="order-add-line">{phone ? '+ เพิ่มสินค้า' : '+ เพิ่มรายการ'}</Button>
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor="order-wanted" className="text-xs font-bold text-text-secondary">ต้องการภายใน *</label>
           <ThaiDateInput id="order-wanted" className="min-h-11 text-base" min={bangkokTodayIso()} value={wantedBy} onChange={(e) => setWantedBy(e.target.value)} />
         </div>
-        <p className="m-0 text-xs text-text-muted">กรอกให้ครบทุกช่องจึงส่งได้ · ไม่ต้องขออนุมัติ ไม่มีใบเสนอราคา ไม่มีขั้นตอนเงิน · ฝ่ายนำเข้ารวมไปกับรอบขนส่งถัดไปของโรงงานนี้</p>
+        {phone
+          ? <PhoneCallout icon="info">กรอกให้ครบทุกช่องจึงส่งได้ · ไม่ต้องขออนุมัติ ไม่มีใบเสนอราคา ไม่มีขั้นตอนเงิน · ฝ่ายนำเข้ารวมไปกับรอบขนส่งถัดไปของโรงงานนี้</PhoneCallout>
+          : <p className="m-0 text-xs text-text-muted">กรอกให้ครบทุกช่องจึงส่งได้ · ไม่ต้องขออนุมัติ ไม่มีใบเสนอราคา ไม่มีขั้นตอนเงิน · ฝ่ายนำเข้ารวมไปกับรอบขนส่งถัดไปของโรงงานนี้</p>}
       </fieldset>
   );
   return { body, footer };
