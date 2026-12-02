@@ -101,7 +101,7 @@ export function InvoiceDetailPanel({
               </span>
             ) : entry?.ticketCode ? <span>{`งาน ${entry.ticketCode}${entry.customerName ? ` · ${entry.customerName}` : ''}`}</span> : null}
             {invoice ? <span>{`ใบกำกับ ${invoice.invoiceNumber} · ${formatThaiDate(invoice.invoiceDate)}`}</span> : null}
-            {invoice?.invoiceAttachmentFileName ? <span>{`ไฟล์ ${invoice.invoiceAttachmentFileName}`}</span> : null}
+            {invoice?.invoiceAttachmentFileName ? <span className="mobile:mt-2 mobile:rounded-md mobile:border mobile:border-solid mobile:border-border mobile:bg-surface mobile:p-3 mobile:font-bold mobile:text-text">{`ไฟล์ ${invoice.invoiceAttachmentFileName}`}</span> : null}
           </div>
         </section>
       </div>
