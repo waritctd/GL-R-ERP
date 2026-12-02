@@ -213,6 +213,22 @@ describe('RemainingInvoiceDialog — a live DRAFT exists', () => {
       return screen.findByRole('dialog', { name: 'ยืนยันการออกเอกสาร' });
     }
 
+    it('feedback #88: a typed ยอดชำระ confirms with the same pre-VAT ปรับยอด as the PDF, and the lines add up', async () => {
+      api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [docRow({ typedTotal: 160000 })] });
+      api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ itemsTotal: 321655.92,
+        depositAmount: 160827.96, netAmount: 160827.96, vatAmount: 11257.96, totalPayable: 172085.92 }) });
+      renderDialog();
+
+      await screen.findByTestId('remaining-invoice-draft-editor');
+      fireEvent.click(screen.getByTestId('remaining-invoice-issue'));
+      const dialog = await confirmDialog();
+      await waitFor(() => expect(dialog.textContent).toContain('฿160,000.00'));
+      // 321,655.92 − 160,827.96 − 11,295.25 + VAT 10,467.29 = 160,000.00 (the VAT-inclusive gap would be 12,085.92)
+      expect(dialog.textContent).toContain('11,295.25');
+      expect(dialog.textContent).toContain('฿10,467.29');
+      expect(dialog.textContent).not.toContain('12,085.92');
+    });
+
     // The server re-snapshots money from live data on update + issue, so the confirm shows a FRESH
     // preview (api.tickets.remainingInvoiceOptions), never the draft's last saved snapshot.
     it('first issue: refetches the preview, shows ITS amounts (not the draft snapshot) once loaded, calls no issue api until confirmed', async () => {

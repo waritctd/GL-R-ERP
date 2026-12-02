@@ -161,7 +161,7 @@ function TotalsBlock({ rows, payable }) {
  * the equation is left out rather than completed with a zero the server did not send.
  */
 /**
- * Feedback #88: the draft's money as it will be saved, live while the rep types ยอดชำระ, in whole satang as
+ * Feedback #88: the draft's money (a stored row, or the issue preview mapped onto its fields) as it will be saved, live while the rep types ยอดชำระ, in whole satang as
  * DepositNoticeService#computeRemainingInvoiceMoney does it: computed = items − deposit plus its own VAT; a typed total
  * replaces it with VAT backed out, and `adjustment` (net minus items minus deposit, the PDF's ส่วนลด / ปรับยอด line) is
  * null when nothing is typed (a never-typed draft shows its stored figures). No VAT when the stored draft has none (EN).
@@ -634,13 +634,10 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
 
   const busy = saving || issuing || deleting;
   const live = liveRemainingMoney(draft, typedTotal);
-  // feedback #88: the typed total as the server issues it (DepositNoticeService#computeRemainingInvoiceMoney), VAT
-  // backed out at the invoice's own rate (none when the preview has no VAT), in whole satang
-  const typedMoney = typedTotal === '' || !freshPreview ? null : (() => {
-    const total = Math.round(Number(typedTotal) * 100);
-    const vat = Number(freshPreview.vatAmount) === 0 ? 0 : Math.round((total * 7) / 107);
-    return { total: total / 100, vat: vat / 100 };
-  })();
+  // the issue confirm: the same calculation on the server's fresh (untyped) preview, so its lines add up as the PDF's
+  const issueMoney = freshPreview ? liveRemainingMoney({ itemsTotal: freshPreview.itemsTotal,
+    depositDeduction: freshPreview.depositAmount, netAmount: freshPreview.netAmount, vatAmount: freshPreview.vatAmount,
+    grandTotal: freshPreview.totalPayable, typedTotal: null }, typedTotal) : null;
 
   return (
     <div className="flex flex-col gap-4" data-testid="remaining-invoice-draft-editor">
@@ -776,11 +773,11 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
               <>
                 <div className="flex justify-between"><span className="text-text-muted">ยอดสินค้า</span><span>{formatMoney(freshPreview.itemsTotal)}</span></div>
                 <div className="flex justify-between"><span className="text-text-muted">หักมัดจำ</span><span>{formatMoney(freshPreview.depositAmount)}</span></div>
-                {typedMoney ? (
-                  <div className="flex justify-between"><span className="text-text-muted">ส่วนลด / ปรับยอด</span><span>{formatMoney(typedMoney.total - Number(freshPreview.totalPayable))}</span></div>
+                {issueMoney.adjustment != null ? (
+                  <div className="flex justify-between"><span className="text-text-muted">ส่วนลด / ปรับยอด</span><span>{formatMoney(issueMoney.adjustment)}</span></div>
                 ) : null}
-                <div className="flex justify-between"><span className="text-text-muted">ภาษีมูลค่าเพิ่ม 7%</span><span>{formatMoney(typedMoney ? typedMoney.vat : freshPreview.vatAmount)}</span></div>
-                <div className="flex justify-between font-bold"><span>ยอดชำระ</span><span>{formatMoney(typedMoney ? typedMoney.total : freshPreview.totalPayable)}</span></div>
+                <div className="flex justify-between"><span className="text-text-muted">ภาษีมูลค่าเพิ่ม 7%</span><span>{formatMoney(issueMoney.vat)}</span></div>
+                <div className="flex justify-between font-bold"><span>ยอดชำระ</span><span>{formatMoney(issueMoney.grand)}</span></div>
               </>
             ) : null}
             <p className="m-0 pt-2 text-text-secondary">
