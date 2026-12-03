@@ -19154,7 +19154,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!row.items.length) fail('ใบแจ้งหนี้ส่วนที่เหลือยังไม่มีรายการสินค้า', 409);
 
       const predecessor = mockRemainingInvoices.find((r) => r.ticketId === row.ticketId
-        && (r.customerQuotationId ?? null) === (row.customerQuotationId ?? null) && r.status === 'ISSUED'
+        && (row.deliveryRequestId != null || (r.customerQuotationId ?? null) === (row.customerQuotationId ?? null)) && r.status === 'ISSUED'
         && (r.deliveryRequestId ?? null) === (row.deliveryRequestId ?? null));
       let baseNumber;
       let version;

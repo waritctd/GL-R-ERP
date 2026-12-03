@@ -283,10 +283,12 @@ public class RemainingInvoiceRepository {
     public record PredecessorNumber(long id, String baseNumber, int version) {}
 
     public Optional<PredecessorNumber> lockIssuedPredecessor(long ticketId, Long customerQuotationId, Long deliveryRequestId) {
-        String where = (customerQuotationId == null
-            ? "ticket_id = :ticketId AND customer_quotation_id IS NULL AND status = 'ISSUED'"
-            : "ticket_id = :ticketId AND customer_quotation_id = :quotationId AND status = 'ISSUED'")
-            + (deliveryRequestId == null ? " AND delivery_request_id IS NULL" : " AND delivery_request_id = :roundId");
+        // A round is one chain whatever quotation it was billed from: a new number would move it behind later rounds
+        // in the order received money is counted.
+        String where = "ticket_id = :ticketId AND status = 'ISSUED' AND " + (deliveryRequestId != null
+            ? "delivery_request_id = :roundId"
+            : "delivery_request_id IS NULL AND customer_quotation_id "
+                + (customerQuotationId == null ? "IS NULL" : "= :quotationId"));
         return jdbc.query("SELECT id, base_number, version FROM sales.remaining_invoice WHERE " + where + " FOR UPDATE",
             new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("quotationId", customerQuotationId)
                 .addValue("roundId", deliveryRequestId),

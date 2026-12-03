@@ -243,6 +243,8 @@ public class DepositNoticeService {
     @Transactional
     public DepositNoticeDto update(long docId, DepositNoticeDraftRequest req, UserPrincipal actor) {
         requireRole(actor, SALES_ROLES);
+        // a round invoice edit takes the same lock: both check the remainder against each other. Re-read after it.
+        tickets.lockTicketForUpdate(requireEditable(docId).ticketId());
         DepositNoticeDto doc = requireEditable(docId);
         TicketSummaryDto summary = requireTicketOwner(doc.ticketId(), actor);
         requireActiveLifecycle(summary);

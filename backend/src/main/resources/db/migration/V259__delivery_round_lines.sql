@@ -1,8 +1,9 @@
 -- V259: choose lines and quantities per delivery round, and a remaining invoice per round (spec 0007, feedback #94 #96).
 -- Forward only. Rollback: running the previous image needs no schema change while no round invoice exists. Once one
--- does, the old code reads every ISSUED invoice as billing the whole remainder, and the old one-per-ticket index cannot
--- be rebuilt over several of them. So first, per such ticket, keep one ISSUED invoice and set the others SUPERSEDED
--- (note their numbers: they were handed to the customer), then: drop ux_remaining_invoice_round_issued and
+-- does, do not downgrade until finance has reconciled those deals: the old code reads any ISSUED invoice, even a single
+-- one, as billing the whole remainder, so a partial one would shrink what the customer owes. Superseding alone does not
+-- restore it: each such ticket needs its invoices SUPERSEDED (note their numbers: they were handed to the customer) and,
+-- where a balance is still billed, one invoice for the whole remainder. Then: drop ux_remaining_invoice_round_issued and
 -- ux_remaining_invoice_ticket_issued, recreate the latter as UNIQUE (ticket_id) WHERE status = 'ISSUED', and only then
 -- drop the three columns. Prefer fixing forward.
 

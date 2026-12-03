@@ -580,7 +580,8 @@ public class RemainingInvoiceService {
     }
 
     private static void requireWithin(BigDecimal cap, BigDecimal typed) {
-        if (typed != null && (typed.signum() <= 0 || typed.setScale(2, java.math.RoundingMode.HALF_UP).compareTo(cap) > 0)) {
+        BigDecimal rounded = typed == null ? null : typed.setScale(2, java.math.RoundingMode.HALF_UP);
+        if (rounded != null && (rounded.signum() <= 0 || rounded.compareTo(cap) > 0)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดชำระต้องมากกว่า 0 และไม่เกินยอดคงเหลือ (฿"
                 + String.format(java.util.Locale.US, "%,.2f", cap) + ")");
         }
