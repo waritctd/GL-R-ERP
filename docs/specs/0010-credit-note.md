@@ -19,8 +19,9 @@ deal owes.
   final payment all follow it.
 - An issued invoice is never rewritten. The credit note is the document that lowers it, and prints the invoice amount,
   the credit and the corrected amount.
-- Commission keeps reading the pre-VAT quotation total (unchanged). Whether a credit note should lower commission is the
-  commission owner's separate call.
+- The commission base (pre-VAT quotation total) is unchanged. The commission invoice screen's default gross and
+  mismatch flag read the amount due, so they now see it net of credit notes. Whether a credit note should lower
+  commission is the commission owner's separate call.
 - Tax invoices of later delivery rounds are capped on the amount before credit notes, so a credit on goods already
   invoiced is not taken twice.
 - Issuing does not move the payment status or the stage. If the credit leaves nothing owing, account closes it with the

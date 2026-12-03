@@ -58,7 +58,7 @@ public class CreditNoteRepository {
 
     /** The customer block is frozen from the customer record at issue time. */
     public long insert(long ticketId, String docNumber, String invoiceKind, String invoiceNumber,
-                       BigDecimal invoiceAmount, String reasonCode, String reasonText, List<CreditNoteDto.Line> lines,
+                       BigDecimal invoiceAmount, String reasonCode, String reasonText, List<CreditNoteDto.CreditLine> lines,
                        BigDecimal net, BigDecimal vat, BigDecimal total, long createdBy) {
         GeneratedKeyHolder keys = new GeneratedKeyHolder();
         jdbc.update("""
@@ -94,7 +94,7 @@ public class CreditNoteRepository {
     }
 
     /** The invoices a credit note can name: issued remaining invoices, then confirmed round tax invoices. */
-    public List<CreditNoteDto.Invoice> invoices(long ticketId) {
+    public List<CreditNoteDto.CreditableInvoice> invoices(long ticketId) {
         return jdbc.query("""
             SELECT 'REMAINING_INVOICE' AS kind, doc_number AS number, grand_total AS amount, 0 AS ord
               FROM sales.remaining_invoice WHERE ticket_id = :t AND status = 'ISSUED'
@@ -103,7 +103,7 @@ public class CreditNoteRepository {
               FROM sales.delivery_request WHERE ticket_id = :t AND status = 'INVOICED'
              ORDER BY ord, number
             """, Map.of("t", ticketId),
-            (rs, n) -> new CreditNoteDto.Invoice(rs.getString("kind"), rs.getString("number"), rs.getBigDecimal("amount")));
+            (rs, n) -> new CreditNoteDto.CreditableInvoice(rs.getString("kind"), rs.getString("number"), rs.getBigDecimal("amount")));
     }
 
     private static CreditNoteDto map(ResultSet rs) throws SQLException {
@@ -111,7 +111,7 @@ public class CreditNoteRepository {
             rs.getString("doc_number"), rs.getString("status"), rs.getString("invoice_kind"),
             rs.getString("invoice_number"), rs.getBigDecimal("invoice_amount"), rs.getString("reason_code"),
             rs.getString("reason_text"),
-            JSON.readValue(rs.getString("lines"), new TypeReference<List<CreditNoteDto.Line>>() {}),
+            JSON.readValue(rs.getString("lines"), new TypeReference<List<CreditNoteDto.CreditLine>>() {}),
             rs.getBigDecimal("net_amount"), rs.getBigDecimal("vat_amount"), rs.getBigDecimal("total_amount"),
             rs.getBigDecimal("refunded"), rs.getString("customer_name"), rs.getString("customer_tax_id"),
             rs.getString("customer_address"), rs.getString("created_by_name"),

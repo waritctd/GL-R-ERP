@@ -25,9 +25,9 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
             new AuditService(new AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()));
     }
 
-    private static CreditNoteDto.CreateRequest request(String quantity, String unitPrice) {
-        return new CreditNoteDto.CreateRequest("OTHER", "IV-DEMO-1", "SHORT", "ขาด",
-            List.of(new CreditNoteDto.Line("กระเบื้อง", new BigDecimal(quantity), "แผ่น", new BigDecimal(unitPrice), null)));
+    private static CreditNoteDto.CreditNoteIssueRequest request(String quantity, String unitPrice) {
+        return new CreditNoteDto.CreditNoteIssueRequest("OTHER", "IV-DEMO-1", "SHORT", "ขาด",
+            List.of(new CreditNoteDto.CreditLine("กระเบื้อง", new BigDecimal(quantity), "แผ่น", new BigDecimal(unitPrice), null)));
     }
 
     private static void assertStatus(int status, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
@@ -54,13 +54,13 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
         assertThat(notes.list(deal, salesRep).creditNotes()).hasSize(1);
 
         // nothing overpaid yet, so nothing to give back
-        assertStatus(400, () -> notes.refund(note.id(), new CreditNoteDto.RefundRequest(BigDecimal.ONE, null, null), accountUser));
+        assertStatus(400, () -> notes.refund(note.id(), new CreditNoteDto.CreditNoteRefundRequest(BigDecimal.ONE, null, null), accountUser));
 
         insertPayment(deal, "BALANCE", before);
         assertThat(notes.list(deal, accountUser).refundable()).isEqualByComparingTo("107.02");
         assertStatus(400, () -> notes.refund(note.id(),
-            new CreditNoteDto.RefundRequest(new BigDecimal("107.03"), null, null), accountUser));
-        notes.refund(note.id(), new CreditNoteDto.RefundRequest(new BigDecimal("107.02"), null, null), accountUser);
+            new CreditNoteDto.CreditNoteRefundRequest(new BigDecimal("107.03"), null, null), accountUser));
+        notes.refund(note.id(), new CreditNoteDto.CreditNoteRefundRequest(new BigDecimal("107.02"), null, null), accountUser);
         assertThat(tickets.sumPaid(deal)).isEqualByComparingTo(tickets.payableAmount(deal));
         assertThat(notes.list(deal, accountUser).refundable()).isZero();
         assertStatus(409, () -> notes.cancel(note.id(), "พิมพ์ผิด", accountUser));

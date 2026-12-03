@@ -2325,7 +2325,7 @@ public class TicketRepository {
             : "(SELECT " + itemsSum;
         // Spec 0010: the VAT-inclusive payable is net of issued credit notes (commission's ex-VAT figure is not).
         return """
-            SELECT COALESCE(
+            SELECT GREATEST(COALESCE(
                 ISSUED_DOCUMENTS
                 (SELECT QUOTATION_AMOUNT
                    FROM sales.quotation q
@@ -2360,7 +2360,7 @@ public class TicketRepository {
                    FROM sales.ticket_item ti
                   WHERE ti.ticket_id = %1$s),
                 0
-            ) CREDIT_NOTES
+            ) CREDIT_NOTES, 0)
             """.formatted(ticketIdRef)
             .replace("CREDIT_NOTES", inclVat ? "- " + creditNotesTotal(ticketIdRef) : "")
             .replace("ISSUED_DOCUMENTS", inclVat ? issuedDocumentsPayable(ticketIdRef) : "")

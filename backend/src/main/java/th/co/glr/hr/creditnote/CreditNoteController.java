@@ -25,24 +25,24 @@ public class CreditNoteController {
     }
 
     @GetMapping("/tickets/{ticketId}/credit-notes")
-    CreditNoteDto.Page list(@PathVariable long ticketId, HttpSession session) {
+    CreditNoteDto.CreditNotePage list(@PathVariable long ticketId, HttpSession session) {
         return service.list(ticketId, sessions.requireUser(session));
     }
 
     @PostMapping("/tickets/{ticketId}/credit-notes")
-    Map<String, CreditNoteDto> issue(@PathVariable long ticketId, @RequestBody CreditNoteDto.CreateRequest request,
+    Map<String, CreditNoteDto> issue(@PathVariable long ticketId, @RequestBody CreditNoteDto.CreditNoteIssueRequest request,
                                      HttpSession session) {
         return Map.of("creditNote", service.issue(ticketId, request, sessions.requireUser(session)));
     }
 
     @PostMapping("/credit-notes/{id}/cancel")
-    Map<String, CreditNoteDto> cancel(@PathVariable long id, @RequestBody CreditNoteDto.CancelRequest request,
+    Map<String, CreditNoteDto> cancel(@PathVariable long id, @RequestBody CreditNoteDto.CreditNoteCancelRequest request,
                                       HttpSession session) {
         return Map.of("creditNote", service.cancel(id, request.reason(), sessions.requireUser(session)));
     }
 
     @PostMapping("/credit-notes/{id}/refund")
-    Map<String, CreditNoteDto> refund(@PathVariable long id, @RequestBody CreditNoteDto.RefundRequest request,
+    Map<String, CreditNoteDto> refund(@PathVariable long id, @RequestBody CreditNoteDto.CreditNoteRefundRequest request,
                                       HttpSession session) {
         return Map.of("creditNote", service.refund(id, request, sessions.requireUser(session)));
     }

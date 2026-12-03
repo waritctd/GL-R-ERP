@@ -51,10 +51,10 @@ public class CreditNoteService {
         this.audit = audit;
     }
 
-    public CreditNoteDto.Page list(long ticketId, UserPrincipal actor) {
+    public CreditNoteDto.CreditNotePage list(long ticketId, UserPrincipal actor) {
         TicketSummaryDto s = requireReadable(ticketId, actor);
         boolean manage = "account".equals(actor.role()) && !dead(s);
-        return new CreditNoteDto.Page(notes.findByTicket(ticketId), manage ? notes.invoices(ticketId) : List.of(),
+        return new CreditNoteDto.CreditNotePage(notes.findByTicket(ticketId), manage ? notes.invoices(ticketId) : List.of(),
             refundable(ticketId), vatRate(ticketId).movePointRight(2), manage);
     }
 
@@ -66,11 +66,12 @@ public class CreditNoteService {
     }
 
     @Transactional
-    public CreditNoteDto issue(long ticketId, CreditNoteDto.CreateRequest req, UserPrincipal actor) {
+    public CreditNoteDto issue(long ticketId, CreditNoteDto.CreditNoteIssueRequest req, UserPrincipal actor) {
         TicketSummaryDto s = requireManage(ticketId, actor);
         String reasonText = text(req.reasonText(), 500, "ระบุรายละเอียดสาเหตุ");
         String invoiceNumber = text(req.invoiceNumber(), 60, "ระบุเลขที่ใบแจ้งหนี้หรือใบกำกับ");
-        if (!REASONS.contains(req.reasonCode()) || !INVOICE_KINDS.contains(req.invoiceKind())) {
+        if (req.reasonCode() == null || req.invoiceKind() == null || !REASONS.contains(req.reasonCode())
+                || !INVOICE_KINDS.contains(req.invoiceKind())) {
             throw bad("ข้อมูลสาเหตุหรือเอกสารอ้างอิงไม่ถูกต้อง");
         }
         BigDecimal invoiceAmount = null;
@@ -79,16 +80,17 @@ public class CreditNoteService {
                 .filter(v -> v.kind().equals(req.invoiceKind()) && v.number().equals(invoiceNumber))
                 .findFirst().orElseThrow(() -> bad("ไม่พบเอกสารอ้างอิงนี้ในงาน")).amount();
         }
-        if (req.lines() == null || req.lines().isEmpty() || req.lines().size() > 50) {
+        if (req.lines() == null || req.lines().isEmpty() || req.lines().size() > 50
+                || req.lines().stream().anyMatch(java.util.Objects::isNull)) {
             throw bad("ต้องมีรายการลดหนี้ 1 ถึง 50 รายการ");
         }
-        List<CreditNoteDto.Line> lines = new ArrayList<>();
+        List<CreditNoteDto.CreditLine> lines = new ArrayList<>();
         BigDecimal net = BigDecimal.ZERO;
-        for (CreditNoteDto.Line line : req.lines()) {
+        for (CreditNoteDto.CreditLine line : req.lines()) {
             BigDecimal qty = positive(line.quantity(), "จำนวนต้องมากกว่า 0");
             BigDecimal price = positive(line.unitPrice(), "ราคาต่อหน่วยต้องมากกว่า 0");
             BigDecimal amount = positive(qty.multiply(price), "ยอดของรายการต้องมากกว่า 0");
-            lines.add(new CreditNoteDto.Line(text(line.description(), 300, "ระบุสินค้าในรายการ"), qty,
+            lines.add(new CreditNoteDto.CreditLine(text(line.description(), 300, "ระบุสินค้าในรายการ"), qty,
                 text(line.unit(), 20, "ระบุหน่วย"), price, amount));
             net = net.add(amount);
         }
@@ -150,7 +152,7 @@ public class CreditNoteService {
 
     /** Money paid back: an ordinary ADJUSTMENT receipt (money out) pointing at the note. */
     @Transactional
-    public CreditNoteDto refund(long id, CreditNoteDto.RefundRequest req, UserPrincipal actor) {
+    public CreditNoteDto refund(long id, CreditNoteDto.CreditNoteRefundRequest req, UserPrincipal actor) {
         CreditNoteDto peek = require(id);
         TicketSummaryDto s = requireManage(peek.ticketId(), actor);
         BigDecimal amount = positive(req.amount(), "ยอดคืนเงินต้องมากกว่า 0");

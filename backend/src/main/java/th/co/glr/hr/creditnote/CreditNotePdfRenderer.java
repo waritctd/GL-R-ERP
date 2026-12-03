@@ -7,7 +7,9 @@ import java.math.BigDecimal;
 import java.time.ZoneId;
 import java.util.Base64;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.util.HtmlUtils;
+import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.common.ChromiumPdfPrinter;
 import th.co.glr.hr.common.PdfDocumentWriter;
 import th.co.glr.hr.common.ThaiText;
@@ -20,12 +22,15 @@ final class CreditNotePdfRenderer {
     private CreditNotePdfRenderer() {}
 
     static byte[] render(CreditNoteDto note) {
+        if (!ChromiumPdfPrinter.isAvailable()) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "ระบบสร้าง PDF ยังไม่พร้อม กรุณาลองใหม่");
+        }
         return ChromiumPdfPrinter.print(html(note));
     }
 
     static String html(CreditNoteDto note) {
         StringBuilder rows = new StringBuilder();
-        for (CreditNoteDto.Line line : note.lines()) {
+        for (CreditNoteDto.CreditLine line : note.lines()) {
             rows.append("<tr><td>").append(esc(line.description())).append("</td><td class=n>")
                 .append(line.quantity().stripTrailingZeros().toPlainString()).append(' ').append(esc(line.unit()))
                 .append("</td><td class=n>").append(ThaiText.money(line.unitPrice()))
