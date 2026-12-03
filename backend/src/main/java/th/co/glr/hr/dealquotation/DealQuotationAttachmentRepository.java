@@ -122,25 +122,22 @@ public class DealQuotationAttachmentRepository {
     }
 
     /**
-     * Removes the file, row and bytes, if the quotation it is stored on is a DRAFT when the
-     * statement runs, and answers how many rows went. Zero means the quotation is no longer a
-     * draft, or the file is already gone.
+     * Removes the file, row and bytes, if the quotation it is stored on is not final (DRAFT or
+     * PENDING_APPROVAL) when the statement runs, and answers how many rows went. Zero means the
+     * quotation is final by now, or the file is already gone.
      *
-     * <p>What must never happen is a delete AFTER the approver has the document. A first submit
-     * that has committed is caught here, by the status. The status is read from a joined row
-     * that is neither locked nor re-read, so a submit still in flight is not seen. That delete
-     * lands as one made just before the submit, which is allowed. A resubmission leaves the row
-     * a DRAFT, so this statement cannot see it at all. The service closes that one with the
-     * deal's lock.
+     * <p>What must never happen is a delete after the quotation is approved: this statement
+     * catches a committed approval by the status. A resubmission leaves the old row a DRAFT, so
+     * this statement cannot see it at all. The service closes that one with the deal's lock.
      */
-    public int deleteFromDraft(long attachmentId) {
+    public int deleteBeforeFinal(long attachmentId) {
         return jdbc.update("""
             DELETE FROM hr.file_attachment fa
              USING sales.quotation q
              WHERE fa.attachment_id = :attachmentId
                AND fa.domain = :domain
                AND q.quotation_id = fa.owner_id
-               AND q.doc_status = 'DRAFT'
+               AND q.doc_status IN ('DRAFT', 'PENDING_APPROVAL')
             """, Map.of("attachmentId", attachmentId, "domain", DOMAIN));
     }
 

@@ -42,6 +42,7 @@ export function DocumentDownloadSheet({ kind, documentId, docNumber, ticketId, r
   const [busyExcel, setBusyExcel] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(null);
+  const [removing, setRemoving] = useState(null); // the file id waiting for its second tap
   const selectionFailed = selectionQuery.isError;
 
   // Seed once, when BOTH queries have answered: the remembered / default choice, or (selection fetch failed) the
@@ -80,6 +81,22 @@ export function DocumentDownloadSheet({ kind, documentId, docNumber, ticketId, r
       setError(err.message || 'อัปโหลดไม่สำเร็จ');
     } finally {
       setUploading(false);
+    }
+  }
+
+  // A wrong file comes out here too (feedback #91). The server decides who may, and refuses evidence files.
+  async function handleRemove(id) {
+    setUploading(true);
+    setError(null);
+    try {
+      await api.attachments.delete(id);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) });
+      setChecked((prev) => new Set([...prev].filter((x) => x !== id)));
+    } catch (err) {
+      setError(err.message || 'ลบไฟล์ไม่สำเร็จ');
+    } finally {
+      setUploading(false);
+      setRemoving(null);
     }
   }
 
@@ -172,7 +189,8 @@ export function DocumentDownloadSheet({ kind, documentId, docNumber, ticketId, r
             </span>
           </label>
           {files.map((file) => (
-            <label key={file.id} className={rowClass}>
+            <div key={file.id} className="flex items-center border-0 border-t border-solid border-border-subtle">
+            <label className={`${rowClass} flex-1 border-t-0`}>
               <input type="checkbox" checked={checked.has(file.id)} disabled={!ready || !canSave} className={boxClass}
                 onChange={() => toggle(file.id)} data-testid={`include-attachment-${file.id}`} />
               <span className="flex min-w-0 flex-col text-sm font-semibold text-text [overflow-wrap:anywhere]">
@@ -180,6 +198,14 @@ export function DocumentDownloadSheet({ kind, documentId, docNumber, ticketId, r
                 <small className="text-xs font-normal text-text-muted">{file.attachType === 'PO' ? 'PO' : 'ไฟล์แนบ'}</small>
               </span>
             </label>
+            {canSave ? (
+              <Button type="button" variant="danger" className="mr-2 min-h-[44px] shrink-0" disabled={uploading || busy}
+                aria-label={`${removing === file.id ? 'ยืนยันลบ' : 'ลบ'} ${file.fileName}`}
+                onClick={() => (removing === file.id ? handleRemove(file.id) : setRemoving(file.id))}>
+                {removing === file.id ? 'ยืนยันลบ' : 'ลบ'}
+              </Button>
+            ) : null}
+            </div>
           ))}
         </div>
         {canSave ? (

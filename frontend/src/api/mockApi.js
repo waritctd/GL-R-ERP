@@ -23289,7 +23289,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (hasOpenDealQuotationRevision(row.id)) {
         fail('ลบเอกสารแนบไม่ได้ เนื่องจากมีฉบับแก้ไขของใบเสนอราคานี้ที่ใช้เอกสารนี้อยู่', 409);
       }
-      if (row.docStatus !== 'DRAFT') fail('ใบเสนอราคาไม่ได้อยู่ในสถานะร่างแล้ว จึงลบเอกสารแนบไม่ได้', 409);
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(row.docStatus)) fail('ใบเสนอราคาอนุมัติหรือปิดแล้ว จึงลบเอกสารแนบไม่ได้', 409);
       mockDealQuotationAttachments.splice(mockDealQuotationAttachments.indexOf(stored), 1);
       return delay({ ok: true });
     },

@@ -272,7 +272,7 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
      * {@link #aSubmittedQuotation_keepsItsFiles_throughApprovalSupersessionAndCancellation}.
      */
     @Test
-    void uploadIsOpenOnlyInDraftAndPendingApproval_andDeleteOnlyInDraft_overEveryStatusTheColumnAdmits() {
+    void uploadIsOpenOnlyInDraftAndPendingApproval_asIsDelete_overEveryStatusTheColumnAdmits() {
         DealQuotationDto quotation = draftOwnedBy(salesActor);
         long file = seed(quotation.id(), FILE, VENDOR_QUOTE, salesActor);
         long rows = fileRows();
@@ -282,7 +282,7 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
         for (String status : statuses) {
             forceStatus(quotation.id(), status);
             boolean uploadOpen = QuotationStatus.DRAFT.equals(status) || QuotationStatus.PENDING_APPROVAL.equals(status);
-            boolean deleteOpen = QuotationStatus.DRAFT.equals(status);
+            boolean deleteOpen = uploadOpen; // a wrong file goes until the document is final (#91)
             // The owner, and the sales manager who may edit any deal.
             for (UserPrincipal editor : List.of(salesActor, salesManagerActor)) {
                 if (!uploadOpen) {
@@ -311,11 +311,11 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
         DealQuotationDto first = quotationService.create(ticket, draft(), salesActor);
         long file = seed(first.id(), FILE, VENDOR_QUOTE, salesActor);
 
-        // PENDING_APPROVAL: nothing is taken away from what the approver is looking at.
+        // PENDING_APPROVAL: not final, so a wrong file can still be taken out (feedback #91).
+        long wrong = seed(first.id(), "wrong.pdf", VENDOR_QUOTE, salesActor);
         quotationService.submit(first.id(), salesActor);
-        refused("the owner deleting while PENDING_APPROVAL", CONFLICT, () -> attachmentService.delete(file, salesActor));
-        refused("the sales manager deleting while PENDING_APPROVAL", CONFLICT,
-            () -> attachmentService.delete(file, salesManagerActor));
+        attachmentService.delete(wrong, salesActor);
+        assertThat(rowExists(wrong)).isFalse();
 
         // APPROVED.
         quotationService.approve(first.id(), new ApproveRequest(null), salesManagerActor);
@@ -480,7 +480,7 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
         DealQuotationAttachmentRepository stopsBeforeDeleting = new DealQuotationAttachmentRepository(
                 jdbc, new FileAttachmentBlobRepository(jdbc)) {
             @Override
-            public int deleteFromDraft(long attachmentId) {
+            public int deleteBeforeFinal(long attachmentId) {
                 atItsStatement.countDown();
                 try {
                     goOn.await(20, TimeUnit.SECONDS);
@@ -488,7 +488,7 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException(e);
                 }
-                return super.deleteFromDraft(attachmentId);
+                return super.deleteBeforeFinal(attachmentId);
             }
         };
         DealQuotationAttachmentService deleting = transactional(

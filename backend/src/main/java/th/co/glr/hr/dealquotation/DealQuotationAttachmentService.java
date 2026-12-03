@@ -28,7 +28,8 @@ import th.co.glr.hr.ticket.QuotationStatus;
  *       and the {@code can_create_quotation} grant does not change what they get here.</li>
  *   <li>Upload: whoever may edit it ({@link DealQuotationService#getForEdit}, the identity rule
  *       of {@code update}), while it is DRAFT or PENDING_APPROVAL.</li>
- *   <li>Delete: the same identity, while it is DRAFT and has no revision open. A rejected draft
+ *   <li>Delete: the same identity, while it is DRAFT or PENDING_APPROVAL (not final yet, so a
+ *       wrong file can be replaced: feedback #91) and has no revision open. A rejected draft
  *       stays DRAFT while its resubmission is with the approver, and that resubmission lists
  *       this document's files.</li>
  * </ul>
@@ -109,8 +110,8 @@ public class DealQuotationAttachmentService {
             throw new ApiException(HttpStatus.CONFLICT,
                 "ลบเอกสารแนบไม่ได้ เนื่องจากมีฉบับแก้ไขของใบเสนอราคานี้ที่ใช้เอกสารนี้อยู่");
         }
-        if (attachments.deleteFromDraft(attachmentId) == 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "ใบเสนอราคาไม่ได้อยู่ในสถานะร่างแล้ว จึงลบเอกสารแนบไม่ได้");
+        if (attachments.deleteBeforeFinal(attachmentId) == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "ใบเสนอราคาอนุมัติหรือปิดแล้ว จึงลบเอกสารแนบไม่ได้");
         }
     }
 
