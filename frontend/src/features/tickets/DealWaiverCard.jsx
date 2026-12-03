@@ -21,7 +21,7 @@ export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToas
   const [text, setText] = useState('');
   const [targetId, setTargetId] = useState(null); // the request the open dialog is about
   const queryKey = ['tickets', 'deposit-waiver', Number(ticketId)];
-  const { data } = useQuery({ queryKey, queryFn: () => api.tickets.getDepositWaiver(ticketId) });
+  const { data, isError, refetch } = useQuery({ queryKey, queryFn: () => api.tickets.getDepositWaiver(ticketId) });
   const request = data?.request;
 
   const save = useMutation({
@@ -49,7 +49,18 @@ export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToas
   const canAsk = names.has('REQUEST_DEPOSIT_WAIVER');
   const canDecide = pending && names.has('DECIDE_DEPOSIT_WAIVER');
   const canGoods = names.has('GOODS_WITHOUT_ORDER');
+  // Only a viewer who may be asked to decide loses anything when the lookup fails.
+  if (isError && !data && names.has('DECIDE_DEPOSIT_WAIVER')) {
+    return (
+      <section data-testid="deal-waiver-card" className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-4 py-3">
+        <p className="m-0 text-sm">โหลดคำขอไม่เก็บมัดจำไม่สำเร็จ</p>
+        <Button type="button" variant="secondary" className="min-h-[44px]" onClick={() => refetch()}>ลองใหม่</Button>
+      </section>
+    );
+  }
   if (!pending && !rejected && !canAsk && !canGoods) return null;
+  // A save in flight owns the dialog: closing it would let its callback close the next one.
+  const close = () => { if (!save.isPending) setDialog(null); };
   const copy = dialog ? DIALOGS[dialog] : null;
 
   return (
@@ -73,10 +84,10 @@ export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToas
         <Modal
           title={copy.title}
           subtitle={copy.hint}
-          onClose={() => setDialog(null)}
+          onClose={close}
           footer={(
             <>
-              <Button type="button" variant="secondary" onClick={() => setDialog(null)}>ยกเลิก</Button>
+              <Button type="button" variant="secondary" disabled={save.isPending} onClick={close}>ยกเลิก</Button>
               <Button type="button" disabled={save.isPending || (copy.required && !text.trim())} onClick={() => save.mutate(dialog)}>
                 {save.isPending ? 'กำลังบันทึก…' : copy.submit}
               </Button>

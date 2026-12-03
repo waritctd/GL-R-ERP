@@ -174,6 +174,7 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
         ticketService.receiveGoodsWithoutOrder(ticketId, "สินค้ามากับรายการสั่งซื้ออื่น", owner);
         assertThat(column(ticketId, "fulfillment_status")).isEqualTo(FulfilmentStatus.GOODS_RECEIVED);
         assertConflict(() -> ticketService.receiveGoodsWithoutOrder(ticketId, "ซ้ำ", owner));
+        assertThat(new TicketRepository(jdbc).hasNoOrderReceipt(ticketId)).as("blocks a later import request").isTrue();
     }
 
     private static void assertForbidden(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {

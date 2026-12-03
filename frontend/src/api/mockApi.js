@@ -12757,10 +12757,15 @@ export const api = {
       requireActive(ticket);
       if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
       if (mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')) fail('ข้ามไปรอส่งไม่ได้: งานนี้มีคำขอซื้อ (นำเข้า) แล้ว', 409);
+      if (ticket.fulfillmentStatus || !depositSettled(ticket)
+        || !['ORDER_RECEIVED', 'DEPOSIT_RECEIVED', 'PROCUREMENT', 'DELIVERY_SCHEDULING'].includes(ticket.salesStage)) {
+        fail('ข้ามไปรอส่งไม่ได้: ต้องรับมัดจำแล้ว (หรือได้ยกเว้น) และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้', 409);
+      }
+      ticket.noOrderReceipt = true;
       ticket.fulfillmentStatus = 'GOODS_RECEIVED';
       pushEvent(ticket, requireSession(), 'GOODS_RECEIVED', ticket.status, ticket.status, payload.reason.trim());
       if (ticket.paymentStatus === 'DEPOSIT_PAID') ticket.paymentStatus = 'AWAITING_FINAL_PAYMENT';
-      ticket.salesStage = 'DELIVERY_SCHEDULING';
+      autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', requireSession());
       return delay({ ticket: buildTicketDetail(ticket) });
     },
 
@@ -16594,6 +16599,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ linked: true });
     },
     async createDrafts(ticketId, request) {
+      if (findTicketRaw(Number(ticketId)).noOrderReceipt) fail('งานนี้บันทึกว่าสินค้าถึงแล้วโดยไม่ต้องสั่งซื้อ จึงออกใบขอซื้อไม่ได้', 409);
       const ticket = findTicketRaw(Number(ticketId));
       const user = requireOwningRepOrCeo(ticket);
       requireActive(ticket);
@@ -16756,6 +16762,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ importRequest: mockImportRequestDto(row) });
     },
     async issue(id, request) {
+      const draftTicketId = mockImportRequests.find((r) => r.id === Number(id))?.ticketId;
+      if (draftTicketId != null && findTicketRaw(draftTicketId).noOrderReceipt) fail('งานนี้บันทึกว่าสินค้าถึงแล้วโดยไม่ต้องสั่งซื้อ จึงออกใบขอซื้อไม่ได้', 409);
       const row = findStoredImportRequestRaw(id);
       const ticket = findTicketRaw(row.ticketId);
       const user = requireOwningRepOrCeo(ticket);

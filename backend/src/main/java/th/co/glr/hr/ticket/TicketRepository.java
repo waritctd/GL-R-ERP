@@ -2451,6 +2451,14 @@ public class TicketRepository {
 
     public record DepositNoticePaymentInfo(long id, BigDecimal depositAmount, BigDecimal totalPayable) {}
 
+    /** The deal's goods were recorded as received with nothing ordered ({@code TicketService#receiveGoodsWithoutOrder}). */
+    public boolean hasNoOrderReceipt(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.ticket_event WHERE ticket_id = :id AND kind = 'POLICY_CHANGED'"
+                + " AND message LIKE 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ — %')",
+            Map.of("id", ticketId), Boolean.class));
+    }
+
     /** True when the deal has at least one ISSUED ใบขอซื้อ (IR) row: import has work in flight on it. */
     public boolean hasIssuedImportRequest(long ticketId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
