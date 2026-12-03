@@ -305,6 +305,16 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThatThrownBy(() -> remainingInvoiceService.updateDraft(first, new RemainingInvoiceDraftRequest(
                 null, null, null, null, null, null, null, null, new BigDecimal("120.00"), null), salesActor))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        // a replacement billed from another quotation keeps the round's number, and with it the place for received money
+        var row = jdbc.queryForMap("SELECT base_number, delivery_request_id FROM sales.remaining_invoice WHERE id = :id",
+            Map.of("id", first));
+        jdbc.update("UPDATE sales.remaining_invoice SET customer_quotation_id = NULL WHERE id = :id", Map.of("id", first));
+        long replacement = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+            null, null, null, null, null, null, null, null, new BigDecimal("100.00"),
+            ((Number) row.get("delivery_request_id")).longValue()), salesActor).id(), salesActor).id();
+        assertThat(jdbc.queryForMap("SELECT base_number, version FROM sales.remaining_invoice WHERE id = :id", Map.of("id", replacement)))
+            .containsEntry("base_number", row.get("base_number")).containsEntry("version", 2);
     }
 
     @Test
@@ -329,20 +339,27 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         var firstHoldsTheLock = new java.util.concurrent.CountDownLatch(1);
         var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
-            var first = pool.submit(() -> tx.executeWithoutResult(s -> {
+            var release = new java.util.concurrent.CountDownLatch(1);
+            var first = pool.submit(() -> tx.executeWithoutResult(status -> {
                 remainingInvoiceService.updateDraft(ids[0], raise, salesActor);
                 firstHoldsTheLock.countDown();
                 try {
-                    Thread.sleep(1500); // uncommitted: only the ticket lock can keep the second edit from passing the cap
+                    release.await(30, java.util.concurrent.TimeUnit.SECONDS); // stays uncommitted until the second waits
                 } catch (InterruptedException e) {
                     throw new IllegalStateException(e);
                 }
             }));
-            var second = pool.submit(() -> {
-                firstHoldsTheLock.await();
-                tx.executeWithoutResult(s -> remainingInvoiceService.updateDraft(ids[1], raise, salesActor));
-                return null;
-            });
+            assertThat(firstHoldsTheLock.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var second = pool.submit(() ->
+                tx.executeWithoutResult(status -> remainingInvoiceService.updateDraft(ids[1], raise, salesActor)));
+            boolean waited = false;
+            for (long until = System.nanoTime() + 20_000_000_000L; !waited && !second.isDone() && System.nanoTime() < until;) {
+                waited = jdbc.queryForObject("SELECT COUNT(*) FROM pg_stat_activity"
+                    + " WHERE datname = current_database() AND wait_event_type = 'Lock'", Map.of(), Integer.class) > 0;
+                Thread.sleep(50);
+            }
+            release.countDown();
+            assertThat(waited).as("the second edit waits on the ticket lock").isTrue();
             first.get(30, java.util.concurrent.TimeUnit.SECONDS);
             assertThatThrownBy(() -> second.get(30, java.util.concurrent.TimeUnit.SECONDS))
                 .cause().isInstanceOf(ApiException.class);

@@ -347,14 +347,19 @@ public class DepositNoticeService {
     private void requireRoundInvoicesWithinRemainder(long ticketId, UserPrincipal actor) {
         List<RemainingInvoiceDocumentDto> rounds = remainingInvoices.findByTicket(ticketId).stream()
             .filter(d -> "ISSUED".equals(d.status()) && d.deliveryRequestId() != null).toList();
-        if (rounds.isEmpty()) return;
-        ResolvedRemainingInvoice resolved = resolveRemainingInvoiceSnapshot(ticketId, rounds.get(0).customerQuotationId(),
-            actor, rounds.get(0).names(), IssueNames.Choice.KEEP).resolved();
-        if (resolved.blockingReason() != null) return;
         BigDecimal billed = rounds.stream().map(RemainingInvoiceDocumentDto::grandTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (billed.compareTo(computeRemainingInvoiceMoney(resolved).grandTotal()) > 0) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "ยอดใบแจ้งหนี้รายรอบรวมกันจะเกินยอดคงเหลือ กรุณาลดยอดใบแจ้งหนี้รอบส่งก่อนเพิ่มมัดจำ");
+        // rounds may be billed from different quotations: the total must fit under each one's remainder
+        for (RemainingInvoiceDocumentDto round : rounds) {
+            ResolvedRemainingInvoice resolved = resolveRemainingInvoiceSnapshot(ticketId, round.customerQuotationId(),
+                actor, round.names(), IssueNames.Choice.KEEP).resolved();
+            if (resolved.blockingReason() != null) {
+                // no remainder to compare with: refuse rather than let the invoices ask for more than is owed
+                throw new ApiException(HttpStatus.CONFLICT, resolved.blockingReason());
+            }
+            if (billed.compareTo(computeRemainingInvoiceMoney(resolved).grandTotal()) > 0) {
+                throw new ApiException(HttpStatus.CONFLICT,
+                    "ยอดใบแจ้งหนี้รายรอบรวมกันจะเกินยอดคงเหลือ กรุณาลดยอดใบแจ้งหนี้รอบส่งก่อนเพิ่มมัดจำ");
+            }
         }
     }
 

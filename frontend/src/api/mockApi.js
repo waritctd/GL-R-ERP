@@ -2767,6 +2767,15 @@ function mockBillingNoteSignedReceiptSum(receipts) {
   return receipts.reduce((sum, r) => sum + (r.kind === 'ADJUSTMENT' ? -Number(r.amount || 0) : Number(r.amount || 0)), 0);
 }
 
+// Round invoices share the deal's balance money, oldest number first (BillingNoteRepository); a lone invoice takes it all.
+function mockCountedOn(ri, paid) {
+  if (ri.deliveryRequestId == null) return paid;
+  const earlier = mockRemainingInvoices
+    .filter((o) => o.ticketId === ri.ticketId && o.status === 'ISSUED' && o.deliveryRequestId != null && o.docNumber < ri.docNumber)
+    .reduce((sum, o) => sum + Number(o.grandTotal), 0);
+  return Math.min(Number(ri.grandTotal), Math.max(0, paid - earlier));
+}
+
 // Every ISSUED remaining invoice / deposit notice across this customer's deals, with its VAT-inclusive
 // outstanding amount — mirrors BillingNoteRepository#candidatesForCustomer's own CANDIDATES_SQL (see this
 // section's own header comment for the simplifications this mock keeps).
@@ -2782,7 +2791,7 @@ function mockBillingNoteCandidateRows(customerId) {
     rows.push({
       sourceType: 'REMAINING_INVOICE', sourceId: ri.id, ticketId: ri.ticketId,
       docNumber: ri.docNumber, docDate: ri.docDate, dueDate: ticket.dueDate ?? null,
-      outstandingAmount: Math.round((ri.grandTotal - paid) * 100) / 100,
+      outstandingAmount: Math.round((ri.grandTotal - mockCountedOn(ri, paid)) * 100) / 100,
     });
   }
   for (const dn of mockDepositNotices) {

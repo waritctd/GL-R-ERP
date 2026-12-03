@@ -279,6 +279,11 @@ public class RemainingInvoiceService {
             // blank would bill the whole remainder, past the other rounds' invoices
             throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาระบุยอดชำระของใบแจ้งหนี้รอบส่ง");
         }
+        if (existing.deliveryRequestId() != null && "ISSUED".equals(existing.status())
+                && stored.sentRoundNo(existing.ticketId(), existing.deliveryRequestId()).isEmpty()) {
+            // the warehouse sent the round back: its issued invoice holds still until the round is sent again
+            throw new ApiException(HttpStatus.CONFLICT, "รอบส่งนี้ถูกส่งกลับ กรุณาส่งรอบอีกครั้งก่อนแก้ใบแจ้งหนี้");
+        }
         requireTyped(existing, resolved, typedTotal);
         DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved, typedTotal);
 
