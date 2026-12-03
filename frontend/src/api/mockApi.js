@@ -9743,7 +9743,7 @@ function mockForkChildDeal(parent, party, user) {
     parentTicketId: parent.id, childKind: 'BID_SPLIT',
     customerId: party.customerId, customerName: customer?.name ?? null, contactId: party.contactId ?? null,
     title: customer?.name ?? parent.title,
-    status: 'draft', paymentStatus: null, fulfillmentStatus: null, depositWaiver: null,
+    status: 'draft', paymentStatus: null, fulfillmentStatus: null, depositWaiver: null, noOrderReceipt: false,
     lifecycle: 'ACTIVE', lostReason: null, lostAt: null,
     orderConfirmedQuotationId: null, closeConfirmedAt: null, closeConfirmedByName: null,
     createdAt: now.slice(0, 10), updatedAt: now.slice(0, 10), closedAt: null, stageUpdatedAt: now,
@@ -13051,7 +13051,7 @@ export const api = {
         id: nextId, code: `${root.code}-${n}`,
         parentTicketId: root.id, childKind: 'ADD_ON',
         keyedById: user.id, keyedByName: user.name,
-        status: 'draft', paymentStatus: null, fulfillmentStatus: null, depositWaiver: null,
+        status: 'draft', paymentStatus: null, fulfillmentStatus: null, depositWaiver: null, noOrderReceipt: false,
         lifecycle: 'ACTIVE', lostReason: null, lostAt: null,
         quotationOnly: true, orderConfirmedQuotationId: null, closeConfirmedAt: null, closeConfirmedByName: null,
         // The customer is already buying: the order starts where a buyer quotation is drafted (QUOTE_BUYER is on every
