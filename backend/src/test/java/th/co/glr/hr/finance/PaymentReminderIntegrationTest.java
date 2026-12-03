@@ -54,7 +54,7 @@ class PaymentReminderIntegrationTest extends FinanceDealTestBase {
 
     private List<String> bells(long deal) {
         return jdbc.queryForList("""
-            SELECT DISTINCT type || ' ' || link FROM hr.notification
+            SELECT type || ' ' || link FROM hr.notification
              WHERE type IN ('PAYMENT_DUE_TODAY', 'PAYMENT_OVERDUE') AND link IN (:rep, :account)
             """, new MapSqlParameterSource("rep", "/tickets/" + deal).addValue("account", "/finance/deals/" + deal),
             String.class);
