@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import th.co.glr.hr.attendance.schedule.ObservedHolidays;
 import th.co.glr.hr.attendance.schedule.WorkSchedule;
 import th.co.glr.hr.attendance.schedule.WorkScheduleResolver;
 
@@ -88,7 +89,7 @@ final class LeaveDayMath {
      * {@code schedule.isWorkday(date) && !holiday} rule for the same two collaborators.
      *
      * <p>{@code holidays} MUST be pre-loaded by the caller (via {@code
-     * HolidayCalendar#holidaysBetween}) for the whole date range this predicate will be tested
+     * ObservedHolidays#between}) for the whole date range this predicate will be tested
      * against -- one query, not one per day. {@code scheduleResolver.resolve} is called once per
      * tested date (not batched): that is intentional, not an oversight -- see this class's javadoc
      * for why resolving per-date is both correct (respects a schedule reassignment mid-request) and
@@ -97,9 +98,11 @@ final class LeaveDayMath {
      */
     static Predicate<LocalDate> workingDayPredicate(
             WorkScheduleResolver scheduleResolver, long employeeId, Long divisionId, Long departmentId,
-            Set<LocalDate> holidays) {
-        return date -> !holidays.contains(date)
-            && scheduleResolver.resolve(employeeId, divisionId, departmentId, date).isWorkday(date);
+            ObservedHolidays holidays) {
+        return date -> {
+            WorkSchedule schedule = scheduleResolver.resolve(employeeId, divisionId, departmentId, date);
+            return schedule.isWorkday(date) && !holidays.observes(date, schedule);
+        };
     }
 
     /** Total working days in the inclusive range [startDate, endDate], per the caller-supplied isWorkingDay

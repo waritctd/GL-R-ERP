@@ -79,6 +79,19 @@ public class HolidayRepository {
         return updated > 0;
     }
 
+    /** The dates in the range whose holiday applies to {@code audience} only (V256). */
+    public Set<LocalDate> datesLimitedTo(HolidayAudience audience, LocalDate from, LocalDate to) {
+        return new LinkedHashSet<>(jdbc.query("""
+            SELECT holiday_date FROM hr.holiday
+             WHERE holiday_date BETWEEN :from AND :to AND applies_to = :audience
+            """,
+            new MapSqlParameterSource()
+                .addValue("from", from)
+                .addValue("to", to)
+                .addValue("audience", audience.name()),
+            (rs, rowNum) -> rs.getObject("holiday_date", LocalDate.class)));
+    }
+
     /** Returns {@code false} if no row existed for {@code date} (caller turns that into 404). */
     public boolean delete(LocalDate date) {
         int deleted = jdbc.update(
