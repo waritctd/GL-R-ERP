@@ -4313,7 +4313,7 @@ function mockItemDescription(item) {
 function mockRoundCoverage(ticket, excludeRoundId) {
   return (ticket.items ?? []).map((item) => {
     const inOthers = mockDeliveryRequests
-      .filter((r) => r.ticketId === ticket.id && r.status !== 'DRAFT' && r.id !== excludeRoundId)
+      .filter((r) => r.ticketId === ticket.id && !['DRAFT', 'RETURNED'].includes(r.status) && r.id !== excludeRoundId)
       .flatMap((r) => r.lines.filter((l) => l.itemId === item.id))
       .reduce((sum, l) => sum + l.qty, 0);
     const remaining = Number(item.qty || 0) - Number(item.qtyDelivered || 0) - inOthers;
@@ -4532,11 +4532,18 @@ function mockRoundBlockedReason(ticket, user) {
   return null;
 }
 
+// DeliveryRequestService#pickable: everything left, at the saved pick where the rep chose one.
+function mockRoundPickable(ticket, round) {
+  return mockRoundCoverage(ticket, round.id).filter((c) => c.remaining > 0).map((c) => ({
+    itemId: c.itemId, description: c.description, unit: c.unit, deliveredQty: 0, remainingQty: c.remaining, availableQty: null,
+    coveredQty: round.picks ? Number(round.picks[c.itemId] ?? 0) : c.remaining,
+  }));
+}
+
 function mockRoundDto(round, ticket, user) {
   const editable = mockRoundsCanWrite(ticket, user) && MOCK_ROUND_EDITABLE.includes(round.status);
-  const lines = round.status === 'DRAFT'
-    ? mockRoundCoverage(ticket, round.id).filter((c) => c.remaining > 0)
-      .map((c) => ({ itemId: c.itemId, description: c.description, unit: c.unit, coveredQty: c.remaining, deliveredQty: 0 }))
+  const lines = round.status === 'DRAFT' || (editable && round.status === 'RETURNED')
+    ? mockRoundPickable(ticket, round)
     : round.lines.map((l) => {
       const item = (ticket.items ?? []).find((i) => i.id === l.itemId);
       // DeliveryRequestRepository#lines: what was marked ไม่ได้รับของ leaves the covered quantity, it never reads as delivered
@@ -4551,6 +4558,9 @@ function mockRoundDto(round, ticket, user) {
   const buyer = mockCustomers.find((c) => c.id === (partyCustomerId ?? ticket.customerId)) ?? null;
   return {
     customerName: buyer?.name ?? ticket.customerName ?? null,
+    // DeliveryRequestService#laterQty. `expected` is the server's money rule; the mock has none.
+    laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
+    expected: null,
     taxId: user.role === 'warehouse' ? null : buyer?.taxId ?? null,
     branch: user.role === 'warehouse' ? null : buyer?.branch ?? null,
     customerFromDeal: partyCustomerId == null,
@@ -18086,6 +18096,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
           buyerName: ticket.customerName ?? null, projectName: ticket.projectName ?? null, ownerName: ticket.createdByName ?? null,
           forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null,
+          laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
         }))
         .sort((a, b) => (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999'));
       return delay({ items });
@@ -18187,6 +18198,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (wanted || payload?.clearRequestedDate) round.requestedDate = wanted;
       if (typeof payload?.customerPickup === 'boolean') round.customerPickup = payload.customerPickup;
       if (Array.isArray(payload?.untickedDocs)) round.untickedDocs = mockRoundValidUnticked(ticket.id, payload.untickedDocs);
+      if (Array.isArray(payload?.lines)) {
+        const left = new Map(mockRoundCoverage(ticket, round.id).map((c) => [c.itemId, c.remaining]));
+        if (payload.lines.some((l) => Number(l.qty) > (left.get(l.itemId) ?? 0))) fail('จำนวนเกินที่เหลือ', 409);
+        round.picks = payload.lines.length ? Object.fromEntries(payload.lines.map((l) => [l.itemId, Number(l.qty)])) : null;
+      }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     async addFile(rid, file) {
@@ -18239,7 +18255,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const quotationId = round.quotationId != null ? mockRoundResolveQuotation(ticket.id, round.quotationId)
         : mockRoundResolveQuotation(ticket.id, null);
       if (quotationId == null) fail('เลือกใบเสนอราคาของรอบนี้ก่อนส่ง', 409);
-      const lines = mockRoundCoverage(ticket, round.id).filter((c) => c.remaining > 0);
+      const lines = mockRoundPickable(ticket, round).filter((c) => c.coveredQty > 0);
       if (lines.length === 0) fail('ทุกรายการมีรอบส่งครอบคลุมแล้ว', 409);
       const systemDocs = mockRoundSystemDocs(ticket.id, body?.systemDocs, quotationId);
       // A re-send replaces this round's earlier stored copies; each copy is a frozen file named by its document number.
@@ -18254,7 +18270,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       Object.assign(round, {
         quotationId, status: 'SENT', sentAt: new Date().toISOString(), requestedByName: user.name, requestedById: user.id,
         returnReasonCodes: [], returnReasonText: null,
-        lines: lines.map((c) => ({ itemId: c.itemId, qty: c.remaining })),
+        lines: lines.map((c) => ({ itemId: c.itemId, qty: c.coveredQty })),
       });
       const display = mockRoundOrderRef(ticket).displayCode;
       pushEvent(ticket, user, 'DELIVERY_REQUEST_SENT', null, null, `ขอออกใบกำกับ รอบส่งที่ ${round.roundNo}`);
@@ -19035,7 +19051,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const quotationId = payload.quotationId ?? null;
       const alreadyLive = mockRemainingInvoices.some((r) => r.ticketId === ticket.id
         && (r.status === 'DRAFT' || r.status === 'ISSUED')
-        && (r.customerQuotationId ?? null) === quotationId);
+        && (r.customerQuotationId ?? null) === quotationId
+        && (r.deliveryRequestId ?? null) === (payload.deliveryRequestId ?? null));
       if (alreadyLive) {
         fail('งานนี้มีใบแจ้งหนี้ส่วนที่เหลือ (ร่างหรือออกแล้ว) สำหรับใบเสนอราคานี้อยู่แล้ว', 409);
       }
@@ -19046,7 +19063,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const anotherDraftLive = mockRemainingInvoices.some((r) => r.ticketId === ticket.id
         && r.status === 'DRAFT' && (r.customerQuotationId ?? null) !== quotationId);
       if (anotherDraftLive) {
-        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
+        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือรอบส่งอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
       }
       const snap = mockRemainingInvoiceSnapshot(ticket, payload.typedTotal ?? null);
       const firstQ = (ticket.quotations ?? [])[0];
@@ -19055,6 +19072,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const id = mockRemainingInvoiceSeq++;
       mockRemainingInvoices.push({
         id, ticketId: ticket.id, customerQuotationId: quotationId, depositNoticeId: null,
+        deliveryRequestId: payload.deliveryRequestId ?? null,
         baseNumber: null, version: 1, docNumber: null, status: 'DRAFT', supersededById: null,
         reference: payload.reference ?? (firstQ ? firstQ.number : null),
         depositReference: payload.depositReference ?? null,
@@ -19182,7 +19200,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const anotherChainDraftLive = mockRemainingInvoices.some((r) => r.ticketId === issued.ticketId
         && r.status === 'DRAFT' && (r.customerQuotationId ?? null) !== (issued.customerQuotationId ?? null));
       if (anotherChainDraftLive) {
-        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
+        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือรอบส่งอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
       }
       const now = new Date().toISOString();
       const newId = mockRemainingInvoiceSeq++;

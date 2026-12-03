@@ -2115,6 +2115,7 @@ public class DealQuotationService {
         // later), and the only other reference to a ticket_item, pricing_request_item.source_ticket_item_id, is ON DELETE
         // SET NULL.
         tickets.replaceItems(ticketId, ticketItemsFromQuotation(fresh));
+        tickets.linkItemsToQuotation(ticketId, fresh.id());
         // A จากสต็อก line is covered in full, as the pricing-request route does at order confirmation, so the routing below sees it.
         tickets.coverSourcedFromStockLines(ticketId);
         int depositPercent = DealQuotationRenderAdapter.effectiveDepositPercent(fresh.depositPercent());

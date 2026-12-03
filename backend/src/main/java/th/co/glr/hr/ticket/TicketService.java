@@ -2888,6 +2888,21 @@ public class TicketService {
         return stock.add(importQty.multiply(ratio)).min(qty).setScale(2, java.math.RoundingMode.HALF_UP);
     }
 
+    /** Per order line, the pieces that could leave today (in the warehouse or from stock, less delivered). A hint only. */
+    public Map<Long, BigDecimal> availableToDeliver(long ticketId) {
+        TicketDto ticket = requireTicket(ticketId);
+        TicketRepository.LotReceipts receipts = tickets.lotReceipts(ticketId);
+        boolean goodsEvent = tickets.hasReceivedGoods(ticketId);
+        boolean warehouse = warehouseDeliveryAvailable(ticket.summary(), ticketId);
+        Map<Long, BigDecimal> out = new java.util.HashMap<>();
+        for (TicketItemDto item : ticket.items()) {
+            BigDecimal in = warehouse ? warehouseAllowance(ticket.summary(), item, receipts, goodsEvent) : BigDecimal.ZERO;
+            out.put(item.id(), in.max(nullToZero(item.qtyFromStock())).subtract(nullToZero(item.qtyDelivered()))
+                .max(BigDecimal.ZERO));
+        }
+        return out;
+    }
+
     private void requireWithinReceivedLots(TicketSummaryDto s, Map<Long, TicketItemDto> itemsById,
                                            List<RecordDeliveryRequest.Line> lines) {
         TicketRepository.LotReceipts receipts = tickets.lotReceipts(s.id());

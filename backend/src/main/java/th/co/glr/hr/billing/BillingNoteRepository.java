@@ -137,11 +137,15 @@ public class BillingNoteRepository {
      * own JOIN/subquery condition, not baked into this fragment, since {@code
      * candidatesForCustomer} already filters it in its FROM clause). */
     private static final String REMAINING_INVOICE_OUTSTANDING_EXPR = """
-        ri.grand_total - COALESCE((
-            SELECT SUM(CASE WHEN pr.kind = 'ADJUSTMENT' THEN -pr.amount ELSE pr.amount END)
-              FROM sales.payment_receipt pr
-             WHERE pr.ticket_id = ri.ticket_id AND pr.kind IN ('BALANCE', 'ADJUSTMENT')
-        ), 0)""";
+        ri.grand_total - (SELECT CASE WHEN ri.delivery_request_id IS NULL THEN paid.total
+                -- round invoices (spec 0007) share the receipts, oldest first, so one payment never settles two
+                ELSE LEAST(ri.grand_total, GREATEST(0, paid.total - COALESCE((
+                    SELECT SUM(o.grand_total) FROM sales.remaining_invoice o
+                     WHERE o.ticket_id = ri.ticket_id AND o.status = 'ISSUED' AND o.delivery_request_id IS NOT NULL
+                       AND (o.issued_at, o.id) < (ri.issued_at, ri.id)), 0))) END
+          FROM (SELECT COALESCE(SUM(CASE WHEN pr.kind = 'ADJUSTMENT' THEN -pr.amount ELSE pr.amount END), 0) AS total
+                  FROM sales.payment_receipt pr
+                 WHERE pr.ticket_id = ri.ticket_id AND pr.kind IN ('BALANCE', 'ADJUSTMENT')) paid)""";
 
     /** The DEPOSIT_NOTICE counterpart of #REMAINING_INVOICE_OUTSTANDING_EXPR — expects a dn alias in scope. */
     private static final String DEPOSIT_NOTICE_OUTSTANDING_EXPR = """

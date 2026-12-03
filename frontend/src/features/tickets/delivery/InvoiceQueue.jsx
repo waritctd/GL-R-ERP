@@ -89,6 +89,7 @@ export function InvoiceQueue() {
               <b className="text-text">{item.requestedDate ? `ต้องการให้ส่ง ${formatThaiDate(item.requestedDate)}` : 'ไม่ระบุวันส่ง'}</b>
               {item.forwardedAt ? ` · ส่งต่อมา ${thaiDateTime(item.forwardedAt)}` : ''}
             </small>
+            {Number(item.laterQty || 0) > 0 ? <small className="block text-sm font-bold text-warning">ส่งบางส่วน · เหลือรอบหลัง {Number(item.laterQty).toLocaleString('en-US')}</small> : null}
           </span>
         );
         const to = `/tickets/${item.ticketId}?view=issue`;

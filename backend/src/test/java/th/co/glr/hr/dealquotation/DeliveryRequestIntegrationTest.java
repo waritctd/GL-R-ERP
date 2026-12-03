@@ -105,6 +105,28 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     @Test
+    void picks_sendOnlyWhatWasChosen_refuseMoreThanIsLeft_andASentBackRoundFreesItsQuantity() {
+        long ticketId = confirmedDeal();
+        RoundDto draft = rounds.createDraft(ticketId, null, salesActor);
+        var line = draft.lines().get(0);
+        BigDecimal two = new BigDecimal("2");
+        java.util.function.Function<BigDecimal, UpdateRequest> pick = qty -> new UpdateRequest(null, null, null, null, null,
+            null, draft.lines().stream().map(l -> new DeliveryRequestDtos.PickLine(l.itemId(),
+                l.itemId() == line.itemId() ? qty : BigDecimal.ZERO)).toList());
+        refusal(() -> rounds.update(draft.id(), pick.apply(line.remainingQty().add(BigDecimal.ONE)), salesActor), HttpStatus.CONFLICT);
+        rounds.update(draft.id(), pick.apply(two), salesActor);
+
+        RoundDto sent = rounds.send(draft.id(), null, salesActor);
+        assertThat(sent.lines()).singleElement().satisfies(l -> assertThat(l.coveredQty()).isEqualByComparingTo(two));
+        BigDecimal ordered = jdbc.queryForObject("SELECT SUM(qty) FROM sales.ticket_item WHERE ticket_id = :t",
+            Map.of("t", ticketId), BigDecimal.class);
+        assertThat(sent.laterQty()).isEqualByComparingTo(ordered.subtract(two));
+
+        rounds.sendBack(draft.id(), new DeliveryRequestDtos.ReturnRequest(List.of("PAYMENT_PROOF"), null), warehouse);
+        assertThat(rounds.laterQty(ticketId)).isEqualByComparingTo(ordered);
+    }
+
+    @Test
     void writes_areForTheOwnerOnly_readIsTheDealRead_andFilesAreTypeChecked() {
         long ticketId = confirmedDeal();
         refusal(() -> rounds.createDraft(ticketId, null, otherSales), HttpStatus.FORBIDDEN);

@@ -274,6 +274,29 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
      * invoice grand total, the deposit receipt is the notice total, the balance is exactly the invoice grand total
      * and the deal closes FULLY_PAID with nothing left (no satang overpaid/underpaid).
      */
+    /** #96: round invoices stand side by side and never change what the customer owes. */
+    @Test
+    void roundInvoices_areBothIssued_leaveThePayableUnchanged_andStopAPlainOne() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Rounds");
+        long ticketId = fixture.ticketId();
+        ticketService.confirmDepositPaid(ticketId, accountActor);
+        BigDecimal payable = tickets.payableAmount(ticketId);
+
+        for (int no = 1; no <= 2; no++) {
+            Long round = jdbc.queryForObject("""
+                INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:t, :n, 'INVOICED')
+                RETURNING delivery_request_id""", Map.of("t", ticketId, "n", no), Long.class);
+            remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+                null, null, null, null, null, null, null, null, new BigDecimal("100.00"), round), salesActor).id(), salesActor);
+        }
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.remaining_invoice WHERE ticket_id = :t AND status = 'ISSUED'",
+            Map.of("t", ticketId), Integer.class)).isEqualTo(2);
+        assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, null, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
     @Test
     void issuedRemainingInvoice_outstandingAndFinalPaymentFollowTheIssuedDocuments() {
         DealFixture fixture = buildDealWithIssuedNotice(salesActor, "FollowDocs");

@@ -104,6 +104,13 @@ public class DeliveryRequestService {
     }
 
     private th.co.glr.hr.customerquotation.CustomerQuotationService customerQuotations;
+    private RoundValueRepository values;
+
+    /** Setter-injected for the same reason; without it a round shows no expected amount. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void wireRoundValues(RoundValueRepository values) {
+        this.values = values;
+    }
 
     /** Setter-injected so the hand-wired test call sites keep compiling (the PDF of an older pricing-request quotation). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -189,7 +196,7 @@ public class DeliveryRequestService {
             d.quotationNumber(), d.note(), d.returnReasonCodes(), d.returnReasonText(), d.requestedByName(), d.sentAt(),
             d.forwardedByName(), d.forwardedAt(), priceFree(d.invoice()), d.lines(), List.of(), d.untickedDocs(), d.viewer(),
             d.customerName(), d.taxId(), d.branch(), d.customerFromDeal(), d.trip(), d.requestedDate(), d.customerPickup(), d.collected(),
-            d.invoiceIssuance())).toList();
+            d.invoiceIssuance(), d.laterQty(), null)).toList();
         return new RoundsResponse(r.order(), dtos, r.approvedQuotations(), r.canStart(), r.startBlockedReason(), null);
     }
 
@@ -307,6 +314,12 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ต้องการให้ส่งต้องไม่เป็นวันย้อนหลัง");
         }
         rounds.updateDraft(rid, quotationId, note, validUnticked(round.ticketId(), request.untickedDocs()));
+        if (!java.util.Objects.equals(quotationId, round.quotationId())) {
+            rounds.setDraftPicks(rid, null); // quotation line ids belong to the old choice
+        }
+        if (request.lines() != null) {
+            savePicks(summary(round.ticketId()), rid, quotationId, request.lines());
+        }
         if (wanted != null || Boolean.TRUE.equals(request.clearRequestedDate())) {
             rounds.setRequestedDate(rid, wanted);
         }
@@ -314,6 +327,88 @@ public class DeliveryRequestService {
             rounds.setCustomerPickup(rid, request.customerPickup());
         }
         return toDto(rounds.findById(rid).orElseThrow(), s, true, false, false, VoidCtx.NONE);
+    }
+
+    /** The most each line may be on this round: what no sent round covers, or the quotation's lines before the order is
+     * confirmed. */
+    private List<DeliveryRequestRepository.Coverage> pickable(TicketSummaryDto s, long rid, Long quotationId) {
+        if (unconfirmed(s)) {
+            Long chosen = quotationId != null ? quotationId : resolveQuotation(s.id(), null);
+            return chosen == null ? List.of() : rounds.quotationLines(chosen);
+        }
+        return rounds.coverage(s.id(), rid).stream().filter(c -> c.remaining().signum() > 0).toList();
+    }
+
+    private void savePicks(TicketSummaryDto s, long rid, Long quotationId, List<DeliveryRequestDtos.PickLine> wanted) {
+        Map<Long, DeliveryRequestRepository.Coverage> allowed = pickable(s, rid, quotationId).stream()
+            .collect(java.util.stream.Collectors.toMap(DeliveryRequestRepository.Coverage::itemId, c -> c));
+        Map<Long, BigDecimal> picks = new java.util.LinkedHashMap<>();
+        for (DeliveryRequestDtos.PickLine line : wanted) {
+            var c = line == null ? null : allowed.get(line.itemId());
+            if (c == null || line.qty() == null || line.qty().signum() < 0 || line.qty().stripTrailingZeros().scale() > 2) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "รายการหรือจำนวนไม่ถูกต้อง");
+            }
+            if (line.qty().compareTo(c.remaining()) > 0) {
+                throw overRemaining(c);
+            }
+            if (picks.put(line.itemId(), line.qty()) != null) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "รายการซ้ำกัน");
+            }
+        }
+        if (!wanted.isEmpty()) {
+            // a line the client left out is not in this round
+            allowed.keySet().forEach(id -> picks.putIfAbsent(id, BigDecimal.ZERO));
+            if (picks.values().stream().allMatch(q -> q.signum() == 0)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "เลือกจำนวนอย่างน้อย 1 รายการ");
+            }
+        }
+        if (unconfirmed(s)) {
+            rounds.setDraftPicks(rid, picks);
+        } else {
+            rounds.replaceLines(rid, picks.entrySet().stream().filter(e -> e.getValue().signum() > 0)
+                .map(e -> new DeliveryRequestRepository.Coverage(e.getKey(), null, null, null, e.getValue())).toList());
+        }
+    }
+
+    private static ApiException overRemaining(DeliveryRequestRepository.Coverage c) {
+        return new ApiException(HttpStatus.CONFLICT, c.description() + " ส่งได้ไม่เกิน " + qtyText(c.remaining())
+            + " กรุณาแก้จำนวนแล้วส่งอีกครั้ง", Map.of("code", "ROUND_QTY_EXCEEDED"));
+    }
+
+    private static String qtyText(BigDecimal qty) {
+        return qty.stripTrailingZeros().toPlainString();
+    }
+
+    /** What send puts on the round: the stored picks rechecked against what is left, or everything left. */
+    private List<DeliveryRequestRepository.Coverage> picked(long ticketId, long rid, Map<Long, BigDecimal> picks) {
+        List<DeliveryRequestRepository.Coverage> all = rounds.coverage(ticketId, rid);
+        if (picks.isEmpty()) {
+            return all.stream().filter(c -> c.remaining().signum() > 0).toList();
+        }
+        List<DeliveryRequestRepository.Coverage> out = new java.util.ArrayList<>();
+        for (var c : all) {
+            BigDecimal qty = picks.get(c.itemId());
+            if (qty == null || qty.signum() == 0) {
+                continue;
+            }
+            if (qty.compareTo(c.remaining()) > 0) {
+                throw overRemaining(c);
+            }
+            out.add(new DeliveryRequestRepository.Coverage(c.itemId(), c.description(), c.unit(), c.qty(), qty));
+        }
+        return out;
+    }
+
+    /** The lines of a round its writer may still edit: every pickable line, with the pick. */
+    private List<LineDto> editableLines(DeliveryRequestRepository.Row r, TicketSummaryDto s) {
+        boolean unconfirmed = unconfirmed(s);
+        Map<Long, BigDecimal> picks = unconfirmed ? rounds.draftPicks(r.id()) : rounds.storedPicks(r.id());
+        Map<Long, BigDecimal> available = unconfirmed ? Map.of() : ticketService.availableToDeliver(s.id());
+        return pickable(s, r.id(), r.quotationId()).stream().map(c -> {
+            BigDecimal pick = picks.isEmpty() ? c.remaining() : picks.getOrDefault(c.itemId(), BigDecimal.ZERO);
+            return new LineDto(c.itemId(), c.description(), c.unit(), pick, BigDecimal.ZERO, c.remaining(),
+                unconfirmed ? null : available.getOrDefault(c.itemId(), BigDecimal.ZERO));
+        }).toList();
     }
 
     /** One more file on the round: sales may attach while the round is open (draft, sent, returned, forwarded); the
@@ -622,7 +717,8 @@ public class DeliveryRequestService {
         return rounds.awaitingInvoice().stream().map(r -> {
             TicketSummaryDto s = summary(r.ticketId());
             return new DeliveryRequestDtos.InvoiceQueueItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
-                buyerName(s, r.quotationNumber()), s.projectName(), s.createdByName(), r.forwardedAt(), r.requestedDate());
+                buyerName(s, r.quotationNumber()), s.projectName(), s.createdByName(), r.forwardedAt(), r.requestedDate(),
+                laterQty(r.ticketId()));
         }).toList();
     }
 
@@ -757,11 +853,13 @@ public class DeliveryRequestService {
         } else {
             prePortal.ensureOrderConfirmed(ticketId, round.quotationId(), actor);
         }
+        // An old deal's picks are keyed by quotation line: map them onto the order lines the confirm just made.
+        Map<Long, BigDecimal> quotationPicks = rounds.draftPicks(rid);
         // The PDFs are rendered BEFORE the row lock (a render can be slow); the lock only stores them, after re-checking
         // that the document set is still the one rendered.
         Long preQuotationId = round.quotationId() != null ? validQuotation(ticketId, round.quotationId()) : resolveQuotation(ticketId, null);
         Map<SystemDocRef, RenderedDoc> rendered = preQuotationId == null ? Map.of()
-            : renderSystemDocs(ticketId, validDocs(ticketId, systemDocs, preQuotationId), actor);
+            : renderSystemDocs(ticketId, validDocs(ticketId, rid, systemDocs, preQuotationId), actor);
         tickets.lockTicketForUpdate(ticketId);
         round = rounds.findById(rid).orElseThrow();
         requireEditable(round);
@@ -774,12 +872,23 @@ public class DeliveryRequestService {
         if (quotationId == null) {
             throw new ApiException(HttpStatus.CONFLICT, "เลือกใบเสนอราคาของรอบนี้ก่อนส่ง");
         }
-        List<DeliveryRequestRepository.Coverage> lines = rounds.coverage(ticketId, rid).stream()
-            .filter(c -> c.remaining().signum() > 0).toList();
+        Map<Long, BigDecimal> picks = new java.util.LinkedHashMap<>(rounds.storedPicks(rid));
+        if (!quotationPicks.isEmpty()) {
+            Map<Long, Long> itemOf = rounds.itemIdByQuotationItem(ticketId);
+            picks.clear();
+            quotationPicks.forEach((quotationItem, qty) -> {
+                Long item = itemOf.get(quotationItem);
+                if (item == null) {
+                    throw new ApiException(HttpStatus.CONFLICT, "รายการในใบเสนอราคาเปลี่ยนไป กรุณาเลือกจำนวนอีกครั้ง");
+                }
+                picks.put(item, qty);
+            });
+        }
+        List<DeliveryRequestRepository.Coverage> lines = picked(ticketId, rid, picks);
         if (lines.isEmpty()) {
             throw new ApiException(HttpStatus.CONFLICT, "ทุกรายการมีรอบส่งครอบคลุมแล้ว");
         }
-        Map<SystemDocRef, String> docNumbers = validDocs(ticketId, systemDocs, quotationId);
+        Map<SystemDocRef, String> docNumbers = validDocs(ticketId, rid, systemDocs, quotationId);
         boolean same = docNumbers.size() == rendered.size() && docNumbers.entrySet().stream()
             .allMatch(e -> rendered.containsKey(e.getKey()) && rendered.get(e.getKey()).number().equals(e.getValue()));
         if (!same) {
@@ -787,10 +896,11 @@ public class DeliveryRequestService {
         }
         rounds.updateDraft(rid, quotationId, round.note(), null);
         rounds.replaceLines(rid, lines);
+        rounds.setDraftPicks(rid, null);
         storeSystemDocs(ticketId, rid, rendered, actor);
         rounds.markSent(rid, actor.id());
         String message = displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · " + buyerName(s, rounds.findById(rid).orElseThrow().quotationNumber())
-            + " · ฝ่ายขายขอออกใบกำกับ รอคลังตรวจเอกสาร";
+            + (laterQty(ticketId).signum() > 0 ? " · ส่งบางส่วน" : "") + " · ฝ่ายขายขอออกใบกำกับ รอคลังตรวจเอกสาร";
         tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.DELIVERY_REQUEST_SENT, null, null,
             "ขอออกใบกำกับ รอบส่งที่ " + round.roundNo());
         String link = "/tickets/" + ticketId + "?tab=ship";
@@ -804,7 +914,7 @@ public class DeliveryRequestService {
     /** Each requested document must be an issued or approved document of this order, and a deposit notice or remaining
      * invoice must belong to the round's quotation: else 400, nothing stored. One that names no quotation of this order
      * (blank, a PO number) is attachable only when the order has a single quotation to belong to. */
-    private Map<SystemDocRef, String> validDocs(long ticketId, List<SystemDocRef> docs, Long quotationId) {
+    private Map<SystemDocRef, String> validDocs(long ticketId, long rid, List<SystemDocRef> docs, Long quotationId) {
         Map<SystemDocRef, String> out = new java.util.LinkedHashMap<>();
         for (SystemDocRef d : docs == null ? List.<SystemDocRef>of() : docs) {
             if (d == null || d.kind() == null) {
@@ -814,6 +924,9 @@ public class DeliveryRequestService {
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, NOT_THIS_DEAL));
             if ("DEPOSIT_NOTICE".equals(d.kind()) || "REMAINING_INVOICE".equals(d.kind())) {
                 requireOfQuotation(ticketId, d, quotationId);
+            }
+            if ("REMAINING_INVOICE".equals(d.kind()) && rounds.invoiceOfAnotherRound(d.id(), rid)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ใบแจ้งหนี้นี้เป็นของรอบส่งอื่น");
             }
             out.putIfAbsent(d, number);
         }
@@ -999,10 +1112,8 @@ public class DeliveryRequestService {
     private RoundDto toDto(DeliveryRequestRepository.Row r, TicketSummaryDto s, boolean canWrite, boolean warehouse,
                            boolean issuerFlag, VoidCtx vctx, Memo memo) {
         boolean editable = canWrite && EDITABLE.contains(r.status());
-        List<LineDto> lines = DeliveryRequestDtos.DRAFT.equals(r.status())
-            ? rounds.coverage(r.ticketId(), r.id()).stream().filter(c -> c.remaining().signum() > 0)
-                .map(c -> new LineDto(c.itemId(), c.description(), c.unit(), c.remaining(), BigDecimal.ZERO)).toList()
-            : rounds.lines(r.id());
+        boolean draft = DeliveryRequestDtos.DRAFT.equals(r.status());
+        List<LineDto> lines = draft || editable ? editableLines(r, s) : rounds.lines(r.id());
         InvoiceDto invoice = r.invoiceNumber() == null ? null : new InvoiceDto(r.invoiceNumber(), r.invoiceDate(),
             warehouse ? null : r.invoiceTotal(), warehouse ? null : r.recordedAmount(), warehouse ? null : r.receiptId(),
             r.invoiceAttachmentId(), r.invoicedByName(), r.invoicedAt(), warehouse ? null : r.paymentState());
@@ -1031,7 +1142,22 @@ public class DeliveryRequestService {
                 canRecord, invoiced && vctx.scope() && voidBlock == null, invoiced && vctx.scope() ? voidBlock : null,
                 recordBlock),
             buyer.name(), warehouse ? null : buyer.taxId(), warehouse ? null : buyer.branch(), buyer.fromDeal(), rounds.tripPlan(r.id()),
-            r.requestedDate(), r.customerPickup(), r.customerPickup() ? rounds.handover(r.id()) : null, memo.invoiceIssuance);
+            r.requestedDate(), r.customerPickup(), r.customerPickup() ? rounds.handover(r.id()) : null, memo.invoiceIssuance,
+            draft || editable ? laterAfter(r, s, lines) : laterQty(r.ticketId()),
+            values == null || warehouse || draft || DeliveryRequestDtos.RETURNED.equals(r.status()) ? null
+                : values.expected(r.ticketId(), r.id()).orElse(null));
+    }
+
+    /** Pieces of the order no sent round covers. */
+    public BigDecimal laterQty(long ticketId) {
+        return rounds.coverage(ticketId, 0).stream().map(DeliveryRequestRepository.Coverage::remaining)
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /** What this round's picks would leave for later. */
+    private BigDecimal laterAfter(DeliveryRequestRepository.Row r, TicketSummaryDto s, List<LineDto> lines) {
+        return lines.stream().map(l -> l.remainingQty().subtract(l.coveredQty()).max(BigDecimal.ZERO))
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     /**

@@ -2251,6 +2251,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 phoneIncoming={isPhone ? incomingGoods : null}
                 multiOrder={showOrderSwitcher}
                 pinInvoiceToShell={issuerPinned}
+                canBillRound={isSalesOwner(summary, user)}
                 showRequestButton={!deliveryRequestAvailable}
                 hostRecordRoundId={deliveryRecordRound?.id ?? null}
                 hostHasPrimary={Boolean(shipPrimary)}

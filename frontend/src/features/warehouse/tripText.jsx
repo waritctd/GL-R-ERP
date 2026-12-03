@@ -9,6 +9,7 @@ export function RoundText({ round, extra = null, handover = false }) {
       <small className="block text-sm text-text-muted">
         {[round.displayCode, `รอบส่งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, handover ? (round.customerPickup ? 'ลูกค้ามารับเอง' : 'ส่งให้ลูกค้า') : null].filter(Boolean).join(' · ')}
       </small>
+      {Number(round.laterQty) > 0 ? <small className="block text-sm font-bold text-warning">ส่งบางส่วน · เหลือรอบหลัง {num(round.laterQty)}</small> : null}
       {round.requestedDate ? <b className="block text-sm">{round.customerPickup ? 'ลูกค้าจะมารับ' : 'ต้องการให้ส่ง'} {formatThaiDate(round.requestedDate)}</b> : null}
       {round.note || extra ? <small className="block text-sm text-text-muted">{[extra, round.note].filter(Boolean).join(' · ')}</small> : null}
     </span>
