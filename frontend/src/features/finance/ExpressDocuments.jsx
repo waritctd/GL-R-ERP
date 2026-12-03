@@ -38,6 +38,7 @@ export function ExpressDocuments({ deal, onError }) {
     <section aria-labelledby="express-title" className="grid min-w-0 gap-2 rounded-md border border-border bg-surface p-4" data-testid="express-documents">
       <h2 id="express-title" className="m-0 text-lg font-extrabold text-text">เอกสารสำหรับ Express</h2>
       {failed ? <p role="alert" className="m-0 text-sm text-danger">โหลดเอกสารบางส่วนไม่สำเร็จ รายการนี้อาจไม่ครบ</p> : null}
+      {slips.isLoading || files.isLoading ? <p role="status" className="m-0 text-sm text-text-muted">กำลังโหลด…</p> : null}
       {rows.length ? (
         <ul className="m-0 grid list-none divide-y divide-border p-0">
           {rows.map((r) => (
@@ -52,7 +53,7 @@ export function ExpressDocuments({ deal, onError }) {
             </li>
           ))}
         </ul>
-      ) : <p className="m-0 text-sm text-text-muted">{slips.isLoading || files.isLoading ? 'กำลังโหลด…' : 'ยังไม่มีเอกสาร'}</p>}
+      ) : slips.isLoading || files.isLoading ? null : <p className="m-0 text-sm text-text-muted">ยังไม่มีเอกสาร</p>}
     </section>
   );
 }
