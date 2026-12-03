@@ -2729,6 +2729,9 @@ public class TicketService {
                 }
                 tickets.addEvent(ticketId, actor.id(), actor.name(),
                     TicketEventKind.FULLY_PAID, s.status(), s.status(), null);
+                // One payment covering everything is also the deposit landing (feedback #93). Before CLOSED_PAID: both
+                // compare against this pre-write summary, so the other order would move a closed deal back.
+                autoAdvanceStage(s, DealStage.DEPOSIT_RECEIVED, actor);
                 maybeAdvanceClosedPaid(s, true, actor);
             }
             return;
