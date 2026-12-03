@@ -8544,7 +8544,7 @@ function applyMockOrderConfirmation(ticket, row, user, fromStatus = ticket.statu
   autoAdvanceStage(ticket, 'ORDER_RECEIVED', user);
   // confirmCustomer's own no-deposit branch routes an all-stock deal; a deposit deal routes when the deposit lands.
   if (depositBypassesNotice(ticket)) routeAllStockDealToDelivery(ticket, user);
-  if (ticket.depositWaiver?.status === 'APPROVED') ticket.salesStage = 'DELIVERY_SCHEDULING';
+  if (ticket.depositWaiver?.status === 'APPROVED') autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', user);
 }
 
 /**
@@ -10139,6 +10139,7 @@ function buildTicketActions(user, ticket) {
       add('DECIDE_DEPOSIT_WAIVER', 'policy', 'อนุมัติไม่เก็บมัดจำ', { requiredFields: ['approve'] });
     }
     if (dealOwner && depositSettled(ticket) && !ticket.fulfillmentStatus
+      && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')
       && ['ORDER_RECEIVED', 'DEPOSIT_RECEIVED', 'PROCUREMENT', 'DELIVERY_SCHEDULING'].includes(ticket.salesStage)) {
       add('GOODS_WITHOUT_ORDER', 'operational', 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ', { requiredFields: ['reason'] });
     }
@@ -12738,10 +12739,14 @@ export const api = {
       if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (ticket.depositWaiver?.status !== 'PENDING') fail('ไม่มีคำขอที่รออนุมัติ', 409);
       if (ticket.depositWaiver.id !== payload.requestId) fail('คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุดก่อนตัดสิน', 409);
+      if (payload.approve && ticket.paymentStatus != null && ticket.paymentStatus !== 'CUSTOMER_CONFIRMED') {
+        fail('อนุมัติไม่ได้: มีการออกใบแจ้งรับมัดจำแล้ว — การแก้ไขต้องออกเป็นใบลดหนี้', 409);
+      }
+      if (payload.approve && !mockWaiverQuotationOut(ticket)) fail('อนุมัติไม่ได้: งานนี้ไม่มีใบเสนอราคาที่ออกแล้ว', 409);
       Object.assign(ticket.depositWaiver, { status: payload.approve ? 'APPROVED' : 'REJECTED', decidedByName: user.name, decidedAt: new Date().toISOString(), decisionNote: payload.note || null });
       if (payload.approve) {
         ticket.depositPolicy = 'WAIVED';
-        if (ticket.paymentStatus === 'CUSTOMER_CONFIRMED') ticket.salesStage = 'DELIVERY_SCHEDULING';
+        if (ticket.paymentStatus === 'CUSTOMER_CONFIRMED') autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', user);
       }
       return delay({ ticket: buildTicketDetail(ticket) });
     },
@@ -12749,8 +12754,9 @@ export const api = {
       const ticket = findTicketRaw(Number(id));
       requireActive(ticket);
       if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      if (mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')) fail('ข้ามไปรอส่งไม่ได้: งานนี้มีคำขอซื้อ (นำเข้า) แล้ว', 409);
       ticket.fulfillmentStatus = 'GOODS_RECEIVED';
-      pushEvent(ticket, requireSession(), 'GOODS_RECEIVED', ticket.status, ticket.status, null);
+      pushEvent(ticket, requireSession(), 'GOODS_RECEIVED', ticket.status, ticket.status, payload.reason.trim());
       if (ticket.paymentStatus === 'DEPOSIT_PAID') ticket.paymentStatus = 'AWAITING_FINAL_PAYMENT';
       ticket.salesStage = 'DELIVERY_SCHEDULING';
       return delay({ ticket: buildTicketDetail(ticket) });
@@ -21855,7 +21861,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         autoAdvanceStage(ticket, 'ORDER_RECEIVED', user);
         // No deposit to wait for (0% quotation / waived): an all-stock deal goes straight to delivery.
         if (depositBypassesNotice(ticket)) routeAllStockDealToDelivery(ticket, user);
-        if (ticket.depositWaiver?.status === 'APPROVED') ticket.salesStage = 'DELIVERY_SCHEDULING';
+        if (ticket.depositWaiver?.status === 'APPROVED') autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', user);
       }
 
       pushPricingRequestEvent(pr, user, 'ORDER_CONFIRMED', pr.status, pr.status, 'ยืนยันคำสั่งซื้อแล้ว');

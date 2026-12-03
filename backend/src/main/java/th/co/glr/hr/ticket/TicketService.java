@@ -4264,6 +4264,9 @@ public class TicketService {
         } else if (s.paymentStatus() != null && !PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus())) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "อนุมัติไม่ได้: มีการออกใบแจ้งรับมัดจำแล้ว — การแก้ไขต้องออกเป็นใบลดหนี้");
+        } else if (s.paymentStatus() == null && !tickets.hasQuotationOut(ticketId)) {
+            // The quotation the request was made against may have been cancelled since.
+            throw new ApiException(HttpStatus.CONFLICT, "อนุมัติไม่ได้: งานนี้ไม่มีใบเสนอราคาที่ออกแล้ว");
         }
         tickets.decideDepositWaiver(request.id(), approve ? "APPROVED" : "REJECTED", actor.id(), blankToNull(note));
         String outcome = approve ? "อนุมัติไม่เก็บมัดจำ" : "ไม่อนุมัติคำขอไม่เก็บมัดจำ";
@@ -4333,7 +4336,8 @@ public class TicketService {
         return depositSettled(s) && s.fulfillmentStatus() == null
             && DealStage.indexOf(s.salesStage()) >= DealStage.indexOf(DealStage.ORDER_RECEIVED)
             && DealStage.indexOf(s.salesStage()) < DealStage.indexOf(DealStage.DELIVERED)
-            && !tickets.hasIssuedImportRequest(s.id()) && !tickets.hasLivePurchaseOrders(s.id());
+            // A draft import request counts too: issued later, it would order goods already marked received.
+            && !tickets.hasLiveImportRequests(s.id()) && !tickets.hasLivePurchaseOrders(s.id());
     }
 
     private void requireStageWriteAccess(TicketSummaryDto s, String targetStage, UserPrincipal actor) {

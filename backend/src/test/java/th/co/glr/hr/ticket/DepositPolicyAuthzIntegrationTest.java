@@ -146,6 +146,13 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
             Map.of("id", unconfirmed, "by", owner.employeeId()));
         assertConflict(() -> ticketService.requestDepositWaiver(unconfirmed, "ลูกค้าต่อรอง", owner));
 
+        // The quotation goes out, the rep asks, the quotation is cancelled: nothing left to waive against.
+        jdbc.update("UPDATE sales.quotation SET doc_status = 'APPROVED' WHERE ticket_id = :id", Map.of("id", unconfirmed));
+        ticketService.requestDepositWaiver(unconfirmed, "ลูกค้าต่อรอง", owner);
+        long orphan = ticketService.getDepositWaiver(unconfirmed, owner).id();
+        jdbc.update("UPDATE sales.quotation SET doc_status = 'CANCELLED' WHERE ticket_id = :id", Map.of("id", unconfirmed));
+        assertConflict(() -> ticketService.decideDepositWaiver(unconfirmed, orphan, true, null, salesManagerUser));
+
         ticketService.requestDepositWaiver(ticketId, "ลูกค้าต่อรอง", owner);
         assertConflict(() -> ticketService.requestDepositWaiver(ticketId, "ซ้ำ", owner));
         long stale = ticketService.getDepositWaiver(ticketId, owner).id();
