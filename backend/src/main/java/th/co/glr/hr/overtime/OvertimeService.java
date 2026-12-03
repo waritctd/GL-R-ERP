@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import th.co.glr.hr.attendance.daily.AttendanceDailyService;
 import th.co.glr.hr.attendance.daily.EmployeeDay;
 import th.co.glr.hr.attendance.schedule.HolidayCalendar;
+import th.co.glr.hr.attendance.schedule.ObservedHolidays;
 import th.co.glr.hr.attendance.schedule.WorkSchedule;
 import th.co.glr.hr.attendance.schedule.WorkScheduleResolver;
 import th.co.glr.hr.audit.AuditService;
@@ -120,12 +121,12 @@ public class OvertimeService {
         }
         Map<Long, Long> divisionByEmployee = overtimeRepository.findDivisionIdsByEmployee();
         Map<Long, Long> departmentByEmployee = overtimeRepository.findDepartmentIdsByEmployee();
-        Set<LocalDate> holidays = holidayCalendar.holidaysBetween(fromDate, toDate);
+        ObservedHolidays holidays = ObservedHolidays.between(holidayCalendar, fromDate, toDate);
         return requests.stream()
             .map(request -> withSuggestedDayType(request, suggestDayType(
                 request.employeeId(),
                 request.workDate(),
-                holidays.contains(request.workDate()),
+                holidays,
                 divisionByEmployee.get(request.employeeId()),
                 departmentByEmployee.get(request.employeeId()))))
             .toList();
@@ -518,22 +519,22 @@ public class OvertimeService {
      * rows in the DB may be wrong, so nothing pays 3x without a human confirming it at approval.
      */
     private OvertimeDayType suggestDayType(long employeeId, LocalDate workDate) {
-        boolean holiday = holidayCalendar.isHoliday(workDate);
-        Long divisionId = holiday ? null : overtimeRepository.findDivisionId(employeeId);
-        Long departmentId = holiday ? null : overtimeRepository.findDepartmentId(employeeId);
-        return suggestDayType(employeeId, workDate, holiday, divisionId, departmentId);
+        WorkSchedule schedule = scheduleResolver.resolve(employeeId,
+            overtimeRepository.findDivisionId(employeeId), overtimeRepository.findDepartmentId(employeeId), workDate);
+        return dayType(workDate, ObservedHolidays.observes(holidayCalendar, workDate, schedule), schedule);
     }
 
     /** Bulk-load-friendly overload of #suggestDayType(long, LocalDate) -- holiday and the division/department ids
      * are supplied by the caller (see attachSuggestions) rather than looked up per call, so a list of N requests
      * costs 2 batch queries total instead of up to 2N. */
     private OvertimeDayType suggestDayType(
-            long employeeId, LocalDate workDate, boolean holiday, Long divisionId, Long departmentId) {
-        if (holiday) {
-            return OvertimeDayType.HOLIDAY;
-        }
+            long employeeId, LocalDate workDate, ObservedHolidays holidays, Long divisionId, Long departmentId) {
         WorkSchedule schedule = scheduleResolver.resolve(employeeId, divisionId, departmentId, workDate);
-        return schedule.isWorkday(workDate) ? OvertimeDayType.WORKDAY : OvertimeDayType.HOLIDAY;
+        return dayType(workDate, holidays.observes(workDate, schedule), schedule);
+    }
+
+    private static OvertimeDayType dayType(LocalDate workDate, boolean holiday, WorkSchedule schedule) {
+        return !holiday && schedule.isWorkday(workDate) ? OvertimeDayType.WORKDAY : OvertimeDayType.HOLIDAY;
     }
 
     /**

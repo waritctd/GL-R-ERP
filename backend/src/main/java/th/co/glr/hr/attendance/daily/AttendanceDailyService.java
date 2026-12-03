@@ -10,6 +10,7 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import th.co.glr.hr.attendance.schedule.HolidayCalendar;
+import th.co.glr.hr.attendance.schedule.ObservedHolidays;
 import th.co.glr.hr.attendance.schedule.WorkSchedule;
 import th.co.glr.hr.attendance.schedule.WorkScheduleResolver;
 
@@ -57,13 +58,14 @@ public class AttendanceDailyService {
                 // Nothing to store: absence is the absence of a row, derived at read time.
                 continue;
             }
+            WorkSchedule schedule = scheduleFor(pair);
             records.add(calculator.calculate(
                 pair.employeeId(),
                 pair.workDate(),
                 punches,
-                scheduleFor(pair),
+                schedule,
                 repository.findApprovedOvertimeMinutes(pair.employeeId(), pair.workDate()),
-                holidayCalendar.isHoliday(pair.workDate())
+                ObservedHolidays.observes(holidayCalendar, pair.workDate(), schedule)
             ));
         }
         return repository.upsertAll(records);
@@ -82,21 +84,23 @@ public class AttendanceDailyService {
         Map<Long, Long> departmentByEmployee = repository.findDepartmentIdsByEmployee();
         Map<EmployeeDay, Integer> overtimeByDay =
             repository.findApprovedOvertimeMinutesInRange(fromDate, toDate);
-        Set<LocalDate> holidays = holidayCalendar.holidaysBetween(fromDate, toDate);
+        ObservedHolidays holidays = ObservedHolidays.between(holidayCalendar, fromDate, toDate);
 
         List<AttendanceDailyRecord> records = new ArrayList<>(punchesByDay.size());
-        punchesByDay.forEach((day, punches) -> records.add(calculator.calculate(
-            day.employeeId(),
-            day.workDate(),
-            punches,
-            scheduleResolver.resolve(
+        punchesByDay.forEach((day, punches) -> {
+            WorkSchedule schedule = scheduleResolver.resolve(
                 day.employeeId(),
                 divisionByEmployee.get(day.employeeId()),
                 departmentByEmployee.get(day.employeeId()),
-                day.workDate()),
-            overtimeByDay.getOrDefault(day, 0),
-            holidays.contains(day.workDate())
-        )));
+                day.workDate());
+            records.add(calculator.calculate(
+                day.employeeId(),
+                day.workDate(),
+                punches,
+                schedule,
+                overtimeByDay.getOrDefault(day, 0),
+                holidays.observes(day.workDate(), schedule)));
+        });
         return repository.upsertAll(records);
     }
 
@@ -114,13 +118,14 @@ public class AttendanceDailyService {
         if (punches.isEmpty()) {
             return;
         }
+        WorkSchedule schedule = scheduleFor(pair);
         AttendanceDailyRecord record = calculator.calculate(
             pair.employeeId(),
             pair.workDate(),
             punches,
-            scheduleFor(pair),
+            schedule,
             repository.findApprovedOvertimeMinutes(pair.employeeId(), pair.workDate()),
-            holidayCalendar.isHoliday(pair.workDate())
+            ObservedHolidays.observes(holidayCalendar, pair.workDate(), schedule)
         );
         repository.upsertOverride(record);
     }
@@ -144,7 +149,7 @@ public class AttendanceDailyService {
         }
         Map<Long, Long> divisionByEmployee = repository.findDivisionIdsByEmployee();
         Map<Long, Long> departmentByEmployee = repository.findDepartmentIdsByEmployee();
-        Set<LocalDate> holidays = holidayCalendar.holidaysBetween(filter.fromDate(), filter.toDate());
+        ObservedHolidays holidays = ObservedHolidays.between(holidayCalendar, filter.fromDate(), filter.toDate());
         return rows.stream()
             .map(row -> toDto(row, divisionByEmployee, departmentByEmployee, holidays))
             .toList();
@@ -191,13 +196,13 @@ public class AttendanceDailyService {
             AttendanceDailyRow row,
             Map<Long, Long> divisionByEmployee,
             Map<Long, Long> departmentByEmployee,
-            Set<LocalDate> holidays) {
+            ObservedHolidays holidays) {
         WorkSchedule schedule = scheduleResolver.resolve(
             row.employeeId(),
             divisionByEmployee.get(row.employeeId()),
             departmentByEmployee.get(row.employeeId()),
             row.workDate());
-        boolean holiday = holidays.contains(row.workDate());
+        boolean holiday = holidays.observes(row.workDate(), schedule);
         // A holiday is not a workday regardless of the schedule — same rule the calculator applies on write; see
         // AttendanceDailyCalculator#calculate and AttendanceDayFlag#HOLIDAY.
         boolean workday = schedule.isWorkday(row.workDate()) && !holiday;
