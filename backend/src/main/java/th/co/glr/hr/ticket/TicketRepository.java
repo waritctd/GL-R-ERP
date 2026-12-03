@@ -3658,6 +3658,19 @@ public class TicketRepository {
             Long.class);
     }
 
+    /** Gives an order line its line on the pricing request's accepted quotation (either engine), so a delivery round of
+     * it has a money value. No accepted line for it: the link is cleared. */
+    public void linkItemToPricingQuotationLine(long itemId, long pricingRequestItemId) {
+        jdbc.update("""
+            UPDATE sales.ticket_item SET source_quotation_item_id =
+                (SELECT qi.quotation_item_id FROM sales.quotation_item qi
+                   JOIN sales.quotation q ON q.quotation_id = qi.quotation_id
+                  WHERE qi.pricing_request_item_id = :prItem AND q.doc_status = 'ACCEPTED'
+                  ORDER BY qi.quotation_item_id DESC LIMIT 1)
+             WHERE item_id = :item
+            """, Map.of("item", itemId, "prItem", pricingRequestItemId));
+    }
+
     // ── Deal tracking + activity (V83) ──────
 
     /**

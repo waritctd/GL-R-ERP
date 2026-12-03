@@ -315,6 +315,30 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
             ((Number) row.get("delivery_request_id")).longValue()), salesActor).id(), salesActor).id();
         assertThat(jdbc.queryForMap("SELECT base_number, version FROM sales.remaining_invoice WHERE id = :id", Map.of("id", replacement)))
             .containsEntry("base_number", row.get("base_number")).containsEntry("version", 2);
+        // ... and it still cannot grow into money counted on the later round
+        jdbc.update("UPDATE sales.remaining_invoice SET customer_quotation_id = NULL WHERE id = :id", Map.of("id", replacement));
+        long larger = remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+            null, null, null, null, null, null, null, null, new BigDecimal("120.00"),
+            ((Number) row.get("delivery_request_id")).longValue()), salesActor).id();
+        assertThatThrownBy(() -> remainingInvoiceService.issue(larger, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void roundOfAPricingRequestOrder_hasAnExpectedAmount_throughItsAcceptedQuotationLines() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "RoundValue");
+        var params = Map.of("t", fixture.ticketId());
+        long round = jdbc.queryForObject("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, quotation_id)
+            SELECT :t, 1, 'DRAFT', MAX(quotation_id) FROM sales.quotation WHERE ticket_id = :t
+            RETURNING delivery_request_id""", params, Long.class);
+        jdbc.update("""
+            INSERT INTO sales.delivery_request_line (delivery_request_id, item_id, qty)
+            SELECT :r, item_id, qty FROM sales.ticket_item WHERE ticket_id = :t AND qty > 0""",
+            Map.of("r", round, "t", fixture.ticketId()));
+
+        assertThat(new th.co.glr.hr.deliveryrequest.RoundValueRepository(jdbc).expected(fixture.ticketId(), round))
+            .hasValueSatisfying(e -> assertThat(e.amount()).isPositive());
     }
 
     @Test
