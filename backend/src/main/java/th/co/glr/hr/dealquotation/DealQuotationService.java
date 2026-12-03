@@ -2356,7 +2356,7 @@ public class DealQuotationService {
         boolean autoRoutedFromStock = DealStage.DELIVERY_SCHEDULING.equals(s.salesStage())
             && FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()) && routedByTheConfirmationItself(s.id());
         // A pre-portal deal's confirm keeps the stage the deal was at (it never moved it), so there is no stage to refuse on.
-        // An approved no-deposit request also moves a confirmed order to รอส่ง with nothing procured yet (spec 0007).
+        // An approved no-deposit request also moves a confirmed order to รอส่ง with nothing procured yet (spec 0008).
         boolean movedByWaiver = DealStage.DELIVERY_SCHEDULING.equals(s.salesStage())
             && (s.fulfillmentStatus() == null || FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()))
             && tickets.latestDepositWaiver(s.id()).filter(w -> "APPROVED".equals(w.status())).isPresent();

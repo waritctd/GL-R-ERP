@@ -4209,7 +4209,7 @@ public class TicketService {
         return requireTicket(ticketId);
     }
 
-    // ── No deposit by approval (#105) and goods that need no order (#107): docs/specs/0007 ──
+    // ── No deposit by approval (#105) and goods that need no order (#107): docs/specs/0008 ──
 
     private static final Set<String> WAIVER_APPROVERS = Set.of("sales_manager", "ceo");
 

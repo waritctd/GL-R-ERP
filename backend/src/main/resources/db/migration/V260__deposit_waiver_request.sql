@@ -1,4 +1,4 @@
--- V260: the rep asks for no deposit, a sales manager or the CEO decides (docs/specs/0007-deposit-waiver-request.md).
+-- V260: the rep asks for no deposit, a sales manager or the CEO decides (docs/specs/0008-deposit-waiver-request.md).
 -- One open request per deal. V259 belongs to the partial delivery work.
 --
 -- Rollback: DROP TABLE sales.deposit_waiver_request; DELETE FROM flyway_schema_history WHERE version = '260'.

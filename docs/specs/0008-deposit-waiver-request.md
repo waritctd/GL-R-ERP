@@ -1,4 +1,4 @@
-# 0007 No deposit by approval, and goods that need no order
+# 0008 No deposit by approval, and goods that need no order
 
 Feedback #105 and #107 (sales manager). CEO ruling: a waived deposit, or a paid deposit with nothing to order, goes to
 S8 รอส่ง (`DELIVERY_SCHEDULING`).

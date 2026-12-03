@@ -1,4 +1,4 @@
-// No deposit by approval (feedback #105) and "goods are here, nothing was ordered" (#107): docs/specs/0007. Every
+// No deposit by approval (feedback #105) and "goods are here, nothing was ordered" (#107): docs/specs/0008. Every
 // button follows the server's availableActions; this card decides no permission of its own.
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';

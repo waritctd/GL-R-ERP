@@ -126,7 +126,7 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
         assertThat(paymentReceiptCount(ticketId)).isZero();
     }
 
-    /** #105/#107 (spec 0007): the rep asks, only a manager or the CEO decides, and the deal moves to รอส่ง. */
+    /** #105/#107 (spec 0008): the rep asks, only a manager or the CEO decides, and the deal moves to รอส่ง. */
     @Test
     void waiverRequest_isDecidedOnlyByManagerOrCeo_thenGoodsWithoutOrderReceives() {
         long ticketId = createPricedDeal();
