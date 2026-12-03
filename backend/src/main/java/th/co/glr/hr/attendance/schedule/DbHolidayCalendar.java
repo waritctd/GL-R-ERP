@@ -49,4 +49,17 @@ public class DbHolidayCalendar implements HolidayCalendar {
             });
         return dates;
     }
+
+    @Override
+    public Set<LocalDate> holidaysLimitedTo(HolidayAudience audience, LocalDate fromDate, LocalDate toDate) {
+        return new HashSet<>(jdbc.query("""
+            SELECT holiday_date FROM hr.holiday
+             WHERE holiday_date BETWEEN :fromDate AND :toDate AND applies_to = :audience
+            """,
+            new MapSqlParameterSource()
+                .addValue("fromDate", fromDate)
+                .addValue("toDate", toDate)
+                .addValue("audience", audience.name()),
+            (rs, rowNum) -> rs.getObject("holiday_date", LocalDate.class)));
+    }
 }

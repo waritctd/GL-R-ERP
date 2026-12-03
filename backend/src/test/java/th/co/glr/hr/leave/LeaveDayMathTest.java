@@ -20,6 +20,9 @@ import th.co.glr.hr.attendance.schedule.WorkScheduleResolver;
  * reversal (LeaveService#cancel). No DB needed -- these are plain date-arithmetic assertions. */
 class LeaveDayMathTest {
 
+    private static final th.co.glr.hr.attendance.schedule.ObservedHolidays NO_HOLIDAYS =
+        new th.co.glr.hr.attendance.schedule.ObservedHolidays(Set.of(), Set.of(), Set.of());
+
     @Test
     void countWorkingDaysExcludesWeekends() {
         // Mon 2026-07-13 .. Fri 2026-07-17 = 5 working days.
@@ -77,9 +80,9 @@ class LeaveDayMathTest {
         WorkScheduleResolver fiveDayResolver = (employeeId, divisionId, departmentId, date) -> FIVE_DAY_SCHEDULE;
 
         Predicate<LocalDate> sixDayIsWorkingDay =
-            LeaveDayMath.workingDayPredicate(sixDayResolver, 1L, null, null, Set.of());
+            LeaveDayMath.workingDayPredicate(sixDayResolver, 1L, null, null, NO_HOLIDAYS);
         Predicate<LocalDate> fiveDayIsWorkingDay =
-            LeaveDayMath.workingDayPredicate(fiveDayResolver, 2L, null, null, Set.of());
+            LeaveDayMath.workingDayPredicate(fiveDayResolver, 2L, null, null, NO_HOLIDAYS);
 
         assertThat(sixDayIsWorkingDay.test(saturday)).as("six-day schedule: Saturday counts").isTrue();
         assertThat(fiveDayIsWorkingDay.test(saturday)).as("five-day schedule: the SAME Saturday does not").isFalse();
