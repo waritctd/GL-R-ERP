@@ -367,6 +367,7 @@ public class DeliveryRequestService {
         } else {
             rounds.replaceLines(rid, picks.entrySet().stream().filter(e -> e.getValue().signum() > 0)
                 .map(e -> new DeliveryRequestRepository.Coverage(e.getKey(), null, null, null, e.getValue())).toList());
+            rounds.setDraftPicks(rid, null); // these replace any quotation-keyed picks saved before the confirm
         }
     }
 
@@ -486,6 +487,10 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลที่ส่งกลับ");
         }
         TicketSummaryDto s = summary(round.ticketId());
+        // returning it would let the rep pick below what already left
+        if (rounds.lines(rid).stream().anyMatch(l -> l.deliveredQty().signum() > 0)) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้มีการบันทึกส่งของแล้ว ส่งกลับไม่ได้");
+        }
         rounds.markReturned(rid, actor.id(), codes, detail);
         String reason = String.join(", ", java.util.stream.Stream.concat(
             codes.stream().map(RETURN_REASONS::get), java.util.stream.Stream.ofNullable(detail)).toList());

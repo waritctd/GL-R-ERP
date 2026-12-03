@@ -2897,7 +2897,8 @@ public class TicketService {
         Map<Long, BigDecimal> out = new java.util.HashMap<>();
         for (TicketItemDto item : ticket.items()) {
             BigDecimal in = warehouse ? warehouseAllowance(ticket.summary(), item, receipts, goodsEvent) : BigDecimal.ZERO;
-            out.put(item.id(), in.max(nullToZero(item.qtyFromStock())).subtract(nullToZero(item.qtyDelivered()))
+            BigDecimal stock = depositSettled(ticket.summary()) ? nullToZero(item.qtyFromStock()) : BigDecimal.ZERO;
+            out.put(item.id(), in.max(stock).subtract(nullToZero(item.qtyDelivered()))
                 .max(BigDecimal.ZERO));
         }
         return out;

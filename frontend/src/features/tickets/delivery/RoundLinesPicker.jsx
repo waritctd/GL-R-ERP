@@ -12,6 +12,7 @@ const textOf = (picks, line) => picks?.[line.itemId] ?? String(Number(line.cover
 /** Why these picks cannot be sent, or null. */
 export function pickProblem(lines, picks) {
   if (!picks) return null;
+  if (lines.some((l) => !Number.isFinite(Number(textOf(picks, l))))) return 'จำนวนไม่ถูกต้อง';
   const over = lines.find((l) => Number(textOf(picks, l)) > Number(l.remainingQty ?? l.coveredQty));
   if (over) return `${over.description}: ใส่ได้ไม่เกิน ${num(over.remainingQty ?? over.coveredQty)} ${over.unit ?? ''}`.trim();
   if (!lines.some((l) => Number(textOf(picks, l)) > 0)) return 'ยังไม่มีของในรอบนี้';

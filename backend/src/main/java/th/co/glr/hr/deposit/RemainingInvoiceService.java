@@ -274,6 +274,10 @@ public class RemainingInvoiceService {
         BigDecimal itemsTotal = resolved.itemsTotal();
         // the dialog sends its whole body, so a null typedTotal clears it (computed again); no body keeps the stored one
         BigDecimal typedTotal = req == null ? existing.typedTotal() : req.typedTotal();
+        if (existing.deliveryRequestId() != null && "ISSUED".equals(existing.status()) && typedTotal == null) {
+            // blank would bill the whole remainder, past the other rounds' invoices
+            throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาระบุยอดชำระของใบแจ้งหนี้รอบส่ง");
+        }
         requireTyped(existing, resolved, typedTotal);
         DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved, typedTotal);
 

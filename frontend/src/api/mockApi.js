@@ -4314,8 +4314,10 @@ function mockRoundCoverage(ticket, excludeRoundId) {
   return (ticket.items ?? []).map((item) => {
     const inOthers = mockDeliveryRequests
       .filter((r) => r.ticketId === ticket.id && !['DRAFT', 'RETURNED'].includes(r.status) && r.id !== excludeRoundId)
-      .flatMap((r) => r.lines.filter((l) => l.itemId === item.id))
-      .reduce((sum, l) => sum + l.qty, 0);
+      .flatMap((r) => r.lines.filter((l) => l.itemId === item.id)
+        // already in qtyDelivered below
+        .map((l) => Math.max(0, l.qty - mockRoundDelivered(r, item.id))))
+      .reduce((sum, qty) => sum + qty, 0);
     const remaining = Number(item.qty || 0) - Number(item.qtyDelivered || 0) - inOthers;
     return { itemId: item.id, description: mockItemDescription(item), unit: 'แผ่น', remaining };
   });
@@ -4534,6 +4536,8 @@ function mockRoundBlockedReason(ticket, user) {
 
 // DeliveryRequestService#pickable: everything left, at the saved pick where the rep chose one.
 function mockRoundPickable(ticket, round) {
+  // preliminary lines are replaced by the confirm, so nothing is picked from them (the mock has no quotation-line picker)
+  if (mockRoundUnconfirmed(ticket)) return [];
   return mockRoundCoverage(ticket, round.id).filter((c) => c.remaining > 0).map((c) => ({
     itemId: c.itemId, description: c.description, unit: c.unit, deliveredQty: 0, remainingQty: c.remaining, availableQty: null,
     coveredQty: round.picks ? Number(round.picks[c.itemId] ?? 0) : c.remaining,
@@ -18198,7 +18202,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (wanted || payload?.clearRequestedDate) round.requestedDate = wanted;
       if (typeof payload?.customerPickup === 'boolean') round.customerPickup = payload.customerPickup;
       if (Array.isArray(payload?.untickedDocs)) round.untickedDocs = mockRoundValidUnticked(ticket.id, payload.untickedDocs);
-      if (Array.isArray(payload?.lines)) {
+      if (Array.isArray(payload?.lines) && !mockRoundUnconfirmed(ticket)) {
         const left = new Map(mockRoundCoverage(ticket, round.id).map((c) => [c.itemId, c.remaining]));
         if (payload.lines.some((l) => Number(l.qty) > (left.get(l.itemId) ?? 0))) fail('จำนวนเกินที่เหลือ', 409);
         round.picks = payload.lines.length ? Object.fromEntries(payload.lines.map((l) => [l.itemId, Number(l.qty)])) : null;
@@ -19061,7 +19065,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // quotation chain also blocks a new draft, even though an ISSUED sibling of a different chain
       // is fine (that is the "new chain replaces the old one" flow issue() below implements).
       const anotherDraftLive = mockRemainingInvoices.some((r) => r.ticketId === ticket.id
-        && r.status === 'DRAFT' && (r.customerQuotationId ?? null) !== quotationId);
+        && r.status === 'DRAFT' && !((r.customerQuotationId ?? null) === quotationId
+          && (r.deliveryRequestId ?? null) === (payload.deliveryRequestId ?? null)));
       if (anotherDraftLive) {
         fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือรอบส่งอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
       }

@@ -149,7 +149,8 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
       return api.deliveryRequests.update(round.id, { ...base, ...patch });
     },
     onSuccess: (res) => { setRound(res.round); refresh(); },
-    onError: (e) => setError(e?.message || 'บันทึกไม่สำเร็จ'),
+    // reread: the server keeps what it had
+    onError: (e) => { setError(e?.message || 'บันทึกไม่สำเร็จ'); createDraft.mutate(); },
   });
   const quotation = approvedQuotations.find((q) => q.id === round?.quotationId) ?? null;
   const docs = useRoundDocuments({ ticketId, quotation, approvedQuotations, summary, canCreateIr: Boolean(onCreateIr), roundId: round?.id ?? null });
