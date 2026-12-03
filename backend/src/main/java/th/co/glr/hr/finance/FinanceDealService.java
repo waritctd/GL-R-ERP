@@ -336,7 +336,8 @@ public class FinanceDealService {
 
     private static FinanceDealDto.Milestone toMilestone(MoneyMilestone.Step step, String depositPolicy, boolean current) {
         return new FinanceDealDto.Milestone(step.key(), step.index(), step.label(),
-            MoneyMilestone.isSkipped(step, depositPolicy), current);
+            // A deal sitting on the deposit milestone got there by being paid, whatever its policy says.
+            !current && MoneyMilestone.isSkipped(step, depositPolicy), current);
     }
 
     /** Points at the existing download endpoint for the quotation's chain; that endpoint enforces its own authz. */

@@ -55,7 +55,11 @@ export const EVENT_KIND_LABEL = {
   DEAL_PROMOTED_FROM_QUOTATION: 'ยืนยันคำสั่งซื้อจากใบเสนอราคา',
   // DealQuotationService#undoOrderConfirmation: the order confirmation was taken back.
   ORDER_CONFIRMATION_UNDONE: 'ยกเลิกการยืนยันคำสั่งซื้อ',
+  BID_OUTCOME_RECORDED: 'บันทึกผลประมูล',
   BID_OUTCOME_UNDONE: 'ยกเลิกผลประมูล',
+  DEAL_SPLIT_FROM_PARENT: 'แยกงานจากผลประมูล',
+  LINE_NOT_DELIVERED: 'บันทึกว่าไม่ได้รับของ',
+  LINE_NOT_DELIVERED_CLEARED: 'ยกเลิกการบันทึกไม่ได้รับของ',
   // DealPartyService#createAddOnOrder: on the root and on the new add-on order.
   ADD_ON_ORDER_CREATED: 'เปิดออเดอร์เพิ่ม',
   // DeliveryRequestService: a round's request, and the warehouse / invoice steps that follow it.
