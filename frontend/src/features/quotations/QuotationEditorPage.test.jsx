@@ -332,7 +332,7 @@ describe('QuotationEditorPage approval flow (#M5, #M8)', () => {
     expect(api.dealQuotations.approve).not.toHaveBeenCalled();
     // The modal names the quotation and its grand total -- scoped to the dialog since the number also appears in
     // the page's own .
-    const dialog = within(screen.getByRole('dialog'));
+    const dialog = within(await screen.findByRole('dialog'));
     expect(dialog.getByText(/QT-2026-0005/)).not.toBeNull();
     expect(dialog.getByText(/5,350/)).not.toBeNull();
 
