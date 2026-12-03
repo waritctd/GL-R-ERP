@@ -308,6 +308,50 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
     }
 
     @Test
+    void twoSimultaneousRoundInvoiceEdits_thatOnlyFitOneAtATime_rejectTheSecond() throws Exception {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "RoundRace");
+        long ticketId = fixture.ticketId();
+        ticketService.confirmDepositPaid(ticketId, accountActor);
+        long[] ids = new long[2];
+        for (int no = 1; no <= 2; no++) {
+            Long round = jdbc.queryForObject("""
+                INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:t, :n, 'INVOICED')
+                RETURNING delivery_request_id""", Map.of("t", ticketId, "n", no), Long.class);
+            ids[no - 1] = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+                null, null, null, null, null, null, null, null, new BigDecimal("100.00"), round), salesActor).id(), salesActor).id();
+        }
+        BigDecimal most = tickets.payableAmount(ticketId)
+            .subtract(new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow().totalPayable())
+            .multiply(new BigDecimal("0.60")).setScale(2, java.math.RoundingMode.HALF_UP);
+        var raise = new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null, most, null);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(
+            new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getJdbcTemplate().getDataSource()));
+        var firstHoldsTheLock = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> tx.executeWithoutResult(s -> {
+                remainingInvoiceService.updateDraft(ids[0], raise, salesActor);
+                firstHoldsTheLock.countDown();
+                try {
+                    Thread.sleep(1500); // uncommitted: only the ticket lock can keep the second edit from passing the cap
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }));
+            var second = pool.submit(() -> {
+                firstHoldsTheLock.await();
+                tx.executeWithoutResult(s -> remainingInvoiceService.updateDraft(ids[1], raise, salesActor));
+                return null;
+            });
+            first.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertThatThrownBy(() -> second.get(30, java.util.concurrent.TimeUnit.SECONDS))
+                .cause().isInstanceOf(ApiException.class);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void issuedRemainingInvoice_outstandingAndFinalPaymentFollowTheIssuedDocuments() {
         DealFixture fixture = buildDealWithIssuedNotice(salesActor, "FollowDocs");
         long ticketId = fixture.ticketId();

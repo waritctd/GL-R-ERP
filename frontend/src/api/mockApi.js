@@ -4318,7 +4318,7 @@ function mockRoundCoverage(ticket, excludeRoundId) {
         // already in qtyDelivered below
         .map((l) => Math.max(0, l.qty - mockRoundDelivered(r, item.id))))
       .reduce((sum, qty) => sum + qty, 0);
-    const remaining = Number(item.qty || 0) - Number(item.qtyDelivered || 0) - inOthers;
+    const remaining = Number(item.qty || 0) - Number(item.qtyNotDelivered || 0) - Number(item.qtyDelivered || 0) - inOthers;
     return { itemId: item.id, description: mockItemDescription(item), unit: 'แผ่น', remaining };
   });
 }
@@ -18197,6 +18197,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticket = findTicketRaw(round.ticketId);
       const user = mockRoundsWrite(ticket);
       if (!MOCK_ROUND_EDITABLE.includes(round.status)) fail('เรื่องนี้ส่งไปแล้ว', 409);
+      if (Array.isArray(payload?.lines) && !mockRoundUnconfirmed(ticket)) {
+        const left = new Map(mockRoundCoverage(ticket, round.id).map((c) => [c.itemId, c.remaining]));
+        if (payload.lines.some((l) => Number(l.qty) > (left.get(l.itemId) ?? 0))) fail('จำนวนเกินที่เหลือ', 409);
+      }
       if (payload?.quotationId != null) round.quotationId = mockRoundResolveQuotation(ticket.id, payload.quotationId);
       round.note = payload?.note && String(payload.note).trim() ? String(payload.note).trim() : null;
       const wanted = payload?.requestedDate || null;
@@ -18205,8 +18209,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (typeof payload?.customerPickup === 'boolean') round.customerPickup = payload.customerPickup;
       if (Array.isArray(payload?.untickedDocs)) round.untickedDocs = mockRoundValidUnticked(ticket.id, payload.untickedDocs);
       if (Array.isArray(payload?.lines) && !mockRoundUnconfirmed(ticket)) {
-        const left = new Map(mockRoundCoverage(ticket, round.id).map((c) => [c.itemId, c.remaining]));
-        if (payload.lines.some((l) => Number(l.qty) > (left.get(l.itemId) ?? 0))) fail('จำนวนเกินที่เหลือ', 409);
         round.picks = payload.lines.length ? Object.fromEntries(payload.lines.map((l) => [l.itemId, Number(l.qty)])) : null;
       }
       return delay({ round: mockRoundDto(round, ticket, user) });

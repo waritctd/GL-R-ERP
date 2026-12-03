@@ -354,7 +354,7 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
   );
 }
 
-function PastRound({ round }) {
+function PastRound({ round, onBill = null }) {
   const isPhone = useIsMobile();
   const collected = round.customerPickup && round.collected;
   // M10: a delivered round says when; a pickup already does below.
@@ -374,7 +374,14 @@ function PastRound({ round }) {
         </span>
         <span className="rounded-full bg-success-bg px-2.5 py-0.5 text-xs font-bold text-success">เสร็จ</span>
       </summary>
-      <div className="px-4 pb-3"><RoundFiles round={round} /></div>
+      <div className="px-4 pb-3">
+        <RoundFiles round={round} />
+        {onBill && round.status === 'INVOICED' ? (
+          <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`round-invoice-${round.roundNo}`} onClick={() => onBill(round)}>
+            ใบแจ้งหนี้ เฉพาะรอบส่งที่ {round.roundNo}
+          </Button>
+        ) : null}
+      </div>
     </details>
   );
   if (!isPhone) return row;
@@ -640,7 +647,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
         </p>
       ) : null}
 
-      {pastRounds.map((round) => <PastRound key={round.id} round={round} />)}
+      {pastRounds.map((round) => <PastRound key={round.id} round={round} onBill={canBillRound ? setBilling : null} />)}
       {invoicedRounds.length > 0 ? phoneIncoming : null}
 
       {isWarehouse && actionable.find((r) => r.id === primaryId)?.viewer?.canReview ? (

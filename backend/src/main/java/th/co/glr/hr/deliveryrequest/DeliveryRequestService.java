@@ -404,9 +404,21 @@ public class DeliveryRequestService {
     private List<LineDto> editableLines(DeliveryRequestRepository.Row r, TicketSummaryDto s) {
         boolean unconfirmed = unconfirmed(s);
         Map<Long, BigDecimal> picks = unconfirmed ? rounds.draftPicks(r.id()) : rounds.storedPicks(r.id());
+        if (!unconfirmed && picks.isEmpty()) {
+            // picked before the order was confirmed: still keyed by quotation line, and send() will honour them
+            Map<Long, Long> itemOf = rounds.itemIdByQuotationItem(s.id());
+            Map<Long, BigDecimal> mapped = new java.util.HashMap<>();
+            rounds.draftPicks(r.id()).forEach((quotationItem, qty) -> {
+                if (itemOf.containsKey(quotationItem)) {
+                    mapped.put(itemOf.get(quotationItem), qty);
+                }
+            });
+            picks = mapped;
+        }
+        Map<Long, BigDecimal> shown = picks;
         Map<Long, BigDecimal> available = unconfirmed ? Map.of() : ticketService.availableToDeliver(s.id());
         return pickable(s, r.id(), r.quotationId()).stream().map(c -> {
-            BigDecimal pick = picks.isEmpty() ? c.remaining() : picks.getOrDefault(c.itemId(), BigDecimal.ZERO);
+            BigDecimal pick = shown.isEmpty() ? c.remaining() : shown.getOrDefault(c.itemId(), BigDecimal.ZERO);
             return new LineDto(c.itemId(), c.description(), c.unit(), pick, BigDecimal.ZERO, c.remaining(),
                 unconfirmed ? null : available.getOrDefault(c.itemId(), BigDecimal.ZERO));
         }).toList();
@@ -858,8 +870,6 @@ public class DeliveryRequestService {
         } else {
             prePortal.ensureOrderConfirmed(ticketId, round.quotationId(), actor);
         }
-        // An old deal's picks are keyed by quotation line: map them onto the order lines the confirm just made.
-        Map<Long, BigDecimal> quotationPicks = rounds.draftPicks(rid);
         // The PDFs are rendered BEFORE the row lock (a render can be slow); the lock only stores them, after re-checking
         // that the document set is still the one rendered.
         Long preQuotationId = round.quotationId() != null ? validQuotation(ticketId, round.quotationId()) : resolveQuotation(ticketId, null);
@@ -877,6 +887,9 @@ public class DeliveryRequestService {
         if (quotationId == null) {
             throw new ApiException(HttpStatus.CONFLICT, "เลือกใบเสนอราคาของรอบนี้ก่อนส่ง");
         }
+        // An old deal's picks are keyed by quotation line: map them onto the order lines the confirm just made.
+        // Read under the ticket lock, so a pick saved while the PDFs rendered is the one sent.
+        Map<Long, BigDecimal> quotationPicks = rounds.draftPicks(rid);
         Map<Long, BigDecimal> picks = new java.util.LinkedHashMap<>(rounds.storedPicks(rid));
         if (!quotationPicks.isEmpty()) {
             Map<Long, Long> itemOf = rounds.itemIdByQuotationItem(ticketId);
