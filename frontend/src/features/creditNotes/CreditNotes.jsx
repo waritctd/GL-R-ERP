@@ -204,7 +204,7 @@ export function CreditNotes({ ticketId, user }) {
                 {!issued && n.cancelReason ? <span className="text-sm text-text-muted [overflow-wrap:anywhere]">{`เหตุผลที่ยกเลิก: ${n.cancelReason}`}</span> : null}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                   <a className={LINK} href={api.creditNotes.fileUrl(n.id)} target="_blank" rel="noreferrer">เปิด PDF</a>
-                  {data.canManage && issued && refundable > 0 ? <Button type="button" variant="text" className="min-h-11" onClick={() => setModal({ kind: 'refund', note: n })}>บันทึกคืนเงิน</Button> : null}
+                  {data.canManage && issued && refundable > 0 && Number(n.totalAmount) > Number(n.refundedAmount) ? <Button type="button" variant="text" className="min-h-11" onClick={() => setModal({ kind: 'refund', note: n })}>บันทึกคืนเงิน</Button> : null}
                   {data.canManage && issued && !(Number(n.refundedAmount) > 0) ? <Button type="button" variant="text" className="min-h-11" onClick={() => setModal({ kind: 'cancel', note: n })}>ยกเลิก</Button> : null}
                 </div>
               </li>
@@ -214,7 +214,7 @@ export function CreditNotes({ ticketId, user }) {
       ) : <p className="m-0 text-sm text-text-muted">ยังไม่มีใบลดหนี้</p>}
       {data.canManage ? <Button type="button" variant="secondary" className="min-h-11" onClick={() => setModal({ kind: 'issue' })}>ออกใบลดหนี้</Button> : null}
       {modal?.kind === 'issue' ? <IssueModal ticketId={ticketId} invoices={data.invoices} vatPercent={Number(data.vatPercent)} onClose={() => setModal(null)} /> : null}
-      {modal?.kind === 'refund' ? <RefundModal note={modal.note} refundable={refundable} onClose={() => setModal(null)} /> : null}
+      {modal?.kind === 'refund' ? <RefundModal note={modal.note} refundable={Math.min(refundable, Number(modal.note.totalAmount) - Number(modal.note.refundedAmount))} onClose={() => setModal(null)} /> : null}
       {modal?.kind === 'cancel' ? <CancelModal note={modal.note} onClose={() => setModal(null)} /> : null}
     </section>
   );
