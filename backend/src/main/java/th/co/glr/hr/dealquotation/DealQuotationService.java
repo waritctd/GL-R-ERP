@@ -1361,6 +1361,7 @@ public class DealQuotationService {
                 customerQuotations.lockPricingRequest(quotation.pricingRequestId());
             }
             quotations.lockTicket(quotation.ticketId());
+            quotations.lockQuotationRow(id); // an upload holds this row shared: wait for it, and block later ones
             if (!quotations.ownAttachmentIds(id).equals(new java.util.HashSet<>(request.attachmentIds()))) {
                 throw new ApiException(HttpStatus.CONFLICT, "เอกสารแนบเปลี่ยนไปแล้ว กรุณาตรวจเอกสารแนบอีกครั้งก่อนอนุมัติ");
             }

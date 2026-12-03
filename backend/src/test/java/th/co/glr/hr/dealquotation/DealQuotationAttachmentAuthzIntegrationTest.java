@@ -21,6 +21,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
+import th.co.glr.hr.attachment.FileStorageService.StoredContent;
 import th.co.glr.hr.attachment.FileAttachmentBlobRepository;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
@@ -531,6 +532,52 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
             assertThat(rowExists(file)).isFalse();
             assertThat(attachmentService.list(revision.id(), ceoActor))
                 .as("the revision never listed the file").isEmpty();
+        } finally {
+            goOn.countDown();
+            twoConnections.shutdownNow();
+        }
+    }
+
+    @Test
+    void anApprovalWaitsForAnUploadInFlight_andThenRefusesTheFileTheApproverNeverSaw() throws Exception {
+        DealQuotationDto quotation = draftOwnedBy(salesActor);
+        quotationService.submit(quotation.id(), salesActor);
+
+        // The upload, stopped after its lock and just before it stores the row.
+        CountDownLatch holdingTheLock = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        DealQuotationAttachmentRepository stopsBeforeSaving = new DealQuotationAttachmentRepository(
+                jdbc, new FileAttachmentBlobRepository(jdbc)) {
+            @Override
+            public long save(long quotationId, StoredContent stored, long uploadedBy) {
+                holdingTheLock.countDown();
+                try {
+                    goOn.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return super.save(quotationId, stored, uploadedBy);
+            }
+        };
+        DealQuotationAttachmentService uploading = transactional(
+            new DealQuotationAttachmentService(quotationService, stopsBeforeSaving, fileStorage));
+        DealQuotationService approving = transactional(quotationService);
+
+        ExecutorService twoConnections = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> upload = twoConnections.submit(
+                () -> uploading.upload(quotation.id(), pdf("unseen.pdf"), salesActor));
+            assertThat(holdingTheLock.await(10, TimeUnit.SECONDS)).as("the upload holds its lock").isTrue();
+
+            Future<Throwable> approve = twoConnections.submit(() -> catchThrowable(() -> approving.approve(
+                quotation.id(), new ApproveRequest(null, java.util.List.of()), salesManagerActor)));
+            assertThat(isOverWithin(approve, 1_500)).as("the approval did not wait for the upload").isFalse();
+            goOn.countDown();
+
+            upload.get(15, TimeUnit.SECONDS);
+            assertThat(approve.get(15, TimeUnit.SECONDS)).isInstanceOf(ApiException.class);
+            assertThat(statusOf(quotation.id())).isEqualTo(QuotationStatus.PENDING_APPROVAL);
         } finally {
             goOn.countDown();
             twoConnections.shutdownNow();

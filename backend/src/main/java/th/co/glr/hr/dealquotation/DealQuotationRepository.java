@@ -83,6 +83,12 @@ public class DealQuotationRepository {
     /** Advisory-lock class id for {@link #lockTicket}; differs from PDFT/FACT. */
     static final int TICKET_LOCK_CLASS_ID = 0x54494B54; // "TIKT", arbitrary but stable
 
+    /** Locks the quotation row until the caller's transaction ends. */
+    public void lockQuotationRow(long quotationId) {
+        jdbc.queryForList("SELECT 1 FROM sales.quotation WHERE quotation_id = :id FOR UPDATE",
+            java.util.Map.of("id", quotationId), Integer.class);
+    }
+
     /** The files stored on this quotation itself ({@code DealQuotationAttachmentRepository}'s domain). */
     public java.util.Set<Long> ownAttachmentIds(long quotationId) {
         return new java.util.HashSet<>(jdbc.queryForList(
