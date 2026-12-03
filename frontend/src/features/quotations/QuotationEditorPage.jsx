@@ -1933,9 +1933,18 @@ export function QuotationEditorPage({ user, showToast }) {
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
   // The files on screen when the dialog opened: one removed or added since refuses the approval (#91).
   const [reviewedFileIds, setReviewedFileIds] = useState();
-  const openApproveConfirm = () => {
-    setReviewedFileIds(queryClient.getQueryData(queryKeys.dealQuotationAttachments(quotation?.id))?.filter((f) => !f.inherited).map((f) => f.id));
-    setApproveConfirmOpen(true);
+  // No approval of a file list that never loaded: the dialog waits for it, and a failed load refuses.
+  const openApproveConfirm = async () => {
+    try {
+      const files = await queryClient.ensureQueryData({
+        queryKey: queryKeys.dealQuotationAttachments(quotation.id),
+        queryFn: () => api.dealQuotations.listAttachments(quotation.id).then((response) => response?.items ?? []),
+      });
+      setReviewedFileIds(files.filter((f) => !f.inherited).map((f) => f.id));
+      setApproveConfirmOpen(true);
+    } catch {
+      showToast('error', 'โหลดเอกสารแนบไม่สำเร็จ กรุณากดอนุมัติอีกครั้ง');
+    }
   };
   // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
   const closeApproveConfirm = () => setApproveConfirmOpen(false);
