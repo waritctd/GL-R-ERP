@@ -1148,6 +1148,10 @@ public class TicketService {
                     "/finance/deals/" + ticketId);
             }
             routeAllStockDealToDelivery(ticketId, actor);
+            // A deposit waived by approval before the order was confirmed: straight to รอส่ง, as decideDepositWaiver does.
+            if (tickets.latestDepositWaiver(ticketId).filter(w -> "APPROVED".equals(w.status())).isPresent()) {
+                autoAdvanceStage(requireTicket(ticketId).summary(), DealStage.DELIVERY_SCHEDULING, actor);
+            }
         }
         return requireTicket(ticketId);
     }
@@ -4222,6 +4226,137 @@ public class TicketService {
         return requireTicket(ticketId);
     }
 
+    // ── No deposit by approval (#105) and goods that need no order (#107): docs/specs/0008 ──
+
+    private static final Set<String> WAIVER_APPROVERS = Set.of("sales_manager", "ceo");
+
+    public DepositWaiverDto getDepositWaiver(long ticketId, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        return tickets.latestDepositWaiver(ticketId).orElse(null);
+    }
+
+    /** The rep (or a sales manager) asks for no deposit; the quotation is not touched. */
+    @Transactional
+    public TicketDto requestDepositWaiver(long ticketId, String reason, UserPrincipal actor) {
+        requireDepositPolicyWriteAccess(requireTicket(ticketId).summary(), actor);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireDepositPolicyWriteAccess(s, actor);
+        requireActive(s);
+        String why = requireReason(reason);
+        if (!depositWaiverRequestable(s)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "ขอไม่เก็บมัดจำไม่ได้: ต้องมีใบเสนอราคาแล้ว ยังเก็บมัดจำอยู่ และยังไม่ได้ออกใบแจ้งรับมัดจำ");
+        }
+        if (pendingDepositWaiver(ticketId).isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "มีคำขอที่รออนุมัติอยู่แล้ว");
+        }
+        tickets.insertDepositWaiver(ticketId, why, actor.id());
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(), "ขอไม่เก็บมัดจำ (รออนุมัติ) — " + why);
+        String message = actor.name() + " ขอไม่เก็บมัดจำ รออนุมัติ\n"
+            + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\nเหตุผล: " + why;
+        for (String role : List.of("sales_manager", "ceo")) {
+            notifications.notifyByRoleAtLink(role, "DEPOSIT_WAIVER_REQUESTED", message, "/tickets/" + ticketId, actor.id());
+        }
+        return requireTicket(ticketId);
+    }
+
+    /**
+     * Sales manager or CEO. Approval sets WAIVED; a confirmed order moves to รอส่ง (ขั้น DELIVERY_SCHEDULING, CEO ruling),
+     * an unconfirmed one moves there when it is confirmed ({@link #applyCustomerConfirmation}).
+     */
+    @Transactional
+    public TicketDto decideDepositWaiver(long ticketId, long requestId, boolean approve, String note, UserPrincipal actor) {
+        requireRole(actor, WAIVER_APPROVERS);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireActive(s);
+        DepositWaiverDto request = pendingDepositWaiver(ticketId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "ไม่มีคำขอที่รออนุมัติ"));
+        // The approver decides the request they read, not one asked since.
+        if (request.id() != requestId) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุดก่อนตัดสิน");
+        }
+        if (!approve) {
+            requireReason(note);
+        } else if (s.paymentStatus() != null && !PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus())) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "อนุมัติไม่ได้: มีการออกใบแจ้งรับมัดจำแล้ว — การแก้ไขต้องออกเป็นใบลดหนี้");
+        } else if (s.paymentStatus() == null && !tickets.hasQuotationOut(ticketId)) {
+            // The quotation the request was made against may have been cancelled since.
+            throw new ApiException(HttpStatus.CONFLICT, "อนุมัติไม่ได้: งานนี้ไม่มีใบเสนอราคาที่ออกแล้ว");
+        }
+        tickets.decideDepositWaiver(request.id(), approve ? "APPROVED" : "REJECTED", actor.id(), blankToNull(note));
+        String outcome = approve ? "อนุมัติไม่เก็บมัดจำ" : "ไม่อนุมัติคำขอไม่เก็บมัดจำ";
+        if (approve) {
+            tickets.updateDepositPolicy(ticketId, DepositPolicy.WAIVED, request.reason(), actor.id());
+        }
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(),
+            (approve ? "deposit_policy → WAIVED — " : "") + outcome + noteSuffix(note));
+        String label = DealNoticeText.dealLabel(s.code(), s.customerName());
+        notifications.notifyEmployeeAtLink(request.requestedBy(),
+            approve ? "DEPOSIT_WAIVER_APPROVED" : "DEPOSIT_WAIVER_REJECTED",
+            outcome + "\n" + label + noteSuffix(note), "/tickets/" + ticketId);
+        if (approve && PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus())) {
+            notifications.notifyByRoleAtLink("account", TicketEventKind.ORDER_CONFIRMED_NO_DEPOSIT,
+                "ดีลนี้ได้รับอนุมัติไม่เก็บมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n" + label
+                    + "\nแจ้งเพื่อทราบ ยอดเต็มจะเรียกเก็บด้วยใบแจ้งหนี้เมื่อสินค้าพร้อมส่ง",
+                "/finance/deals/" + ticketId);
+            routeAllStockDealToDelivery(ticketId, actor);
+            autoAdvanceStage(requireTicket(ticketId).summary(), DealStage.DELIVERY_SCHEDULING, actor);
+        }
+        return requireTicket(ticketId);
+    }
+
+    /** The goods have arrived and nothing is ordered for this deal (someone else's order brought them): to รอส่ง. */
+    @Transactional
+    public TicketDto receiveGoodsWithoutOrder(long ticketId, String reason, UserPrincipal actor) {
+        requireDealOwnership(requireTicket(ticketId).summary(), actor);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireDealOwnership(s, actor);
+        requireActive(s);
+        String why = requireReason(reason);
+        if (!goodsWithoutOrderAllowed(s)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "ข้ามไปรอส่งไม่ได้: ต้องรับมัดจำแล้ว (หรือได้ยกเว้น) และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้");
+        }
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(), "สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ — " + why);
+        applyGoodsReceived(s, actor);
+        notifications.notifyByRoleAtLink("sales_manager", "NO_ORDER_NEEDED",
+            actor.name() + " แจ้งว่าสินค้าถึงแล้วโดยไม่ต้องสั่งซื้อ\n"
+                + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\nเหตุผล: " + why,
+            "/tickets/" + ticketId, actor.id());
+        return requireTicket(ticketId);
+    }
+
+    private static String requireReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุเหตุผล");
+        }
+        return reason.trim();
+    }
+
+    private java.util.Optional<DepositWaiverDto> pendingDepositWaiver(long ticketId) {
+        return tickets.latestDepositWaiver(ticketId).filter(w -> "PENDING".equals(w.status()));
+    }
+
+    /** A quotation is out (or the order confirmed), a deposit is still asked for, and no deposit notice exists. */
+    private boolean depositWaiverRequestable(TicketSummaryDto s) {
+        return DepositPolicy.REQUIRED.equals(s.depositPolicy())
+            && (s.paymentStatus() == null || PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus()))
+            // The stage can be moved by hand, so it proves no quotation.
+            && (PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus()) || tickets.hasQuotationOut(s.id()));
+    }
+
+    private boolean goodsWithoutOrderAllowed(TicketSummaryDto s) {
+        return depositSettled(s) && s.fulfillmentStatus() == null
+            && DealStage.indexOf(s.salesStage()) >= DealStage.indexOf(DealStage.ORDER_RECEIVED)
+            && DealStage.indexOf(s.salesStage()) < DealStage.indexOf(DealStage.DELIVERED)
+            // A draft import request counts too: issued later, it would order goods already marked received.
+            && !tickets.hasLiveImportRequests(s.id()) && !tickets.hasLivePurchaseOrders(s.id());
+    }
+
     private void requireStageWriteAccess(TicketSummaryDto s, String targetStage, UserPrincipal actor) {
         String role = actor.role();
         if ("ceo".equals(role)) {
@@ -4726,6 +4861,20 @@ public class TicketService {
             || PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus());
         if (canSetDepositPolicy(s, actor) && depositWaivableNow) {
             actions.add(new TicketActionDto("WAIVE_DEPOSIT", "policy", "นโยบายมัดจำ", List.of("policy", "reason")));
+        }
+        boolean waiverAskable = canSetDepositPolicy(s, actor) && depositWaiverRequestable(s);
+        boolean approver = WAIVER_APPROVERS.contains(actor.role());
+        if (waiverAskable || approver) {
+            boolean pending = pendingDepositWaiver(s.id()).isPresent();
+            if (waiverAskable && !pending) {
+                actions.add(new TicketActionDto("REQUEST_DEPOSIT_WAIVER", "policy", "ขอไม่เก็บมัดจำ", List.of("reason")));
+            }
+            if (approver && pending) {
+                actions.add(new TicketActionDto("DECIDE_DEPOSIT_WAIVER", "policy", "อนุมัติไม่เก็บมัดจำ", List.of("approve")));
+            }
+        }
+        if (canDealOwnership(s, actor) && goodsWithoutOrderAllowed(s)) {
+            actions.add(new TicketActionDto("GOODS_WITHOUT_ORDER", "operational", "สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ", List.of("reason")));
         }
     }
 

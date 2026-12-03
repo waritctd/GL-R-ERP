@@ -2485,6 +2485,14 @@ public class TicketRepository {
 
     public record DepositNoticePaymentInfo(long id, BigDecimal depositAmount, BigDecimal totalPayable) {}
 
+    /** The deal's goods were recorded as received with nothing ordered ({@code TicketService#receiveGoodsWithoutOrder}). */
+    public boolean hasNoOrderReceipt(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.ticket_event WHERE ticket_id = :id AND kind = 'POLICY_CHANGED'"
+                + " AND message LIKE 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ — %')",
+            Map.of("id", ticketId), Boolean.class));
+    }
+
     /** True when the deal has at least one ISSUED ใบขอซื้อ (IR) row: import has work in flight on it. */
     public boolean hasIssuedImportRequest(long ticketId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
@@ -2527,6 +2535,41 @@ public class TicketRepository {
                 .addValue("creditTermDays", creditTermDays)
                 .addValue("lastFollowUpAt", lastFollowUpAt)
                 .addValue("nextFollowUpAt", nextFollowUpAt));
+    }
+
+    public Optional<DepositWaiverDto> latestDepositWaiver(long ticketId) {
+        return jdbc.query("""
+            SELECT w.*,
+                   NULLIF(TRIM(COALESCE(r.first_name_th, '') || ' ' || COALESCE(r.last_name_th, '')), '') AS requested_name,
+                   NULLIF(TRIM(COALESCE(d.first_name_th, '') || ' ' || COALESCE(d.last_name_th, '')), '') AS decided_name
+              FROM sales.deposit_waiver_request w
+              LEFT JOIN hr.employee r ON r.employee_id = w.requested_by
+              LEFT JOIN hr.employee d ON d.employee_id = w.decided_by
+             WHERE w.ticket_id = :id
+             ORDER BY w.request_id DESC
+             LIMIT 1
+            """, Map.of("id", ticketId), (rs, i) -> new DepositWaiverDto(rs.getLong("request_id"), rs.getString("status"),
+                rs.getString("reason"), rs.getLong("requested_by"), rs.getString("requested_name"),
+                rs.getTimestamp("requested_at").toInstant(), rs.getString("decided_name"),
+                rs.getTimestamp("decided_at") == null ? null : rs.getTimestamp("decided_at").toInstant(),
+                rs.getString("decision_note")))
+            .stream().findFirst();
+    }
+
+    public void insertDepositWaiver(long ticketId, String reason, long requestedBy) {
+        jdbc.update("""
+            INSERT INTO sales.deposit_waiver_request (ticket_id, reason, requested_by)
+            VALUES (:ticketId, :reason, :by)
+            """, Map.of("ticketId", ticketId, "reason", reason, "by", requestedBy));
+    }
+
+    public void decideDepositWaiver(long requestId, String status, long decidedBy, String note) {
+        jdbc.update("""
+            UPDATE sales.deposit_waiver_request
+               SET status = :status, decided_by = :by, decided_at = now(), decision_note = :note
+             WHERE request_id = :id AND status = 'PENDING'
+            """, new MapSqlParameterSource().addValue("id", requestId).addValue("status", status)
+                .addValue("by", decidedBy).addValue("note", note));
     }
 
     @Transactional
@@ -3719,6 +3762,14 @@ public class TicketRepository {
                AND (SELECT COUNT(*) FROM sales.deal_party p WHERE p.ticket_id = :ticketId) = 1
             """, new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("customerId", customerId)
                 .addValue("contactId", contactId));
+    }
+
+    /** A quotation the customer can have: past drafting and approval. */
+    public boolean hasQuotationOut(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM sales.quotation WHERE ticket_id = :ticketId"
+                + " AND doc_status NOT IN ('DRAFT','CANCELLED','PENDING_APPROVAL','READY_TO_ISSUE'))",
+            Map.of("ticketId", ticketId), Boolean.class));
     }
 
     /**
