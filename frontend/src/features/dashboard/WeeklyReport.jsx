@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
-import { Button, buttonVariants } from '../../components/common/Button.jsx';
+import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { PhoneCard, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
@@ -15,6 +15,7 @@ import { addExpectedPaymentPath } from '../salesBoard/cashFormat.js';
 import { isOrderedIn } from '../tickets/movementRange.js';
 import { stageIndexIn, useStageCatalog } from '../tickets/stageCatalog.js';
 import { WeeklyLedger } from './WeeklyLedger.jsx';
+import { LandingTop } from './InsightSwitch.jsx';
 import {
   ExpectedTable, MovementTable, OrderCards, OrdersTable, RepTable, SectionTitle, SlipTable, VisitsByDay, WeekCounts, Worklist, bangkokDay, weekRange,
 } from './weeklyReportParts.jsx';
@@ -83,7 +84,7 @@ function LoadingBody() {
  * come from GET /api/sales/weekly-report; the expected-value table is the board's own pre-order rows and the visit
  * table is the existing visits API.
  */
-export function WeeklyReport({ user, showToast }) {
+export function WeeklyReport({ user, showToast, switcher = null, panelProps }) {
   const queryClient = useQueryClient();
   const phone = useIsMobile();
   const [params, setParams] = useSearchParams();
@@ -129,15 +130,19 @@ export function WeeklyReport({ user, showToast }) {
     return `?${copy.toString()}`;
   };
 
+  const updatedAt = () => new Date(reportQuery.dataUpdatedAt).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' });
+  // Desktop (the landing passes its switch): switch and date first, outside the tabpanel they control.
+  const frame = (body) => (switcher ? <div className="grid min-w-0 gap-[18px]"><LandingTop switcher={switcher} note={report ? `อัปเดตล่าสุด ${updatedAt()} น.` : null} /><div className="min-w-0" {...panelProps}>{body}</div></div> : body);
+
   if (reportQuery.isError && !report) {
-    return (
+    return frame(
       <Panel>
         <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p>
         <Button variant="secondary" className="mt-3" onClick={() => reportQuery.refetch()}>ลองอีกครั้ง</Button>
       </Panel>
     );
   }
-  if (!report) return <LoadingBody />;
+  if (!report) return frame(<LoadingBody />);
 
   const team = report.scope === 'TEAM';
   const canMarkDone = !team && !repId; // only the report's own subject ticks a visit
@@ -208,7 +213,7 @@ export function WeeklyReport({ user, showToast }) {
     </Block>
   );
   const visitsBlock = (
-    <Block phone={phone} title="การเข้าพบลูกค้า" meta={visitText} actions={countMeta(visitText)}>
+    <Block phone={phone} title="การเข้าพบลูกค้า" meta={visitText} actions={countMeta(team ? visitText : `${visitText} · ใช้แทนตารางเข้าพบในไฟล์เดิม`)}>
       {visitsQuery.isError ? (
         <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p>
       ) : visitsQuery.isLoading ? (
@@ -238,26 +243,33 @@ export function WeeklyReport({ user, showToast }) {
           <ExpectedTable rows={expectedAll.slice(0, shown)} catalog={catalog} />
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
             <span>แสดง {Math.min(shown, expectedAll.length)} จาก {expectedAll.length} งาน{rest.length ? ` · อีก ${rest.length} งานรวม ${restTotal}` : ''}</span>
-            <Link to="/tickets" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>ดูงานคาดหวังทั้งหมด</Link>
+            <Link to="/tickets" className="inline-flex min-h-11 items-center text-xs font-bold text-link no-underline hover:underline">ดูงานคาดหวังทั้งหมด</Link>
           </div>
         </>
       )}
     </>
   );
 
-  return (
+  const Title = phone ? 'h2' : 'h1';
+  const intro = (
+    <p className="m-0 max-w-[52ch] text-xs text-text-muted mobile:hidden">
+      ระบบจัดทำรายงานนี้จากข้อมูลงาน ใบเสนอราคา นัดเข้าพบ และยอดรับชำระที่ฝ่ายบัญชีบันทึกในพอร์ทัล{team ? '' : ' ผู้จัดการดูข้อมูลชุดเดียวกันได้โดยตรง จึงไม่ต้องจัดทำไฟล์หรือส่งอีเมล'}
+    </p>
+  );
+
+  return frame(
     <div className="grid min-w-0 gap-[18px]">
-      <header className="grid gap-2.5">
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3.5">
+        <div className="grid gap-2.5 mobile:w-full">
         {repId ? (
           <Link to={hrefFor(null)} className="inline-flex min-h-11 items-center gap-1 text-sm font-bold text-link no-underline">
             <Icon name="chevronLeft" size={16} />กลับไปรายงานทีม
           </Link>
         ) : null}
-        <h2 className={repId ? 'm-0 text-xl font-extrabold' : 'm-0 text-xl font-extrabold mobile:hidden'}>{title}</h2>
+        <Title className={repId ? 'm-0 text-xl font-extrabold' : 'm-0 text-2xl font-extrabold mobile:hidden'}>{title}</Title>
         <WeekStepper weeks={weeks} weekStart={weekStart} currentWeek={currentWeek} onChange={setWeek} />
-        <p className="m-0 text-xs text-text-muted mobile:hidden">
-          ระบบจัดทำรายงานนี้จากข้อมูลงาน ใบเสนอราคา นัดเข้าพบ และยอดรับชำระที่ฝ่ายบัญชีบันทึกในพอร์ทัล
-        </p>
+        </div>
+        {intro}
       </header>
 
       <div className="grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] items-start gap-[18px] nav-drawer:grid-cols-1">
@@ -265,7 +277,7 @@ export function WeeklyReport({ user, showToast }) {
           phone={phone}
           pad
           title={`${team ? 'ยอดรับเงินของทีม' : 'ยอดรับเงิน'} ${formatThaiMonthYearFromMonthInputValue(report.ledger.month)}`}
-          meta={`รวม VAT · ${team ? `${report.reps.length} คน` : `อัปเดต ${new Date(reportQuery.dataUpdatedAt).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' })} น.`}`}
+          meta={`รวม VAT · ${team ? `${report.reps.length} คน` : `อัปเดต ${updatedAt()} น.`}`}
           actions={countMeta('ยอดเงินทั้งหมดรวม VAT')}
         >
           <WeeklyLedger ledger={report.ledger} moneyFrom={report.moneyFrom} formatDate={formatThaiDate} />
@@ -285,7 +297,7 @@ export function WeeklyReport({ user, showToast }) {
         </Block>
       ) : (
         <>
-          <Block phone={phone} id="weekly-orders" panelTitle="งานของฉัน" title="ยอดที่สั่งซื้อแล้ว" meta={`${orders.length} งาน`}>
+          <Block phone={phone} id="weekly-orders" panelTitle="งานของฉัน" title="ยอดที่สั่งซื้อแล้ว" meta={`${orders.length} งาน`} actions={countMeta('จัดกลุ่มตามชีต Sale Target เดิม')}>
             {phone ? <OrderCards orders={orders} catalog={catalog} weekStart={weekStart} weekEnd={weekEnd} /> : (
               <>
                 <SectionTitle title="ยอดที่สั่งซื้อแล้ว" aside={`${orders.length} งาน · ${formatMoney(orders.reduce((t, o) => t + o.value, 0))}`} />

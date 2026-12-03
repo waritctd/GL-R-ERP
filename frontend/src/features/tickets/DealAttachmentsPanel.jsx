@@ -4,10 +4,15 @@ import { api } from '../../api/index.js';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import { PhoneCard, PhoneFileIcon, PhoneSection } from '../../components/common/phone.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { formatThaiDate } from '../../utils/format.js';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { cn } from '../../utils/cn.js';
 import { attachTypeLabel } from './dealTrackingMeta.js';
+
+const ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg';
 
 export function DealAttachmentsPanel({
   attachments,
@@ -22,7 +27,45 @@ export function DealAttachmentsPanel({
   // Copy for the empty state. The default names the upload control, which a read-only viewer (import, on its own
   // per-deal page) does not have — that caller passes its own.
   emptyDescription = 'แนบ PO หรือใบเซ็นได้ด้วยปุ่มด้านบน',
+  // M19 (the deal page's ไฟล์ tab on a phone): flat rows; the page header's + opens the file input drawn here.
+  flat = false,
 }) {
+  const phone = useIsMobile();
+  if (flat && phone) {
+    return (
+      <PhoneSection title="ไฟล์อื่นของงาน" meta="PO ใบเซ็น">
+        {canUpload ? (
+          <input id="ticket-attachment-file" type="file" className="sr-only h-px min-h-0 w-px border-0 p-0" tabIndex={-1}
+            aria-label="แนบไฟล์ (PDF/JPG/PNG/Excel)" onChange={onUploadAttachment} accept={ACCEPT} />
+        ) : null}
+        {uploadingFile ? <p role="status" className="m-0 px-1 text-sm text-text-muted">กำลังอัปโหลด…</p> : null}
+        {attachLoading ? <Skeleton height={56} /> : attachments.length === 0 ? (
+          <p className="m-0 px-1 text-sm text-text-muted">{canUpload ? 'ยังไม่มีไฟล์แนบ · กด + ด้านบนเพื่อแนบ PO หรือใบเซ็น' : 'ยังไม่มีไฟล์แนบ'}</p>
+        ) : (
+          <PhoneCard>
+            {attachments.map((att) => (
+              <div key={att.id} className="flex items-center border-0 border-t border-solid border-border-subtle first:border-t-0">
+                <a href={api.attachments.fileUrl(att.id)} target="_blank" rel="noreferrer" className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-4 py-2 text-text no-underline">
+                  <PhoneFileIcon />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <b className="text-phone-md [overflow-wrap:anywhere]">{att.fileName}</b>
+                    <small className="text-sm text-text-muted">{[attachTypeLabel(att.attachType), att.uploadedAt ? formatThaiDate(att.uploadedAt) : null].filter(Boolean).join(' · ')}</small>
+                  </span>
+                  <Icon name="chevronRight" size={18} className="flex-none text-text-muted" />
+                </a>
+                {notTerminal && (canManageDocuments || att.uploadedBy === user.id) ? (
+                  <Button variant="icon" className="mr-2 size-11 shrink-0 text-danger" aria-label={`ลบไฟล์แนบ ${att.fileName}`}
+                    onClick={() => onDeleteAttachment(att.id, att.fileName, att.fileSize)}>
+                    <Icon name="close" size={14} />
+                  </Button>
+                ) : null}
+              </div>
+            ))}
+          </PhoneCard>
+        )}
+      </PhoneSection>
+    );
+  }
   return (
     <Panel
       title="ไฟล์อื่นของงาน (PO / ใบเซ็น)"
@@ -37,7 +80,7 @@ export function DealAttachmentsPanel({
             // utilities win over the legacy global `input` rules without `!` overrides.
             className="sr-only h-px min-h-0 w-px border-0 p-0"
             onChange={onUploadAttachment}
-            accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
+            accept={ACCEPT}
           />
           {/* Not a <Button>: this <span> is the visible face of the <label> above, which forwards clicks to the hidden
            * file input by htmlFor. Nesting a real <button> inside that label would add a second interactive control

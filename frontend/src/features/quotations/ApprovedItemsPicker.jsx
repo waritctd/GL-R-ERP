@@ -1,6 +1,7 @@
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import { PhoneSection } from '../../components/common/phone.jsx';
 import { cn } from '../../utils/cn.js';
 import { formatQuotationMoney, lineTypeOf } from './quotationMeta.js';
 import { approvedPriceText, discountText } from './approvedItemsReuse.js';
@@ -12,13 +13,15 @@ import { approvedPriceText, discountText } from './approvedItemsReuse.js';
  */
 export function ApprovedItemsPicker({
   query, rows, onPick, onUnpick, onQuantity, onAddOther, totals, noApproval, blockedReason = null, currency = 'THB',
+  bare = false, // M08 (phone picker page): no outer panel, and the page's action bar carries the approval note
 }) {
   const reusable = query.data?.items ?? [];
   const pickedBySource = new Map(rows.filter((r) => r.sourceQuotationItemId != null).map((r) => [r.sourceQuotationItemId, r]));
+  const Shell = bare ? PhoneSection : Panel;
   const sourceCodes = [...new Set(reusable.map((r) => `${r.quotationNumber} ของออเดอร์ ${orderNo(r.orderCode)}`))];
 
   return (
-    <Panel title="เลือกจากรายการที่อนุมัติแล้ว" actions={<span className="text-xs font-bold text-text-muted">เลือกแล้ว {pickedBySource.size}</span>}>
+    <Shell title="เลือกจากรายการที่อนุมัติแล้ว" {...{ [bare ? 'meta' : 'actions']: <span className="text-xs font-bold text-text-muted">เลือกแล้ว {pickedBySource.size}</span> }}>
       {query.isLoading ? (
         <div className="grid gap-2" aria-busy="true" aria-label="กำลังโหลดรายการที่อนุมัติแล้ว">
           {[0, 1].map((n) => <div key={n} className="h-16 animate-pulse rounded-md bg-surface-subtle" />)}
@@ -44,7 +47,7 @@ export function ApprovedItemsPicker({
                   const name = item.descriptionLine || [item.brand, item.model].filter(Boolean).join(' ');
                   const detail = [item.color, item.texture, item.sizeText].filter(Boolean).join(' · ');
                   return (
-                    <li key={item.sourceQuotationItemId} className={cn('rounded-md border p-3', row ? 'border-primary bg-primary/5' : 'border-border-muted')}>
+                    <li key={item.sourceQuotationItemId} className={cn('rounded-md border-[1.5px] border-solid p-3', row ? 'border-primary bg-primary-bg' : 'border-border-input bg-surface')}>
                       <button
                         type="button" role="checkbox" aria-checked={Boolean(row)}
                         className="flex min-h-11 w-full items-start gap-3 border-0 bg-transparent p-0 text-left"
@@ -66,7 +69,7 @@ export function ApprovedItemsPicker({
                       </button>
                       {row ? (
                         <label className="mt-2 grid gap-1 pl-9 text-xs font-bold text-text-muted" htmlFor={`reuse-qty-${row.clientId}`}>
-                          จำนวนที่สั่งเพิ่ม <span>{plain ? (row.unit || 'หน่วย') : 'ตร.ม.'}</span>
+                          <span>จำนวนที่สั่งเพิ่ม <span className="font-normal">{plain ? (row.unit || 'หน่วย') : 'ตร.ม.'}</span></span>
                           <input
                             id={`reuse-qty-${row.clientId}`} type="number" inputMode="decimal" step="0.01" min="0"
                             className="min-h-11 text-right font-bold tabular-nums"
@@ -81,20 +84,22 @@ export function ApprovedItemsPicker({
               </ul>
             </>
           )}
-          <button type="button" className="min-h-11 self-start border-0 bg-transparent p-0 text-left text-sm font-bold text-primary underline" onClick={onAddOther}>
+          <button type="button" className={cn('min-h-11 cursor-pointer justify-self-start self-start border-0 bg-transparent p-0 text-left text-sm font-bold text-primary', !bare && 'underline')} onClick={onAddOther}>
             เพิ่มสินค้าอื่นที่ยังไม่เคยอนุมัติ
           </button>
-          <dl className="m-0 grid gap-1 rounded-md bg-surface-subtle p-3 text-sm">
+          <dl className={cn('m-0 grid gap-1 rounded-md p-3 text-sm', bare ? 'border border-solid border-border bg-surface px-4 py-3.5' : 'bg-surface-subtle')}>
             <div className="flex justify-between"><dt className="text-text-muted">รวมก่อน VAT</dt><dd className="m-0 font-bold tabular-nums">{formatQuotationMoney(totals.subtotal, currency)}</dd></div>
             <div className="flex justify-between"><dt className="text-text-muted">VAT 7%</dt><dd className="m-0 font-bold tabular-nums">{formatQuotationMoney(totals.vat, currency)}</dd></div>
             <div className="flex justify-between text-base"><dt className="font-bold">ยอดรวม</dt><dd className="m-0 font-extrabold tabular-nums">{formatQuotationMoney(totals.grand, currency)}</dd></div>
           </dl>
+          {bare ? null : (
           <p className={cn('m-0 text-xs font-bold', noApproval ? 'text-success' : 'text-text-muted')} data-testid="reuse-approval-note">
             {noApproval ? 'ไม่ต้องรออนุมัติ เพราะใช้ราคาเดิมทุกรายการ' : blockedReason ?? 'ต้องขออนุมัติ เพราะมีสินค้าใหม่ ราคาที่เปลี่ยน หรือเงื่อนไขต่างจากออเดอร์แรก'}
           </p>
+          )}
         </div>
       )}
-    </Panel>
+    </Shell>
   );
 }
 

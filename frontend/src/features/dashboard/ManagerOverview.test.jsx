@@ -114,7 +114,7 @@ describe('ManagerOverview', () => {
 
       expect(panel.querySelectorAll('[data-testid^="commission-row-"]')).toHaveLength(5);
       expect(within(panel).getByTestId('commission-row-301').textContent).toContain('INV-301 · DL-301');
-      expect(within(panel).getByText('6 รายการ').className).toContain('sr-only');
+      expect(panel.textContent).toContain('6 รายการ · ฿21,000.00');
       expect(within(panel).getByTestId('commission-row-301').textContent).toContain('฿1,000.00');
       expect(panel.textContent).toContain('อีก 1 รายการ');
       // 1,000 + … + 6,000: every SUBMITTED record, not just the five shown.
