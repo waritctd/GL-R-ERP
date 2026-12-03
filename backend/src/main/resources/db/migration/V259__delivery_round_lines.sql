@@ -1,5 +1,10 @@
 -- V259: choose lines and quantities per delivery round, and a remaining invoice per round (spec 0007, feedback #94 #96).
--- Forward only. Rollback: drop the three columns; restore ux_remaining_invoice_ticket_issued without the round filter.
+-- Forward only. Rollback: running the previous image needs no schema change while no round invoice exists. Once one
+-- does, the old code reads every ISSUED invoice as billing the whole remainder, and the old one-per-ticket index cannot
+-- be rebuilt over several of them. So first, per such ticket, keep one ISSUED invoice and set the others SUPERSEDED
+-- (note their numbers: they were handed to the customer), then: drop ux_remaining_invoice_round_issued and
+-- ux_remaining_invoice_ticket_issued, recreate the latter as UNIQUE (ticket_id) WHERE status = 'ISSUED', and only then
+-- drop the three columns. Prefer fixing forward.
 
 -- The quotation line an order line came from, so a round has a money value. No FK: quotation lines get rewritten.
 ALTER TABLE sales.ticket_item ADD COLUMN source_quotation_item_id BIGINT;

@@ -340,6 +340,22 @@ public class DepositNoticeService {
         return updated;
     }
 
+    /** Round invoices together may never ask for more than the remainder (spec 0007), so a deposit raised past that
+     * is refused: the rep lowers a round invoice first. Throwing rolls the notice edit back. */
+    private void requireRoundInvoicesWithinRemainder(long ticketId, UserPrincipal actor) {
+        List<RemainingInvoiceDocumentDto> rounds = remainingInvoices.findByTicket(ticketId).stream()
+            .filter(d -> "ISSUED".equals(d.status()) && d.deliveryRequestId() != null).toList();
+        if (rounds.isEmpty()) return;
+        ResolvedRemainingInvoice resolved = resolveRemainingInvoiceSnapshot(ticketId, rounds.get(0).customerQuotationId(),
+            actor, rounds.get(0).names(), IssueNames.Choice.KEEP).resolved();
+        if (resolved.blockingReason() != null) return;
+        BigDecimal billed = rounds.stream().map(RemainingInvoiceDocumentDto::grandTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (billed.compareTo(computeRemainingInvoiceMoney(resolved).grandTotal()) > 0) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "ยอดใบแจ้งหนี้รายรอบรวมกันจะเกินยอดคงเหลือ กรุณาลดยอดใบแจ้งหนี้รอบส่งก่อนเพิ่มมัดจำ");
+        }
+    }
+
     /** Old -> new for what an in-place edit of an ISSUED notice changed (the audit message). */
     private static String changes(DepositNoticeDto before, DepositNoticeDto after) {
         List<String> parts = new ArrayList<>();
@@ -402,6 +418,7 @@ public class DepositNoticeService {
      * event saying it was NOT refreshed and why — it never fails the notice edit.
      */
     private void refreshRemainingInvoices(long ticketId, UserPrincipal actor) {
+        requireRoundInvoicesWithinRemainder(ticketId, actor);
         for (RemainingInvoiceDocumentDto inv : remainingInvoices.findByTicket(ticketId)) {
             if (!"DRAFT".equals(inv.status()) && !"ISSUED".equals(inv.status())) continue;
             String label = inv.docNumber() == null ? "ฉบับร่าง" : inv.docNumber();

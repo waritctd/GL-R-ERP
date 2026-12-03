@@ -296,6 +296,20 @@ public class RemainingInvoiceRepository {
             });
     }
 
+    /** True when received money is already counted on a round invoice numbered after {@code baseNumber}, so raising
+     * this one from {@code total} would take it back (same order as BillingNoteRepository's allocation). */
+    public boolean laterRoundHoldsMoney(long ticketId, String baseNumber, BigDecimal total) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.remaining_invoice
+                            WHERE ticket_id = :t AND status = 'ISSUED' AND delivery_request_id IS NOT NULL AND base_number > :b)
+               AND (SELECT COALESCE(SUM(CASE WHEN kind = 'ADJUSTMENT' THEN -amount ELSE amount END), 0)
+                      FROM sales.payment_receipt WHERE ticket_id = :t AND kind IN ('BALANCE', 'ADJUSTMENT'))
+                   > :total + (SELECT COALESCE(SUM(grand_total), 0) FROM sales.remaining_invoice
+                                WHERE ticket_id = :t AND status = 'ISSUED' AND delivery_request_id IS NOT NULL AND base_number < :b)
+            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("b", baseNumber).addValue("total", total),
+            Boolean.class));
+    }
+
     /** Compare-and-set DRAFT -> ISSUED. Returns rows affected; 0 means someone else issued, revised away, or
      * deleted this DRAFT first — the caller must treat that as a 409, never as success (same discipline
      * DepositNoticeRepository#issue/ImportRequestRepository#issue already document). */

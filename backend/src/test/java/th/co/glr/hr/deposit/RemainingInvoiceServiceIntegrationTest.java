@@ -295,6 +295,16 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
         assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, null, salesActor))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        // 150 received: 100 counts on the first, 50 on the second, so the first cannot grow
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
+            VALUES (:t, 'BALANCE', 150, 'THB', now(), :by)""", Map.of("t", ticketId, "by", salesRepId));
+        long first = jdbc.queryForObject("SELECT MIN(id) FROM sales.remaining_invoice WHERE ticket_id = :t",
+            Map.of("t", ticketId), Long.class);
+        assertThatThrownBy(() -> remainingInvoiceService.updateDraft(first, new RemainingInvoiceDraftRequest(
+                null, null, null, null, null, null, null, null, new BigDecimal("120.00"), null), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
     }
 
     @Test

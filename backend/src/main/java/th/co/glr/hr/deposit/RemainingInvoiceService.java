@@ -284,6 +284,9 @@ public class RemainingInvoiceService {
 
         DepositNoticeService.CustomerHeaderInfo header = snap.header();
         TicketSummaryDto s = snap.ticketSummary();
+        if (existing.deliveryRequestId() != null && "ISSUED".equals(existing.status())) {
+            requireNotTakingLaterMoney(existing.ticketId(), existing.baseNumber(), existing.grandTotal(), money.grandTotal());
+        }
         requireRowUpdated(stored.updateSnapshot(id, resolved.matchedDepositNoticeId(), header.customerNameOr(s.customerName()), header.taxId(),
             header.branch(), header.addressOnly(), header.projectName(),
             itemsTotal, depositAmount, money.netAmount(), money.vatAmount(), money.grandTotal(), existing.status()), id);
@@ -422,6 +425,10 @@ public class RemainingInvoiceService {
             version = 1;
         }
         String docNumber = baseNumber + "-" + version;
+        if (draft.deliveryRequestId() != null && predecessor.isPresent()) {
+            requireNotTakingLaterMoney(draft.ticketId(), baseNumber, requireStored(predecessor.get().id()).grandTotal(),
+                money.grandTotal());
+        }
 
         // Supersede EVERY other currently-ISSUED remaining invoice on this ticket, whatever
         // chain it belongs to — not just this chain's own predecessor. Done BEFORE this row's own
@@ -563,6 +570,13 @@ public class RemainingInvoiceService {
             .filter(d -> "ISSUED".equals(d.status()) && d.deliveryRequestId() != null && d.deliveryRequestId() != roundId)
             .map(d -> nz(d.grandTotal())).reduce(BigDecimal.ZERO, BigDecimal::add);
         return depositNoticeService.computeRemainingInvoiceMoney(resolved).grandTotal().subtract(others);
+    }
+
+    private void requireNotTakingLaterMoney(long ticketId, String baseNumber, BigDecimal before, BigDecimal after) {
+        if (after.compareTo(before) > 0 && stored.laterRoundHoldsMoney(ticketId, baseNumber, before)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "เงินที่รับแล้วถูกนับให้ใบแจ้งหนี้รอบถัดไป จึงเพิ่มยอดใบนี้ไม่ได้ กรุณาเรียกเก็บส่วนเพิ่มในรอบถัดไป");
+        }
     }
 
     private static void requireWithin(BigDecimal cap, BigDecimal typed) {
