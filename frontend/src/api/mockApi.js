@@ -2444,6 +2444,13 @@ function requireRemainingInvoiceWriteGate(ticket) {
  * hasRole('account', 'ceo'): a mock more permissive than the real gate would be the dangerous
  * direction. account/ceo keep read access to depositPolicy, just not this write.
  */
+const MOCK_CORRECTION_STAGE = { A: 'CLOSED_PAID', E: 'DELIVERED', B: 'DELIVERY_SCHEDULING', C: 'DELIVERY_SCHEDULING' };
+
+function mockCorrectionStillHolds(ticket) {
+  const c = ticket.stageCorrection;
+  return c.toOwnerId ? c.toOwnerId === ticket.createdById : c.toStage === ticket.salesStage;
+}
+
 function requireDepositPolicyOwner(ticket) {
   const user = requireSession();
   const owns = isSalesOwner(ticket, user);
@@ -10140,6 +10147,16 @@ function buildTicketActions(user, ticket) {
     if (['sales_manager', 'ceo'].includes(user.role) && waiverPending) {
       add('DECIDE_DEPOSIT_WAIVER', 'policy', 'อนุมัติไม่เก็บมัดจำ', { requiredFields: ['approve'] });
     }
+    const correction = ticket.stageCorrection;
+    if ((owner || user.role === 'sales_manager') && correction?.status !== 'PENDING') {
+      add('REQUEST_STAGE_CORRECTION', 'policy', 'ปรับสถานะให้ตรงกับความจริง', { requiredFields: ['kase', 'reason'] });
+    }
+    if (['sales_manager', 'ceo'].includes(user.role) && correction?.status === 'PENDING') {
+      add('DECIDE_STAGE_CORRECTION', 'policy', 'อนุมัติปรับสถานะ', { requiredFields: ['approve'] });
+    }
+    if (['sales_manager', 'ceo'].includes(user.role) && correction?.status === 'APPROVED' && mockCorrectionStillHolds(ticket)) {
+      add('REVERT_STAGE_CORRECTION', 'policy', 'ย้อนการปรับสถานะ', { requiredFields: ['reason'] });
+    }
     if (dealOwner && depositSettled(ticket) && !ticket.fulfillmentStatus
       && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')
       && ['ORDER_RECEIVED', 'DEPOSIT_RECEIVED', 'PROCUREMENT', 'DELIVERY_SCHEDULING'].includes(ticket.salesStage)) {
@@ -12718,6 +12735,69 @@ export const api = {
         `deposit_policy → ${payload.policy} — ${payload.reason.trim()}`);
       // Nothing left to wait for: an all-stock deal at CUSTOMER_CONFIRMED goes straight to delivery.
       if (ticket.paymentStatus === 'CUSTOMER_CONFIRMED') routeAllStockDealToDelivery(ticket, user);
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+
+    // ── Stage correction by approval (spec 0009; mock mirrors shapes only; the Java service decides) ──
+    async getStageCorrection(id) {
+      return delay({ request: findTicketRaw(Number(id)).stageCorrection ?? null });
+    },
+    async requestStageCorrection(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireDepositPolicyOwner(ticket);
+      if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      const toStage = MOCK_CORRECTION_STAGE[payload.kase] ?? (payload.kase === 'D' ? ticket.salesStage : null);
+      if (!toStage) fail('ไม่รองรับกรณีที่เลือก', 400);
+      let toOwner = null;
+      if (payload.kase === 'D') {
+        toOwner = mockEligibleQuotationDisplayNameUsers().find((u) => u.id === Number(payload.newOwnerId));
+        if (!toOwner || toOwner.id === ticket.createdById) fail('กรุณาเลือกพนักงานขายตัวจริง (คนละคนกับเจ้าของงานปัจจุบัน)', 400);
+      } else if (dealStageIndex(toStage) <= dealStageIndex(ticket.salesStage)) {
+        fail('งานอยู่ในขั้นนั้นหรือเลยไปแล้ว', 409);
+      }
+      if (ticket.stageCorrection?.status === 'PENDING') fail('มีคำขอที่รออนุมัติอยู่แล้ว', 409);
+      ticket.stageCorrection = { id: Date.now(), status: 'PENDING', kase: payload.kase, fromStage: ticket.salesStage, toStage, fromOwnerId: ticket.createdById, fromOwnerName: ticket.createdByName, toOwnerId: toOwner?.id ?? null, toOwnerName: toOwner?.name ?? null, reason: payload.reason.trim(), requestedBy: user.employeeId ?? user.id, requestedByName: user.name, requestedAt: new Date().toISOString(), decidedByName: null, decidedAt: null, decisionNote: null };
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async decideStageCorrection(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireSession();
+      if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const request = ticket.stageCorrection;
+      if (request?.status !== 'PENDING' || request.id !== payload.requestId) fail('คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด', 409);
+      if (!payload.approve && !(payload.note || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      if (payload.approve) {
+        if (request.fromStage !== ticket.salesStage || request.fromOwnerId !== ticket.createdById) fail('งานเปลี่ยนไปหลังส่งคำขอ กรุณาให้ส่งคำขอใหม่', 409);
+        if (request.toOwnerId) {
+          ticket.createdById = request.toOwnerId;
+          ticket.createdByName = request.toOwnerName;
+        } else {
+          ticket.salesStage = request.toStage;
+          ticket.stageUpdatedAt = new Date().toISOString();
+        }
+      }
+      Object.assign(request, { status: payload.approve ? 'APPROVED' : 'REJECTED', decidedByName: user.name, decidedAt: new Date().toISOString(), decisionNote: payload.note || null });
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async revertStageCorrection(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireSession();
+      if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const request = ticket.stageCorrection;
+      if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      if (request?.status !== 'APPROVED' || request.id !== payload.requestId) fail('คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด', 409);
+      if (!mockCorrectionStillHolds(ticket)) fail('ย้อนกลับไม่ได้: งานเดินต่อไปแล้ว', 409);
+      if (request.toOwnerId) {
+        ticket.createdById = request.fromOwnerId;
+        ticket.createdByName = request.fromOwnerName;
+      } else {
+        ticket.salesStage = request.fromStage;
+        ticket.stageUpdatedAt = new Date().toISOString();
+      }
+      Object.assign(request, { status: 'REVERTED', decidedByName: user.name, decidedAt: new Date().toISOString(), decisionNote: payload.reason.trim() });
       return delay({ ticket: buildTicketDetail(ticket) });
     },
 

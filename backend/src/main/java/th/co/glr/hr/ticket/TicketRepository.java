@@ -2503,6 +2503,50 @@ public class TicketRepository {
                 .addValue("nextFollowUpAt", nextFollowUpAt));
     }
 
+    public Optional<StageCorrectionDto> latestStageCorrection(long ticketId) {
+        return jdbc.query("""
+            SELECT c.*,
+                   NULLIF(TRIM(COALESCE(r.first_name_th, '') || ' ' || COALESCE(r.last_name_th, '')), '') AS requested_name,
+                   NULLIF(TRIM(COALESCE(d.first_name_th, '') || ' ' || COALESCE(d.last_name_th, '')), '') AS decided_name,
+                   NULLIF(TRIM(COALESCE(o.first_name_th, '') || ' ' || COALESCE(o.last_name_th, '')), '') AS owner_name
+              FROM sales.stage_correction_request c
+              LEFT JOIN hr.employee r ON r.employee_id = c.requested_by
+              LEFT JOIN hr.employee d ON d.employee_id = c.decided_by
+              LEFT JOIN hr.employee o ON o.employee_id = c.to_owner_id
+             WHERE c.ticket_id = :id
+             ORDER BY c.request_id DESC
+             LIMIT 1
+            """, Map.of("id", ticketId), (rs, i) -> new StageCorrectionDto(rs.getLong("request_id"), rs.getString("status"),
+                rs.getString("kase"), rs.getString("from_stage"), rs.getString("to_stage"), rs.getLong("from_owner_id"),
+                rs.getObject("to_owner_id", Long.class), rs.getString("owner_name"), rs.getString("reason"),
+                rs.getLong("requested_by"), rs.getString("requested_name"), rs.getTimestamp("requested_at").toInstant(),
+                rs.getString("decided_name"),
+                rs.getTimestamp("decided_at") == null ? null : rs.getTimestamp("decided_at").toInstant(),
+                rs.getString("decision_note")))
+            .stream().findFirst();
+    }
+
+    public void insertStageCorrection(long ticketId, String kase, String fromStage, String toStage, long fromOwnerId,
+                                      Long toOwnerId, String reason, long requestedBy) {
+        jdbc.update("""
+            INSERT INTO sales.stage_correction_request
+                   (ticket_id, kase, from_stage, to_stage, from_owner_id, to_owner_id, reason, requested_by)
+            VALUES (:ticketId, :kase, :from, :to, :fromOwner, :toOwner, :reason, :by)
+            """, new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("kase", kase)
+                .addValue("from", fromStage).addValue("to", toStage).addValue("fromOwner", fromOwnerId)
+                .addValue("toOwner", toOwnerId).addValue("reason", reason).addValue("by", requestedBy));
+    }
+
+    /** {@code PENDING -> APPROVED/REJECTED}, or {@code APPROVED -> REVERTED}. */
+    public void decideStageCorrection(long requestId, String status, long decidedBy, String note) {
+        jdbc.update("""
+            UPDATE sales.stage_correction_request
+               SET status = :status, decided_by = :by, decided_at = now(), decision_note = :note
+             WHERE request_id = :id
+            """, new MapSqlParameterSource().addValue("id", requestId).addValue("status", status)
+                .addValue("by", decidedBy).addValue("note", note));
+    }
+
     public Optional<DepositWaiverDto> latestDepositWaiver(long ticketId) {
         return jdbc.query("""
             SELECT w.*,
