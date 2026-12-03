@@ -454,6 +454,10 @@ export const api = {
     resume: (id, payload = {}) => apiRequest(API_ROUTES.tickets.action(id, 'resume'), { method: 'POST', body: payload }),
     setTenderRequirement: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'tender-requirement'), { method: 'POST', body: payload }),
     setEntryChannel: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'entry-channel'), { method: 'POST', body: payload }),
+    getDepositWaiver: (id) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-waiver')),
+    requestDepositWaiver: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-waiver'), { method: 'POST', body: payload }),
+    decideDepositWaiver: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-waiver/decision'), { method: 'POST', body: payload }),
+    receiveGoodsWithoutOrder: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'goods-without-order'), { method: 'POST', body: payload }),
     setDepositPolicy: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-policy'), { method: 'POST', body: payload }),
     downloadQuotationXlsx: async (id, quotationId) => {
       const res = await apiFetch(API_ROUTES.tickets.quotationFile(id, quotationId, 'xlsx'), { credentials: 'include' });

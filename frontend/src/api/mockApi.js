@@ -10120,6 +10120,20 @@ function buildTicketActions(user, ticket) {
     if ((owner || user.role === 'sales_manager') && depositWaivableNow) {
       add('WAIVE_DEPOSIT', 'policy', 'นโยบายมัดจำ', { requiredFields: ['policy', 'reason'] });
     }
+    const waiverPending = ticket.depositWaiver?.status === 'PENDING';
+    if ((owner || user.role === 'sales_manager') && depositWaivableNow && ticket.depositPolicy === 'REQUIRED'
+      && !waiverPending && !['LEAD_APPROACH', 'PRESENTATION', 'SPEC_APPROVED'].includes(ticket.salesStage)) {
+      add('REQUEST_DEPOSIT_WAIVER', 'policy', 'ขอไม่เก็บมัดจำ', { requiredFields: ['reason'] });
+    }
+    if (['sales_manager', 'ceo'].includes(user.role) && waiverPending) {
+      add('DECIDE_DEPOSIT_WAIVER', 'policy', 'อนุมัติไม่เก็บมัดจำ', { requiredFields: ['approve'] });
+    }
+    const depositIn = ticket.paymentStatus === 'DEPOSIT_PAID'
+      || (ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && ticket.depositPolicy !== 'REQUIRED');
+    if (dealOwner && depositIn && !ticket.fulfillmentStatus
+      && ['ORDER_RECEIVED', 'DEPOSIT_RECEIVED', 'PROCUREMENT', 'DELIVERY_SCHEDULING'].includes(ticket.salesStage)) {
+      add('GOODS_WITHOUT_ORDER', 'operational', 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ', { requiredFields: ['reason'] });
+    }
   } else if (['ON_HOLD', 'DORMANT'].includes(ticket.lifecycle) && dealOwner) {
     add('RESUME', 'lifecycle', 'ดำเนินการต่อ');
     if (ticket.lifecycle === 'ON_HOLD') add('MARK_DORMANT', 'lifecycle', 'พัก dormant');
@@ -12693,6 +12707,42 @@ export const api = {
         `deposit_policy → ${payload.policy} — ${payload.reason.trim()}`);
       // Nothing left to wait for: an all-stock deal at CUSTOMER_CONFIRMED goes straight to delivery.
       if (ticket.paymentStatus === 'CUSTOMER_CONFIRMED') routeAllStockDealToDelivery(ticket, user);
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+
+    // ── No deposit by approval + goods without an order (mock mirrors shapes only; the Java service decides) ──
+    async getDepositWaiver(id) {
+      return delay({ request: findTicketRaw(Number(id)).depositWaiver ?? null });
+    },
+    async requestDepositWaiver(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireDepositPolicyOwner(ticket);
+      if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      if (ticket.depositWaiver?.status === 'PENDING') fail('มีคำขอที่รออนุมัติอยู่แล้ว', 409);
+      ticket.depositWaiver = { id: Date.now(), status: 'PENDING', reason: payload.reason.trim(), requestedBy: user.employeeId ?? user.id, requestedByName: user.name, requestedAt: new Date().toISOString(), decidedByName: null, decidedAt: null, decisionNote: null };
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async decideDepositWaiver(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireSession();
+      if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (ticket.depositWaiver?.status !== 'PENDING') fail('ไม่มีคำขอที่รออนุมัติ', 409);
+      Object.assign(ticket.depositWaiver, { status: payload.approve ? 'APPROVED' : 'REJECTED', decidedByName: user.name, decidedAt: new Date().toISOString(), decisionNote: payload.note || null });
+      if (payload.approve) {
+        ticket.depositPolicy = 'WAIVED';
+        if (ticket.paymentStatus === 'CUSTOMER_CONFIRMED') ticket.salesStage = 'DELIVERY_SCHEDULING';
+      }
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async receiveGoodsWithoutOrder(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      ticket.fulfillmentStatus = 'GOODS_RECEIVED';
+      if (ticket.paymentStatus === 'DEPOSIT_PAID') ticket.paymentStatus = 'AWAITING_FINAL_PAYMENT';
+      ticket.salesStage = 'DELIVERY_SCHEDULING';
       return delay({ ticket: buildTicketDetail(ticket) });
     },
 

@@ -2495,6 +2495,41 @@ public class TicketRepository {
                 .addValue("nextFollowUpAt", nextFollowUpAt));
     }
 
+    public Optional<DepositWaiverDto> latestDepositWaiver(long ticketId) {
+        return jdbc.query("""
+            SELECT w.*,
+                   NULLIF(TRIM(COALESCE(r.first_name_th, '') || ' ' || COALESCE(r.last_name_th, '')), '') AS requested_name,
+                   NULLIF(TRIM(COALESCE(d.first_name_th, '') || ' ' || COALESCE(d.last_name_th, '')), '') AS decided_name
+              FROM sales.deposit_waiver_request w
+              LEFT JOIN hr.employee r ON r.employee_id = w.requested_by
+              LEFT JOIN hr.employee d ON d.employee_id = w.decided_by
+             WHERE w.ticket_id = :id
+             ORDER BY w.request_id DESC
+             LIMIT 1
+            """, Map.of("id", ticketId), (rs, i) -> new DepositWaiverDto(rs.getLong("request_id"), rs.getString("status"),
+                rs.getString("reason"), rs.getLong("requested_by"), rs.getString("requested_name"),
+                rs.getTimestamp("requested_at").toInstant(), rs.getString("decided_name"),
+                rs.getTimestamp("decided_at") == null ? null : rs.getTimestamp("decided_at").toInstant(),
+                rs.getString("decision_note")))
+            .stream().findFirst();
+    }
+
+    public void insertDepositWaiver(long ticketId, String reason, long requestedBy) {
+        jdbc.update("""
+            INSERT INTO sales.deposit_waiver_request (ticket_id, reason, requested_by)
+            VALUES (:ticketId, :reason, :by)
+            """, Map.of("ticketId", ticketId, "reason", reason, "by", requestedBy));
+    }
+
+    public void decideDepositWaiver(long requestId, String status, long decidedBy, String note) {
+        jdbc.update("""
+            UPDATE sales.deposit_waiver_request
+               SET status = :status, decided_by = :by, decided_at = now(), decision_note = :note
+             WHERE request_id = :id AND status = 'PENDING'
+            """, new MapSqlParameterSource().addValue("id", requestId).addValue("status", status)
+                .addValue("by", decidedBy).addValue("note", note));
+    }
+
     @Transactional
     public void reserveStock(long ticketId, List<StockReservationRequest.Line> lines) {
         MapSqlParameterSource[] batch = new MapSqlParameterSource[lines.size()];

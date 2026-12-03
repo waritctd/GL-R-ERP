@@ -126,6 +126,53 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
         assertThat(paymentReceiptCount(ticketId)).isZero();
     }
 
+    /** #105/#107 (spec 0007): the rep asks, only a manager or the CEO decides, and the deal moves to รอส่ง. */
+    @Test
+    void waiverRequest_isDecidedOnlyByManagerOrCeo_thenGoodsWithoutOrderReceives() {
+        long ticketId = createPricedDeal();
+        jdbc.update("UPDATE sales.ticket SET sales_stage = 'ORDER_RECEIVED' WHERE ticket_id = :id", Map.of("id", ticketId));
+        advancePaymentStatus(ticketId, null, PaymentTrack.CUSTOMER_CONFIRMED);
+
+        for (UserPrincipal stranger : List.of(otherSalesRep, importUser, accountUser)) {
+            assertForbidden(() -> ticketService.requestDepositWaiver(ticketId, "ลูกค้าต่อรอง", stranger));
+            assertForbidden(() -> ticketService.receiveGoodsWithoutOrder(ticketId, "ของมาแล้ว", stranger));
+        }
+        // Nothing to receive while a deposit is still owed.
+        assertConflict(() -> ticketService.receiveGoodsWithoutOrder(ticketId, "ของมาแล้ว", owner));
+
+        ticketService.requestDepositWaiver(ticketId, "ลูกค้าต่อรอง", owner);
+        assertConflict(() -> ticketService.requestDepositWaiver(ticketId, "ซ้ำ", owner));
+        for (UserPrincipal stranger : List.of(owner, otherSalesRep, accountUser, importUser)) {
+            assertForbidden(() -> ticketService.decideDepositWaiver(ticketId, true, null, stranger));
+        }
+        assertThat(depositPolicy(ticketId)).isEqualTo(DepositPolicy.REQUIRED);
+
+        ticketService.decideDepositWaiver(ticketId, true, null, salesManagerUser);
+        assertThat(depositPolicy(ticketId)).isEqualTo(DepositPolicy.WAIVED);
+        assertThat(ticketService.getDepositWaiver(ticketId, owner).status()).isEqualTo("APPROVED");
+        assertThat(column(ticketId, "sales_stage")).isEqualTo(DealStage.DELIVERY_SCHEDULING);
+        assertConflict(() -> ticketService.decideDepositWaiver(ticketId, true, null, ceoUser));
+
+        ticketService.receiveGoodsWithoutOrder(ticketId, "สินค้ามากับรายการสั่งซื้ออื่น", owner);
+        assertThat(column(ticketId, "fulfillment_status")).isEqualTo(FulfilmentStatus.GOODS_RECEIVED);
+        assertConflict(() -> ticketService.receiveGoodsWithoutOrder(ticketId, "ซ้ำ", owner));
+    }
+
+    private static void assertForbidden(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class,
+            e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    private static void assertConflict(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class,
+            e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    private String column(long ticketId, String name) {
+        return jdbc.queryForObject("SELECT " + name + " FROM sales.ticket WHERE ticket_id = :id",
+            Map.of("id", ticketId), String.class);
+    }
+
     /** A deal priced at ฿1,000 (approved_price × qty), so payableAmount is nonzero and confirmDepositPaid's "no
      * deposit amount to record" guard never fires. */
     private long createPricedDeal() {
