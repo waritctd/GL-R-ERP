@@ -150,6 +150,17 @@ public class DealQuotationAttachmentRepository {
             """, Map.of("attachmentId", attachmentId, "domain", DOMAIN));
     }
 
+    /**
+     * Locks the quotation against approval until the caller's transaction ends, and answers whether
+     * it still takes files. An approval already in flight is waited for and then re-checked.
+     */
+    public boolean lockOpenQuotation(long quotationId) {
+        return !jdbc.queryForList(
+            "SELECT 1 FROM sales.quotation WHERE quotation_id = :id"
+                + " AND doc_status IN ('DRAFT', 'PENDING_APPROVAL') FOR SHARE",
+            Map.of("id", quotationId), Integer.class).isEmpty();
+    }
+
     private static DealQuotationAttachmentDto map(ResultSet rs) throws SQLException {
         // getLong and wasNull, not getObject(.., Long.class): the driver refuses that for any
         // column that is not BIGINT, and a list of files is not worth failing over a column type.

@@ -88,6 +88,11 @@ public class DealQuotationAttachmentService {
                 "ใบเสนอราคานี้แนบเอกสารได้สูงสุด " + MAX_ATTACHMENTS_PER_QUOTATION + " ไฟล์");
         }
         requireSomeType(file);
+        // The status read above can be stale by now: an approval may have finished since.
+        if (!attachments.lockOpenQuotation(quotationId)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "แนบเอกสารได้เฉพาะใบเสนอราคาที่เป็นร่างหรือรออนุมัติเท่านั้น");
+        }
         // Every refusal is above this line or inside storeInDatabase, which writes nothing.
         StoredContent stored = fileStorage.storeInDatabase(STORAGE_DOMAIN, quotationId, file, ALLOWED_TYPES);
         long attachmentId = attachments.save(quotationId, stored, actor.id());

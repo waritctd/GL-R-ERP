@@ -298,6 +298,21 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
         assertThat(fileRows()).as("nothing stored, nothing removed").isEqualTo(rows);
         assertThat(storedBytes(file)).isEqualTo(VENDOR_QUOTE);
 
+        // Approved between the upload's status check and its write: the locked recheck refuses it.
+        forceStatus(quotation.id(), QuotationStatus.DRAFT);
+        DealQuotationAttachmentRepository approvedMeanwhile = new DealQuotationAttachmentRepository(
+                jdbc, new FileAttachmentBlobRepository(jdbc)) {
+            @Override
+            public int countOwn(long quotationId) {
+                forceStatus(quotationId, QuotationStatus.APPROVED);
+                return super.countOwn(quotationId);
+            }
+        };
+        refused("uploading after a mid-upload approval", CONFLICT,
+            () -> new DealQuotationAttachmentService(quotationService, approvedMeanwhile, fileStorage)
+                .upload(quotation.id(), pdf("late.pdf"), salesActor));
+        assertThat(fileRows()).isEqualTo(rows);
+
         // Control: back in DRAFT, the same two editors do both.
         forceStatus(quotation.id(), QuotationStatus.DRAFT);
         assertThat(attachmentService.upload(quotation.id(), pdf("in-time.pdf"), salesManagerActor)).isNotNull();
