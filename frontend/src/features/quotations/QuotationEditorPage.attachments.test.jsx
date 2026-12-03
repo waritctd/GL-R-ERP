@@ -237,6 +237,17 @@ describe('approving', () => {
     expect(api.dealQuotations.approve.mock.calls[0][1].attachmentIds).toEqual([71]);
   });
 
+  it('names the files before confirming when the list loads only after the click', async () => {
+    let finish;
+    api.dealQuotations.listAttachments.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    openPending();
+    fireEvent.click(await approveButton());
+    await waitFor(() => expect(finish).toBeDefined());
+    finish({ items: [VENDOR_QUOTE] });
+    expect((await screen.findByTestId('approve-files')).textContent).toContain(VENDOR_QUOTE.fileName);
+    expect(api.dealQuotations.approve).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['still loading', () => new Promise(() => {})],
     ['failed', () => Promise.reject(new Error('boom'))],
