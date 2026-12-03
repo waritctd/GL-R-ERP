@@ -18,6 +18,11 @@ public class HolidayRepository {
 
     private final NamedParameterJdbcTemplate jdbc;
 
+    // 5 Dec 2026 is a Saturday: staff who work Saturdays are off that day, everyone else gets the substitute
+    // Monday. V256 applies this to a calendar already loaded; the reconcile applies it to one loaded afterwards.
+    private static final LocalDate SATURDAY_HOLIDAY_2026 = LocalDate.of(2026, 12, 5);
+    private static final LocalDate SUBSTITUTE_HOLIDAY_2026 = LocalDate.of(2026, 12, 7);
+
     public HolidayRepository(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
@@ -108,6 +113,10 @@ public class HolidayRepository {
             return;
         }
 
+        // Only the first load of the substitute splits it, so a later refresh leaves the rows as they are.
+        boolean splitDecember2026 = holidays.stream().anyMatch(h -> SUBSTITUTE_HOLIDAY_2026.equals(h.date()))
+            && !existsForDate(SUBSTITUTE_HOLIDAY_2026);
+
         SqlParameterSource[] upsertParams = holidays.stream()
             .map(h -> new MapSqlParameterSource()
                 .addValue("date", h.date())
@@ -133,6 +142,20 @@ public class HolidayRepository {
             new MapSqlParameterSource()
                 .addValue("year", year)
                 .addValue("fetchedDates", fetchedDates));
+
+        if (splitDecember2026) {
+            splitDecember2026Holiday();
+        }
+    }
+
+    private void splitDecember2026Holiday() {
+        jdbc.update("UPDATE hr.holiday SET applies_to = 'FIVE_DAY' WHERE holiday_date = :date",
+            new MapSqlParameterSource("date", SUBSTITUTE_HOLIDAY_2026));
+        jdbc.update("""
+            INSERT INTO hr.holiday (holiday_date, name_th, source, applies_to)
+            VALUES (:date, 'วันพ่อแห่งชาติ (พนักงานทำงานจันทร์-เสาร์)', 'COMPANY', 'SIX_DAY')
+            ON CONFLICT (holiday_date) DO NOTHING
+            """, new MapSqlParameterSource("date", SATURDAY_HOLIDAY_2026));
     }
 
     /** One day off, as published by the Bank of Thailand for a given calendar year. */

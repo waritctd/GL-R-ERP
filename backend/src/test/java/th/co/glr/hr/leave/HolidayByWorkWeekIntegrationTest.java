@@ -199,6 +199,43 @@ class HolidayByWorkWeekIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
+    void firstBankLoadOf2026SplitsTheDecemberHoliday() {
+        jdbc.update("DELETE FROM hr.holiday", Map.of());
+
+        reconcile(2026, MON, LocalDate.of(2026, 12, 10));
+
+        assertThat(appliesTo(MON)).isEqualTo("FIVE_DAY");
+        assertThat(appliesTo(SAT)).isEqualTo("SIX_DAY");
+        assertThat(appliesTo(LocalDate.of(2026, 12, 10))).isEqualTo("ALL");
+        assertThat(holidayCount()).isEqualTo(3);
+    }
+
+    @Test
+    void bankRefreshDoesNotBringBackARemovedSaturday() {
+        jdbc.update("UPDATE hr.holiday SET source = 'BANK' WHERE holiday_date = :d", Map.of("d", MON));
+        jdbc.update("DELETE FROM hr.holiday WHERE holiday_date = :d", Map.of("d", SAT));
+        long before = holidayCount();
+
+        reconcile(2026, MON);
+
+        assertThat(appliesTo(MON)).isEqualTo("FIVE_DAY");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hr.holiday WHERE holiday_date = :d",
+            Map.of("d", SAT), Long.class)).isZero();
+        assertThat(holidayCount()).isLessThanOrEqualTo(before);
+    }
+
+    @Test
+    void firstBankLoadOfAnotherYearStaysCompanyWide() {
+        jdbc.update("DELETE FROM hr.holiday", Map.of());
+        LocalDate nextDecember = LocalDate.of(2027, 12, 7);
+
+        reconcile(2027, nextDecember);
+
+        assertThat(appliesTo(nextDecember)).isEqualTo("ALL");
+        assertThat(holidayCount()).isEqualTo(1);
+    }
+
+    @Test
     void migrationSplitsTheDecember2026Holiday() throws IOException {
         jdbc.update("DELETE FROM hr.holiday", Map.of());
         jdbc.update("INSERT INTO hr.holiday (holiday_date, name_th, source) VALUES (:d, 'ชดเชย', 'BANK')",
@@ -220,6 +257,15 @@ class HolidayByWorkWeekIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     // --- helpers ------------------------------------------------------------
+
+    private void reconcile(int year, LocalDate... dates) {
+        new HolidayRepository(jdbc).reconcileBankHolidaysForYear(year, java.util.Arrays.stream(dates)
+            .map(date -> new HolidayRepository.BankHoliday(date, "วันหยุด")).toList());
+    }
+
+    private long holidayCount() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM hr.holiday", Map.of(), Long.class);
+    }
 
     private void runMigration() throws IOException {
         jdbc.getJdbcOperations().execute(new ClassPathResource(
