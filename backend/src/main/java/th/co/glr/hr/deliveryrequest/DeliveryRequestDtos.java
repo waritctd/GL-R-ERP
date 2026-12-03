@@ -98,7 +98,8 @@ public final class DeliveryRequestDtos {
                            // pieces of the order no sent round covers (spec 0007), and the expected IV (never for the warehouse)
                            BigDecimal laterQty, ExpectedDto expected) {}
 
-    /** The last goods recorded against a customer-pickup round: the day and who collected them. */
+    /** The last goods recorded against a round: the day, and for a customer pickup who collected them ({@code by} is null
+     * for a delivery). */
     public record HandoverDto(java.time.LocalDate on, String by) {}
 
     /** The warehouse's plan for this round (V248), null when it was never on a trip. {@code state}: PLANNED, DELAYED,

@@ -643,6 +643,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.list(ticketId, issuer).rounds().get(0).viewer().canVoid()).isFalse();
         refusal(() -> rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("พิมพ์ผิด"), issuer), HttpStatus.CONFLICT);
         RoundDto done = rounds.recordDelivery(rid, all, salesActor);
+        assertThat(done.collected().on()).as("a delivered round says its day").isNotNull();
+        assertThat(done.collected().by()).as("not its recipient").isNull();
         assertThat(done.viewer().canRecordDelivery()).isFalse();
         assertThat(jdbc.queryForList("SELECT delivery_request_id FROM sales.delivery_record WHERE ticket_id = :t", Map.of("t", ticketId), Long.class))
             .containsOnly(rid).hasSize(2);

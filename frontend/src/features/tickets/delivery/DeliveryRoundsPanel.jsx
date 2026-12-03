@@ -357,6 +357,8 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
 function PastRound({ round }) {
   const isPhone = useIsMobile();
   const collected = round.customerPickup && round.collected;
+  // M10: a delivered round says when; a pickup already does below.
+  const deliveredOn = !round.customerPickup && round.collected ? formatThaiDate(round.collected.on) : null;
   const row = (
     <details className="rounded-md border border-border bg-surface" data-testid={`past-round-${round.roundNo}`}>
       <summary className="flex min-h-14 cursor-pointer items-center gap-3 px-4 py-2">
@@ -367,7 +369,7 @@ function PastRound({ round }) {
           <small className="text-xs text-text-muted">
             {collected
               ? `${isPhone ? '' : 'ลูกค้ารับของแล้ว · '}${formatThaiDate(round.collected.on)} · โดย ${round.collected.by}`
-              : `${isPhone ? '' : 'ส่งของแล้ว · '}ใบกำกับ ${round.invoice?.number ?? '-'}`}
+              : `${isPhone ? '' : `ส่งของแล้ว · ${deliveredOn ? `${deliveredOn} · ` : ''}`}ใบกำกับ ${round.invoice?.number ?? '-'}`}
           </small>
         </span>
         <span className="rounded-full bg-success-bg px-2.5 py-0.5 text-xs font-bold text-success">เสร็จ</span>
@@ -379,7 +381,7 @@ function PastRound({ round }) {
   return (
     <section className="flex flex-col gap-2">
       <h3 className="m-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
-        รอบส่งที่ {round.roundNo} <span className="font-normal text-text-muted">{roundQtyText(round)}</span>
+        รอบส่งที่ {round.roundNo} <span className="font-normal text-text-muted">{[roundQtyText(round), deliveredOn].filter(Boolean).join(' · ')}</span>
       </h3>
       {row}
     </section>
