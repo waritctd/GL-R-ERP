@@ -1356,7 +1356,11 @@ public class DealQuotationService {
         DealQuotationDto quotation = requireQuotation(id);
         // A file can be removed while this waits (#91): the approver approves the files they saw.
         if (request.attachmentIds() != null) {
-            quotations.lockTicket(quotation.ticketId()); // the delete takes the same lock
+            // PR lock before the deal's lock, as everywhere; the delete takes the deal's.
+            if (quotation.pricingRequestId() != null && "PRICING_REQUEST".equals(quotation.origin())) {
+                customerQuotations.lockPricingRequest(quotation.pricingRequestId());
+            }
+            quotations.lockTicket(quotation.ticketId());
             if (!quotations.ownAttachmentIds(id).equals(new java.util.HashSet<>(request.attachmentIds()))) {
                 throw new ApiException(HttpStatus.CONFLICT, "เอกสารแนบเปลี่ยนไปแล้ว กรุณาตรวจเอกสารแนบอีกครั้งก่อนอนุมัติ");
             }

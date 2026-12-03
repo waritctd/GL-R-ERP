@@ -31,7 +31,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
     api: {
       tickets: { get: vi.fn(), create: vi.fn() },
       dealQuotations: {
-        get: vi.fn(), create: vi.fn(), update: vi.fn(), calculateLine: vi.fn(), submit: vi.fn(),
+        get: vi.fn(), create: vi.fn(), update: vi.fn(), calculateLine: vi.fn(), submit: vi.fn(), approve: vi.fn(),
         displayNameOptions: vi.fn(),
         listAttachments: vi.fn(), uploadAttachment: vi.fn(), attachmentUrl: vi.fn(),
       },
@@ -203,4 +203,28 @@ describe('files picked before the first บันทึกร่าง', () => {
     // Only the refused file is named.
     expect(refusal[1]).not.toContain('vendor-b.pdf');
   }, 15000);
+});
+
+describe('approving', () => {
+  it('sends the files listed when the dialog opened, not a later refresh of them', async () => {
+    api.dealQuotations.get.mockResolvedValue({ quotation: quotation({ docStatus: 'PENDING_APPROVAL' }) });
+    api.dealQuotations.approve.mockResolvedValue({ quotation: quotation({ docStatus: 'APPROVED' }) });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/quotations/5']}>
+          <Routes>
+            <Route path="/quotations/:id" element={<QuotationEditorPage user={{ id: 2, name: 'ผจก', role: 'sales_manager' }} showToast={vi.fn()} />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findAllByText(VENDOR_QUOTE.fileName);
+    fireEvent.click(screen.getAllByRole('button', { name: 'อนุมัติ' })[0]);
+    api.dealQuotations.listAttachments.mockResolvedValue({ items: [] });
+    await queryClient.invalidateQueries();
+    fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันอนุมัติ' }));
+    await waitFor(() => expect(api.dealQuotations.approve).toHaveBeenCalled());
+    expect(api.dealQuotations.approve.mock.calls[0][1].attachmentIds).toEqual([71]);
+  });
 });

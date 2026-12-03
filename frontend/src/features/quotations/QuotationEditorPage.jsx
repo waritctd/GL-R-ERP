@@ -1931,6 +1931,12 @@ export function QuotationEditorPage({ user, showToast }) {
   }
 
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
+  // The files on screen when the dialog opened: one removed or added since refuses the approval (#91).
+  const [reviewedFileIds, setReviewedFileIds] = useState();
+  const openApproveConfirm = () => {
+    setReviewedFileIds(queryClient.getQueryData(queryKeys.dealQuotationAttachments(quotation?.id))?.filter((f) => !f.inherited).map((f) => f.id));
+    setApproveConfirmOpen(true);
+  };
   // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
   const closeApproveConfirm = () => setApproveConfirmOpen(false);
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -1948,11 +1954,7 @@ export function QuotationEditorPage({ user, showToast }) {
   // "ยกเลิกผลประมูล": the result the dialog was opened over (its id and the split deals it cancels), else null.
   const [bidUndo, setBidUndo] = useState(null);
   const approveMutation = useMutation({
-    // The files on screen go with the approval, so one removed meanwhile refuses it (#91).
-    mutationFn: (payload) => api.dealQuotations.approve(id, {
-      ...payload,
-      attachmentIds: queryClient.getQueryData(queryKeys.dealQuotationAttachments(id))?.filter((f) => !f.inherited).map((f) => f.id),
-    }),
+    mutationFn: (payload) => api.dealQuotations.approve(id, { ...payload, attachmentIds: reviewedFileIds }),
     onSuccess: (res) => {
       queryClient.setQueryData(queryKeys.dealQuotationDetail(id), res.quotation);
       queryClient.invalidateQueries({ queryKey: ['dealQuotations'] });
@@ -1967,8 +1969,9 @@ export function QuotationEditorPage({ user, showToast }) {
     // the actual status).
     onError: (error) => {
       if (error.status === 409) {
+        setApproveConfirmOpen(false); // look again before approving again
         quotationQuery.refetch();
-        queryClient.invalidateQueries({ queryKey: queryKeys.dealQuotationAttachments(id) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.dealQuotationAttachments(quotation?.id) });
       }
       showToast('error', error.message || 'อนุมัติไม่สำเร็จ');
     },
@@ -2561,7 +2564,7 @@ export function QuotationEditorPage({ user, showToast }) {
         <>
           <Button variant="danger" onClick={() => setRejectOpen(true)}>ไม่อนุมัติ</Button>
           {canApproveDealQuotationNow(user, quotation) ? (
-            <Button variant="success" onClick={() => setApproveConfirmOpen(true)}>อนุมัติ</Button>
+            <Button variant="success" onClick={openApproveConfirm}>อนุมัติ</Button>
           ) : null}
         </>
       ) : null}
