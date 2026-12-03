@@ -271,6 +271,21 @@ class DealQuotationUndoOrderConfirmationIntegrationTest extends DirectQuotationD
         assertRefusedAndNothingWritten(c);
     }
 
+    @Test
+    void waiverApprovedBeforeConfirm_confirmLandsOnDeliveryScheduling_andCanStillBeUndone() {
+        long deal = pipelineTicket(salesActor);
+        DealQuotationDto approved = approvedDirectQuotation(deal, salesActor);
+        ticketService.requestDepositWaiver(deal, "ลูกค้าต่อรอง", salesActor);
+        ticketService.decideDepositWaiver(deal, true, null, salesManagerActor);
+
+        confirmer.confirmOrderFromDirectQuotation(approved.id(), salesActor);
+        assertThat(summary(deal).salesStage()).isEqualTo(DealStage.DELIVERY_SCHEDULING);
+
+        confirmer.undoOrderConfirmation(approved.id(), "กดผิด", null, salesActor);
+        assertThat(summary(deal).paymentStatus()).isNull();
+        assertThat(summary(deal).depositPolicy()).as("the approval stands").isEqualTo(DepositPolicy.WAIVED);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {DealStage.DEPOSIT_RECEIVED, DealStage.PROCUREMENT, DealStage.DELIVERY_SCHEDULING})
     void cutOff_aSalesStagePastOrderReceived(String stage) {
