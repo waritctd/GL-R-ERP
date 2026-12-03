@@ -164,7 +164,6 @@ export function QuotationAttachmentsPanel({ user, quotation, pending = [], onPen
               {full
                 ? `แนบครบ ${MAX_OWN_FILES} ไฟล์แล้ว`
                 : `แนบได้เฉพาะ PDF, JPG หรือ PNG ไม่เกิน ${MAX_OWN_FILES} ไฟล์ต่อใบเสนอราคา`}
-              {quotation?.docStatus === 'PENDING_APPROVAL' ? ' ระหว่างรออนุมัติ แนบเพิ่มได้ แต่ลบไม่ได้' : ''}
             </p>
           ) : null}
           {attach.isPending ? (

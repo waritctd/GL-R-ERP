@@ -18,6 +18,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
     api: {
       tickets: { get: vi.fn(), create: vi.fn() },
       dealQuotations: {
+        listAttachments: vi.fn(),
         get: vi.fn(), create: vi.fn(), update: vi.fn(), calculateLine: vi.fn(), submit: vi.fn(),
         approve: vi.fn(), reject: vi.fn(),
         displayNameOptions: vi.fn(),
@@ -129,6 +130,7 @@ function pendingApprovalQuotation(overrides = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  api.dealQuotations.listAttachments.mockResolvedValue({ items: [] });
   api.tickets.get.mockResolvedValue({
     ticket: {
       summary: {
@@ -194,7 +196,7 @@ describe('QuotationEditorPage — GLA-123 slice S2 approval (reworked)', () => {
     renderEditor('/quotations/5', ceoUser);
     fireEvent.click(await screen.findByRole('button', { name: 'อนุมัติ' }));
     fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันอนุมัติ' }));
-    await waitFor(() => expect(api.dealQuotations.approve).toHaveBeenCalledWith('5', {}));
+    await waitFor(() => expect(api.dealQuotations.approve).toHaveBeenCalledWith('5', { attachmentIds: [] }));
   });
 
   it('reject requires a reason and calls reject with it', async () => {
