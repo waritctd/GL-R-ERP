@@ -211,7 +211,7 @@ public class DeliveryRequestRepository {
     public DeliveryRequestDtos.HandoverDto handover(long roundId) {
         return jdbc.query("""
             SELECT CAST(delivered_at AT TIME ZONE 'Asia/Bangkok' AS date) AS on_day, recipient_name
-              FROM sales.delivery_record WHERE delivery_request_id = :id ORDER BY delivery_id DESC LIMIT 1
+              FROM sales.delivery_record WHERE delivery_request_id = :id ORDER BY delivered_at DESC, delivery_id DESC LIMIT 1
             """, Map.of("id", roundId), (rs, n) -> new DeliveryRequestDtos.HandoverDto(
                 rs.getObject("on_day", java.time.LocalDate.class), rs.getString("recipient_name"))).stream().findFirst().orElse(null);
     }
