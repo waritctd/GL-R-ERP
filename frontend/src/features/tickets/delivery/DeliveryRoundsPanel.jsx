@@ -76,21 +76,23 @@ function stepCaption(round, index, warehouse, phone) {
     : ROUND_STEPS[index].hint;
 }
 
-/** `warehouse`: the warehouse's own view of a SENT or FORWARDED round: it may add files, and take back its own while SENT. */
-function RoundFiles({ round, warehouse = null, foldOthers = false }) {
+/** `warehouse`: the warehouse's own view of a SENT or FORWARDED round: it may add files, and take back its own while SENT.
+ * `proof`: { ticketId } when the viewer may add proof of delivery to an INVOICED round, also after it is delivered. */
+function RoundFiles({ round, warehouse = null, foldOthers = false, proof = null }) {
   const queryClient = useQueryClient();
   const [openFile, openError] = useFileOpener();
   const pickerRef = useRef(null);
   const [uploading, setUploading] = useState([]);
   const [errors, setErrors] = useState([]);
-  const canAttach = Boolean(warehouse) && ['SENT', 'FORWARDED'].includes(round.status);
+  const canProve = Boolean(proof) && round.status === 'INVOICED';
+  const canAttach = canProve || (Boolean(warehouse) && ['SENT', 'FORWARDED'].includes(round.status));
   // The issuer's own step shows the file it is about to confirm; listing it twice would only confuse.
   const files = round.viewer?.canIssue ? round.files.filter((f) => f.kind !== 'INVOICE') : round.files;
   const [showOthers, setShowOthers] = useState(false);
   const invoiceFile = foldOthers ? files.find((f) => f.kind === 'INVOICE') ?? null : null;
   const others = invoiceFile ? files.length - 1 : 0;
   const shown = invoiceFile && !showOthers ? [invoiceFile] : invoiceFile ? [invoiceFile, ...files.filter((f) => f !== invoiceFile)] : files;
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(warehouse?.ticketId) });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(warehouse?.ticketId ?? proof?.ticketId) });
   const remove = useMutation({
     mutationFn: (attachmentId) => api.attachments.delete(attachmentId),
     onSuccess: refresh,
@@ -123,7 +125,7 @@ function RoundFiles({ round, warehouse = null, foldOthers = false }) {
       {files.length > 0 ? (
         <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
           {shown.map((file) => {
-            const removable = canAttach && round.status === 'SENT' && file.kind !== 'SYSTEM_DOC' && file.uploadedById === warehouse.userId;
+            const removable = Boolean(warehouse) && round.status === 'SENT' && file.kind !== 'SYSTEM_DOC' && file.uploadedById === warehouse.userId;
             return (
               <li key={file.attachmentId} className="flex items-center">
                 <a
@@ -184,7 +186,7 @@ function RoundFiles({ round, warehouse = null, foldOthers = false }) {
             onClick={() => pickerRef.current?.click()}
           >
             <Icon name="plus" size={18} />
-            แนบไฟล์เพิ่ม
+            {canProve ? 'แนบหลักฐานการส่งมอบ' : 'แนบไฟล์เพิ่ม'}
           </Button>
           <input
             ref={pickerRef}
@@ -221,7 +223,7 @@ function TripPlan({ trip }) {
 }
 
 // `issuing` (IV2): the host shows the round's summary card, so no heading, steps or buyer line here.
-function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecord = null, issuing = false }) {
+function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid = null, onRecord = null, issuing = false }) {
   const qty = roundQtyText(round);
   const isPhone = useIsMobile();
   const [filesOpen, setFilesOpen] = useState(false);
@@ -319,7 +321,7 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
         </div>
       ) : null}
       {round.status !== 'DRAFT' && (!filesBehindStep || filesOpen)
-        ? <RoundFiles round={round} warehouse={warehouse} foldOthers={isPhone && !warehouse && round.status === 'INVOICED'} /> : null}
+        ? <RoundFiles round={round} warehouse={warehouse} proof={proof} foldOthers={isPhone && !warehouse && round.status === 'INVOICED'} /> : null}
       {onRecord ? (
         <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`record-delivery-secondary-${round.roundNo}`} onClick={() => onRecord(round)}>
           บันทึกการส่งสินค้า รอบส่งที่ {round.roundNo}
@@ -342,7 +344,7 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
   );
 }
 
-function PastRound({ round }) {
+function PastRound({ round, proof }) {
   const isPhone = useIsMobile();
   const collected = round.customerPickup && round.collected;
   // M10: a delivered round says when; a pickup already does below.
@@ -362,7 +364,7 @@ function PastRound({ round }) {
         </span>
         <span className="rounded-full bg-success-bg px-2.5 py-0.5 text-xs font-bold text-success">เสร็จ</span>
       </summary>
-      <div className="px-4 pb-3"><RoundFiles round={round} /></div>
+      <div className="px-4 pb-3"><RoundFiles round={round} proof={proof} /></div>
     </details>
   );
   if (!isPhone) return row;
@@ -392,7 +394,7 @@ function PastRound({ round }) {
  * order with no rounds, or when the rounds cannot be read.
  * Whoever holds the issuer grant gets the TaxInvoiceStep on a FORWARDED round (`round.viewer.canIssue`, the server's call).
  */
-export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, phoneIncoming = null, multiOrder = false, pinInvoiceToShell = false }) {
+export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, phoneIncoming = null, multiOrder = false, pinInvoiceToShell = false, canAddProof = false }) {
   const isPhone = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const [localOpen, setLocalOpen] = useState(false);
@@ -531,6 +533,8 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
   const nextRoundNo = isPhone && !readsNoDeal && data.canStart && openRounds.length === 0 && invoicedRounds.length === 0
     ? Math.max(0, ...rounds.map((r) => r.roundNo)) + 1 : null;
 
+  const proof = isWarehouse || canAddProof ? { ticketId } : null;
+
   const issueOnly = (round) => hostShowsSummary && openRounds.length === 1 && Boolean(round.viewer?.canIssue);
 
   return (
@@ -600,6 +604,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
         <OpenRound
           key={round.id}
           round={round}
+          proof={proof}
           orderLabel={orderLabel}
           warehouse={isWarehouse ? { ticketId, userId: warehouseUserId } : null}
           onVoid={setVoiding}
@@ -625,7 +630,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
         </p>
       ) : null}
 
-      {pastRounds.map((round) => <PastRound key={round.id} round={round} />)}
+      {pastRounds.map((round) => <PastRound key={round.id} round={round} proof={proof} />)}
       {invoicedRounds.length > 0 ? phoneIncoming : null}
 
       {isWarehouse && actionable.find((r) => r.id === primaryId)?.viewer?.canReview ? (
