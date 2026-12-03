@@ -1,3 +1,4 @@
+import { ReturnedSlipsCard } from '../paymentSlips/PaymentSlips.jsx';
 import { useMemo } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -184,7 +185,7 @@ function SalesToday({ user, switcher, panelProps, ctx }) {
       <PhoneToday
         switcher={switcher}
         panelProps={panelProps}
-        queue={user?.canIssueTaxInvoice ? <InvoiceQueue /> : null}
+        queue={<><ReturnedSlipsCard />{user?.canIssueTaxInvoice ? <InvoiceQueue /> : null}</>}
         summaryLine={loading ? dateLine : `${dateLine} · นัดหมาย ${todaysVisits.length} นัด · ต้องอัปเดต ${rows.length} รายการ`}
         rep={rep}
         reportFailed={failed(reportQuery)}
@@ -227,6 +228,7 @@ function SalesToday({ user, switcher, panelProps, ctx }) {
         )}
       />
 
+      <div className="mb-[18px] empty:hidden"><ReturnedSlipsCard /></div>
       {user?.canIssueTaxInvoice ? <div className="mb-[18px]"><InvoiceQueue /></div> : null}
 
       <div className="grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] items-start gap-[18px] nav-drawer:grid-cols-1">

@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { apiWrite } from './api.js';
+import { attachSlip, apiWrite } from './api.js';
 
 // Fixture builders for the sales-pipeline journey specs. ── Every deal is created by the test, never borrowed
 // ──────────────────────────────────────── These run against a SHARED, long-lived UAT database that human
@@ -867,7 +867,9 @@ export async function completeDelivery(sessions, ticketId, { note, recipientName
  * them delivery-then-payment.
  */
 export async function confirmFinalPayment(sessions, ticketId) {
-  const response = await apiWrite(sessions.account, 'post', `/api/finance/deals/${ticketId}/final-payment`);
+  // Large enough to cover any deal this suite builds; a slip short of the balance is refused.
+  const slipId = await attachSlip(sessions.account, ticketId, 999999999);
+  const response = await apiWrite(sessions.account, 'post', `/api/finance/deals/${ticketId}/final-payment`, { slipId });
   expect(response.status(), `account POST /api/finance/deals/${ticketId}/final-payment`).toBe(200);
   const { deal } = await response.json();
   return deal;

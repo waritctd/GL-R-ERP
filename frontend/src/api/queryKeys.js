@@ -30,6 +30,10 @@ export const queryKeys = {
   // screen, two different backend tables.
   taxAllowances: (year) => ['taxAllowances', year ?? ''],
   notifications: () => ['notifications'],
+  // Payment slips (spec 0006). Mirrors PaymentSlipController; ['payment-slips'] invalidates all three.
+  paymentSlips: ({ ticketId, status } = {}) => ['payment-slips', 'list', ticketId == null ? '' : Number(ticketId), status ?? ''],
+  paymentSlipsMissing: () => ['payment-slips', 'missing'],
+  paymentSlipsOpenDeals: (q) => ['payment-slips', 'open-deals', q ?? ''],
   feedbackMine: () => ['feedback', 'mine'],
   feedbackAll: () => ['feedback', 'all'],
   feedbackPeople: () => ['feedback', 'people'],

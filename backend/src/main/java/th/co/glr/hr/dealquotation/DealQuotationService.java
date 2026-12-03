@@ -2198,11 +2198,48 @@ public class DealQuotationService {
         if (!tickets.isOrderConfirmedFromQuotation(ticketId, quotationId)) {
             throw new ApiException(HttpStatus.CONFLICT, "คำสั่งซื้อของงานนี้ยืนยันจากใบเสนอราคาฉบับอื่น");
         }
-        String refusal = undoRefusal(locked);
+        String refusal = undoRefusal(locked, false);
         if (refusal != null) {
             throw new ApiException(HttpStatus.CONFLICT, refusal);
         }
 
+        Reverted reverted = revertConfirmation(locked, quotation, promotion);
+        List<Integer> removedRounds = reverted.removedRounds();
+
+        String when = UNDO_NOTE_TIME.format(promotion.at());
+        String note = "ยกเลิกการยืนยันคำสั่งซื้อจากใบเสนอราคา " + quotation.number()
+            + " (ยืนยันโดย " + promotion.actorName() + " เมื่อ " + when + ")"
+            + (reason == null || reason.isBlank() ? "" : " · เหตุผล: " + reason.trim())
+            + deletedNote(reverted);
+        tickets.addEventWithDocument(ticketId, actor.id(), actor.name(), TicketEventKind.ORDER_CONFIRMATION_UNDONE,
+            TicketStatus.QUOTATION_ISSUED, TicketStatus.DRAFT, note, RelatedDocumentType.QUOTATION, quotationId);
+        if (!removedRounds.isEmpty()) {
+            // The warehouse may have been reviewing a sent request: tell them it is gone.
+            for (long id : th.co.glr.hr.auth.WarehouseStaff.recipientIds(employeeAuth)) {
+                for (int round : removedRounds) {
+                    notifications.notifyEmployeeAtLink(id, "DELIVERY_REQUEST_REMOVED", locked.code() + " รอบส่งที่ " + round
+                        + " · ฝ่ายขายยกเลิกการยืนยันคำสั่งซื้อ คำขอนี้ถูกยกเลิก", "/tickets/" + ticketId);
+                }
+            }
+        }
+        return promotionResult(ticketId, quotationId);
+    }
+
+    private record Reverted(int draftNotices, List<Integer> removedRounds, boolean prePortal, BigDecimal prePortalDeposit) {}
+
+    private static String deletedNote(Reverted r) {
+        return (r.draftNotices() > 0 ? " · ลบใบแจ้งรับมัดจำฉบับร่างแล้ว" : "")
+            + (r.removedRounds().isEmpty() ? "" : " · ลบคำขอส่งของรอบที่ "
+                + r.removedRounds().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + " (ไฟล์ยังอยู่ในงาน)")
+            + (r.prePortal() ? " · ยกเลิกการตั้งเป็นงานที่เดินมาก่อนใช้ระบบ"
+                + (r.prePortalDeposit().signum() > 0 ? " และลบมัดจำที่รับแล้ว ฿" + r.prePortalDeposit().toPlainString() : "") : "");
+    }
+
+    /** The writes that take a confirmation back, shared by the single undo and the bid-result undo. The caller holds
+     * the deal's locks, has checked {@link #undoRefusal} and writes its own event. */
+    private Reverted revertConfirmation(TicketSummaryDto locked, DealQuotationDto quotation,
+                                        TicketRepository.PromotionEvent promotion) {
+        long ticketId = locked.id();
         String restoreStage = tickets.firstAutoStageFromAfter(ticketId, promotion.eventId()).orElse(null);
         Instant restoreStageAt = restoreStage == null ? null
             : tickets.latestStageChangeAtBefore(ticketId, promotion.eventId()).orElse(null);
@@ -2241,28 +2278,28 @@ public class DealQuotationService {
             quotations.restorePartyBeforeAward(quotation.partyId());
         }
         tickets.deleteConfirmationEvents(ticketId, promotion.eventId(), quotation.number());
+        return new Reverted(draftNotices, removedRounds, prePortal, prePortalDeposit);
+    }
 
-        String when = UNDO_NOTE_TIME.format(promotion.at());
-        String note = "ยกเลิกการยืนยันคำสั่งซื้อจากใบเสนอราคา " + quotation.number()
-            + " (ยืนยันโดย " + promotion.actorName() + " เมื่อ " + when + ")"
-            + (reason == null || reason.isBlank() ? "" : " · เหตุผล: " + reason.trim())
-            + (draftNotices > 0 ? " · ลบใบแจ้งรับมัดจำฉบับร่างแล้ว" : "")
-            + (removedRounds.isEmpty() ? "" : " · ลบคำขอส่งของรอบที่ "
-                + removedRounds.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + " (ไฟล์ยังอยู่ในงาน)")
-            + (prePortal ? " · ยกเลิกการตั้งเป็นงานที่เดินมาก่อนใช้ระบบ"
-                + (prePortalDeposit.signum() > 0 ? " และลบมัดจำที่รับแล้ว ฿" + prePortalDeposit.toPlainString() : "") : "");
-        tickets.addEventWithDocument(ticketId, actor.id(), actor.name(), TicketEventKind.ORDER_CONFIRMATION_UNDONE,
-            TicketStatus.QUOTATION_ISSUED, TicketStatus.DRAFT, note, RelatedDocumentType.QUOTATION, quotationId);
-        if (!removedRounds.isEmpty()) {
-            // The warehouse may have been reviewing a sent request: tell them it is gone.
-            for (long id : th.co.glr.hr.auth.WarehouseStaff.recipientIds(employeeAuth)) {
-                for (int round : removedRounds) {
-                    notifications.notifyEmployeeAtLink(id, "DELIVERY_REQUEST_REMOVED", locked.code() + " รอบส่งที่ " + round
-                        + " · ฝ่ายขายยกเลิกการยืนยันคำสั่งซื้อ คำขอนี้ถูกยกเลิก", "/tickets/" + ticketId);
-                }
-            }
-        }
-        return promotionResult(ticketId, quotationId);
+    /** The confirm/undo lock pair (advisory, then ticket row), for the bid-result undo. */
+    public void lockDeal(long ticketId) {
+        quotations.lockTicket(ticketId);
+        tickets.lockTicketForUpdate(ticketId);
+    }
+
+    /** {@link #undoRefusal} without its bid-or-split rule, for each deal a bid-result undo would take back. */
+    public String bidUndoRefusal(TicketSummaryDto summary) {
+        return undoRefusal(summary, true);
+    }
+
+    /** Takes one deal's order confirmation back as part of a bid-result undo: no event of its own, no notification.
+     * The caller holds the locks and has checked {@link #bidUndoRefusal}. Returns what was deleted, for the caller's
+     * event note ("" when nothing). */
+    public String revertOrderForBidUndo(long ticketId) {
+        TicketRepository.PromotionEvent promotion = tickets.findPromotionEvent(ticketId).orElseThrow();
+        long quotationId = tickets.findOrderConfirmedQuotationId(ticketId).orElseThrow();
+        TicketSummaryDto deal = requireTicketSummary(ticketId);
+        return deletedNote(revertConfirmation(deal, requireQuotation(quotationId), promotion));
     }
 
     private static final java.time.format.DateTimeFormatter UNDO_NOTE_TIME =
@@ -2277,7 +2314,7 @@ public class DealQuotationService {
      * lock, no authz (the identity half is {@link #hasEditAccess}).
      */
     public boolean isOrderConfirmationUndoable(TicketSummaryDto summary) {
-        return undoRefusal(summary) == null;
+        return undoRefusal(summary, false) == null;
     }
 
     /**
@@ -2288,9 +2325,14 @@ public class DealQuotationService {
      * earlier as a manual stock decision), and only while no person changed the deposit policy after the confirmation
      * ({@link #routedByTheConfirmationItself}: a waiver also routes an all-stock deposit deal there).
      */
-    private String undoRefusal(TicketSummaryDto s) {
+    private String undoRefusal(TicketSummaryDto s, boolean ignoreBidOrSplit) {
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
             return "งานไม่ได้อยู่ในสถานะ ACTIVE (" + s.lifecycle() + ") จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+        }
+        // An issued document also moves the payment status: the bid undo names the document, not the status codes.
+        String issued = ignoreBidOrSplit ? documentRefusal(tickets.undoConfirmationFacts(s.id())) : null;
+        if (issued != null) {
+            return issued;
         }
         if (!TicketStatus.QUOTATION_ISSUED.equals(s.status()) || !"CUSTOMER_CONFIRMED".equals(s.paymentStatus())) {
             return "งานเดินหน้าเกินขั้นยืนยันคำสั่งซื้อแล้ว (สถานะ " + s.status() + ", การชำระเงิน "
@@ -2298,9 +2340,33 @@ public class DealQuotationService {
         }
         TicketRepository.UndoFacts f = tickets.undoConfirmationFacts(s.id());
         boolean prePortal = tickets.isPrePortal(s.id());
-        if (f.bidOrSplit()) {
+        if (f.bidOrSplit() && !ignoreBidOrSplit) {
             return "คำสั่งซื้อนี้มาจากการบันทึกผลประมูลหรือการแยกงาน จึงยกเลิกการยืนยันจากหน้านี้ไม่ได้";
         }
+        String document = documentRefusal(f);
+        if (document != null) {
+            return document;
+        }
+        if (tickets.hasForwardedDeliveryRound(s.id())) {
+            return "มีคำขอที่ส่งต่อให้ออกใบกำกับแล้ว ยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+        }
+        if (f.manualStockDecision()) {
+            return "มีการระบุที่มาสินค้า (สต็อก/นำเข้า) หลังยืนยันคำสั่งซื้อแล้ว จึงยกเลิกการยืนยันไม่ได้";
+        }
+        boolean autoRoutedFromStock = DealStage.DELIVERY_SCHEDULING.equals(s.salesStage())
+            && FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()) && routedByTheConfirmationItself(s.id());
+        // A pre-portal deal's confirm keeps the stage the deal was at (it never moved it), so there is no stage to refuse on.
+        if (!prePortal && !DealStage.ORDER_RECEIVED.equals(s.salesStage()) && !autoRoutedFromStock) {
+            return "งานเดินหน้าไปขั้น " + s.salesStage() + " แล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+        }
+        if (s.fulfillmentStatus() != null && !FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus())) {
+            return "งานเริ่มขั้นตอนจัดหาสินค้าแล้ว (" + s.fulfillmentStatus() + ") จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+        }
+        return null;
+    }
+
+    /** The refusals for a document or money record that already exists. */
+    private static String documentRefusal(TicketRepository.UndoFacts f) {
         if (f.nonDraftDepositNotice()) {
             return "ออกใบแจ้งรับมัดจำแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
         }
@@ -2318,21 +2384,6 @@ public class DealQuotationService {
         }
         if (f.deliveryRecord()) {
             return "มีการบันทึกส่งสินค้าแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
-        }
-        if (tickets.hasForwardedDeliveryRound(s.id())) {
-            return "มีคำขอที่ส่งต่อให้ออกใบกำกับแล้ว ยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
-        }
-        if (f.manualStockDecision()) {
-            return "มีการระบุที่มาสินค้า (สต็อก/นำเข้า) หลังยืนยันคำสั่งซื้อแล้ว จึงยกเลิกการยืนยันไม่ได้";
-        }
-        boolean autoRoutedFromStock = DealStage.DELIVERY_SCHEDULING.equals(s.salesStage())
-            && FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()) && routedByTheConfirmationItself(s.id());
-        // A pre-portal deal's confirm keeps the stage the deal was at (it never moved it), so there is no stage to refuse on.
-        if (!prePortal && !DealStage.ORDER_RECEIVED.equals(s.salesStage()) && !autoRoutedFromStock) {
-            return "งานเดินหน้าไปขั้น " + s.salesStage() + " แล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
-        }
-        if (s.fulfillmentStatus() != null && !FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus())) {
-            return "งานเริ่มขั้นตอนจัดหาสินค้าแล้ว (" + s.fulfillmentStatus() + ") จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
         }
         return null;
     }

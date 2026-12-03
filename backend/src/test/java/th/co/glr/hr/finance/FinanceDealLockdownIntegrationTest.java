@@ -65,7 +65,10 @@ class FinanceDealLockdownIntegrationTest extends FinanceDealTestBase {
     void depositPaid_accountOnS15_recordsTheReceiptAndAdvancesPayment() throws Exception {
         long id = createS15Deal("DEPOSIT_NOTICE_ISSUED");
 
-        JsonNode deal = okDeal(financeMvc.perform(routeNamed("deposit-paid").request(id, accountUser)));
+        long slip = waitingSlip(id, "200000.00");
+
+        JsonNode deal = okDeal(financeMvc.perform(json(post("/api/finance/deals/{id}/deposit-paid", id)
+            .session(session(accountUser)), "{\"slipId\":" + slip + "}")));
 
         assertThat(paymentStatusOf(id)).isEqualTo("DEPOSIT_PAID");
         assertThat(receiptCount(id)).isEqualTo(1);
@@ -81,7 +84,10 @@ class FinanceDealLockdownIntegrationTest extends FinanceDealTestBase {
         jdbc.update("UPDATE sales.ticket SET sales_stage = 'DELIVERY_SCHEDULING' WHERE ticket_id = :id",
             new MapSqlParameterSource("id", id));
 
-        JsonNode deal = okDeal(financeMvc.perform(routeNamed("final-payment").request(id, accountUser)));
+        long slip = waitingSlip(id, "200000.00");
+
+        JsonNode deal = okDeal(financeMvc.perform(json(post("/api/finance/deals/{id}/final-payment", id)
+            .session(session(accountUser)), "{\"slipId\":" + slip + "}")));
 
         assertThat(paymentStatusOf(id)).isEqualTo("FULLY_PAID");
         assertThat(receiptCount(id)).isEqualTo(2);

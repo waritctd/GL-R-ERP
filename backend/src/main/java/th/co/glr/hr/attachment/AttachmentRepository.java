@@ -38,6 +38,7 @@ public class AttachmentRepository {
                    attach_type, mime_type, file_size, uploaded_by, uploaded_at, delivery_request_id
               FROM sales.attachment
              WHERE ticket_id = :ticketId
+               AND NOT EXISTS (SELECT 1 FROM sales.payment_slip ps WHERE ps.attachment_id = sales.attachment.attachment_id)
                AND (:includeRound OR NOT """ + ROUND_FILE + """
 )
                AND (:includeDraft OR NOT EXISTS (SELECT 1 FROM sales.delivery_request r
@@ -46,6 +47,11 @@ public class AttachmentRepository {
             """,
             Map.of("ticketId", ticketId, "includeRound", includeRoundFiles, "includeDraft", includeDraftRoundFiles),
             (rs, i) -> map(rs));
+    }
+
+    public boolean isPaymentSlip(long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.payment_slip WHERE attachment_id = :id)", Map.of("id", id), Boolean.class));
     }
 
     public boolean isRoundFile(long id) {

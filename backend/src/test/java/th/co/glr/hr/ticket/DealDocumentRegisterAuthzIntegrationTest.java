@@ -269,7 +269,8 @@ class DealDocumentRegisterAuthzIntegrationTest extends AbstractPostgresIntegrati
         var chain = new th.co.glr.hr.documentchain.DocumentChainService(
             new th.co.glr.hr.documentchain.DocumentChainRepository(jdbc), tickets, depositNoticeService,
             new DepositNoticeRepository(jdbc), new th.co.glr.hr.deposit.RemainingInvoiceRepository(jdbc),
-            org.mockito.Mockito.mock(th.co.glr.hr.dealquotation.DealQuotationService.class));
+            org.mockito.Mockito.mock(th.co.glr.hr.dealquotation.DealQuotationService.class),
+            org.mockito.Mockito.mock(th.co.glr.hr.dealparty.DealPartyService.class));
 
         for (UserPrincipal who : List.of(hrActor, employeeActor)) {
             assertForbidden(() -> registers.listNotices(null, null, null, who));

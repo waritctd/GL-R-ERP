@@ -50,6 +50,7 @@ import { thaiDateTime } from './delivery/deliveryRound.js';
 import { DealHistoryPanel } from './DealHistoryPanel.jsx';
 import { DealLegacyQuotations } from './DealLegacyQuotations.jsx';
 import { DealPaymentSection } from './DealPaymentSection.jsx';
+import { TicketSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { ExpectedPaymentsPanel } from '../salesBoard/ExpectedPaymentsPanel.jsx';
 import { ADD_EXPECTED_PARAM } from '../salesBoard/cashFormat.js';
 import { DealQuotationPanel } from './DealQuotationPanel.jsx';
@@ -2181,6 +2182,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           orderSwitcher={orderSwitcherFor('money', 'รวมโครงการ')}
           projectTotals={showOrderSwitcher && allScope ? <ProjectTotalsTiles totals={ordersQuery.data?.totals} /> : null}
           payment={sections.payment ? (
+            <>
+            {['sales', 'sales_manager'].includes(user?.role) ? <TicketSlips ticketId={ticketId} ticketCode={summary.code} user={user} /> : null}
             <DealPaymentSection
               ticketId={ticketId}
               user={user}
@@ -2199,6 +2202,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               actionLoading={actionLoading || createDepositNoticeMutation.isPending}
               showToast={showToast}
             />
+            </>
           ) : null}
           // เงินที่คาดว่าจะเข้า (spec 2026-11-15 §7.7): the deal's writers only — owner/keyer, sales_manager, ceo — the
           // same set ExpectedPaymentService lets write.

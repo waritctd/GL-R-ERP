@@ -204,6 +204,19 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
             "SELECT amount FROM sales.payment_receipt WHERE ticket_id = :id AND kind = 'DEPOSIT'",
             java.util.Map.of("id", deal.ticketId()), BigDecimal.class))
             .isEqualByComparingTo(issuedNotice.totalPayable());
+
+        // Feedback #93: ONE payment of the whole payable after the notice still moves the deal to deposit received.
+        Deal paidAtOnce = buildDealToQuotationAccepted("full-first");
+        orderConfirmation.confirmOrder(
+            paidAtOnce.pricingRequestId(), new ConfirmOrderRequest(UUID.randomUUID().toString()), salesActor);
+        depositNoticeService.issue(orderConfirmation.createDepositNoticeFromQuotation(
+            paidAtOnce.pricingRequestId(), new CreateDepositNoticeFromQuotationRequest(null), salesActor).id(), salesActor);
+        BigDecimal payable = tickets.payableAmount(paidAtOnce.ticketId());
+        ticketService.recordPayment(paidAtOnce.ticketId(), new RecordPaymentRequest(
+            "DEPOSIT", payable, null, "full", null, null, false), accountActor);
+        assertThat(paymentStatusOf(paidAtOnce.ticketId())).isEqualTo(PaymentTrack.FULLY_PAID);
+        assertThat(tickets.findById(paidAtOnce.ticketId()).orElseThrow().summary().salesStage())
+            .isEqualTo(DealStage.DEPOSIT_RECEIVED);
     }
 
     @Test

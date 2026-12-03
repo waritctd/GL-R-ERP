@@ -89,6 +89,9 @@ public final class TicketEventKind {
     // PRICING_REQUEST_REVISED (PricingRequestEventKind) are reused as types too.
     public static final String PAYMENT_RECEIVED = "PAYMENT_RECEIVED";
     public static final String PAYMENT_FULLY_PAID = "PAYMENT_FULLY_PAID";
+    /** Spec 0006 bell types: a payment slip waiting for account, and one account sent back. */
+    public static final String PAYMENT_SLIP_SENT = "PAYMENT_SLIP_SENT";
+    public static final String PAYMENT_SLIP_RETURNED = "PAYMENT_SLIP_RETURNED";
     public static final String DEAL_CLOSED = "DEAL_CLOSED";
     public static final String DEAL_OWNER_CHANGED = "DEAL_OWNER_CHANGED";
     public static final String CLOSE_CONFIRMATION_REVOKED = "CLOSE_CONFIRMATION_REVOKED";
@@ -150,6 +153,8 @@ public final class TicketEventKind {
     public static final String DEAL_PARTY_ADDED = "DEAL_PARTY_ADDED";
     /** "บันทึกผลประมูล": which contractors won, which lost or still wait. Written once on the primary deal. */
     public static final String BID_OUTCOME_RECORDED = "BID_OUTCOME_RECORDED";
+    /** "ยกเลิกผลประมูล": the latest bid result was taken back (DealPartyService#undoBidOutcome). On the primary deal. */
+    public static final String BID_OUTCOME_UNDONE = "BID_OUTCOME_UNDONE";
     /** On a child deal forked for a second winner: cites the parent it was split from. */
     public static final String DEAL_SPLIT_FROM_PARENT = "DEAL_SPLIT_FROM_PARENT";
     /** On a container deal emptied by the V205 reconcile: cites the deal its quotation moved to. */

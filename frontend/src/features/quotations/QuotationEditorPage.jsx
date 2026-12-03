@@ -43,6 +43,8 @@ import {
   carryContactDetails, printedContactLine, hasDealQuotationGrant, canSeeDealQuotationAttachments,
 } from './quotationMeta.js';
 import { isOversightReader, isOwnerOrKeyer } from '../tickets/dealOwnership.js';
+import { AddOnOrderSheet } from '../tickets/AddOnOrderSheet.jsx';
+import { canOpenAddOn } from '../tickets/orderChain.js';
 import { CustomerDetailsFields } from './CustomerDetailsFields.jsx';
 import { ChangeCustomerModal } from './ChangeCustomerModal.jsx';
 import { DealChannelField, DealCustomerCard, ExistingDealNotice, QuotationRecipientField } from './DealCustomerCard.jsx';
@@ -268,6 +270,15 @@ export function QuotationEditorPage({ user, showToast }) {
     enabled: !!effectiveTicketId && (!id || quotation?.docStatus === 'DRAFT'),
   });
   const ticket = ticketQuery.data ?? null;
+  // สั่งเพิ่ม on a saved, non-draft quotation: the deal's own summary. A separate key so it never feeds the
+  // draft-only `ticket` above.
+  const addOnDealQuery = useQuery({
+    queryKey: [...queryKeys.ticketDetail(quotation?.ticketId), 'addOnSummary'],
+    queryFn: () => api.tickets.get(quotation.ticketId).then((r) => r.ticket?.summary ?? null),
+    enabled: quotation?.ticketId != null && quotation.docStatus !== 'DRAFT',
+    retry: false,
+  });
+  const [addOnOpen, setAddOnOpen] = useState(false);
   // Add-on orders (สั่งเพิ่ม): the approved lines this order may reuse at their approved price (ADD_ON deals only).
   const isAddOn = ticket?.childKind === 'ADD_ON';
   const reusableQuery = useQuery({
@@ -1934,6 +1945,8 @@ export function QuotationEditorPage({ user, showToast }) {
   const closeUndo = () => setUndoOpen(false);
   const [undoReason, setUndoReason] = useState('');
   const [undoConfirmationId, setUndoConfirmationId] = useState(null); // the confirmation the dialog was opened over
+  // "ยกเลิกผลประมูล": the result the dialog was opened over (its id and the split deals it cancels), else null.
+  const [bidUndo, setBidUndo] = useState(null);
   const approveMutation = useMutation({
     mutationFn: (payload) => api.dealQuotations.approve(id, payload || {}),
     onSuccess: (res) => {
@@ -2043,6 +2056,28 @@ export function QuotationEditorPage({ user, showToast }) {
         setUndoOpen(false); // the state moved on: nothing left to retry. Any other error keeps the dialog and the typed reason.
       }
       showToast('error', error.message || 'ยกเลิกการยืนยันคำสั่งซื้อไม่สำเร็จ');
+    },
+  });
+
+  // DealPartyService#undoBidOutcome. The outcome id makes a retry harmless; every view of the deal and its split
+  // deals changes, so everything is refetched.
+  const bidUndoMutation = useMutation({
+    mutationFn: (reason) => api.tickets.undoBidOutcome(quotation.ticketId, {
+      ...(reason ? { reason } : {}), outcomeId: bidUndo.outcomeId,
+    }),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: queryKeys.ticketDetail(quotation.ticketId), exact: true });
+      queryClient.invalidateQueries();
+      setBidUndo(null);
+      setUndoReason('');
+      showToast('success', 'ยกเลิกผลประมูลแล้ว');
+    },
+    onError: (error) => {
+      if (error.status === 409) {
+        invalidateDealDocuments(queryClient, quotation.ticketId);
+        setBidUndo(null);
+      }
+      showToast('error', error.message || 'ยกเลิกผลประมูลไม่สำเร็จ');
     },
   });
 
@@ -2538,6 +2573,13 @@ export function QuotationEditorPage({ user, showToast }) {
       ) : null}
     </>
   );
+  const addOnDeal = addOnDealQuery.data;
+  const addOnButton = !isEditable && addOnDeal && canOpenAddOn(addOnDeal, user) ? (
+    <Button variant="secondary" data-testid="add-on-order-open" onClick={() => setAddOnOpen(true)}>
+      <Icon name="plus" size={16} />
+      สั่งเพิ่ม (ออเดอร์ใหม่)
+    </Button>
+  ) : null;
   const promoteSlot = (
     <>
       {/* ยืนยันคำสั่งซื้อ, same words as the deal page's sticky CTA. Primary: on an APPROVED
@@ -2591,6 +2633,7 @@ export function QuotationEditorPage({ user, showToast }) {
       {railActions || phoneEdit ? null : submitButton}
       {decideButtons}
       {reviseButton}
+      {addOnButton}
       {promoteSlot}
       {railActions || phoneEdit ? null : cancelButton}
     </>
@@ -2627,6 +2670,7 @@ export function QuotationEditorPage({ user, showToast }) {
       chain={chainQuery.data}
       onConfirmOrder={railLayout ? undefined : () => setPromoteConfirmOpen(true)}
       onUndoConfirm={() => { setUndoConfirmationId(chainQuery.data?.order?.confirmationEventId ?? null); setUndoOpen(true); }}
+      onUndoBid={() => setBidUndo({ outcomeId: chainQuery.data.order.bidOutcomeId, childCodes: chainQuery.data.order.bidChildCodes ?? [] })}
       confirmBusy={promoteMutation.isPending}
       showToast={showToast}
     />
@@ -3385,6 +3429,7 @@ export function QuotationEditorPage({ user, showToast }) {
                     ดาวน์โหลด PDF
                   </Button>
                   {reviseButton}
+                  {addOnButton}
                   {copyButton}
                   <Button variant="secondary" disabled={downloading != null} onClick={() => handleDownload('xlsx')}>
                     ดาวน์โหลด Excel
@@ -4139,6 +4184,47 @@ export function QuotationEditorPage({ user, showToast }) {
         </Modal>
       ) : null}
 
+      {bidUndo ? (
+        <Modal
+          title="ยกเลิกผลประมูล"
+          closeLabel="ปิด"
+          onClose={() => setBidUndo(null)}
+          testId="quotation-undo-bid-dialog"
+          footer={(
+            <>
+              <Button variant="secondary" onClick={() => setBidUndo(null)}>ปิด</Button>
+              <Button
+                variant="danger"
+                loading={bidUndoMutation.isPending}
+                onClick={() => bidUndoMutation.mutate(undoReason.trim())}
+                data-testid="quotation-undo-bid-submit"
+              >
+                ยกเลิกผลประมูล
+              </Button>
+            </>
+          )}
+        >
+          <p className="m-0">ใช้เมื่อบันทึกผลประมูลผิด ระบบจะยกเลิกผลล่าสุดทั้งหมด:</p>
+          <ul className="m-0 mt-2 grid list-disc gap-1 pl-5">
+            <li>ยกเลิกการยืนยันคำสั่งซื้อที่มาจากผลนี้ และลบใบแจ้งยอดเงินรับมัดจำที่ยังเป็นฉบับร่าง</li>
+            {bidUndo.childCodes.length ? (
+              <li>ยกเลิกงานที่แยกออกไป <strong>{bidUndo.childCodes.join(', ')}</strong> และย้ายใบเสนอราคากลับมางานนี้</li>
+            ) : null}
+            <li>คืนสถานะผู้รับเหมาทุกรายเป็นก่อนบันทึกผล</li>
+            <li>ใบเสนอราคาที่ถูกยกเลิกอัตโนมัติ จะยังคงเป็นยกเลิกอยู่</li>
+            <li>ไม่มีการแจ้งเตือนถึงใคร แต่บันทึกไว้ในประวัติงาน</li>
+          </ul>
+          <div className="mt-3">
+            <FormField label={isMobile ? 'เหตุผล' : 'เหตุผล (ไม่บังคับ)'} optional phoneMarks htmlFor="undo-bid-reason">
+              <textarea
+                id="undo-bid-reason" className="min-h-20" maxLength={500}
+                value={undoReason} onChange={(e) => setUndoReason(e.target.value)}
+              />
+            </FormField>
+          </div>
+        </Modal>
+      ) : null}
+
       {promoteConfirmOpen ? (
         <Modal
           title="ยืนยันคำสั่งซื้อ"
@@ -4188,6 +4274,7 @@ export function QuotationEditorPage({ user, showToast }) {
         onConfirm={() => applyOnePriceModeToTheDocument(leaveMixedConfirm.priceMode)}
         onCancel={() => setLeaveMixedConfirm(null)}
       />
+      {addOnOpen && addOnDeal ? <AddOnOrderSheet summary={addOnDeal} onClose={() => setAddOnOpen(false)} /> : null}
     </PageStack>
   );
 }

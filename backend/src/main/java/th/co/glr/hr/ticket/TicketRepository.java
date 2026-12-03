@@ -331,6 +331,7 @@ public class TicketRepository {
                AND t.status <> 'cancelled'
                AND t.sales_stage IN (:accountOrderStages))
               OR t.payment_status IN (:accountPendingStatuses)
+              OR EXISTS (SELECT 1 FROM sales.payment_slip ps WHERE ps.ticket_id = t.ticket_id AND ps.status = 'PENDING')
               OR (""" + paymentOverduePredicate("t.ticket_id") + "))\n";
     }
 
@@ -2110,6 +2111,9 @@ public class TicketRepository {
              WHERE suggested_receipt_id = :r
             """, Map.of("r", receiptId));
         reverseExpectedDeltas(ticketId, receiptId, deltasJson);
+        // Spec 0006: a slip linked to the voided receipt goes back to waiting.
+        jdbc.update("UPDATE sales.payment_slip SET status = 'PENDING', decided_by = NULL, decided_at = NULL, receipt_id = NULL"
+            + " WHERE receipt_id = :r AND status = 'CONFIRMED'", Map.of("r", receiptId));
         int n = jdbc.update("DELETE FROM sales.payment_receipt WHERE receipt_id = :r AND ticket_id = :t AND source = 'TAX_INVOICE'",
             Map.of("t", ticketId, "r", receiptId));
         if (n != 1) {
@@ -3055,19 +3059,20 @@ public class TicketRepository {
     /** One read of every downstream row an undo must not orphan. "Bid or split" = the bid path wrote its
      * BID_OUTCOME_RECORDED right AFTER the promotion event in the same transaction (DealPartyService#recordBidOutcome),
      * so an outcome recorded EARLIER on the deal does not count; or the deal is a split child (DEAL_SPLIT_FROM_PARENT)
-     * or has split children (a child with no kind counts as a split; only ADD_ON children are exempt: an undo
+     * or has split children not cancelled (a child with no kind counts as a split; only ADD_ON children are exempt: an undo
      * deletes only this deal's own ticket_item rows, never a quotation item an add-on reuses). "Manual stock decision" = a STOCK_RESERVED or
      * PROCUREMENT_SOURCE_DECIDED event after the (latest) promotion event, or the V208 latch; the confirmation's own
      * cover of จากสต็อก lines writes neither. */
     public UndoFacts undoConfirmationFacts(long ticketId) {
         return jdbc.queryForObject("""
             SELECT
-              (EXISTS(SELECT 1 FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'BID_OUTCOME_RECORDED'
+              (EXISTS(SELECT 1 FROM sales.ticket_event e WHERE ticket_id = :t AND kind = 'BID_OUTCOME_RECORDED'
+                        AND NOT EXISTS(SELECT 1 FROM sales.bid_outcome o WHERE o.outcome_id = e.event_id AND o.undone_at IS NOT NULL)
                         AND event_id > COALESCE((SELECT MAX(event_id) FROM sales.ticket_event
                                                   WHERE ticket_id = :t AND kind = 'DEAL_PROMOTED_FROM_QUOTATION'), 0))
                OR EXISTS(SELECT 1 FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'DEAL_SPLIT_FROM_PARENT')
                OR EXISTS(SELECT 1 FROM sales.ticket WHERE parent_ticket_id = :t
-                          AND COALESCE(child_kind, 'BID_SPLIT') = 'BID_SPLIT')) AS bid_or_split,
+                          AND COALESCE(child_kind, 'BID_SPLIT') = 'BID_SPLIT' AND lifecycle <> 'CANCELLED')) AS bid_or_split,
               EXISTS(SELECT 1 FROM sales.deposit_notice WHERE ticket_id = :t AND status NOT IN ('DRAFT', 'CANCELLED')) AS notice,
               EXISTS(SELECT 1 FROM sales.payment_receipt WHERE ticket_id = :t
                       AND NOT (source = 'PRE_PORTAL' AND kind = 'DEPOSIT')) AS receipt,

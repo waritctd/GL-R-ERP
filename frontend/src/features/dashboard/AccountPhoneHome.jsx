@@ -49,11 +49,12 @@ function Bell() {
   );
 }
 
-export function AccountPhoneHome({ subtitle, band, groups, settled, total, allEmpty, held, heldTotal, heldFailed }) {
+export function AccountPhoneHome({ queue = null, subtitle, band, groups, settled, total, allEmpty, held, heldTotal, heldFailed }) {
   return (
     <PhoneStack>
       <PhoneHeader title="ภาพรวมการเงิน" action={<Bell />} />
       <p className="m-0 px-1 text-md text-text-muted">{subtitle}</p>
+      {queue}
 
       <PhoneSection title="การเงินเดือนนี้">
         <PhoneCard className={PHONE_PAD}>
