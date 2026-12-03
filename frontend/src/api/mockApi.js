@@ -10212,6 +10212,7 @@ function mockFinanceCommissionInvoice(ticket) {
 
 // FinanceDealService#requireFinanceAccess: role (403), existence (404), then account's row scope (403).
 // Payment slips (spec 0006): shapes only, mirrors PaymentSlipService. The real rules (a slip is required, roles) are Java's.
+const mockCreditNotes = [];
 const mockSlips = [];
 
 function mockUseSlip(slipId) {
@@ -17993,6 +17994,41 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // Mirrors FinanceDealController + FinanceDealService (finance/): GET /api/finance/deals/{id} (incl.
   // money.amountPayableExVat, commissionInvoice and the RECORD_INVOICE action) and the money actions under it
   // (H1 lockdown), for `account` and `ceo` ONLY.
+  // Mirrors CreditNoteService (shapes only; the server decides who may and the amounts it accepts).
+  creditNotes: {
+    async list(ticketId) {
+      const user = requireSession();
+      return delay({
+        creditNotes: mockCreditNotes.filter((n) => n.ticketId === Number(ticketId)), invoices: [], refundable: 0,
+        vatPercent: 7, canManage: user.role === 'account',
+      });
+    },
+    async create(ticketId, body) {
+      const user = requireSession();
+      const lines = body.lines.map((l) => ({ ...l, amount: Number(l.quantity) * Number(l.unitPrice) }));
+      const netAmount = lines.reduce((sum, l) => sum + l.amount, 0);
+      const vatAmount = Math.round(netAmount * 7) / 100;
+      const creditNote = {
+        ...body, id: mockCreditNotes.length + 1, ticketId: Number(ticketId), docNumber: `CN6900${mockCreditNotes.length + 1}`,
+        status: 'ISSUED', lines, netAmount, vatAmount, totalAmount: netAmount + vatAmount, refundedAmount: 0,
+        createdByName: user.name ?? null, createdAt: new Date().toISOString(), cancelReason: null,
+      };
+      mockCreditNotes.push(creditNote);
+      return delay({ creditNote });
+    },
+    async cancel(id, reason) {
+      requireSession();
+      const creditNote = Object.assign(mockCreditNotes.find((n) => n.id === Number(id)), { status: 'CANCELLED', cancelReason: reason });
+      return delay({ creditNote });
+    },
+    async refund(id, { amount }) {
+      requireSession();
+      const creditNote = mockCreditNotes.find((n) => n.id === Number(id));
+      creditNote.refundedAmount += Number(amount);
+      return delay({ creditNote });
+    },
+    fileUrl: (id) => `/api/credit-notes/${id}/file`,
+  },
   paymentSlips: {
     async list({ ticketId, status } = {}) {
       requireSession();

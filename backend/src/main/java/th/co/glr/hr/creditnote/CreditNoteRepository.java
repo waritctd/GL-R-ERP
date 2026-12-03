@@ -1,0 +1,120 @@
+package th.co.glr.hr.creditnote;
+
+import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.stereotype.Repository;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+@Repository
+public class CreditNoteRepository {
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final String SELECT = """
+        SELECT cn.*, t.code AS ticket_code,
+               TRIM(CONCAT(e.first_name_th, ' ', e.last_name_th)) AS created_by_name,
+               COALESCE((SELECT SUM(r.amount) FROM sales.payment_receipt r
+                          WHERE r.credit_note_id = cn.credit_note_id), 0) AS refunded
+          FROM sales.credit_note cn
+          JOIN sales.ticket t ON t.ticket_id = cn.ticket_id
+          LEFT JOIN hr.employee e ON e.employee_id = cn.created_by
+        """;
+
+    private final NamedParameterJdbcTemplate jdbc;
+
+    public CreditNoteRepository(NamedParameterJdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public List<CreditNoteDto> findByTicket(long ticketId) {
+        return jdbc.query(SELECT + " WHERE cn.ticket_id = :t ORDER BY cn.credit_note_id DESC",
+            Map.of("t", ticketId), (rs, n) -> map(rs));
+    }
+
+    public Optional<CreditNoteDto> find(long id) {
+        return jdbc.query(SELECT + " WHERE cn.credit_note_id = :id", Map.of("id", id), (rs, n) -> map(rs))
+            .stream().findFirst();
+    }
+
+    /** CN<yy><5 digits> per Buddhist year, from the shared sales.document_sequence. */
+    public String nextDocNumber(int yearTh) {
+        jdbc.update("""
+            INSERT INTO sales.document_sequence (doc_type, year_th, last_seq)
+            VALUES ('CN_GLR', :y, 0) ON CONFLICT DO NOTHING
+            """, Map.of("y", yearTh));
+        Integer seq = jdbc.queryForObject("""
+            UPDATE sales.document_sequence SET last_seq = last_seq + 1
+             WHERE doc_type = 'CN_GLR' AND year_th = :y
+            RETURNING last_seq
+            """, Map.of("y", yearTh), Integer.class);
+        return String.format("CN%02d%05d", yearTh % 100, seq);
+    }
+
+    /** The customer block is frozen from the customer record at issue time. */
+    public long insert(long ticketId, String docNumber, String invoiceKind, String invoiceNumber,
+                       BigDecimal invoiceAmount, String reasonCode, String reasonText, List<CreditNoteDto.Line> lines,
+                       BigDecimal net, BigDecimal vat, BigDecimal total, long createdBy) {
+        GeneratedKeyHolder keys = new GeneratedKeyHolder();
+        jdbc.update("""
+            INSERT INTO sales.credit_note (ticket_id, doc_number, invoice_kind, invoice_number, invoice_amount,
+                reason_code, reason_text, lines, net_amount, vat_amount, total_amount,
+                customer_name, customer_tax_id, customer_address, created_by)
+            SELECT t.ticket_id, :doc, :kind, :invoice, CAST(:invoiceAmount AS numeric), :reasonCode, :reasonText,
+                   CAST(:lines AS jsonb), :net, :vat, :total,
+                   COALESCE(c.name, t.customer_name), c.tax_id, c.address, :by
+              FROM sales.ticket t LEFT JOIN customers.customer c ON c.customer_id = t.customer_id
+             WHERE t.ticket_id = :t
+            """,
+            new MapSqlParameterSource().addValue("t", ticketId).addValue("doc", docNumber)
+                .addValue("kind", invoiceKind).addValue("invoice", invoiceNumber)
+                .addValue("invoiceAmount", invoiceAmount).addValue("reasonCode", reasonCode)
+                .addValue("reasonText", reasonText).addValue("lines", JSON.writeValueAsString(lines))
+                .addValue("net", net).addValue("vat", vat).addValue("total", total).addValue("by", createdBy),
+            keys, new String[]{"credit_note_id"});
+        return keys.getKey().longValue();
+    }
+
+    public int cancel(long id, long actorId, String reason) {
+        return jdbc.update("""
+            UPDATE sales.credit_note SET status = 'CANCELLED', cancelled_by = :by, cancelled_at = now(),
+                   cancel_reason = :reason
+             WHERE credit_note_id = :id AND status = 'ISSUED'
+            """, new MapSqlParameterSource().addValue("id", id).addValue("by", actorId).addValue("reason", reason));
+    }
+
+    public void markRefund(long receiptId, long creditNoteId) {
+        jdbc.update("UPDATE sales.payment_receipt SET credit_note_id = :cn WHERE receipt_id = :r",
+            Map.of("cn", creditNoteId, "r", receiptId));
+    }
+
+    /** The invoices a credit note can name: issued remaining invoices, then confirmed round tax invoices. */
+    public List<CreditNoteDto.Invoice> invoices(long ticketId) {
+        return jdbc.query("""
+            SELECT 'REMAINING_INVOICE' AS kind, doc_number AS number, grand_total AS amount, 0 AS ord
+              FROM sales.remaining_invoice WHERE ticket_id = :t AND status = 'ISSUED'
+            UNION ALL
+            SELECT 'TAX_INVOICE', invoice_number, invoice_total, 1
+              FROM sales.delivery_request WHERE ticket_id = :t AND status = 'INVOICED'
+             ORDER BY ord, number
+            """, Map.of("t", ticketId),
+            (rs, n) -> new CreditNoteDto.Invoice(rs.getString("kind"), rs.getString("number"), rs.getBigDecimal("amount")));
+    }
+
+    private static CreditNoteDto map(ResultSet rs) throws SQLException {
+        return new CreditNoteDto(rs.getLong("credit_note_id"), rs.getLong("ticket_id"), rs.getString("ticket_code"),
+            rs.getString("doc_number"), rs.getString("status"), rs.getString("invoice_kind"),
+            rs.getString("invoice_number"), rs.getBigDecimal("invoice_amount"), rs.getString("reason_code"),
+            rs.getString("reason_text"),
+            JSON.readValue(rs.getString("lines"), new TypeReference<List<CreditNoteDto.Line>>() {}),
+            rs.getBigDecimal("net_amount"), rs.getBigDecimal("vat_amount"), rs.getBigDecimal("total_amount"),
+            rs.getBigDecimal("refunded"), rs.getString("customer_name"), rs.getString("customer_tax_id"),
+            rs.getString("customer_address"), rs.getString("created_by_name"),
+            rs.getTimestamp("created_at").toInstant(), rs.getString("cancel_reason"));
+    }
+}

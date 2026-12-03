@@ -29,6 +29,7 @@ import { orderActions, pickPrimaryAction } from './financeDealActions.js';
 import { PhoneDealHero, PhoneMoneyBand, PhonePayments, PhoneSteps } from './FinanceDealPhone.jsx';
 import { paymentPrefill } from './paymentPrefill.js';
 import { paymentDueBasisText } from './paymentDueText.js';
+import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
 import { SlipPicker, TicketSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 
@@ -591,7 +592,8 @@ export function FinanceDealPage({ user }) {
     </>
   );
   const slipBlock = <TicketSlips ticketId={deal.id} ticketCode={deal.code} user={user} amountDue={deal.money.amountOutstanding} receipts={deal.money.payments} />;
-  const extras = <>{switcher}{invoiceBlock}{slipBlock}{rounds}</>;
+  const creditBlock = <CreditNotes ticketId={deal.id} user={user} />;
+  const extras = <>{switcher}{invoiceBlock}{slipBlock}{creditBlock}{rounds}</>;
 
   if (isMobile) {
     return (
@@ -607,6 +609,7 @@ export function FinanceDealPage({ user }) {
         <PhoneSteps deal={deal} waiting={Boolean(primary)} />
         <PhonePayments deal={deal} />
         {slipBlock}
+        {creditBlock}
         {switcher}
         {rounds}
         <CommentsSection deal={deal} onPosted={applyDeal} canPost={['account', 'ceo'].includes(user?.role)} />

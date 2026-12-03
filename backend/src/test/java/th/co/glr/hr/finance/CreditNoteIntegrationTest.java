@@ -1,0 +1,72 @@
+package th.co.glr.hr.finance;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.math.BigDecimal;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import th.co.glr.hr.audit.AuditLogRepository;
+import th.co.glr.hr.audit.AuditService;
+import th.co.glr.hr.creditnote.CreditNoteDto;
+import th.co.glr.hr.creditnote.CreditNoteRepository;
+import th.co.glr.hr.creditnote.CreditNoteService;
+import th.co.glr.hr.notification.NotificationRepository;
+import th.co.glr.hr.notification.SalesNotificationMailer;
+
+/** Spec 0010: a credit note lowers what the deal owes; account alone acts; refunds are money out. */
+class CreditNoteIntegrationTest extends FinanceDealTestBase {
+    private CreditNoteService notes;
+
+    @BeforeEach
+    void wireNotes() {
+        notes = new CreditNoteService(new CreditNoteRepository(jdbc), tickets,
+            new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP),
+            new AuditService(new AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()));
+    }
+
+    private static CreditNoteDto.CreateRequest request(String quantity, String unitPrice) {
+        return new CreditNoteDto.CreateRequest("OTHER", "IV-DEMO-1", "SHORT", "ขาด",
+            List.of(new CreditNoteDto.Line("กระเบื้อง", new BigDecimal(quantity), "แผ่น", new BigDecimal(unitPrice), null)));
+    }
+
+    private static void assertStatus(int status, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        org.assertj.core.api.Assertions.assertThatThrownBy(call).isInstanceOfSatisfying(th.co.glr.hr.common.ApiException.class,
+            e -> assertThat(e.getStatus().value()).isEqualTo(status));
+    }
+
+    @Test
+    void anIssuedNoteLowersTheAmountDue_andARefundPaysBackOnlyTheExcess() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        BigDecimal before = tickets.payableAmount(deal);
+        var ceo = principal(salesRepId, "ceo");
+
+        assertStatus(403, () -> notes.issue(deal, request("1", "100"), ceo));
+        assertStatus(403, () -> notes.issue(deal, request("1", "100"), salesRep));
+        assertStatus(403, () -> notes.list(deal, importUser));
+        assertStatus(400, () -> notes.issue(deal, request("1", before.toPlainString()), accountUser));
+
+        CreditNoteDto note = notes.issue(deal, request("3", "33.335"), accountUser);
+        // 33.34 (HALF_UP) x 3 = 100.02, VAT 7.00
+        assertThat(note.totalAmount()).isEqualByComparingTo("107.02");
+        assertThat(tickets.payableAmount(deal)).isEqualByComparingTo(before.subtract(note.totalAmount()));
+        assertThat(tickets.payableBeforeCredits(deal)).isEqualByComparingTo(before);
+        assertThat(notes.list(deal, salesRep).creditNotes()).hasSize(1);
+
+        // nothing overpaid yet, so nothing to give back
+        assertStatus(400, () -> notes.refund(note.id(), new CreditNoteDto.RefundRequest(BigDecimal.ONE, null, null), accountUser));
+
+        insertPayment(deal, "BALANCE", before);
+        assertThat(notes.list(deal, accountUser).refundable()).isEqualByComparingTo("107.02");
+        assertStatus(400, () -> notes.refund(note.id(),
+            new CreditNoteDto.RefundRequest(new BigDecimal("107.03"), null, null), accountUser));
+        notes.refund(note.id(), new CreditNoteDto.RefundRequest(new BigDecimal("107.02"), null, null), accountUser);
+        assertThat(tickets.sumPaid(deal)).isEqualByComparingTo(tickets.payableAmount(deal));
+        assertThat(notes.list(deal, accountUser).refundable()).isZero();
+        assertStatus(409, () -> notes.cancel(note.id(), "พิมพ์ผิด", accountUser));
+
+        CreditNoteDto second = notes.issue(deal, request("1", "10"), accountUser);
+        assertThat(notes.cancel(second.id(), "พิมพ์ผิด", accountUser).status()).isEqualTo("CANCELLED");
+        assertThat(tickets.payableAmount(deal)).isEqualByComparingTo(before.subtract(note.totalAmount()));
+    }
+}

@@ -2244,6 +2244,19 @@ public class TicketRepository {
         return value == null ? BigDecimal.ZERO : value;
     }
 
+    /** What the documents say, before any credit note (spec 0010): the cap for tax invoices of later rounds. */
+    public BigDecimal payableBeforeCredits(long ticketId) {
+        BigDecimal value = jdbc.queryForObject("SELECT (" + payableAmountSelect(":ticketId")
+            + ") + " + creditNotesTotal(":ticketId"), Map.of("ticketId", ticketId), BigDecimal.class);
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    /** Spec 0010: Σ of the deal's ISSUED credit notes, as a scalar SQL expression. */
+    private static String creditNotesTotal(String ticketIdRef) {
+        return "COALESCE((SELECT SUM(cn.total_amount) FROM sales.credit_note cn WHERE cn.ticket_id = " + ticketIdRef
+            + " AND cn.status = 'ISSUED'), 0)";
+    }
+
     public BigDecimal payableAmount(long ticketId) {
         BigDecimal value = jdbc.queryForObject(payableAmountSelect(":ticketId"),
             Map.of("ticketId", ticketId), BigDecimal.class);
@@ -2310,6 +2323,7 @@ public class TicketRepository {
         String itemsAmount = inclVat
             ? "(SELECT " + itemsSum + " + ROUND(" + itemsSum + " * " + THAI_VAT_RATE + ", 2)"
             : "(SELECT " + itemsSum;
+        // Spec 0010: the VAT-inclusive payable is net of issued credit notes (commission's ex-VAT figure is not).
         return """
             SELECT COALESCE(
                 ISSUED_DOCUMENTS
@@ -2346,8 +2360,9 @@ public class TicketRepository {
                    FROM sales.ticket_item ti
                   WHERE ti.ticket_id = %1$s),
                 0
-            )
+            ) CREDIT_NOTES
             """.formatted(ticketIdRef)
+            .replace("CREDIT_NOTES", inclVat ? "- " + creditNotesTotal(ticketIdRef) : "")
             .replace("ISSUED_DOCUMENTS", inclVat ? issuedDocumentsPayable(ticketIdRef) : "")
             .replace("ANSWERED", ANSWERED_QUOTATION_SQL)
             .replace("QUOTATION_AMOUNT", quotationAmount)
