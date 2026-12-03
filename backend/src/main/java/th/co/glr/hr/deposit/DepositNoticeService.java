@@ -358,7 +358,7 @@ public class DepositNoticeService {
             }
             if (billed.compareTo(computeRemainingInvoiceMoney(resolved).grandTotal()) > 0) {
                 throw new ApiException(HttpStatus.CONFLICT,
-                    "ยอดใบแจ้งหนี้รายรอบรวมกันจะเกินยอดคงเหลือ กรุณาลดยอดใบแจ้งหนี้รอบส่งก่อนเพิ่มมัดจำ");
+                    "ยอดใบแจ้งหนี้รายรอบรวมกันจะเกินยอดคงเหลือ กรุณาลดยอดใบแจ้งหนี้รอบส่งก่อนเพิ่มมัดจำ (รอบที่ถูกส่งกลับต้องส่งอีกครั้งก่อนจึงแก้ได้)");
             }
         }
     }

@@ -322,6 +322,12 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
             ((Number) row.get("delivery_request_id")).longValue()), salesActor).id();
         assertThatThrownBy(() -> remainingInvoiceService.issue(larger, salesActor))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        // 200 is billed on the rounds, so the deposit cannot rise to leave only 150 (last: no transaction rolls it back here)
+        DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
+        assertThatThrownBy(() -> depositNoticeService.update(fixture.depositNoticeId(),
+                noticeWithTotal(notice, payable.subtract(new BigDecimal("150.00"))), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("ใบแจ้งหนี้รายรอบรวมกัน"));
     }
 
     @Test
