@@ -1031,7 +1031,14 @@ public class DeliveryRequestService {
                 canRecord, invoiced && vctx.scope() && voidBlock == null, invoiced && vctx.scope() ? voidBlock : null,
                 recordBlock),
             buyer.name(), warehouse ? null : buyer.taxId(), warehouse ? null : buyer.branch(), buyer.fromDeal(), rounds.tripPlan(r.id()),
-            r.requestedDate(), r.customerPickup(), r.customerPickup() ? rounds.handover(r.id()) : null, memo.invoiceIssuance);
+            r.requestedDate(), r.customerPickup(), handover(r, invoiced), memo.invoiceIssuance);
+    }
+
+    /** A pickup says when and who; a delivered round says only the day (its recipient stays off the round list). */
+    private DeliveryRequestDtos.HandoverDto handover(DeliveryRequestRepository.Row r, boolean invoiced) {
+        if (!r.customerPickup() && !invoiced) return null;
+        var last = rounds.handover(r.id());
+        return r.customerPickup() || last == null ? last : new DeliveryRequestDtos.HandoverDto(last.on(), null);
     }
 
     /**

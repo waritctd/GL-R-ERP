@@ -83,7 +83,8 @@ public final class DeliveryRequestDtos {
                            // Which invoice issuance the screen is looking at; a payment-proof upload sends it back.
                            int invoiceIssuance) {}
 
-    /** The last goods recorded against a customer-pickup round: the day and who collected them. */
+    /** The last goods recorded against a round: the day, and for a customer pickup who collected them ({@code by} is null
+     * for a delivery). */
     public record HandoverDto(java.time.LocalDate on, String by) {}
 
     /** The warehouse's plan for this round (V248), null when it was never on a trip. {@code state}: PLANNED, DELAYED,
