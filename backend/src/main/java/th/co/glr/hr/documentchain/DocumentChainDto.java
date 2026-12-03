@@ -2,6 +2,7 @@ package th.co.glr.hr.documentchain;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * {@code GET /api/tickets/{ticketId}/document-chain}: where one deal stands in its document chain — ใบเสนอราคา →
@@ -40,10 +41,15 @@ public record DocumentChainDto(
      * @param undoable the state half of "ยกเลิกการยืนยันคำสั่งซื้อ": the order was confirmed from a direct quotation and
      *                 nothing downstream stops it (DealQuotationService#isOrderConfirmationUndoable, only ever true once the order is confirmed, the very rule the
      *                 undo endpoint's 409s come from); who may press it is {@code viewer.mayConfirmOrder}
+     * @param bidUndoable "ยกเลิกผลประมูล" would succeed now for this viewer (DealPartyService#bidUndoState)
+     * @param bidUndoRefusal why it would not; null when it would, when there is no result, or the viewer may not
+     * @param bidOutcomeId the latest result not undone, sent back with the undo; null when hidden
+     * @param bidChildCodes the split deals the undo would cancel
      */
     public record Order(boolean confirmed, boolean confirmable, Long confirmedFromQuotationId,
                         String confirmedFromQuotationNumber, Instant confirmedAt, boolean undoable,
-                        Long confirmationEventId) {}
+                        Long confirmationEventId, boolean bidUndoable, String bidUndoRefusal, Long bidOutcomeId,
+                        List<String> bidChildCodes) {}
 
     /**
      * @param policy {@code sales.ticket.deposit_policy}

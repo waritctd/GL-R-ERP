@@ -24,6 +24,8 @@ import th.co.glr.hr.dealparty.DealPartyDtos.PartiesResponse;
 import th.co.glr.hr.dealparty.DealPartyDtos.PartyResponse;
 import th.co.glr.hr.dealparty.DealPartyDtos.PatchPartyRequest;
 import th.co.glr.hr.dealparty.DealPartyDtos.ProjectOrdersDto;
+import th.co.glr.hr.dealparty.DealPartyDtos.UndoBidOutcomeRequest;
+import th.co.glr.hr.dealparty.DealPartyDtos.UndoBidOutcomeResponse;
 
 /** Deal parties and the bid outcome (V204). Sits under {@code /api/tickets} beside the deal's other routes. */
 @RestController
@@ -77,6 +79,15 @@ public class DealPartyController {
                                   HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
         return new BidOutcomeResponse(service.recordBidOutcome(id, request, user));
+    }
+
+    @PostMapping("/{id}/bid-outcome/undo")
+    UndoBidOutcomeResponse undoBidOutcome(@PathVariable long id,
+                                          @Valid @RequestBody(required = false) UndoBidOutcomeRequest request,
+                                          HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return new UndoBidOutcomeResponse(service.undoBidOutcome(id, request == null ? null : request.reason(),
+            request == null ? null : request.outcomeId(), user));
     }
 
     @GetMapping("/{id}/orders")

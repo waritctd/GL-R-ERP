@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import th.co.glr.hr.dealparty.DealPartyService;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.dealquotation.DealQuotationDtos.DealQuotationDto;
@@ -41,16 +42,19 @@ public class DocumentChainService {
     private final DepositNoticeRepository depositNotices;
     private final RemainingInvoiceRepository remainingInvoices;
     private final DealQuotationService quotations;
+    private final DealPartyService dealParties;
 
     public DocumentChainService(DocumentChainRepository chain, TicketRepository tickets,
                                 DepositNoticeService depositNoticeService, DepositNoticeRepository depositNotices,
-                                RemainingInvoiceRepository remainingInvoices, DealQuotationService quotations) {
+                                RemainingInvoiceRepository remainingInvoices, DealQuotationService quotations,
+                                DealPartyService dealParties) {
         this.chain = chain;
         this.tickets = tickets;
         this.depositNoticeService = depositNoticeService;
         this.depositNotices = depositNotices;
         this.remainingInvoices = remainingInvoices;
         this.quotations = quotations;
+        this.dealParties = dealParties;
     }
 
     /**
@@ -82,10 +86,13 @@ public class DocumentChainService {
             ? chain.findOrderConfirmedAt(ticketId).orElse(null) : null;
         boolean confirmable = TicketStatus.DRAFT.equals(s.status()) && DealLifecycle.ACTIVE.equals(s.lifecycle())
             && !promoted;
+        DealPartyService.BidUndo bidUndo = dealParties.bidUndoState(s, actor);
         DocumentChainDto.Order order = new DocumentChainDto.Order(confirmed, confirmable,
             confirmedRow == null ? null : confirmedRow.id(), confirmedRow == null ? null : confirmedRow.number(),
             confirmedAt, promoted && quotations.isOrderConfirmationUndoable(s),
-            promoted ? tickets.findPromotionEvent(ticketId).map(TicketRepository.PromotionEvent::eventId).orElse(null) : null);
+            promoted ? tickets.findPromotionEvent(ticketId).map(TicketRepository.PromotionEvent::eventId).orElse(null) : null,
+            bidUndo != null && bidUndo.refusal() == null, bidUndo == null ? null : bidUndo.refusal(),
+            bidUndo == null ? null : bidUndo.outcomeId(), bidUndo == null ? List.of() : bidUndo.childCodes());
 
         // ── deposit notice: the deal page's pick — the DRAFT, else the latest ISSUED ──
         DepositNoticeDto draftNotice = notices.stream().filter(d -> "DRAFT".equals(d.status())).findFirst().orElse(null);

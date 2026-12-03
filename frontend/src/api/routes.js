@@ -228,6 +228,7 @@ export const API_ROUTES = {
     parties: (id) => `/api/tickets/${id}/parties`,
     party: (id, partyId) => `/api/tickets/${id}/parties/${partyId}`,
     bidOutcome: (id) => `/api/tickets/${id}/bid-outcome`,
+    undoBidOutcome: (id) => `/api/tickets/${id}/bid-outcome/undo`,
     addOnOrders: (id) => `/api/tickets/${id}/add-on-orders`,
     orders: (id) => `/api/tickets/${id}/orders`,
     reusableApprovedItems: (id) => `/api/tickets/${id}/reusable-approved-items`,
