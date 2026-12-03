@@ -323,6 +323,21 @@ public class DealPartyRepository {
             """, ids(ticketId, null), (rs, n) -> rs.getLong("event_id")).stream().findFirst();
     }
 
+    /** A result recorded after {@code outcomeId} is already undone: a request naming no result is then a retry. */
+    public boolean hasUndoneOutcomeAfter(long ticketId, long outcomeId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM sales.bid_outcome WHERE ticket_id = :t AND undone_at IS NOT NULL AND outcome_id > :o)
+            """, ids(ticketId, outcomeId), Boolean.class));
+    }
+
+    /** An add-on order of this deal that is not cancelled. */
+    public boolean hasLiveAddOn(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM sales.ticket WHERE parent_ticket_id = :t AND child_kind = 'ADD_ON'
+                           AND lifecycle <> 'CANCELLED')
+            """, ids(ticketId, null), Boolean.class));
+    }
+
     /** Whether this result (any result of the deal when {@code outcomeId} is null) is already undone. */
     public boolean isOutcomeUndone(long ticketId, Long outcomeId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""

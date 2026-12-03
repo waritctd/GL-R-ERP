@@ -298,6 +298,10 @@ public class DealPartyService {
         if (latest == null && outcomeId == null && parties.isOutcomeUndone(ticketId, null)) {
             return summary;
         }
+        // Without an id, a second press must not walk on to the result before the one just undone.
+        if (latest != null && outcomeId == null && parties.hasUndoneOutcomeAfter(ticketId, latest)) {
+            return summary;
+        }
         if (latest == null) {
             throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่มีผลประมูลให้ยกเลิก");
         }
@@ -395,6 +399,7 @@ public class DealPartyService {
             TicketSummaryDto child = requireSummary(childId);
             String refusal = parties.findLatestOpenOutcome(childId).isPresent()
                 ? "มีผลประมูลของงานนี้เอง ยกเลิกผลนั้นก่อน"
+                : parties.hasLiveAddOn(childId) ? "เปิดออเดอร์เพิ่มแล้ว จึงยกเลิกผลประมูลไม่ได้"
                 : dealQuotations.bidUndoRefusal(child);
             if (refusal != null) {
                 return "งาน " + child.code() + ": " + refusal;

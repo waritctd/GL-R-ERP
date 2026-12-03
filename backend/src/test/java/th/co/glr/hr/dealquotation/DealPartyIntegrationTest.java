@@ -232,6 +232,11 @@ class DealPartyIntegrationTest extends AbstractDealDirectQuotationIntegrationTes
 
         assertThat(dealState(bid.deal())).isEqualTo(parent);
         assertThat(dealState(bid.child())).isEqualTo(child);
+
+        // An add-on order on the child blocks it too.
+        jdbc.update("DELETE FROM sales.deposit_notice WHERE ticket_id = :id", Map.of("id", bid.child()));
+        partyService.createAddOnOrder(bid.child(), salesActor);
+        assertThat(partyService.bidUndoState(summary(bid.deal()), salesActor).refusal()).contains("ออเดอร์เพิ่ม");
     }
 
     @Test
