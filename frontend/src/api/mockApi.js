@@ -18260,6 +18260,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         : mockRoundResolveQuotation(ticket.id, null);
       if (quotationId == null) fail('เลือกใบเสนอราคาของรอบนี้ก่อนส่ง', 409);
       const lines = mockRoundPickable(ticket, round).filter((c) => c.coveredQty > 0);
+      if (lines.some((c) => c.coveredQty > c.remainingQty)) fail('จำนวนเกินที่เหลือ กรุณาแก้จำนวนแล้วส่งอีกครั้ง', 409);
       if (lines.length === 0) fail('ทุกรายการมีรอบส่งครอบคลุมแล้ว', 409);
       const systemDocs = mockRoundSystemDocs(ticket.id, body?.systemDocs, quotationId);
       // A re-send replaces this round's earlier stored copies; each copy is a frozen file named by its document number.
@@ -19149,7 +19150,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!row.items.length) fail('ใบแจ้งหนี้ส่วนที่เหลือยังไม่มีรายการสินค้า', 409);
 
       const predecessor = mockRemainingInvoices.find((r) => r.ticketId === row.ticketId
-        && (r.customerQuotationId ?? null) === (row.customerQuotationId ?? null) && r.status === 'ISSUED');
+        && (r.customerQuotationId ?? null) === (row.customerQuotationId ?? null) && r.status === 'ISSUED'
+        && (r.deliveryRequestId ?? null) === (row.deliveryRequestId ?? null));
       let baseNumber;
       let version;
       if (predecessor) {
@@ -19166,7 +19168,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // catches the same-chain `predecessor` above (it is ISSUED and not `row` itself), so no
       // separate branch is needed for that case.
       for (const sibling of mockRemainingInvoices) {
-        if (sibling.id !== row.id && sibling.ticketId === row.ticketId && sibling.status === 'ISSUED') {
+        // another round's invoice stays; a plain one gives way to round billing
+        if (sibling.id !== row.id && sibling.ticketId === row.ticketId && sibling.status === 'ISSUED'
+          && (sibling.deliveryRequestId == null || sibling.deliveryRequestId === row.deliveryRequestId)) {
           sibling.status = 'SUPERSEDED';
           sibling.supersededById = row.id;
         }

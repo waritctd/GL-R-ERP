@@ -2157,7 +2157,8 @@ public class TicketService {
         if (roundId != null) {
             String status = tickets.findRoundStatus(ticketId, roundId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
-            if ("DRAFT".equals(status)) {
+            // a returned round is editable again: goods recorded on it could end up above its picks
+            if ("DRAFT".equals(status) || "RETURNED".equals(status)) {
                 throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้");
             }
             TicketRepository.InvoicedRound invoiced = !"INVOICED".equals(status) ? null

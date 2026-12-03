@@ -253,6 +253,7 @@ public class RemainingInvoiceService {
      * leaves an EDITED event on the deal; a SUPERSEDED one is refused (409). */
     @Transactional
     public RemainingInvoiceDocumentDto updateDraft(long id, RemainingInvoiceDraftRequest req, UserPrincipal actor) {
+        tickets.lockTicketForUpdate(requireStored(id).ticketId()); // round caps read the sibling invoices
         RemainingInvoiceDocumentDto existing = requireEditable(id);
         depositNoticeService.requireDepositNoticeIssueGate(existing.ticketId(), actor);
         depositNoticeService.requirePreparerInDeal(existing.ticketId(), req == null ? null : req.preparerId(), existing.preparerId());
@@ -385,6 +386,9 @@ public class RemainingInvoiceService {
         if (draft.deliveryRequestId() == null && stored.findByTicket(draft.ticketId()).stream()
                 .anyMatch(d -> "ISSUED".equals(d.status()) && d.deliveryRequestId() != null)) {
             throw new ApiException(HttpStatus.CONFLICT, ROUND_BILLED);
+        }
+        if (draft.deliveryRequestId() != null && stored.sentRoundNo(draft.ticketId(), draft.deliveryRequestId()).isEmpty()) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบส่งนี้ถูกส่งกลับ กรุณาส่งรอบอีกครั้งก่อนออกใบแจ้งหนี้");
         }
         requireTyped(draft, resolved, draft.typedTotal());
         DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved, draft.typedTotal());
