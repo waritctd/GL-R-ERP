@@ -161,6 +161,8 @@ public class NotificationRepository {
         Map.entry("DISCOUNT_APPROVED", "CEO อนุมัติส่วนลดแล้ว"),
         Map.entry("DISCOUNT_REJECTED", "CEO ปฏิเสธส่วนลด"),
         // Deposit, payment, and order confirmation.
+        Map.entry("PAYMENT_DUE_TODAY", "ครบกำหนดชำระวันนี้"),
+        Map.entry("PAYMENT_OVERDUE", "เกินกำหนดชำระ"),
         Map.entry("ORDER_CONFIRMED", "ลูกค้ายืนยันคำสั่งซื้อแล้ว"),
         Map.entry("DEPOSIT_NOTICE_DRAFTED_FROM_QUOTATION", "สร้างร่างใบแจ้งยอดเงินรับมัดจำแล้ว"),
         // DepositNoticeService.issue notifies the account role. TicketEventKind.DEPOSIT_NOTICE_ISSUED
