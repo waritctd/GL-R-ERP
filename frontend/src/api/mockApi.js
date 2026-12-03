@@ -5637,7 +5637,7 @@ const mockOpenBidOutcome = (ticket) => [...(ticket.bidOutcomes ?? [])].reverse()
 
 // DealPartyService#bidUndoRefusal: every deal the result touched must still be undoable.
 function mockBidUndoRefusal(ticket, outcome) {
-  const touched = [...(outcome.confirmedOrder ? [ticket] : []), ...outcome.splits.map((s) => findTicketRaw(s.childId))];
+  const touched = [ticket, ...outcome.splits.map((s) => findTicketRaw(s.childId))];
   for (const deal of touched) {
     const refusal = mockUndoRefusal(deal, { ignoreBidOrSplit: true });
     if (refusal) return `งาน ${deal.code}: ${refusal}`;
@@ -10244,7 +10244,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
   const currentKey = FINANCE_STAGE_TO_MILESTONE[s.salesStage] ?? null;
   const track = FINANCE_MONEY_TRACK.map((m) => ({
     ...m,
-    skipped: m.index === 2 && depositBypassesNotice(ticket),
+    skipped: m.index === 2 && m.key !== currentKey && depositBypassesNotice(ticket),
     current: m.key === currentKey,
   }));
   const quotations = buildTicketDetail(ticket).quotations ?? [];

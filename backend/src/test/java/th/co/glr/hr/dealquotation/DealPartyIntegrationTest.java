@@ -240,6 +240,27 @@ class DealPartyIntegrationTest extends AbstractDealDirectQuotationIntegrationTes
     }
 
     @Test
+    void undoBidOutcome_checksThePrimaryEvenWhenTheResultDidNotConfirmItsOrder() {
+        long deal = deal(salesActor);
+        long a = partyService.list(deal, salesActor).get(0).id();
+        long b = partyService.add(deal, new AddPartyRequest(contractor("บจก.ผู้รับเหมา บี").id(), "BUYER", null), salesActor).id();
+        approved(deal, draft().withRecipientType("BUYER"), salesActor);
+        approved(deal, draft().withPartyId(b), salesActor);
+        partyService.recordBidOutcome(deal, new BidOutcomeRequest(List.of(a), a, "KEEP_WAITING", null), salesActor);
+        // A later winner only splits off; then the primary's own order moves on.
+        long child = partyService.recordBidOutcome(deal, new BidOutcomeRequest(List.of(b), null, null, null), salesActor)
+            .childTicketIds().get(0);
+        jdbc.update("UPDATE sales.ticket SET sales_stage = 'DELIVERED' WHERE ticket_id = :id", Map.of("id", deal));
+        var parent = dealState(deal);
+        var split = dealState(child);
+
+        refusal(() -> partyService.undoBidOutcome(deal, null, null, salesActor), HttpStatus.CONFLICT);
+
+        assertThat(dealState(deal)).isEqualTo(parent);
+        assertThat(dealState(child)).isEqualTo(split);
+    }
+
+    @Test
     void undoBidOutcome_rebuildsAResultRecordedWithoutASnapshot() {
         Bid bid = recordedBid();
         jdbc.update("DELETE FROM sales.bid_outcome", Map.of());
