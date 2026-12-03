@@ -2204,20 +2204,13 @@ public class DealQuotationService {
         }
 
         Reverted reverted = revertConfirmation(locked, quotation, promotion);
-        int draftNotices = reverted.draftNotices();
         List<Integer> removedRounds = reverted.removedRounds();
-        boolean prePortal = reverted.prePortal();
-        BigDecimal prePortalDeposit = reverted.prePortalDeposit();
 
         String when = UNDO_NOTE_TIME.format(promotion.at());
         String note = "ยกเลิกการยืนยันคำสั่งซื้อจากใบเสนอราคา " + quotation.number()
             + " (ยืนยันโดย " + promotion.actorName() + " เมื่อ " + when + ")"
             + (reason == null || reason.isBlank() ? "" : " · เหตุผล: " + reason.trim())
-            + (draftNotices > 0 ? " · ลบใบแจ้งรับมัดจำฉบับร่างแล้ว" : "")
-            + (removedRounds.isEmpty() ? "" : " · ลบคำขอส่งของรอบที่ "
-                + removedRounds.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + " (ไฟล์ยังอยู่ในงาน)")
-            + (prePortal ? " · ยกเลิกการตั้งเป็นงานที่เดินมาก่อนใช้ระบบ"
-                + (prePortalDeposit.signum() > 0 ? " และลบมัดจำที่รับแล้ว ฿" + prePortalDeposit.toPlainString() : "") : "");
+            + deletedNote(reverted);
         tickets.addEventWithDocument(ticketId, actor.id(), actor.name(), TicketEventKind.ORDER_CONFIRMATION_UNDONE,
             TicketStatus.QUOTATION_ISSUED, TicketStatus.DRAFT, note, RelatedDocumentType.QUOTATION, quotationId);
         if (!removedRounds.isEmpty()) {
@@ -2233,6 +2226,14 @@ public class DealQuotationService {
     }
 
     private record Reverted(int draftNotices, List<Integer> removedRounds, boolean prePortal, BigDecimal prePortalDeposit) {}
+
+    private static String deletedNote(Reverted r) {
+        return (r.draftNotices() > 0 ? " · ลบใบแจ้งรับมัดจำฉบับร่างแล้ว" : "")
+            + (r.removedRounds().isEmpty() ? "" : " · ลบคำขอส่งของรอบที่ "
+                + r.removedRounds().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + " (ไฟล์ยังอยู่ในงาน)")
+            + (r.prePortal() ? " · ยกเลิกการตั้งเป็นงานที่เดินมาก่อนใช้ระบบ"
+                + (r.prePortalDeposit().signum() > 0 ? " และลบมัดจำที่รับแล้ว ฿" + r.prePortalDeposit().toPlainString() : "") : "");
+    }
 
     /** The writes that take a confirmation back, shared by the single undo and the bid-result undo. The caller holds
      * the deal's locks, has checked {@link #undoRefusal} and writes its own event. */
@@ -2292,11 +2293,13 @@ public class DealQuotationService {
     }
 
     /** Takes one deal's order confirmation back as part of a bid-result undo: no event of its own, no notification.
-     * The caller holds the locks and has checked {@link #bidUndoRefusal}. */
-    public void revertOrderForBidUndo(long ticketId) {
+     * The caller holds the locks and has checked {@link #bidUndoRefusal}. Returns what was deleted, for the caller's
+     * event note ("" when nothing). */
+    public String revertOrderForBidUndo(long ticketId) {
         TicketRepository.PromotionEvent promotion = tickets.findPromotionEvent(ticketId).orElseThrow();
         long quotationId = tickets.findOrderConfirmedQuotationId(ticketId).orElseThrow();
-        revertConfirmation(requireTicketSummary(ticketId), requireQuotation(quotationId), promotion);
+        TicketSummaryDto deal = requireTicketSummary(ticketId);
+        return deletedNote(revertConfirmation(deal, requireQuotation(quotationId), promotion));
     }
 
     private static final java.time.format.DateTimeFormatter UNDO_NOTE_TIME =

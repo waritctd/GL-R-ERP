@@ -313,14 +313,18 @@ public class DealPartyService {
         }
 
         List<String> cancelled = new ArrayList<>();
+        StringBuilder deleted = new StringBuilder();
         for (DealPartyRepository.OutcomeParty p : changed) {
             Long childId = p.childTicketId();
             if (childId == null) {
                 continue;
             }
-            dealQuotations.revertOrderForBidUndo(childId);
+            String childDeleted = dealQuotations.revertOrderForBidUndo(childId);
             parties.returnQuotations(childId, ticketId, p.partyId());
             String code = requireSummary(childId).code();
+            if (!childDeleted.isEmpty()) {
+                deleted.append(" · ").append(code).append(childDeleted);
+            }
             // cancel_reason is a closed list (chk_ticket_cancel_reason): OTHER, with the wording on the event.
             tickets.cancelDeal(childId, DealCancelReason.OTHER);
             if (tickets.transitionStatus(childId, TicketStatus.DRAFT, TicketStatus.CANCELLED) != 1) {
@@ -332,18 +336,23 @@ public class DealPartyService {
             cancelled.add(code);
         }
         if (confirmedOrder) {
-            dealQuotations.revertOrderForBidUndo(ticketId);
+            deleted.append(dealQuotations.revertOrderForBidUndo(ticketId));
         }
         changed.forEach(parties::restoreParty);
         // A result recorded before V257 has no remembered bill-to: it stays as it is.
-        if (confirmedOrder) {
-            parties.findBillToBefore(latest).ifPresent(before -> parties.restoreBillTo(ticketId, before));
-        }
+        parties.findBillToBefore(latest).ifPresent(before -> {
+            if (confirmedOrder) {
+                parties.restoreBillTo(ticketId, before);
+            } else if (before.headlinePartyId() != null && parties.currentBillTo(ticketId).headlinePartyId() == null) {
+                // A later winner leaves the bill-to alone, but the split took the headline off that party.
+                parties.setHeadline(ticketId, before.headlinePartyId());
+            }
+        });
         String trimmed = reason == null || reason.isBlank() ? null : reason.trim();
         parties.markOutcomeUndone(ticketId, latest, actor.id(), trimmed);
         tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.BID_OUTCOME_UNDONE, null, null,
             "ยกเลิกผลประมูล" + (cancelled.isEmpty() ? "" : " · ยกเลิกงาน " + String.join(", ", cancelled))
-                + (trimmed == null ? "" : " · เหตุผล: " + trimmed));
+                + (trimmed == null ? "" : " · เหตุผล: " + trimmed) + deleted);
         return requireSummary(ticketId);
     }
 
