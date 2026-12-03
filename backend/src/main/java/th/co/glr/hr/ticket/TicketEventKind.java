@@ -89,6 +89,9 @@ public final class TicketEventKind {
     // PRICING_REQUEST_REVISED (PricingRequestEventKind) are reused as types too.
     public static final String PAYMENT_RECEIVED = "PAYMENT_RECEIVED";
     public static final String PAYMENT_FULLY_PAID = "PAYMENT_FULLY_PAID";
+    /** Spec 0006 bell types: a payment slip waiting for account, and one account sent back. */
+    public static final String PAYMENT_SLIP_SENT = "PAYMENT_SLIP_SENT";
+    public static final String PAYMENT_SLIP_RETURNED = "PAYMENT_SLIP_RETURNED";
     public static final String DEAL_CLOSED = "DEAL_CLOSED";
     public static final String DEAL_OWNER_CHANGED = "DEAL_OWNER_CHANGED";
     public static final String CLOSE_CONFIRMATION_REVOKED = "CLOSE_CONFIRMATION_REVOKED";

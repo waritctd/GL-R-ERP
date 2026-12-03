@@ -1,5 +1,6 @@
 /* Hallmark · genre: modern-minimal · macrostructure: grouped worklist (a-fin-land) · tone: utilitarian · theme: project system (Sarabun + indigo, owner-locked) · redesign */
 /* Hallmark · pre-emit critique: groups mirror ImportOverview's pattern; the server's ค้างรับทั้งหมด lead figure and the subgrid table moved to ทั้งหมด, unchanged */
+import { MissingSlips, SlipQueue } from '../paymentSlips/PaymentSlips.jsx';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -361,6 +362,8 @@ export function AccountFinancePage({ user, showToast }) {
   return (
     <PageStack className="mobile:gap-4">
       {isMobile ? <PhoneHeader title="งานการเงิน" /> : <PageHeader title="งานการเงิน" subtitle="รับเงินมาจากไฟล์ Express · ที่เหลือคือสิ่งที่ต้องทำต่อ" />}
+      <SlipQueue user={user} />
+      <MissingSlips user={user} />
       {isMobile ? (
         <div className="-mt-[var(--deal-scroll-pad-y)] bg-surface">
           <Tabs

@@ -331,6 +331,7 @@ public class TicketRepository {
                AND t.status <> 'cancelled'
                AND t.sales_stage IN (:accountOrderStages))
               OR t.payment_status IN (:accountPendingStatuses)
+              OR EXISTS (SELECT 1 FROM sales.payment_slip ps WHERE ps.ticket_id = t.ticket_id AND ps.status = 'PENDING')
               OR (""" + paymentOverduePredicate("t.ticket_id") + "))\n";
     }
 
@@ -2110,6 +2111,9 @@ public class TicketRepository {
              WHERE suggested_receipt_id = :r
             """, Map.of("r", receiptId));
         reverseExpectedDeltas(ticketId, receiptId, deltasJson);
+        // Spec 0006: a slip linked to the voided receipt goes back to waiting.
+        jdbc.update("UPDATE sales.payment_slip SET status = 'PENDING', decided_by = NULL, decided_at = NULL, receipt_id = NULL"
+            + " WHERE receipt_id = :r AND status = 'CONFIRMED'", Map.of("r", receiptId));
         int n = jdbc.update("DELETE FROM sales.payment_receipt WHERE receipt_id = :r AND ticket_id = :t AND source = 'TAX_INVOICE'",
             Map.of("t", ticketId, "r", receiptId));
         if (n != 1) {

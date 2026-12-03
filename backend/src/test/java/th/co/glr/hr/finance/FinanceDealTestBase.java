@@ -81,7 +81,8 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
             new th.co.glr.hr.dealquotation.DealQuotationRepository(jdbc, new th.co.glr.hr.catalog.CatalogRepository(jdbc)));
         service = new FinanceDealService(tickets, new FinanceDealRepository(jdbc), depositNotices,
             remainingInvoices, attachments, ticketService, new th.co.glr.hr.audit.AuditService(
-                new th.co.glr.hr.audit.AuditLogRepository(jdbc), new ObjectMapper().findAndRegisterModules()));
+                new th.co.glr.hr.audit.AuditLogRepository(jdbc), new ObjectMapper().findAndRegisterModules()),
+            new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc));
         financeMvc = MockMvcBuilders.standaloneSetup(new FinanceDealController(service, new SessionContext()))
             .setControllerAdvice(new ApiExceptionHandler()).build();
 
@@ -179,6 +180,12 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
             VALUES (:t, :k, :a, 'THB', now(), :by, :ref)
             """, new MapSqlParameterSource().addValue("t", ticketId).addValue("k", kind).addValue("a", amount)
             .addValue("by", salesRepId).addValue("ref", "FIN-" + ticketId + "-" + kind));
+    }
+
+    /** A waiting payment slip (spec 0006): the money routes record only from one. */
+    long waitingSlip(long ticketId, String amount) {
+        return new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc).insert(ticketId,
+            attach(ticketId, "slip.pdf", "PAYMENT_SLIP"), new BigDecimal(amount), LocalDate.of(2026, 1, 5), null, salesRepId);
     }
 
     long attach(long ticketId, String fileName, String type) {

@@ -29,6 +29,7 @@ import { orderActions, pickPrimaryAction } from './financeDealActions.js';
 import { PhoneDealHero, PhoneMoneyBand, PhonePayments, PhoneSteps } from './FinanceDealPhone.jsx';
 import { paymentPrefill } from './paymentPrefill.js';
 import { paymentDueBasisText } from './paymentDueText.js';
+import { SlipPicker, TicketSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 
 const ACTION_LABEL = {
@@ -237,6 +238,8 @@ export function FinanceDealPage({ user }) {
   const [flowError, setFlowError] = useState('');
   // ยืนยันรับมัดจำ / แก้ยอดรับมัดจำ: what actually came in, prefilled with the notice's total or the confirmed amount
   const [receivedAmount, setReceivedAmount] = useState('');
+  // The waiting slip the money is recorded from (spec 0006).
+  const [slip, setSlip] = useState(null);
   // Review H1: the server refused a hand-typed receipt that may already be on the deal from an Express upload
   // (409 POSSIBLE_DUPLICATE). Holds { call, expressDocNo } until account answers.
   const [possibleDuplicate, setPossibleDuplicate] = useState(null);
@@ -270,6 +273,7 @@ export function FinanceDealPage({ user }) {
     queryClient.invalidateQueries({ queryKey: ['tickets'] });
     queryClient.invalidateQueries({ queryKey: queryKeys.dashboardSummary() });
     queryClient.invalidateQueries({ queryKey: queryKeys.notifications() });
+    queryClient.invalidateQueries({ queryKey: ['payment-slips'] });
     // ยืนยันรับมัดจำ / รับชำระ move the document chain (deposit received, the remaining invoice unlocking): the deal
     // page's เงิน tab and the quotation page's chain card read those keys.
     if (deal?.id != null) invalidateDealDocuments(queryClient, deal.id);
@@ -290,6 +294,11 @@ export function FinanceDealPage({ user }) {
         return;
       }
       setFlowError(err.message || 'ดำเนินการไม่สำเร็จ');
+      // The slip may have been withdrawn or used since the dialog opened: refetch and pick again.
+      if (err?.status === 409) {
+        setSlip(null);
+        queryClient.invalidateQueries({ queryKey: ['payment-slips'] });
+      }
     },
   });
   // RECORD_INVOICE: the existing POST /api/commissions/from-deal (account only), then the deal is re-read so
@@ -362,6 +371,7 @@ export function FinanceDealPage({ user }) {
     }
     if (a.action === 'DEPOSIT_PAID') setReceivedAmount(noticeTotal != null ? noticeTotal.toFixed(2) : '');
     if (a.action === 'EDIT_DEPOSIT_AMOUNT') setReceivedAmount(confirmedDeposit != null ? Number(confirmedDeposit.amount).toFixed(2) : '');
+    setSlip(null);
     setFlow({ action: a });
   }
 
@@ -394,6 +404,16 @@ export function FinanceDealPage({ user }) {
     actionMutation.mutate({ call });
   }
 
+  // Picking a slip fills ยอดที่รับจริง with what the slip says; account may still correct it.
+  const pickSlip = (next) => {
+    setSlip(next);
+    setFlowError('');
+    if (flow?.action?.action === 'DEPOSIT_PAID' && next) setReceivedAmount(Number(next.amount).toFixed(2));
+  };
+  const needsSlip = flow?.action?.action === 'DEPOSIT_PAID'
+    || (flow?.action?.action === 'FINAL_PAYMENT' && Number(deal.money.amountOutstanding) > 0);
+  const slipPicker = (amountDue) => <SlipPicker ticketId={deal.id} value={slip?.id ?? null} onChange={pickSlip} amountDue={amountDue} />;
+
   // ConfirmDialog-driven actions: every one is a financial write that cannot be undone, so each asks first (the
   // sanctioned exception to undo-over-confirm).
   function confirmConfig(a) {
@@ -406,9 +426,8 @@ export function FinanceDealPage({ user }) {
           call: (options) => {
             // Always sent when there is a notice, so a notice changed since this page loaded is refused, not
             // confirmed at a total nobody saw.
-            const body = noticeTotal != null ? { amount: received } : undefined;
-            if (body) return api.finance.confirmDepositPaid(deal.id, options ?? {}, body);
-            return options ? api.finance.confirmDepositPaid(deal.id, options) : api.finance.confirmDepositPaid(deal.id);
+            const body = { slipId: slip?.id, ...(noticeTotal != null ? { amount: received } : {}) };
+            return api.finance.confirmDepositPaid(deal.id, options ?? {}, body);
           },
           field: noticeTotal != null ? receivedField(`ยอดในใบแจ้ง ${money(noticeTotal)} แก้ได้ถ้าลูกค้าโอนไม่ตรงยอด`) : null,
         };
@@ -423,7 +442,7 @@ export function FinanceDealPage({ user }) {
         return {
           title: 'ยืนยันรับชำระส่วนที่เหลือ', confirmLabel: 'ยืนยันรับชำระส่วนที่เหลือ',
           text: `ยืนยันว่าได้รับเงินส่วนที่เหลือของงาน ${deal.code} ครบแล้ว? ยอดคงค้างปัจจุบัน ${money(deal.money.amountOutstanding)}`,
-          call: (options) => (options ? api.finance.confirmFinalPayment(deal.id, options) : api.finance.confirmFinalPayment(deal.id)),
+          call: (options) => api.finance.confirmFinalPayment(deal.id, options ?? {}, { slipId: slip?.id }),
         };
       case 'CONFIRM_CLOSE':
         return {
@@ -458,6 +477,7 @@ export function FinanceDealPage({ user }) {
           message={(
             <>
               <p className="m-0 text-text-secondary leading-normal">{confirm.text}</p>
+              {needsSlip ? <div className="mt-3">{slipPicker(activeAction.action === 'DEPOSIT_PAID' ? noticeTotal : deal.money.amountOutstanding)}</div> : null}
               {confirm.field ? <div className="mt-3">{confirm.field}</div> : null}
               {flowError ? (
                 <p role="alert" className="m-0 mt-3 flex items-start gap-2 text-sm font-bold text-danger">
@@ -467,7 +487,7 @@ export function FinanceDealPage({ user }) {
               ) : null}
             </>
           )}
-          confirmDisabled={Boolean(confirm.field) && !receivedValid}
+          confirmDisabled={(Boolean(confirm.field) && !receivedValid) || (needsSlip && !slip)}
           onConfirm={() => run(confirm.call)}
           onCancel={() => setFlow(null)}
         />
@@ -476,6 +496,7 @@ export function FinanceDealPage({ user }) {
       {activeAction?.action === 'RECORD_PAYMENT' ? (
         <RecordPaymentModal
           prefill={recordPaymentPrefill} expressUploadEnabled={expressUploadEnabled} busy={busy} error={flowError}
+          slip={slip} slipPicker={slipPicker(recordPaymentPrefill.amount)}
           onSubmit={(body) => run((options) => api.finance.recordPayment(deal.id, options ? { ...body, ...options } : body))}
           onClose={() => setFlow(null)}
         />
@@ -569,7 +590,8 @@ export function FinanceDealPage({ user }) {
       <DeliveryRoundsPanel ticketId={deal.id} dealless quiet />
     </>
   );
-  const extras = <>{switcher}{invoiceBlock}{rounds}</>;
+  const slipBlock = <TicketSlips ticketId={deal.id} ticketCode={deal.code} user={user} amountDue={deal.money.amountOutstanding} receipts={deal.money.payments} />;
+  const extras = <>{switcher}{invoiceBlock}{slipBlock}{rounds}</>;
 
   if (isMobile) {
     return (
@@ -584,6 +606,7 @@ export function FinanceDealPage({ user }) {
         <PhoneMoneyBand deal={deal} />
         <PhoneSteps deal={deal} waiting={Boolean(primary)} />
         <PhonePayments deal={deal} />
+        {slipBlock}
         {switcher}
         {rounds}
         <CommentsSection deal={deal} onPosted={applyDeal} canPost={['account', 'ceo'].includes(user?.role)} />

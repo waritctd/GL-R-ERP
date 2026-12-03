@@ -1286,6 +1286,13 @@ public class TicketService {
     @Transactional
     public TicketDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
                                         BigDecimal receivedAmount) {
+        return confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, receivedAmount, null);
+    }
+
+    /** {@code receivedAt}: when the money came in (the slip's date); null = now. */
+    @Transactional
+    public TicketDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
+                                        BigDecimal receivedAmount, Instant receivedAt) {
         // Account only — see DEPOSIT_CONFIRM_ROLES's own Javadoc for why this is not
         // ACCOUNT_ROLES (which would still let the CEO through).
         requireRole(actor, DEPOSIT_CONFIRM_ROLES);
@@ -1326,7 +1333,7 @@ public class TicketService {
             && nullToZero(tickets.sumPaid(ticketId)).add(amount).subtract(payableAmount(ticket))
                 .compareTo(DEPOSIT_RECEIVED_TOLERANCE) < 0;
         RecordPaymentRequest request = new RecordPaymentRequest(
-            "DEPOSIT", amount, null, note, notice != null ? notice.id() : null, null, surplusWithinTolerance);
+            "DEPOSIT", amount, receivedAt, note, notice != null ? notice.id() : null, null, surplusWithinTolerance);
         return recordPaymentInternal(ticketId, request, actor, confirmPossibleDuplicate);
     }
 
@@ -2381,6 +2388,12 @@ public class TicketService {
 
     @Transactional
     public TicketDto confirmFinalPayment(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate) {
+        return confirmFinalPayment(ticketId, actor, confirmPossibleDuplicate, null);
+    }
+
+    @Transactional
+    public TicketDto confirmFinalPayment(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
+                                         Instant receivedAt) {
         // Account only — see PAYMENT_RECORD_ROLES's own Javadoc. ACCOUNT_ROLES would let the CEO
         // through.
         requireRole(actor, PAYMENT_RECORD_ROLES);
@@ -2409,7 +2422,7 @@ public class TicketService {
             return requireTicket(ticketId);
         }
         RecordPaymentRequest request = new RecordPaymentRequest(
-            "BALANCE", outstanding, null, "ยืนยันชำระส่วนที่เหลือ", null, null, false);
+            "BALANCE", outstanding, receivedAt, "ยืนยันชำระส่วนที่เหลือ", null, null, false);
         return recordPaymentInternal(ticketId, request, actor, confirmPossibleDuplicate);
     }
 
