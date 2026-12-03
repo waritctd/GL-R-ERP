@@ -5077,7 +5077,8 @@ function warehouseAvailableFor(ticket) {
 // Mirrors TicketService.depositWaiverRequestable's fact: the order is confirmed, or a quotation has left draft.
 function mockWaiverQuotationOut(ticket) {
   return ticket.paymentStatus === 'CUSTOMER_CONFIRMED'
-    || mockDealQuotations.some((q) => q.ticketId === ticket.id && !['DRAFT', 'CANCELLED'].includes(q.docStatus));
+    || [...mockDealQuotations, ...mockCustomerQuotations].some((q) => q.ticketId === ticket.id
+      && !['DRAFT', 'CANCELLED', 'PENDING_APPROVAL', 'READY_TO_ISSUE'].includes(q.docStatus));
 }
 
 // Mirrors TicketService.depositSettled: paid (or later), or a no-deposit policy at CUSTOMER_CONFIRMED. Stock goods
@@ -9740,7 +9741,7 @@ function mockForkChildDeal(parent, party, user) {
     parentTicketId: parent.id, childKind: 'BID_SPLIT',
     customerId: party.customerId, customerName: customer?.name ?? null, contactId: party.contactId ?? null,
     title: customer?.name ?? parent.title,
-    status: 'draft', paymentStatus: null, fulfillmentStatus: null,
+    status: 'draft', paymentStatus: null, fulfillmentStatus: null, depositWaiver: null,
     lifecycle: 'ACTIVE', lostReason: null, lostAt: null,
     orderConfirmedQuotationId: null, closeConfirmedAt: null, closeConfirmedByName: null,
     createdAt: now.slice(0, 10), updatedAt: now.slice(0, 10), closedAt: null, stageUpdatedAt: now,
@@ -13037,7 +13038,7 @@ export const api = {
         id: nextId, code: `${root.code}-${n}`,
         parentTicketId: root.id, childKind: 'ADD_ON',
         keyedById: user.id, keyedByName: user.name,
-        status: 'draft', paymentStatus: null, fulfillmentStatus: null,
+        status: 'draft', paymentStatus: null, fulfillmentStatus: null, depositWaiver: null,
         lifecycle: 'ACTIVE', lostReason: null, lostAt: null,
         quotationOnly: true, orderConfirmedQuotationId: null, closeConfirmedAt: null, closeConfirmedByName: null,
         // The customer is already buying: the order starts where a buyer quotation is drafted (QUOTE_BUYER is on every

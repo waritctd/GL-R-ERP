@@ -3721,6 +3721,14 @@ public class TicketRepository {
                 .addValue("contactId", contactId));
     }
 
+    /** A quotation the customer can have: past drafting and approval. */
+    public boolean hasQuotationOut(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM sales.quotation WHERE ticket_id = :ticketId"
+                + " AND doc_status NOT IN ('DRAFT','CANCELLED','PENDING_APPROVAL','READY_TO_ISSUE'))",
+            Map.of("ticketId", ticketId), Boolean.class));
+    }
+
     /**
      * True once any quotation of the deal has left DRAFT (or been cancelled): from then on the
      * customer is printed on a document that has been, or is being, approved. Origin-agnostic, like

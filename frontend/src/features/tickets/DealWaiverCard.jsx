@@ -19,6 +19,7 @@ export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToas
   const names = new Set(availableActions.map((a) => a.action));
   const [dialog, setDialog] = useState(null);
   const [text, setText] = useState('');
+  const [targetId, setTargetId] = useState(null); // the request the open dialog is about
   const queryKey = ['tickets', 'deposit-waiver', Number(ticketId)];
   const { data } = useQuery({ queryKey, queryFn: () => api.tickets.getDepositWaiver(ticketId) });
   const request = data?.request;
@@ -27,7 +28,7 @@ export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToas
     mutationFn: (kind) => {
       if (kind === 'ask') return api.tickets.requestDepositWaiver(ticketId, { reason: text.trim() });
       if (kind === 'goods') return api.tickets.receiveGoodsWithoutOrder(ticketId, { reason: text.trim() });
-      return api.tickets.decideDepositWaiver(ticketId, { requestId: request.id, approve: kind === 'approve', note: text.trim() || null });
+      return api.tickets.decideDepositWaiver(ticketId, { requestId: targetId, approve: kind === 'approve', note: text.trim() || null });
     },
     onSuccess: (response) => {
       setDialog(null);
@@ -37,10 +38,11 @@ export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToas
     },
     onError: (error) => {
       showToast('error', error.message);
+      setDialog(null); // read it again before deciding again
       queryClient.invalidateQueries({ queryKey }); // show the request as it is now
     },
   });
-  const open = (kind) => { setText(''); setDialog(kind); };
+  const open = (kind) => { setText(''); setTargetId(request?.id ?? null); setDialog(kind); };
 
   const pending = request?.status === 'PENDING';
   const rejected = request?.status === 'REJECTED' && names.has('REQUEST_DEPOSIT_WAIVER');

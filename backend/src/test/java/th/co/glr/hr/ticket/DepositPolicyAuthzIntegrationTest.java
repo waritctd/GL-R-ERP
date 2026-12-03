@@ -140,6 +140,12 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
         // Nothing to receive while a deposit is still owed.
         assertConflict(() -> ticketService.receiveGoodsWithoutOrder(ticketId, "ของมาแล้ว", owner));
 
+        // A quotation still waiting for approval is not out yet.
+        long unconfirmed = createPricedDeal();
+        jdbc.update("INSERT INTO sales.quotation (ticket_id, number, doc_status, issued_by) VALUES (:id, 'QT-TEST-1', 'PENDING_APPROVAL', :by)",
+            Map.of("id", unconfirmed, "by", owner.employeeId()));
+        assertConflict(() -> ticketService.requestDepositWaiver(unconfirmed, "ลูกค้าต่อรอง", owner));
+
         ticketService.requestDepositWaiver(ticketId, "ลูกค้าต่อรอง", owner);
         assertConflict(() -> ticketService.requestDepositWaiver(ticketId, "ซ้ำ", owner));
         long stale = ticketService.getDepositWaiver(ticketId, owner).id();

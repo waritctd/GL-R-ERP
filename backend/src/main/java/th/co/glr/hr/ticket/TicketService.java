@@ -4326,7 +4326,7 @@ public class TicketService {
         return DepositPolicy.REQUIRED.equals(s.depositPolicy())
             && (s.paymentStatus() == null || PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus()))
             // The stage can be moved by hand, so it proves no quotation.
-            && (PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus()) || tickets.hasNonDraftQuotation(s.id()));
+            && (PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus()) || tickets.hasQuotationOut(s.id()));
     }
 
     private boolean goodsWithoutOrderAllowed(TicketSummaryDto s) {
