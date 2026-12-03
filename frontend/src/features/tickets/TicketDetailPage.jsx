@@ -76,6 +76,7 @@ import { nextStepFor } from './nextStep.js';
 import { DealPartiesPanel } from './DealPartiesPanel.jsx';
 import { AddOnOrderSheet } from './AddOnOrderSheet.jsx';
 import { BidOutcomeModal } from './BidOutcomeModal.jsx';
+import { DealWaiverCard } from './DealWaiverCard.jsx';
 import { canOpenAddOn } from './orderChain.js';
 import { OrderSwitcher, useProjectOrders } from './OrderSwitcher.jsx';
 import { RoundFilesSection } from './delivery/RoundFilesSection.jsx';
@@ -1968,6 +1969,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           it) but still mounted on every tab — it owns the stage / hold / dormant / lost / resume modals the header,
           the card and the quiet links open through its ref — and shows the slim "ถัดไป: …" strip with the full
           route behind ดูขั้นตอนทั้งหมด. Generation buttons reuse the exact handlers/permissions of the action row. */}
+      {!isPhone || activeTab === 'overview' ? (
+        <DealWaiverCard ticketId={ticketId} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
+      ) : null}
       {/* Collapsed (phone, not ภาพรวม) it draws nothing, only its dialogs: `contents`, so it takes no gap. */}
       <div className={isPhone && activeTab !== 'overview' ? 'contents' : 'min-w-0'}>
       <DealStagePanel
