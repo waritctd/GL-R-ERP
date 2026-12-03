@@ -325,7 +325,9 @@ public class TicketController {
 
     @GetMapping("/{id}/stage-correction")
     StageCorrectionResponse stageCorrection(@PathVariable long id, HttpSession session) {
-        return new StageCorrectionResponse(ticketService.getStageCorrection(id, sessions.requireUser(session)));
+        UserPrincipal user = sessions.requireUser(session);
+        return new StageCorrectionResponse(ticketService.getStageCorrection(id, user),
+            ticketService.getRevertibleStageCorrection(id, user));
     }
 
     @PostMapping("/{id}/stage-correction")
@@ -352,7 +354,7 @@ public class TicketController {
         return detail(user, ticketService.revertStageCorrection(id, request.requestId(), request.reason(), user));
     }
 
-    record StageCorrectionResponse(StageCorrectionDto request) {}
+    record StageCorrectionResponse(StageCorrectionDto request, StageCorrectionDto revertible) {}
 
     record StageCorrectionRequest(@jakarta.validation.constraints.NotBlank String kase,
                                   Long newOwnerId,

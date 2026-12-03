@@ -37,12 +37,10 @@ export function DealStageCorrectionCard({ ticketId, salesStage, ownerId, catalog
   const queryKey = ['tickets', 'stage-correction', Number(ticketId)];
   const canAsk = names.has('REQUEST_STAGE_CORRECTION');
   const canDecideAny = names.has('DECIDE_STAGE_CORRECTION') || names.has('REVERT_STAGE_CORRECTION');
-  const { data, isError, refetch } = useQuery({
-    queryKey,
-    queryFn: () => api.tickets.getStageCorrection(ticketId),
-    enabled: canAsk || canDecideAny,
-  });
+  // Always read: a requester whose request is pending has no correction action left.
+  const { data, isError, refetch } = useQuery({ queryKey, queryFn: () => api.tickets.getStageCorrection(ticketId) });
   const request = data?.request;
+  const revertible = data?.revertible;
   const owners = useQuery({
     queryKey: queryKeys.dealQuotationDisplayNameOptions(),
     queryFn: () => api.dealQuotations.displayNameOptions().then((r) => r.items ?? []),
@@ -64,16 +62,22 @@ export function DealStageCorrectionCard({ ticketId, salesStage, ownerId, catalog
       showToast('success', 'บันทึกแล้ว');
     },
     onError: (error) => {
+      // A refusal means what was read is stale: close and read again. Anything else keeps the draft for a retry.
+      if (![403, 409].includes(error.status)) return;
       showToast('error', error.message);
-      setDialog(null); // read it again before deciding again
+      setDialog(null);
       queryClient.invalidateQueries({ queryKey });
     },
   });
-  const open = (kind) => { setText(''); setKase(''); setNewOwnerId(''); setTargetId(request?.id ?? null); setDialog(kind); };
+  const open = (kind) => {
+    setText(''); setKase(''); setNewOwnerId(''); save.reset();
+    setTargetId((kind === 'revert' ? revertible : request)?.id ?? null);
+    setDialog(kind);
+  };
 
   const pending = request?.status === 'PENDING';
   const canDecide = pending && names.has('DECIDE_STAGE_CORRECTION');
-  const canRevert = request?.status === 'APPROVED' && names.has('REVERT_STAGE_CORRECTION');
+  const canRevert = Boolean(revertible) && names.has('REVERT_STAGE_CORRECTION');
   if (isError && !data && canDecideAny) {
     return (
       <section data-testid="deal-stage-correction-card" className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-4 py-3">
@@ -103,7 +107,7 @@ export function DealStageCorrectionCard({ ticketId, salesStage, ownerId, catalog
       {request?.status === 'REJECTED' && canAsk ? (
         <p className="m-0 text-sm text-text-secondary">คำขอปรับสถานะไม่ได้รับอนุมัติ{request.decisionNote ? `: ${request.decisionNote}` : ''}</p>
       ) : null}
-      {canRevert ? <p className="m-0 text-sm text-text-secondary">ปรับสถานะแล้ว: {summaryOf(request)}</p> : null}
+      {canRevert ? <p className="m-0 text-sm text-text-secondary">ปรับสถานะแล้ว: {summaryOf(revertible)}</p> : null}
       <div className="flex flex-wrap gap-2 [&>button]:min-h-[44px]">
         {canDecide ? <Button type="button" onClick={() => open('approve')}>อนุมัติปรับสถานะ</Button> : null}
         {canDecide ? <Button type="button" variant="danger" onClick={() => open('reject')}>ไม่อนุมัติ</Button> : null}
@@ -153,8 +157,9 @@ export function DealStageCorrectionCard({ ticketId, salesStage, ownerId, catalog
             ) : null}
             <div className="grid gap-1.5">
               <FieldLabel htmlFor="stage-correction-text" required={copy.required} optional={!copy.required}>{copy.field}</FieldLabel>
-              <textarea id="stage-correction-text" className="min-h-20" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
+              <textarea id="stage-correction-text" className="min-h-20" maxLength={2000} value={text} onChange={(e) => { setText(e.target.value); save.reset(); }} />
             </div>
+            {save.isError ? <p role="alert" className="m-0 text-sm text-danger">{save.error.message}</p> : null}
           </div>
         </Modal>
       ) : null}

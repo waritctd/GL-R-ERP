@@ -133,6 +133,11 @@ public class CommissionService {
             safeRequest.overpayment()
         );
         DealLinkage linkage = resolveDealLinkage(safeRequest);
+        // Same one-per-deal rule as #createFromDeal.
+        if (safeRequest.sourceTicketId() != null
+                && commissions.hasActiveCommissionForTicket(safeRequest.sourceTicketId())) {
+            throw new ApiException(HttpStatus.CONFLICT, "มีรายการค่าคอมมิชชั่นสำหรับงานนี้อยู่แล้ว");
+        }
         // Per-item stock-commission weighting: computed and FROZEN here, once, from this
         // ticket's items as they stand right now. Never recomputed after this EXCEPT by the sales
         // manager's #adjustItemWeights while SUBMITTED. See #computeItemDerivedWeight's own Javadoc.

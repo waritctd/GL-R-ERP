@@ -201,12 +201,14 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
         assertThat(column(ticketId, "fulfillment_status")).isNull();
         assertConflict(() -> ticketService.requestStageCorrection(ticketId, "E", null, "ย้อน", owner));
 
+        // A later rejected request does not hide the approved one from a move back.
+        ticketService.requestStageCorrection(ticketId, "D", eligibleRep(), "คีย์แทน", owner);
+        ticketService.decideStageCorrection(ticketId, ticketService.getStageCorrection(ticketId, owner).id(), false, "ไม่ใช่", ceoUser);
+        assertThat(ticketService.getRevertibleStageCorrection(ticketId, owner).id()).isEqualTo(requestId);
         assertForbidden(() -> ticketService.revertStageCorrection(ticketId, requestId, "ผิด", owner));
         ticketService.revertStageCorrection(ticketId, requestId, "ผิดงาน", ceoUser);
         assertThat(column(ticketId, "sales_stage")).isEqualTo(start);
 
-        jdbc.update("UPDATE hr.employee SET can_create_quotation = TRUE WHERE employee_id = :id",
-            Map.of("id", otherSalesRep.employeeId()));
         ticketService.requestStageCorrection(ticketId, "D", otherSalesRep.employeeId(), "คีย์แทน", owner);
         long moveId = ticketService.getStageCorrection(ticketId, owner).id();
         ticketService.decideStageCorrection(ticketId, moveId, true, null, ceoUser);
@@ -214,6 +216,12 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
         assertThat(column(ticketId, "sales_stage")).isEqualTo(start);
         ticketService.revertStageCorrection(ticketId, moveId, "ผิดคน", salesManagerUser);
         assertThat(column(ticketId, "created_by")).isEqualTo(String.valueOf(ownerId));
+    }
+
+    private long eligibleRep() {
+        jdbc.update("UPDATE hr.employee SET can_create_quotation = TRUE WHERE employee_id = :id",
+            Map.of("id", otherSalesRep.employeeId()));
+        return otherSalesRep.employeeId();
     }
 
     private static void assertForbidden(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {

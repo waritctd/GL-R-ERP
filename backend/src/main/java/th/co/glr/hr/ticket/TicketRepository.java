@@ -2504,6 +2504,15 @@ public class TicketRepository {
     }
 
     public Optional<StageCorrectionDto> latestStageCorrection(long ticketId) {
+        return stageCorrection(ticketId, "");
+    }
+
+    /** The one a move back undoes: a later rejected request does not hide it. */
+    public Optional<StageCorrectionDto> latestApprovedStageCorrection(long ticketId) {
+        return stageCorrection(ticketId, " AND c.status = 'APPROVED'");
+    }
+
+    private Optional<StageCorrectionDto> stageCorrection(long ticketId, String filter) {
         return jdbc.query("""
             SELECT c.*,
                    NULLIF(TRIM(COALESCE(r.first_name_th, '') || ' ' || COALESCE(r.last_name_th, '')), '') AS requested_name,
@@ -2513,10 +2522,10 @@ public class TicketRepository {
               LEFT JOIN hr.employee r ON r.employee_id = c.requested_by
               LEFT JOIN hr.employee d ON d.employee_id = c.decided_by
               LEFT JOIN hr.employee o ON o.employee_id = c.to_owner_id
-             WHERE c.ticket_id = :id
+             WHERE c.ticket_id = :id%s
              ORDER BY c.request_id DESC
              LIMIT 1
-            """, Map.of("id", ticketId), (rs, i) -> new StageCorrectionDto(rs.getLong("request_id"), rs.getString("status"),
+            """.formatted(filter), Map.of("id", ticketId), (rs, i) -> new StageCorrectionDto(rs.getLong("request_id"), rs.getString("status"),
                 rs.getString("kase"), rs.getString("from_stage"), rs.getString("to_stage"), rs.getLong("from_owner_id"),
                 rs.getObject("to_owner_id", Long.class), rs.getString("owner_name"), rs.getString("reason"),
                 rs.getLong("requested_by"), rs.getString("requested_name"), rs.getTimestamp("requested_at").toInstant(),

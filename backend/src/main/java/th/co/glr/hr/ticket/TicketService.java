@@ -4331,6 +4331,13 @@ public class TicketService {
         return tickets.latestStageCorrection(ticketId).orElse(null);
     }
 
+    /** The approved request that can still be moved back, if any. */
+    public StageCorrectionDto getRevertibleStageCorrection(long ticketId, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        TicketSummaryDto s = requireTicket(ticketId).summary();
+        return tickets.latestApprovedStageCorrection(ticketId).filter(c -> correctionStillHolds(c, s)).orElse(null);
+    }
+
     @Transactional
     public TicketDto requestStageCorrection(long ticketId, String kase, Long newOwnerId, String reason,
                                             UserPrincipal actor) {
@@ -4375,7 +4382,9 @@ public class TicketService {
         requireRole(actor, WAIVER_APPROVERS);
         TicketSummaryDto s = requireTicketLocked(ticketId).summary();
         requireActive(s);
-        StageCorrectionDto request = requireLatestCorrection(ticketId, requestId, "PENDING");
+        StageCorrectionDto request = tickets.latestStageCorrection(ticketId)
+            .filter(c -> "PENDING".equals(c.status()) && c.id() == requestId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด"));
         if (!approve) {
             requireReason(note);
         } else if (!request.fromStage().equals(s.salesStage()) || request.fromOwnerId() != s.createdById()) {
@@ -4411,7 +4420,9 @@ public class TicketService {
         TicketSummaryDto s = requireTicketLocked(ticketId).summary();
         requireActive(s);
         String why = requireReason(reason);
-        StageCorrectionDto request = requireLatestCorrection(ticketId, requestId, "APPROVED");
+        StageCorrectionDto request = tickets.latestApprovedStageCorrection(ticketId)
+            .filter(c -> c.id() == requestId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด"));
         if (!correctionStillHolds(request, s)) {
             throw new ApiException(HttpStatus.CONFLICT, "ย้อนกลับไม่ได้: งานเดินต่อไปแล้ว");
         }
@@ -4429,16 +4440,6 @@ public class TicketService {
 
     private static boolean correctionStillHolds(StageCorrectionDto c, TicketSummaryDto s) {
         return c.toOwnerId() != null ? c.toOwnerId() == s.createdById() : c.toStage().equals(s.salesStage());
-    }
-
-    private StageCorrectionDto requireLatestCorrection(long ticketId, long requestId, String status) {
-        StageCorrectionDto latest = tickets.latestStageCorrection(ticketId)
-            .filter(c -> status.equals(c.status()))
-            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด"));
-        if (latest.id() != requestId) {
-            throw new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด");
-        }
-        return latest;
     }
 
     /** The same writes and guards as a quotation's พนักงานขาย moving the owner. */
@@ -5011,7 +5012,7 @@ public class TicketService {
             if (approver && pending) {
                 actions.add(new TicketActionDto("DECIDE_STAGE_CORRECTION", "policy", "อนุมัติปรับสถานะ", List.of("approve")));
             }
-            if (approver && latest.filter(c -> "APPROVED".equals(c.status()) && correctionStillHolds(c, s)).isPresent()) {
+            if (approver && tickets.latestApprovedStageCorrection(s.id()).filter(c -> correctionStillHolds(c, s)).isPresent()) {
                 actions.add(new TicketActionDto("REVERT_STAGE_CORRECTION", "policy", "ย้อนการปรับสถานะ", List.of("reason")));
             }
         }
