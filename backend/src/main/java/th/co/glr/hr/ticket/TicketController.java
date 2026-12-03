@@ -302,6 +302,44 @@ public class TicketController {
         return detail(user, ticketService.waiveDeposit(id, request.policy(), request.reason(), user));
     }
 
+    @GetMapping("/{id}/deposit-waiver")
+    DepositWaiverResponse depositWaiver(@PathVariable long id, HttpSession session) {
+        return new DepositWaiverResponse(ticketService.getDepositWaiver(id, sessions.requireUser(session)));
+    }
+
+    @PostMapping("/{id}/deposit-waiver")
+    TicketDetailResponse requestDepositWaiver(@PathVariable long id,
+                                              @Valid @RequestBody DealReasonRequest request,
+                                              HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.requestDepositWaiver(id, request.reason(), user));
+    }
+
+    @PostMapping("/{id}/deposit-waiver/decision")
+    TicketDetailResponse decideDepositWaiver(@PathVariable long id,
+                                             @Valid @RequestBody DepositWaiverDecisionRequest request,
+                                             HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.decideDepositWaiver(id, request.requestId(), request.approve(), request.note(), user));
+    }
+
+    @PostMapping("/{id}/goods-without-order")
+    TicketDetailResponse goodsWithoutOrder(@PathVariable long id,
+                                           @Valid @RequestBody DealReasonRequest request,
+                                           HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.receiveGoodsWithoutOrder(id, request.reason(), user));
+    }
+
+    record DepositWaiverResponse(DepositWaiverDto request) {}
+
+    record DealReasonRequest(@jakarta.validation.constraints.NotBlank
+                             @jakarta.validation.constraints.Size(max = 2000) String reason) {}
+
+    record DepositWaiverDecisionRequest(@jakarta.validation.constraints.NotNull Long requestId,
+                                        @jakarta.validation.constraints.NotNull Boolean approve,
+                                        @jakarta.validation.constraints.Size(max = 2000) String note) {}
+
     // ── Deal tracking + activity (V83, Slice B1 "kill the weekly report") ───────────────────
 
     @PostMapping("/{id}/activities")

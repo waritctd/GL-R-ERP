@@ -2356,7 +2356,11 @@ public class DealQuotationService {
         boolean autoRoutedFromStock = DealStage.DELIVERY_SCHEDULING.equals(s.salesStage())
             && FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()) && routedByTheConfirmationItself(s.id());
         // A pre-portal deal's confirm keeps the stage the deal was at (it never moved it), so there is no stage to refuse on.
-        if (!prePortal && !DealStage.ORDER_RECEIVED.equals(s.salesStage()) && !autoRoutedFromStock) {
+        // An approved no-deposit request also moves a confirmed order to รอส่ง with nothing procured yet (spec 0008).
+        boolean movedByWaiver = DealStage.DELIVERY_SCHEDULING.equals(s.salesStage())
+            && (s.fulfillmentStatus() == null || FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()))
+            && tickets.latestDepositWaiver(s.id()).filter(w -> "APPROVED".equals(w.status())).isPresent();
+        if (!prePortal && !DealStage.ORDER_RECEIVED.equals(s.salesStage()) && !autoRoutedFromStock && !movedByWaiver) {
             return "งานเดินหน้าไปขั้น " + s.salesStage() + " แล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
         }
         if (s.fulfillmentStatus() != null && !FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus())) {

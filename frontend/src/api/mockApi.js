@@ -5076,6 +5076,13 @@ function warehouseAvailableFor(ticket) {
     || (ticket.prePortal === true && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status === 'ISSUED'));
 }
 
+// Mirrors TicketService.depositWaiverRequestable's fact: the order is confirmed, or a quotation has left draft.
+function mockWaiverQuotationOut(ticket) {
+  return ticket.paymentStatus === 'CUSTOMER_CONFIRMED'
+    || [...mockDealQuotations, ...mockCustomerQuotations].some((q) => q.ticketId === ticket.id
+      && !['DRAFT', 'CANCELLED', 'PENDING_APPROVAL', 'READY_TO_ISSUE'].includes(q.docStatus));
+}
+
 // Mirrors TicketService.depositSettled: paid (or later), or a no-deposit policy at CUSTOMER_CONFIRMED. Stock goods
 // are delivered only after this (a deposit NOTICE alone is not money).
 function depositSettled(ticket) {
@@ -5610,7 +5617,9 @@ function mockUndoRefusal(ticket, { ignoreBidOrSplit = false } = {}) {
   // deposit waiver after the confirmation routes it too, and that is a person's move.
   const autoRouted = ticket.salesStage === 'DELIVERY_SCHEDULING' && ticket.fulfillmentStatus === 'FROM_STOCK'
     && !mockPersonPolicyChangeAfter(ticket, promotionId);
-  if (!ticket.prePortal && ticket.salesStage !== 'ORDER_RECEIVED' && !autoRouted) {
+  const movedByWaiver = ticket.salesStage === 'DELIVERY_SCHEDULING' && ticket.depositWaiver?.status === 'APPROVED'
+    && (ticket.fulfillmentStatus == null || ticket.fulfillmentStatus === 'FROM_STOCK');
+  if (!ticket.prePortal && ticket.salesStage !== 'ORDER_RECEIVED' && !autoRouted && !movedByWaiver) {
     return 'งานเดินหน้าไปขั้นถัดไปแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้';
   }
   if (ticket.fulfillmentStatus != null && ticket.fulfillmentStatus !== 'FROM_STOCK') {
@@ -8537,6 +8546,7 @@ function applyMockOrderConfirmation(ticket, row, user, fromStatus = ticket.statu
   autoAdvanceStage(ticket, 'ORDER_RECEIVED', user);
   // confirmCustomer's own no-deposit branch routes an all-stock deal; a deposit deal routes when the deposit lands.
   if (depositBypassesNotice(ticket)) routeAllStockDealToDelivery(ticket, user);
+  if (ticket.depositWaiver?.status === 'APPROVED') autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', user);
 }
 
 /**
@@ -9733,7 +9743,7 @@ function mockForkChildDeal(parent, party, user) {
     parentTicketId: parent.id, childKind: 'BID_SPLIT',
     customerId: party.customerId, customerName: customer?.name ?? null, contactId: party.contactId ?? null,
     title: customer?.name ?? parent.title,
-    status: 'draft', paymentStatus: null, fulfillmentStatus: null,
+    status: 'draft', paymentStatus: null, fulfillmentStatus: null, depositWaiver: null, noOrderReceipt: false,
     lifecycle: 'ACTIVE', lostReason: null, lostAt: null,
     orderConfirmedQuotationId: null, closeConfirmedAt: null, closeConfirmedByName: null,
     createdAt: now.slice(0, 10), updatedAt: now.slice(0, 10), closedAt: null, stageUpdatedAt: now,
@@ -10121,6 +10131,19 @@ function buildTicketActions(user, ticket) {
     const depositWaivableNow = ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED';
     if ((owner || user.role === 'sales_manager') && depositWaivableNow) {
       add('WAIVE_DEPOSIT', 'policy', 'นโยบายมัดจำ', { requiredFields: ['policy', 'reason'] });
+    }
+    const waiverPending = ticket.depositWaiver?.status === 'PENDING';
+    if ((owner || user.role === 'sales_manager') && depositWaivableNow && ticket.depositPolicy === 'REQUIRED'
+      && !waiverPending && mockWaiverQuotationOut(ticket)) {
+      add('REQUEST_DEPOSIT_WAIVER', 'policy', 'ขอไม่เก็บมัดจำ', { requiredFields: ['reason'] });
+    }
+    if (['sales_manager', 'ceo'].includes(user.role) && waiverPending) {
+      add('DECIDE_DEPOSIT_WAIVER', 'policy', 'อนุมัติไม่เก็บมัดจำ', { requiredFields: ['approve'] });
+    }
+    if (dealOwner && depositSettled(ticket) && !ticket.fulfillmentStatus
+      && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')
+      && ['ORDER_RECEIVED', 'DEPOSIT_RECEIVED', 'PROCUREMENT', 'DELIVERY_SCHEDULING'].includes(ticket.salesStage)) {
+      add('GOODS_WITHOUT_ORDER', 'operational', 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ', { requiredFields: ['reason'] });
     }
   } else if (['ON_HOLD', 'DORMANT'].includes(ticket.lifecycle) && dealOwner) {
     add('RESUME', 'lifecycle', 'ดำเนินการต่อ');
@@ -12698,6 +12721,54 @@ export const api = {
       return delay({ ticket: buildTicketDetail(ticket) });
     },
 
+    // ── No deposit by approval + goods without an order (mock mirrors shapes only; the Java service decides) ──
+    async getDepositWaiver(id) {
+      return delay({ request: findTicketRaw(Number(id)).depositWaiver ?? null });
+    },
+    async requestDepositWaiver(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireDepositPolicyOwner(ticket);
+      if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      if (ticket.depositWaiver?.status === 'PENDING') fail('มีคำขอที่รออนุมัติอยู่แล้ว', 409);
+      ticket.depositWaiver = { id: Date.now(), status: 'PENDING', reason: payload.reason.trim(), requestedBy: user.employeeId ?? user.id, requestedByName: user.name, requestedAt: new Date().toISOString(), decidedByName: null, decidedAt: null, decisionNote: null };
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async decideDepositWaiver(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireSession();
+      if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (ticket.depositWaiver?.status !== 'PENDING') fail('ไม่มีคำขอที่รออนุมัติ', 409);
+      if (ticket.depositWaiver.id !== payload.requestId) fail('คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุดก่อนตัดสิน', 409);
+      if (payload.approve && ticket.paymentStatus != null && ticket.paymentStatus !== 'CUSTOMER_CONFIRMED') {
+        fail('อนุมัติไม่ได้: มีการออกใบแจ้งรับมัดจำแล้ว — การแก้ไขต้องออกเป็นใบลดหนี้', 409);
+      }
+      if (payload.approve && !mockWaiverQuotationOut(ticket)) fail('อนุมัติไม่ได้: งานนี้ไม่มีใบเสนอราคาที่ออกแล้ว', 409);
+      Object.assign(ticket.depositWaiver, { status: payload.approve ? 'APPROVED' : 'REJECTED', decidedByName: user.name, decidedAt: new Date().toISOString(), decisionNote: payload.note || null });
+      if (payload.approve) {
+        ticket.depositPolicy = 'WAIVED';
+        if (ticket.paymentStatus === 'CUSTOMER_CONFIRMED') autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', user);
+      }
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async receiveGoodsWithoutOrder(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      if (mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')) fail('ข้ามไปรอส่งไม่ได้: งานนี้มีคำขอซื้อ (นำเข้า) แล้ว', 409);
+      if (ticket.fulfillmentStatus || !depositSettled(ticket)
+        || !['ORDER_RECEIVED', 'DEPOSIT_RECEIVED', 'PROCUREMENT', 'DELIVERY_SCHEDULING'].includes(ticket.salesStage)) {
+        fail('ข้ามไปรอส่งไม่ได้: ต้องรับมัดจำแล้ว (หรือได้ยกเว้น) และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้', 409);
+      }
+      ticket.noOrderReceipt = true;
+      ticket.fulfillmentStatus = 'GOODS_RECEIVED';
+      pushEvent(ticket, requireSession(), 'GOODS_RECEIVED', ticket.status, ticket.status, payload.reason.trim());
+      if (ticket.paymentStatus === 'DEPOSIT_PAID') ticket.paymentStatus = 'AWAITING_FINAL_PAYMENT';
+      autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', requireSession());
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+
     // ── Deal tracking + activity ──
     // Mirrors TicketController's addActivity/activities/updateTracking and TicketService's
     // requireDealOwnership gate (reuses mockCanDealOwnership — the same check backing
@@ -12980,7 +13051,7 @@ export const api = {
         id: nextId, code: `${root.code}-${n}`,
         parentTicketId: root.id, childKind: 'ADD_ON',
         keyedById: user.id, keyedByName: user.name,
-        status: 'draft', paymentStatus: null, fulfillmentStatus: null,
+        status: 'draft', paymentStatus: null, fulfillmentStatus: null, depositWaiver: null, noOrderReceipt: false,
         lifecycle: 'ACTIVE', lostReason: null, lostAt: null,
         quotationOnly: true, orderConfirmedQuotationId: null, closeConfirmedAt: null, closeConfirmedByName: null,
         // The customer is already buying: the order starts where a buyer quotation is drafted (QUOTE_BUYER is on every
@@ -16528,6 +16599,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ linked: true });
     },
     async createDrafts(ticketId, request) {
+      if (findTicketRaw(Number(ticketId)).noOrderReceipt) fail('งานนี้บันทึกว่าสินค้าถึงแล้วโดยไม่ต้องสั่งซื้อ จึงออกใบขอซื้อไม่ได้', 409);
       const ticket = findTicketRaw(Number(ticketId));
       const user = requireOwningRepOrCeo(ticket);
       requireActive(ticket);
@@ -16690,6 +16762,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ importRequest: mockImportRequestDto(row) });
     },
     async issue(id, request) {
+      const draftTicketId = mockImportRequests.find((r) => r.id === Number(id))?.ticketId;
+      if (draftTicketId != null && findTicketRaw(draftTicketId).noOrderReceipt) fail('งานนี้บันทึกว่าสินค้าถึงแล้วโดยไม่ต้องสั่งซื้อ จึงออกใบขอซื้อไม่ได้', 409);
       const row = findStoredImportRequestRaw(id);
       const ticket = findTicketRaw(row.ticketId);
       const user = requireOwningRepOrCeo(ticket);
@@ -21797,6 +21871,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         autoAdvanceStage(ticket, 'ORDER_RECEIVED', user);
         // No deposit to wait for (0% quotation / waived): an all-stock deal goes straight to delivery.
         if (depositBypassesNotice(ticket)) routeAllStockDealToDelivery(ticket, user);
+        if (ticket.depositWaiver?.status === 'APPROVED') autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', user);
       }
 
       pushPricingRequestEvent(pr, user, 'ORDER_CONFIRMED', pr.status, pr.status, 'ยืนยันคำสั่งซื้อแล้ว');
