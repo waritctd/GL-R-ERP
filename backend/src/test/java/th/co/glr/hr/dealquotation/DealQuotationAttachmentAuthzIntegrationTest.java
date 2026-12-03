@@ -21,6 +21,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
+import th.co.glr.hr.attachment.FileStorageService.StoredContent;
 import th.co.glr.hr.attachment.FileAttachmentBlobRepository;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
@@ -272,7 +273,7 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
      * {@link #aSubmittedQuotation_keepsItsFiles_throughApprovalSupersessionAndCancellation}.
      */
     @Test
-    void uploadIsOpenOnlyInDraftAndPendingApproval_andDeleteOnlyInDraft_overEveryStatusTheColumnAdmits() {
+    void uploadIsOpenOnlyInDraftAndPendingApproval_asIsDelete_overEveryStatusTheColumnAdmits() {
         DealQuotationDto quotation = draftOwnedBy(salesActor);
         long file = seed(quotation.id(), FILE, VENDOR_QUOTE, salesActor);
         long rows = fileRows();
@@ -282,7 +283,7 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
         for (String status : statuses) {
             forceStatus(quotation.id(), status);
             boolean uploadOpen = QuotationStatus.DRAFT.equals(status) || QuotationStatus.PENDING_APPROVAL.equals(status);
-            boolean deleteOpen = QuotationStatus.DRAFT.equals(status);
+            boolean deleteOpen = uploadOpen; // a wrong file goes until the document is final (#91)
             // The owner, and the sales manager who may edit any deal.
             for (UserPrincipal editor : List.of(salesActor, salesManagerActor)) {
                 if (!uploadOpen) {
@@ -298,6 +299,21 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
         assertThat(fileRows()).as("nothing stored, nothing removed").isEqualTo(rows);
         assertThat(storedBytes(file)).isEqualTo(VENDOR_QUOTE);
 
+        // Approved between the upload's status check and its write: the locked recheck refuses it.
+        forceStatus(quotation.id(), QuotationStatus.DRAFT);
+        DealQuotationAttachmentRepository approvedMeanwhile = new DealQuotationAttachmentRepository(
+                jdbc, new FileAttachmentBlobRepository(jdbc)) {
+            @Override
+            public int countOwn(long quotationId) {
+                forceStatus(quotationId, QuotationStatus.APPROVED);
+                return super.countOwn(quotationId);
+            }
+        };
+        refused("uploading after a mid-upload approval", CONFLICT,
+            () -> new DealQuotationAttachmentService(quotationService, approvedMeanwhile, fileStorage)
+                .upload(quotation.id(), pdf("late.pdf"), salesActor));
+        assertThat(fileRows()).isEqualTo(rows);
+
         // Control: back in DRAFT, the same two editors do both.
         forceStatus(quotation.id(), QuotationStatus.DRAFT);
         assertThat(attachmentService.upload(quotation.id(), pdf("in-time.pdf"), salesManagerActor)).isNotNull();
@@ -311,14 +327,16 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
         DealQuotationDto first = quotationService.create(ticket, draft(), salesActor);
         long file = seed(first.id(), FILE, VENDOR_QUOTE, salesActor);
 
-        // PENDING_APPROVAL: nothing is taken away from what the approver is looking at.
+        // PENDING_APPROVAL: not final, so a wrong file can still be taken out (feedback #91).
+        long wrong = seed(first.id(), "wrong.pdf", VENDOR_QUOTE, salesActor);
         quotationService.submit(first.id(), salesActor);
-        refused("the owner deleting while PENDING_APPROVAL", CONFLICT, () -> attachmentService.delete(file, salesActor));
-        refused("the sales manager deleting while PENDING_APPROVAL", CONFLICT,
-            () -> attachmentService.delete(file, salesManagerActor));
+        attachmentService.delete(wrong, salesActor);
+        assertThat(rowExists(wrong)).isFalse();
 
-        // APPROVED.
-        quotationService.approve(first.id(), new ApproveRequest(null), salesManagerActor);
+        // APPROVED. Not by someone whose screen still listed the removed file.
+        refused("approving over a changed file list", CONFLICT, () -> quotationService.approve(first.id(),
+            new ApproveRequest(null, java.util.List.of(file, wrong)), salesManagerActor));
+        quotationService.approve(first.id(), new ApproveRequest(null, java.util.List.of(file)), salesManagerActor);
         refused("uploading to an APPROVED quotation", CONFLICT,
             () -> attachmentService.upload(first.id(), pdf("late.pdf"), salesActor));
         refused("deleting from an APPROVED quotation", CONFLICT, () -> attachmentService.delete(file, salesActor));
@@ -480,7 +498,7 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
         DealQuotationAttachmentRepository stopsBeforeDeleting = new DealQuotationAttachmentRepository(
                 jdbc, new FileAttachmentBlobRepository(jdbc)) {
             @Override
-            public int deleteFromDraft(long attachmentId) {
+            public int deleteBeforeFinal(long attachmentId) {
                 atItsStatement.countDown();
                 try {
                     goOn.await(20, TimeUnit.SECONDS);
@@ -488,7 +506,7 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException(e);
                 }
-                return super.deleteFromDraft(attachmentId);
+                return super.deleteBeforeFinal(attachmentId);
             }
         };
         DealQuotationAttachmentService deleting = transactional(
@@ -514,6 +532,52 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
             assertThat(rowExists(file)).isFalse();
             assertThat(attachmentService.list(revision.id(), ceoActor))
                 .as("the revision never listed the file").isEmpty();
+        } finally {
+            goOn.countDown();
+            twoConnections.shutdownNow();
+        }
+    }
+
+    @Test
+    void anApprovalWaitsForAnUploadInFlight_andThenRefusesTheFileTheApproverNeverSaw() throws Exception {
+        DealQuotationDto quotation = draftOwnedBy(salesActor);
+        quotationService.submit(quotation.id(), salesActor);
+
+        // The upload, stopped after its lock and just before it stores the row.
+        CountDownLatch holdingTheLock = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        DealQuotationAttachmentRepository stopsBeforeSaving = new DealQuotationAttachmentRepository(
+                jdbc, new FileAttachmentBlobRepository(jdbc)) {
+            @Override
+            public long save(long quotationId, StoredContent stored, long uploadedBy) {
+                holdingTheLock.countDown();
+                try {
+                    goOn.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return super.save(quotationId, stored, uploadedBy);
+            }
+        };
+        DealQuotationAttachmentService uploading = transactional(
+            new DealQuotationAttachmentService(quotationService, stopsBeforeSaving, fileStorage));
+        DealQuotationService approving = transactional(quotationService);
+
+        ExecutorService twoConnections = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> upload = twoConnections.submit(
+                () -> uploading.upload(quotation.id(), pdf("unseen.pdf"), salesActor));
+            assertThat(holdingTheLock.await(10, TimeUnit.SECONDS)).as("the upload holds its lock").isTrue();
+
+            Future<Throwable> approve = twoConnections.submit(() -> catchThrowable(() -> approving.approve(
+                quotation.id(), new ApproveRequest(null, java.util.List.of()), salesManagerActor)));
+            assertThat(isOverWithin(approve, 1_500)).as("the approval did not wait for the upload").isFalse();
+            goOn.countDown();
+
+            upload.get(15, TimeUnit.SECONDS);
+            assertThat(approve.get(15, TimeUnit.SECONDS)).isInstanceOf(ApiException.class);
+            assertThat(statusOf(quotation.id())).isEqualTo(QuotationStatus.PENDING_APPROVAL);
         } finally {
             goOn.countDown();
             twoConnections.shutdownNow();

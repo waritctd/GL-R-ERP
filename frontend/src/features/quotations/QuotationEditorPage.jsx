@@ -1931,6 +1931,21 @@ export function QuotationEditorPage({ user, showToast }) {
   }
 
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
+  // The files on screen when the dialog opened: one removed or added since refuses the approval (#91).
+  const [reviewedFiles, setReviewedFiles] = useState([]);
+  // No approval of a file list that never loaded: the dialog waits for it, and a failed load refuses.
+  const openApproveConfirm = async () => {
+    try {
+      const files = await queryClient.ensureQueryData({
+        queryKey: queryKeys.dealQuotationAttachments(quotation.id),
+        queryFn: () => api.dealQuotations.listAttachments(quotation.id).then((response) => response?.items ?? []),
+      });
+      setReviewedFiles(files);
+      setApproveConfirmOpen(true);
+    } catch {
+      showToast('error', 'โหลดเอกสารแนบไม่สำเร็จ กรุณากดอนุมัติอีกครั้ง');
+    }
+  };
   // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
   const closeApproveConfirm = () => setApproveConfirmOpen(false);
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -1948,7 +1963,7 @@ export function QuotationEditorPage({ user, showToast }) {
   // "ยกเลิกผลประมูล": the result the dialog was opened over (its id and the split deals it cancels), else null.
   const [bidUndo, setBidUndo] = useState(null);
   const approveMutation = useMutation({
-    mutationFn: (payload) => api.dealQuotations.approve(id, payload || {}),
+    mutationFn: (payload) => api.dealQuotations.approve(id, { ...payload, attachmentIds: reviewedFiles.filter((f) => !f.inherited).map((f) => f.id) }),
     onSuccess: (res) => {
       queryClient.setQueryData(queryKeys.dealQuotationDetail(id), res.quotation);
       queryClient.invalidateQueries({ queryKey: ['dealQuotations'] });
@@ -1962,7 +1977,11 @@ export function QuotationEditorPage({ user, showToast }) {
     // refetch so the page shows the real status, and toast the backend's Thai message (it names
     // the actual status).
     onError: (error) => {
-      if (error.status === 409) quotationQuery.refetch();
+      if (error.status === 409) {
+        setApproveConfirmOpen(false); // look again before approving again
+        quotationQuery.refetch();
+        queryClient.invalidateQueries({ queryKey: queryKeys.dealQuotationAttachments(quotation?.id) });
+      }
       showToast('error', error.message || 'อนุมัติไม่สำเร็จ');
     },
   });
@@ -2554,7 +2573,7 @@ export function QuotationEditorPage({ user, showToast }) {
         <>
           <Button variant="danger" onClick={() => setRejectOpen(true)}>ไม่อนุมัติ</Button>
           {canApproveDealQuotationNow(user, quotation) ? (
-            <Button variant="success" onClick={() => setApproveConfirmOpen(true)}>อนุมัติ</Button>
+            <Button variant="success" onClick={openApproveConfirm}>อนุมัติ</Button>
           ) : null}
         </>
       ) : null}
@@ -4040,6 +4059,10 @@ export function QuotationEditorPage({ user, showToast }) {
         >
           <p>
             อนุมัติใบเสนอราคา {quotation?.number} ยอดรวมทั้งสิ้น {formatQuotationMoney(quotation?.grandTotal, quotation?.currency)} ต้องการดำเนินการต่อหรือไม่
+          </p>
+          {/* Named here because the list may have finished loading only after the click. */}
+          <p className="mt-2 mb-0 break-words text-xs text-text-muted" data-testid="approve-files">
+            {reviewedFiles.length ? `เอกสารแนบ: ${reviewedFiles.map((f) => f.fileName).join(', ')}` : 'ไม่มีเอกสารแนบ'}
           </p>
           {/* "Sales may change the price but the CEO must approve": every changed line, the header
               mode change and the removed-item count are surfaced HERE at approval rather than left

@@ -22944,6 +22944,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = hasRole('sales_manager', 'ceo');
       const row = mockDealQuotations.find((q) => q.id === Number(id));
       if (!row) fail('ไม่พบใบเสนอราคานี้', 404);
+      if (payload.attachmentIds) {
+        const own = mockDealQuotationAttachments.filter((a) => a.quotationId === row.id).map((a) => a.id);
+        if (own.length !== payload.attachmentIds.length || own.some((x) => !payload.attachmentIds.includes(x))) {
+          fail('เอกสารแนบเปลี่ยนไปแล้ว กรุณาตรวจเอกสารแนบอีกครั้งก่อนอนุมัติ', 409);
+        }
+      }
       // A PRICING_REQUEST-origin quotation still branches out: ONE approval issues it, but only the
       // ceo may act once the quotation no longer matches the CEO's decision. Mirrors
       // DealQuotationService#approve's own origin branch. AUTHZ NOTE: this mock's role/gate logic
@@ -23366,7 +23372,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (hasOpenDealQuotationRevision(row.id)) {
         fail('ลบเอกสารแนบไม่ได้ เนื่องจากมีฉบับแก้ไขของใบเสนอราคานี้ที่ใช้เอกสารนี้อยู่', 409);
       }
-      if (row.docStatus !== 'DRAFT') fail('ใบเสนอราคาไม่ได้อยู่ในสถานะร่างแล้ว จึงลบเอกสารแนบไม่ได้', 409);
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(row.docStatus)) fail('ใบเสนอราคาอนุมัติหรือปิดแล้ว จึงลบเอกสารแนบไม่ได้', 409);
       mockDealQuotationAttachments.splice(mockDealQuotationAttachments.indexOf(stored), 1);
       return delay({ ok: true });
     },
