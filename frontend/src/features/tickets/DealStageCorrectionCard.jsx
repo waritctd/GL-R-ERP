@@ -157,7 +157,7 @@ export function DealStageCorrectionCard({ ticketId, salesStage, ownerId, catalog
             ) : null}
             <div className="grid gap-1.5">
               <FieldLabel htmlFor="stage-correction-text" required={copy.required} optional={!copy.required}>{copy.field}</FieldLabel>
-              <textarea id="stage-correction-text" className="min-h-20" maxLength={2000} value={text} onChange={(e) => { setText(e.target.value); save.reset(); }} />
+              <textarea id="stage-correction-text" className="min-h-20" maxLength={2000} value={text} onChange={(e) => { setText(e.target.value); if (save.isError) save.reset(); }} />
             </div>
             {save.isError ? <p role="alert" className="m-0 text-sm text-danger">{save.error.message}</p> : null}
           </div>

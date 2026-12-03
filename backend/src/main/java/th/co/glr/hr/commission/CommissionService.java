@@ -134,9 +134,8 @@ public class CommissionService {
         );
         DealLinkage linkage = resolveDealLinkage(safeRequest);
         // Same one-per-deal rule as #createFromDeal.
-        if (safeRequest.sourceTicketId() != null
-                && commissions.hasActiveCommissionForTicket(safeRequest.sourceTicketId())) {
-            throw new ApiException(HttpStatus.CONFLICT, "มีรายการค่าคอมมิชชั่นสำหรับงานนี้อยู่แล้ว");
+        if (safeRequest.sourceTicketId() != null) {
+            requireNoActiveCommission(safeRequest.sourceTicketId());
         }
         // Per-item stock-commission weighting: computed and FROZEN here, once, from this
         // ticket's items as they stand right now. Never recomputed after this EXCEPT by the sales
@@ -245,9 +244,7 @@ public class CommissionService {
         TicketDto ticket = tickets.findById(ticketId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"));
         long salesRepId = ticket.summary().createdById();
-        if (commissions.hasActiveCommissionForTicket(ticketId)) {
-            throw new ApiException(HttpStatus.CONFLICT, "มีรายการค่าคอมมิชชั่นสำหรับงานนี้อยู่แล้ว");
-        }
+        requireNoActiveCommission(ticketId);
         BigDecimal effectiveGrossAmount = grossAmount != null ? grossAmount : tickets.payableAmount(ticketId);
 
         SubmitCommissionRequest request = new SubmitCommissionRequest(
@@ -344,6 +341,14 @@ public class CommissionService {
             return created;
         } catch (DuplicateKeyException e) {
             throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับภาษีนี้มีอยู่ในระบบแล้ว");
+        }
+    }
+
+    /** The deal's row lock comes first, so two concurrent submissions cannot both pass the check and insert. */
+    private void requireNoActiveCommission(long ticketId) {
+        tickets.lockTicketForUpdate(ticketId);
+        if (commissions.hasActiveCommissionForTicket(ticketId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "มีรายการค่าคอมมิชชั่นสำหรับงานนี้อยู่แล้ว");
         }
     }
 
