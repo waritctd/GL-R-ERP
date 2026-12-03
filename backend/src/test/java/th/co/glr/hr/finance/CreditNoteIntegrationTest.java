@@ -22,11 +22,12 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
     void wireNotes() {
         notes = new CreditNoteService(new CreditNoteRepository(jdbc), tickets,
             new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP),
-            new AuditService(new AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()));
+            new AuditService(new AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()),
+            org.mockito.Mockito.mock(th.co.glr.hr.deposit.DepositNoticeService.class));
     }
 
     private static CreditNoteDto.CreditNoteIssueRequest request(String quantity, String unitPrice) {
-        return new CreditNoteDto.CreditNoteIssueRequest("OTHER", "IV-DEMO-1", "SHORT", "ขาด",
+        return new CreditNoteDto.CreditNoteIssueRequest("OTHER", "IV-DEMO-1", null, "SHORT", "ขาด",
             List.of(new CreditNoteDto.CreditLine("กระเบื้อง", new BigDecimal(quantity), "แผ่น", new BigDecimal(unitPrice), null)));
     }
 
@@ -47,8 +48,8 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
         assertStatus(400, () -> notes.issue(deal, request("1", before.toPlainString()), accountUser));
 
         CreditNoteDto note = notes.issue(deal, request("3", "33.335"), accountUser);
-        // 33.34 (HALF_UP) x 3 = 100.02, VAT 7.00
-        assertThat(note.totalAmount()).isEqualByComparingTo("107.02");
+        // 33.335 x 3 = 100.005, rounded once (HALF_UP) to 100.01, VAT 7.00
+        assertThat(note.totalAmount()).isEqualByComparingTo("107.01");
         assertThat(tickets.payableAmount(deal)).isEqualByComparingTo(before.subtract(note.totalAmount()));
         assertThat(tickets.payableBeforeCredits(deal)).isEqualByComparingTo(before);
         assertThat(notes.list(deal, salesRep).creditNotes()).hasSize(1);
@@ -57,10 +58,10 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
         assertStatus(400, () -> notes.refund(note.id(), new CreditNoteDto.CreditNoteRefundRequest(BigDecimal.ONE, null, null), accountUser));
 
         insertPayment(deal, "BALANCE", before);
-        assertThat(notes.list(deal, accountUser).refundable()).isEqualByComparingTo("107.02");
+        assertThat(notes.list(deal, accountUser).refundable()).isEqualByComparingTo("107.01");
         assertStatus(400, () -> notes.refund(note.id(),
-            new CreditNoteDto.CreditNoteRefundRequest(new BigDecimal("107.03"), null, null), accountUser));
-        notes.refund(note.id(), new CreditNoteDto.CreditNoteRefundRequest(new BigDecimal("107.02"), null, null), accountUser);
+            new CreditNoteDto.CreditNoteRefundRequest(new BigDecimal("107.02"), null, null), accountUser));
+        notes.refund(note.id(), new CreditNoteDto.CreditNoteRefundRequest(new BigDecimal("107.01"), null, null), accountUser);
         assertThat(tickets.sumPaid(deal)).isEqualByComparingTo(tickets.payableAmount(deal));
         assertThat(notes.list(deal, accountUser).refundable()).isZero();
         assertStatus(409, () -> notes.cancel(note.id(), "พิมพ์ผิด", accountUser));

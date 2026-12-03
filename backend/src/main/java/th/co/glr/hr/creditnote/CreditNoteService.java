@@ -17,6 +17,7 @@ import th.co.glr.hr.audit.AuditService;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.common.ThaiText;
+import th.co.glr.hr.deposit.DepositNoticeService;
 import th.co.glr.hr.notification.NotificationRepository;
 import th.co.glr.hr.ticket.DealLifecycle;
 import th.co.glr.hr.ticket.DealOwnership;
@@ -42,13 +43,16 @@ public class CreditNoteService {
     private final TicketRepository tickets;
     private final NotificationRepository notifications;
     private final AuditService audit;
+    private final DepositNoticeService depositNotices;
 
     public CreditNoteService(CreditNoteRepository notes, TicketRepository tickets,
-                             NotificationRepository notifications, AuditService audit) {
+                             NotificationRepository notifications, AuditService audit,
+                             DepositNoticeService depositNotices) {
         this.notes = notes;
         this.tickets = tickets;
         this.notifications = notifications;
         this.audit = audit;
+        this.depositNotices = depositNotices;
     }
 
     public CreditNoteDto.CreditNotePage list(long ticketId, UserPrincipal actor) {
@@ -67,14 +71,16 @@ public class CreditNoteService {
 
     @Transactional
     public CreditNoteDto issue(long ticketId, CreditNoteDto.CreditNoteIssueRequest req, UserPrincipal actor) {
-        TicketSummaryDto s = requireManage(ticketId, actor);
+        TicketSummaryDto s = lockForManage(ticketId, actor);
         String reasonText = text(req.reasonText(), 500, "ระบุรายละเอียดสาเหตุ");
         String invoiceNumber = text(req.invoiceNumber(), 60, "ระบุเลขที่ใบแจ้งหนี้หรือใบกำกับ");
         if (req.reasonCode() == null || req.invoiceKind() == null || !REASONS.contains(req.reasonCode())
                 || !INVOICE_KINDS.contains(req.invoiceKind())) {
             throw bad("ข้อมูลสาเหตุหรือเอกสารอ้างอิงไม่ถูกต้อง");
         }
-        BigDecimal invoiceAmount = null;
+        // A typed (Express) invoice carries its amount only when account knows it.
+        BigDecimal invoiceAmount = "OTHER".equals(req.invoiceKind()) && req.invoiceAmount() != null
+            ? money(req.invoiceAmount(), "ยอดตามใบแจ้งหนี้ต้องมากกว่า 0") : null;
         if (!"OTHER".equals(req.invoiceKind())) {
             invoiceAmount = notes.invoices(ticketId).stream()
                 .filter(v -> v.kind().equals(req.invoiceKind()) && v.number().equals(invoiceNumber))
@@ -89,12 +95,11 @@ public class CreditNoteService {
         for (CreditNoteDto.CreditLine line : req.lines()) {
             BigDecimal qty = positive(line.quantity(), "จำนวนต้องมากกว่า 0");
             BigDecimal price = positive(line.unitPrice(), "ราคาต่อหน่วยต้องมากกว่า 0");
-            BigDecimal amount = positive(qty.multiply(price), "ยอดของรายการต้องมากกว่า 0");
+            BigDecimal amount = money(qty.multiply(price), "ยอดของรายการต้องมากกว่า 0");
             lines.add(new CreditNoteDto.CreditLine(text(line.description(), 300, "ระบุสินค้าในรายการ"), qty,
                 text(line.unit(), 20, "ระบุหน่วย"), price, amount));
             net = net.add(amount);
         }
-        tickets.lockTicketForUpdate(ticketId);
         BigDecimal vat = net.multiply(vatRate(ticketId)).setScale(2, RoundingMode.HALF_UP);
         BigDecimal total = net.add(vat);
         BigDecimal payable = tickets.payableAmount(ticketId);
@@ -110,7 +115,7 @@ public class CreditNoteService {
             }
         }
         String number = notes.nextDocNumber(LocalDate.now(BANGKOK).getYear() + 543);
-        long id = notes.insert(ticketId, number, req.invoiceKind(), invoiceNumber, invoiceAmount, req.reasonCode(),
+        long id = notes.insert(ticketId, buyer(s, req.invoiceKind(), invoiceNumber), number, req.invoiceKind(), invoiceNumber, invoiceAmount, req.reasonCode(),
             reasonText, lines, net, vat, total, actor.id());
         audit.record(actor, "CREDIT_NOTE_ISSUED", "credit_note", id, null,
             Map.of("ticketId", ticketId, "docNumber", number, "total", total));
@@ -130,9 +135,8 @@ public class CreditNoteService {
     @Transactional
     public CreditNoteDto cancel(long id, String reason, UserPrincipal actor) {
         CreditNoteDto peek = require(id);
-        TicketSummaryDto s = requireManage(peek.ticketId(), actor);
+        TicketSummaryDto s = lockForManage(peek.ticketId(), actor);
         String why = text(reason, 500, "ระบุเหตุผลที่ยกเลิก");
-        tickets.lockTicketForUpdate(peek.ticketId());
         CreditNoteDto note = require(id);
         if (note.refundedAmount().signum() > 0) {
             throw conflict("ใบนี้บันทึกคืนเงินแล้ว จึงยกเลิกไม่ได้");
@@ -154,8 +158,8 @@ public class CreditNoteService {
     @Transactional
     public CreditNoteDto refund(long id, CreditNoteDto.CreditNoteRefundRequest req, UserPrincipal actor) {
         CreditNoteDto peek = require(id);
-        TicketSummaryDto s = requireManage(peek.ticketId(), actor);
-        BigDecimal amount = positive(req.amount(), "ยอดคืนเงินต้องมากกว่า 0");
+        TicketSummaryDto s = lockForManage(peek.ticketId(), actor);
+        BigDecimal amount = money(req.amount(), "ยอดคืนเงินต้องมากกว่า 0");
         LocalDate today = LocalDate.now(BANGKOK);
         if (req.refundedOn() != null && req.refundedOn().isAfter(today)) {
             throw bad("วันที่คืนเงินต้องไม่เป็นวันในอนาคต");
@@ -164,7 +168,6 @@ public class CreditNoteService {
         if (memo.length() > 300) {
             throw bad("หมายเหตุยาวเกิน 300 ตัวอักษร");
         }
-        tickets.lockTicketForUpdate(peek.ticketId());
         CreditNoteDto note = require(id);
         if (!"ISSUED".equals(note.status())) {
             throw conflict("ใบลดหนี้นี้ถูกยกเลิกแล้ว");
@@ -227,6 +230,26 @@ public class CreditNoteService {
         return s;
     }
 
+    /** Authorises, locks the deal row, then reads it again: nothing decided on a pre-lock read. */
+    private TicketSummaryDto lockForManage(long ticketId, UserPrincipal actor) {
+        requireManage(ticketId, actor);
+        tickets.lockTicketForUpdate(ticketId);
+        return requireManage(ticketId, actor);
+    }
+
+    /** The customer the named invoice was issued to (owner rule #65); null for a typed invoice: the deal's customer. */
+    private CreditNoteRepository.Customer buyer(TicketSummaryDto s, String kind, String invoiceNumber) {
+        if ("REMAINING_INVOICE".equals(kind)) {
+            return notes.remainingInvoiceCustomer(s.id(), invoiceNumber);
+        }
+        if (!"TAX_INVOICE".equals(kind)) {
+            return null;
+        }
+        String quotationNumber = notes.roundQuotationNumber(s.id(), invoiceNumber);
+        var buyer = depositNotices.quotationBuyer(s, quotationNumber);
+        return new CreditNoteRepository.Customer(buyer.name(), buyer.taxId(), null);
+    }
+
     private static boolean dead(TicketSummaryDto s) {
         return "cancelled".equals(s.status()) || DealLifecycle.CANCELLED.equals(s.lifecycle())
             || DealLifecycle.CLOSED_LOST.equals(s.lifecycle());
@@ -244,8 +267,11 @@ public class CreditNoteService {
         return v;
     }
 
-    private static BigDecimal positive(BigDecimal value, String message) {
-        BigDecimal v = value == null ? null : value.setScale(2, RoundingMode.HALF_UP);
+    private static BigDecimal money(BigDecimal value, String message) {
+        return positive(value == null ? null : value.setScale(2, RoundingMode.HALF_UP), message);
+    }
+
+    private static BigDecimal positive(BigDecimal v, String message) {
         if (v == null || v.signum() <= 0 || v.compareTo(MAX_AMOUNT) > 0) {
             throw bad(message);
         }

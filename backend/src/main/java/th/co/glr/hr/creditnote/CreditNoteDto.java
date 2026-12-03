@@ -21,7 +21,7 @@ public record CreditNoteDto(long id, long ticketId, String ticketCode, String do
     public record CreditNotePage(List<CreditNoteDto> creditNotes, List<CreditableInvoice> invoices, BigDecimal refundable,
                        BigDecimal vatPercent, boolean canManage) {}
 
-    public record CreditNoteIssueRequest(String invoiceKind, String invoiceNumber, String reasonCode, String reasonText,
+    public record CreditNoteIssueRequest(String invoiceKind, String invoiceNumber, BigDecimal invoiceAmount, String reasonCode, String reasonText,
                                 List<CreditLine> lines) {}
 
     public record CreditNoteCancelRequest(String reason) {}

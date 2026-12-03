@@ -2246,9 +2246,17 @@ public class TicketRepository {
 
     /** What the documents say, before any credit note (spec 0010): the cap for tax invoices of later rounds. */
     public BigDecimal payableBeforeCredits(long ticketId) {
-        BigDecimal value = jdbc.queryForObject("SELECT (" + payableAmountSelect(":ticketId")
-            + ") + " + creditNotesTotal(":ticketId"), Map.of("ticketId", ticketId), BigDecimal.class);
+        BigDecimal value = jdbc.queryForObject(payableAmountSelect(":ticketId", true, false),
+            Map.of("ticketId", ticketId), BigDecimal.class);
         return value == null ? BigDecimal.ZERO : value;
+    }
+
+    /** Money paid back against credit notes: it was invoiced and received, so a later invoice does not book it again. */
+    public BigDecimal creditRefundTotal(long ticketId) {
+        return jdbc.queryForObject("""
+            SELECT COALESCE(SUM(amount), 0) FROM sales.payment_receipt
+             WHERE ticket_id = :t AND credit_note_id IS NOT NULL
+            """, Map.of("t", ticketId), BigDecimal.class);
     }
 
     /** Spec 0010: Σ of the deal's ISSUED credit notes, as a scalar SQL expression. */
@@ -2316,6 +2324,10 @@ public class TicketRepository {
     /** Every branch is made VAT-inclusive the same way the quotation DTOs compute their grand total: total_amount
      * is the persisted SUBTOTAL for every origin, VAT = round2, rate 0 for an EN document. */
     private static String payableAmountSelect(String ticketIdRef, boolean inclVat) {
+        return payableAmountSelect(ticketIdRef, inclVat, inclVat);
+    }
+
+    private static String payableAmountSelect(String ticketIdRef, boolean inclVat, boolean netOfCredits) {
         String quotationAmount = inclVat
             ? "q.total_amount + ROUND(q.total_amount * CASE WHEN q.document_language = 'EN' THEN 0 ELSE " + THAI_VAT_RATE + " END, 2)"
             : "q.total_amount";
@@ -2362,7 +2374,7 @@ public class TicketRepository {
                 0
             ) CREDIT_NOTES, 0)
             """.formatted(ticketIdRef)
-            .replace("CREDIT_NOTES", inclVat ? "- " + creditNotesTotal(ticketIdRef) : "")
+            .replace("CREDIT_NOTES", netOfCredits ? "- " + creditNotesTotal(ticketIdRef) : "")
             .replace("ISSUED_DOCUMENTS", inclVat ? issuedDocumentsPayable(ticketIdRef) : "")
             .replace("ANSWERED", ANSWERED_QUOTATION_SQL)
             .replace("QUOTATION_AMOUNT", quotationAmount)

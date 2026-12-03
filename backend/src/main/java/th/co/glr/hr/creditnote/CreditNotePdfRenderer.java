@@ -33,7 +33,8 @@ final class CreditNotePdfRenderer {
         for (CreditNoteDto.CreditLine line : note.lines()) {
             rows.append("<tr><td>").append(esc(line.description())).append("</td><td class=n>")
                 .append(line.quantity().stripTrailingZeros().toPlainString()).append(' ').append(esc(line.unit()))
-                .append("</td><td class=n>").append(ThaiText.money(line.unitPrice()))
+                .append("</td><td class=n>").append(line.unitPrice().stripTrailingZeros().scale() > 2
+                    ? line.unitPrice().stripTrailingZeros().toPlainString() : ThaiText.money(line.unitPrice()))
                 .append("</td><td class=n>").append(ThaiText.money(line.amount())).append("</td></tr>");
         }
         StringBuilder totals = new StringBuilder();

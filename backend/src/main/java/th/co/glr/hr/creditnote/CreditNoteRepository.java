@@ -56,8 +56,26 @@ public class CreditNoteRepository {
         return String.format("CN%02d%05d", yearTh % 100, seq);
     }
 
-    /** The customer block is frozen from the customer record at issue time. */
-    public long insert(long ticketId, String docNumber, String invoiceKind, String invoiceNumber,
+    public record Customer(String name, String taxId, String address) {}
+
+    public Customer remainingInvoiceCustomer(long ticketId, String number) {
+        return jdbc.query("""
+            SELECT customer_name, customer_tax_id, customer_address FROM sales.remaining_invoice
+             WHERE ticket_id = :t AND doc_number = :n AND status = 'ISSUED'
+            """, Map.of("t", ticketId, "n", number),
+            (rs, i) -> new Customer(rs.getString(1), rs.getString(2), rs.getString(3))).stream().findFirst().orElse(null);
+    }
+
+    /** The quotation number of the delivery round whose tax invoice this is, or null. */
+    public String roundQuotationNumber(long ticketId, String invoiceNumber) {
+        return jdbc.query("""
+            SELECT q.number FROM sales.delivery_request r JOIN sales.quotation q ON q.quotation_id = r.quotation_id
+             WHERE r.ticket_id = :t AND r.invoice_number = :n AND r.status = 'INVOICED'
+            """, Map.of("t", ticketId, "n", invoiceNumber), (rs, i) -> rs.getString(1)).stream().findFirst().orElse(null);
+    }
+
+    /** The customer block is frozen at issue time: the referenced invoice's customer, else the deal's. */
+    public long insert(long ticketId, Customer customer, String docNumber, String invoiceKind, String invoiceNumber,
                        BigDecimal invoiceAmount, String reasonCode, String reasonText, List<CreditNoteDto.CreditLine> lines,
                        BigDecimal net, BigDecimal vat, BigDecimal total, long createdBy) {
         GeneratedKeyHolder keys = new GeneratedKeyHolder();
@@ -67,7 +85,9 @@ public class CreditNoteRepository {
                 customer_name, customer_tax_id, customer_address, created_by)
             SELECT t.ticket_id, :doc, :kind, :invoice, CAST(:invoiceAmount AS numeric), :reasonCode, :reasonText,
                    CAST(:lines AS jsonb), :net, :vat, :total,
-                   COALESCE(c.name, t.customer_name), c.tax_id, c.address, :by
+                   COALESCE(:customerName, c.name, t.customer_name),
+                   CASE WHEN :customerName::text IS NULL THEN c.tax_id ELSE :customerTaxId END,
+                   CASE WHEN :customerName::text IS NULL THEN c.address ELSE COALESCE(:customerAddress, c.address) END, :by
               FROM sales.ticket t LEFT JOIN customers.customer c ON c.customer_id = t.customer_id
              WHERE t.ticket_id = :t
             """,
@@ -75,7 +95,10 @@ public class CreditNoteRepository {
                 .addValue("kind", invoiceKind).addValue("invoice", invoiceNumber)
                 .addValue("invoiceAmount", invoiceAmount).addValue("reasonCode", reasonCode)
                 .addValue("reasonText", reasonText).addValue("lines", JSON.writeValueAsString(lines))
-                .addValue("net", net).addValue("vat", vat).addValue("total", total).addValue("by", createdBy),
+                .addValue("net", net).addValue("vat", vat).addValue("total", total).addValue("by", createdBy)
+                .addValue("customerName", customer == null ? null : customer.name(), java.sql.Types.VARCHAR)
+                .addValue("customerTaxId", customer == null ? null : customer.taxId(), java.sql.Types.VARCHAR)
+                .addValue("customerAddress", customer == null ? null : customer.address(), java.sql.Types.VARCHAR),
             keys, new String[]{"credit_note_id"});
         return keys.getKey().longValue();
     }

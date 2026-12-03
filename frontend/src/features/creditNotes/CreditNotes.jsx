@@ -40,6 +40,7 @@ function useAction(mutationFn, onDone) {
 function IssueModal({ ticketId, invoices, vatPercent, onClose }) {
   const [choice, setChoice] = useState(invoices[0] ? '0' : 'other');
   const [typed, setTyped] = useState('');
+  const [typedAmount, setTypedAmount] = useState('');
   const [reasonCode, setReasonCode] = useState('SHORT');
   const [reasonText, setReasonText] = useState('');
   const [lines, setLines] = useState(() => [emptyLine()]);
@@ -49,6 +50,7 @@ function IssueModal({ ticketId, invoices, vatPercent, onClose }) {
   const { mutation, error, setError } = useAction(() => api.creditNotes.create(ticketId, {
     invoiceKind: picked?.kind ?? 'OTHER',
     invoiceNumber: picked?.number ?? typed.trim(),
+    invoiceAmount: picked || !typedAmount ? null : typedAmount,
     reasonCode,
     reasonText: reasonText.trim(),
     lines: lines.map((l) => ({ ...l, description: l.description.trim() })),
@@ -68,11 +70,15 @@ function IssueModal({ ticketId, invoices, vatPercent, onClose }) {
             <option value="other">พิมพ์เลขที่เอง</option>
           </select>
         </FormField>
-        {choice === 'other' ? (
+        {choice === 'other' ? (<>
           <FormField label="เลขที่ใบแจ้งหนี้ / ใบกำกับ" htmlFor="cn-invoice-typed">
             <input id="cn-invoice-typed" value={typed} maxLength={60} onChange={(e) => { setTyped(e.target.value); setError(''); }} />
           </FormField>
-        ) : null}
+          <FormField label="ยอดตามใบนั้น (ไม่บังคับ)" htmlFor="cn-invoice-amount" hint="ใส่แล้วใบลดหนี้จะแสดงยอดเดิมและยอดที่ถูกต้อง">
+            <input id="cn-invoice-amount" inputMode="decimal" className="tabular-nums" value={typedAmount}
+              onChange={(e) => { setTypedAmount(digits(e.target.value)); setError(''); }} />
+          </FormField>
+        </>) : null}
         <FormField label="สาเหตุ" htmlFor="cn-reason">
           <select id="cn-reason" value={reasonCode} onChange={(e) => setReasonCode(e.target.value)}>
             {Object.entries(CREDIT_REASON).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
@@ -164,6 +170,14 @@ export function CreditNotes({ ticketId, user }) {
   });
   const data = query.data;
   const notes = data?.creditNotes ?? [];
+  if (reader && query.isError) {
+    return (
+      <section className={CARD}>
+        <ErrorLine error="โหลดใบลดหนี้ไม่สำเร็จ" />
+        <Button type="button" variant="secondary" className="min-h-11" onClick={() => query.refetch()}>ลองอีกครั้ง</Button>
+      </section>
+    );
+  }
   // Nothing to show to someone who cannot issue one.
   if (!reader || !data || (!notes.length && !data.canManage)) return null;
   const refundable = Number(data.refundable ?? 0);

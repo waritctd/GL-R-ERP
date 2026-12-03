@@ -4745,6 +4745,12 @@ function moneyValue(value) {
 }
 
 function payableAmount(ticket) {
+  const credited = mockCreditNotes.filter((n) => n.ticketId === Number(ticket.id) && n.status === 'ISSUED')
+    .reduce((sum, n) => sum + Number(n.totalAmount), 0);
+  return Math.max(0, documentAmount(ticket) - credited);
+}
+
+function documentAmount(ticket) {
   const quotations = ticket.quotations ?? (ticket.quotation ? [ticket.quotation] : []);
   const recipientRank = (recipient) => recipient === 'BUYER' ? 0 : recipient === 'OWNER' ? 1 : 2;
   const pickQuotation = (statuses) => [...quotations]

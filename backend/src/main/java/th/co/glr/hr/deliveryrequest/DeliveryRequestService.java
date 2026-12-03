@@ -521,7 +521,7 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿"
                 + baht(invoiceable(s.id())));
         }
-        BigDecimal toRecord = payable.subtract(paid).min(invoicedSoFar.subtract(paid).max(BigDecimal.ZERO)).max(BigDecimal.ZERO);
+        BigDecimal toRecord = payable.subtract(paid).min(invoicedSoFar.subtract(paid).subtract(tickets.creditRefundTotal(s.id())).max(BigDecimal.ZERO)).max(BigDecimal.ZERO);
         // What the receipt does to the expected payments is read before and after, so a void can undo exactly that.
         var expectedBefore = tickets.expectedSnapshot(s.id());
         Long receiptId = toRecord.signum() > 0

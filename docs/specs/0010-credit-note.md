@@ -9,7 +9,8 @@ deal owes.
 - Only `account` issues, cancels and refunds. `account` (inside its deal scope), `ceo`, `sales_manager` and the deal's
   owner or keyer read. Nobody else.
 - A credit note belongs to one deal and names the invoice it reduces: the issued remaining invoice, a delivery round's
-  tax invoice, or a typed number (an invoice made in Express).
+  tax invoice, or a typed number (an invoice made in Express, with its amount when known). The note carries the
+  customer that invoice was issued to.
 - It has a reason (`SHORT`, `DAMAGED`, `OTHER`) with a required text, and lines (description, quantity, unit, unit price
   before VAT). Line amount = quantity x unit price, 2 places, HALF_UP. VAT is 7% of the line sum, or none when the deal
   carries no VAT. Total = sum + VAT.
