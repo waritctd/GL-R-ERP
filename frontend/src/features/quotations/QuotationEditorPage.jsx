@@ -1948,7 +1948,11 @@ export function QuotationEditorPage({ user, showToast }) {
   // "ยกเลิกผลประมูล": the result the dialog was opened over (its id and the split deals it cancels), else null.
   const [bidUndo, setBidUndo] = useState(null);
   const approveMutation = useMutation({
-    mutationFn: (payload) => api.dealQuotations.approve(id, payload || {}),
+    // The files on screen go with the approval, so one removed meanwhile refuses it (#91).
+    mutationFn: (payload) => api.dealQuotations.approve(id, {
+      ...payload,
+      attachmentIds: queryClient.getQueryData(queryKeys.dealQuotationAttachments(id))?.filter((f) => !f.inherited).map((f) => f.id),
+    }),
     onSuccess: (res) => {
       queryClient.setQueryData(queryKeys.dealQuotationDetail(id), res.quotation);
       queryClient.invalidateQueries({ queryKey: ['dealQuotations'] });
@@ -1962,7 +1966,10 @@ export function QuotationEditorPage({ user, showToast }) {
     // refetch so the page shows the real status, and toast the backend's Thai message (it names
     // the actual status).
     onError: (error) => {
-      if (error.status === 409) quotationQuery.refetch();
+      if (error.status === 409) {
+        quotationQuery.refetch();
+        queryClient.invalidateQueries({ queryKey: queryKeys.dealQuotationAttachments(id) });
+      }
       showToast('error', error.message || 'อนุมัติไม่สำเร็จ');
     },
   });

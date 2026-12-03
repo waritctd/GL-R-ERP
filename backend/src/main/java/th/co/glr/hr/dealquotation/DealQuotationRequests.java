@@ -853,7 +853,12 @@ public final class DealQuotationRequests {
 
     // There is no dual approval and no second slot to fill on anyone's behalf: one approval,
     // by whoever may act, issues the document.
-    public record ApproveRequest(@Size(max = 2000) String note) {}
+    /** {@code attachmentIds}: the quotation's own files as the approver saw them; null skips the check. */
+    public record ApproveRequest(@Size(max = 2000) String note, List<Long> attachmentIds) {
+        public ApproveRequest(String note) {
+            this(note, null);
+        }
+    }
 
     public record RejectRequest(@NotBlank @Size(max = 2000) String reason) {}
 

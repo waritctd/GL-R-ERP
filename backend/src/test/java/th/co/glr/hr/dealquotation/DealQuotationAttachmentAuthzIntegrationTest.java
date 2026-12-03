@@ -317,8 +317,10 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
         attachmentService.delete(wrong, salesActor);
         assertThat(rowExists(wrong)).isFalse();
 
-        // APPROVED.
-        quotationService.approve(first.id(), new ApproveRequest(null), salesManagerActor);
+        // APPROVED. Not by someone whose screen still listed the removed file.
+        refused("approving over a changed file list", CONFLICT, () -> quotationService.approve(first.id(),
+            new ApproveRequest(null, java.util.List.of(file, wrong)), salesManagerActor));
+        quotationService.approve(first.id(), new ApproveRequest(null, java.util.List.of(file)), salesManagerActor);
         refused("uploading to an APPROVED quotation", CONFLICT,
             () -> attachmentService.upload(first.id(), pdf("late.pdf"), salesActor));
         refused("deleting from an APPROVED quotation", CONFLICT, () -> attachmentService.delete(file, salesActor));

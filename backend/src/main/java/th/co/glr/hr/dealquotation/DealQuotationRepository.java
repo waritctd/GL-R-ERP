@@ -83,6 +83,13 @@ public class DealQuotationRepository {
     /** Advisory-lock class id for {@link #lockTicket}; differs from PDFT/FACT. */
     static final int TICKET_LOCK_CLASS_ID = 0x54494B54; // "TIKT", arbitrary but stable
 
+    /** The files stored on this quotation itself ({@code DealQuotationAttachmentRepository}'s domain). */
+    public java.util.Set<Long> ownAttachmentIds(long quotationId) {
+        return new java.util.HashSet<>(jdbc.queryForList(
+            "SELECT attachment_id FROM hr.file_attachment WHERE domain = 'deal_quotation' AND owner_id = :id",
+            java.util.Map.of("id", quotationId), Long.class));
+    }
+
     /**
      * Serializes every mutating operation this feature performs against a given deal, against each
      * other (revise, reorder, both create paths, the live-quotation sweep).

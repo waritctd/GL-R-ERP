@@ -1354,6 +1354,13 @@ public class DealQuotationService {
     public DealQuotationDto approve(long id, ApproveRequest request, UserPrincipal actor) {
         requireApproveAccess(actor);
         DealQuotationDto quotation = requireQuotation(id);
+        // A file can be removed while this waits (#91): the approver approves the files they saw.
+        if (request.attachmentIds() != null) {
+            quotations.lockTicket(quotation.ticketId()); // the delete takes the same lock
+            if (!quotations.ownAttachmentIds(id).equals(new java.util.HashSet<>(request.attachmentIds()))) {
+                throw new ApiException(HttpStatus.CONFLICT, "เอกสารแนบเปลี่ยนไปแล้ว กรุณาตรวจเอกสารแนบอีกครั้งก่อนอนุมัติ");
+            }
+        }
         // A PRICING_REQUEST-origin quotation still branches out: the compare-and-set is shared (DealQuotationRepository
         // #approve covers both origins), but the extra issue hooks (PR status transition, stage advance, PR event) and
         // the CEO-required-when-changed gate are unique to it. requireReorderAllowedForOrigin is NOT called on this branch
