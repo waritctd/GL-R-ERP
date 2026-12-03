@@ -229,6 +229,7 @@ describe('approving', () => {
     await screen.findAllByText(VENDOR_QUOTE.fileName);
     fireEvent.click(await approveButton());
     await screen.findByRole('button', { name: 'ยืนยันอนุมัติ' });
+    expect(screen.getByTestId('approve-files').textContent).toContain(VENDOR_QUOTE.fileName);
     api.dealQuotations.listAttachments.mockResolvedValue({ items: [] });
     await queryClient.invalidateQueries();
     fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันอนุมัติ' }));
