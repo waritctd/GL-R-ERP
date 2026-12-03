@@ -14,7 +14,8 @@ import { Panel, PageStack } from '../../components/common/Layout.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
-import { PHONE_BTN, PHONE_RADIO_ROW, PhoneRadioMark } from '../../components/common/phone.jsx';
+import { PHONE_BTN, PHONE_PAD, PHONE_RADIO_ROW, PhoneCard, PhoneKv, PhoneRadioMark } from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader, usePhoneShell } from '../../components/layout/PhoneShell.jsx';
 import { RouteFallback } from '../../components/common/RouteFallback.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
@@ -220,6 +221,10 @@ export function QuotationEditorPage({ user, showToast }) {
   // calculation, validation and save path is the inline editor's; the sheet only changes where it is drawn.
   const [itemSheet, setItemSheet] = useState(null); // { rowId, isNew }
   const [discardRowId, setDiscardRowId] = useState(null);
+  // Phone: the ตำแหน่งติดตั้ง whose name is being typed (M22 เปลี่ยนชื่อ), and M08's "show me the whole form".
+  const [renamingGroupId, setRenamingGroupId] = useState(null);
+  const [fullForm, setFullForm] = useState(false);
+  const phoneShell = usePhoneShell();
   const { id } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const ticketIdParam = searchParams.get('ticket');
@@ -2324,6 +2329,9 @@ export function QuotationEditorPage({ user, showToast }) {
   // ส่งขออนุมัติ and ยกเลิกร่าง out of the header).
   const deskEdit = isDesktop && isEditable;
   const railActions = deskEdit;
+  const phoneEdit = isMobile && isEditable;
+  // M08: a new add-on order on a phone opens on the approved-items picker alone.
+  const addOnPicker = phoneEdit && !id && isAddOn && !isPricingRequestOrigin && !fullForm;
   const submitButton = quotation && canSubmitDealQuotation(user, quotation) ? (
     // Submit is live for PRICING_REQUEST-origin too: canSubmitDealQuotation is
     // origin-agnostic (edit access + DRAFT->PENDING_APPROVAL), so one button serves both.
@@ -2580,11 +2588,11 @@ export function QuotationEditorPage({ user, showToast }) {
           คัดลอกข้อมูล
         </Button>
       ) : null}
-      {railActions ? null : submitButton}
+      {railActions || phoneEdit ? null : submitButton}
       {decideButtons}
       {reviseButton}
       {promoteSlot}
-      {railActions ? null : cancelButton}
+      {railActions || phoneEdit ? null : cancelButton}
     </>
   );
   /* "ดีล <code> · <customer> · <stage> · เปิดดีล": one flat row directly under the header so the
@@ -2714,9 +2722,9 @@ export function QuotationEditorPage({ user, showToast }) {
   const changeCustomerButton = canChangeCustomer ? (
     <Button variant="secondary" size="sm" className="ml-2" onClick={() => setChangeCustomerOpen(true)}>เปลี่ยนลูกค้า</Button>
   ) : null;
-  const customerField = deskEdit ? (
+  const customerField = deskEdit || phoneEdit ? (
     <FormField label="ลูกค้า">
-      <div className="flex min-h-[40px] items-center justify-between gap-2 rounded-md border-[1.5px] border-solid border-border-input px-3 text-md">
+      <div className="flex min-h-[40px] mobile:min-h-12 items-center justify-between gap-2 rounded-md border-[1.5px] border-solid border-border-input px-3 text-md">
         <span>{customerName ?? '-'}</span>
         {changeCustomerButton}
       </div>
@@ -2951,14 +2959,14 @@ export function QuotationEditorPage({ user, showToast }) {
     ) : null}
     </>
   );
-  const jobFields = deskEdit && !isInlineCreate ? (
-    <div className="grid grid-cols-2 items-start gap-x-[18px] gap-y-3.5">
+  const jobFields = (deskEdit || phoneEdit) && !isInlineCreate ? (
+    <div className="grid grid-cols-2 items-start gap-x-[18px] gap-y-3.5 mobile:grid-cols-1">
       {customerField}
       {projectField}
-      {dealStrip ? <div className="col-span-full">{dealStrip}</div> : null}
+      {dealStrip && deskEdit ? <div className="col-span-full">{dealStrip}</div> : null}
     </div>
   ) : null;
-  const jobChannel = deskEdit && ticket?.entryChannel && ticket.entryChannel !== 'UNSPECIFIED' ? entryChannelLabel(ticket.entryChannel).label : null;
+  const jobChannel = (deskEdit || phoneEdit) && ticket?.entryChannel && ticket.entryChannel !== 'UNSPECIFIED' ? entryChannelLabel(ticket.entryChannel).label : null;
   const renderItemRow = (item, sheet = null) => {
     // The FLAT index — what "รายการที่ N" in the validation summary counts, and the order the document prints —
     // never the index within the group.
@@ -3205,7 +3213,7 @@ export function QuotationEditorPage({ user, showToast }) {
     </FormField>
   );
   const notesField = (
-    <FormField label={deskEdit ? 'หมายเหตุเพิ่มเติม (ไม่บังคับ)' : 'หมายเหตุเพิ่มเติม'} htmlFor="customerNotes">
+    <FormField label={deskEdit ? 'หมายเหตุเพิ่มเติม (ไม่บังคับ)' : 'หมายเหตุเพิ่มเติม'} htmlFor="customerNotes" optional={phoneEdit} phoneMarks={phoneEdit}>
       <textarea
         rows={deskEdit ? 2 : undefined}
         id="customerNotes"
@@ -3245,6 +3253,54 @@ export function QuotationEditorPage({ user, showToast }) {
     : { subtotal: provisionalSubtotal, vat: provisionalVat, grand: provisionalGrand };
   const currencyNote = isEnglish ? ' (USD)' : '';
 
+  const approvalBlockedReason = locationNoteChanged ? 'ต้องรออนุมัติ: ตำแหน่งติดตั้งหรือหมายเหตุของรายการต่างจากที่อนุมัติไว้' : null;
+  const approvedPicker = (bare) => (
+    <ApprovedItemsPicker
+      bare={bare}
+      query={reusableQuery}
+      rows={items}
+      currency={currency}
+      totals={{ subtotal: provisionalSubtotal, vat: provisionalVat, grand: provisionalGrand }}
+      noApproval={reusesApprovedOnly}
+      blockedReason={approvalBlockedReason}
+      onPick={pickApprovedItem}
+      onUnpick={removeItem}
+      onQuantity={(clientId, field, value) => updateItem(clientId, { [field]: value })}
+      onAddOther={() => { setFullForm(true); addItem(); }}
+    />
+  );
+
+  if (addOnPicker) {
+    const orderNo = String(ticket.code ?? '').split('-').at(-1);
+    return (
+      <PageStack>
+        <PhoneHeader title={`ใบเสนอราคา · ออเดอร์ ${orderNo}`} back={{ to: `/tickets/${ticket.id}`, label: 'กลับ' }} />
+        <PhoneCard className={PHONE_PAD}>
+          <PhoneKv label="งาน"><span className="font-mono text-sm text-text-muted">{ticket.code}</span></PhoneKv>
+          <PhoneKv label="ลูกค้า">{customerName ?? '-'}</PhoneKv>
+        </PhoneCard>
+        {approvedPicker(true)}
+        <Button variant="text" className="min-h-11 justify-self-start" onClick={() => setFullForm(true)}>แก้ไขเงื่อนไขและรายละเอียดอื่น</Button>
+        <PhoneActionBar>
+          {saveErrorNote}
+          {recipientType ? null : (
+            // The picker has no recipient field of its own; without this the disabled button explains nothing.
+            <Button variant="text" className="min-h-11" onClick={() => setFullForm(true)}>เลือกผู้รับใบเสนอราคาก่อนสร้าง</Button>
+          )}
+          <Button variant="primary" className="min-h-12" loading={saving} disabled={items.length === 0 || !recipientType || hasValidationErrors} onClick={handleSaveDraft}>
+            สร้างใบเสนอราคา
+          </Button>
+          <p className="m-0 text-center text-sm text-text-muted" data-testid="reuse-approval-note">
+            {items.length > 0 && hasValidationErrors ? validationErrors[0]
+              : reusesApprovedOnly ? 'ไม่ต้องรออนุมัติ เพราะใช้ราคาเดิมทุกรายการ'
+                : approvalBlockedReason ?? 'ต้องขออนุมัติ เพราะมีสินค้าใหม่ ราคาที่เปลี่ยน หรือเงื่อนไขต่างจากออเดอร์แรก'}
+          </p>
+        </PhoneActionBar>
+        {itemSheetDialog}
+      </PageStack>
+    );
+  }
+
   return (
     <PageStack className={deskEdit ? cn(deskPage, '-mt-1 px-2') : undefined}>
       {railLayout ? null : (
@@ -3263,6 +3319,8 @@ export function QuotationEditorPage({ user, showToast }) {
               {copyButton}
             </DeskHead>
           </>
+        ) : phoneEdit && !id && phoneShell?.headerSlot ? (
+          <PhoneHeader title="สร้างใบเสนอราคา" back={{ to: '/quotations', label: 'ใบเสนอราคา' }} />
         ) : (
         <PageHeader
           title={quotation ? `ใบเสนอราคา ${quotation.number}` : 'สร้างใบเสนอราคา'}
@@ -3274,7 +3332,7 @@ export function QuotationEditorPage({ user, showToast }) {
           actions={headerActions}
         />
         )}
-          {deskEdit ? null : dealStrip}
+          {deskEdit || (phoneEdit && !id) ? null : dealStrip}
           {chainCard}
           {notices}
         </>
@@ -3389,7 +3447,7 @@ export function QuotationEditorPage({ user, showToast }) {
           {!id ? (
             <DealCustomerCard
               desk={deskEdit}
-              jobExtra={jobFields}
+              jobExtra={deskEdit || ticketIdParam ? jobFields : null}
               user={user}
               mode={dealMode}
               onModeChange={changeDealMode}
@@ -3432,7 +3490,17 @@ export function QuotationEditorPage({ user, showToast }) {
             />
           ) : null}
 
-          {id && jobFields ? <Panel title="งาน">{jobFields}</Panel> : null}
+          {id && jobFields ? (
+            <Panel title="งาน">
+              {jobFields}
+              {phoneEdit ? (
+                <div className="mt-3.5 grid gap-3.5">
+                  {recipientField}
+                  {jobChannel ? <DealChannelField label={jobChannel} /> : null}
+                </div>
+              ) : null}
+            </Panel>
+          ) : null}
           {id && deskEdit && quotation ? (
             <Panel title="ผู้รับใบเสนอราคา">
               <div className="grid gap-3.5">
@@ -3485,6 +3553,9 @@ export function QuotationEditorPage({ user, showToast }) {
                   ['priceMode', <div key="priceMode" className="col-span-full">{priceModeField}</div>],
                   ['notices', <div key="notices" className="col-span-full empty:hidden">{formatNotices}</div>],
                   ['details', customerDetails], ['dealFields', dealFields],
+                ] : phoneEdit ? [
+                  // M22: ลูกค้า / โครงการ / ผู้รับ live in the งาน card above.
+                  ['contact', contactPicker], ['rep', repField], ['details', customerDetails], ['dealFields', dealFields],
                 ] : [
                   ['customer', customerField], ['project', projectField], ['rep', repField], ['recipient', recipientField],
                   ['details', customerDetails], ['contact', contactPicker], ['dealFields', dealFields],
@@ -3512,18 +3583,7 @@ export function QuotationEditorPage({ user, showToast }) {
               read top-to-bottom in the order the printed document groups them (see
               locationGroupsFromItems), so the editor previews the page structure. */}
           {isAddOn && isEditable && !isPricingRequestOrigin ? (
-            <ApprovedItemsPicker
-              query={reusableQuery}
-              rows={items}
-              currency={currency}
-              totals={{ subtotal: provisionalSubtotal, vat: provisionalVat, grand: provisionalGrand }}
-              noApproval={reusesApprovedOnly}
-              blockedReason={locationNoteChanged ? 'ต้องรออนุมัติ: ตำแหน่งติดตั้งหรือหมายเหตุของรายการต่างจากที่อนุมัติไว้' : null}
-              onPick={pickApprovedItem}
-              onUnpick={removeItem}
-              onQuantity={(clientId, field, value) => updateItem(clientId, { [field]: value })}
-              onAddOther={() => addItem()}
-            />
+            approvedPicker(false)
           ) : null}
 
           {deskEdit ? (
@@ -3553,7 +3613,9 @@ export function QuotationEditorPage({ user, showToast }) {
           ) : (
           <Panel
             title="รายการสินค้า"
-            actions={isPricingRequestOrigin ? (
+            actions={phoneEdit && !isPricingRequestOrigin ? (
+              <span className="text-sm text-text-muted">{items.length} รายการ</span>
+            ) : isPricingRequestOrigin ? (
               // Every item on a PRICING_REQUEST quotation comes from createFromPricingRequest; adding
               // one (new ตำแหน่ง, tile, or สินค้า/บริการอื่น) is refused server-side for this origin
               // (DealQuotationService#update). Extra items are priced on the pricing request itself,
@@ -3566,6 +3628,19 @@ export function QuotationEditorPage({ user, showToast }) {
                 const groupItems = items.filter((it) => it.groupId === group.groupId);
                 return (
                   <section key={group.groupId} className="grid gap-3 rounded-md border border-border-muted bg-surface-subtle/40 p-3">
+                    {isMobile && renamingGroupId !== group.groupId && !duplicateGroupIds.has(group.groupId) ? (
+                      <div className="flex min-w-0 items-center justify-between gap-3">
+                        <b className="min-w-0 break-words text-md">ตำแหน่งติดตั้ง: {group.label.trim() || UNLABELLED_LOCATION_TEXT}</b>
+                        <span className="flex flex-none items-center gap-1">
+                          <Button variant="text" className="min-h-11 !text-md" id={`group-label-${groupIndex}`} onClick={() => setRenamingGroupId(group.groupId)}>เปลี่ยนชื่อ</Button>
+                          {groups.length > 1 && groupItems.length === 0 ? (
+                            <Button variant="icon" size="sm" className="min-h-11 w-11" onClick={() => removeGroup(group.groupId)} title="ลบตำแหน่งนี้" aria-label={`ลบตำแหน่งติดตั้งที่ ${groupIndex + 1}`}>
+                              <Icon name="close" size={16} />
+                            </Button>
+                          ) : null}
+                        </span>
+                      </div>
+                    ) : (
                     <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
                       <div className="min-w-0 flex-1 basis-[18rem]">
                         <FormField
@@ -3578,6 +3653,8 @@ export function QuotationEditorPage({ user, showToast }) {
                         >
                           <input
                             id={`group-label-${groupIndex}`}
+                            ref={(node) => { if (renamingGroupId === group.groupId) node?.focus(); }}
+                            onBlur={() => setRenamingGroupId(null)}
                             value={group.label}
                             placeholder={UNLABELLED_LOCATION_TEXT}
                             onChange={(e) => updateGroupLabel(group.groupId, e.target.value)}
@@ -3597,6 +3674,7 @@ export function QuotationEditorPage({ user, showToast }) {
                         ) : null}
                       </div>
                     </div>
+                    )}
 
                     {emptyGroupIds.has(group.groupId) ? (
                       // An empty group has no item rows to carry its label, so it does not survive a
@@ -3644,6 +3722,9 @@ export function QuotationEditorPage({ user, showToast }) {
                           <Icon name="plus" size={13} />
                           สินค้า/บริการอื่น
                         </Button>
+                        {isMobile && groupIndex === groups.length - 1 ? (
+                          <Button variant="secondary" size="sm" className={PHONE_BTN} onClick={addGroup}>เพิ่มตำแหน่ง</Button>
+                        ) : null}
                       </div>
                     ) : null}
                   </section>
@@ -3653,7 +3734,7 @@ export function QuotationEditorPage({ user, showToast }) {
               {/* "เพิ่มตำแหน่ง": under the LAST ตำแหน่ง, where the new one appears. Outside every
                   group's box because it adds a sibling, not a row inside one. The hint matches
                   เพิ่มส่วนลดพิเศษ's below and tells a ตำแหน่ง apart from a รายการ. */}
-              {!isPricingRequestOrigin ? (
+              {!isPricingRequestOrigin && !isMobile ? (
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-dashed border-border-muted p-3">
                   <Button variant="secondary" size="sm" className={isMobile ? PHONE_BTN : undefined} onClick={addGroup}>
                     <Icon name="plus" size={14} />
@@ -3671,9 +3752,10 @@ export function QuotationEditorPage({ user, showToast }) {
                 {/* Hidden for PRICING_REQUEST: ADJUSTMENT rows are an "extra item" too, refused
                     server-side like TILE/PLAIN rows (DealQuotationService#update). */}
                 {!isPricingRequestOrigin ? (
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <Button variant="secondary" size="sm" disabled={items.length === 0} onClick={addAdjustment}>
-                      <Icon name="plus" size={13} />
+                  <div className="flex min-w-0 flex-wrap items-center gap-2 mobile:justify-between">
+                    {isMobile ? <b className="text-md">ส่วนลดพิเศษ</b> : null}
+                    <Button variant={isMobile ? 'text' : 'secondary'} size="sm" className={isMobile ? 'min-h-11' : undefined} disabled={items.length === 0} onClick={addAdjustment}>
+                      {isMobile ? null : <Icon name="plus" size={13} />}
                       เพิ่มส่วนลดพิเศษ
                     </Button>
                     <span className="text-2xs text-text-muted">
@@ -3693,13 +3775,16 @@ export function QuotationEditorPage({ user, showToast }) {
               {(deskEdit ? [
                 ['offerDate', offerDateField], ['validity', validityField], ['remainder', remainderField],
                 ['notes', notesField], ['printedBy', printedByField], ['salesRepAs', salesRepAsField],
+              ] : phoneEdit ? [
+                ['offerDate', offerDateField], ['deposit', depositField], ['remainder', remainderField],
+                ['validity', validityField], ['notes', notesField], ['printedBy', printedByField], ['salesRepAs', salesRepAsField],
               ] : [
                 ['offerDate', offerDateField], ['deposit', isDesktop ? null : depositField], ['remainder', remainderField],
                 ['validity', validityField], ['printedBy', printedByField], ['salesRepAs', salesRepAsField],
               ]).map(([key, node]) => <Fragment key={key}>{node}</Fragment>)}
             </div>
             {/* One FormGrid gap below the grid above; a bare FormField has no margin of its own. */}
-            {deskEdit ? null : <div className="mt-3.5">{notesField}</div>}
+            {deskEdit || phoneEdit ? null : <div className="mt-3.5">{notesField}</div>}
           </Panel>
 
           {/* Above ยอดรวม so a rep attaches while still filling in. An upload is stored at once (or,
@@ -3742,6 +3827,18 @@ export function QuotationEditorPage({ user, showToast }) {
             </DeskPanel>
           ) : (
             <>
+          {phoneEdit ? (
+            <Panel title="ยอดรวม" actions={quotation && !dirty ? null : <span className="text-sm text-text-muted">ยอดโดยประมาณ (ยังไม่บันทึก)</span>}>
+              <div className="grid gap-2.5">
+                <PhoneKv label={`รวมเป็นเงิน${currencyNote}`}>{formatQuotationMoney(shownTotals.subtotal, currency)}</PhoneKv>
+                {isEnglish ? <p className="m-0 text-sm text-text-muted">เอกสารภาษาอังกฤษไม่มีภาษีมูลค่าเพิ่ม</p>
+                  : <PhoneKv label="ภาษีมูลค่าเพิ่ม 7%">{formatQuotationMoney(shownTotals.vat, currency)}</PhoneKv>}
+                {(!quotation || dirty) && provisionalSubtotal < 0 ? (
+                  <p className="m-0 text-xs font-bold text-danger">ส่วนลดพิเศษมากกว่ายอดรวมรายการ — ระบบจะไม่รับบันทึกยอดติดลบ</p>
+                ) : null}
+              </div>
+            </Panel>
+          ) : (
           <Panel title="ยอดรวม">
             {/* An English document prints Grand Total (USD) and NO VAT row, so the editor shows no
                 VAT line either (a "0.00" one would imply a rate the English form lacks). */}
@@ -3776,8 +3873,28 @@ export function QuotationEditorPage({ user, showToast }) {
             )}
             {saveErrorNote}
           </Panel>
+          )}
 
-          {isEditable ? (
+          {phoneEdit ? (
+            <PhoneActionBar>
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-md text-text-muted">ยอดรวมทั้งสิ้น{currencyNote}</span>
+                <b className="text-xl tabular-nums">{formatQuotationMoney(shownTotals.grand, currency)}</b>
+              </div>
+              {saveErrorNote}
+              {submitButton ? (
+                <>
+                  <div className="grid [&>button]:min-h-12">{submitButton}</div>
+                  <div className="flex justify-center gap-4">
+                    <Button variant="text" className="min-h-11" loading={saving} disabled={hasValidationErrors || submitMutation.isPending} onClick={handleSaveDraft}>บันทึกร่าง</Button>
+                    {cancelButton ? <Button variant="text" className="min-h-11 !text-danger" onClick={() => setCancelConfirmOpen(true)}>ยกเลิกร่างนี้</Button> : null}
+                  </div>
+                </>
+              ) : (
+                <Button variant="primary" className="min-h-12" loading={saving} disabled={hasValidationErrors || submitMutation.isPending} title={hasValidationErrors ? validationErrors.join(' ') : undefined} onClick={handleSaveDraft}>บันทึกร่าง</Button>
+              )}
+            </PhoneActionBar>
+          ) : isEditable ? (
             // `justify-stretch` governs the CROSS axis, not a flex main-axis item's own size, so on
             // mobile:flex-row the button stayed small and left-aligned; it needs `mobile:w-full`.
             <div className="flex justify-end rounded-md border border-border-muted bg-surface p-4">

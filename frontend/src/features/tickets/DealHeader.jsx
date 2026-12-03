@@ -34,6 +34,8 @@ export function DealHeader({
   primaryAction = null,
   overflowItems = [],
   quickActions = null,
+  // Phone only: a tab's own header button (M19's + on ไฟล์), left of ⋯.
+  headerAction = null,
   // Who / value / chance, each null when this viewer may not see it (the page decides).
   designerName = null,
   // The deal was ordered before the portal (the rounds read's order.prePortal): a small mark beside the stage.
@@ -82,9 +84,12 @@ export function DealHeader({
         <PhoneHeader
           back={{ label: 'งาน' }}
           title={compact ? title : <code className="font-mono text-md font-bold">{summary.code}</code>}
-          action={overflowItems.length > 0
-            ? <OverflowMenu items={overflowItems} sheetTitle="จัดการงานนี้" onOpenChange={onMenuOpenChange} />
-            : null}
+          action={headerAction || overflowItems.length > 0 ? (
+            <div className="flex items-center gap-1">
+              {headerAction}
+              {overflowItems.length > 0 ? <OverflowMenu items={overflowItems} sheetTitle="จัดการงานนี้" onOpenChange={onMenuOpenChange} /> : null}
+            </div>
+          ) : null}
         />
         {compact ? null : <h1 className="m-0 text-xl-minus font-bold leading-tight [overflow-wrap:anywhere]">{title}</h1>}
         <div className={`flex flex-wrap gap-1.5 ${compact ? 'hidden' : ''}`}>

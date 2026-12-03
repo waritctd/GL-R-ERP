@@ -72,6 +72,12 @@ export function PhoneRow({ to, onClick, title, lines = [], trailing, chevron = f
   return <div className={cls} {...rest}>{body}</div>;
 }
 
+/** The tinted icon square of a file / document row (M19). */
+export function PhoneFileIcon({ name = 'fileText', tone = 'neutral' }) {
+  const tint = { doc: 'bg-primary-bg text-primary', ok: 'bg-success-bg text-success-dark', neutral: 'bg-surface-subtle text-icon-muted' }[tone];
+  return <span aria-hidden="true" className={cn('grid size-9 flex-none place-items-center rounded-md', tint)}><Icon name={name} size={18} /></span>;
+}
+
 /** `.kv`: label left, value right. */
 export function PhoneKv({ label, children }) {
   return (

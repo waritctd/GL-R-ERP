@@ -173,6 +173,21 @@ describe('DepositNoticePage', () => {
     expect(api.depositNotices.issue).not.toHaveBeenCalled();
   });
 
+  // M24: on a phone an item is a summary row; an issue error must open it so its field can take focus.
+  it('phone: issuing with a bad line opens that row and focuses the field', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    api.depositNotices.listByTicket.mockResolvedValue({
+      depositNotices: [{ ...validDraftDoc, items: [{ ...validDraftDoc.items[0], qty: 0 }] }],
+    });
+    renderDepositNoticePage({ canWrite: true });
+
+    await screen.findByRole('button', { name: /กระเบื้อง A/ });
+    expect(screen.queryByLabelText('จำนวนรายการที่ 1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'ออกเอกสาร' }));
+    expect(document.activeElement).toBe(screen.getByLabelText('จำนวนรายการที่ 1'));
+    vi.unstubAllGlobals();
+  });
+
   it('draft: shows a ผู้จัดทำ select with the options and the stored preparer selected; changing it sends preparerId', async () => {
     api.depositNotices.listByTicket.mockResolvedValue({
       depositNotices: [{ ...validDraftDoc, preparerId: 1, preparerName: 'Sales' }],

@@ -145,13 +145,7 @@ export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast }) 
     </div>
   );
 
-  return (
-    <Panel title="ของกำลังมา" data-testid="incoming-panel">
-      <p className="m-0 mb-3 text-sm text-text-muted" data-testid="incoming-total">
-        {data.totalUnit ? <>ถึงโกดังแล้ว <b className="text-text">{formatQty(data.totalReceived)} / {formatQty(data.totalOrdered)}</b> {data.totalUnit} · </> : null}
-        ฝ่ายนำเข้าเป็นผู้อัปเดต
-      </p>
-      {data.unlinked?.length > 0 && (
+  const unlinked = data.unlinked?.length > 0 && (
         <div role="alert" className="mb-3 rounded-md border border-warning-border bg-warning-bg-soft p-3 text-sm text-text" data-testid="incoming-unlinked">
           <b>สินค้าเหล่านี้อยู่ใน IR แต่ไม่อยู่ในรายการของงาน จึงยังส่งมอบครบไม่ได้</b>
           <ul className="my-1 pl-5">
@@ -159,12 +153,12 @@ export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast }) 
           </ul>
           สินค้านี้ถูกพักไว้ ยังส่งมอบครบไม่ได้ — ติดต่อฝ่ายนำเข้าหรือผู้ดูแลระบบ (ฝ่ายขายดูได้อย่างเดียว)
         </div>
-      )}
-      <div className="flex flex-col gap-4">
-        {data.irs.map((ir) => {
+      
+  );
+  const renderIr = (ir) => {
           const rows = [...ir.lots, ...ir.waiting.map((w, i) => ({ ...w, waiting: true, lotId: `w${i}` }))];
           const pct = ir.ordered ? Math.min(100, Math.round((Number(ir.received) / Number(ir.ordered)) * 100)) : null;
-          return (
+    return (
             <section key={ir.importRequestId} className="flex flex-col gap-2" data-testid={`incoming-ir-${ir.importRequestId}`}>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <b className="text-sm">{ir.factoryName} · <code>{ir.docNumber}</code></b>
@@ -206,9 +200,49 @@ export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast }) 
               )}
             </section>
           );
-        })}
-      </div>
-      {phone ? <p className="m-0 mt-3 text-center text-sm text-text-muted">ฝ่ายนำเข้าเป็นผู้อัปเดต · คุณได้รับแจ้งเตือนทุกครั้งที่ล็อตของคุณถึงโกดัง</p> : null}
+  };
+
+  // M10: on a phone each IR is one row (นำเข้าสินค้า); its lots open under it.
+  if (phone) {
+    return (
+      <section className="flex flex-col gap-2" data-testid="incoming-panel" aria-label="นำเข้าสินค้า">
+        <h2 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">นำเข้าสินค้า</h2>
+        {unlinked}
+        <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
+          {data.irs.map((ir) => {
+            const behind = ir.lots.filter((l) => l.step !== 'RECEIVED').sort((x, y) => importStepIndex(x.step) - importStepIndex(y.step))[0];
+            const arrived = ir.lots.length > 0 && !behind && ir.waiting.length === 0;
+            const status = arrived ? 'สินค้าถึงโกดังแล้ว' : behind ? stepLabel(behind.step) : 'รอจัดรอบ';
+            return (
+              <li key={ir.importRequestId}>
+                <details data-testid={`incoming-row-${ir.importRequestId}`}>
+                  <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 py-2 [&::-webkit-details-marker]:hidden">
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <b className="text-base">ใบขอซื้อ <span className="font-mono">{ir.docNumber}</span></b>
+                      <small className="text-xs text-text-muted">{ir.factoryName} · {status}</small>
+                    </span>
+                    <PhonePill tone={arrived ? 'ok' : PILL_TONE[behind ? stepTone(behind.step) : 'warning']}>{arrived ? 'ถึงโกดัง' : status}</PhonePill>
+                    <Icon name="chevronRight" size={18} />
+                  </summary>
+                  <div className="px-3 pb-3">{renderIr(ir)}</div>
+                </details>
+              </li>
+            );
+          })}
+        </ul>
+        {open ? <LotSheet ticketId={ticketId} ir={open.ir} lot={open.lot} wantedBy={data.wantedBy} canMessage={canMessage} showToast={showToast} onClose={() => setOpen(null)} /> : null}
+      </section>
+    );
+  }
+
+  return (
+    <Panel title="ของกำลังมา" data-testid="incoming-panel">
+      <p className="m-0 mb-3 text-sm text-text-muted" data-testid="incoming-total">
+        {data.totalUnit ? <>ถึงโกดังแล้ว <b className="text-text">{formatQty(data.totalReceived)} / {formatQty(data.totalOrdered)}</b> {data.totalUnit} · </> : null}
+        ฝ่ายนำเข้าเป็นผู้อัปเดต
+      </p>
+      {unlinked}
+      <div className="flex flex-col gap-4">{data.irs.map(renderIr)}</div>
       {open ? <LotSheet ticketId={ticketId} ir={open.ir} lot={open.lot} wantedBy={data.wantedBy} canMessage={canMessage} showToast={showToast} onClose={() => setOpen(null)} /> : null}
     </Panel>
   );

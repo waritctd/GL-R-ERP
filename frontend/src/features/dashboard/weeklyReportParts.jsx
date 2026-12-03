@@ -75,7 +75,7 @@ export function Worklist({ items }) {
     <ul className="m-0 grid list-none divide-y divide-border-subtle p-0">
       {items.map((item) => (
         <li key={item.key} className="flex items-center gap-3 py-3">
-          <span className="grid size-7 shrink-0 place-items-center rounded-full bg-surface-subtle text-xs font-extrabold tabular-nums">{item.count}</span>
+          <span className="grid size-7 shrink-0 place-items-center rounded-md bg-warning-bg text-sm font-extrabold tabular-nums text-warning-dark">{item.count}</span>
           <span className="min-w-0 flex-1">
             <b className="block text-sm">{item.title}</b>
             <small className="text-xs text-text-muted">{item.detail}</small>
@@ -157,6 +157,8 @@ function DueCell({ order }) {
 }
 
 /** ยอดที่สั่งซื้อแล้ว: one row per order ticket; `showOwner` adds the rep under the project (team view). */
+const ORDERS_GRID = 'grid-cols-[minmax(0,2.2fr)_minmax(6rem,1fr)_minmax(0,1.5fr)_minmax(6rem,1fr)_minmax(6rem,1fr)_minmax(6.5rem,1fr)]';
+
 export function OrdersTable({ orders, catalog, showOwner = false }) {
   const columns = [
     {
@@ -186,7 +188,21 @@ export function OrdersTable({ orders, catalog, showOwner = false }) {
       columns={columns}
       rows={orders}
       getRowKey={(o) => o.ticketId}
-      gridClassName="grid-cols-[minmax(0,2.2fr)_minmax(6rem,1fr)_minmax(0,1.5fr)_minmax(6rem,1fr)_minmax(6rem,1fr)_minmax(6.5rem,1fr)]"
+      gridClassName={ORDERS_GRID}
+      footerRow={({ rows }) => {
+        const sum = (pick) => formatMoney(rows.reduce((t, o) => t + (pick(o) || 0), 0));
+        const cell = 'text-right text-sm font-extrabold tabular-nums';
+        return (
+          <tr className={`${ORDERS_GRID} data-row`} data-testid="orders-total">
+            <td className="text-sm font-extrabold">รวม {rows.length} งาน</td>
+            <td className={cell}>{sum((o) => o.value)}</td>
+            <td />
+            <td className={cell}>{sum((o) => o.received)}</td>
+            <td className={cell}>{sum((o) => (o.nextPayment ?? o.estimate)?.amount)}</td>
+            <td />
+          </tr>
+        );
+      }}
       mobileCard={(o) => (
         <Card
           id={o.ticketId}

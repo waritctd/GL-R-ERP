@@ -100,7 +100,8 @@ export function DepositNoticeRoute({ user, showToast }) {
   const navigate = useNavigate();
   // "สร้าง" from the delivery request sheet (?returnTo=ship-request): back and after-issue land on that order's sheet again.
   const toRequest = searchParams.get('returnTo') === 'ship-request';
-  const backToRequest = () => navigate(`/tickets/${ticketId}?tab=ship&request=open`);
+  const requestPath = `/tickets/${ticketId}?tab=ship&request=open`;
+  const backToRequest = () => navigate(requestPath);
   // Opened from เอกสารขาย (?from=docs): back returns to its notice tab; ?edit=1 opens an issued notice in edit mode.
   const fromDocs = searchParams.get('from') === 'docs';
   // Opened from a quotation's chain card (?from=quotation&quotation=<id>): back returns to that quotation.
@@ -123,11 +124,13 @@ export function DepositNoticeRoute({ user, showToast }) {
     );
   }
   const canWrite = chain.data?.viewer?.mayWriteDepositNotice === true;
+  const backTo = toRequest ? requestPath : fromQuotation ? `/quotations/${fromQuotation}` : fromDocs ? '/quotations?doc=deposit' : `/tickets/${ticketId}`;
   return (
     <DepositNoticePage
       user={user}
       ticketId={ticketId}
-      onBack={toRequest ? backToRequest : fromQuotation ? () => navigate(`/quotations/${fromQuotation}`) : fromDocs ? () => navigate('/quotations?doc=deposit') : () => navigate(`/tickets/${ticketId}`)}
+      onBack={() => navigate(backTo)}
+      backTo={backTo}
       backLabel={toRequest ? 'กลับไปที่คำขอ' : fromQuotation ? 'กลับไปใบเสนอราคา' : fromDocs ? 'กลับไปเอกสารขาย' : undefined}
       canWrite={canWrite}
       startEditing={wantsEdit && canWrite}
