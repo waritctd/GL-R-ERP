@@ -5571,7 +5571,7 @@ function mockUndoNoteTime(iso) {
 // non-draft deposit notice, a payment, a remaining invoice, a bid outcome written after the confirmation (or a split
 // deal), an import request, a delivery record, a manual stock / procurement decision, or a fulfilment step blocks the
 // undo. Returns the Thai refusal or null.
-function mockUndoRefusal(ticket) {
+function mockUndoRefusal(ticket, { ignoreBidOrSplit = false } = {}) {
   if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') return 'ยกเลิกไม่ได้ — งานไม่ได้อยู่ในสถานะ ACTIVE';
   if (ticket.status !== 'quotation_issued' || ticket.paymentStatus !== 'CUSTOMER_CONFIRMED') {
     return 'งานเดินหน้าเกินขั้นยืนยันคำสั่งซื้อแล้ว จึงยกเลิกการยืนยันไม่ได้';
@@ -5591,8 +5591,10 @@ function mockUndoRefusal(ticket) {
   // Only the bid path writes BID_OUTCOME_RECORDED right AFTER the confirmation; an older outcome does not block.
   const promotionId = mockConfirmedQuotationEvent(ticket)?.id ?? 0;
   const after = (kinds) => ticket.events.some((e) => kinds.includes(e.kind) && e.id > promotionId);
-  if (after(['BID_OUTCOME_RECORDED']) || ticket.events.some((e) => e.kind === 'DEAL_SPLIT_FROM_PARENT')
-    || db.tickets.some((t) => t.parentTicketId === ticket.id && t.childKind !== 'ADD_ON')) {
+  const undone = new Set((ticket.bidOutcomes ?? []).filter((o) => o.undone).map((o) => o.id));
+  if (!ignoreBidOrSplit && (ticket.events.some((e) => e.kind === 'BID_OUTCOME_RECORDED' && e.id > promotionId && !undone.has(e.id))
+    || ticket.events.some((e) => e.kind === 'DEAL_SPLIT_FROM_PARENT')
+    || db.tickets.some((t) => t.parentTicketId === ticket.id && t.childKind !== 'ADD_ON' && t.lifecycle !== 'CANCELLED'))) {
     return 'ยกเลิกไม่ได้ — คำสั่งซื้อนี้มาจากการบันทึกผลประมูลหรือการแยกงาน';
   }
   if (mockRemainingInvoices.some((r) => r.ticketId === ticket.id)) return 'ยกเลิกไม่ได้ — ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว';
@@ -5613,6 +5615,33 @@ function mockUndoRefusal(ticket) {
     return 'ยกเลิกไม่ได้ — งานดำเนินการต่อจากการยืนยันแล้ว';
   }
   return null;
+}
+
+const mockOpenBidOutcome = (ticket) => [...(ticket.bidOutcomes ?? [])].reverse().find((o) => !o.undone) ?? null;
+
+// DealPartyService#bidUndoRefusal: every deal the result touched must still be undoable.
+function mockBidUndoRefusal(ticket, outcome) {
+  const touched = [...(outcome.confirmedOrder ? [ticket] : []), ...outcome.splits.map((s) => findTicketRaw(s.childId))];
+  for (const deal of touched) {
+    const refusal = mockUndoRefusal(deal, { ignoreBidOrSplit: true });
+    if (refusal) return `งาน ${deal.code}: ${refusal}`;
+  }
+  return null;
+}
+
+// The part of an order-confirmation undo a bid-result undo needs on each deal.
+function mockRevertConfirmation(deal) {
+  const promotion = mockConfirmedQuotationEvent(deal);
+  const autoStage = (e) => e.kind === 'STAGE_CHANGED' && e.message === 'อัตโนมัติจากขั้นตอนของดีล';
+  const stage = deal.events.find((e) => e.id >= (promotion?.id ?? Infinity) && autoStage(e))?.fromStatus;
+  deal.events = deal.events.filter((e) => e.id !== promotion?.id
+    && !(e.id > (promotion?.id ?? Infinity) && (e.kind === 'CUSTOMER_CONFIRMED' || autoStage(e))));
+  for (let i = mockDepositNotices.length - 1; i >= 0; i -= 1) {
+    if (mockDepositNotices[i].ticketId === deal.id && mockDepositNotices[i].status === 'DRAFT') mockDepositNotices.splice(i, 1);
+  }
+  Object.assign(deal, {
+    status: 'draft', paymentStatus: null, items: [], orderConfirmedQuotationId: null, salesStage: stage ?? deal.salesStage,
+  });
 }
 
 // TicketRepository#hasPersonPolicyChangeAfter: a deposit_policy POLICY_CHANGED after the promotion that is not the
@@ -5653,6 +5682,9 @@ function mockDocumentChainFor(ticket, user) {
   // DealQuotationService#hasEditAccess (the confirm-order authz): owner sales, any sales_manager, or the grant.
   const mayConfirm = hasDealQuotationMockGrant(user) || user.role === 'sales_manager'
     || (isSalesOwner(ticket, user));
+  // DealPartyService#bidUndoState (requireManageAccess).
+  const bid = mockCanDealOwnership(user, ticket) ? mockOpenBidOutcome(ticket) : null;
+  const bidRefusal = bid ? mockBidUndoRefusal(ticket, bid) : null;
   return {
     ticketId: ticket.id, dealCode: ticket.code ?? null, dealStatus: ticket.status, lifecycle: ticket.lifecycle ?? 'ACTIVE',
     order: {
@@ -5660,6 +5692,10 @@ function mockDocumentChainFor(ticket, user) {
       confirmable: ticket.status === 'draft' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !promoted,
       undoable: promoted && mockUndoRefusal(ticket) == null,
       confirmationEventId: promoted ? mockConfirmedQuotationEvent(ticket).id : null,
+      bidUndoable: Boolean(bid) && bidRefusal == null,
+      bidUndoRefusal: bidRefusal,
+      bidOutcomeId: bid?.id ?? null,
+      bidChildCodes: bid ? bid.splits.map((s) => findTicketRaw(s.childId).code) : [],
       confirmedFromQuotationId: confirmedRow?.id ?? null,
       confirmedFromQuotationNumber: confirmedRow?.number ?? null,
       // account reads no ticket events (TicketService#requireViewAccess).
@@ -12838,6 +12874,11 @@ export const api = {
         }
       }
       const now = new Date().toISOString();
+      // sales.bid_outcome (V257): what the undo restores.
+      const before = {
+        billTo: { customerId: ticket.customerId, customerName: ticket.customerName, contactId: ticket.contactId, title: ticket.title },
+        parties: mockPartiesOf(ticket.id).map((p) => ({ id: p.id, status: p.status, notAwardedReason: p.notAwardedReason ?? null, headline: p.headline })),
+      };
       if (primary) {
         const customer = mockCustomers.find((c) => c.id === primary.customerId);
         ticket.customerId = primary.customerId;
@@ -12848,7 +12889,8 @@ export const api = {
         primary.updatedAt = now;
         applyMockOrderConfirmation(ticket, mockPartyLatestQuotation(primary), user);
       }
-      const childTicketIds = awarded.filter((p) => p !== primary).map((party) => mockForkChildDeal(ticket, party, user).id);
+      const splits = awarded.filter((p) => p !== primary).map((party) => ({ partyId: party.id, childId: mockForkChildDeal(ticket, party, user).id }));
+      const childTicketIds = splits.map((s) => s.childId);
       if (othersOutcome === 'NOT_AWARDED') {
         mockPartiesOf(ticket.id)
           .filter((p) => p.role === 'BUYER' && !awarded.includes(p) && DEAL_PARTY_BIDDING_STATUSES.includes(p.status))
@@ -12856,7 +12898,51 @@ export const api = {
       }
       pushEvent(ticket, user, 'BID_OUTCOME_RECORDED', ticket.status, ticket.status,
         `บันทึกผลประมูล: ได้งาน ${awarded.map(mockPartyName).join(', ')}`);
+      ticket.bidOutcomes = [...(ticket.bidOutcomes ?? []), { id: ticket.events.at(-1).id, confirmedOrder: Boolean(primary), splits, before }];
       return delay({ result: { primaryTicketId: ticket.id, childTicketIds, ticket: buildTicketDetail(ticket).summary } });
+    },
+
+    // POST /api/tickets/{id}/bid-outcome/undo: DealPartyService#undoBidOutcome (recorded results only; the rebuild of a
+    // result with no snapshot is server-side).
+    async undoBidOutcome(ticketId, payload = {}) {
+      const ticket = findTicketRaw(Number(ticketId));
+      const user = requireDealPartyWriter(ticket);
+      const result = () => delay({ ticket: buildTicketDetail(ticket).summary });
+      const all = ticket.bidOutcomes ?? [];
+      if (payload.outcomeId != null && all.some((o) => o.id === Number(payload.outcomeId) && o.undone)) return result();
+      const outcome = mockOpenBidOutcome(ticket);
+      if (!outcome) {
+        if (payload.outcomeId == null && all.some((o) => o.undone)) return result();
+        fail('งานนี้ไม่มีผลประมูลให้ยกเลิก', 409);
+      }
+      if (payload.outcomeId != null && Number(payload.outcomeId) !== outcome.id) {
+        fail('ยกเลิกได้เฉพาะผลประมูลล่าสุด กรุณาโหลดข้อมูลใหม่', 409);
+      }
+      const refusal = mockBidUndoRefusal(ticket, outcome);
+      if (refusal) fail(refusal, 409);
+      const children = outcome.splits.map(({ partyId, childId }) => {
+        const child = findTicketRaw(childId);
+        mockRevertConfirmation(child);
+        const party = mockDealParties.find((p) => p.id === partyId);
+        mockDealQuotations.filter((q) => q.ticketId === child.id).forEach((q) => { q.ticketId = ticket.id; q.partyId = partyId; });
+        party.splitTicketId = null;
+        Object.assign(child, { status: 'cancelled', lifecycle: 'CANCELLED', cancelReason: 'OTHER' });
+        pushEvent(child, user, 'CANCELLED', 'draft', 'cancelled', 'ยกเลิกผลประมูล');
+        return child.code;
+      });
+      if (outcome.confirmedOrder) {
+        mockRevertConfirmation(ticket);
+        Object.assign(ticket, outcome.before.billTo);
+      }
+      outcome.before.parties.forEach((was) => {
+        const party = mockDealParties.find((p) => p.id === was.id);
+        if (party) Object.assign(party, { status: was.status, notAwardedReason: was.notAwardedReason, headline: was.headline });
+      });
+      outcome.undone = true;
+      const reason = String(payload.reason ?? '').trim();
+      pushEvent(ticket, user, 'BID_OUTCOME_UNDONE', null, null,
+        `ยกเลิกผลประมูล${children.length ? ` · ยกเลิกงาน ${children.join(', ')}` : ''}${reason ? ` · เหตุผล: ${reason}` : ''}`);
+      return result();
     },
 
     // POST /api/tickets/{id}/add-on-orders: DealPartyService#createAddOnOrder (404, then 403, then 409).

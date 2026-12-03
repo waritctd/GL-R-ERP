@@ -1934,6 +1934,8 @@ export function QuotationEditorPage({ user, showToast }) {
   const closeUndo = () => setUndoOpen(false);
   const [undoReason, setUndoReason] = useState('');
   const [undoConfirmationId, setUndoConfirmationId] = useState(null); // the confirmation the dialog was opened over
+  // "ยกเลิกผลประมูล": the result the dialog was opened over (its id and the split deals it cancels), else null.
+  const [bidUndo, setBidUndo] = useState(null);
   const approveMutation = useMutation({
     mutationFn: (payload) => api.dealQuotations.approve(id, payload || {}),
     onSuccess: (res) => {
@@ -2043,6 +2045,28 @@ export function QuotationEditorPage({ user, showToast }) {
         setUndoOpen(false); // the state moved on: nothing left to retry. Any other error keeps the dialog and the typed reason.
       }
       showToast('error', error.message || 'ยกเลิกการยืนยันคำสั่งซื้อไม่สำเร็จ');
+    },
+  });
+
+  // DealPartyService#undoBidOutcome. The outcome id makes a retry harmless; every view of the deal and its split
+  // deals changes, so everything is refetched.
+  const bidUndoMutation = useMutation({
+    mutationFn: (reason) => api.tickets.undoBidOutcome(quotation.ticketId, {
+      ...(reason ? { reason } : {}), outcomeId: bidUndo.outcomeId,
+    }),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: queryKeys.ticketDetail(quotation.ticketId), exact: true });
+      queryClient.invalidateQueries();
+      setBidUndo(null);
+      setUndoReason('');
+      showToast('success', 'ยกเลิกผลประมูลแล้ว');
+    },
+    onError: (error) => {
+      if (error.status === 409) {
+        invalidateDealDocuments(queryClient, quotation.ticketId);
+        setBidUndo(null);
+      }
+      showToast('error', error.message || 'ยกเลิกผลประมูลไม่สำเร็จ');
     },
   });
 
@@ -2627,6 +2651,7 @@ export function QuotationEditorPage({ user, showToast }) {
       chain={chainQuery.data}
       onConfirmOrder={railLayout ? undefined : () => setPromoteConfirmOpen(true)}
       onUndoConfirm={() => { setUndoConfirmationId(chainQuery.data?.order?.confirmationEventId ?? null); setUndoOpen(true); }}
+      onUndoBid={() => setBidUndo({ outcomeId: chainQuery.data.order.bidOutcomeId, childCodes: chainQuery.data.order.bidChildCodes ?? [] })}
       confirmBusy={promoteMutation.isPending}
       showToast={showToast}
     />
@@ -4132,6 +4157,47 @@ export function QuotationEditorPage({ user, showToast }) {
             <FormField label={isMobile ? 'เหตุผล' : 'เหตุผล (ไม่บังคับ)'} optional phoneMarks htmlFor="undo-confirm-reason">
               <textarea
                 id="undo-confirm-reason" className="min-h-20" maxLength={500}
+                value={undoReason} onChange={(e) => setUndoReason(e.target.value)}
+              />
+            </FormField>
+          </div>
+        </Modal>
+      ) : null}
+
+      {bidUndo ? (
+        <Modal
+          title="ยกเลิกผลประมูล"
+          closeLabel="ปิด"
+          onClose={() => setBidUndo(null)}
+          testId="quotation-undo-bid-dialog"
+          footer={(
+            <>
+              <Button variant="secondary" onClick={() => setBidUndo(null)}>ปิด</Button>
+              <Button
+                variant="danger"
+                loading={bidUndoMutation.isPending}
+                onClick={() => bidUndoMutation.mutate(undoReason.trim())}
+                data-testid="quotation-undo-bid-submit"
+              >
+                ยกเลิกผลประมูล
+              </Button>
+            </>
+          )}
+        >
+          <p className="m-0">ใช้เมื่อบันทึกผลประมูลผิด ระบบจะยกเลิกผลล่าสุดทั้งหมด:</p>
+          <ul className="m-0 mt-2 grid list-disc gap-1 pl-5">
+            <li>ยกเลิกการยืนยันคำสั่งซื้อที่มาจากผลนี้ และลบใบแจ้งยอดเงินรับมัดจำที่ยังเป็นฉบับร่าง</li>
+            {bidUndo.childCodes.length ? (
+              <li>ยกเลิกงานที่แยกออกไป <strong>{bidUndo.childCodes.join(', ')}</strong> และย้ายใบเสนอราคากลับมางานนี้</li>
+            ) : null}
+            <li>คืนสถานะผู้รับเหมาทุกรายเป็นก่อนบันทึกผล</li>
+            <li>ใบเสนอราคาที่ถูกยกเลิกอัตโนมัติ จะยังคงเป็นยกเลิกอยู่</li>
+            <li>ไม่มีการแจ้งเตือนถึงใคร แต่บันทึกไว้ในประวัติงาน</li>
+          </ul>
+          <div className="mt-3">
+            <FormField label={isMobile ? 'เหตุผล' : 'เหตุผล (ไม่บังคับ)'} optional phoneMarks htmlFor="undo-bid-reason">
+              <textarea
+                id="undo-bid-reason" className="min-h-20" maxLength={500}
                 value={undoReason} onChange={(e) => setUndoReason(e.target.value)}
               />
             </FormField>

@@ -121,4 +121,8 @@ public final class DealPartyDtos {
     public record OpenDealPartyDto(long id, String customerName, String role, String status) {}
 
     public record OpenDealsResponse(List<OpenDealDto> deals) {}
+
+    public record UndoBidOutcomeRequest(@jakarta.validation.constraints.Size(max = 500) String reason, Long outcomeId) {}
+
+    public record UndoBidOutcomeResponse(th.co.glr.hr.ticket.TicketSummaryDto ticket) {}
 }
