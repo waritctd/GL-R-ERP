@@ -131,13 +131,22 @@ public class DealQuotationAttachmentRepository {
      * this statement cannot see it at all. The service closes that one with the deal's lock.
      */
     public int deleteBeforeFinal(long attachmentId) {
+        // FOR SHARE: an approval in flight is waited for and then re-checked, not read past.
         return jdbc.update("""
+            WITH open_quotation AS (
+                SELECT q.quotation_id
+                  FROM sales.quotation q
+                  JOIN hr.file_attachment f ON f.owner_id = q.quotation_id
+                 WHERE f.attachment_id = :attachmentId
+                   AND f.domain = :domain
+                   AND q.doc_status IN ('DRAFT', 'PENDING_APPROVAL')
+                   FOR SHARE OF q
+            )
             DELETE FROM hr.file_attachment fa
-             USING sales.quotation q
+             USING open_quotation q
              WHERE fa.attachment_id = :attachmentId
                AND fa.domain = :domain
                AND q.quotation_id = fa.owner_id
-               AND q.doc_status IN ('DRAFT', 'PENDING_APPROVAL')
             """, Map.of("attachmentId", attachmentId, "domain", DOMAIN));
     }
 

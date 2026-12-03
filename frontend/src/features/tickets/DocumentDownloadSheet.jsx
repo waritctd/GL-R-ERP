@@ -43,6 +43,7 @@ export function DocumentDownloadSheet({ kind, documentId, docNumber, ticketId, r
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(null);
   const [removing, setRemoving] = useState(null); // the file id waiting for its second tap
+  const [deleting, setDeleting] = useState(false);
   const selectionFailed = selectionQuery.isError;
 
   // Seed once, when BOTH queries have answered: the remembered / default choice, or (selection fetch failed) the
@@ -86,7 +87,7 @@ export function DocumentDownloadSheet({ kind, documentId, docNumber, ticketId, r
 
   // A wrong file comes out here too (feedback #91). The server decides who may, and refuses evidence files.
   async function handleRemove(id) {
-    setUploading(true);
+    setDeleting(true);
     setError(null);
     try {
       await api.attachments.delete(id);
@@ -95,7 +96,7 @@ export function DocumentDownloadSheet({ kind, documentId, docNumber, ticketId, r
     } catch (err) {
       setError(err.message || 'ลบไฟล์ไม่สำเร็จ');
     } finally {
-      setUploading(false);
+      setDeleting(false);
       setRemoving(null);
     }
   }
@@ -146,12 +147,12 @@ export function DocumentDownloadSheet({ kind, documentId, docNumber, ticketId, r
       testId="document-download-sheet"
       footer={(
         <div className="flex w-full flex-col gap-2">
-          <Button onClick={handleDownload} disabled={!ready || busy || busyExcel || uploading} data-testid="document-download-confirm" className="w-full">
+          <Button onClick={handleDownload} disabled={!ready || busy || busyExcel || uploading || deleting} data-testid="document-download-confirm" className="w-full">
             <Icon name="download" size={16} />
             {busy ? 'กำลังดาวน์โหลด…' : `ดาวน์โหลด PDF · รวม ${fileCount} ไฟล์`}
           </Button>
           {onDownloadExcel ? (
-            <Button variant="secondary" onClick={handleExcel} disabled={busy || busyExcel || uploading} data-testid="document-download-excel" className="w-full">
+            <Button variant="secondary" onClick={handleExcel} disabled={busy || busyExcel || uploading || deleting} data-testid="document-download-excel" className="w-full">
               {busyExcel ? 'กำลังดาวน์โหลด…' : 'ดาวน์โหลด Excel เฉพาะตัวเอกสาร'}
             </Button>
           ) : null}
@@ -199,7 +200,7 @@ export function DocumentDownloadSheet({ kind, documentId, docNumber, ticketId, r
               </span>
             </label>
             {canSave ? (
-              <Button type="button" variant="danger" className="mr-2 min-h-[44px] shrink-0" disabled={uploading || busy}
+              <Button type="button" variant="danger" className="mr-2 min-h-[44px] shrink-0" disabled={uploading || deleting || busy}
                 aria-label={`${removing === file.id ? 'ยืนยันลบ' : 'ลบ'} ${file.fileName}`}
                 onClick={() => (removing === file.id ? handleRemove(file.id) : setRemoving(file.id))}>
                 {removing === file.id ? 'ยืนยันลบ' : 'ลบ'}
