@@ -190,11 +190,15 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
     const amount = Number(open.amount);
     const receivedBefore = Number((await (await sessions.sales.get('/api/sales/my-work')).json()).cash.received);
 
+    // Money is recorded from a waiting slip (spec 0006).
+    await attachSlip(sessions.account, cashDeal.id, amount);
+
     await loginAs(page, 'account');
     await page.goto(`/finance/deals/${cashDeal.id}`);
     await page.getByRole('button', { name: 'บันทึกรับชำระ' }).first().click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
+    await dialog.getByRole('radio').check();
     await shot(page, 'cash-04-record-payment-modal');
     await dialog.getByLabel('ประเภท').selectOption('DEPOSIT');
     await dialog.getByLabel('จำนวนเงิน').fill(String(amount));
