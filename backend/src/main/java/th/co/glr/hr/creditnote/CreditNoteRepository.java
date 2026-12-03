@@ -87,7 +87,7 @@ public class CreditNoteRepository {
                    CAST(:lines AS jsonb), :net, :vat, :total,
                    COALESCE(:customerName, c.name, t.customer_name),
                    CASE WHEN :customerName::text IS NULL THEN c.tax_id ELSE :customerTaxId END,
-                   CASE WHEN :customerName::text IS NULL THEN c.address ELSE COALESCE(:customerAddress, c.address) END, :by
+                   CASE WHEN :customerName::text IS NULL THEN c.address ELSE :customerAddress END, :by
               FROM sales.ticket t LEFT JOIN customers.customer c ON c.customer_id = t.customer_id
              WHERE t.ticket_id = :t
             """,

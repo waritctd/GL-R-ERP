@@ -247,7 +247,7 @@ public class CreditNoteService {
         }
         String quotationNumber = notes.roundQuotationNumber(s.id(), invoiceNumber);
         var buyer = depositNotices.quotationBuyer(s, quotationNumber);
-        return new CreditNoteRepository.Customer(buyer.name(), buyer.taxId(), null);
+        return buyer.fromDeal() ? null : new CreditNoteRepository.Customer(buyer.name(), buyer.taxId(), buyer.address());
     }
 
     private static boolean dead(TicketSummaryDto s) {

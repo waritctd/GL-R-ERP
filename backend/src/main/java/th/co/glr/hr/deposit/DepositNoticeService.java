@@ -1706,13 +1706,13 @@ public class DepositNoticeService {
 
     /** The buyer printed on anything tied to a quotation: the เรียน chosen on the deal's documents for it (feedback #74), else
      * that quotation's party customer (owner rule #65), else the deal's own customer ({@code fromDeal}). Read-only; delivery rounds show it to sales, the warehouse and the issuer. */
-    public record QuotationBuyer(String name, String taxId, String branch, boolean fromDeal) {}
+    public record QuotationBuyer(String name, String taxId, String branch, boolean fromDeal, String address) {}
 
     public QuotationBuyer quotationBuyer(TicketSummaryDto s, String quotationNumber) {
         // the เรียน chosen on the deal's documents for this quotation (feedback #74: the tax invoice goes in that name too)
         Long chosen = quotationNumber == null ? null : docs.findChosenAddressee(s.id(), quotationNumber).orElse(null);
         CustomerHeaderInfo h = resolveCustomerHeader(s, null, null, null, s.id(), quotationNumber, chosen);
-        return new QuotationBuyer(h.customerNameOr(s.customerName()), h.taxId(), h.branch(), h.customerName() == null);
+        return new QuotationBuyer(h.customerNameOr(s.customerName()), h.taxId(), h.branch(), h.customerName() == null, h.address());
     }
 
     /** As above, but when {@code quotationNumber} names a new-engine quotation addressed to a party whose customer is

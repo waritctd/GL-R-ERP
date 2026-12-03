@@ -197,7 +197,7 @@ export function CreditNotes({ ticketId, user }) {
                 </div>
                 <span className="text-sm [overflow-wrap:anywhere]">{`${CREDIT_REASON[n.reasonCode] ?? n.reasonCode}: ${n.reasonText}`}</span>
                 {n.lines.map((l, i) => (
-                  <span key={i} className="text-sm text-text-muted [overflow-wrap:anywhere]">{`${l.description} ${Number(l.quantity)} ${l.unit} × ${formatMoney(l.unitPrice)}`}</span>
+                  <span key={i} className="text-sm text-text-muted [overflow-wrap:anywhere]">{`${l.description} ${Number(l.quantity)} ${l.unit} × ${Number(l.unitPrice).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`}</span>
                 ))}
                 <span className="text-sm text-text-muted">{`อ้างถึง ${n.invoiceNumber} · ${formatThaiDate(n.createdAt)} · ${n.createdByName ?? ''}`}</span>
                 {Number(n.refundedAmount) > 0 ? <span className="text-sm font-bold">{`คืนเงินแล้ว ${formatMoney(n.refundedAmount)}`}</span> : null}
