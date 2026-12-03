@@ -85,6 +85,13 @@ describe('QuotationEditorPage — ยืนยันคำสั่งซื้�
     expect(screen.queryByTestId('quotation-go-to-deal')).toBeNull();
   });
 
+  it('offers สั่งเพิ่ม to the deal owner, opening the add-on sheet', async () => {
+    api.dealQuotations.get.mockResolvedValue({ quotation: quotation() });
+    renderEditor();
+    fireEvent.click(await screen.findByTestId('add-on-order-open'));
+    expect(screen.getByTestId('add-on-order-sheet')).not.toBeNull();
+  });
+
   it('is NOT offered on a PRICING_REQUEST-origin quotation (that chain has its own confirm order)', async () => {
     api.dealQuotations.get.mockResolvedValue({ quotation: quotation({ origin: 'PRICING_REQUEST', docStatus: 'APPROVED' }) });
     renderEditor();
