@@ -311,7 +311,7 @@ public class DealPartyService {
         List<DealPartyRepository.OutcomeParty> changed = parties.findOutcomeParties(ticketId, latest);
         childIds(changed).forEach(dealQuotations::lockDeal);
         boolean confirmedOrder = parties.outcomeConfirmedOrder(ticketId, latest);
-        String refusal = bidUndoRefusal(summary, changed, confirmedOrder);
+        String refusal = bidUndoRefusal(summary, changed);
         if (refusal != null) {
             throw new ApiException(HttpStatus.CONFLICT, refusal);
         }
@@ -374,7 +374,7 @@ public class DealPartyService {
         }
         List<DealPartyRepository.OutcomeParty> changed = parties.findOutcomeParties(summary.id(), latest);
         return new BidUndo(latest,
-            bidUndoRefusal(summary, changed, parties.outcomeConfirmedOrder(summary.id(), latest)),
+            bidUndoRefusal(summary, changed),
             childIds(changed).map(id -> requireSummary(id).code()).toList());
     }
 
@@ -384,16 +384,14 @@ public class DealPartyService {
     }
 
     /** The one rule behind both the 409 and the chain: every deal the result touched must still be undoable. */
-    private String bidUndoRefusal(TicketSummaryDto primary, List<DealPartyRepository.OutcomeParty> changed,
-                                  boolean confirmedOrder) {
+    private String bidUndoRefusal(TicketSummaryDto primary, List<DealPartyRepository.OutcomeParty> changed) {
         if (!DealLifecycle.ACTIVE.equals(primary.lifecycle())) {
             return "งาน " + primary.code() + ": ไม่ได้อยู่ในสถานะ ACTIVE จึงยกเลิกผลประมูลไม่ได้";
         }
-        if (confirmedOrder) {
-            String refusal = dealQuotations.bidUndoRefusal(primary);
-            if (refusal != null) {
-                return "งาน " + primary.code() + ": " + refusal;
-            }
+        // Always, even when this result did not confirm the primary's order: that order may have moved on since (AC-5).
+        String primaryRefusal = dealQuotations.bidUndoRefusal(primary);
+        if (primaryRefusal != null) {
+            return "งาน " + primary.code() + ": " + primaryRefusal;
         }
         for (Long childId : childIds(changed).toList()) {
             TicketSummaryDto child = requireSummary(childId);
