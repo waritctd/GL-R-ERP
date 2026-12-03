@@ -143,6 +143,12 @@ export function DealStageCorrectionCard({ ticketId, salesStage, ownerId, catalog
                   <option value="">เลือกพนักงานขาย</option>
                   {(owners.data ?? []).filter((o) => o.id !== ownerId).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
                 </select>
+                {owners.isError ? (
+                  <p className="m-0 flex flex-wrap items-center gap-2 text-sm">
+                    โหลดรายชื่อไม่สำเร็จ
+                    <Button type="button" variant="secondary" className="min-h-[44px]" onClick={() => owners.refetch()}>ลองใหม่</Button>
+                  </p>
+                ) : null}
               </div>
             ) : null}
             <div className="grid gap-1.5">

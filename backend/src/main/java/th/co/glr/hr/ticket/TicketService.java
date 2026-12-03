@@ -4380,6 +4380,9 @@ public class TicketService {
             requireReason(note);
         } else if (!request.fromStage().equals(s.salesStage()) || request.fromOwnerId() != s.createdById()) {
             throw new ApiException(HttpStatus.CONFLICT, "งานเปลี่ยนไปหลังส่งคำขอ กรุณาให้ส่งคำขอใหม่");
+        } else if (request.toOwnerId() != null && !dealQuotations.isEligibleQuotationDisplayName(
+                request.toOwnerId(), DivisionAccessPolicy.SALES_DIVISION_CODE)) {
+            throw new ApiException(HttpStatus.CONFLICT, "พนักงานขายที่ระบุใช้งานไม่ได้แล้ว กรุณาให้ส่งคำขอใหม่");
         }
         tickets.decideStageCorrection(requestId, approve ? "APPROVED" : "REJECTED", actor.id(), blankToNull(note));
         String outcome = approve ? "อนุมัติปรับสถานะ" : "ไม่อนุมัติคำขอปรับสถานะ";
