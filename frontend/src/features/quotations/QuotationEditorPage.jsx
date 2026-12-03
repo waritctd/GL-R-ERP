@@ -43,6 +43,8 @@ import {
   carryContactDetails, printedContactLine, hasDealQuotationGrant, canSeeDealQuotationAttachments,
 } from './quotationMeta.js';
 import { isOversightReader, isOwnerOrKeyer } from '../tickets/dealOwnership.js';
+import { AddOnOrderSheet } from '../tickets/AddOnOrderSheet.jsx';
+import { canOpenAddOn } from '../tickets/orderChain.js';
 import { CustomerDetailsFields } from './CustomerDetailsFields.jsx';
 import { ChangeCustomerModal } from './ChangeCustomerModal.jsx';
 import { DealChannelField, DealCustomerCard, ExistingDealNotice, QuotationRecipientField } from './DealCustomerCard.jsx';
@@ -268,6 +270,15 @@ export function QuotationEditorPage({ user, showToast }) {
     enabled: !!effectiveTicketId && (!id || quotation?.docStatus === 'DRAFT'),
   });
   const ticket = ticketQuery.data ?? null;
+  // สั่งเพิ่ม on a saved, non-draft quotation: the deal's own summary. A separate key so it never feeds the
+  // draft-only `ticket` above.
+  const addOnDealQuery = useQuery({
+    queryKey: [...queryKeys.ticketDetail(quotation?.ticketId), 'addOnSummary'],
+    queryFn: () => api.tickets.get(quotation.ticketId).then((r) => r.ticket?.summary ?? null),
+    enabled: quotation?.ticketId != null && quotation.docStatus !== 'DRAFT',
+    retry: false,
+  });
+  const [addOnOpen, setAddOnOpen] = useState(false);
   // Add-on orders (สั่งเพิ่ม): the approved lines this order may reuse at their approved price (ADD_ON deals only).
   const isAddOn = ticket?.childKind === 'ADD_ON';
   const reusableQuery = useQuery({
@@ -2562,6 +2573,13 @@ export function QuotationEditorPage({ user, showToast }) {
       ) : null}
     </>
   );
+  const addOnDeal = addOnDealQuery.data;
+  const addOnButton = !isEditable && addOnDeal && canOpenAddOn(addOnDeal, user) ? (
+    <Button variant="secondary" data-testid="add-on-order-open" onClick={() => setAddOnOpen(true)}>
+      <Icon name="plus" size={16} />
+      สั่งเพิ่ม (ออเดอร์ใหม่)
+    </Button>
+  ) : null;
   const promoteSlot = (
     <>
       {/* ยืนยันคำสั่งซื้อ, same words as the deal page's sticky CTA. Primary: on an APPROVED
@@ -2615,6 +2633,7 @@ export function QuotationEditorPage({ user, showToast }) {
       {railActions || phoneEdit ? null : submitButton}
       {decideButtons}
       {reviseButton}
+      {addOnButton}
       {promoteSlot}
       {railActions || phoneEdit ? null : cancelButton}
     </>
@@ -3410,6 +3429,7 @@ export function QuotationEditorPage({ user, showToast }) {
                     ดาวน์โหลด PDF
                   </Button>
                   {reviseButton}
+                  {addOnButton}
                   {copyButton}
                   <Button variant="secondary" disabled={downloading != null} onClick={() => handleDownload('xlsx')}>
                     ดาวน์โหลด Excel
@@ -4254,6 +4274,7 @@ export function QuotationEditorPage({ user, showToast }) {
         onConfirm={() => applyOnePriceModeToTheDocument(leaveMixedConfirm.priceMode)}
         onCancel={() => setLeaveMixedConfirm(null)}
       />
+      {addOnOpen && addOnDeal ? <AddOnOrderSheet summary={addOnDeal} onClose={() => setAddOnOpen(false)} /> : null}
     </PageStack>
   );
 }
