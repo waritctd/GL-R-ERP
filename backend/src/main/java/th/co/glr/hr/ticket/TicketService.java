@@ -4249,12 +4249,16 @@ public class TicketService {
      * an unconfirmed one moves there when it is confirmed ({@link #applyCustomerConfirmation}).
      */
     @Transactional
-    public TicketDto decideDepositWaiver(long ticketId, boolean approve, String note, UserPrincipal actor) {
+    public TicketDto decideDepositWaiver(long ticketId, long requestId, boolean approve, String note, UserPrincipal actor) {
         requireRole(actor, WAIVER_APPROVERS);
         TicketSummaryDto s = requireTicketLocked(ticketId).summary();
         requireActive(s);
         DepositWaiverDto request = pendingDepositWaiver(ticketId)
             .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "ไม่มีคำขอที่รออนุมัติ"));
+        // The approver decides the request they read, not one asked since.
+        if (request.id() != requestId) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุดก่อนตัดสิน");
+        }
         if (!approve) {
             requireReason(note);
         } else if (s.paymentStatus() != null && !PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus())) {
@@ -4321,7 +4325,8 @@ public class TicketService {
     private boolean depositWaiverRequestable(TicketSummaryDto s) {
         return DepositPolicy.REQUIRED.equals(s.depositPolicy())
             && (s.paymentStatus() == null || PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus()))
-            && DealStage.indexOf(s.salesStage()) >= DealStage.indexOf(DealStage.QUOTE_DESIGN_SIDE);
+            // The stage can be moved by hand, so it proves no quotation.
+            && (PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus()) || tickets.hasNonDraftQuotation(s.id()));
     }
 
     private boolean goodsWithoutOrderAllowed(TicketSummaryDto s) {

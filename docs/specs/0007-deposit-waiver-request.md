@@ -10,7 +10,7 @@ all-stock deal moves on.
 ## Deposit waiver request
 - Asks: the deal owner or a sales manager, with a reason, once a quotation is out, while the policy is REQUIRED and no
   deposit notice exists. One open request per deal (`sales.deposit_waiver_request`, V260).
-- Decides: sales manager or CEO. A rejection needs a reason. The quotation is not edited.
+- Decides: sales manager or CEO, naming the request id they read (409 if it changed). A rejection needs a reason. The quotation is not edited.
 - Approval sets `deposit_policy = WAIVED`. A confirmed order moves to รอส่ง now; otherwise on confirmation.
   An import request can still be raised there (its gate is the payment track, not the stage).
 - After a deposit notice is issued the old rule stands: 409, it needs a credit note.

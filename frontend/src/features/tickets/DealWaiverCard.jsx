@@ -27,15 +27,18 @@ export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToas
     mutationFn: (kind) => {
       if (kind === 'ask') return api.tickets.requestDepositWaiver(ticketId, { reason: text.trim() });
       if (kind === 'goods') return api.tickets.receiveGoodsWithoutOrder(ticketId, { reason: text.trim() });
-      return api.tickets.decideDepositWaiver(ticketId, { approve: kind === 'approve', note: text.trim() || null });
+      return api.tickets.decideDepositWaiver(ticketId, { requestId: request.id, approve: kind === 'approve', note: text.trim() || null });
     },
     onSuccess: (response) => {
       setDialog(null);
       onUpdated(response.ticket);
       queryClient.invalidateQueries({ queryKey });
-      showToast('บันทึกแล้ว');
+      showToast('success', 'บันทึกแล้ว');
     },
-    onError: (error) => showToast(error.message, 'error'),
+    onError: (error) => {
+      showToast('error', error.message);
+      queryClient.invalidateQueries({ queryKey }); // show the request as it is now
+    },
   });
   const open = (kind) => { setText(''); setDialog(kind); };
 

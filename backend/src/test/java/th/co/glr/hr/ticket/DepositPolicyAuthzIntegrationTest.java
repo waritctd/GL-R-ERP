@@ -142,16 +142,21 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
 
         ticketService.requestDepositWaiver(ticketId, "ลูกค้าต่อรอง", owner);
         assertConflict(() -> ticketService.requestDepositWaiver(ticketId, "ซ้ำ", owner));
+        long stale = ticketService.getDepositWaiver(ticketId, owner).id();
+        ticketService.decideDepositWaiver(ticketId, stale, false, "ขอเหตุผลเพิ่ม", salesManagerUser);
+        ticketService.requestDepositWaiver(ticketId, "เหตุผลใหม่", owner);
+        long requestId = ticketService.getDepositWaiver(ticketId, owner).id();
+        assertConflict(() -> ticketService.decideDepositWaiver(ticketId, stale, true, null, salesManagerUser));
         for (UserPrincipal stranger : List.of(owner, otherSalesRep, accountUser, importUser)) {
-            assertForbidden(() -> ticketService.decideDepositWaiver(ticketId, true, null, stranger));
+            assertForbidden(() -> ticketService.decideDepositWaiver(ticketId, requestId, true, null, stranger));
         }
         assertThat(depositPolicy(ticketId)).isEqualTo(DepositPolicy.REQUIRED);
 
-        ticketService.decideDepositWaiver(ticketId, true, null, salesManagerUser);
+        ticketService.decideDepositWaiver(ticketId, requestId, true, null, salesManagerUser);
         assertThat(depositPolicy(ticketId)).isEqualTo(DepositPolicy.WAIVED);
         assertThat(ticketService.getDepositWaiver(ticketId, owner).status()).isEqualTo("APPROVED");
         assertThat(column(ticketId, "sales_stage")).isEqualTo(DealStage.DELIVERY_SCHEDULING);
-        assertConflict(() -> ticketService.decideDepositWaiver(ticketId, true, null, ceoUser));
+        assertConflict(() -> ticketService.decideDepositWaiver(ticketId, requestId, true, null, ceoUser));
 
         ticketService.receiveGoodsWithoutOrder(ticketId, "สินค้ามากับรายการสั่งซื้ออื่น", owner);
         assertThat(column(ticketId, "fulfillment_status")).isEqualTo(FulfilmentStatus.GOODS_RECEIVED);

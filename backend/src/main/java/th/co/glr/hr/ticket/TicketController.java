@@ -320,7 +320,7 @@ public class TicketController {
                                              @Valid @RequestBody DepositWaiverDecisionRequest request,
                                              HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
-        return detail(user, ticketService.decideDepositWaiver(id, request.approve(), request.note(), user));
+        return detail(user, ticketService.decideDepositWaiver(id, request.requestId(), request.approve(), request.note(), user));
     }
 
     @PostMapping("/{id}/goods-without-order")
@@ -336,7 +336,8 @@ public class TicketController {
     record DealReasonRequest(@jakarta.validation.constraints.NotBlank
                              @jakarta.validation.constraints.Size(max = 2000) String reason) {}
 
-    record DepositWaiverDecisionRequest(@jakarta.validation.constraints.NotNull Boolean approve,
+    record DepositWaiverDecisionRequest(@jakarta.validation.constraints.NotNull Long requestId,
+                                        @jakarta.validation.constraints.NotNull Boolean approve,
                                         @jakarta.validation.constraints.Size(max = 2000) String note) {}
 
     // ── Deal tracking + activity (V83, Slice B1 "kill the weekly report") ───────────────────
