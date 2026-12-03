@@ -10186,6 +10186,22 @@ function mockFinanceCommissionInvoice(ticket) {
 }
 
 // FinanceDealService#requireFinanceAccess: role (403), existence (404), then account's row scope (403).
+// Payment slips (spec 0006): shapes only, mirrors PaymentSlipService. The real rules (a slip is required, roles) are Java's.
+const mockSlips = [];
+
+function mockUseSlip(slipId) {
+  const slip = mockSlips.find((s) => s.id === slipId);
+  if (slip) slip.status = 'CONFIRMED';
+}
+
+function mockSetSlip(id, status, returnReason = null) {
+  requireSession();
+  const slip = mockSlips.find((s) => s.id === Number(id));
+  if (!slip) fail('ไม่พบสลิป', 404);
+  Object.assign(slip, { status, returnReason });
+  return delay({ slip });
+}
+
 function requireMockFinanceAccess(id) {
   const user = requireSession();
   if (!['account', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -17901,6 +17917,43 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // Mirrors FinanceDealController + FinanceDealService (finance/): GET /api/finance/deals/{id} (incl.
   // money.amountPayableExVat, commissionInvoice and the RECORD_INVOICE action) and the money actions under it
   // (H1 lockdown), for `account` and `ceo` ONLY.
+  paymentSlips: {
+    async list({ ticketId, status } = {}) {
+      requireSession();
+      return delay({ slips: mockSlips.filter((s) => (ticketId == null || s.ticketId === Number(ticketId)) && (!status || s.status === status)) });
+    },
+    async openDeals(q = '') {
+      requireSession();
+      const deals = db.tickets
+        .filter((t) => t.paymentStatus && t.paymentStatus !== 'FULLY_PAID' && `${t.code} ${t.customerName ?? ''}`.includes(q))
+        .slice(0, 20)
+        .map((t) => ({ ticketId: t.id, code: t.code, customerName: t.customerName ?? null, projectName: t.projectName ?? null, amountDue: null }));
+      return delay({ deals });
+    },
+    async missing() {
+      requireSession();
+      return delay({ receipts: [] });
+    },
+    async submit({ ticketId, file, amount, transferDate, note }) {
+      const user = requireSession();
+      const ticket = findTicketRaw(Number(ticketId));
+      const slip = {
+        id: mockSlips.length + 1, ticketId: ticket.id, ticketCode: ticket.code, customerName: ticket.customerName ?? null,
+        projectName: ticket.projectName ?? null, amount: Number(amount), transferDate, note: note || null, status: 'PENDING',
+        submittedById: user.employeeId ?? user.id, submittedByName: user.name ?? null, submittedAt: new Date().toISOString(),
+        returnReason: null, receiptId: null, attachmentId: 0, fileName: file?.name ?? 'slip.jpg', mimeType: file?.type ?? 'image/jpeg',
+      };
+      mockSlips.push(slip);
+      return delay({ slip });
+    },
+    fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,
+    async sendBack(id, reason) { return mockSetSlip(id, 'RETURNED', reason); },
+    async withdraw(id) { return mockSetSlip(id, 'WITHDRAWN'); },
+    async link(id, receiptId) {
+      void receiptId;
+      return mockSetSlip(id, 'CONFIRMED');
+    },
+  },
   finance: {
     async getDeal(id) {
       const { user, raw, readOnly } = requireMockFinanceRead(id);
@@ -17916,6 +17969,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async confirmDepositPaid(id, options = {}, body) {
       const { user, raw } = requireMockFinanceAccess(id);
       await mockConfirmDepositPaid(id, options, body?.amount);
+      mockUseSlip(body?.slipId);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
@@ -17925,15 +17979,17 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
-    async confirmFinalPayment(id, options = {}) {
+    async confirmFinalPayment(id, options = {}, body) {
       const { user, raw } = requireMockFinanceAccess(id);
       await mockConfirmFinalPayment(id, options);
+      mockUseSlip(body?.slipId);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
     async recordPayment(id, payload) {
       const { user, raw } = requireMockFinanceAccess(id);
       await mockRecordPayment(id, payload);
+      mockUseSlip(payload?.slipId);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 

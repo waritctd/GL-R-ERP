@@ -466,6 +466,13 @@ export const API_ROUTES = {
     freightRates: '/api/pricing-formula-config/freight-rates',
     freightRate: (freightRateId) => `/api/pricing-formula-config/freight-rates/${freightRateId}`,
   },
+  paymentSlips: {
+    list: '/api/payment-slips',
+    openDeals: '/api/payment-slips/open-deals',
+    missing: '/api/payment-slips/missing',
+    file: (id) => `/api/payment-slips/${id}/file`,
+    action: (id, action) => `/api/payment-slips/${id}/${action}`,
+  },
   finance: {
     deal: (id) => `/api/finance/deals/${id}`,
     action: (id, action) => `/api/finance/deals/${id}/${action}`,

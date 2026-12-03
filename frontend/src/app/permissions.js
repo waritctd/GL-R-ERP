@@ -109,6 +109,8 @@ const PATH_GUARDS = [
   // The Express receipts upload is account-ONLY: ReceiptImportService refuses the CEO, so the page must not be
   // reachable by URL for them. Listed before the /finance prefix rule (first match wins).
   { test: (p) => p.split(/[?#]/)[0] === '/finance/receipts-import', can: (u) => u.role === 'account' },
+  // Sending a customer's payment slip (spec 0006): the sales side, mirrors PaymentSlipService.SALES.
+  { test: (p) => p.split(/[?#]/)[0] === '/payment-slips', can: (u) => ['sales', 'sales_manager'].includes(u.role) },
   { test: (p) => p === '/finance' || p.startsWith('/finance/'), can: (u) => hasPermission(u.role, 'canConfirmPayments') || isOversightReader(u) },
   // Mirrors PayrollController exactly: every GET plus the non-persisting POST /preview and
   // /preview/export/{kind} are hasAnyRole('HR','CEO'); every write stays hr-only and is gated

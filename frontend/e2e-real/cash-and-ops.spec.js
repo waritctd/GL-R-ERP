@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
-import { anonApi, apiSessionsFor, apiWrite, disposeSessions, writeHeaders } from './helpers/api.js';
+import { anonApi, apiSessionsFor, apiWrite, attachSlip, disposeSessions, writeHeaders } from './helpers/api.js';
 import { loginAs } from './helpers/auth.js';
 import {
   advanceImportStep,
@@ -230,6 +230,7 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
     const row = await made.json();
     const paid = await apiWrite(sessions.account, 'post', `/api/finance/deals/${cashDeal.id}/payments`, {
       kind: 'BALANCE', amount: x, receiptRef: `${TAG}-half`, allowOverpayment: false,
+      slipId: await attachSlip(sessions.account, cashDeal.id, x),
     });
     expect(paid.status(), await paid.text()).toBe(200);
     const partial = (await expectedRows(sessions.sales, cashDeal.id)).find((r) => r.id === row.id);
@@ -275,9 +276,12 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
         FROM hr.employee WHERE employee_code = 'DEMO-ACC01' RETURNING receipt_id`);
     test.skip(Boolean(planted.error), `cannot plant the Express receipt: ${planted.error}`);
 
+    // The refused call rolls back, so the same slip is still waiting for the UI below.
+    const slipId = await attachSlip(sessions.account, cashDeal.id, amount);
+
     // API: no confirm flag → 409 carrying the code and the twin's number.
     const refused = await apiWrite(sessions.account, 'post', `/api/finance/deals/${cashDeal.id}/payments`, {
-      kind: 'BALANCE', amount, receiptRef: `${TAG}-hand-dup-api`, allowOverpayment: false,
+      kind: 'BALANCE', amount, receiptRef: `${TAG}-hand-dup-api`, allowOverpayment: false, slipId,
     });
     expect(refused.status()).toBe(409);
     const body = await refused.text();
@@ -292,6 +296,7 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
     await dialog.getByLabel('ประเภท').selectOption('BALANCE');
     await dialog.getByLabel('จำนวนเงิน').fill(String(amount));
     await dialog.getByLabel('เลขอ้างอิง').fill(`${TAG}-hand-dup-ui`);
+    await dialog.getByRole('radio').check();
     await dialog.getByRole('button', { name: 'บันทึกรับชำระ' }).click();
     const warning = page.getByRole('dialog').filter({ hasText: 'อาจซ้ำกับรายการที่อัปโหลดแล้ว' });
     await expect(warning).toBeVisible();

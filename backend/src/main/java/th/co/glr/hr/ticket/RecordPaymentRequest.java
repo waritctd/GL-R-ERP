@@ -13,5 +13,12 @@ public record RecordPaymentRequest(
     @Size(max = 2000) String note,
     Long depositNoticeId,
     @Size(max = 60) String receiptRef,
-    Boolean allowOverpayment
-) {}
+    Boolean allowOverpayment,
+    /** Spec 0006: the waiting payment slip this money is recorded from (finance routes). */
+    Long slipId
+) {
+    public RecordPaymentRequest(String kind, BigDecimal amount, Instant receivedAt, String note, Long depositNoticeId,
+                                String receiptRef, Boolean allowOverpayment) {
+        this(kind, amount, receivedAt, note, depositNoticeId, receiptRef, allowOverpayment, null);
+    }
+}

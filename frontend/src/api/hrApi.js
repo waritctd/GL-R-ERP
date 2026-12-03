@@ -928,6 +928,36 @@ export const api = {
   // Finance-only deal read (account + ceo) -- mirrors FinanceDealController. account: row-scoped to its list
   // scope; deposit-paid / final-payment / payments / close-confirm are account-only, billing / close-revoke /
   // stage / comments are account + ceo.
+  // Payment slips (spec 0006), mirrors PaymentSlipController. The three finance money writes take the slipId of a
+  // waiting slip. fileUrl is a same-origin cookie link: `inline` to look, else a download.
+  paymentSlips: {
+    list: ({ ticketId, status } = {}) => {
+      const params = new URLSearchParams();
+      if (ticketId != null) params.set('ticketId', String(ticketId));
+      if (status) params.set('status', status);
+      const query = params.toString();
+      return apiRequest(query ? `${API_ROUTES.paymentSlips.list}?${query}` : API_ROUTES.paymentSlips.list);
+    },
+    openDeals: (q) => apiRequest(q ? `${API_ROUTES.paymentSlips.openDeals}?q=${encodeURIComponent(q)}` : API_ROUTES.paymentSlips.openDeals),
+    missing: () => apiRequest(API_ROUTES.paymentSlips.missing),
+    submit: async ({ ticketId, file, amount, transferDate, note }) => {
+      const formData = new FormData();
+      formData.append('ticketId', String(ticketId));
+      formData.append('file', file);
+      formData.append('amount', String(amount));
+      formData.append('transferDate', transferDate);
+      if (note) formData.append('note', note);
+      const res = await apiFetch(API_ROUTES.paymentSlips.list, {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
+      return res.json();
+    },
+    fileUrl: (id, inline = false) => `${API_ROUTES.paymentSlips.file(id)}${inline ? '?inline=true' : ''}`,
+    sendBack: (id, reason) => apiRequest(API_ROUTES.paymentSlips.action(id, 'return'), { method: 'POST', body: { reason } }),
+    withdraw: (id) => apiRequest(API_ROUTES.paymentSlips.action(id, 'withdraw'), { method: 'POST' }),
+    link: (id, receiptId) => apiRequest(API_ROUTES.paymentSlips.action(id, 'link'), { method: 'POST', body: { receiptId } }),
+  },
   finance: {
     getDeal: (id) => apiRequest(API_ROUTES.finance.deal(id)),
     addComment: (id, payload) => apiRequest(API_ROUTES.finance.action(id, 'comments'), { method: 'POST', body: payload }),
@@ -936,7 +966,7 @@ export const api = {
     // body { amount }: what actually came in, any amount above 0 (omit: the notice total)
     confirmDepositPaid: (id, options = {}, body) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'deposit-paid'), duplicateQuery(options)), { method: 'POST', body }),
     editDepositAmount: (id, body) => apiRequest(API_ROUTES.finance.action(id, 'deposit-amount'), { method: 'POST', body }),
-    confirmFinalPayment: (id, options = {}) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'final-payment'), duplicateQuery(options)), { method: 'POST' }),
+    confirmFinalPayment: (id, options = {}, body) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'final-payment'), duplicateQuery(options)), { method: 'POST', body }),
     recordPayment: (id, payload) => {
       const { confirmPossibleDuplicate, ...body } = payload ?? {};
       return apiRequest(withQuery(API_ROUTES.finance.action(id, 'payments'), duplicateQuery({ confirmPossibleDuplicate })), { method: 'POST', body });

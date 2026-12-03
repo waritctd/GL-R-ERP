@@ -61,6 +61,7 @@ const CommissionPage = lazy(() => import('./features/commissions/CommissionPage.
 const AccountOverview = lazy(() => import('./features/dashboard/AccountOverview.jsx').then(toDefault('AccountOverview')));
 const AccountFinancePage = lazy(() => import('./features/finance/AccountFinancePage.jsx').then(toDefault('AccountFinancePage')));
 const ReceiptsImportPage = lazy(() => import('./features/finance/ReceiptsImportPage.jsx').then(toDefault('ReceiptsImportPage')));
+const PaymentSlipsPage = lazy(() => import('./features/paymentSlips/PaymentSlipsPage.jsx').then(toDefault('PaymentSlipsPage')));
 const FinanceDealPage = lazy(() => import('./features/finance/FinanceDealPage.jsx').then(toDefault('FinanceDealPage')));
 const PayrollPage = lazy(() => import('./features/payroll/PayrollPage.jsx').then(toDefault('PayrollPage')));
 const DeductionShortfallsPage = lazy(() => import('./features/payroll/DeductionShortfallsPage.jsx').then(toDefault('DeductionShortfallsPage')));
@@ -579,6 +580,7 @@ export function App() {
                   element={<CommissionPage user={user} showToast={showToast} />}
                 />
                 {/* Account's money-lifecycle worklist (Account role-scoped views). */}
+                <Route path="/payment-slips" element={<PaymentSlipsPage user={user} />} />
                 <Route
                   path="/finance"
                   element={<AccountFinancePage user={user} showToast={showToast} />}
