@@ -4570,7 +4570,9 @@ function mockRoundDto(round, ticket, user) {
       paymentState: user.role === 'warehouse' ? null : round.invoice.paymentState ?? null,
     } : null,
     lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null,
-    customerPickup: round.customerPickup ?? false, collected: round.customerPickup ? round.collected ?? null : null,
+    customerPickup: round.customerPickup ?? false,
+    collected: round.customerPickup ? round.collected ?? null
+      : round.status === 'INVOICED' && round.collected ? { on: round.collected.on, by: null } : null,
     files: mockAttachments.filter((a) => a.deliveryRequestId === round.id && !(user.role === 'warehouse' && a.attachType === 'PAYMENT_PROOF')).map((a) => ({
       attachmentId: a.id, fileName: a.fileName, mimeType: a.mimeType, fileSize: a.fileSize, kind: a.attachType,
       uploaderSide: a.uploaderSide ?? 'SYSTEM', uploadedById: a.uploadedBy, uploadedByName: db.users.find((u) => u.id === a.uploadedBy)?.name ?? null,
@@ -5621,7 +5623,7 @@ const mockOpenBidOutcome = (ticket) => [...(ticket.bidOutcomes ?? [])].reverse()
 
 // DealPartyService#bidUndoRefusal: every deal the result touched must still be undoable.
 function mockBidUndoRefusal(ticket, outcome) {
-  const touched = [...(outcome.confirmedOrder ? [ticket] : []), ...outcome.splits.map((s) => findTicketRaw(s.childId))];
+  const touched = [ticket, ...outcome.splits.map((s) => findTicketRaw(s.childId))];
   for (const deal of touched) {
     const refusal = mockUndoRefusal(deal, { ignoreBidOrSplit: true });
     if (refusal) return `งาน ${deal.code}: ${refusal}`;
@@ -10228,7 +10230,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
   const currentKey = FINANCE_STAGE_TO_MILESTONE[s.salesStage] ?? null;
   const track = FINANCE_MONEY_TRACK.map((m) => ({
     ...m,
-    skipped: m.index === 2 && depositBypassesNotice(ticket),
+    skipped: m.index === 2 && m.key !== currentKey && depositBypassesNotice(ticket),
     current: m.key === currentKey,
   }));
   const quotations = buildTicketDetail(ticket).quotations ?? [];
@@ -18423,8 +18425,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           deliveredOn: body?.deliveredOn ?? null, deliveryRequestId: round.id, noInvoiceNote: body?.noInvoiceNote ?? null,
         });
       }
+      round.collected = { on: body?.deliveredOn || bangkokTodayIso(), by: collector };
       if (round.customerPickup) {
-        round.collected = { on: body?.deliveredOn || bangkokTodayIso(), by: collector };
         const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ลูกค้ามารับของแล้ว โดย ${collector} · บันทึกโดย ${user.name}`;
         new Set([ticket.createdById, ticket.keyedById, round.requestedById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
           id, ticket.id, ticket.code, 'DELIVERY_TRIP', message, `/tickets/${ticket.id}?tab=ship`,

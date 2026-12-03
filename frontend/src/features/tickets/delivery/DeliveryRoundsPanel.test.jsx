@@ -576,7 +576,7 @@ describe('DeliveryRoundsPanel', () => {
   });
 
   it('on the deal page the host owns the primary: the record button is the host\'s, ?record opens the sheet, other rounds get a secondary button; a delivered round folds away', async () => {
-    const delivered = invoicedRound({ id: 4, roundNo: 1, lines: [{ itemId: 1, description: 'กระเบื้อง', unit: 'แผ่น', coveredQty: 300, deliveredQty: 300 }], viewer: { ...viewer(false), canRecordDelivery: false } });
+    const delivered = invoicedRound({ id: 4, roundNo: 1, lines: [{ itemId: 1, description: 'กระเบื้อง', unit: 'แผ่น', coveredQty: 300, deliveredQty: 300 }], collected: { on: '2026-07-08', by: null }, viewer: { ...viewer(false), canRecordDelivery: false } });
     const first = invoicedRound({ id: 5, roundNo: 2 });
     const second = invoicedRound({ id: 6, roundNo: 3, invoice: { number: 'IV2611-0043', total: 100, recordedAmount: 0 } });
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [second, first, delivered], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
@@ -585,7 +585,7 @@ describe('DeliveryRoundsPanel', () => {
     expect(screen.queryByTestId('record-delivery-button')).toBeNull();
     expect(screen.queryByTestId('record-delivery-secondary-2')).toBeNull();
     expect(screen.getByTestId('record-delivery-secondary-3')).toBeTruthy();
-    expect(screen.getByTestId('past-round-1').textContent).toContain('ส่งของแล้ว');
+    expect(screen.getByTestId('past-round-1').textContent).toContain('ส่งของแล้ว · 8 ก.ค. 2569');
     expect(screen.getAllByTestId('open-round')).toHaveLength(2);
   });
 
