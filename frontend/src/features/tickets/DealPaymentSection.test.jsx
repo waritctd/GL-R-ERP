@@ -206,7 +206,7 @@ describe('DealPaymentSection — step 1 ใบแจ้งยอดเงิน�
     await settled();
     fireEvent.click(deposit().getByRole('button', { name: 'ออกเอกสาร' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'ยืนยันการออกเอกสาร' }));
-    expect(dialog.getByText(/หลังจากนี้จะไม่สามารถแก้ไขได้/)).toBeTruthy();
+    expect(dialog.getByText(/ยังแก้ไขได้โดยเลขที่คงเดิม/)).toBeTruthy();
     expect(api.depositNotices.issue).not.toHaveBeenCalled();
 
     fireEvent.click(dialog.getByRole('button', { name: 'ยกเลิก' }));

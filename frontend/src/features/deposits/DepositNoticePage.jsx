@@ -158,11 +158,11 @@ export function DepositIssueSummary({
       {phone ? (
         <p data-testid="deposit-issue-warning" role="note" className="m-0 flex items-start gap-2.5 rounded-md border border-warning-border bg-warning-bg-soft px-3.5 py-3 text-base text-text">
           <Icon name="triangleAlert" size={18} className="mt-0.5 flex-none text-warning-dark" />
-          <span>ออกเลขที่เอกสารแล้ว <strong>หลังจากนี้จะไม่สามารถแก้ไขได้</strong></span>
+          <span>เมื่อออกแล้วเลขที่เอกสารจะเป็นทางการ <strong>ยังแก้ไขได้โดยเลขที่คงเดิม</strong> และระบบจะบันทึกประวัติการแก้ไข</span>
         </p>
       ) : (
         <DialogCallout tone="warn" testId="deposit-issue-warning">
-          ออกเลขที่เอกสารแล้ว <strong>หลังจากนี้จะไม่สามารถแก้ไขได้</strong>
+          เมื่อออกแล้วเลขที่เอกสารจะเป็นทางการ <strong>ยังแก้ไขได้โดยเลขที่คงเดิม</strong> และระบบจะบันทึกประวัติการแก้ไข
         </DialogCallout>
       )}
       {estimate ? (
@@ -929,7 +929,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
           </div>
           ) : null}
           {doc && !isIssued && canWrite ? (
-            <PhoneCallout tone="warn" icon="info">ออกเลขที่เอกสารแล้ว <b>หลังจากนี้ยังแก้ไขได้ในเอกสารเดิม (เลขที่คงเดิม)</b></PhoneCallout>
+            <PhoneCallout tone="warn" icon="info">เมื่อออกเลขที่เอกสารแล้ว <b>ยังแก้ไขได้ในเอกสารเดิม (เลขที่คงเดิม)</b></PhoneCallout>
           ) : null}
         </>
       ) : (<>
