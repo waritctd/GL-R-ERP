@@ -915,6 +915,7 @@
     "InvoiceDto.paymentState",
     "InvoiceDto.receiptId",
     "InvoiceDto.recordedAmount",
+    "InvoiceDto.slipSent",
     "InvoiceNameChoice.customerId",
     "InvoiceQueueItem.buyerName",
     "InvoiceQueueItem.displayCode",

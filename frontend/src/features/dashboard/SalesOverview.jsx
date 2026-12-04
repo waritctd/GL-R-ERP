@@ -15,7 +15,6 @@ import { addDaysIso, bangkokMonthStartIso, formatMoney } from '../../utils/forma
 import { MyWork } from '../salesBoard/MyWork.jsx';
 import { bangkokNowHm, carryOverRange, dayLineLabel, weekStartIso } from '../salesBoard/visitWeek.js';
 import { newestQuotationByRequest } from '../quotations/quotationMeta.js';
-import { InvoiceQueue } from '../tickets/delivery/InvoiceQueue.jsx';
 import { isOwnerOrKeyer } from '../tickets/dealOwnership.js';
 import { defaultRange } from '../tickets/movementRange.js';
 import { nextSalesAction, sortWorklist } from '../tickets/salesActions.js';
@@ -95,7 +94,7 @@ function SalesToday({ user, switcher, panelProps, ctx }) {
   const deals = useMemo(() => ticketsQuery.data ?? [], [ticketsQuery.data]);
   const pricingRequests = useMemo(() => pricingRequestsQuery.data ?? [], [pricingRequestsQuery.data]);
   const loading = ticketsQuery.isLoading || pricingRequestsQuery.isLoading;
-  // The invoice issuer's list is their own jobs only (their queue sits above it). Everyone else keeps whatever the server
+  // The invoice issuer's list is their own jobs only (their queue is at /tax-invoices). Everyone else keeps whatever the server
   // lists for them, including a read-all or all-documents holder's view of other reps' jobs (Ploy, 2026-11-26).
   const ownOnly = Boolean(user?.canIssueTaxInvoice);
   const activeDeals = useMemo(() => deals.filter((deal) => deal.lifecycle === 'ACTIVE' && (!ownOnly || isOwnerOrKeyer(deal, user?.id))),
@@ -185,7 +184,7 @@ function SalesToday({ user, switcher, panelProps, ctx }) {
       <PhoneToday
         switcher={switcher}
         panelProps={panelProps}
-        queue={<><ReturnedSlipsCard />{user?.canIssueTaxInvoice ? <InvoiceQueue /> : null}</>}
+        queue={<ReturnedSlipsCard />}
         summaryLine={loading ? dateLine : `${dateLine} · นัดหมาย ${todaysVisits.length} นัด · ต้องอัปเดต ${rows.length} รายการ`}
         rep={rep}
         reportFailed={failed(reportQuery)}
@@ -229,7 +228,6 @@ function SalesToday({ user, switcher, panelProps, ctx }) {
       />
 
       <div className="mb-[18px] empty:hidden"><ReturnedSlipsCard /></div>
-      {user?.canIssueTaxInvoice ? <div className="mb-[18px]"><InvoiceQueue /></div> : null}
 
       <div className="grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] items-start gap-[18px] nav-drawer:grid-cols-1">
         {/* Below the nav-drawer breakpoint the two columns dissolve and `order` restores the phone board's sequence. */}

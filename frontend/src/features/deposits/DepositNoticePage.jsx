@@ -339,7 +339,7 @@ function payloadKey(payload) {
 /** The page's loading frame; the route shows it too while it waits for the viewer's write right. */
 export function DepositNoticeSkeleton() {
   return (
-    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]" aria-busy="true" aria-label="กำลังโหลดใบแจ้งยอดเงินรับมัดจำ">
+    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page" aria-busy="true" aria-label="กำลังโหลดใบแจ้งยอดเงินรับมัดจำ">
       <header className="flex items-center gap-3 mb-1">
         <Skeleton width={80} height={28} />
         <div className="flex-1">
@@ -886,7 +886,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
   );
 
   return (
-    <Stack className={phone ? 'w-full' : "grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]"}>
+    <Stack className={phone ? 'w-full' : "grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page"}>
       {pdfSheetOpen && doc ? (
         <DocumentDownloadSheet kind="deposit" documentId={doc.id} ticketId={ticketId} reference={form.reference} canSave={canWrite}
           onClose={() => setPdfSheetOpen(false)} onDownload={() => handleDownload('pdf', true)} />

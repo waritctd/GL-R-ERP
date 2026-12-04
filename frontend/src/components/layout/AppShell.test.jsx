@@ -388,10 +388,11 @@ describe('AppShell desktop top bar', () => {
 
   it.each([
     [{ role: 'sales' }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'แคตตาล็อกสินค้า', 'นัดเข้าพบ']],
+    [{ role: 'sales', canIssueTaxInvoice: true }, ['หน้าแรก', 'ใบกำกับภาษี', 'งานทั้งหมด', 'เอกสารขาย', 'แคตตาล็อกสินค้า', 'นัดเข้าพบ']],
     [{ role: 'sales_manager' }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'ค่าคอมมิชชัน', 'คิวขอราคา']],
     [{ role: 'ceo', admin: true }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'ค่าคอมมิชชัน', 'คิวขอราคา']],
     [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'นำเข้าราคา', 'การขนส่ง']],
-    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'เอกสารขาย']],
+    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี', 'เอกสารขาย']],
     [{ role: 'hr' }, ['ภาพรวม HR', 'พนักงานทั้งหมด', 'เงินเดือน', 'คำขอแก้ไขข้อมูล', 'การลา']],
     [{ role: 'warehouse', canPlanDeliveries: true }, ['งานคลัง', 'การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'qc', canCreateQuotation: true }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
@@ -439,7 +440,7 @@ describe('AppShell desktop top bar', () => {
   // staff bar when no work link is left. The lock itself must hide exactly what the phone launcher hides.
   it.each([
     [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'การขนส่ง']],
-    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน']],
+    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี']],
     // The phone launcher hides การขนส่ง from a locked planner too; the bar follows it.
     [{ role: 'warehouse', canPlanDeliveries: true }, ['งานคลัง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'warehouse' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],

@@ -1040,7 +1040,7 @@ export const api = {
     forward: (rid) => apiRequest(API_ROUTES.deliveryRequests.forward(rid), { method: 'POST' }),
     sendBack: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBack(rid), { method: 'POST', body }),
     // The invoice issuer (a per-person grant), from FORWARDED. attachTaxInvoice -> { attachmentId, read: { invoiceNumber,
-    // invoiceDate, total }, readOk, buyerMismatch ({ pdfName, pdfTaxId, roundName, roundTaxId } or null) } (nothing recorded yet); confirmInvoice body { invoiceNumber, invoiceDate, total, paymentState? (PAID | AFTER_DELIVERY | BILLING, record only) } -> { round }.
+    // invoiceDate, total }, readOk, buyerMismatch ({ pdfName, pdfTaxId, roundName, roundTaxId } or null) } (nothing recorded yet); confirmInvoice body { invoiceNumber, invoiceDate, total, paymentState? (PAID | AFTER_DELIVERY | BILLING) } -> { round }. Records no money; PAID with proof sends account a payment slip.
     attachTaxInvoice: async (rid, file) => {
       const formData = new FormData();
       formData.append('file', file);

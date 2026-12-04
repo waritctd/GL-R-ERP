@@ -276,6 +276,9 @@ describe('canAccessPath under the release lockdown', () => {
     for (const role of ['qc', 'employee', 'import', 'warehouse']) {
       expect(guard('/tickets/12?tab=ship', { role, employeeId: 7, canIssueTaxInvoice: true }), `${role} holder`).toBe(true);
       expect(guard('/tickets/12/deposit', { role, employeeId: 7, canIssueTaxInvoice: true }), `${role} holder sub-path`).toBe(false);
+      expect(guard('/tax-invoices', { role, employeeId: 7, canIssueTaxInvoice: true }), `${role} holder queue`).toBe(role !== 'import');
+      expect(guard('/tax-invoices', { role, employeeId: 7 }), `${role} no grant`).toBe(role === 'account');
+      expect(guard('/tax-invoices/', { role, employeeId: 7 }), `${role} trailing slash`).toBe(role === 'account');
     }
   });
 

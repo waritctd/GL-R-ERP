@@ -93,6 +93,7 @@ public class PaymentSlipService {
         if (!account) {
             require(actor, SALES);
         }
+        tickets.lockTicketForUpdate(ticketId); // the same ticket lock the invoice confirm takes
         TicketSummaryDto s = requireTicket(ticketId);
         if (account && !tickets.isInAccountScope(ticketId)) {
             throw forbidden();
@@ -111,13 +112,64 @@ public class PaymentSlipService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "หมายเหตุยาวเกิน 500 ตัวอักษร");
         }
         FileStorageService.StoredFile stored = files.store("payment-slips", ticketId, file, FILE_TYPES);
+        return create(s, stored, value, transferDate, note, actor, !account, null);
+    }
+
+    /** The display note of a slip made from a tax invoice confirm (the slip is matched by source_invoice_number, not this). */
+    public static String invoiceNote(String invoiceNumber) {
+        return "จากใบกำกับภาษี " + invoiceNumber;
+    }
+
+    public boolean hasPending(long ticketId) {
+        return slips.hasPending(ticketId);
+    }
+
+    /** Voiding the invoice: a waiting slip made from it is withdrawn; one account already confirmed blocks the void. */
+    public void withdrawForVoidedInvoice(long ticketId, String invoiceNumber, UserPrincipal actor) {
+        if (slips.hasConfirmedForInvoice(ticketId, invoiceNumber)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "ฝ่ายบัญชียืนยันรับเงินจากสลิปของใบกำกับนี้แล้ว ยกเลิกใบกำกับไม่ได้ ให้ฝ่ายบัญชีปรับยอดแทน");
+        }
+        slips.withdrawPendingForInvoice(ticketId, invoiceNumber, actor.id());
+    }
+
+    /**
+     * A tax invoice confirm marked paid: the round's proof file, copied, becomes a waiting slip. No role check, because
+     * the issuer is a per person grant; the caller has required it, and has validated the deal, amount and date.
+     */
+    @Transactional
+    public PaymentSlipDto submitFromInvoice(long ticketId, long proofAttachmentId, BigDecimal amount,
+                                            LocalDate transferDate, String note, String invoiceNumber,
+                                            UserPrincipal actor) {
+        TicketSummaryDto s = requireTicket(ticketId);
+        var proof = attachments.findById(proofAttachmentId).orElseThrow();
+        // The proof was checked on upload by DeliveryRequestService#attachPaymentProof; accept exactly what it accepts.
+        if (!th.co.glr.hr.deliveryrequest.DeliveryRequestService.ALLOWED_MIME.contains(proof.mimeType())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไฟล์หลักฐานการรับเงินไม่รองรับ");
+        }
+        byte[] bytes;
+        try {
+            bytes = files.readDiskBytes(attachments.findFilePathById(proofAttachmentId));
+        } catch (java.io.IOException e) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "อ่านไฟล์หลักฐานการรับเงินไม่ได้ กรุณาแนบใหม่");
+        }
+        // A copy: voiding the invoice deletes the round's proof, and a sent slip keeps its file.
+        FileStorageService.StoredFile stored = files.storeBytes("payment-slips", ticketId, proof.fileName(), proof.mimeType(), bytes);
+        return create(s, stored, amount, transferDate, note, actor, true, invoiceNumber);
+    }
+
+    private PaymentSlipDto create(TicketSummaryDto s, FileStorageService.StoredFile stored, BigDecimal value,
+                                  LocalDate transferDate, String note, UserPrincipal actor, boolean tellAccount,
+                                  String sourceInvoiceNumber) {
+        long ticketId = s.id();
+        files.deleteOnRollback(stored);
         long attachmentId = attachments.save(ticketId, null, stored.fileName(), stored.filePath(), stored.mimeType(),
             stored.fileSize(), "PAYMENT_SLIP", actor.id()).id();
         long id = slips.insert(ticketId, attachmentId, value, transferDate,
-            note == null || note.isBlank() ? null : note.trim(), actor.id());
+            note == null || note.isBlank() ? null : note.trim(), actor.id(), sourceInvoiceNumber);
         audit.record(actor, "PAYMENT_SLIP_SENT", "payment_slip", id, null,
             Map.of("ticketId", ticketId, "amount", value));
-        if (!account) {
+        if (tellAccount) {
             notifications.notifyByRoleAtLink("account", TicketEventKind.PAYMENT_SLIP_SENT,
                 actor.name() + " ส่งสลิป " + ThaiText.money(value) + " บาท ขอให้ยืนยันรับเงิน\n"
                     + s.code() + " · " + s.customerName(),

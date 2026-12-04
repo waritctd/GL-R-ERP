@@ -628,7 +628,7 @@ export function CommissionPage({ user, showToast }) {
   }
 
   return (
-    <div className={repDesktop ? deskPage : 'grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]'}>
+    <div className={repDesktop ? deskPage : 'grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page'}>
       {repDesktop ? (
         <DeskHead
           title="ค่าคอมมิชชัน"

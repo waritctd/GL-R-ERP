@@ -59,6 +59,9 @@ function renderPanel(props = {}, url = '/') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  api.attachments.fileBlob.mockResolvedValue(new Blob(['%PDF-'], { type: 'application/pdf' }));
+  URL.createObjectURL = vi.fn(() => 'blob:doc');
+  URL.revokeObjectURL = vi.fn();
   api.tickets.deliveryAllowance.mockResolvedValue({ lines: [] });
   api.tickets.get.mockResolvedValue({ ticket: { items: [{ id: 1, qty: 500, qtyDelivered: 200 }] } });
   api.documentChain.get.mockResolvedValue({ documentChain: CHAIN });
@@ -284,7 +287,7 @@ describe('DeliveryRoundsPanel', () => {
       .mockResolvedValueOnce(list([round('FORWARDED', { ...issuing, files: [invoiceFile] })]))
       .mockResolvedValue(list([round('INVOICED', {
         viewer: viewer(false), forwardedByName: 'คุณคลัง', forwardedAt: '2026-11-19T04:15:00Z', files: [invoiceFile],
-        invoice: { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 14177.5, receiptId: 3, attachmentId: 21, invoicedByName: 'คุณออกบิล', invoicedAt: '2026-11-19T07:03:00Z' },
+        invoice: { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 0, receiptId: null, slipSent: true, attachmentId: 21, invoicedByName: 'คุณออกบิล', invoicedAt: '2026-11-19T07:03:00Z' },
       })]));
     api.deliveryRequests.attachTaxInvoice.mockResolvedValue({ attachmentId: 21, read: { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 85065 }, readOk: true });
     api.deliveryRequests.confirmInvoice.mockResolvedValue({ round: round('INVOICED') });
@@ -310,7 +313,7 @@ describe('DeliveryRoundsPanel', () => {
     expect(screen.getByTestId('invoice-total').value).toBe('85065');
     await waitFor(() => expect(screen.getByTestId('invoice-confirm').disabled).toBe(false));
 
-    // The amount is checked in a sheet before anything is recorded.
+    // The amount is checked in a sheet before anything is confirmed.
     fireEvent.click(screen.getByTestId('invoice-confirm'));
     const sheet = await screen.findByTestId('invoice-confirm-sheet');
     expect(sheet.textContent).toContain('฿85,065.00');
@@ -321,7 +324,9 @@ describe('DeliveryRoundsPanel', () => {
     const callout = await screen.findByTestId('invoiced-callout');
     expect(callout.textContent).toContain('ออกใบกำกับแล้ว ส่งของได้');
     expect(callout.textContent).toContain('IV2611-0042');
-    expect(screen.getByTestId('round-step-3').textContent).toContain('บันทึกรับเงินแล้ว');
+    expect(callout.textContent).toContain('ส่งหลักฐานให้ฝ่ายบัญชีแล้ว');
+    expect(screen.getByTestId('round-step-3').textContent).toContain('ส่งหลักฐานให้ฝ่ายบัญชีแล้ว');
+    expect(screen.getByTestId('round-step-3').textContent).not.toContain('บันทึกรับเงินแล้ว');
     expect(screen.queryByTestId('tax-invoice-step')).toBeNull();
   });
 
@@ -339,6 +344,18 @@ describe('DeliveryRoundsPanel', () => {
     fireEvent.click(go);
     await waitFor(() => expect(api.deliveryRequests.sendBackForwarded).toHaveBeenCalledWith(5, { reason: 'ลูกค้าแจ้งเปลี่ยนชื่อ' }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', 'ส่งกลับให้ฝ่ายขายแล้ว ฝ่ายขายได้รับแจ้งพร้อมเหตุผล'));
+  });
+
+  it('the issuer removes the attached tax invoice after a confirm question', async () => {
+    const invoiceFile = { attachmentId: 21, fileName: 'IV2611-0042.pdf', mimeType: 'application/pdf', fileSize: 148480, kind: 'INVOICE', uploaderSide: 'ISSUER', uploadedById: 90 };
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true }, files: [invoiceFile] })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.attachments.delete.mockResolvedValue({ ok: true });
+    renderPanel({ dealless: true });
+    fireEvent.click(await screen.findByTestId('invoice-remove'));
+    expect(api.attachments.delete).not.toHaveBeenCalled();
+    expect(await screen.findByText('ลบใบกำกับภาษี?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'ลบไฟล์' }));
+    await waitFor(() => expect(api.attachments.delete).toHaveBeenCalledWith(21));
   });
 
   it('the issuer cannot send a round back while its tax invoice is uploading (PR #1473 review)', async () => {

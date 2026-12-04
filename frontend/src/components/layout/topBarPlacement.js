@@ -7,7 +7,7 @@ const OWN_PROFILE_ONLY = ['profile', 'taxAllowance'];
 const PROFILES = {
   rep: {
     labels: { home: 'หน้าแรก' },
-    bar: ['home', 'deals', 'quotations', 'catalog', 'visits'],
+    bar: ['home', 'taxInvoices', 'deals', 'quotations', 'catalog', 'visits'],
     more: [['งานขาย', ['prQueue', 'shipping', 'commissions']]],
     mine: OWN,
   },
@@ -29,7 +29,7 @@ const PROFILES = {
   },
   account: {
     labels: { home: 'ภาพรวมการเงิน' },
-    bar: ['home', 'finance', 'express', 'quotations'],
+    bar: ['home', 'finance', 'taxInvoices', 'express', 'quotations'],
     more: [['อ้างอิง', ['deals', 'commissions']]],
     mine: OWN,
   },
@@ -51,7 +51,7 @@ const PROFILES = {
   },
   staff: {
     labels: { home: 'หน้าแรก' },
-    bar: ['home', 'leave', 'attendance', 'extra'],
+    bar: ['home', 'taxInvoices', 'leave', 'attendance', 'extra'],
     more: [['ทีมของฉัน', ['teamOt', 'teamLeave', 'team']]],
     mine: OWN_PROFILE_ONLY,
   },
@@ -78,7 +78,7 @@ export function topBarProfile(user, { locked, ownLanding, items }) {
 
 const DESK_ICONS = {
   home: 'home', hr: 'home', deals: 'list', quotations: 'fileText', visits: 'calendarPlain', catalog: 'search',
-  prQueue: 'tag', shipping: 'truck', commissions: 'circleDollar', finance: 'circleDollar', express: 'upload',
+  prQueue: 'tag', shipping: 'truck', commissions: 'circleDollar', finance: 'circleDollar', express: 'upload', taxInvoices: 'fileText',
   ceoSettings: 'tag', priceImport: 'fileText', payroll: 'circleDollar', insights: 'list', activity: 'fileText',
   taxReview: 'fileText', calendar: 'calendarPlain', leavePolicy: 'fileText', employees: 'users',
   profileRequests: 'clipboard', leave: 'calendarPlain', attendance: 'clock', extra: 'circleDollar',

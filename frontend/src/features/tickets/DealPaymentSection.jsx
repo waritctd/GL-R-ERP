@@ -30,6 +30,7 @@ import { isSalesOwner } from './dealOwnership.js';
 import { PhoneFold } from './PhoneFold.jsx';
 import { ReceiptSourceChip } from '../finance/ReceiptSourceChip.jsx';
 import { deliveryRoundsQueryOptions } from './delivery/deliveryRoundsQuery.js';
+import { useSlips } from '../paymentSlips/PaymentSlips.jsx';
 
 /** `Date.parse`-safe timestamp, or `null`: an unparseable row sorts last rather than floating to the top as `NaN` would. */
 function toTimestamp(value) {
@@ -57,8 +58,25 @@ function MoneyEventRow({ event }) {
 function invoiceFigures(invoice) {
   if (invoice?.total == null) return '';
   const recorded = Number(invoice.recordedAmount ?? 0);
+  // A confirm records nothing since 2026-12-05; only an older round has the two money figures.
+  if (recorded <= 0) return `ใบกำกับ ${formatMoney(invoice.total)}`;
   const earlier = Number(invoice.total) - recorded;
   return [`ใบกำกับ ${formatMoney(invoice.total)}`, `รับไว้ก่อนแล้ว ${formatMoney(earlier)}`, `บันทึกรับเพิ่ม ${formatMoney(recorded)}`].join(' · ');
+}
+
+/** Board IS10: where an invoiced round's money stands, from its slip (the confirm's slip carries the invoice number). */
+const INVOICE_SLIP_PILL = {
+  PENDING: ['bg-warning-bg text-warning', 'รอฝ่ายบัญชียืนยันจากสลิป'],
+  CONFIRMED: ['bg-success-bg text-success', 'ฝ่ายบัญชียืนยันแล้ว'],
+  RETURNED: ['bg-danger-bg text-danger', 'ฝ่ายบัญชีส่งสลิปกลับ'],
+  NONE: ['bg-surface-subtle text-text-secondary', 'ยังไม่มีสลิป'],
+};
+
+function invoiceSlipPill(invoice, slips) {
+  if (Number(invoice.recordedAmount ?? 0) > 0) return null;
+  const slip = slips?.find((x) => x.note === `จากใบกำกับภาษี ${invoice.number}` && x.status !== 'WITHDRAWN');
+  if (slip) return INVOICE_SLIP_PILL[slip.status] ?? null;
+  return invoice.slipSent ? null : INVOICE_SLIP_PILL.NONE;
 }
 
 function MoneyReceiptRow({ receipt, round = null }) {
@@ -202,7 +220,10 @@ export function DealPaymentSection({
   // it never vanishes from the tab.
   const unrecordedInvoiced = rounds.filter((r) => r.status === 'INVOICED' && r.invoice?.total != null
     && !paymentReceipts.some((p) => p.receiptId === r.invoice.receiptId));
-  const showInvoiceNote = waitingRounds.length > 0 || unrecordedInvoiced.length > 0 || paymentReceipts.some((r) => r.source === 'TAX_INVOICE');
+  const showInvoiceNote = paymentReceipts.some((r) => r.source === 'TAX_INVOICE');
+  const slipFed = unrecordedInvoiced.filter((r) => !(Number(r.invoice.recordedAmount ?? 0) > 0));
+  // Mirrors PaymentSlipService's readers; any other role gets the rows without a slip status.
+  const invoiceSlips = useSlips({ ticketId }, slipFed.length > 0 && ['sales', 'sales_manager', 'account', 'ceo'].includes(user?.role));
 
   const chainQuery = useDocumentChain(ticketId, { enabled: !!ticketId && canReadDepositNotices });
   const chain = chainQuery.data ?? null;
@@ -391,21 +412,30 @@ export function DealPaymentSection({
                 ? <MoneyEventRow key={row.key} event={row.event} />
                 : <MoneyReceiptRow key={row.key} receipt={row.receipt}
                   round={rounds.find((r) => r.invoice?.receiptId === row.receipt.receiptId) ?? null} />))}
-              {unrecordedInvoiced.map((r) => (
-                <li key={`invoiced-${r.id}`} className="flex items-start gap-2" data-testid="round-invoiced-no-receipt">
-                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-info" aria-hidden="true" />
-                  <div className="min-w-0 flex-1">
-                    <strong className="block text-sm text-text">รอบส่งที่ {r.roundNo} · ใบกำกับ {r.invoice.number}</strong>
-                    <small className="block text-xs text-text-secondary">{invoiceFigures(r.invoice)}</small>
-                  </div>
-                </li>
-              ))}
+              {unrecordedInvoiced.map((r) => {
+                const pill = invoiceSlipPill(r.invoice, invoiceSlips.data);
+                return (
+                  <li key={`invoiced-${r.id}`} className="flex items-start gap-2" data-testid="round-invoiced-no-receipt">
+                    <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-info" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <strong className="block text-sm text-text">รอบส่งที่ {r.roundNo} · ใบกำกับ {r.invoice.number}</strong>
+                      <small className="block text-xs text-text-secondary">
+                        {[invoiceFigures(r.invoice), r.invoice.slipSent ? 'ส่งหลักฐานให้ฝ่ายบัญชีแล้ว' : null].filter(Boolean).join(' · ')}
+                      </small>
+                      {pill ? <span className={`mt-1 inline-block rounded-full px-2 py-px text-xs font-bold ${pill[0]}`} data-testid="invoice-slip-pill">{pill[1]}</span> : null}
+                    </div>
+                    {/* A confirmed slip's money is its own receipt row above. */}
+                    {slipFed.includes(r) && pill !== INVOICE_SLIP_PILL.CONFIRMED
+                      ? <span className="shrink-0 text-sm font-bold text-text-muted">{isPhone ? '—' : 'ยังไม่บันทึก'}</span> : null}
+                  </li>
+                );
+              })}
               {waitingRounds.map((r) => (
                 <li key={`round-${r.id}`} className="flex items-start gap-2" data-testid="round-waiting-invoice">
                   <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-warning" aria-hidden="true" />
                   <div className="min-w-0 flex-1">
                     <strong className="block text-sm text-text">รอบส่งที่ {r.roundNo}</strong>
-                    <small className="block text-xs text-text-muted">จะบันทึกจากใบกำกับภาษีเมื่อออกแล้ว</small>
+                    <small className="block text-xs text-text-muted">รอผู้ออกใบกำกับภาษี</small>
                     <span className="mt-1 inline-block rounded-full bg-warning-bg px-2 py-px text-xs font-bold text-warning">รอใบกำกับ</span>
                   </div>
                 </li>
@@ -416,6 +446,9 @@ export function DealPaymentSection({
             <p className="m-0 text-xs text-text-muted" data-testid="tax-invoice-note">
               ยอดในใบกำกับภาษีถูกบันทึกเป็นเงินที่รับแล้วของรอบส่งนั้น บัญชีไม่ต้องบันทึกซ้ำ
             </p>
+          ) : null}
+          {slipFed.length ? (
+            <p className="m-0 text-xs text-text-muted" data-testid="invoice-slip-note">ยอดจากใบกำกับนับเป็นรับแล้วเมื่อฝ่ายบัญชียืนยันจากสลิป</p>
           ) : null}
         </section>
 

@@ -56,6 +56,7 @@ export function PhoneMenuPage() {
   const phoneText = {
     ...(user.role === 'sales' ? { home: { label: 'หน้าหลัก', sub: 'วันนี้ของฉัน', icon: 'home' } } : null),
     extra: { sub: 'ล่วงเวลา และสวัสดิการ' },
+    taxInvoices: { sub: user.canIssueTaxInvoice ? 'รอบส่งที่รอคุณออกใบกำกับ' : 'ดูรายการที่รอออกใบกำกับ' },
   };
   const toRow = (item) => ({ key: item.id, to: item.path, icon: item.icon, label: item.label, badge: item.badge, ...phoneText[item.id] });
   const own = [
