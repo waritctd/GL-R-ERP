@@ -59,6 +59,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             new th.co.glr.hr.customer.CustomerRepository(jdbc), new th.co.glr.hr.customerquotation.CustomerQuotationRepository(jdbc),
             th.co.glr.hr.support.DocumentBundles.noDownload(jdbc), new th.co.glr.hr.deposit.RemainingInvoiceRepository(jdbc));
         when(depositNotices.quotationBuyer(any(), any())).thenAnswer(i -> realNotices.quotationBuyer(i.getArgument(0), i.getArgument(1)));
+        when(depositNotices.listedBuyer(anyLong())).thenAnswer(i -> realNotices.listedBuyer(i.getArgument(0)));
+        when(depositNotices.quotationPartyCustomerId(anyLong(), any())).thenAnswer(i -> realNotices.quotationPartyCustomerId(i.getArgument(0), i.getArgument(1)));
         FileStorageService storage = new FileStorageService(Files.createTempDirectory("glr-rounds").toString());
         rounds = transactional(new DeliveryRequestService(new DeliveryRequestRepository(jdbc), tickets, ticketService,
             new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), new AttachmentRepository(jdbc), storage,
@@ -81,20 +83,20 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(draft.roundNo()).isEqualTo(1);
         assertThat(rounds.createDraft(ticketId, null, salesActor).id()).as("same open draft").isEqualTo(draft.id());
 
-        RoundDto sent = rounds.send(draft.id(), null, salesActor);
+        RoundDto sent = rounds.send(picked(draft.id()), null, salesActor);
         assertThat(sent.status()).isEqualTo("SENT");
         assertThat(sent.lines()).isNotEmpty();
         assertThat(sent.lines().stream().map(l -> l.coveredQty()).reduce(BigDecimal.ZERO, BigDecimal::add))
             .isEqualByComparingTo(jdbc.queryForObject("SELECT SUM(qty) FROM sales.ticket_item WHERE ticket_id = :t",
                 Map.of("t", ticketId), BigDecimal.class));
-        refusal(() -> rounds.send(draft.id(), null, salesActor), HttpStatus.CONFLICT);
+        refusal(() -> rounds.send(picked(draft.id()), null, salesActor), HttpStatus.CONFLICT);
         assertThat(rounds.list(ticketId, salesActor).canStart()).isFalse();
         assertThat(eventKinds(ticketId)).contains("DELIVERY_REQUEST_SENT");
 
         // Round 1 finished covering half of every line; round 2 then covers the other half only.
         jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", draft.id()));
         jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED' WHERE delivery_request_id = :id", Map.of("id", draft.id()));
-        RoundDto second = rounds.send(rounds.createDraft(ticketId, null, salesActor).id(), null, salesActor);
+        RoundDto second = rounds.send(picked(rounds.createDraft(ticketId, null, salesActor).id()), null, salesActor);
         assertThat(second.roundNo()).isEqualTo(2);
         assertThat(second.lines().get(0).coveredQty())
             .isEqualByComparingTo(sent.lines().get(0).coveredQty().subtract(sent.lines().get(0).coveredQty().divide(new BigDecimal("2"))));
@@ -116,7 +118,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.update(draft.id(), pick.apply(line.remainingQty().add(BigDecimal.ONE)), salesActor), HttpStatus.CONFLICT);
         rounds.update(draft.id(), pick.apply(two), salesActor);
 
-        RoundDto sent = rounds.send(draft.id(), null, salesActor);
+        RoundDto sent = rounds.send(picked(draft.id()), null, salesActor);
         assertThat(sent.lines()).singleElement().satisfies(l -> assertThat(l.coveredQty()).isEqualByComparingTo(two));
         BigDecimal ordered = jdbc.queryForObject("SELECT SUM(qty) FROM sales.ticket_item WHERE ticket_id = :t",
             Map.of("t", ticketId), BigDecimal.class);
@@ -137,7 +139,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.list(ticketId, salesManagerActor).canStart()).as("read-only viewer").isFalse();
 
         RoundDto draft = rounds.createDraft(ticketId, null, salesActor);
-        refusal(() -> rounds.send(draft.id(), null, warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.send(picked(draft.id()), null, warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.update(draft.id(), new UpdateRequest(null, "x", null), otherSales), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.addFile(draft.id(), new MockMultipartFile("file", "a.pdf", "application/pdf", new byte[] {1}),
             warehouse), HttpStatus.FORBIDDEN);
@@ -166,7 +168,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.list(ticketId, warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.forward(draft.id(), salesActor), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.forward(draft.id(), warehouse), HttpStatus.CONFLICT);
-        rounds.send(draft.id(), null, salesActor);
+        rounds.send(picked(draft.id()), null, salesActor);
 
         var view = rounds.list(ticketId, warehouse);
         assertThat(view.approvedQuotations()).as("no money").isEmpty();
@@ -198,11 +200,11 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.forward(draft.id(), warehouse), HttpStatus.CONFLICT);
         refusal(() -> rounds.addFile(draft.id(), new MockMultipartFile("file", "b.jpg", "image/jpeg", new byte[] {1}),
             warehouse), HttpStatus.CONFLICT);
-        assertThat(rounds.send(draft.id(), null, salesActor).returnReasonCodes()).as("re-send clears the reason").isEmpty();
+        assertThat(rounds.send(picked(draft.id()), null, salesActor).returnReasonCodes()).as("re-send clears the reason").isEmpty();
         RoundDto detailOnly = rounds.sendBack(draft.id(), new DeliveryRequestDtos.ReturnRequest(List.of(), "ขอเลขที่สั่งซื้อ"), warehouse);
         assertThat(detailOnly.returnReasonCodes()).isEmpty();
         assertThat(detailOnly.returnReasonText()).isEqualTo("ขอเลขที่สั่งซื้อ");
-        rounds.send(draft.id(), null, salesActor);
+        rounds.send(picked(draft.id()), null, salesActor);
 
         // Forward: with no flag holder anywhere it is refused and the round stays SENT.
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
@@ -247,7 +249,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.list(ticketId, issuer), HttpStatus.FORBIDDEN);
         jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", Map.of("id", issuerId));
         assertThat(rounds.list(ticketId, issuer).rounds()).isEmpty();
-        rounds.send(rid, null, salesActor);
+        rounds.send(picked(rid), null, salesActor);
         // Once sent the same flagged reader does see the round (so the empty list above was the draft filter, not a blanket no).
         assertThat(rounds.list(ticketId, issuer).rounds()).singleElement().satisfies(r -> assertThat(r.status()).isEqualTo("SENT"));
         jdbc.update("UPDATE hr.employee SET can_read_all_sales = FALSE WHERE employee_id = :id", Map.of("id", issuerId));
@@ -339,7 +341,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         TicketRepository tickets = new TicketRepository(jdbc);
 
         long r1 = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(r1, null, salesActor);
+        rounds.send(picked(r1), null, salesActor);
         rounds.forward(r1, warehouse);
         invoice(r1, "IV2611-0001", "70887.50", issuer);
         assertThat(tickets.sumPaid(ticketId)).isEqualByComparingTo("70887.50");
@@ -348,7 +350,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
 
         jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", r1));
         long r2 = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(r2, null, salesActor);
+        rounds.send(picked(r2), null, salesActor);
         rounds.forward(r2, warehouse);
         invoice(r2, "IV2611-0002", "14177.50", issuer);
         assertThat(tickets.payableAmount(ticketId).subtract(tickets.sumPaid(ticketId))).isEqualByComparingTo("0.00");
@@ -361,7 +363,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // The ceiling: the order's invoices together never exceed what it is worth; the refusal says what is left.
         jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", r2));
         long r3 = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(r3, null, salesActor);
+        rounds.send(picked(r3), null, salesActor);
         rounds.forward(r3, warehouse);
         rounds.attachTaxInvoice(r3, new MockMultipartFile("file", "IV2611-0003.pdf", "application/pdf",
             TaxInvoicePdfReaderTest.pdf("No. IV2611-0003", "Grand Total 1.00")), issuer);
@@ -430,13 +432,13 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         String before = paymentStatus(ticketId);
 
         long r1 = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(r1, null, salesActor);
+        rounds.send(picked(r1), null, salesActor);
         rounds.forward(r1, warehouse);
         invoice(r1, "IV2611-0101", "70000.00", issuer); // typed too large: it should have been 50,000
         assertThat(paymentStatus(ticketId)).as("the invoice money advanced the track").isNotEqualTo(before);
         jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", r1));
         long r2 = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(r2, null, salesActor);
+        rounds.send(picked(r2), null, salesActor);
         rounds.forward(r2, warehouse);
         rounds.attachTaxInvoice(r2, new MockMultipartFile("file", "IV2611-0102.pdf", "application/pdf",
             TaxInvoicePdfReaderTest.pdf("No. IV2611-0102", "Grand Total 30,000.00")), issuer);
@@ -469,7 +471,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("UPDATE sales.quotation SET total_amount = 79500 WHERE ticket_id = :t", Map.of("t", ticketId));
         UserPrincipal issuer = issuer("issuer6-dr@glr.co.th");
         long r1 = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(r1, null, salesActor);
+        rounds.send(picked(r1), null, salesActor);
         rounds.forward(r1, warehouse);
         var confirm = (java.util.function.Function<String, DeliveryRequestDtos.ConfirmInvoiceRequest>) total ->
             new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0301", java.time.LocalDate.now(), new BigDecimal(total));
@@ -523,7 +525,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("UPDATE sales.quotation SET total_amount = 79500 WHERE ticket_id = :t", Map.of("t", ticketId));
         UserPrincipal issuer = issuer("issuer7-dr@glr.co.th");
         long r1 = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(r1, null, salesActor);
+        rounds.send(picked(r1), null, salesActor);
         rounds.forward(r1, warehouse);
         var body = new DeliveryRequestDtos.VoidInvoiceRequest("พิมพ์ยอดผิด");
         invoice(r1, "IV2611-0401", "1000.00", issuer);
@@ -569,7 +571,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long ticketId = confirmedDeal();
         UserPrincipal issuer = issuer("issuer8-dr@glr.co.th");
         long r1 = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(r1, null, salesActor);
+        rounds.send(picked(r1), null, salesActor);
         rounds.forward(r1, warehouse);
         invoice(r1, "IV2611-0501", "1000.00", issuer);
         // confirmFinalPayment with nothing outstanding only walks the track to FULLY_PAID (no receipt): the state it leaves.
@@ -592,7 +594,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         UserPrincipal importer = actor(importId, "import");
         UserPrincipal account = actor(accountId, "account");
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(rid, null, salesActor);
+        rounds.send(picked(rid), null, salesActor);
         assertThat(rounds.list(ticketId, account).rounds()).as("sent: readable, no actions").singleElement()
             .satisfies(r -> assertThat(r.viewer().canEdit() || r.viewer().canIssue() || r.viewer().canReview()).isFalse());
         rounds.forward(rid, warehouse);
@@ -635,7 +637,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", issuerId));
         UserPrincipal issuer = actor(issuerId, "account");
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(rid, null, salesActor);
+        rounds.send(picked(rid), null, salesActor);
         rounds.forward(rid, warehouse);
         var all = new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null);
 
@@ -684,7 +686,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", issuerId));
         UserPrincipal issuer = actor(issuerId, "account");
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(rid, null, salesActor);
+        rounds.send(picked(rid), null, salesActor);
         rounds.forward(rid, warehouse);
         invoice(rid, "IV2611-0055", "1000", issuer);
         assertThat(rounds.list(ticketId, salesActor).rounds().get(0).viewer().canRecordDelivery()).isTrue();
@@ -708,7 +710,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticketId));
         new TicketRepository(jdbc).addEvent(ticketId, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(rid, null, salesActor);
+        rounds.send(picked(rid), null, salesActor);
         // The round covers half of every line.
         jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", rid));
         var half = new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, null, null, "ส่งก่อน");
@@ -726,7 +728,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long ticketId = confirmedDeal();
         jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", warehouseEmployeeId));
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
-        rounds.send(rid, null, salesActor);
+        rounds.send(picked(rid), null, salesActor);
         assertThat(rounds.forward(rid, warehouse).status()).isEqualTo("FORWARDED");
         assertThat(notices(warehouseEmployeeId, "DELIVERY_REQUEST_FORWARDED")).as("the bell still leaves the actor out").isEmpty();
     }
@@ -753,7 +755,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
                 assertThat(rounds.update(draft, new UpdateRequest(null, null, null, null, true), salesActor).requestedDate()).isNull();
                 rounds.update(draft, new UpdateRequest(null, null, null, TODAY.plusDays(3), null), salesActor);
             }
-            rounds.send(rid[i], null, salesActor);
+            rounds.send(picked(rid[i]), null, salesActor);
             rounds.forward(rid[i], warehouse);
             invoice(rid[i], "IV2611-9" + i, "1000", issuer);
         }
@@ -817,7 +819,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long ticket = confirmedDeal();
         long rid = rounds.createDraft(ticket, null, salesActor).id();
         assertThat(rounds.update(rid, new UpdateRequest(null, null, null, null, null, true), salesActor).customerPickup()).isTrue();
-        rounds.send(rid, null, salesActor);
+        rounds.send(picked(rid), null, salesActor);
         rounds.forward(rid, warehouse);
         invoice(rid, "IV2611-950", "1000", issuer);
         jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticket));
@@ -897,7 +899,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         issuer("issuer-send@glr.co.th");
         long ticketId = confirmedDeal();
         RoundDto draft = rounds.createDraft(ticketId, null, salesActor);
-        rounds.send(draft.id(), null, salesActor);
+        rounds.send(picked(draft.id()), null, salesActor);
         List<Long> told = jdbc.queryForList("SELECT employee_id FROM hr.notification WHERE type = 'DELIVERY_REQUEST_SENT'",
             Map.of(), Long.class);
         // Not plain warehouse staff, the invoice issuer, sales managers, account or the sender.
@@ -915,11 +917,11 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long otherNotice = issuedNotice(deal(salesActor), "DN-OTHER");
 
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
-        refusal(() -> rounds.send(rid, List.of(new SystemDocRef("QUOTATION", quotationId),
+        refusal(() -> rounds.send(picked(rid), List.of(new SystemDocRef("QUOTATION", quotationId),
             new SystemDocRef("DEPOSIT_NOTICE", otherNotice)), salesActor), HttpStatus.BAD_REQUEST);
         assertThat(rounds.list(ticketId, salesActor).rounds().get(0).files()).isEmpty();
 
-        RoundDto sent = rounds.send(rid, List.of(new SystemDocRef("QUOTATION", quotationId),
+        RoundDto sent = rounds.send(picked(rid), List.of(new SystemDocRef("QUOTATION", quotationId),
             new SystemDocRef("DEPOSIT_NOTICE", noticeId)), salesActor);
         assertThat(sent.files()).hasSize(2).allSatisfy(f -> {
             assertThat(f.kind()).isEqualTo("SYSTEM_DOC");
@@ -969,7 +971,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long poNotice = issuedNotice(ticketId, "DN-PO"); // reference 'x': not a quotation number
         when(depositNotices.getPdf(anyLong(), any())).thenReturn(new byte[] {1});
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
-        assertThat(rounds.send(rid, List.of(new SystemDocRef("DEPOSIT_NOTICE", poNotice)), salesActor).files())
+        assertThat(rounds.send(picked(rid), List.of(new SystemDocRef("DEPOSIT_NOTICE", poNotice)), salesActor).files())
             .as("one quotation: a PO reference may be attached").hasSize(1);
 
         long ticket2 = confirmedDeal();
@@ -983,15 +985,17 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("UPDATE sales.deposit_notice SET reference = :n WHERE deposit_notice_id = :id", Map.of("n", two.get(0).number(), "id", n2));
         long po2 = issuedNotice(ticket2, "DN-PO2");
         long onSecond = rounds.createDraft(ticket2, two.get(1).id(), salesActor).id();
-        refusal(() -> rounds.send(onSecond, List.of(new SystemDocRef("DEPOSIT_NOTICE", n2)), salesActor), HttpStatus.BAD_REQUEST);
-        refusal(() -> rounds.send(onSecond, List.of(new SystemDocRef("DEPOSIT_NOTICE", po2)), salesActor), HttpStatus.BAD_REQUEST);
-        assertThat(rounds.send(onSecond, List.of(new SystemDocRef("QUOTATION", two.get(1).id())), salesActor).files()).hasSize(1);
+        refusal(() -> rounds.send(picked(onSecond), List.of(new SystemDocRef("DEPOSIT_NOTICE", n2)), salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.send(picked(onSecond), List.of(new SystemDocRef("DEPOSIT_NOTICE", po2)), salesActor), HttpStatus.BAD_REQUEST);
+        assertThat(rounds.send(picked(onSecond), List.of(new SystemDocRef("QUOTATION", two.get(1).id())), salesActor).files()).hasSize(1);
     }
 
     @Test
     void theRoundNamesTheBuyerOfItsQuotation_notTheDealsHeadlineCustomer() {
         long ticketId = confirmedDeal();
-        rounds.createDraft(ticketId, null, salesActor);
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        // a round sent before spec 0014 has no pick: it still reads the quotation's buyer
+        jdbc.update("UPDATE sales.delivery_request SET status = 'SENT' WHERE delivery_request_id = :id", Map.of("id", rid));
         String headline = rounds.list(ticketId, salesActor).rounds().get(0).customerName();
         assertThat(headline).isNotBlank();
 
@@ -1069,16 +1073,16 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(order.prePortal()).isFalse();
 
         // The deposit is required (0 allowed) and cannot exceed the quotation total: nothing is written on a refusal.
-        refusal(() -> rounds.send(rid, null, null, null, salesActor), HttpStatus.BAD_REQUEST);
-        refusal(() -> rounds.send(rid, null, new BigDecimal("-1"), TODAY, salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.send(picked(rid), null, null, null, salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.send(picked(rid), null, new BigDecimal("-1"), TODAY, salesActor), HttpStatus.BAD_REQUEST);
         // The date is required with an amount above 0, and is not in the future.
-        refusal(() -> rounds.send(rid, null, new BigDecimal("1000.00"), null, salesActor), HttpStatus.BAD_REQUEST);
-        refusal(() -> rounds.send(rid, null, new BigDecimal("1000.00"), TODAY.plusDays(1), salesActor), HttpStatus.BAD_REQUEST);
-        refusal(() -> rounds.send(rid, null, new BigDecimal("99999999"), TODAY, salesActor), HttpStatus.CONFLICT);
+        refusal(() -> rounds.send(picked(rid), null, new BigDecimal("1000.00"), null, salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.send(picked(rid), null, new BigDecimal("1000.00"), TODAY.plusDays(1), salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.send(picked(rid), null, new BigDecimal("99999999"), TODAY, salesActor), HttpStatus.CONFLICT);
         assertThat(jdbc.queryForObject("SELECT pre_portal FROM sales.ticket WHERE ticket_id = :t", Map.of("t", ticketId), Boolean.class)).isFalse();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.payment_receipt WHERE ticket_id = :t", Map.of("t", ticketId), Long.class)).isZero();
 
-        RoundDto sent = rounds.send(rid, null, new BigDecimal("1000.00"), TODAY.minusDays(3), salesActor);
+        RoundDto sent = rounds.send(picked(rid), null, new BigDecimal("1000.00"), TODAY.minusDays(3), salesActor);
         assertThat(sent.status()).isEqualTo("SENT");
         assertThat(sent.lines()).isNotEmpty();
         assertThat(rounds.list(ticketId, salesActor).order().prePortal()).isTrue();
@@ -1107,7 +1111,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long assistant = createEmployee(employees, "ผู้ช่วยคลัง ทดสอบ", "wh-asst-dr@glr.co.th", "WH", "คลังสินค้า", "ผู้ช่วยผู้จัดการ");
         long ticketId = deal(salesActor);
         approved(ticketId, draft(), salesActor);
-        rounds.send(rounds.createDraft(ticketId, null, salesActor).id(), null, BigDecimal.ZERO, null, salesActor);
+        rounds.send(picked(rounds.createDraft(ticketId, null, salesActor).id()), null, BigDecimal.ZERO, null, salesActor);
         assertThat(notices(manager, "DEAL_PRE_PORTAL")).hasSize(1);
         assertThat(notices(assistant, "DEAL_PRE_PORTAL")).isEmpty();
         assertThat(notices(warehouseEmployeeId, "DEAL_PRE_PORTAL")).isEmpty();
@@ -1121,7 +1125,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         approved(ticketId, draft(), salesActor);
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
         assertThat(rounds.list(ticketId, salesActor).order().unconfirmed()).as("N-I1: the sheet asks for the deposit send requires").isTrue();
-        assertThat(rounds.send(rid, null, BigDecimal.ZERO, null, salesActor).status()).isEqualTo("SENT");
+        assertThat(rounds.send(picked(rid), null, BigDecimal.ZERO, null, salesActor).status()).isEqualTo("SENT");
         assertThat(rounds.list(ticketId, salesActor).order().prePortal()).isTrue();
     }
 
@@ -1131,7 +1135,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         approved(ticketId, draft(), salesActor);
         jdbc.update("UPDATE sales.ticket SET status = 'submitted' WHERE ticket_id = :t", Map.of("t", ticketId));
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
-        assertThat(rounds.send(rid, null, BigDecimal.ZERO, null, salesActor).status()).isEqualTo("SENT");
+        assertThat(rounds.send(picked(rid), null, BigDecimal.ZERO, null, salesActor).status()).isEqualTo("SENT");
         assertThat(one("SELECT status FROM sales.ticket WHERE ticket_id = :t", ticketId)).isEqualTo("submitted");
         assertThat(rounds.list(ticketId, salesActor).order().prePortal()).isTrue();
     }
@@ -1181,6 +1185,197 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         DealQuotationDtos.DealQuotationDto quote = approved(ticketId, draft(), salesActor);
         quotationService.confirmOrderFromDirectQuotation(quote.id(), salesActor, Set.of());
         return ticketId;
+    }
+
+    // ── spec 0014: the tax invoice customer of each round ──────────────────────────────────
+
+    private static final String PICK_FIRST = "เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง";
+
+    private static UpdateRequest invoicePick(Long customerId, String source) {
+        return new UpdateRequest(null, null, null, null, null, null, null, customerId, source, null);
+    }
+
+    /** What a rep does before sending: the job's own customer, unless the round already has a pick. */
+    private long picked(long rid) {
+        jdbc.update("""
+            UPDATE sales.delivery_request r SET invoice_customer_id = t.customer_id, invoice_customer_source = 'DEAL'
+              FROM sales.ticket t WHERE t.ticket_id = r.ticket_id AND r.delivery_request_id = :id
+               AND r.invoice_customer_id IS NULL AND r.status IN ('DRAFT', 'RETURNED')
+            """, Map.of("id", rid));
+        return rid;
+    }
+
+    private long customerNamed(String name, String taxId) {
+        return new th.co.glr.hr.customer.CustomerRepository(jdbc).create(name, taxId, "1 ถนนทดสอบ", "สำนักงานใหญ่", "02-000-0001").id();
+    }
+
+    private long dealCustomerId(long ticketId) {
+        return jdbc.queryForObject("SELECT customer_id FROM sales.ticket WHERE ticket_id = :t", Map.of("t", ticketId), Long.class);
+    }
+
+    /** Addresses the quotation to a BUYER party of {@code customerId}. */
+    private void addressQuotation(long ticketId, long quotationId, long customerId) {
+        long partyId = jdbc.queryForObject("INSERT INTO sales.deal_party (ticket_id, customer_id, role, status)"
+            + " VALUES (:t, :c, 'BUYER', 'AWARDED') RETURNING party_id", Map.of("t", ticketId, "c", customerId), Long.class);
+        jdbc.update("UPDATE sales.quotation SET party_id = :p WHERE quotation_id = :q", Map.of("p", partyId, "q", quotationId));
+    }
+
+    private void noticeAddressedTo(long ticketId, String quotationNumber, long customerId, String number) {
+        long id = issuedNotice(ticketId, number);
+        jdbc.update("UPDATE sales.deposit_notice SET reference = :n, addressee_customer_id = :c WHERE deposit_notice_id = :id",
+            Map.of("n", quotationNumber, "c", customerId, "id", id));
+    }
+
+    private Map<String, Object> pickRow(long rid) {
+        return jdbc.queryForMap("SELECT status, invoice_customer_id, invoice_customer_source FROM sales.delivery_request"
+            + " WHERE delivery_request_id = :id", Map.of("id", rid));
+    }
+
+    @Test
+    void invoiceName_nothingIsPreselected_choicesComeFromTheJobsNames_andSendNeedsAPick() {
+        long ticketId = confirmedDeal();
+        long deal = dealCustomerId(ticketId);
+        RoundDto draft = rounds.createDraft(ticketId, null, salesActor);
+        assertThat(draft.invoiceCustomerId()).isNull();
+        assertThat(draft.customerName()).as("no buyer line before a pick").isNull();
+        assertThat(draft.taxId()).isNull();
+        assertThat(draft.invoiceNameChoices()).extracting(c -> c.customerId() + ":" + c.source()).containsExactly(deal + ":DEAL");
+
+        var quotation = rounds.list(ticketId, salesActor).approvedQuotations().get(0);
+        long party = customerNamed("บริษัท ผู้ซื้อในใบเสนอ จำกัด", "0100000000111");
+        long addressee = customerNamed("คุณ ผู้รับใบแจ้งยอด", "1100000000222");
+        addressQuotation(ticketId, quotation.id(), party);
+        noticeAddressedTo(ticketId, quotation.number(), addressee, "DN-0014-A");
+        assertThat(rounds.list(ticketId, salesActor).rounds().get(0).invoiceNameChoices())
+            .extracting(c -> c.customerId() + ":" + c.source())
+            .containsExactly(deal + ":DEAL", party + ":QUOTATION", addressee + ":DEPOSIT_NOTICE");
+        // two sources, one customer: shown once
+        jdbc.update("UPDATE sales.deposit_notice SET addressee_customer_id = :c WHERE ticket_id = :t", Map.of("c", deal, "t", ticketId));
+        assertThat(rounds.list(ticketId, salesActor).rounds().get(0).invoiceNameChoices())
+            .extracting(c -> c.source()).containsExactly("DEAL", "QUOTATION");
+
+        assertThat(refusal(() -> rounds.send(draft.id(), null, salesActor), HttpStatus.CONFLICT).getMessage()).isEqualTo(PICK_FIRST);
+        assertThat(pickRow(draft.id()).get("status")).isEqualTo("DRAFT");
+
+        RoundDto chosen = rounds.update(draft.id(), invoicePick(addressee, "LIST"), salesActor);
+        assertThat(chosen.invoiceCustomerId()).isEqualTo(addressee);
+        assertThat(chosen.invoiceCustomerSource()).isEqualTo("LIST");
+        assertThat(chosen.customerName()).isEqualTo("คุณ ผู้รับใบแจ้งยอด");
+        assertThat(chosen.taxId()).isEqualTo("1100000000222");
+        assertThat(chosen.branch()).as("a person has no branch").isNull();
+        assertThat(chosen.customerAddress()).isEqualTo("1 ถนนทดสอบ");
+        assertThat(chosen.customerFromDeal()).isFalse();
+        // a save that says nothing about the pick keeps it; the clear flag removes it
+        assertThat(rounds.update(draft.id(), new UpdateRequest(null, "x", null), salesActor).invoiceCustomerId()).isEqualTo(addressee);
+        assertThat(rounds.update(draft.id(), new UpdateRequest(null, null, null, null, null, null, null, null, null, true), salesActor)
+            .invoiceCustomerId()).isNull();
+        refusal(() -> rounds.update(draft.id(), invoicePick(999_999_999L, "LIST"), salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.update(draft.id(), invoicePick(party, "GUESS"), salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.update(draft.id(), invoicePick(party, null), salesActor), HttpStatus.BAD_REQUEST);
+
+        rounds.update(draft.id(), invoicePick(party, "QUOTATION"), salesActor);
+        RoundDto sent = rounds.send(draft.id(), null, salesActor);
+        assertThat(sent.status()).isEqualTo("SENT");
+        assertThat(sent.branch()).isEqualTo("สำนักงานใหญ่");
+        assertThat(sent.invoiceNameChoices()).as("choices only while editable").isEmpty();
+        // only DRAFT and RETURNED take a change
+        for (String status : List.of("SENT", "FORWARDED", "INVOICED")) {
+            jdbc.update("UPDATE sales.delivery_request SET status = :s WHERE delivery_request_id = :id", Map.of("s", status, "id", draft.id()));
+            refusal(() -> rounds.update(draft.id(), invoicePick(deal, "DEAL"), salesActor), HttpStatus.CONFLICT);
+        }
+        assertThat(pickRow(draft.id()).get("invoice_customer_id")).isEqualTo(party);
+        jdbc.update("UPDATE sales.delivery_request SET status = 'RETURNED' WHERE delivery_request_id = :id", Map.of("id", draft.id()));
+        assertThat(rounds.update(draft.id(), invoicePick(deal, "DEAL"), salesActor).invoiceCustomerId()).isEqualTo(deal);
+    }
+
+    @Test
+    void invoiceName_aPreviousRoundOfThisJobIsOffered() {
+        long ticketId = confirmedDeal();
+        long other = customerNamed("บริษัท รอบก่อน จำกัด", "0100000000333");
+        long first = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.update(first, invoicePick(other, "LIST"), salesActor);
+        rounds.send(first, null, salesActor);
+        jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", first));
+        jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED' WHERE delivery_request_id = :id", Map.of("id", first));
+        RoundDto second = rounds.createDraft(ticketId, null, salesActor);
+        assertThat(second.invoiceCustomerId()).as("no default").isNull();
+        assertThat(second.invoiceNameChoices()).extracting(c -> c.customerId() + ":" + c.source())
+            .containsExactly(dealCustomerId(ticketId) + ":DEAL", other + ":PREVIOUS_ROUND");
+    }
+
+    @Test
+    void invoiceName_changingTheQuotationDropsOnlyAPickThatCameFromIt() {
+        long ticketId = confirmedDeal();
+        jdbc.update("""
+            INSERT INTO sales.quotation (ticket_id, number, issued_by, origin, doc_status, quotation_version)
+            VALUES (:t, 'QT-SECOND-0014', :u, 'DEAL_DIRECT', 'APPROVED', 1)
+            """, Map.of("t", ticketId, "u", salesActor.id()));
+        var two = rounds.list(ticketId, salesActor).approvedQuotations();
+        long a = two.get(0).id();
+        long b = two.get(1).id();
+        long customer = customerNamed("บริษัท จากใบเสนอ จำกัด", "0100000000444");
+        long rid = rounds.createDraft(ticketId, a, salesActor).id();
+        java.util.function.LongFunction<UpdateRequest> to = q -> new UpdateRequest(q, null, null);
+        for (String source : List.of("QUOTATION", "DEPOSIT_NOTICE")) {
+            rounds.update(rid, new UpdateRequest(a, null, null), salesActor);
+            rounds.update(rid, invoicePick(customer, source), salesActor);
+            assertThat(rounds.update(rid, to.apply(a), salesActor).invoiceCustomerId()).as("same quotation").isEqualTo(customer);
+            assertThat(rounds.update(rid, to.apply(b), salesActor).invoiceCustomerId()).as(source).isNull();
+        }
+        for (String source : List.of("DEAL", "PREVIOUS_ROUND", "LIST")) {
+            rounds.update(rid, new UpdateRequest(a, null, null), salesActor);
+            rounds.update(rid, invoicePick(customer, source), salesActor);
+            assertThat(rounds.update(rid, to.apply(b), salesActor).invoiceCustomerId()).as(source).isEqualTo(customer);
+        }
+        // send filling an empty quotation is not a change
+        long ticket2 = confirmedDeal();
+        long rid2 = rounds.createDraft(ticket2, null, salesActor).id();
+        jdbc.update("UPDATE sales.delivery_request SET quotation_id = NULL WHERE delivery_request_id = :id", Map.of("id", rid2));
+        rounds.update(rid2, invoicePick(customer, "QUOTATION"), salesActor);
+        assertThat(rounds.send(rid2, null, salesActor).invoiceCustomerId()).isEqualTo(customer);
+    }
+
+    /** AC-13, the wrong way round: who must NOT write the pick, and what the readers must NOT receive. */
+    @Test
+    void invoiceName_onlyARoundWriterSetsIt_andNoReaderGetsWhatItMustNot() {
+        long ticketId = confirmedDeal();
+        long deal = dealCustomerId(ticketId);
+        long other = customerNamed("บริษัท ของคนอื่น จำกัด", "0100000000555");
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal importer = actor(createEmployee(employees, "ฝ่ายนำเข้า ห้ามเลือก", "imp-0014@glr.co.th", "PCIM", "ฝ่ายนำเข้า", null), "import");
+        UserPrincipal account = actor(createEmployee(employees, "บัญชี ห้ามเลือก", "acc-0014@glr.co.th", "AC", "บัญชี", null), "account");
+        UserPrincipal issuer = issuer("issuer-0014@glr.co.th");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.update(rid, invoicePick(deal, "DEAL"), salesActor);
+
+        for (UserPrincipal outsider : List.of(otherSales, importer, account, warehouse, issuer, salesManagerActor)) {
+            refusal(() -> rounds.update(rid, invoicePick(other, "LIST"), outsider), HttpStatus.FORBIDDEN);
+            refusal(() -> rounds.update(rid, new UpdateRequest(null, null, null, null, null, null, null, null, null, true), outsider),
+                HttpStatus.FORBIDDEN);
+        }
+        assertThat(pickRow(rid).get("invoice_customer_id")).isEqualTo(deal);
+        // a draft reaches neither account nor the issuer
+        assertThat(rounds.list(ticketId, account).rounds()).isEmpty();
+        refusal(() -> rounds.list(ticketId, issuer), HttpStatus.FORBIDDEN);
+
+        rounds.update(rid, invoicePick(other, "LIST"), salesActor);
+        rounds.send(rid, null, salesActor);
+        assertThat(rounds.list(ticketId, warehouse).rounds()).singleElement().satisfies(r -> {
+            assertThat(r.customerName()).isEqualTo("บริษัท ของคนอื่น จำกัด");
+            assertThat(r.taxId()).isNull();
+            assertThat(r.branch()).isNull();
+            assertThat(r.customerAddress()).isNull();
+            assertThat(r.invoiceCustomerId()).isNull();
+            assertThat(r.invoiceNameChoices()).isEmpty();
+        });
+        // a returned round is editable by sales only: the readers still get no choices
+        rounds.sendBack(rid, new DeliveryRequestDtos.ReturnRequest(List.of("PAYMENT_PROOF"), null), warehouse);
+        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoiceNameChoices()).isEmpty();
+        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).customerAddress()).isNull();
+        assertThat(rounds.list(ticketId, account).rounds()).allSatisfy(r -> assertThat(r.invoiceNameChoices()).isEmpty());
+        assertThat(rounds.list(ticketId, salesManagerActor).rounds()).allSatisfy(r -> assertThat(r.invoiceNameChoices()).isEmpty());
+        assertThat(rounds.list(ticketId, salesActor).rounds().get(0).invoiceNameChoices()).isNotEmpty();
     }
 
     private List<String> eventKinds(long ticketId) {

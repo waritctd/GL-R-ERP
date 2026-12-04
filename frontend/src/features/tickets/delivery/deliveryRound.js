@@ -128,3 +128,18 @@ export function docBelongsToRound(refNumber, approvedQuotations, chosenQuotation
 }
 
 export const DOC_AMBIGUOUS_TEXT = 'ไม่ระบุใบเสนอราคา ออเดอร์นี้มีหลายใบ จึงไม่แนบในรอบนี้';
+
+/** Where a round's tax invoice customer was picked from (DeliveryRequestDtos.PICK_SOURCES). */
+export const PICK_SOURCE_LABELS = {
+  DEAL: 'ลูกค้าของงาน',
+  QUOTATION: 'ใบเสนอราคา',
+  DEPOSIT_NOTICE: 'เรียน ในใบแจ้งยอดมัดจำ',
+  PREVIOUS_ROUND: 'รอบส่งก่อนหน้า',
+  LIST: 'เลือกจากรายชื่อลูกค้า',
+};
+
+/** Whether two names differ beyond their spacing. */
+export function differsFrom(name, other) {
+  const plain = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  return plain(name) !== '' && plain(other) !== '' && plain(name) !== plain(other);
+}

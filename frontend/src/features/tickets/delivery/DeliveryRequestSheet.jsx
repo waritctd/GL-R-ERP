@@ -12,11 +12,13 @@ import { queryKeys } from '../../../api/queryKeys.js';
 import { Button } from '../../../components/common/Button.jsx';
 import { Icon } from '../../../components/common/Icon.jsx';
 import { Modal } from '../../../components/common/Modal.jsx';
+import { canCreateDealQuotationStandalone } from '../../quotations/quotationMeta.js';
 import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
 import { cn } from '../../../utils/cn.js';
 import { bangkokTodayIso, formatMoney } from '../../../utils/format.js';
 import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
 import { fileSizeText, MAX_FILES_PER_ROUND, MAX_UPLOAD_BYTES, returnReasonText, useFileOpener } from './deliveryRound.js';
+import { InvoiceCustomerField } from './InvoiceCustomerField.jsx';
 import { PreDepositField, parsePreDeposit, preDepositDateError } from './PreDepositField.jsx';
 import { RoundDocuments, useRoundDocuments } from './RoundDocuments.jsx';
 import { RoundLinesPicker, pickPayload, pickProblem } from './RoundLinesPicker.jsx';
@@ -84,7 +86,7 @@ function HandoverChoice({ value, disabled, onChange }) {
  * `order`: the response's order ref; `approvedQuotations`: its approved quotations; `summary`: the deal's summary.
  * `onCreateIr`: opens the IR generator (the host closes the sheet first and brings the rep back). Closing keeps the draft.
  */
-export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summary, onCreateIr, showToast, onClose }) {
+export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations, summary, onCreateIr, showToast, onClose }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   // Unticked document keys: kept on the server draft, so a trip to a generator and back does not tick them again.
@@ -242,6 +244,7 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
   const openFailed = !round && error != null;
   if (!round) blocked = openFailed ? 'เปิดรอบส่งของไม่ได้' : 'กำลังเปิดรอบส่งของ…';
   else if (needsChoice) blocked = 'เลือกใบเสนอราคาของรอบนี้ก่อนส่ง';
+  else if (round.invoiceCustomerId == null) blocked = 'เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง';
   else if (pickProblem(round.lines, picks)) blocked = pickProblem(round.lines, picks);
   else if (docs.loading) blocked = 'กำลังโหลดเอกสารของงานนี้…';
   else if (docs.failed) blocked = 'โหลดเอกสารของงานนี้ไม่สำเร็จ ลองใหม่ก่อนส่ง';
@@ -282,8 +285,6 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
       <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-0.5">
           <p className="m-0 text-base"><b>{order.projectName || order.customerName}</b></p>
-          {/* The buyer is the chosen quotation's customer, never only the deal's headline one (owner rule #65). */}
-          {round?.customerName ? <p className="m-0 text-sm text-text-secondary" data-testid="round-buyer">ผู้ซื้อ · {round.customerName}</p> : null}
         </div>
         {round?.status === 'RETURNED' && returnReasonText(round) ? (
           <div role="status" className="rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="sheet-returned-reason">
@@ -305,6 +306,16 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
             onChange={(id) => { setPicks(null); setRound((r) => (r ? { ...r, quotationId: id } : r)); savePatch.mutate({ quotationId: id }); }}
           />
         ) : null}
+
+        <InvoiceCustomerField
+          round={round}
+          dealName={order.customerName}
+          canSearch={canCreateDealQuotationStandalone(user)}
+          disabled={!round || sending || savePatch.isPending}
+          showToast={showToast}
+          onPick={(invoiceCustomerId, invoiceCustomerSource) => { setError(null); savePatch.mutate({ invoiceCustomerId, invoiceCustomerSource }); }}
+          onClear={() => { setError(null); savePatch.mutate({ clearInvoiceCustomer: true }); }}
+        />
 
         <HandoverChoice
           value={Boolean(round?.customerPickup)}

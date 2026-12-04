@@ -15,6 +15,8 @@ async function confirmedDeal18() {
   patchTicketForTests(18, { salesStage: 'DELIVERY_SCHEDULING', events: [...ticket.events, { id: 99018, kind: 'DEAL_PROMOTED_FROM_QUOTATION', createdAt: '2026-11-01T03:00:00.000Z' }] });
 }
 
+const pickBuyer = (rid) => api.deliveryRequests.update(rid, { invoiceCustomerId: 5, invoiceCustomerSource: 'DEAL' });
+
 describe('mockApi delivery rounds — tax invoice', () => {
   it('refuses a delivery with no invoice and no note (the server\'s NO_INVOICE_NOTE_REQUIRED)', async () => {
     await confirmedDeal18();
@@ -29,6 +31,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
     await login('sales@glr.co.th');
     const first = await api.deliveryRequests.list(18);
     const { round } = await api.deliveryRequests.createDraft(18, { quotationId: first.approvedQuotations[0].id });
+    await pickBuyer(round.id);
     await api.deliveryRequests.send(round.id, { systemDocs: [] });
     await login('warehouse@glr.co.th');
     await api.deliveryRequests.forward(round.id);
@@ -111,6 +114,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
       await moreToCover();
       const quotationId = (await api.deliveryRequests.list(18)).approvedQuotations[0].id;
       const { round } = await api.deliveryRequests.createDraft(18, { quotationId });
+      await pickBuyer(round.id);
       await api.deliveryRequests.send(round.id, { systemDocs: [] });
       await login('warehouse@glr.co.th');
       await api.deliveryRequests.forward(round.id);
@@ -157,6 +161,8 @@ describe('mockApi delivery rounds — tax invoice', () => {
     const before = await api.deliveryRequests.list(18);
     expect(before.order.asksPreDeposit).toBe(true);
     const { round } = await api.deliveryRequests.createDraft(18, { quotationId: before.approvedQuotations[0].id });
+    await expect(api.deliveryRequests.send(round.id, { systemDocs: [] })).rejects.toThrow('เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง');
+    await pickBuyer(round.id);
     await expect(api.deliveryRequests.send(round.id, { systemDocs: [] })).rejects.toThrow('ใส่มัดจำที่รับแล้วก่อนใช้ระบบ');
     // The date the deposit was received is required with an amount above 0, and is not in the future.
     await expect(api.deliveryRequests.send(round.id, { systemDocs: [], preDeposit: 5000 })).rejects.toThrow('ใส่วันที่ได้รับมัดจำ');

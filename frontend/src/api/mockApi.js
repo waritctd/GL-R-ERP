@@ -4570,6 +4570,59 @@ function mockRoundPickable(ticket, round) {
   }));
 }
 
+// DeliveryRequestService#roundBuyer (spec 0014): the pick from the customer list; none while an editable round has no
+// pick; else the chosen quotation's party customer, else the deal's own.
+const mockQuotationPartyCustomerId = (quotationId) => {
+  const partyId = mockDealQuotations.find((q) => q.id === quotationId)?.partyId ?? null;
+  return partyId != null ? mockDealParties.find((p) => p.id === partyId)?.customerId ?? null : null;
+};
+
+function mockRoundBuyer(round, ticket) {
+  const of = (c, fromDeal) => ({ name: c?.name ?? null, taxId: c?.taxId ?? null, branch: c?.branch ?? null, address: c?.address ?? null, fromDeal });
+  if (round.invoiceCustomerId != null) return of(mockCustomers.find((c) => c.id === round.invoiceCustomerId), false);
+  if (MOCK_ROUND_EDITABLE.includes(round.status)) return of(null, false);
+  const partyCustomerId = mockQuotationPartyCustomerId(round.quotationId);
+  const buyer = mockCustomers.find((c) => c.id === (partyCustomerId ?? ticket.customerId));
+  return { ...of(buyer, partyCustomerId == null), name: buyer?.name ?? ticket.customerName ?? null };
+}
+
+// DeliveryRequestService#invoiceNameChoices: deal customer, quotation party, the newest issued deposit notice's เรียน,
+// another round's pick; each customer once.
+function mockInvoiceNameChoices(round, ticket) {
+  const ids = new Map();
+  const offer = (id, source) => { if (id != null && !ids.has(id)) ids.set(id, source); };
+  offer(ticket.customerId, 'DEAL');
+  const approved = mockApprovedQuotationsOf(ticket.id);
+  const quotation = round.quotationId != null ? approved.find((q) => q.id === round.quotationId) : approved.length === 1 ? approved[0] : null;
+  if (quotation) {
+    const party = mockQuotationPartyCustomerId(quotation.id);
+    offer(party, 'QUOTATION');
+    const notice = mockDepositNotices.filter((d) => d.ticketId === ticket.id && d.reference === quotation.number && d.status === 'ISSUED')
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)) || b.id - a.id)[0];
+    if (notice) offer(notice.addresseeCustomerId ?? party, 'DEPOSIT_NOTICE');
+  }
+  offer(mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.id !== round.id && r.invoiceCustomerId != null)
+    .sort((a, b) => b.roundNo - a.roundNo || b.id - a.id)[0]?.invoiceCustomerId, 'PREVIOUS_ROUND');
+  return [...ids].flatMap(([customerId, source]) => {
+    const customer = mockCustomers.find((c) => c.id === customerId);
+    return customer ? [{ customerId, name: customer.name, source }] : [];
+  });
+}
+
+// DeliveryRequestService#saveInvoicePick: changing the quotation drops a pick that came from the old one.
+function mockSaveInvoicePick(round, previousQuotationId, payload) {
+  const set = (id, source) => { round.invoiceCustomerId = id; round.invoiceCustomerSource = source; };
+  if (previousQuotationId != null && previousQuotationId !== round.quotationId
+    && ['QUOTATION', 'DEPOSIT_NOTICE'].includes(round.invoiceCustomerSource)) set(null, null);
+  if (payload?.clearInvoiceCustomer === true) { set(null, null); return; }
+  const id = payload?.invoiceCustomerId ?? null;
+  const source = payload?.invoiceCustomerSource ?? null;
+  if (id == null && source == null) return;
+  if (!['DEAL', 'QUOTATION', 'DEPOSIT_NOTICE', 'PREVIOUS_ROUND', 'LIST'].includes(source)) fail('ที่มาของลูกค้าไม่ถูกต้อง', 400);
+  if (!mockCustomers.some((c) => c.id === Number(id))) fail('ไม่พบลูกค้าที่เลือก', 400);
+  set(Number(id), source);
+}
+
 function mockRoundDto(round, ticket, user) {
   const editable = mockRoundsCanWrite(ticket, user) && MOCK_ROUND_EDITABLE.includes(round.status);
   const lines = round.status === 'DRAFT' || (editable && round.status === 'RETURNED')
@@ -4582,18 +4635,21 @@ function mockRoundDto(round, ticket, user) {
       return { itemId: l.itemId, description: item ? mockItemDescription(item) : '', unit: 'แผ่น', coveredQty: moneyValue(deliveredQty + mockRoundLineRemaining(round, l.itemId)), deliveredQty };
     });
   const quotation = mockApprovedQuotationsOf(ticket.id).find((q) => q.id === round.quotationId);
-  // DepositNoticeService#quotationBuyer: the chosen quotation's party customer, else the deal's own (owner rule #65).
-  const partyId = mockDealQuotations.find((q) => q.id === round.quotationId)?.partyId ?? null;
-  const partyCustomerId = partyId != null ? mockDealParties.find((p) => p.id === partyId)?.customerId ?? null : null;
-  const buyer = mockCustomers.find((c) => c.id === (partyCustomerId ?? ticket.customerId)) ?? null;
+  const buyer = mockRoundBuyer(round, ticket);
+  // DeliveryRequestService#toDto: the warehouse gets the name only, and choices go with an editable round.
+  const hidden = user.role === 'warehouse';
   return {
-    customerName: buyer?.name ?? ticket.customerName ?? null,
+    customerName: buyer.name,
+    invoiceCustomerId: hidden ? null : round.invoiceCustomerId ?? null,
+    invoiceCustomerSource: hidden ? null : round.invoiceCustomerSource ?? null,
+    customerAddress: hidden ? null : buyer.address,
+    invoiceNameChoices: editable ? mockInvoiceNameChoices(round, ticket) : [],
     // DeliveryRequestService#laterQty. `expected` is the server's money rule; the mock has none.
     laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
     expected: null,
-    taxId: user.role === 'warehouse' ? null : buyer?.taxId ?? null,
-    branch: user.role === 'warehouse' ? null : buyer?.branch ?? null,
-    customerFromDeal: partyCustomerId == null,
+    taxId: hidden ? null : buyer.taxId,
+    branch: hidden ? null : buyer.branch,
+    customerFromDeal: buyer.fromDeal,
     trip: mockTripPlan(round.id),
     id: round.id, roundNo: round.roundNo, status: round.status, invoiceIssuance: mockInvoiceVoids(ticket), quotationId: round.quotationId ?? null,
     quotationNumber: quotation?.number ?? null, note: round.note ?? null,
@@ -18494,7 +18550,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         const left = new Map(mockRoundCoverage(ticket, round.id).map((c) => [c.itemId, c.remaining]));
         if (payload.lines.some((l) => Number(l.qty) > (left.get(l.itemId) ?? 0))) fail('จำนวนเกินที่เหลือ', 409);
       }
+      const previousQuotationId = round.quotationId;
       if (payload?.quotationId != null) round.quotationId = mockRoundResolveQuotation(ticket.id, payload.quotationId);
+      mockSaveInvoicePick(round, previousQuotationId, payload);
       round.note = payload?.note && String(payload.note).trim() ? String(payload.note).trim() : null;
       const wanted = payload?.requestedDate || null;
       if (wanted && wanted !== round.requestedDate && wanted < bangkokTodayIso()) fail('วันที่ต้องการให้ส่งต้องไม่เป็นวันย้อนหลัง');
@@ -18534,6 +18592,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticket = findTicketRaw(round.ticketId);
       const user = mockRoundsWrite(ticket);
       if (!MOCK_ROUND_EDITABLE.includes(round.status)) fail('เรื่องนี้ส่งไปแล้ว', 409);
+      if (round.invoiceCustomerId == null) fail('เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง', 409);
       // DeliveryRequestService#send: a deal not confirmed in the portal (stage before ORDER_RECEIVED) is an old one: mark it,
       // confirm its order from the chosen quotation and move it to delivery. A pre_portal deal made at the import stage
       // only gets the confirm.

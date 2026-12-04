@@ -86,7 +86,11 @@ public final class DeliveryRequestDtos {
 
     /** {@code customerName}/{@code taxId}/{@code branch}: the buyer, read from the chosen quotation's party (owner rule #65);
      * {@code customerFromDeal} is true when the quotation has no party and the deal's own customer stands in.
-     * {@code invoice} is null until the issuer confirms the tax invoice (the attached file shows in {@code files}). */
+     * {@code invoice} is null until the issuer confirms the tax invoice (the attached file shows in {@code files}).
+     *
+     * <p>Spec 0014: the buyer is the round's own tax invoice customer. {@code customerName} is null while an editable round
+     * has no pick. {@code customerAddress} is without the branch. {@code invoiceNameChoices} is filled only for a viewer who
+     * may edit the round. The warehouse gets the name only. */
     public record RoundDto(long id, int roundNo, String status, Long quotationId, String quotationNumber, String note,
                            List<String> returnReasonCodes, String returnReasonText, String requestedByName,
                            Instant sentAt, String forwardedByName, Instant forwardedAt, InvoiceDto invoice,
@@ -96,7 +100,16 @@ public final class DeliveryRequestDtos {
                            // Which invoice issuance the screen is looking at; a payment-proof upload sends it back.
                            int invoiceIssuance,
                            // pieces of the order no sent round covers (spec 0007), and the expected IV (never for the warehouse)
-                           BigDecimal laterQty, ExpectedDto expected) {}
+                           BigDecimal laterQty, ExpectedDto expected,
+                           Long invoiceCustomerId, String invoiceCustomerSource, String customerAddress,
+                           List<InvoiceNameChoice> invoiceNameChoices) {}
+
+    /** One tap choice for the tax invoice customer; {@code source}: one of {@link #PICK_SOURCES} (never LIST). */
+    public record InvoiceNameChoice(long customerId, String name, String source) {}
+
+    /** Where a pick came from (spec 0014, the AC-5 clearing rule reads it). */
+    public static final java.util.Set<String> PICK_SOURCES =
+        java.util.Set.of("DEAL", "QUOTATION", "DEPOSIT_NOTICE", "PREVIOUS_ROUND", "LIST");
 
     /** The last goods recorded against a round: the day, and for a customer pickup who collected them ({@code by} is null
      * for a delivery). */
@@ -137,7 +150,14 @@ public final class DeliveryRequestDtos {
     public record UpdateRequest(Long quotationId, String note, List<String> untickedDocs, java.time.LocalDate requestedDate,
                                 Boolean clearRequestedDate, Boolean customerPickup,
                                 // null keeps the picks; empty = everything left; else exactly these (qty 0 = not this round)
-                                List<PickLine> lines) {
+                                List<PickLine> lines,
+                                // the tax invoice customer (spec 0014): both null keeps the pick; clearInvoiceCustomer removes it
+                                Long invoiceCustomerId, String invoiceCustomerSource, Boolean clearInvoiceCustomer) {
+        public UpdateRequest(Long quotationId, String note, List<String> untickedDocs, java.time.LocalDate requestedDate,
+                             Boolean clearRequestedDate, Boolean customerPickup, List<PickLine> lines) {
+            this(quotationId, note, untickedDocs, requestedDate, clearRequestedDate, customerPickup, lines, null, null, null);
+        }
+
         public UpdateRequest(Long quotationId, String note, List<String> untickedDocs, java.time.LocalDate requestedDate,
                              Boolean clearRequestedDate, Boolean customerPickup) {
             this(quotationId, note, untickedDocs, requestedDate, clearRequestedDate, customerPickup, null);

@@ -33,7 +33,8 @@ public class DeliveryRequestRepository {
                       Instant sentAt, String forwardedByName, Instant forwardedAt, List<String> untickedDocs,
                       Long requestedById, String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal invoiceTotal,
                       BigDecimal recordedAmount, Long receiptId, Long invoiceAttachmentId, String invoicedByName,
-                      Instant invoicedAt, java.time.LocalDate requestedDate, boolean customerPickup, String paymentState) {}
+                      Instant invoicedAt, java.time.LocalDate requestedDate, boolean customerPickup, String paymentState,
+                      Long invoiceCustomerId, String invoiceCustomerSource) {}
 
     /** One ticket_item's coverage facts for a new round (see {@link #coverage}). */
     public record Coverage(long itemId, String description, String unit, BigDecimal qty, BigDecimal remaining) {}
@@ -43,7 +44,8 @@ public class DeliveryRequestRepository {
                r.note, r.return_reason_codes, r.return_reason_text, %s AS requested_by_name, r.sent_at,
                %s AS forwarded_by_name, r.forwarded_at, r.unticked_docs, r.requested_by,
                r.invoice_number, r.invoice_date, r.invoice_total, r.recorded_amount, r.receipt_id,
-               r.invoice_attachment_id, %s AS invoiced_by_name, r.invoiced_at, r.requested_date, r.customer_pickup, r.payment_state
+               r.invoice_attachment_id, %s AS invoiced_by_name, r.invoiced_at, r.requested_date, r.customer_pickup, r.payment_state,
+               r.invoice_customer_id, r.invoice_customer_source
           FROM sales.delivery_request r
           LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
           LEFT JOIN hr.employee rb ON rb.employee_id = r.requested_by
@@ -124,6 +126,33 @@ public class DeliveryRequestRepository {
              WHERE delivery_request_id = :id
             """, new MapSqlParameterSource().addValue("id", id).addValue("q", quotationId).addValue("note", note)
                 .addValue("unticked", untickedDocs == null ? null : String.join(",", untickedDocs)));
+    }
+
+    /** The tax invoice customer of a round (spec 0014); both null clears the pick. */
+    public void setInvoiceCustomer(long id, Long customerId, String source) {
+        jdbc.update("UPDATE sales.delivery_request SET invoice_customer_id = :c, invoice_customer_source = :s"
+            + " WHERE delivery_request_id = :id",
+            new MapSqlParameterSource().addValue("id", id).addValue("c", customerId).addValue("s", source));
+    }
+
+    /** The picked customer of the newest OTHER round of this order that has one. */
+    public Optional<Long> previousInvoiceCustomer(long ticketId, long rid) {
+        return jdbc.queryForList("""
+            SELECT invoice_customer_id FROM sales.delivery_request
+             WHERE ticket_id = :t AND delivery_request_id <> :id AND invoice_customer_id IS NOT NULL
+             ORDER BY round_no DESC, delivery_request_id DESC LIMIT 1
+            """, Map.of("t", ticketId, "id", rid), Long.class).stream().findFirst();
+    }
+
+    /** The newest ISSUED deposit notice naming this quotation: one row when there is one, holding its เรียน customer id,
+     * which is null when it is addressed to the quotation's own customer. */
+    public List<Optional<Long>> issuedNoticeAddressee(long ticketId, String quotationNumber) {
+        return jdbc.query("""
+            SELECT addressee_customer_id FROM sales.deposit_notice
+             WHERE ticket_id = :t AND reference = :n AND status = 'ISSUED'
+             ORDER BY updated_at DESC, deposit_notice_id DESC LIMIT 1
+            """, Map.of("t", ticketId, "n", quotationNumber),
+            (rs, n) -> Optional.ofNullable(rs.getObject(1, Long.class)));
     }
 
     public void setRequestedDate(long id, java.time.LocalDate date) {
@@ -605,6 +634,7 @@ public class DeliveryRequestRepository {
             rs.getBigDecimal("recorded_amount"), receiptId, invoiceAttachmentId, rs.getString("invoiced_by_name"),
             invoicedAt == null ? null : invoicedAt.toInstant(),
             rs.getObject("requested_date", java.time.LocalDate.class), rs.getBoolean("customer_pickup"),
-            rs.getString("payment_state"));
+            rs.getString("payment_state"),
+            rs.getObject("invoice_customer_id", Long.class), rs.getString("invoice_customer_source"));
     }
 }

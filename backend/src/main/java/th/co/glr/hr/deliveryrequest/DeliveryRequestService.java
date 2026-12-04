@@ -18,6 +18,7 @@ import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ApprovedQuotationDto;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ConfirmInvoiceRequest;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.InvoiceDto;
+import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.InvoiceNameChoice;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.InvoiceRead;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.LineDto;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.OrderRef;
@@ -197,7 +198,8 @@ public class DeliveryRequestService {
             d.quotationNumber(), d.note(), d.returnReasonCodes(), d.returnReasonText(), d.requestedByName(), d.sentAt(),
             d.forwardedByName(), d.forwardedAt(), priceFree(d.invoice()), d.lines(), List.of(), d.untickedDocs(), d.viewer(),
             d.customerName(), d.taxId(), d.branch(), d.customerFromDeal(), d.trip(), d.requestedDate(), d.customerPickup(), d.collected(),
-            d.invoiceIssuance(), d.laterQty(), null)).toList();
+            d.invoiceIssuance(), d.laterQty(), null, d.invoiceCustomerId(), d.invoiceCustomerSource(), d.customerAddress(),
+            d.invoiceNameChoices())).toList();
         return new RoundsResponse(r.order(), dtos, r.approvedQuotations(), r.canStart(), r.startBlockedReason(), null);
     }
 
@@ -315,6 +317,7 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ต้องการให้ส่งต้องไม่เป็นวันย้อนหลัง");
         }
         rounds.updateDraft(rid, quotationId, note, validUnticked(round.ticketId(), request.untickedDocs()));
+        saveInvoicePick(round, quotationId, request);
         if (!java.util.Objects.equals(quotationId, round.quotationId())) {
             rounds.setDraftPicks(rid, null); // quotation line ids belong to the old choice
         }
@@ -328,6 +331,75 @@ public class DeliveryRequestService {
             rounds.setCustomerPickup(rid, request.customerPickup());
         }
         return toDto(rounds.findById(rid).orElseThrow(), s, true, false, false, VoidCtx.NONE);
+    }
+
+    /** A pick that came from the old quotation's own names does not survive a change to another quotation; then whatever
+     * the request says about the pick applies (spec 0014). */
+    private void saveInvoicePick(DeliveryRequestRepository.Row round, Long quotationId, UpdateRequest request) {
+        if (round.quotationId() != null && !round.quotationId().equals(quotationId)
+                && ("QUOTATION".equals(round.invoiceCustomerSource()) || "DEPOSIT_NOTICE".equals(round.invoiceCustomerSource()))) {
+            rounds.setInvoiceCustomer(round.id(), null, null);
+        }
+        if (Boolean.TRUE.equals(request.clearInvoiceCustomer())) {
+            rounds.setInvoiceCustomer(round.id(), null, null);
+            return;
+        }
+        Long customerId = request.invoiceCustomerId();
+        String source = request.invoiceCustomerSource();
+        if (customerId == null && source == null) {
+            return;
+        }
+        if (source == null || !DeliveryRequestDtos.PICK_SOURCES.contains(source)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ที่มาของลูกค้าไม่ถูกต้อง");
+        }
+        if (customerId == null || depositNotices.listedBuyer(customerId).isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบลูกค้าที่เลือก");
+        }
+        rounds.setInvoiceCustomer(round.id(), customerId, source);
+    }
+
+    /** The one tap choices of an editable round, in this order, each customer once. Nothing is selected from them. */
+    private List<InvoiceNameChoice> invoiceNameChoices(DeliveryRequestRepository.Row r, TicketSummaryDto s) {
+        Map<Long, String> ids = new java.util.LinkedHashMap<>();
+        java.util.function.BiConsumer<Long, String> offer = (id, source) -> {
+            if (id != null) {
+                ids.putIfAbsent(id, source);
+            }
+        };
+        offer.accept(s.customerId(), "DEAL");
+        String quotationNumber = r.quotationNumber();
+        if (quotationNumber == null) {
+            List<ApprovedQuotationDto> approved = rounds.approvedQuotations(s.id());
+            quotationNumber = approved.size() == 1 ? approved.get(0).number() : null;
+        }
+        if (quotationNumber != null) {
+            Long party = depositNotices.quotationPartyCustomerId(s.id(), quotationNumber).orElse(null);
+            offer.accept(party, "QUOTATION");
+            for (var addressee : rounds.issuedNoticeAddressee(s.id(), quotationNumber)) {
+                offer.accept(addressee.orElse(party), "DEPOSIT_NOTICE");
+            }
+        }
+        offer.accept(rounds.previousInvoiceCustomer(s.id(), r.id()).orElse(null), "PREVIOUS_ROUND");
+        return ids.entrySet().stream().flatMap(e -> depositNotices.listedBuyer(e.getKey()).stream()
+            .map(b -> new InvoiceNameChoice(e.getKey(), b.name(), e.getValue()))).toList();
+    }
+
+    /** Who a round is invoiced to, as shown (spec 0014). */
+    private record RoundBuyer(String name, String taxId, String branch, String address, boolean fromDeal) {}
+
+    /** The pick printed from the customer list; none while an editable round has no pick; else the quotation's buyer
+     * (rounds sent before the pick existed). */
+    private RoundBuyer roundBuyer(DeliveryRequestRepository.Row r, TicketSummaryDto s, Memo memo) {
+        if (r.invoiceCustomerId() != null) {
+            var b = depositNotices.listedBuyer(r.invoiceCustomerId()).orElseThrow();
+            return new RoundBuyer(b.name(), b.taxId(), b.branch(), b.address(), false);
+        }
+        if (EDITABLE.contains(r.status())) {
+            return new RoundBuyer(null, null, null, null, false);
+        }
+        var q = memo.buyers.computeIfAbsent(String.valueOf(r.quotationNumber()), k -> depositNotices.quotationBuyer(s, r.quotationNumber()));
+        return new RoundBuyer(q.name(), q.taxId(), q.branch(),
+            th.co.glr.hr.customer.CustomerPrintRule.addressOnly(q.address(), q.branch(), q.taxId()), q.fromDeal());
     }
 
     /** The most each line may be on this round: what no sent round covers, or the quotation's lines before the order is
@@ -923,6 +995,9 @@ public class DeliveryRequestService {
         tickets.lockTicketForUpdate(ticketId);
         round = rounds.findById(rid).orElseThrow();
         requireEditable(round);
+        if (round.invoiceCustomerId() == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง");
+        }
         // 1. the order must be confirmed (it has lines) and live; 2. a quotation; 3. coverage.
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle()) || !rounds.hasItems(ticketId)) {
             throw new ApiException(HttpStatus.CONFLICT, "ต้องยืนยันออเดอร์ก่อนจึงจะขอออกใบกำกับได้");
@@ -1195,7 +1270,7 @@ public class DeliveryRequestService {
         if (memo.invoiceIssuance == null) {
             memo.invoiceIssuance = rounds.invoiceVoids(r.ticketId());
         }
-        var buyer = memo.buyers.computeIfAbsent(String.valueOf(r.quotationNumber()), k -> depositNotices.quotationBuyer(s, r.quotationNumber()));
+        RoundBuyer buyer = roundBuyer(r, s, memo);
         return new RoundDto(r.id(), r.roundNo(), r.status(), r.quotationId(), r.quotationNumber(), r.note(),
             r.returnReasonCodes(), r.returnReasonText(), r.requestedByName(), r.sentAt(), r.forwardedByName(),
             r.forwardedAt(), invoice, lines,
@@ -1208,7 +1283,9 @@ public class DeliveryRequestService {
             r.requestedDate(), r.customerPickup(), handover(r, invoiced), memo.invoiceIssuance,
             draft || editable ? laterAfter(r, s, lines) : laterQty(r.ticketId()),
             values == null || warehouse || draft || DeliveryRequestDtos.RETURNED.equals(r.status()) ? null
-                : values.expected(r.ticketId(), r.id()).orElse(null));
+                : values.expected(r.ticketId(), r.id()).orElse(null),
+            warehouse ? null : r.invoiceCustomerId(), warehouse ? null : r.invoiceCustomerSource(),
+            warehouse ? null : buyer.address(), editable ? invoiceNameChoices(r, s) : List.of());
     }
 
     /** A pickup says when and who; a delivered round says only the day (its recipient stays off the round list). */

@@ -15,6 +15,7 @@ vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
     deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), attachTaxInvoice: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn() },
+    customers: { search: vi.fn(), create: vi.fn() },
     attachments: { fileUrl: (id) => `/f/${id}`, delete: vi.fn(), fileBlob: vi.fn() },
     tickets: { get: vi.fn(), recordDelivery: vi.fn(), deliveryAllowance: vi.fn().mockResolvedValue({ lines: [] }) },
     documentChain: { get: vi.fn() },
@@ -32,7 +33,9 @@ const round = (status, extra = {}) => ({
   id: 5, roundNo: 1, status, quotationId: 11, quotationNumber: QUOTATION.number, note: null, returnReasonCodes: [], returnReasonText: null,
   requestedByName: 'คุณขาย', sentAt: '2026-11-19T03:42:00Z', forwardedByName: null, forwardedAt: null, invoice: null,
   lines: [{ itemId: 1, description: 'กระเบื้อง', unit: 'แผ่น', coveredQty: 300, deliveredQty: 0 }], files: [],
-  viewer: viewer(status === 'DRAFT'), ...extra,
+  viewer: viewer(status === 'DRAFT'),
+  // a round already addressed (spec 0014): sending is not held back
+  invoiceCustomerId: 90, invoiceCustomerSource: 'DEAL', customerName: 'ลูกค้า', taxId: null, branch: null, customerAddress: null, invoiceNameChoices: [], ...extra,
 });
 
 const CHAIN = {
@@ -619,5 +622,47 @@ describe('DeliveryRoundsPanel', () => {
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, approvedQuotations: [], rounds: [] });
     render(<QueryClientProvider client={new QueryClient()}><RoundFilesSection ticketId={702} /></QueryClientProvider>);
     expect(await screen.findByText('ยังไม่มีไฟล์ของรอบส่ง')).not.toBeNull();
+  });
+});
+
+describe('DeliveryRequestSheet: the tax invoice customer (spec 0014)', () => {
+  const unpicked = () => round('DRAFT', {
+    invoiceCustomerId: null, invoiceCustomerSource: null, customerName: null,
+    invoiceNameChoices: [{ customerId: 90, name: 'ลูกค้า', source: 'DEAL' }, { customerId: 91, name: 'บริษัท ใบเสนอ จำกัด', source: 'QUOTATION' }],
+  });
+  const picked = { invoiceCustomerId: 91, invoiceCustomerSource: 'QUOTATION', customerName: 'บริษัท ใบเสนอ จำกัด', taxId: '0100000000111', branch: 'สำนักงานใหญ่', customerAddress: '1 ถนนทดสอบ' };
+
+  async function openSheet(props) {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [], approvedQuotations: [QUOTATION], canStart: true, startBlockedReason: null });
+    api.deliveryRequests.createDraft.mockResolvedValue({ round: unpicked() });
+    renderPanel(props);
+    fireEvent.click(await screen.findByTestId('request-delivery-button'));
+    return screen.findByTestId('delivery-request-sheet');
+  }
+
+  it('selects nothing in advance, holds back send, and one tap saves the pick and shows its details', async () => {
+    api.deliveryRequests.update.mockResolvedValue({ round: round('DRAFT', picked) });
+    const sheet = await openSheet({ user: { id: 1, role: 'sales' } });
+    await waitFor(() => expect(within(sheet).getByTestId('send-blocked-reason').textContent).toBe('เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง'));
+    expect(within(sheet).getByTestId('send-to-warehouse').disabled).toBe(true);
+    expect(within(sheet).queryByTestId('invoice-customer-card')).toBeNull();
+    expect(within(sheet).queryByTestId('round-buyer')).toBeNull();
+    expect(within(sheet).getByLabelText('หรือค้นหาลูกค้าอื่น')).toBeTruthy();
+
+    fireEvent.click(within(sheet).getByRole('button', { name: /บริษัท ใบเสนอ จำกัด/ }));
+    await waitFor(() => expect(api.deliveryRequests.update).toHaveBeenCalledWith(5, expect.objectContaining({ invoiceCustomerId: 91, invoiceCustomerSource: 'QUOTATION' })));
+    const card = await within(sheet).findByTestId('invoice-customer-card');
+    expect(card.textContent).toContain('0100000000111');
+    expect(card.textContent).toContain('1 ถนนทดสอบ');
+    expect(card.textContent).toContain('ชื่อนี้ต่างจากลูกค้าของงาน (ลูกค้า)');
+
+    fireEvent.click(within(card).getByRole('button', { name: 'เปลี่ยน' }));
+    await waitFor(() => expect(api.deliveryRequests.update).toHaveBeenLastCalledWith(5, expect.objectContaining({ clearInvoiceCustomer: true })));
+  });
+
+  it('a writer who cannot create quotations (the CEO) gets the one tap choices only', async () => {
+    const sheet = await openSheet({ user: { id: 2, role: 'ceo' } });
+    expect(await within(sheet).findByRole('button', { name: /บริษัท ใบเสนอ จำกัด/ })).toBeTruthy();
+    expect(within(sheet).queryByLabelText('หรือค้นหาลูกค้าอื่น')).toBeNull();
   });
 });
