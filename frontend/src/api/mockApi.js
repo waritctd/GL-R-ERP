@@ -10411,6 +10411,36 @@ function requireMockFinanceRead(id) {
   return { user, raw, readOnly: true };
 }
 
+// FinanceDealService#documentNames (spec 0014): the name on each document, marked when it is not the job's customer.
+function mockFinanceDocumentNames(ticket, quotation) {
+  const names = [];
+  const collapsed = (name) => String(name ?? '').trim().replace(/\s+/g, ' ');
+  const add = (kind, label, name, customerId) => {
+    if (!collapsed(name)) return;
+    const differsFromDeal = customerId != null && ticket.customerId != null
+      ? customerId !== ticket.customerId : collapsed(name) !== collapsed(ticket.customerName);
+    names.push({ kind, label, name, differsFromDeal });
+  };
+  const partyOf = (number) => mockQuotationPartyCustomerId(mockApprovedQuotationsOf(ticket.id).find((q) => q.number === number)?.id);
+  if (quotation) {
+    const partyId = mockQuotationPartyCustomerId(quotation.id);
+    add('QUOTATION', quotation.number, mockCustomers.find((c) => c.id === partyId)?.name ?? ticket.customerName, partyId);
+  }
+  for (const [kind, docs] of [['DEPOSIT_NOTICE', mockDepositNotices], ['REMAINING_INVOICE', mockRemainingInvoices]]) {
+    docs.filter((d) => d.ticketId === ticket.id && d.status === 'ISSUED')
+      .forEach((d) => add(kind, d.docNumber, d.customerName, d.addresseeCustomerId ?? partyOf(d.reference)));
+  }
+  mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status !== 'DRAFT')
+    .sort((a, b) => a.roundNo - b.roundNo)
+    .forEach((r) => {
+      const buyer = mockRoundBuyer(r, ticket);
+      const frozen = r.status === 'INVOICED' && r.frozenBuyer;
+      const derivedId = frozen ? null : mockQuotationPartyCustomerId(r.quotationId) ?? ticket.customerId;
+      add('DELIVERY_ROUND', r.invoice?.number ?? `รอบส่งที่ ${r.roundNo}`, buyer.name, r.invoiceCustomerId ?? derivedId);
+    });
+  return names;
+}
+
 // The finance view of one deal -- an explicit allowlist (no pricing requests, costs, tracking, events).
 function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
   const ticket = structuredClone(raw);
@@ -10495,6 +10525,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
       .map((e) => ({ id: e.id, authorName: e.actorName, createdAt: e.createdAt, message: e.message })),
   availableActions: readOnly ? [] : mockFinanceAvailableActions(user, ticket),
   commissionInvoice: readOnly ? null : mockFinanceCommissionInvoice(ticket),
+  documentNames: mockFinanceDocumentNames(ticket, quotation),
 };
   return deal;
 }

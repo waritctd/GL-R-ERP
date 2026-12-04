@@ -15,7 +15,10 @@ import th.co.glr.hr.audit.AuditService;
 import th.co.glr.hr.auth.OversightReader;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
+import th.co.glr.hr.deliveryrequest.DeliveryRequestService;
+import th.co.glr.hr.deposit.DepositNoticeDto;
 import th.co.glr.hr.deposit.DepositNoticeRepository;
+import th.co.glr.hr.deposit.RemainingInvoiceDocumentDto;
 import th.co.glr.hr.deposit.RemainingInvoiceRepository;
 import th.co.glr.hr.paymentslip.PaymentSlipDto;
 import th.co.glr.hr.paymentslip.PaymentSlipRepository;
@@ -48,11 +51,12 @@ public class FinanceDealService {
     private final TicketService ticketService;
     private final AuditService audit;
     private final PaymentSlipRepository slips;
+    private final DeliveryRequestService deliveryRequests;
 
     public FinanceDealService(TicketRepository tickets, FinanceDealRepository finance,
                               DepositNoticeRepository depositNotices, RemainingInvoiceRepository remainingInvoices,
                               AttachmentRepository attachments, TicketService ticketService, AuditService audit,
-                              PaymentSlipRepository slips) {
+                              PaymentSlipRepository slips, DeliveryRequestService deliveryRequests) {
         this.tickets = tickets;
         this.finance = finance;
         this.depositNotices = depositNotices;
@@ -61,6 +65,7 @@ public class FinanceDealService {
         this.ticketService = ticketService;
         this.audit = audit;
         this.slips = slips;
+        this.deliveryRequests = deliveryRequests;
     }
 
     // ── read ────────────────────────────────────────────────────────────────────────────────
@@ -274,17 +279,20 @@ public class FinanceDealService {
             s.paymentDueDate(), s.paymentDueBasis(), s.paymentDueCreditDays(), s.overdue(),
             s.closeConfirmedAt(), s.invoiceOnFile(), s.commissionRecorded(), FinanceDealDto.INCLUDING_VAT, payments);
 
+        var notices = depositNotices.findByTicket(ticketId);
+        var invoices = remainingInvoices.findByTicket(ticketId);
+
         List<AttachmentDto> files = attachments.findByTicketId(ticketId, true, !readOnlyViewer || "sales_manager".equals(actor.role()));
         var documents = new FinanceDealDto.Documents(
             quotation.map(q -> new FinanceDealDto.QuotationDoc(q.id(), q.number(), q.status(), q.totalAmount(),
                 FinanceDealDto.EXCLUDING_VAT, q.currency(), q.issuedAt(), q.acceptedAt(),
                 deadDealOnly ? null : quotationPath(ticketId, q))).orElse(null),
-            depositNotices.findByTicket(ticketId).stream().filter(d -> !"DRAFT".equals(d.status()))
+            notices.stream().filter(d -> !"DRAFT".equals(d.status()))
                 .map(d -> new FinanceDealDto.DepositNoticeDoc(d.id(), d.docNumber(), d.version(), d.status(),
                     d.issueDate(), d.depositAmount(), d.totalPayable(), FinanceDealDto.INCLUDING_VAT,
                     "/api/deposit-notices/" + d.id() + "/file", d.customerName()))
                 .toList(),
-            remainingInvoices.findByTicket(ticketId).stream().filter(r -> !"DRAFT".equals(r.status()))
+            invoices.stream().filter(r -> !"DRAFT".equals(r.status()))
                 .map(r -> new FinanceDealDto.RemainingInvoiceDoc(r.id(), r.docNumber(), r.version(), r.status(),
                     r.docDate(), r.grandTotal(), FinanceDealDto.INCLUDING_VAT,
                     "/api/remaining-invoices/" + r.id() + "/file?format=pdf"))
@@ -297,7 +305,54 @@ public class FinanceDealService {
         return new FinanceDealDto(s.id(), s.code(), s.title(), s.salesStage(), s.lifecycle(), s.status(),
             currentMilestone, track, s.customerName(), s.customerId(), s.projectName(), s.contactName(),
             items, money, documents, finance.findComments(ticketId), readOnlyViewer ? List.of() : availableActions(ticketId, actor, s),
-            readOnlyViewer ? null : finance.findCommissionInvoice(ticketId).orElse(null));
+            readOnlyViewer ? null : finance.findCommissionInvoice(ticketId).orElse(null),
+            documentNames(s, quotation.orElse(null), notices, invoices));
+    }
+
+    private List<FinanceDealDto.DocumentName> documentNames(TicketSummaryDto s,
+            FinanceDealRepository.QuotationHeader quotation, List<DepositNoticeDto> notices,
+            List<RemainingInvoiceDocumentDto> invoices) {
+        List<FinanceDealDto.DocumentName> names = new java.util.ArrayList<>();
+        if (quotation != null) {
+            // A quotation with no party is addressed to the job's customer.
+            String name = quotation.partyCustomerName() != null ? quotation.partyCustomerName() : s.customerName();
+            addName(names, s, "QUOTATION", quotation.number(), name, quotation.partyCustomerId());
+        }
+        for (var d : notices) {
+            if (!"ISSUED".equals(d.status())) continue;
+            addName(names, s, "DEPOSIT_NOTICE", d.docNumber(), d.customerName(),
+                addresseeOrParty(s.id(), d.addresseeCustomerId(), d.reference()));
+        }
+        for (var r : invoices) {
+            if (!"ISSUED".equals(r.status())) continue;
+            // the reference may be a typed customer PO, so the linked quotation's number comes first
+            String number = r.customerQuotationId() == null ? r.reference()
+                : finance.findQuotationNumber(r.customerQuotationId()).orElse(r.reference());
+            addName(names, s, "REMAINING_INVOICE", r.docNumber(), r.customerName(),
+                addresseeOrParty(s.id(), r.addresseeCustomerId(), number));
+        }
+        for (var round : deliveryRequests.roundNames(s)) {
+            addName(names, s, "DELIVERY_ROUND", round.label(), round.name(), round.customerId());
+        }
+        return names;
+    }
+
+    private Long addresseeOrParty(long ticketId, Long addresseeCustomerId, String quotationNumber) {
+        if (addresseeCustomerId != null || quotationNumber == null) return addresseeCustomerId;
+        return depositNotices.findQuotationPartyCustomerId(ticketId, quotationNumber).orElse(null);
+    }
+
+    /** Differs by customer id when both are known, else by name with runs of spaces collapsed. */
+    private static void addName(List<FinanceDealDto.DocumentName> names, TicketSummaryDto s, String kind,
+            String label, String name, Long customerId) {
+        if (name == null || name.isBlank()) return;
+        boolean differs = customerId != null && s.customerId() != null ? !customerId.equals(s.customerId())
+            : !collapsed(name).equals(collapsed(s.customerName()));
+        names.add(new FinanceDealDto.DocumentName(kind, label, name, differs));
+    }
+
+    private static String collapsed(String name) {
+        return name == null ? "" : name.strip().replaceAll("\\s+", " ");
     }
 
     /** The money actions this caller can take right now: the ticket action list (TicketService. financeActions --

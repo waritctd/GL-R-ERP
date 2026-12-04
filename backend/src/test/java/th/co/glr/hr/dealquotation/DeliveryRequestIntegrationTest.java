@@ -61,6 +61,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         when(depositNotices.quotationBuyer(any(), any())).thenAnswer(i -> realNotices.quotationBuyer(i.getArgument(0), i.getArgument(1)));
         when(depositNotices.listedBuyer(anyLong())).thenAnswer(i -> realNotices.listedBuyer(i.getArgument(0)));
         when(depositNotices.quotationPartyCustomerId(anyLong(), any())).thenAnswer(i -> realNotices.quotationPartyCustomerId(i.getArgument(0), i.getArgument(1)));
+        when(depositNotices.quotationBuyerCustomerId(any(), any())).thenAnswer(i -> realNotices.quotationBuyerCustomerId(i.getArgument(0), i.getArgument(1)));
         FileStorageService storage = new FileStorageService(Files.createTempDirectory("glr-rounds").toString());
         rounds = transactional(new DeliveryRequestService(new DeliveryRequestRepository(jdbc), tickets, ticketService,
             new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), new AttachmentRepository(jdbc), storage,
@@ -1188,6 +1189,70 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     // ── spec 0014: the tax invoice customer of each round ──────────────────────────────────
+
+    /** AC-11: one row per document name, marked when it is not the job's customer; a draft round is sales' own. */
+    @Test
+    void financeNames_listEveryDocumentsName_andMarkTheOnesThatAreNotTheJobsCustomer() {
+        long ticketId = confirmedDeal();
+        var tickets = new TicketRepository(jdbc);
+        var finance = new th.co.glr.hr.finance.FinanceDealService(tickets, new th.co.glr.hr.finance.FinanceDealRepository(jdbc),
+            new th.co.glr.hr.deposit.DepositNoticeRepository(jdbc), new th.co.glr.hr.deposit.RemainingInvoiceRepository(jdbc),
+            new AttachmentRepository(jdbc), ticketService, null, null, rounds);
+        UserPrincipal ceo = actor(salesActor.id(), "ceo");
+        long deal = dealCustomerId(ticketId);
+        String dealName = tickets.findSummaryById(ticketId).orElseThrow().customerName();
+        var quotation = rounds.list(ticketId, salesActor).approvedQuotations().get(0);
+        long party = customerNamed("บริษัท ผู้ซื้อในใบเสนอ จำกัด", "0100000000111");
+        long addressee = customerNamed("บริษัท ผู้จ่ายมัดจำ จำกัด", "0100000000222");
+        long invoicee = customerNamed("บริษัท ชื่อบนใบกำกับ จำกัด", "0100000000333");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        addressQuotation(ticketId, quotation.id(), party);
+        long notice = issuedNotice(ticketId, "DN-FIN-1");
+        jdbc.update("UPDATE sales.deposit_notice SET reference = :n, addressee_customer_id = :c, customer_name = :name"
+            + " WHERE deposit_notice_id = :id", Map.of("n", quotation.number(), "c", addressee, "name", "บริษัท ผู้จ่ายมัดจำ จำกัด", "id", notice));
+        // เรียน back on the job's customer (not marked), and one with no เรียน: the quotation's customer (marked)
+        remainingInvoice(ticketId, quotation.id(), "GLR-T1", dealName, deal, null);
+        remainingInvoice(ticketId, quotation.id(), "GLR-T2", "บริษัท ผู้ซื้อในใบเสนอ จำกัด", null, rid); // the round's own
+
+        assertThat(finance.get(ticketId, ceo).documentNames())
+            .extracting(n -> n.kind() + "|" + n.label() + "|" + n.name() + "|" + n.differsFromDeal())
+            .as("a DRAFT round is not listed")
+            .containsExactly(
+                "QUOTATION|" + quotation.number() + "|บริษัท ผู้ซื้อในใบเสนอ จำกัด|true",
+                "DEPOSIT_NOTICE|DN-FIN-1|บริษัท ผู้จ่ายมัดจำ จำกัด|true",
+                "REMAINING_INVOICE|GLR-T1|" + dealName + "|false",
+                "REMAINING_INVOICE|GLR-T2|บริษัท ผู้ซื้อในใบเสนอ จำกัด|true");
+
+        // a round past DRAFT with no pick (sent before the pick existed) reads today's derived buyer: the newest document of the quotation has no เรียน, so its customer
+        jdbc.update("UPDATE sales.delivery_request SET status = 'SENT' WHERE delivery_request_id = :id", Map.of("id", rid));
+        assertThat(roundNames(finance.get(ticketId, ceo))).containsExactly("รอบส่งที่ 1|บริษัท ผู้ซื้อในใบเสนอ จำกัด|true");
+
+        // the pick of the job's customer is not marked
+        jdbc.update("UPDATE sales.delivery_request SET invoice_customer_id = :c, invoice_customer_source = 'DEAL'"
+            + " WHERE delivery_request_id = :id", Map.of("c", deal, "id", rid));
+        assertThat(roundNames(finance.get(ticketId, ceo))).singleElement().asString().startsWith("รอบส่งที่ 1|").endsWith("|false");
+
+        // invoiced: labelled by its tax invoice number, named by the frozen copy
+        jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED', invoice_number = 'IV-TEST-1', invoice_date = CURRENT_DATE,"
+            + " invoice_total = 1, invoice_customer_id = :c, invoice_customer_name = 'บริษัท ชื่อที่แช่แข็ง จำกัด'"
+            + " WHERE delivery_request_id = :id", Map.of("c", invoicee, "id", rid));
+        assertThat(roundNames(finance.get(ticketId, ceo))).containsExactly("IV-TEST-1|บริษัท ชื่อที่แช่แข็ง จำกัด|true");
+    }
+
+    private static List<String> roundNames(th.co.glr.hr.finance.FinanceDealDto dto) {
+        return dto.documentNames().stream().filter(n -> "DELIVERY_ROUND".equals(n.kind()))
+            .map(n -> n.label() + "|" + n.name() + "|" + n.differsFromDeal()).toList();
+    }
+
+    private void remainingInvoice(long ticketId, long quotationId, String number, String name, Long addresseeCustomerId,
+            Long roundId) {
+        jdbc.update("""
+            INSERT INTO sales.remaining_invoice (ticket_id, customer_quotation_id, base_number, doc_number, status,
+                issued_at, customer_name, addressee_customer_id, delivery_request_id)
+            VALUES (:t, :q, :n, :n, 'ISSUED', now(), :name, :c, :r)
+            """, new org.springframework.jdbc.core.namedparam.MapSqlParameterSource("t", ticketId).addValue("q", quotationId)
+            .addValue("n", number).addValue("name", name).addValue("c", addresseeCustomerId).addValue("r", roundId));
+    }
 
     private static final String PICK_FIRST = "เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง";
 

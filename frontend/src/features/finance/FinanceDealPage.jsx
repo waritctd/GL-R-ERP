@@ -10,7 +10,7 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
-import { PHONE_BTN, PhoneCard, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PHONE_BTN, PHONE_PAD, PhoneCard, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
 import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
@@ -149,6 +149,33 @@ function MoneyBand({ deal }) {
         </p>
       ) : null}
     </div>
+  );
+}
+
+const DOCUMENT_KIND_LABEL = {
+  QUOTATION: 'ใบเสนอราคา',
+  DEPOSIT_NOTICE: 'ใบแจ้งยอด',
+  REMAINING_INVOICE: 'ใบแจ้งหนี้ส่วนที่เหลือ',
+  DELIVERY_ROUND: 'ใบกำกับภาษี',
+};
+
+// Spec 0014: the name on each document, so accounting can match payments and tax invoices to the right party.
+function DocumentNames({ names, className }) {
+  return (
+    <ul aria-label="ชื่อบนเอกสาร" className={cn('m-0 grid list-none divide-y divide-border p-0', className)}>
+      {names.map((n) => (
+        <li key={`${n.kind}-${n.label}`} className="grid min-w-0 gap-0.5 py-2 first:pt-0 last:pb-0 [overflow-wrap:anywhere]">
+          <span className="text-sm text-text-muted">{`${DOCUMENT_KIND_LABEL[n.kind] ?? n.kind} ${n.label}`}</span>
+          <span className="text-sm font-bold text-text">{n.name}</span>
+          {n.differsFromDeal ? (
+            <span className="inline-flex items-center gap-1 text-sm font-bold text-warning">
+              <Icon name="triangleAlert" size={14} />
+              <span>ต่างจากลูกค้าของงาน</span>
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -592,6 +619,7 @@ export function FinanceDealPage({ user }) {
       <DeliveryRoundsPanel ticketId={deal.id} dealless quiet />
     </>
   );
+  const documentNames = deal.documentNames ?? [];
   const slipBlock = <TicketSlips ticketId={deal.id} ticketCode={deal.code} user={user} amountDue={deal.money.amountOutstanding} receipts={deal.money.payments} />;
   const creditBlock = <CreditNotes key={deal.id} ticketId={deal.id} user={user} />;
   const express = <ExpressDocuments deal={deal} onError={setDownloadError} />;
@@ -608,6 +636,11 @@ export function FinanceDealPage({ user }) {
         <PhoneDealHero deal={deal} />
         {invoiceBlock}
         <PhoneMoneyBand deal={deal} />
+        {documentNames.length ? (
+          <PhoneSection title="ชื่อบนเอกสาร">
+            <PhoneCard className={PHONE_PAD}><DocumentNames names={documentNames} /></PhoneCard>
+          </PhoneSection>
+        ) : null}
         <PhoneSteps deal={deal} waiting={Boolean(primary)} />
         <PhonePayments deal={deal} />
         {slipBlock}
@@ -666,6 +699,14 @@ export function FinanceDealPage({ user }) {
               </Button>
             ) : null}
             {overflowItems.length ? <OverflowMenu items={overflowItems} /> : null}
+          </div>
+        ) : null}
+
+        {documentNames.length ? (
+          <div className="grid gap-2 border-t border-border pt-4">
+            <h2 className="m-0 text-sm font-bold text-text">ชื่อบนเอกสาร</h2>
+            {/* its own scroll: a job with many documents must not push the sticky card past the screen */}
+            <DocumentNames names={documentNames} className="max-h-[max(7rem,calc(100vh-42rem))] overflow-y-auto nav-drawer:max-h-none" />
           </div>
         ) : null}
       </aside>

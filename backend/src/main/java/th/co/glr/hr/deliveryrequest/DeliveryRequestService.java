@@ -1403,6 +1403,29 @@ public class DeliveryRequestService {
             DealLifecycle.ACTIVE.equals(ts.lifecycle()));
     }
 
+    /** One sent round's tax invoice name; {@code customerId} is null when the name is not tied to a customer row. */
+    public record RoundName(String label, String name, Long customerId) {}
+
+    /** Every round past DRAFT with a name under {@link #roundBuyer}, oldest first (the finance page's name list,
+     * spec 0014). No access check: the caller has already admitted the reader to the job. */
+    public List<RoundName> roundNames(TicketSummaryDto s) {
+        Memo memo = new Memo();
+        return rounds.findByTicket(s.id()).stream()
+            .filter(r -> !DeliveryRequestDtos.DRAFT.equals(r.status()))
+            .sorted(java.util.Comparator.comparingInt(DeliveryRequestRepository.Row::roundNo))
+            .flatMap(r -> {
+                String name = roundBuyer(r, s, memo).name();
+                if (name == null) return java.util.stream.Stream.<RoundName>empty(); // sent back, no pick yet
+                Long customerId = r.invoiceCustomerId();
+                if (customerId == null && !DeliveryRequestDtos.INVOICED.equals(r.status())) {
+                    customerId = depositNotices.quotationBuyerCustomerId(s, r.quotationNumber());
+                }
+                String label = r.invoiceNumber() != null ? r.invoiceNumber() : "รอบส่งที่ " + r.roundNo();
+                return java.util.stream.Stream.of(new RoundName(label, name, customerId));
+            })
+            .toList();
+    }
+
     /** The round's buyer, for the warehouse trip lists and notices. */
     public String buyerNameOfRound(long rid) {
         var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
