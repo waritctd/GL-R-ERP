@@ -77,6 +77,7 @@ import { DealPartiesPanel } from './DealPartiesPanel.jsx';
 import { AddOnOrderSheet } from './AddOnOrderSheet.jsx';
 import { BidOutcomeModal } from './BidOutcomeModal.jsx';
 import { DealWaiverCard } from './DealWaiverCard.jsx';
+import { DealStageCorrectionCard } from './DealStageCorrectionCard.jsx';
 import { canOpenAddOn } from './orderChain.js';
 import { OrderSwitcher, useProjectOrders } from './OrderSwitcher.jsx';
 import { RoundFilesSection } from './delivery/RoundFilesSection.jsx';
@@ -1972,6 +1973,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       {!isPhone || activeTab === 'overview' ? (
         <DealWaiverCard ticketId={ticketId} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
       ) : null}
+      {!isPhone || activeTab === 'overview' ? (
+        <DealStageCorrectionCard ticketId={ticketId} salesStage={summary.salesStage} ownerId={summary.createdById} catalog={stageCatalog} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
+      ) : null}
       {/* Collapsed (phone, not ภาพรวม) it draws nothing, only its dialogs: `contents`, so it takes no gap. */}
       <div className={isPhone && activeTab !== 'overview' ? 'contents' : 'min-w-0'}>
       <DealStagePanel
@@ -2256,6 +2260,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 phoneIncoming={isPhone ? incomingGoods : null}
                 multiOrder={showOrderSwitcher}
                 pinInvoiceToShell={issuerPinned}
+                canBillRound={isSalesOwner(summary, user)}
                 showRequestButton={!deliveryRequestAvailable}
                 hostRecordRoundId={deliveryRecordRound?.id ?? null}
                 hostHasPrimary={Boolean(shipPrimary)}

@@ -224,6 +224,11 @@ class CommissionDealLinkageIntegrationTest extends AbstractPostgresIntegrationTe
 
         CommissionRecord reloaded = commissions.findById(created.id()).orElseThrow();
         assertThat(reloaded.dealAmountMismatch()).isTrue();
+
+        // One live SALE commission per deal, as #createFromDeal already refuses.
+        assertThatThrownBy(() -> commissionService.submit(
+                submitRequestLinkedTo(ticketId, grossAmount), invoiceFile(), accountActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
     }
 
     // Fixture helpers.

@@ -20,8 +20,17 @@ public record RemainingInvoiceDraftRequest(
     Long addresseeCustomerId,
     Boolean addresseeReset,
     // feedback #88: the VAT-inclusive total the rep typed; null = computed (the dialog always sends the whole body)
-    java.math.BigDecimal typedTotal
+    java.math.BigDecimal typedTotal,
+    // spec 0007: bill this delivery round only (create only; a revision keeps it). It never changes what is owed.
+    Long deliveryRequestId
 ) {
+    public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference, LocalDate docDate,
+                                        List<String> notes, Long preparerId, Long addresseeCustomerId, Boolean addresseeReset,
+                                        java.math.BigDecimal typedTotal) {
+        this(quotationId, reference, depositReference, docDate, notes, preparerId, addresseeCustomerId, addresseeReset,
+            typedTotal, null);
+    }
+
     IssueNames.Choice nameChoice() {
         return new IssueNames.Choice(addresseeCustomerId, addresseeReset);
     }
@@ -29,7 +38,7 @@ public record RemainingInvoiceDraftRequest(
     /** Without a typed total (computed). */
     public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference, LocalDate docDate,
                                         List<String> notes, Long preparerId, Long addresseeCustomerId, Boolean addresseeReset) {
-        this(quotationId, reference, depositReference, docDate, notes, preparerId, addresseeCustomerId, addresseeReset, null);
+        this(quotationId, reference, depositReference, docDate, notes, preparerId, addresseeCustomerId, addresseeReset, (java.math.BigDecimal) null);
     }
 
     public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference,
@@ -39,6 +48,6 @@ public record RemainingInvoiceDraftRequest(
 
     public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference,
                                         LocalDate docDate, List<String> notes, Long preparerId) {
-        this(quotationId, reference, depositReference, docDate, notes, preparerId, null, null, null);
+        this(quotationId, reference, depositReference, docDate, notes, preparerId, null, null, (java.math.BigDecimal) null);
     }
 }

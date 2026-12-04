@@ -232,6 +232,17 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
               <input className={`${fieldClass} text-right font-bold tabular-nums`} value={total} inputMode="decimal" autoComplete="off" data-testid="invoice-total" onChange={(e) => setTotal(e.target.value)} />
             </label>
           </div>
+          {round.expected ? (
+            <div className="rounded-md border border-border bg-surface px-4 py-3 text-sm" data-testid="invoice-expected">
+              <b className="block text-base">ยอดที่คาดไว้ {formatMoney(round.expected.amount)}</b>
+              <span className="text-text-muted">มูลค่าของรอบนี้ {formatMoney(round.expected.goodsValue)} · หักส่วนมัดจำ {formatMoney(round.expected.depositShare)}</span>
+              {Number(amountOf(total)) > 0 && Math.abs(Number(amountOf(total)) - Number(round.expected.amount)) > 1 ? (
+                <p role="status" className="m-0 mt-2 rounded-md bg-warning-bg px-3 py-2 text-warning" data-testid="invoice-expected-mismatch">
+                  ยอดที่กรอกไม่ตรงกับยอดที่คาดไว้ กรุณาตรวจสอบ ยืนยันได้ถ้ายอดตามใบกำกับถูกต้อง
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-4" data-testid="payment-state-box">
             <label className="flex flex-col gap-1 text-sm font-bold text-text-secondary">
               การรับเงิน <span className="font-normal text-text-muted">บันทึกไว้เฉยๆ ไม่บังคับ และไม่ใช่ใบเสร็จ</span>

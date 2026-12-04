@@ -274,6 +274,130 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
      * invoice grand total, the deposit receipt is the notice total, the balance is exactly the invoice grand total
      * and the deal closes FULLY_PAID with nothing left (no satang overpaid/underpaid).
      */
+    /** #96: round invoices stand side by side and never change what the customer owes. */
+    @Test
+    void roundInvoices_areBothIssued_leaveThePayableUnchanged_andStopAPlainOne() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Rounds");
+        long ticketId = fixture.ticketId();
+        ticketService.confirmDepositPaid(ticketId, accountActor);
+        BigDecimal payable = tickets.payableAmount(ticketId);
+
+        for (int no = 1; no <= 2; no++) {
+            Long round = jdbc.queryForObject("""
+                INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:t, :n, 'INVOICED')
+                RETURNING delivery_request_id""", Map.of("t", ticketId, "n", no), Long.class);
+            remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+                null, null, null, null, null, null, null, null, new BigDecimal("100.00"), round), salesActor).id(), salesActor);
+        }
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.remaining_invoice WHERE ticket_id = :t AND status = 'ISSUED'",
+            Map.of("t", ticketId), Integer.class)).isEqualTo(2);
+        assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, null, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        // 150 received: 100 counts on the first, 50 on the second, so the first cannot grow
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
+            VALUES (:t, 'BALANCE', 150, 'THB', now(), :by)""", Map.of("t", ticketId, "by", salesRepId));
+        long first = jdbc.queryForObject("SELECT MIN(id) FROM sales.remaining_invoice WHERE ticket_id = :t",
+            Map.of("t", ticketId), Long.class);
+        assertThatThrownBy(() -> remainingInvoiceService.updateDraft(first, new RemainingInvoiceDraftRequest(
+                null, null, null, null, null, null, null, null, new BigDecimal("120.00"), null), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        // a replacement billed from another quotation keeps the round's number, and with it the place for received money
+        var row = jdbc.queryForMap("SELECT base_number, delivery_request_id FROM sales.remaining_invoice WHERE id = :id",
+            Map.of("id", first));
+        jdbc.update("UPDATE sales.remaining_invoice SET customer_quotation_id = NULL WHERE id = :id", Map.of("id", first));
+        long replacement = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+            null, null, null, null, null, null, null, null, new BigDecimal("100.00"),
+            ((Number) row.get("delivery_request_id")).longValue()), salesActor).id(), salesActor).id();
+        assertThat(jdbc.queryForMap("SELECT base_number, version FROM sales.remaining_invoice WHERE id = :id", Map.of("id", replacement)))
+            .containsEntry("base_number", row.get("base_number")).containsEntry("version", 2);
+        // ... and it still cannot grow into money counted on the later round
+        jdbc.update("UPDATE sales.remaining_invoice SET customer_quotation_id = NULL WHERE id = :id", Map.of("id", replacement));
+        long larger = remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+            null, null, null, null, null, null, null, null, new BigDecimal("120.00"),
+            ((Number) row.get("delivery_request_id")).longValue()), salesActor).id();
+        assertThatThrownBy(() -> remainingInvoiceService.issue(larger, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        // 200 is billed on the rounds, so the deposit cannot rise to leave only 150 (last: no transaction rolls it back here)
+        DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
+        assertThatThrownBy(() -> depositNoticeService.update(fixture.depositNoticeId(),
+                noticeWithTotal(notice, payable.subtract(new BigDecimal("150.00"))), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("ใบแจ้งหนี้รายรอบรวมกัน"));
+    }
+
+    @Test
+    void roundOfAPricingRequestOrder_hasAnExpectedAmount_throughItsAcceptedQuotationLines() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "RoundValue");
+        var params = Map.of("t", fixture.ticketId());
+        long round = jdbc.queryForObject("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, quotation_id)
+            SELECT :t, 1, 'DRAFT', MAX(quotation_id) FROM sales.quotation WHERE ticket_id = :t
+            RETURNING delivery_request_id""", params, Long.class);
+        jdbc.update("""
+            INSERT INTO sales.delivery_request_line (delivery_request_id, item_id, qty)
+            SELECT :r, item_id, qty FROM sales.ticket_item WHERE ticket_id = :t AND qty > 0""",
+            Map.of("r", round, "t", fixture.ticketId()));
+
+        assertThat(new th.co.glr.hr.deliveryrequest.RoundValueRepository(jdbc).expected(fixture.ticketId(), round))
+            .hasValueSatisfying(e -> assertThat(e.amount()).isPositive());
+    }
+
+    @Test
+    void twoSimultaneousRoundInvoiceEdits_thatOnlyFitOneAtATime_rejectTheSecond() throws Exception {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "RoundRace");
+        long ticketId = fixture.ticketId();
+        ticketService.confirmDepositPaid(ticketId, accountActor);
+        long[] ids = new long[2];
+        for (int no = 1; no <= 2; no++) {
+            Long round = jdbc.queryForObject("""
+                INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:t, :n, 'INVOICED')
+                RETURNING delivery_request_id""", Map.of("t", ticketId, "n", no), Long.class);
+            ids[no - 1] = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+                null, null, null, null, null, null, null, null, new BigDecimal("100.00"), round), salesActor).id(), salesActor).id();
+        }
+        BigDecimal most = tickets.payableAmount(ticketId)
+            .subtract(new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow().totalPayable())
+            .multiply(new BigDecimal("0.60")).setScale(2, java.math.RoundingMode.HALF_UP);
+        var raise = new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null, most, null);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(
+            new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getJdbcTemplate().getDataSource()));
+        var firstHoldsTheLock = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var release = new java.util.concurrent.CountDownLatch(1);
+            var first = pool.submit(() -> tx.executeWithoutResult(status -> {
+                remainingInvoiceService.updateDraft(ids[0], raise, salesActor);
+                firstHoldsTheLock.countDown();
+                try {
+                    release.await(30, java.util.concurrent.TimeUnit.SECONDS); // stays uncommitted until the second waits
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }));
+            assertThat(firstHoldsTheLock.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var second = pool.submit(() ->
+                tx.executeWithoutResult(status -> remainingInvoiceService.updateDraft(ids[1], raise, salesActor)));
+            boolean waited = false;
+            for (long until = System.nanoTime() + 20_000_000_000L; !waited && !second.isDone() && System.nanoTime() < until;) {
+                waited = jdbc.queryForObject("SELECT COUNT(*) FROM pg_stat_activity"
+                    + " WHERE datname = current_database() AND wait_event_type = 'Lock'", Map.of(), Integer.class) > 0;
+                Thread.sleep(50);
+            }
+            release.countDown();
+            assertThat(waited).as("the second edit waits on the ticket lock").isTrue();
+            first.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertThatThrownBy(() -> second.get(30, java.util.concurrent.TimeUnit.SECONDS))
+                .cause().isInstanceOf(ApiException.class);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     @Test
     void issuedRemainingInvoice_outstandingAndFinalPaymentFollowTheIssuedDocuments() {
         DealFixture fixture = buildDealWithIssuedNotice(salesActor, "FollowDocs");
