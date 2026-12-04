@@ -18580,6 +18580,28 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         : { invoiceNumber: null, invoiceDate: null, total: null };
       return delay({ attachmentId: attachment.id, read, readOk: Boolean(named), totalWeak: Boolean(named && /weak/i.test(name)) });
     },
+    // DeliveryRequestService#replaceInvoiceFile: the file of a confirmed invoice only; money and status stay.
+    async replaceInvoiceFile(rid, file, replaces) {
+      const user = requireSession();
+      if (user.role === 'import') fail(MOCK_IMPORT_CANNOT_ISSUE, 403);
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      if (!mockMayVoidHere(user, ticket)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const name = file?.name ?? 'invoice.pdf';
+      if (!/\.pdf$/i.test(name)) fail('ใบกำกับภาษีต้องเป็นไฟล์ PDF', 400);
+      if ((file?.size ?? 0) > MAX_UPLOAD_BYTES) fail(`ไฟล์ใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB)`, 400);
+      if (round.status !== 'INVOICED') fail('รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
+      const at = mockAttachments.findIndex((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE');
+      if (at < 0 || mockAttachments[at].id !== Number(replaces)) fail('ไฟล์ใบกำกับถูกเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่แล้วตรวจอีกครั้ง', 409);
+      const [old] = mockAttachments.splice(at, 1);
+      round.invoice.attachmentId = mockAttachSeq++;
+      mockAttachments.push({
+        ...old, id: round.invoice.attachmentId, fileName: name, fileSize: file?.size ?? 0, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
+      });
+      pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null,
+        `รอบส่งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} หลังยืนยันแล้ว จาก ${old.fileName} เป็น ${name} · เลขที่และยอดคงเดิม`);
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
     // DeliveryRequestService#confirmInvoice: toRecord = min(payable - paid, max(0, invoiced so far - paid)).
     async confirmInvoice(rid, body = {}) {
       const user = mockRequireIssuer();

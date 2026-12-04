@@ -89,6 +89,12 @@ public class DeliveryRequestController {
         return service.attachTaxInvoice(rid, file, actor, service.prepareTaxInvoice(file, actor));
     }
 
+    @PostMapping("/delivery-requests/{rid}/replace-invoice-file")
+    RoundResponse replaceInvoiceFile(@PathVariable long rid, @RequestParam("file") MultipartFile file,
+                                     @RequestParam("replaces") long replaces, HttpSession session) {
+        return new RoundResponse(service.replaceInvoiceFile(rid, file, replaces, sessions.requireUser(session)));
+    }
+
     @PostMapping("/delivery-requests/{rid}/confirm-invoice")
     RoundResponse confirmInvoice(@PathVariable long rid, @RequestBody ConfirmInvoiceRequest request, HttpSession session) {
         return new RoundResponse(service.confirmInvoice(rid, request, sessions.requireUser(session)));

@@ -385,6 +385,23 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("INSERT INTO sales.delivery_record (ticket_id, source, delivered_by, delivery_request_id) VALUES (:t, 'WAREHOUSE', :u, :r)",
             Map.of("t", ticketId, "u", issuerId, "r", r2));
         refusal(() -> rounds.voidInvoice(r2, new DeliveryRequestDtos.VoidInvoiceRequest("พิมพ์ยอดผิด"), issuer), HttpStatus.CONFLICT);
+        // #117: the void is shut (a delivery rests on it), but a wrong FILE can still be swapped; only the file changes.
+        String fileSql = "SELECT invoice_attachment_id FROM sales.delivery_request WHERE delivery_request_id = :r";
+        long wrong = jdbc.queryForObject(fileSql, Map.of("r", r2), Long.class);
+        var right = new MockMultipartFile("file", "right.pdf", "application/pdf", TaxInvoicePdfReaderTest.pdf("No. IV2611-0002"));
+        var paidBefore = tickets.sumPaid(ticketId);
+        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.replaceInvoiceFile(r2, new MockMultipartFile("file", "x.pdf", "application/pdf", new byte[] {1}), wrong, issuer),
+            HttpStatus.BAD_REQUEST);
+        RoundDto swapped = rounds.replaceInvoiceFile(r2, right, wrong, issuer);
+        assertThat(swapped.status()).isEqualTo("INVOICED");
+        assertThat(swapped.invoice().number()).isEqualTo("IV2611-0002");
+        assertThat(swapped.files()).filteredOn(f -> "INVOICE".equals(f.kind())).extracting(f -> f.fileName()).containsExactly("right.pdf");
+        assertThat(jdbc.queryForObject(fileSql, Map.of("r", r2), Long.class)).isNotEqualTo(wrong);
+        assertThat(tickets.sumPaid(ticketId)).isEqualByComparingTo(paidBefore);
+        assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_FILE_REPLACED");
+        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, issuer), HttpStatus.CONFLICT); // a stale screen
         jdbc.update("DELETE FROM sales.delivery_record WHERE delivery_request_id = :r", Map.of("r", r2));
         RoundDto back = rounds.voidInvoice(r2, new DeliveryRequestDtos.VoidInvoiceRequest("พิมพ์ยอดผิด"), issuer);
         assertThat(back.status()).isEqualTo("FORWARDED");

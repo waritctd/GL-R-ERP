@@ -531,6 +531,10 @@ public class DeliveryRequestService {
      * untrusted file is parsed. A read that fails in any way is "nothing read", never an error. */
     public PreparedInvoice prepareTaxInvoice(MultipartFile file, UserPrincipal actor) {
         requireIssuer(actor);
+        return new PreparedInvoice(TaxInvoicePdfReader.read(invoicePdfBytes(file)));
+    }
+
+    private byte[] invoicePdfBytes(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ไฟล์ว่างเปล่า");
         }
@@ -548,7 +552,7 @@ public class DeliveryRequestService {
         if (!name.endsWith(".pdf") || bytes.length < 5 || !"%PDF-".equals(new String(bytes, 0, 5, java.nio.charset.StandardCharsets.ISO_8859_1))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ใบกำกับภาษีต้องเป็นไฟล์ PDF");
         }
-        return new PreparedInvoice(TaxInvoicePdfReader.read(bytes));
+        return bytes;
     }
 
     /** Convenience for callers with no controller in front: prepares, then attaches. */
@@ -582,6 +586,48 @@ public class DeliveryRequestService {
         TaxInvoicePdfReader.Read read = prepared.read();
         return new TaxInvoiceUpload(saved.id(), new InvoiceRead(read.invoiceNumber(), read.invoiceDate(), read.total()),
             read.readOk(), read.totalWeak());
+    }
+
+    /**
+     * Swaps the PDF of an already confirmed invoice (a wrong file was attached). Only the file changes: number, date,
+     * amount, receipt and round status stay, so none of the void rules apply (a wrong number or amount still needs a void).
+     * Same people as the void. {@code replaces} is the file the caller was looking at, so a stale screen cannot overwrite.
+     */
+    @Transactional
+    public RoundDto replaceInvoiceFile(long rid, MultipartFile file, long replaces, UserPrincipal actor) {
+        boolean holder = requireInvoiceCorrector(rid, actor);
+        invoicePdfBytes(file);
+        var round = lockedRound(rid);
+        if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
+        }
+        if (!rounds.invoiceFileId(rid).equals(java.util.Optional.of(replaces))) {
+            throw new ApiException(HttpStatus.CONFLICT, "ไฟล์ใบกำกับถูกเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่แล้วตรวจอีกครั้ง");
+        }
+        TicketSummaryDto s = summary(round.ticketId());
+        String oldName = String.valueOf(rounds.invoiceFileOwners(rid).get(0).get("file_name"));
+        FileStorageService.StoredFile stored = fileStorage.store("tickets", round.ticketId(), file, Set.of());
+        fileStorage.deleteOnRollback(stored);
+        var saved = attachments.save(round.ticketId(), null, stored.fileName(), stored.filePath(), "application/pdf",
+            stored.fileSize(), AttachType.INVOICE, actor.id(), rid, "ISSUER");
+        // ponytail: the old bytes stay on disk (only the row goes), so a wrong swap can still be recovered by hand.
+        rounds.useInvoiceFile(rid, saved.id());
+        tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_FILE_REPLACED, null, null,
+            "รอบส่งที่ " + round.roundNo() + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " หลังยืนยันแล้ว จาก "
+            + oldName + " เป็น " + stored.fileName() + " · เลขที่และยอดคงเดิม");
+        return toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true));
+    }
+
+    /** Who may correct a confirmed invoice: an issuer-grant holder, or account inside its scope. Returns "is a holder". */
+    private boolean requireInvoiceCorrector(long rid, UserPrincipal actor) {
+        requireNotImport(actor);
+        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        boolean holder = holdsGrant(actor);
+        boolean account = "account".equals(actor.role()) && tickets.isInAccountScope(peek.ticketId());
+        if (!holder && !account) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        return holder;
     }
 
     /**
@@ -663,13 +709,7 @@ public class DeliveryRequestService {
      */
     @Transactional
     public RoundDto voidInvoice(long rid, DeliveryRequestDtos.VoidInvoiceRequest request, UserPrincipal actor) {
-        requireNotImport(actor);
-        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
-        boolean holder = holdsGrant(actor);
-        boolean account = "account".equals(actor.role()) && tickets.isInAccountScope(peek.ticketId());
-        if (!holder && !account) {
-            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
-        }
+        boolean holder = requireInvoiceCorrector(rid, actor);
         var round = lockedRound(rid);
         if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
