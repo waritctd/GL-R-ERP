@@ -132,11 +132,11 @@ public class CommissionService {
             safeRequest.withholdingTax(),
             safeRequest.overpayment()
         );
-        DealLinkage linkage = resolveDealLinkage(safeRequest);
-        // Same one-per-deal rule as #createFromDeal.
+        // Same one-per-deal rule as #createFromDeal; locks before the stage is read.
         if (safeRequest.sourceTicketId() != null) {
             requireNoActiveCommission(safeRequest.sourceTicketId());
         }
+        DealLinkage linkage = resolveDealLinkage(safeRequest);
         // Per-item stock-commission weighting: computed and FROZEN here, once, from this
         // ticket's items as they stand right now. Never recomputed after this EXCEPT by the sales
         // manager's #adjustItemWeights while SUBMITTED. See #computeItemDerivedWeight's own Javadoc.
@@ -241,10 +241,11 @@ public class CommissionService {
         if (invoiceAttachment == null || invoiceAttachment.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องแนบไฟล์ใบกำกับภาษี");
         }
+        // Lock before reading the deal, so a concurrent owner correction cannot leave us with the old owner.
+        requireNoActiveCommission(ticketId);
         TicketDto ticket = tickets.findById(ticketId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"));
         long salesRepId = ticket.summary().createdById();
-        requireNoActiveCommission(ticketId);
         BigDecimal effectiveGrossAmount = grossAmount != null ? grossAmount : tickets.payableAmount(ticketId);
 
         SubmitCommissionRequest request = new SubmitCommissionRequest(
