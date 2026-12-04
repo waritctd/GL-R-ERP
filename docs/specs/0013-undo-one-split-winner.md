@@ -55,7 +55,7 @@ The document chain's `order` gains `winnerUndoable: boolean` and `winnerUndoRefu
 
 `findOutcomeParties` (used by the whole undo and `bidUndoState`) filters `undone_at IS NULL`.
 
-**UI**: on a split child, `QuotationDocumentChain` shows **ยกเลิกผลของรายนี้** where the undo shows today, with the refusal in one line when blocked. The dialog says what will happen ("งาน DL-…-A จะถูกยกเลิก ใบเสนอราคากลับไปที่งานหลัก") and has one optional reason field. After success it goes to the main deal. Desktop and phone sheet both.
+**UI**: on a split child, `QuotationDocumentChain` shows **ยกเลิกผลของรายนี้** where the undo shows today, with the refusal in one line when blocked. The dialog says what will happen ("งาน DL-…-A จะถูกยกเลิก ใบเสนอราคาจะกลับมาอยู่ที่งานหลัก") and has one optional reason field. After success it goes to the main deal. Desktop and phone sheet both.
 
 **Value sourcing**: main deal from the child's `parent_ticket_id`; the contractor and its earlier status from the snapshot row; the child code from the child ticket; the reason from the request.
 

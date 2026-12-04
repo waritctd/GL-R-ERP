@@ -4233,7 +4233,7 @@ export function QuotationEditorPage({ user, showToast }) {
         >
           {bidUndo.winnerCode ? (
             <>
-              <p className="m-0">งาน <strong>{bidUndo.winnerCode}</strong> จะถูกยกเลิก ใบเสนอราคากลับไปที่งานหลัก</p>
+              <p className="m-0">งาน <strong>{bidUndo.winnerCode}</strong> จะถูกยกเลิก ใบเสนอราคาจะกลับมาอยู่ที่งานหลัก</p>
               <ul className="m-0 mt-2 grid list-disc gap-1 pl-5">
                 <li>ผู้รับเหมารายนี้กลับเป็นสถานะก่อนบันทึกผล ผลของรายอื่นไม่เปลี่ยน</li>
                 <li>ลบใบแจ้งยอดเงินรับมัดจำที่ยังเป็นฉบับร่างของงานนี้</li>
