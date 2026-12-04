@@ -326,7 +326,11 @@ public class DealPartyRepository {
     /** A result recorded after {@code outcomeId} is already undone: a request naming no result is then a retry. */
     public boolean hasUndoneOutcomeAfter(long ticketId, long outcomeId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT EXISTS(SELECT 1 FROM sales.bid_outcome WHERE ticket_id = :t AND undone_at IS NOT NULL AND outcome_id > :o)
+            SELECT EXISTS(SELECT 1 FROM sales.bid_outcome b WHERE b.ticket_id = :t AND b.undone_at IS NOT NULL AND b.outcome_id > :o
+                           -- not one closed winner by winner: that was no whole undo, so nothing is being retried
+                           AND (NOT EXISTS(SELECT 1 FROM sales.bid_outcome_party p WHERE p.outcome_id = b.outcome_id)
+                                OR EXISTS(SELECT 1 FROM sales.bid_outcome_party p
+                                           WHERE p.outcome_id = b.outcome_id AND p.undone_at IS NULL)))
             """, ids(ticketId, outcomeId), Boolean.class));
     }
 

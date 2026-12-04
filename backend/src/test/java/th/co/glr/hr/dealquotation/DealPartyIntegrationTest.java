@@ -347,6 +347,9 @@ class DealPartyIntegrationTest extends AbstractDealDirectQuotationIntegrationTes
         partyService.undoSplitWinner(child, null, salesActor);
 
         assertThat(partyService.bidUndoState(summary(deal), salesActor).outcomeId()).isEqualTo(first);
+        // Without an id this is a new request, not a retry: the earlier result is taken back.
+        partyService.undoBidOutcome(deal, null, null, salesActor);
+        assertThat(partyService.bidUndoState(summary(deal), salesActor)).isNull();
     }
 
     // ── access ───────────────────────────────────────────────────────────────────────────────

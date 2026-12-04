@@ -2081,17 +2081,18 @@ export function QuotationEditorPage({ user, showToast }) {
   // DealPartyService#undoBidOutcome. The outcome id makes a retry harmless; every view of the deal and its split
   // deals changes, so everything is refetched.
   const bidUndoMutation = useMutation({
-    mutationFn: (reason) => (bidUndo.winnerCode
+    // winnerCode travels as a variable: the dialog can be closed while the request is still running.
+    mutationFn: ({ reason, winnerCode }) => (winnerCode
       ? api.tickets.undoSplitWinner(quotation.ticketId, reason ? { reason } : {})
       : api.tickets.undoBidOutcome(quotation.ticketId, { ...(reason ? { reason } : {}), outcomeId: bidUndo.outcomeId })),
-    onSuccess: (res) => {
+    onSuccess: (res, { winnerCode }) => {
       queryClient.removeQueries({ queryKey: queryKeys.ticketDetail(quotation.ticketId), exact: true });
       queryClient.invalidateQueries();
       setBidUndo(null);
       setUndoReason('');
-      showToast('success', bidUndo.winnerCode ? 'ยกเลิกผลของรายนี้แล้ว' : 'ยกเลิกผลประมูลแล้ว');
+      showToast('success', winnerCode ? 'ยกเลิกผลของรายนี้แล้ว' : 'ยกเลิกผลประมูลแล้ว');
       // This child deal is cancelled and its quotation is back on the main deal.
-      if (bidUndo.winnerCode) navigate(`/tickets/${res.ticket.id}`);
+      if (winnerCode) navigate(`/tickets/${res.ticket.id}`);
     },
     onError: (error) => {
       if (error.status === 409) {
@@ -4222,7 +4223,7 @@ export function QuotationEditorPage({ user, showToast }) {
               <Button
                 variant="danger"
                 loading={bidUndoMutation.isPending}
-                onClick={() => bidUndoMutation.mutate(undoReason.trim())}
+                onClick={() => bidUndoMutation.mutate({ reason: undoReason.trim(), winnerCode: bidUndo.winnerCode })}
                 data-testid="quotation-undo-bid-submit"
               >
                 {bidUndo.winnerCode ? 'ยกเลิกผลของรายนี้' : 'ยกเลิกผลประมูล'}
