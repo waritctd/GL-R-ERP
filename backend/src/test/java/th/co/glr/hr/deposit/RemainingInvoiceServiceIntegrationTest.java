@@ -526,6 +526,22 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThat(remainingInvoiceService.file(issued.id(), salesActor)).isEqualTo(originalFile);
     }
 
+    /** Feedback #112 on the older quotation path: money recorded with no deposit notice is what gets deducted. */
+    @Test
+    void createDraft_paidWithoutANotice_deductsTheMoneyReceived() {
+        UserPrincipal owner = actor(salesRepId, "sales");
+        DealFixture deal = buildDealWithIssuedNotice(owner, "NO-NOTICE");
+        jdbc.update("UPDATE sales.deposit_notice SET status = 'CANCELLED' WHERE ticket_id = :t", Map.of("t", deal.ticketId()));
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t",
+            Map.of("t", deal.ticketId()));
+        jdbc.update("INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, 'DEPOSIT', 107.00, :by)",
+            Map.of("t", deal.ticketId(), "by", salesRepId));
+
+        var draft = remainingInvoiceService.createDraft(deal.ticketId(), null, owner);
+
+        assertThat(draft.depositDeduction()).isEqualByComparingTo("100.00");
+    }
+
     @Test
     void createDraft_negativeNetAfterDeduction_isRefusedWithConflict() {
         DealFixture fixture = buildAcceptedDeal(salesActor, "Negative1");
