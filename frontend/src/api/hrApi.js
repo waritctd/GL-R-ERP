@@ -497,6 +497,9 @@ export const api = {
     //   POST   undoBidOutcome     { reason?, outcomeId? } → { ticket }
     undoBidOutcome: (ticketId, payload = {}) =>
       apiRequest(API_ROUTES.tickets.undoBidOutcome(ticketId), { method: 'POST', body: payload }),
+    //   POST   undoSplitWinner    { reason? } on the split CHILD deal → { ticket } (the main deal)
+    undoSplitWinner: (childId, payload = {}) =>
+      apiRequest(API_ROUTES.tickets.undoSplitWinner(childId), { method: 'POST', body: payload }),
     orders: (ticketId) => apiRequest(API_ROUTES.tickets.orders(ticketId)),
     createAddOnOrder: (ticketId) => apiRequest(API_ROUTES.tickets.addOnOrders(ticketId), { method: 'POST' }),
     openForProject: (projectName) => apiRequest(API_ROUTES.tickets.openForProject(projectName)),

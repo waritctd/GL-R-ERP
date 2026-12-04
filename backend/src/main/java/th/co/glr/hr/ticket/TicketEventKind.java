@@ -160,6 +160,8 @@ public final class TicketEventKind {
     public static final String BID_OUTCOME_RECORDED = "BID_OUTCOME_RECORDED";
     /** "ยกเลิกผลประมูล": the latest bid result was taken back (DealPartyService#undoBidOutcome). On the primary deal. */
     public static final String BID_OUTCOME_UNDONE = "BID_OUTCOME_UNDONE";
+    /** "ยกเลิกผลของรายนี้": one split winner taken back (DealPartyService#undoSplitWinner). On the main deal. */
+    public static final String BID_WINNER_UNDONE = "BID_WINNER_UNDONE";
     /** On a child deal forked for a second winner: cites the parent it was split from. */
     public static final String DEAL_SPLIT_FROM_PARENT = "DEAL_SPLIT_FROM_PARENT";
     /** On a container deal emptied by the V205 reconcile: cites the deal its quotation moved to. */

@@ -447,6 +447,7 @@
     "POST /api/tickets/{id}/add-on-orders",
     "POST /api/tickets/{id}/bid-outcome",
     "POST /api/tickets/{id}/bid-outcome/undo",
+    "POST /api/tickets/{id}/bid-outcome/winner/undo",
     "POST /api/tickets/{id}/billing",
     "POST /api/tickets/{id}/cancel",
     "POST /api/tickets/{id}/close/revoke",

@@ -57,6 +57,7 @@ export const EVENT_KIND_LABEL = {
   ORDER_CONFIRMATION_UNDONE: 'ยกเลิกการยืนยันคำสั่งซื้อ',
   BID_OUTCOME_RECORDED: 'บันทึกผลประมูล',
   BID_OUTCOME_UNDONE: 'ยกเลิกผลประมูล',
+  BID_WINNER_UNDONE: 'ยกเลิกผลของรายนี้',
   DEAL_SPLIT_FROM_PARENT: 'แยกงานจากผลประมูล',
   LINE_NOT_DELIVERED: 'บันทึกว่าไม่ได้รับของ',
   LINE_NOT_DELIVERED_CLEARED: 'ยกเลิกการบันทึกไม่ได้รับของ',

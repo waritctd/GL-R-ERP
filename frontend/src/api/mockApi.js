@@ -5686,6 +5686,36 @@ function mockBidUndoRefusal(ticket, outcome) {
   return null;
 }
 
+// DealPartyService#winnerUndoState: the live split a child came from, or null (hidden). Recorded results only.
+function mockOpenSplit(child) {
+  const main = child.childKind === 'BID_SPLIT' && child.parentTicketId != null ? findTicketRaw(child.parentTicketId) : null;
+  const outcome = (main?.bidOutcomes ?? []).find((o) => !o.undone && o.splits.some((s) => s.childId === child.id));
+  return outcome ? { main, outcome, split: outcome.splits.find((s) => s.childId === child.id) } : null;
+}
+
+function mockWinnerUndoRefusal(main, child) {
+  if ((main.lifecycle ?? 'ACTIVE') !== 'ACTIVE') return `งาน ${main.code}: ไม่ได้อยู่ในสถานะ ACTIVE จึงยกเลิกผลของรายนี้ไม่ได้`;
+  const refusal = mockUndoRefusal(child, { ignoreBidOrSplit: true });
+  return refusal ? `งาน ${child.code}: ${refusal}` : null;
+}
+
+// DealPartyService#cancelSplitChild.
+function mockCancelSplitChild(ticket, { partyId, childId }, user, eventReason) {
+  const child = findTicketRaw(childId);
+  mockRevertConfirmation(child);
+  const party = mockDealParties.find((p) => p.id === partyId);
+  mockDealQuotations.filter((q) => q.ticketId === child.id).forEach((q) => { q.ticketId = ticket.id; q.partyId = partyId; });
+  party.splitTicketId = null;
+  Object.assign(child, { status: 'cancelled', lifecycle: 'CANCELLED', cancelReason: 'OTHER' });
+  pushEvent(child, user, 'CANCELLED', 'draft', 'cancelled', eventReason);
+  return child.code;
+}
+
+function mockRestoreParty(was) {
+  const party = mockDealParties.find((p) => p.id === was.id);
+  if (party) Object.assign(party, { status: was.status, notAwardedReason: was.notAwardedReason, headline: was.headline });
+}
+
 // The part of an order-confirmation undo a bid-result undo needs on each deal.
 function mockRevertConfirmation(deal) {
   const promotion = mockConfirmedQuotationEvent(deal);
@@ -5742,6 +5772,9 @@ function mockDocumentChainFor(ticket, user) {
   // DealPartyService#bidUndoState (requireManageAccess).
   const bid = mockCanDealOwnership(user, ticket) ? mockOpenBidOutcome(ticket) : null;
   const bidRefusal = bid ? mockBidUndoRefusal(ticket, bid) : null;
+  // DealPartyService#winnerUndoState (requireManageAccess on the MAIN deal).
+  const split = mockOpenSplit(ticket);
+  const winner = split && mockCanDealOwnership(user, split.main) ? { refusal: mockWinnerUndoRefusal(split.main, ticket) } : null;
   return {
     ticketId: ticket.id, dealCode: ticket.code ?? null, dealStatus: ticket.status, lifecycle: ticket.lifecycle ?? 'ACTIVE',
     order: {
@@ -5753,6 +5786,8 @@ function mockDocumentChainFor(ticket, user) {
       bidUndoRefusal: bidRefusal,
       bidOutcomeId: bid?.id ?? null,
       bidChildCodes: bid ? bid.splits.map((s) => findTicketRaw(s.childId).code) : [],
+      winnerUndoable: Boolean(winner) && winner.refusal == null,
+      winnerUndoRefusal: winner?.refusal ?? null,
       confirmedFromQuotationId: confirmedRow?.id ?? null,
       confirmedFromQuotationNumber: confirmedRow?.number ?? null,
       // account reads no ticket events (TicketService#requireViewAccess).
@@ -13150,28 +13185,42 @@ export const api = {
       }
       const refusal = mockBidUndoRefusal(ticket, outcome);
       if (refusal) fail(refusal, 409);
-      const children = outcome.splits.map(({ partyId, childId }) => {
-        const child = findTicketRaw(childId);
-        mockRevertConfirmation(child);
-        const party = mockDealParties.find((p) => p.id === partyId);
-        mockDealQuotations.filter((q) => q.ticketId === child.id).forEach((q) => { q.ticketId = ticket.id; q.partyId = partyId; });
-        party.splitTicketId = null;
-        Object.assign(child, { status: 'cancelled', lifecycle: 'CANCELLED', cancelReason: 'OTHER' });
-        pushEvent(child, user, 'CANCELLED', 'draft', 'cancelled', 'ยกเลิกผลประมูล');
-        return child.code;
-      });
+      const children = outcome.splits.map((split) => mockCancelSplitChild(ticket, split, user, 'ยกเลิกผลประมูล'));
       if (outcome.confirmedOrder) {
         mockRevertConfirmation(ticket);
         Object.assign(ticket, outcome.before.billTo);
       }
-      outcome.before.parties.forEach((was) => {
-        const party = mockDealParties.find((p) => p.id === was.id);
-        if (party) Object.assign(party, { status: was.status, notAwardedReason: was.notAwardedReason, headline: was.headline });
-      });
+      outcome.before.parties.forEach(mockRestoreParty);
       outcome.undone = true;
       const reason = String(payload.reason ?? '').trim();
       pushEvent(ticket, user, 'BID_OUTCOME_UNDONE', null, null,
         `ยกเลิกผลประมูล${children.length ? ` · ยกเลิกงาน ${children.join(', ')}` : ''}${reason ? ` · เหตุผล: ${reason}` : ''}`);
+      return result();
+    },
+
+    // POST /api/tickets/{childId}/bid-outcome/winner/undo: DealPartyService#undoSplitWinner.
+    async undoSplitWinner(childId, payload = {}) {
+      const child = findTicketRaw(Number(childId));
+      const isSplit = child.childKind === 'BID_SPLIT' && child.parentTicketId != null;
+      const main = isSplit ? findTicketRaw(child.parentTicketId) : child;
+      const user = requireDealPartyWriter(main);
+      if (!isSplit) fail('งานนี้ไม่ได้แยกออกมาจากผลประมูล', 409);
+      const result = () => delay({ ticket: buildTicketDetail(main).summary });
+      const open = mockOpenSplit(child);
+      if (!open) return result();
+      const refusal = mockWinnerUndoRefusal(main, child);
+      if (refusal) fail(refusal, 409);
+      const { outcome, split } = open;
+      const code = mockCancelSplitChild(main, split, user, 'ยกเลิกผลของรายนี้');
+      const was = outcome.before.parties.find((p) => p.id === split.partyId);
+      // The primary keeps the headline.
+      if (was) mockRestoreParty({ ...was, headline: was.headline && !mockPartiesOf(main.id).some((p) => p.headline) });
+      outcome.splits = outcome.splits.filter((s) => s !== split);
+      outcome.before.parties = outcome.before.parties.filter((p) => p !== was);
+      if (outcome.splits.length === 0 && !outcome.confirmedOrder) outcome.undone = true;
+      const reason = String(payload.reason ?? '').trim();
+      pushEvent(main, user, 'BID_WINNER_UNDONE', null, null,
+        `ยกเลิกผลของรายนี้: ${mockPartyName(mockDealParties.find((p) => p.id === split.partyId))} · ยกเลิกงาน ${code}${reason ? ` · เหตุผล: ${reason}` : ''}`);
       return result();
     },
 

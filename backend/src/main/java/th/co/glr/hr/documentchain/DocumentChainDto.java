@@ -45,11 +45,13 @@ public record DocumentChainDto(
      * @param bidUndoRefusal why it would not; null when it would, when there is no result, or the viewer may not
      * @param bidOutcomeId the latest result not undone, sent back with the undo; null when hidden
      * @param bidChildCodes the split deals the undo would cancel
+     * @param winnerUndoable "ยกเลิกผลของรายนี้" would succeed now (a split child, a viewer who may undo)
+     * @param winnerUndoRefusal why it would not; both false/null when the action is hidden
      */
     public record Order(boolean confirmed, boolean confirmable, Long confirmedFromQuotationId,
                         String confirmedFromQuotationNumber, Instant confirmedAt, boolean undoable,
                         Long confirmationEventId, boolean bidUndoable, String bidUndoRefusal, Long bidOutcomeId,
-                        List<String> bidChildCodes) {}
+                        List<String> bidChildCodes, boolean winnerUndoable, String winnerUndoRefusal) {}
 
     /**
      * @param policy {@code sales.ticket.deposit_policy}
