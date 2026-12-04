@@ -189,7 +189,9 @@ export function IssuedInvoices({ phone }) {
     refetchOnMount: 'always',
   });
   const [q, setQ] = useState('');
-  const [replacing, setReplacing] = useState(null);
+  // Only the round id: the file id changes after each replacement, so the row is read from the latest list.
+  const [replacingRoundId, setReplacingRoundId] = useState(null);
+  const replacing = (query.data ?? []).find((i) => i.roundId === replacingRoundId);
   const [voiding, setVoiding] = useState(null);
   const frame = (node) => (phone ? node : <div className="p-5">{node}</div>);
   const needle = q.trim().toLowerCase();
@@ -203,7 +205,7 @@ export function IssuedInvoices({ phone }) {
   );
   const menu = (item) => (
     <OverflowMenu label={`การดำเนินการเพิ่มเติม ${item.invoiceNumber}`} sheetTitle={item.invoiceNumber} items={[
-      ...(item.attachmentId ? [{ key: 'replace', label: 'เปลี่ยนไฟล์ใบกำกับ', icon: 'upload', onSelect: () => setReplacing(item) }] : []),
+      ...(item.attachmentId ? [{ key: 'replace', label: 'เปลี่ยนไฟล์ใบกำกับ', icon: 'upload', onSelect: () => setReplacingRoundId(item.roundId) }] : []),
       ...(item.canVoid ? [{ key: 'void', label: 'ยกเลิกใบกำกับ', icon: 'ban', tone: 'danger', testId: 'issued-void', onSelect: () => setVoiding(item) }] : []),
     ]} />
   );
@@ -284,7 +286,7 @@ export function IssuedInvoices({ phone }) {
         </>
       )}
       {replacing ? (
-        <Modal title={`เปลี่ยนไฟล์ใบกำกับ ${replacing.invoiceNumber}`} onClose={() => setReplacing(null)}>
+        <Modal title={`เปลี่ยนไฟล์ใบกำกับ ${replacing.invoiceNumber}`} onClose={() => setReplacingRoundId(null)}>
           <ReplaceInvoiceFile roundId={replacing.roundId} attachmentId={replacing.attachmentId} ticketId={replacing.ticketId} />
         </Modal>
       ) : null}

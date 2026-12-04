@@ -4894,7 +4894,8 @@ function documentAmount(ticket) {
   const direct = mockApprovedQuotationsOf(Number(ticket.id));
   const chosen = direct.find((q) => q.id === ticket.orderConfirmedQuotationId) ?? direct[direct.length - 1];
   // Before VAT, like the other branches (the payable is this grossed up).
-  return chosen ? dealQuotationTotals(chosen.items ?? [], chosen.documentLanguage || 'TH').subtotalAmount : 0;
+  const row = mockDealQuotations.find((q) => q.id === chosen?.id);
+  return row ? dealQuotationTotals(row.items ?? [], row.documentLanguage || 'TH').subtotalAmount : 0;
 }
 
 function receiptsForTicket(ticketId) {
