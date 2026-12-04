@@ -71,6 +71,13 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
         assertThat(tickets.payableAmount(deal)).isEqualByComparingTo(before.subtract(note.totalAmount()));
     }
 
+    @Test
+    void anEnglishQuotationDealCreditsWithoutVat() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        jdbc.update("UPDATE sales.quotation SET document_language = 'EN' WHERE ticket_id = :id", java.util.Map.of("id", deal));
+        assertThat(notes.list(deal, accountUser).vatPercent()).isZero();
+    }
+
     /** A legacy deal's only document is a deposit notice: the VAT-inclusive total still takes 7% credits. */
     @Test
     void aDepositNoticeOnlyDealCreditsWithVat() {

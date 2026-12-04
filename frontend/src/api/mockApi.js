@@ -4208,7 +4208,7 @@ function mockRequireIssuer() {
   return user;
 }
 
-// What the order may still be invoiced for: payable minus the confirmed invoices (DeliveryRequestService#invoiceable).
+// What the order may still be invoiced for: the amount before credit notes minus the confirmed invoices (DeliveryRequestService#invoiceable).
 const mockInvoiceable = (ticket) => moneyValue(Math.max(0, documentAmount(ticket)
   - mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED').reduce((sum, r) => sum + r.invoice.total, 0)));
 
