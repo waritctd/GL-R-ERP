@@ -1046,7 +1046,10 @@ public class DepositNoticeService {
         boolean paidWithoutNotice = !DepositPolicy.bypassesDepositNotice(s.depositPolicy())
             && notices.stream().noneMatch(n -> "ISSUED".equals(n.status()))
             && (PaymentTrack.DEPOSIT_PAID.equals(s.paymentStatus())
-                || PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus()));
+                || PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus())
+                // the balance came in after the invoice went out: that invoice can still be edited
+                || PaymentTrack.FULLY_PAID.equals(s.paymentStatus())
+                    && remainingInvoices.findByTicket(ticketId).stream().anyMatch(d -> "ISSUED".equals(d.status())));
         List<QualifyingQuotation> qualifying = findQualifyingQuotations(quotationCandidates, notices,
             paidWithoutNotice ? DepositPolicy.NOT_REQUIRED : s.depositPolicy());
         List<RemainingInvoiceOptionsDto.QuotationOption> quotationOptions = qualifying.size() > 1

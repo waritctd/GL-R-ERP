@@ -2275,15 +2275,15 @@ public class TicketRepository {
     }
 
     /**
-     * {@link #sumPaid} without money that pays for delivery rounds, which is billed inside the remaining balance: round
-     * tax invoice receipts, and anything recorded after the deal's first round invoice was issued (it pays that invoice).
+     * {@link #sumPaid} without money that pays an invoice, so it is never deducted as deposit too: round tax invoice
+     * receipts, and anything recorded after the deal's first remaining invoice (plain or round) was issued.
      * Reversals always count, so a correction can only raise what is left to bill.
      */
     public BigDecimal sumPaidOutsideRoundInvoices(long ticketId) {
         return jdbc.queryForObject(paidAmountSelect(":ticketId") + """
              AND source <> 'TAX_INVOICE'
              AND (kind = 'ADJUSTMENT' OR created_at < COALESCE((SELECT MIN(ri.issued_at) FROM sales.remaining_invoice ri
-                  WHERE ri.ticket_id = :ticketId AND ri.delivery_request_id IS NOT NULL), 'infinity'))
+                  WHERE ri.ticket_id = :ticketId), 'infinity'))
             """, Map.of("ticketId", ticketId), BigDecimal.class);
     }
 
@@ -2327,8 +2327,13 @@ public class TicketRepository {
     private static String issuedDocumentsPayable(String ticketIdRef) {
         return "(SELECT COALESCE(CASE WHEN ri.deposit_deduction IS NULL OR ri.deposit_deduction = dn.deposit_amount"
             + " THEN dn.total_payable"
-            // No notice to read the VAT from: an EN invoice (net billed, no VAT) takes none on its deduction either.
-            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN ri.vat_amount = 0 AND ri.net_amount > 0 THEN 1 ELSE 1.07 END, 2)"
+            // An EN quotation carries no VAT, so its deduction takes none either. Read the language, not the rounded VAT.
+            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN ri.deposit_notice_id IS NULL AND (SELECT q.document_language"
+            + " FROM sales.quotation q WHERE q.ticket_id = ri.ticket_id AND " + ANSWERED_QUOTATION_SQL
+            + " ORDER BY CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,"
+            + " CASE q.recipient_type WHEN 'BUYER' THEN 0 WHEN 'OWNER' THEN 1 ELSE 2 END,"
+            + " q.accepted_at DESC NULLS LAST, q.issued_at DESC, q.quotation_id DESC LIMIT 1) = 'EN'"
+            + " THEN 1 ELSE 1.07 END, 2)"
             + " END, 0)"
             + " + ri.grand_total FROM sales.remaining_invoice ri"
             + " LEFT JOIN sales.deposit_notice dn ON dn.deposit_notice_id = ri.deposit_notice_id"

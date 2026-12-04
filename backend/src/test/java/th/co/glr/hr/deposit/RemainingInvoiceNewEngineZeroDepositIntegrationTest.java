@@ -154,9 +154,35 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
 
             assertThat(draft.depositDeduction()).isEqualByComparingTo("TH".equals(language) ? "300.00" : "321.00");
             assertThat(draft.grandTotal()).as("round money is inside this balance").isEqualByComparingTo(payable.subtract(new BigDecimal("321.00")));
-            remainingInvoices.issue(draft.id(), owner);
+            var issued = remainingInvoices.issue(draft.id(), owner);
             assertThat(tickets.payableAmount(ticket)).as("issuing changes nothing owed").isEqualByComparingTo(payable);
+
+            // the balance arrives; editing the issued invoice neither fails nor deducts that money too
+            jdbc.update("""
+                INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by)
+                VALUES (:t, 'BALANCE', :a, :by)""",
+                Map.of("t", ticket, "a", issued.grandTotal(), "by", employeeId));
+            jdbc.update("UPDATE sales.ticket SET payment_status = 'FULLY_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+            assertThat(remainingInvoices.updateDraft(issued.id(), null, owner).grandTotal())
+                .isEqualByComparingTo(issued.grandTotal());
         }
+    }
+
+    // A Thai balance of 0.01 rounds to no VAT; the deduction still carries 7%.
+    @Test
+    void aTinyThaiBalance_keepsVatOnTheDeduction() {
+        long ticket = deal("REQUIRED");
+        long q = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.01");
+        line(q, 1, "กระเบื้อง A", "1", "1000.01");
+        BigDecimal payable = tickets.payableAmount(ticket);
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by)
+            VALUES (:t, 'DEPOSIT', 1070.00, :by)""", Map.of("t", ticket, "by", employeeId));
+
+        remainingInvoices.issue(remainingInvoices.createDraft(ticket, null, owner).id(), owner);
+
+        assertThat(tickets.payableAmount(ticket)).isEqualByComparingTo(payable);
     }
 
     // A payment made after a round's invoice pays that invoice: the next round must not deduct it as deposit again.
