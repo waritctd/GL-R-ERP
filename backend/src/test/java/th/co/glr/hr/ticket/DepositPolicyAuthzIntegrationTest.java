@@ -206,6 +206,19 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
         ticketService.decideStageCorrection(ticketId, ticketService.getStageCorrection(ticketId, owner).id(), false, "ไม่ใช่", ceoUser);
         assertThat(ticketService.getRevertibleStageCorrection(ticketId, owner).id()).isEqualTo(requestId);
         assertForbidden(() -> ticketService.revertStageCorrection(ticketId, requestId, "ผิด", owner));
+        long invoiceId = jdbc.queryForObject("""
+            INSERT INTO sales.invoice_details (invoice_number, invoice_date, gross_amount, evidence_provenance)
+            VALUES (:n, CURRENT_DATE, 1000.00, 'PRE_ERP_PAPER_APPROVAL') RETURNING invoice_id
+            """, Map.of("n", "CORR-" + ticketId), Long.class);
+        jdbc.update("""
+            INSERT INTO sales.commission_record (invoice_id, source_ticket_id, sales_rep_id, submitted_by_id, kind,
+                status, payroll_month, actual_received, commissionable_base)
+            VALUES (:inv, :id, :rep, :rep, 'SALE', 'SUBMITTED', date_trunc('month', CURRENT_DATE)::date, 1000, 1000)
+            """, Map.of("inv", invoiceId, "id", ticketId, "rep", ownerId));
+        assertConflict(() -> ticketService.revertStageCorrection(ticketId, requestId, "ผิดงาน", ceoUser));
+        jdbc.update("DELETE FROM sales.commission_record WHERE source_ticket_id = :id",
+            Map.of("id", ticketId));
+
         ticketService.revertStageCorrection(ticketId, requestId, "ผิดงาน", ceoUser);
         assertThat(column(ticketId, "sales_stage")).isEqualTo(start);
 

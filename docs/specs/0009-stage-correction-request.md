@@ -27,4 +27,5 @@ commission record exists or the deal is finished).
 
 ## Move back
 A sales manager or the CEO, with a reason, while the deal is still where the approved request left it: the old stage
-(or old owner) is restored and the request becomes `REVERTED`.
+(or old owner) is restored and the request becomes `REVERTED`. Refused (409) once a commission exists, for a stage
+as for an owner.

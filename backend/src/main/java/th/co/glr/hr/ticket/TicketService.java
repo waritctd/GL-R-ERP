@@ -4443,6 +4443,10 @@ public class TicketService {
         if (!correctionStillHolds(request, s)) {
             throw new ApiException(HttpStatus.CONFLICT, "ย้อนกลับไม่ได้: งานเดินต่อไปแล้ว");
         }
+        // A commission needs its deal at CLOSED_PAID, so the stage stays while one is live (the row is locked).
+        if (request.toOwnerId() == null && s.commissionRecorded()) {
+            throw new ApiException(HttpStatus.CONFLICT, "ย้อนกลับไม่ได้: งานนี้มีรายการคอมมิชชันแล้ว");
+        }
         tickets.decideStageCorrection(requestId, "REVERTED", actor.id(), why);
         String detail = "ย้อนการปรับสถานะ (เคส " + request.kase() + ") โดย " + actor.name() + " — " + why;
         if (request.toOwnerId() != null) {

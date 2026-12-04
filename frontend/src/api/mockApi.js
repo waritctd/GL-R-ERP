@@ -2446,6 +2446,11 @@ function requireRemainingInvoiceWriteGate(ticket) {
  */
 const MOCK_CORRECTION_STAGE = { A: 'CLOSED_PAID', E: 'DELIVERED', B: 'DELIVERY_SCHEDULING', C: 'DELIVERY_SCHEDULING' };
 
+function pushMockOwnerChange(ticket, user, newOwnerName, detail) {
+  pushEvent(ticket, user, 'EDITED', null, null,
+    `${MOCK_OWNER_CHANGED_MESSAGE_PREFIX}${ticket.createdByName} → ${newOwnerName} — ${detail}`);
+}
+
 function mockRevertibleCorrection(ticket) {
   const c = ticket.approvedCorrection;
   if (c?.status !== 'APPROVED') return null;
@@ -12796,6 +12801,7 @@ export const api = {
       if (payload.approve) {
         if (request.fromStage !== ticket.salesStage || request.fromOwnerId !== ticket.createdById) fail('งานเปลี่ยนไปหลังส่งคำขอ กรุณาให้ส่งคำขอใหม่', 409);
         if (request.toOwnerId) {
+          pushMockOwnerChange(ticket, user, request.toOwnerName, `อนุมัติปรับสถานะ (เคส ${request.kase})`);
           ticket.createdById = request.toOwnerId;
           ticket.createdByName = request.toOwnerName;
         } else {
@@ -12816,7 +12822,9 @@ export const api = {
       if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
       const request = mockRevertibleCorrection(ticket);
       if (request?.id !== payload.requestId) fail('ย้อนกลับไม่ได้: คำขอเปลี่ยนไปแล้ว หรืองานเดินต่อไปแล้ว', 409);
+      if (!request.toOwnerId && hasRecordedCommission(ticket)) fail('ย้อนกลับไม่ได้: งานนี้มีรายการคอมมิชชันแล้ว', 409);
       if (request.toOwnerId) {
+        pushMockOwnerChange(ticket, user, request.fromOwnerName, `ย้อนการปรับสถานะ (เคส ${request.kase})`);
         ticket.createdById = request.fromOwnerId;
         ticket.createdByName = request.fromOwnerName;
       } else {
