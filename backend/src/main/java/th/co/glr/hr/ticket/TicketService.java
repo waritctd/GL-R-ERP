@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.time.Instant;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -17,6 +18,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import th.co.glr.hr.auth.DivisionAccessPolicy;
 import th.co.glr.hr.auth.DealEntryAccess;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.OversightReader;
@@ -4330,6 +4332,160 @@ public class TicketService {
         return requireTicket(ticketId);
     }
 
+    // ── Bring an old deal up to its real stage or rep, by approval: docs/specs/0009 ──
+
+    /** Target stage per case; D moves the owner and keeps the stage. */
+    private static final Map<String, String> CORRECTION_STAGE = Map.of(
+        "A", DealStage.CLOSED_PAID, "E", DealStage.DELIVERED,
+        "B", DealStage.DELIVERY_SCHEDULING, "C", DealStage.DELIVERY_SCHEDULING);
+    private static final Map<String, String> CORRECTION_LABEL = Map.of(
+        "A", "ส่งสินค้าแล้ว และจ่ายคอมมิชชันแล้ว", "E", "ส่งสินค้าแล้ว ยังไม่จ่ายคอมมิชชัน",
+        "B", "รับมัดจำแล้ว ไม่ต้องออก IR (รอส่ง)", "C", "ลูกค้าได้รับยกเว้นมัดจำ (รอส่ง)",
+        "D", "ย้ายงานให้พนักงานขายตัวจริง");
+
+    public StageCorrectionDto getStageCorrection(long ticketId, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        return tickets.latestStageCorrection(ticketId).orElse(null);
+    }
+
+    /** The approved request that can still be moved back, if any. */
+    public StageCorrectionDto getRevertibleStageCorrection(long ticketId, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        TicketSummaryDto s = requireTicket(ticketId).summary();
+        return tickets.latestApprovedStageCorrection(ticketId).filter(c -> correctionStillHolds(c, s) && !commissionBlocksRevert(c, s)).orElse(null);
+    }
+
+    @Transactional
+    public TicketDto requestStageCorrection(long ticketId, String kase, Long newOwnerId, String reason,
+                                            UserPrincipal actor) {
+        requireDepositPolicyWriteAccess(requireTicket(ticketId).summary(), actor);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireDepositPolicyWriteAccess(s, actor); // same pair as the waiver: owner or sales_manager
+        requireActive(s);
+        String why = requireReason(reason);
+        if (kase == null || !CORRECTION_LABEL.containsKey(kase)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่รองรับกรณีที่เลือก");
+        }
+        String target = CORRECTION_STAGE.getOrDefault(kase, s.salesStage());
+        Long toOwner = null;
+        if ("D".equals(kase)) {
+            if (newOwnerId == null || newOwnerId == s.createdById()
+                    || !dealQuotations.isEligibleQuotationDisplayName(newOwnerId, DivisionAccessPolicy.SALES_DIVISION_CODE)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาเลือกพนักงานขายตัวจริง (คนละคนกับเจ้าของงานปัจจุบัน)");
+            }
+            toOwner = newOwnerId;
+        } else if (DealStage.indexOf(target) <= DealStage.indexOf(s.salesStage())) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานอยู่ในขั้นนั้นหรือเลยไปแล้ว");
+        }
+        if (tickets.latestStageCorrection(ticketId).filter(c -> "PENDING".equals(c.status())).isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "มีคำขอที่รออนุมัติอยู่แล้ว");
+        }
+        tickets.insertStageCorrection(ticketId, kase, s.salesStage(), target, s.createdById(), toOwner, why, actor.id());
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
+            "ขอปรับสถานะให้ตรงกับความจริง (รออนุมัติ): " + CORRECTION_LABEL.get(kase) + " — " + why);
+        String message = actor.name() + " ขอปรับสถานะงาน รออนุมัติ\n"
+            + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\n" + CORRECTION_LABEL.get(kase)
+            + "\nเหตุผล: " + why;
+        for (String role : List.of("sales_manager", "ceo")) {
+            notifications.notifyByRoleAtLink(role, "STAGE_CORRECTION_REQUESTED", message, "/tickets/" + ticketId, actor.id());
+        }
+        return requireTicket(ticketId);
+    }
+
+    /** Sales manager or CEO. Approval writes the stage (or the owner) only, bypassing the stage gates. */
+    @Transactional
+    public TicketDto decideStageCorrection(long ticketId, long requestId, boolean approve, String note,
+                                           UserPrincipal actor) {
+        requireRole(actor, WAIVER_APPROVERS);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireActive(s);
+        StageCorrectionDto request = tickets.latestStageCorrection(ticketId)
+            .filter(c -> "PENDING".equals(c.status()) && c.id() == requestId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด"));
+        if (!approve) {
+            requireReason(note);
+        } else if (!request.fromStage().equals(s.salesStage()) || request.fromOwnerId() != s.createdById()) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานเปลี่ยนไปหลังส่งคำขอ กรุณาให้ส่งคำขอใหม่");
+        } else if (request.toOwnerId() != null && !dealQuotations.isEligibleQuotationDisplayName(
+                request.toOwnerId(), DivisionAccessPolicy.SALES_DIVISION_CODE)) {
+            throw new ApiException(HttpStatus.CONFLICT, "พนักงานขายที่ระบุใช้งานไม่ได้แล้ว กรุณาให้ส่งคำขอใหม่");
+        }
+        tickets.decideStageCorrection(requestId, approve ? "APPROVED" : "REJECTED", actor.id(), blankToNull(note));
+        String outcome = approve ? "อนุมัติปรับสถานะ" : "ไม่อนุมัติคำขอปรับสถานะ";
+        String detail = outcome + " (เคส " + request.kase() + ": " + CORRECTION_LABEL.get(request.kase()) + ") ผู้ขอ "
+            + request.requestedByName() + " ผู้อนุมัติ " + actor.name() + noteSuffix(note);
+        if (approve && request.toOwnerId() != null) {
+            moveOwnerByCorrection(s, request.toOwnerId(), detail, actor);
+        } else if (approve) {
+            tickets.updateSalesStage(ticketId, request.toStage());
+            tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.STAGE_CHANGED,
+                s.salesStage(), request.toStage(), detail);
+        } else {
+            tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.EDITED, null, null, detail);
+        }
+        notifications.notifyEmployeeAtLink(request.requestedBy(),
+            approve ? "STAGE_CORRECTION_APPROVED" : "STAGE_CORRECTION_REJECTED",
+            outcome + "\n" + DealNoticeText.dealLabel(s.code(), s.customerName()) + noteSuffix(note),
+            "/tickets/" + ticketId);
+        return requireTicket(ticketId);
+    }
+
+    /** Sales manager or CEO takes an approved correction back, while the deal is still where it left it. */
+    @Transactional
+    public TicketDto revertStageCorrection(long ticketId, long requestId, String reason, UserPrincipal actor) {
+        requireRole(actor, WAIVER_APPROVERS);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireActive(s);
+        String why = requireReason(reason);
+        StageCorrectionDto request = tickets.latestApprovedStageCorrection(ticketId)
+            .filter(c -> c.id() == requestId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด"));
+        if (!correctionStillHolds(request, s)) {
+            throw new ApiException(HttpStatus.CONFLICT, "ย้อนกลับไม่ได้: งานเดินต่อไปแล้ว");
+        }
+        if (commissionBlocksRevert(request, s)) { // the row is locked
+            throw new ApiException(HttpStatus.CONFLICT, "ย้อนกลับไม่ได้: งานนี้มีรายการคอมมิชชันแล้ว");
+        }
+        tickets.decideStageCorrection(requestId, "REVERTED", actor.id(), why);
+        String detail = "ย้อนการปรับสถานะ (เคส " + request.kase() + ") โดย " + actor.name() + " — " + why;
+        if (request.toOwnerId() != null) {
+            moveOwnerByCorrection(s, request.fromOwnerId(), detail, actor);
+        } else {
+            tickets.updateSalesStage(ticketId, request.fromStage());
+            tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.STAGE_CHANGED,
+                s.salesStage(), request.fromStage(), detail);
+        }
+        return requireTicket(ticketId);
+    }
+
+    private static boolean correctionStillHolds(StageCorrectionDto c, TicketSummaryDto s) {
+        return c.toOwnerId() != null ? c.toOwnerId() == s.createdById() : c.toStage().equals(s.salesStage());
+    }
+
+    /**
+     * A commission needs its deal at CLOSED_PAID, so the stage stays while one is live; an owner never moves once any
+     * commission record exists ({@link TicketRepository#moveOwnerToSalesRep}).
+     */
+    private boolean commissionBlocksRevert(StageCorrectionDto c, TicketSummaryDto s) {
+        return c.toOwnerId() != null ? tickets.hasAnyCommissionRecord(s.id()) : s.commissionRecorded();
+    }
+
+    /** The same writes and guards as a quotation's พนักงานขาย moving the owner. */
+    private void moveOwnerByCorrection(TicketSummaryDto s, long newOwnerId, String detail, UserPrincipal actor) {
+        if (tickets.moveOwnerToSalesRep(s.id(), newOwnerId) == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "ย้ายเจ้าของงานไม่ได้: งานจบแล้ว หรือมีรายการคอมมิชชันแล้ว");
+        }
+        dealQuotations.moveSalesRep(s.id(), newOwnerId);
+        String newOwner = dealQuotations.findEmployeeNameAndPhone(newOwnerId)
+            .map(DealQuotationRepository.RepInfo::name).orElse("#" + newOwnerId);
+        tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
+            TicketRepository.OWNER_CHANGED_MESSAGE_PREFIX + s.createdByName() + " → " + newOwner + " — " + detail);
+        if (newOwnerId != actor.id()) {
+            notifications.notifyEmployeeAtLink(newOwnerId, TicketEventKind.DEAL_OWNER_CHANGED,
+                "คุณได้รับงาน " + s.code() + " เป็นเจ้าของงาน", "/tickets/" + s.id());
+        }
+    }
+
     private static String requireReason(String reason) {
         if (reason == null || reason.isBlank()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุเหตุผล");
@@ -4871,6 +5027,21 @@ public class TicketService {
             }
             if (approver && pending) {
                 actions.add(new TicketActionDto("DECIDE_DEPOSIT_WAIVER", "policy", "อนุมัติไม่เก็บมัดจำ", List.of("approve")));
+            }
+        }
+        boolean correctionAskable = canSetDepositPolicy(s, actor);
+        if (correctionAskable || approver) {
+            Optional<StageCorrectionDto> latest = tickets.latestStageCorrection(s.id());
+            boolean pending = latest.filter(c -> "PENDING".equals(c.status())).isPresent();
+            if (correctionAskable && !pending) {
+                actions.add(new TicketActionDto("REQUEST_STAGE_CORRECTION", "policy", "ปรับสถานะให้ตรงกับความจริง",
+                    List.of("kase", "reason")));
+            }
+            if (approver && pending) {
+                actions.add(new TicketActionDto("DECIDE_STAGE_CORRECTION", "policy", "อนุมัติปรับสถานะ", List.of("approve")));
+            }
+            if (approver && tickets.latestApprovedStageCorrection(s.id()).filter(c -> correctionStillHolds(c, s) && !commissionBlocksRevert(c, s)).isPresent()) {
+                actions.add(new TicketActionDto("REVERT_STAGE_CORRECTION", "policy", "ย้อนการปรับสถานะ", List.of("reason")));
             }
         }
         if (canDealOwnership(s, actor) && goodsWithoutOrderAllowed(s)) {
