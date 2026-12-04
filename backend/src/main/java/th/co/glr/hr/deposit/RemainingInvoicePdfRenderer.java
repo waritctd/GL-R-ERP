@@ -41,7 +41,7 @@ public class RemainingInvoicePdfRenderer {
         }
         BigDecimal adjustment = m.adjustment();
         if (adjustment != null && adjustment.signum() != 0) {
-            lines.add(new DocumentSheet.Line(0, "ส่วนลด / ปรับยอด", BigDecimal.ONE.negate(), null, adjustment.negate(),
+            lines.add(new DocumentSheet.Line(0, m.adjustmentLabel() == null ? "ส่วนลด / ปรับยอด" : m.adjustmentLabel(), BigDecimal.ONE.negate(), null, adjustment.negate(),
                 adjustment.negate(), adjustment, null));
         }
         List<int[]> blocks = new ArrayList<>();

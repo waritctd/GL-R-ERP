@@ -140,6 +140,14 @@ public class RemainingInvoiceService {
      * past the checks below still cannot leave two live rows; {@code insertDraft}'s own {@link
      * DataIntegrityViolationException} is caught and mapped to the same 409 {@link #revise} already
      * maps its own race to, rather than surfacing an unmapped 500. */
+    private th.co.glr.hr.deliveryrequest.RoundValueRepository values;
+
+    /** Setter-injected so hand-wired tests keep compiling; without it a round invoice starts with no amount. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void wireRoundValues(th.co.glr.hr.deliveryrequest.RoundValueRepository values) {
+        this.values = values;
+    }
+
     @Transactional
     public RemainingInvoiceDocumentDto createDraft(long ticketId, RemainingInvoiceDraftRequest req, UserPrincipal actor) {
         depositNoticeService.requireDepositNoticeIssueGate(ticketId, actor);
@@ -164,9 +172,15 @@ public class RemainingInvoiceService {
         Long quotationId = (req != null && req.quotationId() != null) ? req.quotationId() : resolved.defaultQuotationId();
 
         List<RemainingInvoiceDocumentDto> existingForTicket = stored.findByTicket(ticketId);
+        Long roundId = req == null ? null : req.deliveryRequestId();
+        Integer roundNo = roundId == null ? null : stored.sentRoundNo(ticketId, roundId).orElseThrow(
+            () -> new ApiException(HttpStatus.CONFLICT, "ออกใบแจ้งหนี้ตามรอบได้เฉพาะรอบส่งที่ส่งให้คลังแล้ว"));
+        if (roundId == null && existingForTicket.stream().anyMatch(d -> "ISSUED".equals(d.status()) && d.deliveryRequestId() != null)) {
+            throw new ApiException(HttpStatus.CONFLICT, ROUND_BILLED);
+        }
         boolean sameChainLive = existingForTicket.stream()
             .anyMatch(d -> ("DRAFT".equals(d.status()) || "ISSUED".equals(d.status()))
-                && Objects.equals(d.customerQuotationId(), quotationId));
+                && Objects.equals(d.customerQuotationId(), quotationId) && Objects.equals(d.deliveryRequestId(), roundId));
         if (sameChainLive) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "งานนี้มีใบแจ้งหนี้ส่วนที่เหลือ (ร่างหรือออกแล้ว) สำหรับใบเสนอราคานี้อยู่แล้ว");
@@ -178,10 +192,11 @@ public class RemainingInvoiceService {
         // against (that IS the "new chain replaces the old one" flow) -- sameChainLive above already
         // refuses re-drafting the SAME chain's own ISSUED/DRAFT row.
         boolean anotherDraftLive = existingForTicket.stream()
-            .anyMatch(d -> "DRAFT".equals(d.status()) && !Objects.equals(d.customerQuotationId(), quotationId));
+            .anyMatch(d -> "DRAFT".equals(d.status()) && !(Objects.equals(d.customerQuotationId(), quotationId)
+                && Objects.equals(d.deliveryRequestId(), roundId)));
         if (anotherDraftLive) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาอื่น) กรุณาออกหรือลบร่างเดิมก่อน");
+                "งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือรอบส่งอื่น) กรุณาออกหรือลบร่างเดิมก่อน");
         }
 
         List<RemainingInvoiceItemDto> items = resolved.items();
@@ -190,7 +205,18 @@ public class RemainingInvoiceService {
 
         BigDecimal itemsTotal = resolved.itemsTotal();
         BigDecimal typedTotal = req == null ? null : req.typedTotal();
-        depositNoticeService.requireTypedWithinRemainder(resolved, typedTotal);
+        if (roundId != null) {
+            BigDecimal cap = roundCap(ticketId, roundId, resolved);
+            if (typedTotal == null && values != null) {
+                // the round's expected amount, editable like the deposit notice's
+                typedTotal = values.expected(ticketId, roundId).map(e -> e.amount().min(cap)).filter(a -> a.signum() > 0).orElse(null);
+            }
+            requireWithin(cap, typedTotal);
+            notes = new java.util.ArrayList<>(notes);
+            notes.add("เรียกเก็บตามการส่งของ รอบส่งที่ " + roundNo);
+        } else {
+            depositNoticeService.requireTypedWithinRemainder(resolved, typedTotal);
+        }
         DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved, typedTotal);
 
         DepositNoticeService.CustomerHeaderInfo header = snap.header();
@@ -216,6 +242,7 @@ public class RemainingInvoiceService {
             throw new ApiException(HttpStatus.CONFLICT,
                 "งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว กรุณาออกหรือลบร่างเดิมก่อน");
         }
+        stored.setDeliveryRequest(id, roundId);
         stored.replaceItems(id, items);
         return requireStored(id);
     }
@@ -226,6 +253,7 @@ public class RemainingInvoiceService {
      * leaves an EDITED event on the deal; a SUPERSEDED one is refused (409). */
     @Transactional
     public RemainingInvoiceDocumentDto updateDraft(long id, RemainingInvoiceDraftRequest req, UserPrincipal actor) {
+        tickets.lockTicketForUpdate(requireStored(id).ticketId()); // round caps read the sibling invoices
         RemainingInvoiceDocumentDto existing = requireEditable(id);
         depositNoticeService.requireDepositNoticeIssueGate(existing.ticketId(), actor);
         depositNoticeService.requirePreparerInDeal(existing.ticketId(), req == null ? null : req.preparerId(), existing.preparerId());
@@ -247,11 +275,23 @@ public class RemainingInvoiceService {
         BigDecimal itemsTotal = resolved.itemsTotal();
         // the dialog sends its whole body, so a null typedTotal clears it (computed again); no body keeps the stored one
         BigDecimal typedTotal = req == null ? existing.typedTotal() : req.typedTotal();
-        depositNoticeService.requireTypedWithinRemainder(resolved, typedTotal);
+        if (existing.deliveryRequestId() != null && "ISSUED".equals(existing.status()) && typedTotal == null) {
+            // blank would bill the whole remainder, past the other rounds' invoices
+            throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาระบุยอดชำระของใบแจ้งหนี้รอบส่ง");
+        }
+        if (existing.deliveryRequestId() != null && "ISSUED".equals(existing.status())
+                && stored.sentRoundNo(existing.ticketId(), existing.deliveryRequestId()).isEmpty()) {
+            // the warehouse sent the round back: its issued invoice holds still until the round is sent again
+            throw new ApiException(HttpStatus.CONFLICT, "รอบส่งนี้ถูกส่งกลับ กรุณาส่งรอบอีกครั้งก่อนแก้ใบแจ้งหนี้");
+        }
+        requireTyped(existing, resolved, typedTotal);
         DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved, typedTotal);
 
         DepositNoticeService.CustomerHeaderInfo header = snap.header();
         TicketSummaryDto s = snap.ticketSummary();
+        if (existing.deliveryRequestId() != null && "ISSUED".equals(existing.status())) {
+            requireNotTakingLaterMoney(existing.ticketId(), existing.baseNumber(), existing.grandTotal(), money.grandTotal());
+        }
         requireRowUpdated(stored.updateSnapshot(id, resolved.matchedDepositNoticeId(), header.customerNameOr(s.customerName()), header.taxId(),
             header.branch(), header.addressOnly(), header.projectName(),
             itemsTotal, depositAmount, money.netAmount(), money.vatAmount(), money.grandTotal(), existing.status()), id);
@@ -348,7 +388,17 @@ public class RemainingInvoiceService {
         BigDecimal depositAmount = nz(resolved.depositAmount());
 
         BigDecimal itemsTotal = resolved.itemsTotal();
-        depositNoticeService.requireTypedWithinRemainder(resolved, draft.typedTotal());
+        if (draft.deliveryRequestId() != null && draft.typedTotal() == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "กรอกยอดชำระของรอบส่งนี้ก่อนออกใบแจ้งหนี้");
+        }
+        if (draft.deliveryRequestId() == null && stored.findByTicket(draft.ticketId()).stream()
+                .anyMatch(d -> "ISSUED".equals(d.status()) && d.deliveryRequestId() != null)) {
+            throw new ApiException(HttpStatus.CONFLICT, ROUND_BILLED);
+        }
+        if (draft.deliveryRequestId() != null && stored.sentRoundNo(draft.ticketId(), draft.deliveryRequestId()).isEmpty()) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบส่งนี้ถูกส่งกลับ กรุณาส่งรอบอีกครั้งก่อนออกใบแจ้งหนี้");
+        }
+        requireTyped(draft, resolved, draft.typedTotal());
         DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved, draft.typedTotal());
         DepositNoticeService.CustomerHeaderInfo header = snap.header();
         TicketSummaryDto snapSummary = snap.ticketSummary();
@@ -369,7 +419,7 @@ public class RemainingInvoiceService {
         // "is this a revision", not "is there any other live sibling" (that is the separate
         // supersede-everyone-else pass below).
         Optional<RemainingInvoiceRepository.PredecessorNumber> predecessor =
-            stored.lockIssuedPredecessor(draft.ticketId(), draft.customerQuotationId());
+            stored.lockIssuedPredecessor(draft.ticketId(), draft.customerQuotationId(), draft.deliveryRequestId());
         String baseNumber;
         int version;
         if (predecessor.isPresent()) {
@@ -380,6 +430,10 @@ public class RemainingInvoiceService {
             version = 1;
         }
         String docNumber = baseNumber + "-" + version;
+        if (draft.deliveryRequestId() != null && predecessor.isPresent()) {
+            requireNotTakingLaterMoney(draft.ticketId(), baseNumber, requireStored(predecessor.get().id()).grandTotal(),
+                money.grandTotal());
+        }
 
         // Supersede EVERY other currently-ISSUED remaining invoice on this ticket, whatever
         // chain it belongs to — not just this chain's own predecessor. Done BEFORE this row's own
@@ -387,7 +441,9 @@ public class RemainingInvoiceService {
         // same-chain case: two rows must never both read ISSUED, not even for the instant between
         // two separate writes).
         for (RemainingInvoiceDocumentDto sibling : stored.findByTicket(draft.ticketId())) {
-            if (sibling.id() != id && "ISSUED".equals(sibling.status())) {
+            // another round's invoice stays; a plain one (which defines all that is owed) gives way to round billing
+            if (sibling.id() != id && "ISSUED".equals(sibling.status()) && (sibling.deliveryRequestId() == null
+                    || sibling.deliveryRequestId().equals(draft.deliveryRequestId()))) {
                 stored.supersede(sibling.id(), id);
             }
         }
@@ -445,7 +501,7 @@ public class RemainingInvoiceService {
             .anyMatch(d -> "DRAFT".equals(d.status()) && !Objects.equals(d.customerQuotationId(), issued.customerQuotationId()));
         if (anotherDraftLive) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาอื่น) กรุณาออกหรือลบร่างเดิมก่อน");
+                "งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือรอบส่งอื่น) กรุณาออกหรือลบร่างเดิมก่อน");
         }
 
         // The two checks above are a plain SELECT-then-INSERT: two concurrent revise() calls (or a
@@ -462,6 +518,7 @@ public class RemainingInvoiceService {
                 issued.projectName(), issued.itemsTotal(), issued.depositDeduction(), issued.netAmount(),
                 issued.vatAmount(), issued.grandTotal(), issued.typedTotal(), issued.names(), actor.id(), actor.name());
             if (issued.preparerId() != null) stored.copyPreparer(draftId, issued.preparerId(), issued.preparerName());
+            stored.setDeliveryRequest(draftId, issued.deliveryRequestId());
         } catch (DataIntegrityViolationException e) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "มีร่างฉบับแก้ไขของใบแจ้งหนี้ส่วนที่เหลือนี้อยู่แล้ว กรุณาออกหรือลบร่างเดิมก่อน");
@@ -505,7 +562,43 @@ public class RemainingInvoiceService {
             sig.map(x -> x.image()).orElse(null),
             // feedback #88: a typed total prints a ปรับยอด line so items - deposit + adjustment = net
             doc.typedTotal() == null || doc.itemsTotal() == null ? null
-                : doc.netAmount().subtract(doc.itemsTotal().subtract(nz(doc.depositDeduction()))));
+                : doc.netAmount().subtract(doc.itemsTotal().subtract(nz(doc.depositDeduction()))),
+            doc.deliveryRequestId() == null ? null : "หัก  ส่วนที่ไม่ได้เรียกเก็บในรอบส่งนี้");
+    }
+
+    private static final String ROUND_BILLED =
+        "งานนี้เรียกเก็บเป็นรายรอบส่งแล้ว กรุณาออกใบแจ้งหนี้จากรอบส่งในแท็บส่งของ";
+
+    /** The most a round's invoice may be: the computed remainder less what the other rounds' invoices already ask. */
+    private BigDecimal roundCap(long ticketId, long roundId, DepositNoticeService.ResolvedRemainingInvoice resolved) {
+        BigDecimal others = stored.findByTicket(ticketId).stream()
+            .filter(d -> "ISSUED".equals(d.status()) && d.deliveryRequestId() != null && d.deliveryRequestId() != roundId)
+            .map(d -> nz(d.grandTotal())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return depositNoticeService.computeRemainingInvoiceMoney(resolved).grandTotal().subtract(others);
+    }
+
+    private void requireNotTakingLaterMoney(long ticketId, String baseNumber, BigDecimal before, BigDecimal after) {
+        if (after.compareTo(before) > 0 && stored.laterRoundHoldsMoney(ticketId, baseNumber, before)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "เงินที่รับแล้วถูกนับให้ใบแจ้งหนี้รอบถัดไป จึงเพิ่มยอดใบนี้ไม่ได้ กรุณาเรียกเก็บส่วนเพิ่มในรอบถัดไป");
+        }
+    }
+
+    private static void requireWithin(BigDecimal cap, BigDecimal typed) {
+        BigDecimal rounded = typed == null ? null : typed.setScale(2, java.math.RoundingMode.HALF_UP);
+        if (rounded != null && (rounded.signum() <= 0 || rounded.compareTo(cap) > 0)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดชำระต้องมากกว่า 0 และไม่เกินยอดคงเหลือ (฿"
+                + String.format(java.util.Locale.US, "%,.2f", cap) + ")");
+        }
+    }
+
+    private void requireTyped(RemainingInvoiceDocumentDto doc, DepositNoticeService.ResolvedRemainingInvoice resolved,
+                              BigDecimal typed) {
+        if (doc.deliveryRequestId() == null) {
+            depositNoticeService.requireTypedWithinRemainder(resolved, typed);
+        } else {
+            requireWithin(roundCap(doc.ticketId(), doc.deliveryRequestId(), resolved), typed);
+        }
     }
 
     private List<String> defaultNotes() {

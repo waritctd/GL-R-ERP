@@ -19,6 +19,7 @@ import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
 import { fileSizeText, MAX_FILES_PER_ROUND, MAX_UPLOAD_BYTES, returnReasonText, useFileOpener } from './deliveryRound.js';
 import { PreDepositField, parsePreDeposit, preDepositDateError } from './PreDepositField.jsx';
 import { RoundDocuments, useRoundDocuments } from './RoundDocuments.jsx';
+import { RoundLinesPicker, pickPayload, pickProblem } from './RoundLinesPicker.jsx';
 
 const SECTION_LABEL = 'flex items-baseline justify-between gap-2 text-[0.8125rem] font-bold text-text-secondary';
 const ATTACH_BUTTON = 'min-h-12 flex-1 gap-2 border-dashed';
@@ -100,6 +101,8 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
   const [fileErrors, setFileErrors] = useState([]);
   const [preDeposit, setPreDeposit] = useState('');
   const [preDepositDate, setPreDepositDate] = useState('');
+  // null until the rep changes a quantity here, so an untouched list is never sent (the server keeps what it has).
+  const [picks, setPicks] = useState(null);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
@@ -131,21 +134,26 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
   const shownDate = dateEdit ?? (pastDate ? '' : storedDate);
   const datePatch = (value) => (value ? { requestedDate: value } : { clearRequestedDate: true });
   // The update replaces the note, so every save sends it; the date goes only when it changes.
+  // Picks that cannot be saved are held back, so the rest of the form still saves while the rep corrects them.
+  const lineFields = (next) => (next && !pickProblem(round.lines, next) ? { lines: pickPayload(round.lines, next) } : {});
   const draftFields = () => ({
-    quotationId: round.quotationId, note: note ?? '',
+    quotationId: round.quotationId, note: note ?? '', ...lineFields(picks),
     ...(dateEdit !== null ? datePatch(dateEdit) : pastDate ? { clearRequestedDate: true } : {}),
   });
   const savePatch = useMutation({
     mutationFn: (patch) => {
       const base = draftFields();
       if ('requestedDate' in patch || 'clearRequestedDate' in patch) { delete base.requestedDate; delete base.clearRequestedDate; }
+      // Another quotation has other lines: its picks must not travel with it.
+      if ('quotationId' in patch) delete base.lines;
       return api.deliveryRequests.update(round.id, { ...base, ...patch });
     },
     onSuccess: (res) => { setRound(res.round); refresh(); },
-    onError: (e) => setError(e?.message || 'บันทึกไม่สำเร็จ'),
+    // reread: the server keeps what it had
+    onError: (e) => { setError(e?.message || 'บันทึกไม่สำเร็จ'); createDraft.mutate(); },
   });
   const quotation = approvedQuotations.find((q) => q.id === round?.quotationId) ?? null;
-  const docs = useRoundDocuments({ ticketId, quotation, approvedQuotations, summary, canCreateIr: Boolean(onCreateIr) });
+  const docs = useRoundDocuments({ ticketId, quotation, approvedQuotations, summary, canCreateIr: Boolean(onCreateIr), roundId: round?.id ?? null });
   const selected = new Set(docs.rows.filter((r) => r.present && !r.other && !(unticked ?? new Set()).has(r.key)).map((r) => r.key));
   const toggleDoc = (key) => {
     const next = new Set(unticked ?? []);
@@ -169,8 +177,19 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
       onClose();
     },
-    onError: (e) => setError(e?.message || 'ส่งให้คลังไม่สำเร็จ'),
+    onError: (e) => {
+      setError(e?.message || 'ส่งให้คลังไม่สำเร็จ');
+      createDraft.mutate(); // what is left may have changed: reread it, the picks here stay
+    },
   });
+
+  // `next` is passed by ไม่ส่ง; a blur passes the event, and saves what is typed.
+  const commitPicks = (next) => {
+    const value = next && !next.nativeEvent ? next : picks;
+    if (value !== picks) setPicks(value);
+    const fields = lineFields(value);
+    if (fields.lines) savePatch.mutate(fields);
+  };
 
   const upload = async (fileList) => {
     const files = Array.from(fileList ?? []);
@@ -223,6 +242,7 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
   const openFailed = !round && error != null;
   if (!round) blocked = openFailed ? 'เปิดรอบส่งของไม่ได้' : 'กำลังเปิดรอบส่งของ…';
   else if (needsChoice) blocked = 'เลือกใบเสนอราคาของรอบนี้ก่อนส่ง';
+  else if (pickProblem(round.lines, picks)) blocked = pickProblem(round.lines, picks);
   else if (docs.loading) blocked = 'กำลังโหลดเอกสารของงานนี้…';
   else if (docs.failed) blocked = 'โหลดเอกสารของงานนี้ไม่สำเร็จ ลองใหม่ก่อนส่ง';
   else if (uploading.length > 0) blocked = 'รออัปโหลดไฟล์ให้เสร็จก่อน';
@@ -282,7 +302,7 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
           <QuotationChoice
             quotations={approvedQuotations}
             value={round?.quotationId ?? null}
-            onChange={(id) => { setRound((r) => (r ? { ...r, quotationId: id } : r)); savePatch.mutate({ quotationId: id }); }}
+            onChange={(id) => { setPicks(null); setRound((r) => (r ? { ...r, quotationId: id } : r)); savePatch.mutate({ quotationId: id }); }}
           />
         ) : null}
 
@@ -292,7 +312,18 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
           onChange={(pickup) => { setRound((r) => (r ? { ...r, customerPickup: pickup } : r)); savePatch.mutate({ customerPickup: pickup }); }}
         />
 
-        {order.unconfirmed ? (
+        {round?.lines.length > 0 ? (
+          <RoundLinesPicker
+            lines={round.lines}
+            picks={picks}
+            disabled={sending}
+            onChange={setPicks}
+            onCommit={commitPicks}
+            onAll={() => { setPicks(null); savePatch.mutate({ lines: [] }); }}
+          />
+        ) : null}
+
+        {order.unconfirmed && !(round?.lines.length > 0) ? (
           <p className="m-0 text-sm text-text-secondary" data-testid="lines-from-quotation">รายการสินค้าจะมาจากใบเสนอราคาที่เลือกเมื่อกดส่ง</p>
         ) : null}
         {asksDeposit ? (
@@ -440,7 +471,6 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
           ticketId={ticketId}
           canWrite
           showToast={showToast}
-          initialQuotationId={round?.quotationId ?? null}
           onClose={() => { setInvoiceOpen(false); queryClient.invalidateQueries({ queryKey: queryKeys.documentChain(ticketId) }); }}
         />
       ) : null}
