@@ -451,12 +451,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
               aria-controls={isLauncherOpen ? launcherId : undefined}
               aria-expanded={isLauncherOpen}
             >
-              <span data-testid="brand-mark" aria-hidden="true" className="grid size-6 flex-none grid-cols-2 gap-[2px]">
-                <i className="rounded-sm bg-accent" />
-                <i className="rounded-sm bg-primary-hover" />
-                <i className="rounded-sm bg-icon-muted" />
-                <i className="rounded-sm bg-accent" />
-              </span>
+              <img data-testid="brand-mark" src="/glr-mark.png" alt="" className="h-6 w-auto flex-none" />
               เมนู
               <Icon name="chevronDown" size={16} />
             </button>

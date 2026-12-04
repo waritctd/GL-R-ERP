@@ -237,7 +237,7 @@ export function DesktopTopBar({
     <>
       <header className="topbar flex h-14 max-w-full flex-none items-stretch gap-3.5 border-0 border-b border-solid border-border bg-surface px-8 text-md leading-[1.4]">
         <Link to="/" className="flex flex-none items-center gap-2.5 font-extrabold text-text no-underline">
-          <i data-testid="brand-mark" aria-hidden="true" className="size-[26px] flex-none rounded-[6px] bg-primary" />
+          <img data-testid="brand-mark" src="/glr-mark.png" alt="" className="h-[26px] w-auto flex-none" />
           <span translate="no" className="whitespace-nowrap">{PRODUCT_NAME}</span>
         </Link>
         <nav ref={navRef} aria-label="เมนูหลัก" className="ml-3 flex min-w-0 flex-1 items-stretch gap-0.5">
