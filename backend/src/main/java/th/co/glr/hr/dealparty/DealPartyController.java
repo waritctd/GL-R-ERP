@@ -26,6 +26,7 @@ import th.co.glr.hr.dealparty.DealPartyDtos.PatchPartyRequest;
 import th.co.glr.hr.dealparty.DealPartyDtos.ProjectOrdersDto;
 import th.co.glr.hr.dealparty.DealPartyDtos.UndoBidOutcomeRequest;
 import th.co.glr.hr.dealparty.DealPartyDtos.UndoBidOutcomeResponse;
+import th.co.glr.hr.dealparty.DealPartyDtos.UndoSplitWinnerRequest;
 
 /** Deal parties and the bid outcome (V204). Sits under {@code /api/tickets} beside the deal's other routes. */
 @RestController
@@ -88,6 +89,15 @@ public class DealPartyController {
         UserPrincipal user = sessions.requireUser(session);
         return new UndoBidOutcomeResponse(service.undoBidOutcome(id, request == null ? null : request.reason(),
             request == null ? null : request.outcomeId(), user));
+    }
+
+    /** {@code id} is the split child deal; returns the main deal. */
+    @PostMapping("/{id}/bid-outcome/winner/undo")
+    UndoBidOutcomeResponse undoSplitWinner(@PathVariable long id,
+                                           @Valid @RequestBody(required = false) UndoSplitWinnerRequest request,
+                                           HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return new UndoBidOutcomeResponse(service.undoSplitWinner(id, request == null ? null : request.reason(), user));
     }
 
     @GetMapping("/{id}/orders")

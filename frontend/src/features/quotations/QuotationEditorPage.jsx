@@ -2081,22 +2081,24 @@ export function QuotationEditorPage({ user, showToast }) {
   // DealPartyService#undoBidOutcome. The outcome id makes a retry harmless; every view of the deal and its split
   // deals changes, so everything is refetched.
   const bidUndoMutation = useMutation({
-    mutationFn: (reason) => api.tickets.undoBidOutcome(quotation.ticketId, {
-      ...(reason ? { reason } : {}), outcomeId: bidUndo.outcomeId,
-    }),
-    onSuccess: () => {
+    mutationFn: (reason) => (bidUndo.winnerCode
+      ? api.tickets.undoSplitWinner(quotation.ticketId, reason ? { reason } : {})
+      : api.tickets.undoBidOutcome(quotation.ticketId, { ...(reason ? { reason } : {}), outcomeId: bidUndo.outcomeId })),
+    onSuccess: (res) => {
       queryClient.removeQueries({ queryKey: queryKeys.ticketDetail(quotation.ticketId), exact: true });
       queryClient.invalidateQueries();
       setBidUndo(null);
       setUndoReason('');
-      showToast('success', 'ยกเลิกผลประมูลแล้ว');
+      showToast('success', bidUndo.winnerCode ? 'ยกเลิกผลของรายนี้แล้ว' : 'ยกเลิกผลประมูลแล้ว');
+      // This child deal is cancelled and its quotation is back on the main deal.
+      if (bidUndo.winnerCode) navigate(`/tickets/${res.ticket.id}`);
     },
     onError: (error) => {
       if (error.status === 409) {
         invalidateDealDocuments(queryClient, quotation.ticketId);
         setBidUndo(null);
       }
-      showToast('error', error.message || 'ยกเลิกผลประมูลไม่สำเร็จ');
+      showToast('error', error.message || 'ยกเลิกผลไม่สำเร็จ');
     },
   });
 
@@ -2690,6 +2692,7 @@ export function QuotationEditorPage({ user, showToast }) {
       onConfirmOrder={railLayout ? undefined : () => setPromoteConfirmOpen(true)}
       onUndoConfirm={() => { setUndoConfirmationId(chainQuery.data?.order?.confirmationEventId ?? null); setUndoOpen(true); }}
       onUndoBid={() => setBidUndo({ outcomeId: chainQuery.data.order.bidOutcomeId, childCodes: chainQuery.data.order.bidChildCodes ?? [] })}
+      onUndoWinner={() => setBidUndo({ winnerCode: chainQuery.data.dealCode })}
       confirmBusy={promoteMutation.isPending}
       showToast={showToast}
     />
@@ -4209,7 +4212,7 @@ export function QuotationEditorPage({ user, showToast }) {
 
       {bidUndo ? (
         <Modal
-          title="ยกเลิกผลประมูล"
+          title={bidUndo.winnerCode ? 'ยกเลิกผลของรายนี้' : 'ยกเลิกผลประมูล'}
           closeLabel="ปิด"
           onClose={() => setBidUndo(null)}
           testId="quotation-undo-bid-dialog"
@@ -4222,21 +4225,34 @@ export function QuotationEditorPage({ user, showToast }) {
                 onClick={() => bidUndoMutation.mutate(undoReason.trim())}
                 data-testid="quotation-undo-bid-submit"
               >
-                ยกเลิกผลประมูล
+                {bidUndo.winnerCode ? 'ยกเลิกผลของรายนี้' : 'ยกเลิกผลประมูล'}
               </Button>
             </>
           )}
         >
-          <p className="m-0">ใช้เมื่อบันทึกผลประมูลผิด ระบบจะยกเลิกผลล่าสุดทั้งหมด:</p>
-          <ul className="m-0 mt-2 grid list-disc gap-1 pl-5">
-            <li>ยกเลิกการยืนยันคำสั่งซื้อที่มาจากผลนี้ และลบใบแจ้งยอดเงินรับมัดจำที่ยังเป็นฉบับร่าง</li>
-            {bidUndo.childCodes.length ? (
-              <li>ยกเลิกงานที่แยกออกไป <strong>{bidUndo.childCodes.join(', ')}</strong> และย้ายใบเสนอราคากลับมางานนี้</li>
-            ) : null}
-            <li>คืนสถานะผู้รับเหมาทุกรายเป็นก่อนบันทึกผล</li>
-            <li>ใบเสนอราคาที่ถูกยกเลิกอัตโนมัติ จะยังคงเป็นยกเลิกอยู่</li>
-            <li>ไม่มีการแจ้งเตือนถึงใคร แต่บันทึกไว้ในประวัติงาน</li>
-          </ul>
+          {bidUndo.winnerCode ? (
+            <>
+              <p className="m-0">งาน <strong>{bidUndo.winnerCode}</strong> จะถูกยกเลิก ใบเสนอราคากลับไปที่งานหลัก</p>
+              <ul className="m-0 mt-2 grid list-disc gap-1 pl-5">
+                <li>ผู้รับเหมารายนี้กลับเป็นสถานะก่อนบันทึกผล ผลของรายอื่นไม่เปลี่ยน</li>
+                <li>ลบใบแจ้งยอดเงินรับมัดจำที่ยังเป็นฉบับร่างของงานนี้</li>
+                <li>ไม่มีการแจ้งเตือนถึงใคร แต่บันทึกไว้ในประวัติงาน</li>
+              </ul>
+            </>
+          ) : (
+            <>
+              <p className="m-0">ใช้เมื่อบันทึกผลประมูลผิด ระบบจะยกเลิกผลล่าสุดทั้งหมด:</p>
+              <ul className="m-0 mt-2 grid list-disc gap-1 pl-5">
+                <li>ยกเลิกการยืนยันคำสั่งซื้อที่มาจากผลนี้ และลบใบแจ้งยอดเงินรับมัดจำที่ยังเป็นฉบับร่าง</li>
+                {bidUndo.childCodes.length ? (
+                  <li>ยกเลิกงานที่แยกออกไป <strong>{bidUndo.childCodes.join(', ')}</strong> และย้ายใบเสนอราคากลับมางานนี้</li>
+                ) : null}
+                <li>คืนสถานะผู้รับเหมาทุกรายเป็นก่อนบันทึกผล</li>
+                <li>ใบเสนอราคาที่ถูกยกเลิกอัตโนมัติ จะยังคงเป็นยกเลิกอยู่</li>
+                <li>ไม่มีการแจ้งเตือนถึงใคร แต่บันทึกไว้ในประวัติงาน</li>
+              </ul>
+            </>
+          )}
           <div className="mt-3">
             <FormField label={isMobile ? 'เหตุผล' : 'เหตุผล (ไม่บังคับ)'} optional phoneMarks htmlFor="undo-bid-reason">
               <textarea

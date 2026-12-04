@@ -1,7 +1,7 @@
 // "เอกสารต่อจากใบเสนอราคานี้" — the document chain card on an APPROVED direct quotation (owner-approved design
 // 2026-11-17): ใบเสนอราคา → ยืนยันคำสั่งซื้อ → ใบแจ้งยอดเงินรับมัดจำ → ใบแจ้งหนี้ส่วนที่เหลือ. Every state is the server's
 // (GET /tickets/{id}/document-chain, the same summary the deal page's เงิน tab reads); quotationChain.js turns it into
-// steps. Every action goes through an existing endpoint behind an existing confirm: the page's ยืนยันคำสั่งซื้อ dialog (and its undo, ยกเลิกการยืนยันคำสั่งซื้อ or ยกเลิกผลประมูล, while nothing downstream exists),
+// steps. Every action goes through an existing endpoint behind an existing confirm: the page's ยืนยันคำสั่งซื้อ dialog (and its undo, ยกเลิกการยืนยันคำสั่งซื้อ, ยกเลิกผลประมูล or ยกเลิกผลของรายนี้, while nothing downstream exists),
 // the deposit notice's issue dialog below (the deal page's own DepositIssueSummary body), RemainingInvoiceDialog.
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -230,7 +230,7 @@ export function QuotationChainNotice({ view }) {
 }
 
 // No `onConfirmOrder`: the page draws ยืนยันคำสั่งซื้อ itself (the desktop status panel).
-export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUndoConfirm, onUndoBid, confirmBusy = false, showToast }) {
+export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUndoConfirm, onUndoBid, onUndoWinner, confirmBusy = false, showToast }) {
   const queryClient = useQueryClient();
   const ticketId = quotation.ticketId;
   const [noticeDialogOpen, setNoticeDialogOpen] = useState(false);
@@ -285,6 +285,11 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
   // An order confirmed by a bid result is taken back as a whole result. bidOutcomeId is only sent to who may
   // (DealPartyService#bidUndoState, its own audience), so no viewer flag is read here.
   const bid = onUndoBid && confirmedHere && chain.order.bidOutcomeId != null ? chain.order : null;
+
+  // A split winner's own deal can take back just itself; both fields are only sent to who may. A result recorded on
+  // this child itself is undone first, so `bid` wins.
+  const winner = !bid && onUndoWinner && confirmedHere && (chain.order.winnerUndoable || chain.order.winnerUndoRefusal)
+    ? chain.order : null;
 
   // The sheet saves the file choice and then calls this; it shows any error itself.
   async function downloadFromSheet() {
@@ -350,9 +355,9 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
               actionBusy={action?.busy ?? false}
               download={step.download ? downloads[step.download] : null}
               edit={edits[step.edit] ? { ...edits[step.edit], text: step.editDraft ? 'แก้ไขร่าง' : 'แก้ไข', label: `${step.editDraft ? 'แก้ไขร่าง' : 'แก้ไข'}${step.title}` } : null}
-              onUndo={step.key !== CONFIRM_ORDER_STEP_KEY ? null : bid ? (bid.bidUndoable ? onUndoBid : null) : canUndo ? onUndoConfirm : null}
-              undoLabel={bid ? 'ยกเลิกผลประมูล' : 'ยกเลิกการยืนยันคำสั่งซื้อ'}
-              undoRefusal={step.key === CONFIRM_ORDER_STEP_KEY ? bid?.bidUndoRefusal : null}
+              onUndo={step.key !== CONFIRM_ORDER_STEP_KEY ? null : winner ? (winner.winnerUndoable ? onUndoWinner : null) : bid ? (bid.bidUndoable ? onUndoBid : null) : canUndo ? onUndoConfirm : null}
+              undoLabel={winner ? 'ยกเลิกผลของรายนี้' : bid ? 'ยกเลิกผลประมูล' : 'ยกเลิกการยืนยันคำสั่งซื้อ'}
+              undoRefusal={step.key === CONFIRM_ORDER_STEP_KEY ? (winner ? winner.winnerUndoRefusal : bid?.bidUndoRefusal) : null}
             />
           );
         })}

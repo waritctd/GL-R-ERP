@@ -360,7 +360,7 @@ public class DealPartyRepository {
     public List<OutcomeParty> findOutcomeParties(long ticketId, long outcomeId) {
         String snapshot = """
             SELECT party_id, role, status_before, not_awarded_reason_before, child_ticket_id
-              FROM sales.bid_outcome_party WHERE outcome_id = :o ORDER BY child_ticket_id, party_id
+              FROM sales.bid_outcome_party WHERE outcome_id = :o AND undone_at IS NULL ORDER BY child_ticket_id, party_id
             """;
         String rebuilt = """
             WITH ev AS (SELECT created_at FROM sales.ticket_event WHERE event_id = :o)
@@ -396,6 +396,36 @@ public class DealPartyRepository {
                             JOIN sales.ticket_event e ON e.event_id = :o AND e.created_at = c.created_at
                            WHERE c.ticket_id = :t AND c.kind = 'DEAL_PROMOTED_FROM_QUOTATION')
             """, ids(ticketId, outcomeId), Boolean.class));
+    }
+
+    /** The split-winner row that made {@code childTicketId}, while neither it nor its result is undone. */
+    public record OpenSplit(long outcomeId, OutcomeParty party) {}
+
+    public Optional<OpenSplit> findOpenSplit(long childTicketId) {
+        return jdbc.query("""
+            SELECT p.outcome_id, p.party_id, p.role, p.status_before, p.not_awarded_reason_before, p.child_ticket_id
+              FROM sales.bid_outcome_party p
+              JOIN sales.bid_outcome o ON o.outcome_id = p.outcome_id
+             WHERE p.child_ticket_id = :c AND p.undone_at IS NULL AND o.undone_at IS NULL
+            """, Map.of("c", childTicketId), (rs, n) -> new OpenSplit(rs.getLong("outcome_id"), new OutcomeParty(
+            rs.getLong("party_id"), rs.getString("role"), rs.getString("status_before"),
+            rs.getString("not_awarded_reason_before"), nullableLong(rs, "child_ticket_id")))).stream().findFirst();
+    }
+
+    /** The party on the main deal still marked as split off into {@code childTicketId}. */
+    public Optional<Long> findSplitPartyId(long ticketId, long childTicketId) {
+        return jdbc.query("""
+            SELECT party_id FROM sales.deal_party
+             WHERE ticket_id = :t AND split_ticket_id = :c AND status = 'AWARDED_SPLIT'
+            """, Map.of("t", ticketId, "c", childTicketId), (rs, n) -> rs.getLong("party_id")).stream().findFirst();
+    }
+
+    public void markOutcomePartyUndone(long outcomeId, long partyId, long actorId, String reason) {
+        jdbc.update("""
+            UPDATE sales.bid_outcome_party SET undone_at = now(), undone_by = :by, undo_reason = :reason
+             WHERE outcome_id = :o AND party_id = :party
+            """, new MapSqlParameterSource().addValue("o", outcomeId).addValue("party", partyId)
+                .addValue("by", actorId).addValue("reason", reason));
     }
 
     public void restoreParty(OutcomeParty p) {
