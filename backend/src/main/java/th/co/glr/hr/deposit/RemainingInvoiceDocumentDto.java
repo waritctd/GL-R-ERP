@@ -50,6 +50,9 @@ public record RemainingInvoiceDocumentDto(
     // V255 (feedback #88): the VAT-inclusive grand total the rep typed; null = computed
     BigDecimal        typedTotal,
 
+    // V259: set = this invoice bills that delivery round only
+    Long              deliveryRequestId,
+
     List<RemainingInvoiceDocumentItemDto> items
 ) {
     public IssueNames names() {

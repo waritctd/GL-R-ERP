@@ -41,7 +41,7 @@ public class RemainingInvoiceRepository {
                r.items_total, r.deposit_deduction, r.net_amount, r.vat_amount, r.grand_total,
                r.created_by_id, r.created_by_name, r.preparer_id, r.preparer_name, r.created_at, r.updated_at,
                r.issued_by_id, r.issued_by_name, r.issued_at,
-               r.addressee_customer_id, r.typed_total
+               r.addressee_customer_id, r.typed_total, r.delivery_request_id
           FROM sales.remaining_invoice r
           LEFT JOIN LATERAL (
               SELECT c.name, c.tax_id, c.address, c.branch
@@ -100,7 +100,7 @@ public class RemainingInvoiceRepository {
             r.customerName(), r.customerTaxId(), r.customerBranch(), r.customerAddress(), r.projectName(),
             r.itemsTotal(), r.depositDeduction(), r.netAmount(), r.vatAmount(), r.grandTotal(),
             r.createdById(), r.createdByName(), r.preparerId(), r.preparerName(), r.createdAt(), r.updatedAt(),
-            r.issuedById(), r.issuedByName(), r.issuedAt(), r.addresseeCustomerId(), r.typedTotal(), items);
+            r.issuedById(), r.issuedByName(), r.issuedAt(), r.addresseeCustomerId(), r.typedTotal(), r.deliveryRequestId(), items);
     }
 
     @SuppressWarnings("unchecked")
@@ -123,7 +123,7 @@ public class RemainingInvoiceRepository {
             (Long) rs.getObject("preparer_id"), rs.getString("preparer_name"),
             offsetDateTime(rs, "created_at"), offsetDateTime(rs, "updated_at"),
             (Long) rs.getObject("issued_by_id"), rs.getString("issued_by_name"), offsetDateTime(rs, "issued_at"),
-            (Long) rs.getObject("addressee_customer_id"), rs.getBigDecimal("typed_total"), List.of());
+            (Long) rs.getObject("addressee_customer_id"), rs.getBigDecimal("typed_total"), (Long) rs.getObject("delivery_request_id"), List.of());
     }
 
     private static LocalDate localDate(java.sql.ResultSet rs, String col) throws java.sql.SQLException {
@@ -184,6 +184,19 @@ public class RemainingInvoiceRepository {
         jdbc.update("UPDATE sales.remaining_invoice SET typed_total = :t WHERE id = :id",
             new MapSqlParameterSource().addValue("t", typedTotal == null ? null : typedTotal.setScale(2, java.math.RoundingMode.HALF_UP))
                 .addValue("id", id));
+    }
+
+    public void setDeliveryRequest(long id, Long deliveryRequestId) {
+        jdbc.update("UPDATE sales.remaining_invoice SET delivery_request_id = :r WHERE id = :id",
+            new MapSqlParameterSource().addValue("r", deliveryRequestId).addValue("id", id));
+    }
+
+    /** The round number of a sent round of this deal; empty for a draft, a returned one or another deal's. */
+    public Optional<Integer> sentRoundNo(long ticketId, long deliveryRequestId) {
+        return jdbc.queryForList("""
+            SELECT round_no FROM sales.delivery_request
+             WHERE delivery_request_id = :r AND ticket_id = :t AND status NOT IN ('DRAFT', 'RETURNED')
+            """, Map.of("r", deliveryRequestId, "t", ticketId), Integer.class).stream().findFirst();
     }
 
     /** A revision keeps the preparer chosen on the document it corrects. */
@@ -269,16 +282,34 @@ public class RemainingInvoiceRepository {
      * fresh base_number via #nextDocNumber instead. */
     public record PredecessorNumber(long id, String baseNumber, int version) {}
 
-    public Optional<PredecessorNumber> lockIssuedPredecessor(long ticketId, Long customerQuotationId) {
-        String where = customerQuotationId == null
-            ? "ticket_id = :ticketId AND customer_quotation_id IS NULL AND status = 'ISSUED'"
-            : "ticket_id = :ticketId AND customer_quotation_id = :quotationId AND status = 'ISSUED'";
+    public Optional<PredecessorNumber> lockIssuedPredecessor(long ticketId, Long customerQuotationId, Long deliveryRequestId) {
+        // A round is one chain whatever quotation it was billed from: a new number would move it behind later rounds
+        // in the order received money is counted.
+        String where = "ticket_id = :ticketId AND status = 'ISSUED' AND " + (deliveryRequestId != null
+            ? "delivery_request_id = :roundId"
+            : "delivery_request_id IS NULL AND customer_quotation_id "
+                + (customerQuotationId == null ? "IS NULL" : "= :quotationId"));
         return jdbc.query("SELECT id, base_number, version FROM sales.remaining_invoice WHERE " + where + " FOR UPDATE",
-            new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("quotationId", customerQuotationId),
+            new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("quotationId", customerQuotationId)
+                .addValue("roundId", deliveryRequestId),
             rs -> {
                 if (!rs.next()) return Optional.<PredecessorNumber>empty();
                 return Optional.of(new PredecessorNumber(rs.getLong("id"), rs.getString("base_number"), rs.getInt("version")));
             });
+    }
+
+    /** True when received money is already counted on a round invoice numbered after {@code baseNumber}, so raising
+     * this one from {@code total} would take it back (same order as BillingNoteRepository's allocation). */
+    public boolean laterRoundHoldsMoney(long ticketId, String baseNumber, BigDecimal total) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.remaining_invoice
+                            WHERE ticket_id = :t AND status = 'ISSUED' AND delivery_request_id IS NOT NULL AND base_number > :b)
+               AND (SELECT COALESCE(SUM(CASE WHEN kind = 'ADJUSTMENT' THEN -amount ELSE amount END), 0)
+                      FROM sales.payment_receipt WHERE ticket_id = :t AND kind IN ('BALANCE', 'ADJUSTMENT'))
+                   > :total + (SELECT COALESCE(SUM(grand_total), 0) FROM sales.remaining_invoice
+                                WHERE ticket_id = :t AND status = 'ISSUED' AND delivery_request_id IS NOT NULL AND base_number < :b)
+            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("b", baseNumber).addValue("total", total),
+            Boolean.class));
     }
 
     /** Compare-and-set DRAFT -> ISSUED. Returns rows affected; 0 means someone else issued, revised away, or

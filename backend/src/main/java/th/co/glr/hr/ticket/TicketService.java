@@ -2163,7 +2163,8 @@ public class TicketService {
         if (roundId != null) {
             String status = tickets.findRoundStatus(ticketId, roundId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
-            if ("DRAFT".equals(status)) {
+            // a returned round is editable again: goods recorded on it could end up above its picks
+            if ("DRAFT".equals(status) || "RETURNED".equals(status)) {
                 throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้");
             }
             TicketRepository.InvoicedRound invoiced = !"INVOICED".equals(status) ? null
@@ -2892,6 +2893,22 @@ public class TicketService {
         BigDecimal ratio = r.irQty().signum() <= 0 ? BigDecimal.ONE
             : r.onRounds().divide(r.irQty(), 10, java.math.RoundingMode.HALF_UP).min(BigDecimal.ONE);
         return stock.add(importQty.multiply(ratio)).min(qty).setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    /** Per order line, the pieces that could leave today (in the warehouse or from stock, less delivered). A hint only. */
+    public Map<Long, BigDecimal> availableToDeliver(long ticketId) {
+        TicketDto ticket = requireTicket(ticketId);
+        TicketRepository.LotReceipts receipts = tickets.lotReceipts(ticketId);
+        boolean goodsEvent = tickets.hasReceivedGoods(ticketId);
+        boolean warehouse = warehouseDeliveryAvailable(ticket.summary(), ticketId);
+        Map<Long, BigDecimal> out = new java.util.HashMap<>();
+        for (TicketItemDto item : ticket.items()) {
+            BigDecimal in = warehouse ? warehouseAllowance(ticket.summary(), item, receipts, goodsEvent) : BigDecimal.ZERO;
+            BigDecimal stock = depositSettled(ticket.summary()) ? nullToZero(item.qtyFromStock()) : BigDecimal.ZERO;
+            out.put(item.id(), in.max(stock).subtract(nullToZero(item.qtyDelivered()))
+                .max(BigDecimal.ZERO));
+        }
+        return out;
     }
 
     private void requireWithinReceivedLots(TicketSummaryDto s, Map<Long, TicketItemDto> itemsById,

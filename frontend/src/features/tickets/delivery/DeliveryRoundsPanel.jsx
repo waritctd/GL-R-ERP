@@ -14,6 +14,7 @@ import { Icon } from '../../../components/common/Icon.jsx';
 import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { cn } from '../../../utils/cn.js';
 import { useIsMobile } from '../../../hooks/useIsMobile.js';
+import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
 import { DeliveryRequestSheet } from './DeliveryRequestSheet.jsx';
 import { ForwardSheet } from './ForwardSheet.jsx';
 import { RecordDeliverySheet } from './RecordDeliverySheet.jsx';
@@ -221,7 +222,7 @@ function TripPlan({ trip }) {
 }
 
 // `issuing` (IV2): the host shows the round's summary card, so no heading, steps or buyer line here.
-function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecord = null, issuing = false }) {
+function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecord = null, issuing = false, onBill = null }) {
   const qty = roundQtyText(round);
   const isPhone = useIsMobile();
   const [filesOpen, setFilesOpen] = useState(false);
@@ -229,14 +230,15 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
   const filesBehindStep = isPhone && !warehouse && !issuing && Boolean(round.viewer?.canIssue)
     && round.files.some((f) => f.kind !== 'INVOICE');
   const otherCount = round.files.filter((f) => f.kind !== 'INVOICE').length;
-  // M17: on a phone the round's goods sit under its four steps.
-  const lines = round.status === 'INVOICED' ? (
+  // M17: on a phone the round's goods sit under its four steps. Listed from the moment the request is sent (#94).
+  const sent = !['DRAFT', 'RETURNED'].includes(round.status);
+  const lines = sent && round.lines.length > 0 ? (
     <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0" data-testid="round-lines">
       {round.lines.map((line) => (
         <li key={line.itemId} className="flex items-start justify-between gap-3 px-4 py-2">
           <span className="min-w-0 flex-1 text-[0.9375rem] font-bold [overflow-wrap:anywhere]">{line.description}</span>
           <span className="shrink-0 text-sm tabular-nums text-text-secondary">
-            {isPhone && !Number(line.deliveredQty || 0)
+            {round.status !== 'INVOICED' || (isPhone && !Number(line.deliveredQty || 0))
               ? <b className="text-text">{Number(line.coveredQty).toLocaleString('en-US')} {line.unit}</b>
               : <>ส่งแล้ว {Number(line.deliveredQty || 0).toLocaleString('en-US')} / {Number(line.coveredQty).toLocaleString('en-US')} {line.unit}</>}
           </span>
@@ -281,6 +283,11 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
         </div>
       ) : null}
       {isPhone ? heading : null}
+      {sent && Number(round.laterQty || 0) > 0 ? (
+        <p className="m-0 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="round-partial">
+          <b>ส่งบางส่วน</b> · เหลือรอบหลัง {Number(round.laterQty).toLocaleString('en-US')} {round.lines[0]?.unit ?? ''}
+        </p>
+      ) : null}
       {isPhone ? null : lines}
       {issuing ? null : (
         <ol className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
@@ -320,6 +327,11 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
       ) : null}
       {round.status !== 'DRAFT' && (!filesBehindStep || filesOpen)
         ? <RoundFiles round={round} warehouse={warehouse} foldOthers={isPhone && !warehouse && round.status === 'INVOICED'} /> : null}
+      {onBill && sent ? (
+        <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`round-invoice-${round.roundNo}`} onClick={() => onBill(round)}>
+          ใบแจ้งหนี้ เฉพาะรอบส่งที่ {round.roundNo}
+        </Button>
+      ) : null}
       {onRecord ? (
         <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`record-delivery-secondary-${round.roundNo}`} onClick={() => onRecord(round)}>
           บันทึกการส่งสินค้า รอบส่งที่ {round.roundNo}
@@ -342,7 +354,7 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
   );
 }
 
-function PastRound({ round }) {
+function PastRound({ round, onBill = null }) {
   const isPhone = useIsMobile();
   const collected = round.customerPickup && round.collected;
   // M10: a delivered round says when; a pickup already does below.
@@ -362,7 +374,14 @@ function PastRound({ round }) {
         </span>
         <span className="rounded-full bg-success-bg px-2.5 py-0.5 text-xs font-bold text-success">เสร็จ</span>
       </summary>
-      <div className="px-4 pb-3"><RoundFiles round={round} /></div>
+      <div className="px-4 pb-3">
+        <RoundFiles round={round} />
+        {onBill && round.status === 'INVOICED' ? (
+          <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`round-invoice-${round.roundNo}`} onClick={() => onBill(round)}>
+            ใบแจ้งหนี้ เฉพาะรอบส่งที่ {round.roundNo}
+          </Button>
+        ) : null}
+      </div>
     </details>
   );
   if (!isPhone) return row;
@@ -392,7 +411,7 @@ function PastRound({ round }) {
  * order with no rounds, or when the rounds cannot be read.
  * Whoever holds the issuer grant gets the TaxInvoiceStep on a FORWARDED round (`round.viewer.canIssue`, the server's call).
  */
-export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, phoneIncoming = null, multiOrder = false, pinInvoiceToShell = false }) {
+export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, phoneIncoming = null, multiOrder = false, pinInvoiceToShell = false, canBillRound = false }) {
   const isPhone = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const [localOpen, setLocalOpen] = useState(false);
@@ -404,6 +423,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
   const [voiding, setVoiding] = useState(null);
   const [recordFor, setRecordFor] = useState(null);
   const [noInvoiceOpen, setNoInvoiceOpen] = useState(false);
+  const [billing, setBilling] = useState(null);
   // The last delivery saved from this screen (it stays up after the refetch moves the round on).
   const [doneNotice, setDoneNotice] = useState(null);
   // Why the last warehouse action did not go through: stays up after the refetch hides the review block.
@@ -579,6 +599,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
             orderLabel={orderLabel}
             warehouse={isWarehouse ? { ticketId, userId: warehouseUserId } : null}
             issuing={issueOnly(round)}
+            onBill={canBillRound ? setBilling : null}
           />
           {round.viewer?.canIssue ? (
             <TaxInvoiceStep round={round} ticketId={ticketId} invoiceable={roundsQuery.data.invoiceable ?? null} primary={round.id === primaryId} pinActions={pinInvoiceActions} pinToShell={hostShowsSummary || (pinInvoiceToShell && round.id === primaryId)} heading={!issueOnly(round)} />
@@ -603,6 +624,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
           orderLabel={orderLabel}
           warehouse={isWarehouse ? { ticketId, userId: warehouseUserId } : null}
           onVoid={setVoiding}
+          onBill={canBillRound ? setBilling : null}
           onRecord={round.viewer?.canRecordDelivery && round.id !== hostRecordRoundId && (hostHasPrimary || round.id !== primaryId) ? setRecordFor : null}
         />
       ))}
@@ -625,7 +647,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
         </p>
       ) : null}
 
-      {pastRounds.map((round) => <PastRound key={round.id} round={round} />)}
+      {pastRounds.map((round) => <PastRound key={round.id} round={round} onBill={canBillRound ? setBilling : null} />)}
       {invoicedRounds.length > 0 ? phoneIncoming : null}
 
       {isWarehouse && actionable.find((r) => r.id === primaryId)?.viewer?.canReview ? (
@@ -712,6 +734,17 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
             </Link>
           ) : null}
         </div>
+      ) : null}
+
+      {billing ? (
+        <RemainingInvoiceDialog
+          ticketId={ticketId}
+          canWrite
+          showToast={showToast}
+          deliveryRequestId={billing.id}
+          roundNo={billing.roundNo}
+          onClose={() => { setBilling(null); queryClient.invalidateQueries({ queryKey: queryKeys.documentChain(ticketId) }); }}
+        />
       ) : null}
 
       {sheetOpen ? (

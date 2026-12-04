@@ -35,7 +35,7 @@ const ROW = 'flex min-h-14 items-center gap-3 rounded-md border-[1.5px] px-3 py-
  * `{ key, kind, id, title, sub, present }`; a present row of another quotation has `other: true` (shown, never
  * attached to this round); a missing one has `{ create: 'deposit' | 'invoice' | 'ir' | null, blocked }`.
  */
-export function useRoundDocuments({ ticketId, quotation, approvedQuotations = [], summary, canCreateIr }) {
+export function useRoundDocuments({ ticketId, quotation, approvedQuotations = [], summary, canCreateIr, roundId = null }) {
   const chainQuery = useDocumentChain(ticketId);
   const noticesQuery = useQuery({ ...depositNoticesQueryOptions(ticketId), enabled: Boolean(ticketId), retry: false });
   const invoicesQuery = useQuery({
@@ -96,7 +96,8 @@ export function useRoundDocuments({ ticketId, quotation, approvedQuotations = []
 
   const remaining = chain?.remaining;
   if (remaining && remaining.state !== 'NOT_NEEDED' && !loading && !failed) {
-    const issuedInvoice = (invoicesQuery.data ?? []).find((r) => r.status === 'ISSUED');
+    const issuedInvoice = (invoicesQuery.data ?? []).find((r) => r.status === 'ISSUED'
+      && (r.deliveryRequestId == null || r.deliveryRequestId === roundId));
     const forOther = issuedInvoice
       ? verdict(approvedQuotations.find((q) => q.id === issuedInvoice.customerQuotationId)?.number) : null;
     if (issuedInvoice && forOther) {

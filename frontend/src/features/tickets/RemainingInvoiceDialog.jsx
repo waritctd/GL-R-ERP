@@ -182,7 +182,11 @@ function liveRemainingMoney(draft, typedTotal) {
   return { net: (typed - vat) / 100, vat: vat / 100, grand: typed / 100, adjustment: (typed - vat - computedNet) / 100 };
 }
 
-function RemainingSummaryLine({ net, itemsTotal, deposit, payable, adjustment = null }) {
+// A round invoice leaves the rest of the balance for later rounds, so it must not read as a discount (as in the PDF).
+const adjustmentLabel = (doc) => (doc?.deliveryRequestId != null ? 'หัก ส่วนที่ไม่ได้เรียกเก็บในรอบส่งนี้' : 'ส่วนลด / ปรับยอด');
+
+function RemainingSummaryLine({ net, itemsTotal, deposit, payable, adjustment = null, doc = null }) {
+  const adjustWord = doc?.deliveryRequestId != null ? 'ไม่เรียกเก็บในรอบนี้' : 'ปรับยอด';
   const phone = useIsMobile();
   const hasDeduction = deposit !== null && deposit !== undefined;
   if (phone && payable != null) {
@@ -194,7 +198,7 @@ function RemainingSummaryLine({ net, itemsTotal, deposit, payable, adjustment = 
           ยอดชำระ <b className="tabular-nums">{formatMoney(payable)}</b>
           {` · ยอดสินค้า ${formatMoney(itemsTotal)}`}
           {hasDeduction ? ` หักมัดจำ ${formatMoney(deposit)}` : null}
-          {adjustment != null ? ` ปรับยอด ${formatMoney(adjustment)}` : null}
+          {adjustment != null ? ` ${adjustWord} ${formatMoney(adjustment)}` : null}
         </span>
       </div>
     );
@@ -203,7 +207,7 @@ function RemainingSummaryLine({ net, itemsTotal, deposit, payable, adjustment = 
     <DialogSummary testId="remaining-invoice-summary">
       {`ส่วนที่เหลือ ${formatMoney(net)} (ก่อน VAT)`}
       {hasDeduction ? ` = มูลค่า ${formatMoney(itemsTotal)} − มัดจำ ${formatMoney(deposit)}` : null}
-      {adjustment != null ? `${hasDeduction ? '' : ` = มูลค่า ${formatMoney(itemsTotal)}`} ${adjustment < 0 ? '−' : '+'} ปรับยอด ${formatMoney(Math.abs(adjustment))}` : null}
+      {adjustment != null ? `${hasDeduction ? '' : ` = มูลค่า ${formatMoney(itemsTotal)}`} ${adjustment < 0 ? '−' : '+'} ${adjustWord} ${formatMoney(Math.abs(adjustment))}` : null}
     </DialogSummary>
   );
 }
@@ -251,7 +255,7 @@ function DialogFooterRow({ children }) {
  * This is UI convenience only (hides buttons that would otherwise just 403), never the actual
  * security boundary — that is, and stays, the backend gate above.
  */
-export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onDownloaded, showToast, initialQuotationId = null, quotationId = null, scopeQuotationId, initialAction }) {
+export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onDownloaded, showToast, initialQuotationId = null, quotationId = null, scopeQuotationId, initialAction, deliveryRequestId = null, roundNo = null }) {
   const queryClient = useQueryClient();
   // initialAction: 'choice' opens the แก้ไข choice sheet (board Q05) on an issued invoice, 'edit' goes straight to แก้ไขฉบับปัจจุบัน.
   const [choosing, setChoosing] = useState(initialAction === 'choice');
@@ -284,12 +288,16 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
   const scoped = scopeQuotationId !== undefined || quotationId != null;
   const list = useMemo(() => {
     const all = listQuery.data ?? [];
+    // Opened from a delivery round (#96): that round's own invoices only.
+    if (deliveryRequestId != null) return all.filter((d) => d.deliveryRequestId === deliveryRequestId);
     if (!scoped) return all;
     const own = all.filter((d) => (d.customerQuotationId ?? null) === scopeId);
     return own.length ? own : all.filter((d) => d.customerQuotationId == null);
-  }, [listQuery.data, scoped, scopeId]);
+  }, [listQuery.data, scoped, scopeId, deliveryRequestId]);
   const draft = list.find((d) => d.status === 'DRAFT');
-  const issued = list.find((d) => d.status === 'ISSUED');
+  const issued = list.find((d) => d.status === 'ISSUED' && (d.deliveryRequestId ?? null) === deliveryRequestId);
+  // Billed round by round: no new whole-balance invoice (the server refuses it).
+  const billedByRound = deliveryRequestId == null && list.some((d) => d.status === 'ISSUED' && d.deliveryRequestId != null);
   const history = useMemo(
     () => [...list].filter((d) => d.status !== 'DRAFT').sort((a, b) => b.version - a.version),
     [list],
@@ -328,7 +336,7 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
         onClose={() => setVersionSheet(null)} onDownload={downloadVersion} />
     ) : null}
     <Modal
-      title={choiceSheet ? `แก้ไข ${issued.docNumber}` : 'ใบแจ้งหนี้ส่วนที่เหลือ'}
+      title={choiceSheet ? `แก้ไข ${issued.docNumber}` : roundNo != null ? `ใบแจ้งหนี้ รอบส่งที่ ${roundNo}` : 'ใบแจ้งหนี้ส่วนที่เหลือ'}
       subtitle={!choiceSheet && !issuedSummaryFooter && issued?.docNumber ? `เลขที่เอกสารล่าสุด ${issued.docNumber}` : undefined}
       onClose={onClose}
       closeLabel={choiceSheet || issuedSummaryFooter ? 'ปิด' : undefined}
@@ -364,8 +372,12 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
               onChoose={() => { setChoosing(false); setEditingIssued(true); }}
               reference={{ number: issued.reference, quotationId: quotationId ?? issued.customerQuotationId ?? null,
                 sub: [issued.customerName, dealQuery.data?.summary?.code ? `งาน ${dealQuery.data.summary.code}` : null].filter(Boolean).join(' · ') }} />
+          ) : billedByRound ? (
+            <p className="m-0 rounded-md border border-border-subtle bg-surface-muted p-3 text-sm text-text-secondary" data-testid="remaining-invoice-billed-by-round">
+              งานนี้เรียกเก็บแยกตามรอบส่งแล้ว ออกหรือแก้ไขได้จากรอบส่งแต่ละรอบ
+            </p>
           ) : canWrite ? (
-            <CreateForm ticketId={ticketId} onCreated={invalidateList} initialQuotationId={initialQuotationId} />
+            <CreateForm ticketId={ticketId} onCreated={invalidateList} initialQuotationId={initialQuotationId} deliveryRequestId={deliveryRequestId} />
           ) : (
             <WaitingForSalesState />
           )}
@@ -482,6 +494,9 @@ function IssuedSummary({ issued, canWrite, onRevised, onDownloaded, showToast, e
           <div className="flex justify-between"><span className="text-text-muted">ผู้จัดทำ</span><b>{issued.preparerName || issued.createdByName || '-'}</b></div>
           <div className="flex justify-between"><span className="text-text-muted">ยอดสินค้า</span><b className="tabular-nums">{formatMoney(issued.itemsTotal)}</b></div>
           <div className="flex justify-between"><span className="text-text-muted">หักมัดจำ</span><b className="tabular-nums">{formatMoney(issued.depositDeduction)}</b></div>
+          {issued.deliveryRequestId != null ? (
+            <div className="flex justify-between gap-3"><span className="text-text-muted">{adjustmentLabel(issued)}</span><b className="tabular-nums">{formatMoney(issued.netAmount - (issued.itemsTotal - issued.depositDeduction))}</b></div>
+          ) : null}
           <div className="flex justify-between font-bold"><span>รวมเป็นเงิน</span><span className="tabular-nums">{formatMoney(issued.netAmount)}</span></div>
           <div className="flex justify-between"><span className="text-text-muted">ภาษีมูลค่าเพิ่ม 7%</span><b className="tabular-nums">{formatMoney(issued.vatAmount)}</b></div>
           <div className="flex justify-between border-t border-border-subtle pt-2 text-md font-bold">
@@ -645,7 +660,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
       {/* The draft's own stored figures, as the preview box below already shows them; the issue confirm still
           re-reads the server's fresh preview before anything is issued. */}
       <RemainingSummaryLine net={live.net} itemsTotal={draft.itemsTotal} deposit={draft.depositDeduction} payable={live.grand}
-        adjustment={live.adjustment} />
+        adjustment={live.adjustment} doc={draft} />
       <Section title="ลูกค้า">
         <AddresseeSection idPrefix="remaining-invoice" showToast={showToast}
           addressee={{
@@ -716,7 +731,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
           rows={[
             { label: 'ยอดสินค้า', value: formatMoney(draft.itemsTotal) },
             { label: 'หักมัดจำ', value: formatMoney(draft.depositDeduction) },
-            ...(live.adjustment != null ? [{ label: 'ส่วนลด / ปรับยอด', value: formatMoney(live.adjustment) }] : []),
+            ...(live.adjustment != null ? [{ label: adjustmentLabel(draft), value: formatMoney(live.adjustment) }] : []),
             { label: 'รวมเป็นเงิน', value: formatMoney(live.net), bold: true },
             { label: 'ภาษีมูลค่าเพิ่ม 7%', value: formatMoney(live.vat) },
           ]}
@@ -775,7 +790,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
                 <div className="flex justify-between"><span className="text-text-muted">ยอดสินค้า</span><span>{formatMoney(freshPreview.itemsTotal)}</span></div>
                 <div className="flex justify-between"><span className="text-text-muted">หักมัดจำ</span><span>{formatMoney(freshPreview.depositAmount)}</span></div>
                 {issueMoney.adjustment != null ? (
-                  <div className="flex justify-between"><span className="text-text-muted">ส่วนลด / ปรับยอด</span><span>{formatMoney(issueMoney.adjustment)}</span></div>
+                  <div className="flex justify-between"><span className="text-text-muted">{adjustmentLabel(draft)}</span><span>{formatMoney(issueMoney.adjustment)}</span></div>
                 ) : null}
                 <div className="flex justify-between"><span className="text-text-muted">ภาษีมูลค่าเพิ่ม 7%</span><span>{formatMoney(issueMoney.vat)}</span></div>
                 <div className="flex justify-between font-bold"><span>ยอดชำระ</span><span>{formatMoney(issueMoney.grand)}</span></div>
@@ -803,7 +818,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
  * whose terminal action creates a STORED DRAFT (`api.storedRemainingInvoices.createDraft`) instead
  * of downloading a one-shot file.
  */
-function CreateForm({ ticketId, onCreated, initialQuotationId = null }) {
+function CreateForm({ ticketId, onCreated, initialQuotationId = null, deliveryRequestId = null }) {
   const [selectedQuotationId, setSelectedQuotationId] = useState(initialQuotationId);
 
   const optionsQuery = useQuery({
@@ -851,6 +866,7 @@ function CreateForm({ ticketId, onCreated, initialQuotationId = null }) {
       await api.storedRemainingInvoices.createDraft(ticketId, {
         quotationId: selectedQuotationId ?? options?.defaultQuotationId ?? undefined,
         reference, depositReference, docDate: issueDate, notes: noteTexts,
+        ...(deliveryRequestId != null ? { deliveryRequestId } : {}),
       });
       await onCreated?.();
     } catch (err) {
@@ -875,7 +891,11 @@ function CreateForm({ ticketId, onCreated, initialQuotationId = null }) {
       ) : (
         <>
           {/* A blocked preview is a document the server will not issue, so it gets no headline figures. */}
-          {!blockingReason ? (
+          {deliveryRequestId != null ? (
+            <p className="m-0 text-sm text-text-secondary" data-testid="remaining-invoice-round-hint">
+              เรียกเก็บเฉพาะของรอบส่งนี้ ยอดเริ่มต้นตั้งตามของในรอบ แก้ไขได้ในร่าง
+            </p>
+          ) : !blockingReason ? (
             <RemainingSummaryLine net={options.netAmount} itemsTotal={options.itemsTotal} deposit={options.depositAmount} payable={options.totalPayable} />
           ) : null}
 

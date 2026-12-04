@@ -257,12 +257,14 @@ public class OrderConfirmationService {
                             + ") ให้ตรงกับคำขอราคาที่ยืนยันคำสั่งซื้อได้ เนื่องจากมีการส่งมอบหรือจองสต็อกไปแล้วเกินจำนวนใหม่");
                 }
                 anyChange = anyChange || changed;
+                tickets.linkItemToPricingQuotationLine(item.sourceTicketItemId(), item.id());
             } else {
                 // A wholly new line added by a customer-change revision — no original ticket_item to reconcile against, so one
                 // is created now (once), before it becomes visible to reserveStock/completeDelivery.
-                tickets.insertReconciledItem(ticketId, resolveBrand(item), item.model(), item.color(),
+                long added = tickets.insertReconciledItem(ticketId, resolveBrand(item), item.model(), item.color(),
                     item.texture(), item.size(), item.factory(), reconciledQty, reconciledQtySqm,
                     unitBasis, qtyFromStock);
+                tickets.linkItemToPricingQuotationLine(added, item.id());
                 anyChange = true;
             }
         }
