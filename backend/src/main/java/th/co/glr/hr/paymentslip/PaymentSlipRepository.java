@@ -1,0 +1,139 @@
+package th.co.glr.hr.paymentslip;
+
+import java.math.BigDecimal;
+import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.stereotype.Repository;
+import th.co.glr.hr.ticket.TicketRepository;
+
+@Repository
+public class PaymentSlipRepository {
+    private static final String SELECT = """
+        SELECT s.slip_id, s.ticket_id, t.code, t.customer_name, p.name AS project_name, s.amount, s.transfer_date,
+               s.note, s.status, s.submitted_by,
+               NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS submitted_by_name,
+               s.submitted_at, s.return_reason, s.receipt_id, s.attachment_id, a.file_name, a.mime_type
+          FROM sales.payment_slip s
+          JOIN sales.ticket t ON t.ticket_id = s.ticket_id
+          JOIN sales.attachment a ON a.attachment_id = s.attachment_id
+          JOIN hr.employee e ON e.employee_id = s.submitted_by
+          LEFT JOIN customers.project p ON p.project_id = t.project_id
+        """;
+    /** A sales rep's own reach: what they sent, and the slips of deals they own or keyed. */
+    private static final String OWN = " (s.submitted_by = :me OR t.created_by = :me OR t.keyed_by = :me) ";
+
+    private final NamedParameterJdbcTemplate jdbc;
+
+    public PaymentSlipRepository(NamedParameterJdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public long insert(long ticketId, long attachmentId, BigDecimal amount, LocalDate transferDate, String note,
+                       long submittedBy) {
+        GeneratedKeyHolder key = new GeneratedKeyHolder();
+        jdbc.update("""
+            INSERT INTO sales.payment_slip (ticket_id, attachment_id, amount, transfer_date, note, submitted_by)
+            VALUES (:t, :a, :amount, :date, :note, :by)
+            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("a", attachmentId)
+            .addValue("amount", amount).addValue("date", Date.valueOf(transferDate)).addValue("note", note)
+            .addValue("by", submittedBy), key, new String[]{"slip_id"});
+        return key.getKey().longValue();
+    }
+
+    public Optional<PaymentSlipDto> find(long id) {
+        return jdbc.query(SELECT + " WHERE s.slip_id = :id", new MapSqlParameterSource("id", id), this::map)
+            .stream().findFirst();
+    }
+
+    /** {@code ownOnlyFor} null = every slip. Waiting slips oldest first (the queue), then the rest newest first. */
+    public List<PaymentSlipDto> list(Long ticketId, String status, Long ownOnlyFor) {
+        StringBuilder sql = new StringBuilder(SELECT).append(" WHERE TRUE ");
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        if (ticketId != null) {
+            sql.append(" AND s.ticket_id = :t ");
+            params.addValue("t", ticketId);
+        }
+        if (status != null) {
+            sql.append(" AND s.status = :status ");
+            params.addValue("status", status);
+        }
+        if (ownOnlyFor != null) {
+            sql.append(" AND ").append(OWN);
+            params.addValue("me", ownOnlyFor);
+        }
+        sql.append(" ORDER BY (s.status = 'PENDING') DESC, CASE WHEN s.status = 'PENDING' THEN s.submitted_at END,"
+            + " s.submitted_at DESC LIMIT 200");
+        return jdbc.query(sql.toString(), params, this::map);
+    }
+
+    /** Moves a waiting slip on. 0 rows: somebody else already did. */
+    public int decide(long id, String status, long actorId, String reason, Long receiptId) {
+        return jdbc.update("""
+            UPDATE sales.payment_slip
+               SET status = :status, decided_by = :by, decided_at = now(), return_reason = :reason, receipt_id = :receipt
+             WHERE slip_id = :id AND status = 'PENDING'
+            """, new MapSqlParameterSource().addValue("id", id).addValue("status", status).addValue("by", actorId)
+            .addValue("reason", reason).addValue("receipt", receiptId));
+    }
+
+    /** The newest on-screen receipt of the deal: under the ticket lock, the one this transaction just inserted. */
+    public Long latestManualReceiptId(long ticketId) {
+        return jdbc.queryForObject(
+            "SELECT MAX(receipt_id) FROM sales.payment_receipt WHERE ticket_id = :t AND source = 'MANUAL'",
+            new MapSqlParameterSource("t", ticketId), Long.class);
+    }
+
+    public boolean isIncomingReceipt(long ticketId, long receiptId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.payment_receipt
+                            WHERE receipt_id = :r AND ticket_id = :t AND kind IN ('DEPOSIT', 'BALANCE'))
+            """, new MapSqlParameterSource().addValue("r", receiptId).addValue("t", ticketId), Boolean.class));
+    }
+
+    /** Ids of deals money is still expected on, newest first; {@code q} matches code, customer or project. */
+    public List<Long> openDealIds(String q) {
+        return jdbc.queryForList("""
+            SELECT t.ticket_id FROM sales.ticket t
+              LEFT JOIN customers.project p ON p.project_id = t.project_id
+             WHERE t.lifecycle = 'ACTIVE' AND t.status <> 'cancelled'
+               AND t.payment_status IS NOT NULL AND t.payment_status <> 'FULLY_PAID'
+               AND (:q = '' OR t.code ILIKE :like OR t.customer_name ILIKE :like OR p.name ILIKE :like)
+             ORDER BY t.ticket_id DESC LIMIT 20
+            """, new MapSqlParameterSource().addValue("q", q).addValue("like", "%" + q + "%"), Long.class);
+    }
+
+    public List<PaymentSlipDto.MissingReceipt> missing() {
+        return jdbc.query("""
+            SELECT r.receipt_id, r.ticket_id, t.code, t.customer_name, r.kind, r.amount, r.received_at, r.source,
+                   EXISTS (SELECT 1 FROM sales.payment_slip s
+                            WHERE s.ticket_id = r.ticket_id AND s.status = 'PENDING') AS pending
+              FROM sales.payment_receipt r
+              JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+             WHERE r.kind IN ('DEPOSIT', 'BALANCE') AND r.source <> 'PRE_PORTAL'
+               AND NOT\s""" + TicketRepository.DEAD_DEAL_SQL + """
+
+               AND NOT EXISTS (SELECT 1 FROM sales.payment_slip s
+                                WHERE s.receipt_id = r.receipt_id AND s.status = 'CONFIRMED')
+             ORDER BY r.received_at DESC, r.receipt_id DESC LIMIT 300
+            """, new MapSqlParameterSource(), (rs, i) -> new PaymentSlipDto.MissingReceipt(
+            rs.getLong("receipt_id"), rs.getLong("ticket_id"), rs.getString("code"), rs.getString("customer_name"),
+            rs.getString("kind"), rs.getBigDecimal("amount"), rs.getTimestamp("received_at").toInstant(),
+            rs.getString("source"), rs.getBoolean("pending")));
+    }
+
+    private PaymentSlipDto map(ResultSet rs, int row) throws SQLException {
+        return new PaymentSlipDto(rs.getLong("slip_id"), rs.getLong("ticket_id"), rs.getString("code"),
+            rs.getString("customer_name"), rs.getString("project_name"), rs.getBigDecimal("amount"),
+            rs.getDate("transfer_date").toLocalDate(), rs.getString("note"), rs.getString("status"),
+            rs.getLong("submitted_by"), rs.getString("submitted_by_name"), rs.getTimestamp("submitted_at").toInstant(),
+            rs.getString("return_reason"), rs.getObject("receipt_id", Long.class), rs.getLong("attachment_id"),
+            rs.getString("file_name"), rs.getString("mime_type"));
+    }
+}

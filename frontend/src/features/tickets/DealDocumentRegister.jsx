@@ -7,6 +7,8 @@ import { Button } from '../../components/common/Button.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import { Modal } from '../../components/common/Modal.jsx';
+import { PhoneCard, PhoneFileIcon, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { downloadBlob } from '../../utils/download.js';
@@ -131,11 +133,16 @@ export function DealDocumentRegister({
   const [busyKey, setBusyKey] = useState(null);
   const [remainingInvoiceDialogOpen, setRemainingInvoiceDialogOpen] = useState(false);
   const quotationsOnly = part === 'quotations';
+  // M19: on a phone the ไฟล์ tab is flat rows, the current quotation included; a row opens that document's sheet.
+  const phone = useIsMobile();
+  const flatFiles = part === 'files' && phone;
+  const [openRow, setOpenRow] = useState(null);
+  const [now] = useState(() => Date.now());
 
   // Unchanged from the pre-Slice-D `documents` tab gate (ticketDetailTabs.js) — see this file's own header
   // comment for why it stays a two-part role+section check rather than collapsing to just
   // `canViewPricingRequests`.
-  const canViewQuotations = part !== 'files' && canViewPricingRequests && Boolean(sections?.dealQuotation || sections?.quotation);
+  const canViewQuotations = (part !== 'files' || flatFiles) && canViewPricingRequests && Boolean(sections?.dealQuotation || sections?.quotation);
   // Mirrors DepositNoticeService#requireTicketViewer via salesViewScope's own `depositNotice` section id (see
   // header comment) — governs BOTH the deposit notice and the remaining invoice.
   const canViewDepositAndInvoice = !quotationsOnly && Boolean(sections?.depositNotice);
@@ -421,6 +428,92 @@ export function DealDocumentRegister({
     ...directGroups.map((g) => ({ ...g, toItem: directItem })),
   ]);
 
+  const dialogs = (
+    <>
+      {pdfSheet ? (
+        <DocumentDownloadSheet kind={pdfSheet.kind} documentId={pdfSheet.row.id} ticketId={ticketId}
+          reference={pdfSheet.row.reference} canSave={canWriteRemainingInvoice} onClose={() => setPdfSheet(null)} onDownload={downloadFromSheet} />
+      ) : null}
+      {remainingInvoiceDialogOpen ? (
+        <RemainingInvoiceDialog ticketId={ticketId} canWrite={canWriteRemainingInvoice} showToast={showToast}
+          onClose={() => setRemainingInvoiceDialogOpen(false)} />
+      ) : null}
+    </>
+  );
+
+  // The readiness row (create/download via the dialog). Its title says what the button DOES, so it does not repeat the
+  // section heading.
+  const remainingReadinessRow = (
+    <DocumentRow
+      icon="fileText"
+      title="ออกใบแจ้งหนี้ส่วนที่เหลือ"
+      meta={remainingInvoiceReady ? 'พร้อมดาวน์โหลด' : 'ยังไม่ถึงขั้นตอน (ต้องออกใบเสนอราคาและสินค้าพร้อมส่งมอบก่อน)'}
+      status={{ label: remainingInvoiceReady ? 'พร้อมใช้งาน' : 'รอขั้นตอน', tone: remainingInvoiceReady ? 'success' : 'neutral' }}
+      actions={remainingInvoiceReady ? [
+        { label: 'Excel', busy: false, onClick: openRemainingInvoiceDialog },
+      ] : []}
+    />
+  );
+
+  if (flatFiles) {
+    const line = (item, lead) => [lead, item.status?.label, item.date ? formatThaiDate(item.date) : null].filter(Boolean).join(' · ');
+    const row = (key, title, head, sub, content) => ({
+      key, title, sub, content,
+      isNew: head?.date != null && now - new Date(head.date).getTime() < 24 * 60 * 60 * 1000,
+    });
+    const rows = [
+      ...quotationGroups.map((g) => {
+        const items = g.versions.map(g.toItem);
+        return row(`quotation-${g.key}`, `ใบเสนอราคา ${items[0].title}`, items[0], line(items[0]), <DocumentGroup items={items} />);
+      }),
+      ...depositGroups.map((g) => {
+        const items = g.versions.map(depositItem);
+        return row(`deposit-${g.key}`, 'ใบแจ้งยอดเงินรับมัดจำ', items[0], line(items[0]), <DocumentGroup items={items} />);
+      }),
+      ...importRequestRows.map((r) => {
+        const item = importRequestItem(r);
+        return row(`ir-${r.id}`, `ใบขอซื้อ ${r.docNumber ?? '(ฉบับร่าง)'}`, item, [r.factoryName, item.status.label].filter(Boolean).join(' · '), <DocumentGroup items={[item]} />);
+      }),
+    ];
+    if (canViewDepositAndInvoice && (remainingInvoiceReady || remainingGroups.length > 0)) {
+      const head = remainingGroups[0] ? remainingItem(remainingGroups[0].versions[0]) : null;
+      rows.push(row('remaining', 'ใบแจ้งหนี้ส่วนที่เหลือ', head, head ? line(head) : 'พร้อมดาวน์โหลด', (
+        <>
+          {remainingReadinessRow}
+          {renderGroups(remainingGroups, remainingItem)}
+        </>
+      )));
+    }
+    if (!canViewDepositAndInvoice && !canViewImportRequests && rows.length === 0) return null;
+    const loading = depositNoticesQuery.isLoading || remainingInvoicesQuery.isLoading || importRequestsQuery.isLoading;
+    const opened = rows.find((r) => r.key === openRow);
+    return (
+      <div data-testid={panelTestId}>
+        <PhoneSection title="เอกสารจากระบบ" meta={`${rows.length} ฉบับ`}>
+          {importRequestsQuery.isError ? <p className="m-0 text-sm font-bold text-danger">โหลดใบขอซื้อไม่สำเร็จ — ลองรีเฟรชหน้านี้</p> : null}
+          {directQuotationsQuery.isError || depositNoticesQuery.isError || remainingInvoicesQuery.isError
+            ? <p role="alert" className="m-0 text-sm font-bold text-danger">โหลดเอกสารบางรายการไม่สำเร็จ — ลองรีเฟรชหน้านี้</p> : null}
+          {rows.length > 0 ? (
+            <PhoneCard>
+              {rows.map((r) => (
+                <PhoneRow key={r.key} data-testid={`file-row-${r.key}`} onClick={() => setOpenRow(r.key)} chevron={!r.isNew}
+                  title={<span className="flex items-center gap-3"><PhoneFileIcon tone="doc" /><span className="flex min-w-0 flex-col"><span className="text-phone-md [overflow-wrap:anywhere]">{r.title}</span><small className="text-sm font-normal text-text-muted">{r.sub}</small></span></span>}
+                  trailing={r.isNew ? <PhonePill tone="info">ใหม่</PhonePill> : null} />
+              ))}
+            </PhoneCard>
+          ) : loading ? <Skeleton height={56} /> : <p className="m-0 px-1 text-sm text-text-muted">ยังไม่มีเอกสารจากระบบ</p>}
+        </PhoneSection>
+        {/* Closed while a download sheet / dialog is up, so two dialogs never stack. */}
+        {opened && !pdfSheet && !remainingInvoiceDialogOpen ? (
+          <Modal title={opened.title} closeLabel="ปิด" onClose={() => setOpenRow(null)}>
+            <div className="flex flex-col gap-3 p-4">{opened.content}</div>
+          </Modal>
+        ) : null}
+        {dialogs}
+      </div>
+    );
+  }
+
   return (
     <Panel flush className="flex flex-col" title={panelTitle} actions={quotationsOnly ? quotationsAction : null} data-testid={panelTestId}>
       {canViewQuotations ? (
@@ -459,17 +552,8 @@ export function DealDocumentRegister({
 
       {canViewDepositAndInvoice ? (
         <RegisterSection testId="register-remaining-invoice" title="ใบแจ้งหนี้ส่วนที่เหลือ" count={remainingGroups.length} unit="เอกสาร">
-          {/* The readiness row (create/download via the dialog) always leads the section; the stored versions follow. Its
-           * title says what the button DOES, so it does not repeat the section heading. */}
-          <DocumentRow
-            icon="fileText"
-            title="ออกใบแจ้งหนี้ส่วนที่เหลือ"
-            meta={remainingInvoiceReady ? 'พร้อมดาวน์โหลด' : 'ยังไม่ถึงขั้นตอน (ต้องออกใบเสนอราคาและสินค้าพร้อมส่งมอบก่อน)'}
-            status={{ label: remainingInvoiceReady ? 'พร้อมใช้งาน' : 'รอขั้นตอน', tone: remainingInvoiceReady ? 'success' : 'neutral' }}
-            actions={remainingInvoiceReady ? [
-              { label: 'Excel', busy: false, onClick: openRemainingInvoiceDialog },
-            ] : []}
-          />
+          {/* The readiness row always leads the section; the stored versions follow. */}
+          {remainingReadinessRow}
           {remainingGroups.length > 0 ? (
             renderGroups(remainingGroups, remainingItem)
           ) : remainingInvoicesQuery.isLoading ? (
@@ -522,14 +606,7 @@ export function DealDocumentRegister({
         </RegisterSection>
       ) : null}
 
-      {pdfSheet ? (
-        <DocumentDownloadSheet kind={pdfSheet.kind} documentId={pdfSheet.row.id} ticketId={ticketId}
-          reference={pdfSheet.row.reference} canSave={canWriteRemainingInvoice} onClose={() => setPdfSheet(null)} onDownload={downloadFromSheet} />
-      ) : null}
-      {remainingInvoiceDialogOpen ? (
-        <RemainingInvoiceDialog ticketId={ticketId} canWrite={canWriteRemainingInvoice} showToast={showToast}
-          onClose={() => setRemainingInvoiceDialogOpen(false)} />
-      ) : null}
+      {dialogs}
     </Panel>
   );
 }

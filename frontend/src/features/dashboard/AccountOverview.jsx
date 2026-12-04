@@ -9,6 +9,7 @@ import { dedupeById, useAccountTickets } from '../finance/accountTickets.js';
 import { moneyMilestoneOf } from '../finance/moneyMilestone.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { AccountPhoneHome } from './AccountPhoneHome.jsx';
+import { SlipQueue } from '../paymentSlips/PaymentSlips.jsx';
 import { Figure, WorklistGroup, WorklistTotal, failed, moneySum } from './dashboardParts.jsx';
 
 // Worklist groups in money order, keyed by nextAccountAction's own key (also the /finance ?action= value).
@@ -109,6 +110,7 @@ export function AccountOverview({ user, employee, dashboardSummary, showToast })
     })) ?? null;
     return (
       <AccountPhoneHome
+        queue={<SlipQueue user={user} />}
         subtitle={`สวัสดี, ${greetingName(firstName)} · ${today}`}
         band={{
           outstanding: money(dashboardSummary?.financeOutstanding),
@@ -138,6 +140,7 @@ export function AccountOverview({ user, employee, dashboardSummary, showToast })
   return (
     <PageStack>
       <PageHeader title="ภาพรวมการเงิน" subtitle={`สวัสดี, ${greetingName(firstName)} · ${today}`} />
+      <SlipQueue user={user} />
 
       <section className="rounded-md border border-border bg-surface p-5 mobile:p-3.5" aria-label="การเงินเดือนนี้">
         <dl className="m-0 grid grid-cols-[1.5fr_1fr_1fr_1fr] gap-x-6 nav-drawer:grid-cols-2 nav-drawer:gap-y-4 mobile:grid-cols-1 mobile:divide-y mobile:divide-border mobile:[&>div]:py-2.5">

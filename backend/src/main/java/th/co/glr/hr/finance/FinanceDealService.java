@@ -1,7 +1,8 @@
 package th.co.glr.hr.finance;
 
 import java.math.BigDecimal;
-
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -16,6 +17,8 @@ import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.deposit.DepositNoticeRepository;
 import th.co.glr.hr.deposit.RemainingInvoiceRepository;
+import th.co.glr.hr.paymentslip.PaymentSlipDto;
+import th.co.glr.hr.paymentslip.PaymentSlipRepository;
 import th.co.glr.hr.ticket.AttachType;
 import th.co.glr.hr.ticket.CommentRequest;
 import th.co.glr.hr.ticket.DealStage;
@@ -44,10 +47,12 @@ public class FinanceDealService {
     private final AttachmentRepository attachments;
     private final TicketService ticketService;
     private final AuditService audit;
+    private final PaymentSlipRepository slips;
 
     public FinanceDealService(TicketRepository tickets, FinanceDealRepository finance,
                               DepositNoticeRepository depositNotices, RemainingInvoiceRepository remainingInvoices,
-                              AttachmentRepository attachments, TicketService ticketService, AuditService audit) {
+                              AttachmentRepository attachments, TicketService ticketService, AuditService audit,
+                              PaymentSlipRepository slips) {
         this.tickets = tickets;
         this.finance = finance;
         this.depositNotices = depositNotices;
@@ -55,6 +60,7 @@ public class FinanceDealService {
         this.attachments = attachments;
         this.ticketService = ticketService;
         this.audit = audit;
+        this.slips = slips;
     }
 
     // ── read ────────────────────────────────────────────────────────────────────────────────
@@ -85,18 +91,19 @@ public class FinanceDealService {
         return build(ticketId, actor);
     }
 
-    public FinanceDealDto confirmDepositPaid(long ticketId, UserPrincipal actor) {
-        return confirmDepositPaid(ticketId, actor, false);
-    }
+    // Spec 0006: every incoming amount is recorded from a waiting slip, consumed in this transaction. This is the only
+    // HTTP path to the three money writes. Role refusals stay TicketService's (403 before any slip message).
 
-    public FinanceDealDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate) {
-        return confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, null);
-    }
-
+    @Transactional
     public FinanceDealDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
-                                             BigDecimal receivedAmount) {
+                                             BigDecimal receivedAmount, Long slipId) {
         requireFinanceAccess(ticketId, actor);
-        ticketService.confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, receivedAmount);
+        PaymentSlipDto slip = claimSlip(ticketId, actor, slipId, true);
+        ticketService.confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate,
+            // Left blank, the amount is what the slip says (only a notice takes a typed amount).
+            receivedAmount != null || slip == null || tickets.latestIssuedDepositNotice(ticketId).isEmpty()
+                ? receivedAmount : slip.amount(), slipDate(slip));
+        settleSlip(slip, actor);
         return build(ticketId, actor);
     }
 
@@ -112,25 +119,76 @@ public class FinanceDealService {
         return build(ticketId, actor);
     }
 
-    public FinanceDealDto confirmFinalPayment(long ticketId, UserPrincipal actor) {
-        return confirmFinalPayment(ticketId, actor, false);
-    }
-
-    public FinanceDealDto confirmFinalPayment(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate) {
+    @Transactional
+    public FinanceDealDto confirmFinalPayment(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
+                                              Long slipId) {
         requireFinanceAccess(ticketId, actor);
-        ticketService.confirmFinalPayment(ticketId, actor, confirmPossibleDuplicate);
+        tickets.lockTicketForUpdate(ticketId);
+        BigDecimal outstanding = zeroIfNull(tickets.payableAmount(ticketId)).subtract(zeroIfNull(tickets.sumPaid(ticketId)));
+        // Nothing left to receive records no money, so there is nothing to show a slip for.
+        PaymentSlipDto slip = claimSlip(ticketId, actor, slipId, outstanding.signum() > 0);
+        if (slip != null && slip.amount().add(BigDecimal.ONE).compareTo(outstanding) < 0) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "ยอดในสลิปน้อยกว่ายอดคงค้าง ให้ใช้ \"บันทึกรับชำระ\" ตามยอดในสลิป");
+        }
+        ticketService.confirmFinalPayment(ticketId, actor, confirmPossibleDuplicate, slipDate(slip));
+        settleSlip(slip, actor);
         return build(ticketId, actor);
     }
 
-    public FinanceDealDto recordPayment(long ticketId, RecordPaymentRequest request, UserPrincipal actor) {
-        return recordPayment(ticketId, request, actor, false);
-    }
-
+    @Transactional
     public FinanceDealDto recordPayment(long ticketId, RecordPaymentRequest request, UserPrincipal actor,
-                                        boolean confirmPossibleDuplicate) {
+                                        boolean confirmPossibleDuplicate, Long slipId) {
         requireFinanceAccess(ticketId, actor);
-        ticketService.recordPayment(ticketId, request, actor, confirmPossibleDuplicate);
+        // An adjustment takes money out, so there is no customer slip for it.
+        boolean incoming = !"ADJUSTMENT".equalsIgnoreCase(request.kind().trim());
+        PaymentSlipDto slip = claimSlip(ticketId, actor, slipId, incoming);
+        RecordPaymentRequest dated = slip == null || request.receivedAt() != null ? request
+            : new RecordPaymentRequest(request.kind(), request.amount(), slipDate(slip), request.note(),
+                request.depositNoticeId(), request.receiptRef(), request.allowOverpayment(), request.slipId());
+        ticketService.recordPayment(ticketId, dated, actor, confirmPossibleDuplicate);
+        settleSlip(slip, actor);
         return build(ticketId, actor);
+    }
+
+    /** The waiting slip this money is recorded from; null when none is needed (or the caller will be refused anyway). */
+    private PaymentSlipDto claimSlip(long ticketId, UserPrincipal actor, Long slipId, boolean needed) {
+        if (!needed || !"account".equals(actor.role())) {
+            return null;
+        }
+        if (slipId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องเลือกสลิปการชำระเงินก่อนยืนยันรับเงิน");
+        }
+        tickets.lockTicketForUpdate(ticketId);
+        return slips.find(slipId)
+            .filter(s -> s.ticketId() == ticketId && "PENDING".equals(s.status()))
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "สลิปนี้ใช้ไม่ได้แล้ว กรุณาโหลดใหม่"));
+    }
+
+    private void settleSlip(PaymentSlipDto slip, UserPrincipal actor) {
+        if (slip == null) {
+            return;
+        }
+        Long receiptId = slips.latestManualReceiptId(slip.ticketId());
+        if (receiptId == null || slips.decide(slip.id(), "CONFIRMED", actor.id(), null, receiptId) == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "สลิปนี้ใช้ไม่ได้แล้ว กรุณาโหลดใหม่");
+        }
+        audit.record(actor, "PAYMENT_SLIP_CONFIRMED", "payment_slip", slip.id(),
+            Map.of("status", "PENDING"), Map.of("status", "CONFIRMED", "receiptId", receiptId));
+    }
+
+    private static Instant slipDate(PaymentSlipDto slip) {
+        if (slip == null) {
+            return null;
+        }
+        // Noon of the transfer day, but never later than now (a same-day slip confirmed in the morning).
+        Instant noon = slip.transferDate().atTime(12, 0).atZone(ZoneId.of("Asia/Bangkok")).toInstant();
+        Instant now = Instant.now();
+        return noon.isAfter(now) ? now : noon;
+    }
+
+    private static BigDecimal zeroIfNull(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
     }
 
     public FinanceDealDto confirmCloseReady(long ticketId, UserPrincipal actor) {
@@ -278,7 +336,8 @@ public class FinanceDealService {
 
     private static FinanceDealDto.Milestone toMilestone(MoneyMilestone.Step step, String depositPolicy, boolean current) {
         return new FinanceDealDto.Milestone(step.key(), step.index(), step.label(),
-            MoneyMilestone.isSkipped(step, depositPolicy), current);
+            // A deal sitting on the deposit milestone got there by being paid, whatever its policy says.
+            !current && MoneyMilestone.isSkipped(step, depositPolicy), current);
     }
 
     /** Points at the existing download endpoint for the quotation's chain; that endpoint enforces its own authz. */

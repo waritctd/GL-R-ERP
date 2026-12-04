@@ -1,0 +1,233 @@
+package th.co.glr.hr.paymentslip;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+import th.co.glr.hr.attachment.AttachmentRepository;
+import th.co.glr.hr.attachment.FileStorageService;
+import th.co.glr.hr.audit.AuditService;
+import th.co.glr.hr.auth.EmployeeAuthRepository;
+import th.co.glr.hr.auth.UserPrincipal;
+import th.co.glr.hr.common.ApiException;
+import th.co.glr.hr.common.ThaiText;
+import th.co.glr.hr.deposit.DepositNoticeRepository;
+import th.co.glr.hr.notification.NotificationRepository;
+import th.co.glr.hr.ticket.DealLifecycle;
+import th.co.glr.hr.ticket.DealOwnership;
+import th.co.glr.hr.ticket.PaymentTrack;
+import th.co.glr.hr.ticket.TicketEventKind;
+import th.co.glr.hr.ticket.TicketRepository;
+import th.co.glr.hr.ticket.TicketSummaryDto;
+
+/**
+ * Spec 0006: the sales side sends the customer's payment slip, account confirms money only from it. This class never
+ * records money; {@code FinanceDealService} consumes a waiting slip in the same transaction as the receipt.
+ * Any sales user may send for any deal (owner ruling 2026-12-03) without gaining any access to that deal.
+ */
+@Service
+public class PaymentSlipService {
+    private static final Set<String> SALES = Set.of("sales", "sales_manager");
+    private static final Set<String> READERS = Set.of("sales", "sales_manager", "account", "ceo");
+    private static final Set<String> FILE_TYPES = Set.of("image/jpeg", "image/png", "application/pdf");
+
+    private final PaymentSlipRepository slips;
+    private final TicketRepository tickets;
+    private final DepositNoticeRepository depositNotices;
+    private final AttachmentRepository attachments;
+    private final FileStorageService files;
+    private final NotificationRepository notifications;
+    private final EmployeeAuthRepository employees;
+    private final AuditService audit;
+
+    public PaymentSlipService(PaymentSlipRepository slips, TicketRepository tickets,
+                              DepositNoticeRepository depositNotices, AttachmentRepository attachments,
+                              FileStorageService files, NotificationRepository notifications,
+                              EmployeeAuthRepository employees, AuditService audit) {
+        this.slips = slips;
+        this.tickets = tickets;
+        this.depositNotices = depositNotices;
+        this.attachments = attachments;
+        this.files = files;
+        this.notifications = notifications;
+        this.employees = employees;
+        this.audit = audit;
+    }
+
+    public List<PaymentSlipDto.OpenDeal> openDeals(String q, UserPrincipal actor) {
+        require(actor, SALES);
+        // ponytail: one summary + payable read per hit, capped at 20; fold into SQL if the search feels slow.
+        return slips.openDealIds(q == null ? "" : q.trim()).stream().map(id -> {
+            TicketSummaryDto s = tickets.findSummaryById(id).orElseThrow();
+            return new PaymentSlipDto.OpenDeal(id, s.code(), s.customerName(), s.projectName(), amountDue(s));
+        }).toList();
+    }
+
+    /** The unpaid deposit notice's total while the deposit is awaited, else what the deal still owes. */
+    private BigDecimal amountDue(TicketSummaryDto s) {
+        if (PaymentTrack.DEPOSIT_NOTICE_ISSUED.equals(s.paymentStatus())) {
+            BigDecimal notice = tickets.latestIssuedDepositNotice(s.id()).map(n -> n.totalPayable()).orElse(null);
+            if (notice != null) {
+                return notice;
+            }
+        }
+        BigDecimal payable = tickets.payableAmount(s.id());
+        BigDecimal paid = tickets.sumPaid(s.id());
+        if (payable == null) {
+            return null;
+        }
+        return payable.subtract(paid == null ? BigDecimal.ZERO : paid).max(BigDecimal.ZERO);
+    }
+
+    @Transactional
+    public PaymentSlipDto submit(long ticketId, MultipartFile file, BigDecimal amount, LocalDate transferDate,
+                                 String note, UserPrincipal actor) {
+        boolean account = "account".equals(actor.role());
+        if (!account) {
+            require(actor, SALES);
+        }
+        TicketSummaryDto s = requireTicket(ticketId);
+        if (account && !tickets.isInAccountScope(ticketId)) {
+            throw forbidden();
+        }
+        if (!DealLifecycle.ACTIVE.equals(s.lifecycle()) || "cancelled".equals(s.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้อยู่ในสถานะใช้งาน จึงแนบสลิปไม่ได้");
+        }
+        BigDecimal value = amount == null ? BigDecimal.ZERO : amount.setScale(2, RoundingMode.HALF_UP);
+        if (value.signum() <= 0 || value.precision() - value.scale() > 12) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "กรอกยอดเงินในสลิปให้ถูกต้อง");
+        }
+        if (transferDate == null || transferDate.isAfter(LocalDate.now(ZoneId.of("Asia/Bangkok")))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่โอนต้องไม่เป็นวันในอนาคต");
+        }
+        if (note != null && note.length() > 500) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "หมายเหตุยาวเกิน 500 ตัวอักษร");
+        }
+        FileStorageService.StoredFile stored = files.store("payment-slips", ticketId, file, FILE_TYPES);
+        long attachmentId = attachments.save(ticketId, null, stored.fileName(), stored.filePath(), stored.mimeType(),
+            stored.fileSize(), "PAYMENT_SLIP", actor.id()).id();
+        long id = slips.insert(ticketId, attachmentId, value, transferDate,
+            note == null || note.isBlank() ? null : note.trim(), actor.id());
+        audit.record(actor, "PAYMENT_SLIP_SENT", "payment_slip", id, null,
+            Map.of("ticketId", ticketId, "amount", value));
+        if (!account) {
+            notifications.notifyByRoleAtLink("account", TicketEventKind.PAYMENT_SLIP_SENT,
+                actor.name() + " ส่งสลิป " + ThaiText.money(value) + " บาท ขอให้ยืนยันรับเงิน\n"
+                    + s.code() + " · " + s.customerName(),
+                "/finance/deals/" + ticketId);
+        }
+        return slips.find(id).orElseThrow();
+    }
+
+    public List<PaymentSlipDto> list(Long ticketId, String status, UserPrincipal actor) {
+        require(actor, READERS);
+        return slips.list(ticketId, status, ownOnly(actor));
+    }
+
+    public List<PaymentSlipDto.MissingReceipt> missing(UserPrincipal actor) {
+        require(actor, Set.of("sales", "sales_manager", "account"));
+        return slips.missing();
+    }
+
+    /** The slip behind a file download: refused as if absent when the caller cannot see it. */
+    public PaymentSlipDto requireReadable(long id, UserPrincipal actor) {
+        require(actor, READERS);
+        PaymentSlipDto slip = requireSlip(id);
+        Long ownOnly = ownOnly(actor);
+        if (ownOnly != null && slip.submittedById() != ownOnly
+            && !DealOwnership.isOwnerOrKeyer(requireTicket(slip.ticketId()), ownOnly)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบสลิป");
+        }
+        return slip;
+    }
+
+    /** Null = the caller sees every slip asked for; else only their own reach. */
+    private Long ownOnly(UserPrincipal actor) {
+        if (!"sales".equals(actor.role()) || employees.canManageAllSalesDocuments(actor)) {
+            return null;
+        }
+        return actor.id();
+    }
+
+    public String filePath(PaymentSlipDto slip) {
+        return attachments.findFilePathById(slip.attachmentId());
+    }
+
+    @Transactional
+    public PaymentSlipDto sendBack(long id, String reason, UserPrincipal actor) {
+        require(actor, Set.of("account"));
+        String why = reason == null ? "" : reason.trim();
+        if (why.isEmpty() || why.length() > 500) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลที่ส่งกลับ (ไม่เกิน 500 ตัวอักษร)");
+        }
+        PaymentSlipDto slip = requireSlip(id);
+        decide(slip, "RETURNED", actor, why, null);
+        TicketSummaryDto s = requireTicket(slip.ticketId());
+        String message = "ฝ่ายบัญชีส่งสลิป " + ThaiText.money(slip.amount()) + " บาท กลับ: " + why + "\n"
+            + s.code() + " · " + s.customerName() + "\nสิ่งที่ต้องทำต่อ: ส่งสลิปใหม่";
+        java.util.Set<Long> to = new java.util.LinkedHashSet<>(List.of(slip.submittedById(), s.createdById()));
+        to.remove(actor.id());
+        to.forEach(employeeId -> notifications.notifyEmployeeAtLink(employeeId, TicketEventKind.PAYMENT_SLIP_RETURNED,
+            message, "/payment-slips"));
+        return requireSlip(id);
+    }
+
+    @Transactional
+    public PaymentSlipDto withdraw(long id, UserPrincipal actor) {
+        require(actor, READERS);
+        PaymentSlipDto slip = requireSlip(id);
+        if (slip.submittedById() != actor.id()) {
+            throw forbidden();
+        }
+        decide(slip, "WITHDRAWN", actor, null, null);
+        return requireSlip(id);
+    }
+
+    /** The money is already on the deal (Express, tax invoice, before this rule): attach the slip, record nothing. */
+    @Transactional
+    public PaymentSlipDto link(long id, Long receiptId, UserPrincipal actor) {
+        require(actor, Set.of("account"));
+        PaymentSlipDto slip = requireSlip(id);
+        if (receiptId == null || !slips.isIncomingReceipt(slip.ticketId(), receiptId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "ไม่พบรายการรับเงินนี้ในงาน");
+        }
+        tickets.lockTicketForUpdate(slip.ticketId());
+        decide(slip, "CONFIRMED", actor, null, receiptId);
+        return requireSlip(id);
+    }
+
+    private void decide(PaymentSlipDto slip, String status, UserPrincipal actor, String reason, Long receiptId) {
+        if (slips.decide(slip.id(), status, actor.id(), reason, receiptId) == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "สลิปนี้ไม่ได้รอยืนยันแล้ว กรุณาโหลดใหม่");
+        }
+        audit.record(actor, "PAYMENT_SLIP_" + status, "payment_slip", slip.id(),
+            Map.of("status", slip.status()), receiptId == null
+                ? Map.of("status", status) : Map.of("status", status, "receiptId", receiptId));
+    }
+
+    private PaymentSlipDto requireSlip(long id) {
+        return slips.find(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบสลิป"));
+    }
+
+    private TicketSummaryDto requireTicket(long ticketId) {
+        return tickets.findSummaryById(ticketId)
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"));
+    }
+
+    private static void require(UserPrincipal actor, Set<String> roles) {
+        if (actor == null || !roles.contains(actor.role())) {
+            throw forbidden();
+        }
+    }
+
+    private static ApiException forbidden() {
+        return new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+    }
+}

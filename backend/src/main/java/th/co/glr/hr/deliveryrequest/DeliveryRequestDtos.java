@@ -25,7 +25,20 @@ public final class DeliveryRequestDtos {
     public record ApprovedQuotationDto(long id, String number, BigDecimal total, String docStatus, String depositBlockedReason,
                                        BigDecimal preDepositMax, boolean legacy) {}
 
-    public record LineDto(long itemId, String description, String unit, BigDecimal coveredQty, BigDecimal deliveredQty) {}
+    /** On a round the rep may still edit: {@code coveredQty} is the pick (0 = not in this round), {@code remainingQty} the
+     * most it may be, {@code availableQty} what could leave today (a hint). While the order is unconfirmed,
+     * {@code itemId} is the quotation line's id. */
+    public record LineDto(long itemId, String description, String unit, BigDecimal coveredQty, BigDecimal deliveredQty,
+                          BigDecimal remainingQty, BigDecimal availableQty) {
+        public LineDto(long itemId, String description, String unit, BigDecimal coveredQty, BigDecimal deliveredQty) {
+            this(itemId, description, unit, coveredQty, deliveredQty, null, null);
+        }
+    }
+
+    public record PickLine(long itemId, BigDecimal qty) {}
+
+    /** What the round's IV is expected to total: goods value less the deposit share. */
+    public record ExpectedDto(BigDecimal amount, BigDecimal goodsValue, BigDecimal depositShare) {}
 
     /** {@code uploaderSide}: SALES, WAREHOUSE, ISSUER or SYSTEM, fixed when the file was attached. */
     public record FileDto(long attachmentId, String fileName, String mimeType, Long fileSize, String kind,
@@ -81,9 +94,12 @@ public final class DeliveryRequestDtos {
                            String customerName, String taxId, String branch, boolean customerFromDeal, TripPlanDto trip,
                            java.time.LocalDate requestedDate, boolean customerPickup, HandoverDto collected,
                            // Which invoice issuance the screen is looking at; a payment-proof upload sends it back.
-                           int invoiceIssuance) {}
+                           int invoiceIssuance,
+                           // pieces of the order no sent round covers (spec 0007), and the expected IV (never for the warehouse)
+                           BigDecimal laterQty, ExpectedDto expected) {}
 
-    /** The last goods recorded against a customer-pickup round: the day and who collected them. */
+    /** The last goods recorded against a round: the day, and for a customer pickup who collected them ({@code by} is null
+     * for a delivery). */
     public record HandoverDto(java.time.LocalDate on, String by) {}
 
     /** The warehouse's plan for this round (V248), null when it was never on a trip. {@code state}: PLANNED, DELAYED,
@@ -101,7 +117,7 @@ public final class DeliveryRequestDtos {
     /** One round waiting for its tax invoice. No money: the row only says which one and how urgent. */
     public record InvoiceQueueItem(long roundId, long ticketId, int roundNo, String displayCode, String buyerName,
                                    String projectName, String ownerName, Instant forwardedAt,
-                                   java.time.LocalDate requestedDate) {}
+                                   java.time.LocalDate requestedDate, BigDecimal laterQty) {}
 
     public record InvoiceQueueResponse(List<InvoiceQueueItem> items) {}
 
@@ -119,7 +135,14 @@ public final class DeliveryRequestDtos {
     /** {@code requestedDate}: when sales would like the goods delivered; null keeps what is stored, so a save from an old
      * screen never wipes it. {@code clearRequestedDate} true removes it. */
     public record UpdateRequest(Long quotationId, String note, List<String> untickedDocs, java.time.LocalDate requestedDate,
-                                Boolean clearRequestedDate, Boolean customerPickup) {
+                                Boolean clearRequestedDate, Boolean customerPickup,
+                                // null keeps the picks; empty = everything left; else exactly these (qty 0 = not this round)
+                                List<PickLine> lines) {
+        public UpdateRequest(Long quotationId, String note, List<String> untickedDocs, java.time.LocalDate requestedDate,
+                             Boolean clearRequestedDate, Boolean customerPickup) {
+            this(quotationId, note, untickedDocs, requestedDate, clearRequestedDate, customerPickup, null);
+        }
+
         public UpdateRequest(Long quotationId, String note, List<String> untickedDocs) {
             this(quotationId, note, untickedDocs, null, null, null);
         }

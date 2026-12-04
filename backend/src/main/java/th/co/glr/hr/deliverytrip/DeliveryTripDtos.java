@@ -13,7 +13,7 @@ public final class DeliveryTripDtos {
     public record RoundItem(long roundId, long ticketId, int roundNo, String status, String displayCode, String customerName,
                             String projectName, String ownerName, String note, Instant sentAt, Instant forwardedAt,
                             java.math.BigDecimal remaining, boolean delayed, String state, LocalDate requestedDate,
-                            boolean customerPickup) {}
+                            boolean customerPickup, java.math.BigDecimal laterQty) {}
 
     public record Trip(long id, LocalDate deliveryDate, String route, String timeSlot, String vehicle, String note,
                        String status, List<RoundItem> rounds) {}

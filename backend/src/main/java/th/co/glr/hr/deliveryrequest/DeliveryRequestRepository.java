@@ -211,7 +211,7 @@ public class DeliveryRequestRepository {
     public DeliveryRequestDtos.HandoverDto handover(long roundId) {
         return jdbc.query("""
             SELECT CAST(delivered_at AT TIME ZONE 'Asia/Bangkok' AS date) AS on_day, recipient_name
-              FROM sales.delivery_record WHERE delivery_request_id = :id ORDER BY delivery_id DESC LIMIT 1
+              FROM sales.delivery_record WHERE delivery_request_id = :id ORDER BY delivered_at DESC, delivery_id DESC LIMIT 1
             """, Map.of("id", roundId), (rs, n) -> new DeliveryRequestDtos.HandoverDto(
                 rs.getObject("on_day", java.time.LocalDate.class), rs.getString("recipient_name"))).stream().findFirst().orElse(null);
     }
@@ -355,13 +355,63 @@ public class DeliveryRequestRepository {
                    - COALESCE((SELECT SUM(l.qty) FROM sales.delivery_request_line l
                                  JOIN sales.delivery_request r ON r.delivery_request_id = l.delivery_request_id
                                 WHERE l.item_id = ti.item_id AND r.ticket_id = ti.ticket_id
-                                  AND r.status <> 'DRAFT' AND r.delivery_request_id <> :ex), 0), 0) AS remaining
+                                  -- a draft or a round sent back holds nothing (spec 0007)
+                                  AND r.status NOT IN ('DRAFT', 'RETURNED') AND r.delivery_request_id <> :ex), 0), 0) AS remaining
               FROM sales.ticket_item ti
              WHERE ti.ticket_id = :t
              ORDER BY ti.sort_order, ti.item_id
             """, Map.of("t", ticketId, "ex", excludeRound),
             (rs, n) -> new Coverage(rs.getLong("item_id"), rs.getString("description"), rs.getString("unit"),
                 rs.getBigDecimal("qty"), rs.getBigDecimal("remaining")));
+    }
+
+    /** The picks stored on a draft or returned round of a confirmed order; empty = everything left. */
+    public Map<Long, BigDecimal> storedPicks(long rid) {
+        Map<Long, BigDecimal> out = new java.util.LinkedHashMap<>();
+        jdbc.query("SELECT item_id, qty FROM sales.delivery_request_line WHERE delivery_request_id = :id",
+            Map.of("id", rid), rs -> {
+                out.put(rs.getLong("item_id"), rs.getBigDecimal("qty"));
+            });
+        return out;
+    }
+
+    /** The picks of an unconfirmed order's draft, keyed by quotation line id. */
+    public Map<Long, BigDecimal> draftPicks(long rid) {
+        Map<Long, BigDecimal> out = new java.util.LinkedHashMap<>();
+        jdbc.query("""
+            SELECT p.key, p.value FROM sales.delivery_request r, jsonb_each_text(r.draft_picks) p
+             WHERE r.delivery_request_id = :id
+            """, Map.of("id", rid), rs -> {
+                out.put(Long.parseLong(rs.getString("key")), new BigDecimal(rs.getString("value")));
+            });
+        return out;
+    }
+
+    public void setDraftPicks(long rid, Map<Long, BigDecimal> picks) {
+        String json = picks == null || picks.isEmpty() ? null : picks.entrySet().stream()
+            .map(e -> "\"" + e.getKey() + "\":" + e.getValue().toPlainString())
+            .collect(java.util.stream.Collectors.joining(",", "{", "}"));
+        jdbc.update("UPDATE sales.delivery_request SET draft_picks = CAST(:j AS jsonb) WHERE delivery_request_id = :id",
+            new MapSqlParameterSource().addValue("id", rid).addValue("j", json, java.sql.Types.VARCHAR));
+    }
+
+    /** A quotation's goods lines shaped as coverage (the key is the quotation line id), for an unconfirmed order. */
+    public List<Coverage> quotationLines(long quotationId) {
+        return jdbc.query("""
+            SELECT quotation_item_id, description, COALESCE(raw_unit, 'แผ่น') AS unit, qty FROM sales.quotation_item
+             WHERE quotation_id = :q AND line_type IS DISTINCT FROM 'ADJUSTMENT' AND qty > 0 ORDER BY seq
+            """, Map.of("q", quotationId), (rs, n) -> new Coverage(rs.getLong("quotation_item_id"),
+                rs.getString("description"), rs.getString("unit"), rs.getBigDecimal("qty"), rs.getBigDecimal("qty")));
+    }
+
+    /** Order line id by the quotation line it was built from. */
+    public Map<Long, Long> itemIdByQuotationItem(long ticketId) {
+        Map<Long, Long> out = new java.util.HashMap<>();
+        jdbc.query("SELECT source_quotation_item_id, item_id FROM sales.ticket_item"
+            + " WHERE ticket_id = :t AND source_quotation_item_id IS NOT NULL", Map.of("t", ticketId), rs -> {
+                out.put(rs.getLong(1), rs.getLong(2));
+            });
+        return out;
     }
 
     public List<LineDto> lines(long id) {
@@ -473,6 +523,12 @@ public class DeliveryRequestRepository {
         }
         return jdbc.query(sql, Map.of("id", id, "t", ticketId), (rs, n) -> rs.getString(1)).stream()
             .filter(java.util.Objects::nonNull).findFirst();
+    }
+
+    /** A round invoice (spec 0007) goes with its own round only. */
+    public boolean invoiceOfAnotherRound(long invoiceId, long rid) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM sales.remaining_invoice"
+            + " WHERE id = :id AND delivery_request_id <> :r)", Map.of("id", invoiceId, "r", rid), Boolean.class));
     }
 
     /** Every {@code KIND:id} key {@link #systemDocNumber} would accept for this order: the documents a round may attach. */

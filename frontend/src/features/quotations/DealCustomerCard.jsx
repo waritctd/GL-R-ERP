@@ -33,6 +33,9 @@ const DEAL_MODES = [
   { code: 'create', label: 'สร้างงานใหม่' },
 ];
 
+// Boards M22 / DK08 list the buyer first.
+const RECIPIENT_CHOICES = [...QUOTATION_RECIPIENT_OPTIONS].reverse();
+
 /**
  * ผู้รับใบเสนอราคา* — three pill radios in S-order (ผู้ออกแบบ · เจ้าของโครงการ · ผู้ซื้อ / ผู้รับเหมา),
  * required on a direct quotation (the server 400s a DEAL_DIRECT create without one; the PDF prints
@@ -52,16 +55,16 @@ const DEAL_MODES = [
  */
 export function QuotationRecipientField({ value, onChange, error, idPrefix = 'quotation-recipient', entryChannel = null, desk = false }) {
   const { catalog } = useStageCatalog();
-  const reasons = QUOTATION_RECIPIENT_OPTIONS.map((o) => (entryChannel ? recipientRouteRefusal(catalog, entryChannel, o.code) : null));
+  const reasons = RECIPIENT_CHOICES.map((o) => (entryChannel ? recipientRouteRefusal(catalog, entryChannel, o.code) : null));
   const groupId = `${idPrefix}-group`;
   const enabledIndexes = reasons.map((reason, index) => (reason ? -1 : index)).filter((index) => index >= 0);
-  const checkedIndex = QUOTATION_RECIPIENT_OPTIONS.findIndex((o) => o.code === value);
+  const checkedIndex = RECIPIENT_CHOICES.findIndex((o) => o.code === value);
   const focusIndex = enabledIndexes.includes(checkedIndex) ? checkedIndex : enabledIndexes[0];
   const optionRefs = useRef([]);
   const phone = useIsMobile();
 
   function choose(index) {
-    const option = QUOTATION_RECIPIENT_OPTIONS[index];
+    const option = RECIPIENT_CHOICES[index];
     onChange(option.code);
     optionRefs.current[index]?.focus();
   }
@@ -91,7 +94,7 @@ export function QuotationRecipientField({ value, onChange, error, idPrefix = 'qu
         aria-label="ผู้รับใบเสนอราคา"
         className={desk ? DESK_PICK : phone ? 'grid gap-2' : 'flex flex-wrap gap-2'}
       >
-        {QUOTATION_RECIPIENT_OPTIONS.map((option, index) => (
+        {RECIPIENT_CHOICES.map((option, index) => (
           <button
             key={option.code}
             ref={(node) => { optionRefs.current[index] = node; }}
@@ -831,8 +834,10 @@ export function DealCustomerCard({
 
       {desk ? (jobExtra ? <div className="mt-3.5">{jobExtra}</div> : null) : (
         <>
+          {jobExtra ? <div className="mt-3.5">{jobExtra}</div> : null}
           {channelPills}
           {recipient ? <div className="mt-4">{recipient}</div> : null}
+          {phone && pickedChannel && !pickOnly ? <div className="mt-4"><DealChannelField label={pickedChannel} /></div> : null}
         </>
       )}
     </Shell>

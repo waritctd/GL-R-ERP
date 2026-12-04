@@ -472,12 +472,11 @@ export function canAttachToDealQuotation(user, quotation) {
     && (quotation.docStatus === 'DRAFT' || quotation.docStatus === 'PENDING_APPROVAL');
 }
 
-/** Whether this viewer may remove this file now. That is whoever may edit the quotation, while it
- * is a draft, and only a file stored on this quotation. A file inherited from an earlier document
- * is that document's. */
+/** Whether this viewer may remove this file now. That is whoever may attach one (the quotation is
+ * not final yet), and only a file stored on this quotation. A file inherited from an earlier
+ * document is that document's. */
 export function canRemoveDealQuotationAttachment(user, quotation, attachment) {
-  return canSeeDealQuotationAttachments(user) && canEditDealQuotation(user, quotation)
-    && isDealQuotationEditable(quotation) && !attachment?.inherited;
+  return canAttachToDealQuotation(user, quotation) && !attachment?.inherited;
 }
 
 // ── Terms card options (editor) ────────────────────────────────────────────────────────────────

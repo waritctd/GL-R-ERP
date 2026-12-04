@@ -8,6 +8,7 @@ import { DataTable } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
+import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { addDaysIso, bangkokTodayIso, formatMoney, greetingName } from '../../utils/format.js';
 import { defaultRange } from '../tickets/movementRange.js';
@@ -17,9 +18,8 @@ import { Figure, failed, moneySum } from './dashboardParts.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { Code, PhoneFigures, PhoneLanding } from './ExecPhone.jsx';
 import { PHONE_BTN, PHONE_PAD, PhoneCard, PhonePill, PhoneRow, PhoneSection, PhoneKv } from '../../components/common/phone.jsx';
-import { InsightLanding } from './InsightSwitch.jsx';
+import { InsightLanding, LandingTop } from './InsightSwitch.jsx';
 import { daysSince } from './repToday.js';
-import { ReportBlock, Row } from './repTodayParts.jsx';
 import { bangkokDay, dayMonth, weekRange } from './weeklyReportParts.jsx';
 
 /**
@@ -46,23 +46,30 @@ const WAITING_GROUPS = [
 const Failed = () => <p className="m-0 text-sm font-bold text-danger">โหลดไม่สำเร็จ</p>;
 const Empty = ({ children }) => <p className="m-0 flex items-center gap-2 text-sm font-bold text-text-muted"><Icon name="check" size={18} />{children}</p>;
 
-function CountPill({ count, unit = 'รายการ' }) {
-  return (
-    <span className="rounded-full bg-text px-2.5 py-px text-xs font-extrabold text-surface">
-      <span aria-hidden="true">{count}</span>
-      <span className="sr-only">{count} {unit}</span>
-    </span>
-  );
-}
-
+/** TD3's worklist band: the group's name left, its count and total right. */
 function Group({ label, hint, children }) {
   return (
     <section aria-label={label}>
-      <h3 className="m-0 flex flex-wrap items-baseline gap-x-2 border-b border-border-subtle pb-1.5 text-sm font-extrabold">
+      <h3 className="m-0 flex flex-wrap items-baseline justify-between gap-x-3 border-0 border-y border-solid border-border-subtle bg-surface-subtle px-5 py-2 text-sm font-bold text-text-secondary">
         {label}{hint ? <span className="text-xs font-normal tabular-nums text-text-muted">{hint}</span> : null}
       </h3>
-      {children}
+      <div className="px-5">{children}</div>
     </section>
+  );
+}
+
+/** TD3's worklist row: the name as a link, code · reason under it, amount, then one button of fixed width. */
+function ActionRow({ row, onAct, testId }) {
+  const name = row.to ?? row.act.to;
+  return (
+    <li data-testid={testId} className="flex items-center gap-3 py-2.5">
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <Link to={name} className="min-w-0 truncate text-sm font-bold text-link no-underline hover:underline">{row.name}</Link>
+        <small className="text-xs text-text-muted">{[row.code, row.reason].filter(Boolean).join(' · ')}</small>
+      </span>
+      {row.amount ? <b className="shrink-0 text-sm tabular-nums">{row.amount}</b> : null}
+      <Button type="button" variant="secondary" size="sm" className="w-32 shrink-0" onClick={() => onAct(row.act)}>{row.button}</Button>
+    </li>
   );
 }
 
@@ -92,24 +99,25 @@ function waitingRows(pricingRequests, todayIso) {
   }).filter(Boolean);
 }
 
-function Meter({ done, total }) {
+function Meter({ done, total, big = false }) {
   return (
-    <span className="block h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle" role="img" aria-label={`${done} จาก ${total}`}>
-      <i className="block h-full bg-accent" style={{ width: total ? `${Math.round((done / total) * 100)}%` : '0%' }} />
+    <span className={`block w-full overflow-hidden rounded-full bg-surface-subtle ${big ? 'h-3' : 'h-1.5'}`} role="img" aria-label={`${done} จาก ${total}`}>
+      <i className="block h-full bg-success" style={{ width: total ? `${Math.round((done / total) * 100)}%` : '0%' }} />
     </span>
   );
 }
 
 const table = { showPagination: false, pageSize: 200 };
+const REP_GRID = 'grid-cols-[minmax(0,1.5fr)_minmax(0,1.4fr)_repeat(5,minmax(4.5rem,0.8fr))]';
 const dash = (n, unit = '') => (n ? `${n}${unit}` : '–');
 const doneOf = (r) => r.ordersWithDate + r.visitsDueWithResult;
 const totalOf = (r) => r.ordersOpen + r.visitsDue;
 
 /** รายบุคคล: one row per rep, the name opens that rep's report. */
-function RepTable({ reps, pendingByRep, hrefFor }) {
+function RepTable({ reps, team, pending, pendingByRep, hrefFor }) {
   const columns = [
     { key: 'name', header: 'พนักงานขาย', render: (r) => <Link to={hrefFor(r.ownerId)} className="font-bold text-link no-underline hover:underline">{r.name}</Link> },
-    { key: 'complete', header: 'ข้อมูลรายงานครบถ้วน', render: (r) => (<span className="grid gap-1"><span className="tabular-nums">{doneOf(r)} จาก {totalOf(r)}</span><Meter done={doneOf(r)} total={totalOf(r)} /></span>) },
+    { key: 'complete', header: 'ข้อมูลรายงานครบถ้วน', align: 'right', render: (r) => (<span className="ml-auto grid w-24 gap-1 text-right"><span className="tabular-nums">{doneOf(r)} จาก {totalOf(r)}</span><Meter done={doneOf(r)} total={totalOf(r)} /></span>) },
     { key: 'today', header: 'บันทึกวันนี้', align: 'right', render: (r) => dash(r.entriesToday, ' รายการ') },
     { key: 'moves', header: 'เลื่อนขั้นสัปดาห์นี้', align: 'right', render: (r) => dash(r.stageMoves) },
     { key: 'quotes', header: 'ใบเสนอราคา', align: 'right', render: (r) => dash(r.quotationsIssued) },
@@ -122,7 +130,14 @@ function RepTable({ reps, pendingByRep, hrefFor }) {
       columns={columns}
       rows={reps}
       getRowKey={(r) => r.ownerId}
-      gridClassName="grid-cols-[minmax(0,1.5fr)_minmax(0,1.4fr)_repeat(5,minmax(4.5rem,0.8fr))]"
+      gridClassName={REP_GRID}
+      footerRow={() => (
+        <tr className={`${REP_GRID} data-row`} data-testid="rep-total">
+          <td className="text-sm font-extrabold">รวมทีม {reps.length} คน</td>
+          {[`${doneOf(team)} จาก ${totalOf(team)}`, `${sumReps(reps, 'entriesToday')} รายการ`, team.stageMoves, team.quotationsIssued, `${team.visitsDone} นัด`, pending]
+            .map((v, i) => <td key={i} className="text-right text-sm font-extrabold tabular-nums">{v}</td>)}
+        </tr>
+      )}
       mobileCard={(r) => (
         <Link to={hrefFor(r.ownerId)} className="grid min-h-11 gap-1.5 px-3.5 py-3 text-text no-underline">
           <span className="flex items-baseline justify-between gap-3"><b className="text-sm">{r.name}</b><small className="text-xs tabular-nums text-text-muted">{doneOf(r)} จาก {totalOf(r)}</small></span>
@@ -145,27 +160,31 @@ export function ManagerOverview(props) {
 }
 
 /** TD4: the team report's completeness on a phone — big count, the two measures as rows, this week's entries inset. */
-function TeamReportSummary({ rep }) {
+function TeamReportSummary({ rep, desktop = false }) {
   const total = rep.ordersOpen + rep.visitsDue;
   const done = rep.ordersWithDate + rep.visitsDueWithResult;
   const counts = [['เลื่อนขั้น', rep.stageMoves, 'งาน'], ['ใบเสนอราคา', rep.quotationsIssued, 'ใบ'], ['เข้าพบ', rep.visitsDone, 'นัด'], ['ยืนยันคำสั่งซื้อ', rep.ordersConfirmed, 'งาน']];
   return (
-    <div className="grid gap-2.5">
+    <div className={desktop ? 'grid grid-cols-2 items-start gap-6 nav-drawer:grid-cols-1' : 'grid gap-2.5'}>
+      <div className="grid content-start gap-2.5">
       <div className="grid gap-0.5">
         <small className="text-sm text-text-muted">ข้อมูลที่ใช้จัดทำรายงานของทีม</small>
         <span className="text-md text-text-muted"><b className="text-3xl leading-[1.2] tabular-nums text-text">{done}</b> จาก {total} รายการ ครบถ้วน</span>
       </div>
-      {total > 0 ? <Meter done={done} total={total} /> : null}
+      {total > 0 ? <Meter done={done} total={total} big={desktop} /> : null}
       <PhoneKv label="กำหนดรับเงินของงานที่สั่งซื้อ">{rep.ordersWithDate} จาก {rep.ordersOpen} งาน</PhoneKv>
       <PhoneKv label="ผลการเข้าพบที่ถึงกำหนด">{rep.visitsDueWithResult} จาก {rep.visitsDue} นัด</PhoneKv>
+      </div>
       <div className="grid gap-1.5 rounded-md bg-surface-subtle p-3">
         <b className="text-sm">สัปดาห์นี้ทีมบันทึกแล้ว</b>
-        <span className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+        <span className={desktop ? 'grid grid-cols-4 gap-x-4 gap-y-1 text-sm' : 'grid grid-cols-2 gap-x-4 gap-y-1 text-sm'}>
           {counts.map(([label, n, unit]) => (
-            <span key={label} className="flex justify-between gap-2"><span className="text-text-muted">{label}</span><b className="tabular-nums">{n} {unit}</b></span>
+            <span key={label} className={desktop ? 'grid' : 'flex justify-between gap-2'}><span className="text-text-muted">{label}</span><b className="tabular-nums">{n} {unit}</b></span>
           ))}
         </span>
-        <small className="text-sm text-text-muted">ระบบสรุปรายงานสัปดาห์นี้จากข้อมูลที่ทีมบันทึก อัปเดตทันทีทุกครั้งที่บันทึก</small>
+        <small className="text-sm text-text-muted">{desktop
+          ? 'รายงานสัปดาห์จัดทำจากข้อมูลที่พนักงานขายบันทึกในพอร์ทัล รายการที่รอคุณอนุมัติจะยังไม่แสดงเป็นความคืบหน้าของทีม'
+          : 'ระบบสรุปรายงานสัปดาห์นี้จากข้อมูลที่ทีมบันทึก อัปเดตทันทีทุกครั้งที่บันทึก'}</small>
       </div>
     </div>
   );
@@ -367,73 +386,62 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
 
   return (
     <PageStack>
+      <LandingTop switcher={switcher} />
       <PageHeader
         title={MANAGER_TITLE}
-        subtitle={`${greeting} · ${dateLine} · รอคุณดำเนินการ ${actionCount} รายการ · นัดหมายของทีม ${visits.length} นัด · รอฝ่ายอื่น ${waiting.length} รายการ`}
+        subtitle={`${greeting} · รอคุณดำเนินการ ${actionCount} รายการ · นัดหมายของทีม ${visits.length} นัด · รอฝ่ายอื่น ${waiting.length} รายการ`}
         actions={(
           <>
-            {switcher}
             {quotationCount > 0 ? (
               <Button type="button" onClick={() => navigate('/quotations?status=PENDING_APPROVAL')} className="mobile:min-h-11">อนุมัติใบเสนอราคา {quotationCount} รายการ</Button>
             ) : null}
-            <Button type="button" variant="secondary" onClick={() => setImporting(true)} className="mobile:min-h-11"><Icon name="upload" size={14} />นำเข้าจากชีท</Button>
             <Button type="button" variant="secondary" onClick={() => navigate('/tickets')} className="mobile:min-h-11">งานทั้งหมด</Button>
           </>
         )}
       />
       {importing ? <PipelineImportDialog onClose={() => setImporting(false)} /> : null}
       <PageStack {...panelProps}>
-        <Panel title="รายงานสัปดาห์ของทีม">
-          {failed(reportQuery) ? <Failed /> : !report ? <Skeleton height={140} /> : <ReportBlock team rep={teamRep} />}
+        <Panel flush title="รายงานสัปดาห์ของทีม">
+          {failed(reportQuery) ? <div className="p-5"><Failed /></div> : !report ? <div className="p-5"><Skeleton height={140} /></div> : (
+            <>
+              <div className="px-5 py-4"><TeamReportSummary rep={teamRep} desktop /></div>
+              <dl className="m-0 grid grid-cols-4 border-0 border-t border-solid border-border-subtle nav-drawer:grid-cols-2 mobile:grid-cols-1 [&>div]:px-5 [&>div]:py-3 [&>div+div]:border-0 [&>div+div]:border-l [&>div+div]:border-solid [&>div+div]:border-border-subtle" data-testid="manager-kpis">
+                <Figure label="รับชำระแล้วสัปดาห์นี้" value={formatMoney(week?.received ?? 0)} caption={`จากประมาณการสัปดาห์ ${formatMoney((week?.received ?? 0) + weekOpen)}`} />
+                <Figure label="คาดว่าจะรับอีกสัปดาห์นี้" value={formatMoney(weekOpen)} caption={`ถึง${dayLineLabel(addDaysIso(thisMonday, 4))}`} />
+                <Figure label="ยังไม่นับในประมาณการ" value={formatMoney(undated.reduce((t, o) => t + o.outstanding, 0))} caption={`${undated.length} งานยังไม่ระบุวันรับเงิน`} />
+                <Figure label="ค่าคอมรอตรวจ" value={failed(commissionsQuery) ? '—' : formatMoney(commissionBase)} caption={`${pendingCommissions?.length ?? 0} รายการ`} />
+              </dl>
+            </>
+          )}
         </Panel>
-        {report ? (
-          <dl className="m-0 grid grid-cols-4 overflow-hidden rounded-md border border-border bg-surface nav-drawer:grid-cols-2 mobile:grid-cols-1 mobile:divide-y mobile:divide-border [&>div]:px-4 [&>div]:py-3 [&>div+div]:border-0 [&>div+div]:border-l [&>div+div]:border-solid [&>div+div]:border-border-subtle" data-testid="manager-kpis">
-            <Figure label="รับชำระแล้วสัปดาห์นี้" value={formatMoney(week?.received ?? 0)} caption={`จากประมาณการสัปดาห์ ${formatMoney((week?.received ?? 0) + weekOpen)}`} />
-            <Figure label="คาดว่าจะรับอีกสัปดาห์นี้" value={formatMoney(weekOpen)} caption={`ถึง${dayLineLabel(addDaysIso(thisMonday, 4))}`} />
-            <Figure label="ยังไม่นับในประมาณการ" value={formatMoney(undated.reduce((t, o) => t + o.outstanding, 0))} caption={`${undated.length} งานยังไม่ระบุวันรับเงิน`} />
-            <Figure label="ค่าคอมรอตรวจ" value={failed(commissionsQuery) ? '—' : formatMoney(commissionBase)} caption={`${pendingCommissions?.length ?? 0} รายการ`} />
-          </dl>
-        ) : null}
 
         <div className="grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] items-start gap-[18px] nav-drawer:grid-cols-1">
-        <Panel title="รายการที่รอคุณดำเนินการ" actions={<span className="text-xs text-text-muted">{actionCount} รายการ · กดปุ่มท้ายแถวเพื่อดำเนินการได้ทันที</span>}>
-          <div className="grid gap-4">
+        <Panel flush title="รายการที่รอคุณดำเนินการ" actions={<span className="text-xs text-text-muted">{actionCount} รายการ · กดปุ่มท้ายแถวเพื่อดำเนินการได้ทันที</span>}>
+          <div className="grid">
             <Group label="ใบเสนอราคารออนุมัติ" hint={quotations ? `${quotationCount} รายการ · ${formatMoney(moneySum(quotations, (q) => q.grandTotal))}` : null}>
-              {failed(quotationsQuery) ? <Failed /> : quotations === null ? <Skeleton height={36} /> : quotationRows.length === 0 ? <Empty>ไม่มีใบเสนอราคารออนุมัติ</Empty> : (
-                <ul className="m-0 grid list-none divide-y divide-border-subtle p-0">{quotationRows.map((row) => <Row key={row.key} row={row} onAct={act} />)}</ul>
+              {failed(quotationsQuery) ? <Failed /> : quotations === null ? <Skeleton height={36} /> : quotationRows.length === 0 ? <div className="py-3"><Empty>ไม่มีใบเสนอราคารออนุมัติ</Empty></div> : (
+                <ul className="m-0 grid list-none divide-y divide-border-subtle p-0">{quotationRows.map((row) => <ActionRow key={row.key} testId={`today-row-${row.key}`} row={row} onAct={act} />)}</ul>
               )}
             </Group>
 
-            <Group label="ค่าคอมรอตรวจ" hint={pendingCommissions ? <CountPill count={pendingCommissions.length} /> : null}>
-              {failed(commissionsQuery) ? <Failed /> : pendingCommissions === null ? <Skeleton height={36} /> : pendingCommissions.length === 0 ? <Empty>ไม่มีค่าคอมรออนุมัติตอนนี้</Empty> : (
+            <Group label="ค่าคอมรอตรวจ" hint={pendingCommissions ? `${pendingCommissions.length} รายการ · ${formatMoney(commissionBase)}` : null}>
+              {failed(commissionsQuery) ? <Failed /> : pendingCommissions === null ? <Skeleton height={36} /> : pendingCommissions.length === 0 ? <div className="py-3"><Empty>ไม่มีค่าคอมรออนุมัติตอนนี้</Empty></div> : (
                 <ul className="m-0 grid list-none divide-y divide-border-subtle p-0">
-                  {pendingCommissions.slice(0, MAX_COMMISSIONS).map(({ commission: record, ticketCode }) => {
-                    const ref = [record.invoiceDetails?.invoiceNumber, ticketCode].filter(Boolean).join(' · ');
-                    return (
-                      <li key={record.id} data-testid={`commission-row-${record.id}`} className="flex items-center gap-3 py-3 mobile:flex-wrap">
-                        <span className="grid min-w-0 flex-1 gap-0.5 mobile:basis-full">
-                          <strong className="min-w-0 truncate text-sm font-bold text-text">{record.salesRepName || `#${record.salesRepId}`}</strong>
-                          <code className="truncate text-2xs text-text-muted">{ref || '-'}</code>
-                        </span>
-                        <span className="shrink-0 text-right">
-                          <strong className="block text-sm tabular-nums">{formatMoney(record.commissionableBase)}</strong>
-                          <span className="block text-2xs text-text-muted">ฐานคิดค่าคอม</span>
-                        </span>
-                        <Button type="button" variant="secondary" size="sm" className="shrink-0 mobile:min-h-11 mobile:flex-1" onClick={() => navigate('/commissions?view=pending')}>ตรวจค่าคอม</Button>
-                      </li>
-                    );
-                  })}
-                  <li className="py-3 text-sm text-text-muted">
-                    {pendingCommissions.length > MAX_COMMISSIONS ? `อีก ${pendingCommissions.length - MAX_COMMISSIONS} รายการ · ` : ''}
-                    รวมฐาน <strong className="tabular-nums text-text">{formatMoney(commissionBase)}</strong>
-                  </li>
+                  {pendingCommissions.slice(0, MAX_COMMISSIONS).map(({ commission: record, ticketCode }) => (
+                    <ActionRow key={record.id} testId={`commission-row-${record.id}`} onAct={act} row={{
+                      name: record.salesRepName || `#${record.salesRepId}`,
+                      code: [record.invoiceDetails?.invoiceNumber, ticketCode].filter(Boolean).join(' · ') || '-',
+                      reason: 'ฐานคิดค่าคอม', amount: formatMoney(record.commissionableBase), button: 'ตรวจค่าคอม', act: { to: '/commissions?view=pending' },
+                    }} />
+                  ))}
+                  {pendingCommissions.length > MAX_COMMISSIONS ? <li className="py-2.5 text-sm text-text-muted">อีก {pendingCommissions.length - MAX_COMMISSIONS} รายการ</li> : null}
                 </ul>
               )}
             </Group>
 
             {report && followRows.length ? (
               <Group label="ควรช่วยติดตาม" hint={`${followCount} รายการ`}>
-                <ul className="m-0 grid list-none divide-y divide-border-subtle p-0">{followRows.map((row) => <Row key={row.key} row={row} onAct={act} />)}</ul>
+                <ul className="m-0 grid list-none divide-y divide-border-subtle p-0">{followRows.map((row) => <ActionRow key={row.key} testId={`today-row-${row.key}`} row={row} onAct={act} />)}</ul>
               </Group>
             ) : null}
           </div>
@@ -463,7 +471,7 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
                 <li key={w.key} className="grid gap-0.5 py-2.5">
                   <span className="flex items-baseline justify-between gap-3 text-sm">
                     <b>{w.who}</b>
-                    <small className="shrink-0 text-xs text-text-muted">{w.days > 0 ? `รอ ${w.days} วัน` : 'รอตั้งแต่วันนี้'}</small>
+                    <span className="shrink-0"><StatusBadge tone="neutral">{w.days > 0 ? `รอ ${w.days} วัน` : 'รอตั้งแต่วันนี้'}</StatusBadge></span>
                   </span>
                   <small className="truncate text-xs text-text-muted">{w.detail}</small>
                 </li>
@@ -478,10 +486,7 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
         <Panel flush title="รายบุคคล" actions={<span className="text-xs text-text-muted">เลือกชื่อเพื่อเปิดรายงานรายบุคคล</span>}>
           {failed(reportQuery) ? <div className="p-5"><Failed /></div> : !report ? <div className="p-5"><Skeleton height={120} /></div> : (
             <>
-              <RepTable reps={reps} pendingByRep={pendingByRep} hrefFor={hrefFor} />
-              <p className="m-0 border-t border-border-subtle px-5 py-3 text-xs text-text-muted mobile:px-3.5">
-                รวมทีม {reps.length} คน · {doneOf(teamRep)} จาก {totalOf(teamRep)} · เลื่อนขั้น {teamRep.stageMoves} · ใบเสนอราคา {teamRep.quotationsIssued} · เข้าพบ {teamRep.visitsDone} นัด · รอคุณอนุมัติ {quotationCount}
-              </p>
+              <RepTable reps={reps} team={teamRep} pending={quotationCount} pendingByRep={pendingByRep} hrefFor={hrefFor} />
             </>
           )}
         </Panel>
@@ -503,6 +508,10 @@ function ManagerToday({ user, employee, switcher, panelProps }) {
             );
           })()}
         </Panel>
+        {/* Kept beyond the board: the sheet import, moved out of the header. */}
+        <div className="flex justify-end">
+          <Button type="button" variant="secondary" onClick={() => setImporting(true)} className="mobile:min-h-11"><Icon name="upload" size={14} />นำเข้าจากชีท</Button>
+        </div>
       </PageStack>
     </PageStack>
   );

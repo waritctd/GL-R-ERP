@@ -1,7 +1,7 @@
 // "เอกสารต่อจากใบเสนอราคานี้" — the document chain card on an APPROVED direct quotation (owner-approved design
 // 2026-11-17): ใบเสนอราคา → ยืนยันคำสั่งซื้อ → ใบแจ้งยอดเงินรับมัดจำ → ใบแจ้งหนี้ส่วนที่เหลือ. Every state is the server's
 // (GET /tickets/{id}/document-chain, the same summary the deal page's เงิน tab reads); quotationChain.js turns it into
-// steps. Every action goes through an existing endpoint behind an existing confirm: the page's ยืนยันคำสั่งซื้อ dialog (and its undo, ยกเลิกการยืนยันคำสั่งซื้อ, while nothing downstream exists),
+// steps. Every action goes through an existing endpoint behind an existing confirm: the page's ยืนยันคำสั่งซื้อ dialog (and its undo, ยกเลิกการยืนยันคำสั่งซื้อ or ยกเลิกผลประมูล, while nothing downstream exists),
 // the deposit notice's issue dialog below (the deal page's own DepositIssueSummary body), RemainingInvoiceDialog.
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -65,7 +65,7 @@ function EditControl({ edit, variant, size, className, children }) {
  * waiting step is its title and who it waits on, a future step its title alone (the lock reason is desktop-only, to
  * keep the card near 160px above the document at 375px).
  */
-function Step({ index, step, last, railDone, onAction, actionBusy, download, edit, onUndo }) {
+function Step({ index, step, last, railDone, onAction, actionBusy, download, edit, onUndo, undoLabel, undoRefusal }) {
   const isDesktop = useIsDesktop();
   const folded = step.state === 'done' || step.state === 'skipped';
   const muted = step.state === 'todo' || step.state === 'skipped';
@@ -108,9 +108,10 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
           ) : null}
           {onUndo ? (
             <Button type="button" variant="text" onClick={onUndo} data-testid="quotation-chain-undo-confirm" className="text-xs font-bold">
-              ยกเลิกการยืนยันคำสั่งซื้อ
+              {undoLabel}
             </Button>
           ) : null}
+          {undoRefusal ? <span data-testid="quotation-chain-undo-refusal" className="text-xs leading-snug text-text-muted">{undoRefusal}</span> : null}
           {edit || download ? (
             <span className="flex flex-wrap gap-2">
               {edit ? <EditControl edit={edit} variant="secondary" size="sm" className="gap-1.5"><Icon name="pencil" size={14} />{edit.text}</EditControl> : null}
@@ -181,9 +182,10 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
             type="button" variant="text" onClick={onUndo} data-testid="quotation-chain-undo-confirm"
             className="mt-1 text-xs font-bold mobile:mt-0"
           >
-            ยกเลิกการยืนยันคำสั่งซื้อ
+            {undoLabel}
           </Button>
         ) : null}
+        {undoRefusal ? <span data-testid="quotation-chain-undo-refusal" className="text-xs leading-snug text-text-muted mobile:w-full">{undoRefusal}</span> : null}
         {edit || download ? (
           <span className="mt-1 flex w-full flex-wrap gap-2 mobile:mt-1.5 mobile:grid mobile:grid-cols-2 [&>*]:mobile:w-full">
             {edit ? <EditControl edit={edit} variant="secondary" size="sm" className="gap-1.5"><Icon name="pencil" size={14} />{edit.text}</EditControl> : null}
@@ -228,7 +230,7 @@ export function QuotationChainNotice({ view }) {
 }
 
 // No `onConfirmOrder`: the page draws ยืนยันคำสั่งซื้อ itself (the desktop status panel).
-export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUndoConfirm, confirmBusy = false, showToast }) {
+export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUndoConfirm, onUndoBid, confirmBusy = false, showToast }) {
   const queryClient = useQueryClient();
   const ticketId = quotation.ticketId;
   const [noticeDialogOpen, setNoticeDialogOpen] = useState(false);
@@ -278,8 +280,11 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
   const deposit = chain.deposit ?? {};
   const remaining = chain.remaining ?? {};
   // Server's say-so (order.undoable: nothing downstream blocks), the viewer's right to confirm, and THIS quotation being the one confirmed.
-  const canUndo = Boolean(onUndoConfirm && chain.order?.undoable && chain.viewer?.mayConfirmOrder
-    && chain.order.confirmedFromQuotationId != null && Number(chain.order.confirmedFromQuotationId) === Number(quotation.id));
+  const confirmedHere = chain.order?.confirmedFromQuotationId != null && Number(chain.order.confirmedFromQuotationId) === Number(quotation.id);
+  const canUndo = Boolean(onUndoConfirm && chain.order?.undoable && chain.viewer?.mayConfirmOrder && confirmedHere);
+  // An order confirmed by a bid result is taken back as a whole result. bidOutcomeId is only sent to who may
+  // (DealPartyService#bidUndoState, its own audience), so no viewer flag is read here.
+  const bid = onUndoBid && confirmedHere && chain.order.bidOutcomeId != null ? chain.order : null;
 
   // The sheet saves the file choice and then calls this; it shows any error itself.
   async function downloadFromSheet() {
@@ -345,7 +350,9 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
               actionBusy={action?.busy ?? false}
               download={step.download ? downloads[step.download] : null}
               edit={edits[step.edit] ? { ...edits[step.edit], text: step.editDraft ? 'แก้ไขร่าง' : 'แก้ไข', label: `${step.editDraft ? 'แก้ไขร่าง' : 'แก้ไข'}${step.title}` } : null}
-              onUndo={canUndo && step.key === CONFIRM_ORDER_STEP_KEY ? onUndoConfirm : null}
+              onUndo={step.key !== CONFIRM_ORDER_STEP_KEY ? null : bid ? (bid.bidUndoable ? onUndoBid : null) : canUndo ? onUndoConfirm : null}
+              undoLabel={bid ? 'ยกเลิกผลประมูล' : 'ยกเลิกการยืนยันคำสั่งซื้อ'}
+              undoRefusal={step.key === CONFIRM_ORDER_STEP_KEY ? bid?.bidUndoRefusal : null}
             />
           );
         })}

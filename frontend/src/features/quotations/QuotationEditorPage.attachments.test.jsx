@@ -31,7 +31,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
     api: {
       tickets: { get: vi.fn(), create: vi.fn() },
       dealQuotations: {
-        get: vi.fn(), create: vi.fn(), update: vi.fn(), calculateLine: vi.fn(), submit: vi.fn(),
+        get: vi.fn(), create: vi.fn(), update: vi.fn(), calculateLine: vi.fn(), submit: vi.fn(), approve: vi.fn(),
         displayNameOptions: vi.fn(),
         listAttachments: vi.fn(), uploadAttachment: vi.fn(), attachmentUrl: vi.fn(),
       },
@@ -203,4 +203,59 @@ describe('files picked before the first บันทึกร่าง', () => {
     // Only the refused file is named.
     expect(refusal[1]).not.toContain('vendor-b.pdf');
   }, 15000);
+});
+
+describe('approving', () => {
+  function openPending() {
+    api.dealQuotations.get.mockResolvedValue({ quotation: quotation({ docStatus: 'PENDING_APPROVAL' }) });
+    api.dealQuotations.approve.mockResolvedValue({ quotation: quotation({ docStatus: 'APPROVED' }) });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const showToast = vi.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/quotations/5']}>
+          <Routes>
+            <Route path="/quotations/:id" element={<QuotationEditorPage user={{ id: 2, name: 'ผจก', role: 'sales_manager' }} showToast={showToast} />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return { queryClient, showToast };
+  }
+  const approveButton = async () => (await screen.findAllByRole('button', { name: 'อนุมัติ' }))[0];
+
+  it('sends the files listed when the dialog opened, not a later refresh of them', async () => {
+    const { queryClient } = openPending();
+    await screen.findAllByText(VENDOR_QUOTE.fileName);
+    fireEvent.click(await approveButton());
+    await screen.findByRole('button', { name: 'ยืนยันอนุมัติ' });
+    expect(screen.getByTestId('approve-files').textContent).toContain(VENDOR_QUOTE.fileName);
+    api.dealQuotations.listAttachments.mockResolvedValue({ items: [] });
+    await queryClient.invalidateQueries();
+    fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันอนุมัติ' }));
+    await waitFor(() => expect(api.dealQuotations.approve).toHaveBeenCalled());
+    expect(api.dealQuotations.approve.mock.calls[0][1].attachmentIds).toEqual([71]);
+  });
+
+  it('names the files before confirming when the list loads only after the click', async () => {
+    let finish;
+    api.dealQuotations.listAttachments.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    openPending();
+    fireEvent.click(await approveButton());
+    await waitFor(() => expect(finish).toBeDefined());
+    finish({ items: [VENDOR_QUOTE] });
+    expect((await screen.findByTestId('approve-files')).textContent).toContain(VENDOR_QUOTE.fileName);
+    expect(api.dealQuotations.approve).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['still loading', () => new Promise(() => {})],
+    ['failed', () => Promise.reject(new Error('boom'))],
+  ])('does not open while the file list is %s', async (_, list) => {
+    api.dealQuotations.listAttachments.mockImplementation(list);
+    const { showToast } = openPending();
+    fireEvent.click(await approveButton());
+    if (_ === 'failed') await waitFor(() => expect(showToast).toHaveBeenCalledWith('error', expect.stringContaining('เอกสารแนบ')));
+    expect(screen.queryByRole('button', { name: 'ยืนยันอนุมัติ' })).toBeNull();
+  });
 });

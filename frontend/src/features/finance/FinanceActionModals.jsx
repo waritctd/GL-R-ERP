@@ -40,9 +40,11 @@ function Footer({ onClose, busy, submitLabel, onSubmit, tone = 'primary' }) {
 
 // `prefill` is paymentPrefill(deal): { kind, amount, docLabel, basisHint } — the open notice/invoice the form starts
 // from (design m-payment). Every field stays editable.
-export function RecordPaymentModal({ prefill, expressUploadEnabled = false, busy, error, onSubmit, onClose }) {
+export function RecordPaymentModal({ prefill, expressUploadEnabled = false, busy, error, onSubmit, onClose, slip = null, slipPicker = null }) {
   const [kind, setKind] = useState(prefill.kind);
-  const [amount, setAmount] = useState(prefill.amount != null ? String(prefill.amount) : '');
+  const [typedAmount, setAmount] = useState(null);
+  // The picked slip's figure is the starting point (spec 0006); anything account types wins.
+  const amount = typedAmount ?? String(slip?.amount ?? prefill.amount ?? '');
   const [noteOpen, setNoteOpen] = useState(false);
   const [receivedAt, setReceivedAt] = useState('');
   const [receiptRef, setReceiptRef] = useState('');
@@ -58,8 +60,14 @@ export function RecordPaymentModal({ prefill, expressUploadEnabled = false, busy
       setAmountError('กรุณากรอกยอดรับชำระ');
       return;
     }
+    // An adjustment takes money out, so it has no customer slip.
+    if (slipPicker && kind !== 'ADJUSTMENT' && !slip) {
+      setAmountError('เลือกสลิปก่อนบันทึกรับชำระ');
+      return;
+    }
     setAmountError('');
     onSubmit({
+      ...(slip && kind !== 'ADJUSTMENT' ? { slipId: slip.id } : {}),
       kind,
       amount: value,
       receivedAt: receivedAt ? new Date(receivedAt).toISOString() : null,
@@ -111,6 +119,7 @@ export function RecordPaymentModal({ prefill, expressUploadEnabled = false, busy
             {prefill.whtHint}
           </p>
         ) : null}
+        {kind !== 'ADJUSTMENT' ? slipPicker : null}
         <FormField label="ประเภท" htmlFor="fin-pay-kind">
           <select id="fin-pay-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
             {PAYMENT_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
@@ -119,7 +128,7 @@ export function RecordPaymentModal({ prefill, expressUploadEnabled = false, busy
         <div className={cn('grid gap-3', phone ? 'grid-cols-1' : 'grid-cols-[repeat(auto-fit,minmax(160px,1fr))]')}>
           <FormField
             label="จำนวนเงิน" htmlFor="fin-pay-amount" error={amountError}
-            hint={prefill.amount != null && amount === String(prefill.amount) ? prefill.basisHint : undefined}
+            hint={!slip && prefill.amount != null && amount === String(prefill.amount) ? prefill.basisHint : undefined}
           >
             <input
               id="fin-pay-amount" type="number" inputMode="decimal" min="0" step="0.01"
@@ -127,7 +136,7 @@ export function RecordPaymentModal({ prefill, expressUploadEnabled = false, busy
               onChange={(e) => { setAmount(e.target.value); setAmountError(''); }}
             />
           </FormField>
-          <FormField label="วันที่รับเงิน (ไม่บังคับ)" htmlFor="fin-pay-date" hint="เว้นว่าง = ใช้เวลาตอนบันทึก">
+          <FormField label="วันที่รับเงิน (ไม่บังคับ)" htmlFor="fin-pay-date" hint={slipPicker ? 'เว้นว่าง = ใช้วันที่โอนในสลิป' : 'เว้นว่าง = ใช้เวลาตอนบันทึก'}>
             <ThaiDateInput id="fin-pay-date" value={receivedAt} onChange={(e) => setReceivedAt(e.target.value)} />
           </FormField>
         </div>

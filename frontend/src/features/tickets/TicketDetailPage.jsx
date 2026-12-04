@@ -50,6 +50,7 @@ import { thaiDateTime } from './delivery/deliveryRound.js';
 import { DealHistoryPanel } from './DealHistoryPanel.jsx';
 import { DealLegacyQuotations } from './DealLegacyQuotations.jsx';
 import { DealPaymentSection } from './DealPaymentSection.jsx';
+import { TicketSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { ExpectedPaymentsPanel } from '../salesBoard/ExpectedPaymentsPanel.jsx';
 import { ADD_EXPECTED_PARAM } from '../salesBoard/cashFormat.js';
 import { DealQuotationPanel } from './DealQuotationPanel.jsx';
@@ -75,6 +76,7 @@ import { nextStepFor } from './nextStep.js';
 import { DealPartiesPanel } from './DealPartiesPanel.jsx';
 import { AddOnOrderSheet } from './AddOnOrderSheet.jsx';
 import { BidOutcomeModal } from './BidOutcomeModal.jsx';
+import { DealWaiverCard } from './DealWaiverCard.jsx';
 import { canOpenAddOn } from './orderChain.js';
 import { OrderSwitcher, useProjectOrders } from './OrderSwitcher.jsx';
 import { RoundFilesSection } from './delivery/RoundFilesSection.jsx';
@@ -1627,6 +1629,11 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     );
   }
 
+  // M16: on the issuer's phone, step 3's own ยืนยันและแจ้งคลัง is the one pinned button of the ส่งของ tab.
+  const issuerPinned = isPhone && activeTab === 'ship' && !shipPrimary
+    && (deliveryRoundsQuery.data?.rounds ?? []).some((r) => r.status === 'FORWARDED' && r.viewer?.canIssue);
+  if (issuerPinned) cardAction = null;
+
   // รวมโครงการ (R1.2): a project-wide view has no per-order action, so the sticky primary gives way to a hint.
   if (showOrderSwitcher && allScope && activeTab === 'money') {
     cardAction = <span className="text-sm text-text-muted" data-testid="all-scope-hint">เลือกออเดอร์เพื่อดำเนินการ</span>;
@@ -1867,6 +1874,10 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     </>
   );
 
+  const incomingGoods = (
+    <IncomingGoodsPanel ticketId={ticketId} canMessage={role === 'ceo' || (role === 'sales' && isSalesOwner(ticket?.summary, user))} showToast={showToast} />
+  );
+
   return (
     // Bottom room on a phone exactly when the ขั้นต่อไป card's button bar is fixed to the bottom of the screen — that is
     // whenever the card has a button (fix round 1, M1); the ⋯ menu and the work-state line sit at the top now.
@@ -1902,6 +1913,12 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             bannerText={bannerText}
             primaryAction={cardAction}
             overflowItems={overflowItems}
+            headerAction={activeTab === 'files' && canViewDocumentsTab && !(showOrderSwitcher && allScope) && !TERMINAL.includes(st) && canManageDocuments ? (
+              <Button type="button" variant="icon" className="size-11" aria-label="แนบไฟล์" disabled={uploadingFile}
+                onClick={() => document.getElementById('ticket-attachment-file')?.click()}>
+                <Icon name="plus" size={20} />
+              </Button>
+            ) : null}
             quickActions={isPhone ? null : (
               <DealQuickActions
                 deal={quickActionDeal}
@@ -1952,6 +1969,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           it) but still mounted on every tab — it owns the stage / hold / dormant / lost / resume modals the header,
           the card and the quiet links open through its ref — and shows the slim "ถัดไป: …" strip with the full
           route behind ดูขั้นตอนทั้งหมด. Generation buttons reuse the exact handlers/permissions of the action row. */}
+      {!isPhone || activeTab === 'overview' ? (
+        <DealWaiverCard ticketId={ticketId} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
+      ) : null}
       {/* Collapsed (phone, not ภาพรวม) it draws nothing, only its dialogs: `contents`, so it takes no gap. */}
       <div className={isPhone && activeTab !== 'overview' ? 'contents' : 'min-w-0'}>
       <DealStagePanel
@@ -2166,6 +2186,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           orderSwitcher={orderSwitcherFor('money', 'รวมโครงการ')}
           projectTotals={showOrderSwitcher && allScope ? <ProjectTotalsTiles totals={ordersQuery.data?.totals} /> : null}
           payment={sections.payment ? (
+            <>
+            {['sales', 'sales_manager'].includes(user?.role) ? <TicketSlips ticketId={ticketId} ticketCode={summary.code} user={user} /> : null}
             <DealPaymentSection
               ticketId={ticketId}
               user={user}
@@ -2184,6 +2206,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               actionLoading={actionLoading || createDepositNoticeMutation.isPending}
               showToast={showToast}
             />
+            </>
           ) : null}
           // เงินที่คาดว่าจะเข้า (spec 2026-11-15 §7.7): the deal's writers only — owner/keyer, sales_manager, ceo — the
           // same set ExpectedPaymentService lets write.
@@ -2225,11 +2248,14 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             // trackers (read-only here, ดูอย่างเดียว) and the delivery table. id (DOM): the primary button's
             // fulfilment jump target.
             <div id="deal-fulfilment-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none mobile:flex mobile:flex-col">
-              {sections.delivery && canViewDealTracking ? (
-                <div className="mb-4 mobile:order-2"><IncomingGoodsPanel ticketId={ticketId} canMessage={role === 'ceo' || (role === 'sales' && isSalesOwner(ticket?.summary, user))} showToast={showToast} /></div>
-              ) : null}
+              {/* On a phone the incoming goods sit inside the rounds panel (M10), so it gets them as a slot. */}
+              {sections.delivery && canViewDealTracking && !isPhone ? <div className="mb-4">{incomingGoods}</div> : null}
               {sections.delivery && canViewDealTracking ? <div className="mb-4 mobile:order-1"><DeliveryRoundsPanel
                 ticketId={ticketId}
+                phoneIncoming={isPhone ? incomingGoods : null}
+                multiOrder={showOrderSwitcher}
+                pinInvoiceToShell={issuerPinned}
+                canBillRound={isSalesOwner(summary, user)}
                 showRequestButton={!deliveryRequestAvailable}
                 hostRecordRoundId={deliveryRecordRound?.id ?? null}
                 hostHasPrimary={Boolean(shipPrimary)}
@@ -2291,6 +2317,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             // (createdById/assignedToId participant OR ROLE_PERMISSIONS.canViewTicketDocuments). `canUpload` /
             // `notTerminal` reproduce the original `!TERMINAL.includes(st) && ...` guards.
             <DealAttachmentsPanel
+              flat
               attachments={ownFiles}
               attachLoading={attachLoading}
               canManageDocuments={canManageDocuments}

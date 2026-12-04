@@ -81,6 +81,10 @@ public class AttachmentController {
         UserPrincipal user = sessions.requireUser(session);
         AttachmentDto dto = attachments.findById(id)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์"));
+        // Payment slips have their own route and readers (spec 0006).
+        if (attachments.isPaymentSlip(id)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์");
+        }
         // A delivery round's files carry prices: refused as if absent, before any other gate.
         if (!mayReadRoundFiles(user) && attachments.isRoundFile(id)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์");
@@ -118,6 +122,10 @@ public class AttachmentController {
         UserPrincipal user = sessions.requireUser(session);
         AttachmentDto dto = attachments.findById(id)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์"));
+        // A sent slip is evidence: nobody removes it (spec 0006).
+        if (attachments.isPaymentSlip(id)) {
+            throw new ApiException(HttpStatus.CONFLICT, "สลิปที่ส่งแล้วลบไม่ได้");
+        }
         requireAttachmentWriteAccess(dto, user);
         if (AttachType.INVOICE.equals(dto.attachType())) {
             requireInvoiceFileDeletable(id, dto, user);
