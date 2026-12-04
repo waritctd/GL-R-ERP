@@ -257,7 +257,10 @@ export function SlipPicker({ ticketId, value, onChange, amountDue }) {
         <div key={s.id} className="flex flex-wrap items-center gap-x-3 rounded-md border border-border px-3">
           <label className="flex min-h-11 flex-1 items-center gap-2 text-sm">
             <input type="radio" name={`slip-${ticketId}`} checked={value === s.id} onChange={() => onChange(s)} />
-            <span className="tabular-nums">{`${formatMoney(s.amount)} · โอน ${formatThaiDate(s.transferDate)} · ${s.submittedByName ?? ''}`}</span>
+            <span className="grid min-w-0">
+              <span className="tabular-nums">{`${formatMoney(s.amount)} · โอน ${formatThaiDate(s.transferDate)} · ${s.submittedByName ?? ''}`}</span>
+              {s.note ? <small className="text-xs text-text-muted [overflow-wrap:anywhere]">{s.note}</small> : null}
+            </span>
           </label>
           <a className={LINK} href={api.paymentSlips.fileUrl(s.id, true)} target="_blank" rel="noreferrer">ดู</a>
         </div>
@@ -287,6 +290,7 @@ export function SlipQueue({ user }) {
                 <span className="font-bold tabular-nums">{formatMoney(s.amount)}</span>
               </span>
               <span className="text-sm text-text-muted">{`โอน ${formatThaiDate(s.transferDate)} · ส่งโดย ${s.submittedByName ?? '—'}`}</span>
+              {s.note ? <span className="text-sm text-text-muted [overflow-wrap:anywhere]">{s.note}</span> : null}
             </Link>
           </li>
         ))}

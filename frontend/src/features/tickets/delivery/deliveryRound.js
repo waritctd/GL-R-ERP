@@ -78,7 +78,7 @@ export function fileSizeText(bytes) {
   return n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** The issuer's record of how an invoice is paid (record only; never a receipt). */
+/** How the issuer says an invoice is paid. Never a receipt: PAID with proof hands account a payment slip. */
 export const PAYMENT_STATES = [
   { code: 'PAID', label: 'รับเงินแล้ว' },
   { code: 'AFTER_DELIVERY', label: 'รอรับเงินหลังส่งมอบ' },

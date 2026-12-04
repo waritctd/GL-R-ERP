@@ -390,7 +390,10 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
     await settled();
     const row = await screen.findByTestId('round-invoiced-no-receipt');
     expect(row.textContent).toContain('รอบส่งที่ 3 · ใบกำกับ IV2611-0099');
-    expect(row.textContent).toContain('ใบกำกับ ฿5,000.00 · รับไว้ก่อนแล้ว ฿5,000.00 · บันทึกรับเพิ่ม ฿0.00');
-    expect(screen.getByTestId('tax-invoice-note').textContent).toContain('บัญชีไม่ต้องบันทึกซ้ำ');
+    expect(row.textContent).toContain('ใบกำกับ ฿5,000.00');
+    expect(row.textContent).not.toContain('บันทึกรับ');
+    expect(row.textContent).toContain('ยังไม่มีสลิป');
+    expect(screen.getByTestId('invoice-slip-note')).toBeTruthy();
+    expect(screen.queryByTestId('tax-invoice-note')).toBeNull();
   });
 });
