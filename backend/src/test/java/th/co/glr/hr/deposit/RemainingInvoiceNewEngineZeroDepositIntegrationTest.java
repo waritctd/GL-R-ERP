@@ -159,6 +159,26 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         }
     }
 
+    // A payment made after a round's invoice pays that invoice: the next round must not deduct it as deposit again.
+    @Test
+    void moneyReceivedAfterARoundInvoice_isNotDeductedAgain() {
+        long ticket = deal("REQUIRED");
+        String receipt = "INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, :k, :a, :by)";
+        jdbc.update(receipt, Map.of("t", ticket, "k", "DEPOSIT", "a", new BigDecimal("321.00"), "by", employeeId));
+        jdbc.update("""
+            WITH round AS (INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:t, 1, 'INVOICED')
+                           RETURNING delivery_request_id)
+            INSERT INTO sales.remaining_invoice (ticket_id, status, base_number, doc_number, version, doc_date,
+                customer_name, items_total, deposit_deduction, net_amount, vat_amount, grand_total, issued_at,
+                delivery_request_id)
+            SELECT :t, 'ISSUED', 'IV-DEMO-R', 'IV-DEMO-R-1', 1, CURRENT_DATE, 'ลูกค้าตัวอย่าง', 100, 0, 100, 7, 107,
+                   now(), delivery_request_id FROM round
+            """, Map.of("t", ticket));
+        jdbc.update(receipt, Map.of("t", ticket, "k", "BALANCE", "a", new BigDecimal("107.00"), "by", employeeId));
+
+        assertThat(tickets.sumPaidOutsideRoundInvoices(ticket)).isEqualByComparingTo("321.00");
+    }
+
     private static DepositNoticeDraftRequest createBody(List<DepositNoticeItemRequest> items) {
         return new DepositNoticeDraftRequest(null, null, null, null, null, null, null, items);
     }

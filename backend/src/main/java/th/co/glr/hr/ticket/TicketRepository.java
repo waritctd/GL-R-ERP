@@ -2267,10 +2267,17 @@ public class TicketRepository {
         return value == null ? BigDecimal.ZERO : value;
     }
 
-    /** {@link #sumPaid} without delivery-round tax invoice receipts: those are billed inside the remaining balance. */
+    /**
+     * {@link #sumPaid} without money that pays for delivery rounds, which is billed inside the remaining balance: round
+     * tax invoice receipts, and anything recorded after the deal's first round invoice was issued (it pays that invoice).
+     * Reversals always count, so a correction can only raise what is left to bill.
+     */
     public BigDecimal sumPaidOutsideRoundInvoices(long ticketId) {
-        return jdbc.queryForObject(paidAmountSelect(":ticketId") + " AND source <> 'TAX_INVOICE'",
-            Map.of("ticketId", ticketId), BigDecimal.class);
+        return jdbc.queryForObject(paidAmountSelect(":ticketId") + """
+             AND source <> 'TAX_INVOICE'
+             AND (kind = 'ADJUSTMENT' OR created_at < COALESCE((SELECT MIN(ri.issued_at) FROM sales.remaining_invoice ri
+                  WHERE ri.ticket_id = :ticketId AND ri.delivery_request_id IS NOT NULL), 'infinity'))
+            """, Map.of("ticketId", ticketId), BigDecimal.class);
     }
 
     /**
