@@ -6,6 +6,19 @@ import { queryKeys } from '../../../api/queryKeys.js';
 import { Button } from '../../../components/common/Button.jsx';
 import { MAX_UPLOAD_BYTES } from './deliveryRound.js';
 
+/** The server read another buyer off the attached PDF (spec 0014, AC-9). A warning only: nothing is blocked or stored. */
+export function BuyerMismatchWarning({ mismatch }) {
+  if (!mismatch) return null;
+  const line = (name, taxId) => [name || 'อ่านชื่อไม่ได้', taxId ? `เลขผู้เสียภาษี ${taxId}` : null].filter(Boolean).join(' · ');
+  return (
+    <div role="alert" className="w-full rounded-md bg-warning-bg px-3 py-2 text-left text-sm text-warning [overflow-wrap:anywhere]" data-testid="invoice-buyer-mismatch">
+      <b className="block">ชื่อผู้ซื้อในไฟล์ PDF ไม่ตรงกับลูกค้าของรอบนี้ กรุณาตรวจใบกำกับ</b>
+      <span className="block">ในไฟล์: {line(mismatch.pdfName, mismatch.pdfTaxId)}</span>
+      <span className="block">ของรอบนี้: {line(mismatch.roundName, mismatch.roundTaxId)}</span>
+    </div>
+  );
+}
+
 export function ReplaceInvoiceFile({ roundId, attachmentId, ticketId }) {
   const queryClient = useQueryClient();
   const picker = useRef(null);
@@ -29,6 +42,7 @@ export function ReplaceInvoiceFile({ roundId, attachmentId, ticketId }) {
       </Button>
       <small className="text-center text-xs text-text-muted">เปลี่ยนเฉพาะไฟล์ PDF เลขที่และยอดคงเดิม</small>
       {replace.isSuccess ? <p role="status" className="m-0 text-sm text-success">เปลี่ยนไฟล์แล้ว</p> : null}
+      <BuyerMismatchWarning mismatch={replace.data?.buyerMismatch} />
       {replace.isError ? <p role="alert" className="m-0 text-sm text-danger">{replace.error.message}</p> : null}
     </div>
   );

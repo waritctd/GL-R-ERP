@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 import th.co.glr.hr.deliveryrequest.TaxInvoiceBuyerReader.Buyer;
 
 /** Every name, code and tax id here is made up. */
-class TaxInvoiceBuyerReaderTest {
+public class TaxInvoiceBuyerReaderTest {
     private static final String SELLER = "บริษัท ผู้ขายสมมติ จำกัด (สำนักงานใหญ่)";
     private static final String SELLER_TAX = "เลขประจำตัวผู้เสียภาษี 0999999999999";
     private static final String COMPANY = "บริษัท ตัวอย่างก่อสร้าง จำกัด";
@@ -122,7 +122,7 @@ class TaxInvoiceBuyerReaderTest {
      * No Thai font is in git, so this uses an undrawable one byte font whose /ToUnicode map names each code's character.
      * Only the text layer matters to the reader.
      */
-    private static byte[] pdf(String... lines) throws IOException {
+    public static byte[] pdf(String... lines) throws IOException {
         List<Character> chars = new ArrayList<>();
         StringBuilder content = new StringBuilder();
         int y = 800;

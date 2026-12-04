@@ -45,6 +45,10 @@ describe('mockApi delivery rounds — tax invoice', () => {
     expect(listed.approvedQuotations).toEqual([]);
     const up = await api.deliveryRequests.attachTaxInvoice(round.id, pdf('IV2611-0042.pdf'));
     expect(up.readOk).toBe(true);
+    // The mock cannot read a PDF: a file named "other-buyer" stands for one that names someone else (spec 0014, AC-9).
+    expect(up.buyerMismatch).toBeNull();
+    const warned = await api.deliveryRequests.attachTaxInvoice(round.id, pdf('IV2611-0042-other-buyer.pdf'));
+    expect(warned.buyerMismatch).toMatchObject({ pdfName: expect.any(String), pdfTaxId: expect.any(String), roundName: expect.any(String) });
     expect(up.read.invoiceNumber).toBe('IV2611-0042');
     expect((await api.deliveryRequests.attachTaxInvoice(round.id, pdf('scan.pdf'))).readOk).toBe(false);
 
@@ -66,7 +70,8 @@ describe('mockApi delivery rounds — tax invoice', () => {
     const issued = (await api.deliveryRequests.issued()).items;
     expect(issued[0]).toMatchObject({ roundId: round.id, invoiceNumber: 'IV2611-0042', invoiceTotal: 100, paymentState: 'PAID', canVoid: true });
     expect(done.viewer.canVoid).toBe(true);
-    await api.deliveryRequests.replaceInvoiceFile(round.id, pdf('right.pdf'), issued[0].attachmentId);
+    const swapped = await api.deliveryRequests.replaceInvoiceFile(round.id, pdf('right.pdf'), issued[0].attachmentId);
+    expect(swapped.buyerMismatch).toBeNull();
     expect((await api.deliveryRequests.issued()).items[0].fileName).toBe('right.pdf');
     await expect(api.deliveryRequests.replaceInvoiceFile(round.id, pdf('again.pdf'), issued[0].attachmentId)).rejects.toThrow('ถูกเปลี่ยนไปแล้ว');
     await expect(api.deliveryRequests.confirmInvoice(round.id, body)).rejects.toThrow('ถูกดำเนินการแล้ว');

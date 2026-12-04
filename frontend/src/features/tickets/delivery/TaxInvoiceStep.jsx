@@ -11,6 +11,7 @@ import { Modal } from '../../../components/common/Modal.jsx';
 import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
 import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../../utils/format.js';
+import { BuyerMismatchWarning } from './ReplaceInvoiceFile.jsx';
 import { differsFrom, fileSizeText, MAX_UPLOAD_BYTES, PAYMENT_STATES, PICK_SOURCE_LABELS } from './deliveryRound.js';
 
 const AMOUNT = /^\d+(\.\d{1,2})?$/;
@@ -147,6 +148,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
   // null until a file was read in this visit; { readOk } after.
   const [readOk, setReadOk] = useState(null);
   const [totalWeak, setTotalWeak] = useState(false);
+  const [mismatch, setMismatch] = useState(null);
   const [number, setNumber] = useState('');
   const [date, setDate] = useState('');
   const [total, setTotal] = useState('');
@@ -177,6 +179,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
       const res = await api.deliveryRequests.attachTaxInvoice(round.id, picked);
       setReadOk(Boolean(res.readOk));
       setTotalWeak(Boolean(res.totalWeak));
+      setMismatch(res.buyerMismatch ?? null);
       // What was typed survives replacing the file with one that reads nothing.
       if (res.read?.invoiceNumber) setNumber(res.read.invoiceNumber);
       if (res.read?.invoiceDate) setDate(res.read.invoiceDate);
@@ -263,6 +266,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
 
       {file ? (
         <>
+          <BuyerMismatchWarning mismatch={mismatch} />
           {readOk !== null ? (
             <p role="status" className={`m-0 rounded-md px-3 py-2 text-sm ${readOk && !totalWeak ? 'bg-success-bg text-success' : 'bg-warning-bg text-warning'}`} data-testid="invoice-read-hint">
               {!readOk ? 'อ่านจากไฟล์ไม่ได้ กรอกเอง' : totalWeak ? 'อ่านจากไฟล์ให้แล้ว กรุณาตรวจยอด' : 'อ่านจากไฟล์ให้แล้ว ตรวจและแก้ได้ก่อนยืนยัน'}
