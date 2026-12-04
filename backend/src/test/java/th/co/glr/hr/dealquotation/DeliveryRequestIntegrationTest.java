@@ -1382,4 +1382,37 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         return jdbc.query("SELECT kind FROM sales.ticket_event WHERE ticket_id = :id ORDER BY event_id",
             Map.of("id", ticketId), (rs, n) -> rs.getString("kind"));
     }
+
+    /** AC-6: the pick, not the quotation's customer, is who every list and bell names. */
+    @Test
+    void invoiceName_thePickedCustomerIsTheBuyerEverywhereTheRoundIsNamed() throws Exception {
+        long ticketId = confirmedDeal();
+        var quotation = rounds.list(ticketId, salesActor).approvedQuotations().get(0);
+        addressQuotation(ticketId, quotation.id(), customerNamed("บริษัท ผู้ซื้อในใบเสนอ จำกัด", "0100000000111"));
+        String name = "บริษัท ชื่อที่ฝ่ายขายเลือก จำกัด";
+        long chosen = customerNamed(name, "0100000000333");
+        UserPrincipal issuer = issuer("issuer-0014-buyer@glr.co.th");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.update(rid, invoicePick(chosen, "LIST"), salesActor);
+
+        rounds.send(rid, null, salesActor);
+        assertThat(messages("DELIVERY_REQUEST_SENT")).isNotEmpty().allSatisfy(m -> assertThat(m).contains(name));
+        rounds.forward(rid, warehouse);
+        assertThat(messages("DELIVERY_REQUEST_FORWARDED")).isNotEmpty().allSatisfy(m -> assertThat(m).contains(name));
+        assertThat(rounds.buyerNameOfRound(rid)).as("the warehouse trip lists read this").isEqualTo(name);
+        assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> assertThat(q.buyerName()).isEqualTo(name));
+        assertThat(rounds.list(ticketId, issuer).rounds()).singleElement().satisfies(r -> {
+            assertThat(r.customerName()).isEqualTo(name);
+            assertThat(r.taxId()).isEqualTo("0100000000333");
+            assertThat(r.branch()).isEqualTo("สำนักงานใหญ่");
+            assertThat(r.customerAddress()).isEqualTo("1 ถนนทดสอบ");
+            assertThat(r.customerFromDeal()).isFalse();
+        });
+        invoice(rid, "IV0014-0001", "100.00", issuer);
+        assertThat(rounds.issuedInvoices(issuer)).singleElement().satisfies(i -> assertThat(i.buyerName()).isEqualTo(name));
+    }
+
+    private List<String> messages(String type) {
+        return jdbc.queryForList("SELECT message FROM hr.notification WHERE type = :t", Map.of("t", type), String.class);
+    }
 }

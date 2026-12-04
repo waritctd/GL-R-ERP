@@ -4385,7 +4385,7 @@ function mockTripRoundItem(round, state = null) {
   const ticket = findTicketRaw(round.ticketId);
   return {
     roundId: round.id, ticketId: round.ticketId, roundNo: round.roundNo, status: round.status, requestedDate: round.requestedDate ?? null, customerPickup: round.customerPickup ?? false,
-    displayCode: mockRoundOrderRef(ticket).displayCode, customerName: ticket.customerName ?? null,
+    displayCode: mockRoundOrderRef(ticket).displayCode, customerName: mockRoundBuyerName(round, ticket),
     projectName: mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null, ownerName: ticket.createdByName ?? null,
     note: round.note ?? null, sentAt: round.sentAt ?? null, forwardedAt: round.forwardedAt ?? null,
     remaining: (round.lines ?? []).reduce((sum, l) => sum + mockRoundLineRemaining(round, l.itemId), 0),
@@ -4577,8 +4577,11 @@ const mockQuotationPartyCustomerId = (quotationId) => {
   return partyId != null ? mockDealParties.find((p) => p.id === partyId)?.customerId ?? null : null;
 };
 
+const mockRoundBuyerName = (round, ticket) => mockRoundBuyer(round, ticket).name ?? ticket.customerName ?? null;
+
 function mockRoundBuyer(round, ticket) {
   const of = (c, fromDeal) => ({ name: c?.name ?? null, taxId: c?.taxId ?? null, branch: c?.branch ?? null, address: c?.address ?? null, fromDeal });
+  if (round.status === 'INVOICED' && round.frozenBuyer) return { ...round.frozenBuyer, fromDeal: false };
   if (round.invoiceCustomerId != null) return of(mockCustomers.find((c) => c.id === round.invoiceCustomerId), false);
   if (MOCK_ROUND_EDITABLE.includes(round.status)) return of(null, false);
   const partyCustomerId = mockQuotationPartyCustomerId(round.quotationId);
@@ -18449,7 +18452,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         .filter(({ ticket }) => !['CLOSED_LOST', 'CANCELLED', 'COMPLETED'].includes(ticket.lifecycle ?? 'ACTIVE'))
         .map(({ round, ticket }) => ({
           roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
-          buyerName: ticket.customerName ?? null, projectName: ticket.projectName ?? null, ownerName: ticket.createdByName ?? null,
+          buyerName: mockRoundBuyerName(round, ticket), projectName: ticket.projectName ?? null, ownerName: ticket.createdByName ?? null,
           forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null,
           laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
         }))
@@ -18466,7 +18469,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           const file = mockAttachments.find((a) => a.id === round.invoice.attachmentId);
           return {
             roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
-            buyerName: ticket.customerName ?? null, projectName: ticket.projectName ?? null, invoiceNumber: round.invoice.number,
+            buyerName: mockRoundBuyerName(round, ticket), projectName: ticket.projectName ?? null, invoiceNumber: round.invoice.number,
             invoiceDate: round.invoice.date, attachmentId: file?.id ?? null, fileName: file?.fileName ?? null,
             invoiceTotal: round.invoice.total, recordedAmount: round.invoice.recordedAmount ?? null, paymentState: round.invoice.paymentState ?? null, invoicedAt: round.invoice.invoicedAt,
             canVoid: mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,

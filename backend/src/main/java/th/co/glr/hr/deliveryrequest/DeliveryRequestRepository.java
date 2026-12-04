@@ -34,7 +34,9 @@ public class DeliveryRequestRepository {
                       Long requestedById, String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal invoiceTotal,
                       BigDecimal recordedAmount, Long receiptId, Long invoiceAttachmentId, String invoicedByName,
                       Instant invoicedAt, java.time.LocalDate requestedDate, boolean customerPickup, String paymentState,
-                      Long invoiceCustomerId, String invoiceCustomerSource) {}
+                      Long invoiceCustomerId, String invoiceCustomerSource,
+                      String invoiceCustomerName, String invoiceCustomerTaxId, String invoiceCustomerBranch,
+                      String invoiceCustomerAddress) {}
 
     /** One ticket_item's coverage facts for a new round (see {@link #coverage}). */
     public record Coverage(long itemId, String description, String unit, BigDecimal qty, BigDecimal remaining) {}
@@ -45,7 +47,8 @@ public class DeliveryRequestRepository {
                %s AS forwarded_by_name, r.forwarded_at, r.unticked_docs, r.requested_by,
                r.invoice_number, r.invoice_date, r.invoice_total, r.recorded_amount, r.receipt_id,
                r.invoice_attachment_id, %s AS invoiced_by_name, r.invoiced_at, r.requested_date, r.customer_pickup, r.payment_state,
-               r.invoice_customer_id, r.invoice_customer_source
+               r.invoice_customer_id, r.invoice_customer_source, r.invoice_customer_name, r.invoice_customer_tax_id,
+               r.invoice_customer_branch, r.invoice_customer_address
           FROM sales.delivery_request r
           LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
           LEFT JOIN hr.employee rb ON rb.employee_id = r.requested_by
@@ -635,6 +638,8 @@ public class DeliveryRequestRepository {
             invoicedAt == null ? null : invoicedAt.toInstant(),
             rs.getObject("requested_date", java.time.LocalDate.class), rs.getBoolean("customer_pickup"),
             rs.getString("payment_state"),
-            rs.getObject("invoice_customer_id", Long.class), rs.getString("invoice_customer_source"));
+            rs.getObject("invoice_customer_id", Long.class), rs.getString("invoice_customer_source"),
+            rs.getString("invoice_customer_name"), rs.getString("invoice_customer_tax_id"),
+            rs.getString("invoice_customer_branch"), rs.getString("invoice_customer_address"));
     }
 }

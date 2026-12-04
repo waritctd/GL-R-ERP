@@ -11,7 +11,7 @@ import { Modal } from '../../../components/common/Modal.jsx';
 import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
 import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../../utils/format.js';
-import { fileSizeText, MAX_UPLOAD_BYTES, PAYMENT_STATES } from './deliveryRound.js';
+import { differsFrom, fileSizeText, MAX_UPLOAD_BYTES, PAYMENT_STATES, PICK_SOURCE_LABELS } from './deliveryRound.js';
 
 const AMOUNT = /^\d+(\.\d{1,2})?$/;
 const amountOf = (text) => String(text ?? '').replace(/,/g, '').trim();
@@ -54,8 +54,8 @@ function ConfirmSheet({ values, invoiceable, pending, error, onConfirm, onClose 
   );
 }
 
-/** The buyer to type into Express, read from the quotation of this round (owner rule #65): each value has its own copy button. */
-function BuyerCard({ round }) {
+/** The buyer to type into Express (the round's tax invoice customer, spec 0014): each value has its own copy button. */
+function BuyerCard({ round, dealName }) {
   const [copied, setCopied] = useState(null);
   const copy = async (key, text) => {
     try {
@@ -65,10 +65,14 @@ function BuyerCard({ round }) {
       setCopied('failed');
     }
   };
-  const rows = [['name', 'ชื่อลูกค้า', round.customerName], ['taxId', 'เลขประจำตัวผู้เสียภาษี', round.taxId], ['branch', 'สาขา', round.branch]];
+  const rows = [['name', 'ชื่อผู้ซื้อ', round.customerName], ['taxId', 'เลขผู้เสียภาษี', round.taxId], ['branch', 'สาขา', round.branch],
+    ['address', 'ที่อยู่', round.customerAddress]];
   return (
     <div className="flex flex-col gap-1 rounded-md border border-border bg-surface px-4 py-3" data-testid="invoice-buyer">
-      <h4 className="m-0 text-[0.8125rem] font-bold text-text-secondary">ออกใบกำกับในนาม (ผู้ซื้อ)</h4>
+      <h4 className="m-0 text-[0.8125rem] font-bold text-text-secondary">ออกใบกำกับภาษีในชื่อ</h4>
+      {round.invoiceCustomerSource ? (
+        <p className="m-0 text-xs text-text-muted" data-testid="invoice-buyer-source">ฝ่ายขายเลือกจาก {PICK_SOURCE_LABELS[round.invoiceCustomerSource]}</p>
+      ) : null}
       {rows.map(([key, label, value]) => (
         <div key={key} className="flex min-h-12 items-center justify-between gap-3">
           <span className="flex min-w-0 flex-col">
@@ -81,6 +85,9 @@ function BuyerCard({ round }) {
         </div>
       ))}
       {copied === 'failed' ? <p role="alert" className="m-0 text-sm text-danger">คัดลอกไม่สำเร็จ เลือกข้อความแล้วคัดลอกเอง</p> : null}
+      {differsFrom(round.customerName, dealName) ? (
+        <p className="m-0 rounded-md bg-warning-bg px-3 py-2 text-sm text-warning" data-testid="invoice-buyer-differs">ชื่อนี้ต่างจากลูกค้าของงาน ({dealName})</p>
+      ) : null}
       {round.customerFromDeal ? <p className="m-0 text-xs text-text-muted" data-testid="invoice-buyer-from-deal">ใบเสนอราคานี้ไม่ได้ระบุลูกค้า ใช้ลูกค้าของงานแทน</p> : null}
     </div>
   );
@@ -88,7 +95,7 @@ function BuyerCard({ round }) {
 
 /** `round`: a FORWARDED round the viewer may issue (viewer.canIssue). */
 /** `primary`: false when another round of the order is also waiting on this viewer; its action then sits on the card as a secondary button. */
-export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = true, pinActions = true, pinToShell = false, heading = true }) {
+export function TaxInvoiceStep({ round, ticketId, dealName = null, invoiceable = null, primary = true, pinActions = true, pinToShell = false, heading = true }) {
   const queryClient = useQueryClient();
   const pickerRef = useRef(null);
   const file = round.files.find((f) => f.kind === 'INVOICE') ?? null;
@@ -183,7 +190,7 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
   return (
     <section className="flex flex-col gap-3" data-testid="tax-invoice-step">
       {heading ? <h3 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">ใบกำกับภาษีที่ออกแล้ว</h3> : null}
-      {round.customerName ? <BuyerCard round={round} /> : null}
+      {round.customerName ? <BuyerCard round={round} dealName={dealName} /> : null}
       {file ? (
         <div className="flex min-h-14 items-center gap-3 rounded-md border border-border bg-surface px-4 py-2" data-testid="invoice-file">
           <Icon name="fileText" size={20} />

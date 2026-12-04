@@ -276,7 +276,7 @@ describe('DeliveryRoundsPanel', () => {
   });
 
   it('the invoice issuer reads no deal, attaches the PDF, checks what was read, confirms; the round then reads as invoiced', async () => {
-    const issuing = { viewer: { ...viewer(false), canIssue: true }, customerName: 'บริษัท ผู้ซื้อจริง จำกัด', taxId: '0100000000999', branch: 'สาขา 2', customerFromDeal: false, forwardedByName: 'คุณคลัง', forwardedAt: '2026-11-19T04:15:00Z' };
+    const issuing = { viewer: { ...viewer(false), canIssue: true }, customerName: 'บริษัท ผู้ซื้อจริง จำกัด', taxId: '0100000000999', branch: 'สาขา 2', customerAddress: '9 ถนนทดสอบ', invoiceCustomerSource: 'LIST', customerFromDeal: false, forwardedByName: 'คุณคลัง', forwardedAt: '2026-11-19T04:15:00Z' };
     const invoiceFile = { attachmentId: 21, fileName: 'IV2611-0042.pdf', mimeType: 'application/pdf', fileSize: 148480, kind: 'INVOICE', uploaderSide: 'ISSUER', uploadedById: 90 };
     const list = (rounds) => ({ order: ORDER, rounds, approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
     api.deliveryRequests.list
@@ -296,6 +296,10 @@ describe('DeliveryRoundsPanel', () => {
     expect(screen.getByTestId('invoice-buyer-taxId').textContent).toBe('0100000000999');
     expect(screen.getByTestId('invoice-buyer-branch').textContent).toBe('สาขา 2');
     expect(screen.getByTestId('invoice-buyer-copy-taxId')).toBeTruthy();
+    expect(screen.getByTestId('invoice-buyer-address').textContent).toBe('9 ถนนทดสอบ');
+    expect(screen.getByRole('button', { name: 'คัดลอกที่อยู่' })).toBeTruthy();
+    expect(screen.getByTestId('invoice-buyer-source').textContent).toBe('ฝ่ายขายเลือกจาก เลือกจากรายชื่อลูกค้า');
+    expect(screen.getByTestId('invoice-buyer-differs').textContent).toContain('ลูกค้า');
     expect(api.tickets.get).not.toHaveBeenCalled();
     expect(screen.getByTestId('invoice-confirm').disabled).toBe(true);
     expect(screen.getByTestId('invoice-blocked').textContent).toBe('แนบไฟล์ใบกำกับภาษีก่อน');
