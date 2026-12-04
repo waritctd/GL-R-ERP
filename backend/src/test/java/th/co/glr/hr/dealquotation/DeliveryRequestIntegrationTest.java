@@ -1551,8 +1551,13 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
 
         rounds.sendBackForwarded(rid, why, issuer);
         assertThat(pickRow(rid)).containsEntry("status", "RETURNED").containsEntry("invoice_customer_id", pick);
-        assertThat(notices(salesActor.id(), "DELIVERY_REQUEST_RETURNED")).singleElement()
+        // the issuer's own bell type, so its title does not say the warehouse sent it back
+        assertThat(notices(salesActor.id(), "DELIVERY_REQUEST_RETURNED")).isEmpty();
+        assertThat(notices(salesActor.id(), "DELIVERY_REQUEST_RETURNED_BY_ISSUER")).singleElement()
             .satisfies(m -> assertThat(m).contains("ฝ่ายบัญชีส่งกลับ: ลูกค้าแจ้งเปลี่ยนชื่อ"));
+        assertThat(jdbc.queryForList("SELECT title FROM hr.notification WHERE employee_id = :e AND type = :t",
+            Map.of("e", salesActor.id(), "t", "DELIVERY_REQUEST_RETURNED_BY_ISSUER"), String.class))
+            .containsExactly("ฝ่ายบัญชีส่งกลับ แก้ไขแล้วส่งอีกครั้ง");
         assertThat(rounds.list(ticketId, salesActor).rounds()).singleElement().satisfies(r -> {
             assertThat(r.returnReasonText()).isEqualTo("ลูกค้าแจ้งเปลี่ยนชื่อ");
             assertThat(r.viewer().canEdit()).isTrue();
@@ -1624,6 +1629,57 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             .buyerMismatch()).isNull();
         assertThat(rounds.attachTaxInvoice(rid, buyerPdf("บริษัท รายอื่น จำกัด", ""), issuer).buyerMismatch())
             .isEqualTo(new DeliveryRequestDtos.BuyerMismatch("บริษัท รายอื่น จำกัด", null, shown.customerName(), shown.taxId()));
+    }
+
+    /** AC-3 on the server, wrong way round first: a round writer who may not create quotations (the CEO) picks only one
+     * of the round's own choices, with that choice's source; a customer from the list is refused and nothing changes. */
+    @Test
+    void invoiceName_aWriterWhoMayNotCreateQuotationsPicksOnlyFromTheChoices() {
+        long ticketId = confirmedDeal();
+        long deal = dealCustomerId(ticketId);
+        long stranger = customerNamed("บริษัท นอกรายการ จำกัด", "0100000000777");
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal ceo = actor(createEmployee(employees, "ผู้บริหาร เลือกชื่อ", "ceo-0014@glr.co.th", "MD", "ผู้บริหาร", null), "ceo");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+
+        refusal(() -> rounds.update(rid, invoicePick(stranger, "LIST"), ceo), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.update(rid, invoicePick(stranger, "DEAL"), ceo), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.update(rid, invoicePick(deal, "LIST"), ceo), HttpStatus.FORBIDDEN);
+        assertThat(pickRow(rid).get("invoice_customer_id")).isNull();
+
+        assertThat(rounds.update(rid, invoicePick(deal, "DEAL"), ceo).invoiceCustomerId()).isEqualTo(deal);
+        // a quotation creator still picks anyone from the list
+        assertThat(rounds.update(rid, invoicePick(stranger, "LIST"), salesActor).invoiceCustomerId()).isEqualTo(stranger);
+    }
+
+    /** AC-8 then AC-9: after a void and a send back, the PDF attached before the send back cannot be confirmed under the
+     * new pick; the issuer must attach the corrected invoice, which is checked again. */
+    @Test
+    void invoiceName_afterASendBackTheOldPdfMustBeReplacedBeforeConfirm() throws Exception {
+        long ticketId = confirmedDeal();
+        UserPrincipal issuer = issuer("issuer-0014-resend@glr.co.th");
+        long wrong = customerNamed("บริษัท ชื่อเดิมที่ผิด จำกัด", "0100000000888");
+        long right = customerNamed("บริษัท ชื่อที่ถูก จำกัด", "0100000000999");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.update(rid, invoicePick(wrong, "LIST"), salesActor);
+        rounds.send(rid, null, salesActor);
+        rounds.forward(rid, warehouse);
+        invoice(rid, "IV0014-0010", "100.00", issuer);
+        rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("ชื่อผิด"), issuer);
+        rounds.sendBackForwarded(rid, new DeliveryRequestDtos.IssuerReturnRequest("ลูกค้าแจ้งชื่อใหม่"), issuer);
+        rounds.update(rid, invoicePick(right, "LIST"), salesActor);
+        rounds.send(rid, null, salesActor);
+        rounds.forward(rid, warehouse);
+
+        var confirm = new DeliveryRequestDtos.ConfirmInvoiceRequest("IV0014-0011", TODAY, new BigDecimal("100.00"));
+        assertThat(refusal(() -> rounds.confirmInvoice(rid, confirm, issuer), HttpStatus.CONFLICT).getMessage())
+            .isEqualTo("แนบไฟล์ใบกำกับภาษีก่อนยืนยัน");
+        assertThat(frozen(rid).values()).containsOnlyNulls();
+
+        assertThat(rounds.attachTaxInvoice(rid, buyerPdf("บริษัท ชื่อที่ถูก จำกัด", "0100000000999"), issuer).buyerMismatch()).isNull();
+        assertThat(rounds.confirmInvoice(rid, confirm, issuer).status()).isEqualTo("INVOICED");
+        assertThat(frozen(rid)).containsEntry("invoice_customer_name", "บริษัท ชื่อที่ถูก จำกัด");
     }
 
     private Map<String, Object> frozen(long rid) {

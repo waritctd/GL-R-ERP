@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import th.co.glr.hr.attachment.AttachmentRepository;
 import th.co.glr.hr.attachment.FileStorageService;
+import th.co.glr.hr.auth.DealEntryAccess;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.auth.WarehouseStaff;
@@ -317,7 +318,7 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ต้องการให้ส่งต้องไม่เป็นวันย้อนหลัง");
         }
         rounds.updateDraft(rid, quotationId, note, validUnticked(round.ticketId(), request.untickedDocs()));
-        saveInvoicePick(round, quotationId, request);
+        saveInvoicePick(round, s, quotationId, request, actor);
         if (!java.util.Objects.equals(quotationId, round.quotationId())) {
             rounds.setDraftPicks(rid, null); // quotation line ids belong to the old choice
         }
@@ -335,7 +336,8 @@ public class DeliveryRequestService {
 
     /** A pick that came from the old quotation's own names does not survive a change to another quotation; then whatever
      * the request says about the pick applies (spec 0014). */
-    private void saveInvoicePick(DeliveryRequestRepository.Row round, Long quotationId, UpdateRequest request) {
+    private void saveInvoicePick(DeliveryRequestRepository.Row round, TicketSummaryDto s, Long quotationId,
+                                 UpdateRequest request, UserPrincipal actor) {
         if (round.quotationId() != null && !round.quotationId().equals(quotationId)
                 && ("QUOTATION".equals(round.invoiceCustomerSource()) || "DEPOSIT_NOTICE".equals(round.invoiceCustomerSource()))) {
             rounds.setInvoiceCustomer(round.id(), null, null);
@@ -354,6 +356,14 @@ public class DeliveryRequestService {
         }
         if (customerId == null || depositNotices.listedBuyer(customerId).isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบลูกค้าที่เลือก");
+        }
+        // AC-3 on the server: only a quotation creator searches the customer list. Any other round writer (the CEO, a
+        // delivery grant holder) picks one of the round's own choices, with that choice's source.
+        if (!DealEntryAccess.canEnterDeal(actor, employees)) {
+            var choices = invoiceNameChoices(rounds.findById(round.id()).orElseThrow(), s);
+            if (choices.stream().noneMatch(c -> c.customerId() == customerId && c.source().equals(source))) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "เลือกได้เฉพาะชื่อในรายการที่ระบบเสนอ");
+            }
         }
         rounds.setInvoiceCustomer(round.id(), customerId, source);
     }
@@ -608,6 +618,9 @@ public class DeliveryRequestService {
         return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE);
     }
 
+    /** The bell for the issuer's send back: its own type, so its title does not say the warehouse returned it. */
+    public static final String ISSUER_RETURNED_NOTICE = "DELIVERY_REQUEST_RETURNED_BY_ISSUER";
+
     /** The invoice issuer returns a forwarded round to sales, e.g. a wrong tax invoice name found after a void (spec
      * 0014): sales stays the only writer of the pick. Nothing is cleared. */
     @Transactional
@@ -627,7 +640,7 @@ public class DeliveryRequestService {
             "ฝ่ายบัญชีส่งกลับฝ่ายขาย รอบส่งที่ " + round.roundNo() + " · " + reason);
         Long requester = round.requestedById() != null ? round.requestedById() : Long.valueOf(s.createdById());
         if (requester != actor.id()) {
-            notifications.notifyEmployeeAtLink(requester, TicketEventKind.DELIVERY_REQUEST_RETURNED,
+            notifications.notifyEmployeeAtLink(requester, ISSUER_RETURNED_NOTICE,
                 displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · ฝ่ายบัญชีส่งกลับ: " + reason,
                 "/tickets/" + s.id() + "?tab=ship");
         }
@@ -792,7 +805,8 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดรวมใบกำกับต้องมากกว่า 0 และไม่เกิน 2 ตำแหน่งทศนิยม");
         }
         total = total.setScale(2, java.math.RoundingMode.UNNECESSARY);
-        Long fileId = rounds.invoiceFileId(rid)
+        // Only a file attached since the round's latest forward: one attached before a send back carries the old pick.
+        Long fileId = rounds.invoiceFileIdSinceForward(rid)
             .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "แนบไฟล์ใบกำกับภาษีก่อนยืนยัน"));
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
             throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้เปิดอยู่ จึงบันทึกรับเงินจากใบกำกับไม่ได้");

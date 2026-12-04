@@ -364,6 +364,18 @@ public class DeliveryRequestRepository {
             """, Map.of("id", rid), (rs, n) -> rs.getLong(1)).stream().findFirst();
     }
 
+    /** As {@link #invoiceFileId}, but only a file attached since the round was last forwarded (spec 0014 review): after a
+     * send back and a new forward, the file of the voided invoice no longer counts. */
+    public Optional<Long> invoiceFileIdSinceForward(long rid) {
+        return jdbc.query("""
+            SELECT a.attachment_id FROM sales.attachment a
+              JOIN sales.delivery_request r ON r.delivery_request_id = a.delivery_request_id
+             WHERE a.delivery_request_id = :id AND a.attach_type = 'INVOICE'
+               AND (r.forwarded_at IS NULL OR a.uploaded_at >= r.forwarded_at)
+             ORDER BY a.attachment_id DESC LIMIT 1
+            """, Map.of("id", rid), (rs, n) -> rs.getLong(1)).stream().findFirst();
+    }
+
     /** Points an INVOICED round at its new invoice file and drops the other INVOICE rows (their bytes are kept). */
     public void useInvoiceFile(long rid, long attachmentId) {
         var p = Map.of("id", rid, "att", attachmentId);

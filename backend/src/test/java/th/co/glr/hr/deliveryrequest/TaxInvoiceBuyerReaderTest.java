@@ -61,11 +61,11 @@ public class TaxInvoiceBuyerReaderTest {
     @Test
     void labelsAndNameWithoutToneMarksAreStillReadAndMatch() throws IOException {
         // ลูกค้า, ผู้, ใหญ่ and the name lose their marks, as an Express text layer does
-        Buyer buyer = read("ลูกคา C0005", "บริษัท รุงเรืองกอสราง จำกัด", "เลขประจำตัวผูเสียภาษี 0105500000002 สำนักงานใหญ");
+        Buyer buyer = read("ลูกคา C0005", "บริษัท ทดสอบกอสราง จำกัด", "เลขประจำตัวผูเสียภาษี 0105500000002 สำนักงานใหญ");
 
         assertThat(buyer.taxId()).isEqualTo("0105500000002");
         assertThat(buyer.branch()).isEqualTo("สำนักงานใหญ่");
-        assertThat(buyer.matches("บริษัท รุ่งเรืองก่อสร้าง จำกัด", null)).isTrue();
+        assertThat(buyer.matches("บริษัท ทดสอบก่อสร้าง จำกัด", null)).isTrue();
     }
 
     @Test

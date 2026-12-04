@@ -18865,7 +18865,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       pushEvent(ticket, user, 'DELIVERY_REQUEST_RETURNED', null, null, `ฝ่ายบัญชีส่งกลับฝ่ายขาย รอบส่งที่ ${round.roundNo} · ${reason}`);
       const requester = round.requestedById ?? ticket.createdById;
       if (requester != null && requester !== user.id) {
-        addNotification(requester, ticket.id, ticket.code, 'DELIVERY_REQUEST_RETURNED',
+        addNotification(requester, ticket.id, ticket.code, 'DELIVERY_REQUEST_RETURNED_BY_ISSUER',
           `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ฝ่ายบัญชีส่งกลับ: ${reason}`, `/tickets/${ticket.id}?tab=ship`);
       }
       return delay({ round: mockRoundDto(round, ticket, user) });
