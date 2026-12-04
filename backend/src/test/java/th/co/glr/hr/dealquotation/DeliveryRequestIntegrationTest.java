@@ -264,6 +264,10 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> assertThat(q.roundId()).isEqualTo(rid));
         refusal(() -> rounds.invoiceQueue(warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.invoiceQueue(salesActor), HttpStatus.FORBIDDEN);
+        // Account reads the queue without the grant (the ใบกำกับภาษี page), but still cannot act.
+        UserPrincipal accountViewer = actor(warehouse.id(), "account");
+        assertThat(rounds.invoiceQueue(accountViewer)).singleElement().satisfies(q -> assertThat(q.roundId()).isEqualTo(rid));
+        refusal(() -> rounds.confirmInvoice(rid, null, accountViewer), HttpStatus.FORBIDDEN);
         assertThat(jdbc.queryForObject("SELECT link FROM hr.notification WHERE employee_id = :e AND type = 'DELIVERY_REQUEST_FORWARDED'",
             Map.of("e", issuerId), String.class)).isEqualTo("/tickets/" + ticketId + "?view=issue");
 

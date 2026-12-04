@@ -30,7 +30,8 @@ const NotificationsPage = lazy(() => import('./features/notifications/Notificati
 const PhoneMenuPage = lazy(() => import('./components/layout/PhoneMenuPage.jsx').then(toDefault('PhoneMenuPage')));
 const WarehouseHome = lazy(() => import('./features/warehouse/WarehouseHome.jsx').then(toDefault('WarehouseHome')));
 const EmployeeDashboard = lazy(() => import('./features/dashboard/EmployeeDashboard.jsx').then(toDefault('EmployeeDashboard')));
-const InvoiceQueue = lazy(() => import('./features/tickets/delivery/InvoiceQueue.jsx').then(toDefault('InvoiceQueue')));
+const InvoiceQueueLink = lazy(() => import('./features/tickets/delivery/InvoiceQueue.jsx').then(toDefault('InvoiceQueueLink')));
+const TaxInvoicesPage = lazy(() => import('./features/tickets/delivery/TaxInvoicesPage.jsx').then(toDefault('TaxInvoicesPage')));
 const IrDraftPage = lazy(() => import('./features/tickets/IrDraftPage.jsx').then(toDefault('IrDraftPage')));
 const SalesOverview = lazy(() => import('./features/dashboard/SalesOverview.jsx').then(toDefault('SalesOverview')));
 // CEO's exec-cockpit landing (docs/role-scoped-views.md).
@@ -312,10 +313,9 @@ export function App() {
               // EmployeeDashboard — this generalizes into a role -> Overview map as more roles ship their own (see
               // docs/role-scoped-views.md).
               <>
-              {/* IV1/IV3: the invoice issuer's queue on every home (DeliveryRequestService#requireIssuer: any role but
-                  import with the grant). The sales home mounts its own. */}
-              {user.canIssueTaxInvoice && user.role !== 'import' && SALES_ENABLED && !(user.role === 'sales' && !user.canPlanDeliveries) ? (
-                <div className="mb-[18px] mobile:mb-4"><InvoiceQueue /></div>
+              {/* The invoice issuer's one line to their queue at /tax-invoices. */}
+              {user.canIssueTaxInvoice && user.role !== 'import' && SALES_ENABLED ? (
+                <div className="mb-[18px] mobile:mb-4"><InvoiceQueueLink /></div>
               ) : null}
               {user.canPlanDeliveries && SALES_ENABLED ? (
                 <WarehouseHome />
@@ -427,6 +427,7 @@ export function App() {
             {/* Admin-only. permissions.js guards it on user.admin and exempts it narrowly from the self-service lockdown;
              * the server re-checks hr.employee.is_admin per call. */}
             <Route path="/activity-log" element={<ActivityLogPage />} />
+            <Route path="/tax-invoices" element={<TaxInvoicesPage user={user} />} />
             {/* มีอะไรใหม่: every employee (SELF_SERVICE_PATHS). The bell row and the release email link to /whats-new/:id. */}
             <Route path="/whats-new" element={<WhatsNewPage user={user} showToast={showToast} />} />
             <Route path="/whats-new/:releaseId" element={<WhatsNewPage user={user} showToast={showToast} />} />

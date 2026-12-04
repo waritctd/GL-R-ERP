@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { SALES_ENABLED } from '../../app/features.js';
-import { canAccessPath, hasPermission, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
+import { canAccessPath, canViewTaxInvoices, hasPermission, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
 import { PRODUCT_NAME } from '../../app/product.js';
 import { cn } from '../../utils/cn.js';
 import { headerRoleLabel } from '../../utils/format.js';
@@ -12,6 +12,7 @@ import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { ErrorBoundary } from '../common/ErrorBoundary.jsx';
 import { RouteFallback } from '../common/RouteFallback.jsx';
 import { Icon } from '../common/Icon.jsx';
+import { useInvoiceQueue } from '../../features/tickets/delivery/InvoiceQueue.jsx';
 import { NotificationBell, notificationsQueryOptions } from '../common/NotificationBell.jsx';
 import { WhatsNewBubble } from '../../features/whatsNew/WhatsNewBubble.jsx';
 import { DesktopTopBar } from './DesktopTopBar.jsx';
@@ -74,6 +75,8 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     retry: false,
   });
   const expressUploadEnabled = expressQuery.data?.uploadEnabled === true;
+  const showTaxInvoices = canViewTaxInvoices(user) && SALES_ENABLED;
+  const invoiceWaiting = useInvoiceQueue(showTaxInvoices).data?.length;
   const [isLauncherOpen, setIsLauncherOpen] = useState(false);
   const [activeTopbarPopover, setActiveTopbarPopover] = useState(null);
   const [isContentScrolled, setIsContentScrolled] = useState(false);
@@ -204,6 +207,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     // canIssueBillingNote grant: see permissions.js's isBillingNoteReleaseUser for why.
     { id: 'paymentSlips', path: '/payment-slips', label: 'สลิปรับเงิน', helper: 'Payment slips', icon: 'upload', group: 'sales', show: ['sales', 'sales_manager'].includes(user.role) && SALES_ENABLED },
     { id: 'finance', path: '/finance', label: 'งานการเงิน', helper: 'Finance worklist', icon: 'badgeDollar', group: 'finance', show: (hasPermission(user.role, 'canConfirmPayments') || reader) && SALES_ENABLED },
+    { id: 'taxInvoices', path: '/tax-invoices', label: 'ใบกำกับภาษี', helper: 'Tax invoice queue', icon: 'fileText', group: user.role === 'account' ? 'finance' : 'sales', lockExempt: true, show: showTaxInvoices, badge: invoiceWaiting },
     // The Express receipts upload: the same audience as /finance (account, ceo = ReceiptImportService.UPLOAD_ROLES).
     // The Express receipts page: ACCOUNT only (review H2/H3), and only once the owner has switched the upload on
     // (app.receipts.express-upload.enabled, review H4) — read from GET /api/sales/receipt-imports/latest.

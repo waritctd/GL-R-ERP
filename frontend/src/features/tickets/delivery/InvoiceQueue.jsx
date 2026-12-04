@@ -63,21 +63,39 @@ function IssuedInvoices() {
 
 const TABS = [{ id: 'queue', label: 'รอออกใบกำกับ' }, { id: 'issued', label: 'ออกแล้ว' }];
 
-/** The invoice issuer's panel on งานวันนี้ (shown only to grant holders): the rounds waiting for an invoice, always, even
- * when there are none, and a second tab with the invoices already issued. */
-export function InvoiceQueue() {
-  const [tab, setTab] = useState('queue');
-  const phone = useIsMobile();
-  const query = useQuery({
+/** The waiting rounds, shared by the page, the menu badge and the home link. */
+export function useInvoiceQueue(enabled = true) {
+  return useQuery({
     queryKey: queryKeys.invoiceQueue(),
     queryFn: () => api.deliveryRequests.awaitingInvoice().then((r) => r.items ?? []),
     refetchOnMount: 'always',
+    enabled,
   });
+}
+
+/** The home page's one line to the queue's own page. */
+export function InvoiceQueueLink() {
+  const query = useInvoiceQueue();
+  return (
+    <Link to="/tax-invoices" data-testid="invoice-queue-link" className="flex min-h-11 items-center justify-between gap-3 rounded-md border border-border bg-surface px-4 py-2 text-sm font-bold text-text no-underline">
+      <span>{query.data ? `ใบกำกับภาษีที่รอดำเนินการ ${query.data.length} รายการ` : 'ใบกำกับภาษีที่รอดำเนินการ'}</span>
+      <Icon name="chevronRight" size={18} />
+    </Link>
+  );
+}
+
+/** The ใบกำกับภาษี page's panel: the rounds waiting for an invoice, always, even when there are none, and for grant holders a
+ * second tab with the invoices already issued. `readOnly` is account without the grant: it follows the queue only. */
+export function InvoiceQueue({ readOnly = false }) {
+  const [tab, setTab] = useState('queue');
+  const phone = useIsMobile();
+  const query = useInvoiceQueue();
   // IV1 / IV3: the soonest wanted delivery first, the ones with no date last.
   const items = [...(query.data ?? [])].sort((a, b) => (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999'));
-  const title = query.isError ? 'รอคุณออกใบกำกับ' : `รอคุณออกใบกำกับ (${items.length})`;
+  const heading = readOnly ? 'รอออกใบกำกับ' : 'รอคุณออกใบกำกับ';
+  const title = query.isError ? heading : `${heading} (${items.length})`;
   const hint = 'คลังตรวจเอกสารแล้ว · เรียงตามวันที่ต้องการให้ส่ง';
-  const tabs = <Tabs items={TABS} value={tab} onChange={setTab} ariaLabel="ใบกำกับภาษี" idPrefix="issuer" onSurface tabClassName="min-h-11" />;
+  const tabs = readOnly ? null : <Tabs items={TABS} value={tab} onChange={setTab} ariaLabel="ใบกำกับภาษี" idPrefix="issuer" onSurface tabClassName="min-h-11" />;
   const rows = (
     <ul className="m-0 grid list-none divide-y divide-border p-0" data-testid="invoice-queue">
       {items.map((item) => {
@@ -94,13 +112,13 @@ export function InvoiceQueue() {
             {Number(item.laterQty || 0) > 0 ? <small className="block text-sm font-bold text-warning">ส่งบางส่วน · เหลือรอบหลัง {Number(item.laterQty).toLocaleString('en-US')}</small> : null}
           </span>
         );
-        const to = `/tickets/${item.ticketId}?view=issue`;
+        const to = readOnly ? `/finance/deals/${item.ticketId}` : `/tickets/${item.ticketId}?view=issue`;
         return (
           <li key={item.roundId}>
             {phone ? (
               <Link to={to} className="flex min-h-[56px] items-center gap-3 py-2.5 text-text no-underline">{text}<Icon name="chevronRight" size={18} /></Link>
             ) : (
-              <div className="flex min-h-[56px] items-center gap-3 py-2.5">{text}<Link to={to} className={`${buttonVariants({ variant: 'primary' })} no-underline`}>แนบใบกำกับ</Link></div>
+              <div className="flex min-h-[56px] items-center gap-3 py-2.5">{text}<Link to={to} className={`${buttonVariants({ variant: readOnly ? 'secondary' : 'primary' })} no-underline`}>{readOnly ? 'เปิดงาน' : 'แนบใบกำกับ'}</Link></div>
             )}
           </li>
         );
@@ -115,7 +133,7 @@ export function InvoiceQueue() {
       <PhoneSection title={title} meta="เรียงตามวันที่ต้องการให้ส่ง">
         <PhoneCard className="px-4 pt-1 pb-2">
           {tabs}
-          <TabPanel id={tab} idPrefix="issuer" active>{body}</TabPanel>
+          {readOnly ? body : <TabPanel id={tab} idPrefix="issuer" active>{body}</TabPanel>}
         </PhoneCard>
       </PhoneSection>
     );
@@ -123,7 +141,7 @@ export function InvoiceQueue() {
   return (
     <Panel title={title} actions={<span className="text-xs text-text-muted">{hint}</span>}>
       {tabs}
-      <TabPanel id={tab} idPrefix="issuer" active>{body}</TabPanel>
+      {readOnly ? body : <TabPanel id={tab} idPrefix="issuer" active>{body}</TabPanel>}
     </Panel>
   );
 }
