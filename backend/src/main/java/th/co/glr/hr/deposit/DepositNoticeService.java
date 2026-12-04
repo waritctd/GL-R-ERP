@@ -1063,7 +1063,11 @@ public class DepositNoticeService {
         }
 
         boolean bypass = DepositPolicy.bypassesDepositNotice(s.depositPolicy());
-        if (!bypass) {
+        // Feedback #112: money recorded with no deposit notice. No notice can be issued any more, so deduct what came in.
+        boolean paidWithoutNotice = !bypass && notices.stream().noneMatch(n -> "ISSUED".equals(n.status()))
+            && (PaymentTrack.DEPOSIT_PAID.equals(s.paymentStatus())
+                || PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus()));
+        if (!bypass && !paidWithoutNotice) {
             CustomerQuotationDto latestAccepted = pickAcceptedQuotation(quotationCandidates);
             if (latestAccepted != null) {
                 return blocked("ยังไม่ได้ออกใบแจ้งยอดมัดจำจากใบเสนอราคา " + latestAccepted.number());
@@ -1071,10 +1075,10 @@ public class DepositNoticeService {
         }
         // No deposit to wait for and no legacy quotation: a deal quoted on the NEW engine bills the answered
         // quotation in full. A deal WITH a deposit takes the legacy path below (the issued notice's items).
-        if (bypass) {
+        if (bypass || paidWithoutNotice) {
             DepositNoticeRepository.AnsweredQuotation answered = docs.findAnsweredQuotation(ticketId).orElse(null);
             if (answered != null && answered.newEngine()) {
-                return resolveFromNewEngineQuotation(answered, receivedBeforeInvoice(ticketId, answered));
+                return resolveFromNewEngineQuotation(answered, receivedBeforeInvoice(ticketId, answered, paidWithoutNotice));
             }
         }
         return resolveLegacy(ticketId, ticket, notices);
@@ -1108,10 +1112,11 @@ public class DepositNoticeService {
     /**
      * What a pre-portal deal's remaining invoice deducts: the money received so far (the deposit entered at the start,
      * PRE_PORTAL, and any other receipt), taken back to its pre-VAT part at the invoice's own VAT rate, never above the
-     * quotation. Any other deal bills the whole quotation (no deposit was taken), so zero.
+     * quotation. A deal paid with no deposit notice (#112) deducts the same way. Any other bills the whole quotation.
      */
-    private BigDecimal receivedBeforeInvoice(long ticketId, DepositNoticeRepository.AnsweredQuotation answered) {
-        if (!tickets.isPrePortal(ticketId) || answered.totalAmount() == null) {
+    private BigDecimal receivedBeforeInvoice(long ticketId, DepositNoticeRepository.AnsweredQuotation answered,
+                                             boolean paidWithoutNotice) {
+        if (!(paidWithoutNotice || tickets.isPrePortal(ticketId)) || answered.totalAmount() == null) {
             return BigDecimal.ZERO;
         }
         BigDecimal vat = BigDecimal.ONE.add(th.co.glr.hr.dealquotation.WastageCalculator.vatRateFor(answered.documentLanguage()));

@@ -2307,7 +2307,9 @@ public class TicketRepository {
     private static String issuedDocumentsPayable(String ticketIdRef) {
         return "(SELECT COALESCE(CASE WHEN ri.deposit_deduction IS NULL OR ri.deposit_deduction = dn.deposit_amount"
             + " THEN dn.total_payable"
-            + " ELSE ROUND(ri.deposit_deduction * 1.07, 2) END, 0)"
+            // No notice to read the VAT from: an EN invoice (net billed, no VAT) takes none on its deduction either.
+            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN ri.vat_amount = 0 AND ri.net_amount > 0 THEN 1 ELSE 1.07 END, 2)"
+            + " END, 0)"
             + " + ri.grand_total FROM sales.remaining_invoice ri"
             + " LEFT JOIN sales.deposit_notice dn ON dn.deposit_notice_id = ri.deposit_notice_id"
             + " WHERE ri.ticket_id = " + ticketIdRef + " AND ri.status = 'ISSUED' AND ri.grand_total IS NOT NULL"

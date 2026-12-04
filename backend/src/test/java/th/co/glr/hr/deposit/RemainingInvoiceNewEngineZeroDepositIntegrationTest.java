@@ -129,6 +129,31 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
     }
 
+    // Feedback #112: the customer transferred straight after the quotation and account recorded it with no deposit
+    // notice. A notice can no longer be issued then, so the remaining invoice deducts the money received instead.
+    @Test
+    void aDealWithADeposit_paidWithoutANotice_invoicesTheRest() {
+        for (String language : List.of("TH", "EN")) {
+            long ticket = deal("REQUIRED");
+            long q = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.00");
+            jdbc.update("UPDATE sales.quotation SET document_language = :l WHERE quotation_id = :q",
+                Map.of("l", language, "q", q));
+            line(q, 1, "กระเบื้อง A", "10", "100.00");
+            BigDecimal payable = tickets.payableAmount(ticket);
+            jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+            jdbc.update("""
+                INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by)
+                VALUES (:t, 'DEPOSIT', 321.00, :by)""", Map.of("t", ticket, "by", employeeId));
+
+            var draft = remainingInvoices.createDraft(ticket, null, owner);
+
+            assertThat(draft.depositDeduction()).isEqualByComparingTo("TH".equals(language) ? "300.00" : "321.00");
+            assertThat(draft.grandTotal()).isEqualByComparingTo(payable.subtract(new BigDecimal("321.00")));
+            remainingInvoices.issue(draft.id(), owner);
+            assertThat(tickets.payableAmount(ticket)).as("issuing changes nothing owed").isEqualByComparingTo(payable);
+        }
+    }
+
     private static DepositNoticeDraftRequest createBody(List<DepositNoticeItemRequest> items) {
         return new DepositNoticeDraftRequest(null, null, null, null, null, null, null, items);
     }
