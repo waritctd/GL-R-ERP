@@ -198,7 +198,7 @@ export function IssuedInvoices({ phone }) {
   const search = (
     <label className={cn('flex items-center gap-2 rounded-md border border-solid border-border-input bg-surface px-3 focus-within:shadow-[var(--shadow-focus-ring)]', phone ? 'min-h-12 w-full text-base' : 'min-h-10 w-[360px] max-w-full')}>
       <Icon name="search" size={18} className="text-text-muted" />
-      <input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="ค้นหาใบกำกับ" placeholder="ค้นหาเลขที่ใบกำกับ ผู้ซื้อ หรือรหัสงาน" className="min-w-0 flex-1 border-0 bg-transparent text-md outline-none" />
+      <input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="ค้นหาใบกำกับ" placeholder="ค้นหาเลขที่ใบกำกับ ผู้ซื้อ หรือเลขที่งาน" className="min-w-0 flex-1 border-0 bg-transparent text-md outline-none" />
     </label>
   );
   const menu = (item) => (
