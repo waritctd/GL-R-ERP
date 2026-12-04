@@ -451,7 +451,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
               aria-controls={isLauncherOpen ? launcherId : undefined}
               aria-expanded={isLauncherOpen}
             >
-              <img data-testid="brand-mark" src="/glr-mark.png" alt="" className="h-6 w-auto flex-none" />
+              <img data-testid="brand-mark" src="/glr-mark.png" alt="" width="237" height="127" className="h-6 w-auto flex-none" />
               เมนู
               <Icon name="chevronDown" size={16} />
             </button>
