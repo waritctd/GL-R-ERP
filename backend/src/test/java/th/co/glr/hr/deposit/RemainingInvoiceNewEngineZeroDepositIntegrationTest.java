@@ -168,6 +168,21 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         }
     }
 
+    @Test
+    void aDraftStaysIssuableAfterTheFinalPayment() {
+        long ticket = deal("REQUIRED");
+        long q = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.00");
+        line(q, 1, "กระเบื้อง A", "10", "100.00");
+        String receipt = "INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, :k, :a, :by)";
+        jdbc.update(receipt, Map.of("t", ticket, "k", "DEPOSIT", "a", new BigDecimal("321.00"), "by", employeeId));
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+        var draft = remainingInvoices.createDraft(ticket, null, owner);
+        jdbc.update(receipt, Map.of("t", ticket, "k", "BALANCE", "a", new BigDecimal("749.00"), "by", employeeId));
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'FULLY_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+
+        assertThat(remainingInvoices.issue(draft.id(), owner).grandTotal()).isEqualByComparingTo("749.00");
+    }
+
     // A Thai balance of 0.01 rounds to no VAT; the deduction still carries 7%.
     @Test
     void aTinyThaiBalance_keepsVatOnTheDeduction() {

@@ -2276,14 +2276,19 @@ public class TicketRepository {
 
     /**
      * {@link #sumPaid} without money that pays an invoice, so it is never deducted as deposit too: round tax invoice
-     * receipts, and anything recorded after the deal's first remaining invoice (plain or round) was issued.
+     * receipts, and anything recorded after the deal's first remaining invoice (plain or round) was issued. A fully paid
+     * deal whose invoice is still a draft counts up to that draft, so the final payment is not deducted.
      * Reversals always count, so a correction can only raise what is left to bill.
      */
     public BigDecimal sumPaidOutsideRoundInvoices(long ticketId) {
         return jdbc.queryForObject(paidAmountSelect(":ticketId") + """
              AND source <> 'TAX_INVOICE'
-             AND (kind = 'ADJUSTMENT' OR created_at < COALESCE((SELECT MIN(ri.issued_at) FROM sales.remaining_invoice ri
-                  WHERE ri.ticket_id = :ticketId), 'infinity'))
+             AND (kind = 'ADJUSTMENT' OR created_at < COALESCE(
+                  (SELECT MIN(ri.issued_at) FROM sales.remaining_invoice ri WHERE ri.ticket_id = :ticketId),
+                  (SELECT MIN(ri.created_at) FROM sales.remaining_invoice ri
+                     JOIN sales.ticket t ON t.ticket_id = ri.ticket_id AND t.payment_status = 'FULLY_PAID'
+                    WHERE ri.ticket_id = :ticketId),
+                  'infinity'))
             """, Map.of("ticketId", ticketId), BigDecimal.class);
     }
 
