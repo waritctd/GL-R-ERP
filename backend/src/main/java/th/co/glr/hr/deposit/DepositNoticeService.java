@@ -1773,6 +1773,14 @@ public class DepositNoticeService {
         return new QuotationBuyer(h.customerNameOr(s.customerName()), h.taxId(), h.branch(), h.customerName() == null, h.address());
     }
 
+    /** The customer-list id of {@link #quotationBuyer}'s buyer, picked in the same order. */
+    public Long quotationBuyerCustomerId(TicketSummaryDto s, String quotationNumber) {
+        if (quotationNumber == null) return s.customerId();
+        return docs.findChosenAddressee(s.id(), quotationNumber)
+            .or(() -> docs.findQuotationPartyCustomerId(s.id(), quotationNumber))
+            .orElse(s.customerId());
+    }
+
     /** A customer-list row as a delivery round prints it (spec 0014): the address WITHOUT the branch, the branch only for a
      * company's tax id ({@link th.co.glr.hr.customer.CustomerPrintRule}). */
     public record ListedBuyer(long customerId, String name, String taxId, String branch, String address) {}

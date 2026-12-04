@@ -29,13 +29,20 @@ public record FinanceDealDto(
     /** The money actions THIS caller can take on this deal right now (same gates as the ticket actions). */
     List<Action> availableActions,
     /** The deal's non-VOID SALE commission INVOICE record (no commission amounts); null when none. */
-    CommissionInvoice commissionInvoice
+    CommissionInvoice commissionInvoice,
+    /** The name on each of the job's documents (spec 0014): the payable quotation, the ISSUED deposit notices and
+     * remaining invoices, and each delivery round past DRAFT. */
+    List<DocumentName> documentNames
 ) {
     /** VAT basis of every amount, stated once so a UI never has to guess: INCLUDING_VAT:
      * money.amountPayable/amountOutstanding, deposit-notice totalPayable, remaining-invoice grandTotal, billing-note
      * amountForThisDeal; EXCLUDING_VAT: the quotation's totalAmount and every items[].unitPrice/lineTotal. */
     public static final String EXCLUDING_VAT = "EXCLUDING_VAT";
     public static final String INCLUDING_VAT = "INCLUDING_VAT";
+
+    /** {@code kind}: QUOTATION, DEPOSIT_NOTICE, REMAINING_INVOICE or DELIVERY_ROUND (the tax invoice name).
+     * {@code label}: the document number, or "รอบส่งที่ N" for a round with no tax invoice yet. */
+    public record DocumentName(String kind, String label, String name, boolean differsFromDeal) {}
 
     public record Comment(long id, String authorName, java.time.Instant createdAt, String message) {}
 
