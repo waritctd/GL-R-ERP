@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import th.co.glr.hr.attachment.AttachmentRepository;
 import th.co.glr.hr.attachment.FileStorageService;
+import th.co.glr.hr.auth.DealEntryAccess;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.auth.WarehouseStaff;
@@ -18,6 +19,7 @@ import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ApprovedQuotationDto;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ConfirmInvoiceRequest;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.InvoiceDto;
+import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.InvoiceNameChoice;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.InvoiceRead;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.LineDto;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.OrderRef;
@@ -197,7 +199,8 @@ public class DeliveryRequestService {
             d.quotationNumber(), d.note(), d.returnReasonCodes(), d.returnReasonText(), d.requestedByName(), d.sentAt(),
             d.forwardedByName(), d.forwardedAt(), priceFree(d.invoice()), d.lines(), List.of(), d.untickedDocs(), d.viewer(),
             d.customerName(), d.taxId(), d.branch(), d.customerFromDeal(), d.trip(), d.requestedDate(), d.customerPickup(), d.collected(),
-            d.invoiceIssuance(), d.laterQty(), null)).toList();
+            d.invoiceIssuance(), d.laterQty(), null, d.invoiceCustomerId(), d.invoiceCustomerSource(), d.customerAddress(),
+            d.invoiceNameChoices())).toList();
         return new RoundsResponse(r.order(), dtos, r.approvedQuotations(), r.canStart(), r.startBlockedReason(), null);
     }
 
@@ -315,6 +318,7 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ต้องการให้ส่งต้องไม่เป็นวันย้อนหลัง");
         }
         rounds.updateDraft(rid, quotationId, note, validUnticked(round.ticketId(), request.untickedDocs()));
+        saveInvoicePick(round, s, quotationId, request, actor);
         if (!java.util.Objects.equals(quotationId, round.quotationId())) {
             rounds.setDraftPicks(rid, null); // quotation line ids belong to the old choice
         }
@@ -328,6 +332,96 @@ public class DeliveryRequestService {
             rounds.setCustomerPickup(rid, request.customerPickup());
         }
         return toDto(rounds.findById(rid).orElseThrow(), s, true, false, false, VoidCtx.NONE);
+    }
+
+    /** A pick that came from the old quotation's own names does not survive a change to another quotation; then whatever
+     * the request says about the pick applies (spec 0014). */
+    private void saveInvoicePick(DeliveryRequestRepository.Row round, TicketSummaryDto s, Long quotationId,
+                                 UpdateRequest request, UserPrincipal actor) {
+        if (round.quotationId() != null && !round.quotationId().equals(quotationId)
+                && ("QUOTATION".equals(round.invoiceCustomerSource()) || "DEPOSIT_NOTICE".equals(round.invoiceCustomerSource()))) {
+            rounds.setInvoiceCustomer(round.id(), null, null);
+        }
+        if (Boolean.TRUE.equals(request.clearInvoiceCustomer())) {
+            rounds.setInvoiceCustomer(round.id(), null, null);
+            return;
+        }
+        Long customerId = request.invoiceCustomerId();
+        String source = request.invoiceCustomerSource();
+        if (customerId == null && source == null) {
+            return;
+        }
+        if (source == null || !DeliveryRequestDtos.PICK_SOURCES.contains(source)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ที่มาของลูกค้าไม่ถูกต้อง");
+        }
+        if (customerId == null || depositNotices.listedBuyer(customerId).isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบลูกค้าที่เลือก");
+        }
+        // AC-3 on the server: only a quotation creator searches the customer list. Any other round writer (the CEO, a
+        // delivery grant holder) picks one of the round's own choices, with that choice's source.
+        if (!DealEntryAccess.canEnterDeal(actor, employees)) {
+            var choices = invoiceNameChoices(rounds.findById(round.id()).orElseThrow(), s);
+            if (choices.stream().noneMatch(c -> c.customerId() == customerId && c.source().equals(source))) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "เลือกได้เฉพาะชื่อในรายการที่ระบบเสนอ");
+            }
+        }
+        rounds.setInvoiceCustomer(round.id(), customerId, source);
+    }
+
+    /** The one tap choices of an editable round, in this order, each customer once. Nothing is selected from them. */
+    private List<InvoiceNameChoice> invoiceNameChoices(DeliveryRequestRepository.Row r, TicketSummaryDto s) {
+        Map<Long, String> ids = new java.util.LinkedHashMap<>();
+        java.util.function.BiConsumer<Long, String> offer = (id, source) -> {
+            if (id != null) {
+                ids.putIfAbsent(id, source);
+            }
+        };
+        offer.accept(s.customerId(), "DEAL");
+        String quotationNumber = r.quotationNumber();
+        if (quotationNumber == null) {
+            List<ApprovedQuotationDto> approved = rounds.approvedQuotations(s.id());
+            quotationNumber = approved.size() == 1 ? approved.get(0).number() : null;
+        }
+        if (quotationNumber != null) {
+            Long party = depositNotices.quotationPartyCustomerId(s.id(), quotationNumber).orElse(null);
+            offer.accept(party, "QUOTATION");
+            for (var addressee : rounds.issuedNoticeAddressee(s.id(), quotationNumber)) {
+                offer.accept(addressee.orElse(party), "DEPOSIT_NOTICE");
+            }
+        }
+        offer.accept(rounds.previousInvoiceCustomer(s.id(), r.id()).orElse(null), "PREVIOUS_ROUND");
+        return ids.entrySet().stream().flatMap(e -> depositNotices.listedBuyer(e.getKey()).stream()
+            .map(b -> new InvoiceNameChoice(e.getKey(), b.name(), e.getValue()))).toList();
+    }
+
+    /** Who a round is invoiced to, as shown (spec 0014). */
+    private record RoundBuyer(String name, String taxId, String branch, String address, boolean fromDeal) {}
+
+    /** The ONE rule for a round's buyer: the copy frozen on its tax invoice; else the pick printed from the customer list;
+     * none while an editable round has no pick; else the quotation's buyer (rounds sent before the pick existed). */
+    private RoundBuyer roundBuyer(DeliveryRequestRepository.Row r, TicketSummaryDto s, Memo memo) {
+        if (DeliveryRequestDtos.INVOICED.equals(r.status()) && r.invoiceCustomerName() != null) {
+            return new RoundBuyer(r.invoiceCustomerName(), r.invoiceCustomerTaxId(), r.invoiceCustomerBranch(),
+                r.invoiceCustomerAddress(), false);
+        }
+        if (r.invoiceCustomerId() != null) {
+            var b = depositNotices.listedBuyer(r.invoiceCustomerId()).orElseThrow();
+            return new RoundBuyer(b.name(), b.taxId(), b.branch(), b.address(), false);
+        }
+        if (EDITABLE.contains(r.status())) {
+            return new RoundBuyer(null, null, null, null, false);
+        }
+        var q = memo.buyers.computeIfAbsent(String.valueOf(r.quotationNumber()), k -> depositNotices.quotationBuyer(s, r.quotationNumber()));
+        return new RoundBuyer(q.name(), q.taxId(), q.branch(), withoutBranch(q), q.fromDeal());
+    }
+
+    /** The derived buyer's address is printed with the branch folded in; the round shows the two apart. */
+    private static String withoutBranch(th.co.glr.hr.deposit.DepositNoticeService.QuotationBuyer q) {
+        String address = q.address();
+        if (address != null && q.branch() != null && address.endsWith(" " + q.branch())) {
+            address = address.substring(0, address.length() - q.branch().length() - 1);
+        }
+        return th.co.glr.hr.customer.CustomerPrintRule.addressOnly(address, q.branch(), q.taxId());
     }
 
     /** The most each line may be on this round: what no sent round covers, or the quotation's lines before the order is
@@ -476,7 +570,7 @@ public class DeliveryRequestService {
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_REQUEST_FORWARDED, null, null,
             "ส่งต่อให้ออกใบกำกับ รอบส่งที่ " + round.roundNo());
         notifications.notifyTaxInvoiceIssuers(issuers, TicketEventKind.DELIVERY_REQUEST_FORWARDED,
-            displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · " + buyerName(s, round.quotationNumber())
+            displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · " + buyerName(round, s)
                 + " · คลังตรวจเอกสารแล้ว รอออกใบกำกับภาษี",
             "/tickets/" + s.id() + "?view=issue");
         return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE);
@@ -524,14 +618,62 @@ public class DeliveryRequestService {
         return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE);
     }
 
+    /** The bell for the issuer's send back: its own type, so its title does not say the warehouse returned it. */
+    public static final String ISSUER_RETURNED_NOTICE = "DELIVERY_REQUEST_RETURNED_BY_ISSUER";
+
+    /** The invoice issuer returns a forwarded round to sales, e.g. a wrong tax invoice name found after a void (spec
+     * 0014): sales stays the only writer of the pick. Nothing is cleared. */
+    @Transactional
+    public RoundDto sendBackForwarded(long rid, DeliveryRequestDtos.IssuerReturnRequest request, UserPrincipal actor) {
+        requireIssuer(actor);
+        var round = lockedRound(rid);
+        requireForwarded(round);
+        // As the warehouse's send back: goods recorded on the round must not become editable by sales.
+        if (rounds.lines(rid).stream().anyMatch(l -> l.deliveredQty().signum() > 0)) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้มีการบันทึกส่งของแล้ว ส่งกลับไม่ได้");
+        }
+        String reason = request == null || request.reason() == null ? "" : request.reason().trim();
+        if (reason.isEmpty() || reason.length() > 300) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลที่ส่งกลับ (ไม่เกิน 300 ตัวอักษร)");
+        }
+        TicketSummaryDto s = summary(round.ticketId());
+        if (!rounds.returnForwarded(rid, actor.id(), reason)) {
+            throw new ApiException(HttpStatus.CONFLICT, "เรื่องนี้ถูกดำเนินการแล้ว");
+        }
+        tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_REQUEST_RETURNED, null, null,
+            "ฝ่ายบัญชีส่งกลับฝ่ายขาย รอบส่งที่ " + round.roundNo() + " · " + reason);
+        Long requester = round.requestedById() != null ? round.requestedById() : Long.valueOf(s.createdById());
+        if (requester != actor.id()) {
+            notifications.notifyEmployeeAtLink(requester, ISSUER_RETURNED_NOTICE,
+                displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · ฝ่ายบัญชีส่งกลับ: " + reason,
+                "/tickets/" + s.id() + "?tab=ship");
+        }
+        return toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, VoidCtx.NONE);
+    }
+
     /** What the upload's checks and the PDF read produced, computed BEFORE any transaction or row lock. */
-    public record PreparedInvoice(TaxInvoicePdfReader.Read read) {}
+    public record PreparedInvoice(TaxInvoicePdfReader.Read read, TaxInvoiceBuyerReader.Buyer buyer) {}
 
     /** The grant check, the file checks and the bounded PDF read: no database transaction, no ticket lock held while an
      * untrusted file is parsed. A read that fails in any way is "nothing read", never an error. */
     public PreparedInvoice prepareTaxInvoice(MultipartFile file, UserPrincipal actor) {
         requireIssuer(actor);
-        return new PreparedInvoice(TaxInvoicePdfReader.read(invoicePdfBytes(file)));
+        byte[] bytes = invoicePdfBytes(file);
+        return new PreparedInvoice(TaxInvoicePdfReader.read(bytes), TaxInvoiceBuyerReader.read(bytes));
+    }
+
+    /** A replacement's checks and buyer read, before any transaction or row lock, like {@link #prepareTaxInvoice}. */
+    public TaxInvoiceBuyerReader.Buyer prepareReplacement(long rid, MultipartFile file, UserPrincipal actor) {
+        requireInvoiceCorrector(rid, actor);
+        return TaxInvoiceBuyerReader.read(invoicePdfBytes(file));
+    }
+
+    /** Null unless the PDF names someone other than the round's buyer: a warning, never a refusal (spec 0014, AC-9). */
+    private DeliveryRequestDtos.BuyerMismatch buyerMismatch(DeliveryRequestRepository.Row round, TicketSummaryDto s,
+                                                            TaxInvoiceBuyerReader.Buyer pdf) {
+        RoundBuyer buyer = roundBuyer(round, s, new Memo());
+        return pdf.matches(buyer.name(), buyer.taxId()) ? null
+            : new DeliveryRequestDtos.BuyerMismatch(pdf.name(), pdf.taxId(), buyer.name(), buyer.taxId());
     }
 
     private byte[] invoicePdfBytes(MultipartFile file) {
@@ -585,7 +727,7 @@ public class DeliveryRequestService {
             stored.fileSize(), AttachType.INVOICE, actor.id(), rid, "ISSUER");
         TaxInvoicePdfReader.Read read = prepared.read();
         return new TaxInvoiceUpload(saved.id(), new InvoiceRead(read.invoiceNumber(), read.invoiceDate(), read.total()),
-            read.readOk(), read.totalWeak());
+            read.readOk(), read.totalWeak(), buyerMismatch(round, s, prepared.buyer()));
     }
 
     /**
@@ -594,9 +736,14 @@ public class DeliveryRequestService {
      * Same people as the void. {@code replaces} is the file the caller was looking at, so a stale screen cannot overwrite.
      */
     @Transactional
-    public RoundDto replaceInvoiceFile(long rid, MultipartFile file, long replaces, UserPrincipal actor) {
+    public DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(long rid, MultipartFile file, long replaces, UserPrincipal actor) {
+        return replaceInvoiceFile(rid, file, replaces, actor, prepareReplacement(rid, file, actor));
+    }
+
+    @Transactional
+    public DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(long rid, MultipartFile file, long replaces, UserPrincipal actor,
+                                                                      TaxInvoiceBuyerReader.Buyer pdfBuyer) {
         boolean holder = requireInvoiceCorrector(rid, actor);
-        invoicePdfBytes(file);
         var round = lockedRound(rid);
         if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
@@ -618,7 +765,9 @@ public class DeliveryRequestService {
         // The confirm's notice type again (a new type needs a migration): someone may be holding the wrong file.
         notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED, displayCode(s) + " รอบส่งที่ " + round.roundNo()
             + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " แล้ว กรุณาเปิดไฟล์ใหม่", actor);
-        return toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true));
+        return new DeliveryRequestDtos.ReplacedInvoiceFile(
+            toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true)),
+            buyerMismatch(round, s, pdfBuyer));
     }
 
     /** Who may correct a confirmed invoice: an issuer-grant holder, or account inside its scope. Returns "is a holder". */
@@ -660,7 +809,8 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดรวมใบกำกับต้องมากกว่า 0 และไม่เกิน 2 ตำแหน่งทศนิยม");
         }
         total = total.setScale(2, java.math.RoundingMode.UNNECESSARY);
-        Long fileId = rounds.invoiceFileId(rid)
+        // Only a file attached since the round's latest forward: one attached before a send back carries the old pick.
+        Long fileId = rounds.invoiceFileIdSinceForward(rid)
             .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "แนบไฟล์ใบกำกับภาษีก่อนยืนยัน"));
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
             throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้เปิดอยู่ จึงบันทึกรับเงินจากใบกำกับไม่ได้");
@@ -696,6 +846,22 @@ public class DeliveryRequestService {
         }
         if (!marked) {
             throw new ApiException(HttpStatus.CONFLICT, "เรื่องนี้ถูกดำเนินการแล้ว");
+        }
+        RoundBuyer buyer = roundBuyer(round, s, new Memo()); // still FORWARDED here: the pick, else the derived buyer
+        RoundBuyer copy = buyer.name() != null ? buyer : new RoundBuyer(s.customerName(), null, null, null, true);
+        rounds.freezeInvoiceCustomer(rid, copy.name(), copy.taxId(), copy.branch(), copy.address());
+        if (round.invoiceCustomerId() == null) {
+            // no pick (sent before spec 0014): record the buyer just frozen as the pick, so a later round is
+            // still offered it as the previous round's name (owner ruling on PR #1473)
+            // the same customer quotationBuyer froze: a chosen เรียน first, then the quotation's party (PR #1473 review)
+            Long derived = copy.fromDeal() ? s.customerId()
+                : depositNotices.quotationBuyerCustomerId(s, round.quotationNumber());
+            if (derived != null) {
+                Long party = copy.fromDeal() ? null
+                    : depositNotices.quotationPartyCustomerId(s.id(), round.quotationNumber()).orElse(null);
+                String source = copy.fromDeal() ? "DEAL" : derived.equals(party) ? "QUOTATION" : "DEPOSIT_NOTICE";
+                rounds.setInvoiceCustomer(rid, derived, source);
+            }
         }
         String money = "ใบกำกับ " + number + " ฿" + baht(total) + " · บันทึกรับเงิน ฿" + baht(toRecord);
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_CONFIRMED, null, null, money);
@@ -779,7 +945,7 @@ public class DeliveryRequestService {
         return rounds.awaitingInvoice().stream().map(r -> {
             TicketSummaryDto s = summary(r.ticketId());
             return new DeliveryRequestDtos.InvoiceQueueItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
-                buyerName(s, r.quotationNumber()), s.projectName(), s.createdByName(), r.forwardedAt(), r.requestedDate(),
+                buyerName(r, s), s.projectName(), s.createdByName(), r.forwardedAt(), r.requestedDate(),
                 laterQty(r.ticketId()));
         }).toList();
     }
@@ -797,7 +963,7 @@ public class DeliveryRequestService {
             TicketSummaryDto s = summaries.computeIfAbsent(r.ticketId(), this::summary);
             VoidCtx vctx = ctx.computeIfAbsent(r.ticketId(), t -> voidCtx(t, true));
             return new DeliveryRequestDtos.IssuedInvoiceItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
-                buyerName(s, r.quotationNumber()), s.projectName(), r.invoiceNumber(), r.invoiceDate(),
+                buyerName(r, s), s.projectName(), r.invoiceNumber(), r.invoiceDate(),
                 r.invoiceAttachmentId(), names.get(r.invoiceAttachmentId()), r.invoiceTotal(), r.recordedAmount(),
                 r.paymentState(),
                 r.invoicedAt(), vctx.blocked(r) == null);
@@ -923,6 +1089,9 @@ public class DeliveryRequestService {
         tickets.lockTicketForUpdate(ticketId);
         round = rounds.findById(rid).orElseThrow();
         requireEditable(round);
+        if (round.invoiceCustomerId() == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง");
+        }
         // 1. the order must be confirmed (it has lines) and live; 2. a quotation; 3. coverage.
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle()) || !rounds.hasItems(ticketId)) {
             throw new ApiException(HttpStatus.CONFLICT, "ต้องยืนยันออเดอร์ก่อนจึงจะขอออกใบกำกับได้");
@@ -962,7 +1131,7 @@ public class DeliveryRequestService {
         rounds.setDraftPicks(rid, null);
         storeSystemDocs(ticketId, rid, rendered, actor);
         rounds.markSent(rid, actor.id());
-        String message = displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · " + buyerName(s, rounds.findById(rid).orElseThrow().quotationNumber())
+        String message = displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · " + buyerName(rounds.findById(rid).orElseThrow(), s)
             + (laterQty(ticketId).signum() > 0 ? " · ส่งบางส่วน" : "") + " · ฝ่ายขายขอออกใบกำกับ รอคลังตรวจเอกสาร";
         tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.DELIVERY_REQUEST_SENT, null, null,
             "ขอออกใบกำกับ รอบส่งที่ " + round.roundNo());
@@ -1195,7 +1364,7 @@ public class DeliveryRequestService {
         if (memo.invoiceIssuance == null) {
             memo.invoiceIssuance = rounds.invoiceVoids(r.ticketId());
         }
-        var buyer = memo.buyers.computeIfAbsent(String.valueOf(r.quotationNumber()), k -> depositNotices.quotationBuyer(s, r.quotationNumber()));
+        RoundBuyer buyer = roundBuyer(r, s, memo);
         return new RoundDto(r.id(), r.roundNo(), r.status(), r.quotationId(), r.quotationNumber(), r.note(),
             r.returnReasonCodes(), r.returnReasonText(), r.requestedByName(), r.sentAt(), r.forwardedByName(),
             r.forwardedAt(), invoice, lines,
@@ -1208,7 +1377,9 @@ public class DeliveryRequestService {
             r.requestedDate(), r.customerPickup(), handover(r, invoiced), memo.invoiceIssuance,
             draft || editable ? laterAfter(r, s, lines) : laterQty(r.ticketId()),
             values == null || warehouse || draft || DeliveryRequestDtos.RETURNED.equals(r.status()) ? null
-                : values.expected(r.ticketId(), r.id()).orElse(null));
+                : values.expected(r.ticketId(), r.id()).orElse(null),
+            warehouse ? null : r.invoiceCustomerId(), warehouse ? null : r.invoiceCustomerSource(),
+            warehouse ? null : buyer.address(), editable ? invoiceNameChoices(r, s) : List.of());
     }
 
     /** A pickup says when and who; a delivered round says only the day (its recipient stays off the round list). */
@@ -1285,15 +1456,40 @@ public class DeliveryRequestService {
             DealLifecycle.ACTIVE.equals(ts.lifecycle()));
     }
 
-    /** The buyer's name for a bell: the quotation's party customer, else the deal's (owner rule #65). */
-    /** The buyer a round is invoiced to (owner rule #65), for the warehouse trip lists and notices. */
-    public String buyerNameOfRound(long rid) {
-        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
-        return buyerName(summary(round.ticketId()), round.quotationNumber());
+    /** One sent round's tax invoice name; {@code customerId} is null when the name is not tied to a customer row. */
+    public record RoundName(String label, String name, Long customerId) {}
+
+    /** Every round past DRAFT with a name under {@link #roundBuyer}, oldest first (the finance page's name list,
+     * spec 0014). No access check: the caller has already admitted the reader to the job. */
+    public List<RoundName> roundNames(TicketSummaryDto s) {
+        Memo memo = new Memo();
+        return rounds.findByTicket(s.id()).stream()
+            .filter(r -> !DeliveryRequestDtos.DRAFT.equals(r.status()))
+            .sorted(java.util.Comparator.comparingInt(DeliveryRequestRepository.Row::roundNo))
+            .flatMap(r -> {
+                String name = roundBuyer(r, s, memo).name();
+                if (name == null) return java.util.stream.Stream.<RoundName>empty(); // sent back, no pick yet
+                Long customerId = r.invoiceCustomerId();
+                if (customerId == null && !DeliveryRequestDtos.INVOICED.equals(r.status())) {
+                    customerId = depositNotices.quotationBuyerCustomerId(s, r.quotationNumber());
+                }
+                String label = r.invoiceNumber() != null ? r.invoiceNumber() : "รอบส่งที่ " + r.roundNo();
+                return java.util.stream.Stream.of(new RoundName(label, name, customerId));
+            })
+            .toList();
     }
 
-    private String buyerName(TicketSummaryDto s, String quotationNumber) {
-        return depositNotices.quotationBuyer(s, quotationNumber).name();
+    /** The round's buyer, for the warehouse trip lists and notices. */
+    public String buyerNameOfRound(long rid) {
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        return buyerName(round, summary(round.ticketId()));
+    }
+
+    /** {@link #roundBuyer}'s name. An editable round with no pick has none, so a list or bell about it names the
+     * quotation's buyer rather than nothing. */
+    private String buyerName(DeliveryRequestRepository.Row r, TicketSummaryDto s) {
+        String name = roundBuyer(r, s, new Memo()).name();
+        return name != null ? name : depositNotices.quotationBuyer(s, r.quotationNumber()).name();
     }
 
     private OrderRef orderRef(TicketSummaryDto s) {

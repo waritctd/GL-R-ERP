@@ -13,6 +13,7 @@ import org.springframework.web.multipart.MultipartFile;
 import th.co.glr.hr.auth.SessionContext;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ConfirmInvoiceRequest;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.CreateRequest;
+import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.IssuerReturnRequest;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ReturnRequest;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.RoundResponse;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.RoundsResponse;
@@ -90,9 +91,11 @@ public class DeliveryRequestController {
     }
 
     @PostMapping("/delivery-requests/{rid}/replace-invoice-file")
-    RoundResponse replaceInvoiceFile(@PathVariable long rid, @RequestParam("file") MultipartFile file,
+    DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(@PathVariable long rid, @RequestParam("file") MultipartFile file,
                                      @RequestParam("replaces") long replaces, HttpSession session) {
-        return new RoundResponse(service.replaceInvoiceFile(rid, file, replaces, sessions.requireUser(session)));
+        var actor = sessions.requireUser(session);
+        // Read here too: the PDF is parsed outside any transaction and row lock.
+        return service.replaceInvoiceFile(rid, file, replaces, actor, service.prepareReplacement(rid, file, actor));
     }
 
     @PostMapping("/delivery-requests/{rid}/confirm-invoice")
@@ -103,6 +106,11 @@ public class DeliveryRequestController {
     @PostMapping("/delivery-requests/{rid}/void-invoice")
     RoundResponse voidInvoice(@PathVariable long rid, @RequestBody VoidInvoiceRequest request, HttpSession session) {
         return new RoundResponse(service.voidInvoice(rid, request, sessions.requireUser(session)));
+    }
+
+    @PostMapping("/delivery-requests/{rid}/return-to-sales")
+    RoundResponse sendBackForwarded(@PathVariable long rid, @RequestBody IssuerReturnRequest request, HttpSession session) {
+        return new RoundResponse(service.sendBackForwarded(rid, request, sessions.requireUser(session)));
     }
 
     @PostMapping("/delivery-requests/{rid}/deliveries")

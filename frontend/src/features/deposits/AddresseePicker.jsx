@@ -43,7 +43,7 @@ export function AddresseeSection({ idPrefix, addressee, onPick, onReset, showToa
         </Button>
       </div>
       {open ? (
-        <Chooser id={id} showToast={showToast} showReset={!addressee.isDefault}
+        <CustomerChooser id={id} showToast={showToast} showReset={!addressee.isDefault}
           onPick={(c) => { close(); onPick(c); }}
           onReset={() => { close(); onReset(); }} />
       ) : null}
@@ -54,9 +54,10 @@ export function AddresseeSection({ idPrefix, addressee, onPick, onReset, showToa
 const ITEM = 'border-t border-border-subtle first:border-t-0';
 const OPTION = 'flex min-h-11 w-full cursor-pointer flex-col justify-center border-0 bg-transparent px-3 py-2 text-left text-sm text-text hover:bg-surface-hover focus-visible:bg-surface-hover';
 
-/** Search the customer list or add a new customer; the quotation's customer sits on top. Inline (not a floating menu),
- * so nothing on the page is covered on a phone. */
-function Chooser({ id, showReset, onPick, onReset, showToast }) {
+/** Search the customer list or add a new customer; with `showReset` the quotation's customer sits on top. Inline (not a
+ * floating menu), so nothing on the page is covered on a phone. Also the delivery round's tax invoice customer
+ * (spec 0014), which has no reset and must not pull up the phone keyboard on open (`focusSearch={false}`). */
+export function CustomerChooser({ id, label = 'ค้นหาลูกค้า หรือเพิ่มลูกค้าใหม่', focusSearch = true, placeholder = 'ชื่อ หรือเลขประจำตัวผู้เสียภาษี', showReset = false, onPick, onReset, showToast }) {
   const [search, setSearch] = useState('');
   const [newName, setNewName] = useState(null);
   const typed = search.trim();
@@ -68,16 +69,16 @@ function Chooser({ id, showReset, onPick, onReset, showToast }) {
   const results = typed ? resultsQuery.data ?? [] : [];
   // opened on purpose by "เปลี่ยน": the user types next
   const inputRef = useRef(null);
-  useEffect(() => { if (newName == null) inputRef.current?.focus(); }, [newName]);
+  useEffect(() => { if (focusSearch && newName == null) inputRef.current?.focus(); }, [focusSearch, newName]);
 
   if (newName != null) {
     return <NewCustomerForm id={id} initialName={newName} showToast={showToast} onCreated={onPick} onCancel={() => setNewName(null)} />;
   }
   return (
     <div className="flex flex-col gap-2 rounded-md bg-surface-muted p-3">
-      <FormField label="ค้นหาลูกค้า หรือเพิ่มลูกค้าใหม่" htmlFor={`${id}-search`}>
+      <FormField label={label} htmlFor={`${id}-search`}>
         <input id={`${id}-search`} ref={inputRef} value={search} autoComplete="off"
-          onChange={(e) => setSearch(e.target.value)} placeholder="ชื่อ หรือเลขประจำตัวผู้เสียภาษี" />
+          onChange={(e) => setSearch(e.target.value)} placeholder={placeholder} />
       </FormField>
       <ul className="m-0 list-none overflow-hidden rounded-md border border-border-subtle bg-surface p-0">
         {showReset ? (

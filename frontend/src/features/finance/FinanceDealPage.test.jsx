@@ -76,6 +76,23 @@ describe('FinanceDealPage', () => {
     api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal() });
   });
 
+  // spec 0014 AC-11: every document's name sits in the summary card; only the ones that differ are marked.
+  it('lists the name on each document in the summary card and marks the ones that differ', async () => {
+    api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({ documentNames: [
+      { kind: 'QUOTATION', label: 'QT-2026-0031', name: 'บริษัท ตัวอย่างหนึ่ง จำกัด', differsFromDeal: false },
+      { kind: 'DEPOSIT_NOTICE', label: 'DN-2026-0007', name: 'บริษัท ตัวอย่างสอง จำกัด', differsFromDeal: true },
+      { kind: 'DELIVERY_ROUND', label: 'รอบส่งที่ 1', name: 'บริษัท ตัวอย่างสาม จำกัด', differsFromDeal: true },
+    ] }) });
+    renderPage();
+    const list = await screen.findByRole('list', { name: 'ชื่อบนเอกสาร' });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'ใบเสนอราคา QT-2026-0031บริษัท ตัวอย่างหนึ่ง จำกัด',
+      'ใบแจ้งยอด DN-2026-0007บริษัท ตัวอย่างสอง จำกัดต่างจากลูกค้าของงาน',
+      'ใบกำกับภาษี รอบส่งที่ 1บริษัท ตัวอย่างสาม จำกัดต่างจากลูกค้าของงาน',
+    ]);
+  });
+
   // v2.3.0: a read-only reader (sales manager, read-all holder) sees the deal and its notes, but no note box and no action button.
   it('shows the note box to account and none to a read-only reader', async () => {
     renderPage();

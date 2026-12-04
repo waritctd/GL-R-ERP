@@ -1773,6 +1773,31 @@ public class DepositNoticeService {
         return new QuotationBuyer(h.customerNameOr(s.customerName()), h.taxId(), h.branch(), h.customerName() == null, h.address());
     }
 
+    /** The customer-list id of {@link #quotationBuyer}'s buyer, picked in the same order. */
+    public Long quotationBuyerCustomerId(TicketSummaryDto s, String quotationNumber) {
+        if (quotationNumber == null) return s.customerId();
+        return docs.findChosenAddressee(s.id(), quotationNumber)
+            .or(() -> docs.findQuotationPartyCustomerId(s.id(), quotationNumber))
+            .orElse(s.customerId());
+    }
+
+    /** A customer-list row as a delivery round prints it (spec 0014): the address WITHOUT the branch, the branch only for a
+     * company's tax id ({@link th.co.glr.hr.customer.CustomerPrintRule}). */
+    public record ListedBuyer(long customerId, String name, String taxId, String branch, String address) {}
+
+    public java.util.Optional<ListedBuyer> listedBuyer(long customerId) {
+        return customers.findById(customerId).map(c -> {
+            String taxId = blankToNull(c.taxId());
+            return new ListedBuyer(customerId, c.name(), taxId,
+                th.co.glr.hr.customer.CustomerPrintRule.branch(c.branch(), taxId), blankToNull(c.address()));
+        });
+    }
+
+    /** The customer of the party a new-engine quotation of this deal is addressed to, if any. */
+    public java.util.Optional<Long> quotationPartyCustomerId(long ticketId, String quotationNumber) {
+        return docs.findQuotationPartyCustomerId(ticketId, quotationNumber);
+    }
+
     /** As above, but when {@code quotationNumber} names a new-engine quotation addressed to a party whose customer is
      * (any BUYER party, headline or not), the name / tax id / branch / address come ONLY from THAT customer: typed values
      * are ignored. Anything else (no number, a legacy number, no party) behaves exactly as the 4-argument form. */

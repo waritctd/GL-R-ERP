@@ -11,7 +11,8 @@ import { Modal } from '../../../components/common/Modal.jsx';
 import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
 import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../../utils/format.js';
-import { fileSizeText, MAX_UPLOAD_BYTES, PAYMENT_STATES } from './deliveryRound.js';
+import { BuyerMismatchWarning } from './ReplaceInvoiceFile.jsx';
+import { differsFrom, fileSizeText, MAX_UPLOAD_BYTES, PAYMENT_STATES, PICK_SOURCE_LABELS } from './deliveryRound.js';
 
 const AMOUNT = /^\d+(\.\d{1,2})?$/;
 const amountOf = (text) => String(text ?? '').replace(/,/g, '').trim();
@@ -54,8 +55,8 @@ function ConfirmSheet({ values, invoiceable, pending, error, onConfirm, onClose 
   );
 }
 
-/** The buyer to type into Express, read from the quotation of this round (owner rule #65): each value has its own copy button. */
-function BuyerCard({ round }) {
+/** The buyer to type into Express (the round's tax invoice customer, spec 0014): each value has its own copy button. */
+function BuyerCard({ round, dealName }) {
   const [copied, setCopied] = useState(null);
   const copy = async (key, text) => {
     try {
@@ -65,10 +66,14 @@ function BuyerCard({ round }) {
       setCopied('failed');
     }
   };
-  const rows = [['name', 'ชื่อลูกค้า', round.customerName], ['taxId', 'เลขประจำตัวผู้เสียภาษี', round.taxId], ['branch', 'สาขา', round.branch]];
+  const rows = [['name', 'ชื่อผู้ซื้อ', round.customerName], ['taxId', 'เลขผู้เสียภาษี', round.taxId], ['branch', 'สาขา', round.branch],
+    ['address', 'ที่อยู่', round.customerAddress]];
   return (
     <div className="flex flex-col gap-1 rounded-md border border-border bg-surface px-4 py-3" data-testid="invoice-buyer">
-      <h4 className="m-0 text-[0.8125rem] font-bold text-text-secondary">ออกใบกำกับในนาม (ผู้ซื้อ)</h4>
+      <h4 className="m-0 text-[0.8125rem] font-bold text-text-secondary">ออกใบกำกับภาษีในชื่อ</h4>
+      {round.invoiceCustomerSource ? (
+        <p className="m-0 text-xs text-text-muted" data-testid="invoice-buyer-source">ฝ่ายขายเลือกจาก {PICK_SOURCE_LABELS[round.invoiceCustomerSource]}</p>
+      ) : null}
       {rows.map(([key, label, value]) => (
         <div key={key} className="flex min-h-12 items-center justify-between gap-3">
           <span className="flex min-w-0 flex-col">
@@ -81,14 +86,60 @@ function BuyerCard({ round }) {
         </div>
       ))}
       {copied === 'failed' ? <p role="alert" className="m-0 text-sm text-danger">คัดลอกไม่สำเร็จ เลือกข้อความแล้วคัดลอกเอง</p> : null}
+      {differsFrom(round.customerName, dealName) ? (
+        <p className="m-0 rounded-md bg-warning-bg px-3 py-2 text-sm text-warning" data-testid="invoice-buyer-differs">ชื่อนี้ต่างจากลูกค้าของงาน ({dealName})</p>
+      ) : null}
       {round.customerFromDeal ? <p className="m-0 text-xs text-text-muted" data-testid="invoice-buyer-from-deal">ใบเสนอราคานี้ไม่ได้ระบุลูกค้า ใช้ลูกค้าของงานแทน</p> : null}
     </div>
   );
 }
 
+/** A wrong name found by the issuer goes back to sales, who alone pick it (spec 0014). Nothing is deleted. */
+function ReturnToSales({ roundId, onDone, showToast, busy = false }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const send = useMutation({
+    mutationFn: () => api.deliveryRequests.sendBackForwarded(roundId, { reason: reason.trim() }),
+    onSuccess: () => {
+      showToast?.('success', 'ส่งกลับให้ฝ่ายขายแล้ว ฝ่ายขายได้รับแจ้งพร้อมเหตุผล');
+      setOpen(false);
+      onDone();
+    },
+    onError: (e) => { if (e?.status === 409) onDone(); },
+  });
+  return (
+    <>
+      <Button type="button" variant="text" className="min-h-12 w-full" data-testid="issuer-return" disabled={busy} onClick={() => { send.reset(); setOpen(true); }}>ส่งกลับให้ฝ่ายขาย</Button>
+      {open ? (
+        <Modal
+          title="ส่งกลับให้ฝ่ายขาย"
+          testId="issuer-return-sheet"
+          onClose={send.isPending ? () => {} : () => setOpen(false)}
+          footer={(
+            <div className="flex w-full flex-col gap-1">
+              {send.isError ? <p role="alert" className="m-0 text-center text-sm text-danger">{send.error?.message || 'ส่งกลับไม่สำเร็จ'}</p> : null}
+              <Button type="button" variant="primary" className="w-full" data-testid="issuer-return-go" disabled={!reason.trim() || send.isPending} onClick={() => send.mutate()}>
+                {send.isPending ? 'กำลังส่งกลับ…' : 'ส่งกลับให้ฝ่ายขาย'}
+              </Button>
+              <Button type="button" variant="text" className="min-h-12 w-full" disabled={send.isPending} onClick={() => setOpen(false)}>ยกเลิก</Button>
+            </div>
+          )}
+        >
+          <label className="flex flex-col gap-1 text-sm font-bold text-text-secondary">
+            เหตุผลที่ส่งกลับ
+            <textarea className="min-h-24 w-full rounded-md border border-border-input bg-surface px-3 py-2 text-base font-normal" maxLength={300} value={reason}
+              placeholder="เช่น ลูกค้าแจ้งเปลี่ยนชื่อในใบกำกับ ให้ฝ่ายขายเลือกใหม่" onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <p className="mt-3 text-sm text-text-secondary">รอบนี้กลับไปเป็น &quot;ส่งกลับแก้ไข&quot; ฝ่ายขายเปลี่ยนชื่อแล้วส่งมาใหม่ได้ ไฟล์ที่แนบไว้ไม่ถูกลบ</p>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
 /** `round`: a FORWARDED round the viewer may issue (viewer.canIssue). */
 /** `primary`: false when another round of the order is also waiting on this viewer; its action then sits on the card as a secondary button. */
-export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = true, pinActions = true, pinToShell = false, heading = true }) {
+export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, invoiceable = null, primary = true, pinActions = true, pinToShell = false, heading = true }) {
   const queryClient = useQueryClient();
   const pickerRef = useRef(null);
   const file = round.files.find((f) => f.kind === 'INVOICE') ?? null;
@@ -97,6 +148,7 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
   // null until a file was read in this visit; { readOk } after.
   const [readOk, setReadOk] = useState(null);
   const [totalWeak, setTotalWeak] = useState(false);
+  const [mismatch, setMismatch] = useState(null);
   const [number, setNumber] = useState('');
   const [date, setDate] = useState('');
   const [total, setTotal] = useState('');
@@ -127,6 +179,7 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
       const res = await api.deliveryRequests.attachTaxInvoice(round.id, picked);
       setReadOk(Boolean(res.readOk));
       setTotalWeak(Boolean(res.totalWeak));
+      setMismatch(res.buyerMismatch ?? null);
       // What was typed survives replacing the file with one that reads nothing.
       if (res.read?.invoiceNumber) setNumber(res.read.invoiceNumber);
       if (res.read?.invoiceDate) setDate(res.read.invoiceDate);
@@ -183,7 +236,7 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
   return (
     <section className="flex flex-col gap-3" data-testid="tax-invoice-step">
       {heading ? <h3 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">ใบกำกับภาษีที่ออกแล้ว</h3> : null}
-      {round.customerName ? <BuyerCard round={round} /> : null}
+      {round.customerName ? <BuyerCard round={round} dealName={dealName} /> : null}
       {file ? (
         <div className="flex min-h-14 items-center gap-3 rounded-md border border-border bg-surface px-4 py-2" data-testid="invoice-file">
           <Icon name="fileText" size={20} />
@@ -213,6 +266,7 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
 
       {file ? (
         <>
+          <BuyerMismatchWarning mismatch={mismatch} />
           {readOk !== null ? (
             <p role="status" className={`m-0 rounded-md px-3 py-2 text-sm ${readOk && !totalWeak ? 'bg-success-bg text-success' : 'bg-warning-bg text-warning'}`} data-testid="invoice-read-hint">
               {!readOk ? 'อ่านจากไฟล์ไม่ได้ กรอกเอง' : totalWeak ? 'อ่านจากไฟล์ให้แล้ว กรุณาตรวจยอด' : 'อ่านจากไฟล์ให้แล้ว ตรวจและแก้ได้ก่อนยืนยัน'}
@@ -278,6 +332,7 @@ export function TaxInvoiceStep({ round, ticketId, invoiceable = null, primary = 
           ยืนยันและแจ้งคลัง
         </Button>
       </Actions>
+      <ReturnToSales roundId={round.id} onDone={refresh} showToast={showToast} busy={uploading || proofBusy} />
       {confirmOpen ? (
         <ConfirmSheet
           values={{ number, date, total }}
