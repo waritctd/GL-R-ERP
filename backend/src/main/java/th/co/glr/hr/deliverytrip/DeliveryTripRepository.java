@@ -190,7 +190,7 @@ public class DeliveryTripRepository {
             rs.getString("status"), rs.getString("display_code"), rs.getString("customer_name"), rs.getString("project_name"),
             rs.getString("owner_name"), rs.getString("note"), instant(rs.getTimestamp("sent_at")),
             instant(rs.getTimestamp("forwarded_at")), remaining, rs.getBoolean("delayed"), rs.getString("state"),
-            rs.getObject("requested_date", LocalDate.class), rs.getBoolean("customer_pickup"));
+            rs.getObject("requested_date", LocalDate.class), rs.getBoolean("customer_pickup"), null);
     }
 
     private static Instant instant(Timestamp ts) {

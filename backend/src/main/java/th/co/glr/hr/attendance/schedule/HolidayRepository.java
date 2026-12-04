@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /** Writes hr.holiday (V115) on behalf of BotHolidayFetchService (bank reconcile) and HolidayAdminService
  * (manual HR/CEO CRUD). DbHolidayCalendar stays read-only on purpose — this class is the one place that ever
@@ -17,6 +18,11 @@ import org.springframework.stereotype.Repository;
 public class HolidayRepository {
 
     private final NamedParameterJdbcTemplate jdbc;
+
+    // 5 Dec 2026 is a Saturday: staff who work Saturdays are off that day, everyone else gets the substitute
+    // Monday. V256 applies this to a calendar already loaded; the reconcile applies it to one loaded afterwards.
+    private static final LocalDate SATURDAY_HOLIDAY_2026 = LocalDate.of(2026, 12, 5);
+    private static final LocalDate SUBSTITUTE_HOLIDAY_2026 = LocalDate.of(2026, 12, 7);
 
     public HolidayRepository(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -102,11 +108,23 @@ public class HolidayRepository {
 
     /** Upserts holidays as source = 'BANK' rows and deletes any existing source = 'BANK' row for year that holidays
      * no longer contains. Deliberately refuses to reconcile when holidays is empty, rather than trusting the
-     * caller to have already checked. */
+     * caller to have already checked.
+     *
+     * <p>Transactional here, not on BotHolidayFetchService: its call into processResponse is a self-invocation, which
+     * no proxy sees. A half-done first load would never be split, because the retry finds 7 December present. */
+    @Transactional
     public void reconcileBankHolidaysForYear(int year, List<BankHoliday> holidays) {
         if (holidays == null || holidays.isEmpty()) {
             return;
         }
+
+        // Held to commit, so an overlapping load (scheduled and manual) checks only after this one's rows are visible.
+        jdbc.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext('hr.holiday_bank_reconcile'))) l",
+            new MapSqlParameterSource(), Integer.class);
+
+        // Only the first load of the substitute splits it, so a later refresh leaves the rows as they are.
+        boolean splitDecember2026 = holidays.stream().anyMatch(h -> SUBSTITUTE_HOLIDAY_2026.equals(h.date()))
+            && !existsForDate(SUBSTITUTE_HOLIDAY_2026);
 
         SqlParameterSource[] upsertParams = holidays.stream()
             .map(h -> new MapSqlParameterSource()
@@ -133,6 +151,25 @@ public class HolidayRepository {
             new MapSqlParameterSource()
                 .addValue("year", year)
                 .addValue("fetchedDates", fetchedDates));
+
+        if (splitDecember2026) {
+            splitDecember2026Holiday();
+        }
+    }
+
+    private void splitDecember2026Holiday() {
+        // A 7 December that HR entered by hand stays theirs, for everyone, with no Saturday added.
+        int claimed = jdbc.update(
+            "UPDATE hr.holiday SET applies_to = 'FIVE_DAY' WHERE holiday_date = :date AND source = 'BANK'",
+            new MapSqlParameterSource("date", SUBSTITUTE_HOLIDAY_2026));
+        if (claimed == 0) {
+            return;
+        }
+        jdbc.update("""
+            INSERT INTO hr.holiday (holiday_date, name_th, source, applies_to)
+            VALUES (:date, 'วันพ่อแห่งชาติ (พนักงานทำงานจันทร์-เสาร์)', 'COMPANY', 'SIX_DAY')
+            ON CONFLICT (holiday_date) DO NOTHING
+            """, new MapSqlParameterSource("date", SATURDAY_HOLIDAY_2026));
     }
 
     /** One day off, as published by the Bank of Thailand for a given calendar year. */

@@ -329,6 +329,7 @@ public class ImportRequestService {
         tickets.lockTicketForUpdate(ticketId);
         TicketSnapshot snapshot = requireTicket(ticketId);
         requireDealActive(snapshot);
+        requireSomethingToOrder(ticketId);
         if (!repository.stageAtLeastOrderReceived(ticketId)) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "สร้างใบขอซื้อได้หลังจากยืนยันคำสั่งซื้อแล้ว (ORDER_RECEIVED) เท่านั้น");
@@ -623,6 +624,7 @@ public class ImportRequestService {
         requireFullWrite(draft.ticketId(), actor);
         TicketSnapshot dealSnapshot = requireTicket(draft.ticketId());
         requireDealActive(dealSnapshot);
+        requireSomethingToOrder(draft.ticketId());
         if (!ImportRequestStatus.DRAFT.equals(draft.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "ใบขอซื้อฉบับนี้ออกเลขไปแล้ว");
         }
@@ -2048,6 +2050,12 @@ public class ImportRequestService {
     public ImportRequestDto requireStored(long id) {
         return stored.findById(id)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบใบขอซื้อนี้"));
+    }
+
+    private void requireSomethingToOrder(long ticketId) {
+        if (tickets.hasNoOrderReceipt(ticketId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานนี้บันทึกว่าสินค้าถึงแล้วโดยไม่ต้องสั่งซื้อ จึงออกใบขอซื้อไม่ได้");
+        }
     }
 
     private void requireDealActive(TicketSnapshot snapshot) {

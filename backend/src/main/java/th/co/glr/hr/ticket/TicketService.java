@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.time.Instant;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -17,6 +18,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import th.co.glr.hr.auth.DivisionAccessPolicy;
 import th.co.glr.hr.auth.DealEntryAccess;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.OversightReader;
@@ -1148,6 +1150,10 @@ public class TicketService {
                     "/finance/deals/" + ticketId);
             }
             routeAllStockDealToDelivery(ticketId, actor);
+            // A deposit waived by approval before the order was confirmed: straight to รอส่ง, as decideDepositWaiver does.
+            if (tickets.latestDepositWaiver(ticketId).filter(w -> "APPROVED".equals(w.status())).isPresent()) {
+                autoAdvanceStage(requireTicket(ticketId).summary(), DealStage.DELIVERY_SCHEDULING, actor);
+            }
         }
         return requireTicket(ticketId);
     }
@@ -2157,7 +2163,8 @@ public class TicketService {
         if (roundId != null) {
             String status = tickets.findRoundStatus(ticketId, roundId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
-            if ("DRAFT".equals(status)) {
+            // a returned round is editable again: goods recorded on it could end up above its picks
+            if ("DRAFT".equals(status) || "RETURNED".equals(status)) {
                 throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้");
             }
             TicketRepository.InvoicedRound invoiced = !"INVOICED".equals(status) ? null
@@ -2886,6 +2893,22 @@ public class TicketService {
         BigDecimal ratio = r.irQty().signum() <= 0 ? BigDecimal.ONE
             : r.onRounds().divide(r.irQty(), 10, java.math.RoundingMode.HALF_UP).min(BigDecimal.ONE);
         return stock.add(importQty.multiply(ratio)).min(qty).setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    /** Per order line, the pieces that could leave today (in the warehouse or from stock, less delivered). A hint only. */
+    public Map<Long, BigDecimal> availableToDeliver(long ticketId) {
+        TicketDto ticket = requireTicket(ticketId);
+        TicketRepository.LotReceipts receipts = tickets.lotReceipts(ticketId);
+        boolean goodsEvent = tickets.hasReceivedGoods(ticketId);
+        boolean warehouse = warehouseDeliveryAvailable(ticket.summary(), ticketId);
+        Map<Long, BigDecimal> out = new java.util.HashMap<>();
+        for (TicketItemDto item : ticket.items()) {
+            BigDecimal in = warehouse ? warehouseAllowance(ticket.summary(), item, receipts, goodsEvent) : BigDecimal.ZERO;
+            BigDecimal stock = depositSettled(ticket.summary()) ? nullToZero(item.qtyFromStock()) : BigDecimal.ZERO;
+            out.put(item.id(), in.max(stock).subtract(nullToZero(item.qtyDelivered()))
+                .max(BigDecimal.ZERO));
+        }
+        return out;
     }
 
     private void requireWithinReceivedLots(TicketSummaryDto s, Map<Long, TicketItemDto> itemsById,
@@ -4205,6 +4228,291 @@ public class TicketService {
         return requireTicket(ticketId);
     }
 
+    // ── No deposit by approval (#105) and goods that need no order (#107): docs/specs/0008 ──
+
+    private static final Set<String> WAIVER_APPROVERS = Set.of("sales_manager", "ceo");
+
+    public DepositWaiverDto getDepositWaiver(long ticketId, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        return tickets.latestDepositWaiver(ticketId).orElse(null);
+    }
+
+    /** The rep (or a sales manager) asks for no deposit; the quotation is not touched. */
+    @Transactional
+    public TicketDto requestDepositWaiver(long ticketId, String reason, UserPrincipal actor) {
+        requireDepositPolicyWriteAccess(requireTicket(ticketId).summary(), actor);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireDepositPolicyWriteAccess(s, actor);
+        requireActive(s);
+        String why = requireReason(reason);
+        if (!depositWaiverRequestable(s)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "ขอไม่เก็บมัดจำไม่ได้: ต้องมีใบเสนอราคาแล้ว ยังเก็บมัดจำอยู่ และยังไม่ได้ออกใบแจ้งรับมัดจำ");
+        }
+        if (pendingDepositWaiver(ticketId).isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "มีคำขอที่รออนุมัติอยู่แล้ว");
+        }
+        tickets.insertDepositWaiver(ticketId, why, actor.id());
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(), "ขอไม่เก็บมัดจำ (รออนุมัติ) — " + why);
+        String message = actor.name() + " ขอไม่เก็บมัดจำ รออนุมัติ\n"
+            + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\nเหตุผล: " + why;
+        for (String role : List.of("sales_manager", "ceo")) {
+            notifications.notifyByRoleAtLink(role, "DEPOSIT_WAIVER_REQUESTED", message, "/tickets/" + ticketId, actor.id());
+        }
+        return requireTicket(ticketId);
+    }
+
+    /**
+     * Sales manager or CEO. Approval sets WAIVED; a confirmed order moves to รอส่ง (ขั้น DELIVERY_SCHEDULING, CEO ruling),
+     * an unconfirmed one moves there when it is confirmed ({@link #applyCustomerConfirmation}).
+     */
+    @Transactional
+    public TicketDto decideDepositWaiver(long ticketId, long requestId, boolean approve, String note, UserPrincipal actor) {
+        requireRole(actor, WAIVER_APPROVERS);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireActive(s);
+        DepositWaiverDto request = pendingDepositWaiver(ticketId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "ไม่มีคำขอที่รออนุมัติ"));
+        // The approver decides the request they read, not one asked since.
+        if (request.id() != requestId) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุดก่อนตัดสิน");
+        }
+        if (!approve) {
+            requireReason(note);
+        } else if (s.paymentStatus() != null && !PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus())) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "อนุมัติไม่ได้: มีการออกใบแจ้งรับมัดจำแล้ว — การแก้ไขต้องออกเป็นใบลดหนี้");
+        } else if (s.paymentStatus() == null && !tickets.hasQuotationOut(ticketId)) {
+            // The quotation the request was made against may have been cancelled since.
+            throw new ApiException(HttpStatus.CONFLICT, "อนุมัติไม่ได้: งานนี้ไม่มีใบเสนอราคาที่ออกแล้ว");
+        }
+        tickets.decideDepositWaiver(request.id(), approve ? "APPROVED" : "REJECTED", actor.id(), blankToNull(note));
+        String outcome = approve ? "อนุมัติไม่เก็บมัดจำ" : "ไม่อนุมัติคำขอไม่เก็บมัดจำ";
+        if (approve) {
+            tickets.updateDepositPolicy(ticketId, DepositPolicy.WAIVED, request.reason(), actor.id());
+        }
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(),
+            (approve ? "deposit_policy → WAIVED — " : "") + outcome + noteSuffix(note));
+        String label = DealNoticeText.dealLabel(s.code(), s.customerName());
+        notifications.notifyEmployeeAtLink(request.requestedBy(),
+            approve ? "DEPOSIT_WAIVER_APPROVED" : "DEPOSIT_WAIVER_REJECTED",
+            outcome + "\n" + label + noteSuffix(note), "/tickets/" + ticketId);
+        if (approve && PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus())) {
+            notifications.notifyByRoleAtLink("account", TicketEventKind.ORDER_CONFIRMED_NO_DEPOSIT,
+                "ดีลนี้ได้รับอนุมัติไม่เก็บมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n" + label
+                    + "\nแจ้งเพื่อทราบ ยอดเต็มจะเรียกเก็บด้วยใบแจ้งหนี้เมื่อสินค้าพร้อมส่ง",
+                "/finance/deals/" + ticketId);
+            routeAllStockDealToDelivery(ticketId, actor);
+            autoAdvanceStage(requireTicket(ticketId).summary(), DealStage.DELIVERY_SCHEDULING, actor);
+        }
+        return requireTicket(ticketId);
+    }
+
+    /** The goods have arrived and nothing is ordered for this deal (someone else's order brought them): to รอส่ง. */
+    @Transactional
+    public TicketDto receiveGoodsWithoutOrder(long ticketId, String reason, UserPrincipal actor) {
+        requireDealOwnership(requireTicket(ticketId).summary(), actor);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireDealOwnership(s, actor);
+        requireActive(s);
+        String why = requireReason(reason);
+        if (!goodsWithoutOrderAllowed(s)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "ข้ามไปรอส่งไม่ได้: ต้องรับมัดจำแล้ว (หรือได้ยกเว้น) และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้");
+        }
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(), "สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ — " + why);
+        applyGoodsReceived(s, actor);
+        notifications.notifyByRoleAtLink("sales_manager", "NO_ORDER_NEEDED",
+            actor.name() + " แจ้งว่าสินค้าถึงแล้วโดยไม่ต้องสั่งซื้อ\n"
+                + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\nเหตุผล: " + why,
+            "/tickets/" + ticketId, actor.id());
+        return requireTicket(ticketId);
+    }
+
+    // ── Bring an old deal up to its real stage or rep, by approval: docs/specs/0009 ──
+
+    /** Target stage per case; D moves the owner and keeps the stage. */
+    private static final Map<String, String> CORRECTION_STAGE = Map.of(
+        "A", DealStage.CLOSED_PAID, "E", DealStage.DELIVERED,
+        "B", DealStage.DELIVERY_SCHEDULING, "C", DealStage.DELIVERY_SCHEDULING);
+    private static final Map<String, String> CORRECTION_LABEL = Map.of(
+        "A", "ส่งสินค้าแล้ว และจ่ายคอมมิชชันแล้ว", "E", "ส่งสินค้าแล้ว ยังไม่จ่ายคอมมิชชัน",
+        "B", "รับมัดจำแล้ว ไม่ต้องออก IR (รอส่ง)", "C", "ลูกค้าได้รับยกเว้นมัดจำ (รอส่ง)",
+        "D", "ย้ายงานให้พนักงานขายตัวจริง");
+
+    public StageCorrectionDto getStageCorrection(long ticketId, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        return tickets.latestStageCorrection(ticketId).orElse(null);
+    }
+
+    /** The approved request that can still be moved back, if any. */
+    public StageCorrectionDto getRevertibleStageCorrection(long ticketId, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        TicketSummaryDto s = requireTicket(ticketId).summary();
+        return tickets.latestApprovedStageCorrection(ticketId).filter(c -> correctionStillHolds(c, s) && !commissionBlocksRevert(c, s)).orElse(null);
+    }
+
+    @Transactional
+    public TicketDto requestStageCorrection(long ticketId, String kase, Long newOwnerId, String reason,
+                                            UserPrincipal actor) {
+        requireDepositPolicyWriteAccess(requireTicket(ticketId).summary(), actor);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireDepositPolicyWriteAccess(s, actor); // same pair as the waiver: owner or sales_manager
+        requireActive(s);
+        String why = requireReason(reason);
+        if (kase == null || !CORRECTION_LABEL.containsKey(kase)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่รองรับกรณีที่เลือก");
+        }
+        String target = CORRECTION_STAGE.getOrDefault(kase, s.salesStage());
+        Long toOwner = null;
+        if ("D".equals(kase)) {
+            if (newOwnerId == null || newOwnerId == s.createdById()
+                    || !dealQuotations.isEligibleQuotationDisplayName(newOwnerId, DivisionAccessPolicy.SALES_DIVISION_CODE)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาเลือกพนักงานขายตัวจริง (คนละคนกับเจ้าของงานปัจจุบัน)");
+            }
+            toOwner = newOwnerId;
+        } else if (DealStage.indexOf(target) <= DealStage.indexOf(s.salesStage())) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานอยู่ในขั้นนั้นหรือเลยไปแล้ว");
+        }
+        if (tickets.latestStageCorrection(ticketId).filter(c -> "PENDING".equals(c.status())).isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "มีคำขอที่รออนุมัติอยู่แล้ว");
+        }
+        tickets.insertStageCorrection(ticketId, kase, s.salesStage(), target, s.createdById(), toOwner, why, actor.id());
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
+            "ขอปรับสถานะให้ตรงกับความจริง (รออนุมัติ): " + CORRECTION_LABEL.get(kase) + " — " + why);
+        String message = actor.name() + " ขอปรับสถานะงาน รออนุมัติ\n"
+            + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\n" + CORRECTION_LABEL.get(kase)
+            + "\nเหตุผล: " + why;
+        for (String role : List.of("sales_manager", "ceo")) {
+            notifications.notifyByRoleAtLink(role, "STAGE_CORRECTION_REQUESTED", message, "/tickets/" + ticketId, actor.id());
+        }
+        return requireTicket(ticketId);
+    }
+
+    /** Sales manager or CEO. Approval writes the stage (or the owner) only, bypassing the stage gates. */
+    @Transactional
+    public TicketDto decideStageCorrection(long ticketId, long requestId, boolean approve, String note,
+                                           UserPrincipal actor) {
+        requireRole(actor, WAIVER_APPROVERS);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireActive(s);
+        StageCorrectionDto request = tickets.latestStageCorrection(ticketId)
+            .filter(c -> "PENDING".equals(c.status()) && c.id() == requestId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด"));
+        if (!approve) {
+            requireReason(note);
+        } else if (!request.fromStage().equals(s.salesStage()) || request.fromOwnerId() != s.createdById()) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานเปลี่ยนไปหลังส่งคำขอ กรุณาให้ส่งคำขอใหม่");
+        } else if (request.toOwnerId() != null && !dealQuotations.isEligibleQuotationDisplayName(
+                request.toOwnerId(), DivisionAccessPolicy.SALES_DIVISION_CODE)) {
+            throw new ApiException(HttpStatus.CONFLICT, "พนักงานขายที่ระบุใช้งานไม่ได้แล้ว กรุณาให้ส่งคำขอใหม่");
+        }
+        tickets.decideStageCorrection(requestId, approve ? "APPROVED" : "REJECTED", actor.id(), blankToNull(note));
+        String outcome = approve ? "อนุมัติปรับสถานะ" : "ไม่อนุมัติคำขอปรับสถานะ";
+        String detail = outcome + " (เคส " + request.kase() + ": " + CORRECTION_LABEL.get(request.kase()) + ") ผู้ขอ "
+            + request.requestedByName() + " ผู้อนุมัติ " + actor.name() + noteSuffix(note);
+        if (approve && request.toOwnerId() != null) {
+            moveOwnerByCorrection(s, request.toOwnerId(), detail, actor);
+        } else if (approve) {
+            tickets.updateSalesStage(ticketId, request.toStage());
+            tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.STAGE_CHANGED,
+                s.salesStage(), request.toStage(), detail);
+        } else {
+            tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.EDITED, null, null, detail);
+        }
+        notifications.notifyEmployeeAtLink(request.requestedBy(),
+            approve ? "STAGE_CORRECTION_APPROVED" : "STAGE_CORRECTION_REJECTED",
+            outcome + "\n" + DealNoticeText.dealLabel(s.code(), s.customerName()) + noteSuffix(note),
+            "/tickets/" + ticketId);
+        return requireTicket(ticketId);
+    }
+
+    /** Sales manager or CEO takes an approved correction back, while the deal is still where it left it. */
+    @Transactional
+    public TicketDto revertStageCorrection(long ticketId, long requestId, String reason, UserPrincipal actor) {
+        requireRole(actor, WAIVER_APPROVERS);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireActive(s);
+        String why = requireReason(reason);
+        StageCorrectionDto request = tickets.latestApprovedStageCorrection(ticketId)
+            .filter(c -> c.id() == requestId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด"));
+        if (!correctionStillHolds(request, s)) {
+            throw new ApiException(HttpStatus.CONFLICT, "ย้อนกลับไม่ได้: งานเดินต่อไปแล้ว");
+        }
+        if (commissionBlocksRevert(request, s)) { // the row is locked
+            throw new ApiException(HttpStatus.CONFLICT, "ย้อนกลับไม่ได้: งานนี้มีรายการคอมมิชชันแล้ว");
+        }
+        tickets.decideStageCorrection(requestId, "REVERTED", actor.id(), why);
+        String detail = "ย้อนการปรับสถานะ (เคส " + request.kase() + ") โดย " + actor.name() + " — " + why;
+        if (request.toOwnerId() != null) {
+            moveOwnerByCorrection(s, request.fromOwnerId(), detail, actor);
+        } else {
+            tickets.updateSalesStage(ticketId, request.fromStage());
+            tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.STAGE_CHANGED,
+                s.salesStage(), request.fromStage(), detail);
+        }
+        return requireTicket(ticketId);
+    }
+
+    private static boolean correctionStillHolds(StageCorrectionDto c, TicketSummaryDto s) {
+        return c.toOwnerId() != null ? c.toOwnerId() == s.createdById() : c.toStage().equals(s.salesStage());
+    }
+
+    /**
+     * A commission needs its deal at CLOSED_PAID, so the stage stays while one is live; an owner never moves once any
+     * commission record exists ({@link TicketRepository#moveOwnerToSalesRep}).
+     */
+    private boolean commissionBlocksRevert(StageCorrectionDto c, TicketSummaryDto s) {
+        return c.toOwnerId() != null ? tickets.hasAnyCommissionRecord(s.id()) : s.commissionRecorded();
+    }
+
+    /** The same writes and guards as a quotation's พนักงานขาย moving the owner. */
+    private void moveOwnerByCorrection(TicketSummaryDto s, long newOwnerId, String detail, UserPrincipal actor) {
+        if (tickets.moveOwnerToSalesRep(s.id(), newOwnerId) == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "ย้ายเจ้าของงานไม่ได้: งานจบแล้ว หรือมีรายการคอมมิชชันแล้ว");
+        }
+        dealQuotations.moveSalesRep(s.id(), newOwnerId);
+        String newOwner = dealQuotations.findEmployeeNameAndPhone(newOwnerId)
+            .map(DealQuotationRepository.RepInfo::name).orElse("#" + newOwnerId);
+        tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
+            TicketRepository.OWNER_CHANGED_MESSAGE_PREFIX + s.createdByName() + " → " + newOwner + " — " + detail);
+        if (newOwnerId != actor.id()) {
+            notifications.notifyEmployeeAtLink(newOwnerId, TicketEventKind.DEAL_OWNER_CHANGED,
+                "คุณได้รับงาน " + s.code() + " เป็นเจ้าของงาน", "/tickets/" + s.id());
+        }
+    }
+
+    private static String requireReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุเหตุผล");
+        }
+        return reason.trim();
+    }
+
+    private java.util.Optional<DepositWaiverDto> pendingDepositWaiver(long ticketId) {
+        return tickets.latestDepositWaiver(ticketId).filter(w -> "PENDING".equals(w.status()));
+    }
+
+    /** A quotation is out (or the order confirmed), a deposit is still asked for, and no deposit notice exists. */
+    private boolean depositWaiverRequestable(TicketSummaryDto s) {
+        return DepositPolicy.REQUIRED.equals(s.depositPolicy())
+            && (s.paymentStatus() == null || PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus()))
+            // The stage can be moved by hand, so it proves no quotation.
+            && (PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus()) || tickets.hasQuotationOut(s.id()));
+    }
+
+    private boolean goodsWithoutOrderAllowed(TicketSummaryDto s) {
+        return depositSettled(s) && s.fulfillmentStatus() == null
+            && DealStage.indexOf(s.salesStage()) >= DealStage.indexOf(DealStage.ORDER_RECEIVED)
+            && DealStage.indexOf(s.salesStage()) < DealStage.indexOf(DealStage.DELIVERED)
+            // A draft import request counts too: issued later, it would order goods already marked received.
+            && !tickets.hasLiveImportRequests(s.id()) && !tickets.hasLivePurchaseOrders(s.id());
+    }
+
     private void requireStageWriteAccess(TicketSummaryDto s, String targetStage, UserPrincipal actor) {
         String role = actor.role();
         if ("ceo".equals(role)) {
@@ -4709,6 +5017,35 @@ public class TicketService {
             || PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus());
         if (canSetDepositPolicy(s, actor) && depositWaivableNow) {
             actions.add(new TicketActionDto("WAIVE_DEPOSIT", "policy", "นโยบายมัดจำ", List.of("policy", "reason")));
+        }
+        boolean waiverAskable = canSetDepositPolicy(s, actor) && depositWaiverRequestable(s);
+        boolean approver = WAIVER_APPROVERS.contains(actor.role());
+        if (waiverAskable || approver) {
+            boolean pending = pendingDepositWaiver(s.id()).isPresent();
+            if (waiverAskable && !pending) {
+                actions.add(new TicketActionDto("REQUEST_DEPOSIT_WAIVER", "policy", "ขอไม่เก็บมัดจำ", List.of("reason")));
+            }
+            if (approver && pending) {
+                actions.add(new TicketActionDto("DECIDE_DEPOSIT_WAIVER", "policy", "อนุมัติไม่เก็บมัดจำ", List.of("approve")));
+            }
+        }
+        boolean correctionAskable = canSetDepositPolicy(s, actor);
+        if (correctionAskable || approver) {
+            Optional<StageCorrectionDto> latest = tickets.latestStageCorrection(s.id());
+            boolean pending = latest.filter(c -> "PENDING".equals(c.status())).isPresent();
+            if (correctionAskable && !pending) {
+                actions.add(new TicketActionDto("REQUEST_STAGE_CORRECTION", "policy", "ปรับสถานะให้ตรงกับความจริง",
+                    List.of("kase", "reason")));
+            }
+            if (approver && pending) {
+                actions.add(new TicketActionDto("DECIDE_STAGE_CORRECTION", "policy", "อนุมัติปรับสถานะ", List.of("approve")));
+            }
+            if (approver && tickets.latestApprovedStageCorrection(s.id()).filter(c -> correctionStillHolds(c, s) && !commissionBlocksRevert(c, s)).isPresent()) {
+                actions.add(new TicketActionDto("REVERT_STAGE_CORRECTION", "policy", "ย้อนการปรับสถานะ", List.of("reason")));
+            }
+        }
+        if (canDealOwnership(s, actor) && goodsWithoutOrderAllowed(s)) {
+            actions.add(new TicketActionDto("GOODS_WITHOUT_ORDER", "operational", "สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ", List.of("reason")));
         }
     }
 

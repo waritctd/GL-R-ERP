@@ -1354,6 +1354,18 @@ public class DealQuotationService {
     public DealQuotationDto approve(long id, ApproveRequest request, UserPrincipal actor) {
         requireApproveAccess(actor);
         DealQuotationDto quotation = requireQuotation(id);
+        // A file can be removed while this waits (#91): the approver approves the files they saw.
+        if (request.attachmentIds() != null) {
+            // PR lock before the deal's lock, as everywhere; the delete takes the deal's.
+            if (quotation.pricingRequestId() != null && "PRICING_REQUEST".equals(quotation.origin())) {
+                customerQuotations.lockPricingRequest(quotation.pricingRequestId());
+            }
+            quotations.lockTicket(quotation.ticketId());
+            quotations.lockQuotationRow(id); // an upload holds this row shared: wait for it, and block later ones
+            if (!quotations.ownAttachmentIds(id).equals(new java.util.HashSet<>(request.attachmentIds()))) {
+                throw new ApiException(HttpStatus.CONFLICT, "เอกสารแนบเปลี่ยนไปแล้ว กรุณาตรวจเอกสารแนบอีกครั้งก่อนอนุมัติ");
+            }
+        }
         // A PRICING_REQUEST-origin quotation still branches out: the compare-and-set is shared (DealQuotationRepository
         // #approve covers both origins), but the extra issue hooks (PR status transition, stage advance, PR event) and
         // the CEO-required-when-changed gate are unique to it. requireReorderAllowedForOrigin is NOT called on this branch
@@ -2115,6 +2127,7 @@ public class DealQuotationService {
         // later), and the only other reference to a ticket_item, pricing_request_item.source_ticket_item_id, is ON DELETE
         // SET NULL.
         tickets.replaceItems(ticketId, ticketItemsFromQuotation(fresh));
+        tickets.linkItemsToQuotation(ticketId, fresh.id());
         // A จากสต็อก line is covered in full, as the pricing-request route does at order confirmation, so the routing below sees it.
         tickets.coverSourcedFromStockLines(ticketId);
         int depositPercent = DealQuotationRenderAdapter.effectiveDepositPercent(fresh.depositPercent());
@@ -2356,7 +2369,11 @@ public class DealQuotationService {
         boolean autoRoutedFromStock = DealStage.DELIVERY_SCHEDULING.equals(s.salesStage())
             && FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()) && routedByTheConfirmationItself(s.id());
         // A pre-portal deal's confirm keeps the stage the deal was at (it never moved it), so there is no stage to refuse on.
-        if (!prePortal && !DealStage.ORDER_RECEIVED.equals(s.salesStage()) && !autoRoutedFromStock) {
+        // An approved no-deposit request also moves a confirmed order to รอส่ง with nothing procured yet (spec 0008).
+        boolean movedByWaiver = DealStage.DELIVERY_SCHEDULING.equals(s.salesStage())
+            && (s.fulfillmentStatus() == null || FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()))
+            && tickets.latestDepositWaiver(s.id()).filter(w -> "APPROVED".equals(w.status())).isPresent();
+        if (!prePortal && !DealStage.ORDER_RECEIVED.equals(s.salesStage()) && !autoRoutedFromStock && !movedByWaiver) {
             return "งานเดินหน้าไปขั้น " + s.salesStage() + " แล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
         }
         if (s.fulfillmentStatus() != null && !FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus())) {

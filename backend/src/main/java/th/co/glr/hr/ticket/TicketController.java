@@ -302,6 +302,86 @@ public class TicketController {
         return detail(user, ticketService.waiveDeposit(id, request.policy(), request.reason(), user));
     }
 
+    @GetMapping("/{id}/deposit-waiver")
+    DepositWaiverResponse depositWaiver(@PathVariable long id, HttpSession session) {
+        return new DepositWaiverResponse(ticketService.getDepositWaiver(id, sessions.requireUser(session)));
+    }
+
+    @PostMapping("/{id}/deposit-waiver")
+    TicketDetailResponse requestDepositWaiver(@PathVariable long id,
+                                              @Valid @RequestBody DealReasonRequest request,
+                                              HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.requestDepositWaiver(id, request.reason(), user));
+    }
+
+    @PostMapping("/{id}/deposit-waiver/decision")
+    TicketDetailResponse decideDepositWaiver(@PathVariable long id,
+                                             @Valid @RequestBody DepositWaiverDecisionRequest request,
+                                             HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.decideDepositWaiver(id, request.requestId(), request.approve(), request.note(), user));
+    }
+
+    @GetMapping("/{id}/stage-correction")
+    StageCorrectionResponse stageCorrection(@PathVariable long id, HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return new StageCorrectionResponse(ticketService.getStageCorrection(id, user),
+            ticketService.getRevertibleStageCorrection(id, user));
+    }
+
+    @PostMapping("/{id}/stage-correction")
+    TicketDetailResponse requestStageCorrection(@PathVariable long id,
+                                                @Valid @RequestBody StageCorrectionRequest request,
+                                                HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.requestStageCorrection(id, request.kase(), request.newOwnerId(), request.reason(), user));
+    }
+
+    @PostMapping("/{id}/stage-correction/decision")
+    TicketDetailResponse decideStageCorrection(@PathVariable long id,
+                                               @Valid @RequestBody DepositWaiverDecisionRequest request,
+                                               HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.decideStageCorrection(id, request.requestId(), request.approve(), request.note(), user));
+    }
+
+    @PostMapping("/{id}/stage-correction/revert")
+    TicketDetailResponse revertStageCorrection(@PathVariable long id,
+                                               @Valid @RequestBody StageCorrectionRevertRequest request,
+                                               HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.revertStageCorrection(id, request.requestId(), request.reason(), user));
+    }
+
+    record StageCorrectionResponse(StageCorrectionDto request, StageCorrectionDto revertible) {}
+
+    record StageCorrectionRequest(@jakarta.validation.constraints.NotBlank String kase,
+                                  Long newOwnerId,
+                                  @jakarta.validation.constraints.NotBlank
+                                  @jakarta.validation.constraints.Size(max = 2000) String reason) {}
+
+    record StageCorrectionRevertRequest(@jakarta.validation.constraints.NotNull Long requestId,
+                                        @jakarta.validation.constraints.NotBlank
+                                        @jakarta.validation.constraints.Size(max = 2000) String reason) {}
+
+    @PostMapping("/{id}/goods-without-order")
+    TicketDetailResponse goodsWithoutOrder(@PathVariable long id,
+                                           @Valid @RequestBody DealReasonRequest request,
+                                           HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.receiveGoodsWithoutOrder(id, request.reason(), user));
+    }
+
+    record DepositWaiverResponse(DepositWaiverDto request) {}
+
+    record DealReasonRequest(@jakarta.validation.constraints.NotBlank
+                             @jakarta.validation.constraints.Size(max = 2000) String reason) {}
+
+    record DepositWaiverDecisionRequest(@jakarta.validation.constraints.NotNull Long requestId,
+                                        @jakarta.validation.constraints.NotNull Boolean approve,
+                                        @jakarta.validation.constraints.Size(max = 2000) String note) {}
+
     // ── Deal tracking + activity (V83, Slice B1 "kill the weekly report") ───────────────────
 
     @PostMapping("/{id}/activities")

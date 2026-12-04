@@ -50,6 +50,7 @@ import { thaiDateTime } from './delivery/deliveryRound.js';
 import { DealHistoryPanel } from './DealHistoryPanel.jsx';
 import { DealLegacyQuotations } from './DealLegacyQuotations.jsx';
 import { DealPaymentSection } from './DealPaymentSection.jsx';
+import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
 import { TicketSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { ExpectedPaymentsPanel } from '../salesBoard/ExpectedPaymentsPanel.jsx';
 import { ADD_EXPECTED_PARAM } from '../salesBoard/cashFormat.js';
@@ -76,6 +77,8 @@ import { nextStepFor } from './nextStep.js';
 import { DealPartiesPanel } from './DealPartiesPanel.jsx';
 import { AddOnOrderSheet } from './AddOnOrderSheet.jsx';
 import { BidOutcomeModal } from './BidOutcomeModal.jsx';
+import { DealWaiverCard } from './DealWaiverCard.jsx';
+import { DealStageCorrectionCard } from './DealStageCorrectionCard.jsx';
 import { canOpenAddOn } from './orderChain.js';
 import { OrderSwitcher, useProjectOrders } from './OrderSwitcher.jsx';
 import { RoundFilesSection } from './delivery/RoundFilesSection.jsx';
@@ -1968,6 +1971,12 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           it) but still mounted on every tab — it owns the stage / hold / dormant / lost / resume modals the header,
           the card and the quiet links open through its ref — and shows the slim "ถัดไป: …" strip with the full
           route behind ดูขั้นตอนทั้งหมด. Generation buttons reuse the exact handlers/permissions of the action row. */}
+      {!isPhone || activeTab === 'overview' ? (
+        <DealWaiverCard ticketId={ticketId} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
+      ) : null}
+      {!isPhone || activeTab === 'overview' ? (
+        <DealStageCorrectionCard ticketId={ticketId} salesStage={summary.salesStage} ownerId={summary.createdById} catalog={stageCatalog} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
+      ) : null}
       {/* Collapsed (phone, not ภาพรวม) it draws nothing, only its dialogs: `contents`, so it takes no gap. */}
       <div className={isPhone && activeTab !== 'overview' ? 'contents' : 'min-w-0'}>
       <DealStagePanel
@@ -2184,6 +2193,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           payment={sections.payment ? (
             <>
             {['sales', 'sales_manager'].includes(user?.role) ? <TicketSlips ticketId={ticketId} ticketCode={summary.code} user={user} /> : null}
+            <CreditNotes key={ticketId} ticketId={ticketId} user={user} />
             <DealPaymentSection
               ticketId={ticketId}
               user={user}
@@ -2248,9 +2258,11 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               {sections.delivery && canViewDealTracking && !isPhone ? <div className="mb-4">{incomingGoods}</div> : null}
               {sections.delivery && canViewDealTracking ? <div className="mb-4 mobile:order-1"><DeliveryRoundsPanel
                 ticketId={ticketId}
+                canAddProof={(isSales && isOwner) || role === 'ceo'} // DeliveryRequestService#requireWrite
                 phoneIncoming={isPhone ? incomingGoods : null}
                 multiOrder={showOrderSwitcher}
                 pinInvoiceToShell={issuerPinned}
+                canBillRound={isSalesOwner(summary, user)}
                 showRequestButton={!deliveryRequestAvailable}
                 hostRecordRoundId={deliveryRecordRound?.id ?? null}
                 hostHasPrimary={Boolean(shipPrimary)}

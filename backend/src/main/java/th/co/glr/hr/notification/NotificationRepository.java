@@ -161,6 +161,8 @@ public class NotificationRepository {
         Map.entry("DISCOUNT_APPROVED", "CEO อนุมัติส่วนลดแล้ว"),
         Map.entry("DISCOUNT_REJECTED", "CEO ปฏิเสธส่วนลด"),
         // Deposit, payment, and order confirmation.
+        Map.entry("PAYMENT_DUE_TODAY", "ครบกำหนดชำระวันนี้"),
+        Map.entry("PAYMENT_OVERDUE", "เกินกำหนดชำระ"),
         Map.entry("ORDER_CONFIRMED", "ลูกค้ายืนยันคำสั่งซื้อแล้ว"),
         Map.entry("DEPOSIT_NOTICE_DRAFTED_FROM_QUOTATION", "สร้างร่างใบแจ้งยอดเงินรับมัดจำแล้ว"),
         // DepositNoticeService.issue notifies the account role. TicketEventKind.DEPOSIT_NOTICE_ISSUED
@@ -219,9 +221,17 @@ public class NotificationRepository {
         Map.entry("CLOSE_READY_FOR_CEO", "ดีลพร้อมปิด — รอ CEO ตรวจสอบ"),
         Map.entry("DEAL_PRE_PORTAL", "งานที่เดินมาก่อนใช้ระบบ — รับมัดจำแล้วนอกระบบ"),
         Map.entry("ORDER_CONFIRMED_NO_DEPOSIT", "ยืนยันคำสั่งซื้อแล้ว — ดีลนี้ไม่เก็บมัดจำ"),
+        Map.entry("DEPOSIT_WAIVER_REQUESTED", "ขอไม่เก็บมัดจำ — รออนุมัติ"),
+        Map.entry("DEPOSIT_WAIVER_APPROVED", "อนุมัติไม่เก็บมัดจำแล้ว"),
+        Map.entry("DEPOSIT_WAIVER_REJECTED", "ไม่อนุมัติคำขอไม่เก็บมัดจำ"),
+        Map.entry("STAGE_CORRECTION_REQUESTED", "ขอปรับสถานะงาน — รออนุมัติ"),
+        Map.entry("STAGE_CORRECTION_APPROVED", "อนุมัติปรับสถานะงานแล้ว"),
+        Map.entry("STAGE_CORRECTION_REJECTED", "ไม่อนุมัติคำขอปรับสถานะงาน"),
+        Map.entry("NO_ORDER_NEEDED", "สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ"),
         // Payment and deal-lifecycle notifications (see TicketEventKind).
         Map.entry("PAYMENT_RECEIVED", "ฝ่ายบัญชีรับชำระเงินเพิ่มแล้ว"),
         Map.entry("PAYMENT_FULLY_PAID", "ลูกค้าชำระเงินครบแล้ว"),
+        Map.entry("CREDIT_NOTE_ISSUED", "ออกใบลดหนี้แล้ว"),
         Map.entry("DEAL_CLOSED", "ดีลปิดเรียบร้อยแล้ว"),
         Map.entry("DEAL_OWNER_CHANGED", "คุณได้รับดีลเป็นเจ้าของงาน"),
         Map.entry("CLOSE_CONFIRMATION_REVOKED", "ถอนการยืนยันพร้อมปิดดีลแล้ว"),

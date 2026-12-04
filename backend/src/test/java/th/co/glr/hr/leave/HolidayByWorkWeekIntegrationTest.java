@@ -20,6 +20,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import th.co.glr.hr.attachment.FileStorageService;
 import th.co.glr.hr.attendance.schedule.CompanyWideWorkScheduleResolver;
@@ -199,6 +200,86 @@ class HolidayByWorkWeekIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
+    void firstBankLoadOf2026SplitsTheDecemberHoliday() {
+        jdbc.update("DELETE FROM hr.holiday", Map.of());
+        // Overlapping loads serialize only if the lock is already held when the first-load check runs.
+        HolidayRepository locked = new HolidayRepository(jdbc) {
+            @Override
+            public boolean existsForDate(LocalDate date) {
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' "
+                    + "AND pid = pg_backend_pid()", Map.of(), Long.class)).isEqualTo(1);
+                return super.existsForDate(date);
+            }
+        };
+
+        transactional(locked).reconcileBankHolidaysForYear(2026, java.util.stream.Stream.of(MON, LocalDate.of(2026, 12, 10))
+            .map(date -> new HolidayRepository.BankHoliday(date, "วันหยุด")).toList());
+
+        assertThat(appliesTo(MON)).isEqualTo("FIVE_DAY");
+        assertThat(appliesTo(SAT)).isEqualTo("SIX_DAY");
+        assertThat(appliesTo(LocalDate.of(2026, 12, 10))).isEqualTo("ALL");
+        assertThat(holidayCount()).isEqualTo(3);
+    }
+
+    @Test
+    void failedSplitRollsBackTheWholeLoadSoARetryCompletesIt() {
+        jdbc.update("DELETE FROM hr.holiday", Map.of());
+        jdbc.getJdbcOperations().execute("ALTER TABLE hr.holiday ADD CONSTRAINT no_six CHECK (applies_to <> 'SIX_DAY')");
+
+        assertThatThrownBy(() -> reconcile(2026, MON)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(holidayCount()).isZero();
+
+        jdbc.getJdbcOperations().execute("ALTER TABLE hr.holiday DROP CONSTRAINT no_six");
+        reconcile(2026, MON);
+
+        assertThat(appliesTo(MON)).isEqualTo("FIVE_DAY");
+        assertThat(appliesTo(SAT)).isEqualTo("SIX_DAY");
+    }
+
+    @Test
+    void firstBankLoadLeavesAHandEnteredDecember7Alone() {
+        jdbc.update("DELETE FROM hr.holiday", Map.of());
+        insertHoliday(MON, "วันหยุดบริษัท", "ALL");
+        // HR's row lands after the existence check and before the upsert.
+        HolidayRepository racing = new HolidayRepository(jdbc) {
+            @Override
+            public boolean existsForDate(LocalDate date) {
+                return false;
+            }
+        };
+
+        racing.reconcileBankHolidaysForYear(2026, List.of(new HolidayRepository.BankHoliday(MON, "วันหยุด")));
+
+        assertThat(appliesTo(MON)).isEqualTo("ALL");
+        assertThat(holidayCount()).isEqualTo(1);
+    }
+
+    @Test
+    void bankRefreshDoesNotBringBackARemovedSaturday() {
+        jdbc.update("UPDATE hr.holiday SET source = 'BANK' WHERE holiday_date = :d", Map.of("d", MON));
+        jdbc.update("DELETE FROM hr.holiday WHERE holiday_date = :d", Map.of("d", SAT));
+        long before = holidayCount();
+
+        reconcile(2026, MON);
+
+        assertThat(appliesTo(MON)).isEqualTo("FIVE_DAY");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hr.holiday WHERE holiday_date = :d",
+            Map.of("d", SAT), Long.class)).isZero();
+        assertThat(holidayCount()).isLessThanOrEqualTo(before);
+    }
+
+    @Test
+    void firstBankLoadOfAnotherYearStaysCompanyWide() {
+        jdbc.update("DELETE FROM hr.holiday", Map.of());
+        LocalDate nextDecember = LocalDate.of(2027, 12, 7);
+
+        reconcile(2027, nextDecember);
+
+        assertThat(appliesTo(nextDecember)).isEqualTo("ALL");
+        assertThat(holidayCount()).isEqualTo(1);
+    }
+
+    @Test
     void migrationSplitsTheDecember2026Holiday() throws IOException {
         jdbc.update("DELETE FROM hr.holiday", Map.of());
         jdbc.update("INSERT INTO hr.holiday (holiday_date, name_th, source) VALUES (:d, 'ชดเชย', 'BANK')",
@@ -220,6 +301,15 @@ class HolidayByWorkWeekIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     // --- helpers ------------------------------------------------------------
+
+    private void reconcile(int year, LocalDate... dates) {
+        transactional(new HolidayRepository(jdbc)).reconcileBankHolidaysForYear(year, java.util.Arrays.stream(dates)
+            .map(date -> new HolidayRepository.BankHoliday(date, "วันหยุด")).toList());
+    }
+
+    private long holidayCount() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM hr.holiday", Map.of(), Long.class);
+    }
 
     private void runMigration() throws IOException {
         jdbc.getJdbcOperations().execute(new ClassPathResource(

@@ -126,6 +126,133 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
         assertThat(paymentReceiptCount(ticketId)).isZero();
     }
 
+    /** #105/#107 (spec 0008): the rep asks, only a manager or the CEO decides, and the deal moves to รอส่ง. */
+    @Test
+    void waiverRequest_isDecidedOnlyByManagerOrCeo_thenGoodsWithoutOrderReceives() {
+        long ticketId = createPricedDeal();
+        jdbc.update("UPDATE sales.ticket SET sales_stage = 'ORDER_RECEIVED' WHERE ticket_id = :id", Map.of("id", ticketId));
+        advancePaymentStatus(ticketId, null, PaymentTrack.CUSTOMER_CONFIRMED);
+
+        for (UserPrincipal stranger : List.of(otherSalesRep, importUser, accountUser)) {
+            assertForbidden(() -> ticketService.requestDepositWaiver(ticketId, "ลูกค้าต่อรอง", stranger));
+            assertForbidden(() -> ticketService.receiveGoodsWithoutOrder(ticketId, "ของมาแล้ว", stranger));
+        }
+        // Nothing to receive while a deposit is still owed.
+        assertConflict(() -> ticketService.receiveGoodsWithoutOrder(ticketId, "ของมาแล้ว", owner));
+
+        // A quotation still waiting for approval is not out yet.
+        long unconfirmed = createPricedDeal();
+        jdbc.update("INSERT INTO sales.quotation (ticket_id, number, doc_status, issued_by) VALUES (:id, 'QT-TEST-1', 'PENDING_APPROVAL', :by)",
+            Map.of("id", unconfirmed, "by", owner.employeeId()));
+        assertConflict(() -> ticketService.requestDepositWaiver(unconfirmed, "ลูกค้าต่อรอง", owner));
+
+        // The quotation goes out, the rep asks, the quotation is cancelled: nothing left to waive against.
+        jdbc.update("UPDATE sales.quotation SET doc_status = 'APPROVED' WHERE ticket_id = :id", Map.of("id", unconfirmed));
+        ticketService.requestDepositWaiver(unconfirmed, "ลูกค้าต่อรอง", owner);
+        long orphan = ticketService.getDepositWaiver(unconfirmed, owner).id();
+        jdbc.update("UPDATE sales.quotation SET doc_status = 'CANCELLED' WHERE ticket_id = :id", Map.of("id", unconfirmed));
+        assertConflict(() -> ticketService.decideDepositWaiver(unconfirmed, orphan, true, null, salesManagerUser));
+
+        ticketService.requestDepositWaiver(ticketId, "ลูกค้าต่อรอง", owner);
+        assertConflict(() -> ticketService.requestDepositWaiver(ticketId, "ซ้ำ", owner));
+        long stale = ticketService.getDepositWaiver(ticketId, owner).id();
+        ticketService.decideDepositWaiver(ticketId, stale, false, "ขอเหตุผลเพิ่ม", salesManagerUser);
+        ticketService.requestDepositWaiver(ticketId, "เหตุผลใหม่", owner);
+        long requestId = ticketService.getDepositWaiver(ticketId, owner).id();
+        assertConflict(() -> ticketService.decideDepositWaiver(ticketId, stale, true, null, salesManagerUser));
+        for (UserPrincipal stranger : List.of(owner, otherSalesRep, accountUser, importUser)) {
+            assertForbidden(() -> ticketService.decideDepositWaiver(ticketId, requestId, true, null, stranger));
+        }
+        assertThat(depositPolicy(ticketId)).isEqualTo(DepositPolicy.REQUIRED);
+
+        ticketService.decideDepositWaiver(ticketId, requestId, true, null, salesManagerUser);
+        assertThat(depositPolicy(ticketId)).isEqualTo(DepositPolicy.WAIVED);
+        assertThat(ticketService.getDepositWaiver(ticketId, owner).status()).isEqualTo("APPROVED");
+        assertThat(column(ticketId, "sales_stage")).isEqualTo(DealStage.DELIVERY_SCHEDULING);
+        assertConflict(() -> ticketService.decideDepositWaiver(ticketId, requestId, true, null, ceoUser));
+
+        ticketService.receiveGoodsWithoutOrder(ticketId, "สินค้ามากับรายการสั่งซื้ออื่น", owner);
+        assertThat(column(ticketId, "fulfillment_status")).isEqualTo(FulfilmentStatus.GOODS_RECEIVED);
+        assertConflict(() -> ticketService.receiveGoodsWithoutOrder(ticketId, "ซ้ำ", owner));
+        assertThat(new TicketRepository(jdbc).hasNoOrderReceipt(ticketId)).as("blocks a later import request").isTrue();
+    }
+
+    /** Spec 0009: only the approval writes, it writes the stage (or owner) alone, and a manager can take it back. */
+    @Test
+    void stageCorrection_isDecidedOnlyByManagerOrCeo_movesStageOrOwnerOnly_andCanBeReverted() {
+        long ticketId = createPricedDeal();
+        String start = column(ticketId, "sales_stage");
+
+        for (UserPrincipal stranger : List.of(otherSalesRep, importUser, accountUser)) {
+            assertForbidden(() -> ticketService.requestStageCorrection(ticketId, "A", null, "ของเก่า", stranger));
+        }
+        ticketService.requestStageCorrection(ticketId, "A", null, "ส่งแล้ว จ่ายคอมแล้ว", owner);
+        assertConflict(() -> ticketService.requestStageCorrection(ticketId, "E", null, "ซ้ำ", owner));
+        long requestId = ticketService.getStageCorrection(ticketId, owner).id();
+        for (UserPrincipal stranger : List.of(owner, otherSalesRep, accountUser, importUser)) {
+            assertForbidden(() -> ticketService.decideStageCorrection(ticketId, requestId, true, null, stranger));
+        }
+        assertThat(column(ticketId, "sales_stage")).isEqualTo(start);
+
+        ticketService.decideStageCorrection(ticketId, requestId, true, null, salesManagerUser);
+        assertThat(column(ticketId, "sales_stage")).isEqualTo(DealStage.CLOSED_PAID);
+        assertThat(column(ticketId, "lifecycle")).isEqualTo(DealLifecycle.ACTIVE);
+        assertThat(paymentStatus(ticketId)).isNull();
+        assertThat(column(ticketId, "fulfillment_status")).isNull();
+        assertConflict(() -> ticketService.requestStageCorrection(ticketId, "E", null, "ย้อน", owner));
+
+        // A later rejected request does not hide the approved one from a move back.
+        ticketService.requestStageCorrection(ticketId, "D", eligibleRep(), "คีย์แทน", owner);
+        ticketService.decideStageCorrection(ticketId, ticketService.getStageCorrection(ticketId, owner).id(), false, "ไม่ใช่", ceoUser);
+        assertThat(ticketService.getRevertibleStageCorrection(ticketId, owner).id()).isEqualTo(requestId);
+        assertForbidden(() -> ticketService.revertStageCorrection(ticketId, requestId, "ผิด", owner));
+        long invoiceId = jdbc.queryForObject("""
+            INSERT INTO sales.invoice_details (invoice_number, invoice_date, gross_amount, evidence_provenance)
+            VALUES (:n, CURRENT_DATE, 1000.00, 'PRE_ERP_PAPER_APPROVAL') RETURNING invoice_id
+            """, Map.of("n", "CORR-" + ticketId), Long.class);
+        jdbc.update("""
+            INSERT INTO sales.commission_record (invoice_id, source_ticket_id, sales_rep_id, submitted_by_id, kind,
+                status, payroll_month, actual_received, commissionable_base)
+            VALUES (:inv, :id, :rep, :rep, 'SALE', 'SUBMITTED', date_trunc('month', CURRENT_DATE)::date, 1000, 1000)
+            """, Map.of("inv", invoiceId, "id", ticketId, "rep", ownerId));
+        assertThat(ticketService.getRevertibleStageCorrection(ticketId, ceoUser)).isNull(); // not offered either
+        assertConflict(() -> ticketService.revertStageCorrection(ticketId, requestId, "ผิดงาน", ceoUser));
+        jdbc.update("DELETE FROM sales.commission_record WHERE source_ticket_id = :id",
+            Map.of("id", ticketId));
+
+        ticketService.revertStageCorrection(ticketId, requestId, "ผิดงาน", ceoUser);
+        assertThat(column(ticketId, "sales_stage")).isEqualTo(start);
+
+        ticketService.requestStageCorrection(ticketId, "D", otherSalesRep.employeeId(), "คีย์แทน", owner);
+        long moveId = ticketService.getStageCorrection(ticketId, owner).id();
+        ticketService.decideStageCorrection(ticketId, moveId, true, null, ceoUser);
+        assertThat(column(ticketId, "created_by")).isEqualTo(String.valueOf(otherSalesRep.employeeId()));
+        assertThat(column(ticketId, "sales_stage")).isEqualTo(start);
+        ticketService.revertStageCorrection(ticketId, moveId, "ผิดคน", salesManagerUser);
+        assertThat(column(ticketId, "created_by")).isEqualTo(String.valueOf(ownerId));
+    }
+
+    private long eligibleRep() {
+        jdbc.update("UPDATE hr.employee SET can_create_quotation = TRUE WHERE employee_id = :id",
+            Map.of("id", otherSalesRep.employeeId()));
+        return otherSalesRep.employeeId();
+    }
+
+    private static void assertForbidden(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class,
+            e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    private static void assertConflict(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class,
+            e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    private String column(long ticketId, String name) {
+        return jdbc.queryForObject("SELECT " + name + " FROM sales.ticket WHERE ticket_id = :id",
+            Map.of("id", ticketId), String.class);
+    }
+
     /** A deal priced at ฿1,000 (approved_price × qty), so payableAmount is nonzero and confirmDepositPaid's "no
      * deposit amount to record" guard never fires. */
     private long createPricedDeal() {
