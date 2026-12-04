@@ -2267,6 +2267,12 @@ public class TicketRepository {
         return value == null ? BigDecimal.ZERO : value;
     }
 
+    /** {@link #sumPaid} without delivery-round tax invoice receipts: those are billed inside the remaining balance. */
+    public BigDecimal sumPaidOutsideRoundInvoices(long ticketId) {
+        return jdbc.queryForObject(paidAmountSelect(":ticketId") + " AND source <> 'TAX_INVOICE'",
+            Map.of("ticketId", ticketId), BigDecimal.class);
+    }
+
     /**
      * The PRE-VAT quotation total (the payable amount itself is VAT-inclusive). COMMISSION reads this and only this: commission is
      * computed on the ex-VAT figure and must not move when payable does.

@@ -144,11 +144,16 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
             jdbc.update("""
                 INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by)
                 VALUES (:t, 'DEPOSIT', 321.00, :by)""", Map.of("t", ticket, "by", employeeId));
+            // a delivery round's tax invoice is billed inside the balance: never deducted again
+            jdbc.update("""
+                INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by, source, receipt_ref)
+                VALUES (:t, 'BALANCE', 100.00, :by, 'TAX_INVOICE', :ref)""",
+                Map.of("t", ticket, "by", employeeId, "ref", "IV-DEMO-" + ticket));
 
             var draft = remainingInvoices.createDraft(ticket, null, owner);
 
             assertThat(draft.depositDeduction()).isEqualByComparingTo("TH".equals(language) ? "300.00" : "321.00");
-            assertThat(draft.grandTotal()).isEqualByComparingTo(payable.subtract(new BigDecimal("321.00")));
+            assertThat(draft.grandTotal()).as("round money is inside this balance").isEqualByComparingTo(payable.subtract(new BigDecimal("321.00")));
             remainingInvoices.issue(draft.id(), owner);
             assertThat(tickets.payableAmount(ticket)).as("issuing changes nothing owed").isEqualByComparingTo(payable);
         }

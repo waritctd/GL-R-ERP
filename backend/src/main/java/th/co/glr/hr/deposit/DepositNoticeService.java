@@ -1120,7 +1120,7 @@ public class DepositNoticeService {
             return BigDecimal.ZERO;
         }
         BigDecimal vat = BigDecimal.ONE.add(th.co.glr.hr.dealquotation.WastageCalculator.vatRateFor(answered.documentLanguage()));
-        BigDecimal preVat = tickets.sumPaid(ticketId).divide(vat, 2, RoundingMode.HALF_UP);
+        BigDecimal preVat = tickets.sumPaidOutsideRoundInvoices(ticketId).divide(vat, 2, RoundingMode.HALF_UP);
         return preVat.max(BigDecimal.ZERO).min(answered.totalAmount());
     }
 
