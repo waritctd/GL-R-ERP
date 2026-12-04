@@ -1,18 +1,20 @@
 /* Tokens only. Step 3 for the invoice issuer (phone design M16): attach the issued tax invoice (an Express PDF), check
  * what the system read from it (or type it when it could not), then confirm. Confirming marks the round invoiced and tells
  * the warehouse it may deliver; it records no money. A PAID proof goes to account as a waiting slip (boards IS01–IS06). */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../api/index.js';
 import { queryKeys } from '../../../api/queryKeys.js';
 import { Button } from '../../../components/common/Button.jsx';
+import { ConfirmDialog } from '../../../components/common/ConfirmDialog.jsx';
 import { Icon } from '../../../components/common/Icon.jsx';
 import { Modal } from '../../../components/common/Modal.jsx';
 import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
+import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../../utils/format.js';
 import { BuyerMismatchWarning } from './ReplaceInvoiceFile.jsx';
-import { differsFrom, fileSizeText, MAX_UPLOAD_BYTES, PAYMENT_STATES, paymentStateLabel, PICK_SOURCE_LABELS } from './deliveryRound.js';
+import { differsFrom, fileSizeText, MAX_UPLOAD_BYTES, openAttachedFile, PAYMENT_STATES, paymentStateLabel, PICK_SOURCE_LABELS } from './deliveryRound.js';
 
 const AMOUNT = /^\d+(\.\d{1,2})?$/;
 const amountOf = (text) => String(text ?? '').replace(/,/g, '').trim();
@@ -26,38 +28,123 @@ export function invoiceFormProblem({ number, date, total }) {
   return null;
 }
 
-function ConfirmSheet({ values, invoiceable, paymentState, hasProof, pending, error, onConfirm, onClose }) {
+/** One attached file shown inline in the review (PDF in a frame, image as is), with a link to open it full screen. */
+function ReviewFile({ file, label, icon, testId, mobile }) {
+  const [src, setSrc] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const { attachmentId } = file;
+  useEffect(() => {
+    let url = null;
+    let live = true;
+    api.attachments.fileBlob(attachmentId).then((blob) => {
+      if (!live) return;
+      url = URL.createObjectURL(blob);
+      setSrc(url);
+    }).catch(() => { if (live) setFailed(true); });
+    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+  }, [attachmentId]);
+  const isPdf = file.mimeType === 'application/pdf' || /\.pdf$/i.test(file.fileName || '');
+  const height = mobile ? 'h-[480px]' : 'h-[560px]';
+  const [openError, setOpenError] = useState(null);
+  const open = openAttachedFile(api.attachments.fileUrl(attachmentId), () => api.attachments.fileBlob(attachmentId), setOpenError);
+  const openLink = <a href={api.attachments.fileUrl(attachmentId)} target="_blank" rel="noreferrer" className="text-sm" onClick={open}>เปิดเต็มจอ</a>;
+  return (
+    <figure className="m-0 flex min-w-0 flex-col gap-2" data-testid={testId}>
+      <figcaption className="flex items-center gap-2">
+        <Icon name={icon} size={18} className="flex-none text-text-muted" />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <b className="text-sm">{label}</b>
+          <small className="truncate text-xs text-text-muted">{[file.fileName, fileSizeText(file.fileSize)].filter(Boolean).join(' · ')}</small>
+        </span>
+        {openLink}
+      </figcaption>
+      <div className={`${height} overflow-hidden rounded-md border border-border bg-surface-muted`}>
+        {failed ? <p className="m-3 text-sm text-text-muted">แสดงไฟล์ไม่ได้ {openLink}</p>
+          : !src ? <p className="m-3 text-sm text-text-muted">กำลังโหลดไฟล์…</p>
+            : isPdf ? <iframe title={label} src={src} className="h-full w-full border-0" />
+              : <img alt={label} src={src} className="h-full w-full object-contain" />}
+      </div>
+      {openError ? <p role="alert" className="m-0 text-sm text-danger">{openError}</p> : null}
+    </figure>
+  );
+}
+
+function ReviewSheet({ values, invoiceable, paymentState, file, proof, pending, error, onConfirm, onClose }) {
+  const mobile = useIsMobile();
+  const showProof = paymentState === 'PAID' && proof;
+  const row = (label, value, extra = {}) => (
+    <div className="flex justify-between gap-3" data-testid={extra.testId}><dt className="text-text-muted">{label}</dt><dd className={`m-0 text-right ${extra.plain ? '' : 'font-bold'} ${extra.num ? 'tabular-nums' : ''}`}>{value}</dd></div>
+  );
+  const details = (
+    <dl className="m-0 flex flex-col gap-2 text-base">
+      {row('เลขที่ใบกำกับ', values.number.trim())}
+      {row('วันที่', formatThaiDate(values.date))}
+      {row('ยอดรวม รวม VAT', formatMoney(amountOf(values.total)), { num: true })}
+      {invoiceable != null ? row('ออกใบกำกับได้อีก', formatMoney(invoiceable), { testId: 'invoiceable-line', plain: true, num: true }) : null}
+      {paymentState ? row('การรับเงิน', paymentStateLabel(paymentState)) : null}
+      {paymentState === 'PAID' ? row('หลักฐานการรับเงิน', proof ? 'แนบแล้ว' : 'ไม่ได้แนบ', { testId: 'confirm-proof-line' }) : null}
+    </dl>
+  );
+  const note = <p className="m-0 text-sm text-text-secondary">ตรวจว่าเลขที่ วันที่ และยอดตรงกับไฟล์ เมื่อยืนยันแล้วจะลบหรือเปลี่ยนไฟล์ไม่ได้ คลังจะได้รับแจ้งว่าส่งของได้ ยอดเงินบันทึกเมื่อฝ่ายบัญชียืนยันจากสลิป</p>;
+  const errorLine = error ? <p role="alert" className="m-0 text-center text-sm text-danger" data-testid="invoice-confirm-error">{error}</p> : null;
+  const go = (
+    <Button type="button" variant="primary" className="w-full" disabled={pending} data-testid="invoice-confirm-go" onClick={onConfirm}>
+      {pending ? 'กำลังบันทึก…' : 'ยืนยันและแจ้งคลัง'}
+    </Button>
+  );
+  const invoiceFigure = file ? <ReviewFile file={file} label="ใบกำกับภาษี" icon="fileText" testId="review-invoice-file" mobile={mobile} /> : null;
+  const proofFigure = showProof ? <ReviewFile file={proof} label="หลักฐานการรับเงิน" icon="image" testId="review-proof-file" mobile={mobile} /> : null;
   return (
     <Modal
-      title="ยืนยันใบกำกับภาษี"
+      size="lg"
+      title={mobile ? 'ตรวจก่อนยืนยัน' : 'ตรวจไฟล์ก่อนยืนยันใบกำกับภาษี'}
+      closeLabel="กลับไปแก้"
       onClose={pending ? () => {} : onClose}
       testId="invoice-confirm-sheet"
-      footer={(
-        <div className="flex w-full flex-col gap-1">
-          {error ? <p role="alert" className="m-0 text-center text-sm text-danger" data-testid="invoice-confirm-error">{error}</p> : null}
-          <Button type="button" variant="primary" className="w-full" disabled={pending} data-testid="invoice-confirm-go" onClick={onConfirm}>
-            {pending ? 'กำลังบันทึก…' : 'ยืนยันและแจ้งคลัง'}
-          </Button>
-          <Button type="button" variant="text" className="min-h-12 w-full" disabled={pending} onClick={() => onClose()}>กลับไปแก้</Button>
+      footer={mobile ? <div className="flex w-full flex-col gap-1">{errorLine}{go}</div> : undefined}
+    >
+      {mobile ? (
+        <div className="flex flex-col gap-4">
+          <div className="rounded-md border border-border bg-surface p-3">{details}</div>
+          {invoiceFigure}
+          {proofFigure}
+          {note}
+        </div>
+      ) : (
+        <div className="flex gap-5">
+          <div className="grid min-w-0 flex-1 gap-4" style={{ gridTemplateColumns: showProof ? '3fr 2fr' : '1fr' }}>
+            {invoiceFigure}
+            {proofFigure}
+          </div>
+          <aside className="flex w-[300px] flex-none flex-col gap-3 border-l border-border pl-5">
+            <h4 className="m-0 text-[0.8125rem] font-bold text-text-secondary">ข้อมูลที่จะยืนยัน</h4>
+            {details}
+            {note}
+            {errorLine}
+            {go}
+            <Button type="button" variant="secondary" className="w-full" disabled={pending} onClick={() => onClose()}>กลับไปแก้</Button>
+          </aside>
         </div>
       )}
-    >
-      <dl className="m-0 flex flex-col gap-2 text-base">
-        <div className="flex justify-between gap-3"><dt className="text-text-muted">เลขที่ใบกำกับ</dt><dd className="m-0 font-bold">{values.number.trim()}</dd></div>
-        <div className="flex justify-between gap-3"><dt className="text-text-muted">วันที่</dt><dd className="m-0 font-bold">{formatThaiDate(values.date)}</dd></div>
-        <div className="flex justify-between gap-3"><dt className="text-text-muted">ยอดรวม รวม VAT</dt><dd className="m-0 font-bold tabular-nums">{formatMoney(amountOf(values.total))}</dd></div>
-        {invoiceable != null ? (
-          <div className="flex justify-between gap-3" data-testid="invoiceable-line"><dt className="text-text-muted">ออกใบกำกับได้อีก</dt><dd className="m-0 tabular-nums">{formatMoney(invoiceable)}</dd></div>
-        ) : null}
-        {paymentState ? (
-          <div className="flex justify-between gap-3"><dt className="text-text-muted">การรับเงิน</dt><dd className="m-0 font-bold">{paymentStateLabel(paymentState)}</dd></div>
-        ) : null}
-        {paymentState === 'PAID' ? (
-          <div className="flex justify-between gap-3" data-testid="confirm-proof-line"><dt className="text-text-muted">หลักฐานการรับเงิน</dt><dd className="m-0 text-right font-bold">{hasProof ? 'แนบแล้ว · ส่งให้ฝ่ายบัญชี' : 'ไม่ได้แนบ'}</dd></div>
-        ) : null}
-      </dl>
-      <p className="mt-3 text-sm text-text-secondary">ยอดเงินจะบันทึกเมื่อฝ่ายบัญชียืนยันจากสลิป ยกเลิกได้เฉพาะใบกำกับล่าสุด และก่อนบันทึกการส่งของ</p>
     </Modal>
+  );
+}
+
+/** Asks before removing an attached file; the delete itself runs in the caller. */
+function RemoveFileDialog({ target, busy, onConfirm, onCancel }) {
+  const isInvoice = target?.kind === 'INVOICE';
+  return (
+    <ConfirmDialog
+      open={Boolean(target)}
+      tone="danger"
+      title={isInvoice ? 'ลบใบกำกับภาษี?' : 'ลบหลักฐานการรับเงิน?'}
+      message={target ? `${target.fileName} จะถูกลบออกจากรอบส่งนี้ แนบไฟล์ใหม่ได้ก่อนยืนยันใบกำกับ` : ''}
+      confirmLabel="ลบไฟล์"
+      cancelLabel="ยกเลิก"
+      busy={busy}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
   );
 }
 
@@ -165,6 +252,9 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
   const proof = round.files.find((f) => f.kind === 'PAYMENT_PROOF') ?? null;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmError, setConfirmError] = useState(null);
+  const [removeTarget, setRemoveTarget] = useState(null);
+  const [removing, setRemoving] = useState(false);
+  const mobile = useIsMobile();
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
@@ -218,6 +308,24 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
     }
   };
 
+  const removeFile = async () => {
+    const target = removeTarget;
+    setRemoving(true);
+    try {
+      await api.attachments.delete(target.attachmentId);
+      if (target.kind === 'INVOICE') { setReadOk(null); setTotalWeak(false); setMismatch(null); }
+      setRemoveTarget(null);
+      refresh();
+    } catch (e) {
+      // ConfirmDialog has no error slot: close it and show the message beside the file.
+      (target.kind === 'INVOICE' ? setUploadError : setProofError)(e?.message || 'ลบไฟล์ไม่สำเร็จ');
+      setRemoveTarget(null);
+      refresh();
+    } finally {
+      setRemoving(false);
+    }
+  };
+
   const confirm = useMutation({
     mutationFn: () => api.deliveryRequests.confirmInvoice(round.id, {
       invoiceNumber: number.trim(), invoiceDate: date, total: Number(amountOf(total)), ...(paymentState ? { paymentState } : {}),
@@ -241,7 +349,12 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
 
   return (
     <section className="flex flex-col gap-3" data-testid="tax-invoice-step">
-      {heading ? <h3 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">ใบกำกับภาษีที่ออกแล้ว</h3> : null}
+      {heading ? (
+        <h3 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">
+          ใบกำกับภาษีที่ออกแล้ว
+          {file || proof ? <span className="ml-2 text-xs font-normal text-text-muted">ลบหรือเปลี่ยนไฟล์ได้จนกว่าจะยืนยัน</span> : null}
+        </h3>
+      ) : null}
       {round.customerName ? <BuyerCard round={round} dealName={dealName} /> : null}
       {file ? (
         <div className="flex min-h-14 items-center gap-3 rounded-md border border-border bg-surface px-4 py-2" data-testid="invoice-file">
@@ -251,6 +364,10 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
             <small className="text-xs text-text-muted">{['แนบแล้ว · เปิดดู', fileSizeText(file.fileSize)].filter(Boolean).join(' · ')}</small>
           </a>
           <Button type="button" variant="text" className="min-h-12" disabled={uploading} data-testid="invoice-replace" onClick={() => pickerRef.current?.click()}>เปลี่ยน</Button>
+          <Button type="button" variant="danger" className={`${mobile ? 'min-h-12' : ''} gap-1`} disabled={uploading || proofBusy || removing} data-testid="invoice-remove" onClick={() => setRemoveTarget({ kind: 'INVOICE', ...file })}>
+            <Icon name="trash" size={16} />
+            ลบ
+          </Button>
         </div>
       ) : (
         <Button type="button" variant="secondary" className="min-h-12 w-full gap-2 border-dashed" disabled={uploading} data-testid="invoice-attach" onClick={() => pickerRef.current?.click()}>
@@ -323,6 +440,10 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
                     <Button type="button" variant="text" className="min-h-12" disabled={proofBusy} data-testid="payment-proof-attach" onClick={() => proofRef.current?.click()}>
                       {proofBusy ? 'กำลังอัปโหลด…' : 'เปลี่ยน'}
                     </Button>
+                    <Button type="button" variant="danger" className={`${mobile ? 'min-h-12' : ''} gap-1`} disabled={uploading || proofBusy || removing} data-testid="payment-proof-remove" onClick={() => setRemoveTarget({ kind: 'PAYMENT_PROOF', ...proof })}>
+                      <Icon name="trash" size={16} />
+                      ลบ
+                    </Button>
                   </div>
                 ) : (
                   <>
@@ -350,22 +471,24 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
       <Actions className={pinned ? 'sticky bottom-0 z-10 -mx-1 flex flex-col gap-1 border-t border-border bg-surface px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-3' : 'flex flex-col gap-1'} data-testid="invoice-actions">
         {problem ? <p role="status" className="m-0 text-center text-sm text-text-secondary" data-testid="invoice-blocked">{problem}</p> : null}
         <Button type="button" variant={primary ? 'primary' : 'secondary'} className="w-full" disabled={Boolean(problem) || uploading} data-testid="invoice-confirm" onClick={() => { setConfirmError(null); setConfirmOpen(true); }}>
-          ยืนยันและแจ้งคลัง
+          ตรวจไฟล์และยืนยัน
         </Button>
       </Actions>
       <ReturnToSales roundId={round.id} onDone={refresh} showToast={showToast} busy={uploading || proofBusy} />
       {confirmOpen ? (
-        <ConfirmSheet
+        <ReviewSheet
           values={{ number, date, total }}
           invoiceable={invoiceable}
           paymentState={paymentState}
-          hasProof={Boolean(proof)}
+          file={file}
+          proof={proof}
           pending={confirm.isPending}
           error={confirmError}
           onConfirm={() => confirm.mutate()}
           onClose={() => setConfirmOpen(false)}
         />
       ) : null}
+      <RemoveFileDialog target={removeTarget} busy={removing} onConfirm={removeFile} onCancel={() => setRemoveTarget(null)} />
     </section>
   );
 }

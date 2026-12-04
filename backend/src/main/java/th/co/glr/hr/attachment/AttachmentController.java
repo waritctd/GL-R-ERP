@@ -127,12 +127,12 @@ public class AttachmentController {
             throw new ApiException(HttpStatus.CONFLICT, "สลิปที่ส่งแล้วลบไม่ได้");
         }
         requireAttachmentWriteAccess(dto, user);
-        if (AttachType.INVOICE.equals(dto.attachType())) {
+        if (isIssuerFile(dto)) {
             requireInvoiceFileDeletable(id, dto, user);
         }
         // A round's files are frozen once it is sent, except that the uploader of an extra file may still take it back
         // while the warehouse has not forwarded the round (a system-stored copy never; from FORWARDED on nothing).
-        attachments.roundStatus(id).filter(st -> !AttachType.INVOICE.equals(dto.attachType())).ifPresent(status -> {
+        attachments.roundStatus(id).filter(st -> !isIssuerFile(dto)).ifPresent(status -> {
             boolean editable = "DRAFT".equals(status) || "RETURNED".equals(status);
             boolean extra = !"SYSTEM_DOC".equals(dto.attachType());
             boolean own = user.id() == dto.uploadedBy();
@@ -171,13 +171,18 @@ public class AttachmentController {
         return Map.of("ok", true);
     }
 
-    /** The issued tax invoice of a round: only the issuer who attached it, and only while the round is FORWARDED (nothing
+    /** The two files the invoice issuer attaches to a round: the issued tax invoice and the payment proof. */
+    private static boolean isIssuerFile(AttachmentDto dto) {
+        return AttachType.INVOICE.equals(dto.attachType()) || AttachType.PAYMENT_PROOF.equals(dto.attachType());
+    }
+
+    /** The issued tax invoice or the payment proof of a round: only the issuer who attached it, and only while the round is FORWARDED (nothing
      * confirmed, so replacing or removing it moves no money). Once the round is INVOICED the file backs the receipt it
-     * recorded and is frozen, as it is once a delivery rests on it. */
+     * recorded and is frozen, as it is once a delivery rests on it. The same holds for the payment proof. */
     private void requireInvoiceFileDeletable(long id, AttachmentDto dto, UserPrincipal user) {
         var status = attachments.roundStatus(id);
         if (status.isEmpty()) {
-            return; // an INVOICE file of the deal itself (commission evidence): the normal gates decide
+            return; // an INVOICE / PAYMENT_PROOF file of the deal itself (commission evidence): the normal gates decide
         }
         if (user.id() != dto.uploadedBy() || !tickets.holdsTaxInvoiceGrant(user.id())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ลบได้เฉพาะไฟล์ที่ตนเองแนบ");

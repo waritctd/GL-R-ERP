@@ -19010,8 +19010,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       // AttachmentController#delete: a round's files are frozen once sent, except the uploader's own extra file while SENT.
       const owner = mockDeliveryRequests.find((r) => r.id === mockAttachments[idx].deliveryRequestId);
-      // The issued tax invoice: only the issuer who attached it, and only while the round is FORWARDED (requireInvoiceFileDeletable).
-      if (owner && mockAttachments[idx].attachType === 'INVOICE') {
+      // The issued tax invoice and the payment proof: only the issuer who attached it, and only while the round is FORWARDED (requireInvoiceFileDeletable).
+      if (owner && ['INVOICE', 'PAYMENT_PROOF'].includes(mockAttachments[idx].attachType)) {
         if (mockAttachments[idx].uploadedBy !== user.id || !mockIsIssuer(user)) fail('ลบได้เฉพาะไฟล์ที่ตนเองแนบ', 403);
         if (owner.status !== 'FORWARDED') fail('ยืนยันใบกำกับแล้ว ลบไฟล์ไม่ได้', 409);
         mockAttachments.splice(idx, 1);

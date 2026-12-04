@@ -126,6 +126,24 @@ class AttachmentControllerTest {
         verify(auditService, never()).record(any(), any(), any(), anyLong(), any(), any());
     }
 
+    /** The issuer takes back their own payment proof while the round is FORWARDED, not once it is INVOICED. */
+    @Test
+    void issuerDeletesOwnPaymentProofOnlyWhileForwarded() throws Exception {
+        AttachmentDto proof = new AttachmentDto(ATTACHMENT_ID, TICKET_ID, null, "slip.pdf", "PAYMENT_PROOF",
+            "application/pdf", 123L, UPLOADER_ID, Instant.parse("2026-07-01T00:00:00Z"), null);
+        when(attachmentRepository.findById(ATTACHMENT_ID)).thenReturn(Optional.of(proof));
+        when(attachmentRepository.findFilePathById(ATTACHMENT_ID)).thenReturn(missingFilePath());
+        when(ticketRepository.holdsTaxInvoiceGrant(UPLOADER_ID)).thenReturn(true);
+
+        when(attachmentRepository.roundStatus(ATTACHMENT_ID)).thenReturn(Optional.of("FORWARDED"));
+        mvc.perform(delete("/api/attachments/{id}", ATTACHMENT_ID).session(session(UPLOADER_ID, "sales")))
+            .andExpect(status().isOk());
+
+        when(attachmentRepository.roundStatus(ATTACHMENT_ID)).thenReturn(Optional.of("INVOICED"));
+        mvc.perform(delete("/api/attachments/{id}", ATTACHMENT_ID).session(session(UPLOADER_ID, "sales")))
+            .andExpect(status().isConflict());
+    }
+
     // ── fixtures ─────────────────────────────────────────────────────────────
 
     private AttachmentDto attachment() {

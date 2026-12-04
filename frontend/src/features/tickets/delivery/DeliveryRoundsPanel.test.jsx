@@ -59,6 +59,9 @@ function renderPanel(props = {}, url = '/') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  api.attachments.fileBlob.mockResolvedValue(new Blob(['%PDF-'], { type: 'application/pdf' }));
+  URL.createObjectURL = vi.fn(() => 'blob:doc');
+  URL.revokeObjectURL = vi.fn();
   api.tickets.deliveryAllowance.mockResolvedValue({ lines: [] });
   api.tickets.get.mockResolvedValue({ ticket: { items: [{ id: 1, qty: 500, qtyDelivered: 200 }] } });
   api.documentChain.get.mockResolvedValue({ documentChain: CHAIN });
@@ -341,6 +344,18 @@ describe('DeliveryRoundsPanel', () => {
     fireEvent.click(go);
     await waitFor(() => expect(api.deliveryRequests.sendBackForwarded).toHaveBeenCalledWith(5, { reason: 'ลูกค้าแจ้งเปลี่ยนชื่อ' }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', 'ส่งกลับให้ฝ่ายขายแล้ว ฝ่ายขายได้รับแจ้งพร้อมเหตุผล'));
+  });
+
+  it('the issuer removes the attached tax invoice after a confirm question', async () => {
+    const invoiceFile = { attachmentId: 21, fileName: 'IV2611-0042.pdf', mimeType: 'application/pdf', fileSize: 148480, kind: 'INVOICE', uploaderSide: 'ISSUER', uploadedById: 90 };
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true }, files: [invoiceFile] })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.attachments.delete.mockResolvedValue({ ok: true });
+    renderPanel({ dealless: true });
+    fireEvent.click(await screen.findByTestId('invoice-remove'));
+    expect(api.attachments.delete).not.toHaveBeenCalled();
+    expect(await screen.findByText('ลบใบกำกับภาษี?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'ลบไฟล์' }));
+    await waitFor(() => expect(api.attachments.delete).toHaveBeenCalledWith(21));
   });
 
   it('the issuer cannot send a round back while its tax invoice is uploading (PR #1473 review)', async () => {
