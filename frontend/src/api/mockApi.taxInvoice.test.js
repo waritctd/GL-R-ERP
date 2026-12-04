@@ -288,6 +288,21 @@ describe('mockApi delivery rounds — tax invoice', () => {
     expect(named).toEqual([expected]);
   });
 
+  // findPayableQuotation filters on status alone, whatever the origin: an ISSUED pricing-request quotation counts.
+  it('the finance name list names an ISSUED pricing-request quotation (PR #1473 review)', async () => {
+    await confirmedDeal18();
+    await login('sales@glr.co.th');
+    patchTicketForTests(18, { quotations: [], orderConfirmedQuotationId: null });
+    // every other quotation of the deal stops counting: APPROVED, and the order not confirmed from it
+    (await api.deliveryRequests.list(18)).approvedQuotations
+      .forEach((q) => patchDealQuotationForTests(q.id, { docStatus: 'APPROVED', origin: 'DEAL_DIRECT' }));
+    const issued = addLiveDirectQuotationForTests(18);
+    patchDealQuotationForTests(issued, { origin: 'PRICING_REQUEST', docStatus: 'ISSUED' });
+    await api.auth.login({ role: 'account' });
+    const { deal } = await api.finance.getDeal(18);
+    expect(deal.documentNames.filter((n) => n.kind === 'QUOTATION').map((n) => n.label)).toEqual([`QT-TEST-${issued}`]);
+  });
+
   it('labels the sources present when a tax invoice sits among others', () => {
     const r = (source, extra = {}) => ({ kind: 'BALANCE', amount: 1, source, ...extra });
     expect(receiptSourceForTests([r('TAX_INVOICE')])).toBe('TAX_INVOICE');
