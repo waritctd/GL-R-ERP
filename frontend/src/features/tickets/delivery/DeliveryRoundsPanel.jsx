@@ -93,7 +93,11 @@ function RoundFiles({ round, warehouse = null, foldOthers = false, proof = null 
   const invoiceFile = foldOthers ? files.find((f) => f.kind === 'INVOICE') ?? null : null;
   const others = invoiceFile ? files.length - 1 : 0;
   const shown = invoiceFile && !showOthers ? [invoiceFile] : invoiceFile ? [invoiceFile, ...files.filter((f) => f !== invoiceFile)] : files;
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(warehouse?.ticketId ?? proof?.ticketId) });
+  const refresh = () => {
+    const ticketId = warehouse?.ticketId ?? proof?.ticketId;
+    queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) }); // the deal's ไฟล์ count
+  };
   const remove = useMutation({
     mutationFn: (attachmentId) => api.attachments.delete(attachmentId),
     onSuccess: refresh,
