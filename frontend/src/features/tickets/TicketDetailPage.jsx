@@ -2258,6 +2258,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               {sections.delivery && canViewDealTracking && !isPhone ? <div className="mb-4">{incomingGoods}</div> : null}
               {sections.delivery && canViewDealTracking ? <div className="mb-4 mobile:order-1"><DeliveryRoundsPanel
                 ticketId={ticketId}
+                canAddProof={(isSales && isOwner) || role === 'ceo'} // DeliveryRequestService#requireWrite
                 phoneIncoming={isPhone ? incomingGoods : null}
                 multiOrder={showOrderSwitcher}
                 pinInvoiceToShell={issuerPinned}

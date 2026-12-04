@@ -41,7 +41,7 @@ function splitFileName(fileName) {
   return { base: name, ext: 'pdf' };
 }
 
-function DownloadButton({ path, name, filenameBase, format = 'pdf', onError }) {
+export function DownloadButton({ path, name, filenameBase, format = 'pdf', onError }) {
   const [busy, setBusy] = useState(false);
   async function run() {
     if (busy) return;
