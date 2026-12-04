@@ -2274,6 +2274,12 @@ public class TicketRepository {
         return value == null ? BigDecimal.ZERO : value;
     }
 
+    /** {@link #sumPaid} without delivery-round tax invoice receipts: those are billed inside the remaining balance. */
+    public BigDecimal sumPaidOutsideRoundInvoices(long ticketId) {
+        return jdbc.queryForObject(paidAmountSelect(":ticketId") + " AND source <> 'TAX_INVOICE'",
+            Map.of("ticketId", ticketId), BigDecimal.class);
+    }
+
     /**
      * The PRE-VAT quotation total (the payable amount itself is VAT-inclusive). COMMISSION reads this and only this: commission is
      * computed on the ex-VAT figure and must not move when payable does.
@@ -2350,7 +2356,17 @@ public class TicketRepository {
     private static String issuedDocumentsPayable(String ticketIdRef) {
         return "(SELECT COALESCE(CASE WHEN ri.deposit_deduction IS NULL OR ri.deposit_deduction = dn.deposit_amount"
             + " THEN dn.total_payable"
-            + " ELSE ROUND(ri.deposit_deduction * 1.07, 2) END, 0)"
+            // An EN quotation carries no VAT, so its deduction takes none either. Read the language, not the rounded VAT.
+            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN ri.deposit_notice_id IS NULL AND ri.vat_amount = 0 AND COALESCE("
+            // the quotation the invoice cites; only an invoice that cites none follows the deal's answered one
+            + " (SELECT COALESCE(cq.document_language, 'TH') FROM sales.quotation cq WHERE cq.quotation_id = ri.customer_quotation_id),"
+            + " (SELECT q.document_language"
+            + " FROM sales.quotation q WHERE q.ticket_id = ri.ticket_id AND " + ANSWERED_QUOTATION_SQL
+            + " ORDER BY CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,"
+            + " CASE q.recipient_type WHEN 'BUYER' THEN 0 WHEN 'OWNER' THEN 1 ELSE 2 END,"
+            + " q.accepted_at DESC NULLS LAST, q.issued_at DESC, q.quotation_id DESC LIMIT 1)) = 'EN'"
+            + " THEN 1 ELSE 1.07 END, 2)"
+            + " END, 0)"
             + " + ri.grand_total FROM sales.remaining_invoice ri"
             + " LEFT JOIN sales.deposit_notice dn ON dn.deposit_notice_id = ri.deposit_notice_id"
             + " WHERE ri.ticket_id = " + ticketIdRef + " AND ri.status = 'ISSUED' AND ri.grand_total IS NOT NULL"

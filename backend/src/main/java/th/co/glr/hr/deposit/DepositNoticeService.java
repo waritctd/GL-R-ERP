@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -1042,7 +1043,15 @@ public class DepositNoticeService {
     // wrapper below calls this directly.
     ResolvedRemainingInvoice resolveRemainingInvoice(long ticketId, TicketDto ticket, TicketSummaryDto s,
             Long quotationId, List<CustomerQuotationDto> quotationCandidates, List<DepositNoticeDto> notices) {
-        List<QualifyingQuotation> qualifying = findQualifyingQuotations(quotationCandidates, notices, s.depositPolicy());
+        // Feedback #112: money recorded with no deposit notice. No notice can be issued any more, so deduct what came in.
+        boolean paidWithoutNotice = !DepositPolicy.bypassesDepositNotice(s.depositPolicy())
+            && notices.stream().noneMatch(n -> "ISSUED".equals(n.status()))
+            && (PaymentTrack.DEPOSIT_PAID.equals(s.paymentStatus())
+                || PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus())
+                // the balance came in after the invoice was drafted or issued: it can still be issued and edited
+                || PaymentTrack.FULLY_PAID.equals(s.paymentStatus()) && !remainingInvoices.findByTicket(ticketId).isEmpty());
+        List<QualifyingQuotation> qualifying = findQualifyingQuotations(quotationCandidates, notices,
+            paidWithoutNotice ? DepositPolicy.NOT_REQUIRED : s.depositPolicy());
         List<RemainingInvoiceOptionsDto.QuotationOption> quotationOptions = qualifying.size() > 1
             ? qualifying.stream()
                 .map(qq -> new RemainingInvoiceOptionsDto.QuotationOption(qq.quotation().id(), quotationLabel(qq.quotation())))
@@ -1056,14 +1065,15 @@ public class DepositNoticeService {
                 .findFirst()
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST,
                     "ใบเสนอราคาที่เลือกไม่ผ่านเงื่อนไข หรือไม่ใช่ของงานนี้"));
-            return resolveFromQuotation(ticketId, chosen, quotationCandidates, quotationOptions, defaultQuotationId);
+            return resolveFromQuotation(ticketId, chosen, quotationCandidates, quotationOptions, defaultQuotationId, paidWithoutNotice, s);
         }
         if (!qualifying.isEmpty()) {
-            return resolveFromQuotation(ticketId, qualifying.get(0), quotationCandidates, quotationOptions, defaultQuotationId);
+            return resolveFromQuotation(ticketId, qualifying.get(0), quotationCandidates, quotationOptions, defaultQuotationId,
+                paidWithoutNotice, s);
         }
 
         boolean bypass = DepositPolicy.bypassesDepositNotice(s.depositPolicy());
-        if (!bypass) {
+        if (!bypass && !paidWithoutNotice) {
             CustomerQuotationDto latestAccepted = pickAcceptedQuotation(quotationCandidates);
             if (latestAccepted != null) {
                 return blocked("ยังไม่ได้ออกใบแจ้งยอดมัดจำจากใบเสนอราคา " + latestAccepted.number());
@@ -1071,10 +1081,11 @@ public class DepositNoticeService {
         }
         // No deposit to wait for and no legacy quotation: a deal quoted on the NEW engine bills the answered
         // quotation in full. A deal WITH a deposit takes the legacy path below (the issued notice's items).
-        if (bypass) {
+        if (bypass || paidWithoutNotice) {
             DepositNoticeRepository.AnsweredQuotation answered = docs.findAnsweredQuotation(ticketId).orElse(null);
             if (answered != null && answered.newEngine()) {
-                return resolveFromNewEngineQuotation(answered, receivedBeforeInvoice(ticketId, answered));
+                return resolveFromNewEngineQuotation(answered, receivedBeforeInvoice(ticketId, answered, paidWithoutNotice,
+                    PaymentTrack.FULLY_PAID.equals(s.paymentStatus())));
             }
         }
         return resolveLegacy(ticketId, ticket, notices);
@@ -1108,15 +1119,33 @@ public class DepositNoticeService {
     /**
      * What a pre-portal deal's remaining invoice deducts: the money received so far (the deposit entered at the start,
      * PRE_PORTAL, and any other receipt), taken back to its pre-VAT part at the invoice's own VAT rate, never above the
-     * quotation. Any other deal bills the whole quotation (no deposit was taken), so zero.
+     * quotation. A deal paid with no deposit notice (#112) deducts the same way. Any other bills the whole quotation.
      */
-    private BigDecimal receivedBeforeInvoice(long ticketId, DepositNoticeRepository.AnsweredQuotation answered) {
-        if (!tickets.isPrePortal(ticketId) || answered.totalAmount() == null) {
+    private BigDecimal receivedBeforeInvoice(long ticketId, DepositNoticeRepository.AnsweredQuotation answered,
+                                             boolean paidWithoutNotice, boolean fullyPaid) {
+        if (!(paidWithoutNotice || tickets.isPrePortal(ticketId)) || answered.totalAmount() == null) {
             return BigDecimal.ZERO;
         }
         BigDecimal vat = BigDecimal.ONE.add(th.co.glr.hr.dealquotation.WastageCalculator.vatRateFor(answered.documentLanguage()));
-        BigDecimal preVat = tickets.sumPaid(ticketId).divide(vat, 2, RoundingMode.HALF_UP);
-        return preVat.max(BigDecimal.ZERO).min(answered.totalAmount());
+        return advanceDeduction(ticketId, vat, answered.totalAmount(), fullyPaid);
+    }
+
+    /**
+     * The advance a notice-less invoice deducts, pre-VAT. Money received counts until an invoice is issued; from then on
+     * later money pays invoices, so every revision and later round carries the issued deduction (a reversal can only
+     * lower it). A fully paid deal that was never issued carries its draft's, so the final payment is not deducted.
+     */
+    private BigDecimal advanceDeduction(long ticketId, BigDecimal vatMultiplier, BigDecimal itemsTotal, boolean fullyPaid) {
+        BigDecimal received = tickets.sumPaidOutsideRoundInvoices(ticketId)
+            .divide(vatMultiplier, 2, RoundingMode.HALF_UP).max(BigDecimal.ZERO).min(itemsTotal);
+        List<RemainingInvoiceDocumentDto> mine = remainingInvoices.findByTicket(ticketId).stream()
+            .filter(d -> d.depositNoticeId() == null && d.depositDeduction() != null)
+            .toList();
+        return mine.stream().filter(d -> d.issuedAt() != null)
+            .max(Comparator.comparing(RemainingInvoiceDocumentDto::issuedAt))
+            .or(() -> fullyPaid ? mine.stream().findFirst() : Optional.empty())
+            .map(d -> received.min(d.depositDeduction()))
+            .orElse(received);
     }
 
     /** Deposit deduction (pre-VAT): always the notice's own deposit amount. Money received beyond it (an overpayment)
@@ -1129,7 +1158,8 @@ public class DepositNoticeService {
      * to the single chosen quotation — see this section's header comment for the full rules. */
     private ResolvedRemainingInvoice resolveFromQuotation(long ticketId, QualifyingQuotation chosen,
             List<CustomerQuotationDto> quotationCandidates,
-            List<RemainingInvoiceOptionsDto.QuotationOption> quotationOptions, Long defaultQuotationId) {
+            List<RemainingInvoiceOptionsDto.QuotationOption> quotationOptions, Long defaultQuotationId,
+            boolean paidWithoutNotice, TicketSummaryDto s) {
         CustomerQuotationDto q = chosen.quotation();
         DepositNoticeDto matched = chosen.matchedNotice();
 
@@ -1170,6 +1200,10 @@ public class DepositNoticeService {
             items = itemsFromQuotationForRemainingInvoice(q.items());
         }
         BigDecimal itemsTotal = sumAmounts(items);
+        if (paidWithoutNotice) {
+            depositAmount = advanceDeduction(ticketId, BigDecimal.ONE.add(VAT_RATE), itemsTotal,
+                PaymentTrack.FULLY_PAID.equals(s.paymentStatus()));
+        }
 
         // Rule C: refuse a negative invoice. Net == 0 is allowed (compareTo < 0 only).
         if (itemsTotal.subtract(depositAmount).compareTo(BigDecimal.ZERO) < 0) {
