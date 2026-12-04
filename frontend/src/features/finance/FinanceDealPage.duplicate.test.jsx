@@ -118,6 +118,17 @@ describe('FinanceDealPage — ยืนยันรับมัดจำ with th
     expect(api.finance.confirmDepositPaid).toHaveBeenLastCalledWith(501, { confirmPossibleDuplicate: true }, { slipId: 7, amount: 42799.99 });
   });
 
+  it('a notice for the whole price says full payment, not deposit', async () => {
+    const base = makeFinanceDeal();
+    api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({
+      availableActions: [action('DEPOSIT_PAID', 'รับมัดจำ')], money: { ...base.money, amountPayable: 42800 },
+    }) });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันรับเงินเต็มจำนวน' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'ยืนยันรับเงินเต็มจำนวน' }));
+    expect(dialog.getByRole('button', { name: 'ยืนยันรับเงินเต็มจำนวน' })).toBeTruthy();
+  });
+
   it('แก้ยอดรับมัดจำ prefills the confirmed amount and sends the corrected one', async () => {
     const base = makeFinanceDeal();
     api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({
