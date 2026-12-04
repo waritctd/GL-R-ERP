@@ -2251,6 +2251,21 @@ public class TicketRepository {
         return value == null ? BigDecimal.ZERO : value;
     }
 
+    /** True when the quotation the payable follows (same pick order as payableAmountSelect) carries no VAT. */
+    public boolean payableIsVatFree(long ticketId) {
+        return jdbc.queryForList("""
+            SELECT q.document_language FROM sales.quotation q
+             WHERE q.ticket_id = :ticketId AND (ANSWERED OR q.doc_status IN ('ISSUED','SENT'))
+             ORDER BY CASE WHEN ANSWERED THEN 0 ELSE 1 END,
+                      CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,
+                      CASE q.recipient_type WHEN 'BUYER' THEN 0 WHEN 'OWNER' THEN 1 ELSE 2 END,
+                      CASE WHEN ANSWERED THEN q.accepted_at END DESC NULLS LAST,
+                      q.issued_at DESC, q.quotation_id DESC
+             LIMIT 1
+            """.replace("ANSWERED", ANSWERED_QUOTATION_SQL),
+            Map.of("ticketId", ticketId), String.class).contains("EN");
+    }
+
     /** Money paid back against credit notes: it was invoiced and received, so a later invoice does not book it again. */
     public BigDecimal creditRefundTotal(long ticketId) {
         return jdbc.queryForObject("""

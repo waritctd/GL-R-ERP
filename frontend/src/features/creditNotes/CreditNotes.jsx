@@ -170,7 +170,7 @@ export function CreditNotes({ ticketId, user }) {
   });
   const data = query.data;
   const notes = data?.creditNotes ?? [];
-  if (reader && query.isError) {
+  if (reader && query.isError && !data) {
     return (
       <section className={CARD}>
         <ErrorLine error="โหลดใบลดหนี้ไม่สำเร็จ" />
@@ -181,6 +181,8 @@ export function CreditNotes({ ticketId, user }) {
   // Nothing to show to someone who cannot issue one.
   if (!reader || !data || (!notes.length && !data.canManage)) return null;
   const refundable = Number(data.refundable ?? 0);
+  // The note as it is now, not as it was when the dialog opened.
+  const open = modal?.note ? notes.find((n) => n.id === modal.note.id) ?? modal.note : null;
   return (
     <section aria-labelledby="credit-notes-title" className={CARD}>
       <h2 id="credit-notes-title" className="m-0 text-lg font-extrabold">ใบลดหนี้</h2>
@@ -213,8 +215,9 @@ export function CreditNotes({ ticketId, user }) {
         </ul>
       ) : <p className="m-0 text-sm text-text-muted">ยังไม่มีใบลดหนี้</p>}
       {data.canManage ? <Button type="button" variant="secondary" className="min-h-11" onClick={() => setModal({ kind: 'issue' })}>ออกใบลดหนี้</Button> : null}
+      {query.isError ? <ErrorLine error="โหลดใบลดหนี้ล่าสุดไม่สำเร็จ ยอดที่เห็นอาจไม่ใช่ปัจจุบัน" /> : null}
       {modal?.kind === 'issue' ? <IssueModal ticketId={ticketId} invoices={data.invoices} vatPercent={Number(data.vatPercent)} onClose={() => setModal(null)} /> : null}
-      {modal?.kind === 'refund' ? <RefundModal note={modal.note} refundable={Math.min(refundable, Number(modal.note.totalAmount) - Number(modal.note.refundedAmount))} onClose={() => setModal(null)} /> : null}
+      {modal?.kind === 'refund' ? <RefundModal note={open} refundable={Math.max(0, Math.min(refundable, Number(open.totalAmount) - Number(open.refundedAmount)))} onClose={() => setModal(null)} /> : null}
       {modal?.kind === 'cancel' ? <CancelModal note={modal.note} onClose={() => setModal(null)} /> : null}
     </section>
   );

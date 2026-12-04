@@ -4209,7 +4209,7 @@ function mockRequireIssuer() {
 }
 
 // What the order may still be invoiced for: payable minus the confirmed invoices (DeliveryRequestService#invoiceable).
-const mockInvoiceable = (ticket) => moneyValue(Math.max(0, payableAmount(ticket)
+const mockInvoiceable = (ticket) => moneyValue(Math.max(0, documentAmount(ticket)
   - mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED').reduce((sum, r) => sum + r.invoice.total, 0)));
 
 // Import stays price-free: no round files and no invoice money (priceFree in DeliveryRequestService).
@@ -10219,6 +10219,12 @@ function mockFinanceCommissionInvoice(ticket) {
 // FinanceDealService#requireFinanceAccess: role (403), existence (404), then account's row scope (403).
 // Payment slips (spec 0006): shapes only, mirrors PaymentSlipService. The real rules (a slip is required, roles) are Java's.
 const mockCreditNotes = [];
+// CreditNoteService#refundable: received over the net payable. The mock refund writes no receipt, so it is subtracted here.
+const mockRefundable = (ticketId) => {
+  const ticket = db.tickets.find((t) => t.id === ticketId);
+  const refunded = mockCreditNotes.filter((n) => n.ticketId === ticketId).reduce((sum, n) => sum + n.refundedAmount, 0);
+  return ticket ? moneyValue(Math.max(0, sumPaid(ticketId) - refunded - payableAmount(ticket))) : 0;
+};
 const mockSlips = [];
 
 function mockUseSlip(slipId) {
@@ -18005,7 +18011,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async list(ticketId) {
       const user = requireSession();
       return delay({
-        creditNotes: mockCreditNotes.filter((n) => n.ticketId === Number(ticketId)), invoices: [], refundable: 0,
+        creditNotes: mockCreditNotes.filter((n) => n.ticketId === Number(ticketId)), invoices: [],
+        refundable: mockRefundable(Number(ticketId)),
         vatPercent: 7, canManage: user.role === 'account',
       });
     },
@@ -18454,7 +18461,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const invoicedSoFar = mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED')
         .reduce((sum, r) => sum + r.invoice.total, 0) + total;
       // ฿1.00 over is allowed (Express rounds VAT per line); the recorded amount is still capped at payable below.
-      if (payable > 0 && invoicedSoFar > payable + 1) {
+      const invoiceCap = documentAmount(ticket);
+      if (invoiceCap > 0 && invoicedSoFar > invoiceCap + 1) {
         fail(`ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿${mockBaht(mockInvoiceable(ticket))}`, 400);
       }
       if ((db.paymentReceipts ?? []).some((r) => r.ticketId === ticket.id && String(r.receiptRef ?? '').trim().toUpperCase() === number.toUpperCase())) {

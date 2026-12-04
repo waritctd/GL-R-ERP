@@ -70,4 +70,19 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
         assertThat(notes.cancel(second.id(), "พิมพ์ผิด", accountUser).status()).isEqualTo("CANCELLED");
         assertThat(tickets.payableAmount(deal)).isEqualByComparingTo(before.subtract(note.totalAmount()));
     }
+
+    /** A legacy deal's only document is a deposit notice: the VAT-inclusive total still takes 7% credits. */
+    @Test
+    void aDepositNoticeOnlyDealCreditsWithVat() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        var id = java.util.Map.of("id", deal);
+        jdbc.update("DELETE FROM sales.quotation WHERE ticket_id = :id", id);
+        jdbc.update("""
+            INSERT INTO sales.deposit_notice (ticket_id, version, status, customer_name, deposit_percent,
+                subtotal, deposit_amount, vat_percent, vat_amount, total_payable)
+            VALUES (:id, 1, 'ISSUED', 'ลูกค้าตัวอย่าง', 0.3, 100.00, 30.00, 0.07, 7.00, 107.00)""", id);
+
+        CreditNoteDto note = notes.issue(deal, request("1", "10"), accountUser);
+        assertThat(note.totalAmount()).isEqualByComparingTo("10.70");
+    }
 }

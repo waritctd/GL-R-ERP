@@ -197,11 +197,9 @@ public class CreditNoteService {
         return zero(tickets.sumPaid(ticketId)).subtract(tickets.payableAmount(ticketId)).max(BigDecimal.ZERO);
     }
 
-    /** 7%, or nothing when the deal's own total carries no VAT (an English quotation). */
+    /** 7%, or nothing when the quotation the deal's total comes from carries no VAT (English). */
     private BigDecimal vatRate(long ticketId) {
-        BigDecimal exVat = tickets.payableAmountExVat(ticketId);
-        return tickets.payableBeforeCredits(ticketId).compareTo(exVat) == 0 && exVat.signum() > 0
-            ? BigDecimal.ZERO : new BigDecimal("0.07");
+        return tickets.payableIsVatFree(ticketId) ? BigDecimal.ZERO : new BigDecimal("0.07");
     }
 
     private TicketSummaryDto requireReadable(long ticketId, UserPrincipal actor) {
