@@ -4,7 +4,7 @@ import { cn } from '../../utils/cn.js';
 // Desktop (>=1041px) building blocks of the approved desktop boards. Render them only behind
 // useIsDesktop() or `desktop:` — the phone layout does not use them.
 
-export const deskPage = 'grid min-w-0 max-w-[1320px] gap-[18px] text-md leading-[1.45]';
+export const deskPage = 'grid min-w-0 max-w-page gap-[18px] text-md leading-[1.45]';
 export const deskCols = 'grid grid-cols-[minmax(0,1fr)_340px] items-start gap-[18px]';
 export const deskStack = 'grid min-w-0 content-start gap-[18px]';
 

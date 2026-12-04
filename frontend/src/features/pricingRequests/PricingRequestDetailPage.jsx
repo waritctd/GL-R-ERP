@@ -1970,7 +1970,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
 
   if (detailQuery.isLoading) {
     return (
-      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
         <StatePanel
           state="loading"
           title="กำลังโหลดคำขอราคา"
@@ -1985,7 +1985,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
   if (detailQuery.isError) {
     if (detailErrorStatus === 404) {
       return (
-        <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+        <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
           <StatePanel
             state="notFound"
             title="ไม่พบคำขอราคานี้"
@@ -2002,7 +2002,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
 
     if (detailErrorStatus === 403) {
       return (
-        <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+        <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
           <StatePanel
             state="denied"
             title="ยังเปิดคำขอราคานี้ไม่ได้"
@@ -2018,7 +2018,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
     }
 
     return (
-      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
         <StatePanel
           state="error"
           title={toUserErrorMessage(detailQuery.error, 'โหลดคำขอราคาไม่สำเร็จ')}
@@ -2041,7 +2041,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
 
   if (!summary) {
     return (
-      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
         <StatePanel
           state="notFound"
           title="ไม่พบคำขอราคานี้"
@@ -3273,7 +3273,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
   ) : null;
 
   return (
-    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px] desktop:text-md desktop:leading-[1.45]">
+    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page desktop:text-md desktop:leading-[1.45]">
       {isDesktop ? (
         <>
           <div className="[&_nav>span+span>span:last-child]:font-mono [&_nav>span+span>span:last-child]:text-xs">

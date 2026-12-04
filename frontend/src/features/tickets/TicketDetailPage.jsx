@@ -906,7 +906,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
 
   if (loading) {
     return (
-      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]" aria-busy="true" aria-label="กำลังโหลดข้อมูลงาน">
+      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page" aria-busy="true" aria-label="กำลังโหลดข้อมูลงาน">
         <div className="flex items-start justify-between gap-4">
           <div className="flex-1">
             <Skeleton width={80} height={28} radius="var(--radius-md)" className="skeleton" />
@@ -943,7 +943,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
 
   if (!ticket) {
     return (
-      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
         <EmptyState icon="fileText" title="ไม่พบงาน" description="กลับไปหน้ารายการ" />
         <Button type="button" variant="secondary" onClick={onBack}>
           <Icon name="chevronLeft" />
@@ -1883,7 +1883,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   return (
     // Bottom room on a phone exactly when the ขั้นต่อไป card's button bar is fixed to the bottom of the screen — that is
     // whenever the card has a button (fix round 1, M1); the ⋯ menu and the work-state line sit at the top now.
-    <div className={`relative grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px] ${cardAction ? 'mobile:pb-36' : ''}`}>
+    <div className={`relative grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page ${cardAction ? 'mobile:pb-36' : ''}`}>
       {/* Hysteresis sentinels for the sticky-chrome condense IntersectionObserver (see the
           ticketChromeCondensed declaration). Absolutely positioned + 0-size so they add no
           layout/gap. The pair marks "the very top" and "scrolled past ~56px" independent of
