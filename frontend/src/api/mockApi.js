@@ -4621,17 +4621,25 @@ function mockInvoiceNameChoices(round, ticket) {
 }
 
 // DeliveryRequestService#saveInvoicePick: changing the quotation drops a pick that came from the old one.
-function mockSaveInvoicePick(round, previousQuotationId, payload) {
-  const set = (id, source) => { round.invoiceCustomerId = id; round.invoiceCustomerSource = source; };
-  if (previousQuotationId != null && previousQuotationId !== round.quotationId
-    && ['QUOTATION', 'DEPOSIT_NOTICE'].includes(round.invoiceCustomerSource)) set(null, null);
-  if (payload?.clearInvoiceCustomer === true) { set(null, null); return; }
+// The pick's checks alone, so update can run them before it writes anything (PR #1473 review).
+function mockValidateInvoicePick(payload) {
+  if (payload?.clearInvoiceCustomer === true) return;
   const id = payload?.invoiceCustomerId ?? null;
   const source = payload?.invoiceCustomerSource ?? null;
   if (id == null && source == null) return;
   if (!['DEAL', 'QUOTATION', 'DEPOSIT_NOTICE', 'PREVIOUS_ROUND', 'LIST'].includes(source)) fail('ที่มาของลูกค้าไม่ถูกต้อง', 400);
   if (!mockCustomers.some((c) => c.id === Number(id))) fail('ไม่พบลูกค้าที่เลือก', 400);
-  set(Number(id), source);
+}
+
+function mockSaveInvoicePick(round, previousQuotationId, payload) {
+  mockValidateInvoicePick(payload);
+  const set = (id, source) => { round.invoiceCustomerId = id; round.invoiceCustomerSource = source; };
+  if (previousQuotationId != null && previousQuotationId !== round.quotationId
+    && ['QUOTATION', 'DEPOSIT_NOTICE'].includes(round.invoiceCustomerSource)) set(null, null);
+  if (payload?.clearInvoiceCustomer === true) { set(null, null); return; }
+  const id = payload?.invoiceCustomerId ?? null;
+  if (id == null && payload?.invoiceCustomerSource == null) return;
+  set(Number(id), payload.invoiceCustomerSource);
 }
 
 function mockRoundDto(round, ticket, user) {
@@ -10420,6 +10428,19 @@ function requireMockFinanceRead(id) {
 }
 
 // FinanceDealService#documentNames (spec 0014): the name on each document, marked when it is not the job's customer.
+// FinanceDealRepository#findPayableQuotation's ORDER BY: ACCEPTED, then APPROVED, then the rest; a BUYER before an
+// OWNER; the latest accepted, then the latest issued, then the highest id.
+function mockPayableQuotationOf(ticketId) {
+  const rank = (value, order) => { const i = order.indexOf(value); return i < 0 ? order.length : i; };
+  const time = (value) => (value ? Date.parse(value) : -Infinity);
+  return [...mockApprovedQuotationsOf(ticketId)].sort((a, b) =>
+    rank(a.docStatus, ['ACCEPTED', 'APPROVED']) - rank(b.docStatus, ['ACCEPTED', 'APPROVED'])
+    || rank(a.recipientType, ['BUYER', 'OWNER']) - rank(b.recipientType, ['BUYER', 'OWNER'])
+    || time(b.acceptedAt) - time(a.acceptedAt)
+    || time(b.issuedAt) - time(a.issuedAt)
+    || b.id - a.id)[0] ?? null;
+}
+
 function mockFinanceDocumentNames(ticket, quotation) {
   const names = [];
   const collapsed = (name) => String(name ?? '').trim().replace(/\s+/g, ' ');
@@ -10533,9 +10554,9 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
       .map((e) => ({ id: e.id, authorName: e.actorName, createdAt: e.createdAt, message: e.message })),
   availableActions: readOnly ? [] : mockFinanceAvailableActions(user, ticket),
   commissionInvoice: readOnly ? null : mockFinanceCommissionInvoice(ticket),
-  // A direct quotation lives in mockDealQuotations, not ticket.quotations: fall back to the deal's approved one, as
-  // FinanceDealRepository.findPayableQuotation does after ACCEPTED/ISSUED (PR #1473 review).
-  documentNames: mockFinanceDocumentNames(ticket, quotation ?? mockApprovedQuotationsOf(ticket.id)[0] ?? null),
+  // A direct quotation lives in mockDealQuotations, not ticket.quotations: fall back to the one
+  // FinanceDealRepository.findPayableQuotation picks (PR #1473 review).
+  documentNames: mockFinanceDocumentNames(ticket, quotation ?? mockPayableQuotationOf(ticket.id)),
 };
   return deal;
 }
@@ -18597,6 +18618,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // Every check before any write, so a refused update leaves the round (and its pick) as it was.
       const wanted = payload?.requestedDate || null;
       if (wanted && wanted !== round.requestedDate && wanted < bangkokTodayIso()) fail('วันที่ต้องการให้ส่งต้องไม่เป็นวันย้อนหลัง');
+      mockValidateInvoicePick(payload);
       const previousQuotationId = round.quotationId;
       if (payload?.quotationId != null) round.quotationId = mockRoundResolveQuotation(ticket.id, payload.quotationId);
       mockSaveInvoicePick(round, previousQuotationId, payload);
@@ -18864,6 +18886,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (round.status !== 'FORWARDED') fail('เรื่องนี้ถูกดำเนินการแล้ว', 409);
       const reason = String(body?.reason ?? '').trim();
       if (!reason || reason.length > 300) fail('ระบุเหตุผลที่ส่งกลับ (ไม่เกิน 300 ตัวอักษร)', 400);
+      // Goods already recorded on the round keep it with the issuer (PR #1473 review).
+      if (round.lines.some((l) => mockRoundDelivered(round, l.itemId) > 0)) fail('รอบนี้มีการบันทึกส่งของแล้ว ส่งกลับไม่ได้', 409);
       Object.assign(round, { status: 'RETURNED', returnReasonCodes: [], returnReasonText: reason });
       pushEvent(ticket, user, 'DELIVERY_REQUEST_RETURNED', null, null, `ฝ่ายบัญชีส่งกลับฝ่ายขาย รอบส่งที่ ${round.roundNo} · ${reason}`);
       const requester = round.requestedById ?? ticket.createdById;

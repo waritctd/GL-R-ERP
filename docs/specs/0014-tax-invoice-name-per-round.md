@@ -117,7 +117,7 @@ The frozen copy exists because a tax invoice is a legal document: what the syste
 | `invoice_customer_branch` | `TEXT NULL` | Same. Null for a person's tax id (`CustomerPrintRule.branch`). |
 | `invoice_customer_address` | `TEXT NULL` | Same, without the branch. |
 
-One round points to at most one customer; one customer can be on many rounds. Rollback: redeploy the backend from before `V264` first, then drop the six columns.
+One round points to at most one customer; one customer can be on many rounds. Rollback: redeploy the backend from before `V264` first, then drop the six columns. The migration's own header gives only the drop; this order, and the data loss noted under the data fill below, are the full instruction.
 
 **State transitions**:
 - New: `FORWARDED → RETURNED` by the issuer with a reason (`sendBackForwarded`). It clears nothing.
@@ -258,6 +258,6 @@ Tracer Bullet: each slice runs end to end and is shown working before the next. 
 
 **Data fill**: the per round list holds customer data, so it is not kept in this public repository. The owner holds it.
 
-**Rollback**: to undo only the data fill, set the six columns to null for the filled rounds. The new backend reads a null pick as an unpicked round, so this is safe while it runs. To remove the feature, first redeploy the backend image from before `V264` and the matching frontend, then drop the columns. Dropping them while the new backend still runs breaks every round read and write.
+**Rollback**: to undo only the data fill, set the six columns to null for the rounds the fill wrote, and only those: keep the fill's list of round ids. The new backend reads a null pick as an unpicked round, so this is safe while it runs. It does lose data: an invoiced round with no frozen copy shows, and credits against, the buyer derived from its quotation again, and a round confirmed after the deploy keeps a copy no fill can recreate. So save the six columns of those rounds before nulling them. To remove the feature, first redeploy the backend image from before `V264` and the matching frontend, then drop the columns. Dropping them while the new backend still runs breaks every round read and write.
 
 **Risks**: a round invoiced between the check and the deploy is not in the list. It still gets a frozen copy through the no pick fallback (AC-7), but compare the round list again before running the fill.

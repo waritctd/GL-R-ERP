@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { api, patchTicketForTests, receiptSourceForTests } from './mockApi.js';
+import { addLiveDirectQuotationForTests, api, patchDealQuotationForTests, patchTicketForTests, receiptSourceForTests } from './mockApi.js';
 
 // DeliveryRequestService#confirmInvoice's twin: the issuer is a per-person grant (qc here), the money counts up to what the
 // order still owes, a second confirm is a 409, and the warehouse never reads the invoice total.
@@ -195,11 +195,60 @@ describe('mockApi delivery rounds — tax invoice', () => {
   it('the finance name list finds a direct quotation that lives only in the deal quotations (PR #1473 review)', async () => {
     await confirmedDeal18();
     await login('sales@glr.co.th');
-    const approved = (await api.deliveryRequests.list(18)).approvedQuotations[0];
+    const approved = (await api.deliveryRequests.list(18)).approvedQuotations.map((q) => q.number);
     patchTicketForTests(18, { quotations: [] });
     await api.auth.login({ role: 'account' });
     const { deal } = await api.finance.getDeal(18);
-    expect(deal.documentNames.filter((n) => n.kind === 'QUOTATION').map((n) => n.label)).toEqual([approved.number]);
+    // which one is the next test's business; here, one of the deal's own quotations is named
+    const named = deal.documentNames.filter((n) => n.kind === 'QUOTATION').map((n) => n.label);
+    expect(named).toHaveLength(1);
+    expect(approved).toContain(named[0]);
+  });
+
+  // FinanceDealRepository#findPayableQuotation: an ACCEPTED quotation wins over an older APPROVED one, whatever their ids.
+  it('the finance name list names the quotation the customer accepted, not the lowest id (PR #1473 review)', async () => {
+    await confirmedDeal18();
+    patchTicketForTests(18, { quotations: [] });
+    const accepted = addLiveDirectQuotationForTests(18);
+    patchDealQuotationForTests(accepted, { docStatus: 'ACCEPTED', recipientType: 'BUYER', acceptedAt: '2026-11-30T03:00:00.000Z' });
+    await api.auth.login({ role: 'account' });
+    const { deal } = await api.finance.getDeal(18);
+    expect(deal.documentNames.filter((n) => n.kind === 'QUOTATION').map((n) => n.label)).toEqual([`QT-TEST-${accepted}`]);
+  });
+
+  it('an update refused for its buyer leaves the quotation and the pick as they were (PR #1473 review)', async () => {
+    // The round the pre-portal test sent, forwarded and sent back by the issuer: editable again.
+    await login('sales@glr.co.th');
+    const sent = (await api.deliveryRequests.list(18)).rounds.find((r) => r.status === 'SENT');
+    await login('warehouse@glr.co.th');
+    await api.deliveryRequests.forward(sent.id);
+    await login('qc@glr.co.th');
+    await api.deliveryRequests.sendBackForwarded(sent.id, { reason: 'แก้ชื่อ' });
+    await login('sales@glr.co.th');
+    const listed = await api.deliveryRequests.list(18);
+    const round = listed.rounds.find((r) => r.id === sent.id);
+    expect(round.status).toBe('RETURNED');
+    const other = listed.approvedQuotations.find((q) => q.id !== round.quotationId);
+    await expect(api.deliveryRequests.update(round.id, { quotationId: other.id, invoiceCustomerId: 5, invoiceCustomerSource: 'NOPE' }))
+      .rejects.toThrow('ที่มาของลูกค้าไม่ถูกต้อง');
+    const after = (await api.deliveryRequests.list(18)).rounds.find((r) => r.id === round.id);
+    expect(after.quotationId).toBe(round.quotationId);
+    expect(after.invoiceCustomerId).toBe(round.invoiceCustomerId);
+  });
+
+  // DeliveryRequestService#sendBackForwarded: goods already recorded against the round keep it with the issuer.
+  it('the issuer cannot send back a forwarded round with goods recorded on it (PR #1473 review)', async () => {
+    await login('sales@glr.co.th');
+    const listed = await api.deliveryRequests.list(18);
+    let round = listed.rounds.find((r) => ['DRAFT', 'RETURNED'].includes(r.status));
+    await pickBuyer(round.id);
+    await api.deliveryRequests.send(round.id, { systemDocs: [] });
+    await login('warehouse@glr.co.th');
+    round = (await api.deliveryRequests.forward(round.id)).round;
+    await api.deliveryRequests.recordDelivery(round.id, { source: 'WAREHOUSE', lines: [{ itemId: round.lines[0].itemId, qty: 1 }], noInvoiceNote: 'ส่งก่อนออกใบกำกับ' });
+    await login('qc@glr.co.th');
+    await expect(api.deliveryRequests.sendBackForwarded(round.id, { reason: 'ชื่อผิด' })).rejects.toThrow('มีการบันทึกส่งของแล้ว');
+    expect((await api.deliveryRequests.list(18)).rounds.find((r) => r.id === round.id).status).toBe('FORWARDED');
   });
 
   it('labels the sources present when a tax invoice sits among others', () => {
