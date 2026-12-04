@@ -9,6 +9,7 @@ import { PhoneHeader } from '../../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { formatThaiDate } from '../../../utils/format.js';
 import { DeliveryRoundsPanel } from './DeliveryRoundsPanel.jsx';
+import { NextInvoiceCard } from './InvoiceQueue.jsx';
 import { deliveryRoundsQueryOptions, openRoundsOf } from './deliveryRoundsQuery.js';
 
 export function RoundWorkView({ user, ticketId, onBack, showToast }) {
@@ -35,6 +36,7 @@ export function RoundWorkView({ user, ticketId, onBack, showToast }) {
     return (
       <div className="flex flex-col gap-4" data-testid="round-work-view">
         <PhoneHeader title={issuing ? 'ออกใบกำกับ' : name} back={{ label: 'กลับ' }} />
+        <NextInvoiceCard user={user} ticketId={ticketId} issuing={issuing} />
         {summary}
         {panel}
       </div>
@@ -58,6 +60,7 @@ export function RoundWorkView({ user, ticketId, onBack, showToast }) {
         </div>
         <span className="self-start border-b-[3px] border-primary px-3 py-2 text-sm font-bold text-primary">{issuing ? 'ออกใบกำกับ' : 'ส่งของ'}</span>
       </header>
+      <NextInvoiceCard user={user} ticketId={ticketId} issuing={issuing} />
       <div className="rounded-md border border-border bg-surface-subtle p-4">{panel}</div>
     </div>
   );

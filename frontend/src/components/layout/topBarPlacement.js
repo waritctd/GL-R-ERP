@@ -7,7 +7,7 @@ const OWN_PROFILE_ONLY = ['profile', 'taxAllowance'];
 const PROFILES = {
   rep: {
     labels: { home: 'หน้าแรก' },
-    bar: ['home', 'deals', 'quotations', 'catalog', 'visits'],
+    bar: ['home', 'taxInvoices', 'deals', 'quotations', 'catalog', 'visits'],
     more: [['งานขาย', ['prQueue', 'shipping', 'commissions']]],
     mine: OWN,
   },
@@ -51,7 +51,7 @@ const PROFILES = {
   },
   staff: {
     labels: { home: 'หน้าแรก' },
-    bar: ['home', 'leave', 'attendance', 'extra'],
+    bar: ['home', 'taxInvoices', 'leave', 'attendance', 'extra'],
     more: [['ทีมของฉัน', ['teamOt', 'teamLeave', 'team']]],
     mine: OWN_PROFILE_ONLY,
   },
