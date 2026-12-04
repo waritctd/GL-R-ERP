@@ -10428,17 +10428,26 @@ function requireMockFinanceRead(id) {
 }
 
 // FinanceDealService#documentNames (spec 0014): the name on each document, marked when it is not the job's customer.
-// FinanceDealRepository#findPayableQuotation's ORDER BY: ACCEPTED, then APPROVED, then the rest; a BUYER before an
-// OWNER; the latest accepted, then the latest issued, then the highest id.
+// FinanceDealRepository#findPayableQuotation: which quotations count (below), then its ORDER BY: ACCEPTED, then
+// APPROVED, then the rest; a BUYER before an OWNER; the latest accepted, then the latest issued, then the highest id.
 function mockPayableQuotationOf(ticketId) {
   const rank = (value, order) => { const i = order.indexOf(value); return i < 0 ? order.length : i; };
   const time = (value) => (value ? Date.parse(value) : -Infinity);
-  return [...mockApprovedQuotationsOf(ticketId)].sort((a, b) =>
+  // rank the stored rows: mockApprovedQuotationsOf's projection drops recipientType, acceptedAt and issuedAt
+  const ids = new Set(mockApprovedQuotationsOf(ticketId).map((q) => q.id));
+  // TicketRepository.ANSWERED_QUOTATION_SQL OR ISSUED/SENT: an APPROVED direct quotation counts only when the order was
+  // confirmed from it (the backend's DEAL_PROMOTED_FROM_QUOTATION event; the mock keeps it as orderConfirmedQuotationId)
+  const confirmedId = findTicketRaw(ticketId)?.orderConfirmedQuotationId ?? null;
+  const payable = (q) => q.docStatus === 'ACCEPTED' || ['ISSUED', 'SENT'].includes(q.docStatus)
+    || (q.docStatus === 'APPROVED' && (q.origin ?? 'DEAL_DIRECT') === 'DEAL_DIRECT' && q.id === confirmedId);
+  const winner = mockDealQuotations.filter((q) => q.ticketId === ticketId && ids.has(q.id) && payable(q)).sort((a, b) =>
     rank(a.docStatus, ['ACCEPTED', 'APPROVED']) - rank(b.docStatus, ['ACCEPTED', 'APPROVED'])
     || rank(a.recipientType, ['BUYER', 'OWNER']) - rank(b.recipientType, ['BUYER', 'OWNER'])
     || time(b.acceptedAt) - time(a.acceptedAt)
     || time(b.issuedAt) - time(a.issuedAt)
-    || b.id - a.id)[0] ?? null;
+    || b.id - a.id)[0];
+  // hand back the same projection the name list was given before
+  return winner ? mockApprovedQuotationsOf(ticketId).find((q) => q.id === winner.id) : null;
 }
 
 function mockFinanceDocumentNames(ticket, quotation) {

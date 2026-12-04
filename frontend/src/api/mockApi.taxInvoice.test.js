@@ -17,6 +17,23 @@ async function confirmedDeal18() {
 
 const pickBuyer = (rid) => api.deliveryRequests.update(rid, { invoiceCustomerId: 5, invoiceCustomerSource: 'DEAL' });
 
+// An editable round on deal 18 whatever ran before: an open draft, else a sent one forwarded and sent back by the
+// issuer, else a new draft. So a test that needs one passes when run alone (PR #1473 review).
+async function editableRound18() {
+  await confirmedDeal18();
+  await login('sales@glr.co.th');
+  const listed = await api.deliveryRequests.list(18);
+  const editable = listed.rounds.find((r) => ['DRAFT', 'RETURNED'].includes(r.status));
+  if (editable) return editable;
+  const sent = listed.rounds.find((r) => ['SENT', 'FORWARDED'].includes(r.status));
+  if (!sent) return (await api.deliveryRequests.createDraft(18, { quotationId: listed.approvedQuotations[0].id })).round;
+  if (sent.status === 'SENT') { await login('warehouse@glr.co.th'); await api.deliveryRequests.forward(sent.id); }
+  await login('qc@glr.co.th');
+  await api.deliveryRequests.sendBackForwarded(sent.id, { reason: 'แก้ชื่อ' });
+  await login('sales@glr.co.th');
+  return (await api.deliveryRequests.list(18)).rounds.find((r) => r.id === sent.id);
+}
+
 describe('mockApi delivery rounds — tax invoice', () => {
   it('refuses a delivery with no invoice and no note (the server\'s NO_INVOICE_NOTE_REQUIRED)', async () => {
     await confirmedDeal18();
@@ -195,14 +212,12 @@ describe('mockApi delivery rounds — tax invoice', () => {
   it('the finance name list finds a direct quotation that lives only in the deal quotations (PR #1473 review)', async () => {
     await confirmedDeal18();
     await login('sales@glr.co.th');
-    const approved = (await api.deliveryRequests.list(18)).approvedQuotations.map((q) => q.number);
-    patchTicketForTests(18, { quotations: [] });
+    const approved = (await api.deliveryRequests.list(18)).approvedQuotations[0];
+    // the order was confirmed from it, which is what lets an APPROVED quotation count
+    patchTicketForTests(18, { quotations: [], orderConfirmedQuotationId: approved.id });
     await api.auth.login({ role: 'account' });
     const { deal } = await api.finance.getDeal(18);
-    // which one is the next test's business; here, one of the deal's own quotations is named
-    const named = deal.documentNames.filter((n) => n.kind === 'QUOTATION').map((n) => n.label);
-    expect(named).toHaveLength(1);
-    expect(approved).toContain(named[0]);
+    expect(deal.documentNames.filter((n) => n.kind === 'QUOTATION').map((n) => n.label)).toEqual([approved.number]);
   });
 
   // FinanceDealRepository#findPayableQuotation: an ACCEPTED quotation wins over an older APPROVED one, whatever their ids.
@@ -217,17 +232,9 @@ describe('mockApi delivery rounds — tax invoice', () => {
   });
 
   it('an update refused for its buyer leaves the quotation and the pick as they were (PR #1473 review)', async () => {
-    // The round the pre-portal test sent, forwarded and sent back by the issuer: editable again.
-    await login('sales@glr.co.th');
-    const sent = (await api.deliveryRequests.list(18)).rounds.find((r) => r.status === 'SENT');
-    await login('warehouse@glr.co.th');
-    await api.deliveryRequests.forward(sent.id);
-    await login('qc@glr.co.th');
-    await api.deliveryRequests.sendBackForwarded(sent.id, { reason: 'แก้ชื่อ' });
-    await login('sales@glr.co.th');
+    const round = await editableRound18();
+    if ((await api.deliveryRequests.list(18)).approvedQuotations.length < 2) addLiveDirectQuotationForTests(18);
     const listed = await api.deliveryRequests.list(18);
-    const round = listed.rounds.find((r) => r.id === sent.id);
-    expect(round.status).toBe('RETURNED');
     const other = listed.approvedQuotations.find((q) => q.id !== round.quotationId);
     await expect(api.deliveryRequests.update(round.id, { quotationId: other.id, invoiceCustomerId: 5, invoiceCustomerSource: 'NOPE' }))
       .rejects.toThrow('ที่มาของลูกค้าไม่ถูกต้อง');
@@ -238,9 +245,8 @@ describe('mockApi delivery rounds — tax invoice', () => {
 
   // DeliveryRequestService#sendBackForwarded: goods already recorded against the round keep it with the issuer.
   it('the issuer cannot send back a forwarded round with goods recorded on it (PR #1473 review)', async () => {
-    await login('sales@glr.co.th');
-    const listed = await api.deliveryRequests.list(18);
-    let round = listed.rounds.find((r) => ['DRAFT', 'RETURNED'].includes(r.status));
+    let round = await editableRound18();
+    patchTicketForTests(18, { fulfillmentStatus: 'GOODS_RECEIVED' }); // the goods are in the warehouse
     await pickBuyer(round.id);
     await api.deliveryRequests.send(round.id, { systemDocs: [] });
     await login('warehouse@glr.co.th');
@@ -249,6 +255,37 @@ describe('mockApi delivery rounds — tax invoice', () => {
     await login('qc@glr.co.th');
     await expect(api.deliveryRequests.sendBackForwarded(round.id, { reason: 'ชื่อผิด' })).rejects.toThrow('มีการบันทึกส่งของแล้ว');
     expect((await api.deliveryRequests.list(18)).rounds.find((r) => r.id === round.id).status).toBe('FORWARDED');
+  });
+
+  // Two quotations of the same status, the lower id the one findPayableQuotation must pick. `status` and `patch` set
+  // both; `winner` then marks the lower one.
+  async function payableBetweenTwo(status, winner) {
+    await confirmedDeal18();
+    await login('sales@glr.co.th');
+    patchTicketForTests(18, { quotations: [], orderConfirmedQuotationId: null });
+    const ids = (await api.deliveryRequests.list(18)).approvedQuotations.map((q) => q.id);
+    ids.forEach((id) => patchDealQuotationForTests(id, { docStatus: status, recipientType: 'OWNER', acceptedAt: null }));
+    const higher = addLiveDirectQuotationForTests(18);
+    patchDealQuotationForTests(higher, { docStatus: status });
+    const lower = Math.min(...ids);
+    expect(higher).toBeGreaterThan(lower);
+    winner(lower);
+    const expected = (await api.deliveryRequests.list(18)).approvedQuotations.find((q) => q.id === lower).number;
+    await api.auth.login({ role: 'account' });
+    const { deal } = await api.finance.getDeal(18);
+    return { named: deal.documentNames.filter((n) => n.kind === 'QUOTATION').map((n) => n.label), expected };
+  }
+
+  // ANSWERED_QUOTATION_SQL: an APPROVED quotation counts only when the order was confirmed from it (PR #1473 review).
+  it('the finance name list names the APPROVED quotation the order was confirmed from', async () => {
+    const { named, expected } = await payableBetweenTwo('APPROVED', (id) => patchTicketForTests(18, { orderConfirmedQuotationId: id }));
+    expect(named).toEqual([expected]);
+  });
+
+  // findPayableQuotation ranks on fields the delivery projection leaves out: a BUYER beats an OWNER of the same status.
+  it('the finance name list prefers the BUYER quotation when two are ISSUED (PR #1473 review)', async () => {
+    const { named, expected } = await payableBetweenTwo('ISSUED', (id) => patchDealQuotationForTests(id, { recipientType: 'BUYER' }));
+    expect(named).toEqual([expected]);
   });
 
   it('labels the sources present when a tax invoice sits among others', () => {

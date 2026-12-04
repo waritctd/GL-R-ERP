@@ -853,10 +853,14 @@ public class DeliveryRequestService {
         if (round.invoiceCustomerId() == null) {
             // no pick (sent before spec 0014): record the buyer just frozen as the pick, so a later round is
             // still offered it as the previous round's name (owner ruling on PR #1473)
+            // the same customer quotationBuyer froze: a chosen เรียน first, then the quotation's party (PR #1473 review)
             Long derived = copy.fromDeal() ? s.customerId()
-                : depositNotices.quotationPartyCustomerId(s.id(), round.quotationNumber()).orElse(null);
+                : depositNotices.quotationBuyerCustomerId(s, round.quotationNumber());
             if (derived != null) {
-                rounds.setInvoiceCustomer(rid, derived, copy.fromDeal() ? "DEAL" : "QUOTATION");
+                Long party = copy.fromDeal() ? null
+                    : depositNotices.quotationPartyCustomerId(s.id(), round.quotationNumber()).orElse(null);
+                String source = copy.fromDeal() ? "DEAL" : derived.equals(party) ? "QUOTATION" : "DEPOSIT_NOTICE";
+                rounds.setInvoiceCustomer(rid, derived, source);
             }
         }
         String money = "ใบกำกับ " + number + " ฿" + baht(total) + " · บันทึกรับเงิน ฿" + baht(toRecord);

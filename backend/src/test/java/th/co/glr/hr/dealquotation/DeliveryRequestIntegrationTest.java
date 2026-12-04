@@ -1709,6 +1709,29 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             .contains(party + ":PREVIOUS_ROUND");
     }
 
+    /** The pick confirm records is the customer it froze: a chosen เรียน wins over the quotation's party, as in
+     * quotationBuyer (PR #1473 review). */
+    @Test
+    void invoiceName_aRoundConfirmedWithNoPickRecordsTheChosenAddresseeItFroze() throws Exception {
+        long ticketId = confirmedDeal();
+        var quotation = rounds.list(ticketId, salesActor).approvedQuotations().get(0);
+        long party = customerNamed("บริษัท คู่สัญญาใบเสนอราคา จำกัด", "0100000000131");
+        addressQuotation(ticketId, quotation.id(), party);
+        long addressee = customerNamed("บริษัท ผู้รับเอกสารที่เลือก จำกัด", "0100000000132");
+        noticeAddressedTo(ticketId, quotation.number(), addressee, "DN-0014-C");
+        UserPrincipal issuer = issuer("issuer-0014-chosen@glr.co.th");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        jdbc.update("UPDATE sales.delivery_request SET invoice_customer_id = NULL, invoice_customer_source = NULL"
+            + " WHERE delivery_request_id = :id", Map.of("id", rid));
+        invoice(rid, "IV0014-0030", "100.00", issuer);
+
+        assertThat(jdbc.queryForObject("SELECT invoice_customer_name FROM sales.delivery_request WHERE delivery_request_id = :id",
+            Map.of("id", rid), String.class)).isEqualTo("บริษัท ผู้รับเอกสารที่เลือก จำกัด");
+        assertThat(pickRow(rid)).containsEntry("invoice_customer_id", addressee).containsEntry("invoice_customer_source", "DEPOSIT_NOTICE");
+    }
+
     /** Like the warehouse's send back: a forwarded round with goods already recorded on it cannot go back to sales,
      * or sales could rewrite lines below what was delivered (PR #1473 review). */
     @Test
