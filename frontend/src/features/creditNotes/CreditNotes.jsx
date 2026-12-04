@@ -224,7 +224,7 @@ export function CreditNotes({ ticketId, user }) {
       {data.canManage ? <Button type="button" variant="secondary" className="min-h-11" onClick={() => setModal({ kind: 'issue' })}>ออกใบลดหนี้</Button> : null}
       {query.isError ? <ErrorLine error="โหลดใบลดหนี้ล่าสุดไม่สำเร็จ ยอดที่เห็นอาจไม่ใช่ปัจจุบัน" /> : null}
       {modal?.kind === 'issue' ? <IssueModal ticketId={ticketId} invoices={data.invoices} vatPercent={Number(data.vatPercent)} onClose={() => setModal(null)} /> : null}
-      {modal?.kind === 'refund' ? <RefundModal note={open} refundable={Math.max(0, Math.min(refundable, Number(open.totalAmount) - Number(open.refundedAmount)))} onClose={() => setModal(null)} /> : null}
+      {modal?.kind === 'refund' && open?.status === 'ISSUED' ? <RefundModal note={open} refundable={Math.max(0, Math.min(refundable, Number(open.totalAmount) - Number(open.refundedAmount)))} onClose={() => setModal(null)} /> : null}
       {modal?.kind === 'cancel' ? <CancelModal note={modal.note} onClose={() => setModal(null)} /> : null}
     </section>
   );

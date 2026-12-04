@@ -2193,7 +2193,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           payment={sections.payment ? (
             <>
             {['sales', 'sales_manager'].includes(user?.role) ? <TicketSlips ticketId={ticketId} ticketCode={summary.code} user={user} /> : null}
-            <CreditNotes ticketId={ticketId} user={user} />
+            <CreditNotes key={ticketId} ticketId={ticketId} user={user} />
             <DealPaymentSection
               ticketId={ticketId}
               user={user}

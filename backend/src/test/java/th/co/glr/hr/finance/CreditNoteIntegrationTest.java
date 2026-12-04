@@ -20,10 +20,13 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
 
     @BeforeEach
     void wireNotes() {
+        var buyers = org.mockito.Mockito.mock(th.co.glr.hr.deposit.DepositNoticeService.class);
+        org.mockito.Mockito.when(buyers.quotationBuyer(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+            .thenReturn(new th.co.glr.hr.deposit.DepositNoticeService.QuotationBuyer("ลูกค้าตัวอย่าง", null, null, true, null));
         notes = new CreditNoteService(new CreditNoteRepository(jdbc), tickets,
             new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP),
             new AuditService(new AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()),
-            org.mockito.Mockito.mock(th.co.glr.hr.deposit.DepositNoticeService.class));
+            buyers);
     }
 
     private static CreditNoteDto.CreditNoteIssueRequest request(String quantity, String unitPrice) {
@@ -76,12 +79,12 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
     void aTypedNumberOfAKnownInvoiceKeepsItsCap() {
         long deal = createS15Deal("DEPOSIT_PAID");
         jdbc.update("""
-            INSERT INTO sales.remaining_invoice (ticket_id, status, base_number, doc_number, version, doc_date,
-                customer_name, items_total, deposit_deduction, net_amount, vat_amount, grand_total, issued_at)
-            VALUES (:t, 'ISSUED', 'IV-DEMO-1', 'IV-DEMO-1', 1, CURRENT_DATE, 'ลูกค้าตัวอย่าง', 100, 0, 100, 7, 107, now())
-            """, java.util.Map.of("t", deal));
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, invoice_number, invoice_total)
+            VALUES (:t, 1, 'INVOICED', 'IV-DEMO-1', 100.00)""", java.util.Map.of("t", deal));
         notes.issue(deal, request("1", "60"), accountUser);
-        assertStatus(400, () -> notes.issue(deal, request("1", "60"), accountUser));
+        // the deal still has room: only that invoice's cap can refuse this one
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> notes.issue(deal, request("1", "60"), accountUser))
+            .hasMessageContaining("เกินยอดของ IV-DEMO-1");
     }
 
     @Test

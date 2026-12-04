@@ -592,7 +592,7 @@ export function FinanceDealPage({ user }) {
     </>
   );
   const slipBlock = <TicketSlips ticketId={deal.id} ticketCode={deal.code} user={user} amountDue={deal.money.amountOutstanding} receipts={deal.money.payments} />;
-  const creditBlock = <CreditNotes ticketId={deal.id} user={user} />;
+  const creditBlock = <CreditNotes key={deal.id} ticketId={deal.id} user={user} />;
   const extras = <>{switcher}{invoiceBlock}{slipBlock}{creditBlock}{rounds}</>;
 
   if (isMobile) {

@@ -10269,10 +10269,16 @@ function mockFinanceCommissionInvoice(ticket) {
 // FinanceDealService#requireFinanceAccess: role (403), existence (404), then account's row scope (403).
 // Payment slips (spec 0006): shapes only, mirrors PaymentSlipService. The real rules (a slip is required, roles) are Java's.
 const mockCreditNotes = [];
+// A credit note total already includes VAT: gross up the amount before credits, then take it off.
+const mockPayableInclVat = (ticket) => {
+  const credits = mockCreditNotes.filter((n) => n.ticketId === ticket.id && n.status === 'ISSUED')
+    .reduce((sum, n) => sum + Number(n.totalAmount), 0);
+  return moneyValue(Math.max(0, documentAmount(ticket) * 1.07 - credits));
+};
 // CreditNoteService#refundable: received over the net payable.
 const mockRefundable = (ticketId) => {
   const ticket = db.tickets.find((t) => t.id === ticketId);
-  return ticket ? moneyValue(Math.max(0, sumPaid(ticketId) - payableAmount(ticket))) : 0;
+  return ticket ? moneyValue(Math.max(0, sumPaid(ticketId) - mockPayableInclVat(ticket))) : 0;
 };
 // CreditNoteService#vatRate: none when the deal's quotation is English.
 const mockCreditVatPercent = (ticketId) => (mockApprovedQuotationsOf(ticketId)
@@ -10329,11 +10335,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
     id: a.id, fileName: a.fileName, attachType: a.attachType, uploadedAt: a.uploadedAt ?? null,
     fileSize: a.fileSize ?? null, downloadPath: `/api/attachments/${a.id}/file`,
   });
-  // A credit note total already includes VAT: gross up the amount before credits, then take it off.
-  const credits = mockCreditNotes.filter((n) => n.ticketId === ticket.id && n.status === 'ISSUED')
-    .reduce((sum, n) => sum + Number(n.totalAmount), 0);
-  const payableInclVat = s.amountPayable == null ? null
-    : moneyValue(Math.max(0, (credits ? documentAmount(ticket) : Number(s.amountPayable)) * 1.07 - credits));
+  const payableInclVat = s.amountPayable == null ? null : mockPayableInclVat(raw);
   const deal = {
     id: s.id, code: s.code, title: s.title, salesStage: s.salesStage, lifecycle: s.lifecycle, status: s.status,
     moneyMilestone: track.find((m) => m.current) ?? null,
