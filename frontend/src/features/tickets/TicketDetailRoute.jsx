@@ -44,7 +44,7 @@ export function TicketDetailRoute({ user, showToast }) {
   // the grant keeps the deal page (its ship tab does the same work); account lands on the finance page above.
   // An oversight reader (sales manager or read-all grant holder) reads the whole page, even as warehouse or issuer.
   if (issueView || (!isOversightReader(user) && (user?.role === 'warehouse' || dealRefused || (user?.canIssueTaxInvoice && !hasPermission(user.role, 'canViewWholeDeal'))))) {
-    return <RoundWorkView user={user} ticketId={id} onBack={() => (location.key === 'default' ? navigate('/', { replace: true }) : navigate(-1))} />;
+    return <RoundWorkView user={user} ticketId={id} showToast={showToast} onBack={() => (location.key === 'default' ? navigate('/', { replace: true }) : navigate(-1))} />;
   }
   return (
     <TicketDetailPage

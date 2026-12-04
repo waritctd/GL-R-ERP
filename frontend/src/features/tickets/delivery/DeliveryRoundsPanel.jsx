@@ -63,7 +63,7 @@ function stepCaption(round, index, warehouse, phone) {
   const who = (name) => (phone ? null : name);
   if (index === 0) {
     if (state === 'done') return [who(round.requestedByName), thaiDateTime(round.sentAt)].filter(Boolean).join(' · ');
-    return round.status === 'RETURNED' ? `${returnedByLabel(round)}ให้แก้ไข` : ROUND_STEPS[0].hint;
+    return round.status === 'RETURNED' ? `${returnedByLabel(round)}ให้แก้ไขเอกสาร` : ROUND_STEPS[0].hint;
   }
   if (index === 1 && state === 'now') return warehouse && round.viewer?.canReview ? 'รอคุณตรวจ' : 'รอคลังตรวจเอกสาร';
   if (index === 2 && state === 'now') return round.viewer?.canIssue ? 'รอคุณแนบใบกำกับที่ออกแล้ว' : 'รอผู้ออกใบกำกับภาษี';
