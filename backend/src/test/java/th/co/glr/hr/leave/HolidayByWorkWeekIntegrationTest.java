@@ -202,8 +202,18 @@ class HolidayByWorkWeekIntegrationTest extends AbstractPostgresIntegrationTest {
     @Test
     void firstBankLoadOf2026SplitsTheDecemberHoliday() {
         jdbc.update("DELETE FROM hr.holiday", Map.of());
+        // Overlapping loads serialize only if the lock is already held when the first-load check runs.
+        HolidayRepository locked = new HolidayRepository(jdbc) {
+            @Override
+            public boolean existsForDate(LocalDate date) {
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' "
+                    + "AND pid = pg_backend_pid()", Map.of(), Long.class)).isEqualTo(1);
+                return super.existsForDate(date);
+            }
+        };
 
-        reconcile(2026, MON, LocalDate.of(2026, 12, 10));
+        transactional(locked).reconcileBankHolidaysForYear(2026, java.util.stream.Stream.of(MON, LocalDate.of(2026, 12, 10))
+            .map(date -> new HolidayRepository.BankHoliday(date, "วันหยุด")).toList());
 
         assertThat(appliesTo(MON)).isEqualTo("FIVE_DAY");
         assertThat(appliesTo(SAT)).isEqualTo("SIX_DAY");

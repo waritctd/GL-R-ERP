@@ -118,6 +118,10 @@ public class HolidayRepository {
             return;
         }
 
+        // Held to commit, so an overlapping load (scheduled and manual) checks only after this one's rows are visible.
+        jdbc.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext('hr.holiday_bank_reconcile'))) l",
+            new MapSqlParameterSource(), Integer.class);
+
         // Only the first load of the substitute splits it, so a later refresh leaves the rows as they are.
         boolean splitDecember2026 = holidays.stream().anyMatch(h -> SUBSTITUTE_HOLIDAY_2026.equals(h.date()))
             && !existsForDate(SUBSTITUTE_HOLIDAY_2026);
