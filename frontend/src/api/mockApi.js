@@ -4579,6 +4579,14 @@ const mockQuotationPartyCustomerId = (quotationId) => {
 
 const mockRoundBuyerName = (round, ticket) => mockRoundBuyer(round, ticket).name ?? ticket.customerName ?? null;
 
+// DeliveryRequestService#buyerMismatch (AC-9). The mock cannot read a PDF: a file named "…other-buyer…" stands for one
+// that names someone else.
+function mockBuyerMismatch(fileName, round, ticket) {
+  if (!/other-buyer/i.test(fileName)) return null;
+  const buyer = mockRoundBuyer(round, ticket);
+  return { pdfName: 'บริษัท ผู้ซื้ออื่น จำกัด', pdfTaxId: '0000000000000', roundName: buyer.name, roundTaxId: buyer.taxId };
+}
+
 function mockRoundBuyer(round, ticket) {
   const of = (c, fromDeal) => ({ name: c?.name ?? null, taxId: c?.taxId ?? null, branch: c?.branch ?? null, address: c?.address ?? null, fromDeal });
   if (round.status === 'INVOICED' && round.frozenBuyer) return { ...round.frozenBuyer, fromDeal: false };
@@ -18720,7 +18728,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const read = named
         ? { invoiceNumber: named[1], invoiceDate: mockTodayIso(), total: left > 0 ? left : 85065 }
         : { invoiceNumber: null, invoiceDate: null, total: null };
-      return delay({ attachmentId: attachment.id, read, readOk: Boolean(named), totalWeak: Boolean(named && /weak/i.test(name)) });
+      return delay({ attachmentId: attachment.id, read, readOk: Boolean(named), totalWeak: Boolean(named && /weak/i.test(name)), buyerMismatch: mockBuyerMismatch(name, round, ticket) });
     },
     // DeliveryRequestService#replaceInvoiceFile: the file of a confirmed invoice only; money and status stay.
     async replaceInvoiceFile(rid, file, replaces) {
@@ -18749,7 +18757,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         ...db.users.filter((u) => ['account', 'sales_manager'].includes(u.role) && u.active).map((u) => u.id),
       ].filter((id) => id != null && id !== user.id))
         .forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_CONFIRMED', notice, `/tickets/${ticket.id}?tab=ship`));
-      return delay({ round: mockRoundDto(round, ticket, user) });
+      return delay({ round: mockRoundDto(round, ticket, user), buyerMismatch: mockBuyerMismatch(name, round, ticket) });
     },
     // DeliveryRequestService#confirmInvoice: toRecord = min(payable - paid, max(0, invoiced so far - paid)).
     async confirmInvoice(rid, body = {}) {

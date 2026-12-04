@@ -91,9 +91,11 @@ public class DeliveryRequestController {
     }
 
     @PostMapping("/delivery-requests/{rid}/replace-invoice-file")
-    RoundResponse replaceInvoiceFile(@PathVariable long rid, @RequestParam("file") MultipartFile file,
+    DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(@PathVariable long rid, @RequestParam("file") MultipartFile file,
                                      @RequestParam("replaces") long replaces, HttpSession session) {
-        return new RoundResponse(service.replaceInvoiceFile(rid, file, replaces, sessions.requireUser(session)));
+        var actor = sessions.requireUser(session);
+        // Read here too: the PDF is parsed outside any transaction and row lock.
+        return service.replaceInvoiceFile(rid, file, replaces, actor, service.prepareReplacement(rid, file, actor));
     }
 
     @PostMapping("/delivery-requests/{rid}/confirm-invoice")

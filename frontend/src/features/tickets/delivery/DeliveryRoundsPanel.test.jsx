@@ -1,6 +1,6 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../../api/index.js';
@@ -14,7 +14,7 @@ globalThis.React = React;
 vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
-    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), sendBackForwarded: vi.fn(), attachTaxInvoice: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn() },
+    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), sendBackForwarded: vi.fn(), attachTaxInvoice: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn(), replaceInvoiceFile: vi.fn() },
     customers: { search: vi.fn(), create: vi.fn() },
     attachments: { fileUrl: (id) => `/f/${id}`, delete: vi.fn(), fileBlob: vi.fn() },
     tickets: { get: vi.fn(), recordDelivery: vi.fn(), deliveryAllowance: vi.fn().mockResolvedValue({ lines: [] }) },
@@ -390,6 +390,31 @@ describe('DeliveryRoundsPanel', () => {
     expect(within(sheet).getByTestId('invoiceable-line').textContent).toContain('฿500.00');
     fireEvent.click(within(sheet).getByTestId('invoice-confirm-go'));
     expect((await within(sheet).findByTestId('invoice-confirm-error')).textContent).toContain('ออกใบกำกับได้อีกไม่เกิน ฿500.00');
+  });
+
+  it('warns when the PDF names another buyer, after attach and after replace, and still allows confirming', async () => {
+    const mismatch = { pdfName: 'บริษัท ชื่อในไฟล์ จำกัด', pdfTaxId: '0100000000555', roundName: 'บริษัท ผู้ซื้อของรอบ จำกัด', roundTaxId: '0100000000444' };
+    const file = { attachmentId: 31, fileName: 'a.pdf', mimeType: 'application/pdf', fileSize: 10, kind: 'INVOICE', uploaderSide: 'ISSUER', uploadedById: 90 };
+    const read = { read: { invoiceNumber: 'IV2611-0001', invoiceDate: '2026-11-19', total: 900 }, readOk: true };
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, approvedQuotations: [], canStart: false, startBlockedReason: 'x', rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true }, files: [file] })] });
+    api.deliveryRequests.attachTaxInvoice
+      .mockResolvedValueOnce({ attachmentId: 31, ...read, buyerMismatch: mismatch })
+      .mockResolvedValue({ attachmentId: 32, ...read, buyerMismatch: null });
+    renderPanel({ dealless: true });
+    const pick = async () => fireEvent.change(await screen.findByTestId('invoice-file-input'), { target: { files: [new File(['%PDF-'], 'a.pdf', { type: 'application/pdf' })] } });
+    await pick();
+    const warning = await screen.findByTestId('invoice-buyer-mismatch');
+    ['บริษัท ชื่อในไฟล์ จำกัด', '0100000000555', 'บริษัท ผู้ซื้อของรอบ จำกัด', '0100000000444'].forEach((text) => expect(warning.textContent).toContain(text));
+    expect(screen.getByTestId('invoice-confirm').disabled).toBe(false);
+    await pick();
+    await waitFor(() => expect(screen.queryByTestId('invoice-buyer-mismatch')).toBeNull());
+    cleanup();
+
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, approvedQuotations: [], canStart: false, startBlockedReason: 'x', rounds: [round('INVOICED', { viewer: { ...viewer(false), canVoid: true }, files: [file], invoice: { number: 'IV2611-0001', date: '2026-11-19', total: 900, attachmentId: 31 } })] });
+    api.deliveryRequests.replaceInvoiceFile.mockResolvedValue({ round: round('INVOICED'), buyerMismatch: mismatch });
+    renderPanel({ dealless: true });
+    fireEvent.change(await screen.findByTestId('replace-invoice-input-' + round('INVOICED').id), { target: { files: [new File(['%PDF-'], 'b.pdf', { type: 'application/pdf' })] } });
+    expect((await screen.findByTestId('invoice-buyer-mismatch')).textContent).toContain('บริษัท ชื่อในไฟล์ จำกัด');
   });
 
   it('a confirmed invoice can be cancelled behind a sheet that needs a reason, and the call carries it', async () => {

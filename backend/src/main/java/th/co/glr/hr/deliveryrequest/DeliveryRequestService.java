@@ -635,13 +635,28 @@ public class DeliveryRequestService {
     }
 
     /** What the upload's checks and the PDF read produced, computed BEFORE any transaction or row lock. */
-    public record PreparedInvoice(TaxInvoicePdfReader.Read read) {}
+    public record PreparedInvoice(TaxInvoicePdfReader.Read read, TaxInvoiceBuyerReader.Buyer buyer) {}
 
     /** The grant check, the file checks and the bounded PDF read: no database transaction, no ticket lock held while an
      * untrusted file is parsed. A read that fails in any way is "nothing read", never an error. */
     public PreparedInvoice prepareTaxInvoice(MultipartFile file, UserPrincipal actor) {
         requireIssuer(actor);
-        return new PreparedInvoice(TaxInvoicePdfReader.read(invoicePdfBytes(file)));
+        byte[] bytes = invoicePdfBytes(file);
+        return new PreparedInvoice(TaxInvoicePdfReader.read(bytes), TaxInvoiceBuyerReader.read(bytes));
+    }
+
+    /** A replacement's checks and buyer read, before any transaction or row lock, like {@link #prepareTaxInvoice}. */
+    public TaxInvoiceBuyerReader.Buyer prepareReplacement(long rid, MultipartFile file, UserPrincipal actor) {
+        requireInvoiceCorrector(rid, actor);
+        return TaxInvoiceBuyerReader.read(invoicePdfBytes(file));
+    }
+
+    /** Null unless the PDF names someone other than the round's buyer: a warning, never a refusal (spec 0014, AC-9). */
+    private DeliveryRequestDtos.BuyerMismatch buyerMismatch(DeliveryRequestRepository.Row round, TicketSummaryDto s,
+                                                            TaxInvoiceBuyerReader.Buyer pdf) {
+        RoundBuyer buyer = roundBuyer(round, s, new Memo());
+        return pdf.matches(buyer.name(), buyer.taxId()) ? null
+            : new DeliveryRequestDtos.BuyerMismatch(pdf.name(), pdf.taxId(), buyer.name(), buyer.taxId());
     }
 
     private byte[] invoicePdfBytes(MultipartFile file) {
@@ -695,7 +710,7 @@ public class DeliveryRequestService {
             stored.fileSize(), AttachType.INVOICE, actor.id(), rid, "ISSUER");
         TaxInvoicePdfReader.Read read = prepared.read();
         return new TaxInvoiceUpload(saved.id(), new InvoiceRead(read.invoiceNumber(), read.invoiceDate(), read.total()),
-            read.readOk(), read.totalWeak());
+            read.readOk(), read.totalWeak(), buyerMismatch(round, s, prepared.buyer()));
     }
 
     /**
@@ -704,9 +719,14 @@ public class DeliveryRequestService {
      * Same people as the void. {@code replaces} is the file the caller was looking at, so a stale screen cannot overwrite.
      */
     @Transactional
-    public RoundDto replaceInvoiceFile(long rid, MultipartFile file, long replaces, UserPrincipal actor) {
+    public DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(long rid, MultipartFile file, long replaces, UserPrincipal actor) {
+        return replaceInvoiceFile(rid, file, replaces, actor, prepareReplacement(rid, file, actor));
+    }
+
+    @Transactional
+    public DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(long rid, MultipartFile file, long replaces, UserPrincipal actor,
+                                                                      TaxInvoiceBuyerReader.Buyer pdfBuyer) {
         boolean holder = requireInvoiceCorrector(rid, actor);
-        invoicePdfBytes(file);
         var round = lockedRound(rid);
         if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
@@ -728,7 +748,9 @@ public class DeliveryRequestService {
         // The confirm's notice type again (a new type needs a migration): someone may be holding the wrong file.
         notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED, displayCode(s) + " รอบส่งที่ " + round.roundNo()
             + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " แล้ว กรุณาเปิดไฟล์ใหม่", actor);
-        return toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true));
+        return new DeliveryRequestDtos.ReplacedInvoiceFile(
+            toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true)),
+            buyerMismatch(round, s, pdfBuyer));
     }
 
     /** Who may correct a confirmed invoice: an issuer-grant holder, or account inside its scope. Returns "is a holder". */

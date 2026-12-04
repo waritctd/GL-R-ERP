@@ -61,8 +61,16 @@ public final class DeliveryRequestDtos {
     /** What the issuer's upload read from the PDF (any field may be null). */
     public record InvoiceRead(String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal total) {}
 
+    /** The attached PDF names someone other than the round's buyer (spec 0014, AC-9): a warning only, never stored.
+     * Either PDF value may be null when the file did not give it. */
+    public record BuyerMismatch(String pdfName, String pdfTaxId, String roundName, String roundTaxId) {}
+
     /** {@code totalWeak}: the total is a guess (no grand-total label), so the screen asks the issuer to check it. */
-    public record TaxInvoiceUpload(long attachmentId, InvoiceRead read, boolean readOk, boolean totalWeak) {}
+    public record TaxInvoiceUpload(long attachmentId, InvoiceRead read, boolean readOk, boolean totalWeak,
+                                   BuyerMismatch buyerMismatch) {}
+
+    /** The round after its confirmed invoice's file was swapped, with the same warning an upload gives. */
+    public record ReplacedInvoiceFile(RoundDto round, BuyerMismatch buyerMismatch) {}
 
     public record VoidInvoiceRequest(String reason) {}
 

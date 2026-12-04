@@ -397,7 +397,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.replaceInvoiceFile(r2, new MockMultipartFile("file", "x.pdf", "application/pdf", new byte[] {1}), wrong, issuer),
             HttpStatus.BAD_REQUEST);
-        RoundDto swapped = rounds.replaceInvoiceFile(r2, right, wrong, issuer);
+        RoundDto swapped = rounds.replaceInvoiceFile(r2, right, wrong, issuer).round();
         assertThat(swapped.status()).isEqualTo("INVOICED");
         assertThat(swapped.invoice().number()).isEqualTo("IV2611-0002");
         assertThat(swapped.files()).filteredOn(f -> "INVOICE".equals(f.kind())).extracting(f -> f.fileName()).containsExactly("right.pdf");
@@ -1560,6 +1560,70 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.sendBackForwarded(rid, why, issuer), HttpStatus.CONFLICT);
         rounds.send(rid, null, salesActor); // sales repicks if needed and sends again
         assertThat(pickRow(rid)).containsEntry("status", "SENT");
+    }
+
+    private static MockMultipartFile invoicePdf(byte[] bytes) {
+        return new MockMultipartFile("file", "iv.pdf", "application/pdf", bytes);
+    }
+
+    /** A tax invoice's buyer block with a Thai text layer; every value is made up. */
+    private static MockMultipartFile buyerPdf(String name, String taxId) throws Exception {
+        return invoicePdf(th.co.glr.hr.deliveryrequest.TaxInvoiceBuyerReaderTest.pdf(
+            "ลูกค้า AB-0001", name, "1 ถนนทดสอบ", "เลขประจำตัวผู้เสียภาษี " + taxId));
+    }
+
+    @Test
+    void invoiceName_aPdfNamingAnotherBuyerOnlyWarns_onAttachAndOnReplace() throws Exception {
+        long ticketId = confirmedDeal();
+        UserPrincipal issuer = issuer("issuer-0014-pdf@glr.co.th");
+        String name = "บริษัท ผู้ซื้อของรอบ จำกัด";
+        long buyer = customerNamed(name, "0100000000444");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.update(rid, invoicePick(buyer, "LIST"), salesActor);
+        rounds.send(rid, null, salesActor);
+        rounds.forward(rid, warehouse);
+        var other = new DeliveryRequestDtos.BuyerMismatch("บริษัท รายอื่น จำกัด", "0100000000555", name, "0100000000444");
+
+        assertThat(rounds.attachTaxInvoice(rid, buyerPdf(name, "0100000000444"), issuer).buyerMismatch()).isNull();
+        // a scan (no text layer) and a broken file are attached all the same, with nothing to say
+        assertThat(rounds.attachTaxInvoice(rid, invoicePdf(th.co.glr.hr.deliveryrequest.TaxInvoiceBuyerReaderTest.pdf()), issuer)
+            .buyerMismatch()).isNull();
+        assertThat(rounds.attachTaxInvoice(rid, invoicePdf("%PDF-broken".getBytes()), issuer).buyerMismatch()).isNull();
+        assertThat(rounds.attachTaxInvoice(rid, buyerPdf("บริษัท รายอื่น จำกัด", "0100000000555"), issuer).buyerMismatch())
+            .isEqualTo(other);
+
+        // a warning, not a refusal
+        assertThat(rounds.confirmInvoice(rid, new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0900", TODAY,
+            new BigDecimal("100.00")), issuer).status()).isEqualTo("INVOICED");
+
+        // a replaced file is checked against the copy frozen on the invoice, not the customer record as it is now
+        jdbc.update("UPDATE customers.customer SET name = 'บริษัท เปลี่ยนชื่อแล้ว จำกัด', tax_id = '0100000000666'"
+            + " WHERE customer_id = :c", Map.of("c", buyer));
+        String fileSql = "SELECT invoice_attachment_id FROM sales.delivery_request WHERE delivery_request_id = :r";
+        var wrong = rounds.replaceInvoiceFile(rid, buyerPdf("บริษัท รายอื่น จำกัด", "0100000000555"),
+            jdbc.queryForObject(fileSql, Map.of("r", rid), Long.class), issuer);
+        assertThat(wrong.buyerMismatch()).isEqualTo(other);
+        assertThat(wrong.round().status()).isEqualTo("INVOICED");
+        assertThat(rounds.replaceInvoiceFile(rid, buyerPdf(name, "0100000000444"),
+            jdbc.queryForObject(fileSql, Map.of("r", rid), Long.class), issuer).buyerMismatch()).isNull();
+    }
+
+    @Test
+    void invoiceName_aRoundWithNoPickIsCheckedAgainstTheBuyerItShows() throws Exception {
+        long ticketId = confirmedDeal();
+        UserPrincipal issuer = issuer("issuer-0014-nopick@glr.co.th");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        // forwarded before spec 0014: no pick, so the round still shows the derived buyer
+        jdbc.update("UPDATE sales.delivery_request SET invoice_customer_id = NULL, invoice_customer_source = NULL"
+            + " WHERE delivery_request_id = :id", Map.of("id", rid));
+        RoundDto shown = rounds.list(ticketId, issuer).rounds().get(0);
+
+        assertThat(rounds.attachTaxInvoice(rid, buyerPdf(shown.customerName(), String.valueOf(shown.taxId())), issuer)
+            .buyerMismatch()).isNull();
+        assertThat(rounds.attachTaxInvoice(rid, buyerPdf("บริษัท รายอื่น จำกัด", ""), issuer).buyerMismatch())
+            .isEqualTo(new DeliveryRequestDtos.BuyerMismatch("บริษัท รายอื่น จำกัด", null, shown.customerName(), shown.taxId()));
     }
 
     private Map<String, Object> frozen(long rid) {
