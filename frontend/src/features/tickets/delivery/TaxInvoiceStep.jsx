@@ -261,6 +261,8 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
     queryClient.invalidateQueries({ queryKey: ['notifications'] });
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketPayments(ticketId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.invoiceQueue() });
+    queryClient.invalidateQueries({ queryKey: queryKeys.issuedInvoices() });
   };
 
   const upload = async (picked) => {

@@ -1,26 +1,51 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
-import { InvoiceQueue } from './InvoiceQueue.jsx';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { addDaysIso, bangkokTodayIso } from '../../../utils/format.js';
+import { TaxInvoicesPage } from './TaxInvoicesPage.jsx';
 
 globalThis.React = React;
 
+const awaitingInvoice = vi.fn();
 vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
-    deliveryRequests: { awaitingInvoice: vi.fn().mockResolvedValue({ items: [] }), issued: vi.fn().mockResolvedValue({ items: [] }) },
+    deliveryRequests: { awaitingInvoice: (...a) => awaitingInvoice(...a), issued: vi.fn().mockResolvedValue({ items: [] }) },
     attachments: { fileUrl: (id) => `/f/${id}` },
   },
 }));
 
-describe('InvoiceQueue', () => {
-  it('stays on screen for the issuer with a count and a plain empty state', async () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}><MemoryRouter><InvoiceQueue /></MemoryRouter></QueryClientProvider>,
-    );
-    expect((await screen.findByTestId('invoice-queue-empty')).textContent).toBe('ไม่มีคำขอออกใบกำกับภาษีที่รอดำเนินการ');
-    expect(screen.getByRole('heading', { name: 'รอคุณออกใบกำกับ (0)' })).toBeTruthy();
+const renderPage = (user) => render(
+  <QueryClientProvider client={new QueryClient()}><MemoryRouter><TaxInvoicesPage user={user} /></MemoryRouter></QueryClientProvider>,
+);
+
+describe('TaxInvoicesPage', () => {
+  afterEach(cleanup);
+
+  it('issuer: groups by wanted delivery date, overdue first, and opens the round to issue', async () => {
+    const past = addDaysIso(bangkokTodayIso(), -3);
+    awaitingInvoice.mockResolvedValue({ items: [
+      { roundId: 1, ticketId: 11, roundNo: 1, displayCode: 'GLRD1', buyerName: 'บริษัท ก', requestedDate: null },
+      { roundId: 2, ticketId: 12, roundNo: 1, displayCode: 'GLRD2', buyerName: 'บริษัท ข', requestedDate: past },
+    ] });
+    renderPage({ role: 'sales', canIssueTaxInvoice: true });
+    await screen.findByTestId('invoice-queue');
+    const groups = screen.getAllByRole('columnheader', { name: /รายการ$/ }).map((h) => h.textContent);
+    expect(groups[0]).toMatch(/^เลยวันที่ต้องการให้ส่ง/);
+    expect(groups[1]).toMatch(/^ไม่ระบุวันส่ง/);
+    expect(screen.getAllByRole('link', { name: /^ออกใบกำกับ/ })[0].getAttribute('href')).toBe('/tickets/12?view=issue');
+  });
+
+  it('account without the grant: no tabs, empty state, rows open the finance deal', async () => {
+    awaitingInvoice.mockResolvedValue({ items: [] });
+    renderPage({ role: 'account' });
+    expect((await screen.findByTestId('invoice-queue-empty')).textContent).toContain('ไม่มีรายการรอออกใบกำกับ');
+    expect(screen.queryByRole('tab')).toBeNull();
+    cleanup();
+    awaitingInvoice.mockResolvedValue({ items: [{ roundId: 3, ticketId: 13, roundNo: 1, displayCode: 'GLRD3', buyerName: 'บริษัท ค' }] });
+    renderPage({ role: 'account' });
+    expect((await screen.findByRole('link', { name: /^เปิดงาน/ })).getAttribute('href')).toBe('/finance/deals/13');
   });
 });

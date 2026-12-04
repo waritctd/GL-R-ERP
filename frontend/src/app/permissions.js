@@ -58,7 +58,13 @@ function isActivityLogPath(path) {
   return path === '/activity-log' || path.startsWith('/activity-log/');
 }
 
+// The ใบกำกับภาษี page: grant holders (never import) act, account reads. Mirrors DeliveryRequestService#invoiceQueue.
+export function canViewTaxInvoices(user) {
+  return user?.role === 'account' || (Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import');
+}
+
 const PATH_GUARDS = [
+  { test: (p) => p === '/tax-invoices', can: (u) => canViewTaxInvoices(u) },
   // Admin capability, NOT a role — `admin` is orthogonal to roleFor's output and no role grants it (see V157 and
   // AuthResponse). This only decides whether the route renders; the server re-reads hr.employee.is_admin on
   // every call, so forging `admin` on the client gains nothing.
@@ -339,6 +345,7 @@ export function isMyOrdersGrantUser(user) {
 // (A team head is not hr/ceo, so the lock would otherwise hide their one page.)
 const LOCK_EXEMPTIONS = [
   { test: isActivityLogPath, can: (u) => Boolean(u.admin) },
+  { test: (p) => p === '/tax-invoices', can: canViewTaxInvoices },
   { test: isQuotationPath, can: isQuotationReleaseUser },
   // The warehouse and the invoice issuer stay locked to self-service except for the one page their bell notices open.
   { test: (p) => p.startsWith('/tickets/'), can: (u, p) => isRoundWorkPath(p, u) },

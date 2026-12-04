@@ -962,11 +962,14 @@ public class DeliveryRequestService {
         }
     }
 
-    /** The invoice issuer's queue (a per-person grant). */
+    /** The invoice issuer's queue (a per-person grant). Account without the grant may read it, inside its list scope. */
     public List<DeliveryRequestDtos.InvoiceQueueItem> invoiceQueue(UserPrincipal actor) {
-        requireIssuer(actor);
+        boolean viewer = "account".equals(actor.role()) && !holdsGrant(actor);
+        if (!viewer) {
+            requireIssuer(actor);
+        }
         // ponytail: one deal lookup per queued round; join it if the queue ever grows past a few dozen.
-        return rounds.awaitingInvoice().stream().map(r -> {
+        return rounds.awaitingInvoice().stream().filter(r -> !viewer || tickets.isInAccountScope(r.ticketId())).map(r -> {
             TicketSummaryDto s = summary(r.ticketId());
             return new DeliveryRequestDtos.InvoiceQueueItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
                 buyerName(r, s), s.projectName(), s.createdByName(), r.forwardedAt(), r.requestedDate(),

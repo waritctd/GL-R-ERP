@@ -18514,13 +18514,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   },
   // Mirrors DeliveryRequestController + DeliveryRequestService (deliveryrequest/).
   deliveryRequests: {
-    // DeliveryRequestService#invoiceQueue: issuer-grant holders only (never import).
+    // DeliveryRequestService#invoiceQueue: issuer-grant holders (never import); account reads, inside its list scope.
     async awaitingInvoice() {
       const user = requireSession();
-      if (!mockIsIssuer(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const viewer = user.role === 'account' && !mockIsIssuer(user);
+      if (!viewer && !mockIsIssuer(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const items = mockDeliveryRequests.filter((r) => r.status === 'FORWARDED')
         .map((r) => ({ round: r, ticket: findTicketRaw(r.ticketId) }))
         .filter(({ ticket }) => !['CLOSED_LOST', 'CANCELLED', 'COMPLETED'].includes(ticket.lifecycle ?? 'ACTIVE'))
+        .filter(({ ticket }) => !viewer || accountListScopeIncludes(ticket))
         .map(({ round, ticket }) => ({
           roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
           buyerName: mockRoundBuyerName(round, ticket), projectName: ticket.projectName ?? null, ownerName: ticket.createdByName ?? null,
