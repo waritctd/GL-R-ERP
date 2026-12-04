@@ -284,7 +284,7 @@ describe('DeliveryRoundsPanel', () => {
       .mockResolvedValueOnce(list([round('FORWARDED', { ...issuing, files: [invoiceFile] })]))
       .mockResolvedValue(list([round('INVOICED', {
         viewer: viewer(false), forwardedByName: 'คุณคลัง', forwardedAt: '2026-11-19T04:15:00Z', files: [invoiceFile],
-        invoice: { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 14177.5, receiptId: 3, attachmentId: 21, invoicedByName: 'คุณออกบิล', invoicedAt: '2026-11-19T07:03:00Z' },
+        invoice: { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 0, receiptId: null, slipSent: true, attachmentId: 21, invoicedByName: 'คุณออกบิล', invoicedAt: '2026-11-19T07:03:00Z' },
       })]));
     api.deliveryRequests.attachTaxInvoice.mockResolvedValue({ attachmentId: 21, read: { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 85065 }, readOk: true });
     api.deliveryRequests.confirmInvoice.mockResolvedValue({ round: round('INVOICED') });
@@ -310,7 +310,7 @@ describe('DeliveryRoundsPanel', () => {
     expect(screen.getByTestId('invoice-total').value).toBe('85065');
     await waitFor(() => expect(screen.getByTestId('invoice-confirm').disabled).toBe(false));
 
-    // The amount is checked in a sheet before anything is recorded.
+    // The amount is checked in a sheet before anything is confirmed.
     fireEvent.click(screen.getByTestId('invoice-confirm'));
     const sheet = await screen.findByTestId('invoice-confirm-sheet');
     expect(sheet.textContent).toContain('฿85,065.00');
@@ -321,7 +321,8 @@ describe('DeliveryRoundsPanel', () => {
     const callout = await screen.findByTestId('invoiced-callout');
     expect(callout.textContent).toContain('ออกใบกำกับแล้ว ส่งของได้');
     expect(callout.textContent).toContain('IV2611-0042');
-    expect(screen.getByTestId('round-step-3').textContent).toContain('บันทึกรับเงินแล้ว');
+    expect(screen.getByTestId('round-step-3').textContent).toContain('ส่งหลักฐานให้ฝ่ายบัญชีแล้ว');
+    expect(screen.getByTestId('round-step-3').textContent).not.toContain('บันทึกรับเงินแล้ว');
     expect(screen.queryByTestId('tax-invoice-step')).toBeNull();
   });
 

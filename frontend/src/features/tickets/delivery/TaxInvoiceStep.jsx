@@ -50,7 +50,7 @@ function ConfirmSheet({ values, invoiceable, pending, error, onConfirm, onClose 
           <div className="flex justify-between gap-3" data-testid="invoiceable-line"><dt className="text-text-muted">ออกใบกำกับได้อีก</dt><dd className="m-0 tabular-nums">{formatMoney(invoiceable)}</dd></div>
         ) : null}
       </dl>
-      <p className="mt-3 text-sm text-text-secondary">ยอดนี้จะถูกบันทึกเป็นเงินที่รับแล้วของรอบส่งนี้ ยกเลิกได้เฉพาะใบกำกับล่าสุด และก่อนบันทึกการส่งของ</p>
+      <p className="mt-3 text-sm text-text-secondary">ยอดเงินจะบันทึกเมื่อฝ่ายบัญชียืนยันจากสลิป ยกเลิกได้เฉพาะใบกำกับล่าสุด และก่อนบันทึกการส่งของ</p>
     </Modal>
   );
 }
@@ -299,7 +299,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
           ) : null}
           <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-4" data-testid="payment-state-box">
             <label className="flex flex-col gap-1 text-sm font-bold text-text-secondary">
-              การรับเงิน <span className="font-normal text-text-muted">บันทึกไว้เฉยๆ ไม่บังคับ และไม่ใช่ใบเสร็จ</span>
+              การรับเงิน <span className="font-normal text-text-muted">ไม่บังคับ · ถ้ารับเงินแล้ว แนบหลักฐาน ระบบจะส่งให้ฝ่ายบัญชียืนยัน</span>
               <select className={fieldClass} value={paymentState} data-testid="payment-state" onChange={(e) => setPaymentState(e.target.value)}>
                 <option value="">ไม่ระบุ</option>
                 {PAYMENT_STATES.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
@@ -311,18 +311,18 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
                   <a href={api.attachments.fileUrl(proof.attachmentId)} target="_blank" rel="noreferrer" className="flex min-h-12 items-center gap-2 text-text no-underline" data-testid="payment-proof-file">
                     <Icon name="fileText" size={18} /><b className="truncate text-sm">{proof.fileName}</b>
                   </a>
-                ) : <p role="status" className="m-0 text-sm text-text-muted" data-testid="payment-proof-hint">แนบหลักฐานการรับเงินด้วยจะดี (ไม่บังคับ)</p>}
+                ) : <p role="status" className="m-0 text-sm text-text-muted" data-testid="payment-proof-hint">แนบหลักฐานการรับเงิน เพื่อส่งให้ฝ่ายบัญชียืนยัน</p>}
                 <Button type="button" variant="secondary" className="min-h-12 w-full gap-2" disabled={proofBusy} data-testid="payment-proof-attach" onClick={() => proofRef.current?.click()}>
                   <Icon name="paperclip" size={18} />
                   {proofBusy ? 'กำลังอัปโหลด…' : proof ? 'เปลี่ยนหลักฐานการรับเงิน' : 'แนบหลักฐานการรับเงิน'}
                 </Button>
-                <input ref={proofRef} type="file" accept="application/pdf,image/*" className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="payment-proof-input"
+                <input ref={proofRef} type="file" accept="application/pdf,image/jpeg,image/png" className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="payment-proof-input"
                   onChange={(e) => { uploadProof(e.target.files?.[0]); e.target.value = ''; }} />
                 {proofError ? <p role="alert" className="m-0 text-sm text-danger">{proofError}</p> : null}
               </>
             ) : null}
           </div>
-          <p className="m-0 px-1 text-sm text-text-muted">เมื่อยืนยัน ยอดนี้ถูกบันทึกเป็นเงินที่รับแล้วของรอบส่งนี้ และคลังจะได้รับแจ้งว่าส่งของได้</p>
+          <p className="m-0 px-1 text-sm text-text-muted">เมื่อยืนยัน คลังจะได้รับแจ้งว่าส่งของได้ ยอดเงินจะบันทึกเมื่อฝ่ายบัญชียืนยันจากสลิป</p>
         </>
       ) : null}
 

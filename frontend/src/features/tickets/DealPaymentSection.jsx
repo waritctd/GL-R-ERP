@@ -57,6 +57,8 @@ function MoneyEventRow({ event }) {
 function invoiceFigures(invoice) {
   if (invoice?.total == null) return '';
   const recorded = Number(invoice.recordedAmount ?? 0);
+  // A confirm records nothing since 2026-12-05; only an older round has the two money figures.
+  if (recorded <= 0) return `ใบกำกับ ${formatMoney(invoice.total)}`;
   const earlier = Number(invoice.total) - recorded;
   return [`ใบกำกับ ${formatMoney(invoice.total)}`, `รับไว้ก่อนแล้ว ${formatMoney(earlier)}`, `บันทึกรับเพิ่ม ${formatMoney(recorded)}`].join(' · ');
 }
@@ -202,7 +204,7 @@ export function DealPaymentSection({
   // it never vanishes from the tab.
   const unrecordedInvoiced = rounds.filter((r) => r.status === 'INVOICED' && r.invoice?.total != null
     && !paymentReceipts.some((p) => p.receiptId === r.invoice.receiptId));
-  const showInvoiceNote = waitingRounds.length > 0 || unrecordedInvoiced.length > 0 || paymentReceipts.some((r) => r.source === 'TAX_INVOICE');
+  const showInvoiceNote = paymentReceipts.some((r) => r.source === 'TAX_INVOICE');
 
   const chainQuery = useDocumentChain(ticketId, { enabled: !!ticketId && canReadDepositNotices });
   const chain = chainQuery.data ?? null;

@@ -68,7 +68,9 @@ function stepCaption(round, index, warehouse, phone) {
   if (index === 1 && state === 'now') return warehouse && round.viewer?.canReview ? 'รอคุณตรวจ' : 'รอคลังตรวจเอกสาร';
   if (index === 2 && state === 'now') return round.viewer?.canIssue ? 'รอคุณแนบใบกำกับที่ออกแล้ว' : 'รอผู้ออกใบกำกับภาษี';
   if (index === 2 && state === 'done') {
-    return [who(round.invoice?.invoicedByName), thaiDateTime(round.invoice?.invoicedAt), 'บันทึกรับเงินแล้ว'].filter(Boolean).join(' · ');
+    return [who(round.invoice?.invoicedByName), thaiDateTime(round.invoice?.invoicedAt),
+      // Only an invoice confirmed before 2026-12-05 recorded money itself.
+      Number(round.invoice?.recordedAmount) > 0 ? 'บันทึกรับเงินแล้ว' : round.invoice?.slipSent ? 'ส่งหลักฐานให้ฝ่ายบัญชีแล้ว' : null].filter(Boolean).join(' · ');
   }
   if (index === 3 && state === 'now') return 'ฝ่ายขายหรือเจ้าหน้าที่คลังบันทึกได้';
   // M16: the issuer's own step 3 leaves step 4 bare.
