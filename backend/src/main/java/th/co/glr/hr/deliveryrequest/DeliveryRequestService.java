@@ -850,6 +850,15 @@ public class DeliveryRequestService {
         RoundBuyer buyer = roundBuyer(round, s, new Memo()); // still FORWARDED here: the pick, else the derived buyer
         RoundBuyer copy = buyer.name() != null ? buyer : new RoundBuyer(s.customerName(), null, null, null, true);
         rounds.freezeInvoiceCustomer(rid, copy.name(), copy.taxId(), copy.branch(), copy.address());
+        if (round.invoiceCustomerId() == null) {
+            // no pick (sent before spec 0014): record the buyer just frozen as the pick, so a later round is
+            // still offered it as the previous round's name (owner ruling on PR #1473)
+            Long derived = copy.fromDeal() ? s.customerId()
+                : depositNotices.quotationPartyCustomerId(s.id(), round.quotationNumber()).orElse(null);
+            if (derived != null) {
+                rounds.setInvoiceCustomer(rid, derived, copy.fromDeal() ? "DEAL" : "QUOTATION");
+            }
+        }
         String money = "ใบกำกับ " + number + " ฿" + baht(total) + " · บันทึกรับเงิน ฿" + baht(toRecord);
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_CONFIRMED, null, null, money);
         notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED,

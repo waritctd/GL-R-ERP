@@ -180,7 +180,7 @@ One round points to at most one customer; one customer can be on many rounds. Ro
 - **Not editable**, verifies **AC-4**: a pick change on SENT, FORWARDED or INVOICED returns 409.
 - **Quotation switch**, verifies **AC-5**: a quotation sourced pick is cleared; a job customer pick stays; send filling an empty quotation keeps the pick.
 - **Customer renamed after confirm**, verifies **AC-7**: the invoiced round shows the frozen name. A void clears the copy and keeps the pick.
-- **No pick at confirm**, verifies **AC-7**: a round forwarded before deploy freezes from today's buyer.
+- **No pick at confirm**, verifies **AC-7**: a round forwarded before deploy freezes from today's buyer, and records that buyer (the quotation's party customer, else the job's customer) as the round's pick, so a later round is offered it as the previous round's name.
 - **Wrong name**, verifies **AC-8**: void, issuer sends back with a reason, sales repicks, sends, issuer confirms.
 - **PDF check**, verifies **AC-9**: an attached PDF with another tax id gives the warning and confirm still works; a scanned PDF gives none; a replaced file is checked again; GL&R's own tax id never triggers it.
 - **Credit note**, verifies **AC-10**: found by an invoice number in other case and spacing, it prints the frozen customer.

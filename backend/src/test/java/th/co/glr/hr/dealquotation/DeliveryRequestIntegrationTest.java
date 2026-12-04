@@ -1682,6 +1682,33 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(frozen(rid)).containsEntry("invoice_customer_name", "บริษัท ชื่อที่ถูก จำกัด");
     }
 
+    /** AC-2 for a round confirmed with no pick (owner ruling on PR #1473): confirm records the buyer it froze as the
+     * round's pick, so a later round is still offered it as the previous round's name. */
+    @Test
+    void invoiceName_aRoundConfirmedWithNoPickIsStillOfferedAsThePreviousRound() throws Exception {
+        long ticketId = confirmedDeal();
+        var quotation = rounds.list(ticketId, salesActor).approvedQuotations().get(0);
+        long party = customerNamed("บริษัท ผู้ซื้อรอบเก่า จำกัด", "0100000000121");
+        addressQuotation(ticketId, quotation.id(), party);
+        UserPrincipal issuer = issuer("issuer-0014-legacy@glr.co.th");
+        long first = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(first), null, salesActor);
+        jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", first));
+        rounds.forward(first, warehouse);
+        // sent before spec 0014: no pick
+        jdbc.update("UPDATE sales.delivery_request SET invoice_customer_id = NULL, invoice_customer_source = NULL"
+            + " WHERE delivery_request_id = :id", Map.of("id", first));
+        invoice(first, "IV0014-0020", "100.00", issuer);
+        assertThat(pickRow(first)).containsEntry("invoice_customer_id", party).containsEntry("invoice_customer_source", "QUOTATION");
+
+        // the quotation no longer names that buyer: only the previous round can offer it
+        jdbc.update("UPDATE sales.quotation SET party_id = NULL WHERE quotation_id = :q", Map.of("q", quotation.id()));
+        RoundDto second = rounds.createDraft(ticketId, null, salesActor);
+        assertThat(second.invoiceCustomerId()).as("still no default").isNull();
+        assertThat(second.invoiceNameChoices()).extracting(c -> c.customerId() + ":" + c.source())
+            .contains(party + ":PREVIOUS_ROUND");
+    }
+
     /** Like the warehouse's send back: a forwarded round with goods already recorded on it cannot go back to sales,
      * or sales could rewrite lines below what was delivered (PR #1473 review). */
     @Test
