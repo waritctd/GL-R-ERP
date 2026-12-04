@@ -1,6 +1,6 @@
 /* Tokens only. Step 3 for the invoice issuer (phone design M16): attach the issued tax invoice (an Express PDF), check
- * what the system read from it (or type it when it could not), then confirm. Confirming marks the round invoiced, counts
- * the invoice as money received (the part not already recorded) and tells the warehouse it may deliver. */
+ * what the system read from it (or type it when it could not), then confirm. Confirming marks the round invoiced and tells
+ * the warehouse it may deliver; it records no money. A PAID proof goes to account as a waiting slip (boards IS01–IS06). */
 import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../api/index.js';
@@ -12,7 +12,7 @@ import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
 import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../../utils/format.js';
 import { BuyerMismatchWarning } from './ReplaceInvoiceFile.jsx';
-import { differsFrom, fileSizeText, MAX_UPLOAD_BYTES, PAYMENT_STATES, PICK_SOURCE_LABELS } from './deliveryRound.js';
+import { differsFrom, fileSizeText, MAX_UPLOAD_BYTES, PAYMENT_STATES, paymentStateLabel, PICK_SOURCE_LABELS } from './deliveryRound.js';
 
 const AMOUNT = /^\d+(\.\d{1,2})?$/;
 const amountOf = (text) => String(text ?? '').replace(/,/g, '').trim();
@@ -26,7 +26,7 @@ export function invoiceFormProblem({ number, date, total }) {
   return null;
 }
 
-function ConfirmSheet({ values, invoiceable, pending, error, onConfirm, onClose }) {
+function ConfirmSheet({ values, invoiceable, paymentState, hasProof, pending, error, onConfirm, onClose }) {
   return (
     <Modal
       title="ยืนยันใบกำกับภาษี"
@@ -48,6 +48,12 @@ function ConfirmSheet({ values, invoiceable, pending, error, onConfirm, onClose 
         <div className="flex justify-between gap-3"><dt className="text-text-muted">ยอดรวม รวม VAT</dt><dd className="m-0 font-bold tabular-nums">{formatMoney(amountOf(values.total))}</dd></div>
         {invoiceable != null ? (
           <div className="flex justify-between gap-3" data-testid="invoiceable-line"><dt className="text-text-muted">ออกใบกำกับได้อีก</dt><dd className="m-0 tabular-nums">{formatMoney(invoiceable)}</dd></div>
+        ) : null}
+        {paymentState ? (
+          <div className="flex justify-between gap-3"><dt className="text-text-muted">การรับเงิน</dt><dd className="m-0 font-bold">{paymentStateLabel(paymentState)}</dd></div>
+        ) : null}
+        {paymentState === 'PAID' ? (
+          <div className="flex justify-between gap-3" data-testid="confirm-proof-line"><dt className="text-text-muted">หลักฐานการรับเงิน</dt><dd className="m-0 text-right font-bold">{hasProof ? 'แนบแล้ว · ส่งให้ฝ่ายบัญชี' : 'ไม่ได้แนบ'}</dd></div>
         ) : null}
       </dl>
       <p className="mt-3 text-sm text-text-secondary">ยอดเงินจะบันทึกเมื่อฝ่ายบัญชียืนยันจากสลิป ยกเลิกได้เฉพาะใบกำกับล่าสุด และก่อนบันทึกการส่งของ</p>
@@ -308,14 +314,29 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
             {paymentState === 'PAID' ? (
               <>
                 {proof ? (
-                  <a href={api.attachments.fileUrl(proof.attachmentId)} target="_blank" rel="noreferrer" className="flex min-h-12 items-center gap-2 text-text no-underline" data-testid="payment-proof-file">
-                    <Icon name="fileText" size={18} /><b className="truncate text-sm">{proof.fileName}</b>
-                  </a>
-                ) : <p role="status" className="m-0 text-sm text-text-muted" data-testid="payment-proof-hint">แนบหลักฐานการรับเงิน เพื่อส่งให้ฝ่ายบัญชียืนยัน</p>}
-                <Button type="button" variant="secondary" className="min-h-12 w-full gap-2" disabled={proofBusy} data-testid="payment-proof-attach" onClick={() => proofRef.current?.click()}>
-                  <Icon name="paperclip" size={18} />
-                  {proofBusy ? 'กำลังอัปโหลด…' : proof ? 'เปลี่ยนหลักฐานการรับเงิน' : 'แนบหลักฐานการรับเงิน'}
-                </Button>
+                  <div className="flex min-h-12 items-center gap-3" data-testid="payment-proof-file">
+                    <Icon name="image" size={18} className="flex-none text-text-muted" />
+                    <a href={api.attachments.fileUrl(proof.attachmentId)} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 flex-col text-text no-underline">
+                      <b className="truncate text-sm">{proof.fileName}</b>
+                      <small className="text-xs text-text-muted">{['แนบแล้ว', fileSizeText(proof.fileSize), 'ส่งให้ฝ่ายบัญชีเมื่อยืนยัน'].filter(Boolean).join(' · ')}</small>
+                    </a>
+                    <Button type="button" variant="text" className="min-h-12" disabled={proofBusy} data-testid="payment-proof-attach" onClick={() => proofRef.current?.click()}>
+                      {proofBusy ? 'กำลังอัปโหลด…' : 'เปลี่ยน'}
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <p role="status" className="m-0 flex items-start gap-2 text-sm text-text-muted" data-testid="payment-proof-hint">
+                      <Icon name="info" size={16} className="mt-0.5 flex-none" />
+                      <span>ฝ่ายบัญชีต้องใช้หลักฐานเพื่อบันทึกรับเงิน แนบก่อนยืนยันใบกำกับ หลังยืนยันแล้วแนบเพิ่มที่นี่ไม่ได้</span>
+                    </p>
+                    <Button type="button" variant="secondary" className="min-h-12 w-full gap-2" disabled={proofBusy} data-testid="payment-proof-attach" onClick={() => proofRef.current?.click()}>
+                      <Icon name="paperclip" size={18} />
+                      {proofBusy ? 'กำลังอัปโหลด…' : 'แนบหลักฐานการรับเงิน'}
+                    </Button>
+                    <small className="text-center text-xs text-text-muted">รูป JPG, PNG หรือ PDF</small>
+                  </>
+                )}
                 <input ref={proofRef} type="file" accept="application/pdf,image/jpeg,image/png" className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="payment-proof-input"
                   onChange={(e) => { uploadProof(e.target.files?.[0]); e.target.value = ''; }} />
                 {proofError ? <p role="alert" className="m-0 text-sm text-danger">{proofError}</p> : null}
@@ -337,6 +358,8 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
         <ConfirmSheet
           values={{ number, date, total }}
           invoiceable={invoiceable}
+          paymentState={paymentState}
+          hasProof={Boolean(proof)}
           pending={confirm.isPending}
           error={confirmError}
           onConfirm={() => confirm.mutate()}

@@ -321,6 +321,7 @@ describe('DeliveryRoundsPanel', () => {
     const callout = await screen.findByTestId('invoiced-callout');
     expect(callout.textContent).toContain('ออกใบกำกับแล้ว ส่งของได้');
     expect(callout.textContent).toContain('IV2611-0042');
+    expect(callout.textContent).toContain('ส่งหลักฐานให้ฝ่ายบัญชีแล้ว');
     expect(screen.getByTestId('round-step-3').textContent).toContain('ส่งหลักฐานให้ฝ่ายบัญชีแล้ว');
     expect(screen.getByTestId('round-step-3').textContent).not.toContain('บันทึกรับเงินแล้ว');
     expect(screen.queryByTestId('tax-invoice-step')).toBeNull();

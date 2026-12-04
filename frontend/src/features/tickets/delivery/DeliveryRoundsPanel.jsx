@@ -284,9 +284,17 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
               {paymentStateLabel(round.invoice.paymentState)}
               {(() => {
                 const proof = round.files.find((f) => f.kind === 'PAYMENT_PROOF');
-                return proof ? <> · <a href={api.attachments.fileUrl(proof.attachmentId)} target="_blank" rel="noreferrer" className="font-bold text-primary" data-testid="payment-proof-link">หลักฐานการรับเงิน</a></> : null;
+                if (proof) return <> · <a href={api.attachments.fileUrl(proof.attachmentId)} target="_blank" rel="noreferrer" className="font-bold text-primary" data-testid="payment-proof-link">หลักฐานการรับเงิน</a></>;
+                return round.invoice.paymentState === 'PAID' && !(Number(round.invoice.recordedAmount) > 0) ? ' · ไม่ได้แนบหลักฐาน' : null;
               })()}
             </span>
+          ) : null}
+          {/* Board IS07: where the money now goes. An invoice confirmed before 2026-12-05 recorded money itself. */}
+          {round.invoice?.slipSent ? (
+            <span className="block text-text-secondary" data-testid="slip-sent-line">ส่งหลักฐานให้ฝ่ายบัญชีแล้ว</span>
+          ) : round.invoice?.paymentState === 'PAID' && !(Number(round.invoice.recordedAmount) > 0)
+            && !round.files.some((f) => f.kind === 'PAYMENT_PROOF') ? (
+            <span className="block text-text-secondary" data-testid="slip-missing-line">ฝ่ายขายส่งสลิปให้ฝ่ายบัญชีได้ที่แท็บเงิน</span>
           ) : null}
           </div>
         </div>

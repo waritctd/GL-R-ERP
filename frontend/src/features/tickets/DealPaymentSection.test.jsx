@@ -392,6 +392,8 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
     expect(row.textContent).toContain('รอบส่งที่ 3 · ใบกำกับ IV2611-0099');
     expect(row.textContent).toContain('ใบกำกับ ฿5,000.00');
     expect(row.textContent).not.toContain('บันทึกรับ');
+    expect(row.textContent).toContain('ยังไม่มีสลิป');
+    expect(screen.getByTestId('invoice-slip-note')).toBeTruthy();
     expect(screen.queryByTestId('tax-invoice-note')).toBeNull();
   });
 });
