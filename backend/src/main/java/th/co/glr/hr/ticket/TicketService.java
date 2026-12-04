@@ -4352,7 +4352,7 @@ public class TicketService {
     public StageCorrectionDto getRevertibleStageCorrection(long ticketId, UserPrincipal actor) {
         requireViewAccess(ticketId, actor);
         TicketSummaryDto s = requireTicket(ticketId).summary();
-        return tickets.latestApprovedStageCorrection(ticketId).filter(c -> correctionStillHolds(c, s)).orElse(null);
+        return tickets.latestApprovedStageCorrection(ticketId).filter(c -> correctionStillHolds(c, s) && !commissionBlocksRevert(c, s)).orElse(null);
     }
 
     @Transactional
@@ -4443,8 +4443,7 @@ public class TicketService {
         if (!correctionStillHolds(request, s)) {
             throw new ApiException(HttpStatus.CONFLICT, "ย้อนกลับไม่ได้: งานเดินต่อไปแล้ว");
         }
-        // A commission needs its deal at CLOSED_PAID, so the stage stays while one is live (the row is locked).
-        if (request.toOwnerId() == null && s.commissionRecorded()) {
+        if (commissionBlocksRevert(request, s)) { // the row is locked
             throw new ApiException(HttpStatus.CONFLICT, "ย้อนกลับไม่ได้: งานนี้มีรายการคอมมิชชันแล้ว");
         }
         tickets.decideStageCorrection(requestId, "REVERTED", actor.id(), why);
@@ -4461,6 +4460,14 @@ public class TicketService {
 
     private static boolean correctionStillHolds(StageCorrectionDto c, TicketSummaryDto s) {
         return c.toOwnerId() != null ? c.toOwnerId() == s.createdById() : c.toStage().equals(s.salesStage());
+    }
+
+    /**
+     * A commission needs its deal at CLOSED_PAID, so the stage stays while one is live; an owner never moves once any
+     * commission record exists ({@link TicketRepository#moveOwnerToSalesRep}).
+     */
+    private boolean commissionBlocksRevert(StageCorrectionDto c, TicketSummaryDto s) {
+        return c.toOwnerId() != null ? tickets.hasAnyCommissionRecord(s.id()) : s.commissionRecorded();
     }
 
     /** The same writes and guards as a quotation's พนักงานขาย moving the owner. */
@@ -5033,7 +5040,7 @@ public class TicketService {
             if (approver && pending) {
                 actions.add(new TicketActionDto("DECIDE_STAGE_CORRECTION", "policy", "อนุมัติปรับสถานะ", List.of("approve")));
             }
-            if (approver && tickets.latestApprovedStageCorrection(s.id()).filter(c -> correctionStillHolds(c, s)).isPresent()) {
+            if (approver && tickets.latestApprovedStageCorrection(s.id()).filter(c -> correctionStillHolds(c, s) && !commissionBlocksRevert(c, s)).isPresent()) {
                 actions.add(new TicketActionDto("REVERT_STAGE_CORRECTION", "policy", "ย้อนการปรับสถานะ", List.of("reason")));
             }
         }

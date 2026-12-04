@@ -176,6 +176,13 @@ public class TicketRepository {
             """, new MapSqlParameterSource().addValue("id", ticketId).addValue("rep", repId));
     }
 
+    /** Any status, VOID and REJECTED included: the same rows that stop {@link #moveOwnerToSalesRep}. */
+    public boolean hasAnyCommissionRecord(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM sales.commission_record WHERE source_ticket_id = :id)",
+            Map.of("id", ticketId), Boolean.class));
+    }
+
     /** Tests' convenience: the default {@value QuietRule#DEFAULT_QUIET_DAYS}-day quiet rule. */
     /** Live {@code can_manage_all_sales_documents} read, for the services that gate on deal ownership and hold no EmployeeAuthRepository. */
     public boolean holdsAllSalesDocumentsGrant(th.co.glr.hr.auth.UserPrincipal actor) {

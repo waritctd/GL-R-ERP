@@ -2451,9 +2451,13 @@ function pushMockOwnerChange(ticket, user, newOwnerName, detail) {
     `${MOCK_OWNER_CHANGED_MESSAGE_PREFIX}${ticket.createdByName} → ${newOwnerName} — ${detail}`);
 }
 
+function mockCommissionBlocksRevert(ticket, c) {
+  return c.toOwnerId ? db.commissions.some((item) => item.sourceTicketId === ticket.id) : hasRecordedCommission(ticket);
+}
+
 function mockRevertibleCorrection(ticket) {
   const c = ticket.approvedCorrection;
-  if (c?.status !== 'APPROVED') return null;
+  if (c?.status !== 'APPROVED' || mockCommissionBlocksRevert(ticket, c)) return null;
   return (c.toOwnerId ? c.toOwnerId === ticket.createdById : c.toStage === ticket.salesStage) ? c : null;
 }
 
@@ -12820,9 +12824,10 @@ export const api = {
       const user = requireSession();
       if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      const approved = ticket.approvedCorrection;
+      if (approved?.status === 'APPROVED' && mockCommissionBlocksRevert(ticket, approved)) fail('ย้อนกลับไม่ได้: งานนี้มีรายการคอมมิชชันแล้ว', 409);
       const request = mockRevertibleCorrection(ticket);
       if (request?.id !== payload.requestId) fail('ย้อนกลับไม่ได้: คำขอเปลี่ยนไปแล้ว หรืองานเดินต่อไปแล้ว', 409);
-      if (!request.toOwnerId && hasRecordedCommission(ticket)) fail('ย้อนกลับไม่ได้: งานนี้มีรายการคอมมิชชันแล้ว', 409);
       if (request.toOwnerId) {
         pushMockOwnerChange(ticket, user, request.fromOwnerName, `ย้อนการปรับสถานะ (เคส ${request.kase})`);
         ticket.createdById = request.fromOwnerId;

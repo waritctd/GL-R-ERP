@@ -215,6 +215,7 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
                 status, payroll_month, actual_received, commissionable_base)
             VALUES (:inv, :id, :rep, :rep, 'SALE', 'SUBMITTED', date_trunc('month', CURRENT_DATE)::date, 1000, 1000)
             """, Map.of("inv", invoiceId, "id", ticketId, "rep", ownerId));
+        assertThat(ticketService.getRevertibleStageCorrection(ticketId, ceoUser)).isNull(); // not offered either
         assertConflict(() -> ticketService.revertStageCorrection(ticketId, requestId, "ผิดงาน", ceoUser));
         jdbc.update("DELETE FROM sales.commission_record WHERE source_ticket_id = :id",
             Map.of("id", ticketId));
