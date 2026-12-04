@@ -2333,11 +2333,14 @@ public class TicketRepository {
         return "(SELECT COALESCE(CASE WHEN ri.deposit_deduction IS NULL OR ri.deposit_deduction = dn.deposit_amount"
             + " THEN dn.total_payable"
             // An EN quotation carries no VAT, so its deduction takes none either. Read the language, not the rounded VAT.
-            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN ri.deposit_notice_id IS NULL AND (SELECT q.document_language"
+            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN ri.deposit_notice_id IS NULL AND COALESCE("
+            // the quotation the invoice cites; only an invoice that cites none follows the deal's answered one
+            + " (SELECT COALESCE(cq.document_language, 'TH') FROM sales.quotation cq WHERE cq.quotation_id = ri.customer_quotation_id),"
+            + " (SELECT q.document_language"
             + " FROM sales.quotation q WHERE q.ticket_id = ri.ticket_id AND " + ANSWERED_QUOTATION_SQL
             + " ORDER BY CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,"
             + " CASE q.recipient_type WHEN 'BUYER' THEN 0 WHEN 'OWNER' THEN 1 ELSE 2 END,"
-            + " q.accepted_at DESC NULLS LAST, q.issued_at DESC, q.quotation_id DESC LIMIT 1) = 'EN'"
+            + " q.accepted_at DESC NULLS LAST, q.issued_at DESC, q.quotation_id DESC LIMIT 1)) = 'EN'"
             + " THEN 1 ELSE 1.07 END, 2)"
             + " END, 0)"
             + " + ri.grand_total FROM sales.remaining_invoice ri"

@@ -195,8 +195,15 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
             INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by)
             VALUES (:t, 'DEPOSIT', 1070.00, :by)""", Map.of("t", ticket, "by", employeeId));
 
-        remainingInvoices.issue(remainingInvoices.createDraft(ticket, null, owner).id(), owner);
+        var issued = remainingInvoices.issue(remainingInvoices.createDraft(ticket, null, owner).id(), owner);
 
+        assertThat(tickets.payableAmount(ticket)).isEqualByComparingTo(payable);
+        // the invoice's own quotation decides its VAT, not a later English one on the deal
+        jdbc.update("UPDATE sales.remaining_invoice SET customer_quotation_id = :q WHERE id = :id",
+            Map.of("q", q, "id", issued.id()));
+        long later = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.01");
+        jdbc.update("UPDATE sales.quotation SET document_language = 'EN', accepted_at = now() WHERE quotation_id = :q",
+            Map.of("q", later));
         assertThat(tickets.payableAmount(ticket)).isEqualByComparingTo(payable);
     }
 
