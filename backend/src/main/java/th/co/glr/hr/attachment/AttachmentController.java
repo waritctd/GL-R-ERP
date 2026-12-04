@@ -128,6 +128,7 @@ public class AttachmentController {
         }
         requireAttachmentWriteAccess(dto, user);
         if (isIssuerFile(dto)) {
+            tickets.lockTicketForUpdate(dto.ticketId()); // serialize with the invoice confirm before reading the round status
             requireInvoiceFileDeletable(id, dto, user);
         }
         // A round's files are frozen once it is sent, except that the uploader of an extra file may still take it back

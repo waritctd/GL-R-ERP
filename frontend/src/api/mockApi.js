@@ -4887,8 +4887,13 @@ function documentAmount(ticket) {
     .filter((d) => d.ticketId === ticket.id && d.status === 'ISSUED')
     .sort((a, b) => Number(b.version ?? 0) - Number(a.version ?? 0) || Number(b.id ?? 0) - Number(a.id ?? 0))[0];
   if (notice?.totalPayable != null) return moneyValue(notice.totalPayable);
-  return moneyValue((ticket.items ?? []).reduce((sum, item) =>
+  const fromItems = moneyValue((ticket.items ?? []).reduce((sum, item) =>
     sum + (Number(item.approvedPrice) || 0) * (Number(item.qty) || 0), 0));
+  if (fromItems > 0) return fromItems;
+  // A deal confirmed from a direct quotation has its prices on the quotation (mockDealQuotations), not on the items.
+  const direct = mockApprovedQuotationsOf(Number(ticket.id));
+  const chosen = direct.find((q) => q.id === ticket.orderConfirmedQuotationId) ?? direct[direct.length - 1];
+  return moneyValue(chosen?.total);
 }
 
 function receiptsForTicket(ticketId) {
@@ -18810,19 +18815,18 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (invoiceCap > 0 && invoicedSoFar > invoiceCap + 1) {
         fail(`ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿${mockBaht(mockInvoiceable(ticket))}`, 400);
       }
-      // DeliveryRequestService#sendProofToAccount: no money is recorded here. PAID with proof (PDF, JPG, PNG) becomes a
-      // waiting slip for the invoice total, capped at what is still unpaid.
+      // DeliveryRequestService#sendProofToAccount: no money is recorded here. PAID with proof becomes a
+      // waiting slip for the invoice total, capped at what is still unpaid; any waiting slip blocks a new one.
       const proof = paymentState === 'PAID'
         ? mockAttachments.find((a) => a.deliveryRequestId === round.id && a.attachType === 'PAYMENT_PROOF'
           && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt))
         : null;
       const owed = payableAmount(ticket) - sumPaid(ticket.id);
-      const pendingSlips = mockSlips.filter((s) => s.ticketId === ticket.id && s.status === 'PENDING').reduce((sum, s) => sum + s.amount, 0);
-      const slipAmount = moneyValue(Math.min(total, owed - pendingSlips));
-      const slipSent = Boolean(proof) && slipAmount > 0;
-      const alreadyWaiting = Boolean(proof) && !slipSent && pendingSlips > 0 && owed > 0;
-      if (slipSent && !['application/pdf', 'image/jpeg', 'image/png'].includes(proof.mimeType)) {
-        fail('หลักฐานการรับเงินรองรับเฉพาะไฟล์ PDF, JPG หรือ PNG', 400);
+      const alreadyWaiting = Boolean(proof) && mockSlips.some((s) => s.ticketId === ticket.id && s.status === 'PENDING');
+      const slipAmount = moneyValue(Math.min(total, owed));
+      const slipSent = Boolean(proof) && !alreadyWaiting && slipAmount > 0;
+      if (slipSent && !Object.values(MOCK_ROUND_MIME_BY_EXT).includes(proof.mimeType)) {
+        fail('ไฟล์หลักฐานการรับเงินไม่รองรับ', 400);
       }
       if (slipSent) {
         mockPushSlip(ticket, user, { amount: slipAmount, transferDate: body.invoiceDate, note: `จากใบกำกับภาษี ${number}`, fileName: proof.fileName, mimeType: proof.mimeType });

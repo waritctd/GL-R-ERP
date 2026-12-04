@@ -341,8 +341,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("พิมพ์ยอดผิด"), issuer);
         String slipStatus = "SELECT status FROM sales.payment_slip WHERE ticket_id = :t";
         assertThat(jdbc.queryForObject(slipStatus, Map.of("t", ticketId), String.class)).isEqualTo("WITHDRAWN");
-        // Account already holds another waiting slip for the remainder: a re-confirm sends no second one.
-        jdbc.update("UPDATE sales.payment_slip SET status = 'PENDING', note = 'other' WHERE ticket_id = :t", Map.of("t", ticketId));
+        // Account already holds a waiting slip, even a small one with money still owed: a re-confirm sends no second one.
+        jdbc.update("UPDATE sales.payment_slip SET status = 'PENDING', note = 'other', amount = 1 WHERE ticket_id = :t", Map.of("t", ticketId));
         rounds.attachTaxInvoice(rid, pdf, issuer);
         rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip2.pdf", "application/pdf", new byte[] {1}), 1, issuer);
         rounds.confirmInvoice(rid, confirm, issuer);

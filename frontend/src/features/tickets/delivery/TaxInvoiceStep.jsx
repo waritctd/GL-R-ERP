@@ -85,7 +85,7 @@ function ReviewSheet({ values, invoiceable, paymentState, file, proof, pending, 
       {paymentState === 'PAID' ? row('หลักฐานการรับเงิน', proof ? 'แนบแล้ว' : 'ไม่ได้แนบ', { testId: 'confirm-proof-line' }) : null}
     </dl>
   );
-  const note = <p className="m-0 text-sm text-text-secondary">ตรวจว่าเลขที่ วันที่ และยอดตรงกับไฟล์ เมื่อยืนยันแล้วจะลบหรือเปลี่ยนไฟล์ไม่ได้ คลังจะได้รับแจ้งว่าส่งของได้ ยอดเงินบันทึกเมื่อฝ่ายบัญชียืนยันจากสลิป</p>;
+  const note = <p className="m-0 text-sm text-text-secondary">ตรวจว่าเลขที่ วันที่ และยอดตรงกับไฟล์ เมื่อยืนยันแล้วจะลบไฟล์และเปลี่ยนหลักฐานการรับเงินไม่ได้ ส่วนไฟล์ใบกำกับยังเปลี่ยนได้ภายหลัง คลังจะได้รับแจ้งว่าส่งของได้ ยอดเงินบันทึกเมื่อฝ่ายบัญชียืนยันจากสลิป</p>;
   const errorLine = error ? <p role="alert" className="m-0 text-center text-sm text-danger" data-testid="invoice-confirm-error">{error}</p> : null;
   const go = (
     <Button type="button" variant="primary" className="w-full" disabled={pending} data-testid="invoice-confirm-go" onClick={onConfirm}>

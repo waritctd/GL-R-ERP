@@ -107,9 +107,9 @@ public class AttachmentRepository {
         jdbc.update("""
             INSERT INTO sales.attachment
                 (ticket_id, quotation_id, file_name, file_path, mime_type,
-                 file_size, attach_type, uploaded_by, delivery_request_id, uploader_side)
+                 file_size, attach_type, uploaded_by, delivery_request_id, uploader_side, uploaded_at)
             VALUES (:ticketId, :quotationId, :fileName, :filePath, :mimeType,
-                    :fileSize, :attachType, :uploadedBy, :deliveryRequestId, :uploaderSide)
+                    :fileSize, :attachType, :uploadedBy, :deliveryRequestId, :uploaderSide, clock_timestamp())
             """,
             new MapSqlParameterSource()
                 .addValue("ticketId", ticketId)

@@ -93,6 +93,7 @@ public class PaymentSlipService {
         if (!account) {
             require(actor, SALES);
         }
+        tickets.lockTicketForUpdate(ticketId); // the same ticket lock the invoice confirm takes
         TicketSummaryDto s = requireTicket(ticketId);
         if (account && !tickets.isInAccountScope(ticketId)) {
             throw forbidden();
@@ -119,8 +120,8 @@ public class PaymentSlipService {
         return "จากใบกำกับภาษี " + invoiceNumber;
     }
 
-    public BigDecimal pendingTotal(long ticketId) {
-        return slips.pendingTotal(ticketId);
+    public boolean hasPending(long ticketId) {
+        return slips.hasPending(ticketId);
     }
 
     /** Voiding the invoice: a waiting slip made from it is withdrawn; one account already confirmed blocks the void. */
@@ -142,8 +143,9 @@ public class PaymentSlipService {
                                             LocalDate transferDate, String note, UserPrincipal actor) {
         TicketSummaryDto s = requireTicket(ticketId);
         var proof = attachments.findById(proofAttachmentId).orElseThrow();
-        if (!FILE_TYPES.contains(proof.mimeType())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "หลักฐานการรับเงินรองรับเฉพาะไฟล์ PDF, JPG หรือ PNG");
+        // The proof was checked on upload by DeliveryRequestService#attachPaymentProof; accept exactly what it accepts.
+        if (!th.co.glr.hr.deliveryrequest.DeliveryRequestService.ALLOWED_MIME.contains(proof.mimeType())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไฟล์หลักฐานการรับเงินไม่รองรับ");
         }
         byte[] bytes;
         try {

@@ -68,7 +68,7 @@ public class DeliveryRequestService {
         Map.entry("png", "image/png"), Map.entry("gif", "image/gif"), Map.entry("webp", "image/webp"),
         Map.entry("heic", "image/heic"), Map.entry("heif", "image/heif"), Map.entry("xls", "application/vnd.ms-excel"),
         Map.entry("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
-    static final Set<String> ALLOWED_MIME = Set.copyOf(MIME_BY_EXT.values());
+    public static final Set<String> ALLOWED_MIME = Set.copyOf(MIME_BY_EXT.values());
     /** Files one round may hold. */
     static final int MAX_FILES_PER_ROUND = 30;
     private static final String TYPES_MESSAGE = "รองรับเฉพาะไฟล์ PDF, รูปภาพ (JPG, PNG, GIF, WEBP, HEIC) หรือ Excel (XLS, XLSX)";
@@ -875,18 +875,19 @@ public class DeliveryRequestService {
 
     private enum SlipOutcome { SENT, ALREADY_WAITING, NONE }
 
-    /** The round's newest payment proof of this forward becomes a waiting slip, unless nothing is owed past what account already holds. */
+    /** The round's newest payment proof of this forward becomes a waiting slip, unless a slip already waits for account or nothing is owed. */
     private SlipOutcome sendProofToAccount(long rid, TicketSummaryDto s, String number, java.time.LocalDate date, BigDecimal total,
                                            UserPrincipal actor) {
         Long proof = rounds.paymentProofIdSinceForward(rid).orElse(null);
         if (proof == null) {
             return SlipOutcome.NONE;
         }
-        BigDecimal owed = tickets.payableAmount(s.id()).subtract(tickets.sumPaid(s.id()));
-        BigDecimal pending = paymentSlips.pendingTotal(s.id());
-        BigDecimal amount = total.min(owed.subtract(pending));
+        if (paymentSlips.hasPending(s.id())) {
+            return SlipOutcome.ALREADY_WAITING;
+        }
+        BigDecimal amount = total.min(tickets.payableAmount(s.id()).subtract(tickets.sumPaid(s.id())));
         if (amount.signum() <= 0) {
-            return pending.signum() > 0 && owed.signum() > 0 ? SlipOutcome.ALREADY_WAITING : SlipOutcome.NONE;
+            return SlipOutcome.NONE;
         }
         paymentSlips.submitFromInvoice(s.id(), proof, amount, date, PaymentSlipService.invoiceNote(number), actor);
         return SlipOutcome.SENT;

@@ -83,10 +83,11 @@ public class PaymentSlipRepository {
             .addValue("reason", reason).addValue("receipt", receiptId));
     }
 
-    /** Total of the deal's slips still waiting for account. */
-    public BigDecimal pendingTotal(long ticketId) {
-        return jdbc.queryForObject("SELECT COALESCE(SUM(amount), 0) FROM sales.payment_slip WHERE ticket_id = :t AND status = 'PENDING'",
-            new MapSqlParameterSource("t", ticketId), BigDecimal.class);
+    /** True when the deal has a slip still waiting for account. */
+    public boolean hasPending(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.payment_slip WHERE ticket_id = :t AND status = 'PENDING')",
+            new MapSqlParameterSource("t", ticketId), Boolean.class));
     }
 
     public boolean hasConfirmedWithNote(long ticketId, String note) {
