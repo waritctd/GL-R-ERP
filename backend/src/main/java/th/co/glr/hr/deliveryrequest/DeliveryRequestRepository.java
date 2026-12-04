@@ -376,6 +376,26 @@ public class DeliveryRequestRepository {
             """, Map.of("id", rid), (rs, n) -> rs.getLong(1)).stream().findFirst();
     }
 
+    /** The payment proof attached since the round's latest forward, if any (an older one belongs to a sent back round). */
+    public Optional<Long> paymentProofIdSinceForward(long rid) {
+        return jdbc.query("""
+            SELECT a.attachment_id FROM sales.attachment a
+              JOIN sales.delivery_request r ON r.delivery_request_id = a.delivery_request_id
+             WHERE a.delivery_request_id = :id AND a.attach_type = 'PAYMENT_PROOF'
+               AND (r.forwarded_at IS NULL OR a.uploaded_at >= r.forwarded_at)
+             ORDER BY a.attachment_id DESC LIMIT 1
+            """, Map.of("id", rid), (rs, n) -> rs.getLong(1)).stream().findFirst();
+    }
+
+    /** True when the round's invoice confirm handed account a slip (found by the note it carries; no column of its own). */
+    public boolean invoiceSlipSent(long rid, String note) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.payment_slip s
+                             JOIN sales.delivery_request r ON r.ticket_id = s.ticket_id
+                            WHERE r.delivery_request_id = :id AND s.note = :note)
+            """, Map.of("id", rid, "note", note), Boolean.class));
+    }
+
     /** Points an INVOICED round at its new invoice file and drops the other INVOICE rows (their bytes are kept). */
     public void useInvoiceFile(long rid, long attachmentId) {
         var p = Map.of("id", rid, "att", attachmentId);

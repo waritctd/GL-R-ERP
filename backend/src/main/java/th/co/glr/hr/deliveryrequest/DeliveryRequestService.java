@@ -33,6 +33,7 @@ import th.co.glr.hr.dealquotation.DealQuotationService;
 import th.co.glr.hr.deposit.DepositNoticeService;
 import th.co.glr.hr.deposit.RemainingInvoiceService;
 import th.co.glr.hr.importrequest.ImportRequestService;
+import th.co.glr.hr.paymentslip.PaymentSlipService;
 import th.co.glr.hr.notification.NotificationRepository;
 import th.co.glr.hr.ticket.AttachType;
 import th.co.glr.hr.ticket.DealLifecycle;
@@ -84,13 +85,16 @@ public class DeliveryRequestService {
     private final DepositNoticeService depositNotices;
     private final RemainingInvoiceService remainingInvoices;
     private final ImportRequestService importRequests;
+    private final PaymentSlipService paymentSlips;
 
     public DeliveryRequestService(DeliveryRequestRepository rounds, TicketRepository tickets, TicketService ticketService,
                                   NotificationRepository notifications, AttachmentRepository attachments,
                                   FileStorageService fileStorage, EmployeeAuthRepository employees,
                                   DealQuotationService quotations, DepositNoticeService depositNotices,
                                   RemainingInvoiceService remainingInvoices, ImportRequestService importRequests,
-                                  PrePortal prePortal) {
+                                  PrePortal prePortal,
+                                  PaymentSlipService paymentSlips) {
+        this.paymentSlips = paymentSlips;
         this.rounds = rounds;
         this.tickets = tickets;
         this.ticketService = ticketService;
@@ -205,7 +209,7 @@ public class DeliveryRequestService {
     }
 
     private static InvoiceDto priceFree(InvoiceDto i) {
-        return i == null ? null : new InvoiceDto(i.number(), i.date(), null, null, null, null, i.invoicedByName(), i.invoicedAt(), null);
+        return i == null ? null : new InvoiceDto(i.number(), i.date(), null, null, null, null, i.invoicedByName(), i.invoicedAt(), null, false);
     }
 
     /** The invoice issuer works through the round endpoints only: the forwarded (and invoiced) rounds of an order, no
@@ -783,11 +787,11 @@ public class DeliveryRequestService {
     }
 
     /**
-     * The issuer confirms the three values (read, or typed). The round becomes INVOICED and the invoice counts as money
-     * received, but only the part not already on the order: {@code toRecord = min(payable - paid, max(0, invoiced so far -
-     * paid))}, where invoiced so far is every INVOICED round of the order plus this one. A deposit account already
-     * confirmed, earlier rounds and Express uploads are all inside {@code paid}, so nothing counts twice. The invoices of
-     * an order together may not exceed what the order is worth (400 naming what is left).
+     * The issuer confirms the three values (read, or typed) and the round becomes INVOICED. A confirm NEVER records money
+     * (owner ruling 2026-12-05: Sales Support issues documents, only account confirms money). When the issuer picked PAID
+     * and attached payment proof since the latest forward, the proof goes to account as a waiting payment slip (spec 0006)
+     * for the invoice total, capped at what is still unpaid. The invoices of an order together may not exceed what the
+     * order is worth (400 naming what is left).
      */
     @Transactional
     public RoundDto confirmInvoice(long rid, ConfirmInvoiceRequest request, UserPrincipal actor) {
@@ -813,7 +817,7 @@ public class DeliveryRequestService {
         Long fileId = rounds.invoiceFileIdSinceForward(rid)
             .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "แนบไฟล์ใบกำกับภาษีก่อนยืนยัน"));
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
-            throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้เปิดอยู่ จึงบันทึกรับเงินจากใบกำกับไม่ได้");
+            throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้เปิดอยู่ จึงยืนยันใบกำกับไม่ได้");
         }
         if (rounds.invoiceNumberUsed(number)) {
             throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในรอบอื่นแล้ว");
@@ -822,25 +826,16 @@ public class DeliveryRequestService {
         if (paymentState != null && !DeliveryRequestDtos.PAYMENT_STATES.contains(paymentState)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "สถานะการชำระเงินไม่ถูกต้อง");
         }
-        BigDecimal paid = tickets.sumPaid(s.id());
-        BigDecimal payable = tickets.payableAmount(s.id());
         BigDecimal invoicedSoFar = rounds.invoicedTotal(s.id()).add(total);
         // ฿1.00 over is allowed: Express rounds VAT per line, so an invoice can sit a satang or two above the quotation.
-        // What is recorded as received is still capped at payable below.
         BigDecimal ordered = tickets.payableBeforeCredits(s.id());
         if (ordered.signum() > 0 && invoicedSoFar.compareTo(ordered.add(INVOICE_ROUNDING_TOLERANCE)) > 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿"
                 + baht(invoiceable(s.id())));
         }
-        BigDecimal toRecord = payable.subtract(paid).min(invoicedSoFar.subtract(paid).subtract(tickets.creditRefundTotal(s.id())).max(BigDecimal.ZERO)).max(BigDecimal.ZERO);
-        // What the receipt does to the expected payments is read before and after, so a void can undo exactly that.
-        var expectedBefore = tickets.expectedSnapshot(s.id());
-        Long receiptId = toRecord.signum() > 0
-            ? ticketService.recordTaxInvoiceReceipt(s.id(), toRecord, request.invoiceDate(), number, actor) : null;
-        String deltas = receiptId == null ? null : TicketRepository.expectedDeltasJson(expectedBefore, tickets.expectedSnapshot(s.id()));
         boolean marked;
         try {
-            marked = rounds.markInvoiced(rid, actor.id(), number, request.invoiceDate(), total, toRecord, receiptId, fileId, deltas, paymentState);
+            marked = rounds.markInvoiced(rid, actor.id(), number, request.invoiceDate(), total, BigDecimal.ZERO, null, fileId, null, paymentState);
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
             throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในรอบอื่นแล้ว");
         }
@@ -863,11 +858,24 @@ public class DeliveryRequestService {
                 rounds.setInvoiceCustomer(rid, derived, source);
             }
         }
-        String money = "ใบกำกับ " + number + " ฿" + baht(total) + " · บันทึกรับเงิน ฿" + baht(toRecord);
+        boolean slipSent = "PAID".equals(paymentState) && sendProofToAccount(rid, s, number, request.invoiceDate(), total, actor);
+        String money = "ใบกำกับ " + number + " ฿" + baht(total) + (slipSent ? " · ส่งหลักฐานให้ฝ่ายบัญชีแล้ว" : "");
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_CONFIRMED, null, null, money);
         notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED,
             displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · ออกใบกำกับ " + number + " แล้ว ส่งของได้", actor);
         return toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, voidCtx(s.id(), true));
+    }
+
+    /** The round's newest payment proof of this forward becomes a waiting slip; false when there is none or nothing is owed. */
+    private boolean sendProofToAccount(long rid, TicketSummaryDto s, String number, java.time.LocalDate date, BigDecimal total,
+                                       UserPrincipal actor) {
+        Long proof = rounds.paymentProofIdSinceForward(rid).orElse(null);
+        BigDecimal amount = total.min(tickets.payableAmount(s.id()).subtract(tickets.sumPaid(s.id())));
+        if (proof == null || amount.signum() <= 0) {
+            return false;
+        }
+        paymentSlips.submitFromInvoice(s.id(), proof, amount, date, PaymentSlipService.invoiceNote(number), actor);
+        return true;
     }
 
     /**
@@ -1348,7 +1356,8 @@ public class DeliveryRequestService {
         List<LineDto> lines = draft || editable ? editableLines(r, s) : rounds.lines(r.id());
         InvoiceDto invoice = r.invoiceNumber() == null ? null : new InvoiceDto(r.invoiceNumber(), r.invoiceDate(),
             warehouse ? null : r.invoiceTotal(), warehouse ? null : r.recordedAmount(), warehouse ? null : r.receiptId(),
-            r.invoiceAttachmentId(), r.invoicedByName(), r.invoicedAt(), warehouse ? null : r.paymentState());
+            r.invoiceAttachmentId(), r.invoicedByName(), r.invoicedAt(), warehouse ? null : r.paymentState(),
+            !warehouse && rounds.invoiceSlipSent(r.id(), PaymentSlipService.invoiceNote(r.invoiceNumber())));
         boolean canIssue = issuerFlag && DeliveryRequestDtos.FORWARDED.equals(r.status());
         boolean invoiced = DeliveryRequestDtos.INVOICED.equals(r.status());
         String voidBlock = invoiced ? vctx.blocked(r) : null;

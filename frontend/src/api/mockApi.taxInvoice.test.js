@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addLiveDirectQuotationForTests, api, patchDealQuotationForTests, patchTicketForTests, receiptSourceForTests } from './mockApi.js';
 
-// DeliveryRequestService#confirmInvoice's twin: the issuer is a per-person grant (qc here), the money counts up to what the
-// order still owes, a second confirm is a 409, and the warehouse never reads the invoice total.
+// DeliveryRequestService#confirmInvoice's twin: the issuer is a per-person grant (qc here), a confirm records no money, a second confirm is a 409, and the warehouse never reads the invoice total.
 const login = (email) => api.auth.login({ email, password: 'demo1234' });
 const pdf = (name) => new File(['%PDF-'], name, { type: 'application/pdf' });
 
@@ -55,7 +54,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
     expect(after.invoiceCustomerId).toBeNull();
   });
 
-  it('records the invoice as money received (capped at what is owed), once, for the grant holder only', async () => {
+  it('confirms once, for the grant holder only, records no money and hands the proof to account', async () => {
     await confirmedDeal18();
     patchTicketForTests(18, { quotations: [{ id: 999, docStatus: 'ACCEPTED', totalAmount: 100, issuedAt: '2026-11-01' }] });
     await login('sales@glr.co.th');
@@ -86,7 +85,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
     await expect(api.deliveryRequests.confirmInvoice(round.id, { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 120 }))
       .rejects.toThrow('ออกใบกำกับได้อีกไม่เกิน ฿100.00');
     const body = { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 100 };
-    // Payment state is a record only: it is stored with the proof, and the money recorded is the same as without it.
+    // PAID with a proof becomes a waiting slip for account; the confirm itself records nothing.
     await api.deliveryRequests.attachPaymentProof(round.id, pdf('slip.pdf'), round.invoiceIssuance);
     // A refused replacement leaves the first proof in place.
     await expect(api.deliveryRequests.attachPaymentProof(round.id, new File(['x'], 'slip.exe'), round.invoiceIssuance)).rejects.toThrow('รองรับเฉพาะไฟล์');
@@ -94,7 +93,9 @@ describe('mockApi delivery rounds — tax invoice', () => {
     await expect(api.deliveryRequests.confirmInvoice(round.id, { ...body, paymentState: 'NOPE' })).rejects.toThrow('สถานะการชำระเงินไม่ถูกต้อง');
     const done = (await api.deliveryRequests.confirmInvoice(round.id, { ...body, paymentState: 'PAID' })).round;
     expect(done.status).toBe('INVOICED');
-    expect(done.invoice.recordedAmount).toBe(100);
+    expect(done.invoice.recordedAmount).toBe(0);
+    expect(done.invoice.slipSent).toBe(true);
+    expect((await api.paymentSlips.list({ ticketId: 18 })).slips).toMatchObject([{ status: 'PENDING', amount: 100, transferDate: '2026-11-19' }]);
     expect(done.invoice.paymentState).toBe('PAID');
     expect(done.files.filter((f) => f.kind === 'PAYMENT_PROOF').map((f) => f.fileName)).toEqual(['slip.pdf']);
     const issued = (await api.deliveryRequests.issued()).items;
@@ -138,7 +139,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
   });
 
   it('lets the LATEST invoiced round be voided beside another forwarded round (no jam), and import can never issue', async () => {
-    // Ticket 18 already carries the test above (one invoiced round, 100 recorded): the order is now worth 1,000.
+    // Ticket 18 already carries the test above (one invoiced round of 100): the order is now worth 1,000.
     patchTicketForTests(18, { quotations: [{ id: 998, docStatus: 'ACCEPTED', totalAmount: 1000, issuedAt: '2026-11-01' }] });
     const moreToCover = async () => {
       await login('sales@glr.co.th');
@@ -169,7 +170,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
     await expect(api.deliveryRequests.confirmInvoice(r2.id, second)).rejects.toThrow('ออกใบกำกับได้อีกไม่เกิน');
     // r1 is the latest invoiced round and r2 only waits: the void works, then both confirm.
     await api.deliveryRequests.voidInvoice(r1.id, { reason: 'พิมพ์ยอดผิด' });
-    expect(await paymentCount()).toBe(withTypo - 1);
+    expect(await paymentCount()).toBe(withTypo); // the invoice recorded nothing, so the void removes nothing
     await login('qc@glr.co.th');
     await api.deliveryRequests.confirmInvoice(r1.id, { ...typo, total: 500 });
     expect((await api.deliveryRequests.confirmInvoice(r2.id, second)).round.status).toBe('INVOICED');

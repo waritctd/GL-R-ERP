@@ -111,13 +111,48 @@ public class PaymentSlipService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "หมายเหตุยาวเกิน 500 ตัวอักษร");
         }
         FileStorageService.StoredFile stored = files.store("payment-slips", ticketId, file, FILE_TYPES);
+        return create(s, stored, value, transferDate, note, actor, !account);
+    }
+
+    /** The slip note of a slip made from a tax invoice confirm; the round reads it back to say the proof was sent. */
+    public static String invoiceNote(String invoiceNumber) {
+        return "จากใบกำกับภาษี " + invoiceNumber;
+    }
+
+    /**
+     * A tax invoice confirm marked paid: the round's proof file, copied, becomes a waiting slip. No role check, because
+     * the issuer is a per person grant; the caller has required it, and has validated the deal, amount and date.
+     */
+    @Transactional
+    public PaymentSlipDto submitFromInvoice(long ticketId, long proofAttachmentId, BigDecimal amount,
+                                            LocalDate transferDate, String note, UserPrincipal actor) {
+        TicketSummaryDto s = requireTicket(ticketId);
+        var proof = attachments.findById(proofAttachmentId).orElseThrow();
+        if (!FILE_TYPES.contains(proof.mimeType())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "หลักฐานการรับเงินรองรับเฉพาะไฟล์ PDF, JPG หรือ PNG");
+        }
+        byte[] bytes;
+        try {
+            bytes = files.readDiskBytes(attachments.findFilePathById(proofAttachmentId));
+        } catch (java.io.IOException e) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "อ่านไฟล์หลักฐานการรับเงินไม่ได้ กรุณาแนบใหม่");
+        }
+        // A copy: voiding the invoice deletes the round's proof, and a sent slip keeps its file.
+        FileStorageService.StoredFile stored = files.storeBytes("payment-slips", ticketId, proof.fileName(), proof.mimeType(), bytes);
+        return create(s, stored, amount, transferDate, note, actor, true);
+    }
+
+    private PaymentSlipDto create(TicketSummaryDto s, FileStorageService.StoredFile stored, BigDecimal value,
+                                  LocalDate transferDate, String note, UserPrincipal actor, boolean tellAccount) {
+        long ticketId = s.id();
+        files.deleteOnRollback(stored);
         long attachmentId = attachments.save(ticketId, null, stored.fileName(), stored.filePath(), stored.mimeType(),
             stored.fileSize(), "PAYMENT_SLIP", actor.id()).id();
         long id = slips.insert(ticketId, attachmentId, value, transferDate,
             note == null || note.isBlank() ? null : note.trim(), actor.id());
         audit.record(actor, "PAYMENT_SLIP_SENT", "payment_slip", id, null,
             Map.of("ticketId", ticketId, "amount", value));
-        if (!account) {
+        if (tellAccount) {
             notifications.notifyByRoleAtLink("account", TicketEventKind.PAYMENT_SLIP_SENT,
                 actor.name() + " ส่งสลิป " + ThaiText.money(value) + " บาท ขอให้ยืนยันรับเงิน\n"
                     + s.code() + " · " + s.customerName(),

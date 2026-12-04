@@ -67,7 +67,11 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), new AttachmentRepository(jdbc), storage,
             new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), quotationService, depositNotices,
             mock(RemainingInvoiceService.class), mock(ImportRequestService.class),
-            new th.co.glr.hr.deliveryrequest.PrePortal(tickets, new DeliveryRequestRepository(jdbc), quotationService, ticketService)));
+            new th.co.glr.hr.deliveryrequest.PrePortal(tickets, new DeliveryRequestRepository(jdbc), quotationService, ticketService),
+            new th.co.glr.hr.paymentslip.PaymentSlipService(new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc), tickets,
+                new th.co.glr.hr.deposit.DepositNoticeRepository(jdbc), new AttachmentRepository(jdbc), storage,
+                new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc),
+                new th.co.glr.hr.audit.AuditService(new th.co.glr.hr.audit.AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()))));
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
         otherSales = actor(createEmployee(employees, "พนักงานขาย อีกคน", "sales-other-dr@glr.co.th", "SALES",
@@ -235,7 +239,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     @Test
-    void taxInvoice_recordsOnlyThePartNotAlreadyRecorded_onceTheIssuerAloneMayConfirm_andIsLiveWhereInvoiceOnFileIs() throws Exception {
+    void taxInvoice_recordsNoMoney_handsTheProofToAccount_onceTheIssuerAloneMayConfirm_andIsLiveWhereInvoiceOnFileIs() throws Exception {
         long ticketId = confirmedDeal();
         jdbc.update("UPDATE sales.quotation SET total_amount = 79500 WHERE ticket_id = :t", Map.of("t", ticketId));
         TicketRepository tickets = new TicketRepository(jdbc);
@@ -290,12 +294,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.confirmInvoice(rid, new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0042",
             java.time.LocalDate.now().plusDays(2), confirm.total()), issuer), HttpStatus.BAD_REQUEST);
 
-        // The deposit (70,887.50) is already on the order: only the 14,177.50 not yet recorded counts, so nothing doubles.
+        // The deposit (70,887.50) is already on the order, so account is asked for the 14,177.50 not yet paid.
         jdbc.update("""
             INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by, source)
             VALUES (:t, 'DEPOSIT', 70887.50, 'THB', now(), :u, 'MANUAL')
             """, Map.of("t", ticketId, "u", issuerId));
-        // Payment proof is a record only: the confirm below needs none, and the state it stores moves no money.
+        // The confirm needs no proof and moves no money; a proof on a PAID confirm becomes a waiting slip.
         rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip.pdf", "application/pdf", new byte[] {1}), 0, issuer);
         refusal(() -> rounds.confirmInvoice(rid, new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0042", confirm.invoiceDate(),
             confirm.total(), "MAYBE"), issuer), HttpStatus.BAD_REQUEST);
@@ -310,10 +314,14 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             assertThat(i.fileName()).isNotBlank();
         });
         assertThat(done.invoice().total()).isEqualByComparingTo("85065.00");
-        assertThat(done.invoice().recordedAmount()).isEqualByComparingTo("14177.50");
-        assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE source = 'TAX_INVOICE' AND ticket_id = :t",
-            Map.of("t", ticketId), BigDecimal.class)).isEqualByComparingTo("14177.50");
-        assertThat(tickets.payableAmount(ticketId).subtract(tickets.sumPaid(ticketId))).isEqualByComparingTo("0.00");
+        assertThat(done.invoice().recordedAmount()).isEqualByComparingTo("0");
+        assertThat(done.invoice().slipSent()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.payment_receipt WHERE source = 'TAX_INVOICE' AND ticket_id = :t",
+            Map.of("t", ticketId), Integer.class)).isZero();
+        assertThat(tickets.payableAmount(ticketId).subtract(tickets.sumPaid(ticketId))).isEqualByComparingTo("14177.50");
+        assertThat(jdbc.queryForMap("SELECT status, amount, transfer_date::text AS d, submitted_by FROM sales.payment_slip WHERE ticket_id = :t",
+            Map.of("t", ticketId))).containsEntry("status", "PENDING").containsEntry("amount", new BigDecimal("14177.50"))
+            .containsEntry("d", "2026-11-19").containsEntry("submitted_by", issuerId);
         assertThat(tickets.hasInvoiceAttachment(ticketId)).isTrue();
         assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_CONFIRMED");
         // Neither list offers a void the write path refuses on a deal that is not active.
@@ -331,7 +339,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     @Test
-    void taxInvoice_laterRoundCountsOnlyWhatEarlierRoundsLeft_theWorkedExample() throws Exception {
+    void oldRoundsThatRecordedMoney_keepTheCeilingAndTheVoid_andAReconfirmRecordsNothing() throws Exception {
         long ticketId = confirmedDeal();
         jdbc.update("UPDATE sales.quotation SET total_amount = 79500 WHERE ticket_id = :t", Map.of("t", ticketId));
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
@@ -344,7 +352,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long r1 = rounds.createDraft(ticketId, null, salesActor).id();
         rounds.send(picked(r1), null, salesActor);
         rounds.forward(r1, warehouse);
-        invoice(r1, "IV2611-0001", "70887.50", issuer);
+        legacyInvoice(r1, "IV2611-0001", "70887.50", issuer);
         assertThat(tickets.sumPaid(ticketId)).isEqualByComparingTo("70887.50");
         assertThat(jdbc.queryForObject("SELECT kind FROM sales.payment_receipt WHERE receipt_ref = 'IV2611-0001'", Map.of(), String.class))
             .as("an invoice is never the deposit").isEqualTo("BALANCE");
@@ -353,7 +361,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long r2 = rounds.createDraft(ticketId, null, salesActor).id();
         rounds.send(picked(r2), null, salesActor);
         rounds.forward(r2, warehouse);
-        invoice(r2, "IV2611-0002", "14177.50", issuer);
+        legacyInvoice(r2, "IV2611-0002", "14177.50", issuer);
         assertThat(tickets.payableAmount(ticketId).subtract(tickets.sumPaid(ticketId))).isEqualByComparingTo("0.00");
         List<BigDecimal> recorded = jdbc.queryForList("SELECT recorded_amount FROM sales.delivery_request WHERE ticket_id = :t ORDER BY round_no",
             Map.of("t", ticketId), BigDecimal.class);
@@ -421,7 +429,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // The number is free again, and the same round can be confirmed anew.
         rounds.confirmInvoice(r2, new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0002", java.time.LocalDate.now(),
             new BigDecimal("14177.50")), issuer);
-        assertThat(tickets.payableAmount(ticketId).subtract(tickets.sumPaid(ticketId))).isEqualByComparingTo("0.00");
+        assertThat(tickets.payableAmount(ticketId).subtract(tickets.sumPaid(ticketId))).isEqualByComparingTo("14177.50");
     }
 
     @Test
@@ -435,7 +443,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long r1 = rounds.createDraft(ticketId, null, salesActor).id();
         rounds.send(picked(r1), null, salesActor);
         rounds.forward(r1, warehouse);
-        invoice(r1, "IV2611-0101", "70000.00", issuer); // typed too large: it should have been 50,000
+        legacyInvoice(r1, "IV2611-0101", "70000.00", issuer); // typed too large: it should have been 50,000
         assertThat(paymentStatus(ticketId)).as("the invoice money advanced the track").isNotEqualTo(before);
         jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", r1));
         long r2 = rounds.createDraft(ticketId, null, salesActor).id();
@@ -463,7 +471,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         rounds.confirmInvoice(r1, new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0101", java.time.LocalDate.now(),
             new BigDecimal("50000.00")), issuer);
         assertThat(rounds.confirmInvoice(r2, second, issuer).status()).isEqualTo("INVOICED");
-        assertThat(tickets.sumPaid(ticketId)).isEqualByComparingTo("80000.00");
+        assertThat(tickets.sumPaid(ticketId)).as("a confirm records nothing").isEqualByComparingTo("0");
     }
 
     @Test
@@ -483,7 +491,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // 1) The receipt of 100 filled row A (60) and put 40 on row B: after the void both show nothing from it.
         long a = expectedRow(ticketId, "ON_DELIVERY", "60.00", 0);
         long b = expectedRow(ticketId, "BALANCE", "100.00", 7);
-        rounds.confirmInvoice(r1, confirm.apply("100.00"), issuer);
+        confirmLegacy(r1, confirm.apply("100.00"), issuer);
         assertThat(expected(a)).containsEntry("status", "RECEIVED");
         assertThat((BigDecimal) expected(b).get("received_amount")).isEqualByComparingTo("40.00");
         rounds.voidInvoice(r1, void_, issuer);
@@ -502,7 +510,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long a2 = expectedRow(ticketId, "ON_DELIVERY", "100.00", 0);
         long b2 = expectedRow(ticketId, "BALANCE", "100.00", 7);
         jdbc.update("UPDATE sales.expected_payment SET received_amount = 60 WHERE expected_payment_id = :id", Map.of("id", a2));
-        rounds.confirmInvoice(r1, confirm.apply("110.00"), issuer); // paid 60 -> 110 counted: 50 recorded
+        confirmLegacy(r1, confirm.apply("110.00"), issuer); // paid 60 -> 110 counted: 50 recorded
         assertThat(expected(a2)).containsEntry("status", "RECEIVED");
         assertThat((BigDecimal) expected(b2).get("received_amount")).isEqualByComparingTo("10.00");
         rounds.voidInvoice(r1, void_, issuer);
@@ -513,7 +521,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // 3) The manual 60 was recorded before any expected row existed: a void never moves it onto a row.
         jdbc.update("DELETE FROM sales.expected_payment WHERE ticket_id = :t", Map.of("t", ticketId));
         long a3 = expectedRow(ticketId, "ON_DELIVERY", "100.00", 0);
-        rounds.confirmInvoice(r1, confirm.apply("110.00"), issuer); // 50 recorded: row A3 shows 50
+        confirmLegacy(r1, confirm.apply("110.00"), issuer); // 50 recorded: row A3 shows 50
         assertThat((BigDecimal) expected(a3).get("received_amount")).isEqualByComparingTo("50.00");
         rounds.voidInvoice(r1, void_, issuer);
         assertThat((BigDecimal) expected(a3).get("received_amount")).isEqualByComparingTo("0");
@@ -529,7 +537,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         rounds.send(picked(r1), null, salesActor);
         rounds.forward(r1, warehouse);
         var body = new DeliveryRequestDtos.VoidInvoiceRequest("พิมพ์ยอดผิด");
-        invoice(r1, "IV2611-0401", "1000.00", issuer);
+        legacyInvoice(r1, "IV2611-0401", "1000.00", issuer);
         long receipt = jdbc.queryForObject("SELECT receipt_id FROM sales.payment_receipt WHERE source = 'TAX_INVOICE' AND ticket_id = :t",
             Map.of("t", ticketId), Long.class);
 
@@ -545,7 +553,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             .containsEntry("status", "UNMATCHED").containsEntry("suggested_receipt_id", null);
 
         // A row RESOLVED against the receipt blocks it, with the reason shown to the viewer.
-        invoice(r1, "IV2611-0401", "1000.00", issuer);
+        legacyInvoice(r1, "IV2611-0401", "1000.00", issuer);
         long receipt2 = jdbc.queryForObject("SELECT receipt_id FROM sales.payment_receipt WHERE source = 'TAX_INVOICE' AND ticket_id = :t",
             Map.of("t", ticketId), Long.class);
         jdbc.update("""
@@ -582,7 +590,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     @Test
-    void account_readsSentRoundsOnlyAndActsOnNone_importIsPriceFree_andAManualReceiptWithTheSameNumberIsExplained() throws Exception {
+    void account_readsSentRoundsOnlyAndActsOnNone_importIsPriceFree_andAManualReceiptWithTheSameNumberDoesNotBlockTheConfirm() throws Exception {
         long ticketId = confirmedDeal();
         jdbc.update("UPDATE sales.quotation SET total_amount = 79500 WHERE ticket_id = :t", Map.of("t", ticketId));
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
@@ -602,17 +610,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         rounds.attachTaxInvoice(rid, new MockMultipartFile("file", "IV2611-0050.pdf", "application/pdf",
             TaxInvoicePdfReaderTest.pdf("No. IV2611-0050", "Grand Total 1,000.00")), issuer);
 
-        // The account person typed that number as a manual receipt already: the confirm says exactly that, and nothing is kept.
+        // The account person typed that number as a manual receipt already: the confirm records no money, so it passes.
         jdbc.update("""
             INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by, source, receipt_ref)
             VALUES (:t, 'DEPOSIT', 10, 'THB', now(), :u, 'MANUAL', 'IV2611-0050')
             """, Map.of("t", ticketId, "u", accountId));
         var confirm = new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0050", java.time.LocalDate.now(), new BigDecimal("1000.00"));
-        assertThat(refusal(() -> rounds.confirmInvoice(rid, confirm, issuer), HttpStatus.CONFLICT).getMessage())
-            .contains("ฝ่ายบัญชีบันทึกเองไว้แล้ว");
-        assertThat(rounds.list(ticketId, issuer).rounds().get(0).status()).isEqualTo("FORWARDED");
-
-        jdbc.update("DELETE FROM sales.payment_receipt WHERE receipt_ref = 'IV2611-0050'", Map.of());
         rounds.confirmInvoice(rid, confirm, issuer);
         // The import role cannot issue even holding the grant: a Thai 403 on each act, and no issuer step.
         for (Runnable act : List.<Runnable>of(
@@ -851,6 +854,30 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             TaxInvoicePdfReaderTest.pdf("No. " + number, "Grand Total " + total)), issuer);
         rounds.confirmInvoice(rid, new DeliveryRequestDtos.ConfirmInvoiceRequest(number, java.time.LocalDate.now(),
             new BigDecimal(total)), issuer);
+    }
+
+    /** A round as it stood before 2026-12-05, when the confirm itself recorded the money: the void must still undo it. */
+    private void legacyInvoice(long rid, String number, String total, UserPrincipal issuer) throws Exception {
+        rounds.attachTaxInvoice(rid, new MockMultipartFile("file", number + ".pdf", "application/pdf",
+            TaxInvoicePdfReaderTest.pdf("No. " + number, "Grand Total " + total)), issuer);
+        confirmLegacy(rid, new DeliveryRequestDtos.ConfirmInvoiceRequest(number, java.time.LocalDate.now(), new BigDecimal(total)), issuer);
+    }
+
+    private void confirmLegacy(long rid, DeliveryRequestDtos.ConfirmInvoiceRequest request, UserPrincipal issuer) {
+        rounds.confirmInvoice(rid, request, issuer);
+        TicketRepository tickets = new TicketRepository(jdbc);
+        long t = jdbc.queryForObject("SELECT ticket_id FROM sales.delivery_request WHERE delivery_request_id = :r", Map.of("r", rid), Long.class);
+        BigDecimal invoiced = jdbc.queryForObject("SELECT SUM(invoice_total) FROM sales.delivery_request WHERE ticket_id = :t", Map.of("t", t), BigDecimal.class);
+        BigDecimal paid = tickets.sumPaid(t);
+        BigDecimal amount = tickets.payableAmount(t).min(invoiced).subtract(paid).max(BigDecimal.ZERO);
+        var before = tickets.expectedSnapshot(t);
+        Long receipt = amount.signum() > 0
+            ? ticketService.recordTaxInvoiceReceipt(t, amount, request.invoiceDate(), request.invoiceNumber(), issuer) : null;
+        jdbc.update("""
+            UPDATE sales.delivery_request SET recorded_amount = :a, receipt_id = :p, expected_deltas = CAST(:d AS jsonb),
+                   invoiced_at = clock_timestamp() WHERE delivery_request_id = :r
+            """, new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("a", amount).addValue("p", receipt)
+            .addValue("d", receipt == null ? null : TicketRepository.expectedDeltasJson(before, tickets.expectedSnapshot(t))).addValue("r", rid));
     }
 
     private List<String> notices(long employeeId, String type) {

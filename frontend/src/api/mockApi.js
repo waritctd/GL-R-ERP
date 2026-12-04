@@ -4683,6 +4683,7 @@ function mockRoundDto(round, ticket, user) {
       recordedAmount: user.role === 'warehouse' ? null : round.invoice.recordedAmount,
       receiptId: user.role === 'warehouse' ? null : round.invoice.receiptId,
       paymentState: user.role === 'warehouse' ? null : round.invoice.paymentState ?? null,
+      slipSent: user.role !== 'warehouse' && Boolean(round.invoice.slipSent),
     } : null,
     lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null,
     customerPickup: round.customerPickup ?? false,
@@ -10395,6 +10396,17 @@ const mockCreditVatPercent = (ticketId) => (mockApprovedQuotationsOf(ticketId)
   .some((a) => mockDealQuotations.find((q) => q.id === a.id)?.documentLanguage === 'EN') ? 0 : 7);
 const mockSlips = [];
 
+function mockPushSlip(ticket, user, { amount, transferDate, note, fileName, mimeType }) {
+  const slip = {
+    id: mockSlips.length + 1, ticketId: ticket.id, ticketCode: ticket.code, customerName: ticket.customerName ?? null,
+    projectName: ticket.projectName ?? null, amount, transferDate, note: note || null, status: 'PENDING',
+    submittedById: user.employeeId ?? user.id, submittedByName: user.name ?? null, submittedAt: new Date().toISOString(),
+    returnReason: null, receiptId: null, attachmentId: 0, fileName, mimeType,
+  };
+  mockSlips.push(slip);
+  return slip;
+}
+
 function mockUseSlip(slipId) {
   const slip = mockSlips.find((s) => s.id === slipId);
   if (slip) slip.status = 'CONFIRMED';
@@ -11518,22 +11530,6 @@ function mockPlaceSourcedReceipt(ticketId, { amount, ref, docDate, source, custo
   reconcilePaymentStatus(ticket, user, false);
   mockApplyReceiptToExpected(ticket.id, kind, amount, docDate, receiptId, ref);
   return receiptId;
-}
-
-const mockExpectedSnapshot = (ticketId) => new Map(mockExpectedPayments
-  .filter((p) => p.ticketId === Number(ticketId) && p.status !== 'CANCELLED')
-  .map((p) => [p.id, { received: p.receivedAmount ?? 0, status: p.status }]));
-
-/** TicketRepository.expectedDeltasJson: what a receipt did to the expected payments, [{id, added, closed}]. */
-function mockExpectedDeltas(before, after) {
-  const out = [];
-  after.forEach((now, id) => {
-    const was = before.get(id);
-    const closed = now.status === 'RECEIVED' && (!was || was.status !== 'RECEIVED');
-    const added = round2(now.received - (was?.received ?? 0));
-    if (added !== 0 || closed) out.push({ id, added, closed });
-  });
-  return out.length ? out : null;
 }
 
 /**
@@ -18374,13 +18370,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async submit({ ticketId, file, amount, transferDate, note }) {
       const user = requireSession();
       const ticket = findTicketRaw(Number(ticketId));
-      const slip = {
-        id: mockSlips.length + 1, ticketId: ticket.id, ticketCode: ticket.code, customerName: ticket.customerName ?? null,
-        projectName: ticket.projectName ?? null, amount: Number(amount), transferDate, note: note || null, status: 'PENDING',
-        submittedById: user.employeeId ?? user.id, submittedByName: user.name ?? null, submittedAt: new Date().toISOString(),
-        returnReason: null, receiptId: null, attachmentId: 0, fileName: file?.name ?? 'slip.jpg', mimeType: file?.type ?? 'image/jpeg',
-      };
-      mockSlips.push(slip);
+      const slip = mockPushSlip(ticket, user, { amount: Number(amount), transferDate, note, fileName: file?.name ?? 'slip.jpg', mimeType: file?.type ?? 'image/jpeg' });
       return delay({ slip });
     },
     fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,
@@ -18807,39 +18797,46 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!file) fail('แนบไฟล์ใบกำกับภาษีก่อนยืนยัน', 409);
       const paymentState = body?.paymentState ? String(body.paymentState) : null;
       if (paymentState && !['PAID', 'AFTER_DELIVERY', 'BILLING'].includes(paymentState)) fail('สถานะการชำระเงินไม่ถูกต้อง', 400);
-      if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานนี้ไม่ได้เปิดอยู่ จึงบันทึกรับเงินจากใบกำกับไม่ได้', 409);
+      if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานนี้ไม่ได้เปิดอยู่ จึงยืนยันใบกำกับไม่ได้', 409);
       if (mockDeliveryRequests.some((r) => r.status === 'INVOICED' && r.invoice?.number.toUpperCase() === number.toUpperCase())) {
         fail('เลขที่ใบกำกับนี้ถูกยืนยันไว้ในรอบอื่นแล้ว', 409);
       }
-      const paid = sumPaid(ticket.id);
-      const payable = payableAmount(ticket);
       const invoicedSoFar = mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED')
         .reduce((sum, r) => sum + r.invoice.total, 0) + total;
-      // ฿1.00 over is allowed (Express rounds VAT per line); the recorded amount is still capped at payable below.
+      // ฿1.00 over is allowed (Express rounds VAT per line).
       const invoiceCap = documentAmount(ticket);
       if (invoiceCap > 0 && invoicedSoFar > invoiceCap + 1) {
         fail(`ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿${mockBaht(mockInvoiceable(ticket))}`, 400);
       }
-      if ((db.paymentReceipts ?? []).some((r) => r.ticketId === ticket.id && String(r.receiptRef ?? '').trim().toUpperCase() === number.toUpperCase())) {
-        mockRefusal('DUPLICATE', `เลขที่ ${number} มีรายการรับเงินที่ฝ่ายบัญชีบันทึกเองไว้แล้วในงานนี้ ให้ฝ่ายบัญชีลบรายการนั้นก่อน แล้วยืนยันใบกำกับอีกครั้ง`);
-      }
-      const toRecord = moneyValue(Math.max(0, Math.min(payable - paid, Math.max(0, invoicedSoFar - paid))));
-      const expectedBefore = mockExpectedSnapshot(ticket.id);
-      const receiptId = toRecord > 0
-        ? mockPlaceSourcedReceipt(ticket.id, { amount: toRecord, ref: number, docDate: body.invoiceDate, source: 'TAX_INVOICE', customerName: null, label: 'ใบกำกับ' }, user)
+      // DeliveryRequestService#sendProofToAccount: no money is recorded here. PAID with proof (PDF, JPG, PNG) becomes a
+      // waiting slip for the invoice total, capped at what is still unpaid.
+      const proof = paymentState === 'PAID'
+        ? mockAttachments.find((a) => a.deliveryRequestId === round.id && a.attachType === 'PAYMENT_PROOF'
+          && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt))
         : null;
-      round.expectedDeltas = receiptId == null ? null : mockExpectedDeltas(expectedBefore, mockExpectedSnapshot(ticket.id));
+      const slipAmount = moneyValue(Math.min(total, payableAmount(ticket) - sumPaid(ticket.id)));
+      const slipSent = Boolean(proof) && slipAmount > 0;
+      if (slipSent && !['application/pdf', 'image/jpeg', 'image/png'].includes(proof.mimeType)) {
+        fail('หลักฐานการรับเงินรองรับเฉพาะไฟล์ PDF, JPG หรือ PNG', 400);
+      }
+      if (slipSent) {
+        mockPushSlip(ticket, user, { amount: slipAmount, transferDate: body.invoiceDate, note: `จากใบกำกับภาษี ${number}`, fileName: proof.fileName, mimeType: proof.mimeType });
+        db.users.filter((u) => u.role === 'account' && u.active)
+          .forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'PAYMENT_SLIP_SENT',
+            `${user.name} ส่งสลิป ${mockBaht(slipAmount)} บาท ขอให้ยืนยันรับเงิน`, `/finance/deals/${ticket.id}`));
+      }
+      round.expectedDeltas = null;
       round.receiptSeqAtConfirm = Math.max(0, ...(db.paymentReceipts ?? []).filter((r) => r.ticketId === ticket.id).map((r) => r.receiptId));
       const buyer = mockRoundBuyer(round, ticket);
       Object.assign(round, {
         status: 'INVOICED',
         frozenBuyer: { name: buyer.name, taxId: buyer.taxId, branch: buyer.branch, address: buyer.address },
         invoice: {
-          number, date: body.invoiceDate, total, recordedAmount: toRecord, receiptId, attachmentId: file.id,
+          number, date: body.invoiceDate, total, recordedAmount: 0, receiptId: null, slipSent, attachmentId: file.id,
           invoicedByName: user.name, invoicedAt: new Date().toISOString(), paymentState,
         },
       });
-      pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)} · บันทึกรับเงิน ฿${mockBaht(toRecord)}`);
+      pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)}${slipSent ? ' · ส่งหลักฐานให้ฝ่ายบัญชีแล้ว' : ''}`);
       const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ออกใบกำกับ ${number} แล้ว ส่งของได้`;
       const link = `/tickets/${ticket.id}?tab=ship`;
       // Warehouse, the people who asked (owner, keyer, sender), then account and sales manager; never the issuer.

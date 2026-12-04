@@ -56,7 +56,7 @@ public final class DeliveryRequestDtos {
      * received (the rest was already recorded). Both null for the warehouse, which never sees money. */
     public record InvoiceDto(String number, java.time.LocalDate date, BigDecimal total, BigDecimal recordedAmount,
                              Long receiptId, Long attachmentId, String invoicedByName, Instant invoicedAt,
-                             String paymentState) {}
+                             String paymentState, boolean slipSent) {}
 
     /** What the issuer's upload read from the PDF (any field may be null). */
     public record InvoiceRead(String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal total) {}
