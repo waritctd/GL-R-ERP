@@ -110,7 +110,17 @@
   }
 }
 
+/* ≥1441px — monitors wider than the laptop boards: the page column centres (see `.content-scroll > *`). */
+@custom-variant wide {
+  @media (min-width: 1441px) {
+    @slot;
+  }
+}
+
 @theme static {
+  /* Page column cap (`max-w-page`): 1320px up to ~1535px, then 86% of the window, at most 1920px. */
+  --container-page: clamp(1320px, 86vw, 1920px);
+
   /* Typography */
   --font-family: 'Sarabun', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -340,6 +350,13 @@
 }
 
 @layer base {
+  /* Wide screens: every page root sits centred in the shell's <main>, whatever its own max width. */
+  .content-scroll > * {
+    @variant wide {
+      margin-inline: auto;
+    }
+  }
+
   /* Base layer: reset + bare-element defaults, moved out of styles.css as the first slice of retiring it (see
    * the `@layer` comment above for why this layer sits where it does). */
 
