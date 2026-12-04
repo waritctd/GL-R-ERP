@@ -889,7 +889,7 @@ public class DeliveryRequestService {
         if (amount.signum() <= 0) {
             return SlipOutcome.NONE;
         }
-        paymentSlips.submitFromInvoice(s.id(), proof, amount, date, PaymentSlipService.invoiceNote(number), actor);
+        paymentSlips.submitFromInvoice(s.id(), proof, amount, date, PaymentSlipService.invoiceNote(number), number, actor);
         return SlipOutcome.SENT;
     }
 
@@ -1374,7 +1374,7 @@ public class DeliveryRequestService {
             warehouse ? null : r.invoiceTotal(), warehouse ? null : r.recordedAmount(), warehouse ? null : r.receiptId(),
             r.invoiceAttachmentId(), r.invoicedByName(), r.invoicedAt(), warehouse ? null : r.paymentState(),
             !warehouse && DeliveryRequestDtos.INVOICED.equals(r.status()) && "PAID".equals(r.paymentState())
-                && rounds.invoiceSlipSent(r.id(), PaymentSlipService.invoiceNote(r.invoiceNumber())));
+                && rounds.invoiceSlipSent(r.id(), r.invoiceNumber()));
         boolean canIssue = issuerFlag && DeliveryRequestDtos.FORWARDED.equals(r.status());
         boolean invoiced = DeliveryRequestDtos.INVOICED.equals(r.status());
         String voidBlock = invoiced ? vctx.blocked(r) : null;

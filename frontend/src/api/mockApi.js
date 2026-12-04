@@ -4684,7 +4684,7 @@ function mockRoundDto(round, ticket, user) {
       receiptId: user.role === 'warehouse' ? null : round.invoice.receiptId,
       paymentState: user.role === 'warehouse' ? null : round.invoice.paymentState ?? null,
       slipSent: user.role !== 'warehouse' && round.invoice.paymentState === 'PAID'
-        && mockSlips.some((s) => s.ticketId === round.ticketId && s.note === `จากใบกำกับภาษี ${round.invoice.number}`
+        && mockSlips.some((s) => s.ticketId === round.ticketId && s.sourceInvoiceNumber === round.invoice.number
           && ['PENDING', 'CONFIRMED'].includes(s.status)),
     } : null,
     lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null,
@@ -4893,7 +4893,8 @@ function documentAmount(ticket) {
   // A deal confirmed from a direct quotation has its prices on the quotation (mockDealQuotations), not on the items.
   const direct = mockApprovedQuotationsOf(Number(ticket.id));
   const chosen = direct.find((q) => q.id === ticket.orderConfirmedQuotationId) ?? direct[direct.length - 1];
-  return moneyValue(chosen?.total);
+  // Before VAT, like the other branches (the payable is this grossed up).
+  return chosen ? dealQuotationTotals(chosen.items ?? [], chosen.documentLanguage || 'TH').subtotalAmount : 0;
 }
 
 function receiptsForTicket(ticketId) {
@@ -10403,16 +10404,19 @@ const mockCreditVatPercent = (ticketId) => (mockApprovedQuotationsOf(ticketId)
   .some((a) => mockDealQuotations.find((q) => q.id === a.id)?.documentLanguage === 'EN') ? 0 : 7);
 const mockSlips = [];
 
-function mockPushSlip(ticket, user, { amount, transferDate, note, fileName, mimeType }) {
+function mockPushSlip(ticket, user, { amount, transferDate, note, fileName, mimeType, sourceInvoiceNumber = null }) {
   const slip = {
     id: mockSlips.length + 1, ticketId: ticket.id, ticketCode: ticket.code, customerName: ticket.customerName ?? null,
     projectName: ticket.projectName ?? null, amount, transferDate, note: note || null, status: 'PENDING',
     submittedById: user.employeeId ?? user.id, submittedByName: user.name ?? null, submittedAt: new Date().toISOString(),
     returnReason: null, receiptId: null, attachmentId: 0, fileName, mimeType,
+    sourceInvoiceNumber, // mock-only: the real PaymentSlipDto has no such field, so the list strips it
   };
   mockSlips.push(slip);
   return slip;
 }
+
+const mockSlipDto = ({ sourceInvoiceNumber, ...slip }) => slip;
 
 function mockUseSlip(slipId) {
   const slip = mockSlips.find((s) => s.id === slipId);
@@ -10424,7 +10428,7 @@ function mockSetSlip(id, status, returnReason = null) {
   const slip = mockSlips.find((s) => s.id === Number(id));
   if (!slip) fail('ไม่พบสลิป', 404);
   Object.assign(slip, { status, returnReason });
-  return delay({ slip });
+  return delay({ slip: mockSlipDto(slip) });
 }
 
 function requireMockFinanceAccess(id) {
@@ -18360,7 +18364,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   paymentSlips: {
     async list({ ticketId, status } = {}) {
       requireSession();
-      return delay({ slips: mockSlips.filter((s) => (ticketId == null || s.ticketId === Number(ticketId)) && (!status || s.status === status)) });
+      return delay({ slips: mockSlips.filter((s) => (ticketId == null || s.ticketId === Number(ticketId)) && (!status || s.status === status))
+        .map(mockSlipDto) });
     },
     async openDeals(q = '') {
       requireSession();
@@ -18378,7 +18383,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireSession();
       const ticket = findTicketRaw(Number(ticketId));
       const slip = mockPushSlip(ticket, user, { amount: Number(amount), transferDate, note, fileName: file?.name ?? 'slip.jpg', mimeType: file?.type ?? 'image/jpeg' });
-      return delay({ slip });
+      return delay({ slip: mockSlipDto(slip) });
     },
     fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,
     async sendBack(id, reason) { return mockSetSlip(id, 'RETURNED', reason); },
@@ -18829,7 +18834,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail('ไฟล์หลักฐานการรับเงินไม่รองรับ', 400);
       }
       if (slipSent) {
-        mockPushSlip(ticket, user, { amount: slipAmount, transferDate: body.invoiceDate, note: `จากใบกำกับภาษี ${number}`, fileName: proof.fileName, mimeType: proof.mimeType });
+        mockPushSlip(ticket, user, { amount: slipAmount, transferDate: body.invoiceDate, note: `จากใบกำกับภาษี ${number}`, fileName: proof.fileName, mimeType: proof.mimeType, sourceInvoiceNumber: number });
         db.users.filter((u) => u.role === 'account' && u.active)
           .forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'PAYMENT_SLIP_SENT',
             `${user.name} ส่งสลิป ${mockBaht(slipAmount)} บาท ขอให้ยืนยันรับเงิน`, `/finance/deals/${ticket.id}`));
@@ -18872,8 +18877,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const blocked = mockVoidBlock(round);
       if (blocked) fail(blocked, 409);
       const { number, total, recordedAmount, receiptId } = round.invoice;
-      const slipNote = `จากใบกำกับภาษี ${number}`;
-      const invoiceSlips = mockSlips.filter((s) => s.ticketId === ticket.id && s.note === slipNote);
+      const invoiceSlips = mockSlips.filter((s) => s.ticketId === ticket.id && s.sourceInvoiceNumber === number);
       if (invoiceSlips.some((s) => s.status === 'CONFIRMED')) {
         fail('ฝ่ายบัญชียืนยันรับเงินจากสลิปของใบกำกับนี้แล้ว ยกเลิกใบกำกับไม่ได้ ให้ฝ่ายบัญชีปรับยอดแทน', 409);
       }

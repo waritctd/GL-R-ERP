@@ -187,7 +187,7 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
     /** A waiting payment slip (spec 0006): the money routes record only from one. */
     long waitingSlip(long ticketId, String amount) {
         return new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc).insert(ticketId,
-            attach(ticketId, "slip.pdf", "PAYMENT_SLIP"), new BigDecimal(amount), LocalDate.of(2026, 1, 5), null, salesRepId);
+            attach(ticketId, "slip.pdf", "PAYMENT_SLIP"), new BigDecimal(amount), LocalDate.of(2026, 1, 5), null, salesRepId, null);
     }
 
     long attach(long ticketId, String fileName, String type) {

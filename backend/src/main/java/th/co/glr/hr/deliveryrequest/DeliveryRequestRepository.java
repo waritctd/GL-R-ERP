@@ -387,13 +387,13 @@ public class DeliveryRequestRepository {
             """, Map.of("id", rid), (rs, n) -> rs.getLong(1)).stream().findFirst();
     }
 
-    /** True when the round's invoice confirm handed account a slip (found by the note it carries; no column of its own). */
-    public boolean invoiceSlipSent(long rid, String note) {
+    /** True when the round's invoice confirm handed account a slip (found by the slip's source_invoice_number). */
+    public boolean invoiceSlipSent(long rid, String invoiceNumber) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
             SELECT EXISTS (SELECT 1 FROM sales.payment_slip s
                              JOIN sales.delivery_request r ON r.ticket_id = s.ticket_id
-                            WHERE r.delivery_request_id = :id AND s.note = :note AND s.status IN ('PENDING','CONFIRMED'))
-            """, Map.of("id", rid, "note", note), Boolean.class));
+                            WHERE r.delivery_request_id = :id AND s.source_invoice_number = :inv AND s.status IN ('PENDING','CONFIRMED'))
+            """, Map.of("id", rid, "inv", invoiceNumber), Boolean.class));
     }
 
     /** Points an INVOICED round at its new invoice file and drops the other INVOICE rows (their bytes are kept). */

@@ -112,10 +112,10 @@ public class PaymentSlipService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "หมายเหตุยาวเกิน 500 ตัวอักษร");
         }
         FileStorageService.StoredFile stored = files.store("payment-slips", ticketId, file, FILE_TYPES);
-        return create(s, stored, value, transferDate, note, actor, !account);
+        return create(s, stored, value, transferDate, note, actor, !account, null);
     }
 
-    /** The slip note of a slip made from a tax invoice confirm; the round reads it back to say the proof was sent. */
+    /** The display note of a slip made from a tax invoice confirm (the slip is matched by source_invoice_number, not this). */
     public static String invoiceNote(String invoiceNumber) {
         return "จากใบกำกับภาษี " + invoiceNumber;
     }
@@ -126,12 +126,11 @@ public class PaymentSlipService {
 
     /** Voiding the invoice: a waiting slip made from it is withdrawn; one account already confirmed blocks the void. */
     public void withdrawForVoidedInvoice(long ticketId, String invoiceNumber, UserPrincipal actor) {
-        String note = invoiceNote(invoiceNumber);
-        if (slips.hasConfirmedWithNote(ticketId, note)) {
+        if (slips.hasConfirmedForInvoice(ticketId, invoiceNumber)) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "ฝ่ายบัญชียืนยันรับเงินจากสลิปของใบกำกับนี้แล้ว ยกเลิกใบกำกับไม่ได้ ให้ฝ่ายบัญชีปรับยอดแทน");
         }
-        slips.withdrawPendingWithNote(ticketId, note, actor.id());
+        slips.withdrawPendingForInvoice(ticketId, invoiceNumber, actor.id());
     }
 
     /**
@@ -140,7 +139,8 @@ public class PaymentSlipService {
      */
     @Transactional
     public PaymentSlipDto submitFromInvoice(long ticketId, long proofAttachmentId, BigDecimal amount,
-                                            LocalDate transferDate, String note, UserPrincipal actor) {
+                                            LocalDate transferDate, String note, String invoiceNumber,
+                                            UserPrincipal actor) {
         TicketSummaryDto s = requireTicket(ticketId);
         var proof = attachments.findById(proofAttachmentId).orElseThrow();
         // The proof was checked on upload by DeliveryRequestService#attachPaymentProof; accept exactly what it accepts.
@@ -155,17 +155,18 @@ public class PaymentSlipService {
         }
         // A copy: voiding the invoice deletes the round's proof, and a sent slip keeps its file.
         FileStorageService.StoredFile stored = files.storeBytes("payment-slips", ticketId, proof.fileName(), proof.mimeType(), bytes);
-        return create(s, stored, amount, transferDate, note, actor, true);
+        return create(s, stored, amount, transferDate, note, actor, true, invoiceNumber);
     }
 
     private PaymentSlipDto create(TicketSummaryDto s, FileStorageService.StoredFile stored, BigDecimal value,
-                                  LocalDate transferDate, String note, UserPrincipal actor, boolean tellAccount) {
+                                  LocalDate transferDate, String note, UserPrincipal actor, boolean tellAccount,
+                                  String sourceInvoiceNumber) {
         long ticketId = s.id();
         files.deleteOnRollback(stored);
         long attachmentId = attachments.save(ticketId, null, stored.fileName(), stored.filePath(), stored.mimeType(),
             stored.fileSize(), "PAYMENT_SLIP", actor.id()).id();
         long id = slips.insert(ticketId, attachmentId, value, transferDate,
-            note == null || note.isBlank() ? null : note.trim(), actor.id());
+            note == null || note.isBlank() ? null : note.trim(), actor.id(), sourceInvoiceNumber);
         audit.record(actor, "PAYMENT_SLIP_SENT", "payment_slip", id, null,
             Map.of("ticketId", ticketId, "amount", value));
         if (tellAccount) {

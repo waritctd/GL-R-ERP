@@ -36,14 +36,14 @@ public class PaymentSlipRepository {
     }
 
     public long insert(long ticketId, long attachmentId, BigDecimal amount, LocalDate transferDate, String note,
-                       long submittedBy) {
+                       long submittedBy, String sourceInvoiceNumber) {
         GeneratedKeyHolder key = new GeneratedKeyHolder();
         jdbc.update("""
-            INSERT INTO sales.payment_slip (ticket_id, attachment_id, amount, transfer_date, note, submitted_by)
-            VALUES (:t, :a, :amount, :date, :note, :by)
+            INSERT INTO sales.payment_slip (ticket_id, attachment_id, amount, transfer_date, note, submitted_by, source_invoice_number)
+            VALUES (:t, :a, :amount, :date, :note, :by, :inv)
             """, new MapSqlParameterSource().addValue("t", ticketId).addValue("a", attachmentId)
             .addValue("amount", amount).addValue("date", Date.valueOf(transferDate)).addValue("note", note)
-            .addValue("by", submittedBy), key, new String[]{"slip_id"});
+            .addValue("by", submittedBy).addValue("inv", sourceInvoiceNumber), key, new String[]{"slip_id"});
         return key.getKey().longValue();
     }
 
@@ -90,18 +90,18 @@ public class PaymentSlipRepository {
             new MapSqlParameterSource("t", ticketId), Boolean.class));
     }
 
-    public boolean hasConfirmedWithNote(long ticketId, String note) {
+    public boolean hasConfirmedForInvoice(long ticketId, String invoiceNumber) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
-            "SELECT EXISTS (SELECT 1 FROM sales.payment_slip WHERE ticket_id = :t AND note = :n AND status = 'CONFIRMED')",
-            new MapSqlParameterSource().addValue("t", ticketId).addValue("n", note), Boolean.class));
+            "SELECT EXISTS (SELECT 1 FROM sales.payment_slip WHERE ticket_id = :t AND source_invoice_number = :n AND status = 'CONFIRMED')",
+            new MapSqlParameterSource().addValue("t", ticketId).addValue("n", invoiceNumber), Boolean.class));
     }
 
-    /** Withdraws the deal's waiting slips carrying this note, decided by the actor like {@link #decide}. */
-    public int withdrawPendingWithNote(long ticketId, String note, long actorId) {
+    /** Withdraws the deal's waiting slips made from this invoice, decided by the actor like {@link #decide}. */
+    public int withdrawPendingForInvoice(long ticketId, String invoiceNumber, long actorId) {
         return jdbc.update("""
             UPDATE sales.payment_slip SET status = 'WITHDRAWN', decided_by = :by, decided_at = now()
-             WHERE ticket_id = :t AND note = :n AND status = 'PENDING'
-            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("n", note).addValue("by", actorId));
+             WHERE ticket_id = :t AND source_invoice_number = :n AND status = 'PENDING'
+            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("n", invoiceNumber).addValue("by", actorId));
     }
 
     /** The newest on-screen receipt of the deal: under the ticket lock, the one this transaction just inserted. */
