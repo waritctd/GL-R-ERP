@@ -91,7 +91,7 @@ public class DeliveryTripService {
         ids.forEach(rid -> add(id, rid));
         Trip trip = require(id);
         ids.forEach(rid -> tell(rid, trip, "กำหนดวันส่งสินค้าแล้ว", planText(trip), actor));
-        return trip;
+        return withBuyers(trip);
     }
 
     /** Fields and the full list of planned rounds; delayed rows are left as they are unless listed again. */
@@ -113,7 +113,7 @@ public class DeliveryTripService {
         if (!before.deliveryDate().equals(after.deliveryDate())) {
             tellTogether(ids.stream().filter(planned::contains).toList(), after, "เปลี่ยนวันส่งสินค้า", planText(after), actor);
         }
-        return after;
+        return withBuyers(after);
     }
 
     @Transactional
@@ -129,7 +129,7 @@ public class DeliveryTripService {
             add(id, roundId);
             tell(roundId, trip, "กำหนดวันส่งสินค้าแล้ว", planText(trip), actor);
         }
-        return require(id);
+        return withBuyers(require(id));
     }
 
     @Transactional
@@ -143,7 +143,7 @@ public class DeliveryTripService {
         planned.forEach(rid -> trips.setState(id, rid, "REMOVED"));
         trips.setStatus(id, "CANCELLED");
         planned.forEach(rid -> tell(rid, trip, "รอจัดรอบส่งใหม่", "ยกเลิกรอบส่ง " + ThaiText.date(trip.deliveryDate()), actor));
-        return require(id);
+        return withBuyers(require(id));
     }
 
     /** ส่งของแล้ว. Deliberately NOT one transaction: each round commits or fails on its own, under the trip's lock and a
@@ -198,7 +198,7 @@ public class DeliveryTripService {
     private RoundItem withBuyer(RoundItem r) {
         return new RoundItem(r.roundId(), r.ticketId(), r.roundNo(), r.status(), r.displayCode(),
             deliveryRequests.buyerNameOfRound(r.roundId()), r.projectName(), r.ownerName(), r.note(), r.sentAt(),
-            r.forwardedAt(), r.remaining(), r.delayed(), r.state(), r.requestedDate(), r.customerPickup());
+            r.forwardedAt(), r.remaining(), r.delayed(), r.state(), r.requestedDate(), r.customerPickup(), deliveryRequests.laterQty(r.ticketId()));
     }
 
     private Trip withBuyers(Trip t) {

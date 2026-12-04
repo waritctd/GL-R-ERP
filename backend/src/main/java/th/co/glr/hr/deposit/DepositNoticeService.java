@@ -243,6 +243,8 @@ public class DepositNoticeService {
     @Transactional
     public DepositNoticeDto update(long docId, DepositNoticeDraftRequest req, UserPrincipal actor) {
         requireRole(actor, SALES_ROLES);
+        // a round invoice edit takes the same lock: both check the remainder against each other. Re-read after it.
+        tickets.lockTicketForUpdate(requireEditable(docId).ticketId());
         DepositNoticeDto doc = requireEditable(docId);
         TicketSummaryDto summary = requireTicketOwner(doc.ticketId(), actor);
         requireActiveLifecycle(summary);
@@ -340,6 +342,27 @@ public class DepositNoticeService {
         return updated;
     }
 
+    /** Round invoices together may never ask for more than the remainder (spec 0007), so a deposit raised past that
+     * is refused: the rep lowers a round invoice first. Throwing rolls the notice edit back. */
+    private void requireRoundInvoicesWithinRemainder(long ticketId, UserPrincipal actor) {
+        List<RemainingInvoiceDocumentDto> rounds = remainingInvoices.findByTicket(ticketId).stream()
+            .filter(d -> "ISSUED".equals(d.status()) && d.deliveryRequestId() != null).toList();
+        BigDecimal billed = rounds.stream().map(RemainingInvoiceDocumentDto::grandTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
+        // rounds may be billed from different quotations: the total must fit under each one's remainder
+        for (RemainingInvoiceDocumentDto round : rounds) {
+            ResolvedRemainingInvoice resolved = resolveRemainingInvoiceSnapshot(ticketId, round.customerQuotationId(),
+                actor, round.names(), IssueNames.Choice.KEEP).resolved();
+            if (resolved.blockingReason() != null) {
+                // no remainder to compare with: refuse rather than let the invoices ask for more than is owed
+                throw new ApiException(HttpStatus.CONFLICT, resolved.blockingReason());
+            }
+            if (billed.compareTo(computeRemainingInvoiceMoney(resolved).grandTotal()) > 0) {
+                throw new ApiException(HttpStatus.CONFLICT,
+                    "ยอดใบแจ้งหนี้รายรอบรวมกันจะเกินยอดคงเหลือ กรุณาลดยอดใบแจ้งหนี้รอบส่งก่อนเพิ่มมัดจำ (รอบที่ถูกส่งกลับต้องส่งอีกครั้งก่อนจึงแก้ได้)");
+            }
+        }
+    }
+
     /** Old -> new for what an in-place edit of an ISSUED notice changed (the audit message). */
     private static String changes(DepositNoticeDto before, DepositNoticeDto after) {
         List<String> parts = new ArrayList<>();
@@ -402,6 +425,7 @@ public class DepositNoticeService {
      * event saying it was NOT refreshed and why — it never fails the notice edit.
      */
     private void refreshRemainingInvoices(long ticketId, UserPrincipal actor) {
+        requireRoundInvoicesWithinRemainder(ticketId, actor);
         for (RemainingInvoiceDocumentDto inv : remainingInvoices.findByTicket(ticketId)) {
             if (!"DRAFT".equals(inv.status()) && !"ISSUED".equals(inv.status())) continue;
             String label = inv.docNumber() == null ? "ฉบับร่าง" : inv.docNumber();
