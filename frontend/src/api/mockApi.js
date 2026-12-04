@@ -18600,6 +18600,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       });
       pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null,
         `รอบส่งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} หลังยืนยันแล้ว จาก ${old.fileName} เป็น ${name} · เลขที่และยอดคงเดิม`);
+      const notice = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} แล้ว กรุณาเปิดไฟล์ใหม่`;
+      new Set([
+        ...db.users.filter((u) => u.role === 'warehouse' && u.active).map((u) => u.id),
+        ticket.createdById, ticket.keyedById, round.requestedById,
+        ...db.users.filter((u) => ['account', 'sales_manager'].includes(u.role) && u.active).map((u) => u.id),
+      ].filter((id) => id != null && id !== user.id))
+        .forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_CONFIRMED', notice, `/tickets/${ticket.id}?tab=ship`));
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#confirmInvoice: toRecord = min(payable - paid, max(0, invoiced so far - paid)).

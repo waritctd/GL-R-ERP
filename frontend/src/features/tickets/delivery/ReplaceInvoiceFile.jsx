@@ -23,7 +23,7 @@ export function ReplaceInvoiceFile({ roundId, attachmentId, ticketId }) {
     <div className="flex w-full flex-col items-center gap-1">
       <input ref={picker} type="file" accept="application/pdf,.pdf" hidden data-testid={`replace-invoice-input-${roundId}`}
         onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) replace.mutate(file); }} />
-      <Button type="button" variant="secondary" className="min-h-12 w-full" disabled={replace.isPending} data-testid={`replace-invoice-${roundId}`}
+      <Button type="button" variant="text" className="min-h-11" disabled={replace.isPending} data-testid={`replace-invoice-${roundId}`}
         onClick={() => picker.current?.click()}>
         {replace.isPending ? 'กำลังเปลี่ยนไฟล์…' : 'เปลี่ยนไฟล์ใบกำกับ'}
       </Button>

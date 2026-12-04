@@ -615,6 +615,9 @@ public class DeliveryRequestService {
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_FILE_REPLACED, null, null,
             "รอบส่งที่ " + round.roundNo() + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " หลังยืนยันแล้ว จาก "
             + oldName + " เป็น " + stored.fileName() + " · เลขที่และยอดคงเดิม");
+        // The confirm's notice type again (a new type needs a migration): someone may be holding the wrong file.
+        notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED, displayCode(s) + " รอบส่งที่ " + round.roundNo()
+            + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " แล้ว กรุณาเปิดไฟล์ใหม่", actor);
         return toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true));
     }
 
