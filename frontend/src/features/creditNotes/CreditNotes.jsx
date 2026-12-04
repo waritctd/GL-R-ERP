@@ -14,6 +14,7 @@ import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format
 export const CREDIT_REASON = { SHORT: 'สินค้าขาด', DAMAGED: 'สินค้าเสียหาย', OTHER: 'อื่น ๆ' };
 const CARD = 'grid gap-3 rounded-md border border-border bg-surface p-5 mobile:p-4';
 const LINK = 'inline-flex min-h-11 items-center text-sm font-bold text-link hover:underline';
+const invoiceKey = (v) => `${v.kind}|${v.number}`;
 const emptyLine = () => ({ description: '', quantity: '', unit: 'แผ่น', unitPrice: '' });
 const digits = (value) => value.replace(/[^0-9.]/g, '');
 const round2 = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -38,13 +39,14 @@ function useAction(mutationFn, onDone) {
 }
 
 function IssueModal({ ticketId, invoices, vatPercent, onClose }) {
-  const [choice, setChoice] = useState(invoices[0] ? '0' : 'other');
+  const [choice, setChoice] = useState(invoices[0] ? invoiceKey(invoices[0]) : 'other');
   const [typed, setTyped] = useState('');
   const [typedAmount, setTypedAmount] = useState('');
   const [reasonCode, setReasonCode] = useState('SHORT');
   const [reasonText, setReasonText] = useState('');
   const [lines, setLines] = useState(() => [emptyLine()]);
-  const picked = choice === 'other' ? null : invoices[Number(choice)];
+  const picked = invoices.find((v) => invoiceKey(v) === choice) ?? null;
+  const gone = choice !== 'other' && !picked;
   const net = lines.reduce((sum, l) => sum + round2((Number(l.quantity) || 0) * (Number(l.unitPrice) || 0)), 0);
   const total = round2(net + round2((net * vatPercent) / 100));
   const { mutation, error, setError } = useAction(() => api.creditNotes.create(ticketId, {
@@ -59,14 +61,15 @@ function IssueModal({ ticketId, invoices, vatPercent, onClose }) {
     setError('');
     setLines((all) => all.map((l, i) => (i === index ? { ...l, [field]: value } : l)));
   };
-  const complete = (picked || typed.trim()) && reasonText.trim()
+  const complete = (picked || (choice === 'other' && typed.trim())) && reasonText.trim()
     && lines.every((l) => l.description.trim() && Number(l.quantity) > 0 && Number(l.unitPrice) > 0);
   return (
     <Modal title="ออกใบลดหนี้" subtitle="ยอดที่ลูกค้าต้องชำระจะลดตามใบนี้" onClose={onClose}>
       <div className="grid gap-3">
         <FormField label="ใบแจ้งหนี้ / ใบกำกับที่ลดหนี้" htmlFor="cn-invoice">
           <select id="cn-invoice" value={choice} onChange={(e) => setChoice(e.target.value)}>
-            {invoices.map((v, i) => <option key={`${v.kind}-${v.number}`} value={String(i)}>{`${v.number} · ${formatMoney(v.amount)}`}</option>)}
+            {gone ? <option value={choice}>เอกสารที่เลือกถูกเปลี่ยนแล้ว เลือกใหม่</option> : null}
+            {invoices.map((v) => <option key={invoiceKey(v)} value={invoiceKey(v)}>{`${v.number} · ${formatMoney(v.amount)}`}</option>)}
             <option value="other">พิมพ์เลขที่เอง</option>
           </select>
         </FormField>
@@ -121,6 +124,9 @@ function RefundModal({ note, refundable, onClose }) {
   const [amount, setAmount] = useState(() => Number(refundable).toFixed(2));
   const [date, setDate] = useState(() => bangkokTodayIso());
   const [memo, setMemo] = useState('');
+  const [dateError, setDateError] = useState('');
+  // The limit can drop while the dialog is open; say so before anyone transfers the old amount.
+  const over = Number(amount) > refundable + 0.001;
   const { mutation, error, setError } = useAction(
     () => api.creditNotes.refund(note.id, { amount, refundedOn: date, note: memo.trim() }), onClose);
   return (
@@ -129,14 +135,15 @@ function RefundModal({ note, refundable, onClose }) {
         <FormField label="ยอดที่คืน (บาท)" htmlFor="cn-refund-amount" hint={`คืนได้ไม่เกิน ${formatMoney(refundable)}`}>
           <input id="cn-refund-amount" inputMode="decimal" className="tabular-nums" value={amount} onChange={(e) => { setAmount(digits(e.target.value)); setError(''); }} />
         </FormField>
+        <ErrorLine error={over ? `เกินยอดที่คืนได้ตอนนี้ (${formatMoney(refundable)})` : ''} />
         <FormField label="วันที่คืนเงิน" htmlFor="cn-refund-date">
-          <ThaiDateInput id="cn-refund-date" value={date} max={bangkokTodayIso()} onChange={(e) => setDate(e.target.value)} />
+          <ThaiDateInput id="cn-refund-date" value={date} max={bangkokTodayIso()} onChange={(e) => setDate(e.target.value)} onErrorChange={setDateError} />
         </FormField>
         <FormField label="หมายเหตุ (ไม่บังคับ)" htmlFor="cn-refund-note">
           <input id="cn-refund-note" value={memo} maxLength={300} onChange={(e) => setMemo(e.target.value)} />
         </FormField>
         <ErrorLine error={error} />
-        <Button type="button" className="min-h-11" loading={mutation.isPending} disabled={!(Number(amount) > 0) || !date} onClick={() => mutation.mutate()}>บันทึกคืนเงิน</Button>
+        <Button type="button" className="min-h-11" loading={mutation.isPending} disabled={!(Number(amount) > 0) || over || !date || Boolean(dateError)} onClick={() => mutation.mutate()}>บันทึกคืนเงิน</Button>
       </div>
     </Modal>
   );

@@ -10269,12 +10269,14 @@ function mockFinanceCommissionInvoice(ticket) {
 // FinanceDealService#requireFinanceAccess: role (403), existence (404), then account's row scope (403).
 // Payment slips (spec 0006): shapes only, mirrors PaymentSlipService. The real rules (a slip is required, roles) are Java's.
 const mockCreditNotes = [];
-// CreditNoteService#refundable: received over the net payable. The mock refund writes no receipt, so it is subtracted here.
+// CreditNoteService#refundable: received over the net payable.
 const mockRefundable = (ticketId) => {
   const ticket = db.tickets.find((t) => t.id === ticketId);
-  const refunded = mockCreditNotes.filter((n) => n.ticketId === ticketId).reduce((sum, n) => sum + n.refundedAmount, 0);
-  return ticket ? moneyValue(Math.max(0, sumPaid(ticketId) - refunded - payableAmount(ticket))) : 0;
+  return ticket ? moneyValue(Math.max(0, sumPaid(ticketId) - payableAmount(ticket))) : 0;
 };
+// CreditNoteService#vatRate: none when the deal's quotation is English.
+const mockCreditVatPercent = (ticketId) => (mockApprovedQuotationsOf(ticketId)
+  .some((a) => mockDealQuotations.find((q) => q.id === a.id)?.documentLanguage === 'EN') ? 0 : 7);
 const mockSlips = [];
 
 function mockUseSlip(slipId) {
@@ -10327,7 +10329,11 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
     id: a.id, fileName: a.fileName, attachType: a.attachType, uploadedAt: a.uploadedAt ?? null,
     fileSize: a.fileSize ?? null, downloadPath: `/api/attachments/${a.id}/file`,
   });
-  const payableInclVat = s.amountPayable == null ? null : moneyValue(Number(s.amountPayable) * 1.07);
+  // A credit note total already includes VAT: gross up the amount before credits, then take it off.
+  const credits = mockCreditNotes.filter((n) => n.ticketId === ticket.id && n.status === 'ISSUED')
+    .reduce((sum, n) => sum + Number(n.totalAmount), 0);
+  const payableInclVat = s.amountPayable == null ? null
+    : moneyValue(Math.max(0, (credits ? documentAmount(ticket) : Number(s.amountPayable)) * 1.07 - credits));
   const deal = {
     id: s.id, code: s.code, title: s.title, salesStage: s.salesStage, lifecycle: s.lifecycle, status: s.status,
     moneyMilestone: track.find((m) => m.current) ?? null,
@@ -18133,14 +18139,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({
         creditNotes: mockCreditNotes.filter((n) => n.ticketId === Number(ticketId)), invoices: [],
         refundable: mockRefundable(Number(ticketId)),
-        vatPercent: 7, canManage: user.role === 'account',
+        vatPercent: mockCreditVatPercent(Number(ticketId)), canManage: user.role === 'account',
       });
     },
     async create(ticketId, body) {
       const user = requireSession();
       const lines = body.lines.map((l) => ({ ...l, amount: Number(l.quantity) * Number(l.unitPrice) }));
       const netAmount = lines.reduce((sum, l) => sum + l.amount, 0);
-      const vatAmount = Math.round(netAmount * 7) / 100;
+      const vatAmount = Math.round(netAmount * mockCreditVatPercent(Number(ticketId))) / 100;
       const creditNote = {
         ...body, id: mockCreditNotes.length + 1, ticketId: Number(ticketId), docNumber: `CN6900${mockCreditNotes.length + 1}`,
         status: 'ISSUED', lines, netAmount, vatAmount, totalAmount: netAmount + vatAmount, refundedAmount: 0,
@@ -18154,10 +18160,17 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const creditNote = Object.assign(mockCreditNotes.find((n) => n.id === Number(id)), { status: 'CANCELLED', cancelReason: reason });
       return delay({ creditNote });
     },
-    async refund(id, { amount }) {
-      requireSession();
+    async refund(id, { amount, refundedOn }) {
+      const user = requireSession();
       const creditNote = mockCreditNotes.find((n) => n.id === Number(id));
       creditNote.refundedAmount += Number(amount);
+      db.paymentReceipts.push({
+        receiptId: Math.max(0, ...db.paymentReceipts.map((r) => r.receiptId)) + 1, ticketId: creditNote.ticketId,
+        kind: 'ADJUSTMENT', amount: Number(amount), currency: 'THB',
+        receivedAt: refundedOn ? new Date(`${refundedOn}T12:00:00+07:00`).toISOString() : new Date().toISOString(),
+        recordedById: user.id, recordedByName: user.name, note: `คืนเงินตามใบลดหนี้ ${creditNote.docNumber}`,
+        depositNoticeId: null, receiptRef: null, createdAt: new Date().toISOString(), source: 'MANUAL', customerName: null,
+      });
       return delay({ creditNote });
     },
     fileUrl: (id) => `/api/credit-notes/${id}/file`,

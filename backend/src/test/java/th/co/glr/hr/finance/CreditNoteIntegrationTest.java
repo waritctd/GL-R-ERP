@@ -71,6 +71,19 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
         assertThat(tickets.payableAmount(deal)).isEqualByComparingTo(before.subtract(note.totalAmount()));
     }
 
+    /** Typing a deal's own invoice number does not get round that invoice's cap. */
+    @Test
+    void aTypedNumberOfAKnownInvoiceKeepsItsCap() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        jdbc.update("""
+            INSERT INTO sales.remaining_invoice (ticket_id, status, base_number, doc_number, version, doc_date,
+                customer_name, items_total, deposit_deduction, net_amount, vat_amount, grand_total, issued_at)
+            VALUES (:t, 'ISSUED', 'IV-DEMO-1', 'IV-DEMO-1', 1, CURRENT_DATE, 'ลูกค้าตัวอย่าง', 100, 0, 100, 7, 107, now())
+            """, java.util.Map.of("t", deal));
+        notes.issue(deal, request("1", "60"), accountUser);
+        assertStatus(400, () -> notes.issue(deal, request("1", "60"), accountUser));
+    }
+
     @Test
     void anEnglishQuotationDealCreditsWithoutVat() {
         long deal = createS15Deal("DEPOSIT_PAID");

@@ -73,19 +73,24 @@ public class CreditNoteService {
     public CreditNoteDto issue(long ticketId, CreditNoteDto.CreditNoteIssueRequest req, UserPrincipal actor) {
         TicketSummaryDto s = lockForManage(ticketId, actor);
         String reasonText = text(req.reasonText(), 500, "ระบุรายละเอียดสาเหตุ");
-        String invoiceNumber = text(req.invoiceNumber(), 60, "ระบุเลขที่ใบแจ้งหนี้หรือใบกำกับ");
+        String typedNumber = text(req.invoiceNumber(), 60, "ระบุเลขที่ใบแจ้งหนี้หรือใบกำกับ");
         if (req.reasonCode() == null || req.invoiceKind() == null || !REASONS.contains(req.reasonCode())
                 || !INVOICE_KINDS.contains(req.invoiceKind())) {
             throw bad("ข้อมูลสาเหตุหรือเอกสารอ้างอิงไม่ถูกต้อง");
         }
-        // A typed (Express) invoice carries its amount only when account knows it.
-        BigDecimal invoiceAmount = "OTHER".equals(req.invoiceKind()) && req.invoiceAmount() != null
-            ? money(req.invoiceAmount(), "ยอดตามใบแจ้งหนี้ต้องมากกว่า 0") : null;
-        if (!"OTHER".equals(req.invoiceKind())) {
-            invoiceAmount = notes.invoices(ticketId).stream()
-                .filter(v -> v.kind().equals(req.invoiceKind()) && v.number().equals(invoiceNumber))
-                .findFirst().orElseThrow(() -> bad("ไม่พบเอกสารอ้างอิงนี้ในงาน")).amount();
+        // A typed number that is one of the deal's own invoices counts as that invoice, so its cap applies.
+        boolean typed = "OTHER".equals(req.invoiceKind());
+        var known = notes.invoices(ticketId).stream()
+            .filter(v -> (typed || v.kind().equals(req.invoiceKind())) && v.number().equalsIgnoreCase(typedNumber))
+            .findFirst().orElse(null);
+        if (known == null && !typed) {
+            throw bad("ไม่พบเอกสารอ้างอิงนี้ในงาน");
         }
+        String invoiceKind = known == null ? req.invoiceKind() : known.kind();
+        String invoiceNumber = known == null ? typedNumber : known.number();
+        // A typed (Express) invoice carries its amount only when account knows it.
+        BigDecimal invoiceAmount = known != null ? known.amount()
+            : req.invoiceAmount() == null ? null : money(req.invoiceAmount(), "ยอดตามใบแจ้งหนี้ต้องมากกว่า 0");
         if (req.lines() == null || req.lines().isEmpty() || req.lines().size() > 50
                 || req.lines().stream().anyMatch(java.util.Objects::isNull)) {
             throw bad("ต้องมีรายการลดหนี้ 1 ถึง 50 รายการ");
@@ -108,14 +113,14 @@ public class CreditNoteService {
         }
         if (invoiceAmount != null) {
             BigDecimal credited = notes.findByTicket(ticketId).stream()
-                .filter(n -> "ISSUED".equals(n.status()) && n.invoiceNumber().equals(invoiceNumber))
+                .filter(n -> "ISSUED".equals(n.status()) && n.invoiceNumber().equalsIgnoreCase(invoiceNumber))
                 .map(CreditNoteDto::totalAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
             if (credited.add(total).compareTo(invoiceAmount) > 0) {
                 throw bad("ยอดลดหนี้รวมเกินยอดของ " + invoiceNumber + " (" + ThaiText.money(invoiceAmount) + " บาท)");
             }
         }
         String number = notes.nextDocNumber(LocalDate.now(BANGKOK).getYear() + 543);
-        long id = notes.insert(ticketId, buyer(s, req.invoiceKind(), invoiceNumber), number, req.invoiceKind(), invoiceNumber, invoiceAmount, req.reasonCode(),
+        long id = notes.insert(ticketId, buyer(s, invoiceKind, invoiceNumber), number, invoiceKind, invoiceNumber, invoiceAmount, req.reasonCode(),
             reasonText, lines, net, vat, total, actor.id());
         audit.record(actor, "CREDIT_NOTE_ISSUED", "credit_note", id, null,
             Map.of("ticketId", ticketId, "docNumber", number, "total", total));
@@ -142,7 +147,11 @@ public class CreditNoteService {
             throw conflict("ใบนี้บันทึกคืนเงินแล้ว จึงยกเลิกไม่ได้");
         }
         // The payment status never moves back, so a cancel may not leave a FULLY_PAID deal short.
-        BigDecimal after = tickets.payableAmount(note.ticketId()).add(note.totalAmount());
+        // From the pre-credit amount: the payable is floored at 0, so adding this note back to it can overstate.
+        BigDecimal otherCredits = notes.findByTicket(note.ticketId()).stream()
+            .filter(n -> n.id() != id && "ISSUED".equals(n.status()))
+            .map(CreditNoteDto::totalAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal after = tickets.payableBeforeCredits(note.ticketId()).subtract(otherCredits).max(BigDecimal.ZERO);
         if (PaymentTrack.FULLY_PAID.equals(s.paymentStatus()) && zero(tickets.sumPaid(note.ticketId())).compareTo(after) < 0) {
             throw conflict("งานนี้ชำระครบแล้ว ยกเลิกใบลดหนี้จะทำให้ยอดรับไม่ครบ");
         }
