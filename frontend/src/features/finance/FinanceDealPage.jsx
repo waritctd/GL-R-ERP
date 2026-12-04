@@ -35,7 +35,6 @@ import { SlipPicker, TicketSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 
 const ACTION_LABEL = {
-  DEPOSIT_PAID: 'ยืนยันรับมัดจำ',
   FINAL_PAYMENT: 'รับชำระส่วนที่เหลือ',
   RECORD_PAYMENT: 'บันทึกรับชำระ',
   CONFIRM_CLOSE: 'ยืนยันพร้อมปิดงาน',
@@ -387,6 +386,7 @@ export function FinanceDealPage({ user }) {
       const target = findStage(catalog, a.targetStage)?.businessCode ?? dealStageLabel(a.targetStage).label;
       return `เลื่อนไปขั้น ${target}`;
     }
+    if (a.action === 'DEPOSIT_PAID') return depositLabel;
     return ACTION_LABEL[a.action] ?? a.label;
   }
 
@@ -408,6 +408,10 @@ export function FinanceDealPage({ user }) {
   const noticeTotal = [...(deal.documents?.depositNotices ?? [])]
     .filter((d) => d.status === 'ISSUED')
     .sort((x, y) => (y.version ?? 0) - (x.version ?? 0) || y.id - x.id)[0]?.totalPayable ?? null;
+  // A 100% notice collects the whole price, so the button must not call it a deposit (±1 baht rounding).
+  const fullPay = noticeTotal != null && Number(deal.money.amountPayable) > 0
+    && Number(noticeTotal) >= Number(deal.money.amountPayable) - 1;
+  const depositLabel = fullPay ? 'ยืนยันรับเงินเต็มจำนวน' : 'ยืนยันรับมัดจำ';
   // The receipt แก้ยอดรับมัดจำ corrects (TicketRepository#editableDepositReceipt: the latest typed ยืนยันรับมัดจำ one).
   const confirmedDeposit = (deal.money.payments ?? [])
     .filter((p) => p.kind === 'DEPOSIT' && p.source === 'MANUAL' && p.depositNoticeId != null && (p.note ?? '').startsWith('ยืนยันรับมัดจำ'))
@@ -449,9 +453,9 @@ export function FinanceDealPage({ user }) {
     switch (a.action) {
       case 'DEPOSIT_PAID':
         return {
-          title: 'ยืนยันรับมัดจำ', confirmLabel: 'ยืนยันรับมัดจำ',
+          title: depositLabel, confirmLabel: depositLabel,
           // Design m-deposit-confirm: a matched Express receipt confirms the deposit by itself.
-          text: `ยืนยันว่าได้รับเงินมัดจำของงาน ${deal.code} แล้ว? ${expressUploadEnabled ? 'จะยืนยันเองเมื่อจับคู่รายการจาก Express ได้ ใช้ปุ่มนี้เฉพาะเมื่อรับเงินนอก Express — ' : ''}แก้ยอดภายหลังได้จนกว่าจะออกใบแจ้งหนี้ส่วนที่เหลือ`,
+          text: `ยืนยันว่าได้รับเงิน${fullPay ? 'เต็มจำนวน' : 'มัดจำ'}ของงาน ${deal.code} แล้ว? ${expressUploadEnabled ? 'จะยืนยันเองเมื่อจับคู่รายการจาก Express ได้ ใช้ปุ่มนี้เฉพาะเมื่อรับเงินนอก Express — ' : ''}แก้ยอดภายหลังได้จนกว่าจะออกใบแจ้งหนี้ส่วนที่เหลือ`,
           call: (options) => {
             // Always sent when there is a notice, so a notice changed since this page loaded is refused, not
             // confirmed at a total nobody saw.
