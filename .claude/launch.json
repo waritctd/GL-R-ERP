@@ -266,6 +266,46 @@
         "VITE_USE_MOCKS": "false",
         "VITE_API_PROXY_TARGET": "http://localhost:8082"
       }
+    },
+    {
+      "name": "fg-backend",
+      "runtimeExecutable": "java",
+      "runtimeArgs": [
+        "-jar",
+        "/private/tmp/claude-501/s/622117188185/scratchpad/app.jar"
+      ],
+      "port": 8093,
+      "env": {
+        "SERVER_PORT": "8093",
+        "SPRING_PROFILES_ACTIVE": "demo",
+        "SPRING_DATASOURCE_URL": "jdbc:postgresql://localhost:5432/glr_flowgaps",
+        "SPRING_DATASOURCE_USERNAME": "ploy_warit",
+        "SPRING_DATASOURCE_PASSWORD": "",
+        "SERVER_SESSION_COOKIE_SECURE": "false",
+        "APP_MAIL_PROVIDER": "log",
+        "APP_CORS_ALLOWED_ORIGINS": "http://localhost:5233",
+        "APP_ATTACHMENTS_DIR": "/private/tmp/claude-501/s/622117188185/scratchpad/files"
+      }
+    },
+    {
+      "name": "fg-web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5233",
+        "--strictPort"
+      ],
+      "port": 5233,
+      "env": {
+        "VITE_USE_MOCKS": "false",
+        "VITE_API_PROXY_TARGET": "http://127.0.0.1:8093",
+        "VITE_SELF_SERVICE_ONLY": "false"
+      }
     }
   ]
 }

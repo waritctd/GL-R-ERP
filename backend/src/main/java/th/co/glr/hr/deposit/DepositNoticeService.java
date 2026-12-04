@@ -1042,7 +1042,13 @@ public class DepositNoticeService {
     // wrapper below calls this directly.
     ResolvedRemainingInvoice resolveRemainingInvoice(long ticketId, TicketDto ticket, TicketSummaryDto s,
             Long quotationId, List<CustomerQuotationDto> quotationCandidates, List<DepositNoticeDto> notices) {
-        List<QualifyingQuotation> qualifying = findQualifyingQuotations(quotationCandidates, notices, s.depositPolicy());
+        // Feedback #112: money recorded with no deposit notice. No notice can be issued any more, so deduct what came in.
+        boolean paidWithoutNotice = !DepositPolicy.bypassesDepositNotice(s.depositPolicy())
+            && notices.stream().noneMatch(n -> "ISSUED".equals(n.status()))
+            && (PaymentTrack.DEPOSIT_PAID.equals(s.paymentStatus())
+                || PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus()));
+        List<QualifyingQuotation> qualifying = findQualifyingQuotations(quotationCandidates, notices,
+            paidWithoutNotice ? DepositPolicy.NOT_REQUIRED : s.depositPolicy());
         List<RemainingInvoiceOptionsDto.QuotationOption> quotationOptions = qualifying.size() > 1
             ? qualifying.stream()
                 .map(qq -> new RemainingInvoiceOptionsDto.QuotationOption(qq.quotation().id(), quotationLabel(qq.quotation())))
@@ -1056,17 +1062,14 @@ public class DepositNoticeService {
                 .findFirst()
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST,
                     "ใบเสนอราคาที่เลือกไม่ผ่านเงื่อนไข หรือไม่ใช่ของงานนี้"));
-            return resolveFromQuotation(ticketId, chosen, quotationCandidates, quotationOptions, defaultQuotationId);
+            return resolveFromQuotation(ticketId, chosen, quotationCandidates, quotationOptions, defaultQuotationId, paidWithoutNotice);
         }
         if (!qualifying.isEmpty()) {
-            return resolveFromQuotation(ticketId, qualifying.get(0), quotationCandidates, quotationOptions, defaultQuotationId);
+            return resolveFromQuotation(ticketId, qualifying.get(0), quotationCandidates, quotationOptions, defaultQuotationId,
+                paidWithoutNotice);
         }
 
         boolean bypass = DepositPolicy.bypassesDepositNotice(s.depositPolicy());
-        // Feedback #112: money recorded with no deposit notice. No notice can be issued any more, so deduct what came in.
-        boolean paidWithoutNotice = !bypass && notices.stream().noneMatch(n -> "ISSUED".equals(n.status()))
-            && (PaymentTrack.DEPOSIT_PAID.equals(s.paymentStatus())
-                || PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus()));
         if (!bypass && !paidWithoutNotice) {
             CustomerQuotationDto latestAccepted = pickAcceptedQuotation(quotationCandidates);
             if (latestAccepted != null) {
@@ -1134,7 +1137,8 @@ public class DepositNoticeService {
      * to the single chosen quotation — see this section's header comment for the full rules. */
     private ResolvedRemainingInvoice resolveFromQuotation(long ticketId, QualifyingQuotation chosen,
             List<CustomerQuotationDto> quotationCandidates,
-            List<RemainingInvoiceOptionsDto.QuotationOption> quotationOptions, Long defaultQuotationId) {
+            List<RemainingInvoiceOptionsDto.QuotationOption> quotationOptions, Long defaultQuotationId,
+            boolean paidWithoutNotice) {
         CustomerQuotationDto q = chosen.quotation();
         DepositNoticeDto matched = chosen.matchedNotice();
 
@@ -1175,6 +1179,10 @@ public class DepositNoticeService {
             items = itemsFromQuotationForRemainingInvoice(q.items());
         }
         BigDecimal itemsTotal = sumAmounts(items);
+        if (paidWithoutNotice) {
+            depositAmount = tickets.sumPaidOutsideRoundInvoices(ticketId)
+                .divide(BigDecimal.ONE.add(VAT_RATE), 2, RoundingMode.HALF_UP).max(BigDecimal.ZERO).min(itemsTotal);
+        }
 
         // Rule C: refuse a negative invoice. Net == 0 is allowed (compareTo < 0 only).
         if (itemsTotal.subtract(depositAmount).compareTo(BigDecimal.ZERO) < 0) {
