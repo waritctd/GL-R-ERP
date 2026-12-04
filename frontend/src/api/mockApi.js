@@ -4683,7 +4683,9 @@ function mockRoundDto(round, ticket, user) {
       recordedAmount: user.role === 'warehouse' ? null : round.invoice.recordedAmount,
       receiptId: user.role === 'warehouse' ? null : round.invoice.receiptId,
       paymentState: user.role === 'warehouse' ? null : round.invoice.paymentState ?? null,
-      slipSent: user.role !== 'warehouse' && Boolean(round.invoice.slipSent),
+      slipSent: user.role !== 'warehouse' && round.invoice.paymentState === 'PAID'
+        && mockSlips.some((s) => s.ticketId === round.ticketId && s.note === `จากใบกำกับภาษี ${round.invoice.number}`
+          && ['PENDING', 'CONFIRMED'].includes(s.status)),
     } : null,
     lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null,
     customerPickup: round.customerPickup ?? false,
@@ -18814,8 +18816,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         ? mockAttachments.find((a) => a.deliveryRequestId === round.id && a.attachType === 'PAYMENT_PROOF'
           && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt))
         : null;
-      const slipAmount = moneyValue(Math.min(total, payableAmount(ticket) - sumPaid(ticket.id)));
+      const owed = payableAmount(ticket) - sumPaid(ticket.id);
+      const pendingSlips = mockSlips.filter((s) => s.ticketId === ticket.id && s.status === 'PENDING').reduce((sum, s) => sum + s.amount, 0);
+      const slipAmount = moneyValue(Math.min(total, owed - pendingSlips));
       const slipSent = Boolean(proof) && slipAmount > 0;
+      const alreadyWaiting = Boolean(proof) && !slipSent && pendingSlips > 0 && owed > 0;
       if (slipSent && !['application/pdf', 'image/jpeg', 'image/png'].includes(proof.mimeType)) {
         fail('หลักฐานการรับเงินรองรับเฉพาะไฟล์ PDF, JPG หรือ PNG', 400);
       }
@@ -18832,11 +18837,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         status: 'INVOICED',
         frozenBuyer: { name: buyer.name, taxId: buyer.taxId, branch: buyer.branch, address: buyer.address },
         invoice: {
-          number, date: body.invoiceDate, total, recordedAmount: 0, receiptId: null, slipSent, attachmentId: file.id,
+          number, date: body.invoiceDate, total, recordedAmount: 0, receiptId: null, attachmentId: file.id,
           invoicedByName: user.name, invoicedAt: new Date().toISOString(), paymentState,
         },
       });
-      pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)}${slipSent ? ' · ส่งหลักฐานให้ฝ่ายบัญชีแล้ว' : ''}`);
+      pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)}${slipSent ? ' · ส่งหลักฐานให้ฝ่ายบัญชีแล้ว' : alreadyWaiting ? ' · ฝ่ายบัญชีมีสลิปรอยืนยันอยู่แล้ว' : ''}`);
       const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ออกใบกำกับ ${number} แล้ว ส่งของได้`;
       const link = `/tickets/${ticket.id}?tab=ship`;
       // Warehouse, the people who asked (owner, keyer, sender), then account and sales manager; never the issuer.
@@ -18863,6 +18868,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const blocked = mockVoidBlock(round);
       if (blocked) fail(blocked, 409);
       const { number, total, recordedAmount, receiptId } = round.invoice;
+      const slipNote = `จากใบกำกับภาษี ${number}`;
+      const invoiceSlips = mockSlips.filter((s) => s.ticketId === ticket.id && s.note === slipNote);
+      if (invoiceSlips.some((s) => s.status === 'CONFIRMED')) {
+        fail('ฝ่ายบัญชียืนยันรับเงินจากสลิปของใบกำกับนี้แล้ว ยกเลิกใบกำกับไม่ได้ ให้ฝ่ายบัญชีปรับยอดแทน', 409);
+      }
+      invoiceSlips.filter((s) => s.status === 'PENDING').forEach((s) => { s.status = 'WITHDRAWN'; });
       const steppedBack = receiptId != null ? mockRemoveTaxInvoiceReceipt(ticket, receiptId, round.expectedDeltas) : null;
       round.invoice = null;
       round.frozenBuyer = null;

@@ -83,6 +83,26 @@ public class PaymentSlipRepository {
             .addValue("reason", reason).addValue("receipt", receiptId));
     }
 
+    /** Total of the deal's slips still waiting for account. */
+    public BigDecimal pendingTotal(long ticketId) {
+        return jdbc.queryForObject("SELECT COALESCE(SUM(amount), 0) FROM sales.payment_slip WHERE ticket_id = :t AND status = 'PENDING'",
+            new MapSqlParameterSource("t", ticketId), BigDecimal.class);
+    }
+
+    public boolean hasConfirmedWithNote(long ticketId, String note) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.payment_slip WHERE ticket_id = :t AND note = :n AND status = 'CONFIRMED')",
+            new MapSqlParameterSource().addValue("t", ticketId).addValue("n", note), Boolean.class));
+    }
+
+    /** Withdraws the deal's waiting slips carrying this note, decided by the actor like {@link #decide}. */
+    public int withdrawPendingWithNote(long ticketId, String note, long actorId) {
+        return jdbc.update("""
+            UPDATE sales.payment_slip SET status = 'WITHDRAWN', decided_by = :by, decided_at = now()
+             WHERE ticket_id = :t AND note = :n AND status = 'PENDING'
+            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("n", note).addValue("by", actorId));
+    }
+
     /** The newest on-screen receipt of the deal: under the ticket lock, the one this transaction just inserted. */
     public Long latestManualReceiptId(long ticketId) {
         return jdbc.queryForObject(

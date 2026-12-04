@@ -336,6 +336,18 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(notices(warehouseEmployeeId, "TAX_INVOICE_CONFIRMED")).hasSize(1);
         assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).hasSize(1);
         assertThat(notices(issuerId, "TAX_INVOICE_CONFIRMED")).isEmpty();
+
+        // A void withdraws the slip it made, so account is not left holding a proof for a cancelled invoice.
+        rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("พิมพ์ยอดผิด"), issuer);
+        String slipStatus = "SELECT status FROM sales.payment_slip WHERE ticket_id = :t";
+        assertThat(jdbc.queryForObject(slipStatus, Map.of("t", ticketId), String.class)).isEqualTo("WITHDRAWN");
+        // Account already holds another waiting slip for the remainder: a re-confirm sends no second one.
+        jdbc.update("UPDATE sales.payment_slip SET status = 'PENDING', note = 'other' WHERE ticket_id = :t", Map.of("t", ticketId));
+        rounds.attachTaxInvoice(rid, pdf, issuer);
+        rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip2.pdf", "application/pdf", new byte[] {1}), 1, issuer);
+        rounds.confirmInvoice(rid, confirm, issuer);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.payment_slip WHERE ticket_id = :t", Map.of("t", ticketId), Integer.class))
+            .isEqualTo(1);
     }
 
     @Test

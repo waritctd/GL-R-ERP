@@ -119,6 +119,20 @@ public class PaymentSlipService {
         return "จากใบกำกับภาษี " + invoiceNumber;
     }
 
+    public BigDecimal pendingTotal(long ticketId) {
+        return slips.pendingTotal(ticketId);
+    }
+
+    /** Voiding the invoice: a waiting slip made from it is withdrawn; one account already confirmed blocks the void. */
+    public void withdrawForVoidedInvoice(long ticketId, String invoiceNumber, UserPrincipal actor) {
+        String note = invoiceNote(invoiceNumber);
+        if (slips.hasConfirmedWithNote(ticketId, note)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "ฝ่ายบัญชียืนยันรับเงินจากสลิปของใบกำกับนี้แล้ว ยกเลิกใบกำกับไม่ได้ ให้ฝ่ายบัญชีปรับยอดแทน");
+        }
+        slips.withdrawPendingWithNote(ticketId, note, actor.id());
+    }
+
     /**
      * A tax invoice confirm marked paid: the round's proof file, copied, becomes a waiting slip. No role check, because
      * the issuer is a per person grant; the caller has required it, and has validated the deal, amount and date.

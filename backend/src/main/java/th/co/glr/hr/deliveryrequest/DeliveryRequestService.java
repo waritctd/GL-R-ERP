@@ -858,24 +858,38 @@ public class DeliveryRequestService {
                 rounds.setInvoiceCustomer(rid, derived, source);
             }
         }
-        boolean slipSent = "PAID".equals(paymentState) && sendProofToAccount(rid, s, number, request.invoiceDate(), total, actor);
-        String money = "ใบกำกับ " + number + " ฿" + baht(total) + (slipSent ? " · ส่งหลักฐานให้ฝ่ายบัญชีแล้ว" : "");
+        String slipText = "";
+        if ("PAID".equals(paymentState)) {
+            slipText = switch (sendProofToAccount(rid, s, number, request.invoiceDate(), total, actor)) {
+                case SENT -> " · ส่งหลักฐานให้ฝ่ายบัญชีแล้ว";
+                case ALREADY_WAITING -> " · ฝ่ายบัญชีมีสลิปรอยืนยันอยู่แล้ว";
+                case NONE -> "";
+            };
+        }
+        String money = "ใบกำกับ " + number + " ฿" + baht(total) + slipText;
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_CONFIRMED, null, null, money);
         notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED,
             displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · ออกใบกำกับ " + number + " แล้ว ส่งของได้", actor);
         return toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, voidCtx(s.id(), true));
     }
 
-    /** The round's newest payment proof of this forward becomes a waiting slip; false when there is none or nothing is owed. */
-    private boolean sendProofToAccount(long rid, TicketSummaryDto s, String number, java.time.LocalDate date, BigDecimal total,
-                                       UserPrincipal actor) {
+    private enum SlipOutcome { SENT, ALREADY_WAITING, NONE }
+
+    /** The round's newest payment proof of this forward becomes a waiting slip, unless nothing is owed past what account already holds. */
+    private SlipOutcome sendProofToAccount(long rid, TicketSummaryDto s, String number, java.time.LocalDate date, BigDecimal total,
+                                           UserPrincipal actor) {
         Long proof = rounds.paymentProofIdSinceForward(rid).orElse(null);
-        BigDecimal amount = total.min(tickets.payableAmount(s.id()).subtract(tickets.sumPaid(s.id())));
-        if (proof == null || amount.signum() <= 0) {
-            return false;
+        if (proof == null) {
+            return SlipOutcome.NONE;
+        }
+        BigDecimal owed = tickets.payableAmount(s.id()).subtract(tickets.sumPaid(s.id()));
+        BigDecimal pending = paymentSlips.pendingTotal(s.id());
+        BigDecimal amount = total.min(owed.subtract(pending));
+        if (amount.signum() <= 0) {
+            return pending.signum() > 0 && owed.signum() > 0 ? SlipOutcome.ALREADY_WAITING : SlipOutcome.NONE;
         }
         paymentSlips.submitFromInvoice(s.id(), proof, amount, date, PaymentSlipService.invoiceNote(number), actor);
-        return true;
+        return SlipOutcome.SENT;
     }
 
     /**
@@ -900,6 +914,7 @@ public class DeliveryRequestService {
         if (blocked != null) {
             throw new ApiException(HttpStatus.CONFLICT, blocked);
         }
+        paymentSlips.withdrawForVoidedInvoice(s.id(), round.invoiceNumber(), actor);
         Long receiptId = round.receiptId();
         String expectedDeltas = rounds.expectedDeltasJson(rid);
         if (!rounds.clearInvoice(rid)) {
@@ -1357,7 +1372,8 @@ public class DeliveryRequestService {
         InvoiceDto invoice = r.invoiceNumber() == null ? null : new InvoiceDto(r.invoiceNumber(), r.invoiceDate(),
             warehouse ? null : r.invoiceTotal(), warehouse ? null : r.recordedAmount(), warehouse ? null : r.receiptId(),
             r.invoiceAttachmentId(), r.invoicedByName(), r.invoicedAt(), warehouse ? null : r.paymentState(),
-            !warehouse && rounds.invoiceSlipSent(r.id(), PaymentSlipService.invoiceNote(r.invoiceNumber())));
+            !warehouse && DeliveryRequestDtos.INVOICED.equals(r.status()) && "PAID".equals(r.paymentState())
+                && rounds.invoiceSlipSent(r.id(), PaymentSlipService.invoiceNote(r.invoiceNumber())));
         boolean canIssue = issuerFlag && DeliveryRequestDtos.FORWARDED.equals(r.status());
         boolean invoiced = DeliveryRequestDtos.INVOICED.equals(r.status());
         String voidBlock = invoiced ? vctx.blocked(r) : null;

@@ -392,7 +392,7 @@ public class DeliveryRequestRepository {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
             SELECT EXISTS (SELECT 1 FROM sales.payment_slip s
                              JOIN sales.delivery_request r ON r.ticket_id = s.ticket_id
-                            WHERE r.delivery_request_id = :id AND s.note = :note)
+                            WHERE r.delivery_request_id = :id AND s.note = :note AND s.status IN ('PENDING','CONFIRMED'))
             """, Map.of("id", rid, "note", note), Boolean.class));
     }
 

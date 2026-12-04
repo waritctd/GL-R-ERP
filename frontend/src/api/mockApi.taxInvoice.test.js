@@ -117,6 +117,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
     expect(voided.status).toBe('FORWARDED');
     expect(voided.invoice).toBeNull();
     expect(voided.files.some((f) => f.kind === 'PAYMENT_PROOF')).toBe(false);
+    expect((await api.paymentSlips.list({ ticketId: 18 })).slips).toMatchObject([{ status: 'WITHDRAWN' }]);
     // An upload begun before the void is refused.
     await expect(api.deliveryRequests.attachPaymentProof(round.id, pdf('late.pdf'), round.invoiceIssuance)).rejects.toThrow('มีการยกเลิกใบกำกับ');
     expect(voided.invoiceIssuance).toBe(round.invoiceIssuance + 1);
