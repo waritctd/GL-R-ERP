@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /** Writes hr.holiday (V115) on behalf of BotHolidayFetchService (bank reconcile) and HolidayAdminService
  * (manual HR/CEO CRUD). DbHolidayCalendar stays read-only on purpose — this class is the one place that ever
@@ -107,7 +108,11 @@ public class HolidayRepository {
 
     /** Upserts holidays as source = 'BANK' rows and deletes any existing source = 'BANK' row for year that holidays
      * no longer contains. Deliberately refuses to reconcile when holidays is empty, rather than trusting the
-     * caller to have already checked. */
+     * caller to have already checked.
+     *
+     * <p>Transactional here, not on BotHolidayFetchService: its call into processResponse is a self-invocation, which
+     * no proxy sees. A half-done first load would never be split, because the retry finds 7 December present. */
+    @Transactional
     public void reconcileBankHolidaysForYear(int year, List<BankHoliday> holidays) {
         if (holidays == null || holidays.isEmpty()) {
             return;
@@ -149,8 +154,13 @@ public class HolidayRepository {
     }
 
     private void splitDecember2026Holiday() {
-        jdbc.update("UPDATE hr.holiday SET applies_to = 'FIVE_DAY' WHERE holiday_date = :date",
+        // A 7 December that HR entered by hand stays theirs, for everyone, with no Saturday added.
+        int claimed = jdbc.update(
+            "UPDATE hr.holiday SET applies_to = 'FIVE_DAY' WHERE holiday_date = :date AND source = 'BANK'",
             new MapSqlParameterSource("date", SUBSTITUTE_HOLIDAY_2026));
+        if (claimed == 0) {
+            return;
+        }
         jdbc.update("""
             INSERT INTO hr.holiday (holiday_date, name_th, source, applies_to)
             VALUES (:date, 'วันพ่อแห่งชาติ (พนักงานทำงานจันทร์-เสาร์)', 'COMPANY', 'SIX_DAY')

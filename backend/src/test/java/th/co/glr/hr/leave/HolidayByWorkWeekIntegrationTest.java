@@ -20,6 +20,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import th.co.glr.hr.attachment.FileStorageService;
 import th.co.glr.hr.attendance.schedule.CompanyWideWorkScheduleResolver;
@@ -211,6 +212,39 @@ class HolidayByWorkWeekIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
+    void failedSplitRollsBackTheWholeLoadSoARetryCompletesIt() {
+        jdbc.update("DELETE FROM hr.holiday", Map.of());
+        jdbc.getJdbcOperations().execute("ALTER TABLE hr.holiday ADD CONSTRAINT no_six CHECK (applies_to <> 'SIX_DAY')");
+
+        assertThatThrownBy(() -> reconcile(2026, MON)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(holidayCount()).isZero();
+
+        jdbc.getJdbcOperations().execute("ALTER TABLE hr.holiday DROP CONSTRAINT no_six");
+        reconcile(2026, MON);
+
+        assertThat(appliesTo(MON)).isEqualTo("FIVE_DAY");
+        assertThat(appliesTo(SAT)).isEqualTo("SIX_DAY");
+    }
+
+    @Test
+    void firstBankLoadLeavesAHandEnteredDecember7Alone() {
+        jdbc.update("DELETE FROM hr.holiday", Map.of());
+        insertHoliday(MON, "วันหยุดบริษัท", "ALL");
+        // HR's row lands after the existence check and before the upsert.
+        HolidayRepository racing = new HolidayRepository(jdbc) {
+            @Override
+            public boolean existsForDate(LocalDate date) {
+                return false;
+            }
+        };
+
+        racing.reconcileBankHolidaysForYear(2026, List.of(new HolidayRepository.BankHoliday(MON, "วันหยุด")));
+
+        assertThat(appliesTo(MON)).isEqualTo("ALL");
+        assertThat(holidayCount()).isEqualTo(1);
+    }
+
+    @Test
     void bankRefreshDoesNotBringBackARemovedSaturday() {
         jdbc.update("UPDATE hr.holiday SET source = 'BANK' WHERE holiday_date = :d", Map.of("d", MON));
         jdbc.update("DELETE FROM hr.holiday WHERE holiday_date = :d", Map.of("d", SAT));
@@ -259,7 +293,7 @@ class HolidayByWorkWeekIntegrationTest extends AbstractPostgresIntegrationTest {
     // --- helpers ------------------------------------------------------------
 
     private void reconcile(int year, LocalDate... dates) {
-        new HolidayRepository(jdbc).reconcileBankHolidaysForYear(year, java.util.Arrays.stream(dates)
+        transactional(new HolidayRepository(jdbc)).reconcileBankHolidaysForYear(year, java.util.Arrays.stream(dates)
             .map(date -> new HolidayRepository.BankHoliday(date, "วันหยุด")).toList());
     }
 
