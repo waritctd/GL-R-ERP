@@ -21,7 +21,7 @@ public class FinanceDealRepository {
     /** Header of the quotation the deal's amount payable comes from. */
     public record QuotationHeader(long id, String number, String status, BigDecimal totalAmount, String currency,
                                   java.time.Instant issuedAt, java.time.Instant acceptedAt, String origin,
-                                  Long pricingRequestId) {}
+                                  Long pricingRequestId, Long partyCustomerId, String partyCustomerName) {}
 
     /** The customer quotation that defines what the customer owes: ACCEPTED first, else ISSUED/SENT, in exactly the
      * order TicketRepository#payableAmountSelect picks its total, so the document shown here is the one the
@@ -29,8 +29,11 @@ public class FinanceDealRepository {
     public Optional<QuotationHeader> findPayableQuotation(long ticketId) {
         return jdbc.query("""
             SELECT q.quotation_id, q.number, q.doc_status, q.total_amount, q.currency,
-                   q.issued_at, q.accepted_at, q.origin, q.pricing_request_id
+                   q.issued_at, q.accepted_at, q.origin, q.pricing_request_id,
+                   c.customer_id AS party_customer_id, c.name AS party_customer_name
               FROM sales.quotation q
+              LEFT JOIN sales.deal_party dp ON dp.party_id = q.party_id
+              LEFT JOIN customers.customer c ON c.customer_id = dp.customer_id
              WHERE q.ticket_id = :id AND (ANSWERED OR q.doc_status IN ('ISSUED', 'SENT'))
              ORDER BY CASE q.doc_status WHEN 'ACCEPTED' THEN 0 WHEN 'APPROVED' THEN 1 ELSE 2 END,
                       CASE q.recipient_type WHEN 'BUYER' THEN 0 WHEN 'OWNER' THEN 1 ELSE 2 END,
@@ -42,7 +45,13 @@ public class FinanceDealRepository {
                 rs.getBigDecimal("total_amount"), rs.getString("currency"),
                 rs.getTimestamp("issued_at") == null ? null : rs.getTimestamp("issued_at").toInstant(),
                 rs.getTimestamp("accepted_at") == null ? null : rs.getTimestamp("accepted_at").toInstant(),
-                rs.getString("origin"), (Long) rs.getObject("pricing_request_id"))).stream().findFirst();
+                rs.getString("origin"), (Long) rs.getObject("pricing_request_id"),
+                (Long) rs.getObject("party_customer_id"), rs.getString("party_customer_name"))).stream().findFirst();
+    }
+
+    public Optional<String> findQuotationNumber(long quotationId) {
+        return jdbc.queryForList("SELECT number FROM sales.quotation WHERE quotation_id = :id",
+            Map.of("id", quotationId), String.class).stream().findFirst();
     }
 
     /** Customer-facing selling lines of a quotation (pre-VAT line total). No pricing/cost columns. */

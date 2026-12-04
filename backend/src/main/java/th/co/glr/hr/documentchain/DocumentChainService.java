@@ -87,12 +87,14 @@ public class DocumentChainService {
         boolean confirmable = TicketStatus.DRAFT.equals(s.status()) && DealLifecycle.ACTIVE.equals(s.lifecycle())
             && !promoted;
         DealPartyService.BidUndo bidUndo = dealParties.bidUndoState(s, actor);
+        DealPartyService.WinnerUndo winnerUndo = dealParties.winnerUndoState(s, actor);
         DocumentChainDto.Order order = new DocumentChainDto.Order(confirmed, confirmable,
             confirmedRow == null ? null : confirmedRow.id(), confirmedRow == null ? null : confirmedRow.number(),
             confirmedAt, promoted && quotations.isOrderConfirmationUndoable(s),
             promoted ? tickets.findPromotionEvent(ticketId).map(TicketRepository.PromotionEvent::eventId).orElse(null) : null,
             bidUndo != null && bidUndo.refusal() == null, bidUndo == null ? null : bidUndo.refusal(),
-            bidUndo == null ? null : bidUndo.outcomeId(), bidUndo == null ? List.of() : bidUndo.childCodes());
+            bidUndo == null ? null : bidUndo.outcomeId(), bidUndo == null ? List.of() : bidUndo.childCodes(),
+            winnerUndo != null && winnerUndo.refusal() == null, winnerUndo == null ? null : winnerUndo.refusal());
 
         // ── deposit notice: the deal page's pick — the DRAFT, else the latest ISSUED ──
         DepositNoticeDto draftNotice = notices.stream().filter(d -> "DRAFT".equals(d.status())).findFirst().orElse(null);

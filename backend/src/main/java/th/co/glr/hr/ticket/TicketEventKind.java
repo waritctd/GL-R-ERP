@@ -160,6 +160,8 @@ public final class TicketEventKind {
     public static final String BID_OUTCOME_RECORDED = "BID_OUTCOME_RECORDED";
     /** "ยกเลิกผลประมูล": the latest bid result was taken back (DealPartyService#undoBidOutcome). On the primary deal. */
     public static final String BID_OUTCOME_UNDONE = "BID_OUTCOME_UNDONE";
+    /** "ยกเลิกผลของรายนี้": one split winner taken back (DealPartyService#undoSplitWinner). On the main deal. */
+    public static final String BID_WINNER_UNDONE = "BID_WINNER_UNDONE";
     /** On a child deal forked for a second winner: cites the parent it was split from. */
     public static final String DEAL_SPLIT_FROM_PARENT = "DEAL_SPLIT_FROM_PARENT";
     /** On a container deal emptied by the V205 reconcile: cites the deal its quotation moved to. */
@@ -184,7 +186,7 @@ public final class TicketEventKind {
     public static final String TAX_INVOICE_CONFIRMED = "TAX_INVOICE_CONFIRMED";
     /** A confirmed round tax invoice was cancelled (before any delivery) and its receipt removed. */
     public static final String TAX_INVOICE_VOIDED = "TAX_INVOICE_VOIDED";
-    /** The issuer replaced an unconfirmed invoice file that someone else had attached. */
+    /** An unconfirmed invoice file someone else had attached was replaced, or the file of a confirmed invoice was swapped. */
     public static final String TAX_INVOICE_FILE_REPLACED = "TAX_INVOICE_FILE_REPLACED";
 
     private TicketEventKind() {}

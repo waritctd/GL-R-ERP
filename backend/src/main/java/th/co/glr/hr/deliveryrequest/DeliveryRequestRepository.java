@@ -33,7 +33,10 @@ public class DeliveryRequestRepository {
                       Instant sentAt, String forwardedByName, Instant forwardedAt, List<String> untickedDocs,
                       Long requestedById, String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal invoiceTotal,
                       BigDecimal recordedAmount, Long receiptId, Long invoiceAttachmentId, String invoicedByName,
-                      Instant invoicedAt, java.time.LocalDate requestedDate, boolean customerPickup, String paymentState) {}
+                      Instant invoicedAt, java.time.LocalDate requestedDate, boolean customerPickup, String paymentState,
+                      Long invoiceCustomerId, String invoiceCustomerSource,
+                      String invoiceCustomerName, String invoiceCustomerTaxId, String invoiceCustomerBranch,
+                      String invoiceCustomerAddress) {}
 
     /** One ticket_item's coverage facts for a new round (see {@link #coverage}). */
     public record Coverage(long itemId, String description, String unit, BigDecimal qty, BigDecimal remaining) {}
@@ -43,7 +46,9 @@ public class DeliveryRequestRepository {
                r.note, r.return_reason_codes, r.return_reason_text, %s AS requested_by_name, r.sent_at,
                %s AS forwarded_by_name, r.forwarded_at, r.unticked_docs, r.requested_by,
                r.invoice_number, r.invoice_date, r.invoice_total, r.recorded_amount, r.receipt_id,
-               r.invoice_attachment_id, %s AS invoiced_by_name, r.invoiced_at, r.requested_date, r.customer_pickup, r.payment_state
+               r.invoice_attachment_id, %s AS invoiced_by_name, r.invoiced_at, r.requested_date, r.customer_pickup, r.payment_state,
+               r.invoice_customer_id, r.invoice_customer_source, r.invoice_customer_name, r.invoice_customer_tax_id,
+               r.invoice_customer_branch, r.invoice_customer_address
           FROM sales.delivery_request r
           LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
           LEFT JOIN hr.employee rb ON rb.employee_id = r.requested_by
@@ -126,6 +131,33 @@ public class DeliveryRequestRepository {
                 .addValue("unticked", untickedDocs == null ? null : String.join(",", untickedDocs)));
     }
 
+    /** The tax invoice customer of a round (spec 0014); both null clears the pick. */
+    public void setInvoiceCustomer(long id, Long customerId, String source) {
+        jdbc.update("UPDATE sales.delivery_request SET invoice_customer_id = :c, invoice_customer_source = :s"
+            + " WHERE delivery_request_id = :id",
+            new MapSqlParameterSource().addValue("id", id).addValue("c", customerId).addValue("s", source));
+    }
+
+    /** The picked customer of the newest OTHER round of this order that has one. */
+    public Optional<Long> previousInvoiceCustomer(long ticketId, long rid) {
+        return jdbc.queryForList("""
+            SELECT invoice_customer_id FROM sales.delivery_request
+             WHERE ticket_id = :t AND delivery_request_id <> :id AND invoice_customer_id IS NOT NULL
+             ORDER BY round_no DESC, delivery_request_id DESC LIMIT 1
+            """, Map.of("t", ticketId, "id", rid), Long.class).stream().findFirst();
+    }
+
+    /** The newest ISSUED deposit notice naming this quotation: one row when there is one, holding its เรียน customer id,
+     * which is null when it is addressed to the quotation's own customer. */
+    public List<Optional<Long>> issuedNoticeAddressee(long ticketId, String quotationNumber) {
+        return jdbc.query("""
+            SELECT addressee_customer_id FROM sales.deposit_notice
+             WHERE ticket_id = :t AND reference = :n AND status = 'ISSUED'
+             ORDER BY updated_at DESC, deposit_notice_id DESC LIMIT 1
+            """, Map.of("t", ticketId, "n", quotationNumber),
+            (rs, n) -> Optional.ofNullable(rs.getObject(1, Long.class)));
+    }
+
     public void setRequestedDate(long id, java.time.LocalDate date) {
         jdbc.update("UPDATE sales.delivery_request SET requested_date = :d WHERE delivery_request_id = :id",
             new MapSqlParameterSource().addValue("id", id).addValue("d", date));
@@ -168,6 +200,25 @@ public class DeliveryRequestRepository {
                 .addValue("codes", codes.isEmpty() ? null : String.join(",", codes)).addValue("text", text)) == 1;
     }
 
+    /** The buyer copy of an invoiced round: later customer edits never change it. */
+    public void freezeInvoiceCustomer(long id, String name, String taxId, String branch, String address) {
+        jdbc.update("""
+            UPDATE sales.delivery_request SET invoice_customer_name = :name, invoice_customer_tax_id = :tax,
+                   invoice_customer_branch = :branch, invoice_customer_address = :address
+             WHERE delivery_request_id = :id AND status = 'INVOICED'
+            """, new MapSqlParameterSource().addValue("id", id).addValue("name", name).addValue("tax", taxId)
+                .addValue("branch", branch).addValue("address", address));
+    }
+
+    /** The issuer's send back: FORWARDED to RETURNED. The pick and the files stay. */
+    public boolean returnForwarded(long id, long by, String reason) {
+        return jdbc.update("""
+            UPDATE sales.delivery_request SET status = 'RETURNED', returned_by = :by, returned_at = now(),
+                   return_reason_codes = NULL, return_reason_text = :text
+             WHERE delivery_request_id = :id AND status = 'FORWARDED'
+            """, new MapSqlParameterSource().addValue("id", id).addValue("by", by).addValue("text", reason)) == 1;
+    }
+
     /** FORWARDED to INVOICED, once: false when the round was no longer FORWARDED. */
     public boolean markInvoiced(long id, long by, String number, java.time.LocalDate date, BigDecimal total,
                                 BigDecimal recorded, Long receiptId, Long attachmentId, String expectedDeltasJson,
@@ -196,7 +247,9 @@ public class DeliveryRequestRepository {
         return jdbc.update("""
             UPDATE sales.delivery_request SET status = 'FORWARDED', invoice_number = NULL, invoice_date = NULL,
                    invoice_total = NULL, recorded_amount = NULL, receipt_id = NULL, invoice_attachment_id = NULL,
-                   expected_deltas = NULL, invoiced_by = NULL, invoiced_at = NULL, payment_state = NULL
+                   expected_deltas = NULL, invoiced_by = NULL, invoiced_at = NULL, payment_state = NULL,
+                   invoice_customer_name = NULL, invoice_customer_tax_id = NULL, invoice_customer_branch = NULL,
+                   invoice_customer_address = NULL
              WHERE delivery_request_id = :id AND status = 'INVOICED'
             """, Map.of("id", id)) == 1;
     }
@@ -309,6 +362,25 @@ public class DeliveryRequestRepository {
             SELECT attachment_id FROM sales.attachment WHERE delivery_request_id = :id AND attach_type = 'INVOICE'
              ORDER BY attachment_id DESC LIMIT 1
             """, Map.of("id", rid), (rs, n) -> rs.getLong(1)).stream().findFirst();
+    }
+
+    /** As {@link #invoiceFileId}, but only a file attached since the round was last forwarded (spec 0014 review): after a
+     * send back and a new forward, the file of the voided invoice no longer counts. */
+    public Optional<Long> invoiceFileIdSinceForward(long rid) {
+        return jdbc.query("""
+            SELECT a.attachment_id FROM sales.attachment a
+              JOIN sales.delivery_request r ON r.delivery_request_id = a.delivery_request_id
+             WHERE a.delivery_request_id = :id AND a.attach_type = 'INVOICE'
+               AND (r.forwarded_at IS NULL OR a.uploaded_at >= r.forwarded_at)
+             ORDER BY a.attachment_id DESC LIMIT 1
+            """, Map.of("id", rid), (rs, n) -> rs.getLong(1)).stream().findFirst();
+    }
+
+    /** Points an INVOICED round at its new invoice file and drops the other INVOICE rows (their bytes are kept). */
+    public void useInvoiceFile(long rid, long attachmentId) {
+        var p = Map.of("id", rid, "att", attachmentId);
+        jdbc.update("UPDATE sales.delivery_request SET invoice_attachment_id = :att WHERE delivery_request_id = :id", p);
+        jdbc.update("DELETE FROM sales.attachment WHERE delivery_request_id = :id AND attach_type = 'INVOICE' AND attachment_id <> :att", p);
     }
 
     /** Drops the round's earlier INVOICE file(s) (a re-upload replaces an unconfirmed one); returns their paths. */
@@ -598,6 +670,9 @@ public class DeliveryRequestRepository {
             rs.getBigDecimal("recorded_amount"), receiptId, invoiceAttachmentId, rs.getString("invoiced_by_name"),
             invoicedAt == null ? null : invoicedAt.toInstant(),
             rs.getObject("requested_date", java.time.LocalDate.class), rs.getBoolean("customer_pickup"),
-            rs.getString("payment_state"));
+            rs.getString("payment_state"),
+            rs.getObject("invoice_customer_id", Long.class), rs.getString("invoice_customer_source"),
+            rs.getString("invoice_customer_name"), rs.getString("invoice_customer_tax_id"),
+            rs.getString("invoice_customer_branch"), rs.getString("invoice_customer_address"));
     }
 }

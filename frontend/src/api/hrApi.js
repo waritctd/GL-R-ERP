@@ -497,6 +497,9 @@ export const api = {
     //   POST   undoBidOutcome     { reason?, outcomeId? } → { ticket }
     undoBidOutcome: (ticketId, payload = {}) =>
       apiRequest(API_ROUTES.tickets.undoBidOutcome(ticketId), { method: 'POST', body: payload }),
+    //   POST   undoSplitWinner    { reason? } on the split CHILD deal → { ticket } (the main deal)
+    undoSplitWinner: (childId, payload = {}) =>
+      apiRequest(API_ROUTES.tickets.undoSplitWinner(childId), { method: 'POST', body: payload }),
     orders: (ticketId) => apiRequest(API_ROUTES.tickets.orders(ticketId)),
     createAddOnOrder: (ticketId) => apiRequest(API_ROUTES.tickets.addOnOrders(ticketId), { method: 'POST' }),
     openForProject: (projectName) => apiRequest(API_ROUTES.tickets.openForProject(projectName)),
@@ -1037,7 +1040,7 @@ export const api = {
     forward: (rid) => apiRequest(API_ROUTES.deliveryRequests.forward(rid), { method: 'POST' }),
     sendBack: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBack(rid), { method: 'POST', body }),
     // The invoice issuer (a per-person grant), from FORWARDED. attachTaxInvoice -> { attachmentId, read: { invoiceNumber,
-    // invoiceDate, total }, readOk } (nothing recorded yet); confirmInvoice body { invoiceNumber, invoiceDate, total, paymentState? (PAID | AFTER_DELIVERY | BILLING, record only) } -> { round }.
+    // invoiceDate, total }, readOk, buyerMismatch ({ pdfName, pdfTaxId, roundName, roundTaxId } or null) } (nothing recorded yet); confirmInvoice body { invoiceNumber, invoiceDate, total, paymentState? (PAID | AFTER_DELIVERY | BILLING, record only) } -> { round }.
     attachTaxInvoice: async (rid, file) => {
       const formData = new FormData();
       formData.append('file', file);
@@ -1048,8 +1051,21 @@ export const api = {
       return res.json();
     },
     confirmInvoice: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.confirmInvoice(rid), { method: 'POST', body }),
+    // Swaps only the PDF of a confirmed invoice (issuer grant or account); `replaces` = the file on screen -> { round, buyerMismatch }.
+    replaceInvoiceFile: async (rid, file, replaces) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('replaces', String(replaces));
+      const res = await apiFetch(API_ROUTES.deliveryRequests.replaceInvoiceFile(rid), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'เปลี่ยนไฟล์ไม่สำเร็จ'); }
+      return res.json();
+    },
     // Cancels a confirmed invoice before any delivery (issuer grant or account); body { reason }; the round goes back to FORWARDED.
     voidInvoice: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.voidInvoice(rid), { method: 'POST', body }),
+    // The invoice issuer returns a FORWARDED round to sales; body { reason }.
+    sendBackForwarded: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBackForwarded(rid), { method: 'POST', body }),
     recordDelivery: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.recordDelivery(rid), { method: 'POST', body }),
     setPickup: (rid, customerPickup) => apiRequest(API_ROUTES.deliveryRequests.pickup(rid), { method: 'PATCH', body: { customerPickup } }),
   },

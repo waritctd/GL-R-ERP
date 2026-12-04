@@ -17,12 +17,13 @@ import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
 import { DeliveryRequestSheet } from './DeliveryRequestSheet.jsx';
 import { ForwardSheet } from './ForwardSheet.jsx';
+import { RoundInvoiceReplace } from './ReplaceInvoiceFile.jsx';
 import { RecordDeliverySheet } from './RecordDeliverySheet.jsx';
 import { SendBackSheet } from './SendBackSheet.jsx';
 import { TaxInvoiceStep } from './TaxInvoiceStep.jsx';
 import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
 import { canRequestDelivery, deliveryRoundsQueryOptions, isDelivered, openRoundsOf, requestActionLabel } from './deliveryRoundsQuery.js';
-import { fileCaption, MAX_UPLOAD_BYTES, paymentStateLabel, useFileOpener, returnReasonText, ROUND_STEPS, roundQtyText, stepState, thaiDateTime } from './deliveryRound.js';
+import { fileCaption, MAX_UPLOAD_BYTES, paymentStateLabel, useFileOpener, returnReasonText, returnedByLabel, ROUND_STEPS, roundQtyText, stepState, thaiDateTime } from './deliveryRound.js';
 import { PhoneFileIcon } from '../../../components/common/phone.jsx';
 import { formatThaiDate, formatMoney } from '../../../utils/format.js';
 
@@ -62,7 +63,7 @@ function stepCaption(round, index, warehouse, phone) {
   const who = (name) => (phone ? null : name);
   if (index === 0) {
     if (state === 'done') return [who(round.requestedByName), thaiDateTime(round.sentAt)].filter(Boolean).join(' · ');
-    return round.status === 'RETURNED' ? 'คลังส่งกลับให้แก้ไขเอกสาร' : ROUND_STEPS[0].hint;
+    return round.status === 'RETURNED' ? `${returnedByLabel(round)}ให้แก้ไขเอกสาร` : ROUND_STEPS[0].hint;
   }
   if (index === 1 && state === 'now') return warehouse && round.viewer?.canReview ? 'รอคุณตรวจ' : 'รอคลังตรวจเอกสาร';
   if (index === 2 && state === 'now') return round.viewer?.canIssue ? 'รอคุณแนบใบกำกับที่ออกแล้ว' : 'รอผู้ออกใบกำกับภาษี';
@@ -228,7 +229,7 @@ function TripPlan({ trip }) {
 }
 
 // `issuing` (IV2): the host shows the round's summary card, so no heading, steps or buyer line here.
-function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid = null, onRecord = null, issuing = false, onBill = null }) {
+function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid = null, onRecord = null, issuing = false, onBill = null, ticketId }) {
   const qty = roundQtyText(round);
   const isPhone = useIsMobile();
   const [filesOpen, setFilesOpen] = useState(false);
@@ -322,7 +323,7 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
       ) : null}
       {round.status === 'RETURNED' && returnReasonText(round) ? (
         <div role="status" className="flex flex-col gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="returned-reason">
-          <p className="m-0"><b>คลังส่งกลับ:</b> {returnReasonText(round)}</p>
+          <p className="m-0"><b>{returnedByLabel(round)}:</b> {returnReasonText(round)}</p>
         </div>
       ) : null}
       {round.status !== 'DRAFT' && round.note ? (
@@ -348,6 +349,7 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
           บันทึกการส่งยังไม่ได้: {round.viewer.recordBlockedReason}
         </p>
       ) : null}
+      <RoundInvoiceReplace round={round} ticketId={ticketId} />
       {round.status === 'INVOICED' && round.viewer?.canVoid && onVoid ? (
         <Button type="button" variant="text" className="min-h-12 w-full text-danger" data-testid="void-invoice-button" onClick={() => onVoid(round)}>
           ยกเลิกใบกำกับนี้
@@ -360,7 +362,7 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
   );
 }
 
-function PastRound({ round, proof, onBill = null }) {
+function PastRound({ round, proof, onBill = null, ticketId }) {
   const isPhone = useIsMobile();
   const collected = round.customerPickup && round.collected;
   // M10: a delivered round says when; a pickup already does below.
@@ -382,6 +384,7 @@ function PastRound({ round, proof, onBill = null }) {
       </summary>
       <div className="px-4 pb-3">
         <RoundFiles round={round} proof={proof} />
+        <RoundInvoiceReplace round={round} ticketId={ticketId} />
         {onBill && round.status === 'INVOICED' ? (
           <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`round-invoice-${round.roundNo}`} onClick={() => onBill(round)}>
             ใบแจ้งหนี้ เฉพาะรอบส่งที่ {round.roundNo}
@@ -417,7 +420,7 @@ function PastRound({ round, proof, onBill = null }) {
  * order with no rounds, or when the rounds cannot be read.
  * Whoever holds the issuer grant gets the TaxInvoiceStep on a FORWARDED round (`round.viewer.canIssue`, the server's call).
  */
-export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, phoneIncoming = null, multiOrder = false, pinInvoiceToShell = false, canBillRound = false, canAddProof = false }) {
+export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, phoneIncoming = null, multiOrder = false, pinInvoiceToShell = false, canBillRound = false, canAddProof = false }) {
   const isPhone = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const [localOpen, setLocalOpen] = useState(false);
@@ -603,6 +606,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
       {openRounds.map((round) => (
         <div key={round.id} className="flex flex-col gap-4">
           <OpenRound
+            ticketId={ticketId}
             round={round}
             orderLabel={orderLabel}
             warehouse={isWarehouse ? { ticketId, userId: warehouseUserId } : null}
@@ -610,7 +614,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
             onBill={canBillRound ? setBilling : null}
           />
           {round.viewer?.canIssue ? (
-            <TaxInvoiceStep round={round} ticketId={ticketId} invoiceable={roundsQuery.data.invoiceable ?? null} primary={round.id === primaryId} pinActions={pinInvoiceActions} pinToShell={hostShowsSummary || (pinInvoiceToShell && round.id === primaryId)} heading={!issueOnly(round)} />
+            <TaxInvoiceStep round={round} ticketId={ticketId} showToast={showToast} dealName={roundsQuery.data.order?.customerName ?? null} invoiceable={roundsQuery.data.invoiceable ?? null} primary={round.id === primaryId} pinActions={pinInvoiceActions} pinToShell={hostShowsSummary || (pinInvoiceToShell && round.id === primaryId)} heading={!issueOnly(round)} />
           ) : null}
           {isWarehouse && round.viewer?.canReview && round.id !== primaryId ? (
             <div className="flex flex-col gap-1" data-testid={`review-actions-${round.roundNo}`}>
@@ -627,6 +631,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
       ))}
       {invoicedRounds.map((round) => (
         <OpenRound
+            ticketId={ticketId}
           key={round.id}
           round={round}
           proof={proof}
@@ -656,7 +661,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
         </p>
       ) : null}
 
-      {pastRounds.map((round) => <PastRound key={round.id} round={round} proof={proof} onBill={canBillRound ? setBilling : null} />)}
+      {pastRounds.map((round) => <PastRound key={round.id} ticketId={ticketId} round={round} proof={proof} onBill={canBillRound ? setBilling : null} />)}
       {invoicedRounds.length > 0 ? phoneIncoming : null}
 
       {isWarehouse && actionable.find((r) => r.id === primaryId)?.viewer?.canReview ? (
@@ -759,6 +764,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
       {sheetOpen ? (
         <DeliveryRequestSheet
           ticketId={ticketId}
+          user={user}
           order={order}
           approvedQuotations={approvedQuotations}
           summary={ticketQuery.data?.summary}

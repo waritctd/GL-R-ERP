@@ -124,5 +124,7 @@ public final class DealPartyDtos {
 
     public record UndoBidOutcomeRequest(@jakarta.validation.constraints.Size(max = 500) String reason, Long outcomeId) {}
 
+    public record UndoSplitWinnerRequest(@jakarta.validation.constraints.Size(max = 500) String reason) {}
+
     public record UndoBidOutcomeResponse(th.co.glr.hr.ticket.TicketSummaryDto ticket) {}
 }
