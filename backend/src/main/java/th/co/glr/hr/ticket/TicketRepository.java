@@ -2284,6 +2284,42 @@ public class TicketRepository {
         return value == null ? BigDecimal.ZERO : value;
     }
 
+    /** What the documents say, before any credit note (spec 0010): the cap for tax invoices of later rounds. */
+    public BigDecimal payableBeforeCredits(long ticketId) {
+        BigDecimal value = jdbc.queryForObject(payableAmountSelect(":ticketId", true, false),
+            Map.of("ticketId", ticketId), BigDecimal.class);
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    /** True when the quotation the payable follows (same pick order as payableAmountSelect) carries no VAT. */
+    public boolean payableIsVatFree(long ticketId) {
+        return jdbc.queryForList("""
+            SELECT q.document_language FROM sales.quotation q
+             WHERE q.ticket_id = :ticketId AND (ANSWERED OR q.doc_status IN ('ISSUED','SENT'))
+             ORDER BY CASE WHEN ANSWERED THEN 0 ELSE 1 END,
+                      CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,
+                      CASE q.recipient_type WHEN 'BUYER' THEN 0 WHEN 'OWNER' THEN 1 ELSE 2 END,
+                      CASE WHEN ANSWERED THEN q.accepted_at END DESC NULLS LAST,
+                      q.issued_at DESC, q.quotation_id DESC
+             LIMIT 1
+            """.replace("ANSWERED", ANSWERED_QUOTATION_SQL),
+            Map.of("ticketId", ticketId), String.class).contains("EN");
+    }
+
+    /** Money paid back against credit notes: it was invoiced and received, so a later invoice does not book it again. */
+    public BigDecimal creditRefundTotal(long ticketId) {
+        return jdbc.queryForObject("""
+            SELECT COALESCE(SUM(amount), 0) FROM sales.payment_receipt
+             WHERE ticket_id = :t AND credit_note_id IS NOT NULL
+            """, Map.of("t", ticketId), BigDecimal.class);
+    }
+
+    /** Spec 0010: Σ of the deal's ISSUED credit notes, as a scalar SQL expression. */
+    private static String creditNotesTotal(String ticketIdRef) {
+        return "COALESCE((SELECT SUM(cn.total_amount) FROM sales.credit_note cn WHERE cn.ticket_id = " + ticketIdRef
+            + " AND cn.status = 'ISSUED'), 0)";
+    }
+
     public BigDecimal payableAmount(long ticketId) {
         BigDecimal value = jdbc.queryForObject(payableAmountSelect(":ticketId"),
             Map.of("ticketId", ticketId), BigDecimal.class);
@@ -2344,6 +2380,10 @@ public class TicketRepository {
     /** Every branch is made VAT-inclusive the same way the quotation DTOs compute their grand total: total_amount
      * is the persisted SUBTOTAL for every origin, VAT = round2, rate 0 for an EN document. */
     private static String payableAmountSelect(String ticketIdRef, boolean inclVat) {
+        return payableAmountSelect(ticketIdRef, inclVat, inclVat);
+    }
+
+    private static String payableAmountSelect(String ticketIdRef, boolean inclVat, boolean netOfCredits) {
         String quotationAmount = inclVat
             ? "q.total_amount + ROUND(q.total_amount * CASE WHEN q.document_language = 'EN' THEN 0 ELSE " + THAI_VAT_RATE + " END, 2)"
             : "q.total_amount";
@@ -2351,8 +2391,9 @@ public class TicketRepository {
         String itemsAmount = inclVat
             ? "(SELECT " + itemsSum + " + ROUND(" + itemsSum + " * " + THAI_VAT_RATE + ", 2)"
             : "(SELECT " + itemsSum;
+        // Spec 0010: the VAT-inclusive payable is net of issued credit notes (commission's ex-VAT figure is not).
         return """
-            SELECT COALESCE(
+            SELECT GREATEST(COALESCE(
                 ISSUED_DOCUMENTS
                 (SELECT QUOTATION_AMOUNT
                    FROM sales.quotation q
@@ -2387,8 +2428,9 @@ public class TicketRepository {
                    FROM sales.ticket_item ti
                   WHERE ti.ticket_id = %1$s),
                 0
-            )
+            ) CREDIT_NOTES, 0)
             """.formatted(ticketIdRef)
+            .replace("CREDIT_NOTES", netOfCredits ? "- " + creditNotesTotal(ticketIdRef) : "")
             .replace("ISSUED_DOCUMENTS", inclVat ? issuedDocumentsPayable(ticketIdRef) : "")
             .replace("ANSWERED", ANSWERED_QUOTATION_SQL)
             .replace("QUOTATION_AMOUNT", quotationAmount)

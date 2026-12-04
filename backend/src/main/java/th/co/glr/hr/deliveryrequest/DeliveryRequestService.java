@@ -188,7 +188,8 @@ public class DeliveryRequestService {
 
     /** What the order may still be invoiced for: payable minus the confirmed invoices, never below zero. */
     private BigDecimal invoiceable(long ticketId) {
-        return tickets.payableAmount(ticketId).subtract(rounds.invoicedTotal(ticketId)).max(BigDecimal.ZERO);
+        // Before credit notes (spec 0010): a credit on goods already invoiced must not shrink the next round again.
+        return tickets.payableBeforeCredits(ticketId).subtract(rounds.invoicedTotal(ticketId)).max(BigDecimal.ZERO);
     }
 
     private static RoundsResponse priceFree(RoundsResponse r) {
@@ -627,11 +628,12 @@ public class DeliveryRequestService {
         BigDecimal invoicedSoFar = rounds.invoicedTotal(s.id()).add(total);
         // ฿1.00 over is allowed: Express rounds VAT per line, so an invoice can sit a satang or two above the quotation.
         // What is recorded as received is still capped at payable below.
-        if (payable.signum() > 0 && invoicedSoFar.compareTo(payable.add(INVOICE_ROUNDING_TOLERANCE)) > 0) {
+        BigDecimal ordered = tickets.payableBeforeCredits(s.id());
+        if (ordered.signum() > 0 && invoicedSoFar.compareTo(ordered.add(INVOICE_ROUNDING_TOLERANCE)) > 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿"
                 + baht(invoiceable(s.id())));
         }
-        BigDecimal toRecord = payable.subtract(paid).min(invoicedSoFar.subtract(paid).max(BigDecimal.ZERO)).max(BigDecimal.ZERO);
+        BigDecimal toRecord = payable.subtract(paid).min(invoicedSoFar.subtract(paid).subtract(tickets.creditRefundTotal(s.id())).max(BigDecimal.ZERO)).max(BigDecimal.ZERO);
         // What the receipt does to the expected payments is read before and after, so a void can undo exactly that.
         var expectedBefore = tickets.expectedSnapshot(s.id());
         Long receiptId = toRecord.signum() > 0

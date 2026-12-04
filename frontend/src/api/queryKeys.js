@@ -32,6 +32,7 @@ export const queryKeys = {
   notifications: () => ['notifications'],
   // Payment slips (spec 0006). Mirrors PaymentSlipController; ['payment-slips'] invalidates all three.
   paymentSlips: ({ ticketId, status } = {}) => ['payment-slips', 'list', ticketId == null ? '' : Number(ticketId), status ?? ''],
+  creditNotes: (ticketId) => ['credit-notes', Number(ticketId)],
   paymentSlipsMissing: () => ['payment-slips', 'missing'],
   paymentSlipsOpenDeals: (q) => ['payment-slips', 'open-deals', q ?? ''],
   feedbackMine: () => ['feedback', 'mine'],
