@@ -88,6 +88,9 @@ public final class TicketEventKind {
     // FACTORY_NOT_AVAILABLE, CUSTOMER_QUOTATION_EXPIRED, PRICING_REQUEST_CANCELLED and
     // PRICING_REQUEST_REVISED (PricingRequestEventKind) are reused as types too.
     public static final String PAYMENT_RECEIVED = "PAYMENT_RECEIVED";
+    /** Spec 0011 bell types: the balance is due today, or has gone past its due date. */
+    public static final String PAYMENT_DUE_TODAY = "PAYMENT_DUE_TODAY";
+    public static final String PAYMENT_OVERDUE = "PAYMENT_OVERDUE";
     public static final String PAYMENT_FULLY_PAID = "PAYMENT_FULLY_PAID";
     /** Spec 0006 bell types: a payment slip waiting for account, and one account sent back. */
     public static final String PAYMENT_SLIP_SENT = "PAYMENT_SLIP_SENT";
