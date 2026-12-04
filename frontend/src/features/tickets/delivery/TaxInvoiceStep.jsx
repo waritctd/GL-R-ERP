@@ -93,9 +93,52 @@ function BuyerCard({ round, dealName }) {
   );
 }
 
+/** A wrong name found by the issuer goes back to sales, who alone pick it (spec 0014). Nothing is deleted. */
+function ReturnToSales({ roundId, onDone, showToast }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const send = useMutation({
+    mutationFn: () => api.deliveryRequests.sendBackForwarded(roundId, { reason: reason.trim() }),
+    onSuccess: () => {
+      showToast?.('success', 'ส่งกลับให้ฝ่ายขายแล้ว ฝ่ายขายได้รับแจ้งพร้อมเหตุผล');
+      setOpen(false);
+      onDone();
+    },
+    onError: (e) => { if (e?.status === 409) onDone(); },
+  });
+  return (
+    <>
+      <Button type="button" variant="text" className="min-h-12 w-full" data-testid="issuer-return" onClick={() => { send.reset(); setOpen(true); }}>ส่งกลับให้ฝ่ายขาย</Button>
+      {open ? (
+        <Modal
+          title="ส่งกลับให้ฝ่ายขาย"
+          testId="issuer-return-sheet"
+          onClose={send.isPending ? () => {} : () => setOpen(false)}
+          footer={(
+            <div className="flex w-full flex-col gap-1">
+              {send.isError ? <p role="alert" className="m-0 text-center text-sm text-danger">{send.error?.message || 'ส่งกลับไม่สำเร็จ'}</p> : null}
+              <Button type="button" variant="primary" className="w-full" data-testid="issuer-return-go" disabled={!reason.trim() || send.isPending} onClick={() => send.mutate()}>
+                {send.isPending ? 'กำลังส่งกลับ…' : 'ส่งกลับให้ฝ่ายขาย'}
+              </Button>
+              <Button type="button" variant="text" className="min-h-12 w-full" disabled={send.isPending} onClick={() => setOpen(false)}>ยกเลิก</Button>
+            </div>
+          )}
+        >
+          <label className="flex flex-col gap-1 text-sm font-bold text-text-secondary">
+            เหตุผลที่ส่งกลับ
+            <textarea className="min-h-24 w-full rounded-md border border-border-input bg-surface px-3 py-2 text-base font-normal" maxLength={300} value={reason}
+              placeholder="เช่น ลูกค้าแจ้งเปลี่ยนชื่อในใบกำกับ ให้ฝ่ายขายเลือกใหม่" onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <p className="mt-3 text-sm text-text-secondary">รอบนี้กลับไปเป็น &quot;ส่งกลับแก้ไข&quot; ฝ่ายขายเปลี่ยนชื่อแล้วส่งมาใหม่ได้ ไฟล์ที่แนบไว้ไม่ถูกลบ</p>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
 /** `round`: a FORWARDED round the viewer may issue (viewer.canIssue). */
 /** `primary`: false when another round of the order is also waiting on this viewer; its action then sits on the card as a secondary button. */
-export function TaxInvoiceStep({ round, ticketId, dealName = null, invoiceable = null, primary = true, pinActions = true, pinToShell = false, heading = true }) {
+export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, invoiceable = null, primary = true, pinActions = true, pinToShell = false, heading = true }) {
   const queryClient = useQueryClient();
   const pickerRef = useRef(null);
   const file = round.files.find((f) => f.kind === 'INVOICE') ?? null;
@@ -285,6 +328,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, invoiceable =
           ยืนยันและแจ้งคลัง
         </Button>
       </Actions>
+      <ReturnToSales roundId={round.id} onDone={refresh} showToast={showToast} />
       {confirmOpen ? (
         <ConfirmSheet
           values={{ number, date, total }}

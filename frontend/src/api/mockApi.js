@@ -18759,8 +18759,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         : null;
       round.expectedDeltas = receiptId == null ? null : mockExpectedDeltas(expectedBefore, mockExpectedSnapshot(ticket.id));
       round.receiptSeqAtConfirm = Math.max(0, ...(db.paymentReceipts ?? []).filter((r) => r.ticketId === ticket.id).map((r) => r.receiptId));
+      const buyer = mockRoundBuyer(round, ticket);
       Object.assign(round, {
         status: 'INVOICED',
+        frozenBuyer: { name: buyer.name, taxId: buyer.taxId, branch: buyer.branch, address: buyer.address },
         invoice: {
           number, date: body.invoiceDate, total, recordedAmount: toRecord, receiptId, attachmentId: file.id,
           invoicedByName: user.name, invoicedAt: new Date().toISOString(), paymentState,
@@ -18795,6 +18797,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const { number, total, recordedAmount, receiptId } = round.invoice;
       const steppedBack = receiptId != null ? mockRemoveTaxInvoiceReceipt(ticket, receiptId, round.expectedDeltas) : null;
       round.invoice = null;
+      round.frozenBuyer = null;
       round.expectedDeltas = null;
       round.status = 'FORWARDED';
       for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
@@ -18809,6 +18812,23 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         ...db.users.filter((u) => ['account', 'sales_manager'].includes(u.role) && u.active).map((u) => u.id),
       ].filter((id) => id != null && id !== user.id));
       told.forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_VOIDED', message, `/tickets/${ticket.id}?tab=ship`));
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#sendBackForwarded: the issuer only, FORWARDED to RETURNED with a reason; nothing is cleared.
+    async sendBackForwarded(rid, body = {}) {
+      const user = mockRequireIssuer();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      if (round.status !== 'FORWARDED') fail('เรื่องนี้ถูกดำเนินการแล้ว', 409);
+      const reason = String(body?.reason ?? '').trim();
+      if (!reason || reason.length > 300) fail('ระบุเหตุผลที่ส่งกลับ (ไม่เกิน 300 ตัวอักษร)', 400);
+      Object.assign(round, { status: 'RETURNED', returnReasonCodes: [], returnReasonText: reason });
+      pushEvent(ticket, user, 'DELIVERY_REQUEST_RETURNED', null, null, `ฝ่ายบัญชีส่งกลับฝ่ายขาย รอบส่งที่ ${round.roundNo} · ${reason}`);
+      const requester = round.requestedById ?? ticket.createdById;
+      if (requester != null && requester !== user.id) {
+        addNotification(requester, ticket.id, ticket.code, 'DELIVERY_REQUEST_RETURNED',
+          `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ฝ่ายบัญชีส่งกลับ: ${reason}`, `/tickets/${ticket.id}?tab=ship`);
+      }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#recordDelivery: sales (the delivery-write rule) or ANY warehouse staff, against one round.

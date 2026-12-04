@@ -402,8 +402,16 @@ public class DeliveryRequestService {
             return new RoundBuyer(null, null, null, null, false);
         }
         var q = memo.buyers.computeIfAbsent(String.valueOf(r.quotationNumber()), k -> depositNotices.quotationBuyer(s, r.quotationNumber()));
-        return new RoundBuyer(q.name(), q.taxId(), q.branch(),
-            th.co.glr.hr.customer.CustomerPrintRule.addressOnly(q.address(), q.branch(), q.taxId()), q.fromDeal());
+        return new RoundBuyer(q.name(), q.taxId(), q.branch(), withoutBranch(q), q.fromDeal());
+    }
+
+    /** The derived buyer's address is printed with the branch folded in; the round shows the two apart. */
+    private static String withoutBranch(th.co.glr.hr.deposit.DepositNoticeService.QuotationBuyer q) {
+        String address = q.address();
+        if (address != null && q.branch() != null && address.endsWith(" " + q.branch())) {
+            address = address.substring(0, address.length() - q.branch().length() - 1);
+        }
+        return th.co.glr.hr.customer.CustomerPrintRule.addressOnly(address, q.branch(), q.taxId());
     }
 
     /** The most each line may be on this round: what no sent round covers, or the quotation's lines before the order is
@@ -600,6 +608,32 @@ public class DeliveryRequestService {
         return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE);
     }
 
+    /** The invoice issuer returns a forwarded round to sales, e.g. a wrong tax invoice name found after a void (spec
+     * 0014): sales stays the only writer of the pick. Nothing is cleared. */
+    @Transactional
+    public RoundDto sendBackForwarded(long rid, DeliveryRequestDtos.IssuerReturnRequest request, UserPrincipal actor) {
+        requireIssuer(actor);
+        var round = lockedRound(rid);
+        requireForwarded(round);
+        String reason = request == null || request.reason() == null ? "" : request.reason().trim();
+        if (reason.isEmpty() || reason.length() > 300) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลที่ส่งกลับ (ไม่เกิน 300 ตัวอักษร)");
+        }
+        TicketSummaryDto s = summary(round.ticketId());
+        if (!rounds.returnForwarded(rid, actor.id(), reason)) {
+            throw new ApiException(HttpStatus.CONFLICT, "เรื่องนี้ถูกดำเนินการแล้ว");
+        }
+        tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_REQUEST_RETURNED, null, null,
+            "ฝ่ายบัญชีส่งกลับฝ่ายขาย รอบส่งที่ " + round.roundNo() + " · " + reason);
+        Long requester = round.requestedById() != null ? round.requestedById() : Long.valueOf(s.createdById());
+        if (requester != actor.id()) {
+            notifications.notifyEmployeeAtLink(requester, TicketEventKind.DELIVERY_REQUEST_RETURNED,
+                displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · ฝ่ายบัญชีส่งกลับ: " + reason,
+                "/tickets/" + s.id() + "?tab=ship");
+        }
+        return toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, VoidCtx.NONE);
+    }
+
     /** What the upload's checks and the PDF read produced, computed BEFORE any transaction or row lock. */
     public record PreparedInvoice(TaxInvoicePdfReader.Read read) {}
 
@@ -773,6 +807,9 @@ public class DeliveryRequestService {
         if (!marked) {
             throw new ApiException(HttpStatus.CONFLICT, "เรื่องนี้ถูกดำเนินการแล้ว");
         }
+        RoundBuyer buyer = roundBuyer(round, s, new Memo()); // still FORWARDED here: the pick, else the derived buyer
+        RoundBuyer copy = buyer.name() != null ? buyer : new RoundBuyer(s.customerName(), null, null, null, true);
+        rounds.freezeInvoiceCustomer(rid, copy.name(), copy.taxId(), copy.branch(), copy.address());
         String money = "ใบกำกับ " + number + " ฿" + baht(total) + " · บันทึกรับเงิน ฿" + baht(toRecord);
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_CONFIRMED, null, null, money);
         notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED,

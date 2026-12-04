@@ -109,6 +109,12 @@ export function returnReasonText(round) {
   return [...labels, round?.returnReasonText].filter(Boolean).join(' · ');
 }
 
+/** Who returned a RETURNED round: the invoice issuer when it had been forwarded since it was last sent, else the warehouse. */
+export function returnedByLabel(round) {
+  const issuer = round?.forwardedAt && round?.sentAt && Date.parse(round.forwardedAt) > Date.parse(round.sentAt);
+  return issuer ? 'ฝ่ายบัญชีส่งกลับ' : 'คลังส่งกลับ';
+}
+
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const MAX_FILES_PER_ROUND = 30;
 

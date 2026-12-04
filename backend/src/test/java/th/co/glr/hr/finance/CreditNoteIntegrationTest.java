@@ -108,4 +108,23 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
         CreditNoteDto note = notes.issue(deal, request("1", "10"), accountUser);
         assertThat(note.totalAmount()).isEqualByComparingTo("10.70");
     }
+
+    /** Spec 0014 AC-10: the round's frozen buyer wins, found by the invoice number whatever its case or spacing. */
+    @Test
+    void aTaxInvoiceCreditNoteGoesToTheCustomerFrozenOnTheRound() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        jdbc.update("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, invoice_number, invoice_total,
+                invoice_customer_name, invoice_customer_tax_id, invoice_customer_branch, invoice_customer_address)
+            VALUES (:t, 1, 'INVOICED', ' iv-demo-9 ', 100.00, 'บริษัท ชื่อบนใบกำกับ จำกัด', '0100000000555',
+                'สำนักงานใหญ่', '1 ถนนทดสอบ')""", java.util.Map.of("t", deal));
+
+        CreditNoteDto note = notes.issue(deal, new CreditNoteDto.CreditNoteIssueRequest("TAX_INVOICE", "IV-DEMO-9", null,
+            "SHORT", "ขาด", List.of(new CreditNoteDto.CreditLine("กระเบื้อง", BigDecimal.ONE, "แผ่น", BigDecimal.TEN, null))),
+            accountUser);
+
+        assertThat(note.customerName()).isEqualTo("บริษัท ชื่อบนใบกำกับ จำกัด");
+        assertThat(note.customerTaxId()).isEqualTo("0100000000555");
+        assertThat(note.customerAddress()).isEqualTo("1 ถนนทดสอบ สำนักงานใหญ่");
+    }
 }

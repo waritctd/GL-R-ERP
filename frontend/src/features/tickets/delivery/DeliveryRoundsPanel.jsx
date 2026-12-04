@@ -23,7 +23,7 @@ import { SendBackSheet } from './SendBackSheet.jsx';
 import { TaxInvoiceStep } from './TaxInvoiceStep.jsx';
 import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
 import { canRequestDelivery, deliveryRoundsQueryOptions, isDelivered, openRoundsOf, requestActionLabel } from './deliveryRoundsQuery.js';
-import { fileCaption, MAX_UPLOAD_BYTES, paymentStateLabel, useFileOpener, returnReasonText, ROUND_STEPS, roundQtyText, stepState, thaiDateTime } from './deliveryRound.js';
+import { fileCaption, MAX_UPLOAD_BYTES, paymentStateLabel, useFileOpener, returnReasonText, returnedByLabel, ROUND_STEPS, roundQtyText, stepState, thaiDateTime } from './deliveryRound.js';
 import { PhoneFileIcon } from '../../../components/common/phone.jsx';
 import { formatThaiDate, formatMoney } from '../../../utils/format.js';
 
@@ -63,7 +63,7 @@ function stepCaption(round, index, warehouse, phone) {
   const who = (name) => (phone ? null : name);
   if (index === 0) {
     if (state === 'done') return [who(round.requestedByName), thaiDateTime(round.sentAt)].filter(Boolean).join(' · ');
-    return round.status === 'RETURNED' ? 'คลังส่งกลับให้แก้ไขเอกสาร' : ROUND_STEPS[0].hint;
+    return round.status === 'RETURNED' ? `${returnedByLabel(round)}ให้แก้ไข` : ROUND_STEPS[0].hint;
   }
   if (index === 1 && state === 'now') return warehouse && round.viewer?.canReview ? 'รอคุณตรวจ' : 'รอคลังตรวจเอกสาร';
   if (index === 2 && state === 'now') return round.viewer?.canIssue ? 'รอคุณแนบใบกำกับที่ออกแล้ว' : 'รอผู้ออกใบกำกับภาษี';
@@ -323,7 +323,7 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
       ) : null}
       {round.status === 'RETURNED' && returnReasonText(round) ? (
         <div role="status" className="flex flex-col gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="returned-reason">
-          <p className="m-0"><b>คลังส่งกลับ:</b> {returnReasonText(round)}</p>
+          <p className="m-0"><b>{returnedByLabel(round)}:</b> {returnReasonText(round)}</p>
         </div>
       ) : null}
       {round.status !== 'DRAFT' && round.note ? (
@@ -614,7 +614,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
             onBill={canBillRound ? setBilling : null}
           />
           {round.viewer?.canIssue ? (
-            <TaxInvoiceStep round={round} ticketId={ticketId} dealName={roundsQuery.data.order?.customerName ?? null} invoiceable={roundsQuery.data.invoiceable ?? null} primary={round.id === primaryId} pinActions={pinInvoiceActions} pinToShell={hostShowsSummary || (pinInvoiceToShell && round.id === primaryId)} heading={!issueOnly(round)} />
+            <TaxInvoiceStep round={round} ticketId={ticketId} showToast={showToast} dealName={roundsQuery.data.order?.customerName ?? null} invoiceable={roundsQuery.data.invoiceable ?? null} primary={round.id === primaryId} pinActions={pinInvoiceActions} pinToShell={hostShowsSummary || (pinInvoiceToShell && round.id === primaryId)} heading={!issueOnly(round)} />
           ) : null}
           {isWarehouse && round.viewer?.canReview && round.id !== primaryId ? (
             <div className="flex flex-col gap-1" data-testid={`review-actions-${round.roundNo}`}>

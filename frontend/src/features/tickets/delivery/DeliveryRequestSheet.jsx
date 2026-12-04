@@ -17,7 +17,7 @@ import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
 import { cn } from '../../../utils/cn.js';
 import { bangkokTodayIso, formatMoney } from '../../../utils/format.js';
 import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
-import { fileSizeText, MAX_FILES_PER_ROUND, MAX_UPLOAD_BYTES, returnReasonText, useFileOpener } from './deliveryRound.js';
+import { fileSizeText, MAX_FILES_PER_ROUND, MAX_UPLOAD_BYTES, returnReasonText, returnedByLabel, useFileOpener } from './deliveryRound.js';
 import { InvoiceCustomerField } from './InvoiceCustomerField.jsx';
 import { PreDepositField, parsePreDeposit, preDepositDateError } from './PreDepositField.jsx';
 import { RoundDocuments, useRoundDocuments } from './RoundDocuments.jsx';
@@ -288,7 +288,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
         </div>
         {round?.status === 'RETURNED' && returnReasonText(round) ? (
           <div role="status" className="rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="sheet-returned-reason">
-            <b>คลังส่งกลับ:</b> {returnReasonText(round)}
+            <b>{returnedByLabel(round)}:</b> {returnReasonText(round)}
           </div>
         ) : null}
         {error ? <p role="alert" className="m-0 text-sm text-danger" data-testid="sheet-error">{error}</p> : null}

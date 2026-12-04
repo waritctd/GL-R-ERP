@@ -503,6 +503,7 @@ export const API_ROUTES = {
     send: (rid) => `/api/delivery-requests/${rid}/send`,
     forward: (rid) => `/api/delivery-requests/${rid}/forward`,
     sendBack: (rid) => `/api/delivery-requests/${rid}/return`,
+    sendBackForwarded: (rid) => `/api/delivery-requests/${rid}/return-to-sales`,
     taxInvoice: (rid) => `/api/delivery-requests/${rid}/tax-invoice`,
     replaceInvoiceFile: (rid) => `/api/delivery-requests/${rid}/replace-invoice-file`,
     confirmInvoice: (rid) => `/api/delivery-requests/${rid}/confirm-invoice`,

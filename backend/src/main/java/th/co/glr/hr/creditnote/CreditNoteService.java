@@ -81,7 +81,7 @@ public class CreditNoteService {
         // A typed number that is one of the deal's own invoices counts as that invoice, so its cap applies.
         boolean typed = "OTHER".equals(req.invoiceKind());
         var known = notes.invoices(ticketId).stream()
-            .filter(v -> (typed || v.kind().equals(req.invoiceKind())) && v.number().equalsIgnoreCase(typedNumber))
+            .filter(v -> (typed || v.kind().equals(req.invoiceKind())) && v.number().trim().equalsIgnoreCase(typedNumber))
             .findFirst().orElse(null);
         if (known == null && !typed) {
             throw bad("ไม่พบเอกสารอ้างอิงนี้ในงาน");
@@ -251,6 +251,11 @@ public class CreditNoteService {
         }
         if (!"TAX_INVOICE".equals(kind)) {
             return null;
+        }
+        var frozen = notes.roundFrozenCustomer(s.id(), invoiceNumber).orElse(null);
+        if (frozen != null) {
+            return new CreditNoteRepository.Customer(frozen.name(), frozen.taxId(),
+                th.co.glr.hr.customer.CustomerPrintRule.addressWithBranch(frozen.address(), frozen.branch(), frozen.taxId()));
         }
         String quotationNumber = notes.roundQuotationNumber(s.id(), invoiceNumber);
         var buyer = depositNotices.quotationBuyer(s, quotationNumber);

@@ -14,7 +14,7 @@ globalThis.React = React;
 vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
-    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), attachTaxInvoice: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn() },
+    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), sendBackForwarded: vi.fn(), attachTaxInvoice: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn() },
     customers: { search: vi.fn(), create: vi.fn() },
     attachments: { fileUrl: (id) => `/f/${id}`, delete: vi.fn(), fileBlob: vi.fn() },
     tickets: { get: vi.fn(), recordDelivery: vi.fn(), deliveryAllowance: vi.fn().mockResolvedValue({ lines: [] }) },
@@ -323,6 +323,28 @@ describe('DeliveryRoundsPanel', () => {
     expect(callout.textContent).toContain('IV2611-0042');
     expect(screen.getByTestId('round-step-3').textContent).toContain('บันทึกรับเงินแล้ว');
     expect(screen.queryByTestId('tax-invoice-step')).toBeNull();
+  });
+
+  it('the issuer sends a forwarded round back to sales with a reason', async () => {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true } })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.deliveryRequests.sendBackForwarded.mockResolvedValue({ round: round('RETURNED') });
+    const showToast = vi.fn();
+    renderPanel({ dealless: true, showToast });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'ส่งกลับให้ฝ่ายขาย' }));
+    const sheet = await screen.findByTestId('issuer-return-sheet');
+    const go = within(sheet).getByTestId('issuer-return-go');
+    expect(go.disabled).toBe(true);
+    fireEvent.change(within(sheet).getByLabelText('เหตุผลที่ส่งกลับ'), { target: { value: ' ลูกค้าแจ้งเปลี่ยนชื่อ ' } });
+    fireEvent.click(go);
+    await waitFor(() => expect(api.deliveryRequests.sendBackForwarded).toHaveBeenCalledWith(5, { reason: 'ลูกค้าแจ้งเปลี่ยนชื่อ' }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', 'ส่งกลับให้ฝ่ายขายแล้ว ฝ่ายขายได้รับแจ้งพร้อมเหตุผล'));
+  });
+
+  it('a round the issuer returned says ฝ่ายบัญชี, not คลัง', async () => {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('RETURNED', { sentAt: '2026-11-19T03:00:00Z', forwardedAt: '2026-11-19T04:00:00Z', returnReasonText: 'ชื่อผิด' })], approvedQuotations: [], canStart: false, startBlockedReason: null });
+    renderPanel();
+    expect((await screen.findByTestId('returned-reason')).textContent).toContain('ฝ่ายบัญชีส่งกลับ: ชื่อผิด');
   });
 
   it('an unreadable PDF falls back to typing, and the confirm button says what is missing', async () => {

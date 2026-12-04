@@ -66,6 +66,9 @@ public final class DeliveryRequestDtos {
 
     public record VoidInvoiceRequest(String reason) {}
 
+    /** The issuer sends a FORWARDED round back to sales (spec 0014). */
+    public record IssuerReturnRequest(String reason) {}
+
     /** {@code paymentState}: optional record of how it is paid, PAID, AFTER_DELIVERY or BILLING. It gates nothing. */
     public record ConfirmInvoiceRequest(String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal total,
                                         String paymentState) {

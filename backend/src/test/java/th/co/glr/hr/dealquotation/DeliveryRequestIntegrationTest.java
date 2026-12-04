@@ -1415,4 +1415,90 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     private List<String> messages(String type) {
         return jdbc.queryForList("SELECT message FROM hr.notification WHERE type = :t", Map.of("t", type), String.class);
     }
+
+    /** AC-7: confirming freezes the buyer; a void drops the copy and keeps the pick. */
+    @Test
+    void invoiceName_confirmFreezesTheBuyer_andAVoidClearsTheCopyButKeepsThePick() throws Exception {
+        long ticketId = confirmedDeal();
+        long chosen = customerNamed("บริษัท ชื่อตอนออกใบกำกับ จำกัด", "0100000000444");
+        UserPrincipal issuer = issuer("issuer-0014-freeze@glr.co.th");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.update(rid, invoicePick(chosen, "LIST"), salesActor);
+        rounds.send(rid, null, salesActor);
+        rounds.forward(rid, warehouse);
+        assertThat(frozen(rid).values()).containsOnlyNulls();
+        invoice(rid, "IV0014-0002", "100.00", issuer);
+        assertThat(frozen(rid)).containsEntry("invoice_customer_name", "บริษัท ชื่อตอนออกใบกำกับ จำกัด")
+            .containsEntry("invoice_customer_tax_id", "0100000000444")
+            .containsEntry("invoice_customer_branch", "สำนักงานใหญ่")
+            .containsEntry("invoice_customer_address", "1 ถนนทดสอบ");
+
+        jdbc.update("UPDATE customers.customer SET name = 'ชื่อที่แก้ทีหลัง' WHERE customer_id = :c", Map.of("c", chosen));
+        assertThat(rounds.issuedInvoices(issuer)).singleElement()
+            .satisfies(i -> assertThat(i.buyerName()).isEqualTo("บริษัท ชื่อตอนออกใบกำกับ จำกัด"));
+        assertThat(rounds.list(ticketId, issuer).rounds()).singleElement().satisfies(r -> {
+            assertThat(r.customerName()).isEqualTo("บริษัท ชื่อตอนออกใบกำกับ จำกัด");
+            assertThat(r.customerFromDeal()).isFalse();
+        });
+
+        rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("ชื่อผิด"), issuer);
+        assertThat(frozen(rid).values()).containsOnlyNulls();
+        assertThat(pickRow(rid)).containsEntry("invoice_customer_id", chosen);
+        assertThat(rounds.buyerNameOfRound(rid)).isEqualTo("ชื่อที่แก้ทีหลัง");
+    }
+
+    /** AC-7: a round forwarded before the pick existed still gets a copy, of the buyer derived at confirm. */
+    @Test
+    void invoiceName_aRoundWithNoPickFreezesTheDerivedBuyer() throws Exception {
+        long ticketId = confirmedDeal();
+        var quotation = rounds.list(ticketId, salesActor).approvedQuotations().get(0);
+        addressQuotation(ticketId, quotation.id(), customerNamed("บริษัท ผู้ซื้อในใบเสนอ จำกัด", "0100000000111"));
+        UserPrincipal issuer = issuer("issuer-0014-nopick@glr.co.th");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        jdbc.update("UPDATE sales.delivery_request SET invoice_customer_id = NULL, invoice_customer_source = NULL"
+            + " WHERE delivery_request_id = :id", Map.of("id", rid));
+        invoice(rid, "IV0014-0003", "100.00", issuer);
+        assertThat(frozen(rid)).containsEntry("invoice_customer_name", "บริษัท ผู้ซื้อในใบเสนอ จำกัด")
+            .containsEntry("invoice_customer_tax_id", "0100000000111")
+            .containsEntry("invoice_customer_address", "1 ถนนทดสอบ");
+    }
+
+    /** AC-8, wrong way round first: only the issuer sends a FORWARDED round back, and only with a reason. */
+    @Test
+    void invoiceName_onlyTheIssuerSendsAForwardedRoundBackToSales() {
+        long ticketId = confirmedDeal();
+        UserPrincipal issuer = issuer("issuer-0014-back@glr.co.th");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        var why = new DeliveryRequestDtos.IssuerReturnRequest("ลูกค้าแจ้งเปลี่ยนชื่อ");
+        refusal(() -> rounds.sendBackForwarded(rid, why, issuer), HttpStatus.CONFLICT); // still with the warehouse
+        rounds.forward(rid, warehouse);
+        Object pick = pickRow(rid).get("invoice_customer_id");
+
+        refusal(() -> rounds.sendBackForwarded(rid, why, salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.sendBackForwarded(rid, why, warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.sendBackForwarded(rid, why, actor(issuer.id(), "import")), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.sendBackForwarded(rid, new DeliveryRequestDtos.IssuerReturnRequest("  "), issuer), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.sendBackForwarded(rid, null, issuer), HttpStatus.BAD_REQUEST);
+        assertThat(pickRow(rid)).containsEntry("status", "FORWARDED");
+
+        rounds.sendBackForwarded(rid, why, issuer);
+        assertThat(pickRow(rid)).containsEntry("status", "RETURNED").containsEntry("invoice_customer_id", pick);
+        assertThat(notices(salesActor.id(), "DELIVERY_REQUEST_RETURNED")).singleElement()
+            .satisfies(m -> assertThat(m).contains("ฝ่ายบัญชีส่งกลับ: ลูกค้าแจ้งเปลี่ยนชื่อ"));
+        assertThat(rounds.list(ticketId, salesActor).rounds()).singleElement().satisfies(r -> {
+            assertThat(r.returnReasonText()).isEqualTo("ลูกค้าแจ้งเปลี่ยนชื่อ");
+            assertThat(r.viewer().canEdit()).isTrue();
+        });
+        refusal(() -> rounds.sendBackForwarded(rid, why, issuer), HttpStatus.CONFLICT);
+        rounds.send(rid, null, salesActor); // sales repicks if needed and sends again
+        assertThat(pickRow(rid)).containsEntry("status", "SENT");
+    }
+
+    private Map<String, Object> frozen(long rid) {
+        return jdbc.queryForMap("SELECT invoice_customer_name, invoice_customer_tax_id, invoice_customer_branch,"
+            + " invoice_customer_address FROM sales.delivery_request WHERE delivery_request_id = :id", Map.of("id", rid));
+    }
 }

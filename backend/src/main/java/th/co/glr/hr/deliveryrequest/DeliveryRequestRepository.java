@@ -200,6 +200,25 @@ public class DeliveryRequestRepository {
                 .addValue("codes", codes.isEmpty() ? null : String.join(",", codes)).addValue("text", text)) == 1;
     }
 
+    /** The buyer copy of an invoiced round: later customer edits never change it. */
+    public void freezeInvoiceCustomer(long id, String name, String taxId, String branch, String address) {
+        jdbc.update("""
+            UPDATE sales.delivery_request SET invoice_customer_name = :name, invoice_customer_tax_id = :tax,
+                   invoice_customer_branch = :branch, invoice_customer_address = :address
+             WHERE delivery_request_id = :id AND status = 'INVOICED'
+            """, new MapSqlParameterSource().addValue("id", id).addValue("name", name).addValue("tax", taxId)
+                .addValue("branch", branch).addValue("address", address));
+    }
+
+    /** The issuer's send back: FORWARDED to RETURNED. The pick and the files stay. */
+    public boolean returnForwarded(long id, long by, String reason) {
+        return jdbc.update("""
+            UPDATE sales.delivery_request SET status = 'RETURNED', returned_by = :by, returned_at = now(),
+                   return_reason_codes = NULL, return_reason_text = :text
+             WHERE delivery_request_id = :id AND status = 'FORWARDED'
+            """, new MapSqlParameterSource().addValue("id", id).addValue("by", by).addValue("text", reason)) == 1;
+    }
+
     /** FORWARDED to INVOICED, once: false when the round was no longer FORWARDED. */
     public boolean markInvoiced(long id, long by, String number, java.time.LocalDate date, BigDecimal total,
                                 BigDecimal recorded, Long receiptId, Long attachmentId, String expectedDeltasJson,
@@ -228,7 +247,9 @@ public class DeliveryRequestRepository {
         return jdbc.update("""
             UPDATE sales.delivery_request SET status = 'FORWARDED', invoice_number = NULL, invoice_date = NULL,
                    invoice_total = NULL, recorded_amount = NULL, receipt_id = NULL, invoice_attachment_id = NULL,
-                   expected_deltas = NULL, invoiced_by = NULL, invoiced_at = NULL, payment_state = NULL
+                   expected_deltas = NULL, invoiced_by = NULL, invoiced_at = NULL, payment_state = NULL,
+                   invoice_customer_name = NULL, invoice_customer_tax_id = NULL, invoice_customer_branch = NULL,
+                   invoice_customer_address = NULL
              WHERE delivery_request_id = :id AND status = 'INVOICED'
             """, Map.of("id", id)) == 1;
     }

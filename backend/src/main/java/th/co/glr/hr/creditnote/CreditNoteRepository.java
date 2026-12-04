@@ -66,11 +66,25 @@ public class CreditNoteRepository {
             (rs, i) -> new Customer(rs.getString(1), rs.getString(2), rs.getString(3))).stream().findFirst().orElse(null);
     }
 
+    /** The buyer copy frozen on the delivery round of this tax invoice (spec 0014), the number matched as its uniqueness
+     * is; empty for a round invoiced before the copy existed. */
+    public java.util.Optional<Frozen> roundFrozenCustomer(long ticketId, String invoiceNumber) {
+        return jdbc.query("""
+            SELECT invoice_customer_name, invoice_customer_tax_id, invoice_customer_branch, invoice_customer_address
+              FROM sales.delivery_request
+             WHERE ticket_id = :t AND upper(btrim(invoice_number)) = upper(btrim(:n)) AND status = 'INVOICED'
+               AND invoice_customer_name IS NOT NULL
+            """, Map.of("t", ticketId, "n", invoiceNumber), (rs, i) -> new Frozen(rs.getString(1), rs.getString(2),
+                rs.getString(3), rs.getString(4))).stream().findFirst();
+    }
+
+    public record Frozen(String name, String taxId, String branch, String address) {}
+
     /** The quotation number of the delivery round whose tax invoice this is, or null. */
     public String roundQuotationNumber(long ticketId, String invoiceNumber) {
         return jdbc.query("""
             SELECT q.number FROM sales.delivery_request r JOIN sales.quotation q ON q.quotation_id = r.quotation_id
-             WHERE r.ticket_id = :t AND r.invoice_number = :n AND r.status = 'INVOICED'
+             WHERE r.ticket_id = :t AND upper(btrim(r.invoice_number)) = upper(btrim(:n)) AND r.status = 'INVOICED'
             """, Map.of("t", ticketId, "n", invoiceNumber), (rs, i) -> rs.getString(1)).stream().findFirst().orElse(null);
     }
 
