@@ -24,6 +24,7 @@ import {
   RecordPaymentModal, RevokeCloseModal, StageModal,
 } from './FinanceActionModals.jsx';
 import { MilestoneSections, money, vatCaption } from './FinanceMilestoneSections.jsx';
+import { ExpressDocuments } from './ExpressDocuments.jsx';
 import { round2 } from '../quotations/quotationMeta.js';
 import { orderActions, pickPrimaryAction } from './financeDealActions.js';
 import { PhoneDealHero, PhoneMoneyBand, PhonePayments, PhoneSteps } from './FinanceDealPhone.jsx';
@@ -591,7 +592,8 @@ export function FinanceDealPage({ user }) {
     </>
   );
   const slipBlock = <TicketSlips ticketId={deal.id} ticketCode={deal.code} user={user} amountDue={deal.money.amountOutstanding} receipts={deal.money.payments} />;
-  const extras = <>{switcher}{invoiceBlock}{slipBlock}{rounds}</>;
+  const express = <ExpressDocuments deal={deal} onError={setDownloadError} />;
+  const extras = <>{switcher}{invoiceBlock}{slipBlock}{express}{rounds}</>;
 
   if (isMobile) {
     return (
@@ -607,6 +609,7 @@ export function FinanceDealPage({ user }) {
         <PhoneSteps deal={deal} waiting={Boolean(primary)} />
         <PhonePayments deal={deal} />
         {slipBlock}
+        {express}
         {switcher}
         {rounds}
         <CommentsSection deal={deal} onPosted={applyDeal} canPost={['account', 'ceo'].includes(user?.role)} />
