@@ -4234,8 +4234,8 @@ function mockRequireIssuer() {
   return user;
 }
 
-// What the order may still be invoiced for: payable minus the confirmed invoices (DeliveryRequestService#invoiceable).
-const mockInvoiceable = (ticket) => moneyValue(Math.max(0, payableAmount(ticket)
+// What the order may still be invoiced for: the amount before credit notes minus the confirmed invoices (DeliveryRequestService#invoiceable).
+const mockInvoiceable = (ticket) => moneyValue(Math.max(0, documentAmount(ticket)
   - mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED').reduce((sum, r) => sum + r.invoice.total, 0)));
 
 // Import stays price-free: no round files and no invoice money (priceFree in DeliveryRequestService).
@@ -4785,6 +4785,12 @@ function moneyValue(value) {
 }
 
 function payableAmount(ticket) {
+  const credited = mockCreditNotes.filter((n) => n.ticketId === Number(ticket.id) && n.status === 'ISSUED')
+    .reduce((sum, n) => sum + Number(n.totalAmount), 0);
+  return Math.max(0, documentAmount(ticket) - credited);
+}
+
+function documentAmount(ticket) {
   const quotations = ticket.quotations ?? (ticket.quotation ? [ticket.quotation] : []);
   const recipientRank = (recipient) => recipient === 'BUYER' ? 0 : recipient === 'OWNER' ? 1 : 2;
   const pickQuotation = (statuses) => [...quotations]
@@ -10262,6 +10268,21 @@ function mockFinanceCommissionInvoice(ticket) {
 
 // FinanceDealService#requireFinanceAccess: role (403), existence (404), then account's row scope (403).
 // Payment slips (spec 0006): shapes only, mirrors PaymentSlipService. The real rules (a slip is required, roles) are Java's.
+const mockCreditNotes = [];
+// A credit note total already includes VAT: gross up the amount before credits, then take it off.
+const mockPayableInclVat = (ticket) => {
+  const credits = mockCreditNotes.filter((n) => n.ticketId === ticket.id && n.status === 'ISSUED')
+    .reduce((sum, n) => sum + Number(n.totalAmount), 0);
+  return moneyValue(Math.max(0, documentAmount(ticket) * 1.07 - credits));
+};
+// CreditNoteService#refundable: received over the net payable.
+const mockRefundable = (ticketId) => {
+  const ticket = db.tickets.find((t) => t.id === ticketId);
+  return ticket ? moneyValue(Math.max(0, sumPaid(ticketId) - mockPayableInclVat(ticket))) : 0;
+};
+// CreditNoteService#vatRate: none when the deal's quotation is English.
+const mockCreditVatPercent = (ticketId) => (mockApprovedQuotationsOf(ticketId)
+  .some((a) => mockDealQuotations.find((q) => q.id === a.id)?.documentLanguage === 'EN') ? 0 : 7);
 const mockSlips = [];
 
 function mockUseSlip(slipId) {
@@ -10314,7 +10335,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
     id: a.id, fileName: a.fileName, attachType: a.attachType, uploadedAt: a.uploadedAt ?? null,
     fileSize: a.fileSize ?? null, downloadPath: `/api/attachments/${a.id}/file`,
   });
-  const payableInclVat = s.amountPayable == null ? null : moneyValue(Number(s.amountPayable) * 1.07);
+  const payableInclVat = s.amountPayable == null ? null : mockPayableInclVat(raw);
   const deal = {
     id: s.id, code: s.code, title: s.title, salesStage: s.salesStage, lifecycle: s.lifecycle, status: s.status,
     moneyMilestone: track.find((m) => m.current) ?? null,
@@ -18113,6 +18134,49 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // Mirrors FinanceDealController + FinanceDealService (finance/): GET /api/finance/deals/{id} (incl.
   // money.amountPayableExVat, commissionInvoice and the RECORD_INVOICE action) and the money actions under it
   // (H1 lockdown), for `account` and `ceo` ONLY.
+  // Mirrors CreditNoteService (shapes only; the server decides who may and the amounts it accepts).
+  creditNotes: {
+    async list(ticketId) {
+      const user = requireSession();
+      return delay({
+        creditNotes: mockCreditNotes.filter((n) => n.ticketId === Number(ticketId)), invoices: [],
+        refundable: mockRefundable(Number(ticketId)),
+        vatPercent: mockCreditVatPercent(Number(ticketId)), canManage: user.role === 'account',
+      });
+    },
+    async create(ticketId, body) {
+      const user = requireSession();
+      const lines = body.lines.map((l) => ({ ...l, amount: Number(l.quantity) * Number(l.unitPrice) }));
+      const netAmount = lines.reduce((sum, l) => sum + l.amount, 0);
+      const vatAmount = Math.round(netAmount * mockCreditVatPercent(Number(ticketId))) / 100;
+      const creditNote = {
+        ...body, id: mockCreditNotes.length + 1, ticketId: Number(ticketId), docNumber: `CN6900${mockCreditNotes.length + 1}`,
+        status: 'ISSUED', lines, netAmount, vatAmount, totalAmount: netAmount + vatAmount, refundedAmount: 0,
+        createdByName: user.name ?? null, createdAt: new Date().toISOString(), cancelReason: null,
+      };
+      mockCreditNotes.push(creditNote);
+      return delay({ creditNote });
+    },
+    async cancel(id, reason) {
+      requireSession();
+      const creditNote = Object.assign(mockCreditNotes.find((n) => n.id === Number(id)), { status: 'CANCELLED', cancelReason: reason });
+      return delay({ creditNote });
+    },
+    async refund(id, { amount, refundedOn }) {
+      const user = requireSession();
+      const creditNote = mockCreditNotes.find((n) => n.id === Number(id));
+      creditNote.refundedAmount += Number(amount);
+      db.paymentReceipts.push({
+        receiptId: Math.max(0, ...db.paymentReceipts.map((r) => r.receiptId)) + 1, ticketId: creditNote.ticketId,
+        kind: 'ADJUSTMENT', amount: Number(amount), currency: 'THB',
+        receivedAt: refundedOn ? new Date(`${refundedOn}T12:00:00+07:00`).toISOString() : new Date().toISOString(),
+        recordedById: user.id, recordedByName: user.name, note: `คืนเงินตามใบลดหนี้ ${creditNote.docNumber}`,
+        depositNoticeId: null, receiptRef: null, createdAt: new Date().toISOString(), source: 'MANUAL', customerName: null,
+      });
+      return delay({ creditNote });
+    },
+    fileUrl: (id) => `/api/credit-notes/${id}/file`,
+  },
   paymentSlips: {
     async list({ ticketId, status } = {}) {
       requireSession();
@@ -18541,7 +18605,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const invoicedSoFar = mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED')
         .reduce((sum, r) => sum + r.invoice.total, 0) + total;
       // ฿1.00 over is allowed (Express rounds VAT per line); the recorded amount is still capped at payable below.
-      if (payable > 0 && invoicedSoFar > payable + 1) {
+      const invoiceCap = documentAmount(ticket);
+      if (invoiceCap > 0 && invoicedSoFar > invoiceCap + 1) {
         fail(`ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿${mockBaht(mockInvoiceable(ticket))}`, 400);
       }
       if ((db.paymentReceipts ?? []).some((r) => r.ticketId === ticket.id && String(r.receiptRef ?? '').trim().toUpperCase() === number.toUpperCase())) {

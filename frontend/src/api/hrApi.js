@@ -966,6 +966,13 @@ export const api = {
     withdraw: (id) => apiRequest(API_ROUTES.paymentSlips.action(id, 'withdraw'), { method: 'POST' }),
     link: (id, receiptId) => apiRequest(API_ROUTES.paymentSlips.action(id, 'link'), { method: 'POST', body: { receiptId } }),
   },
+  creditNotes: {
+    list: (ticketId) => apiRequest(API_ROUTES.creditNotes.list(ticketId)),
+    create: (ticketId, body) => apiRequest(API_ROUTES.creditNotes.list(ticketId), { method: 'POST', body }),
+    cancel: (id, reason) => apiRequest(API_ROUTES.creditNotes.action(id, 'cancel'), { method: 'POST', body: { reason } }),
+    refund: (id, body) => apiRequest(API_ROUTES.creditNotes.action(id, 'refund'), { method: 'POST', body }),
+    fileUrl: (id) => API_ROUTES.creditNotes.file(id),
+  },
   finance: {
     getDeal: (id) => apiRequest(API_ROUTES.finance.deal(id)),
     addComment: (id, payload) => apiRequest(API_ROUTES.finance.action(id, 'comments'), { method: 'POST', body: payload }),

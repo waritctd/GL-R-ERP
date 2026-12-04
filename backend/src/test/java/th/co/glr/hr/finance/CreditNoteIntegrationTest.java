@@ -1,0 +1,111 @@
+package th.co.glr.hr.finance;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.math.BigDecimal;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import th.co.glr.hr.audit.AuditLogRepository;
+import th.co.glr.hr.audit.AuditService;
+import th.co.glr.hr.creditnote.CreditNoteDto;
+import th.co.glr.hr.creditnote.CreditNoteRepository;
+import th.co.glr.hr.creditnote.CreditNoteService;
+import th.co.glr.hr.notification.NotificationRepository;
+import th.co.glr.hr.notification.SalesNotificationMailer;
+
+/** Spec 0010: a credit note lowers what the deal owes; account alone acts; refunds are money out. */
+class CreditNoteIntegrationTest extends FinanceDealTestBase {
+    private CreditNoteService notes;
+
+    @BeforeEach
+    void wireNotes() {
+        var buyers = org.mockito.Mockito.mock(th.co.glr.hr.deposit.DepositNoticeService.class);
+        org.mockito.Mockito.when(buyers.quotationBuyer(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+            .thenReturn(new th.co.glr.hr.deposit.DepositNoticeService.QuotationBuyer("ลูกค้าตัวอย่าง", null, null, true, null));
+        notes = new CreditNoteService(new CreditNoteRepository(jdbc), tickets,
+            new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP),
+            new AuditService(new AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()),
+            buyers);
+    }
+
+    private static CreditNoteDto.CreditNoteIssueRequest request(String quantity, String unitPrice) {
+        return new CreditNoteDto.CreditNoteIssueRequest("OTHER", "IV-DEMO-1", null, "SHORT", "ขาด",
+            List.of(new CreditNoteDto.CreditLine("กระเบื้อง", new BigDecimal(quantity), "แผ่น", new BigDecimal(unitPrice), null)));
+    }
+
+    private static void assertStatus(int status, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        org.assertj.core.api.Assertions.assertThatThrownBy(call).isInstanceOfSatisfying(th.co.glr.hr.common.ApiException.class,
+            e -> assertThat(e.getStatus().value()).isEqualTo(status));
+    }
+
+    @Test
+    void anIssuedNoteLowersTheAmountDue_andARefundPaysBackOnlyTheExcess() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        BigDecimal before = tickets.payableAmount(deal);
+        var ceo = principal(salesRepId, "ceo");
+
+        assertStatus(403, () -> notes.issue(deal, request("1", "100"), ceo));
+        assertStatus(403, () -> notes.issue(deal, request("1", "100"), salesRep));
+        assertStatus(403, () -> notes.list(deal, importUser));
+        assertStatus(400, () -> notes.issue(deal, request("1", before.toPlainString()), accountUser));
+
+        CreditNoteDto note = notes.issue(deal, request("3", "33.335"), accountUser);
+        // 33.335 x 3 = 100.005, rounded once (HALF_UP) to 100.01, VAT 7.00
+        assertThat(note.totalAmount()).isEqualByComparingTo("107.01");
+        assertThat(tickets.payableAmount(deal)).isEqualByComparingTo(before.subtract(note.totalAmount()));
+        assertThat(tickets.payableBeforeCredits(deal)).isEqualByComparingTo(before);
+        assertThat(notes.list(deal, salesRep).creditNotes()).hasSize(1);
+
+        // nothing overpaid yet, so nothing to give back
+        assertStatus(400, () -> notes.refund(note.id(), new CreditNoteDto.CreditNoteRefundRequest(BigDecimal.ONE, null, null), accountUser));
+
+        insertPayment(deal, "BALANCE", before);
+        assertThat(notes.list(deal, accountUser).refundable()).isEqualByComparingTo("107.01");
+        assertStatus(400, () -> notes.refund(note.id(),
+            new CreditNoteDto.CreditNoteRefundRequest(new BigDecimal("107.02"), null, null), accountUser));
+        notes.refund(note.id(), new CreditNoteDto.CreditNoteRefundRequest(new BigDecimal("107.01"), null, null), accountUser);
+        assertThat(tickets.sumPaid(deal)).isEqualByComparingTo(tickets.payableAmount(deal));
+        assertThat(notes.list(deal, accountUser).refundable()).isZero();
+        assertStatus(409, () -> notes.cancel(note.id(), "พิมพ์ผิด", accountUser));
+
+        CreditNoteDto second = notes.issue(deal, request("1", "10"), accountUser);
+        assertThat(notes.cancel(second.id(), "พิมพ์ผิด", accountUser).status()).isEqualTo("CANCELLED");
+        assertThat(tickets.payableAmount(deal)).isEqualByComparingTo(before.subtract(note.totalAmount()));
+    }
+
+    /** Typing a deal's own invoice number does not get round that invoice's cap. */
+    @Test
+    void aTypedNumberOfAKnownInvoiceKeepsItsCap() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        jdbc.update("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, invoice_number, invoice_total)
+            VALUES (:t, 1, 'INVOICED', 'IV-DEMO-1', 100.00)""", java.util.Map.of("t", deal));
+        notes.issue(deal, request("1", "60"), accountUser);
+        // the deal still has room: only that invoice's cap can refuse this one
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> notes.issue(deal, request("1", "60"), accountUser))
+            .hasMessageContaining("เกินยอดของ IV-DEMO-1");
+    }
+
+    @Test
+    void anEnglishQuotationDealCreditsWithoutVat() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        jdbc.update("UPDATE sales.quotation SET document_language = 'EN' WHERE ticket_id = :id", java.util.Map.of("id", deal));
+        assertThat(notes.list(deal, accountUser).vatPercent()).isZero();
+    }
+
+    /** A legacy deal's only document is a deposit notice: the VAT-inclusive total still takes 7% credits. */
+    @Test
+    void aDepositNoticeOnlyDealCreditsWithVat() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        var id = java.util.Map.of("id", deal);
+        jdbc.update("DELETE FROM sales.quotation WHERE ticket_id = :id", id);
+        jdbc.update("""
+            INSERT INTO sales.deposit_notice (ticket_id, version, status, customer_name, deposit_percent,
+                subtotal, deposit_amount, vat_percent, vat_amount, total_payable)
+            VALUES (:id, 1, 'ISSUED', 'ลูกค้าตัวอย่าง', 0.3, 100.00, 30.00, 0.07, 7.00, 107.00)""", id);
+
+        CreditNoteDto note = notes.issue(deal, request("1", "10"), accountUser);
+        assertThat(note.totalAmount()).isEqualByComparingTo("10.70");
+    }
+}
