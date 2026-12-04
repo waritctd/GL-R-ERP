@@ -224,6 +224,9 @@ public class NotificationRepository {
         Map.entry("DEPOSIT_WAIVER_REQUESTED", "ขอไม่เก็บมัดจำ — รออนุมัติ"),
         Map.entry("DEPOSIT_WAIVER_APPROVED", "อนุมัติไม่เก็บมัดจำแล้ว"),
         Map.entry("DEPOSIT_WAIVER_REJECTED", "ไม่อนุมัติคำขอไม่เก็บมัดจำ"),
+        Map.entry("STAGE_CORRECTION_REQUESTED", "ขอปรับสถานะงาน — รออนุมัติ"),
+        Map.entry("STAGE_CORRECTION_APPROVED", "อนุมัติปรับสถานะงานแล้ว"),
+        Map.entry("STAGE_CORRECTION_REJECTED", "ไม่อนุมัติคำขอปรับสถานะงาน"),
         Map.entry("NO_ORDER_NEEDED", "สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ"),
         // Payment and deal-lifecycle notifications (see TicketEventKind).
         Map.entry("PAYMENT_RECEIVED", "ฝ่ายบัญชีรับชำระเงินเพิ่มแล้ว"),
