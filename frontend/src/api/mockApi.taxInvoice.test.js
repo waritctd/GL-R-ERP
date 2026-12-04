@@ -25,6 +25,19 @@ describe('mockApi delivery rounds — tax invoice', () => {
       .rejects.toThrow('กรุณาระบุหมายเหตุหรือเลขอ้างอิง');
   });
 
+  // First, while deal 18 has no round yet: createDraft hands back an open round, and the next test sends it.
+  it('a refused update writes nothing, the pick included (PR #1473 review)', async () => {
+    await confirmedDeal18();
+    await login('sales@glr.co.th');
+    const first = await api.deliveryRequests.list(18);
+    const { round } = await api.deliveryRequests.createDraft(18, { quotationId: first.approvedQuotations[0].id });
+    expect(round.status).toBe('DRAFT');
+    await expect(api.deliveryRequests.update(round.id, { invoiceCustomerId: 5, invoiceCustomerSource: 'DEAL', requestedDate: '2000-01-01' }))
+      .rejects.toThrow('วันที่ต้องการให้ส่งต้องไม่เป็นวันย้อนหลัง');
+    const after = (await api.deliveryRequests.list(18)).rounds.find((r) => r.id === round.id);
+    expect(after.invoiceCustomerId).toBeNull();
+  });
+
   it('records the invoice as money received (capped at what is owed), once, for the grant holder only', async () => {
     await confirmedDeal18();
     patchTicketForTests(18, { quotations: [{ id: 999, docStatus: 'ACCEPTED', totalAmount: 100, issuedAt: '2026-11-01' }] });
@@ -177,6 +190,16 @@ describe('mockApi delivery rounds — tax invoice', () => {
     expect(pre).toHaveLength(1);
     expect(Number(pre[0].amount)).toBe(5000);
     expect((await api.deliveryRequests.list(18)).order.asksPreDeposit).toBe(false);
+  });
+
+  it('the finance name list finds a direct quotation that lives only in the deal quotations (PR #1473 review)', async () => {
+    await confirmedDeal18();
+    await login('sales@glr.co.th');
+    const approved = (await api.deliveryRequests.list(18)).approvedQuotations[0];
+    patchTicketForTests(18, { quotations: [] });
+    await api.auth.login({ role: 'account' });
+    const { deal } = await api.finance.getDeal(18);
+    expect(deal.documentNames.filter((n) => n.kind === 'QUOTATION').map((n) => n.label)).toEqual([approved.number]);
   });
 
   it('labels the sources present when a tax invoice sits among others', () => {

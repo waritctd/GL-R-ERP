@@ -10533,7 +10533,9 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
       .map((e) => ({ id: e.id, authorName: e.actorName, createdAt: e.createdAt, message: e.message })),
   availableActions: readOnly ? [] : mockFinanceAvailableActions(user, ticket),
   commissionInvoice: readOnly ? null : mockFinanceCommissionInvoice(ticket),
-  documentNames: mockFinanceDocumentNames(ticket, quotation),
+  // A direct quotation lives in mockDealQuotations, not ticket.quotations: fall back to the deal's approved one, as
+  // FinanceDealRepository.findPayableQuotation does after ACCEPTED/ISSUED (PR #1473 review).
+  documentNames: mockFinanceDocumentNames(ticket, quotation ?? mockApprovedQuotationsOf(ticket.id)[0] ?? null),
 };
   return deal;
 }
@@ -18592,12 +18594,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         const left = new Map(mockRoundCoverage(ticket, round.id).map((c) => [c.itemId, c.remaining]));
         if (payload.lines.some((l) => Number(l.qty) > (left.get(l.itemId) ?? 0))) fail('จำนวนเกินที่เหลือ', 409);
       }
+      // Every check before any write, so a refused update leaves the round (and its pick) as it was.
+      const wanted = payload?.requestedDate || null;
+      if (wanted && wanted !== round.requestedDate && wanted < bangkokTodayIso()) fail('วันที่ต้องการให้ส่งต้องไม่เป็นวันย้อนหลัง');
       const previousQuotationId = round.quotationId;
       if (payload?.quotationId != null) round.quotationId = mockRoundResolveQuotation(ticket.id, payload.quotationId);
       mockSaveInvoicePick(round, previousQuotationId, payload);
       round.note = payload?.note && String(payload.note).trim() ? String(payload.note).trim() : null;
-      const wanted = payload?.requestedDate || null;
-      if (wanted && wanted !== round.requestedDate && wanted < bangkokTodayIso()) fail('วันที่ต้องการให้ส่งต้องไม่เป็นวันย้อนหลัง');
       if (wanted || payload?.clearRequestedDate) round.requestedDate = wanted;
       if (typeof payload?.customerPickup === 'boolean') round.customerPickup = payload.customerPickup;
       if (Array.isArray(payload?.untickedDocs)) round.untickedDocs = mockRoundValidUnticked(ticket.id, payload.untickedDocs);

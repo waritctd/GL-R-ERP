@@ -65,8 +65,11 @@ export function InvoiceCustomerField({ round, dealName, canSearch, disabled, onP
             </>
           ) : null}
           {canSearch ? (
-            <CustomerChooser id="invoice-customer" label="หรือค้นหาลูกค้าอื่น" focusSearch={false} placeholder="พิมพ์ชื่อหรือเลขผู้เสียภาษี" showToast={showToast}
-              onPick={(c) => onPick(c.id, 'LIST')} />
+            // a fieldset so every control of the chooser waits while a pick is saving
+            <fieldset disabled={disabled} className="m-0 min-w-0 border-0 p-0">
+              <CustomerChooser id="invoice-customer" label="หรือค้นหาลูกค้าอื่น" focusSearch={false} placeholder="พิมพ์ชื่อหรือเลขผู้เสียภาษี" showToast={showToast}
+                onPick={(c) => onPick(c.id, 'LIST')} />
+            </fieldset>
           ) : null}
         </div>
       ) : null}

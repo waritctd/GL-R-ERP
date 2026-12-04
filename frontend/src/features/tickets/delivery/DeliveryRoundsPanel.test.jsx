@@ -341,6 +341,17 @@ describe('DeliveryRoundsPanel', () => {
     await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', 'ส่งกลับให้ฝ่ายขายแล้ว ฝ่ายขายได้รับแจ้งพร้อมเหตุผล'));
   });
 
+  it('the issuer cannot send a round back while its tax invoice is uploading (PR #1473 review)', async () => {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true } })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.deliveryRequests.attachTaxInvoice.mockImplementation(() => new Promise(() => {}));
+    renderPanel({ dealless: true });
+    const back = await screen.findByRole('button', { name: 'ส่งกลับให้ฝ่ายขาย' });
+    expect(back.disabled).toBe(false);
+    fireEvent.change(screen.getByTestId('invoice-file-input'), { target: { files: [new File(['%PDF-'], 'a.pdf', { type: 'application/pdf' })] } });
+    await waitFor(() => expect(api.deliveryRequests.attachTaxInvoice).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'ส่งกลับให้ฝ่ายขาย' }).disabled).toBe(true);
+  });
+
   it('a round the issuer returned says ฝ่ายบัญชี, not คลัง', async () => {
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('RETURNED', { sentAt: '2026-11-19T03:00:00Z', forwardedAt: '2026-11-19T04:00:00Z', returnReasonText: 'ชื่อผิด' })], approvedQuotations: [], canStart: false, startBlockedReason: null });
     renderPanel();
@@ -709,6 +720,18 @@ describe('DeliveryRequestSheet: the tax invoice customer (spec 0014)', () => {
 
     fireEvent.click(within(card).getByRole('button', { name: 'เปลี่ยน' }));
     await waitFor(() => expect(api.deliveryRequests.update).toHaveBeenLastCalledWith(5, expect.objectContaining({ clearInvoiceCustomer: true })));
+  });
+
+  it('while a pick is saving, send and the customer search both wait (PR #1473 review)', async () => {
+    let finish;
+    api.deliveryRequests.update.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const sheet = await openSheet({ user: { id: 1, role: 'sales' } });
+    fireEvent.click(await within(sheet).findByRole('button', { name: /บริษัท ใบเสนอ จำกัด/ }));
+    await waitFor(() => expect(api.deliveryRequests.update).toHaveBeenCalled());
+    expect(within(sheet).getByTestId('send-to-warehouse').disabled).toBe(true);
+    expect(within(sheet).getByLabelText('หรือค้นหาลูกค้าอื่น').matches(':disabled')).toBe(true);
+    finish({ round: round('DRAFT', picked) });
+    await waitFor(() => expect(within(sheet).getByTestId('send-to-warehouse').disabled).toBe(false));
   });
 
   it('a writer who cannot create quotations (the CEO) gets the one tap choices only', async () => {

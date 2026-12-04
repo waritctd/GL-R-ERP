@@ -628,6 +628,10 @@ public class DeliveryRequestService {
         requireIssuer(actor);
         var round = lockedRound(rid);
         requireForwarded(round);
+        // As the warehouse's send back: goods recorded on the round must not become editable by sales.
+        if (rounds.lines(rid).stream().anyMatch(l -> l.deliveredQty().signum() > 0)) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้มีการบันทึกส่งของแล้ว ส่งกลับไม่ได้");
+        }
         String reason = request == null || request.reason() == null ? "" : request.reason().trim();
         if (reason.isEmpty() || reason.length() > 300) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลที่ส่งกลับ (ไม่เกิน 300 ตัวอักษร)");

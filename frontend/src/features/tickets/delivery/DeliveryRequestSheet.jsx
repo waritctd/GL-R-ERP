@@ -273,7 +273,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
             type="button"
             variant="primary"
             className="w-full"
-            disabled={Boolean(blocked) || sending}
+            disabled={Boolean(blocked) || sending || savePatch.isPending}
             data-testid="send-to-warehouse"
             onClick={() => { setError(null); send.mutate(); }}
           >

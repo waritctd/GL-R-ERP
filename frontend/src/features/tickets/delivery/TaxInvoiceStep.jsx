@@ -95,7 +95,7 @@ function BuyerCard({ round, dealName }) {
 }
 
 /** A wrong name found by the issuer goes back to sales, who alone pick it (spec 0014). Nothing is deleted. */
-function ReturnToSales({ roundId, onDone, showToast }) {
+function ReturnToSales({ roundId, onDone, showToast, busy = false }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const send = useMutation({
@@ -109,7 +109,7 @@ function ReturnToSales({ roundId, onDone, showToast }) {
   });
   return (
     <>
-      <Button type="button" variant="text" className="min-h-12 w-full" data-testid="issuer-return" onClick={() => { send.reset(); setOpen(true); }}>ส่งกลับให้ฝ่ายขาย</Button>
+      <Button type="button" variant="text" className="min-h-12 w-full" data-testid="issuer-return" disabled={busy} onClick={() => { send.reset(); setOpen(true); }}>ส่งกลับให้ฝ่ายขาย</Button>
       {open ? (
         <Modal
           title="ส่งกลับให้ฝ่ายขาย"
@@ -332,7 +332,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
           ยืนยันและแจ้งคลัง
         </Button>
       </Actions>
-      <ReturnToSales roundId={round.id} onDone={refresh} showToast={showToast} />
+      <ReturnToSales roundId={round.id} onDone={refresh} showToast={showToast} busy={uploading || proofBusy} />
       {confirmOpen ? (
         <ConfirmSheet
           values={{ number, date, total }}

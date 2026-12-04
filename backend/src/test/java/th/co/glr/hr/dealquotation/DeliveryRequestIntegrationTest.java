@@ -1682,6 +1682,25 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(frozen(rid)).containsEntry("invoice_customer_name", "บริษัท ชื่อที่ถูก จำกัด");
     }
 
+    /** Like the warehouse's send back: a forwarded round with goods already recorded on it cannot go back to sales,
+     * or sales could rewrite lines below what was delivered (PR #1473 review). */
+    @Test
+    void invoiceName_theIssuerCannotSendBackARoundWithGoodsDelivered() {
+        long ticketId = confirmedDeal();
+        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticketId));
+        new TicketRepository(jdbc).addEvent(ticketId, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+        UserPrincipal issuer = issuer("issuer-0014-delivered@glr.co.th");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null,
+            "ส่งก่อนออกใบกำกับ"), warehouse);
+
+        refusal(() -> rounds.sendBackForwarded(rid, new DeliveryRequestDtos.IssuerReturnRequest("ชื่อผิด"), issuer),
+            HttpStatus.CONFLICT);
+        assertThat(pickRow(rid)).containsEntry("status", "FORWARDED");
+    }
+
     private Map<String, Object> frozen(long rid) {
         return jdbc.queryForMap("SELECT invoice_customer_name, invoice_customer_tax_id, invoice_customer_branch,"
             + " invoice_customer_address FROM sales.delivery_request WHERE delivery_request_id = :id", Map.of("id", rid));

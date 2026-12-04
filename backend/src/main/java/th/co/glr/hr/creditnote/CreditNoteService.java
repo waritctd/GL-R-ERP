@@ -113,7 +113,7 @@ public class CreditNoteService {
         }
         if (invoiceAmount != null) {
             BigDecimal credited = notes.findByTicket(ticketId).stream()
-                .filter(n -> "ISSUED".equals(n.status()) && n.invoiceNumber().equalsIgnoreCase(invoiceNumber))
+                .filter(n -> "ISSUED".equals(n.status()) && n.invoiceNumber().trim().equalsIgnoreCase(invoiceNumber.trim()))
                 .map(CreditNoteDto::totalAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
             if (credited.add(total).compareTo(invoiceAmount) > 0) {
                 throw bad("ยอดลดหนี้รวมเกินยอดของ " + invoiceNumber + " (" + ThaiText.money(invoiceAmount) + " บาท)");

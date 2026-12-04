@@ -87,6 +87,21 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
             .hasMessageContaining("เกินยอดของ IV-DEMO-1");
     }
 
+    /** The cap counts an earlier credit whether its stored number has the invoice's spacing or not (PR #1473 review). */
+    @Test
+    void aPaddedInvoiceNumberStillCountsAnEarlierTrimmedCredit() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        jdbc.update("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, invoice_number, invoice_total)
+            VALUES (:t, 1, 'INVOICED', ' IV-DEMO-1 ', 100.00)""", java.util.Map.of("t", deal));
+        CreditNoteDto first = notes.issue(deal, request("1", "60"), accountUser);
+        // an older credit stored the number as typed, without the spacing
+        jdbc.update("UPDATE sales.credit_note SET invoice_number = 'IV-DEMO-1' WHERE credit_note_id = :id",
+            java.util.Map.of("id", first.id()));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> notes.issue(deal, request("1", "60"), accountUser))
+            .hasMessageContaining("เกินยอดของ");
+    }
+
     @Test
     void anEnglishQuotationDealCreditsWithoutVat() {
         long deal = createS15Deal("DEPOSIT_PAID");
