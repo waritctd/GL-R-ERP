@@ -63,8 +63,10 @@ export function canViewTaxInvoices(user) {
   return user?.role === 'account' || (Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import');
 }
 
+const canOpenTaxInvoices = (user) => SALES_ENABLED && canViewTaxInvoices(user);
+
 const PATH_GUARDS = [
-  { test: (p) => p === '/tax-invoices', can: (u) => canViewTaxInvoices(u) },
+  { test: (p) => p === '/tax-invoices', can: canOpenTaxInvoices },
   // Admin capability, NOT a role — `admin` is orthogonal to roleFor's output and no role grants it (see V157 and
   // AuthResponse). This only decides whether the route renders; the server re-reads hr.employee.is_admin on
   // every call, so forging `admin` on the client gains nothing.
@@ -345,7 +347,7 @@ export function isMyOrdersGrantUser(user) {
 // (A team head is not hr/ceo, so the lock would otherwise hide their one page.)
 const LOCK_EXEMPTIONS = [
   { test: isActivityLogPath, can: (u) => Boolean(u.admin) },
-  { test: (p) => p === '/tax-invoices', can: canViewTaxInvoices },
+  { test: (p) => p === '/tax-invoices', can: canOpenTaxInvoices },
   { test: isQuotationPath, can: isQuotationReleaseUser },
   // The warehouse and the invoice issuer stay locked to self-service except for the one page their bell notices open.
   { test: (p) => p.startsWith('/tickets/'), can: (u, p) => isRoundWorkPath(p, u) },
@@ -360,6 +362,8 @@ const LOCK_EXEMPTIONS = [
 
 export function canAccessPath(path, user) {
   if (!user) return false;
+  // The router serves `/x/` as `/x`, so the exact-match entries below must see the same string.
+  path = path.replace(/(.)\/$/, '$1');
   // Checked BEFORE the guards below, not after: the lockdown has to deny paths the user's role would otherwise
   // pass (a sales rep on /tickets) as well as paths no guard claims at all. Narrow exemption, deliberate.
   if (isSelfServiceLocked(user) && !isSelfServicePath(path)
