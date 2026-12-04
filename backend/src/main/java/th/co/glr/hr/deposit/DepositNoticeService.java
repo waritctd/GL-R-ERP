@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -1064,11 +1065,11 @@ public class DepositNoticeService {
                 .findFirst()
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST,
                     "ใบเสนอราคาที่เลือกไม่ผ่านเงื่อนไข หรือไม่ใช่ของงานนี้"));
-            return resolveFromQuotation(ticketId, chosen, quotationCandidates, quotationOptions, defaultQuotationId, paidWithoutNotice);
+            return resolveFromQuotation(ticketId, chosen, quotationCandidates, quotationOptions, defaultQuotationId, paidWithoutNotice, s);
         }
         if (!qualifying.isEmpty()) {
             return resolveFromQuotation(ticketId, qualifying.get(0), quotationCandidates, quotationOptions, defaultQuotationId,
-                paidWithoutNotice);
+                paidWithoutNotice, s);
         }
 
         boolean bypass = DepositPolicy.bypassesDepositNotice(s.depositPolicy());
@@ -1083,7 +1084,8 @@ public class DepositNoticeService {
         if (bypass || paidWithoutNotice) {
             DepositNoticeRepository.AnsweredQuotation answered = docs.findAnsweredQuotation(ticketId).orElse(null);
             if (answered != null && answered.newEngine()) {
-                return resolveFromNewEngineQuotation(answered, receivedBeforeInvoice(ticketId, answered, paidWithoutNotice));
+                return resolveFromNewEngineQuotation(answered, receivedBeforeInvoice(ticketId, answered, paidWithoutNotice,
+                    PaymentTrack.FULLY_PAID.equals(s.paymentStatus())));
             }
         }
         return resolveLegacy(ticketId, ticket, notices);
@@ -1120,13 +1122,30 @@ public class DepositNoticeService {
      * quotation. A deal paid with no deposit notice (#112) deducts the same way. Any other bills the whole quotation.
      */
     private BigDecimal receivedBeforeInvoice(long ticketId, DepositNoticeRepository.AnsweredQuotation answered,
-                                             boolean paidWithoutNotice) {
+                                             boolean paidWithoutNotice, boolean fullyPaid) {
         if (!(paidWithoutNotice || tickets.isPrePortal(ticketId)) || answered.totalAmount() == null) {
             return BigDecimal.ZERO;
         }
         BigDecimal vat = BigDecimal.ONE.add(th.co.glr.hr.dealquotation.WastageCalculator.vatRateFor(answered.documentLanguage()));
-        BigDecimal preVat = tickets.sumPaidOutsideRoundInvoices(ticketId).divide(vat, 2, RoundingMode.HALF_UP);
-        return preVat.max(BigDecimal.ZERO).min(answered.totalAmount());
+        return advanceDeduction(ticketId, vat, answered.totalAmount(), fullyPaid);
+    }
+
+    /**
+     * The advance a notice-less invoice deducts, pre-VAT. Money received counts until an invoice is issued; from then on
+     * later money pays invoices, so every revision and later round carries the issued deduction (a reversal can only
+     * lower it). A fully paid deal that was never issued carries its draft's, so the final payment is not deducted.
+     */
+    private BigDecimal advanceDeduction(long ticketId, BigDecimal vatMultiplier, BigDecimal itemsTotal, boolean fullyPaid) {
+        BigDecimal received = tickets.sumPaidOutsideRoundInvoices(ticketId)
+            .divide(vatMultiplier, 2, RoundingMode.HALF_UP).max(BigDecimal.ZERO).min(itemsTotal);
+        List<RemainingInvoiceDocumentDto> mine = remainingInvoices.findByTicket(ticketId).stream()
+            .filter(d -> d.depositNoticeId() == null && d.depositDeduction() != null)
+            .toList();
+        return mine.stream().filter(d -> d.issuedAt() != null)
+            .max(Comparator.comparing(RemainingInvoiceDocumentDto::issuedAt))
+            .or(() -> fullyPaid ? mine.stream().findFirst() : Optional.empty())
+            .map(d -> received.min(d.depositDeduction()))
+            .orElse(received);
     }
 
     /** Deposit deduction (pre-VAT): always the notice's own deposit amount. Money received beyond it (an overpayment)
@@ -1140,7 +1159,7 @@ public class DepositNoticeService {
     private ResolvedRemainingInvoice resolveFromQuotation(long ticketId, QualifyingQuotation chosen,
             List<CustomerQuotationDto> quotationCandidates,
             List<RemainingInvoiceOptionsDto.QuotationOption> quotationOptions, Long defaultQuotationId,
-            boolean paidWithoutNotice) {
+            boolean paidWithoutNotice, TicketSummaryDto s) {
         CustomerQuotationDto q = chosen.quotation();
         DepositNoticeDto matched = chosen.matchedNotice();
 
@@ -1182,8 +1201,8 @@ public class DepositNoticeService {
         }
         BigDecimal itemsTotal = sumAmounts(items);
         if (paidWithoutNotice) {
-            depositAmount = tickets.sumPaidOutsideRoundInvoices(ticketId)
-                .divide(BigDecimal.ONE.add(VAT_RATE), 2, RoundingMode.HALF_UP).max(BigDecimal.ZERO).min(itemsTotal);
+            depositAmount = advanceDeduction(ticketId, BigDecimal.ONE.add(VAT_RATE), itemsTotal,
+                PaymentTrack.FULLY_PAID.equals(s.paymentStatus()));
         }
 
         // Rule C: refuse a negative invoice. Net == 0 is allowed (compareTo < 0 only).

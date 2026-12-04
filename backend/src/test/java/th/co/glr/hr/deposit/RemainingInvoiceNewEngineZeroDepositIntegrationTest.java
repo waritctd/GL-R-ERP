@@ -180,7 +180,10 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         jdbc.update(receipt, Map.of("t", ticket, "k", "BALANCE", "a", new BigDecimal("749.00"), "by", employeeId));
         jdbc.update("UPDATE sales.ticket SET payment_status = 'FULLY_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
 
-        assertThat(remainingInvoices.issue(draft.id(), owner).grandTotal()).isEqualByComparingTo("749.00");
+        var issued = remainingInvoices.issue(draft.id(), owner);
+        assertThat(issued.grandTotal()).isEqualByComparingTo("749.00");
+        // editing the issued invoice must not now count the final payment as advance
+        assertThat(remainingInvoices.updateDraft(issued.id(), null, owner).grandTotal()).isEqualByComparingTo("749.00");
     }
 
     // A Thai balance of 0.01 rounds to no VAT; the deduction still carries 7%.
@@ -210,7 +213,10 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
     // A payment made after a round's invoice pays that invoice: the next round must not deduct it as deposit again.
     @Test
     void moneyReceivedAfterARoundInvoice_isNotDeductedAgain() {
+        // (the round invoice is stored as superseded so a plain draft may be built from its history)
         long ticket = deal("REQUIRED");
+        line(quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.00"), 1, "กระเบื้อง A", "10", "100.00");
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
         String receipt = "INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, :k, :a, :by)";
         jdbc.update(receipt, Map.of("t", ticket, "k", "DEPOSIT", "a", new BigDecimal("321.00"), "by", employeeId));
         jdbc.update("""
@@ -219,12 +225,12 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
             INSERT INTO sales.remaining_invoice (ticket_id, status, base_number, doc_number, version, doc_date,
                 customer_name, items_total, deposit_deduction, net_amount, vat_amount, grand_total, issued_at,
                 delivery_request_id)
-            SELECT :t, 'ISSUED', 'IV-DEMO-R', 'IV-DEMO-R-1', 1, CURRENT_DATE, 'ลูกค้าตัวอย่าง', 100, 0, 100, 7, 107,
+            SELECT :t, 'SUPERSEDED', 'IV-DEMO-R', 'IV-DEMO-R-1', 1, CURRENT_DATE, 'ลูกค้าตัวอย่าง', 1000, 300, 100, 7, 107,
                    now(), delivery_request_id FROM round
             """, Map.of("t", ticket));
         jdbc.update(receipt, Map.of("t", ticket, "k", "BALANCE", "a", new BigDecimal("107.00"), "by", employeeId));
 
-        assertThat(tickets.sumPaidOutsideRoundInvoices(ticket)).isEqualByComparingTo("321.00");
+        assertThat(remainingInvoices.createDraft(ticket, null, owner).depositDeduction()).isEqualByComparingTo("300.00");
     }
 
     private static DepositNoticeDraftRequest createBody(List<DepositNoticeItemRequest> items) {

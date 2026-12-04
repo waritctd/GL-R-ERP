@@ -2274,22 +2274,10 @@ public class TicketRepository {
         return value == null ? BigDecimal.ZERO : value;
     }
 
-    /**
-     * {@link #sumPaid} without money that pays an invoice, so it is never deducted as deposit too: round tax invoice
-     * receipts, and anything recorded after the deal's first remaining invoice (plain or round) was issued. A fully paid
-     * deal whose invoice is still a draft counts up to that draft, so the final payment is not deducted.
-     * Reversals always count, so a correction can only raise what is left to bill.
-     */
+    /** {@link #sumPaid} without delivery-round tax invoice receipts: those are billed inside the remaining balance. */
     public BigDecimal sumPaidOutsideRoundInvoices(long ticketId) {
-        return jdbc.queryForObject(paidAmountSelect(":ticketId") + """
-             AND source <> 'TAX_INVOICE'
-             AND (kind = 'ADJUSTMENT' OR created_at < COALESCE(
-                  (SELECT MIN(ri.issued_at) FROM sales.remaining_invoice ri WHERE ri.ticket_id = :ticketId),
-                  (SELECT MIN(ri.created_at) FROM sales.remaining_invoice ri
-                     JOIN sales.ticket t ON t.ticket_id = ri.ticket_id AND t.payment_status = 'FULLY_PAID'
-                    WHERE ri.ticket_id = :ticketId),
-                  'infinity'))
-            """, Map.of("ticketId", ticketId), BigDecimal.class);
+        return jdbc.queryForObject(paidAmountSelect(":ticketId") + " AND source <> 'TAX_INVOICE'",
+            Map.of("ticketId", ticketId), BigDecimal.class);
     }
 
     /**
@@ -2333,7 +2321,7 @@ public class TicketRepository {
         return "(SELECT COALESCE(CASE WHEN ri.deposit_deduction IS NULL OR ri.deposit_deduction = dn.deposit_amount"
             + " THEN dn.total_payable"
             // An EN quotation carries no VAT, so its deduction takes none either. Read the language, not the rounded VAT.
-            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN ri.deposit_notice_id IS NULL AND COALESCE("
+            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN ri.deposit_notice_id IS NULL AND ri.vat_amount = 0 AND COALESCE("
             // the quotation the invoice cites; only an invoice that cites none follows the deal's answered one
             + " (SELECT COALESCE(cq.document_language, 'TH') FROM sales.quotation cq WHERE cq.quotation_id = ri.customer_quotation_id),"
             + " (SELECT q.document_language"
