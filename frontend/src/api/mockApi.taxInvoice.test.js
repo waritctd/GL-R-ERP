@@ -63,6 +63,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
     const issued = (await api.deliveryRequests.issued()).items;
     expect(issued[0]).toMatchObject({ roundId: round.id, invoiceNumber: 'IV2611-0042', invoiceTotal: 100, paymentState: 'PAID', canVoid: true });
     expect(done.viewer.canVoid).toBe(true);
+    await expect(api.deliveryRequests.replaceInvoiceFile(round.id, new File([], 'empty.pdf'), issued[0].attachmentId)).rejects.toThrow('ว่างเปล่า');
     await api.deliveryRequests.replaceInvoiceFile(round.id, pdf('right.pdf'), issued[0].attachmentId);
     expect((await api.deliveryRequests.issued()).items[0].fileName).toBe('right.pdf');
     await expect(api.deliveryRequests.replaceInvoiceFile(round.id, pdf('again.pdf'), issued[0].attachmentId)).rejects.toThrow('ถูกเปลี่ยนไปแล้ว');

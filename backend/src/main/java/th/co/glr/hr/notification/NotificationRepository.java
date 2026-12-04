@@ -297,6 +297,12 @@ public class NotificationRepository {
             Arrays.stream(excludeEmployeeIds).boxed().toList());
     }
 
+    /** As the exclusion form above, with a title of its own (see {@link #notifyEmployeeAtLinkTitled}). */
+    public void notifyByRoleAtLinkTitled(String role, String type, String title, String message, String link,
+                                         long... excludeEmployeeIds) {
+        notifyByRoleInternal(role, type, title, message, link, Arrays.stream(excludeEmployeeIds).boxed().toList(), true);
+    }
+
     /** #notifyByRoleForPricingRequest that skips excludeEmployeeId: the person who did the thing (e.g. the CEO
      * marking a factory contacted) is not told about their own action. Other members of the role still are. The
      * role mailbox is only mailed when somebody else received a row. */
@@ -411,6 +417,11 @@ public class NotificationRepository {
 
     private void notifyByRoleInternal(String role, String type, String message, String link,
                                       List<Long> excludeEmployeeIds, boolean mail) {
+        notifyByRoleInternal(role, type, ticketEventTitle(type), message, link, excludeEmployeeIds, mail);
+    }
+
+    private void notifyByRoleInternal(String role, String type, String title, String message, String link,
+                                      List<Long> excludeEmployeeIds, boolean mail) {
         String divisionFilter = switch (role) {
             case "import" -> "d.source_code ILIKE 'PCIM%'";
             // Mirrors DivisionAccessPolicy#roleFor's hr branch ("hr".equals(divisionCode(employee))),
@@ -449,7 +460,6 @@ public class NotificationRepository {
         // path.
         if (divisionFilter == null) return;
 
-        String title = ticketEventTitle(type);
         // RETURNING, so the mail router is handed the employees that ACTUALLY received a row rather than a second
         // query's guess at them.
         List<Long> notified = jdbc.queryForList("""

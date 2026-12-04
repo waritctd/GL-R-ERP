@@ -49,6 +49,7 @@ import th.co.glr.hr.ticket.TicketSummaryDto;
  */
 @Service
 public class DeliveryRequestService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DeliveryRequestService.class);
     private static final String NOT_THIS_DEAL = "เอกสารนี้ไม่ใช่ของงานนี้";
     private static final String FORBIDDEN = "ไม่มีสิทธิ์เข้าถึงรายการนี้";
     /** The Thai labels the deal history shows for the two statuses a void steps back to. */
@@ -611,12 +612,15 @@ public class DeliveryRequestService {
         var saved = attachments.save(round.ticketId(), null, stored.fileName(), stored.filePath(), "application/pdf",
             stored.fileSize(), AttachType.INVOICE, actor.id(), rid, "ISSUER");
         // ponytail: the old bytes stay on disk (only the row goes), so a wrong swap can still be recovered by hand.
-        rounds.useInvoiceFile(rid, saved.id());
+        // The history shows names only; the server log is what ties a replaced file to its bytes.
+        log.info("delivery round {}: invoice attachment {} replaced by {}; superseded file kept at {}",
+            rid, replaces, saved.id(), rounds.useInvoiceFile(rid, saved.id()));
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_FILE_REPLACED, null, null,
             "รอบส่งที่ " + round.roundNo() + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " หลังยืนยันแล้ว จาก "
             + oldName + " เป็น " + stored.fileName() + " · เลขที่และยอดคงเดิม");
         // The confirm's notice type again (a new type needs a migration): someone may be holding the wrong file.
-        notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED, displayCode(s) + " รอบส่งที่ " + round.roundNo()
+        notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED, "เปลี่ยนไฟล์ใบกำกับภาษีแล้ว",
+            displayCode(s) + " รอบส่งที่ " + round.roundNo()
             + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " แล้ว กรุณาเปิดไฟล์ใหม่", actor);
         return toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true));
     }
@@ -754,6 +758,12 @@ public class DeliveryRequestService {
     /** Warehouse (can deliver now), the people who asked (owner, keyer, sender), then account and sales manager (view only). */
     private void notifyInvoiced(TicketSummaryDto s, DeliveryRequestRepository.Row round, String type, String message,
                                 UserPrincipal actor) {
+        notifyInvoiced(s, round, type, null, message, actor);
+    }
+
+    /** {@code title}: null for the type's own fixed title. */
+    private void notifyInvoiced(TicketSummaryDto s, DeliveryRequestRepository.Row round, String type, String title,
+                                String message, UserPrincipal actor) {
         String link = "/tickets/" + s.id() + "?tab=ship";
         java.util.Set<Long> direct = new java.util.LinkedHashSet<>(WarehouseStaff.recipientIds(employees));
         direct.add(s.createdById());
@@ -764,11 +774,21 @@ public class DeliveryRequestService {
             direct.add(round.requestedById());
         }
         direct.remove(actor.id());
-        direct.forEach(id -> notifications.notifyEmployeeAtLink(id, type, message, link));
+        direct.forEach(id -> {
+            if (title == null) {
+                notifications.notifyEmployeeAtLink(id, type, message, link);
+            } else {
+                notifications.notifyEmployeeAtLinkTitled(id, type, title, message, link);
+            }
+        });
         long[] skip = java.util.stream.LongStream.concat(java.util.stream.LongStream.of(actor.id()),
             direct.stream().mapToLong(Long::longValue)).toArray();
         for (String role : List.of("account", "sales_manager")) {
-            notifications.notifyByRoleAtLink(role, type, message, link, skip);
+            if (title == null) {
+                notifications.notifyByRoleAtLink(role, type, message, link, skip);
+            } else {
+                notifications.notifyByRoleAtLinkTitled(role, type, title, message, link, skip);
+            }
         }
     }
 

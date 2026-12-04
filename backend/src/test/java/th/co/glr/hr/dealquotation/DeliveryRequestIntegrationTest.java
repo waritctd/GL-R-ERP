@@ -402,7 +402,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(tickets.sumPaid(ticketId)).isEqualByComparingTo(paidBefore);
         assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_FILE_REPLACED");
         refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, issuer), HttpStatus.CONFLICT); // a stale screen
-        assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).anyMatch(n -> String.valueOf(n).contains("เปลี่ยนไฟล์"));
+        assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).anyMatch(n -> n.contains("เปลี่ยนไฟล์"));
+        assertThat(jdbc.queryForList("SELECT title FROM hr.notification WHERE employee_id = :e AND message LIKE '%เปลี่ยนไฟล์%'",
+            Map.of("e", salesActor.id()), String.class)).contains("เปลี่ยนไฟล์ใบกำกับภาษีแล้ว");
         // Account in scope, without the issuer grant, may swap too.
         var account = actor(createEmployee(employees, "บัญชี เปลี่ยนไฟล์", "acc-swap-dr@glr.co.th", "AC", "บัญชี", null), "account");
         rounds.replaceInvoiceFile(r2, right, jdbc.queryForObject(fileSql, Map.of("r", r2), Long.class), account);
