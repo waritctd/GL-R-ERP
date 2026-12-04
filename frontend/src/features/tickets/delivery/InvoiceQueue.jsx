@@ -11,6 +11,7 @@ import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { TabPanel, Tabs } from '../../../components/common/Tabs.jsx';
 import { formatMoney, formatThaiDate } from '../../../utils/format.js';
 import { paymentStateLabel, thaiDateTime } from './deliveryRound.js';
+import { ReplaceInvoiceFile } from './ReplaceInvoiceFile.jsx';
 import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
 
 /** Read-only list of the confirmed invoices (newest 100). The cancel button shows only when the server says the round may be
@@ -49,6 +50,7 @@ function IssuedInvoices() {
                 <Button type="button" variant="secondary" className="min-h-11" data-testid="issued-void" onClick={() => setVoiding(item)}>ยกเลิกใบกำกับ</Button>
               ) : null}
             </span>
+            {item.attachmentId ? <ReplaceInvoiceFile roundId={item.roundId} attachmentId={item.attachmentId} ticketId={item.ticketId} /> : null}
           </li>
         ))}
       </ul>

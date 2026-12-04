@@ -311,6 +311,13 @@ public class DeliveryRequestRepository {
             """, Map.of("id", rid), (rs, n) -> rs.getLong(1)).stream().findFirst();
     }
 
+    /** Points an INVOICED round at its new invoice file and drops the other INVOICE rows (their bytes are kept). */
+    public void useInvoiceFile(long rid, long attachmentId) {
+        var p = Map.of("id", rid, "att", attachmentId);
+        jdbc.update("UPDATE sales.delivery_request SET invoice_attachment_id = :att WHERE delivery_request_id = :id", p);
+        jdbc.update("DELETE FROM sales.attachment WHERE delivery_request_id = :id AND attach_type = 'INVOICE' AND attachment_id <> :att", p);
+    }
+
     /** Drops the round's earlier INVOICE file(s) (a re-upload replaces an unconfirmed one); returns their paths. */
     public List<String> deleteInvoiceFiles(long rid) {
         return jdbc.query("""

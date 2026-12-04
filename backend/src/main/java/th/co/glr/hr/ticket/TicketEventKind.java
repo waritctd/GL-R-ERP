@@ -186,7 +186,7 @@ public final class TicketEventKind {
     public static final String TAX_INVOICE_CONFIRMED = "TAX_INVOICE_CONFIRMED";
     /** A confirmed round tax invoice was cancelled (before any delivery) and its receipt removed. */
     public static final String TAX_INVOICE_VOIDED = "TAX_INVOICE_VOIDED";
-    /** The issuer replaced an unconfirmed invoice file that someone else had attached. */
+    /** An unconfirmed invoice file someone else had attached was replaced, or the file of a confirmed invoice was swapped. */
     public static final String TAX_INVOICE_FILE_REPLACED = "TAX_INVOICE_FILE_REPLACED";
 
     private TicketEventKind() {}

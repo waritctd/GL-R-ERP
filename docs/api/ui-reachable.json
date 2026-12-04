@@ -258,6 +258,7 @@
     "POST /api/delivery-requests/{rid}/files",
     "POST /api/delivery-requests/{rid}/forward",
     "POST /api/delivery-requests/{rid}/payment-proof",
+    "POST /api/delivery-requests/{rid}/replace-invoice-file",
     "POST /api/delivery-requests/{rid}/return",
     "POST /api/delivery-requests/{rid}/send",
     "POST /api/delivery-requests/{rid}/tax-invoice",
