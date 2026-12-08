@@ -96,14 +96,14 @@ class LeavePreviewIntegrationTest extends AbstractPostgresIntegrationTest {
         // One emergency filing in June; the fixed clock's "today" is July.
         markEmergencyFiling(seedActiveRequest(employeeId, "PERSONAL", "2026-06-10", "2026-06-10", LeaveStatus.APPROVED));
 
-        int remainingFor = leaveService.preview(new LeavePreviewRequest("PERSONAL", LocalDate.parse("2026-06-22"),
+        int remainingJune = leaveService.preview(new LeavePreviewRequest("PERSONAL", LocalDate.parse("2026-06-22"),
             LocalDate.parse("2026-06-22"), employeeId, null, true, false, LeavePreviewDepth.FULL, null),
             employee(employeeId)).counters().emergencyFilingsRemaining();
         int remainingJuly = leaveService.preview(new LeavePreviewRequest("PERSONAL", LocalDate.parse("2026-07-20"),
             LocalDate.parse("2026-07-20"), employeeId, null, true, false, LeavePreviewDepth.FULL, null),
             employee(employeeId)).counters().emergencyFilingsRemaining();
 
-        assertThat(remainingJuly).as("July has no filings").isEqualTo(remainingFor + 1);
+        assertThat(remainingJuly).as("July has no filings").isEqualTo(remainingJune + 1);
     }
 
     // Nullable dates: only the eligibility gates can run

@@ -1066,7 +1066,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
             <FormField
               label="ลากิจฉุกเฉิน (แจ้งหัวหน้างานก่อนเริ่มงานแล้ว และจะยื่นใบลาในวันแรกที่กลับมาทำงาน)"
               htmlFor="leave-requested-as-emergency"
-              hint={previewCounters ? `เหลือสิทธิ์ลากิจฉุกเฉินเดือนนี้ ${previewCounters.emergencyFilingsRemaining} ครั้ง` : undefined}
+              hint={previewCounters ? `เหลือสิทธิ์ลากิจฉุกเฉินในเดือนที่ลา ${previewCounters.emergencyFilingsRemaining} ครั้ง` : undefined}
               error={fieldBlockingTarget === 'emergency' && fieldBlocking ? fieldBlocking.messageTh : undefined}
             >
               <input
@@ -1088,7 +1088,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
           label="เอกสารแนบ"
           htmlFor="leave-attachment-file"
           hint={leaveTypeCode === 'SICK' && previewCounters
-            ? `เหลือสิทธิ์ลาป่วยไม่มีใบรับรองแพทย์เดือนนี้ ${previewCounters.noCertificateOccasionsRemaining} ครั้ง`
+            ? `เหลือสิทธิ์ลาป่วยไม่มีใบรับรองแพทย์ในเดือนที่ลา ${previewCounters.noCertificateOccasionsRemaining} ครั้ง`
             : undefined}
           error={fieldBlockingTarget === 'attachment' && fieldBlocking ? fieldBlocking.messageTh : undefined}
         >
@@ -1176,12 +1176,12 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
           ) : null}
           {leaveTypeCode === 'PERSONAL' && previewCounters && previewCounters.emergencyFilingsRemaining > 0 ? (
             <p className="m-0 text-sm text-text-muted">
-              คำขอนี้จะใช้สิทธิ์ลากิจฉุกเฉินเดือนนี้ 1 ใน {previewCounters.emergencyFilingsRemaining} ครั้งที่เหลือ (ถ้าเลือกลากิจฉุกเฉิน)
+              คำขอนี้จะใช้สิทธิ์ลากิจฉุกเฉินในเดือนที่ลา 1 ใน {previewCounters.emergencyFilingsRemaining} ครั้งที่เหลือ (ถ้าเลือกลากิจฉุกเฉิน)
             </p>
           ) : null}
           {leaveTypeCode === 'SICK' && previewCounters ? (
             <p className="m-0 text-sm text-text-muted">
-              เหลือสิทธิ์ลาป่วยไม่มีใบรับรองแพทย์เดือนนี้ {previewCounters.noCertificateOccasionsRemaining} ครั้ง
+              เหลือสิทธิ์ลาป่วยไม่มีใบรับรองแพทย์ในเดือนที่ลา {previewCounters.noCertificateOccasionsRemaining} ครั้ง
             </p>
           ) : null}
         </div>
@@ -1337,9 +1337,9 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
       ['รับค่าจ้าง / ไม่รับค่าจ้าง', `${formatDays(step3Preview.paidDays)} / ${formatDays(step3Preview.unpaidDays)}`],
       !isMilitary && splits.length === 1 && splits[0].quotaRemainingAfter != null
         ? [`โควตา${selectedLeaveType?.nameTh || ''}คงเหลือหลังคำขอ`, formatDays(splits[0].quotaRemainingAfter)] : null,
-      isPersonal && previewCounters ? ['สิทธิ์ลากิจฉุกเฉินเดือนนี้', `เหลือ ${previewCounters.emergencyFilingsRemaining} ครั้ง`] : null,
+      isPersonal && previewCounters ? ['สิทธิ์ลากิจฉุกเฉินในเดือนที่ลา', `เหลือ ${previewCounters.emergencyFilingsRemaining} ครั้ง`] : null,
       leaveTypeCode === 'SICK' && previewCounters
-        ? ['สิทธิ์ลาป่วยไม่มีใบรับรองแพทย์เดือนนี้', `เหลือ ${previewCounters.noCertificateOccasionsRemaining} ครั้ง`] : null,
+        ? ['สิทธิ์ลาป่วยไม่มีใบรับรองแพทย์ในเดือนที่ลา', `เหลือ ${previewCounters.noCertificateOccasionsRemaining} ครั้ง`] : null,
     ].filter(Boolean) : [];
 
     return (
