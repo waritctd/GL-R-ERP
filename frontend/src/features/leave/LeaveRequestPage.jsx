@@ -1176,7 +1176,7 @@ export function LeaveRequestPage({ user, currentEmployee, showToast }) {
           ) : null}
           {leaveTypeCode === 'PERSONAL' && previewCounters ? (
             <p className="m-0 text-sm text-text-muted">
-              คำขอนี้จะใช้สิทธิ์ลากิจฉุกเฉินเดือนนี้ 1 ใน {previewCounters.emergencyFilingsRemaining + (requestedAsEmergency ? 1 : 0)} ครั้งที่เหลือ (ถ้าเลือกลากิจฉุกเฉิน)
+              คำขอนี้จะใช้สิทธิ์ลากิจฉุกเฉินเดือนนี้ 1 ใน {previewCounters.emergencyFilingsRemaining} ครั้งที่เหลือ (ถ้าเลือกลากิจฉุกเฉิน)
             </p>
           ) : null}
           {leaveTypeCode === 'SICK' && previewCounters ? (
