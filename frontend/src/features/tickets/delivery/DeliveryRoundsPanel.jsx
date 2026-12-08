@@ -5,6 +5,7 @@
  * an INVOICED round), and finished rounds folded away.
  */
 import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../../api/index.js';
@@ -13,7 +14,7 @@ import { Button, buttonVariants } from '../../../components/common/Button.jsx';
 import { Icon } from '../../../components/common/Icon.jsx';
 import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { cn } from '../../../utils/cn.js';
-import { useIsMobile } from '../../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../../hooks/useIsMobile.js';
 import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
 import { DeliveryRequestSheet } from './DeliveryRequestSheet.jsx';
 import { ForwardSheet } from './ForwardSheet.jsx';
@@ -232,7 +233,8 @@ function TripPlan({ trip }) {
 }
 
 // `issuing` (IV2): the host shows the round's summary card, so no heading, steps or buyer line here.
-function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid = null, onRecord = null, issuing = false, onBill = null, ticketId }) {
+// `rail` (desktop IR6): the three delivery cards go in a 400px right rail beside the round.
+function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid = null, onRecord = null, issuing = false, onBill = null, ticketId, rail = false }) {
   const qty = roundQtyText(round);
   const isPhone = useIsMobile();
   const [filesOpen, setFilesOpen] = useState(false);
@@ -262,8 +264,10 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
       {qty ? <span className="font-normal text-text-muted">{qty}</span> : null}
     </h3>
   );
-  return (
-    <section className="flex flex-col gap-2" data-testid="open-round">
+  const cards = !issuing && round.status !== 'DRAFT' ? <RoundDeliveryCards round={round} /> : null;
+  const railed = rail && cards;
+  const body = (
+    <section className="flex min-w-0 flex-col gap-2" data-testid="open-round">
       {isPhone ? null : heading}
       {round.customerPickup ? (
         <p role="status" className="m-0 rounded-md border border-border bg-surface px-3 py-2 text-sm" data-testid="pickup-plan">
@@ -331,7 +335,7 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
       )}
       {isPhone && lines ? <h3 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">สินค้าของรอบนี้</h3> : null}
       {isPhone ? lines : null}
-      {!issuing && round.status !== 'DRAFT' ? <RoundDeliveryCards round={round} /> : null}
+      {railed ? null : cards}
       {round.status === 'RETURNED' && returnReasonText(round) ? (
         <div role="status" className="flex flex-col gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="returned-reason">
           <p className="m-0"><b>{returnedByLabel(round)}:</b> {returnReasonText(round)}</p>
@@ -371,6 +375,12 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
       ) : null}
     </section>
   );
+  return railed ? (
+    <div className="grid items-start gap-5 desktop:grid-cols-[minmax(0,1fr)_400px]" data-testid="round-two-column">
+      {body}
+      <aside className="flex min-w-0 flex-col gap-5" data-testid="round-rail">{cards}</aside>
+    </div>
+  ) : body;
 }
 
 function PastRound({ round, proof, onBill = null, ticketId }) {
@@ -431,7 +441,10 @@ function PastRound({ round, proof, onBill = null, ticketId }) {
  * order with no rounds, or when the rounds cannot be read.
  * Whoever holds the issuer grant gets the TaxInvoiceStep on a FORWARDED round (`round.viewer.canIssue`, the server's call).
  */
-export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, phoneIncoming = null, multiOrder = false, pinInvoiceToShell = false, canBillRound = false, canAddProof = false }) {
+export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, phoneIncoming = null, multiOrder = false, pinInvoiceToShell = false, canBillRound = false, canAddProof = false, railCards = false, reviewActionsSlot = null }) {
+  // Desktop IR6 (the warehouse's round page): the host asks for the cards' rail and gives its header for the review buttons.
+  const desk = useIsDesktop();
+  const rail = railCards && desk;
   const isPhone = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const [localOpen, setLocalOpen] = useState(false);
@@ -623,6 +636,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
             warehouse={isWarehouse ? { ticketId, userId: warehouseUserId } : null}
             issuing={issueOnly(round)}
             onBill={canBillRound ? setBilling : null}
+            rail={rail}
           />
           {round.viewer?.canIssue ? (
             <TaxInvoiceStep round={round} ticketId={ticketId} showToast={showToast} dealName={roundsQuery.data.order?.customerName ?? null} invoiceable={roundsQuery.data.invoiceable ?? null} primary={round.id === primaryId} pinActions={pinInvoiceActions} pinToShell={hostShowsSummary || (pinInvoiceToShell && round.id === primaryId)} heading={!issueOnly(round)} />
@@ -651,6 +665,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
           onVoid={setVoiding}
           onBill={canBillRound ? setBilling : null}
           onRecord={round.viewer?.canRecordDelivery && round.id !== hostRecordRoundId && (hostHasPrimary || round.id !== primaryId) ? setRecordFor : null}
+          rail={rail}
         />
       ))}
       {nextRoundNo ? (
@@ -676,21 +691,35 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
       {invoicedRounds.length > 0 ? phoneIncoming : null}
 
       {isWarehouse && actionable.find((r) => r.id === primaryId)?.viewer?.canReview ? (
-        // M14: pinned above the tabs on a phone; in the card elsewhere.
-        <PhoneActionBar className="flex flex-col gap-1" data-testid="review-actions">
-          <Button
-            type="button"
-            variant="primary"
-            className="w-full"
-            data-testid="forward-button"
-            onClick={() => { setForwardError(null); setForwardFor(actionable.find((r) => r.id === primaryId)); }}
-          >
-            ส่งต่อให้ออกใบกำกับ
-          </Button>
-          <Button type="button" variant="text" className="min-h-12 w-full" data-testid="send-back-button" onClick={() => setSendBackFor(actionable.find((r) => r.id === primaryId))}>
-            ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
-          </Button>
-        </PhoneActionBar>
+        reviewActionsSlot && desk ? createPortal(
+          // IR6: the page header holds them on desktop, send-back first, then the primary.
+          <div className="flex items-center gap-2.5" data-testid="review-actions">
+            <Button type="button" variant="secondary" data-testid="send-back-button" onClick={() => setSendBackFor(actionable.find((r) => r.id === primaryId))}>
+              ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
+            </Button>
+            <Button type="button" variant="primary" data-testid="forward-button"
+              onClick={() => { setForwardError(null); setForwardFor(actionable.find((r) => r.id === primaryId)); }}>
+              ส่งต่อให้ออกใบกำกับ
+            </Button>
+          </div>,
+          reviewActionsSlot,
+        ) : (
+          // M14: pinned above the tabs on a phone; in the card elsewhere.
+          <PhoneActionBar className="flex flex-col gap-1" data-testid="review-actions">
+            <Button
+              type="button"
+              variant="primary"
+              className="w-full"
+              data-testid="forward-button"
+              onClick={() => { setForwardError(null); setForwardFor(actionable.find((r) => r.id === primaryId)); }}
+            >
+              ส่งต่อให้ออกใบกำกับ
+            </Button>
+            <Button type="button" variant="text" className="min-h-12 w-full" data-testid="send-back-button" onClick={() => setSendBackFor(actionable.find((r) => r.id === primaryId))}>
+              ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
+            </Button>
+          </PhoneActionBar>
+        )
       ) : null}
       {isWarehouse && uninvoiced ? (
         <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid="record-no-invoice-button" onClick={() => setNoInvoiceOpen(true)}>

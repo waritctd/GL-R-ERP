@@ -2,7 +2,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../../api/index.js';
 import { DeliveryRoundsPanel } from './DeliveryRoundsPanel.jsx';
 import { RoundFilesSection } from './RoundFilesSection.jsx';
@@ -755,5 +755,73 @@ describe('DeliveryRequestSheet: the tax invoice customer (spec 0014)', () => {
     const sheet = await openSheet({ user: { id: 2, role: 'ceo' } });
     expect(await within(sheet).findByRole('button', { name: /บริษัท ใบเสนอ จำกัด/ })).toBeTruthy();
     expect(within(sheet).queryByLabelText('หรือค้นหาลูกค้าอื่น')).toBeNull();
+  });
+});
+
+// Feedback #119 desktop boards IR6 (the warehouse's round page) and IR7 (the request dialog), with the phone unchanged.
+describe('DeliveryRoundsPanel at the desktop breakpoint (#119)', () => {
+  const at = (query) => vi.stubGlobal('matchMedia', (q) => ({ matches: q === query, addEventListener: () => {}, removeEventListener: () => {} }));
+  const placed = { deliveryAddress: '39 ถ.บางนา–ตราด กม.8 บางพลี', deliveryAddressSource: 'TYPED', deliveryMapUrl: null,
+    deliveryContacts: [{ name: 'คุณวิชัย ตัวอย่าง', role: 'โฟร์แมน', phone: '081-234-5678', contactId: 5 }], customerAddress: '99/9 ถ.สุขุมวิท', note: 'เข้าทางประตู 3' };
+  const reviewing = () => round('SENT', { ...placed, viewer: { ...viewer(false), canReview: true } });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('IR6: steps, note and files on the left, the three delivery cards in a 400px rail, review buttons in the page header', async () => {
+    at('(min-width: 1041px)');
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [reviewing()], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    const slot = document.createElement('div');
+    document.body.appendChild(slot);
+    renderPanel({ warehouseUserId: 77, railCards: true, reviewActionsSlot: slot });
+    const rail = await screen.findByTestId('round-rail');
+    const grid = screen.getByTestId('round-two-column');
+    expect(grid.className).toContain('desktop:grid-cols-[minmax(0,1fr)_400px]');
+    expect(within(rail).getAllByRole('region').map((s) => s.getAttribute('aria-label'))).toEqual(['ออกใบกำกับในนาม', 'ส่งของที่', 'ติดต่อตอนส่ง']);
+    const main = grid.firstElementChild;
+    expect(within(main).getByTestId('round-note')).toBeTruthy();
+    expect(within(main).getByTestId('round-files')).toBeTruthy();
+    expect(within(main).queryByTestId('round-buyer')).toBeNull();
+    expect(within(slot).getByTestId('forward-button').textContent).toBe('ส่งต่อให้ออกใบกำกับ');
+    expect(within(slot).getByTestId('send-back-button').textContent).toBe('ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย');
+    fireEvent.click(within(slot).getByTestId('send-back-button'));
+    expect(await screen.findByTestId('send-back-sheet')).toBeTruthy();
+    slot.remove();
+  });
+
+  it('IR6 on a phone: no rail, the review buttons stay pinned in the panel', async () => {
+    at('(max-width: 720px)');
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [reviewing()], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    const slot = document.createElement('div');
+    renderPanel({ warehouseUserId: 77, railCards: true, reviewActionsSlot: slot });
+    expect(await screen.findByTestId('forward-button')).toBeTruthy();
+    expect(screen.queryByTestId('round-rail')).toBeNull();
+    expect(slot.childElementCount).toBe(0);
+  });
+
+  it('IR7: the request dialog is 960px wide with two columns; on a phone the fields keep their order', async () => {
+    at('(min-width: 1041px)');
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [], approvedQuotations: [QUOTATION], canStart: true, startBlockedReason: null });
+    api.deliveryRequests.createDraft.mockResolvedValue({ round: round('DRAFT', placed) });
+    renderPanel({ showRequestButton: false }, '/?request=open');
+    const sheet = await screen.findByTestId('delivery-request-sheet');
+    expect(sheet.className).toContain('desktop:w-[min(960px,100%)]');
+    const cols = within(sheet).getByTestId('request-columns');
+    expect(cols.className).toContain('desktop:grid-cols-2');
+    const left = within(cols).getByTestId('request-col-left');
+    const right = within(cols).getByTestId('request-col-right');
+    expect(within(left).getByTestId('invoice-customer')).toBeTruthy();
+    expect(within(left).getByTestId('round-documents')).toBeTruthy();
+    expect(within(left).getByTestId('round-attachments')).toBeTruthy();
+    expect(within(right).getByTestId('delivery-place')).toBeTruthy();
+    expect(within(right).getByTestId('delivery-contacts')).toBeTruthy();
+    expect(within(right).getByTestId('round-note-input')).toBeTruthy();
+    cleanup();
+
+    at('(max-width: 720px)');
+    renderPanel({ showRequestButton: false }, '/?request=open');
+    const phone = await screen.findByTestId('delivery-request-sheet');
+    expect(within(phone).queryByTestId('request-columns')).toBeNull();
+    const order = ['invoice-customer', 'delivery-place', 'delivery-contacts', 'round-documents', 'round-attachments', 'round-note-input']
+      .map((id) => within(phone).getByTestId(id));
+    order.slice(1).forEach((el, i) => expect(order[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
   });
 });

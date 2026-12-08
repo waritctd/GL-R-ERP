@@ -15,6 +15,7 @@ import { Modal } from '../../../components/common/Modal.jsx';
 import { canCreateDealQuotationStandalone } from '../../quotations/quotationMeta.js';
 import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
 import { cn } from '../../../utils/cn.js';
+import { useIsDesktop } from '../../../hooks/useIsMobile.js';
 import { bangkokTodayIso, formatMoney } from '../../../utils/format.js';
 import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
 import { fileSizeText, MAX_FILES_PER_ROUND, MAX_UPLOAD_BYTES, returnReasonText, returnedByLabel, useFileOpener } from './deliveryRound.js';
@@ -66,6 +67,7 @@ function QuotationChoice({ quotations, value, onChange }) {
 export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations, summary, rounds = [], onCreateIr, showToast, onClose }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const desktop = useIsDesktop(); // IR7: the dialog's two columns
   // Unticked document keys: kept on the server draft, so a trip to a generator and back does not tick them again.
   const [unticked, setUnticked] = useState(null);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
@@ -237,12 +239,218 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
   const extraFiles = (round?.files ?? []).filter((f) => f.kind !== 'SYSTEM_DOC');
   const filesFull = extraFiles.length >= MAX_FILES_PER_ROUND;
 
+  const quoteField = (
+    <>
+      {approvedQuotations.length > 1 ? (
+        <QuotationChoice
+          quotations={approvedQuotations}
+          value={round?.quotationId ?? null}
+          onChange={(id) => { setPicks(null); setRound((r) => (r ? { ...r, quotationId: id } : r)); savePatch.mutate({ quotationId: id }); }}
+        />
+      ) : null}
+    </>
+  );
+  const invoiceField = (
+    <>
+      <InvoiceCustomerField
+        round={round}
+        dealName={order.customerName}
+        canSearch={canCreateDealQuotationStandalone(user)}
+        disabled={!round || sending || savePatch.isPending}
+        showToast={showToast}
+        onPick={(invoiceCustomerId, invoiceCustomerSource) => { setError(null); savePatch.mutate({ invoiceCustomerId, invoiceCustomerSource }); }}
+        onClear={() => { setError(null); savePatch.mutate({ clearInvoiceCustomer: true }); }}
+      />
+    </>
+  );
+  const placeField = (
+    <>
+      {/* Feedback #119: where the goods go (ลูกค้ามารับเอง is the round's customerPickup) and whom to call. */}
+      <DeliveryPlaceField
+        round={round}
+        previous={previousDeliveryOf(rounds, round?.id)}
+        disabled={!round || sending}
+        onSave={(patch) => {
+          setError(null);
+          if ('customerPickup' in patch) setRound((r) => (r ? { ...r, customerPickup: patch.customerPickup } : r));
+          savePatch.mutate(patch);
+        }}
+      />
+      <DeliveryContactsField round={round} disabled={!round || sending} onSave={(patch) => { setError(null); savePatch.mutate(patch); }} />
+    </>
+  );
+  const linesField = (
+    <>
+      {round?.lines.length > 0 ? (
+        <RoundLinesPicker
+          lines={round.lines}
+          picks={picks}
+          disabled={sending}
+          onChange={setPicks}
+          onCommit={commitPicks}
+          onAll={() => { setPicks(null); savePatch.mutate({ lines: [] }); }}
+        />
+      ) : null}
+
+      {order.unconfirmed && !(round?.lines.length > 0) ? (
+        <p className="m-0 text-sm text-text-secondary" data-testid="lines-from-quotation">รายการสินค้าจะมาจากใบเสนอราคาที่เลือกเมื่อกดส่ง</p>
+      ) : null}
+      {asksDeposit ? (
+        <PreDepositField
+          id="request-pre-deposit"
+          value={preDeposit}
+          onChange={setPreDeposit}
+          date={preDepositDate}
+          onDateChange={setPreDepositDate}
+          dateError={depositDateError || null}
+          error={depositTooBig ? 'เกินยอดใบเสนอราคา' : null}
+          max={quotation?.preDepositMax ?? null}
+          disabled={!round || sending}
+        />
+      ) : null}
+    </>
+  );
+  const docsField = (
+    <>
+      <RoundDocuments
+        rows={docs.rows}
+        loading={docs.loading}
+        failed={docs.failed}
+        onRetry={docs.retry}
+        selected={selected}
+        onToggle={toggleDoc}
+        onCreate={createDocument}
+        disabled={!round || sending}
+      />
+    </>
+  );
+  const attachField = (
+    <>
+      <section className="flex flex-col gap-2" data-testid="round-attachments">
+        <h3 className={cn(SECTION_LABEL, 'm-0')}>แนบไฟล์เพิ่ม <span className="font-normal text-text-muted">กี่ไฟล์ก็ได้</span></h3>
+        {round && (extraFiles.length > 0 || uploading.length > 0) ? (
+          <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
+            {extraFiles.map((file) => (
+              <li key={file.attachmentId} className="flex min-h-14 items-center gap-3 pl-3" data-testid="attached-file">
+                <a
+                  href={api.attachments.fileUrl(file.attachmentId)}
+                  onClick={openFile(api.attachments.fileUrl(file.attachmentId), () => api.attachments.fileBlob(file.attachmentId))}
+                  target="_blank"
+                  rel="noreferrer"
+                  data-testid="attached-file-link"
+                  className="flex min-h-14 min-w-0 flex-1 items-center gap-3 text-text no-underline"
+                >
+                  <Icon name={file.mimeType?.startsWith('image/') ? 'image' : 'fileText'} size={20} />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <b className="truncate text-[0.9375rem]">{file.fileName}</b>
+                    <small className="text-xs text-text-muted">{fileSizeText(file.fileSize)}</small>
+                  </span>
+                </a>
+                <Button
+                  type="button"
+                  variant="icon"
+                  className="border-0"
+                  aria-label={`เอา ${file.fileName} ออก`}
+                  disabled={removeFile.isPending}
+                  onClick={() => removeFile.mutate(file.attachmentId)}
+                >
+                  <Icon name="close" size={18} />
+                </Button>
+              </li>
+            ))}
+            {uploading.map((name) => (
+              <li key={`up-${name}`} className="flex min-h-14 items-center gap-3 px-3 text-text-muted" aria-busy="true">
+                <Icon name="upload" size={20} />
+                <span className="truncate text-[0.9375rem]">{name} · กำลังอัปโหลด…</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {openError ? <p role="alert" className="m-0 text-sm text-danger">{openError}</p> : null}
+        {fileErrors.map((message) => <p key={message} role="alert" className="m-0 text-sm text-danger">{message}</p>)}
+        <div className="flex gap-2">
+          {/* Phone: the camera opens straight away. Desktop and tablet use เลือกไฟล์ alone. */}
+          <Button
+            type="button"
+            variant="secondary"
+            className={cn(ATTACH_BUTTON, 'hidden phone:inline-flex')}
+            disabled={!round || filesFull}
+            data-testid="attach-camera"
+            onClick={() => cameraRef.current?.click()}
+          >
+            <Icon name="camera" size={18} />
+            ถ่ายรูป
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            className={ATTACH_BUTTON}
+            disabled={!round || filesFull}
+            data-testid="attach-picker"
+            onClick={() => pickerRef.current?.click()}
+          >
+            <Icon name="paperclip" size={18} />
+            เลือกไฟล์
+          </Button>
+        </div>
+        {filesFull ? <p className="m-0 text-xs text-text-muted" data-testid="files-full">แนบไฟล์ครบ {MAX_FILES_PER_ROUND} ไฟล์ต่อรอบแล้ว</p> : null}
+        <input
+          ref={cameraRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          data-testid="camera-input"
+          onChange={(e) => { upload(e.target.files); e.target.value = ''; }}
+        />
+        <input
+          ref={pickerRef}
+          type="file"
+          accept=".pdf,image/*,.xls,.xlsx"
+          multiple
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          data-testid="file-input"
+          onChange={(e) => { upload(e.target.files); e.target.value = ''; }}
+        />
+      </section>
+    </>
+  );
+  const dateNoteField = (
+    <>
+      <label htmlFor="round-requested-date" className="grid gap-1.5">
+        <span className={SECTION_LABEL}>{round?.customerPickup ? 'วันที่ลูกค้าจะมารับ' : 'วันที่ต้องการให้ส่ง'} <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
+        <ThaiDateInput
+          id="round-requested-date"
+          min={bangkokTodayIso()}
+          value={shownDate}
+          onChange={(e) => { const value = e.target.value; setDateEdit(value); if (round) savePatch.mutate(datePatch(value)); }}
+        />
+      </label>
+      <label className="flex flex-col gap-1.5">
+        <span className={SECTION_LABEL}>หมายเหตุถึงคลัง <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
+        <textarea
+          rows={3}
+          value={note ?? ''}
+          disabled={!round}
+          onChange={(e) => setNote(e.target.value)}
+          onBlur={() => { if (round && (note ?? '') !== (round.note ?? '')) savePatch.mutate({ note: note ?? '' }); }}
+          className="w-full rounded-md border-[1.5px] border-border-input bg-surface px-3 py-2 text-base font-normal text-text"
+          data-testid="round-note-input"
+        />
+      </label>
+    </>
+  );
   return (
     <Modal
       title="ขอออกใบกำกับ / ส่งของ"
       subtitle={`${order.displayCode}${round ? ` · รอบส่งที่ ${round.roundNo}` : ''}`}
       onClose={sending ? () => {} : onClose}
       testId="delivery-request-sheet"
+      size="wide"
       footer={(
         <div className="flex w-full flex-col gap-2">
           {blocked ? <p role="status" className="m-0 text-center text-sm text-text-secondary" data-testid="send-blocked-reason">{blocked}</p> : null}
@@ -276,189 +484,15 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
           </Button>
         ) : null}
 
-        {approvedQuotations.length > 1 ? (
-          <QuotationChoice
-            quotations={approvedQuotations}
-            value={round?.quotationId ?? null}
-            onChange={(id) => { setPicks(null); setRound((r) => (r ? { ...r, quotationId: id } : r)); savePatch.mutate({ quotationId: id }); }}
-          />
-        ) : null}
-
-        <InvoiceCustomerField
-          round={round}
-          dealName={order.customerName}
-          canSearch={canCreateDealQuotationStandalone(user)}
-          disabled={!round || sending || savePatch.isPending}
-          showToast={showToast}
-          onPick={(invoiceCustomerId, invoiceCustomerSource) => { setError(null); savePatch.mutate({ invoiceCustomerId, invoiceCustomerSource }); }}
-          onClear={() => { setError(null); savePatch.mutate({ clearInvoiceCustomer: true }); }}
-        />
-
-        {/* Feedback #119: where the goods go (ลูกค้ามารับเอง is the round's customerPickup) and whom to call. */}
-        <DeliveryPlaceField
-          round={round}
-          previous={previousDeliveryOf(rounds, round?.id)}
-          disabled={!round || sending}
-          onSave={(patch) => {
-            setError(null);
-            if ('customerPickup' in patch) setRound((r) => (r ? { ...r, customerPickup: patch.customerPickup } : r));
-            savePatch.mutate(patch);
-          }}
-        />
-        <DeliveryContactsField round={round} disabled={!round || sending} onSave={(patch) => { setError(null); savePatch.mutate(patch); }} />
-
-        {round?.lines.length > 0 ? (
-          <RoundLinesPicker
-            lines={round.lines}
-            picks={picks}
-            disabled={sending}
-            onChange={setPicks}
-            onCommit={commitPicks}
-            onAll={() => { setPicks(null); savePatch.mutate({ lines: [] }); }}
-          />
-        ) : null}
-
-        {order.unconfirmed && !(round?.lines.length > 0) ? (
-          <p className="m-0 text-sm text-text-secondary" data-testid="lines-from-quotation">รายการสินค้าจะมาจากใบเสนอราคาที่เลือกเมื่อกดส่ง</p>
-        ) : null}
-        {asksDeposit ? (
-          <PreDepositField
-            id="request-pre-deposit"
-            value={preDeposit}
-            onChange={setPreDeposit}
-            date={preDepositDate}
-            onDateChange={setPreDepositDate}
-            dateError={depositDateError || null}
-            error={depositTooBig ? 'เกินยอดใบเสนอราคา' : null}
-            max={quotation?.preDepositMax ?? null}
-            disabled={!round || sending}
-          />
-        ) : null}
-
-        <RoundDocuments
-          rows={docs.rows}
-          loading={docs.loading}
-          failed={docs.failed}
-          onRetry={docs.retry}
-          selected={selected}
-          onToggle={toggleDoc}
-          onCreate={createDocument}
-          disabled={!round || sending}
-        />
-
-        <section className="flex flex-col gap-2" data-testid="round-attachments">
-          <h3 className={cn(SECTION_LABEL, 'm-0')}>แนบไฟล์เพิ่ม <span className="font-normal text-text-muted">กี่ไฟล์ก็ได้</span></h3>
-          {round && (extraFiles.length > 0 || uploading.length > 0) ? (
-            <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
-              {extraFiles.map((file) => (
-                <li key={file.attachmentId} className="flex min-h-14 items-center gap-3 pl-3" data-testid="attached-file">
-                  <a
-                    href={api.attachments.fileUrl(file.attachmentId)}
-                    onClick={openFile(api.attachments.fileUrl(file.attachmentId), () => api.attachments.fileBlob(file.attachmentId))}
-                    target="_blank"
-                    rel="noreferrer"
-                    data-testid="attached-file-link"
-                    className="flex min-h-14 min-w-0 flex-1 items-center gap-3 text-text no-underline"
-                  >
-                    <Icon name={file.mimeType?.startsWith('image/') ? 'image' : 'fileText'} size={20} />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <b className="truncate text-[0.9375rem]">{file.fileName}</b>
-                      <small className="text-xs text-text-muted">{fileSizeText(file.fileSize)}</small>
-                    </span>
-                  </a>
-                  <Button
-                    type="button"
-                    variant="icon"
-                    className="border-0"
-                    aria-label={`เอา ${file.fileName} ออก`}
-                    disabled={removeFile.isPending}
-                    onClick={() => removeFile.mutate(file.attachmentId)}
-                  >
-                    <Icon name="close" size={18} />
-                  </Button>
-                </li>
-              ))}
-              {uploading.map((name) => (
-                <li key={`up-${name}`} className="flex min-h-14 items-center gap-3 px-3 text-text-muted" aria-busy="true">
-                  <Icon name="upload" size={20} />
-                  <span className="truncate text-[0.9375rem]">{name} · กำลังอัปโหลด…</span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {openError ? <p role="alert" className="m-0 text-sm text-danger">{openError}</p> : null}
-          {fileErrors.map((message) => <p key={message} role="alert" className="m-0 text-sm text-danger">{message}</p>)}
-          <div className="flex gap-2">
-            {/* Phone: the camera opens straight away. Desktop and tablet use เลือกไฟล์ alone. */}
-            <Button
-              type="button"
-              variant="secondary"
-              className={cn(ATTACH_BUTTON, 'hidden phone:inline-flex')}
-              disabled={!round || filesFull}
-              data-testid="attach-camera"
-              onClick={() => cameraRef.current?.click()}
-            >
-              <Icon name="camera" size={18} />
-              ถ่ายรูป
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              className={ATTACH_BUTTON}
-              disabled={!round || filesFull}
-              data-testid="attach-picker"
-              onClick={() => pickerRef.current?.click()}
-            >
-              <Icon name="paperclip" size={18} />
-              เลือกไฟล์
-            </Button>
+        {desktop ? (
+          // IR7: two columns on desktop, the order and its documents left, where and when right. A phone keeps one column.
+          <div className="flex flex-col gap-5 desktop:grid desktop:grid-cols-2 desktop:items-start desktop:gap-7" data-testid="request-columns">
+            <div className="flex min-w-0 flex-col gap-5" data-testid="request-col-left">{quoteField}{invoiceField}{linesField}{docsField}{attachField}</div>
+            <div className="flex min-w-0 flex-col gap-5" data-testid="request-col-right">{placeField}{dateNoteField}</div>
           </div>
-          {filesFull ? <p className="m-0 text-xs text-text-muted" data-testid="files-full">แนบไฟล์ครบ {MAX_FILES_PER_ROUND} ไฟล์ต่อรอบแล้ว</p> : null}
-          <input
-            ref={cameraRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="sr-only"
-            tabIndex={-1}
-            aria-hidden="true"
-            data-testid="camera-input"
-            onChange={(e) => { upload(e.target.files); e.target.value = ''; }}
-          />
-          <input
-            ref={pickerRef}
-            type="file"
-            accept=".pdf,image/*,.xls,.xlsx"
-            multiple
-            className="sr-only"
-            tabIndex={-1}
-            aria-hidden="true"
-            data-testid="file-input"
-            onChange={(e) => { upload(e.target.files); e.target.value = ''; }}
-          />
-        </section>
-
-        <label htmlFor="round-requested-date" className="grid gap-1.5">
-          <span className={SECTION_LABEL}>{round?.customerPickup ? 'วันที่ลูกค้าจะมารับ' : 'วันที่ต้องการให้ส่ง'} <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
-          <ThaiDateInput
-            id="round-requested-date"
-            min={bangkokTodayIso()}
-            value={shownDate}
-            onChange={(e) => { const value = e.target.value; setDateEdit(value); if (round) savePatch.mutate(datePatch(value)); }}
-          />
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className={SECTION_LABEL}>หมายเหตุถึงคลัง <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
-          <textarea
-            rows={3}
-            value={note ?? ''}
-            disabled={!round}
-            onChange={(e) => setNote(e.target.value)}
-            onBlur={() => { if (round && (note ?? '') !== (round.note ?? '')) savePatch.mutate({ note: note ?? '' }); }}
-            className="w-full rounded-md border-[1.5px] border-border-input bg-surface px-3 py-2 text-base font-normal text-text"
-            data-testid="round-note-input"
-          />
-        </label>
+        ) : (
+          <>{quoteField}{invoiceField}{placeField}{linesField}{docsField}{attachField}{dateNoteField}</>
+        )}
         <p className="m-0 text-xs text-text-muted">ที่อยู่และผู้ติดต่อจะขึ้นให้คลังและคนขับเห็นในรอบส่งนี้ · เอกสารและไฟล์ทั้งหมดจะเก็บไว้ในแท็บไฟล์ของงานนี้</p>
       </div>
       {invoiceOpen ? (

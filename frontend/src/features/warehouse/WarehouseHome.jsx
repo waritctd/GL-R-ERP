@@ -11,7 +11,7 @@ import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { PHONE_BTN, PhonePill } from '../../components/common/phone.jsx';
 import { PhoneActionBar, PhoneBell, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
-import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { TripFormSheet } from './TripFormSheet.jsx';
 import { PickupSheet } from './PickupSheet.jsx';
@@ -96,6 +96,7 @@ export function WarehouseHome({ readOnly = false, embedded = false, userId = nul
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const phone = useIsMobile();
+  const desktop = useIsDesktop();
   const [params, setParams] = useSearchParams();
   const [picked, setPicked] = useState([]);
   const [form, setForm] = useState(null); // { trip } to edit, { trip: null } to create
@@ -134,6 +135,8 @@ export function WarehouseHome({ readOnly = false, embedded = false, userId = nul
   const delayedCount = waiting.filter((r) => r.delayed).length;
   const oldest = (list, key) => list.map((r) => r[key]).filter(Boolean).sort()[0];
   const onPage = phone && !embedded && openTrip && !form; // WH4: one trip fills the phone, in place of the home
+  // IR8: on desktop the trip's page stands in place of the home; embedded in another page it stays a sheet.
+  const deskPage = desktop && !embedded && openTrip && !form;
 
   const checkSection = (
     <Section phone={phone} title={`ขอออกใบกำกับแล้ว · ${checkWho}`} hint={`${toCheck.length} รายการ`} testId="to-check">
@@ -235,7 +238,7 @@ export function WarehouseHome({ readOnly = false, embedded = false, userId = nul
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5" data-testid="warehouse-home">
       {phone && !embedded && !onPage ? <PhoneHeader title="หน้าหลัก" action={<PhoneBell />} /> : null}
-      {onPage ? null : (
+      {onPage || deskPage ? null : (
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div>
             {embedded || phone ? null : <h1 className="m-0">งานคลัง</h1>}
@@ -243,12 +246,16 @@ export function WarehouseHome({ readOnly = false, embedded = false, userId = nul
               {dowLong(today)} {formatThaiDate(today)} · {checkWho} {toCheck.length} · รอจัดรอบส่ง {waiting.length} · รอบส่งสัปดาห์นี้ {weekTrips.length}
             </p>
           </div>
-          {readOnly || phone ? null : <Button type="button" variant="primary" onClick={() => openForm(null)} data-testid="new-trip"><Icon name="plus" size={18} />สร้างรอบส่งใหม่</Button>}
+          <div className="flex flex-wrap items-center gap-3.5">
+            {/* IR5: on desktop the switch is a segmented control beside the header's button. */}
+            {desktop ? <NameModeSwitch segmented /> : null}
+            {readOnly || phone ? null : <Button type="button" variant="primary" onClick={() => openForm(null)} data-testid="new-trip"><Icon name="plus" size={18} />สร้างรอบส่งใหม่</Button>}
+          </div>
         </header>
       )}
 
-      {onPage ? null : <NameModeSwitch />}
-      {onPage ? null : phone ? (
+      {onPage || deskPage || desktop ? null : <NameModeSwitch />}
+      {onPage || deskPage ? null : phone ? (
         <div className="flex min-w-0 flex-col gap-5">
           {checkSection}
           {pickupSection}
@@ -283,7 +290,7 @@ export function WarehouseHome({ readOnly = false, embedded = false, userId = nul
         <PickupSheet round={pickupRound} onClose={() => setPickupRound(null)} onDone={() => { setPickupRound(null); refresh(); }} />
       ) : null}
       {openTrip && !form ? (
-        <TripSheet asPage={onPage} readOnly={readOnly} trip={openTrip} today={today} onClose={() => setOpenId(null)} onEdit={() => openForm(openTrip)} onChanged={refresh} onDelivered={setJustDone} onOpenOrder={openOrder} />
+        <TripSheet asPage={onPage} desk={Boolean(deskPage)} readOnly={readOnly} trip={openTrip} today={today} onClose={() => setOpenId(null)} onEdit={() => openForm(openTrip)} onChanged={refresh} onDelivered={setJustDone} onOpenOrder={openOrder} />
       ) : null}
       {form ? (
         <TripFormSheet

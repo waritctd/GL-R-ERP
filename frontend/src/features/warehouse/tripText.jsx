@@ -39,18 +39,24 @@ const subscribe = (l) => { listeners.add(l); return () => listeners.delete(l); }
 export const useNameMode = () => useSyncExternalStore(subscribe, () => nameMode, () => 'invoice');
 
 const SWITCH = [['invoice', 'ชื่อออกใบกำกับ'], ['project', 'ชื่อโครงการ']];
-export function NameModeSwitch() {
+/** `segmented` (desktop IR5): one bordered control in the page header; else chips under it (the phone). */
+export function NameModeSwitch({ segmented = false }) {
   const mode = useNameMode();
+  const buttons = SWITCH.map(([value, label]) => (
+    <button key={value} type="button" role="radio" aria-checked={mode === value} onClick={() => setNameMode(value)}
+      className={segmented
+        ? cn('min-h-9 cursor-pointer border-0 px-3 font-[inherit] text-[0.8125rem] font-bold', mode === value ? 'bg-primary-bg text-primary' : 'bg-surface text-text-secondary')
+        : cn('min-h-9 cursor-pointer rounded-full border-[1.5px] px-3 font-[inherit] text-sm font-bold',
+          mode === value ? 'border-primary bg-primary-bg text-primary' : 'border-border-input bg-surface text-text-secondary')}>
+      {label}
+    </button>
+  ));
   return (
-    <div className="flex items-center gap-2 px-1" role="radiogroup" aria-label="แสดงชื่อในรายการ" data-testid="name-mode-switch">
+    <div className={cn('flex items-center gap-2', segmented ? '' : 'px-1')} role="radiogroup" aria-label="แสดงชื่อในรายการ" data-testid="name-mode-switch">
       <span className="text-[0.8125rem] text-text-muted">แสดงชื่อ</span>
-      {SWITCH.map(([value, label]) => (
-        <button key={value} type="button" role="radio" aria-checked={mode === value} onClick={() => setNameMode(value)}
-          className={cn('min-h-9 cursor-pointer rounded-full border-[1.5px] px-3 font-[inherit] text-sm font-bold',
-            mode === value ? 'border-primary bg-primary-bg text-primary' : 'border-border-input bg-surface text-text-secondary')}>
-          {label}
-        </button>
-      ))}
+      {segmented ? (
+        <span className="inline-flex overflow-hidden rounded-md border-[1.5px] border-border-input" data-testid="name-mode-segments">{buttons}</span>
+      ) : buttons}
     </div>
   );
 }
@@ -63,19 +69,23 @@ export function whereText(round) {
   return parts.length ? parts.join(' · ') : 'ยังไม่ระบุที่ส่ง · ดูหมายเหตุ';
 }
 
-/** `handover`: say a delivered round goes to the customer (the check list); a pickup says so on the pin line below. */
-export function RoundText({ round, extra = null, handover = false }) {
-  const mode = useNameMode();
-  const project = round.projectName ? `โครงการ ${round.projectName}` : 'ไม่มีชื่อโครงการ';
+/** A round's two name lines under the แสดงชื่อ choice: the lead, and the name that did not lead (the project, that there
+ * is none, or the invoice name). When neither name is known the lead is the code and the second says there is no project. */
+export function roundNames(round, mode) {
   const byProject = mode === 'project' && round.projectName;
   const lead = byProject ? round.projectName : round.customerName || round.projectName || round.displayCode;
-  // The second line is the name that did not lead: the project (or that there is none), or the invoice name.
-  const second = byProject ? round.customerName : round.customerName ? project : null;
+  const project = round.projectName ? `โครงการ ${round.projectName}` : 'ไม่มีชื่อโครงการ';
+  const second = byProject ? round.customerName : round.customerName ? project : !round.projectName ? 'ไม่มีชื่อโครงการ' : null;
+  return { lead, second };
+}
+
+/** `handover`: say a delivered round goes to the customer (the check list); a pickup says so on the pin line below. */
+export function RoundText({ round, extra = null, handover = false }) {
+  const { lead, second } = roundNames(round, useNameMode());
   return (
     <span className="min-w-0 flex-1">
       <b className="block text-base [overflow-wrap:anywhere]" data-testid="round-headline">{lead}</b>
       {second ? <span className="block text-[0.8125rem] text-text-secondary [overflow-wrap:anywhere]">{second}</span> : null}
-      {!second && !round.customerName && !round.projectName ? <span className="block text-[0.8125rem] text-text-secondary">ไม่มีชื่อโครงการ</span> : null}
       <small className="block text-sm text-text-muted">
         {[round.displayCode, `รอบส่งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, handover && !round.customerPickup ? 'ส่งให้ลูกค้า' : null].filter(Boolean).join(' · ')}
       </small>
