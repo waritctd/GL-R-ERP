@@ -87,7 +87,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
       {readOnly[leg] ? (
         <p className="m-0 rounded-md border border-border bg-surface-subtle px-3 py-2 text-sm text-text-secondary" data-testid="leg-readonly-note">{READ_ONLY_NOTE[sales && leg === 'out' ? 'salesOut' : leg]}</p>
       ) : null}
-      {leg === 'out' ? <WarehouseHome embedded readOnly={readOnly.out} />
+      {leg === 'out' ? <WarehouseHome embedded readOnly={readOnly.out} userId={user.id} />
         : sales ? <MyOrdersPage user={user} showToast={showToast} embedded />
           // Only the warehouse gets the stripped rounds view; readers keep the page they had.
           : <ImportFulfilmentPage user={user} showToast={showToast} embedded readOnly={readOnly.in && planner} />}

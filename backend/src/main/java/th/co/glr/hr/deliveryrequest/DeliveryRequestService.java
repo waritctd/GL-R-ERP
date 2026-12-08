@@ -204,7 +204,8 @@ public class DeliveryRequestService {
             d.forwardedByName(), d.forwardedAt(), priceFree(d.invoice()), d.lines(), List.of(), d.untickedDocs(), d.viewer(),
             d.customerName(), d.taxId(), d.branch(), d.customerFromDeal(), d.trip(), d.requestedDate(), d.customerPickup(), d.collected(),
             d.invoiceIssuance(), d.laterQty(), null, d.invoiceCustomerId(), d.invoiceCustomerSource(), d.customerAddress(),
-            d.invoiceNameChoices())).toList();
+            d.invoiceNameChoices(), d.deliveryAddressSource(), d.deliveryAddress(), d.deliveryMapUrl(), d.deliveryContacts(),
+            d.deliveryContactChoices())).toList();
         return new RoundsResponse(r.order(), dtos, r.approvedQuotations(), r.canStart(), r.startBlockedReason(), null);
     }
 
@@ -323,6 +324,7 @@ public class DeliveryRequestService {
         }
         rounds.updateDraft(rid, quotationId, note, validUnticked(round.ticketId(), request.untickedDocs()));
         saveInvoicePick(round, s, quotationId, request, actor);
+        saveDelivery(round, request);
         if (!java.util.Objects.equals(quotationId, round.quotationId())) {
             rounds.setDraftPicks(rid, null); // quotation line ids belong to the old choice
         }
@@ -370,6 +372,103 @@ public class DeliveryRequestService {
             }
         }
         rounds.setInvoiceCustomer(round.id(), customerId, source);
+    }
+
+    private static final java.util.regex.Pattern MAP_URL = java.util.regex.Pattern.compile("https?://[^\\s]+", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Feedback #119: where this round goes and whom to call, written on the round only (never the customer record).
+     * Each field: null keeps what is stored, a blank text (or an empty list) clears it. A contact picked from the job's
+     * list is stored as that record reads now; a typed one as typed. The caller has already checked the writer and that
+     * the round is editable. */
+    private void saveDelivery(DeliveryRequestRepository.Row round, UpdateRequest request) {
+        String source = blankToNull(request.deliveryAddressSource());
+        if (source != null && !DeliveryRequestDtos.DELIVERY_ADDRESS_SOURCES.contains(source)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ที่มาของที่อยู่ส่งของไม่ถูกต้อง");
+        }
+        String address = request.deliveryAddress() == null ? null : bounded(request.deliveryAddress(), 1000, "ที่อยู่ส่งของ");
+        String mapUrl = request.deliveryMapUrl() == null ? null : bounded(request.deliveryMapUrl(), 1000, "ลิงก์แผนที่");
+        if (mapUrl != null && !MAP_URL.matcher(mapUrl).matches()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ลิงก์แผนที่ต้องขึ้นต้นด้วย http:// หรือ https://");
+        }
+        List<DeliveryRequestDtos.DeliveryContact> contacts = request.deliveryContacts() == null ? null
+            : validContacts(round, request.deliveryContacts());
+        if (request.deliveryAddress() != null) {
+            rounds.setDeliveryAddress(round.id(), address == null ? null : source, address);
+        } else if (source != null) {
+            rounds.setDeliveryAddressSource(round.id(), source);
+        }
+        if (request.deliveryMapUrl() != null) {
+            rounds.setDeliveryMapUrl(round.id(), mapUrl);
+        }
+        if (contacts != null) {
+            rounds.setDeliveryContacts(round.id(), contacts);
+        }
+    }
+
+    private List<DeliveryRequestDtos.DeliveryContact> validContacts(DeliveryRequestRepository.Row round,
+                                                                    List<DeliveryRequestDtos.DeliveryContact> wanted) {
+        if (wanted.size() > 10) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ใส่ผู้ติดต่อได้ไม่เกิน 10 คน");
+        }
+        List<DeliveryRequestDtos.DeliveryContact> choices = null;
+        List<DeliveryRequestDtos.DeliveryContact> out = new java.util.ArrayList<>();
+        for (var c : wanted) {
+            if (c == null) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ข้อมูลผู้ติดต่อไม่ถูกต้อง");
+            }
+            DeliveryRequestDtos.DeliveryContact kept;
+            if (c.contactId() != null) {
+                if (choices == null) {
+                    choices = rounds.contactChoices(round.ticketId(), round.id());
+                }
+                // One already on the round stays as stored even when it has left the job's list (another invoice
+                // customer, a lost party, a deleted contact): sending the round's list back must not be refused.
+                kept = choices.stream().filter(x -> x.contactId().equals(c.contactId())).findFirst()
+                    .or(() -> round.deliveryContacts().stream().filter(x -> c.contactId().equals(x.contactId())).findFirst())
+                    .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบผู้ติดต่อที่เลือก"));
+            } else {
+                String name = c.name() == null ? null : bounded(c.name(), 120, "ชื่อผู้ติดต่อ");
+                if (name == null) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "ใส่ชื่อผู้ติดต่อ");
+                }
+                kept = new DeliveryRequestDtos.DeliveryContact(name,
+                    c.role() == null ? null : bounded(c.role(), 80, "หน้าที่ของผู้ติดต่อ"),
+                    c.phone() == null ? null : bounded(c.phone(), 40, "เบอร์โทร"), null);
+            }
+            if (!out.contains(kept)) {
+                out.add(kept);
+            }
+        }
+        return out;
+    }
+
+    /** The warehouse's notice line for where a round goes and whom to call (feedback #119); empty when nothing is set. */
+    static String placeText(DeliveryRequestRepository.Row r) {
+        StringBuilder out = new StringBuilder();
+        if (r.customerPickup()) {
+            out.append(" · ลูกค้ามารับเอง");
+        } else if (r.deliveryAddress() != null) {
+            String a = r.deliveryAddress().replaceAll("\\s+", " ");
+            out.append(" · ส่งที่ ").append(a.length() > 80 ? a.substring(0, 79) + "…" : a);
+        }
+        if (!r.deliveryContacts().isEmpty()) {
+            var c = r.deliveryContacts().get(0);
+            out.append(" · ติดต่อ ").append(c.name()).append(c.phone() == null ? "" : " " + c.phone());
+        }
+        return out.toString();
+    }
+
+    private static String blankToNull(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
+    }
+
+    /** Trimmed; null when blank; 400 when longer than {@code max}. */
+    private static String bounded(String v, int max, String what) {
+        String t = blankToNull(v);
+        if (t != null && t.length() > max) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, what + "ยาวเกิน " + max + " ตัวอักษร");
+        }
+        return t;
     }
 
     /** The one tap choices of an editable round, in this order, each customer once. Nothing is selected from them. */
@@ -1158,8 +1257,9 @@ public class DeliveryRequestService {
         rounds.setDraftPicks(rid, null);
         storeSystemDocs(ticketId, rid, rendered, actor);
         rounds.markSent(rid, actor.id());
-        String message = displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · " + buyerName(rounds.findById(rid).orElseThrow(), s)
-            + (laterQty(ticketId).signum() > 0 ? " · ส่งบางส่วน" : "") + " · ฝ่ายขายขอออกใบกำกับ รอคลังตรวจเอกสาร";
+        var sentRow = rounds.findById(rid).orElseThrow();
+        String message = displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · " + buyerName(sentRow, s)
+            + (laterQty(ticketId).signum() > 0 ? " · ส่งบางส่วน" : "") + placeText(sentRow) + " · ฝ่ายขายขอออกใบกำกับ รอคลังตรวจเอกสาร";
         tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.DELIVERY_REQUEST_SENT, null, null,
             "ขอออกใบกำกับ รอบส่งที่ " + round.roundNo());
         String link = "/tickets/" + ticketId + "?tab=ship";
@@ -1408,7 +1508,10 @@ public class DeliveryRequestService {
             values == null || warehouse || draft || DeliveryRequestDtos.RETURNED.equals(r.status()) ? null
                 : values.expected(r.ticketId(), r.id()).orElse(null),
             warehouse ? null : r.invoiceCustomerId(), warehouse ? null : r.invoiceCustomerSource(),
-            warehouse ? null : buyer.address(), editable ? invoiceNameChoices(r, s) : List.of());
+            // Feedback #119 (owner, 2026-12-08): the warehouse reads the address too; still no tax id, branch or choices.
+            buyer.address(), editable ? invoiceNameChoices(r, s) : List.of(),
+            r.deliveryAddressSource(), r.deliveryAddress(), r.deliveryMapUrl(), r.deliveryContacts(),
+            editable ? rounds.contactChoices(r.ticketId(), r.id()) : List.of());
     }
 
     /** A pickup says when and who; a delivered round says only the day (its recipient stays off the round list). */

@@ -48,7 +48,7 @@ If nothing changes, the tax invoice name keeps travelling outside the system, an
   - each ISSUED remaining invoice;
   - each round past DRAFT, labelled by its tax invoice number once confirmed, else "รอบส่งที่ N".
 - **AC-12**: Deposit notice and remaining invoice naming do not change. A round's own remaining invoice may name a different party from its tax invoice; the finance list shows both.
-- **AC-13**: Only a user who may write the job's delivery rounds (`canWriteDeliveryRounds`) can set the pick. The warehouse role still receives the buyer's name only, never tax id, branch, address or choices. Account and issuer reads never include DRAFT rounds.
+- **AC-13**: Only a user who may write the job's delivery rounds (`canWriteDeliveryRounds`) can set the pick. The warehouse role receives the buyer's name and address, never tax id, branch or choices (the address was added by feedback #119, owner decision of 2026-12-08, so the warehouse knows whose name the invoice is in and where it goes). Account and issuer reads never include DRAFT rounds.
 - **AC-14**: The existing forwarded and invoiced rounds get their customer from the tax invoice the issuer attached (table in Migration plan). Existing drafts stay empty.
 
 ## Options considered
@@ -171,7 +171,7 @@ One round points to at most one customer; one customer can be on many rounds. Ro
 
 **Security model**:
 - The pick is written only through `update`, behind `canWriteDeliveryRounds` (unchanged gate). The new send back uses the issuer gate `confirmInvoice` already checks.
-- Reads keep today's scoping: the warehouse sees the name only, and account and issuer lists exclude drafts.
+- Reads keep today's scoping: the warehouse sees the name and address (feedback #119), and account and issuer lists exclude drafts.
 - This changes who may write a row's field, so it ships a real database integration test through the real service, written the wrong way round, with a mutation check, per `CLAUDE.md`.
 
 **Critical test scenarios**:
@@ -190,7 +190,7 @@ One round points to at most one customer; one customer can be on many rounds. Ro
   - a sales rep keying another job gets 403 on the pick;
   - the import role gets 403;
   - a non issuer gets 403 on send back;
-  - a warehouse read carries no tax id, branch, address or choices;
+  - a warehouse read carries the address but no tax id, branch or choices (feedback #119);
   - account and issuer lists contain no DRAFT round and no choices.
 - **Backfill**, verifies **AC-14**: after the fill, each filled round shows the name on its tax invoice.
 
