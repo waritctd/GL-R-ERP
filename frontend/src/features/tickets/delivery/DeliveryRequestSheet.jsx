@@ -18,6 +18,7 @@ import { cn } from '../../../utils/cn.js';
 import { bangkokTodayIso, formatMoney } from '../../../utils/format.js';
 import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
 import { fileSizeText, MAX_FILES_PER_ROUND, MAX_UPLOAD_BYTES, returnReasonText, returnedByLabel, useFileOpener } from './deliveryRound.js';
+import { DeliveryContactsField, DeliveryPlaceField, previousDeliveryOf } from './DeliveryPlaceField.jsx';
 import { InvoiceCustomerField } from './InvoiceCustomerField.jsx';
 import { PreDepositField, parsePreDeposit, preDepositDateError } from './PreDepositField.jsx';
 import { RoundDocuments, useRoundDocuments } from './RoundDocuments.jsx';
@@ -58,35 +59,11 @@ function QuotationChoice({ quotations, value, onChange }) {
   );
 }
 
-const HANDOVER = [
-  [false, 'ส่งให้ลูกค้า', 'คลังจัดรอบส่งตามวันที่ที่ขอ'],
-  [true, 'ลูกค้ามารับเอง', 'ไม่ต้องจัดรอบส่ง ลูกค้ามารับที่คลัง'],
-];
-
-/** วิธีรับของ: delivery (the default) or the customer collects it. */
-function HandoverChoice({ value, disabled, onChange }) {
-  return (
-    <fieldset className="m-0 flex flex-col gap-2 border-0 p-0" data-testid="handover-choice">
-      <legend className={cn(SECTION_LABEL, 'mb-2 w-full p-0')}>วิธีรับของ</legend>
-      {HANDOVER.map(([pickup, label, hint]) => (
-        // eslint-disable-next-line jsx-a11y/label-has-associated-control -- the radio is nested in its label
-        <label key={label} className={cn('flex min-h-14 cursor-pointer items-center gap-3 rounded-md border-[1.5px] px-3 py-2', value === pickup ? 'border-primary bg-primary-bg' : 'border-border-input bg-surface')}>
-          <input type="radio" name="delivery-handover" className="size-5 accent-[var(--color-primary)]" checked={value === pickup} disabled={disabled} onChange={() => onChange(pickup)} />
-          <span className="flex min-w-0 flex-col">
-            <b className="text-[0.9375rem]">{label}</b>
-            <small className="text-xs text-text-muted">{hint}</small>
-          </span>
-        </label>
-      ))}
-    </fieldset>
-  );
-}
-
 /**
  * `order`: the response's order ref; `approvedQuotations`: its approved quotations; `summary`: the deal's summary.
- * `onCreateIr`: opens the IR generator (the host closes the sheet first and brings the rep back). Closing keeps the draft.
+ * `rounds`: the job's rounds (เหมือนรอบที่ N). `onCreateIr`: opens the IR generator (the host closes the sheet first and brings the rep back). Closing keeps the draft.
  */
-export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations, summary, onCreateIr, showToast, onClose }) {
+export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations, summary, rounds = [], onCreateIr, showToast, onClose }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   // Unticked document keys: kept on the server draft, so a trip to a generator and back does not tick them again.
@@ -317,11 +294,18 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
           onClear={() => { setError(null); savePatch.mutate({ clearInvoiceCustomer: true }); }}
         />
 
-        <HandoverChoice
-          value={Boolean(round?.customerPickup)}
-          disabled={!round}
-          onChange={(pickup) => { setRound((r) => (r ? { ...r, customerPickup: pickup } : r)); savePatch.mutate({ customerPickup: pickup }); }}
+        {/* Feedback #119: where the goods go (ลูกค้ามารับเอง is the round's customerPickup) and whom to call. */}
+        <DeliveryPlaceField
+          round={round}
+          previous={previousDeliveryOf(rounds, round?.id)}
+          disabled={!round || sending}
+          onSave={(patch) => {
+            setError(null);
+            if ('customerPickup' in patch) setRound((r) => (r ? { ...r, customerPickup: patch.customerPickup } : r));
+            savePatch.mutate(patch);
+          }}
         />
+        <DeliveryContactsField round={round} disabled={!round || sending} onSave={(patch) => { setError(null); savePatch.mutate(patch); }} />
 
         {round?.lines.length > 0 ? (
           <RoundLinesPicker
@@ -475,7 +459,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
             data-testid="round-note-input"
           />
         </label>
-        <p className="m-0 text-xs text-text-muted">เอกสารและไฟล์ทั้งหมดจะเก็บไว้ในแท็บไฟล์ของงานนี้</p>
+        <p className="m-0 text-xs text-text-muted">ที่อยู่และผู้ติดต่อจะขึ้นให้คลังและคนขับเห็นในรอบส่งนี้ · เอกสารและไฟล์ทั้งหมดจะเก็บไว้ในแท็บไฟล์ของงานนี้</p>
       </div>
       {invoiceOpen ? (
         <RemainingInvoiceDialog

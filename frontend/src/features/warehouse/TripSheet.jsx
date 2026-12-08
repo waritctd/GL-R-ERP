@@ -2,14 +2,42 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
-import { Button } from '../../components/common/Button.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { PHONE_BTN, PILL_TONE, PhoneCard, PhoneKv, PhonePill, PhoneSection } from '../../components/common/phone.jsx';
 import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useLocation } from 'react-router-dom';
 import { formatThaiDate } from '../../utils/format.js';
-import { RoundText, tripDayLabel } from './tripText.jsx';
+import { Button, buttonVariants } from '../../components/common/Button.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
+import { cn } from '../../utils/cn.js';
+import { CopyButton } from '../tickets/delivery/RoundDeliveryCards.jsx';
+import { mapHref, RoundText, stopsText, telHref, tripDayLabel } from './tripText.jsx';
+
+const LINK_BTN = cn(buttonVariants({ variant: 'secondary' }), 'min-h-11 flex-1 gap-2');
+
+/** Feedback #119 (IR4): a stop's contacts and its โทร and แผนที่ buttons; `children` is the stop's own action (เลื่อนส่ง). */
+function StopDetail({ round, children }) {
+  const contacts = round.deliveryContacts ?? [];
+  const call = contacts.find((c) => c.phone);
+  const map = round.customerPickup ? null : mapHref(round);
+  return (
+    <>
+      {contacts.length ? (
+        <small className="block text-[0.8125rem] text-text-muted" data-testid="stop-contacts">
+          ติดต่อ {contacts.map((c) => [c.name, c.phone].filter(Boolean).join(' ')).join(', ')}
+        </small>
+      ) : null}
+      {call || map || children ? (
+        <div className="flex gap-2">
+          {call ? <a href={telHref(call.phone)} className={LINK_BTN} aria-label={`โทรหา${call.name} ${call.phone}`}><Icon name="phone" size={16} />โทร</a> : null}
+          {map ? <a href={map} target="_blank" rel="noreferrer" className={LINK_BTN}><Icon name="mapPin" size={16} />แผนที่</a> : null}
+          {children}
+        </div>
+      ) : null}
+    </>
+  );
+}
 
 /** `asPage` (a phone, WH4): the trip fills the screen under its own header and sticky button instead of opening a sheet. */
 export function TripSheet({ asPage = false, readOnly = false, trip, today, onClose, onEdit, onChanged, onDelivered, onOpenOrder }) {
@@ -75,9 +103,11 @@ export function TripSheet({ asPage = false, readOnly = false, trip, today, onClo
                   {pill ? <PhonePill tone={PILL_TONE[pill.tone] ?? pill.tone}>{pill.text}</PhonePill> : null}
                 </div>
                 {refused ? <p role="alert" className="m-0 text-sm text-danger">ยังส่งไม่ได้: {refused.reason}</p> : null}
+                <StopDetail round={r}>
+                  {open && r.state === 'PLANNED' ? <Button type="button" variant="secondary" className="min-h-11 flex-1" disabled={busy} onClick={() => delay.mutate({ roundId: r.roundId, delayed: true })}>เลื่อนส่ง</Button> : null}
+                </StopDetail>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   {readOnly ? <span /> : <Button type="button" variant="text" className="min-h-11 px-0" onClick={() => onOpenOrder(r)}>ดูเอกสาร</Button>}
-                  {open && r.state === 'PLANNED' ? <Button type="button" variant="secondary" className="min-h-11" disabled={busy} onClick={() => delay.mutate({ roundId: r.roundId, delayed: true })}>เลื่อนส่ง</Button> : null}
                   {open && r.state === 'DELAYED' ? <Button type="button" variant="text" className="min-h-11" disabled={busy} onClick={() => delay.mutate({ roundId: r.roundId, delayed: false })}>ยกเลิกการเลื่อน</Button> : null}
                 </div>
               </div>
@@ -85,6 +115,7 @@ export function TripSheet({ asPage = false, readOnly = false, trip, today, onClo
           })}
         </PhoneCard>
       </PhoneSection>
+      {trip.rounds.length ? <CopyButton text={stopsText(trip)} label="คัดลอกทุกจุดส่งไปส่ง LINE คนขับ" className={PHONE_BTN} /> : null}
       {open ? <Button type="button" variant="secondary" className={PHONE_BTN} disabled={busy} onClick={onEdit}>+ เพิ่มออเดอร์ที่รอจัดรอบส่ง</Button> : null}
       <p className="m-0 text-sm text-text-muted">ออเดอร์ที่เลื่อนส่งจะยังไม่บันทึกว่าส่งแล้ว และกลับไปอยู่ในรายการรอจัดรอบส่ง ฝ่ายขายจะได้รับแจ้ง</p>
       {open && !trip.rounds.some((r) => r.state === 'DELIVERED') ? (
@@ -144,6 +175,7 @@ export function TripSheet({ asPage = false, readOnly = false, trip, today, onClo
                     {r.state === 'DELAYED' ? <span className="shrink-0 rounded-full bg-warning-bg px-2 py-0.5 text-xs font-bold text-warning-dark">เลื่อนส่ง</span> : null}
                   </div>
                   {refused ? <p role="alert" className="m-0 text-sm text-danger">ยังส่งไม่ได้: {refused.reason}</p> : null}
+                  <StopDetail round={r} />
                   <div className="flex justify-between gap-2">
                     {readOnly ? <span /> : <Button type="button" variant="text" className="min-h-11" onClick={() => onOpenOrder(r)}>ดูเอกสาร</Button>}
                     {open && r.state === 'PLANNED' ? (
@@ -157,6 +189,7 @@ export function TripSheet({ asPage = false, readOnly = false, trip, today, onClo
               );
             })}
           </ul>
+          {trip.rounds.length ? <CopyButton text={stopsText(trip)} label="คัดลอกทุกจุดส่งไปส่ง LINE คนขับ" className="w-full" /> : null}
         </div>
       </Modal>}
       {confirm === 'deliver' ? (

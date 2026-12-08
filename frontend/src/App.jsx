@@ -318,7 +318,7 @@ export function App() {
                 <div className="mb-[18px] mobile:mb-4"><InvoiceQueueLink /></div>
               ) : null}
               {user.canPlanDeliveries && SALES_ENABLED ? (
-                <WarehouseHome />
+                <WarehouseHome userId={user.id} />
               ) : selfServiceLocked ? (
                 user.employeeId ? (
                   <EmployeeSelfService
