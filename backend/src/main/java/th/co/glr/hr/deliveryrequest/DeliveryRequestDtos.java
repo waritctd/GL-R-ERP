@@ -101,7 +101,12 @@ public final class DeliveryRequestDtos {
      *
      * <p>Spec 0014: the buyer is the round's own tax invoice customer. {@code customerName} is null while an editable round
      * has no pick. {@code customerAddress} is without the branch. {@code invoiceNameChoices} is filled only for a viewer who
-     * may edit the round. The warehouse gets the name only. */
+     * may edit the round. The warehouse gets the name and address, never the tax id, branch or choices (feedback #119
+     * changed AC-13 to add the address).
+     *
+     * <p>Feedback #119: {@code deliveryAddress} (with where it came from, {@code deliveryAddressSource}),
+     * {@code deliveryMapUrl} and {@code deliveryContacts} are the round's own, read by everyone who reads the round.
+     * {@code deliveryContactChoices}, the job's contacts to pick from, is filled only for a viewer who may edit it. */
     public record RoundDto(long id, int roundNo, String status, Long quotationId, String quotationNumber, String note,
                            List<String> returnReasonCodes, String returnReasonText, String requestedByName,
                            Instant sentAt, String forwardedByName, Instant forwardedAt, InvoiceDto invoice,
@@ -113,7 +118,16 @@ public final class DeliveryRequestDtos {
                            // pieces of the order no sent round covers (spec 0007), and the expected IV (never for the warehouse)
                            BigDecimal laterQty, ExpectedDto expected,
                            Long invoiceCustomerId, String invoiceCustomerSource, String customerAddress,
-                           List<InvoiceNameChoice> invoiceNameChoices) {}
+                           List<InvoiceNameChoice> invoiceNameChoices,
+                           String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
+                           List<DeliveryContact> deliveryContacts, List<DeliveryContact> deliveryContactChoices) {}
+
+    /** Whom to call when the goods arrive (feedback #119). {@code contactId}: the customers.contact row it was picked from,
+     * null when sales typed the person in. Stored on the round as a snapshot. */
+    public record DeliveryContact(String name, String role, String phone, Long contactId) {}
+
+    /** Where a round's delivery address came from (feedback #119). "ลูกค้ามารับเอง" is {@code customerPickup}, not a source. */
+    public static final java.util.Set<String> DELIVERY_ADDRESS_SOURCES = java.util.Set.of("INVOICE_ADDRESS", "PREVIOUS_ROUND", "TYPED");
 
     /** One tap choice for the tax invoice customer; {@code source}: one of {@link #PICK_SOURCES} (never LIST). */
     public record InvoiceNameChoice(long customerId, String name, String source) {}
@@ -163,7 +177,17 @@ public final class DeliveryRequestDtos {
                                 // null keeps the picks; empty = everything left; else exactly these (qty 0 = not this round)
                                 List<PickLine> lines,
                                 // the tax invoice customer (spec 0014): both null keeps the pick; clearInvoiceCustomer removes it
-                                Long invoiceCustomerId, String invoiceCustomerSource, Boolean clearInvoiceCustomer) {
+                                Long invoiceCustomerId, String invoiceCustomerSource, Boolean clearInvoiceCustomer,
+                                // feedback #119: null keeps what is stored; a blank text clears it, an empty list clears the contacts
+                                String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
+                                List<DeliveryContact> deliveryContacts) {
+        public UpdateRequest(Long quotationId, String note, List<String> untickedDocs, java.time.LocalDate requestedDate,
+                             Boolean clearRequestedDate, Boolean customerPickup, List<PickLine> lines,
+                             Long invoiceCustomerId, String invoiceCustomerSource, Boolean clearInvoiceCustomer) {
+            this(quotationId, note, untickedDocs, requestedDate, clearRequestedDate, customerPickup, lines, invoiceCustomerId,
+                invoiceCustomerSource, clearInvoiceCustomer, null, null, null, null);
+        }
+
         public UpdateRequest(Long quotationId, String note, List<String> untickedDocs, java.time.LocalDate requestedDate,
                              Boolean clearRequestedDate, Boolean customerPickup, List<PickLine> lines) {
             this(quotationId, note, untickedDocs, requestedDate, clearRequestedDate, customerPickup, lines, null, null, null);

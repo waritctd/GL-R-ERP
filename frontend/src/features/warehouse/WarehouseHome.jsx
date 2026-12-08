@@ -16,7 +16,7 @@ import { formatThaiDate } from '../../utils/format.js';
 import { TripFormSheet } from './TripFormSheet.jsx';
 import { PickupSheet } from './PickupSheet.jsx';
 import { TripSheet } from './TripSheet.jsx';
-import { dowLong, dowShort, RoundText, tripDayLabel, weekOf, weekRangeText } from './tripText.jsx';
+import { dowLong, dowShort, NameModeSwitch, RoundText, tripDayLabel, useNameModeOwner, weekOf, weekRangeText } from './tripText.jsx';
 
 // WH1: on desktop the title sits inside its card; WH2: on a phone it sits above.
 const DESK_SECTION = 'flex flex-col overflow-hidden rounded-md border border-border bg-surface [&>:not(h2)]:rounded-none [&>:not(h2)]:border-0';
@@ -90,7 +90,9 @@ function Kpi({ label, value, unit, sub }) {
 }
 
 /** `readOnly`: read-only readers of the outbound leg (CEO, sales) (no checkboxes, no trip or pickup buttons). `embedded`: inside the การขนส่ง page, which owns the h1. */
-export function WarehouseHome({ readOnly = false, embedded = false }) {
+/** `userId`: whose แสดงชื่อ choice the lists follow (kept per person in this browser). */
+export function WarehouseHome({ readOnly = false, embedded = false, userId = null }) {
+  useNameModeOwner(userId);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const phone = useIsMobile();
@@ -245,6 +247,7 @@ export function WarehouseHome({ readOnly = false, embedded = false }) {
         </header>
       )}
 
+      {onPage ? null : <NameModeSwitch />}
       {onPage ? null : phone ? (
         <div className="flex min-w-0 flex-col gap-5">
           {checkSection}

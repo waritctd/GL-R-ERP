@@ -9,6 +9,7 @@ import BriefcaseBusiness from 'lucide-react/dist/esm/icons/briefcase-business.mj
 import Building2 from 'lucide-react/dist/esm/icons/building-2.mjs';
 import CalendarClock from 'lucide-react/dist/esm/icons/calendar-clock.mjs';
 import Camera from 'lucide-react/dist/esm/icons/camera.mjs';
+import MapPin from 'lucide-react/dist/esm/icons/map-pin.mjs';
 import Check from 'lucide-react/dist/esm/icons/check.mjs';
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.mjs';
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.mjs';
@@ -100,6 +101,7 @@ const icons = {
   circleX: CircleX,
   trash: Trash2,
   phone: Phone,
+  mapPin: MapPin,
   plus: Plus,
   refresh: RefreshCcw,
   save: Save,

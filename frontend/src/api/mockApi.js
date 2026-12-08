@@ -4390,6 +4390,7 @@ function mockTripRoundItem(round, state = null) {
     note: round.note ?? null, sentAt: round.sentAt ?? null, forwardedAt: round.forwardedAt ?? null,
     remaining: (round.lines ?? []).reduce((sum, l) => sum + mockRoundLineRemaining(round, l.itemId), 0),
     delayed: state == null && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'DELAYED')), state,
+    deliveryAddress: round.deliveryAddress ?? null, deliveryMapUrl: round.deliveryMapUrl ?? null, deliveryContacts: round.deliveryContacts ?? [],
   };
 }
 
@@ -4620,6 +4621,59 @@ function mockInvoiceNameChoices(round, ticket) {
   });
 }
 
+// DeliveryRequestRepository#contactChoices (feedback #119): contacts of the job's customer, its parties, the round's tax
+// invoice customer, and the job's and parties' own contacts.
+function mockDeliveryContactChoices(round, ticket) {
+  const parties = mockDealParties.filter((p) => p.ticketId === ticket.id && !['NOT_AWARDED', 'WITHDRAWN'].includes(p.status));
+  const customers = new Set([ticket.customerId, round.invoiceCustomerId, ...parties.map((p) => p.customerId)].filter((id) => id != null));
+  const named = new Set([ticket.contactId, ...parties.map((p) => p.contactId)].filter((id) => id != null));
+  return mockContacts.filter((c) => customers.has(c.customerId) || named.has(c.id)).sort((a, b) => (named.has(b.id) - named.has(a.id)) || b.id - a.id).slice(0, 100)
+    .map((c) => ({ name: [c.firstName, c.lastName].filter(Boolean).join(' '), role: c.position ?? null, phone: c.phone ?? null, contactId: c.id }));
+}
+
+// DeliveryRequestService#saveDelivery: validated before anything is written; null keeps, blank clears.
+function mockValidateDelivery(round, ticket, payload) {
+  const text = (v, max, what) => {
+    if (v == null) return undefined;
+    const t = String(v).trim();
+    if (t.length > max) fail(`${what}ยาวเกิน ${max} ตัวอักษร`, 400);
+    return t || null;
+  };
+  const source = payload?.deliveryAddressSource ? String(payload.deliveryAddressSource).trim() : null;
+  if (source && !['INVOICE_ADDRESS', 'PREVIOUS_ROUND', 'TYPED'].includes(source)) fail('ที่มาของที่อยู่ส่งของไม่ถูกต้อง', 400);
+  const address = text(payload?.deliveryAddress, 1000, 'ที่อยู่ส่งของ');
+  const mapUrl = text(payload?.deliveryMapUrl, 1000, 'ลิงก์แผนที่');
+  if (mapUrl && !/^https?:\/\/\S+$/i.test(mapUrl)) fail('ลิงก์แผนที่ต้องขึ้นต้นด้วย http:// หรือ https://', 400);
+  let contacts;
+  if (Array.isArray(payload?.deliveryContacts)) {
+    if (payload.deliveryContacts.length > 10) fail('ใส่ผู้ติดต่อได้ไม่เกิน 10 คน', 400);
+    const choices = mockDeliveryContactChoices(round, ticket);
+    contacts = [];
+    payload.deliveryContacts.forEach((c) => {
+      let kept;
+      if (c?.contactId != null) {
+        // One already on the round stays as stored even when it has left the job's list.
+        kept = choices.find((x) => x.contactId === Number(c.contactId))
+          ?? (round.deliveryContacts ?? []).find((x) => x.contactId === Number(c.contactId));
+        if (!kept) fail('ไม่พบผู้ติดต่อที่เลือก', 400);
+      } else {
+        const name = text(c?.name ?? '', 120, 'ชื่อผู้ติดต่อ');
+        if (!name) fail('ใส่ชื่อผู้ติดต่อ', 400);
+        kept = { name, role: text(c.role, 80, 'หน้าที่ของผู้ติดต่อ') ?? null, phone: text(c.phone, 40, 'เบอร์โทร') ?? null, contactId: null };
+      }
+      if (!contacts.some((x) => JSON.stringify(x) === JSON.stringify(kept))) contacts.push(kept);
+    });
+  }
+  return { source, address, mapUrl, contacts };
+}
+
+function mockSaveDelivery(round, v) {
+  if (v.address !== undefined) { round.deliveryAddress = v.address; round.deliveryAddressSource = v.address == null ? null : v.source; }
+  else if (v.source) round.deliveryAddressSource = v.source;
+  if (v.mapUrl !== undefined) round.deliveryMapUrl = v.mapUrl;
+  if (v.contacts !== undefined) round.deliveryContacts = v.contacts;
+}
+
 // DeliveryRequestService#saveInvoicePick: changing the quotation drops a pick that came from the old one.
 // The pick's checks alone, so update can run them before it writes anything (PR #1473 review).
 function mockValidateInvoicePick(payload) {
@@ -4655,14 +4709,18 @@ function mockRoundDto(round, ticket, user) {
     });
   const quotation = mockApprovedQuotationsOf(ticket.id).find((q) => q.id === round.quotationId);
   const buyer = mockRoundBuyer(round, ticket);
-  // DeliveryRequestService#toDto: the warehouse gets the name only, and choices go with an editable round.
+  // DeliveryRequestService#toDto: the warehouse gets the name and address (feedback #119), never the tax id, branch or
+  // choices; choices go with an editable round.
   const hidden = user.role === 'warehouse';
   return {
     customerName: buyer.name,
     invoiceCustomerId: hidden ? null : round.invoiceCustomerId ?? null,
     invoiceCustomerSource: hidden ? null : round.invoiceCustomerSource ?? null,
-    customerAddress: hidden ? null : buyer.address,
+    customerAddress: buyer.address,
     invoiceNameChoices: editable ? mockInvoiceNameChoices(round, ticket) : [],
+    deliveryAddressSource: round.deliveryAddressSource ?? null, deliveryAddress: round.deliveryAddress ?? null,
+    deliveryMapUrl: round.deliveryMapUrl ?? null, deliveryContacts: round.deliveryContacts ?? [],
+    deliveryContactChoices: editable ? mockDeliveryContactChoices(round, ticket) : [],
     // DeliveryRequestService#laterQty. `expected` is the server's money rule; the mock has none.
     laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
     expected: null,
@@ -18631,9 +18689,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const wanted = payload?.requestedDate || null;
       if (wanted && wanted !== round.requestedDate && wanted < bangkokTodayIso()) fail('วันที่ต้องการให้ส่งต้องไม่เป็นวันย้อนหลัง');
       mockValidateInvoicePick(payload);
+      const delivery = mockValidateDelivery(round, ticket, payload);
       const previousQuotationId = round.quotationId;
       if (payload?.quotationId != null) round.quotationId = mockRoundResolveQuotation(ticket.id, payload.quotationId);
       mockSaveInvoicePick(round, previousQuotationId, payload);
+      mockSaveDelivery(round, delivery);
       round.note = payload?.note && String(payload.note).trim() ? String(payload.note).trim() : null;
       if (wanted || payload?.clearRequestedDate) round.requestedDate = wanted;
       if (typeof payload?.customerPickup === 'boolean') round.customerPickup = payload.customerPickup;

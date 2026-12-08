@@ -36,7 +36,9 @@ public class DeliveryRequestRepository {
                       Instant invoicedAt, java.time.LocalDate requestedDate, boolean customerPickup, String paymentState,
                       Long invoiceCustomerId, String invoiceCustomerSource,
                       String invoiceCustomerName, String invoiceCustomerTaxId, String invoiceCustomerBranch,
-                      String invoiceCustomerAddress) {}
+                      String invoiceCustomerAddress,
+                      String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
+                      List<DeliveryRequestDtos.DeliveryContact> deliveryContacts) {}
 
     /** One ticket_item's coverage facts for a new round (see {@link #coverage}). */
     public record Coverage(long itemId, String description, String unit, BigDecimal qty, BigDecimal remaining) {}
@@ -48,7 +50,8 @@ public class DeliveryRequestRepository {
                r.invoice_number, r.invoice_date, r.invoice_total, r.recorded_amount, r.receipt_id,
                r.invoice_attachment_id, %s AS invoiced_by_name, r.invoiced_at, r.requested_date, r.customer_pickup, r.payment_state,
                r.invoice_customer_id, r.invoice_customer_source, r.invoice_customer_name, r.invoice_customer_tax_id,
-               r.invoice_customer_branch, r.invoice_customer_address
+               r.invoice_customer_branch, r.invoice_customer_address,
+               r.delivery_address_source, r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts
           FROM sales.delivery_request r
           LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
           LEFT JOIN hr.employee rb ON rb.employee_id = r.requested_by
@@ -136,6 +139,49 @@ public class DeliveryRequestRepository {
         jdbc.update("UPDATE sales.delivery_request SET invoice_customer_id = :c, invoice_customer_source = :s"
             + " WHERE delivery_request_id = :id",
             new MapSqlParameterSource().addValue("id", id).addValue("c", customerId).addValue("s", source));
+    }
+
+    /** Where the round goes (feedback #119): the address with where it came from; both null clears it. */
+    public void setDeliveryAddress(long id, String source, String address) {
+        jdbc.update("UPDATE sales.delivery_request SET delivery_address_source = :s, delivery_address = :a WHERE delivery_request_id = :id",
+            new MapSqlParameterSource().addValue("id", id).addValue("s", source).addValue("a", address));
+    }
+
+    public void setDeliveryAddressSource(long id, String source) {
+        jdbc.update("UPDATE sales.delivery_request SET delivery_address_source = :s WHERE delivery_request_id = :id",
+            new MapSqlParameterSource().addValue("id", id).addValue("s", source));
+    }
+
+    public void setDeliveryMapUrl(long id, String url) {
+        jdbc.update("UPDATE sales.delivery_request SET delivery_map_url = :u WHERE delivery_request_id = :id",
+            new MapSqlParameterSource().addValue("id", id).addValue("u", url));
+    }
+
+    public void setDeliveryContacts(long id, List<DeliveryRequestDtos.DeliveryContact> contacts) {
+        jdbc.update("UPDATE sales.delivery_request SET delivery_contacts = CAST(:j AS jsonb) WHERE delivery_request_id = :id",
+            new MapSqlParameterSource().addValue("id", id).addValue("j", DeliveryContactsJson.write(contacts)));
+    }
+
+    /** The people sales may pick to call on delivery (feedback #119): the contacts of the job's customer, of every party still
+     * on the job (not lost or withdrawn), of the round's tax invoice customer, and the job's and the parties' own named contacts. */
+    public List<DeliveryRequestDtos.DeliveryContact> contactChoices(long ticketId, long rid) {
+        return jdbc.query("""
+            SELECT c.contact_id, NULLIF(TRIM(CONCAT_WS(' ', c.first_name, c.last_name)), '') AS name, c.position, c.phone
+              FROM customers.contact c
+             WHERE c.customer_id IN (SELECT customer_id FROM sales.ticket WHERE ticket_id = :t
+                                     UNION SELECT customer_id FROM sales.deal_party WHERE ticket_id = :t AND status NOT IN ('NOT_AWARDED','WITHDRAWN')
+                                     UNION SELECT invoice_customer_id FROM sales.delivery_request WHERE delivery_request_id = :r)
+                OR c.contact_id IN (SELECT contact_id FROM sales.ticket WHERE ticket_id = :t
+                                    UNION SELECT contact_id FROM sales.deal_party WHERE ticket_id = :t AND status NOT IN ('NOT_AWARDED','WITHDRAWN'))
+             -- the job's own named people first, then the newest contacts (a site foreman is usually added late)
+             ORDER BY (c.contact_id IN (SELECT contact_id FROM sales.ticket WHERE ticket_id = :t AND contact_id IS NOT NULL
+                                        UNION SELECT contact_id FROM sales.deal_party WHERE ticket_id = :t AND contact_id IS NOT NULL
+                                              AND status NOT IN ('NOT_AWARDED','WITHDRAWN'))) DESC,
+                      c.contact_id DESC
+             LIMIT 100
+            """, Map.of("t", ticketId, "r", rid), (rs, n) -> new DeliveryRequestDtos.DeliveryContact(rs.getString("name"),
+                rs.getString("position"), rs.getString("phone"), rs.getLong("contact_id")))
+            .stream().filter(c -> c.name() != null).toList();
     }
 
     /** The picked customer of the newest OTHER round of this order that has one. */
@@ -693,6 +739,8 @@ public class DeliveryRequestRepository {
             rs.getString("payment_state"),
             rs.getObject("invoice_customer_id", Long.class), rs.getString("invoice_customer_source"),
             rs.getString("invoice_customer_name"), rs.getString("invoice_customer_tax_id"),
-            rs.getString("invoice_customer_branch"), rs.getString("invoice_customer_address"));
+            rs.getString("invoice_customer_branch"), rs.getString("invoice_customer_address"),
+            rs.getString("delivery_address_source"), rs.getString("delivery_address"), rs.getString("delivery_map_url"),
+            DeliveryContactsJson.read(rs.getString("delivery_contacts")));
     }
 }

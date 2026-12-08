@@ -1335,7 +1335,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     private Map<String, Object> pickRow(long rid) {
-        return jdbc.queryForMap("SELECT status, invoice_customer_id, invoice_customer_source FROM sales.delivery_request"
+        return jdbc.queryForMap("SELECT status, invoice_customer_id, invoice_customer_source, delivery_address,"
+            + " delivery_contacts::text AS delivery_contacts FROM sales.delivery_request"
             + " WHERE delivery_request_id = :id", Map.of("id", rid));
     }
 
@@ -1461,8 +1462,14 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             refusal(() -> rounds.update(rid, invoicePick(other, "LIST"), outsider), HttpStatus.FORBIDDEN);
             refusal(() -> rounds.update(rid, new UpdateRequest(null, null, null, null, null, null, null, null, null, true), outsider),
                 HttpStatus.FORBIDDEN);
+            // #119: where to deliver and who to call are the round writer's too
+            refusal(() -> rounds.update(rid, delivery("TYPED", "ที่ส่งของคนนอก", null, List.of(ARUN)), outsider),
+                HttpStatus.FORBIDDEN);
         }
         assertThat(pickRow(rid).get("invoice_customer_id")).isEqualTo(deal);
+        assertThat(pickRow(rid).get("delivery_address")).isNull();
+        assertThat(pickRow(rid).get("delivery_contacts")).isNull();
+        rounds.update(rid, delivery("TYPED", "88 ซ.บางนา–ตราด 25 เขตบางนา", "https://maps.google.com/?q=1", List.of(ARUN)), salesActor);
         // a draft reaches neither account nor the issuer
         assertThat(rounds.list(ticketId, account).rounds()).isEmpty();
         refusal(() -> rounds.list(ticketId, issuer), HttpStatus.FORBIDDEN);
@@ -1473,14 +1480,21 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             assertThat(r.customerName()).isEqualTo("บริษัท ของคนอื่น จำกัด");
             assertThat(r.taxId()).isNull();
             assertThat(r.branch()).isNull();
-            assertThat(r.customerAddress()).isNull();
+            // #119 (owner, 2026-12-08): the warehouse now reads the tax invoice address, where to deliver and whom to call
+            assertThat(r.customerAddress()).isEqualTo("1 ถนนทดสอบ");
+            assertThat(r.deliveryAddress()).isEqualTo("88 ซ.บางนา–ตราด 25 เขตบางนา");
+            assertThat(r.deliveryMapUrl()).isEqualTo("https://maps.google.com/?q=1");
+            assertThat(r.deliveryContacts()).containsExactly(ARUN);
             assertThat(r.invoiceCustomerId()).isNull();
             assertThat(r.invoiceNameChoices()).isEmpty();
+            assertThat(r.deliveryContactChoices()).isEmpty();
         });
         // a returned round is editable by sales only: the readers still get no choices
         rounds.sendBack(rid, new DeliveryRequestDtos.ReturnRequest(List.of("PAYMENT_PROOF"), null), warehouse);
         assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoiceNameChoices()).isEmpty();
-        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).customerAddress()).isNull();
+        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).deliveryContactChoices()).isEmpty();
+        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).taxId()).isNull();
+        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).customerAddress()).isEqualTo("1 ถนนทดสอบ");
         assertThat(rounds.list(ticketId, account).rounds()).allSatisfy(r -> assertThat(r.invoiceNameChoices()).isEmpty());
         assertThat(rounds.list(ticketId, salesManagerActor).rounds()).allSatisfy(r -> assertThat(r.invoiceNameChoices()).isEmpty());
         assertThat(rounds.list(ticketId, salesActor).rounds().get(0).invoiceNameChoices()).isNotEmpty();
@@ -1518,6 +1532,105 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         });
         invoice(rid, "IV0014-0001", "100.00", issuer);
         assertThat(rounds.issuedInvoices(issuer)).singleElement().satisfies(i -> assertThat(i.buyerName()).isEqualTo(name));
+    }
+
+    // ── feedback #119: where to deliver and whom to call, per round ──────────────────────────
+
+    private static final DeliveryRequestDtos.DeliveryContact ARUN =
+        new DeliveryRequestDtos.DeliveryContact("คุณอรุณ ตัวอย่าง", "โฟร์แมน", "089-765-4321", null);
+
+    private static UpdateRequest delivery(String source, String address, String mapUrl,
+                                          List<DeliveryRequestDtos.DeliveryContact> contacts) {
+        return new UpdateRequest(null, null, null, null, null, null, null, null, null, null, source, address, mapUrl, contacts);
+    }
+
+    private long contactOf(long customerId, String firstName, String position, String phone) {
+        return new th.co.glr.hr.customer.ContactRepository(jdbc).create(customerId, firstName, "ตัวอย่าง", position, null, phone).id();
+    }
+
+    @Test
+    void deliveryInfo_salesSetsItWhileTheRoundIsEditable_isRefusedOnceSent_andTheTripListsCarryIt() throws Exception {
+        long ticketId = confirmedDeal();
+        long foreman = contactOf(dealCustomerId(ticketId), "วิชัย", "โฟร์แมนหน้างาน", "081-234-5678");
+        RoundDto draft = rounds.createDraft(ticketId, null, salesActor);
+        long rid = draft.id();
+        assertThat(draft.deliveryContactChoices()).extracting(DeliveryRequestDtos.DeliveryContact::contactId).contains(foreman);
+
+        // A picked contact is stored as the customer record says, whatever name the client sent; a typed one as typed.
+        RoundDto saved = rounds.update(rid, delivery("TYPED", "  39 ถ.บางนา–ตราด กม.8 บางพลี  ", "https://maps.app.goo.gl/abc",
+            List.of(new DeliveryRequestDtos.DeliveryContact("ชื่อที่ส่งมา", null, null, foreman), ARUN)), salesActor);
+        assertThat(saved.deliveryAddressSource()).isEqualTo("TYPED");
+        assertThat(saved.deliveryAddress()).isEqualTo("39 ถ.บางนา–ตราด กม.8 บางพลี");
+        assertThat(saved.deliveryMapUrl()).isEqualTo("https://maps.app.goo.gl/abc");
+        assertThat(saved.deliveryContacts()).containsExactly(
+            new DeliveryRequestDtos.DeliveryContact("วิชัย ตัวอย่าง", "โฟร์แมนหน้างาน", "081-234-5678", foreman), ARUN);
+        assertThat(rounds.update(rid, new UpdateRequest(null, "หมายเหตุ", null), salesActor).deliveryContacts())
+            .as("a save without them keeps them").hasSize(2);
+        assertThat(rounds.list(ticketId, salesActor).rounds().get(0).deliveryAddress()).isEqualTo("39 ถ.บางนา–ตราด กม.8 บางพลี");
+
+        // A picked contact that has since left the job's list (moved to another customer) is kept as stored when the
+        // round's list is sent back, so the rep is never stuck; it is no longer offered.
+        jdbc.update("UPDATE customers.contact SET customer_id = :c WHERE contact_id = :id",
+            Map.of("c", customerNamed("บริษัท ย้ายไป จำกัด", "0100000000777"), "id", foreman));
+        RoundDto kept = rounds.update(rid, delivery(null, null, null,
+            List.of(new DeliveryRequestDtos.DeliveryContact(null, null, null, foreman), ARUN)), salesActor);
+        assertThat(kept.deliveryContacts()).containsExactly(
+            new DeliveryRequestDtos.DeliveryContact("วิชัย ตัวอย่าง", "โฟร์แมนหน้างาน", "081-234-5678", foreman), ARUN);
+        assertThat(kept.deliveryContactChoices()).extracting(DeliveryRequestDtos.DeliveryContact::contactId).doesNotContain(foreman);
+
+        // Bad input is refused and writes nothing.
+        long stranger = contactOf(customerNamed("บริษัท ไม่เกี่ยว จำกัด", "0100000000666"), "สมใจ", null, "089-000-0000");
+        for (UpdateRequest bad : List.of(
+                delivery("SITE", "ที่ไหนสักแห่ง", null, null),
+                delivery("TYPED", "ก".repeat(1001), null, null),
+                delivery(null, null, "javascript:alert(1)", null),
+                delivery(null, null, null, List.of(new DeliveryRequestDtos.DeliveryContact(" ", null, "081", null))),
+                delivery(null, null, null, List.of(new DeliveryRequestDtos.DeliveryContact("ยาว", null, "1".repeat(41), null))),
+                delivery(null, null, null, List.of(new DeliveryRequestDtos.DeliveryContact(null, null, null, stranger))))) {
+            refusal(() -> rounds.update(rid, bad, salesActor), HttpStatus.BAD_REQUEST);
+        }
+        assertThat(pickRow(rid).get("delivery_address")).isEqualTo("39 ถ.บางนา–ตราด กม.8 บางพลี");
+
+        // Blank clears.
+        RoundDto cleared = rounds.update(rid, delivery(null, " ", "", List.of()), salesActor);
+        assertThat(cleared.deliveryAddress()).isNull();
+        assertThat(cleared.deliveryAddressSource()).isNull();
+        assertThat(cleared.deliveryMapUrl()).isNull();
+        assertThat(cleared.deliveryContacts()).isEmpty();
+        rounds.update(rid, delivery("INVOICE_ADDRESS", "1 ถนนทดสอบ", null, List.of(ARUN)), salesActor);
+
+        // Editable only while DRAFT or RETURNED, like the tax invoice pick: SENT, FORWARDED and INVOICED answer 409.
+        UpdateRequest again = delivery("PREVIOUS_ROUND", "ที่อยู่ใหม่ของรอบนี้", null, null);
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง 119", "wh-mgr-119@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        rounds.send(picked(rid), null, salesActor);
+        assertThat(messages("DELIVERY_REQUEST_SENT")).singleElement().asString()
+            .contains("ส่งที่ 1 ถนนทดสอบ").contains("ติดต่อ คุณอรุณ ตัวอย่าง 089-765-4321");
+        refusal(() -> rounds.update(rid, again, salesActor), HttpStatus.CONFLICT);
+        rounds.sendBack(rid, new DeliveryRequestDtos.ReturnRequest(List.of("DELIVERY_DATE_PLACE"), null), warehouse);
+        assertThat(rounds.update(rid, again, salesActor).deliveryAddress()).isEqualTo("ที่อยู่ใหม่ของรอบนี้");
+        rounds.send(rid, null, salesActor);
+        UserPrincipal issuer = issuer("issuer-119@glr.co.th");
+        rounds.forward(rid, warehouse);
+        refusal(() -> rounds.update(rid, again, salesActor), HttpStatus.CONFLICT);
+        invoice(rid, "IV0119-0001", "100.00", issuer);
+        refusal(() -> rounds.update(rid, delivery("TYPED", "แก้หลังออกใบกำกับ", null, null), salesActor), HttpStatus.CONFLICT);
+        assertThat(pickRow(rid).get("delivery_address")).isEqualTo("ที่อยู่ใหม่ของรอบนี้");
+
+        // The warehouse lists and the trip page read the same address and contacts.
+        var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+        assertThat(trips.home(manager).waiting()).filteredOn(r -> r.roundId() == rid).singleElement().satisfies(r -> {
+            assertThat(r.deliveryAddress()).isEqualTo("ที่อยู่ใหม่ของรอบนี้");
+            assertThat(r.deliveryContacts()).containsExactly(ARUN);
+        });
+        var trip = trips.create(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(1), "สายบางนา", null, null,
+            null, List.of(rid)), manager);
+        assertThat(trip.rounds()).singleElement().satisfies(r -> {
+            assertThat(r.deliveryAddress()).isEqualTo("ที่อยู่ใหม่ของรอบนี้");
+            assertThat(r.deliveryContacts()).containsExactly(ARUN);
+        });
     }
 
     private List<String> messages(String type) {

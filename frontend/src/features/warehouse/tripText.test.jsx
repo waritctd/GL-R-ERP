@@ -1,0 +1,97 @@
+import React from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NameModeSwitch, RoundText, stopsText, useNameModeOwner } from './tripText.jsx';
+
+globalThis.React = React;
+
+const round = (over = {}) => ({
+  roundId: 1, ticketId: 11, roundNo: 2, displayCode: 'PR-2026-0013-1', customerName: 'บริษัท ตัวอย่างค้าปลีก จำกัด',
+  projectName: 'Mega Bangna Retail', remaining: 300, customerPickup: false, deliveryAddress: '39 ถ.บางนา–ตราด บางพลี สมุทรปราการ',
+  deliveryMapUrl: null, deliveryContacts: [{ name: 'คุณวิชัย ตัวอย่าง', role: 'โฟร์แมน', phone: '081-234-5678', contactId: 5 }],
+  note: null, ...over,
+});
+
+function Home({ userId, rounds }) {
+  useNameModeOwner(userId);
+  return (
+    <>
+      <NameModeSwitch />
+      {rounds.map((r) => <RoundText key={r.roundId} round={r} />)}
+    </>
+  );
+}
+
+const headline = () => screen.getAllByTestId('round-headline').map((el) => el.textContent);
+
+// Node's own global localStorage is broken here (see quotationPrefs.test.js): stub it.
+function memoryStorage() {
+  const map = new Map();
+  return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => { map.set(k, String(v)); }, removeItem: (k) => { map.delete(k); } };
+}
+
+describe('RoundText (feedback #119)', () => {
+  beforeEach(() => vi.stubGlobal('localStorage', memoryStorage()));
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it('leads with the tax invoice name, then the project, then where and whom', () => {
+    render(<RoundText round={round()} />);
+    expect(headline()).toEqual(['บริษัท ตัวอย่างค้าปลีก จำกัด']);
+    expect(screen.getByText('โครงการ Mega Bangna Retail')).toBeTruthy();
+    expect(screen.getByTestId('round-where').textContent).toBe('39 ถ.บางนา–ตราด บางพลี สมุทรปราการ · คุณวิชัย ตัวอย่าง');
+  });
+
+  it('falls back to the project name, then the code; says when there is no project or no place', () => {
+    render(<RoundText round={round({ roundId: 1, customerName: null, deliveryAddress: null, deliveryContacts: [] })} />);
+    render(<RoundText round={round({ roundId: 2, customerName: null, projectName: null })} />);
+    expect(headline()).toEqual(['Mega Bangna Retail', 'PR-2026-0013-1']);
+    expect(screen.getByText('ไม่มีชื่อโครงการ')).toBeTruthy();
+    expect(screen.getAllByTestId('round-where')[0].textContent).toBe('ยังไม่ระบุที่ส่ง · ดูหมายเหตุ');
+  });
+
+  it('a pickup says so in place of an address', () => {
+    render(<RoundText round={round({ customerPickup: true })} />);
+    expect(screen.getByTestId('round-where').textContent).toBe('ลูกค้ามารับเอง');
+  });
+
+  it('the แสดงชื่อ switch swaps the lead name for every list and is kept per person', () => {
+    const rounds = [round(), round({ roundId: 2, customerName: 'คุณสมศรี ตัวอย่าง', projectName: null })];
+    render(<Home userId={7} rounds={rounds} />);
+    expect(headline()).toEqual(['บริษัท ตัวอย่างค้าปลีก จำกัด', 'คุณสมศรี ตัวอย่าง']);
+    act(() => { fireEvent.click(screen.getByRole('radio', { name: 'ชื่อโครงการ' })); });
+    expect(headline()).toEqual(['Mega Bangna Retail', 'คุณสมศรี ตัวอย่าง']);
+    expect(screen.getByText('บริษัท ตัวอย่างค้าปลีก จำกัด')).toBeTruthy(); // the other name moves to the second line
+    cleanup();
+
+    render(<Home userId={7} rounds={rounds} />);
+    expect(screen.getByRole('radio', { name: 'ชื่อโครงการ' }).getAttribute('aria-checked')).toBe('true');
+    cleanup();
+    render(<Home userId={8} rounds={rounds} />);
+    expect(screen.getByRole('radio', { name: 'ชื่อออกใบกำกับ' }).getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('stopsText: คัดลอกทุกจุดส่งไปส่ง LINE คนขับ', () => {
+  it('lists every stop as name, address, contact and phone, then the note', () => {
+    const trip = {
+      deliveryDate: '2026-12-09', route: 'สายบางนา–สมุทรปราการ', timeSlot: 'รอบเช้า 08:00–12:00',
+      rounds: [
+        round({ deliveryAddress: '88 ซ.บางนา–ตราด 25 เขตบางนา', deliveryMapUrl: 'https://maps.app.goo.gl/abc',
+          deliveryContacts: [{ name: 'คุณอรุณ ตัวอย่าง', role: null, phone: '089-765-4321', contactId: null }], note: 'เข้าทางลานจอดด้านหลัง' }),
+        round({ roundId: 2, customerName: 'คุณประเสริฐ ตัวอย่าง', deliveryAddress: null, deliveryContacts: [], note: null }),
+      ],
+    };
+    expect(stopsText(trip)).toBe([
+      'รอบส่ง 9 ธ.ค. 2569 · สายบางนา–สมุทรปราการ · รอบเช้า 08:00–12:00',
+      '',
+      '1. บริษัท ตัวอย่างค้าปลีก จำกัด',
+      'ที่อยู่: 88 ซ.บางนา–ตราด 25 เขตบางนา',
+      'แผนที่: https://maps.app.goo.gl/abc',
+      'ติดต่อ: คุณอรุณ ตัวอย่าง 089-765-4321',
+      'หมายเหตุ: เข้าทางลานจอดด้านหลัง',
+      '',
+      '2. คุณประเสริฐ ตัวอย่าง',
+      'ที่อยู่: ยังไม่ระบุ ดูหมายเหตุ',
+    ].join('\n'));
+  });
+});

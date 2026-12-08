@@ -42,7 +42,8 @@ public class DeliveryTripRepository {
     private static final String ITEM_COLUMNS = """
         r.delivery_request_id, r.ticket_id, r.round_no, r.status, %s AS display_code, t.customer_name,
         p.name AS project_name, NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS owner_name,
-        r.note, r.sent_at, r.forwarded_at, r.requested_date, r.customer_pickup, %s AS remaining""".formatted(DISPLAY_CODE, REMAINING);
+        r.note, r.sent_at, r.forwarded_at, r.requested_date, r.customer_pickup, %s AS remaining,
+        r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts""".formatted(DISPLAY_CODE, REMAINING);
 
     private static final String ITEM_FROM = """
         FROM sales.delivery_request r
@@ -190,7 +191,8 @@ public class DeliveryTripRepository {
             rs.getString("status"), rs.getString("display_code"), rs.getString("customer_name"), rs.getString("project_name"),
             rs.getString("owner_name"), rs.getString("note"), instant(rs.getTimestamp("sent_at")),
             instant(rs.getTimestamp("forwarded_at")), remaining, rs.getBoolean("delayed"), rs.getString("state"),
-            rs.getObject("requested_date", LocalDate.class), rs.getBoolean("customer_pickup"), null);
+            rs.getObject("requested_date", LocalDate.class), rs.getBoolean("customer_pickup"), null, rs.getString("delivery_address"), rs.getString("delivery_map_url"),
+            th.co.glr.hr.deliveryrequest.DeliveryContactsJson.read(rs.getString("delivery_contacts")));
     }
 
     private static Instant instant(Timestamp ts) {

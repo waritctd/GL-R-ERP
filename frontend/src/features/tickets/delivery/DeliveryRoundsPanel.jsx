@@ -18,6 +18,7 @@ import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
 import { DeliveryRequestSheet } from './DeliveryRequestSheet.jsx';
 import { ForwardSheet } from './ForwardSheet.jsx';
 import { RoundInvoiceReplace } from './ReplaceInvoiceFile.jsx';
+import { RoundDeliveryCards } from './RoundDeliveryCards.jsx';
 import { RecordDeliverySheet } from './RecordDeliverySheet.jsx';
 import { SendBackSheet } from './SendBackSheet.jsx';
 import { TaxInvoiceStep } from './TaxInvoiceStep.jsx';
@@ -330,9 +331,7 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
       )}
       {isPhone && lines ? <h3 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">สินค้าของรอบนี้</h3> : null}
       {isPhone ? lines : null}
-      {!issuing && round.status !== 'DRAFT' && round.customerName ? (
-        <p className="m-0 px-1 text-sm text-text-secondary" data-testid="round-buyer">ผู้ซื้อ · <b className="text-text">{round.customerName}</b></p>
-      ) : null}
+      {!issuing && round.status !== 'DRAFT' ? <RoundDeliveryCards round={round} /> : null}
       {round.status === 'RETURNED' && returnReasonText(round) ? (
         <div role="status" className="flex flex-col gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="returned-reason">
           <p className="m-0"><b>{returnedByLabel(round)}:</b> {returnReasonText(round)}</p>
@@ -635,7 +634,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
                 ส่งต่อให้ออกใบกำกับ รอบส่งที่ {round.roundNo}
               </Button>
               <Button type="button" variant="text" className="min-h-12 w-full" onClick={() => setSendBackFor(round)}>
-                เอกสารไม่ครบ ส่งกลับฝ่ายขาย
+                ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
               </Button>
             </div>
           ) : null}
@@ -689,7 +688,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
             ส่งต่อให้ออกใบกำกับ
           </Button>
           <Button type="button" variant="text" className="min-h-12 w-full" data-testid="send-back-button" onClick={() => setSendBackFor(actionable.find((r) => r.id === primaryId))}>
-            เอกสารไม่ครบ ส่งกลับฝ่ายขาย
+            ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
           </Button>
         </PhoneActionBar>
       ) : null}
@@ -780,6 +779,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
           order={order}
           approvedQuotations={approvedQuotations}
           summary={ticketQuery.data?.summary}
+          rounds={rounds}
           onCreateIr={createIr}
           showToast={showToast}
           onClose={closeSheet}
