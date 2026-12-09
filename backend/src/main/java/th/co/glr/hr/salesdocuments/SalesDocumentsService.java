@@ -31,6 +31,9 @@ public class SalesDocumentsService {
 
     public Received received(LocalDate from, LocalDate to, String q, String express, UserPrincipal actor) {
         require(actor);
+        if (express != null && !express.isBlank() && !Set.of("done", "pending").contains(express)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ตัวกรอง Express ไม่ถูกต้อง");
+        }
         return new Received(repository.received(from, to, q, express));
     }
 

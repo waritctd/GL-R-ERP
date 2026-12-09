@@ -173,11 +173,11 @@ function ExpressDocsModal({ row, onClose }) {
   );
 }
 
-function ReceivedList({ rows, loading, error, user }) {
+function ReceivedList({ rows, loading, error, user, showToast, express }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(null);
   const tick = (r) => (
-    <ExpressDoneTick receipt={r} user={user} onChanged={() => queryClient.invalidateQueries({ queryKey: ['sales-documents', 'received'] })} />
+    <ExpressDoneTick receipt={r} user={user} showToast={showToast} onChanged={() => queryClient.invalidateQueries({ queryKey: ['sales-documents', 'received'] })} />
   );
   const docs = (r) => (
     <Button type="button" variant="secondary" className="min-h-11" onClick={() => setOpen(r)}><Icon name="fileText" size={16} />เอกสาร</Button>
@@ -202,14 +202,14 @@ function ReceivedList({ rows, loading, error, user }) {
             {docs(r)}
           </div>
         )}
-        emptyState={{ icon: 'fileText', title: 'ยังไม่มีรายการรับเงิน' }} />
+        emptyState={{ icon: 'fileText', title: express === 'pending' ? 'ทำใน Express ครบแล้ว' : 'ยังไม่มีรายการรับเงิน' }} />
       {open ? <ExpressDocsModal row={open} onClose={() => setOpen(null)} /> : null}
     </>
   );
 }
 
 /** The การเงิน level: the เอกสาร / การเงิน switch, the three list tabs with counts, and the active list. */
-export function SalesFinance({ user, fin, onFin, toggle }) {
+export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
   const isMobile = useIsMobile();
   const [text, setText] = useState('');
   const [express, setExpress] = useState('pending');
@@ -290,7 +290,7 @@ export function SalesFinance({ user, fin, onFin, toggle }) {
               </button>
             ))}
           </div>
-          <ReceivedList rows={rec.data ?? []} loading={rec.isLoading} error={rec.isError} user={user} />
+          <ReceivedList rows={rec.data ?? []} loading={rec.isLoading} error={rec.isError} user={user} showToast={showToast} express={express} />
         </>
       ) : null}
     </div>

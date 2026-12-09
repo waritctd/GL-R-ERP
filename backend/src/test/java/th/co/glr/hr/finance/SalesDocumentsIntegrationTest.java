@@ -31,6 +31,8 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
         }
         docs.received(null, null, null, null, accountUser);
+        assertThatThrownBy(() -> docs.received(null, null, null, "Done", accountUser))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(400));
         // the grant works for a sales person (Sales Support), never for another role
         jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
             new MapSqlParameterSource("id", salesRep.id()));

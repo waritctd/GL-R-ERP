@@ -1079,7 +1079,7 @@ export function QuotationListPage({ user, showToast }) {
       />
       )}
 
-      {view === 'finance' ? <SalesFinance user={user} fin={fin} onFin={selectFin} toggle={viewToggle} /> : null}
+      {view === 'finance' ? <SalesFinance user={user} fin={fin} onFin={selectFin} toggle={viewToggle} showToast={showToast} /> : null}
       {hasLists && view === 'docs' ? (
         <div className={cn(canFinance && !isMobile && 'flex flex-wrap items-center justify-between gap-3 border-b border-border', canFinance && isMobile && 'grid gap-2')}>
         {canFinance && isMobile ? viewToggle : null}
