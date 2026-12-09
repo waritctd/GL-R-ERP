@@ -45,8 +45,7 @@ export function dueGroups(items, today) {
     return d === tomorrow ? 'tomorrow' : 'later';
   };
   const order = [['overdue', 'เลยวันที่ต้องการให้ส่ง'], ['today', 'วันนี้'], ['tomorrow', 'พรุ่งนี้'], ['later', 'วันถัดไป'], ['none', 'ไม่ระบุวันส่ง']];
-  const sorted = [...items].sort((a, b) => (a.plannedShipDate ?? '9999').localeCompare(b.plannedShipDate ?? '9999')
-    || (a.requestedDate ?? '').localeCompare(b.requestedDate ?? '') || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
+  const sorted = [...items].sort((a, b) => (shipBy(a) ?? '9999').localeCompare(shipBy(b) ?? '9999') || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
   return order.map(([id, label]) => ({ id, label, items: sorted.filter((i) => bucket(i) === id) })).filter((g) => g.items.length > 0);
 }
 

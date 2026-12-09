@@ -18590,9 +18590,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null, plannedShipDate: round.plannedShipDate ?? null,
           laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
         }))
-        // DeliveryRequestRepository#awaitingInvoice: planned ship date first (none last), then requested date, then longest waiting.
-        .sort((a, b) => (a.plannedShipDate ?? '9999').localeCompare(b.plannedShipDate ?? '9999')
-          || (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999') || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
+        // DeliveryRequestRepository#awaitingInvoice: the effective ship day (planned, else requested; none last), then longest waiting.
+        .sort((a, b) => (a.plannedShipDate ?? a.requestedDate ?? '9999').localeCompare(b.plannedShipDate ?? b.requestedDate ?? '9999')
+          || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
       return delay({ items });
     },
     // DeliveryRequestService#issuedInvoices: issuer-grant holders only; the newest 100 INVOICED rounds, canVoid by the void rule.

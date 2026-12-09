@@ -240,6 +240,16 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.addFile(draft.id(), new MockMultipartFile("file", "c.jpg", "image/jpeg", new byte[] {1}),
             warehouse).files()).hasSize(2);
         assertThat(eventKinds(ticketId)).contains("DELIVERY_REQUEST_RETURNED", "DELIVERY_REQUEST_FORWARDED");
+
+        // Feedback #120: the issuer's queue runs by the day a round ships (planned, else requested), not by which date field is set.
+        long second = confirmedDeal();
+        long secondRid = rounds.createDraft(second, null, salesActor).id();
+        rounds.send(picked(secondRid), null, salesActor);
+        rounds.forward(secondRid, warehouse);
+        jdbc.update("UPDATE sales.delivery_request SET planned_ship_date = :d WHERE delivery_request_id = :id", Map.of("d", today.plusDays(6), "id", draft.id()));
+        jdbc.update("UPDATE sales.delivery_request SET requested_date = :d WHERE delivery_request_id = :id", Map.of("d", today.plusDays(4), "id", secondRid));
+        assertThat(rounds.invoiceQueue(actor(issuer, "employee")).stream().map(q -> q.roundId()).toList())
+            .as("requested-only on the 4th day comes before planned on the 6th").containsExactly(secondRid, draft.id());
     }
 
     @Test

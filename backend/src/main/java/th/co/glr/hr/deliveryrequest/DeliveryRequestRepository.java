@@ -65,12 +65,12 @@ public class DeliveryRequestRepository {
             Map.of("t", ticketId), (rs, n) -> map(rs));
     }
 
-    /** Every FORWARDED round of a deal not closed (a paused one can still be invoiced), planned ship date first (none last), then soonest requested date, then longest waiting. */
+    /** Every FORWARDED round of a deal not closed (a paused one can still be invoiced), the day it is meant to ship first (the planned ship date, else the requested date; none last), then longest waiting. */
     public List<Row> awaitingInvoice() {
         return jdbc.query(ROW_SELECT + """
              WHERE r.status = 'FORWARDED'
                AND EXISTS (SELECT 1 FROM sales.ticket t WHERE t.ticket_id = r.ticket_id AND t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED', 'COMPLETED'))
-             ORDER BY r.planned_ship_date NULLS LAST, r.requested_date NULLS LAST, r.forwarded_at, r.delivery_request_id
+             ORDER BY COALESCE(r.planned_ship_date, r.requested_date) NULLS LAST, r.forwarded_at, r.delivery_request_id
             """, Map.of(), (rs, n) -> map(rs));
     }
 
