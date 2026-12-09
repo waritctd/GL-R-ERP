@@ -91,6 +91,8 @@ describe('DeliveryRoundsPanel', () => {
     fireEvent.click(within(sheet).getByTestId('send-to-warehouse'));
 
     await waitFor(() => expect(api.deliveryRequests.send).toHaveBeenCalledWith(5, { systemDocs: [{ kind: 'QUOTATION', id: 11 }, { kind: 'DEPOSIT_NOTICE', id: 31 }, { kind: 'IMPORT_REQUEST', id: 41 }] }));
+    // RV2: a sent round is one dense row; its steps open under it.
+    fireEvent.click(await screen.findByTestId('round-toggle-1'));
     await waitFor(() => expect(screen.getByTestId('round-step-2').getAttribute('data-state')).toBe('now'));
     expect(screen.getByTestId('round-step-1').getAttribute('data-state')).toBe('done');
     expect(screen.getByText('ฝ่ายขายส่งเรื่อง')).toBeTruthy();
@@ -667,9 +669,13 @@ describe('DeliveryRoundsPanel', () => {
     renderPanel({ hostRecordRoundId: 5, hostHasPrimary: true }, '/?record=5');
     expect(await screen.findByTestId('record-delivery-sheet')).toBeTruthy();
     expect(screen.queryByTestId('record-delivery-button')).toBeNull();
+    // RV2: one row per round (oldest first); the delivered round has no record button, the others open under their rows.
+    expect(screen.getByTestId('round-row-1').textContent).toContain('รอบที่ 1');
+    expect(screen.queryByTestId('round-body-4')).toBeNull(); // a delivered round stays closed
+    fireEvent.click(screen.getByTestId('round-toggle-2'));
+    fireEvent.click(screen.getByTestId('round-toggle-3'));
     expect(screen.queryByTestId('record-delivery-secondary-2')).toBeNull();
     expect(screen.getByTestId('record-delivery-secondary-3')).toBeTruthy();
-    expect(screen.getByTestId('past-round-1').textContent).toContain('ส่งของแล้ว · 8 ก.ค. 2569');
     expect(screen.getAllByTestId('open-round')).toHaveLength(2);
   });
 

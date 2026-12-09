@@ -651,7 +651,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         invoice(r1, "IV2611-0501", "1000.00", issuer);
         // confirmFinalPayment with nothing outstanding only walks the track to FULLY_PAID (no receipt): the state it leaves.
         jdbc.update("UPDATE sales.ticket SET payment_status = 'FULLY_PAID' WHERE ticket_id = :t", Map.of("t", ticketId));
-        assertThat(refusal(() -> rounds.voidInvoice(r1, new DeliveryRequestDtos.VoidInvoiceRequest("x"), issuer), HttpStatus.CONFLICT)
+        assertThat(refusal(() -> rounds.voidInvoice(r1, new DeliveryRequestDtos.VoidInvoiceRequest("ลูกค้าขอแก้ชื่อ"), issuer), HttpStatus.CONFLICT)
             .getMessage()).contains("ยืนยันรับชำระครบแล้ว");
     }
 
@@ -902,7 +902,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.setPickup(rid, false, warehouse), HttpStatus.FORBIDDEN);
         assertThat(rounds.setPickup(rid, false, manager).customerPickup()).isFalse();
         assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(rid);
-        assertThat(rounds.setPickup(rid, true, manager).customerPickup()).isTrue();
+        var pickedUp = rounds.setPickup(rid, true, manager);
+        assertThat(pickedUp.customerPickup()).isTrue();
+        assertThat(pickedUp.canCancelShip()).as("the planner keeps the cancel right in every round response").isTrue();
 
         refusal(() -> rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "  ", null, null), manager), HttpStatus.BAD_REQUEST);
         refusal(() -> ticketService.completeDelivery(ticket, new th.co.glr.hr.ticket.CompleteDeliveryRequest(null, null), salesActor),
@@ -1351,6 +1353,39 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
 
     private static UpdateRequest invoicePick(Long customerId, String source) {
         return new UpdateRequest(null, null, null, null, null, null, null, customerId, source, null);
+    }
+
+    @Test
+    void shippingReport_listsSentRoundsWithoutDrafts_filtersThem_andReadsPerRole() {
+        long ticketId = confirmedDeal();
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        assertThat(rounds.report(null, null, null, null, null, null, warehouse).items()).as("a draft is not listed").isEmpty();
+        rounds.send(picked(rid), null, salesActor);
+        jdbc.update("UPDATE sales.delivery_request SET planned_ship_date = :d WHERE delivery_request_id = :id", Map.of("d", TODAY.plusDays(3), "id", rid));
+        var all = rounds.report(null, null, null, null, null, null, warehouse);
+        assertThat(all.total()).isEqualTo(1);
+        assertThat(all.items().get(0)).satisfies(i -> {
+            assertThat(i.deliveryRequestId()).isEqualTo(rid);
+            assertThat(i.shipDate()).isEqualTo(TODAY.plusDays(3));
+            assertThat(i.shipStatus()).as("none chosen yet").isNull();
+            assertThat(i.correctionCount()).isZero();
+        });
+        assertThat(rounds.report(null, null, "UNSET", null, null, null, warehouse).total()).isEqualTo(1);
+        assertThat(rounds.report(null, null, "BY_ROUND", null, null, null, warehouse).total()).isZero();
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DOC_CORRECTED', ship_remark = 'โทรก่อนถึง' WHERE delivery_request_id = :id", Map.of("id", rid));
+        jdbc.update("INSERT INTO sales.delivery_request_event (delivery_request_id, kind, ship_status, reason, actor_id, actor_name) VALUES (:id, 'DOC_CORRECTION', NULL, 'แก้ไขเลขที่ใบกำกับ', :a, 'x')", Map.of("id", rid, "a", warehouse.id()));
+        assertThat(rounds.report(null, null, "DOC_CORRECTED", null, null, null, warehouse).items()).singleElement().satisfies(i -> {
+            assertThat(i.correctionCount()).isEqualTo(1);
+            assertThat(i.shipRemark()).isEqualTo("โทรก่อนถึง");
+        });
+        assertThat(rounds.report(null, null, "UNSET", null, null, null, warehouse).total()).as("a chosen status leaves UNSET").isZero();
+        assertThat(rounds.report(TODAY.plusDays(1), null, null, null, null, null, warehouse).total()).as("requested before the range").isZero();
+        assertThat(rounds.report(null, null, null, "zzz-no-match", null, null, warehouse).total()).isZero();
+        // The owning rep reads it, another rep sees none of it, import and a role with no business there are refused.
+        assertThat(rounds.report(null, null, null, null, null, null, salesActor).total()).isEqualTo(1);
+        assertThat(rounds.report(null, null, null, null, null, null, otherSales).total()).isZero();
+        refusal(() -> rounds.report(null, null, null, null, null, null, actor(warehouse.id(), "import")), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.report(null, null, null, null, null, null, actor(warehouse.id(), "employee")), HttpStatus.FORBIDDEN);
     }
 
     /** What a rep does before sending: the job's own customer, unless the round already has a pick. */

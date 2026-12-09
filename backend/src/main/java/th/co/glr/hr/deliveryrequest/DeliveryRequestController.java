@@ -1,6 +1,9 @@
 package th.co.glr.hr.deliveryrequest;
 
 import jakarta.servlet.http.HttpSession;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.format.annotation.DateTimeFormat.ISO;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -42,6 +45,15 @@ public class DeliveryRequestController {
     @GetMapping("/delivery-requests/issued")
     DeliveryRequestDtos.IssuedInvoicesResponse issued(HttpSession session) {
         return new DeliveryRequestDtos.IssuedInvoicesResponse(service.issuedInvoices(sessions.requireUser(session)));
+    }
+
+    @GetMapping("/delivery-requests/report")
+    DeliveryRequestDtos.ReportResponse report(@RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate from,
+                                              @RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate to,
+                                              @RequestParam(required = false) String status, @RequestParam(required = false) String q,
+                                              @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                              HttpSession session) {
+        return service.report(from, to, status, q, page, size, sessions.requireUser(session));
     }
 
     @PostMapping("/delivery-requests/{rid}/payment-proof")

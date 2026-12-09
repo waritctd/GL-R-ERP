@@ -18607,6 +18607,39 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
       return delay({ items });
     },
+    // DeliveryRequestService#report (spec 0015 S3): no prices. Warehouse, CEO, account, oversight readers, issuers and sales; a plain rep
+    // reads only the deals they own or keyed; import never. Rows not DRAFT, ship date ascending with empty last, 50 a page.
+    async report(params = {}) {
+      const user = requireSession();
+      if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const wide = user.role === 'warehouse' || ['account', 'ceo', 'sales_manager'].includes(user.role) || mockIsIssuer(user) || isMockOversightReader(user);
+      if (!wide && user.role !== 'sales') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const rows = mockDeliveryRequests.filter((r) => r.status !== 'DRAFT').map((round) => {
+        const ticket = findTicketRaw(round.ticketId);
+        const plan = mockTripPlan(round.id);
+        const tripDate = plan?.state === 'PLANNED' ? plan.deliveryDate : null;
+        return {
+          deliveryRequestId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
+          invoiceNumber: round.invoice?.number ?? null, customerName: round.invoice?.customerName ?? ticket.customerName ?? null,
+          projectName: mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null,
+          sentOn: round.sentAt ? String(round.sentAt).slice(0, 10) : null,
+          shipStatus: round.shipStatus ?? null,
+          plannedShipDate: round.plannedShipDate ?? null, tripDate, shipDate: tripDate ?? round.plannedShipDate ?? null,
+          shipRemark: round.shipRemark ?? null, correctionCount: (round.events ?? []).filter((e) => e.kind === 'DOC_CORRECTION').length,
+          cancelled: round.shipStatus === 'CANCELLED', _ticket: ticket,
+        };
+      })
+        .filter((r) => wide || [r._ticket.createdById, r._ticket.keyedById].includes(user.id))
+        .filter((r) => !params.from || (r.sentOn && r.sentOn >= params.from))
+        .filter((r) => !params.to || (r.sentOn && r.sentOn <= params.to))
+        .filter((r) => !params.status || (r.shipStatus ?? 'UNSET') === params.status)
+        .filter((r) => !q || [r.invoiceNumber, r.customerName, r.projectName].some((v) => String(v ?? '').toLowerCase().includes(q)))
+        .sort((a, b) => (a.shipDate ?? '9999').localeCompare(b.shipDate ?? '9999') || a.deliveryRequestId - b.deliveryRequestId);
+      const size = Math.min(Number(params.size) || 50, 500);
+      const page = Number(params.page) || 0;
+      return delay({ items: rows.slice(page * size, page * size + size).map(({ _ticket, ...row }) => row), page, size, total: rows.length });
+    },
     // DeliveryRequestService#issuedInvoices: issuer-grant holders only; the newest 100 INVOICED rounds, canVoid by the void rule.
     async issued() {
       const user = mockRequireIssuer();

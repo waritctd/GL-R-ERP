@@ -178,6 +178,15 @@ public final class DeliveryRequestDtos {
 
     public record InvoiceQueueResponse(List<InvoiceQueueItem> items) {}
 
+    /** One round in the shipping report (spec 0015 S3). No money. {@code shipDate} is the trip date when planned, else the
+     * planned ship date. {@code shipStatus}: one of the six delivery statuses, null when none is chosen. */
+    public record ReportItem(long deliveryRequestId, long ticketId, int roundNo, String displayCode, String invoiceNumber,
+                             String customerName, String projectName, java.time.LocalDate sentOn, String shipStatus,
+                             java.time.LocalDate plannedShipDate, java.time.LocalDate tripDate, java.time.LocalDate shipDate,
+                             String shipRemark, int correctionCount, boolean cancelled) {}
+
+    public record ReportResponse(List<ReportItem> items, int page, int size, int total) {}
+
     public record CreateRequest(Long quotationId) {}
 
     /** {@code kind}: QUOTATION, DEPOSIT_NOTICE, REMAINING_INVOICE or IMPORT_REQUEST. */

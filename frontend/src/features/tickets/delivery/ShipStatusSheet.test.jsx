@@ -32,7 +32,7 @@ describe('ShipStatusRow', () => {
     mount(round());
     fireEvent.click(screen.getByTestId('ship-status-edit'));
     fireEvent.click(screen.getByTestId('ship-status-option-PICKUP_SHOWROOM').querySelector('input'));
-    expect(screen.getByTestId('ship-status-reason').disabled).toBe(true);
+    expect(screen.queryByTestId('ship-status-reason')).toBeNull();
     fireEvent.click(screen.getByTestId('ship-status-option-DOC_CORRECTED').querySelector('input'));
     expect(screen.getByTestId('ship-status-save').disabled).toBe(true);
     fireEvent.change(screen.getByTestId('ship-status-reason'), { target: { value: 'แก้ชื่อผู้ซื้อ' } });

@@ -13,9 +13,11 @@ import th.co.glr.hr.attachment.AttachmentRepository;
 import th.co.glr.hr.attachment.FileStorageService;
 import th.co.glr.hr.auth.DealEntryAccess;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
+import th.co.glr.hr.auth.OversightReader;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.auth.WarehouseStaff;
 import th.co.glr.hr.common.ApiException;
+import th.co.glr.hr.common.PageRequest;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ApprovedQuotationDto;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ConfirmInvoiceRequest;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.InvoiceDto;
@@ -42,6 +44,7 @@ import th.co.glr.hr.ticket.TicketEventKind;
 import th.co.glr.hr.ticket.RoundDeliveryRequest;
 import th.co.glr.hr.ticket.TicketRepository;
 import java.time.Instant;
+import java.time.LocalDate;
 import th.co.glr.hr.ticket.TicketService;
 import th.co.glr.hr.ticket.TicketSummaryDto;
 
@@ -260,7 +263,7 @@ public class DeliveryRequestService {
         ticketService.recordRoundDelivery(round.ticketId(), rid, request, actor);
         if (WarehouseStaff.is(actor)) {
             boolean grant = holdsGrant(actor);
-            return toDto(rounds.findById(rid).orElseThrow(), summary(round.ticketId()), false, true, grant, voidCtx(round.ticketId(), grant));
+            return toDto(rounds.findById(rid).orElseThrow(), summary(round.ticketId()), false, true, grant, voidCtx(round.ticketId(), grant), memoFor(actor));
         }
         return listFor(round.ticketId(), actor).rounds().stream().filter(d -> d.id() == rid).findFirst().orElseThrow();
     }
@@ -287,7 +290,7 @@ public class DeliveryRequestService {
             rounds.setCustomerPickup(rid, pickup);
         }
         boolean grant = holdsGrant(actor);
-        return toDto(rounds.findById(rid).orElseThrow(), s, false, true, grant, voidCtx(round.ticketId(), grant));
+        return toDto(rounds.findById(rid).orElseThrow(), s, false, true, grant, voidCtx(round.ticketId(), grant), plannerMemo());
     }
 
     private static final Map<String, String> SHIP_LABEL = Map.of("BY_ROUND", "ตามรอบส่ง", "PICKUP_WAREHOUSE", "รับเองที่โกดัง",
@@ -371,6 +374,10 @@ public class DeliveryRequestService {
         notifyRequester(s, round, eventKind, displayCode(s) + " " + text, actor, !"STATUS_SET".equals(kind));
         return toDto(rounds.findById(rid).orElseThrow(), s, ticketService.canWriteDeliveryRounds(s, actor), WarehouseStaff.is(actor),
             holdsGrant(actor), VoidCtx.NONE, planner ? plannerMemo() : new Memo());
+    }
+
+    private Memo memoFor(UserPrincipal actor) {
+        return WarehouseStaff.isPlanner(actor, employees) ? plannerMemo() : new Memo();
     }
 
     private static Memo plannerMemo() {
@@ -769,7 +776,7 @@ public class DeliveryRequestService {
         fileStorage.deleteOnRollback(stored);
         attachments.save(round.ticketId(), null, stored.fileName(), stored.filePath(), mime,
             stored.fileSize(), proof ? AttachType.DELIVERY_PROOF : AttachType.OTHER, actor.id(), rid, warehouse ? "WAREHOUSE" : "SALES");
-        return toDto(rounds.findById(rid).orElseThrow(), s, !warehouse, warehouse, false, VoidCtx.NONE);
+        return toDto(rounds.findById(rid).orElseThrow(), s, !warehouse, warehouse, false, VoidCtx.NONE, warehouse ? memoFor(actor) : new Memo());
     }
 
     /** The warehouse passes the round to whoever issues the tax invoice. Only from SENT: 409 once anyone has acted. */
@@ -801,7 +808,7 @@ public class DeliveryRequestService {
             displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · " + buyerName(round, s)
                 + " · คลังตรวจเอกสารแล้ว รอออกใบกำกับภาษี",
             "/tickets/" + s.id() + "?view=issue");
-        return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE);
+        return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE, memoFor(actor));
     }
 
     /** The warehouse changes (or clears) the planned ship date while the round waits for its invoice: only a FORWARDED round. */
@@ -821,7 +828,7 @@ public class DeliveryRequestService {
         }
         rounds.setPlannedShipDate(rid, plannedShipDate);
         TicketSummaryDto s = summary(round.ticketId());
-        return toDto(rounds.findById(rid).orElseThrow(), s, false, true, holdsGrant(actor), VoidCtx.NONE);
+        return toDto(rounds.findById(rid).orElseThrow(), s, false, true, holdsGrant(actor), VoidCtx.NONE, memoFor(actor));
     }
 
     private static final Map<String, String> RETURN_REASONS = Map.of(
@@ -863,7 +870,7 @@ public class DeliveryRequestService {
         told.remove(actor.id());
         told.forEach(id -> notifications.notifyEmployeeAtLink(id, TicketEventKind.DELIVERY_REQUEST_RETURNED, message,
             "/tickets/" + s.id() + "?tab=ship"));
-        return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE);
+        return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE, memoFor(actor));
     }
 
     /** The bell for the issuer's send back: its own type, so its title does not say the warehouse returned it. */
@@ -1219,6 +1226,23 @@ public class DeliveryRequestService {
                 buyerName(r, s), s.projectName(), s.createdByName(), r.forwardedAt(), r.requestedDate(),
                 laterQty(r.ticketId()), r.plannedShipDate());
         }).toList();
+    }
+
+    /** The shipping report (spec 0015 S3, no prices). Readers: warehouse, CEO, account, oversight readers, invoice issuers and
+     * the sales team; a plain rep sees only the deals they own or keyed. Import never reads it. */
+    public DeliveryRequestDtos.ReportResponse report(LocalDate from, LocalDate to, String status, String q,
+                                                     Integer page, Integer size, UserPrincipal actor) {
+        if ("import".equals(actor.role())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        boolean wide = WarehouseStaff.is(actor) || List.of("account", "ceo", "sales_manager").contains(actor.role())
+            || holdsGrant(actor) || OversightReader.holder(actor, employees::canReadAllSales)
+            || employees.canManageAllSalesDocuments(actor);
+        if (!wide && !"sales".equals(actor.role())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        var pr = PageRequest.resolve(page, size == null ? 50 : size);
+        return rounds.report(from, to, status, q, wide ? null : actor.id(), pr);
     }
 
     /** The issuer's read-only list of confirmed invoices, newest 100. {@code canVoid} is the round's own void rule (the

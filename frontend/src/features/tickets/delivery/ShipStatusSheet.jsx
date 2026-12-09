@@ -32,7 +32,8 @@ export function shipStatusLabel(code) {
 }
 
 /** The board's one row per round (RV2): place first, the invoice number as the second line, one chip, and the two actions. */
-export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate = false }) {
+/** `flat`: a row inside a card (no border of its own). `toggle` ({ open, onToggle, id }): the chevron that opens the round's details. */
+export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate = false, flat = false, toggle = null }) {
   const [open, setOpen] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
   const [dateError, setDateError] = useState(null);
@@ -74,10 +75,17 @@ export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate =
       {round.canSetShipStatus ? (
         <Button type="button" variant="secondary" size="sm" className="min-h-11 md:min-h-8" data-testid="ship-status-edit" onClick={() => setOpen(true)}>เปลี่ยนสถานะ</Button>
       ) : null}
+      {toggle ? (
+        <Button type="button" variant={isPhone ? 'text' : 'icon'} size="sm" className="mobile:min-h-11 min-h-11 md:min-h-8" aria-expanded={toggle.open} aria-controls={toggle.id}
+          aria-label={toggle.open ? 'ซ่อนรายละเอียดรอบนี้' : 'ดูรายละเอียดรอบนี้'} data-testid={`round-toggle-${round.roundNo}`} onClick={toggle.onToggle}>
+          {isPhone ? (toggle.open ? 'ซ่อน' : 'รายละเอียด') : null}
+          <Icon name={toggle.open ? 'chevronUp' : 'chevronDown'} size={16} />
+        </Button>
+      ) : null}
     </div>
   );
   return (
-    <div className={cn('grid gap-x-3 gap-y-0.5 rounded-md border border-border bg-surface px-4 py-2', isPhone ? 'grid-cols-1' : 'grid-cols-[minmax(0,1fr)_auto] items-center')} data-testid="ship-status-row">
+    <div className={cn('grid gap-x-3 gap-y-0.5 bg-surface px-4 py-2', !flat && 'rounded-md border border-border', isPhone ? 'grid-cols-1' : 'grid-cols-[minmax(0,1fr)_auto] items-center')} data-testid="ship-status-row">
       <div className={cn('flex min-w-0 items-center gap-2', isPhone && 'justify-between')}>
         <b className={cn('min-w-0 [overflow-wrap:anywhere]', isPhone ? 'text-[0.9375rem]' : 'text-sm font-semibold')}>{orderLabel}{place}</b>
         {draft ? null : chip}
@@ -151,11 +159,12 @@ export function ShipStatusSheet({ round, ticketId, place = '', onClose }) {
             );
           })}
         </div>
-        <label className="mt-2 flex flex-col gap-1 px-2 text-[0.8125rem] font-bold text-text-secondary">
-          <span>เหตุผล <span className="font-normal text-text-muted">(จำเป็นสำหรับ แก้ไขเอกสาร และ ยกเลิก)</span></span>
-          <textarea className={cn(field, 'min-h-20 py-2')} value={reason} maxLength={1000} data-testid="ship-status-reason" disabled={!needsReason}
-            onChange={(e) => setReason(e.target.value)} />
-        </label>
+        {needsReason ? (
+          <label className="mt-2 flex flex-col gap-1 px-2 text-[0.8125rem] font-bold text-text-secondary">
+            <span>เหตุผล <span className="font-normal text-text-muted">(จำเป็นสำหรับ แก้ไขเอกสาร และ ยกเลิก)</span></span>
+            <textarea className={cn(field, 'min-h-20 py-2')} value={reason} maxLength={1000} data-testid="ship-status-reason" onChange={(e) => setReason(e.target.value)} />
+          </label>
+        ) : null}
         <label className="mt-2 flex flex-col gap-1 px-2 text-[0.8125rem] font-bold text-text-secondary">
           <span>หมายเหตุถึงคนขับ <span className="font-normal text-text-muted">(ไม่บังคับ)</span></span>
           <input className={cn(field, 'min-h-11')} value={remark} maxLength={500} data-testid="ship-status-remark" onChange={(e) => setRemark(e.target.value)} />
