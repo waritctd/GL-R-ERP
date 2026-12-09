@@ -52,7 +52,7 @@ import { DealHistoryPanel } from './DealHistoryPanel.jsx';
 import { DealLegacyQuotations } from './DealLegacyQuotations.jsx';
 import { DealPaymentSection } from './DealPaymentSection.jsx';
 import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
-import { TicketSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { SlipWhoTable } from '../paymentSlips/PaymentSlips.jsx';
 import { ExpectedPaymentsPanel } from '../salesBoard/ExpectedPaymentsPanel.jsx';
 import { ADD_EXPECTED_PARAM } from '../salesBoard/cashFormat.js';
 import { DealQuotationPanel } from './DealQuotationPanel.jsx';
@@ -2285,9 +2285,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         <DealMoneyTab
           orderSwitcher={orderSwitcherFor('money', 'รวมโครงการ')}
           projectTotals={showOrderSwitcher && allScope ? <ProjectTotalsTiles totals={ordersQuery.data?.totals} /> : null}
+          legend={sections.payment && ['sales', 'sales_manager', 'account', 'ceo'].includes(user?.role) ? <SlipWhoTable /> : null}
           payment={sections.payment ? (
             <>
-            {['sales', 'sales_manager'].includes(user?.role) ? <TicketSlips ticketId={ticketId} ticketCode={summary.code} user={user} /> : null}
             <CreditNotes key={ticketId} ticketId={ticketId} user={user} />
             <DealPaymentSection
               ticketId={ticketId}

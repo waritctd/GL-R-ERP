@@ -106,32 +106,18 @@ const settled = async () => {
 
 beforeEach(() => { vi.clearAllMocks(); });
 
-describe('DealPaymentSection — KPI tiles and progress bar', () => {
-  // The three figures were the balance strip's ยอดที่ต้องชำระ / ชำระแล้ว / คงเหลือ; they are the drawn tiles
-  // มูลค่างาน / รับแล้ว / คงค้าง now, still the server's amountPayable / amountPaid / amountOutstanding.
-  const tile = (label) => within(screen.getByTestId('money-kpis')).getByText(label).closest('[data-testid="money-kpi"]');
+describe('DealPaymentSection — the three figures and progress bar (board RV3)', () => {
+  const figure = (label) => within(screen.getByTestId('money-kpis')).getByText(label).nextSibling;
 
   it('keeps the three figures and fills the bar with amountPaid / amountPayable', async () => {
     renderSection({ summary: summaryOf({ amountPayable: 1000, amountPaid: 400, amountOutstanding: 600 }) });
     await settled();
-    expect(within(tile('มูลค่างาน')).getByText('฿1,000.00')).toBeTruthy();
-    expect(within(tile('รับแล้ว')).getByText('฿400.00')).toBeTruthy();
-    expect(within(tile('คงค้าง')).getByText('฿600.00')).toBeTruthy();
+    expect(figure('มูลค่ารวม VAT').textContent).toBe('฿1,000.00');
+    expect(figure('รับแล้ว · 40%').textContent).toBe('฿400.00');
+    expect(figure('ค้างรับ').textContent).toBe('฿600.00');
     const bar = screen.getByRole('progressbar');
     expect(bar.getAttribute('aria-valuenow')).toBe('40');
     expect(bar.getAttribute('aria-label')).toBe('ชำระแล้ว 40%');
-    expect(screen.getByText('ชำระแล้ว 40%')).toBeTruthy();
-  });
-
-  it('คงค้าง is red only while above 0', async () => {
-    const first = renderSection({ summary: summaryOf({ amountOutstanding: 600 }) });
-    await settled();
-    expect(tile('คงค้าง').querySelector('strong').textContent).toBe('฿600.00');
-    expect(tile('คงค้าง').querySelector('strong').className).toContain('text-danger');
-    first.unmount();
-    renderSection({ summary: summaryOf({ amountPayable: 1000, amountPaid: 1000, amountOutstanding: 0 }) });
-    await settled();
-    expect(tile('คงค้าง').querySelector('strong').className).not.toContain('text-danger');
   });
 });
 
@@ -265,7 +251,7 @@ describe('DealPaymentSection — step 2 ใบแจ้งหนี้ส่ว�
     });
     await settled();
     expect(remaining().getByText('รอชำระ')).toBeTruthy();
-    expect(remaining().getByText('GLR6900014-1')).toBeTruthy();
+    expect(remaining().getByText(/GLR6900014-1/)).toBeTruthy();
     expect(remaining().queryByRole('button', { name: 'จัดการเอกสาร' })).toBeNull();
     first.unmount();
     renderSection({ summary: afterDeposit, remainingInvoices: [issuedInvoice], canManageRemainingInvoice: true });
@@ -317,8 +303,8 @@ describe('DealPaymentSection — deposit receipt date', () => {
       ],
     });
     await settled();
-    expect(deposit().getByText(`รับเงิน ${formatThaiDate('2026-09-15T09:00:00.000Z')}`)).toBeTruthy();
-    expect(deposit().queryByText(`รับเงิน ${formatThaiDate('2026-08-01T09:00:00.000Z')}`)).toBeNull();
+    expect(deposit().getByText(new RegExp(`รับเงิน ${formatThaiDate('2026-09-15T09:00:00.000Z')}`))).toBeTruthy();
+    expect(deposit().queryByText(new RegExp(`รับเงิน ${formatThaiDate('2026-08-01T09:00:00.000Z')}`))).toBeNull();
   });
 });
 
@@ -375,10 +361,11 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
       paymentReceipts: [{ receiptId: 77, kind: 'BALANCE', amount: 14177.5, source: 'TAX_INVOICE', receiptRef: 'IV2611-0042', receivedAt: '2026-11-19T05:00:00.000Z', recordedByName: 'คุณออกบิล' }],
     });
     await settled();
-    const line = await screen.findByTestId('tax-invoice-receipt');
-    expect(line.textContent).toContain('รอบส่งที่ 1 · IV2611-0042');
+    const line = await screen.findByTestId('round-invoiced-no-receipt');
+    expect(line.textContent).toContain('รอบส่งที่ 1 · ฿85,065.00');
+    expect(line.textContent).toContain('IV2611-0042');
     expect(line.textContent).toContain('ใบกำกับ ฿85,065.00 · รับไว้ก่อนแล้ว ฿70,887.50 · บันทึกรับเพิ่ม ฿14,177.50');
-    expect(within(screen.getByTestId('money-received')).getByText('ใบกำกับ')).toBeTruthy();
+    expect(line.textContent).toContain('ยืนยันรับเงินแล้ว');
     expect((await screen.findByTestId('round-waiting-invoice')).textContent).toContain('รอบส่งที่ 2');
   });
 
@@ -389,11 +376,9 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
     renderSection({ summary: summaryOf() });
     await settled();
     const row = await screen.findByTestId('round-invoiced-no-receipt');
-    expect(row.textContent).toContain('รอบส่งที่ 3 · ใบกำกับ IV2611-0099');
-    expect(row.textContent).toContain('ใบกำกับ ฿5,000.00');
+    expect(row.textContent).toContain('รอบส่งที่ 3 · ฿5,000.00');
+    expect(row.textContent).toContain('IV2611-0099');
     expect(row.textContent).not.toContain('บันทึกรับ');
     expect(row.textContent).toContain('ยังไม่แนบสลิป');
-    expect(screen.getByTestId('invoice-slip-note')).toBeTruthy();
-    expect(screen.queryByTestId('tax-invoice-note')).toBeNull();
   });
 });

@@ -58,20 +58,24 @@ export function DealQuoteTab({
   );
 }
 
-/** เงิน: the KPI tiles + รับแล้ว / เอกสาร (DealPaymentSection), then เงินที่คาดว่าจะเข้า and the close-lifecycle action. */
+/** เงิน (board RV3): the one เงิน card (DealPaymentSection) with `expected` under it, and on a wide screen the
+ * ใครทำอะไรกับสลิป table (`legend`) beside them. The close-lifecycle action ends the column. */
 export function DealMoneyTab({
-  orderSwitcher = null, projectTotals = null, payment = null, expected = null, closeActions = null,
+  orderSwitcher = null, projectTotals = null, payment = null, expected = null, closeActions = null, legend = null,
 }) {
   // projectTotals (รวมโครงการ) replaces this order's own money, so the page never shows one order's figures as the project's.
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {orderSwitcher}
       {projectTotals ?? (
-        <>
-          {payment}
-          {expected}
-          {closeActions}
-        </>
+        <div className={`grid grid-cols-1 gap-4 lg:items-start ${legend ? 'lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]' : ''}`}>
+          <div className="flex min-w-0 flex-col gap-4">
+            {payment}
+            {expected}
+            {closeActions}
+          </div>
+          {legend ? <div className="min-w-0">{legend}</div> : null}
+        </div>
       )}
     </div>
   );
