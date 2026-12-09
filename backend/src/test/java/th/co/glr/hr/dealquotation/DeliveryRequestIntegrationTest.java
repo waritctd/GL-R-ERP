@@ -1365,11 +1365,18 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(all.items().get(0)).satisfies(i -> {
             assertThat(i.deliveryRequestId()).isEqualTo(rid);
             assertThat(i.shipDate()).isEqualTo(TODAY.plusDays(3));
-            assertThat(i.shipStatus()).as("S2 not built: nothing stated").isNull();
+            assertThat(i.shipStatus()).as("none chosen yet").isNull();
             assertThat(i.correctionCount()).isZero();
         });
         assertThat(rounds.report(null, null, "UNSET", null, null, null, warehouse).total()).isEqualTo(1);
         assertThat(rounds.report(null, null, "BY_ROUND", null, null, null, warehouse).total()).isZero();
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DOC_CORRECTED', ship_remark = 'โทรก่อนถึง' WHERE delivery_request_id = :id", Map.of("id", rid));
+        jdbc.update("INSERT INTO sales.delivery_request_event (delivery_request_id, kind, ship_status, reason, actor_id, actor_name) VALUES (:id, 'DOC_CORRECTION', NULL, 'แก้ไขเลขที่ใบกำกับ', :a, 'x')", Map.of("id", rid, "a", warehouse.id()));
+        assertThat(rounds.report(null, null, "DOC_CORRECTED", null, null, null, warehouse).items()).singleElement().satisfies(i -> {
+            assertThat(i.correctionCount()).isEqualTo(1);
+            assertThat(i.shipRemark()).isEqualTo("โทรก่อนถึง");
+        });
+        assertThat(rounds.report(null, null, "UNSET", null, null, null, warehouse).total()).as("a chosen status leaves UNSET").isZero();
         assertThat(rounds.report(TODAY.plusDays(1), null, null, null, null, null, warehouse).total()).as("requested before the range").isZero();
         assertThat(rounds.report(null, null, null, "zzz-no-match", null, null, warehouse).total()).isZero();
         // The owning rep reads it, another rep sees none of it, import and a role with no business there are refused.
