@@ -2492,6 +2492,52 @@ function isMockOversightReader(user) {
 }
 
 // Mirrors the admin capability gate (ActivityLogService.requireAdmin): `user.admin`, held by one person, never a role.
+// ---- adminGrants mock state (mirrors hr.employee_grant + the old can_* flags; see GrantAdminRepository) ----
+const MOCK_CAPABILITY_FLAGS = {
+  CREATE_QUOTATION: 'canCreateQuotation',
+  MANAGE_ALL_SALES_DOCUMENTS: 'canManageAllSalesDocuments',
+  READ_ALL_SALES: 'readAllSales',
+  ISSUE_TAX_INVOICE: 'canIssueTaxInvoice',
+  ISSUE_BILLING_NOTE: 'canIssueBillingNote',
+  SEE_SHOWROOM_ORDERS: 'canSeeShowroomOrders',
+};
+const MOCK_CAPABILITIES = Object.keys(MOCK_CAPABILITY_FLAGS);
+const MOCK_SALES_OPERATIONS = ['MANAGE_ALL_SALES_DOCUMENTS', 'READ_ALL_SALES', 'ISSUE_TAX_INVOICE', 'ISSUE_BILLING_NOTE'];
+const mockGrantRows = [];
+let mockGrantsSeeded = false;
+
+function mockSeedGrants() {
+  if (mockGrantsSeeded) return;
+  mockGrantsSeeded = true;
+  db.users.forEach((user) => MOCK_CAPABILITIES.filter((c) => user[MOCK_CAPABILITY_FLAGS[c]] === true).forEach((c) => {
+    mockGrantRows.push({ employeeId: user.employeeId, capability: c, grantedAt: '2026-12-08T00:00:00+07:00', grantedByName: null, note: 'backfill', revokedAt: null });
+  }));
+}
+
+// Held now = an active row OR the old flag, the same dual read as EmployeeGrants.
+function mockHeld(employeeId) {
+  mockSeedGrants();
+  const user = db.users.find((u) => u.employeeId === employeeId);
+  return MOCK_CAPABILITIES.filter((c) => user?.[MOCK_CAPABILITY_FLAGS[c]] === true
+    || mockGrantRows.some((row) => row.employeeId === employeeId && row.capability === c && !row.revokedAt));
+}
+
+function mockGrantDetail(employeeId) {
+  const employee = db.employees.find((e) => e.id === employeeId);
+  if (!employee) fail('ไม่พบพนักงาน', 404);
+  const held = mockHeld(employeeId);
+  const rows = mockGrantRows.filter((row) => row.employeeId === employeeId);
+  const capabilities = MOCK_CAPABILITIES.map((c) => {
+    const active = rows.find((row) => row.capability === c && !row.revokedAt);
+    return { capability: c, active: held.includes(c), grantedAt: active?.grantedAt ?? null, grantedByName: active?.grantedByName ?? null, note: active?.note ?? null };
+  });
+  const history = rows.flatMap((row) => [
+    { capability: row.capability, action: 'GRANTED', at: row.grantedAt, byName: row.grantedByName, note: row.note },
+    ...(row.revokedAt ? [{ capability: row.capability, action: 'REVOKED', at: row.revokedAt, byName: row.revokedByName ?? null, note: null }] : []),
+  ]).sort((a, b) => b.at.localeCompare(a.at));
+  return { employeeId, name: employee.nameTh, position: employee.positionTh ?? null, capabilities, history };
+}
+
 function requireAdmin() {
   const user = requireSession();
   if (!user.admin) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -11908,6 +11954,52 @@ export const api = {
     async test(payload = {}) {
       void payload;
       throw new Error('weeklyDigest.test is not supported in mock mode - run against the real backend');
+    },
+  },
+  // Mirrors GrantAdminController/GrantAdminService: is_admin only (`user.admin`, never the CEO role), nobody edits their own
+  // rights, a revoke closes the row AND clears the old flag on the user, one transaction per call (so a set shares one instant).
+  adminGrants: {
+    async people(params = {}) {
+      requireAdmin();
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const rows = db.employees
+        .map((employee) => ({ employee, held: mockHeld(employee.id) }))
+        .filter(({ employee, held }) => (q ? String(employee.nameTh ?? '').toLowerCase().includes(q) : held.length > 0))
+        .slice(0, 50)
+        .map(({ employee, held }) => ({ employeeId: employee.id, name: employee.nameTh, position: employee.positionTh ?? null, capabilities: held }));
+      return delay(rows);
+    },
+    async detail(employeeId) {
+      requireAdmin();
+      return delay(mockGrantDetail(Number(employeeId)));
+    },
+    async grant(employeeId, payload = {}) {
+      const actor = requireAdmin();
+      const id = Number(employeeId);
+      if (actor.employeeId === id) fail('แก้สิทธิ์ของตัวเองไม่ได้', 403);
+      const wanted = [...(payload.capabilities ?? []), ...(payload.set === 'SALES_OPERATIONS' ? MOCK_SALES_OPERATIONS : [])];
+      if (!wanted.length || wanted.some((c) => !MOCK_CAPABILITIES.includes(c))) fail('เลือกสิทธิ์อย่างน้อยหนึ่งรายการ', 400);
+      const detail = mockGrantDetail(id);
+      const at = new Date().toISOString();
+      wanted.filter((c) => !mockHeld(id).includes(c)).forEach((c) => {
+        mockGrantRows.push({ employeeId: id, capability: c, grantedAt: at, grantedByName: actor.name, note: payload.note?.trim() || null, revokedAt: null });
+      });
+      return delay(mockGrantDetail(detail.employeeId));
+    },
+    async revoke(employeeId, capability) {
+      const actor = requireAdmin();
+      const id = Number(employeeId);
+      if (actor.employeeId === id) fail('แก้สิทธิ์ของตัวเองไม่ได้', 403);
+      const targets = capability === 'SALES_OPERATIONS' ? MOCK_SALES_OPERATIONS : [capability];
+      if (targets.some((c) => !MOCK_CAPABILITIES.includes(c))) fail('ไม่รู้จักสิทธิ์นี้', 400);
+      const at = new Date().toISOString();
+      targets.forEach((c) => {
+        mockGrantRows.filter((row) => row.employeeId === id && row.capability === c && !row.revokedAt)
+          .forEach((row) => Object.assign(row, { revokedAt: at, revokedByName: actor.name }));
+        const user = db.users.find((u) => u.employeeId === id);
+        if (user) user[MOCK_CAPABILITY_FLAGS[c]] = false;
+      });
+      return delay(mockGrantDetail(id));
     },
   },
   // Mirrors ActivityLogController: bare row arrays, canned for the chosen range (see mockSeedFill.js). The gate is

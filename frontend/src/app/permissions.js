@@ -54,6 +54,10 @@ function isRoundWorkPath(path, user) {
   return works && /^\/tickets\/\d+\/?$/.test(path.split(/[?#]/)[0]);
 }
 
+function isRightsPath(path) {
+  return path === '/settings/rights' || path.startsWith('/settings/rights/');
+}
+
 function isActivityLogPath(path) {
   return path === '/activity-log' || path.startsWith('/activity-log/');
 }
@@ -71,6 +75,8 @@ const PATH_GUARDS = [
   // AuthResponse). This only decides whether the route renders; the server re-reads hr.employee.is_admin on
   // every call, so forging `admin` on the client gains nothing.
   { test: (p) => isActivityLogPath(p), can: (u) => Boolean(u.admin) },
+  // The rights screen: system admins only (owner ruling 9 Dec 2026, never the CEO role); GrantAdminService re-reads is_admin.
+  { test: isRightsPath, can: (u) => Boolean(u.admin) },
   // Server hint (ceo/hr/team head); PeopleInsightsService re-decides the scope on every call.
   { test: (p) => p === '/people-insights', can: (u) => Boolean(u.canViewPeopleInsights) },
   { test: (p) => p === '/hr', can: (u) => hasPermission(u.role, 'canViewEmployees') },
@@ -349,6 +355,7 @@ export function isMyOrdersGrantUser(user) {
 // (A team head is not hr/ceo, so the lock would otherwise hide their one page.)
 const LOCK_EXEMPTIONS = [
   { test: isActivityLogPath, can: (u) => Boolean(u.admin) },
+  { test: isRightsPath, can: (u) => Boolean(u.admin) },
   { test: (p) => p === '/tax-invoices', can: canOpenTaxInvoices },
   { test: isQuotationPath, can: isQuotationReleaseUser },
   // The warehouse and the invoice issuer stay locked to self-service except for the one page their bell notices open.

@@ -26,6 +26,10 @@ export const API_ROUTES = {
     events: '/api/activity-log/events',
     summary: '/api/activity-log/summary',
   },
+  // System admins only (is_admin). Mirrors GrantAdminController.
+  adminGrants: {
+    root: '/api/admin/grants',
+  },
   // Admin-only. Mirrors WeeklyDigestController.
   weeklyDigest: {
     test: '/api/admin/weekly-digest/test',

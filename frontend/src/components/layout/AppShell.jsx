@@ -126,6 +126,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     { id: 'home', path: '/', label: 'แดชบอร์ด', helper: 'Dashboard', icon: 'dashboard', show: !(user.canPlanDeliveries && SALES_ENABLED) },
     // Admin capability, not a role: `user.admin` comes from AuthResponse and is held by exactly one person.
     { id: 'activity', path: '/activity-log', label: 'บันทึกการใช้งาน', helper: 'Portal activity log', icon: 'clipboard', group: 'settings', lockExempt: true, show: Boolean(user.admin) },
+    { id: 'rights', path: '/settings/rights', label: 'สิทธิ์การใช้งาน', helper: 'Per-person rights', icon: 'lock', group: 'settings', lockExempt: true, show: Boolean(user.admin) },
     // Division-manager (non-sales) "ทีมของฉัน" group: reuses the /employee-requests, /leave,
     // /attendance routes every role already has (dual submit+approve pages for anyone with
     // reports), framed as team-facing entry points. The 'self' entries below stay the manager's

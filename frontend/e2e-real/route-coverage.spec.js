@@ -90,6 +90,10 @@ const EXCLUDED_ROUTE_PATTERNS = [
   // The gate itself is covered where it belongs: ActivityLogAuthzIntegrationTest drives the real
   // service and repository against real Postgres, twelve cases, all wrong-way-round.
   '/activity-log',
+  // Rights screen (S6): system admins only, same reason as '/activity-log' (no seeded persona is is_admin, and seeding one
+  // would grant it on production). The gate is covered by GrantAdminIntegrationTest and the page by RightsPage.test.jsx.
+  '/settings/rights',
+  '/settings/rights/:employeeId',
 ];
 
 function declaredRoutes() {

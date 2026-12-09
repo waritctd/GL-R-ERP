@@ -51,6 +51,12 @@ export const api = {
   // Admin-only cross-employee activity. Mirrors ActivityLogController; the gate is
   // ActivityLogService.requireAdmin, which re-reads hr.employee.is_admin per request — a client that fakes
   // `admin` on the session gains nothing.
+  adminGrants: {
+    people: (params) => apiRequest(withQuery(API_ROUTES.adminGrants.root, params)),
+    detail: (employeeId) => apiRequest(`${API_ROUTES.adminGrants.root}/${employeeId}`),
+    grant: (employeeId, payload) => apiRequest(`${API_ROUTES.adminGrants.root}/${employeeId}`, { method: 'POST', body: payload }),
+    revoke: (employeeId, capability) => apiRequest(`${API_ROUTES.adminGrants.root}/${employeeId}/${capability}`, { method: 'DELETE' }),
+  },
   activityLog: {
     list: (params) => apiRequest(withQuery(API_ROUTES.activityLog.list, params)),
     audit: (params) => apiRequest(withQuery(API_ROUTES.activityLog.audit, params)),
