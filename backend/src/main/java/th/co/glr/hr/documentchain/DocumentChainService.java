@@ -88,9 +88,10 @@ public class DocumentChainService {
             && !promoted;
         DealPartyService.BidUndo bidUndo = dealParties.bidUndoState(s, actor);
         DealPartyService.WinnerUndo winnerUndo = dealParties.winnerUndoState(s, actor);
+        String undoRefusal = promoted ? quotations.orderConfirmationUndoRefusal(s) : null;
         DocumentChainDto.Order order = new DocumentChainDto.Order(confirmed, confirmable,
             confirmedRow == null ? null : confirmedRow.id(), confirmedRow == null ? null : confirmedRow.number(),
-            confirmedAt, promoted && quotations.isOrderConfirmationUndoable(s),
+            confirmedAt, promoted && undoRefusal == null, undoRefusal,
             promoted ? tickets.findPromotionEvent(ticketId).map(TicketRepository.PromotionEvent::eventId).orElse(null) : null,
             bidUndo != null && bidUndo.refusal() == null, bidUndo == null ? null : bidUndo.refusal(),
             bidUndo == null ? null : bidUndo.outcomeId(), bidUndo == null ? List.of() : bidUndo.childCodes(),

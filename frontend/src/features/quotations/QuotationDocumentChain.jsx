@@ -281,7 +281,8 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
   const remaining = chain.remaining ?? {};
   // Server's say-so (order.undoable: nothing downstream blocks), the viewer's right to confirm, and THIS quotation being the one confirmed.
   const confirmedHere = chain.order?.confirmedFromQuotationId != null && Number(chain.order.confirmedFromQuotationId) === Number(quotation.id);
-  const canUndo = Boolean(onUndoConfirm && chain.order?.undoable && chain.viewer?.mayConfirmOrder && confirmedHere);
+  const mayUndoConfirm = Boolean(onUndoConfirm && chain.viewer?.mayConfirmOrder && confirmedHere);
+  const canUndo = mayUndoConfirm && Boolean(chain.order?.undoable);
   // An order confirmed by a bid result is taken back as a whole result. bidOutcomeId is only sent to who may
   // (DealPartyService#bidUndoState, its own audience), so no viewer flag is read here.
   const bid = onUndoBid && confirmedHere && chain.order.bidOutcomeId != null ? chain.order : null;
@@ -357,7 +358,7 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
               edit={edits[step.edit] ? { ...edits[step.edit], text: step.editDraft ? 'แก้ไขร่าง' : 'แก้ไข', label: `${step.editDraft ? 'แก้ไขร่าง' : 'แก้ไข'}${step.title}` } : null}
               onUndo={step.key !== CONFIRM_ORDER_STEP_KEY ? null : winner ? (winner.winnerUndoable ? onUndoWinner : null) : bid ? (bid.bidUndoable ? onUndoBid : null) : canUndo ? onUndoConfirm : null}
               undoLabel={winner ? 'ยกเลิกผลของรายนี้' : bid ? 'ยกเลิกผลประมูล' : 'ยกเลิกการยืนยันคำสั่งซื้อ'}
-              undoRefusal={step.key === CONFIRM_ORDER_STEP_KEY ? (winner ? winner.winnerUndoRefusal : bid?.bidUndoRefusal) : null}
+              undoRefusal={step.key === CONFIRM_ORDER_STEP_KEY ? (winner ? winner.winnerUndoRefusal : bid ? bid.bidUndoRefusal : mayUndoConfirm && !chain.order.undoable && (chain.lifecycle == null || chain.lifecycle === 'ACTIVE') ? chain.order.undoRefusal : null) : null}
             />
           );
         })}

@@ -6082,6 +6082,7 @@ function mockDocumentChainFor(ticket, user) {
   const bid = mockCanDealOwnership(user, ticket) ? mockOpenBidOutcome(ticket) : null;
   const bidRefusal = bid ? mockBidUndoRefusal(ticket, bid) : null;
   // DealPartyService#winnerUndoState (requireManageAccess on the MAIN deal).
+  const undoRefusal = promoted ? mockUndoRefusal(ticket) : null;
   const split = mockOpenSplit(ticket);
   const winner = split && mockCanDealOwnership(user, split.main) ? { refusal: mockWinnerUndoRefusal(split.main, ticket) } : null;
   return {
@@ -6089,7 +6090,8 @@ function mockDocumentChainFor(ticket, user) {
     order: {
       confirmed,
       confirmable: ticket.status === 'draft' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !promoted,
-      undoable: promoted && mockUndoRefusal(ticket) == null,
+      undoable: promoted && undoRefusal == null,
+      undoRefusal: promoted ? undoRefusal : null,
       confirmationEventId: promoted ? mockConfirmedQuotationEvent(ticket).id : null,
       bidUndoable: Boolean(bid) && bidRefusal == null,
       bidUndoRefusal: bidRefusal,
