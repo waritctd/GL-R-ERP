@@ -16,6 +16,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       tickets: { list: vi.fn() },
       pricingRequests: { queue: vi.fn(), pickup: vi.fn() },
       storedImportRequests: { listForTicket: vi.fn() },
+      shipmentRounds: { list: vi.fn() },
     },
   };
 });
@@ -100,6 +101,10 @@ describe('ImportOverview — the งานนำเข้า worklist', () => {
     queue = QUEUE();
     api.pricingRequests.queue.mockImplementation(() => Promise.resolve({ items: queue }));
     api.tickets.list.mockResolvedValue({ tickets: TICKETS });
+    // 12 days at sea from a Chinese factory (limit 6) is overdue; 12 days from an Italian one (limit 40) is not
+    const left = new Date(Date.now() - 12 * 86_400_000).toISOString().slice(0, 10);
+    const round = (id, factoryCountry) => ({ id, importStep: 'IN_TRANSIT', factoryName: `โรงงาน ${id}`, factoryCountry, facts: { vessel: 'MV Test', etdActualOn: left } });
+    api.shipmentRounds.list.mockResolvedValue({ rounds: [round(7, 'CN'), round(8, 'IT')], waiting: [] });
     api.storedImportRequests.listForTicket.mockImplementation((id) => Promise.resolve({ importRequests: ROWS[id] ?? [] }));
   });
   afterEach(cleanup);
@@ -128,6 +133,17 @@ describe('ImportOverview — the งานนำเข้า worklist', () => {
       expect(rowIds('pricing').sort()).toEqual(['import-row-pricing-111', 'import-row-pricing-112']);
       fireEvent.click(within(screen.getByTestId('import-row-pricing-112')).getByRole('button', { name: 'เปิด' }));
       expect(probe()).toBe('/pricing-requests/112');
+    });
+  });
+
+  describe('เรือออกนานเกินกำหนด', () => {
+    it('alerts only the round past its country limit and opens that round', async () => {
+      renderOverview();
+      const row = await screen.findByTestId('import-row-sea-7');
+      expect(row.textContent).toContain('เรือออกมาแล้ว 12 วัน (เกินกำหนด 6 วัน)');
+      expect(screen.queryByTestId('import-row-sea-8')).toBeNull();
+      fireEvent.click(within(row).getByRole('button', { name: 'เปิด' }));
+      expect(probe()).toBe('/fulfilment/rounds/7');
     });
   });
 

@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Optional;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.ShipmentFacts;
+import th.co.glr.hr.importrequest.ShipmentRoundDtos.ExtraLineDto;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.ShipmentDocumentDto;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.ShipmentLotDto;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.ShipmentRoundDto;
@@ -206,22 +207,31 @@ public class ShipmentRoundRepository {
         return id;
     }
 
+    /** The deal's current quotation name (its latest approved quotation, as DealQuotationRepository counts approved),
+     * which wins over the customer project's name. Needs the ticket joined as {@code t}. */
+    private static final String QUOTATION_NAME_JOIN = """
+        LEFT JOIN LATERAL (SELECT q.project_name FROM sales.quotation q
+                            WHERE q.ticket_id = t.ticket_id AND q.doc_status IN ('APPROVED', 'ISSUED', 'SENT', 'ACCEPTED')
+                              AND NULLIF(TRIM(q.project_name), '') IS NOT NULL
+                            ORDER BY q.approved_at DESC NULLS LAST, q.quotation_id DESC LIMIT 1) qn ON TRUE
+        """;
+
     private static final String STEP_COLUMNS = """
         import_step, contacted_on, ordered_on, picked_up_on, in_transit_on, awaiting_customs_on, received_on,
         step_by_id, step_by_name, step_note, label, transport_mode, vessel, voyage, forwarder, container_nos, port,
         goods_ready_on, etd_planned_on, etd_actual_on, eta_on, arrived_on, customs_released_on, gr_number,
-        complete_per_invoice, complete_note, note""";
+        complete_per_invoice, complete_note, note, eta_singapore_on""";
 
     private static MapSqlParameterSource factParams(MapSqlParameterSource p, ShipmentFacts f) {
         ShipmentFacts x = f == null ? new ShipmentFacts(null, null, null, null, null, null, null, null, null, null,
-            null, null, null, null, null, null, null) : f;
+            null, null, null, null, null, null, null, null) : f;
         return p.addValue("label", x.label()).addValue("transportMode", x.transportMode()).addValue("vessel", x.vessel())
             .addValue("voyage", x.voyage()).addValue("forwarder", x.forwarder()).addValue("containerNos", x.containerNos())
             .addValue("port", x.port()).addValue("goodsReadyOn", x.goodsReadyOn()).addValue("etdPlannedOn", x.etdPlannedOn())
             .addValue("etdActualOn", x.etdActualOn()).addValue("etaOn", x.etaOn()).addValue("arrivedOn", x.arrivedOn())
             .addValue("customsReleasedOn", x.customsReleasedOn()).addValue("grNumber", x.grNumber())
             .addValue("completePerInvoice", x.completePerInvoice()).addValue("completeNote", x.completeNote())
-            .addValue("factNote", x.note());
+            .addValue("factNote", x.note()).addValue("etaSingaporeOn", x.etaSingaporeOn());
     }
 
     /** {@code all}: write every fact as sent (the facts editor); otherwise only the non-null ones (an advance). The
@@ -233,7 +243,8 @@ public class ShipmentRoundRepository {
             {"etd_actual_on", "etdActualOn", "DATE"}, {"eta_on", "etaOn", "DATE"}, {"port", "port", "VARCHAR"},
             {"arrived_on", "arrivedOn", "DATE"}, {"customs_released_on", "customsReleasedOn", "DATE"},
             {"gr_number", "grNumber", "VARCHAR"}, {"complete_per_invoice", "completePerInvoice", "BOOLEAN"},
-            {"complete_note", "completeNote", "VARCHAR"}, {"note", "factNote", "VARCHAR"}};
+            {"complete_note", "completeNote", "VARCHAR"}, {"note", "factNote", "VARCHAR"},
+            {"eta_singapore_on", "etaSingaporeOn", "DATE"}};
         StringBuilder sb = new StringBuilder("transport_mode = COALESCE(CAST(:transportMode AS VARCHAR), transport_mode), ");
         for (String[] c : cols) {
             String v = "CAST(:" + c[1] + " AS " + c[2] + ")";
@@ -337,8 +348,10 @@ public class ShipmentRoundRepository {
     /** Rounds that carry at least one lot (one only when {@code onlyId} is given), newest first. */
     public List<ShipmentRoundDto> roundsWithLots(Long onlyId) {
         return jdbc.query("""
-            SELECT r.*, (SELECT s.step_undo_by_id FROM sales.shipment_round s WHERE s.shipment_round_id = r.shipment_round_id) AS undo_by
+            SELECT r.*, (SELECT s.step_undo_by_id FROM sales.shipment_round s WHERE s.shipment_round_id = r.shipment_round_id) AS undo_by,
+                   f.country AS factory_country
               FROM sales.shipment_round r
+              LEFT JOIN price_catalog.factories f ON f.factory_id = r.factory_id
              -- a round whose lots are ALL on finished deals (CLOSED_LOST, CANCELLED, COMPLETED) is hidden; a no-project lot is live
              WHERE (EXISTS (SELECT 1 FROM sales.shipment_lot l
                             JOIN sales.import_request ir ON ir.import_request_id = l.import_request_id
@@ -362,10 +375,11 @@ public class ShipmentRoundRepository {
                         date(rs, "etd_actual_on"), date(rs, "eta_on"), date(rs, "arrived_on"),
                         date(rs, "customs_released_on"), rs.getString("gr_number"),
                         (Boolean) rs.getObject("complete_per_invoice"), rs.getString("complete_note"),
-                        rs.getString("note")),
+                        rs.getString("note"), date(rs, "eta_singapore_on")),
                     List.of(), List.of(), adv == null ? null : adv.toInstant(), (Long) rs.getObject("step_undo_by_id"),
                     rs.getString("step_undo_from"),
-                    rs.getString("step_advance_id"), rs.getTimestamp("updated_at").toInstant());
+                    rs.getString("step_advance_id"), rs.getTimestamp("updated_at").toInstant(),
+                    rs.getString("factory_country") == null ? null : rs.getString("factory_country").trim(), List.of());
             });
     }
 
@@ -392,12 +406,13 @@ public class ShipmentRoundRepository {
                -- windows run over ALL lots of an item, but only of the items on the requested rounds
                WHERE l.import_request_item_id IN (SELECT import_request_item_id FROM sales.shipment_lot
                                                    WHERE shipment_round_id IN (:ids)))
-            SELECT x.*, r.doc_number, r.ticket_id, t.code AS ticket_code, t.customer_name, p.name AS project_name,
+            SELECT x.*, r.doc_number, r.ticket_id, t.code AS ticket_code, t.customer_name, COALESCE(qn.project_name, p.name) AS project_name,
                    r.order_purpose, r.purpose_note,
                    NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS requester_name
               FROM x JOIN sales.import_request r USING (import_request_id)
               LEFT JOIN sales.ticket t ON t.ticket_id = r.ticket_id
               LEFT JOIN customers.project p ON p.project_id = t.project_id
+              """ + QUOTATION_NAME_JOIN + """
               LEFT JOIN hr.employee e ON e.employee_id = r.requester_id
              WHERE x.shipment_round_id IN (:ids)
              ORDER BY x.shipment_round_id, r.doc_number, x.shipment_lot_id
@@ -437,6 +452,36 @@ public class ShipmentRoundRepository {
                         rs.getTimestamp("created_at").toInstant()));
             });
         return out;
+    }
+
+    public Map<Long, List<ExtraLineDto>> extraLinesByRound(List<Long> roundIds) {
+        Map<Long, List<ExtraLineDto>> out = new java.util.LinkedHashMap<>();
+        if (roundIds.isEmpty()) {
+            return out;
+        }
+        jdbc.query("""
+            SELECT shipment_round_id, shipment_round_extra_line_id, description, qty, unit
+              FROM sales.shipment_round_extra_line WHERE shipment_round_id IN (:ids)
+             ORDER BY shipment_round_id, shipment_round_extra_line_id
+            """, Map.of("ids", roundIds), rs -> {
+                out.computeIfAbsent(rs.getLong("shipment_round_id"), k -> new java.util.ArrayList<>()).add(
+                    new ExtraLineDto(rs.getLong("shipment_round_extra_line_id"), rs.getString("description"),
+                        rs.getBigDecimal("qty"), rs.getString("unit")));
+            });
+        return out;
+    }
+
+    public void insertExtraLine(long roundId, String description, BigDecimal qty, String unit, long by) {
+        jdbc.update("""
+            INSERT INTO sales.shipment_round_extra_line (shipment_round_id, description, qty, unit, created_by)
+            VALUES (:r, :d, :q, :u, :by)
+            """, new MapSqlParameterSource("r", roundId).addValue("d", description).addValue("q", qty)
+            .addValue("u", unit).addValue("by", by));
+    }
+
+    public int deleteExtraLine(long roundId, long lineId) {
+        return jdbc.update("DELETE FROM sales.shipment_round_extra_line WHERE shipment_round_id = :r AND shipment_round_extra_line_id = :l",
+            Map.of("r", roundId, "l", lineId));
     }
 
     /** A document row with its stored file location, for the file endpoints. */
@@ -527,7 +572,7 @@ public class ShipmentRoundRepository {
         Map<Long, List<ShipmentWaitingLine>> lines = new java.util.HashMap<>();
         jdbc.query("""
             SELECT r.import_request_id, r.doc_number, r.factory_id, r.factory_name, r.ticket_id, t.code AS ticket_code,
-                   t.customer_name, p.name AS project_name, r.order_purpose, r.purpose_note,
+                   t.customer_name, COALESCE(qn.project_name, p.name) AS project_name, r.order_purpose, r.purpose_note,
                    NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS requester_name,
                    i.import_request_item_id AS item_id, i.code, i.brand, i.model, i.size, i.unit,
                    COALESCE(w.wanted_qty, i.qty) - COALESCE((SELECT sum(l.qty) FROM sales.shipment_lot l
@@ -537,6 +582,7 @@ public class ShipmentRoundRepository {
               LEFT JOIN sales.import_item_wanted w ON w.import_request_item_id = i.import_request_item_id
               LEFT JOIN sales.ticket t ON t.ticket_id = r.ticket_id
               LEFT JOIN customers.project p ON p.project_id = t.project_id
+              """ + QUOTATION_NAME_JOIN + """
               LEFT JOIN hr.employee e ON e.employee_id = r.requester_id
              WHERE r.status = 'ISSUED' AND (r.ticket_id IS NULL OR t.lifecycle = 'ACTIVE')
                AND COALESCE(w.wanted_qty, i.qty) > COALESCE((SELECT sum(l.qty) FROM sales.shipment_lot l
@@ -756,7 +802,8 @@ public class ShipmentRoundRepository {
                                    OR NULLIF(btrim(note), '') IS NOT NULL
                                    OR complete_per_invoice IS FALSE OR NULLIF(btrim(complete_note), '') IS NOT NULL
                                    OR goods_ready_on IS NOT NULL OR etd_planned_on IS NOT NULL OR etd_actual_on IS NOT NULL
-                                   OR eta_on IS NOT NULL OR arrived_on IS NOT NULL OR customs_released_on IS NOT NULL))
+                                   OR eta_on IS NOT NULL OR eta_singapore_on IS NOT NULL OR arrived_on IS NOT NULL OR customs_released_on IS NOT NULL))
+               OR EXISTS (SELECT 1 FROM sales.shipment_round_extra_line WHERE shipment_round_id = :r)
             """, Map.of("r", roundId), Boolean.class));
     }
 
@@ -809,7 +856,7 @@ public class ShipmentRoundRepository {
     public List<MyLine> myLines(long actorId, boolean allDeals, boolean allOrders, boolean showroom, LocalDate cutoff) {
         return jdbc.query("""
             SELECT ir.import_request_id, ir.doc_number, ir.factory_name, ir.ticket_id, t.code AS ticket_code,
-                   t.customer_name, p.name AS project_name, ir.order_purpose, ir.purpose_note,
+                   t.customer_name, COALESCE(qn.project_name, p.name) AS project_name, ir.order_purpose, ir.purpose_note,
                    NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS requester_name, ir.requester_id, ir.wanted_by,
                    COALESCE(t.created_by, ir.requester_id) AS rep_id,
                    NULLIF(TRIM(CONCAT_WS(' ', re.first_name_th, re.last_name_th)), '') AS rep_name,
@@ -825,6 +872,7 @@ public class ShipmentRoundRepository {
               LEFT JOIN sales.import_item_wanted w ON w.import_request_item_id = i.import_request_item_id
               LEFT JOIN sales.ticket t ON t.ticket_id = ir.ticket_id
               LEFT JOIN customers.project p ON p.project_id = t.project_id
+              """ + QUOTATION_NAME_JOIN + """
               LEFT JOIN hr.employee e ON e.employee_id = ir.requester_id
               LEFT JOIN hr.employee re ON re.employee_id = COALESCE(t.created_by, ir.requester_id)
               LEFT JOIN sales.shipment_lot l ON l.import_request_item_id = i.import_request_item_id
