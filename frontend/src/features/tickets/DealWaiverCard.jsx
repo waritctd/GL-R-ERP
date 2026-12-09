@@ -1,6 +1,6 @@
 // No deposit by approval (feedback #105) and "goods are here, nothing was ordered" (#107): docs/specs/0008. Every
 // button follows the server's availableActions; this card decides no permission of its own.
-import { useState } from 'react';
+import { forwardRef, useImperativeHandle, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -14,7 +14,8 @@ const DIALOGS = {
   goods: { title: 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ', submit: 'ยืนยัน ไปรอส่ง', field: 'เหตุผล', hint: 'ใช้เมื่อสินค้ามาจากรายการสั่งซื้ออื่น งานจะไปขั้นรอส่งสินค้า', required: true },
 };
 
-export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToast }) {
+// A pending / rejected request shows on ภาพรวม (`inline`); asking and ไม่ต้องสั่งซื้อ are ⋯ menu items (U1), opened through the ref.
+export const DealWaiverCard = forwardRef(function DealWaiverCard({ ticketId, availableActions, onUpdated, showToast, inline = true }, ref) {
   const queryClient = useQueryClient();
   const names = new Set(availableActions.map((a) => a.action));
   const [dialog, setDialog] = useState(null);
@@ -49,8 +50,12 @@ export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToas
   const canAsk = names.has('REQUEST_DEPOSIT_WAIVER');
   const canDecide = pending && names.has('DECIDE_DEPOSIT_WAIVER');
   const canGoods = names.has('GOODS_WITHOUT_ORDER');
+  useImperativeHandle(ref, () => ({
+    ask: () => { if (canAsk) open('ask'); },
+    goods: () => { if (canGoods) open('goods'); },
+  }));
   // Only a viewer who may be asked to decide loses anything when the lookup fails.
-  if (isError && !data && names.has('DECIDE_DEPOSIT_WAIVER')) {
+  if (inline && isError && !data && names.has('DECIDE_DEPOSIT_WAIVER')) {
     return (
       <section data-testid="deal-waiver-card" className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-4 py-3">
         <p className="m-0 text-sm">โหลดคำขอไม่เก็บมัดจำไม่สำเร็จ</p>
@@ -63,7 +68,11 @@ export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToas
   const close = () => { if (!save.isPending) setDialog(null); };
   const copy = dialog ? DIALOGS[dialog] : null;
 
+  const showInline = inline && (pending || rejected);
+
   return (
+    <>
+      {showInline ? (
     <section data-testid="deal-waiver-card" aria-label="มัดจำและการสั่งซื้อ" className="flex flex-col gap-2 rounded-md border border-border bg-surface px-4 py-3">
       {pending ? (
         <p className="m-0 text-sm">
@@ -77,9 +86,9 @@ export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToas
       <div className="flex flex-wrap gap-2 [&>button]:min-h-[44px]">
         {canDecide ? <Button type="button" onClick={() => open('approve')}>อนุมัติไม่เก็บมัดจำ</Button> : null}
         {canDecide ? <Button type="button" variant="danger" onClick={() => open('reject')}>ไม่อนุมัติ</Button> : null}
-        {canAsk ? <Button type="button" variant="secondary" onClick={() => open('ask')}>ขอไม่เก็บมัดจำ</Button> : null}
-        {canGoods ? <Button type="button" variant="secondary" onClick={() => open('goods')}>สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ</Button> : null}
       </div>
+    </section>
+      ) : null}
       {copy ? (
         <Modal
           title={copy.title}
@@ -100,6 +109,6 @@ export function DealWaiverCard({ ticketId, availableActions, onUpdated, showToas
           </div>
         </Modal>
       ) : null}
-    </section>
+    </>
   );
-}
+});

@@ -92,6 +92,19 @@ export function NextStageLine({ line, entryChannel }) {
   );
 }
 
+/** The commission-pending warning of a paid-in-full deal; the page shows it on the tabs where this panel is collapsed. */
+export function AwaitingInvoiceNotice() {
+  return (
+    <div className="rounded-md border border-warning-border bg-warning-bg-soft px-4 py-3" data-testid="awaiting-invoice-for-commission">
+      <div className="text-sm font-extrabold text-text">รอฝ่ายบัญชีบันทึกใบกำกับภาษี</div>
+      <div className="mt-0.5 text-xs text-text-muted">
+        ปิดการขายแล้ว แต่ค่าคอมมิชชันของผู้ดูแลงานจะยังไม่เกิดขึ้น
+        จนกว่าฝ่ายบัญชีจะบันทึกใบกำกับภาษีของงานนี้
+      </div>
+    </div>
+  );
+}
+
 /** The S1 stages: a rep moves a deal on from here to S2 by hand (spec 2026-11-15 §7.1). */
 export const S1_STAGES = ['LEAD_APPROACH', 'PRESENTATION'];
 
@@ -163,6 +176,8 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   hasRecentActivity = null,
   // Phone, tabs other than ภาพรวม (M06, M09...): the panel's own body steps aside; its dialogs stay mounted.
   collapsed = false,
+  // false: the page's status card owns the ดูทุกขั้น button (through the ref) and this panel keeps no toggle row of its own.
+  stepsToggle = true,
 }, ref) {
   const [editOpen, setEditOpen] = useState(false);
   const [lostOpen, setLostOpen] = useState(false);
@@ -303,6 +318,7 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   useImperativeHandle(ref, () => ({
     canEditStage, canLost, canHold, canDormant, canMoveToS2,
     openSteps: () => setShowSteps(true),
+    toggleSteps: () => setShowSteps((v) => !v),
     // An in-flight mutation must block a second click: the overflow menu item only disables its
     // own click on its OWN precondition (e.g. `!readyToAdvance`) and never re-derives
     // actionLoading, so a stale double-click (⋯ → click, reopen ⋯ while the first mutation is
@@ -415,27 +431,24 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   </div>
   );
 
+  // Nothing to draw: off ภาพรวม, or the status card says it all. The dialogs below still mount.
+  const idle = lifecycle !== 'ON_HOLD' && lifecycle !== 'DORMANT' && !lost;
+  const noBody = collapsed || (!stepsToggle && !showSteps && !(
+    (summary.salesStage === 'CLOSED_PAID' && !summary.invoiceOnFile)
+    || (idle && !isDone && (showNextLine || primaryAction || showGuidedOpener))
+    || (idle && (canTender || docActions))
+  ));
+
   return (
     // data-stage-no: the catalogue's absolute stage number, which the visible numbered pip used to carry (the e2e
     // suite pins the 15-stage position through it; the S stepper only shows the rep code).
-    <section data-testid="deal-stage-panel" data-stage-no={meta?.no ?? ''} aria-label="รายละเอียดขั้นตอน" className={`rounded-md border border-border bg-surface ${collapsed && isPhone ? 'contents' : ''}`}>
-      <div className={`flex flex-col gap-3 px-4 py-3 sm:px-5 ${collapsed && isPhone ? 'hidden' : ''}`}>
+    <section data-testid="deal-stage-panel" data-stage-no={meta?.no ?? ''} aria-label="รายละเอียดขั้นตอน" className={`rounded-md border border-border bg-surface ${noBody ? 'contents' : ''}`}>
+      <div className={`flex flex-col gap-3 px-4 py-3 sm:px-5 ${noBody ? 'hidden' : ''}`}>
         {/* Closing the deal does NOT create the rep's commission. Only the accountant recording
             the tax invoice does (POST /api/commissions/from-deal, account-only), and that same
             upload is what flips invoiceOnFile. Until then a CLOSED_PAID deal has earned the rep
             nothing, so say so. */}
-        {summary.salesStage === 'CLOSED_PAID' && !summary.invoiceOnFile ? (
-          <div
-            className="rounded-md border border-warning-border bg-warning-bg-soft px-4 py-3"
-            data-testid="awaiting-invoice-for-commission"
-          >
-            <div className="text-sm font-extrabold text-text">รอฝ่ายบัญชีบันทึกใบกำกับภาษี</div>
-            <div className="mt-0.5 text-xs text-text-muted">
-              ปิดการขายแล้ว แต่ค่าคอมมิชชันของผู้ดูแลงานจะยังไม่เกิดขึ้น
-              จนกว่าฝ่ายบัญชีจะบันทึกใบกำกับภาษีของงานนี้
-            </div>
-          </div>
-        ) : null}
+        {summary.salesStage === 'CLOSED_PAID' && !summary.invoiceOnFile ? <AwaitingInvoiceNotice /> : null}
 
         {lifecycle === 'ON_HOLD' || lifecycle === 'DORMANT' || lost ? null : (
           <div className="flex flex-col gap-3">
@@ -494,6 +507,7 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
           </div>
         )}
 
+        {stepsToggle ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           {/* One text line naming the route and its stage count. Nothing at all when the deal has no route
               (UNSPECIFIED / unknown / absent channel). */}
@@ -512,8 +526,18 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
             {showSteps ? 'ซ่อนขั้นตอนทั้งหมด' : `ดูขั้นตอนทั้งหมด (${routeStageCount} ขั้น)`}
           </Button>
         </div>
+        ) : null}
 
-        {showSteps && !isPhone ? <div className="border-t border-border pt-4">{stepsBody}</div> : null}
+        {showSteps && !isPhone ? (
+          <div className="border-t border-border pt-4">
+            {!stepsToggle && route ? (
+              <p data-testid="deal-route-line" className="m-0 mb-3 text-xs font-bold text-text-muted">
+                เส้นทาง · {route} · {routeStageCount} ขั้น{days != null ? ` · อยู่ในขั้นนี้ ${days === 0 ? 'วันนี้' : `${days} วัน`}` : ''}
+              </p>
+            ) : null}
+            {stepsBody}
+          </div>
+        ) : null}
         {showSteps && isPhone ? (
           // M30: the whole route as one numbered list, each step with where the deal stands on it.
           <Modal title="ขั้นตอนของงาน" closeLabel="ปิด" onClose={() => setShowSteps(false)}

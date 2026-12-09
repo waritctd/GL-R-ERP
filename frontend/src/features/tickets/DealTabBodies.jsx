@@ -2,12 +2,13 @@
 // only. Each slot is a panel the page has already built and gated, so every permission decision stays at one site
 // (TicketDetailPage), unchanged from where the old tabs made it; these components only place the panels as drawn.
 
-/** ภาพรวม: the merged timeline beside ออเดอร์ในโครงการนี้ (when there is more than one order, or an add-on may be opened), ข้อมูลงาน and the bidding contractors, the quiet links at the foot. */
-export function DealOverviewTab({ timeline, projectOrders = null, info, parties = null, quietLinks = null, contact = null, banner = null }) {
+/** ภาพรวม: the merged timeline beside ออเดอร์ในโครงการนี้ (when there is more than one order, or an add-on may be opened), ข้อมูลงาน and the bidding contractors, under the one status card. */
+export function DealOverviewTab({ status = null, timeline, projectOrders = null, info, parties = null, contact = null, banner = null }) {
   // On a phone (M05) the right column dissolves and `order` puts the timeline after the facts and the contact buttons.
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:items-start">
-      {/* Desktop (drawing DealOverview): the orders table spans both columns. */}
+      {/* The one status card (U1), then, on desktop (drawing DealOverview), the orders table: both span the columns. */}
+      <div className="min-w-0 empty:hidden mobile:order-0 lg:col-span-2">{status}</div>
       <div className="min-w-0 empty:hidden mobile:order-1 lg:col-span-2">{projectOrders}</div>
       <div className="min-w-0 mobile:order-5">{timeline}</div>
       <div className="flex min-w-0 flex-col gap-4 mobile:contents">
@@ -20,7 +21,6 @@ export function DealOverviewTab({ timeline, projectOrders = null, info, parties 
             <div className="flex gap-2 [&>*]:min-h-11 [&>*]:flex-1">{contact}</div>
           </section>
         ) : null}
-        <div className="min-w-0 empty:hidden mobile:order-6">{quietLinks}</div>
       </div>
     </div>
   );

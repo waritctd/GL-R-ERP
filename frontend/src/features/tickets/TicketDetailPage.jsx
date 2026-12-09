@@ -60,20 +60,20 @@ import {
   DEAD_PRICING_REQUEST_STATUSES, stageForQuotationRecipient,
 } from '../quotations/quotationMeta.js';
 import {
-  canMoveDealToS2, DealStagePanel, NextStageLine, nextStageLine,
+  AwaitingInvoiceNotice, canMoveDealToS2, DealStagePanel, NextStageLine, nextStageLine,
 } from './DealStagePanel.jsx';
 import { DealHeader } from './DealHeader.jsx';
 import { DealInfoCard } from './DealInfoCard.jsx';
 import { DealItemsPanel, useDealItemsEdit } from './DealItemsPanel.jsx';
 import { DealLatestQuotationItems } from './DealLatestQuotationItems.jsx';
 import { DealQuickActions } from './DealQuickActions.jsx';
-import { DealQuietLinks } from './DealQuietLinks.jsx';
 import {
   DealFilesTab, DealMoneyTab, DealOverviewTab, DealQuoteTab, DealShipTab,
 } from './DealTabBodies.jsx';
 import { repStepIndex } from './dealSteps.js';
 import { latestPricedQuotation } from './dealTimeline.js';
 import { nextStepFor } from './nextStep.js';
+import { NextStepCard, actorForGate } from './NextStepCard.jsx';
 import { DealPartiesPanel } from './DealPartiesPanel.jsx';
 import { AddOnOrderSheet } from './AddOnOrderSheet.jsx';
 import { BidOutcomeModal } from './BidOutcomeModal.jsx';
@@ -312,6 +312,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // danger zone trigger its modals from here, but DealStagePanel stays the sole owner of whether
   // each is available and of the modal/mutation itself.
   const dealStagePanelRef = useRef(null);
+  // The two request cards keep their dialogs mounted on every tab; ⋯ opens them (U1).
+  const stageCorrectionRef = useRef(null);
+  const depositWaiverRef = useRef(null);
   // Imperative handle onto PricingRequestPanel: the sticky header's CREATE_PCR primary CTA opens
   // its create modal directly instead of duplicating a second "สร้างคำขอราคา" button (same
   // convention as dealStagePanelRef above).
@@ -1657,6 +1660,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // What the old paused / lost banners said (fix round 1, M2): the stage the deal was left at, and for a lost deal
   // why and when it was lost. Shown under the ขั้นต่อไป card's title.
   const leftAtStage = findStage(stageCatalog, summary.salesStage);
+  const stageProgress = stageCatalog?.stages?.length ? routePositionForChannel(stageCatalog, summary.salesStage, summary.entryChannel) : null;
   const leftAt = leftAtStage
     ? `ขั้นเดิม ${leftAtStage.no}. ${dealStageLabel(summary.salesStage, summary.entryChannel).label}`
     : null;
@@ -1736,8 +1740,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     canEditStage && {
       key: 'editStage', label: 'แก้ไขสถานะ…', icon: 'pencil', disabled: actionLoading, onSelect: handleOpenEditStage,
     },
-    // พักงาน (was "พักดีลไว้" here) is a quiet link at the foot of ภาพรวม now. พัก dormant stays here, and on a
-    // paused deal it also takes over the old paused banner's button (canDormantPausedDeal).
+    // พัก dormant: on a paused deal it also takes over the old paused banner's button (canDormantPausedDeal).
     (canDormantDeal || canDormantPausedDeal) && { key: 'dormant', label: 'พักยาว', icon: 'clock', disabled: actionLoading, onSelect: handleOpenDormant },
     // A sent designer/owner quotation's outcome is recorded on its request page, whatever the
     // primary is ("always in ⋯").
@@ -1765,10 +1768,14 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       }),
     },
     can.revise && { key: 'revise', label: 'ขอแก้ไข', icon: 'pencil', onSelect: handleOpenRevise },
-    // M51: on a phone the quiet links join the sheet, behind the SAME gates and opening the same dialogs.
-    isPhone && canHoldDeal && { key: 'hold', label: 'พักงาน', icon: 'bookmark', disabled: actionLoading, onSelect: handleOpenHold },
-    isPhone && canLostDeal && { key: 'lose', label: 'ปิดงาน (เสียงาน)', icon: 'circleX', tone: 'danger', disabled: actionLoading, onSelect: handleOpenMarkLost },
-    isPhone && can.cancel && { key: 'cancel', label: 'ยกเลิกงาน', icon: 'trash', tone: 'danger', disabled: actionLoading, onSelect: () => setConfirm({ kind: 'cancelTicket' }) },
+    // U1: the rare moves live here on every screen (they were quiet links and two boxes on ภาพรวม), behind the
+    // SAME gates, opening the same dialogs. The cards read the server's availableActions themselves.
+    hasAction('REQUEST_STAGE_CORRECTION') && { key: 'stageCorrection', label: 'ปรับสถานะให้ตรงกับความจริง', icon: 'check', disabled: actionLoading, onSelect: () => stageCorrectionRef.current?.ask(), testId: 'deal-stage-correction-ask' },
+    hasAction('REQUEST_DEPOSIT_WAIVER') && { key: 'depositWaiver', label: 'ขอไม่เก็บมัดจำ', icon: 'check', disabled: actionLoading, onSelect: () => depositWaiverRef.current?.ask(), testId: 'deal-waiver-ask' },
+    hasAction('GOODS_WITHOUT_ORDER') && { key: 'goodsWithoutOrder', label: 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ', icon: 'check', disabled: actionLoading, onSelect: () => depositWaiverRef.current?.goods(), testId: 'deal-goods-without-order' },
+    canHoldDeal && { key: 'hold', label: 'พักงาน', icon: 'bookmark', disabled: actionLoading, onSelect: handleOpenHold },
+    canLostDeal && { key: 'lose', label: 'ปิดงาน (เสียงาน)', icon: 'circleX', tone: 'danger', disabled: actionLoading, onSelect: handleOpenMarkLost },
+    can.cancel && { key: 'cancel', label: 'ยกเลิกงาน', icon: 'trash', tone: 'danger', disabled: actionLoading, onSelect: () => setConfirm({ kind: 'cancelTicket' }) },
   ].filter(Boolean);
 
   async function handleUploadAttachment(e) {
@@ -1907,12 +1914,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           <DealHeader
             summary={summary}
             stepIndex={repStepIndex(stageCatalog, summary.salesStage)}
-            nextStep={{ ...nextStep, title: cardTitle }}
-            facts={cardFacts}
-            // At a money stage the line under the title is the document chain's next step (nextStep.fromChain), the
-            // same sentence the quotation page's chain card prints; elsewhere it is the stage line, as before.
-            nextLine={!nextStep.fromChain && nextLine?.lineStage ? <NextStageLine line={nextLine} entryChannel={summary.entryChannel} /> : null}
-            bannerText={bannerText}
             primaryAction={cardAction}
             overflowItems={overflowItems}
             headerAction={activeTab === 'files' && canViewDocumentsTab && !(showOrderSwitcher && allScope) && !TERMINAL.includes(st) && canManageDocuments ? (
@@ -1938,13 +1939,10 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             winProbability={canViewDealTracking ? summary.effectiveWinProbability ?? null : null}
             awaitingBid={awaitingBid ? { projectName: summary.projectName, count: buyerParties(parties).length } : null}
             condensed={ticketChromeCondensed}
+            primaryInBar={activeTab !== 'overview'}
             onMenuOpenChange={onHeaderMenuOpenChange}
             onRefresh={refreshTicket}
-            stageLine={isPhone && stageCatalog?.stages?.length ? {
-              ...routePositionForChannel(stageCatalog, summary.salesStage, summary.entryChannel),
-              label: dealStageLabel(summary.salesStage, summary.entryChannel).label,
-            } : null}
-            onViewSteps={() => dealStagePanelRef.current?.openSteps()}
+            stageLine={stageProgress}
             orderCount={projectOrders.length}
             compact={isPhone && activeTab !== 'overview'}
           />
@@ -1969,16 +1967,14 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
 
       {/* DealStagePanel: no longer the "สถานะดีล (Pipeline)" panel (the S stepper and ขั้นต่อไป card above replace
           it) but still mounted on every tab — it owns the stage / hold / dormant / lost / resume modals the header,
-          the card and the quiet links open through its ref — and shows the slim "ถัดไป: …" strip with the full
+          the card and the ⋯ menu open through its ref — and shows the slim "ถัดไป: …" strip with the full
           route behind ดูขั้นตอนทั้งหมด. Generation buttons reuse the exact handlers/permissions of the action row. */}
-      {!isPhone || activeTab === 'overview' ? (
-        <DealWaiverCard ticketId={ticketId} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
-      ) : null}
-      {!isPhone || activeTab === 'overview' ? (
-        <DealStageCorrectionCard ticketId={ticketId} salesStage={summary.salesStage} ownerId={summary.createdById} catalog={stageCatalog} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
-      ) : null}
-      {/* Collapsed (phone, not ภาพรวม) it draws nothing, only its dialogs: `contents`, so it takes no gap. */}
-      <div className={isPhone && activeTab !== 'overview' ? 'contents' : 'min-w-0'}>
+      {/* Both cards stay mounted for the ⋯ menu's dialogs, and draw a request's state on ภาพรวม only. */}
+      <DealWaiverCard ref={depositWaiverRef} inline={activeTab === 'overview'} ticketId={ticketId} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
+      <DealStageCorrectionCard ref={stageCorrectionRef} inline={activeTab === 'overview'} ticketId={ticketId} salesStage={summary.salesStage} ownerId={summary.createdById} catalog={stageCatalog} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
+      {activeTab !== 'overview' && summary.salesStage === 'CLOSED_PAID' && !summary.invoiceOnFile ? <AwaitingInvoiceNotice /> : null}
+      {/* Off ภาพรวม it draws nothing, only its dialogs: `contents`, so it takes no gap. */}
+      <div className={activeTab !== 'overview' ? 'contents' : 'min-w-0'}>
       <DealStagePanel
         ref={dealStagePanelRef}
         summary={summary}
@@ -1988,7 +1984,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         events={ticket.events}
         quoteParties={workStateAction?.key === 'quote_next_party' ? workStateAction.parties : null}
         ctaStage={ctaStage}
-        collapsed={isPhone && activeTab !== 'overview'}
+        collapsed={activeTab !== 'overview'}
+        stepsToggle={false}
         // Its "ถัดไป" line is shown in the ขั้นต่อไป card (one "what's next" statement on the page).
         showNextLine={false}
         // primaryAction lives solely in the ขั้นต่อไป card ("one primary CTA"); not passed here too.
@@ -2127,17 +2124,21 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               showToast={showToast}
             />
           ) : null}
-          quietLinks={isPhone ? null : (
-            // พักงาน / ปิดงาน (เสียงาน) / ยกเลิกงาน — the old ⋯ "พักดีลไว้" and the red "จัดการดีล" danger zone's
-            // เสียงาน / ยกเลิก, behind the SAME gates (canHoldDeal, canLostDeal, can.cancel), opening the same dialogs.
-            <DealQuietLinks
-              canHold={canHoldDeal}
-              canLose={canLostDeal}
-              canCancel={can.cancel}
-              disabled={actionLoading}
-              onHold={handleOpenHold}
-              onLose={handleOpenMarkLost}
-              onCancel={() => setConfirm({ kind: 'cancelTicket' })}
+          status={(
+            <NextStepCard
+              isPhone={isPhone}
+              title={cardTitle}
+              hint={nextStep.hint}
+              step={nextStep.kind === 'step' || nextStep.kind === 'done' ? { ...stageProgress, finished: nextStep.kind === 'done' } : null}
+              actor={nextStep.kind === 'step' ? actorForGate(findStage(stageCatalog, summary.salesStage)?.gate) : null}
+              facts={cardFacts}
+              // At a money stage the line under the title is the document chain's next step (nextStep.fromChain), the
+              // same sentence the quotation page's chain card prints; elsewhere it is the stage line.
+              nextLine={!nextStep.fromChain && nextLine?.lineStage ? <NextStageLine line={nextLine} entryChannel={summary.entryChannel} /> : null}
+              bannerText={bannerText}
+              // Condensed, the sticky header bar carries the button, so the card does not repeat it.
+              primaryAction={ticketChromeCondensed ? null : cardAction}
+              onViewSteps={() => dealStagePanelRef.current?.toggleSteps()}
             />
           )}
         />

@@ -7,8 +7,7 @@ import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { dealLifecycleLabel } from '../../utils/format.js';
 import { baht, quarterLabel } from '../salesBoard/boardFormat.js';
-import { DealStepper } from './DealStepper.jsx';
-import { NextStepCard } from './NextStepCard.jsx';
+import { PhoneMainAction } from './NextStepCard.jsx';
 import { REP_STEPS } from './dealSteps.js';
 
 /**
@@ -25,12 +24,6 @@ import { REP_STEPS } from './dealSteps.js';
 export function DealHeader({
   summary,
   stepIndex = -1,
-  nextStep = null,
-  // Facts the card states under its title (a lost deal's reason / date, the stage a paused or lost deal was left at),
-  // and the "ถัดไป: …" line (DealStagePanel's NextStageLine), which replaces the stage table's hint when present.
-  facts = [],
-  nextLine = null,
-  bannerText = null,
   primaryAction = null,
   overflowItems = [],
   quickActions = null,
@@ -46,11 +39,12 @@ export function DealHeader({
   // deal's customer is then only a placeholder, so the line says the bill-to waits on the bid.
   awaitingBid = null,
   condensed = false,
+  // Desktop, tabs other than ภาพรวม: the status card is not on screen, so the main action sits beside ⋯.
+  primaryInBar = false,
   onMenuOpenChange,
   onRefresh,
   // Phone only (M05): "ขั้น N จาก M · name" as { position, total, label }, the ดูขั้นตอน handler and the order count.
   stageLine = null,
-  onViewSteps,
   orderCount = 1,
   // Phone, tabs other than ภาพรวม: the bar carries the project name and the body shrinks to the action bar button.
   compact = false,
@@ -100,30 +94,7 @@ export function DealHeader({
         {sub.length > 0 && !compact ? (
           <p data-testid="deal-header-sub" className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-text-muted [&>*+*]:before:mr-2 [&>*+*]:before:content-['·']">{sub}</p>
         ) : null}
-        {stageLine && !compact ? (
-          <>
-            <div className="flex items-center justify-between gap-3 text-phone-md">
-              <span className="text-text-muted">{`ขั้น ${stageLine.position} จาก ${stageLine.total} · ${stageLine.label}`}</span>
-              {onViewSteps ? <Button type="button" variant="text" className="min-h-11 flex-none font-bold" onClick={onViewSteps}>ดูขั้นตอน</Button> : null}
-            </div>
-            <div role="img" aria-label={`ขั้น ${stageLine.position} จาก ${stageLine.total}`} className="h-1.5 overflow-hidden rounded-full bg-surface-subtle">
-              <i className="block h-full bg-success" style={{ width: `${Math.round((stageLine.position / Math.max(stageLine.total, 1)) * 100)}%` }} />
-            </div>
-          </>
-        ) : null}
-        {compact ? (
-          // Only the button, which the card portals into the shell's action bar.
-          <NextStepCard actionOnly primaryAction={primaryAction} />
-        ) : (
-          <NextStepCard
-            title={nextStep?.title ?? null}
-            hint={nextStep?.hint ?? null}
-            facts={facts}
-            nextLine={nextLine}
-            bannerText={bannerText}
-            primaryAction={primaryAction}
-          />
-        )}
+        <PhoneMainAction primaryAction={primaryAction} step={stageLine} />
       </section>
     );
   }
@@ -166,7 +137,7 @@ export function DealHeader({
         </div>
         {/* min-w-0 + wrap: on a 320px phone the cluster (โทรแล้ว, นัดเข้าพบ, ⋯, รีเฟรช) wraps instead of widening the page. */}
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {condensed ? (
+          {condensed || primaryInBar ? (
             <div data-testid="ticket-action-bar" className="flex items-center gap-2">
               {primaryAction}
               {overflow}
@@ -200,20 +171,8 @@ export function DealHeader({
               {sub}
             </p>
           ) : null}
-          <DealStepper current={stepIndex} />
         </div>
       </div>
-
-      {!condensed ? (
-        <NextStepCard
-          title={nextStep?.title ?? null}
-          hint={nextStep?.hint ?? null}
-          facts={facts}
-          nextLine={nextLine}
-          bannerText={bannerText}
-          primaryAction={primaryAction}
-        />
-      ) : null}
     </section>
   );
 }

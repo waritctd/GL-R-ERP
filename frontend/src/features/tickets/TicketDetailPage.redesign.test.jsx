@@ -204,7 +204,7 @@ describe('the ขั้นต่อไป card', () => {
     const first = renderPage();
     await pageReady();
     await settle();
-    expect(within(screen.getByTestId('next-step-card')).queryByRole('button')).toBeNull();
+    expect(within(screen.getByTestId('next-step-card')).queryAllByRole('button').filter((b) => b.dataset.testid !== 'view-all-steps')).toHaveLength(0);
     first.unmount();
 
     setDeal({ lifecycle: 'CANCELLED', salesStage: 'QUOTE_OWNER', status: 'cancelled' }, []);
@@ -213,7 +213,7 @@ describe('the ขั้นต่อไป card', () => {
     await settle();
     const card = screen.getByTestId('next-step-card');
     expect(within(card).getByTestId('next-step-title').textContent).toBe('ยกเลิกงานแล้ว');
-    expect(within(card).queryByRole('button')).toBeNull();
+    expect(screen.queryByTestId('ticket-primary-action')).toBeNull();
   });
 });
 
@@ -251,7 +251,8 @@ describe('relocated actions keep their old permission condition', () => {
   it('พักงาน: shown with PLACE_ON_HOLD on an active deal, opens the พักงาน dialog', async () => {
     setDeal({}, ['PLACE_ON_HOLD']);
     await overviewReady(salesOwner);
-    fireEvent.click(await screen.findByRole('button', { name: 'พักงาน' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'การดำเนินการเพิ่มเติม' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'พักงาน' }));
     expect(await screen.findByRole('dialog', { name: 'พักงาน' })).toBeTruthy();
   });
 
@@ -270,7 +271,8 @@ describe('relocated actions keep their old permission condition', () => {
   it('ยกเลิกงาน: the owner with CANCEL, opens the existing cancel dialog', async () => {
     setDeal({}, ['CANCEL']);
     await overviewReady(salesOwner);
-    fireEvent.click(await screen.findByRole('button', { name: 'ยกเลิกงาน' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'การดำเนินการเพิ่มเติม' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'ยกเลิกงาน' }));
     expect(await screen.findByRole('dialog', { name: 'ยกเลิกงาน' })).toBeTruthy();
   });
 

@@ -1334,7 +1334,7 @@ describe('TicketDetailPage', () => {
       api.tickets.actions.mockResolvedValue(actionsFor(OWNER_OFF, extra));
       api.tickets.listActivities.mockResolvedValue({ items: [] });
       renderTicketDetailPage(ceoUser);
-      fireEvent.click(await screen.findByRole('button', { name: /ดูขั้นตอนทั้งหมด/ }));
+      fireEvent.click(await screen.findByRole('button', { name: 'ดูทุกขั้น' }));
       return screen.findByTestId('off-route-group');
     }
 
