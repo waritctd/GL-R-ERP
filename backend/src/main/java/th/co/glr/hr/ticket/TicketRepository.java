@@ -200,6 +200,10 @@ public class TicketRepository {
         return th.co.glr.hr.auth.EmployeeAuthRepository.canSeeShowroomOrders(jdbc, employeeId);
     }
 
+    public boolean holdsManageAllSalesDocuments(th.co.glr.hr.auth.UserPrincipal actor) {
+        return th.co.glr.hr.auth.EmployeeAuthRepository.canManageAllSalesDocuments(jdbc, actor);
+    }
+
     public boolean holdsReadAllSalesGrant(long employeeId) {
         return th.co.glr.hr.auth.EmployeeAuthRepository.canReadAllSales(jdbc, employeeId);
     }

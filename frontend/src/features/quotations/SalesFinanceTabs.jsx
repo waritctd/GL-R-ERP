@@ -206,7 +206,8 @@ function ReceivedList({ rows, loading, error }) {
 export function SalesFinance({ user, fin, onFin, toggle }) {
   const isMobile = useIsMobile();
   const [text, setText] = useState('');
-  const q = useDebounced(text.trim());
+  const debounced = useDebounced(text.trim());
+  const q = text.trim() === '' ? '' : debounced; // clearing the box (a tab change) must not wait out the debounce
   const sales = ['sales', 'sales_manager'].includes(user?.role);
   const slips = useSlips({});
   const slipRows = [...(slips.data ?? []).filter((s) => s.status === 'PENDING'), ...unresolvedReturns(slips.data ?? [])];
