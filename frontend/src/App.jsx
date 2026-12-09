@@ -79,6 +79,7 @@ const PricingRequestQueuePage = lazy(() => import('./features/pricingRequests/Pr
 const ImportDealPage = lazy(() => import('./features/importDeal/ImportDealPage.jsx').then(toDefault('ImportDealPage')));
 const ShipmentRoundPage = lazy(() => import('./features/fulfilment/ShipmentRoundPage.jsx').then(toDefault('ShipmentRoundPage')));
 const ShippingRoundPage = lazy(() => import('./features/fulfilment/ShippingRoundPage.jsx').then(toDefault('ShippingRoundPage')));
+const ImportTreasuryPage = lazy(() => import('./features/importTreasury/ImportTreasuryPage.jsx').then(toDefault('ImportTreasuryPage')));
 const ShippingPage = lazy(() => import('./features/fulfilment/ShippingPage.jsx').then(toDefault('ShippingPage')));
 const PricingRequestDetailPage = lazy(() => import('./features/pricingRequests/PricingRequestDetailPage.jsx').then(toDefault('PricingRequestDetailPage')));
 // Quotation v2 — direct deal quotation. Sibling feature to the PricingRequest chain above, not a
@@ -567,6 +568,8 @@ export function App() {
                   path="/fulfilment"
                   element={<ShippingPage user={user} showToast={showToast} />}
                 />
+                {/* การเงินนำเข้า (spec 0016): import edits, ceo and account read. Guarded by canViewImportTreasury in PATH_GUARDS. */}
+                <Route path="/import-treasury" element={<ImportTreasuryPage user={user} showToast={showToast} />} />
                 {/* The old งานคลัง address: the warehouse works from การขนส่ง now. */}
                 <Route path="/warehouse" element={<Navigate to="/fulfilment" replace />} />
                 {/* การขนส่ง for the sales team: ขาเข้า = their incoming goods (MyOrdersPage), ขาออก = the warehouse queue, read only. Guarded by canViewMyOrders. */}

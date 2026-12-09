@@ -187,6 +187,9 @@ export const queryKeys = {
   storedImportRequestDetail: (id) => ['importRequests', 'detail', id],
   // Import's queue (rounds + waiting IRs) and one round by id (GET /api/shipment-rounds[/{id}]).
   shipmentRounds: () => ['shipmentRounds', 'list'],
+  // GET /api/import-treasury/factories and a factory's files (spec 0016).
+  importTreasuryFactories: () => ['importTreasury', 'factories'],
+  importTreasuryFactoryFiles: (factoryId) => ['importTreasury', 'factoryFiles', Number(factoryId)],
   shipmentRound: (id) => ['shipmentRounds', 'detail', Number(id)],
   // The import-only per-deal view (GET /api/import/deals/{id}). Number() for the same route-param string vs
   // numeric-field reason as ticketDetail above.

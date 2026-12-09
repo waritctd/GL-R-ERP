@@ -455,6 +455,8 @@ describe('controller surface / hrApi.js contract', () => {
 const UNREACHABLE_FROM_UI = new Set([
   // Admin test send of one weekly digest: called from the console or an API client, no screen.
   'POST /api/admin/weekly-digest/test',
+  // การเงินนำเข้า dashboard cards (spec 0016): the endpoint ships empty in T1; the cards on / call it from T2 on, and this entry goes then.
+  'GET /api/import-treasury/summary',
   // The IR-level step advance and its undo moved to the shipment round (POST /api/shipment-rounds/{id}/advance): /fulfilment
   // advances rounds now. The routes stay: an IR that rides alone on one round is still advanced through them (and API
   // clients and e2e use them); retire them when the round endpoints are the only path.
