@@ -38,7 +38,7 @@ function FileLine({ file }) {
 }
 
 /** One factory: every file newest first, each downloadable; import adds and removes. */
-function FactoryFilesModal({ factory, canWrite, onClose, showToast }) {
+function FactoryFilesModal({ factory, canWrite, onClose, showToast }) { // factory: { id, name }
   const queryClient = useQueryClient();
   const input = useRef(null);
   const [kind, setKind] = useState('PRICE_LIST');
@@ -135,11 +135,12 @@ function FactoryFilesModal({ factory, canWrite, onClose, showToast }) {
 }
 
 function FactoryFilesTab({ canWrite, showToast }) {
-  const [open, setOpen] = useState(null);
+  const [openId, setOpenId] = useState(null);
   const factories = useQuery({ queryKey: queryKeys.importTreasuryFactories(), queryFn: () => api.importTreasury.factories() });
   if (factories.isLoading) return <p className="m-0 text-sm text-text-muted">กำลังโหลด…</p>;
   if (factories.isError) return <StatePanel state="error" title="โหลดรายชื่อโรงงานไม่สำเร็จ" />;
   const items = factories.data?.items ?? [];
+  const open = items.find((f) => f.id === openId);
   if (items.length === 0) return <StatePanel state="empty" title="ยังไม่มีโรงงานในระบบ" />;
   return (
     <Panel flush>
@@ -149,13 +150,13 @@ function FactoryFilesTab({ canWrite, showToast }) {
             <b>{f.name}</b>
             <span className="flex flex-col"><small className="font-bold text-text-secondary">{kindLabel('PRICE_LIST')}</small><FileLine file={f.priceList} /></span>
             <span className="flex flex-col"><small className="font-bold text-text-secondary">{kindLabel('CONDITIONS')}</small><FileLine file={f.conditions} /></span>
-            <Button type="button" size="sm" variant="secondary" className="mobile:min-h-11" onClick={() => setOpen(f)} data-testid={`factory-open-${f.id}`}>
+            <Button type="button" size="sm" variant="secondary" className="mobile:min-h-11" onClick={() => setOpenId(f.id)} data-testid={`factory-open-${f.id}`}>
               {canWrite ? 'เปิด / อัปโหลด' : 'เปิด'}
             </Button>
           </div>
         ))}
       </div>
-      {open ? <FactoryFilesModal factory={open} canWrite={canWrite} showToast={showToast} onClose={() => setOpen(null)} /> : null}
+      {open ? <FactoryFilesModal factory={open} canWrite={canWrite} showToast={showToast} onClose={() => setOpenId(null)} /> : null}
     </Panel>
   );
 }

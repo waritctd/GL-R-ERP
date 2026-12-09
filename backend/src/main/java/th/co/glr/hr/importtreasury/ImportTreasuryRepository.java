@@ -42,9 +42,10 @@ public class ImportTreasuryRepository {
             "SELECT EXISTS (SELECT 1 FROM price_catalog.factories WHERE factory_id = :id)", Map.of("id", id), Boolean.class));
     }
 
-    /** Every live file, newest first; the service keeps the first of each factory and kind. */
-    public List<FactoryFileDto> allFiles() {
-        return jdbc.query(FILE_SELECT + " ORDER BY ff.uploaded_at DESC, ff.factory_file_id DESC", (rs, i) -> map(rs));
+    /** The newest live file of each factory and kind. */
+    public List<FactoryFileDto> newestFiles() {
+        return jdbc.query(FILE_SELECT.replace("SELECT ff.", "SELECT DISTINCT ON (ff.factory_id, ff.kind) ff.")
+            + " ORDER BY ff.factory_id, ff.kind, ff.uploaded_at DESC, ff.factory_file_id DESC", (rs, i) -> map(rs));
     }
 
     public List<FactoryFileDto> filesOf(long factoryId) {

@@ -72,7 +72,7 @@ public class ImportTreasuryController {
         byte[] bytes = service.content(f);
         String mime = f.mimeType() != null ? f.mimeType() : MediaType.APPLICATION_OCTET_STREAM_VALUE;
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(mime))
-            .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(f.fileName()).build().toString())
+            .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(f.fileName(), java.nio.charset.StandardCharsets.UTF_8).build().toString())
             .body(new ByteArrayResource(bytes));
     }
 }
