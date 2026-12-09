@@ -341,7 +341,7 @@ describe('รอบขนส่ง page', () => {
   it('#121: the round is named by its IR numbers, the typed name stays as a small second line; no IR keeps the typed name', async () => {
     renderAt('/fulfilment/rounds/7');
     expect(await screen.findByText('TEST VESSEL')).toBeTruthy();
-    expect(screen.getByTestId("round-typed-name").textContent).toContain("รอบ ทดสอบ");
+    expect(screen.getByTestId('round-typed-name').textContent).toContain('รอบ ทดสอบ');
     const r = round();
     expect(roundName(r)).toBe('IR-TEST-001 / IR-TEST-002');
     expect(roundTypedName(r)).toBe('รอบ ทดสอบ');
