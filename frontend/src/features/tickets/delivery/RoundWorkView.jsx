@@ -23,7 +23,7 @@ export function RoundWorkView({ user, ticketId, onBack, showToast }) {
   // Feedback #119: the round's tax invoice name leads (the open round's, else the newest), then the project, then the code.
   const lead = open.find((r) => r.customerName) ?? data?.rounds?.find((r) => r.customerName);
   const name = lead?.customerName || (order ? order.projectName || order.customerName || order.displayCode : 'รอบส่งของ');
-  const subLine = order ? [lead?.invoice?.number ? `${order.displayCode} (${lead.invoice.number})` : order.displayCode, lead ? `รอบส่งที่ ${lead.roundNo}` : null,
+  const subLine = order ? [lead?.invoice?.number, order.displayCode, lead ? `รอบส่งที่ ${lead.roundNo}` : null,
     order.projectName ? `โครงการ ${order.projectName}` : 'ไม่มีชื่อโครงการ', order.ownerName ? `ฝ่ายขาย ${order.ownerName}` : null].filter(Boolean).join(' · ') : null;
   const panel = <DeliveryRoundsPanel ticketId={ticketId} showToast={showToast} warehouseUserId={user.role === 'warehouse' ? user.id : null} dealless={user.role !== 'warehouse'} hostShowsSummary={user.role !== 'warehouse'} pinInvoiceActions={phone} />;
   const summary = issuing && order ? (

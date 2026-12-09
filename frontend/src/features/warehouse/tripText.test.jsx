@@ -37,7 +37,7 @@ describe('RoundText (feedback #119)', () => {
   it('leads with the tax invoice name, then the project, then where and whom', () => {
     render(<RoundText round={round({ invoiceNumber: 'IV2601234' })} />);
     expect(headline()).toEqual(['บริษัท ตัวอย่างค้าปลีก จำกัด']);
-    expect(screen.getByText(/PR-2026-0013-1 \(IV2601234\) · รอบส่งที่ 2/)).toBeTruthy(); // feedback #120
+    expect(screen.getByText(/^IV2601234 · PR-2026-0013-1 · รอบส่งที่ 2/)).toBeTruthy(); // feedback #120
     expect(screen.getByText('โครงการ Mega Bangna Retail')).toBeTruthy();
     expect(screen.getByTestId('round-where').textContent).toBe('39 ถ.บางนา–ตราด บางพลี สมุทรปราการ · คุณวิชัย ตัวอย่าง');
   });
