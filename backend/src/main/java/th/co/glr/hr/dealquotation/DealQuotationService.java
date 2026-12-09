@@ -2320,14 +2320,14 @@ public class DealQuotationService {
             .withChronology(java.time.chrono.ThaiBuddhistChronology.INSTANCE).withZone(BANGKOK);
 
     /**
-     * Read-only twin of {@link #undoOrderConfirmation}'s state checks, for {@code DocumentChainDto.Order#undoable}:
-     * {@link #undoRefusal} finds nothing in the way of the deal {@code summary} describes. The caller calls it only for a
+     * Read-only twin of {@link #undoOrderConfirmation}'s state checks, for {@code DocumentChainDto.Order#undoable}
+     * and {@code #undoRefusal}: the refusal {@link #undoRefusal} finds in the way of, or null when nothing is in the way of the deal {@code summary} describes. The caller calls it only for a
      * deal whose confirmation event exists (the chain's {@code promoted} flag): that event is written only by
      * {@link #confirmOrderFromDirectQuotation} and names the direct quotation, so no origin lookup is repeated here. No
      * lock, no authz (the identity half is {@link #hasEditAccess}).
      */
-    public boolean isOrderConfirmationUndoable(TicketSummaryDto summary) {
-        return undoRefusal(summary, false) == null;
+    public String orderConfirmationUndoRefusal(TicketSummaryDto summary) {
+        return undoRefusal(summary, false);
     }
 
     /**
@@ -2340,7 +2340,7 @@ public class DealQuotationService {
      */
     private String undoRefusal(TicketSummaryDto s, boolean ignoreBidOrSplit) {
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
-            return "งานไม่ได้อยู่ในสถานะ ACTIVE (" + s.lifecycle() + ") จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+            return "งานถูกยกเลิกหรือปิดแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
         }
         // An issued document also moves the payment status: the bid undo names the document, not the status codes.
         String issued = ignoreBidOrSplit ? documentRefusal(tickets.undoConfirmationFacts(s.id())) : null;
@@ -2348,8 +2348,7 @@ public class DealQuotationService {
             return issued;
         }
         if (!TicketStatus.QUOTATION_ISSUED.equals(s.status()) || !"CUSTOMER_CONFIRMED".equals(s.paymentStatus())) {
-            return "งานเดินหน้าเกินขั้นยืนยันคำสั่งซื้อแล้ว (สถานะ " + s.status() + ", การชำระเงิน "
-                + s.paymentStatus() + ") จึงยกเลิกการยืนยันไม่ได้";
+            return "งานเดินหน้าเกินขั้นยืนยันคำสั่งซื้อแล้ว จึงยกเลิกการยืนยันไม่ได้";
         }
         TicketRepository.UndoFacts f = tickets.undoConfirmationFacts(s.id());
         boolean prePortal = tickets.isPrePortal(s.id());
@@ -2374,10 +2373,10 @@ public class DealQuotationService {
             && (s.fulfillmentStatus() == null || FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()))
             && tickets.latestDepositWaiver(s.id()).filter(w -> "APPROVED".equals(w.status())).isPresent();
         if (!prePortal && !DealStage.ORDER_RECEIVED.equals(s.salesStage()) && !autoRoutedFromStock && !movedByWaiver) {
-            return "งานเดินหน้าไปขั้น " + s.salesStage() + " แล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+            return "งานเดินหน้าไปขั้นถัดไปแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
         }
         if (s.fulfillmentStatus() != null && !FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus())) {
-            return "งานเริ่มขั้นตอนจัดหาสินค้าแล้ว (" + s.fulfillmentStatus() + ") จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+            return "งานเริ่มขั้นตอนจัดหาสินค้าแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
         }
         return null;
     }
