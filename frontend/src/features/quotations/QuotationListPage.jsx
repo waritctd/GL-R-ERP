@@ -1010,6 +1010,10 @@ export function QuotationListPage({ user, showToast }) {
       ขอออกใบกำกับ / ส่งของ
     </Button>
   ) : null;
+  // Slips left the top menu for Sales Support and the manager (RV7), so เอกสารขาย links to them on every width.
+  const slipsLink = isSalesSupport(user) || user?.role === 'sales_manager' ? (
+    <Link to="/payment-slips" className={cn(buttonVariants({ variant: 'secondary', size: isMobile ? undefined : 'sm' }))}>แนบสลิป</Link>
+  ) : null;
 
   return (
     <PageStack>
@@ -1025,7 +1029,7 @@ export function QuotationListPage({ user, showToast }) {
               </Link>
             ) : undefined}
           />
-          {requestInvoice ? <PhoneActionBar>{requestInvoice}</PhoneActionBar> : null}
+          {requestInvoice || slipsLink ? <PhoneActionBar>{requestInvoice}{slipsLink}</PhoneActionBar> : null}
         </>
       ) : (
       <PageHeader
@@ -1042,10 +1046,7 @@ export function QuotationListPage({ user, showToast }) {
         actions={(
           <>
             {requestInvoice}
-            {isSalesSupport(user) || user?.role === 'sales_manager' ? (
-              // Slips left the top menu for Sales Support and the manager (RV7): they are reached from here until S8 builds the การเงิน level.
-              <Link to="/payment-slips" className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }))}>แนบสลิป</Link>
-            ) : null}
+            {slipsLink}
             {canCreate ? (
               // The entry point into /quotations/new with no ?ticket=: the same role-only gate the
               // editor page checks before rendering DealCustomerCard for that URL, so this link and
