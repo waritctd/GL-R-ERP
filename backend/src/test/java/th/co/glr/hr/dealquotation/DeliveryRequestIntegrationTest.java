@@ -902,7 +902,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.setPickup(rid, false, warehouse), HttpStatus.FORBIDDEN);
         assertThat(rounds.setPickup(rid, false, manager).customerPickup()).isFalse();
         assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(rid);
-        assertThat(rounds.setPickup(rid, true, manager).customerPickup()).isTrue();
+        var pickedUp = rounds.setPickup(rid, true, manager);
+        assertThat(pickedUp.customerPickup()).isTrue();
+        assertThat(pickedUp.canCancelShip()).as("the planner keeps the cancel right in every round response").isTrue();
 
         refusal(() -> rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "  ", null, null), manager), HttpStatus.BAD_REQUEST);
         refusal(() -> ticketService.completeDelivery(ticket, new th.co.glr.hr.ticket.CompleteDeliveryRequest(null, null), salesActor),

@@ -1877,7 +1877,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   );
 
   const incomingGoods = (
-    <IncomingGoodsPanel ticketId={ticketId} canMessage={role === 'ceo' || (role === 'sales' && isSalesOwner(ticket?.summary, user))} showToast={showToast} />
+    <IncomingGoodsPanel ticketId={ticketId} canMessage={role === 'ceo' || (role === 'sales' && isSalesOwner(ticket?.summary, user))} showToast={showToast} collapsed />
   );
 
   return (
@@ -2254,13 +2254,12 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             // trackers (read-only here, ดูอย่างเดียว) and the delivery table. id (DOM): the primary button's
             // fulfilment jump target.
             <div id="deal-fulfilment-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none mobile:flex mobile:flex-col">
-              {/* On a phone the incoming goods sit inside the rounds panel (M10), so it gets them as a slot. */}
-              {sections.delivery && canViewDealTracking && !isPhone ? <div className="mb-4">{incomingGoods}</div> : null}
+              {/* RV2: the closed นำเข้า row sits inside the rounds panel, between its rounds and the goods table. */}
               {sections.delivery && canViewDealTracking ? <div className="mb-4 mobile:order-1"><DeliveryRoundsPanel
                 ticketId={ticketId}
                 user={user}
                 canAddProof={(isSales && isOwner) || role === 'ceo'} // DeliveryRequestService#requireWrite
-                phoneIncoming={isPhone ? incomingGoods : null}
+                phoneIncoming={incomingGoods}
                 multiOrder={showOrderSwitcher}
                 pinInvoiceToShell={issuerPinned}
                 canBillRound={isSalesOwner(summary, user)}
@@ -2275,7 +2274,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 onCreateIr={() => { flushSync(() => setShipDetailsOpen(true)); return fulfilmentPanelRef.current?.createIrDrafts(); }}
               /></div> : null}
               {sections.delivery ? (
-                <div className="mobile:order-3"><PhoneFold title="การนำเข้าและการส่งมอบ (รายละเอียด)" open={shipDetailsOpen} onToggle={setShipDetailsOpen} testId="ship-details-fold"><DealFulfilmentPanel
+                <div className="mobile:order-3"><PhoneFold always title="การนำเข้าและการส่งมอบ (รายละเอียด)" open={shipDetailsOpen} onToggle={setShipDetailsOpen} testId="ship-details-fold"><DealFulfilmentPanel
                   ref={fulfilmentPanelRef}
                   ticketId={ticketId}
                   prePortal={deliveryRoundsQuery.data?.order?.prePortal === true}
