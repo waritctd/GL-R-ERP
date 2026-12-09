@@ -54,11 +54,11 @@ function ErrorLine({ error }) {
 }
 
 /** The file, amount and transfer date. `amountDue` only prefills; the sender types what the slip says. */
-export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสลิป', onSent }) {
+export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสลิป', defaultNote = '', onSent }) {
   const [file, setFile] = useState(null);
   const [typed, setTyped] = useState(null);
   const [date, setDate] = useState(() => bangkokTodayIso());
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(defaultNote);
   const [error, setError] = useState('');
   const invalidate = useInvalidateSlips();
   const sending = useRef(false);
@@ -92,7 +92,7 @@ export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสล
         <ThaiDateInput id={`slip-date-${ticketId}`} value={date} max={bangkokTodayIso()} onChange={(e) => setDate(e.target.value)} />
       </FormField>
       <FormField label="หมายเหตุ (ไม่บังคับ)" htmlFor={`slip-note-${ticketId}`}>
-        <input id={`slip-note-${ticketId}`} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+        <input id={`slip-note-${ticketId}`} value={note} maxLength={500} readOnly={Boolean(defaultNote)} onChange={(e) => setNote(e.target.value)} />
       </FormField>
       <ErrorLine error={error} />
       <Button type="button" className="min-h-11" loading={send.isPending} onClick={submit}>{submitLabel}</Button>
@@ -100,10 +100,10 @@ export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสล
   );
 }
 
-function SlipModal({ title, ticketId, amountDue, submitLabel, onClose }) {
+export function SlipModal({ title, ticketId, amountDue, submitLabel, defaultNote, onClose }) {
   return (
     <Modal title={title} onClose={onClose}>
-      <SlipFields ticketId={ticketId} amountDue={amountDue} submitLabel={submitLabel} onSent={onClose} />
+      <SlipFields ticketId={ticketId} amountDue={amountDue} submitLabel={submitLabel} defaultNote={defaultNote} onSent={onClose} />
     </Modal>
   );
 }
@@ -196,6 +196,75 @@ export function SlipRow({ slip, user, receipts, showDeal = false }) {
       {modal === 'return' ? <ReturnModal slip={slip} onClose={() => setModal(null)} /> : null}
       {modal === 'link' ? <LinkModal slip={slip} receipts={receipts} onClose={() => setModal(null)} /> : null}
     </li>
+  );
+}
+
+/** U4 (spec 0015): what the viewer may do with one slip, on its row of the job page's เงิน card. `slip` may be null (nothing sent
+ * yet) or the newest slip of that row. Same gates as SlipRow: the server still decides. `receipts`: account's link choices. */
+export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, receipts = [], variant = null }) {
+  const [modal, setModal] = useState(null);
+  const [error, setError] = useState('');
+  const invalidate = useInvalidateSlips();
+  const withdraw = useMutation({
+    mutationFn: () => api.paymentSlips.withdraw(slip.id),
+    onSuccess: invalidate,
+    onError: (e) => setError(e.message || 'ถอนสลิปไม่สำเร็จ'),
+  });
+  const role = user?.role;
+  const sender = ['sales', 'sales_manager', 'account'].includes(role);
+  const pending = slip?.status === 'PENDING';
+  const returned = slip?.status === 'RETURNED';
+  const own = slip && slip.submittedById === (user?.employeeId ?? user?.id);
+  const attachLabel = returned ? 'แนบสลิปใหม่' : 'แนบสลิป';
+  const linkable = receipts.filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind));
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 mobile:justify-end">
+      {slip ? <a className={LINK} href={api.paymentSlips.fileUrl(slip.id, true)} target="_blank" rel="noreferrer">ดูสลิป</a> : null}
+      {pending && own ? <Button type="button" variant="text" className="mobile:min-h-11" loading={withdraw.isPending} onClick={() => withdraw.mutate()}>ถอน</Button> : null}
+      {pending && role === 'account' ? (
+        <>
+          <Button type="button" variant="secondary" className="mobile:min-h-11" onClick={() => setModal('return')}>ส่งสลิปกลับ</Button>
+          {linkable.length ? <Button type="button" variant="text" className="mobile:min-h-11" onClick={() => setModal('link')}>ผูกกับเงินที่บันทึกแล้ว</Button> : null}
+        </>
+      ) : null}
+      {pending && ['account', 'ceo'].includes(role) ? (
+        <Link to={`/finance/deals/${ticketId}`} className="inline-flex items-center rounded-md bg-info px-4 py-2 mobile:min-h-11 text-sm font-bold text-surface no-underline">ยืนยันรับเงิน</Link>
+      ) : null}
+      {sender && (!slip || returned) ? (
+        <Button type="button" variant={variant ?? (role === 'account' ? 'secondary' : 'primary')} className="mobile:min-h-11" onClick={() => setModal('attach')}>{attachLabel}</Button>
+      ) : null}
+      <ErrorLine error={error} />
+      {modal === 'attach' ? <SlipModal title={attachLabel} ticketId={Number(ticketId)} amountDue={amountDue} defaultNote={defaultNote} onClose={() => setModal(null)} /> : null}
+      {modal === 'return' ? <ReturnModal slip={slip} onClose={() => setModal(null)} /> : null}
+      {modal === 'link' ? <LinkModal slip={slip} receipts={linkable} onClose={() => setModal(null)} /> : null}
+    </div>
+  );
+}
+
+/** The board's ใครทำอะไรกับสลิป table. Mirrors PaymentSlipService (ceo reads and confirms on the finance page; only account sends back). */
+export function SlipWhoTable() {
+  const rows = [
+    ['แนบสลิป', 'ครั้งแรก', 'เซลล์ · Sales Support'],
+    ['สลิปรอยืนยัน', 'รอฝ่ายบัญชี', 'ดูอย่างเดียว'],
+    ['ยืนยันรับเงิน', null, 'ฝ่ายบัญชี · CEO'],
+    ['ส่งสลิปกลับ', 'ต้องใส่เหตุผล', 'ฝ่ายบัญชี'],
+    ['แนบสลิปใหม่', 'หลังถูกส่งกลับ', 'เซลล์ · Sales Support'],
+  ];
+  return (
+    <section data-testid="slip-who-table" className="min-w-0 overflow-hidden rounded-md border border-border bg-surface mobile:hidden">
+      <h3 className="m-0 border-b border-border px-4 py-3 text-md font-extrabold">ใครทำอะไรกับสลิป</h3>
+      <table className="w-full border-collapse text-sm">
+        <thead><tr className="bg-surface-muted text-left text-xs text-text-muted"><th className="px-4 py-2 font-medium">คำ</th><th className="px-4 py-2 font-medium">ใคร</th></tr></thead>
+        <tbody>
+          {rows.map(([word, sub, who]) => (
+            <tr key={word} className="border-t border-border">
+              <td className="px-4 py-2.5"><b className="block">{word}</b>{sub ? <small className="text-xs text-text-muted">{sub}</small> : null}</td>
+              <td className="px-4 py-2.5">{who}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
 

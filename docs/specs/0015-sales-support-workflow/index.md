@@ -66,6 +66,7 @@ Build in this order. Each slice is one branch from `origin/develop`.
 | U1b | Job page header and overview body match board RV1 (customer-name title, amount and owner subtitle, orders table, documents, latest movement, contacts with tap-to-call). Adds contact phone and position to the parties read | no | small (`DealPartyDto`) | minor, after U1 |
 | U2 | Warehouse: merge งานคลัง into การขนส่ง | no | no | minor, before S2 |
 | U3 | Slip wording, เอกสารขาย control rows, Sales Support menu | no | no | patch |
+| U4 | Job page เงิน tab matches board RV3: one เงิน card with a row per money step (มัดจำ, each delivery round, remaining invoice, other receipts, stray slips), the slip's buttons on its row, and the ใครทำอะไรกับสลิป table beside it. Added 9 Dec 2026 | no | no | patch |
 | S10 | Drop the old flag columns | yes | yes | patch, one release after S6 is live |
 
 Implementation skills: develop, check, test.
@@ -192,6 +193,7 @@ Approved by the owner on 2026-12-09, all ten. The audit with before screenshots 
 | 9 | On a phone the job page keeps one fixed main action at the bottom. The copy of it inside the page is removed. | U1 |
 | 10 | The delivery status of S2 is one chip on the round and one sheet to change it. S4 is the delivery round's own page at `/shipping/rounds/:rid`. Import's inbound round page is not changed. | S2, S4 |
 | 11 | The job page header shows the customer name, then job number · amount · โอกาส · เจ้าของงาน, with โทรแล้ว, นัดเข้าพบ and ⋯ (ส่งตัวอย่าง sits in ⋯). Under the status card the overview shows ออเดอร์ในโครงการนี้ (ค้างรับ is the backend's payable minus received, floored at zero), เอกสารของงาน, ความเคลื่อนไหวล่าสุด and ผู้ติดต่อ; history, ข้อมูลงาน and the contractors list move into a รายละเอียดงาน section below. | U1b |
+| 12 | The เงิน tab is one card (board RV3): the three figures, then a row per step with its state tag and its buttons on the right (แนบสลิป, แนบสลิปใหม่, ดูสลิป, ถอน, ยืนยันรับเงิน for account and CEO, ส่งสลิปกลับ for account). A round's slip is found by the invoice note the attach dialog prefills, a deposit's by its receipt. Notice AI lines, the AI-awaiting chip and the Express tick stay on the row they belong to. The slip card, KPI tiles and separate รับแล้ว / เอกสาร cards are gone; payment events sit in a collapsed ประวัติการชำระ. Account still works the money on the finance deal page. | U4 |
 
 U5. Slip words, used everywhere:
 
