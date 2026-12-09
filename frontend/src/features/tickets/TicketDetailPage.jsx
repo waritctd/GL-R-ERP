@@ -1871,8 +1871,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // flag the page already uses for it. A row with no data is left out.
   const overviewDocumentRows = [];
   if (sections.dealQuotation || sections.quotation) {
+    // A live quotation over a draft one, then the newest.
     const dq = (dealQuotationsQuery.data ?? []).filter((q) => !['SUPERSEDED', 'CANCELLED'].includes(q.docStatus))
-      .sort((a, b) => new Date(b.approvedAt ?? b.issuedAt ?? b.createdAt ?? 0) - new Date(a.approvedAt ?? a.issuedAt ?? a.createdAt ?? 0))[0];
+      .sort((a, b) => (a.docStatus === 'DRAFT') - (b.docStatus === 'DRAFT') || b.id - a.id)[0];
     if (sections.dealQuotation && dq) {
       const st = dealQuotationStatusLabel(dq.docStatus);
       const when = dq.approvedAt;
@@ -1893,7 +1894,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   if (sections.depositNotice && depositNotice) {
     const issued = depositNotice.status === 'ISSUED';
     // รับเงินแล้ว: the deposit receipt (recorded only once the account has confirmed the money), earliest first.
-    const depositReceipt = [...paymentReceipts].filter((r) => r.kind === 'DEPOSIT')
+    const depositReceipt = !sections.payment ? null : [...paymentReceipts].filter((r) => r.kind === 'DEPOSIT')
       .sort((a, b) => new Date(a.receivedAt ?? 0) - new Date(b.receivedAt ?? 0))[0];
     overviewDocumentRows.push({
       key: 'deposit', title: depositNotice.docNumber ? `ใบแจ้งมัดจำ ${depositNotice.docNumber}` : 'ใบแจ้งมัดจำ (ฉบับร่าง)',
@@ -1901,7 +1902,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       to: `/tickets/${ticketId}/deposit`,
       sub: depositReceipt
         ? `${formatMoney(depositReceipt.amount)} · รับเงินแล้ว ${formatThaiDate(depositReceipt.receivedAt)}`
-        : [depositNotice.totalPayable != null ? formatMoney(depositNotice.totalPayable) : null,
+        : [sections.payment && depositNotice.totalPayable != null ? formatMoney(depositNotice.totalPayable) : null,
           issued && (depositNotice.issueDate ?? depositNotice.docDate) ? `ออกเมื่อ ${formatThaiDate(depositNotice.issueDate ?? depositNotice.docDate)}` : null].filter(Boolean).join(' · '),
     });
   }
@@ -2139,8 +2140,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             <RecentActivityCard
               events={recentEvents}
               onShowAll={() => {
-                setTimelineOpen(true);
-                document.getElementById('deal-timeline-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                flushSync(() => setTimelineOpen(true));
+                scrollToSection('deal-timeline-panel');
               }}
             />
           )}

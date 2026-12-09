@@ -88,13 +88,12 @@ export function RecentActivityCard({ events, onShowAll, limit = 4 }) {
 
 /** Party contacts (contactName set). A phone is a tel: link, so a tap calls. */
 export function DealContactsCard({ parties = [], isPhone }) {
-  const fromParties = parties.filter((p) => p.contactName).map((p) => ({
+  const contacts = parties.filter((p) => p.contactName).map((p) => ({
     key: `party-${p.id}`,
     name: p.contactName,
     role: p.contactPosition || PARTY_ROLE_LABEL[p.role] || '',
     phone: p.contactPhone || null,
   }));
-  const contacts = fromParties;
   if (!contacts.length) return null;
   return (
     <CardShell title="ผู้ติดต่อ" testId="deal-contacts-card">
@@ -107,7 +106,7 @@ export function DealContactsCard({ parties = [], isPhone }) {
               {isPhone && c.phone ? <small className="text-xs text-text-muted tabular-nums">{c.phone}</small> : null}
             </span>
             {c.phone ? (
-              <a href={`tel:${c.phone.replace(/[^\d+]/g, '')}`} className="inline-flex min-h-11 items-center px-1 text-sm font-bold text-link no-underline tabular-nums">
+              <a href={`tel:${c.phone.split(/[/,;]|ต่อ/)[0].replace(/[^\d+]/g, '')}`} className="inline-flex min-h-11 items-center px-1 text-sm font-bold text-link no-underline tabular-nums">
                 {isPhone ? 'โทร' : c.phone}
               </a>
             ) : null}
