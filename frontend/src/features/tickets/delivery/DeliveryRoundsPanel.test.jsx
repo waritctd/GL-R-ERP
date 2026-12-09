@@ -670,7 +670,8 @@ describe('DeliveryRoundsPanel', () => {
     expect(await screen.findByTestId('record-delivery-sheet')).toBeTruthy();
     expect(screen.queryByTestId('record-delivery-button')).toBeNull();
     // RV2: one row per round (oldest first); the delivered round has no record button, the others open under their rows.
-    expect(screen.getByTestId('round-row-1')).toBeTruthy();
+    expect(screen.getByTestId('round-row-1').textContent).toContain('รอบที่ 1');
+    expect(screen.queryByTestId('round-body-4')).toBeNull(); // a delivered round stays closed
     fireEvent.click(screen.getByTestId('round-toggle-2'));
     fireEvent.click(screen.getByTestId('round-toggle-3'));
     expect(screen.queryByTestId('record-delivery-secondary-2')).toBeNull();

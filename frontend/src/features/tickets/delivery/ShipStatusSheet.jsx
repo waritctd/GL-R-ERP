@@ -76,7 +76,7 @@ export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate =
         <Button type="button" variant="secondary" size="sm" className="min-h-11 md:min-h-8" data-testid="ship-status-edit" onClick={() => setOpen(true)}>เปลี่ยนสถานะ</Button>
       ) : null}
       {toggle ? (
-        <Button type="button" variant={isPhone ? 'text' : 'icon'} size="sm" className="min-h-11 md:min-h-8" aria-expanded={toggle.open} aria-controls={toggle.id}
+        <Button type="button" variant={isPhone ? 'text' : 'icon'} size="sm" className="mobile:min-h-11 min-h-11 md:min-h-8" aria-expanded={toggle.open} aria-controls={toggle.id}
           aria-label={toggle.open ? 'ซ่อนรายละเอียดรอบนี้' : 'ดูรายละเอียดรอบนี้'} data-testid={`round-toggle-${round.roundNo}`} onClick={toggle.onToggle}>
           {isPhone ? (toggle.open ? 'ซ่อน' : 'รายละเอียด') : null}
           <Icon name={toggle.open ? 'chevronUp' : 'chevronDown'} size={16} />
