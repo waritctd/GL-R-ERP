@@ -21,6 +21,8 @@ import th.co.glr.hr.deposit.DepositNoticeRepository;
 public class DeliveryRequestRepository {
     private static final String NAME = "NULLIF(TRIM(CONCAT_WS(' ', %s.first_name_th, %s.last_name_th)), '')";
 
+    private static final String DISPLAY_CODE_SQL = "CASE WHEN t.child_kind = 'ADD_ON' THEN t.code ELSE t.code || '-1' END";
+
     private final NamedParameterJdbcTemplate jdbc;
 
     public DeliveryRequestRepository(NamedParameterJdbcTemplate jdbc) {
@@ -84,6 +86,58 @@ public class DeliveryRequestRepository {
     public List<Row> issued() {
         return jdbc.query(ROW_SELECT + " WHERE r.status = 'INVOICED' ORDER BY r.invoiced_at DESC, r.delivery_request_id DESC LIMIT 100",
             Map.of(), (rs, n) -> map(rs));
+    }
+
+    // TODO(S2): the three S2-dependent columns of the shipping report live here and in ReportItem's mapper only. Once
+    // ship_status, ship_remark and sales.delivery_request_event exist, swap each for r.ship_status, r.ship_remark, the
+    // DOC_CORRECTION count and the CANCEL flag. Until then the status is what a round already says.
+    private static final String REPORT_STATUS = """
+        CASE WHEN r.customer_pickup THEN 'PICKUP_WAREHOUSE'
+             WHEN tr.delivery_date IS NOT NULL THEN 'BY_ROUND' END""";
+    private static final String REPORT_REMARK = "CAST(NULL AS text)";
+    private static final String REPORT_CORRECTIONS = "0";
+    private static final String REPORT_CANCELLED = "FALSE";
+
+    /** The shipping report: non-DRAFT rounds, ship date ascending with empty last. {@code ownerId} non-null limits the rows
+     * to deals that person owns or keyed. {@code status} UNSET matches a round with no stated status. */
+    public DeliveryRequestDtos.ReportResponse report(java.time.LocalDate from, java.time.LocalDate to, String status, String q,
+                                                     Long ownerId, th.co.glr.hr.common.PageRequest page) {
+        String ship = "COALESCE(tr.delivery_date, r.planned_ship_date)";
+        String sentOn = "(r.sent_at AT TIME ZONE 'Asia/Bangkok')::date";
+        String from_ = """
+              FROM sales.delivery_request r
+              JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+              LEFT JOIN customers.project p ON p.project_id = t.project_id
+              LEFT JOIN LATERAL (SELECT dt.delivery_date FROM sales.delivery_trip_round x
+                                   JOIN sales.delivery_trip dt ON dt.delivery_trip_id = x.delivery_trip_id
+                                  WHERE x.delivery_request_id = r.delivery_request_id AND x.state = 'PLANNED' LIMIT 1) tr ON TRUE
+             WHERE r.status <> 'DRAFT'
+               AND (CAST(:from AS date) IS NULL OR %1$s >= CAST(:from AS date))
+               AND (CAST(:to AS date) IS NULL OR %1$s <= CAST(:to AS date))
+               AND (CAST(:status AS text) IS NULL OR COALESCE(%2$s, 'UNSET') = CAST(:status AS text))
+               AND (CAST(:q AS text) IS NULL OR r.invoice_number ILIKE :qlike
+                    OR COALESCE(r.invoice_customer_name, t.customer_name) ILIKE :qlike OR p.name ILIKE :qlike)
+               AND (CAST(:owner AS bigint) IS NULL OR t.created_by = :owner OR t.keyed_by = :owner)
+            """.formatted(sentOn, REPORT_STATUS);
+        String like = q == null || q.isBlank() ? null : "%" + q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        var params = new MapSqlParameterSource().addValue("from", from).addValue("to", to).addValue("status", status)
+            .addValue("q", like).addValue("qlike", like).addValue("owner", ownerId)
+            .addValue("lim", page.size()).addValue("off", page.offset());
+        Integer total = jdbc.queryForObject("SELECT COUNT(*) " + from_, params, Integer.class);
+        String select = """
+            SELECT r.delivery_request_id, r.ticket_id, r.round_no, %s AS display_code, r.invoice_number,
+                   COALESCE(r.invoice_customer_name, t.customer_name) AS customer_name, p.name AS project_name,
+                   %s AS sent_on, %s AS ship_status, r.planned_ship_date, tr.delivery_date AS trip_date,
+                   %s AS ship_date, %s AS ship_remark, %s AS corrections, %s AS cancelled
+            """.formatted(DISPLAY_CODE_SQL, sentOn, REPORT_STATUS, ship, REPORT_REMARK, REPORT_CORRECTIONS, REPORT_CANCELLED);
+        var items = jdbc.query(select + from_ + " ORDER BY " + ship + " NULLS LAST, r.delivery_request_id LIMIT :lim OFFSET :off", params, (rs, n) ->
+            new DeliveryRequestDtos.ReportItem(rs.getLong("delivery_request_id"), rs.getLong("ticket_id"), rs.getInt("round_no"),
+                rs.getString("display_code"), rs.getString("invoice_number"), rs.getString("customer_name"),
+                rs.getString("project_name"), rs.getObject("sent_on", java.time.LocalDate.class), rs.getString("ship_status"),
+                rs.getObject("planned_ship_date", java.time.LocalDate.class), rs.getObject("trip_date", java.time.LocalDate.class),
+                rs.getObject("ship_date", java.time.LocalDate.class), rs.getString("ship_remark"), rs.getInt("corrections"),
+                rs.getBoolean("cancelled")));
+        return new DeliveryRequestDtos.ReportResponse(items, page.page(), page.size(), total == null ? 0 : total);
     }
 
     /** File names by attachment id. */

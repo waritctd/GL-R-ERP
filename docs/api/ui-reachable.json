@@ -55,6 +55,7 @@
     "GET /api/deal-quotations/{id}/file",
     "GET /api/delivery-requests/awaiting-invoice",
     "GET /api/delivery-requests/issued",
+    "GET /api/delivery-requests/report",
     "GET /api/delivery-trips/home",
     "GET /api/deposit-notices",
     "GET /api/deposit-notices/counts",

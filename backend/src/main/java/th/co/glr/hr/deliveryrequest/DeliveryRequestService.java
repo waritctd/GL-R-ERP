@@ -1221,6 +1221,23 @@ public class DeliveryRequestService {
         }).toList();
     }
 
+    /** The shipping report (spec 0015 S3, no prices). Readers: warehouse, CEO, account, oversight readers, invoice issuers and
+     * the sales team; a plain rep sees only the deals they own or keyed. Import never reads it. */
+    public DeliveryRequestDtos.ReportResponse report(java.time.LocalDate from, java.time.LocalDate to, String status, String q,
+                                                     Integer page, Integer size, UserPrincipal actor) {
+        if ("import".equals(actor.role())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        boolean wide = WarehouseStaff.is(actor) || List.of("account", "ceo", "sales_manager").contains(actor.role())
+            || holdsGrant(actor) || th.co.glr.hr.auth.OversightReader.holder(actor, employees::canReadAllSales)
+            || employees.canManageAllSalesDocuments(actor);
+        if (!wide && !"sales".equals(actor.role())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        var pr = th.co.glr.hr.common.PageRequest.resolve(page, size == null ? 50 : size);
+        return rounds.report(from, to, status, q, wide ? null : actor.id(), pr);
+    }
+
     /** The issuer's read-only list of confirmed invoices, newest 100. {@code canVoid} is the round's own void rule (the
      * same VoidCtx check the order page uses); the void itself still goes through {@link #voidInvoice}. */
     public List<DeliveryRequestDtos.IssuedInvoiceItem> issuedInvoices(UserPrincipal actor) {

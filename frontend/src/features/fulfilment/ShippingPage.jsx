@@ -17,6 +17,7 @@ import { MyOrdersPage } from '../myOrders/MyOrdersPage.jsx';
 import { WarehouseHome } from '../warehouse/WarehouseHome.jsx';
 import { dowLong, NAME_MODES, setNameMode, useNameMode } from '../warehouse/tripText.jsx';
 import { ImportFulfilmentPage } from './ImportFulfilmentPage.jsx';
+import { ShippingReport } from './ShippingReport.jsx';
 import { ShippingSwitch } from './ShippingSwitch.jsx';
 
 const READ_ONLY_NOTE = {
@@ -41,7 +42,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
   const planner = Boolean(user.canPlanDeliveries);
   const twoLegs = canReadOutbound(user);
   const requested = params.get('leg');
-  const leg = twoLegs && (requested === 'in' || requested === 'out') ? requested : (planner && !sales ? 'out' : 'in');
+  const leg = twoLegs && (['in', 'out', 'report'].includes(requested)) ? requested : (planner && !sales ? 'out' : 'in');
 
   // The same keys the legs use, so the rail's counts and the leg below share one request each.
   const inKey = sales ? queryKeys.myIncoming() : queryKeys.shipmentRounds();
@@ -58,9 +59,10 @@ export function ShippingPage({ user, showToast, sales = false }) {
   const tabs = [
     { id: 'in', label: 'ขาเข้า', badge: inCount ?? (incoming.isError || rounds.isError ? '—' : '…') },
     { id: 'out', label: 'ขาออก', badge: outCount ?? (home.isError ? '—' : '…') },
+    { id: 'report', label: 'รายงานขนส่ง' },
   ];
 
-  const refreshAll = () => Promise.all([queryClient.invalidateQueries({ queryKey: inKey }), queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() })]);
+  const refreshAll = () => Promise.all([queryClient.invalidateQueries({ queryKey: inKey }), queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() }), queryClient.invalidateQueries({ queryKey: queryKeys.shippingReport().slice(0, 2) })]);
   const canPlan = planner && leg === 'out' && Boolean(hd) && !home.isError; // the new-trip form lives in the loaded list
   const more = (
     <OverflowMenu
@@ -103,10 +105,11 @@ export function ShippingPage({ user, showToast, sales = false }) {
           </div>
         </section>
       )}
-      {readOnly[leg] ? (
+      {leg !== 'report' && readOnly[leg] ? (
         <p className="m-0 rounded-md border border-border bg-surface-subtle px-3 py-2 text-sm text-text-secondary" data-testid="leg-readonly-note">{READ_ONLY_NOTE[sales && leg === 'out' ? 'salesOut' : leg]}</p>
       ) : null}
-      {leg === 'out' ? <WarehouseHome readOnly={readOnly.out} userId={user.id} registerNewTrip={registerNewTrip} />
+      {leg === 'report' ? <ShippingReport />
+        : leg === 'out' ? <WarehouseHome readOnly={readOnly.out} userId={user.id} registerNewTrip={registerNewTrip} />
         : sales ? <MyOrdersPage user={user} showToast={showToast} embedded />
           // Only the warehouse gets the stripped rounds view; readers keep the page they had.
           : <ImportFulfilmentPage user={user} showToast={showToast} embedded readOnly={readOnly.in && planner} />}
