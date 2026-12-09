@@ -93,7 +93,7 @@ public class DeliveryRequestController {
 
     @PostMapping("/delivery-requests/{rid}/replace-invoice-file")
     DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(@PathVariable long rid, @RequestParam("file") MultipartFile file,
-                                     @RequestParam("replaces") long replaces, @RequestParam("reason") String reason,
+                                     @RequestParam("replaces") long replaces, @RequestParam(value = "reason", required = false) String reason,
                                      HttpSession session) {
         var actor = sessions.requireUser(session);
         // Read here too: the PDF is parsed outside any transaction and row lock.

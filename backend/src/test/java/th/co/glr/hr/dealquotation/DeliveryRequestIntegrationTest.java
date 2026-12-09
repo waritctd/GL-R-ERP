@@ -266,7 +266,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.setShipStatus(rid2, ship.apply("DOC_CORRECTED", "x"), salesActor), HttpStatus.BAD_REQUEST);
         refusal(() -> rounds.setShipStatus(rid2, ship.apply("BOGUS", null), salesActor), HttpStatus.BAD_REQUEST);
         refusal(() -> rounds.setShipStatus(rid2, ship.apply("OTHER", null), actor(noFlag, "account")), HttpStatus.FORBIDDEN);
-        assertThat(rounds.setShipStatus(rid2, ship.apply("PICKUP_WAREHOUSE", null), salesActor).customerPickup()).isTrue();
+        var picked = rounds.setShipStatus(rid2, ship.apply("PICKUP_WAREHOUSE", null), salesActor);
+        assertThat(picked.shipStatus()).isEqualTo("PICKUP_WAREHOUSE");
+        assertThat(picked.customerPickup()).as("only the planner flips the pickup flag").isFalse();
         assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).as("no notice to the actor").isEmpty();
         var cancelled = rounds.setShipStatus(rid2, ship.apply("CANCELLED", "ลูกค้าเลื่อนนัด"), warehouse);
         assertThat(cancelled.shipStatus()).isEqualTo("CANCELLED");

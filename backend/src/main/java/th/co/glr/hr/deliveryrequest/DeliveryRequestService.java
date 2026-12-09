@@ -338,14 +338,28 @@ public class DeliveryRequestService {
         if ("CANCELLED".equals(round.shipStatus()) && !planner) {
             throw new ApiException(HttpStatus.FORBIDDEN, "รอบที่ยกเลิกแล้ว เฉพาะผู้จัดรอบส่งของคลังที่เปลี่ยนสถานะได้");
         }
+        boolean goodsLeft = rounds.lines(rid).stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
+        if ("CANCELLED".equals(status) && !goodsLeft) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ส่งของครบแล้ว ยกเลิกไม่ได้");
+        }
+        // The pickup flag follows the status only where setPickup would allow it: an INVOICED round with goods left on a live deal.
+        boolean pickupAllowed = planner && DeliveryRequestDtos.INVOICED.equals(round.status())
+            && DealLifecycle.ACTIVE.equals(s.lifecycle()) && goodsLeft;
         rounds.setShipStatus(rid, status, remark);
         if (status.startsWith("PICKUP_")) {
             rounds.removeFromOpenTrip(rid);
-            rounds.setCustomerPickup(rid, true);
+            if (pickupAllowed) {
+                rounds.setCustomerPickup(rid, true);
+            }
         } else if ("BY_ROUND".equals(status)) {
-            rounds.setCustomerPickup(rid, false);
+            if (pickupAllowed) {
+                rounds.setCustomerPickup(rid, false);
+            }
         } else if ("CANCELLED".equals(status)) {
             rounds.removeFromOpenTrip(rid);
+            if (round.customerPickup()) {
+                rounds.setCustomerPickup(rid, false);
+            }
         }
         String kind = "CANCELLED".equals(status) ? "CANCEL" : "DOC_CORRECTED".equals(status) ? "DOC_CORRECTION" : "STATUS_SET";
         rounds.addEvent(rid, kind, status, reason, actor.id(), actor.name());
@@ -384,12 +398,10 @@ public class DeliveryRequestService {
         });
     }
 
-    /** A voided invoice or a replaced invoice file is a document correction: one history row, a notice with mail to the rep. */
+    /** A voided invoice or a replaced invoice file is a document correction: one history row (the notice and mail come from the caller). */
     private void recordDocCorrection(TicketSummaryDto s, DeliveryRequestRepository.Row round, String reason, String what,
                                      UserPrincipal actor) {
         rounds.addEvent(round.id(), "DOC_CORRECTION", null, reason, actor.id(), actor.name());
-        String text = "รอบส่งที่ " + round.roundNo() + " · " + what + " · เหตุผล: " + reason;
-        tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_DOC_CORRECTED, null, null, text);
     }
 
     @Transactional
