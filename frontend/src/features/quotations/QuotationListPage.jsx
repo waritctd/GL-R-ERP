@@ -1042,8 +1042,8 @@ export function QuotationListPage({ user, showToast }) {
         actions={(
           <>
             {requestInvoice}
-            {isSalesSupport(user) ? (
-              // Slips left the top menu for Sales Support (RV7): they are reached from here until S8 builds the การเงิน level.
+            {isSalesSupport(user) || user?.role === 'sales_manager' ? (
+              // Slips left the top menu for Sales Support and the manager (RV7): they are reached from here until S8 builds the การเงิน level.
               <Link to="/payment-slips" className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }))}>แนบสลิป</Link>
             ) : null}
             {canCreate ? (

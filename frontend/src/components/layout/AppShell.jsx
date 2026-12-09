@@ -207,7 +207,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     // Account's money-lifecycle worklist: deposit -> final payment -> close-ready ->
     // record-invoice/commission, one page. Deliberately NOT OR'd with the per-employee
     // canIssueBillingNote grant: see permissions.js's isBillingNoteReleaseUser for why.
-    { id: 'paymentSlips', path: '/payment-slips', label: 'สลิปรับเงิน', helper: 'Payment slips', icon: 'upload', group: 'sales', show: ['sales', 'sales_manager'].includes(user.role) && !isSalesSupport(user) && SALES_ENABLED },
+    { id: 'paymentSlips', path: '/payment-slips', label: 'แนบสลิป', helper: 'Payment slips', icon: 'upload', group: 'sales', show: user.role === 'sales' && !isSalesSupport(user) && SALES_ENABLED },
     { id: 'finance', path: '/finance', label: 'งานการเงิน', helper: 'Finance worklist', icon: 'badgeDollar', group: 'finance', show: (hasPermission(user.role, 'canConfirmPayments') || reader) && SALES_ENABLED },
     { id: 'taxInvoices', path: '/tax-invoices', label: 'ใบกำกับภาษี', helper: 'Tax invoice queue', icon: 'fileText', group: user.role === 'account' ? 'finance' : 'sales', lockExempt: true, show: showTaxInvoices, badge: invoiceWaiting },
     // The Express receipts upload: the same audience as /finance (account, ceo = ReceiptImportService.UPLOAD_ROLES).

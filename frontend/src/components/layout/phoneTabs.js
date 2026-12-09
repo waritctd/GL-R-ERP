@@ -1,3 +1,4 @@
+import { isSalesSupport } from '../../app/permissions.js';
 import { isItemActive } from './Launcher.jsx';
 
 // Phone (≤720px) placement only. Which pages a user may open is still decided by AppShell's navItems (each
@@ -13,6 +14,8 @@ const DEALS = { id: 'deals', path: '/tickets', label: 'งาน', icon: 'briefc
 // H54 import, WH2 warehouse, IV1 qc (the invoice issuer).
 const TAB_SETS = {
   sales: [{ ...DEALS, match: ['/'] }, { id: 'quotations', path: '/quotations', label: 'เอกสารขาย', icon: 'fileText' }, NOTIFICATIONS, MENU],
+  // Sales Support (RV7): the same four slots as the desktop bar's work links; the bell stays in the header.
+  support: [DEALS, { id: 'quotations', path: '/quotations', label: 'เอกสารขาย', icon: 'fileText' }, { id: 'shipping', path: '/my-orders', match: ['/fulfilment'], label: 'การขนส่ง', icon: 'truck' }, MENU],
   employee: [HOME, LEAVE, NOTIFICATIONS, MENU],
   hr: [HOME, { id: 'approve', path: '/employee-requests', match: ['/overtime'], label: 'อนุมัติ', icon: 'badgeCheck' }, { id: 'employees', path: '/employees', label: 'พนักงาน', icon: 'users' }, MENU],
   exec: [OVERVIEW, { id: 'approve', path: '/commissions', label: 'อนุมัติ', icon: 'fileText' }, DEALS, MENU],
@@ -27,7 +30,7 @@ const ALWAYS = new Set(['/', '/notifications', '/menu']);
 
 export function phoneTabs(user, navItems) {
   const offered = (tab) => ALWAYS.has(tab.path) || navItems.some((item) => item.path === tab.path);
-  const set = TAB_SETS[ROLE_SET[user.role]] ?? TAB_SETS.employee;
+  const set = TAB_SETS[isSalesSupport(user) ? 'support' : ROLE_SET[user.role]] ?? TAB_SETS.employee;
   // A role whose drawn tab is locked away (release lockdown, no grant) gets the employee set instead.
   return set.every(offered) ? set : TAB_SETS.employee.filter(offered);
 }
