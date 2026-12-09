@@ -35,7 +35,8 @@ public class JobPathService {
         String lane = readerLane(s, actor);
         JobPathFacts facts = paths.load(ticketId).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"));
         List<Step> all = JobPathBuilder.build(ticketId, facts);
-        int done = (int) all.stream().filter(x -> "DONE".equals(x.state())).count();
+        // "done" counts SKIPPED too: a step that does not apply to this job is behind it all the same.
+        int done = (int) all.stream().filter(x -> "DONE".equals(x.state()) || "SKIPPED".equals(x.state())).count();
         int current = all.stream().filter(x -> "CURRENT".equals(x.state())).mapToInt(Step::no).findFirst().orElse(0);
         List<Step> shown = lane == null ? all : ownLaneAndNeighbours(all, lane);
         if (lane != null) {

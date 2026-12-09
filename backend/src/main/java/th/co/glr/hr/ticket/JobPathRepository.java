@@ -39,6 +39,7 @@ public class JobPathRepository {
         return Boolean.TRUE.equals(b);
     }
 
+    // ponytail: about twenty small queries per read, one job at a time; fold into one statement if this read gets hot.
     public Optional<JobPathFacts> load(long id) {
         List<Map<String, Object>> t = jdbc.queryForList(
             "SELECT t.sales_stage, t.lifecycle, t.deposit_policy, t.created_at, t.close_confirmed_at, t.close_confirmed_by, t.created_by,"
@@ -54,18 +55,18 @@ public class JobPathRepository {
         When pricing = first("sales.pricing_decision x JOIN sales.pricing_request pr ON pr.pricing_request_id = x.pricing_request_id",
             "pr.ticket_id = :id AND x.approved_at IS NOT NULL", "x.approved_at", "x.approved_by", id);
         When quote = first("sales.quotation x", "x.ticket_id = :id AND x.doc_status IN ('APPROVED','ISSUED','SENT','ACCEPTED')",
-            "COALESCE(x.approved_at, x.issued_at, x.sent_at)", "COALESCE(x.approved_by, x.issued_by)", id);
+            "COALESCE(x.approved_at, x.issued_at, x.sent_at, x.updated_at)", "COALESCE(x.approved_by, x.issued_by)", id);
         When order = first("sales.quotation x", "x.ticket_id = :id AND x.accepted_at IS NOT NULL", "x.accepted_at",
             "x.outcome_recorded_by", id);
         When dn = first("sales.deposit_notice x", "x.ticket_id = :id AND x.status NOT IN ('DRAFT','CANCELLED')",
-            "x.issue_date::timestamp " + DAY, "x.issued_by_id", id);
+            "COALESCE(x.issue_date::timestamp " + DAY + ", x.created_at)", "x.issued_by_id", id);
         When slip = first("sales.payment_slip x", "x.ticket_id = :id AND x.status IN ('PENDING','CONFIRMED')",
             "x.submitted_at", "x.submitted_by", id);
         When dx = first("sales.payment_receipt x", "x.ticket_id = :id AND x.kind = 'DEPOSIT' AND (x.express_doc_no IS NOT NULL OR x.source = 'EXPRESS')",
             "x.created_at", "x.recorded_by", id);
         When dr = first("sales.payment_receipt x", "x.ticket_id = :id AND x.kind = 'DEPOSIT'", "x.received_at", "x.recorded_by", id);
         When gr = first("sales.import_request x", "x.ticket_id = :id AND x.status = 'ISSUED' AND x.import_step = 'RECEIVED'",
-            "x.import_step_at::timestamp " + DAY, "x.import_step_by_id", id);
+            "COALESCE(x.import_step_at::timestamp " + DAY + ", x.step_advanced_at)", "x.import_step_by_id", id);
         When ri = first("sales.remaining_invoice x", "x.ticket_id = :id AND x.status = 'ISSUED'", "x.issued_at", "x.issued_by_id", id);
         String live = "x.ticket_id = :id AND x.ship_status IS DISTINCT FROM 'CANCELLED'";
         When rq = first("sales.delivery_request x", live + " AND x.status <> 'DRAFT'", "x.sent_at", "x.requested_by", id);

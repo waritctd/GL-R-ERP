@@ -4,8 +4,8 @@ import java.time.Instant;
 import java.util.List;
 
 /** GET /api/tickets/{id}/path: the job's eighteen-step path (spec 0015 S7). {@code current} is the step number
- * of the CURRENT step, 0 when the job is finished or no longer active. {@code done} counts DONE steps of the whole
- * path, whatever the reader may see of it. */
+ * of the CURRENT step, 0 when the job is finished or no longer active. {@code done} counts DONE and SKIPPED steps of
+ * the whole path, whatever the reader may see of it. */
 public record JobPathDto(long ticketId, int total, int done, int current, List<Step> steps) {
 
     /** {@code state}: DONE, CURRENT, WAITING (not reached yet) or SKIPPED. {@code link}: an in-app address, or null. */

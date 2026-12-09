@@ -49,7 +49,7 @@ function Fact({ label, children, danger = false }) {
 export function stepFromPath(path, stageStep = null) {
   if (!path?.steps?.length) return stageStep;
   const cur = path.steps.find((x) => x.state === 'CURRENT');
-  const finished = path.current === 0 && !path.steps.some((x) => x.state === 'WAITING');
+  const finished = path.current === 0 && path.done >= path.total;
   // A lost or cancelled job has no current step: the stage's own line stays.
   if (!cur && !finished) return stageStep;
   return { position: path.current || path.total, total: path.total, finished, phase: cur?.phaseLabel ?? null };
