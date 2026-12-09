@@ -92,8 +92,17 @@ export function roundProjectNames(round) {
   return [...new Set((round.lots ?? []).map(lotProjectName).filter(Boolean))].join(' / ');
 }
 
+/** The round's name on screen (#121): the IR numbers of its lots, else the typed name. The stored name is never changed. */
+export function roundName(round) {
+  const irs = [...new Set((round.lots ?? []).map((l) => l.docNumber).filter(Boolean))];
+  return irs.length ? irs.join(' / ') : round.facts?.label ?? '';
+}
+
+/** The typed name as a small second line, only when an IR number replaced it and the two differ. */
+export const roundTypedName = (round) => (round.facts?.label && round.facts.label !== roundName(round) ? round.facts.label : '');
+
 export function roundTitle(round) {
-  return [round.factoryName, roundProjectNames(round), round.facts?.label].filter(Boolean).join(' · ') || `รอบขนส่ง #${round.id}`;
+  return [round.factoryName, roundProjectNames(round), roundName(round)].filter(Boolean).join(' · ') || `รอบขนส่ง #${round.id}`;
 }
 
 /** "The ship reaches Singapore today / tomorrow" for a round in transit; `today` is a Bangkok ISO date. */
@@ -180,7 +189,7 @@ export const roundSubline = (round) => (round.documents ?? []).find((d) => d.kin
   ?? round.facts?.grNumber ?? '';
 
 /** What tells two rounds of one project apart: the round label and the proforma (or GR) number. */
-export const roundReference = (round) => [...new Set([round.facts?.label, roundSubline(round)].filter(Boolean))].join(' · ');
+export const roundReference = (round) => [...new Set([roundName(round), roundTypedName(round), roundSubline(round)].filter(Boolean))].join(' · ');
 
 /** The quantity ("n รายการ" unless every line shares a unit) and "x โครงการ · y ตัวอย่าง" for the IRs on a round. */
 export function roundIrSummary(round) {

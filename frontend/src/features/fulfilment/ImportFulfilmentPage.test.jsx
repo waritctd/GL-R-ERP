@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImportFulfilmentPage } from './ImportFulfilmentPage.jsx';
 import { ShipmentRoundPage } from './ShipmentRoundPage.jsx';
-import { irRows } from './shipmentRounds.js';
+import { irRows, roundName, roundTitle, roundTypedName } from './shipmentRounds.js';
 import { api } from '../../api/index.js';
 
 globalThis.React = React;
@@ -336,6 +336,20 @@ describe('รอบขนส่ง page', () => {
     expect(docs.getByText('INV-TEST-B')).toBeTruthy();
     expect(docs.getByTestId('doc-add')).toBeTruthy();
     expect(screen.getByText(/ต้องมีเลขที่ Proforma และ Invoice/)).toBeTruthy(); // PORTAL round: the numbers are expected
+  });
+
+  it('#121: the round is named by its IR numbers, the typed name stays as a small second line; no IR keeps the typed name', async () => {
+    renderAt('/fulfilment/rounds/7');
+    expect(await screen.findByText('TEST VESSEL')).toBeTruthy();
+    expect(screen.getByTestId("round-typed-name").textContent).toContain("รอบ ทดสอบ");
+    const r = round();
+    expect(roundName(r)).toBe('IR-TEST-001 / IR-TEST-002');
+    expect(roundTypedName(r)).toBe('รอบ ทดสอบ');
+    expect(roundTitle(r)).toContain('IR-TEST-001');
+    expect(roundTitle(r)).not.toContain('รอบ ทดสอบ');
+    const bare = round({ lots: [] });
+    expect(roundName(bare)).toBe('รอบ ทดสอบ');
+    expect(roundTypedName(bare)).toBe('');
   });
 
   it('labels the vessel by transport mode: an air round says เที่ยวบิน', async () => {

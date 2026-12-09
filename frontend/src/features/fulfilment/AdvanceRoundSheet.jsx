@@ -12,7 +12,7 @@ import { importStepMeta, stepsAhead } from '../importProgress/importSteps.js';
 import { invalidateAfterRoundChange } from './useRoundUndo.jsx';
 import { CompletePerInvoiceField, LotReceiptFields, receiptsValid, RoundFactField } from './RoundFactFields.jsx';
 import {
-  docKindLabel, factLabel, hasNumberedDoc, roundIrCount, roundTitle, STEP_DOC_KIND, STEP_FACT_FIELDS, stepPillText, stepTone,
+  docKindLabel, factLabel, hasNumberedDoc, roundIrCount, roundName, roundTitle, STEP_DOC_KIND, STEP_FACT_FIELDS, stepPillText, stepTone,
 } from './shipmentRounds.js';
 
 const isReceivedTarget = (t) => t === 'RECEIVED';
@@ -84,7 +84,7 @@ export function AdvanceRoundSheet({ round, onClose, onAdvanced, showToast }) {
       <div className="flex flex-col gap-4">
         {phone ? (
           <div>
-            <p className="m-0 text-xl font-bold leading-[1.3]">{[round.factoryName, round.facts?.label].filter(Boolean).join(' · ') || roundTitle(round)}</p>
+            <p className="m-0 text-xl font-bold leading-[1.3]">{[round.factoryName, roundName(round)].filter(Boolean).join(' · ') || roundTitle(round)}</p>
             <p className="m-0 mt-1 flex flex-wrap items-center gap-x-1.5 text-md text-text-muted">
               <span>{roundIrCount(round)} ใบขอซื้อ · ตอนนี้</span>
               <PhonePill tone={PILL_TONE[stepTone(round.importStep)]}>{stepPillText(round.importStep)}</PhonePill>
