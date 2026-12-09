@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImportOverview } from './ImportOverview.jsx';
 import { api } from '../../api/index.js';
+import { bangkokTodayIso } from '../../utils/format.js';
 
 globalThis.React = React;
 
@@ -103,7 +104,7 @@ describe('ImportOverview — the งานนำเข้า worklist', () => {
     api.pricingRequests.queue.mockImplementation(() => Promise.resolve({ items: queue }));
     api.tickets.list.mockResolvedValue({ tickets: TICKETS });
     // 12 days at sea from a Chinese factory (limit 6) is overdue; 12 days from an Italian one (limit 40) is not
-    const left = new Date(Date.now() - 12 * 86_400_000).toISOString().slice(0, 10);
+    const left = bangkokTodayIso(new Date(Date.now() - 12 * 86_400_000));
     const round = (id, factoryCountry) => ({ id, importStep: 'IN_TRANSIT', factoryName: `โรงงาน ${id}`, factoryCountry, facts: { vessel: 'MV Test', etdActualOn: left } });
     api.shipmentRounds.list.mockResolvedValue({ rounds: [round(7, 'CN'), round(8, 'IT')], waiting: [] });
     api.importTreasury.summary.mockResolvedValue({ factoryPayments: null, fxRates: { rates: [
