@@ -27,7 +27,7 @@ import { RoundDocuments } from './RoundDocuments.jsx';
 import { RoundExtraLines } from './RoundExtraLines.jsx';
 import { RoundFactsModal } from './RoundFactsModal.jsx';
 import {
-  factLabel, formatQty, lotArrivalText, lotLabel, lotProduct, lotsEditable, lotWho, lotWhoSub, roundIrCount, roundIrSummary, roundTitle, STEP_DATE_KEY, stepPillText, stepTone,
+  factLabel, formatQty, lotArrivalText, lotLabel, lotProduct, lotsEditable, lotWho, lotWhoSub, roundIrCount, roundIrSummary, roundName, roundTitle, roundTypedName, STEP_DATE_KEY, stepPillText, stepTone,
 } from './shipmentRounds.js';
 import { invalidateAfterRoundChange, useRoundUndo } from './useRoundUndo.jsx';
 
@@ -165,7 +165,8 @@ export function ShipmentRoundPage({ user, showToast }) {
         <>
           <PhoneHeader title="รอบขนส่ง" back={{ to: '/fulfilment', label: 'การขนส่ง' }} />
           <header className="grid gap-1.5">
-            <h1 className="m-0 text-2xl font-bold leading-[1.25]">{[round.factoryName, f.label].filter(Boolean).join(' · ') || roundTitle(round)}</h1>
+            <h1 className="m-0 text-2xl font-bold leading-[1.25]">{[round.factoryName, roundName(round)].filter(Boolean).join(' · ') || roundTitle(round)}</h1>
+            {roundTypedName(round) && <p className="m-0 text-sm text-text-muted" data-testid="round-typed-name">{roundTypedName(round)}</p>}
             <p className="m-0 flex flex-wrap items-center gap-2 text-md text-text-muted">
               <PhonePill tone={PILL_TONE[stepTone(round.importStep)]}>{stepPillText(round.importStep)}</PhonePill>
               {roundIrCount(round)} ใบขอซื้อ · {roundIrSummary(round).qty}
@@ -186,6 +187,7 @@ export function ShipmentRoundPage({ user, showToast }) {
           <span className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={stepTone(round.importStep)}>{stepPillText(round.importStep)}</StatusBadge>
             <span>{roundIrCount(round)} ใบขอซื้อ</span>
+            {roundTypedName(round) && <span data-testid="round-typed-name">· {roundTypedName(round)}</span>}
           </span>
         )}
         actions={(canEditLots || (editable && round.importStep !== 'RECEIVED')) ? (

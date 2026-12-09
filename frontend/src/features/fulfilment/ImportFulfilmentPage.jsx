@@ -23,7 +23,7 @@ import { IrNo } from './IrNo.jsx';
 import { canAccessPath } from '../../app/permissions.js';
 import { PlanRoundSheet } from './PlanRoundSheet.jsx';
 import {
-  compareRoundEta, formatQty, irRows, lotProjectName, lotProduct, lotWho, lotWhoSub, roundIrSummary, roundProjectNames, roundArrivalKey, roundReference, roundSummaryLine, roundTitle, singaporeArrivalFlag, STEP_CHIPS, stepPillText, stepTone, waitingFactories,
+  compareRoundEta, formatQty, irRows, lotProjectName, lotProduct, lotWho, lotWhoSub, roundIrSummary, roundName, roundProjectNames, roundArrivalKey, roundReference, roundSummaryLine, roundTitle, singaporeArrivalFlag, STEP_CHIPS, stepPillText, stepTone, waitingFactories,
 } from './shipmentRounds.js';
 import { useRoundUndo } from './useRoundUndo.jsx';
 
@@ -116,7 +116,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
       .some((f) => (f ?? '').toLowerCase().includes(term))), [waiting, chip, term]);
   const visibleRounds = useMemo(() => rounds
     .filter((r) => chip === 'ALL' || chip === r.importStep)
-    .filter((r) => !term || [roundTitle(r), r.facts?.label, r.facts?.vessel, r.facts?.proformaNo, r.facts?.invoiceNo, ...(r.documents ?? []).map((d) => d.docNo),
+    .filter((r) => !term || [roundTitle(r), r.facts?.label, roundName(r), r.facts?.vessel, r.facts?.proformaNo, r.facts?.invoiceNo, ...(r.documents ?? []).map((d) => d.docNo),
       ...r.lots.flatMap((l) => [l.docNumber, l.ticketCode, l.customerName, l.projectName])]
       .some((f) => (f ?? '').toLowerCase().includes(term)))
     .sort((a, b) => compareRoundEta(a, b, etaDescending)), [rounds, chip, term, etaDescending]);
