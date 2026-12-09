@@ -4252,6 +4252,15 @@ function mockRoundsCanWrite(ticket, user) {
   return user.role === 'ceo' || isSalesOwner(ticket, user);
 }
 
+const MOCK_SHIP_STATUSES = ['BY_ROUND', 'PICKUP_WAREHOUSE', 'PICKUP_SHOWROOM', 'DOC_CORRECTED', 'CANCELLED', 'OTHER'];
+const MOCK_SHIP_LABEL = { BY_ROUND: 'ตามรอบส่ง', PICKUP_WAREHOUSE: 'รับเองที่โกดัง', PICKUP_SHOWROOM: 'รับเองที่โชว์รูม', DOC_CORRECTED: 'แก้ไขเอกสาร', CANCELLED: 'ยกเลิก', OTHER: 'อื่น ๆ' };
+
+// DeliveryRequestService#recordDocCorrection: a voided invoice or a replaced file is one history row and one DELIVERY_DOC_CORRECTED event.
+function mockDocCorrection(round, ticket, user, reason, what) {
+  (round.events ??= []).push({ kind: 'DOC_CORRECTION', shipStatus: null, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+  pushEvent(ticket, user, 'DELIVERY_DOC_CORRECTED', null, null, `รอบส่งที่ ${round.roundNo} · ${what} · เหตุผล: ${reason}`);
+}
+
 function mockRoundsWrite(ticket) {
   const user = requireSession();
   if (!mockRoundsCanWrite(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -4748,6 +4757,9 @@ function mockRoundDto(round, ticket, user) {
           && ['PENDING', 'CONFIRMED'].includes(s.status)),
     } : null,
     lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null, plannedShipDate: round.plannedShipDate ?? null,
+    shipStatus: round.shipStatus ?? null, shipRemark: round.shipRemark ?? null, correctionCount: (round.events ?? []).filter((e) => e.kind === 'DOC_CORRECTION').length,
+    canSetShipStatus: round.status !== 'DRAFT' && (mockRoundsCanWrite(ticket, user) || (user.role === 'warehouse' && mockIsTripPlanner(user))),
+    canCancelShip: round.status !== 'DRAFT' && user.role === 'warehouse' && mockIsTripPlanner(user),
     customerPickup: round.customerPickup ?? false,
     collected: round.customerPickup ? round.collected ?? null
       : round.status === 'INVOICED' && round.collected ? { on: round.collected.on, by: null } : null,
@@ -18834,12 +18846,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ attachmentId: attachment.id, read, readOk: Boolean(named), totalWeak: Boolean(named && /weak/i.test(name)), buyerMismatch: mockBuyerMismatch(name, round, ticket) });
     },
     // DeliveryRequestService#replaceInvoiceFile: the file of a confirmed invoice only; money and status stay.
-    async replaceInvoiceFile(rid, file, replaces) {
+    async replaceInvoiceFile(rid, file, replaces, reason) {
       const user = requireSession();
       if (user.role === 'import') fail(MOCK_IMPORT_CANNOT_ISSUE, 403);
       const round = mockRoundOf(rid);
       const ticket = findTicketRaw(round.ticketId);
       if (!mockMayVoidHere(user, ticket)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const why = String(reason ?? '').trim();
+      if (why.length < 5 || why.length > 1000) fail('ระบุเหตุผลที่เปลี่ยนไฟล์ใบกำกับ (5 ถึง 1,000 ตัวอักษร)', 400);
       const name = file?.name ?? 'invoice.pdf';
       if (!/\.pdf$/i.test(name)) fail('ใบกำกับภาษีต้องเป็นไฟล์ PDF', 400);
       if ((file?.size ?? 0) > MAX_UPLOAD_BYTES) fail(`ไฟล์ใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB)`, 400);
@@ -18851,6 +18865,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockAttachments.push({
         ...old, id: round.invoice.attachmentId, fileName: name, fileSize: file?.size ?? 0, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
       });
+      mockDocCorrection(round, ticket, user, why, `เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number}`);
       pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null,
         `รอบส่งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} หลังยืนยันแล้ว จาก ${old.fileName} เป็น ${name} · เลขที่และยอดคงเดิม`);
       const notice = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} แล้ว กรุณาเปิดไฟล์ใหม่`;
@@ -18942,7 +18957,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!mockMayVoidHere(user, ticket)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (round.status !== 'INVOICED') fail('รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
       const reason = String(body?.reason ?? '').trim();
-      if (!reason || reason.length > 300) fail('ระบุเหตุผลที่ยกเลิกใบกำกับ (ไม่เกิน 300 ตัวอักษร)', 400);
+      if (reason.length < 5 || reason.length > 1000) fail('ระบุเหตุผลที่ยกเลิกใบกำกับ (5 ถึง 1,000 ตัวอักษร)', 400);
       const blocked = mockVoidBlock(round);
       if (blocked) fail(blocked, 409);
       const { number, total, recordedAmount, receiptId } = round.invoice;
@@ -18959,6 +18974,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
         if (mockAttachments[i].deliveryRequestId === round.id && mockAttachments[i].attachType === 'PAYMENT_PROOF') mockAttachments.splice(i, 1);
       }
+      mockDocCorrection(round, ticket, user, reason, `ยกเลิกใบกำกับ ${number}`);
       pushEvent(ticket, user, 'TAX_INVOICE_VOIDED', null, null,
         `รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} ฿${mockBaht(total)} · ลบรายการรับเงิน ฿${mockBaht(recordedAmount ?? 0)} · เหตุผล: ${reason}${steppedBack ? ` · สถานะการชำระเงินย้อนกลับเป็น ${{ CUSTOMER_CONFIRMED: 'ลูกค้ายืนยันคำสั่งซื้อ', DEPOSIT_NOTICE_ISSUED: 'ออกใบแจ้งมัดจำ' }[steppedBack] ?? steppedBack}` : ''} · ขั้นของงานคงไว้ตามเดิม ไม่ย้อนกลับ`);
       const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} แล้ว รอออกใบกำกับใหม่ · ${reason}`;
@@ -19029,6 +19045,36 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (plannedShipDate && plannedShipDate < bangkokTodayIso()) fail('วันที่จะส่งต้องไม่เป็นวันย้อนหลัง', 400);
       round.plannedShipDate = plannedShipDate || null;
       return delay({ round: mockRoundDto(round, findTicketRaw(round.ticketId), user) });
+    },
+    // DeliveryRequestService#setShipStatus: the job's delivery writers and the planner; cancel is the planner only.
+    async setShipStatus(rid, body = {}) {
+      const user = requireSession();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      const planner = user.role === 'warehouse' && mockIsTripPlanner(user);
+      if (!planner && !mockRoundsCanWrite(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const status = body?.shipStatus;
+      if (!MOCK_SHIP_STATUSES.includes(status)) fail('เลือกสถานะการส่งของ', 400);
+      if (status === 'CANCELLED' && !planner) fail('เฉพาะผู้จัดรอบส่งของคลังที่ยกเลิกรอบส่งได้', 403);
+      const needsReason = status === 'CANCELLED' || status === 'DOC_CORRECTED';
+      const reason = needsReason ? String(body?.reason ?? '').trim() : null;
+      if (needsReason && (reason.length < 5 || reason.length > 1000)) fail('ระบุเหตุผล (5 ถึง 1,000 ตัวอักษร)', 400);
+      const remark = String(body?.remark ?? '').trim() || null;
+      if (remark && remark.length > 500) fail('หมายเหตุถึงคนขับต้องไม่เกิน 500 ตัวอักษร', 400);
+      if (round.status === 'DRAFT') fail('รอบนี้ยังไม่ได้ส่งขอออกใบกำกับ', 409);
+      if (round.shipStatus === 'CANCELLED' && !planner) fail('รอบที่ยกเลิกแล้ว เฉพาะผู้จัดรอบส่งของคลังที่เปลี่ยนสถานะได้', 403);
+      const offTrip = () => mockTrips.forEach((t) => t.rows.forEach((r) => { if (r.roundId === round.id && r.state === 'PLANNED') r.state = 'REMOVED'; }));
+      Object.assign(round, { shipStatus: status, shipRemark: remark });
+      if (status.startsWith('PICKUP_')) { offTrip(); round.customerPickup = true; } else if (status === 'BY_ROUND') round.customerPickup = false; else if (status === 'CANCELLED') offTrip();
+      const kind = status === 'CANCELLED' ? 'CANCEL' : status === 'DOC_CORRECTED' ? 'DOC_CORRECTION' : 'STATUS_SET';
+      (round.events ??= []).push({ kind, shipStatus: status, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+      const type = { CANCEL: 'DELIVERY_CANCELLED', DOC_CORRECTION: 'DELIVERY_DOC_CORRECTED', STATUS_SET: 'DELIVERY_STATUS_CHANGED' }[kind];
+      const text = `รอบส่งที่ ${round.roundNo} · สถานะการส่งของ: ${MOCK_SHIP_LABEL[status]}${reason ? ` · เหตุผล: ${reason}` : ''}`;
+      pushEvent(ticket, user, type, null, null, text);
+      new Set([round.requestedById, ticket.createdById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
+        id, ticket.id, ticket.code, type, `${mockRoundOrderRef(ticket).displayCode} ${text}`, `/tickets/${ticket.id}?tab=ship`,
+      ));
+      return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#setPickup: the warehouse manager only.
     async setPickup(rid, customerPickup) {

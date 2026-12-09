@@ -187,6 +187,12 @@ public final class TicketEventKind {
     /** A confirmed round tax invoice was cancelled (before any delivery) and its receipt removed. */
     public static final String TAX_INVOICE_VOIDED = "TAX_INVOICE_VOIDED";
     /** An unconfirmed invoice file someone else had attached was replaced, or the file of a confirmed invoice was swapped. */
+    /** S2: a round's delivery status changed (bell only). */
+    public static final String DELIVERY_STATUS_CHANGED = "DELIVERY_STATUS_CHANGED";
+    /** S2: the warehouse planner cancelled a round (bell and email). */
+    public static final String DELIVERY_CANCELLED = "DELIVERY_CANCELLED";
+    /** S2: a round's document was corrected: status set to document corrected, or an invoice voided or its file replaced (bell and email). */
+    public static final String DELIVERY_DOC_CORRECTED = "DELIVERY_DOC_CORRECTED";
     public static final String TAX_INVOICE_FILE_REPLACED = "TAX_INVOICE_FILE_REPLACED";
 
     private TicketEventKind() {}

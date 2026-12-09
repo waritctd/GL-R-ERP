@@ -257,6 +257,29 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.setPlannedShipDate(draft.id(), null, warehouse).plannedShipDate()).isNull();
         jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED' WHERE delivery_request_id = :id", Map.of("id", draft.id()));
         refusal(() -> rounds.setPlannedShipDate(draft.id(), today.plusDays(1), warehouse), HttpStatus.CONFLICT);
+
+        // Spec 0015 S2: delivery status. Sales picks it, only the planner (the one warehouse person here) cancels, a reason is needed.
+        long rid2 = secondRid;
+        var ship = (java.util.function.BiFunction<String, String, DeliveryRequestDtos.ShipStatusRequest>)
+            (st, why) -> new DeliveryRequestDtos.ShipStatusRequest(st, why, "โทรก่อนถึง");
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("CANCELLED", "ลูกค้าเลื่อนนัด"), salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("DOC_CORRECTED", "x"), salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("BOGUS", null), salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("OTHER", null), actor(noFlag, "account")), HttpStatus.FORBIDDEN);
+        var picked = rounds.setShipStatus(rid2, ship.apply("PICKUP_WAREHOUSE", null), salesActor);
+        assertThat(picked.shipStatus()).isEqualTo("PICKUP_WAREHOUSE");
+        assertThat(picked.customerPickup()).as("only the planner flips the pickup flag").isFalse();
+        assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).as("no notice to the actor").isEmpty();
+        var cancelled = rounds.setShipStatus(rid2, ship.apply("CANCELLED", "ลูกค้าเลื่อนนัด"), warehouse);
+        assertThat(cancelled.shipStatus()).isEqualTo("CANCELLED");
+        assertThat(cancelled.shipRemark()).isEqualTo("โทรก่อนถึง");
+        assertThat(cancelled.canCancelShip()).isTrue();
+        assertThat(notices(salesActor.id(), "DELIVERY_CANCELLED")).hasSize(1);
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("BY_ROUND", null), salesActor), HttpStatus.FORBIDDEN);
+        assertThat(rounds.setShipStatus(rid2, ship.apply("BY_ROUND", null), warehouse).customerPickup()).isFalse();
+        assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).hasSize(1);
+        assertThat(jdbc.queryForList("SELECT kind FROM sales.delivery_request_event WHERE delivery_request_id = :r ORDER BY event_id",
+            Map.of("r", rid2), String.class)).containsExactly("STATUS_SET", "CANCEL", "STATUS_SET");
     }
 
     @Test
@@ -441,22 +464,25 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long wrong = jdbc.queryForObject(fileSql, Map.of("r", r2), Long.class);
         var right = new MockMultipartFile("file", "right.pdf", "application/pdf", TaxInvoicePdfReaderTest.pdf("No. IV2611-0002"));
         var paidBefore = tickets.sumPaid(ticketId);
-        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, salesActor), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, warehouse), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.replaceInvoiceFile(r2, new MockMultipartFile("file", "x.pdf", "application/pdf", new byte[] {1}), wrong, issuer),
+        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, "ไฟล์ผิดคน", salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, "ไฟล์ผิดคน", warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.replaceInvoiceFile(r2, new MockMultipartFile("file", "x.pdf", "application/pdf", new byte[] {1}), wrong, "ไฟล์ผิดคน", issuer),
             HttpStatus.BAD_REQUEST);
-        RoundDto swapped = rounds.replaceInvoiceFile(r2, right, wrong, issuer).round();
+        RoundDto swapped = rounds.replaceInvoiceFile(r2, right, wrong, "ไฟล์ผิดคน", issuer).round();
         assertThat(swapped.status()).isEqualTo("INVOICED");
         assertThat(swapped.invoice().number()).isEqualTo("IV2611-0002");
         assertThat(swapped.files()).filteredOn(f -> "INVOICE".equals(f.kind())).extracting(f -> f.fileName()).containsExactly("right.pdf");
         assertThat(jdbc.queryForObject(fileSql, Map.of("r", r2), Long.class)).isNotEqualTo(wrong);
         assertThat(tickets.sumPaid(ticketId)).isEqualByComparingTo(paidBefore);
         assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_FILE_REPLACED");
-        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, issuer), HttpStatus.CONFLICT); // a stale screen
+        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, "x", issuer), HttpStatus.BAD_REQUEST);
+        assertThat(jdbc.queryForList("SELECT kind FROM sales.delivery_request_event WHERE delivery_request_id = :r", Map.of("r", r2), String.class))
+            .containsExactly("DOC_CORRECTION");
+        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, "ไฟล์ผิดคน", issuer), HttpStatus.CONFLICT); // a stale screen
         assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).anyMatch(n -> String.valueOf(n).contains("เปลี่ยนไฟล์"));
         // Account in scope, without the issuer grant, may swap too.
         var account = actor(createEmployee(employees, "บัญชี เปลี่ยนไฟล์", "acc-swap-dr@glr.co.th", "AC", "บัญชี", null), "account");
-        rounds.replaceInvoiceFile(r2, right, jdbc.queryForObject(fileSql, Map.of("r", r2), Long.class), account);
+        rounds.replaceInvoiceFile(r2, right, jdbc.queryForObject(fileSql, Map.of("r", r2), Long.class), "ไฟล์ผิดคน", account);
         jdbc.update("DELETE FROM sales.delivery_record WHERE delivery_request_id = :r", Map.of("r", r2));
         RoundDto back = rounds.voidInvoice(r2, new DeliveryRequestDtos.VoidInvoiceRequest("พิมพ์ยอดผิด"), issuer);
         assertThat(back.status()).isEqualTo("FORWARDED");
@@ -1786,11 +1812,11 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             + " WHERE customer_id = :c", Map.of("c", buyer));
         String fileSql = "SELECT invoice_attachment_id FROM sales.delivery_request WHERE delivery_request_id = :r";
         var wrong = rounds.replaceInvoiceFile(rid, buyerPdf("บริษัท รายอื่น จำกัด", "0100000000555"),
-            jdbc.queryForObject(fileSql, Map.of("r", rid), Long.class), issuer);
+            jdbc.queryForObject(fileSql, Map.of("r", rid), Long.class), "ไฟล์ผิดคน", issuer);
         assertThat(wrong.buyerMismatch()).isEqualTo(other);
         assertThat(wrong.round().status()).isEqualTo("INVOICED");
         assertThat(rounds.replaceInvoiceFile(rid, buyerPdf(name, "0100000000444"),
-            jdbc.queryForObject(fileSql, Map.of("r", rid), Long.class), issuer).buyerMismatch()).isNull();
+            jdbc.queryForObject(fileSql, Map.of("r", rid), Long.class), "ไฟล์ผิดคน", issuer).buyerMismatch()).isNull();
     }
 
     @Test

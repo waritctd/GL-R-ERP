@@ -442,6 +442,8 @@ describe('DeliveryRoundsPanel', () => {
     api.deliveryRequests.replaceInvoiceFile.mockResolvedValue({ round: round('INVOICED'), buyerMismatch: mismatch });
     renderPanel({ dealless: true });
     fireEvent.change(await screen.findByTestId('replace-invoice-input-' + round('INVOICED').id), { target: { files: [new File(['%PDF-'], 'b.pdf', { type: 'application/pdf' })] } });
+    fireEvent.change(await screen.findByTestId('replace-reason'), { target: { value: 'ไฟล์ผิดคน' } });
+    fireEvent.click(screen.getByTestId('replace-reason-go'));
     expect((await screen.findByTestId('invoice-buyer-mismatch')).textContent).toContain('บริษัท ชื่อในไฟล์ จำกัด');
   });
 
@@ -476,7 +478,7 @@ describe('DeliveryRoundsPanel', () => {
     const list = (v1, v2) => ({ order: ORDER, rounds: [{ ...r2, viewer: v2 }, { ...r1, viewer: v1 }], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 1000 });
     api.deliveryRequests.list.mockResolvedValue(list({ ...viewer(false), canIssue: true }, viewer(false)));
     const issuer = renderPanel({ dealless: true });
-    expect((await screen.findAllByTestId('open-round')).map((n) => n.textContent)).toEqual([expect.stringContaining('รอบส่งที่ 1'), expect.stringContaining('รอบส่งที่ 2')]);
+    expect((await screen.findAllByTestId('open-round')).map((n) => n.textContent)).toEqual([expect.stringContaining('รอบที่ 1'), expect.stringContaining('รอบที่ 2')]);
     expect(screen.getAllByTestId('invoice-confirm')).toHaveLength(1);
     issuer.unmount();
     api.deliveryRequests.list.mockResolvedValue(list(viewer(false), viewer(false)));

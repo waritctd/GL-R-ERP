@@ -113,7 +113,7 @@ public class DeliveryTripRepository {
     /** INVOICED, on a live deal, with goods left, not a customer pickup: the only rounds a trip may take. */
     public boolean plannable(long roundId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 " + ITEM_FROM
-            + " WHERE r.delivery_request_id = :id AND r.status = 'INVOICED' AND NOT r.customer_pickup AND t.lifecycle = 'ACTIVE' AND " + REMAINING
+            + " WHERE r.delivery_request_id = :id AND r.status = 'INVOICED' AND NOT r.customer_pickup AND r.ship_status IS DISTINCT FROM 'CANCELLED' AND t.lifecycle = 'ACTIVE' AND " + REMAINING
             + " > 0)", Map.of("id", roundId), Boolean.class));
     }
 

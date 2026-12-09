@@ -1,0 +1,166 @@
+/* Tokens only. Spec 0015 S2: one chip with the round's delivery status and one sheet to change it (board RV2). Six one-line
+ * choices; a reason only for แก้ไขเอกสาร and ยกเลิก; cancel is shown to everyone but only the warehouse planner may pick it. */
+import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { api } from '../../../api/index.js';
+import { queryKeys } from '../../../api/queryKeys.js';
+import { Button } from '../../../components/common/Button.jsx';
+import { Modal } from '../../../components/common/Modal.jsx';
+import { useIsMobile } from '../../../hooks/useIsMobile.js';
+import { cn } from '../../../utils/cn.js';
+import { Icon } from '../../../components/common/Icon.jsx';
+import { formatThaiDate, thaiMonths } from '../../../utils/format.js';
+import { ShipDateSheet } from './ForwardSheet.jsx';
+import { roundQtyText } from './deliveryRound.js';
+
+export const SHIP_STATUSES = [
+  { code: 'BY_ROUND', label: 'ตามรอบส่ง', hint: 'คลังจัดรอบและส่งถึงลูกค้า' },
+  { code: 'PICKUP_WAREHOUSE', label: 'รับเองที่โกดัง', hint: 'ลูกค้ามารับที่คลัง' },
+  { code: 'PICKUP_SHOWROOM', label: 'รับเองที่โชว์รูม', hint: 'ลูกค้ามารับที่โชว์รูม' },
+  { code: 'DOC_CORRECTED', label: 'แก้ไขเอกสาร', hint: 'ต้องแก้ใบกำกับหรือไฟล์ของรอบนี้', phoneHint: 'แก้ใบกำกับหรือไฟล์', reason: true },
+  { code: 'CANCELLED', label: 'ยกเลิก', hint: 'เฉพาะคลังสินค้า', phoneHint: 'เฉพาะคลัง', reason: true },
+  { code: 'OTHER', label: 'อื่น ๆ', hint: 'ระบุในหมายเหตุ' },
+];
+const BY_CODE = Object.fromEntries(SHIP_STATUSES.map((s) => [s.code, s]));
+const TONE = { CANCELLED: 'bg-danger-bg text-danger', DOC_CORRECTED: 'bg-warning-bg text-warning' };
+
+// "14 ธ.ค." for a phone line (the board drops the year there).
+const formatThaiDateShort = (iso) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(iso ?? ''); return m ? `${Number(m[2])} ${thaiMonths[Number(m[1]) - 1]}` : ''; };
+
+export function shipStatusLabel(code) {
+  return code ? BY_CODE[code]?.label ?? code : 'ยังไม่ระบุสถานะ';
+}
+
+/** The board's one row per round (RV2): place first, the invoice number as the second line, one chip, and the two actions. */
+export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate = false }) {
+  const [open, setOpen] = useState(false);
+  const [dateOpen, setDateOpen] = useState(false);
+  const [dateError, setDateError] = useState(null);
+  const isPhone = useIsMobile();
+  const queryClient = useQueryClient();
+  const saveDate = useMutation({
+    mutationFn: (date) => api.deliveryRequests.setPlannedShipDate(round.id, date),
+    onSuccess: () => {
+      setDateOpen(false);
+      queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.invoiceQueue() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() });
+    },
+    onError: (e) => setDateError(e?.message || 'บันทึกไม่สำเร็จ'),
+  });
+  const draft = round.status === 'DRAFT' || round.status === 'RETURNED';
+  const place = (round.deliveryAddress ?? '').split('\n')[0].trim() || 'ยังไม่ระบุที่ส่ง';
+  const dateEditable = editableDate && round.status === 'FORWARDED';
+  const queue = round.plannedShipDate ? `คิวส่ง ${isPhone ? formatThaiDateShort(round.plannedShipDate) : formatThaiDate(round.plannedShipDate)}` : (isPhone ? null : 'คิวส่งยังไม่ระบุ');
+  const corrections = round.correctionCount > 0 ? `แก้ไข ${round.correctionCount} ครั้ง` : null;
+  const sub = [
+    round.invoice?.number ?? (round.status === 'INVOICED' ? null : 'ยังไม่ออกใบกำกับ'),
+    `รอบที่ ${round.roundNo}`, roundQtyText(round), queue, round.shipRemark, isPhone ? corrections : null,
+  ].filter(Boolean);
+  const chip = (
+    <span className={cn('wrap-normal shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold', TONE[round.shipStatus] ?? (round.shipStatus ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid="ship-status-chip">
+      {shipStatusLabel(round.shipStatus)}
+    </span>
+  );
+  const actions = (
+    <div className={cn('flex items-center', isPhone ? 'justify-end gap-1' : 'gap-1.5')}>
+      {dateEditable ? (
+        <Button type="button" variant={isPhone ? 'text' : 'secondary'} size="sm" className="min-h-11 md:min-h-8" data-testid="ship-date-edit"
+          onClick={() => { setDateError(null); setDateOpen(true); }}>
+          {isPhone ? null : <Icon name="pencil" size={14} />}
+          {round.plannedShipDate || !isPhone ? 'แก้วันที่' : 'ระบุวันที่'}
+        </Button>
+      ) : null}
+      {round.canSetShipStatus ? (
+        <Button type="button" variant="secondary" size="sm" className="min-h-11 md:min-h-8" data-testid="ship-status-edit" onClick={() => setOpen(true)}>เปลี่ยนสถานะ</Button>
+      ) : null}
+    </div>
+  );
+  return (
+    <div className={cn('grid gap-x-3 gap-y-0.5 rounded-md border border-border bg-surface px-4 py-2', isPhone ? 'grid-cols-1' : 'grid-cols-[minmax(0,1fr)_auto] items-center')} data-testid="ship-status-row">
+      <div className={cn('flex min-w-0 items-center gap-2', isPhone && 'justify-between')}>
+        <b className={cn('min-w-0 [overflow-wrap:anywhere]', isPhone ? 'text-[0.9375rem]' : 'text-sm font-semibold')}>{orderLabel}{place}</b>
+        {draft ? null : chip}
+        {!isPhone && corrections ? <span className="shrink-0 rounded-full bg-surface-muted px-2.5 py-0.5 text-xs font-bold text-text-secondary" data-testid="ship-corrections">{corrections}</span> : null}
+      </div>
+      <small className={cn('text-text-muted', isPhone ? 'text-[0.8125rem]' : 'text-xs')} data-testid="ship-status-sub">{sub.join(' · ')}</small>
+      {isPhone ? actions : <div className="col-start-2 row-span-2 row-start-1">{actions}</div>}
+      {open ? <ShipStatusSheet round={round} ticketId={ticketId} place={place} onClose={() => setOpen(false)} /> : null}
+      {dateOpen ? <ShipDateSheet round={round} pending={saveDate.isPending} error={dateError} onSave={(date) => saveDate.mutate(date)} onClose={() => setDateOpen(false)} /> : null}
+    </div>
+  );
+}
+
+export function ShipStatusSheet({ round, ticketId, place = '', onClose }) {
+  const queryClient = useQueryClient();
+  const isPhone = useIsMobile();
+  const [status, setStatus] = useState(round.shipStatus ?? null);
+  const [reason, setReason] = useState('');
+  const [remark, setRemark] = useState(round.shipRemark ?? '');
+  const [error, setError] = useState(null);
+  const needsReason = Boolean(status && BY_CODE[status]?.reason);
+  const reasonOk = !needsReason || (reason.trim().length >= 5 && reason.trim().length <= 1000);
+  const save = useMutation({
+    mutationFn: () => api.deliveryRequests.setShipStatus(round.id, {
+      shipStatus: status, ...(needsReason ? { reason: reason.trim() } : {}), remark: remark.trim() || null,
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
+      onClose();
+    },
+    onError: (e) => setError(e?.message || 'บันทึกไม่สำเร็จ'),
+  });
+  const number = round.invoice?.number;
+  const field = 'w-full rounded-md border-[1.5px] border-border-input bg-surface px-3 text-[0.9375rem] font-normal text-text';
+  return (
+    <Modal
+      title={isPhone ? `เปลี่ยนสถานะ${number ? ` · ${number}` : ''}` : 'เปลี่ยนสถานะการส่ง'}
+      subtitle={isPhone ? undefined : [place, number].filter(Boolean).join(' · ')}
+      size="sm"
+      onClose={save.isPending ? () => {} : onClose}
+      testId="ship-status-sheet"
+      closeLabel="ปิด"
+      footer={(
+        <div className="flex w-full flex-col gap-1 md:flex-row md:justify-end md:gap-2">
+          {error ? <p role="alert" className="m-0 text-center text-sm text-danger md:mr-auto md:self-center" data-testid="ship-status-error">{error}</p> : null}
+          <Button type="button" variant="secondary" className="min-h-11" disabled={save.isPending} onClick={onClose}>ปิด</Button>
+          <Button type="button" variant="primary" className="min-h-11" disabled={!status || !reasonOk || save.isPending} data-testid="ship-status-save"
+            onClick={() => { setError(null); save.mutate(); }}>
+            {save.isPending ? 'กำลังบันทึก…' : 'บันทึกสถานะ'}
+          </Button>
+        </div>
+      )}
+    >
+      <div className="-mx-2 flex flex-col md:-mx-3 md:-my-3">
+        <div role="radiogroup" aria-label="สถานะการส่ง" className="flex flex-col">
+          {SHIP_STATUSES.map((s) => {
+            const locked = s.code === 'CANCELLED' && !round.canCancelShip;
+            return (
+              <label
+                key={s.code}
+                className={cn('flex min-h-11 items-center gap-2.5 rounded-md px-2 md:min-h-9', status === s.code && 'bg-primary-bg', locked ? 'cursor-not-allowed text-text-muted' : 'cursor-pointer')}
+                data-testid={`ship-status-option-${s.code}`}
+              >
+                <input type="radio" name="ship-status" className="peer sr-only" checked={status === s.code} disabled={locked || save.isPending} onChange={() => setStatus(s.code)} />
+                <span aria-hidden="true" className={cn('size-5 flex-none rounded-full border-2 border-border-muted bg-surface md:size-4', status === s.code && 'border-[6px] border-primary md:border-[5px]')} />
+                <b className="whitespace-nowrap text-[0.9375rem] md:text-sm md:font-semibold">{s.label}</b>
+                <small className="min-w-0 truncate text-[0.8125rem] font-normal text-text-muted md:text-xs">{isPhone ? s.phoneHint ?? s.hint : s.hint}</small>
+              </label>
+            );
+          })}
+        </div>
+        <label className="mt-2 flex flex-col gap-1 px-2 text-[0.8125rem] font-bold text-text-secondary">
+          <span>เหตุผล <span className="font-normal text-text-muted">(จำเป็นสำหรับ แก้ไขเอกสาร และ ยกเลิก)</span></span>
+          <textarea className={cn(field, 'min-h-20 py-2')} value={reason} maxLength={1000} data-testid="ship-status-reason" disabled={!needsReason}
+            onChange={(e) => setReason(e.target.value)} />
+        </label>
+        <label className="mt-2 flex flex-col gap-1 px-2 text-[0.8125rem] font-bold text-text-secondary">
+          <span>หมายเหตุถึงคนขับ <span className="font-normal text-text-muted">(ไม่บังคับ)</span></span>
+          <input className={cn(field, 'min-h-11')} value={remark} maxLength={500} data-testid="ship-status-remark" onChange={(e) => setRemark(e.target.value)} />
+        </label>
+      </div>
+    </Modal>
+  );
+}

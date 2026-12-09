@@ -132,7 +132,7 @@ public class DeliveryRequestService {
 
     private RoundsResponse listFor(long ticketId, UserPrincipal actor) {
         if (WarehouseStaff.is(actor)) {
-            return listForWarehouse(ticketId, holdsGrant(actor));
+            return listForWarehouse(ticketId, holdsGrant(actor), WarehouseStaff.isPlanner(actor, employees));
         }
         boolean holder = holdsGrant(actor);
         // Account reads the finance view of a deal, never the ticket routes: inside its list scope it may READ the rounds
@@ -205,7 +205,8 @@ public class DeliveryRequestService {
             d.customerName(), d.taxId(), d.branch(), d.customerFromDeal(), d.trip(), d.requestedDate(), d.customerPickup(), d.collected(),
             d.invoiceIssuance(), d.laterQty(), null, d.invoiceCustomerId(), d.invoiceCustomerSource(), d.customerAddress(),
             d.invoiceNameChoices(), d.deliveryAddressSource(), d.deliveryAddress(), d.deliveryMapUrl(), d.deliveryContacts(),
-            d.deliveryContactChoices(), d.plannedShipDate())).toList();
+            d.deliveryContactChoices(), d.plannedShipDate(), d.shipStatus(), d.shipRemark(),
+            d.canSetShipStatus(), d.canCancelShip(), d.correctionCount())).toList();
         return new RoundsResponse(r.order(), dtos, r.approvedQuotations(), r.canStart(), r.startBlockedReason(), null);
     }
 
@@ -227,13 +228,14 @@ public class DeliveryRequestService {
 
     /** The warehouse works through the round endpoints only (never the deal): once sales has sent a request it sees that
      * order's sent rounds, with no quotation money (the order block is names and codes, the quotation list is empty). */
-    private RoundsResponse listForWarehouse(long ticketId, boolean issuerFlag) {
+    private RoundsResponse listForWarehouse(long ticketId, boolean issuerFlag, boolean planner) {
         if (!rounds.hasSentRound(ticketId)) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
         TicketSummaryDto s = summary(ticketId);
         VoidCtx vctx = voidCtx(ticketId, issuerFlag);
         Memo memo = new Memo();
+        memo.planner = planner;
         List<RoundDto> dtos = rounds.findByTicket(ticketId).stream()
             .filter(r -> !DeliveryRequestDtos.DRAFT.equals(r.status())).map(r -> toDto(r, s, false, true, issuerFlag, vctx, memo)).toList();
         return new RoundsResponse(orderRef(s), dtos, List.of(), false, "ฝ่ายขายเจ้าของงานเป็นผู้ขอออกใบกำกับ", null);
@@ -286,6 +288,120 @@ public class DeliveryRequestService {
         }
         boolean grant = holdsGrant(actor);
         return toDto(rounds.findById(rid).orElseThrow(), s, false, true, grant, voidCtx(round.ticketId(), grant));
+    }
+
+    private static final Map<String, String> SHIP_LABEL = Map.of("BY_ROUND", "ตามรอบส่ง", "PICKUP_WAREHOUSE", "รับเองที่โกดัง",
+        "PICKUP_SHOWROOM", "รับเองที่โชว์รูม", "DOC_CORRECTED", "แก้ไขเอกสาร", "CANCELLED", "ยกเลิก", "OTHER", "อื่น ๆ");
+
+    /** Trimmed reason of 5 to 1000 characters, or a 400 saying {@code what}. */
+    private static String requiredReason(String reason, String what) {
+        String r = reason == null ? "" : reason.trim();
+        if (r.length() < 5 || r.length() > 1000) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, what + " (5 ถึง 1,000 ตัวอักษร)");
+        }
+        return r;
+    }
+
+    /**
+     * Sets the delivery status of a round (spec 0015 S2). The job's delivery writers and the warehouse planner may; only the
+     * planner may cancel. A document correction and a cancel need a reason. One history row per accepted call, a bell to the
+     * rep who asked and the job owner (an email too for a cancel and a correction), none to the actor. A pickup status sets
+     * customer_pickup and takes the round off an open trip; BY_ROUND clears customer_pickup. The round's document status stays.
+     */
+    @Transactional
+    public RoundDto setShipStatus(long rid, DeliveryRequestDtos.ShipStatusRequest request, UserPrincipal actor) {
+        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        TicketSummaryDto s = summary(peek.ticketId());
+        boolean planner = WarehouseStaff.isPlanner(actor, employees);
+        if (!planner && !ticketService.canWriteDeliveryRounds(s, actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        String status = request == null ? null : request.shipStatus();
+        if (status == null || !DeliveryRequestDtos.SHIP_STATUSES.contains(status)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "เลือกสถานะการส่งของ");
+        }
+        if ("CANCELLED".equals(status) && !planner) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "เฉพาะผู้จัดรอบส่งของคลังที่ยกเลิกรอบส่งได้");
+        }
+        boolean needsReason = "CANCELLED".equals(status) || "DOC_CORRECTED".equals(status);
+        String reason = needsReason ? requiredReason(request.reason(), "ระบุเหตุผล") : null;
+        String remark = blankToNull(request.remark());
+        if (remark != null && remark.length() > 500) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "หมายเหตุถึงคนขับต้องไม่เกิน 500 ตัวอักษร");
+        }
+        tickets.lockTicketForUpdate(peek.ticketId());
+        var round = rounds.findById(rid).orElseThrow();
+        if (DeliveryRequestDtos.DRAFT.equals(round.status())) {
+            // A draft is sales' private work: the warehouse cannot see it, and it has nothing to ship yet.
+            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ยังไม่ได้ส่งขอออกใบกำกับ");
+        }
+        if ("CANCELLED".equals(round.shipStatus()) && !planner) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "รอบที่ยกเลิกแล้ว เฉพาะผู้จัดรอบส่งของคลังที่เปลี่ยนสถานะได้");
+        }
+        boolean goodsLeft = rounds.lines(rid).stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
+        if ("CANCELLED".equals(status) && !goodsLeft) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ส่งของครบแล้ว ยกเลิกไม่ได้");
+        }
+        // The pickup flag follows the status only where setPickup would allow it: an INVOICED round with goods left on a live deal.
+        boolean pickupAllowed = planner && DeliveryRequestDtos.INVOICED.equals(round.status())
+            && DealLifecycle.ACTIVE.equals(s.lifecycle()) && goodsLeft;
+        rounds.setShipStatus(rid, status, remark);
+        if (status.startsWith("PICKUP_")) {
+            rounds.removeFromOpenTrip(rid);
+            if (pickupAllowed) {
+                rounds.setCustomerPickup(rid, true);
+            }
+        } else if ("BY_ROUND".equals(status)) {
+            if (pickupAllowed) {
+                rounds.setCustomerPickup(rid, false);
+            }
+        } else if ("CANCELLED".equals(status)) {
+            rounds.removeFromOpenTrip(rid);
+            if (round.customerPickup()) {
+                rounds.setCustomerPickup(rid, false);
+            }
+        }
+        String kind = "CANCELLED".equals(status) ? "CANCEL" : "DOC_CORRECTED".equals(status) ? "DOC_CORRECTION" : "STATUS_SET";
+        rounds.addEvent(rid, kind, status, reason, actor.id(), actor.name());
+        String eventKind = "CANCEL".equals(kind) ? TicketEventKind.DELIVERY_CANCELLED
+            : "DOC_CORRECTION".equals(kind) ? TicketEventKind.DELIVERY_DOC_CORRECTED : TicketEventKind.DELIVERY_STATUS_CHANGED;
+        String text = "รอบส่งที่ " + round.roundNo() + " · สถานะการส่งของ: " + SHIP_LABEL.get(status)
+            + (reason == null ? "" : " · เหตุผล: " + reason);
+        tickets.addEvent(s.id(), actor.id(), actor.name(), eventKind, null, null, text);
+        notifyRequester(s, round, eventKind, displayCode(s) + " " + text, actor, !"STATUS_SET".equals(kind));
+        return toDto(rounds.findById(rid).orElseThrow(), s, ticketService.canWriteDeliveryRounds(s, actor), WarehouseStaff.is(actor),
+            holdsGrant(actor), VoidCtx.NONE, planner ? plannerMemo() : new Memo());
+    }
+
+    private static Memo plannerMemo() {
+        Memo m = new Memo();
+        m.planner = true;
+        return m;
+    }
+
+    /** The rep who asked for the round and the job owner (when different), never the actor. Bell only unless {@code mail}. */
+    private void notifyRequester(TicketSummaryDto s, DeliveryRequestRepository.Row round, String type, String message,
+                                 UserPrincipal actor, boolean mail) {
+        java.util.Set<Long> told = new java.util.LinkedHashSet<>();
+        if (round.requestedById() != null) {
+            told.add(round.requestedById());
+        }
+        told.add(s.createdById());
+        told.remove(actor.id());
+        String link = "/tickets/" + s.id() + "?tab=ship";
+        told.forEach(id -> {
+            if (mail) {
+                notifications.notifyEmployeeAtLink(id, type, message, link);
+            } else {
+                notifications.notifyEmployeeBellOnly(id, type, message, link);
+            }
+        });
+    }
+
+    /** A voided invoice or a replaced invoice file is a document correction: one history row (the notice and mail come from the caller). */
+    private void recordDocCorrection(TicketSummaryDto s, DeliveryRequestRepository.Row round, String reason, String what,
+                                     UserPrincipal actor) {
+        rounds.addEvent(round.id(), "DOC_CORRECTION", null, reason, actor.id(), actor.name());
     }
 
     @Transactional
@@ -868,14 +984,15 @@ public class DeliveryRequestService {
      * Same people as the void. {@code replaces} is the file the caller was looking at, so a stale screen cannot overwrite.
      */
     @Transactional
-    public DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(long rid, MultipartFile file, long replaces, UserPrincipal actor) {
-        return replaceInvoiceFile(rid, file, replaces, actor, prepareReplacement(rid, file, actor));
+    public DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(long rid, MultipartFile file, long replaces, String reason, UserPrincipal actor) {
+        return replaceInvoiceFile(rid, file, replaces, reason, actor, prepareReplacement(rid, file, actor));
     }
 
     @Transactional
-    public DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(long rid, MultipartFile file, long replaces, UserPrincipal actor,
-                                                                      TaxInvoiceBuyerReader.Buyer pdfBuyer) {
+    public DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(long rid, MultipartFile file, long replaces, String reasonText,
+                                                                      UserPrincipal actor, TaxInvoiceBuyerReader.Buyer pdfBuyer) {
         boolean holder = requireInvoiceCorrector(rid, actor);
+        String reason = requiredReason(reasonText, "ระบุเหตุผลที่เปลี่ยนไฟล์ใบกำกับ");
         var round = lockedRound(rid);
         if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
@@ -894,6 +1011,7 @@ public class DeliveryRequestService {
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_FILE_REPLACED, null, null,
             "รอบส่งที่ " + round.roundNo() + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " หลังยืนยันแล้ว จาก "
             + oldName + " เป็น " + stored.fileName() + " · เลขที่และยอดคงเดิม");
+        recordDocCorrection(s, round, reason, "เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber(), actor);
         // The confirm's notice type again (a new type needs a migration): someone may be holding the wrong file.
         notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED, displayCode(s) + " รอบส่งที่ " + round.roundNo()
             + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " แล้ว กรุณาเปิดไฟล์ใหม่", actor);
@@ -1034,10 +1152,7 @@ public class DeliveryRequestService {
         if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
         }
-        String reason = request == null || request.reason() == null ? "" : request.reason().trim();
-        if (reason.isEmpty() || reason.length() > 300) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลที่ยกเลิกใบกำกับ (ไม่เกิน 300 ตัวอักษร)");
-        }
+        String reason = requiredReason(request == null ? null : request.reason(), "ระบุเหตุผลที่ยกเลิกใบกำกับ");
         TicketSummaryDto s = summary(round.ticketId());
         String blocked = voidCtx(s.id(), true).blocked(round);
         if (blocked != null) {
@@ -1060,6 +1175,7 @@ public class DeliveryRequestService {
             "รอบส่งที่ " + round.roundNo() + " · ยกเลิก" + what + " · เหตุผล: " + reason
             + (steppedBack == null ? "" : " · สถานะการชำระเงินย้อนกลับเป็น " + PAYMENT_LABEL.getOrDefault(steppedBack, steppedBack))
             + " · ขั้นของงานคงไว้ตามเดิม ไม่ย้อนกลับ");
+        recordDocCorrection(s, round, reason, "ยกเลิกใบกำกับ " + round.invoiceNumber(), actor);
         notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_VOIDED, displayCode(s) + " รอบส่งที่ " + round.roundNo()
             + " · ยกเลิกใบกำกับ " + round.invoiceNumber() + " แล้ว รอออกใบกำกับใหม่ · " + reason, actor);
         return toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true));
@@ -1490,6 +1606,7 @@ public class DeliveryRequestService {
         boolean blockRead;
         String block;
         Integer invoiceIssuance;
+        boolean planner;
     }
 
     private RoundDto toDto(DeliveryRequestRepository.Row r, TicketSummaryDto s, boolean canWrite, boolean warehouse,
@@ -1540,7 +1657,8 @@ public class DeliveryRequestService {
             // Feedback #119 (owner, 2026-12-08): the warehouse reads the address too; still no tax id, branch or choices.
             buyer.address(), editable ? invoiceNameChoices(r, s) : List.of(),
             r.deliveryAddressSource(), r.deliveryAddress(), r.deliveryMapUrl(), r.deliveryContacts(),
-            editable ? rounds.contactChoices(r.ticketId(), r.id()) : List.of(), r.plannedShipDate());
+            editable ? rounds.contactChoices(r.ticketId(), r.id()) : List.of(), r.plannedShipDate(),
+            r.shipStatus(), r.shipRemark(), !draft && (canWrite || memo.planner), !draft && memo.planner, r.correctionCount());
     }
 
     /** A pickup says when and who; a delivered round says only the day (its recipient stays off the round list). */

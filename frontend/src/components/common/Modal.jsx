@@ -9,6 +9,7 @@ import { cn } from '../../utils/cn.js';
 // breakpoint (`wide` adds a `desktop:` pair, which tailwind-merge keeps apart). One size's classes on the element at a
 // time sidesteps that.
 const SIZE_CLASSNAMES = {
+  sm: 'w-[min(420px,100%)] max-h-[min(640px,calc(100dvh-40px))]',
   md: 'w-[min(720px,100%)] max-h-[min(760px,calc(100dvh-40px))]',
   lg: 'w-[min(1040px,100%)] max-h-[calc(100dvh-40px)]',
   // md below desktop, 960px from the desktop band up (the delivery request, #119 IR7).

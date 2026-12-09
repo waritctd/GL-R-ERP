@@ -511,6 +511,7 @@ export const API_ROUTES = {
     voidInvoice: (rid) => `/api/delivery-requests/${rid}/void-invoice`,
     recordDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries`,
     pickup: (rid) => `/api/delivery-requests/${rid}/pickup`,
+    shipStatus: (rid) => `/api/delivery-requests/${rid}/ship-status`,
   },
   attachments: {
     list: (ticketId) => `/api/tickets/${ticketId}/attachments`,

@@ -39,7 +39,10 @@ public class DeliveryRequestRepository {
                       String invoiceCustomerAddress,
                       String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
                       List<DeliveryRequestDtos.DeliveryContact> deliveryContacts,
-                      java.time.LocalDate plannedShipDate) {}
+                      java.time.LocalDate plannedShipDate, String shipStatus, String shipRemark, int correctionCount) {}
+
+    /** One row of a round's delivery history (S2). */
+    public record EventRow(String kind, String shipStatus, String reason, long actorId, String actorName, Instant createdAt) {}
 
     /** One ticket_item's coverage facts for a new round (see {@link #coverage}). */
     public record Coverage(long itemId, String description, String unit, BigDecimal qty, BigDecimal remaining) {}
@@ -52,7 +55,10 @@ public class DeliveryRequestRepository {
                r.invoice_attachment_id, %s AS invoiced_by_name, r.invoiced_at, r.requested_date, r.customer_pickup, r.payment_state,
                r.invoice_customer_id, r.invoice_customer_source, r.invoice_customer_name, r.invoice_customer_tax_id,
                r.invoice_customer_branch, r.invoice_customer_address,
-               r.delivery_address_source, r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts, r.planned_ship_date
+               r.delivery_address_source, r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts, r.planned_ship_date,
+               r.ship_status, r.ship_remark,
+               (SELECT count(*) FROM sales.delivery_request_event ev WHERE ev.delivery_request_id = r.delivery_request_id
+                   AND ev.kind = 'DOC_CORRECTION') AS correction_count
           FROM sales.delivery_request r
           LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
           LEFT JOIN hr.employee rb ON rb.employee_id = r.requested_by
@@ -220,6 +226,34 @@ public class DeliveryRequestRepository {
     public void setCustomerPickup(long id, boolean pickup) {
         jdbc.update("UPDATE sales.delivery_request SET customer_pickup = :p WHERE delivery_request_id = :id",
             new MapSqlParameterSource().addValue("id", id).addValue("p", pickup));
+    }
+
+    public void setShipStatus(long id, String status, String remark) {
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = :s, ship_remark = :r WHERE delivery_request_id = :id",
+            new MapSqlParameterSource().addValue("id", id).addValue("s", status).addValue("r", remark));
+    }
+
+    /** Takes the round off its open trip (if any); it stays in the trip's history as REMOVED. */
+    public void removeFromOpenTrip(long id) {
+        jdbc.update("UPDATE sales.delivery_trip_round SET state = 'REMOVED', updated_at = clock_timestamp() WHERE delivery_request_id = :id AND state = 'PLANNED'",
+            Map.of("id", id));
+    }
+
+    /** Insert only: the history of a round is never changed. */
+    public void addEvent(long id, String kind, String shipStatus, String reason, long actorId, String actorName) {
+        jdbc.update("""
+            INSERT INTO sales.delivery_request_event (delivery_request_id, kind, ship_status, reason, actor_id, actor_name)
+            VALUES (:id, :k, :s, :r, :a, :n)
+            """, new MapSqlParameterSource().addValue("id", id).addValue("k", kind).addValue("s", shipStatus)
+            .addValue("r", reason).addValue("a", actorId).addValue("n", actorName));
+    }
+
+    public List<EventRow> events(long id) {
+        return jdbc.query("""
+            SELECT kind, ship_status, reason, actor_id, actor_name, created_at FROM sales.delivery_request_event
+             WHERE delivery_request_id = :id ORDER BY created_at, event_id
+            """, Map.of("id", id), (rs, n) -> new EventRow(rs.getString("kind"), rs.getString("ship_status"),
+            rs.getString("reason"), rs.getLong("actor_id"), rs.getString("actor_name"), rs.getTimestamp("created_at").toInstant()));
     }
 
     public boolean onOpenTrip(long id) {
@@ -751,6 +785,7 @@ public class DeliveryRequestRepository {
             rs.getString("invoice_customer_branch"), rs.getString("invoice_customer_address"),
             rs.getString("delivery_address_source"), rs.getString("delivery_address"), rs.getString("delivery_map_url"),
             DeliveryContactsJson.read(rs.getString("delivery_contacts")),
-            rs.getObject("planned_ship_date", java.time.LocalDate.class));
+            rs.getObject("planned_ship_date", java.time.LocalDate.class),
+            rs.getString("ship_status"), rs.getString("ship_remark"), rs.getInt("correction_count"));
     }
 }

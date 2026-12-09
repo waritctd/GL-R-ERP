@@ -31,7 +31,7 @@ export function VoidInvoiceSheet({ round, ticketId, onClose }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
     },
   });
-  const empty = !reason.trim();
+  const empty = reason.trim().length < 5;
   return (
     <Modal
       title="ยกเลิกใบกำกับนี้"
@@ -40,7 +40,7 @@ export function VoidInvoiceSheet({ round, ticketId, onClose }) {
       footer={(
         <div className="flex w-full flex-col gap-1">
           {error ? <p role="alert" className="m-0 text-center text-sm text-danger" data-testid="void-error">{error}</p> : null}
-          {empty ? <p role="status" className="m-0 text-center text-sm text-text-secondary" data-testid="void-blocked">ระบุเหตุผลที่ยกเลิก</p> : null}
+          {empty ? <p role="status" className="m-0 text-center text-sm text-text-secondary" data-testid="void-blocked">ระบุเหตุผลที่ยกเลิก อย่างน้อย 5 ตัวอักษร</p> : null}
           <Button type="button" variant="danger" className="w-full" disabled={empty || mutation.isPending} data-testid="void-go" onClick={() => { setError(null); mutation.mutate(); }}>
             {mutation.isPending ? 'กำลังยกเลิก…' : 'ยกเลิกใบกำกับ'}
           </Button>
@@ -59,7 +59,7 @@ export function VoidInvoiceSheet({ round, ticketId, onClose }) {
           <textarea
             className="min-h-24 w-full rounded-md border border-border-input bg-surface px-3 py-2 text-base font-normal"
             value={reason}
-            maxLength={300}
+            maxLength={1000}
             data-testid="void-reason"
             onChange={(e) => setReason(e.target.value)}
           />
