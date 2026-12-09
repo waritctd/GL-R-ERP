@@ -63,6 +63,7 @@ Build in this order. Each slice is one branch from `origin/develop`.
 | S8 | Sales documents tabs | no | yes | minor |
 | S9 | AI number on notices, Express tick | yes | yes | minor |
 | U1 | Job page cleanup: one status card, more menu, boxes on overview only, one phone action | no | no | minor, before S7 |
+| U1b | Job page header and overview body match board RV1 (customer-name title, amount and owner subtitle, orders table, documents, latest movement, contacts with tap-to-call). Adds contact phone and position to the parties read | no | small (`DealPartyDto`) | minor, after U1 |
 | U2 | Warehouse: merge งานคลัง into การขนส่ง | no | no | minor, before S2 |
 | U3 | Slip wording, เอกสารขาย control rows, Sales Support menu | no | no | patch |
 | S10 | Drop the old flag columns | yes | yes | patch, one release after S6 is live |
@@ -190,6 +191,7 @@ Approved by the owner on 2026-12-09, all ten. The audit with before screenshots 
 | 8 | The three lists of S8 sit under one second level, การเงิน, inside เอกสารขาย. They are not three more top tabs. The tax invoices list links to `/tax-invoices` for the holders who may issue. | S8 |
 | 9 | On a phone the job page keeps one fixed main action at the bottom. The copy of it inside the page is removed. | U1 |
 | 10 | The delivery status of S2 is one chip on the round and one sheet to change it. S4 is the delivery round's own page at `/shipping/rounds/:rid`. Import's inbound round page is not changed. | S2, S4 |
+| 11 | The job page header shows the customer name, then job number · amount · โอกาส · เจ้าของงาน, with โทรแล้ว, นัดเข้าพบ and ⋯ (ส่งตัวอย่าง sits in ⋯). Under the status card the overview shows ออเดอร์ในโครงการนี้ (ค้างรับ is the backend's payable minus received, floored at zero), เอกสารของงาน, ความเคลื่อนไหวล่าสุด and ผู้ติดต่อ; history, ข้อมูลงาน and the contractors list move into a รายละเอียดงาน section below. | U1b |
 
 U5. Slip words, used everywhere:
 

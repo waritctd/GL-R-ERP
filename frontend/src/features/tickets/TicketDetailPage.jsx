@@ -1892,11 +1892,17 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   }
   if (sections.depositNotice && depositNotice) {
     const issued = depositNotice.status === 'ISSUED';
+    // รับเงินแล้ว: the deposit receipt (recorded only once the account has confirmed the money), earliest first.
+    const depositReceipt = [...paymentReceipts].filter((r) => r.kind === 'DEPOSIT')
+      .sort((a, b) => new Date(a.receivedAt ?? 0) - new Date(b.receivedAt ?? 0))[0];
     overviewDocumentRows.push({
       key: 'deposit', title: depositNotice.docNumber ? `ใบแจ้งมัดจำ ${depositNotice.docNumber}` : 'ใบแจ้งมัดจำ (ฉบับร่าง)',
-      pill: { label: issued ? 'ออกเอกสารแล้ว' : 'ร่าง', tone: issued ? 'success' : 'neutral' }, to: `/tickets/${ticketId}/deposit`,
-      sub: [depositNotice.totalPayable != null ? formatMoney(depositNotice.totalPayable) : null,
-        issued && (depositNotice.issueDate ?? depositNotice.docDate) ? `ออกเมื่อ ${formatThaiDate(depositNotice.issueDate ?? depositNotice.docDate)}` : null].filter(Boolean).join(' · '),
+      pill: depositReceipt ? { label: 'รับเงินแล้ว', tone: 'success' } : { label: issued ? 'ออกเอกสารแล้ว' : 'ร่าง', tone: issued ? 'success' : 'neutral' },
+      to: `/tickets/${ticketId}/deposit`,
+      sub: depositReceipt
+        ? `${formatMoney(depositReceipt.amount)} · รับเงินแล้ว ${formatThaiDate(depositReceipt.receivedAt)}`
+        : [depositNotice.totalPayable != null ? formatMoney(depositNotice.totalPayable) : null,
+          issued && (depositNotice.issueDate ?? depositNotice.docDate) ? `ออกเมื่อ ${formatThaiDate(depositNotice.issueDate ?? depositNotice.docDate)}` : null].filter(Boolean).join(' · '),
     });
   }
   // ความเคลื่อนไหวล่าสุด: the audit trail, newest first.
@@ -2041,7 +2047,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       <DealStageCorrectionCard ref={stageCorrectionRef} inline={activeTab === 'overview'} ticketId={ticketId} salesStage={summary.salesStage} ownerId={summary.createdById} catalog={stageCatalog} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
       {activeTab !== 'overview' && summary.salesStage === 'CLOSED_PAID' && !summary.invoiceOnFile ? <AwaitingInvoiceNotice /> : null}
       {/* Off ภาพรวม it draws nothing, only its dialogs: `contents`, so it takes no gap. */}
-      <div className={activeTab !== 'overview' ? 'contents' : 'min-w-0'}>
+      {/* Always `contents`: the panel draws nothing on ภาพรวม, and a box here added an empty flex row (a ~50px band under the tabs). */}
+      <div className="contents">
       <DealStagePanel
         ref={dealStagePanelRef}
         summary={summary}
@@ -2098,7 +2105,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       {/* The five tabs (ticketDetailTabs.js): ภาพรวม · ใบเสนอราคา · เงิน · ส่งของ · ไฟล์. Each body is a layout
           (DealTabBodies.jsx); every panel in it keeps the gate it had in the old six tabs, decided right here. Tabs.jsx
           keeps only the active one mounted. */}
-      <div className="min-w-0">
+      <div className="min-w-0 [&>[role=tabpanel]]:pt-0">
       <TabPanel id="overview" idPrefix="ticket-detail" active={activeTab === 'overview'}>
         <DealOverviewTab
           banner={(() => {
