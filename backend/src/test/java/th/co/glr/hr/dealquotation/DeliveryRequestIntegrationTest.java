@@ -1356,6 +1356,32 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     /** What a rep does before sending: the job's own customer, unless the round already has a pick. */
+    @Test
+    void shippingReport_listsSentRoundsWithoutDrafts_filtersThem_andReadsPerRole() {
+        long ticketId = confirmedDeal();
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        assertThat(rounds.report(null, null, null, null, null, null, warehouse).items()).as("a draft is not listed").isEmpty();
+        rounds.send(picked(rid), null, salesActor);
+        jdbc.update("UPDATE sales.delivery_request SET planned_ship_date = :d WHERE delivery_request_id = :id", Map.of("d", TODAY.plusDays(3), "id", rid));
+        var all = rounds.report(null, null, null, null, null, null, warehouse);
+        assertThat(all.total()).isEqualTo(1);
+        assertThat(all.items().get(0)).satisfies(i -> {
+            assertThat(i.deliveryRequestId()).isEqualTo(rid);
+            assertThat(i.shipDate()).isEqualTo(TODAY.plusDays(3));
+            assertThat(i.shipStatus()).as("S2 not built: nothing stated").isNull();
+            assertThat(i.correctionCount()).isZero();
+        });
+        assertThat(rounds.report(null, null, "UNSET", null, null, null, warehouse).total()).isEqualTo(1);
+        assertThat(rounds.report(null, null, "BY_ROUND", null, null, null, warehouse).total()).isZero();
+        assertThat(rounds.report(TODAY.plusDays(1), null, null, null, null, null, warehouse).total()).as("requested before the range").isZero();
+        assertThat(rounds.report(null, null, null, "zzz-no-match", null, null, warehouse).total()).isZero();
+        // The owning rep reads it, another rep sees none of it, import and a role with no business there are refused.
+        assertThat(rounds.report(null, null, null, null, null, null, salesActor).total()).isEqualTo(1);
+        assertThat(rounds.report(null, null, null, null, null, null, otherSales).total()).isZero();
+        refusal(() -> rounds.report(null, null, null, null, null, null, actor(warehouse.id(), "import")), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.report(null, null, null, null, null, null, actor(warehouse.id(), "employee")), HttpStatus.FORBIDDEN);
+    }
+
     private long picked(long rid) {
         jdbc.update("""
             UPDATE sales.delivery_request r SET invoice_customer_id = t.customer_id, invoice_customer_source = 'DEAL'

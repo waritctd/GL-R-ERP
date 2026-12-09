@@ -1006,6 +1006,10 @@ export const api = {
   },
   deliveryRequests: {
     awaitingInvoice: () => apiRequest(API_ROUTES.deliveryRequests.awaitingInvoice),
+    // Shipping report, no prices (spec 0015 S3). params { from, to, status, q, page, size } -> { items: [{ deliveryRequestId, ticketId,
+    // roundNo, displayCode, invoiceNumber, customerName, projectName, sentOn, shipStatus, plannedShipDate, tripDate, shipDate,
+    // shipRemark, correctionCount, cancelled }], page, size, total }. Import is refused; a plain rep reads only their own jobs.
+    report: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.report, params)),
     // The issuer's confirmed invoices, newest 100 -> { items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
     // invoiceNumber, invoiceDate, attachmentId, fileName, invoiceTotal, paymentState, invoicedAt, canVoid }] }.
     issued: () => apiRequest(API_ROUTES.deliveryRequests.issued),

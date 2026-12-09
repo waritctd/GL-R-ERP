@@ -44,6 +44,15 @@ public class DeliveryRequestController {
         return new DeliveryRequestDtos.IssuedInvoicesResponse(service.issuedInvoices(sessions.requireUser(session)));
     }
 
+    @GetMapping("/delivery-requests/report")
+    DeliveryRequestDtos.ReportResponse report(@RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate from,
+                                              @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate to,
+                                              @RequestParam(required = false) String status, @RequestParam(required = false) String q,
+                                              @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                              HttpSession session) {
+        return service.report(from, to, status, q, page, size, sessions.requireUser(session));
+    }
+
     @PostMapping("/delivery-requests/{rid}/payment-proof")
     RoundResponse attachPaymentProof(@PathVariable long rid, @RequestParam("file") MultipartFile file,
                                      @RequestParam("invoiceIssuance") int invoiceIssuance, HttpSession session) {
