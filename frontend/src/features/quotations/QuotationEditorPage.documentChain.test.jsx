@@ -269,5 +269,13 @@ describe('QuotationEditorPage — the document chain card', () => {
       await waitFor(() => expect(undoBtn()).toBeNull());
       expect(await (await card()).findByRole('button', { name: 'ยืนยันคำสั่งซื้อ' })).toBeTruthy();
     });
+
+    it('says why when the server refuses, instead of hiding the button', async () => {
+      api.documentChain.get.mockResolvedValue({ documentChain: confirmed({ order: { undoable: false, undoRefusal: 'ยกเลิกไม่ได้ — ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว' } }) });
+      renderPage();
+      await card();
+      expect((await screen.findByTestId('quotation-chain-undo-refusal')).textContent).toContain('ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว');
+      expect(undoBtn()).toBeNull();
+    });
   });
 });
