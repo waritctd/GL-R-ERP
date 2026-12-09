@@ -17,7 +17,8 @@ import { downloadBlob } from '../../utils/download.js';
 import { ApprovalBasisPill } from './ApprovalBasisPill.jsx';
 import { cn } from '../../utils/cn.js';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
-import { isSalesSupport } from '../../app/permissions.js';
+import { canViewSalesFinance, isSalesSupport } from '../../app/permissions.js';
+import { FIN_TABS, FinanceToggle, SalesFinance } from './SalesFinanceTabs.jsx';
 import { partyStatusLabel } from '../tickets/dealPartyMeta.js';
 import {
   canApproveDealQuotation, canCreateDealQuotationStandalone, DEAL_QUOTATION_AMOUNT_OPTIONS,
@@ -976,6 +977,14 @@ export function QuotationListPage({ user, showToast }) {
   function selectDoc(key) {
     setSearchParams(key === 'quotation' ? {} : { doc: key }, { replace: true });
   }
+  // ?view=finance&fin= opens the การเงิน level (account, CEO, Sales Support); anyone else always gets the documents.
+  const canFinance = hasLists && canViewSalesFinance(user);
+  const view = canFinance && searchParams.get('view') === 'finance' ? 'finance' : 'docs';
+  const requestedFin = searchParams.get('fin');
+  const fin = FIN_TABS.some((tab) => tab.key === requestedFin) ? requestedFin : 'slips';
+  const selectView = (next) => setSearchParams(next === 'finance' ? { view: 'finance' } : {}, { replace: true });
+  const selectFin = (key) => setSearchParams({ view: 'finance', fin: key }, { replace: true });
+  const viewToggle = canFinance ? <FinanceToggle view={view} onChange={selectView} /> : null;
   // Advisory counts for the tab labels (a failed call just leaves the number off). The quotation count shares its
   // cache entry with QuotationsTab's own counts call when no period filter is set.
   const quotationCounts = useQuery({ queryKey: queryKeys.dealQuotationCounts(undefined), queryFn: () => api.dealQuotations.counts().then((r) => r ?? null) }).data;
@@ -1070,8 +1079,11 @@ export function QuotationListPage({ user, showToast }) {
       />
       )}
 
-      {hasLists ? (
-        <div role="tablist" aria-label="ประเภทเอกสาร" className="flex gap-1 border-b border-border mobile:grid mobile:grid-cols-3 mobile:gap-0">
+      {view === 'finance' ? <SalesFinance user={user} fin={fin} onFin={selectFin} toggle={viewToggle} /> : null}
+      {hasLists && view === 'docs' ? (
+        <div className={cn(canFinance && !isMobile && 'flex flex-wrap items-center justify-between gap-3 border-b border-border', canFinance && isMobile && 'grid gap-2')}>
+        {canFinance && isMobile ? viewToggle : null}
+        <div role="tablist" aria-label="ประเภทเอกสาร" className={cn('flex gap-1 mobile:grid mobile:grid-cols-3 mobile:gap-0', !(canFinance && !isMobile) && 'border-b border-border')}>
           {DOC_TABS.map((tab) => {
             const active = doc === tab.key;
             const count = docCounts[tab.key];
@@ -1108,12 +1120,16 @@ export function QuotationListPage({ user, showToast }) {
             );
           })}
         </div>
+        {canFinance && !isMobile ? viewToggle : null}
+        </div>
       ) : null}
+      {view === 'docs' ? (
       <div id="sales-docs-panel" role="tabpanel" aria-labelledby={hasLists ? `doc-tab-${doc}` : undefined}>
         <DocViewerContext.Provider value={docViewer}>
           {doc === 'quotation' ? <QuotationsTab user={user} /> : <DealDocumentList key={doc} kind={doc} user={user} onGoToQuotations={() => selectDoc('quotation')} />}
         </DocViewerContext.Provider>
       </div>
+      ) : null}
       {picking ? (
         <DealPickSheet onClose={() => setPicking(false)} onCreateNew={() => { setPicking(false); setCreating(true); }} />
       ) : null}

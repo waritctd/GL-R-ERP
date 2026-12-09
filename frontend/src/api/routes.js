@@ -481,6 +481,10 @@ export const API_ROUTES = {
     file: (id) => `/api/payment-slips/${id}/file`,
     action: (id, action) => `/api/payment-slips/${id}/${action}`,
   },
+  salesDocuments: {
+    taxInvoices: '/api/sales-documents/tax-invoices',
+    received: '/api/sales-documents/received',
+  },
   creditNotes: {
     list: (ticketId) => `/api/tickets/${ticketId}/credit-notes`,
     file: (id) => `/api/credit-notes/${id}/file`,

@@ -10551,6 +10551,23 @@ const mockCreditVatPercent = (ticketId) => (mockApprovedQuotationsOf(ticketId)
   .some((a) => mockDealQuotations.find((q) => q.id === a.id)?.documentLanguage === 'EN') ? 0 : 7);
 const mockSlips = [];
 
+function requireMockSalesDocuments() {
+  const user = requireSession();
+  const grant = ['sales', 'sales_manager'].includes(user.role) && holdsAllSalesDocumentsGrant(user);
+  if (!['account', 'ceo'].includes(user.role) && !grant) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+// Date range + contains-match over customer, job code and document number, newest first, capped at 500 (the backend's LIMIT).
+function mockSalesDocumentRows(rows, { from, to, q }, dateKey, numberKey) {
+  const needle = (q ?? '').trim().toLowerCase();
+  return rows
+    .filter((r) => (!from || (r[dateKey] ?? '') >= from) && (!to || (r[dateKey] ?? '') <= to))
+    .filter((r) => !needle || [r.customerName, r.ticketCode, r[numberKey]].some((v) => String(v ?? '').toLowerCase().includes(needle)))
+    .sort((a, b) => String(b[dateKey] ?? '').localeCompare(String(a[dateKey] ?? '')))
+    .slice(0, 500);
+}
+
 function mockPushSlip(ticket, user, { amount, transferDate, note, fileName, mimeType, sourceInvoiceNumber = null }) {
   const slip = {
     id: mockSlips.length + 1, ticketId: ticket.id, ticketCode: ticket.code, customerName: ticket.customerName ?? null,
@@ -18636,6 +18653,36 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async link(id, receiptId) {
       void receiptId;
       return mockSetSlip(id, 'CONFIRMED');
+    },
+  },
+  // Mirrors SalesDocumentsController + SalesDocumentsService (salesdocuments/): read only, account, ceo, and the
+  // MANAGE_ALL_SALES_DOCUMENTS holder in a sales role. Money state mirrors SalesDocumentsRepository#taxInvoices.
+  salesDocuments: {
+    async taxInvoices({ from, to, q } = {}) {
+      requireMockSalesDocuments();
+      const rows = mockDeliveryRequests.filter((r) => r.invoice?.number).map((r) => {
+        const ticket = db.tickets.find((t) => t.id === r.ticketId);
+        const slip = [...mockSlips].reverse().find((s) => s.ticketId === r.ticketId && s.sourceInvoiceNumber === r.invoice.number && s.status !== 'WITHDRAWN');
+        const state = r.invoice.receiptId != null || slip?.status === 'CONFIRMED' ? 'PAID'
+          : slip?.status === 'PENDING' ? 'SLIP_WAITING' : slip?.status === 'RETURNED' ? 'SLIP_SENT'
+            : r.invoice.paymentState === 'AFTER_DELIVERY' ? 'PAY_AFTER_DELIVERY' : r.invoice.paymentState === 'BILLING' ? 'BILLING' : null;
+        return {
+          kind: 'IV', number: r.invoice.number, ticketId: r.ticketId, ticketCode: ticket?.code ?? '', customerName: ticket?.customerName ?? null,
+          roundNo: r.roundNo ?? null, date: r.invoice.date ?? null, amount: r.invoice.total ?? null, moneyState: state,
+        };
+      });
+      return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'date', 'number') });
+    },
+    async received({ from, to, q } = {}) {
+      requireMockSalesDocuments();
+      const rows = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
+        const ticket = db.tickets.find((t) => t.id === r.ticketId);
+        return {
+          receiptId: r.receiptId, ticketId: r.ticketId, ticketCode: ticket?.code ?? '', customerName: ticket?.customerName ?? null, kind: r.kind,
+          docCode: r.receiptRef ?? null, amount: r.amount, receivedDate: String(r.receivedAt).slice(0, 10),
+        };
+      });
+      return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'receivedDate', 'docCode') });
     },
   },
   finance: {

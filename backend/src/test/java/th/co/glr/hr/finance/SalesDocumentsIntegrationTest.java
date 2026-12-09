@@ -1,0 +1,92 @@
+package th.co.glr.hr.finance;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import th.co.glr.hr.auth.EmployeeAuthRepository;
+import th.co.glr.hr.common.ApiException;
+import th.co.glr.hr.salesdocuments.SalesDocumentsRepository;
+import th.co.glr.hr.salesdocuments.SalesDocumentsService;
+
+/** Spec 0015 S8: the การเงิน lists. Who reads them, the money state of an IV, and one row per receipt. */
+class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
+    private SalesDocumentsService docs;
+
+    @BeforeEach
+    void wireDocs() {
+        docs = new SalesDocumentsService(new SalesDocumentsRepository(jdbc), new EmployeeAuthRepository(jdbc));
+    }
+
+    @Test
+    void onlyAccountCeoAndManageAllHoldersRead() {
+        for (var denied : new th.co.glr.hr.auth.UserPrincipal[] {salesRep, importUser, employeeUser, hrUser}) {
+            assertThatThrownBy(() -> docs.received(null, null, null, denied))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
+            assertThatThrownBy(() -> docs.taxInvoices(null, null, null, denied))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
+        }
+        docs.received(null, null, null, accountUser);
+        // the grant works for a sales person (Sales Support), never for another role
+        jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
+            new MapSqlParameterSource("id", salesRep.id()));
+        assertThat(docs.taxInvoices(null, null, null, salesRep).rows()).isNotNull();
+        jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
+            new MapSqlParameterSource("id", importUser.id()));
+        assertThatThrownBy(() -> docs.received(null, null, null, importUser))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
+    }
+
+    @Test
+    void receivedIsOneRowPerIncomingReceipt_filteredByTextAndDate() {
+        long deal = createTicket("PROCUREMENT");
+        insertPayment(deal, "DEPOSIT", new BigDecimal("500.00"));
+        insertPayment(deal, "ADJUSTMENT", new BigDecimal("100.00"));
+        var rows = docs.received(null, null, null, accountUser).rows();
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).kind()).isEqualTo("DEPOSIT");
+        assertThat(rows.get(0).amount()).isEqualByComparingTo("500.00");
+        assertThat(rows.get(0).docCode()).isEqualTo("FIN-" + deal + "-DEPOSIT");
+        assertThat(docs.received(null, null, "ลูกค้าทดสอบ", accountUser).rows()).hasSize(1);
+        assertThat(docs.received(null, null, "ไม่มีชื่อนี้", accountUser).rows()).isEmpty();
+        assertThat(docs.received(LocalDate.now().plusDays(1), null, null, accountUser).rows()).isEmpty();
+    }
+
+    @Test
+    void ivMoneyStateFollowsTheSlipMadeFromTheInvoice() {
+        long deal = createTicket("PROCUREMENT");
+        invoice(deal, 1, "IV2699001", "AFTER_DELIVERY");
+        invoice(deal, 2, "IV2699002", null);
+        invoice(deal, 3, "IV2699003", null);
+        slipFor(deal, "IV2699002", "RETURNED");
+        slipFor(deal, "IV2699003", "PENDING");
+        sql("INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:id, 4, 'DRAFT')", deal); // no number: not listed
+
+        var rows = docs.taxInvoices(null, null, "iv26990", accountUser).rows();
+        assertThat(rows).extracting(r -> r.number() + ":" + r.moneyState()).containsExactlyInAnyOrder(
+            "IV2699001:PAY_AFTER_DELIVERY", "IV2699002:SLIP_SENT", "IV2699003:SLIP_WAITING");
+        assertThat(rows).allMatch(r -> r.kind().equals("IV") && r.ticketId() == deal);
+
+        sql("UPDATE sales.payment_slip SET status = 'CONFIRMED' WHERE source_invoice_number = 'IV2699003' AND ticket_id = :id", deal);
+        assertThat(docs.taxInvoices(null, null, "IV2699003", accountUser).rows().get(0).moneyState()).isEqualTo("PAID");
+    }
+
+    private void invoice(long ticketId, int round, String number, String paymentState) {
+        jdbc.update("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, invoice_number, invoice_date, invoice_total, payment_state)
+            VALUES (:t, :r, 'INVOICED', :n, DATE '2026-12-06', 48150.00, :p)
+            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("r", round).addValue("n", number).addValue("p", paymentState));
+    }
+
+    private void slipFor(long ticketId, String invoiceNumber, String status) {
+        long slip = new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc).insert(ticketId,
+            attach(ticketId, invoiceNumber + ".pdf", "PAYMENT_SLIP"), new BigDecimal("48150.00"), LocalDate.of(2026, 12, 6), null,
+            salesRepId, invoiceNumber);
+        jdbc.update("UPDATE sales.payment_slip SET status = :s, return_reason = CASE WHEN :s = 'RETURNED' THEN 'ยอดไม่ตรง' END WHERE slip_id = :id",
+            new MapSqlParameterSource().addValue("s", status).addValue("id", slip));
+    }
+}
