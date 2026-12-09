@@ -36,7 +36,7 @@ export function TaxInvoicesPage({ user }) {
   }
   return (
     <div className={deskPage}>
-      <DeskHead title="ใบกำกับภาษี" sub={readOnly ? 'รอบส่งที่รอผู้ออกใบกำกับ ฝ่ายบัญชีดูได้อย่างเดียว' : 'รอบส่งที่คลังตรวจเอกสารแล้ว เรียงตามวันที่ลูกค้าต้องการให้ส่ง'}>
+      <DeskHead title="ใบกำกับภาษี" sub={readOnly ? 'รอบส่งที่รอผู้ออกใบกำกับ ฝ่ายบัญชีดูได้อย่างเดียว' : 'รอบส่งที่คลังตรวจเอกสารแล้ว เรียงตามวันที่คลังจะส่ง (ถ้าไม่ระบุ ใช้วันที่ลูกค้าต้องการ)'}>
         {count('overdue') ? <DeskTag tone="bad">เลยวันที่ต้องการให้ส่ง {count('overdue')}</DeskTag> : null}
         {count('today') ? <DeskTag tone="warn">ต้องส่งวันนี้ {count('today')}</DeskTag> : null}
       </DeskHead>

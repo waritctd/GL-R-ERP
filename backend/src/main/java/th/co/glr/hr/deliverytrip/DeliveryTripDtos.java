@@ -18,7 +18,7 @@ public final class DeliveryTripDtos {
                             boolean customerPickup, java.math.BigDecimal laterQty,
                             String deliveryAddress, String deliveryMapUrl,
                             List<th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.DeliveryContact> deliveryContacts,
-                            String invoiceNumber) {}
+                            String invoiceNumber, java.time.LocalDate plannedShipDate) {}
 
     public record Trip(long id, LocalDate deliveryDate, String route, String timeSlot, String vehicle, String note,
                        String status, List<RoundItem> rounds) {}

@@ -79,8 +79,9 @@ public class DeliveryRequestController {
     }
 
     @PostMapping("/delivery-requests/{rid}/forward")
-    RoundResponse forward(@PathVariable long rid, HttpSession session) {
-        return new RoundResponse(service.forward(rid, sessions.requireUser(session)));
+    RoundResponse forward(@PathVariable long rid, @RequestBody(required = false) DeliveryRequestDtos.ForwardRequest request,
+                          HttpSession session) {
+        return new RoundResponse(service.forward(rid, request == null ? null : request.plannedShipDate(), sessions.requireUser(session)));
     }
 
     @PostMapping("/delivery-requests/{rid}/tax-invoice")

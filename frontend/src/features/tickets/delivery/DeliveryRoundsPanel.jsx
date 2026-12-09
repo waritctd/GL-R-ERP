@@ -461,7 +461,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
   });
 
   const forward = useMutation({
-    mutationFn: (rid) => api.deliveryRequests.forward(rid),
+    mutationFn: ({ rid, plannedShipDate }) => api.deliveryRequests.forward(rid, plannedShipDate ? { plannedShipDate } : undefined),
     onSuccess: () => {
       setForwardFor(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
@@ -732,7 +732,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
         <ForwardSheet
           round={forwardFor}
           pending={forward.isPending}
-          onConfirm={() => forward.mutate(forwardFor.id)}
+          onConfirm={(plannedShipDate) => forward.mutate({ rid: forwardFor.id, plannedShipDate })}
           onClose={() => setForwardFor(null)}
         />
       ) : null}

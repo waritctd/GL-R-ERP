@@ -222,8 +222,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // Then only an active can_issue_tax_invoice holder is told (an account user without the flag is not); a second forward is a 409.
         long issuer = createEmployee(employees, "ผู้ออกใบกำกับ ทดสอบ", "issuer-dr@glr.co.th", "AC", "บัญชี", null);
         jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", issuer));
-        RoundDto forwarded = rounds.forward(draft.id(), warehouse);
+        // Feedback #120: a planned ship date in the past is refused (and the round stays SENT); today or later is kept.
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok"));
+        refusal(() -> rounds.forward(draft.id(), today.minusDays(1), warehouse), HttpStatus.BAD_REQUEST);
+        RoundDto forwarded = rounds.forward(draft.id(), today, warehouse);
         assertThat(forwarded.status()).isEqualTo("FORWARDED");
+        assertThat(forwarded.plannedShipDate()).isEqualTo(today);
         assertThat(notices(issuer, "DELIVERY_REQUEST_FORWARDED")).hasSize(1);
         assertThat(notices(importHolder, "DELIVERY_REQUEST_FORWARDED")).as("import is never an issuer").isEmpty();
         long noFlag = createEmployee(employees, "บัญชี ไม่มีสิทธิ์", "acc-noflag-dr@glr.co.th", "AC", "บัญชี", null);
@@ -261,7 +265,10 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.list(ticketId, issuer), HttpStatus.FORBIDDEN);
         assertThat(rounds.invoiceQueue(issuer)).as("not queued until the warehouse forwards it").isEmpty();
         rounds.forward(rid, warehouse);
-        assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> assertThat(q.roundId()).isEqualTo(rid));
+        assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> {
+            assertThat(q.roundId()).isEqualTo(rid);
+            assertThat(q.plannedShipDate()).as("forwarded with no date").isNull();
+        });
         refusal(() -> rounds.invoiceQueue(warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.invoiceQueue(salesActor), HttpStatus.FORBIDDEN);
         // Account reads the queue without the grant (the ใบกำกับภาษี page), but still cannot act.

@@ -205,7 +205,7 @@ public class DeliveryRequestService {
             d.customerName(), d.taxId(), d.branch(), d.customerFromDeal(), d.trip(), d.requestedDate(), d.customerPickup(), d.collected(),
             d.invoiceIssuance(), d.laterQty(), null, d.invoiceCustomerId(), d.invoiceCustomerSource(), d.customerAddress(),
             d.invoiceNameChoices(), d.deliveryAddressSource(), d.deliveryAddress(), d.deliveryMapUrl(), d.deliveryContacts(),
-            d.deliveryContactChoices())).toList();
+            d.deliveryContactChoices(), d.plannedShipDate())).toList();
         return new RoundsResponse(r.order(), dtos, r.approvedQuotations(), r.canStart(), r.startBlockedReason(), null);
     }
 
@@ -659,7 +659,16 @@ public class DeliveryRequestService {
     /** The warehouse passes the round to whoever issues the tax invoice. Only from SENT: 409 once anyone has acted. */
     @Transactional
     public RoundDto forward(long rid, UserPrincipal actor) {
+        return forward(rid, null, actor);
+    }
+
+    /** {@code plannedShipDate}: when the warehouse plans to ship (optional); the issuer's queue is worked in that order. */
+    @Transactional
+    public RoundDto forward(long rid, java.time.LocalDate plannedShipDate, UserPrincipal actor) {
         var round = lockedWarehouseRound(rid, actor);
+        if (plannedShipDate != null && plannedShipDate.isBefore(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่จะส่งต้องไม่เป็นวันย้อนหลัง");
+        }
         TicketSummaryDto s = summary(round.ticketId());
         // Forwarding hands the round to someone: with nobody to hand it to it would sit forwarded for good.
         // The refusal counts every holder (a warehouse person who is the only one still forwards to themself); only the
@@ -669,7 +678,7 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.CONFLICT, "ยังไม่มีผู้ออกใบกำกับภาษีในระบบ กรุณาแจ้งผู้ดูแล");
         }
         List<Long> issuers = holders.stream().filter(id -> id != actor.id()).toList();
-        rounds.markForwarded(rid, actor.id());
+        rounds.markForwarded(rid, actor.id(), plannedShipDate);
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_REQUEST_FORWARDED, null, null,
             "ส่งต่อให้ออกใบกำกับ รอบส่งที่ " + round.roundNo());
         notifications.notifyTaxInvoiceIssuers(issuers, TicketEventKind.DELIVERY_REQUEST_FORWARDED,
@@ -1072,7 +1081,7 @@ public class DeliveryRequestService {
             TicketSummaryDto s = summary(r.ticketId());
             return new DeliveryRequestDtos.InvoiceQueueItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
                 buyerName(r, s), s.projectName(), s.createdByName(), r.forwardedAt(), r.requestedDate(),
-                laterQty(r.ticketId()));
+                laterQty(r.ticketId()), r.plannedShipDate());
         }).toList();
     }
 
@@ -1511,7 +1520,7 @@ public class DeliveryRequestService {
             // Feedback #119 (owner, 2026-12-08): the warehouse reads the address too; still no tax id, branch or choices.
             buyer.address(), editable ? invoiceNameChoices(r, s) : List.of(),
             r.deliveryAddressSource(), r.deliveryAddress(), r.deliveryMapUrl(), r.deliveryContacts(),
-            editable ? rounds.contactChoices(r.ticketId(), r.id()) : List.of());
+            editable ? rounds.contactChoices(r.ticketId(), r.id()) : List.of(), r.plannedShipDate());
     }
 
     /** A pickup says when and who; a delivered round says only the day (its recipient stays off the round list). */
