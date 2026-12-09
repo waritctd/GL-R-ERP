@@ -61,7 +61,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
   ];
 
   const refreshAll = () => Promise.all([queryClient.invalidateQueries({ queryKey: inKey }), queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() })]);
-  const canPlan = planner && leg === 'out' && Boolean(hd); // the new-trip form lives in the loaded list
+  const canPlan = planner && leg === 'out' && Boolean(hd) && !home.isError; // the new-trip form lives in the loaded list
   const more = (
     <OverflowMenu
       items={[
