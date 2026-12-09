@@ -16,7 +16,6 @@ import { cn } from '../../utils/cn.js';
 import { formatThaiDate } from '../../utils/format.js';
 
 const SIZE = 50;
-// TODO(S2): the codes follow the spec's six delivery statuses; until S2 the server only sends BY_ROUND, PICKUP_WAREHOUSE or null.
 const STATUS = {
   UNSET: { label: 'ยังไม่ระบุสถานะ', tone: 'neutral' },
   BY_ROUND: { label: 'ตามรอบส่ง', tone: 'now' },
@@ -26,8 +25,6 @@ const STATUS = {
   CANCELLED: { label: 'ยกเลิก', tone: 'bad' },
   OTHER: { label: 'อื่น ๆ', tone: 'neutral' },
 };
-// TODO(S2): add the other four codes here once the server can filter on them (until then the filter would return nothing).
-const FILTERABLE = new Set(['UNSET', 'BY_ROUND', 'PICKUP_WAREHOUSE']);
 const PILL = { neutral: 'neutral', now: 'info', warn: 'warn', bad: 'bad' };
 const statusOf = (row) => STATUS[row.cancelled ? 'CANCELLED' : row.shipStatus ?? 'UNSET'] ?? STATUS.OTHER;
 const shortDate = (iso) => (iso ? formatThaiDate(iso).replace(/ \d{4}$/, '') : null);
@@ -40,7 +37,7 @@ function Filters({ value, onChange }) {
     <div className="flex flex-wrap items-center gap-2 px-4 py-3 mobile:grid mobile:grid-cols-2 mobile:px-0 mobile:pt-0" data-testid="report-filters">
       <select aria-label="สถานะ" className={cn(FIELD, 'w-52 mobile:col-span-2 mobile:w-full')} value={value.status} onChange={(e) => set({ status: e.target.value })}>
         <option value="">สถานะ: ทั้งหมด</option>
-        {Object.entries(STATUS).filter(([code]) => FILTERABLE.has(code)).map(([code, s]) => <option key={code} value={code}>สถานะ: {s.label}</option>)}
+        {Object.entries(STATUS).map(([code, s]) => <option key={code} value={code}>สถานะ: {s.label}</option>)}
       </select>
       <div className="flex items-center gap-1.5 mobile:col-span-2 mobile:grid mobile:grid-cols-2">
         <ThaiDateInput aria-label="วันที่ขอ ตั้งแต่" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={value.from} max={value.to || undefined} onChange={(e) => set({ from: e.target.value })} />

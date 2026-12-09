@@ -18619,15 +18619,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         const ticket = findTicketRaw(round.ticketId);
         const plan = mockTripPlan(round.id);
         const tripDate = plan?.state === 'PLANNED' ? plan.deliveryDate : null;
-        // TODO(S2): shipStatus, shipRemark, correctionCount and cancelled come from the round's S2 columns and events. Until then the status is what a round already says.
         return {
           deliveryRequestId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
           invoiceNumber: round.invoice?.number ?? null, customerName: round.invoice?.customerName ?? ticket.customerName ?? null,
           projectName: mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null,
           sentOn: round.sentAt ? String(round.sentAt).slice(0, 10) : null,
-          shipStatus: round.customerPickup ? 'PICKUP_WAREHOUSE' : tripDate ? 'BY_ROUND' : null,
+          shipStatus: round.shipStatus ?? null,
           plannedShipDate: round.plannedShipDate ?? null, tripDate, shipDate: tripDate ?? round.plannedShipDate ?? null,
-          shipRemark: null, correctionCount: 0, cancelled: false, _ticket: ticket,
+          shipRemark: round.shipRemark ?? null, correctionCount: (round.events ?? []).filter((e) => e.kind === 'DOC_CORRECTION').length,
+          cancelled: round.shipStatus === 'CANCELLED', _ticket: ticket,
         };
       })
         .filter((r) => wide || [r._ticket.createdById, r._ticket.keyedById].includes(user.id))
