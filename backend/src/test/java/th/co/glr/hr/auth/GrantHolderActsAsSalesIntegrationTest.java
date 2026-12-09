@@ -41,6 +41,30 @@ class GrantHolderActsAsSalesIntegrationTest extends AbstractPostgresIntegrationT
         assertThat(resolver.current(id)).get().extracting(UserPrincipal::role).isEqualTo("qc");
     }
 
+    @Test
+    void employeeGrantsReadsTableAndColumn_revokedAndInactiveDoNotCount() {
+        long id = createEmployee("ผู้ทดสอบสิทธิ์", "dual-read@glr.co.th", "QC", "QC-QC&ISO");
+        var cap = Capability.READ_ALL_SALES;
+        assertThat(EmployeeGrants.has(jdbc, id, cap)).as("neither").isFalse();
+
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'READ_ALL_SALES')", Map.of("id", id));
+        assertThat(EmployeeGrants.has(jdbc, id, cap)).as("table only").isTrue();
+        assertThat(EmployeeGrants.has(jdbc, id, Capability.ISSUE_TAX_INVOICE)).as("other capability").isFalse();
+
+        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", Map.of("id", id));
+        assertThat(EmployeeGrants.has(jdbc, id, cap)).as("both").isTrue();
+
+        jdbc.update("UPDATE hr.employee_grant SET revoked_at = now() WHERE employee_id = :id", Map.of("id", id));
+        assertThat(EmployeeGrants.has(jdbc, id, cap)).as("column only (grant revoked)").isTrue();
+
+        jdbc.update("UPDATE hr.employee SET can_read_all_sales = FALSE WHERE employee_id = :id", Map.of("id", id));
+        assertThat(EmployeeGrants.has(jdbc, id, cap)).as("revoked, column off").isFalse();
+
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'READ_ALL_SALES')", Map.of("id", id));
+        jdbc.update("UPDATE hr.employee SET is_active = FALSE WHERE employee_id = :id", Map.of("id", id));
+        assertThat(EmployeeGrants.has(jdbc, id, cap)).as("inactive").isFalse();
+    }
+
     private void setGrant(long id, boolean granted) {
         jdbc.update("UPDATE hr.employee SET can_create_quotation = :g WHERE employee_id = :id",
             Map.of("g", granted, "id", id));
