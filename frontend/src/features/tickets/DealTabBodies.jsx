@@ -2,26 +2,41 @@
 // only. Each slot is a panel the page has already built and gated, so every permission decision stays at one site
 // (TicketDetailPage), unchanged from where the old tabs made it; these components only place the panels as drawn.
 
-/** ภาพรวม: the merged timeline beside ออเดอร์ในโครงการนี้ (when there is more than one order, or an add-on may be opened), ข้อมูลงาน and the bidding contractors, under the one status card. */
-export function DealOverviewTab({ status = null, timeline, projectOrders = null, info, parties = null, contact = null, banner = null }) {
-  // On a phone (M05) the right column dissolves and `order` puts the timeline after the facts and the contact buttons.
+/** ภาพรวม (board RV1): under the one status card, two columns: orders + เอกสารของงาน | ความเคลื่อนไหวล่าสุด + ผู้ติดต่อ.
+ * Below them, full width, the details the board leaves out but that stay reachable: ข้อมูลงาน, ผู้รับเหมาที่เสนอราคา and
+ * the full ประวัติและบันทึก. On a phone the columns dissolve and `order` stacks the sections as the phone board does. */
+export function DealOverviewTab({
+  status = null, projectOrders = null, documents = null, recent = null, contacts = null,
+  timeline, info, parties = null, contact = null, banner = null,
+}) {
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:items-start">
-      {/* The one status card (U1), then, on desktop (drawing DealOverview), the orders table: both span the columns. */}
       <div className="min-w-0 empty:hidden mobile:order-0 lg:col-span-2">{status}</div>
-      <div className="min-w-0 empty:hidden mobile:order-1 lg:col-span-2">{projectOrders}</div>
-      <div className="min-w-0 mobile:order-5">{timeline}</div>
+      {banner ? <div className="min-w-0 mobile:order-0 lg:col-span-2">{banner}</div> : null}
       <div className="flex min-w-0 flex-col gap-4 mobile:contents">
-        {banner ? <div className="min-w-0 mobile:order-0">{banner}</div> : null}
-        <div className="min-w-0 mobile:order-2">{info}</div>
-        <div className="min-w-0 empty:hidden mobile:order-3">{parties}</div>
-        {contact ? (
-          <section className="flex min-w-0 flex-col gap-2 mobile:order-4" aria-label="บันทึกการติดต่อ">
-            <h2 className="m-0 px-1 text-sm font-bold text-text-secondary">บันทึกการติดต่อ</h2>
-            <div className="flex gap-2 [&>*]:min-h-11 [&>*]:flex-1">{contact}</div>
-          </section>
-        ) : null}
+        <div className="min-w-0 empty:hidden mobile:order-1">{projectOrders}</div>
+        <div className="min-w-0 empty:hidden mobile:order-2">{documents}</div>
       </div>
+      <div className="flex min-w-0 flex-col gap-4 mobile:contents">
+        <div className="min-w-0 empty:hidden mobile:order-4">{recent}</div>
+        <div className="min-w-0 empty:hidden mobile:order-3">{contacts}</div>
+      </div>
+      {contact ? (
+        <section className="flex min-w-0 flex-col gap-2 mobile:order-3 lg:col-span-2" aria-label="บันทึกการติดต่อ">
+          <h2 className="m-0 px-1 text-sm font-bold text-text-secondary">บันทึกการติดต่อ</h2>
+          <div className="flex gap-2 [&>*]:min-h-11 [&>*]:flex-1">{contact}</div>
+        </section>
+      ) : null}
+      <section className="flex min-w-0 flex-col gap-4 mobile:order-5 lg:col-span-2" aria-label="รายละเอียดงาน" data-testid="deal-details-section">
+        <h2 className="m-0 px-1 text-md font-extrabold mobile:hidden">รายละเอียดงาน</h2>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:items-start">
+          <div className="min-w-0">{timeline}</div>
+          <div className="flex min-w-0 flex-col gap-4">
+            <div className="min-w-0">{info}</div>
+            <div className="min-w-0 empty:hidden">{parties}</div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

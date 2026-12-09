@@ -31,6 +31,7 @@ import {
   formatThaiDate,
   formatMoney,
   quotationRecipientLabel,
+  quotationStatusLabel,
 } from '../../utils/format.js';
 import { downloadBlob } from '../../utils/download.js';
 import { activePricingRequestsSummary } from '../pricingRequests/pricingRequestMeta.js';
@@ -57,7 +58,7 @@ import { ADD_EXPECTED_PARAM } from '../salesBoard/cashFormat.js';
 import { DealQuotationPanel } from './DealQuotationPanel.jsx';
 import {
   canReviseDealQuotation, orderConfirmationOf, canViewDealQuotation, newestQuotationByRequest,
-  DEAD_PRICING_REQUEST_STATUSES, stageForQuotationRecipient,
+  DEAD_PRICING_REQUEST_STATUSES, stageForQuotationRecipient, dealQuotationStatusLabel,
 } from '../quotations/quotationMeta.js';
 import {
   AwaitingInvoiceNotice, canMoveDealToS2, DealStagePanel, NextStageLine, nextStageLine,
@@ -66,7 +67,8 @@ import { DealHeader } from './DealHeader.jsx';
 import { DealInfoCard } from './DealInfoCard.jsx';
 import { DealItemsPanel, useDealItemsEdit } from './DealItemsPanel.jsx';
 import { DealLatestQuotationItems } from './DealLatestQuotationItems.jsx';
-import { DealQuickActions } from './DealQuickActions.jsx';
+import { DealQuickActions, DealSampleDialog } from './DealQuickActions.jsx';
+import { DealContactsCard, DealDocumentsCard, RecentActivityCard } from './DealOverviewCards.jsx';
 import {
   DealFilesTab, DealMoneyTab, DealOverviewTab, DealQuoteTab, DealShipTab,
 } from './DealTabBodies.jsx';
@@ -514,6 +516,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const [shipDetailsOpen, setShipDetailsOpen] = useState(false);
   // Phone folds (M05): ประวัติ opens before the main button scrolls to it.
   const [timelineOpen, setTimelineOpen] = useState(false);
+  const [sampleOpen, setSampleOpen] = useState(false);
   // The project's orders (root + add-ons): the overview box, the order chips on เงิน / ส่งของ / ไฟล์ and the quotation
   // tab's per-order lists. Same audience as the whole-deal read (sales, sales_manager, ceo).
   const ordersQuery = useProjectOrders(ticketId, canViewDealTracking && !!ticket);
@@ -1747,6 +1750,10 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     canViewDealTracking && canEditParties && isActiveLifecycle && {
       key: 'addParty', label: 'เพิ่มผู้รับเหมา', icon: 'plus', onSelect: () => runOnTab('overview', () => dealPartiesRef.current?.add()), testId: 'deal-add-party',
     },
+    // ส่งตัวอย่าง moved here from the header's buttons (same gate as โทรแล้ว, same dialog).
+    canAddActivity && {
+      key: 'sendSample', label: 'ส่งตัวอย่าง', icon: 'package', onSelect: () => setSampleOpen(true), testId: 'deal-send-sample',
+    },
     // ขั้น 12 moves on by itself when the IR is issued, so moving on by hand there is the board's ข้ามไปขั้นอื่นด้วยตนเอง
     // (it used to be a box above the card). Same gate as that box: the panel's own advance / guided advance.
     (canAdvance || (summary.salesStage === 'PROCUREMENT' && advanceAwaitsReadiness)) && !confirmOrderCta && {
@@ -1860,6 +1867,41 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
 
   // openDeliveryModal/closeDeliveryModal/openStockModal live in DealFulfilmentPanel.
 
+  // เอกสารของงาน (board RV1): the in-force deal quotation (else the legacy one) and the deposit notice, each under the
+  // flag the page already uses for it. A row with no data is left out.
+  const overviewDocumentRows = [];
+  if (sections.dealQuotation || sections.quotation) {
+    const dq = (dealQuotationsQuery.data ?? []).filter((q) => !['SUPERSEDED', 'CANCELLED'].includes(q.docStatus))
+      .sort((a, b) => new Date(b.approvedAt ?? b.issuedAt ?? b.createdAt ?? 0) - new Date(a.approvedAt ?? a.issuedAt ?? a.createdAt ?? 0))[0];
+    if (sections.dealQuotation && dq) {
+      const st = dealQuotationStatusLabel(dq.docStatus);
+      const when = dq.approvedAt ?? dq.issuedAt;
+      overviewDocumentRows.push({
+        key: 'quotation', title: `ใบเสนอราคา ${dq.number}`, pill: st, to: `/quotations/${dq.id}`,
+        sub: [dq.totalAmount != null ? formatMoney(dq.totalAmount) : null, when ? `${st.label} ${formatThaiDate(when)}` : st.label].filter(Boolean).join(' · '),
+      });
+    } else if (sections.quotation && latestQuotation) {
+      const st = quotationStatusLabel(latestQuotation.docStatus);
+      overviewDocumentRows.push({
+        key: 'quotation', title: `ใบเสนอราคา ${latestQuotation.number}`, pill: st,
+        busy: downloadingQuotationKey === `${latestQuotation.id}-pdf`,
+        onOpen: () => handleDownloadQuotation(latestQuotation.id, latestQuotation.number, 'pdf'),
+        sub: [latestQuotation.totalAmount != null ? formatMoney(latestQuotation.totalAmount) : null, st.label].filter(Boolean).join(' · '),
+      });
+    }
+  }
+  if (sections.depositNotice && depositNotice) {
+    const issued = depositNotice.status === 'ISSUED';
+    overviewDocumentRows.push({
+      key: 'deposit', title: depositNotice.docNumber ? `ใบแจ้งมัดจำ ${depositNotice.docNumber}` : 'ใบแจ้งมัดจำ (ฉบับร่าง)',
+      pill: { label: issued ? 'ออกเอกสารแล้ว' : 'ร่าง', tone: issued ? 'success' : 'neutral' }, to: `/tickets/${ticketId}/deposit`,
+      sub: [depositNotice.totalPayable != null ? formatMoney(depositNotice.totalPayable) : null,
+        issued && (depositNotice.issueDate ?? depositNotice.docDate) ? `ออกเมื่อ ${formatThaiDate(depositNotice.issueDate ?? depositNotice.docDate)}` : null].filter(Boolean).join(' · '),
+    });
+  }
+  // ความเคลื่อนไหวล่าสุด: the audit trail, newest first.
+  const recentEvents = [...(events ?? [])].sort((a, b) => new Date(b.createdAt ?? 0) - new Date(a.createdAt ?? 0) || b.id - a.id).slice(0, 4);
+
   const quotationsNode = (
     <>
       {/* ใบเสนอราคาของงานนี้: the register's quotation family (was the เอกสาร tab's first section). Its header
@@ -1958,7 +2000,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 showToast={showToast}
               />
             )}
-            designerName={designerNames.join(', ') || summary.designerName || null}
             prePortal={deliveryRoundsQuery.data?.order?.prePortal === true}
             dealValue={sections.payment ? summary.amountPayable ?? null : null}
             winProbability={canViewDealTracking ? summary.effectiveWinProbability ?? null : null}
@@ -1995,6 +2036,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           the card and the ⋯ menu open through its ref — and shows the slim "ถัดไป: …" strip with the full
           route behind ดูขั้นตอนทั้งหมด. Generation buttons reuse the exact handlers/permissions of the action row. */}
       {/* Both cards stay mounted for the ⋯ menu's dialogs, and draw a request's state on ภาพรวม only. */}
+      <DealSampleDialog deal={quickActionDeal} open={sampleOpen} onClose={() => setSampleOpen(false)} canSetFollowUp={canAddActivity && isActiveLifecycle} showToast={showToast} />
       <DealWaiverCard ref={depositWaiverRef} inline={activeTab === 'overview'} ticketId={ticketId} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
       <DealStageCorrectionCard ref={stageCorrectionRef} inline={activeTab === 'overview'} ticketId={ticketId} salesStage={summary.salesStage} ownerId={summary.createdById} catalog={stageCatalog} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
       {activeTab !== 'overview' && summary.salesStage === 'CLOSED_PAID' && !summary.invoiceOnFile ? <AwaitingInvoiceNotice /> : null}
@@ -2085,6 +2127,19 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               onAddOn={() => setAddOnOpen(true)}
             />
           )}
+          documents={<DealDocumentsCard isPhone={isPhone} rows={overviewDocumentRows} />}
+          recent={(
+            <RecentActivityCard
+              events={recentEvents}
+              onShowAll={() => {
+                setTimelineOpen(true);
+                document.getElementById('deal-timeline-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+            />
+          )}
+          contacts={canViewDealTracking ? (
+            <DealContactsCard isPhone={isPhone} parties={parties} fallback={{ name: summary.contactName, phone: summary.contactPhone }} />
+          ) : null}
           timeline={(
             // id: the primary button's LOG_ACTIVITY jump target (IN_PAGE_JUMP_TARGET).
             <div id="deal-timeline-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none">

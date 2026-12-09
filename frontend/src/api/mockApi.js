@@ -9898,6 +9898,8 @@ function buildDealPartyDto(party) {
     customerName: customer?.name ?? null,
     contactId: party.contactId,
     contactName: contact ? `${contact.firstName} ${contact.lastName ?? ''}`.trim() : null,
+    contactPhone: contact?.phone ?? null,
+    contactPosition: contact?.position ?? null,
     role: party.role,
     status: party.status,
     notAwardedReason: party.notAwardedReason,

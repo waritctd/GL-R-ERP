@@ -9,19 +9,12 @@ import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import {
-  dealLifecycleLabel, dealStageLabel, formatMoney, formatThaiDate, fulfilmentStatusLabel, quotationStatusLabel,
+  dealLifecycleLabel, formatMoney, formatThaiDate, fulfilmentStatusLabel, quotationStatusLabel,
 } from '../../utils/format.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { dealQuotationStatusLabel } from '../quotations/quotationMeta.js';
-import { findStage, useStageCatalog } from './stageCatalog.js';
 
 const ROW = 'flex min-h-14 items-start gap-3 px-4 py-2.5 text-text no-underline';
-
-function stageText(catalog, code) {
-  const no = findStage(catalog, code)?.no;
-  const label = dealStageLabel(code).label;
-  return no != null ? `${no}. ${label}` : label;
-}
 
 function MoneyCell({ value, owed }) {
   if (value == null) return null;
@@ -35,24 +28,21 @@ function MoneyCell({ value, owed }) {
 }
 
 function OrderRow({ order, current }) {
-  const { catalog } = useStageCatalog();
   const lifecycle = order.lifecycle && order.lifecycle !== 'ACTIVE' ? dealLifecycleLabel(order.lifecycle) : null;
-  const delivery = order.fulfillmentStatus ? fulfilmentStatusLabel(order.fulfillmentStatus).label : 'ยังไม่เริ่มส่งของ';
+  const round = roundText(order);
   const body = (
     <>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <b className="text-base">ออเดอร์ {order.orderNo}</b>
         <small className="text-xs text-text-muted">
+          {order.outstanding != null ? <>ค้างรับ {formatMoney(order.outstanding)} · </> : null}
           <code className="tabular-nums">{order.displayCode}</code>
-          {order.orderNo === 1 ? ' · ออเดอร์แรก' : ' · ออเดอร์เพิ่ม'}
         </small>
-        <span className="my-1 flex flex-wrap gap-1.5">
-          <StatusBadge tone="info">{stageText(catalog, order.salesStage)}</StatusBadge>
-          {lifecycle ? <StatusBadge tone={lifecycle.tone}>{lifecycle.label}</StatusBadge> : null}
-        </span>
-        <small className="text-xs text-text-muted">{delivery}</small>
       </span>
-      <MoneyCell value={order.valueExVat} owed={order.outstanding} />
+      <span className="flex shrink-0 flex-col items-end gap-1">
+        <StatusBadge tone={order.latestRound ? 'info' : 'neutral'}>{round}</StatusBadge>
+        {lifecycle ? <StatusBadge tone={lifecycle.tone}>{lifecycle.label}</StatusBadge> : null}
+      </span>
     </>
   );
   return current ? (
@@ -68,6 +58,9 @@ function OrderRow({ order, current }) {
 const ROUND_STATUS_TEXT = {
   DRAFT: 'ร่างคำขอ', SENT: 'รอคลังตรวจเอกสาร', RETURNED: 'คลังส่งกลับ', FORWARDED: 'รอออกใบกำกับ', INVOICED: 'ออกใบกำกับแล้ว',
 };
+// "รอบ 1 ออกใบกำกับแล้ว", or "ยังไม่ขอส่ง" while no round was requested.
+const roundText = (order) => (order.latestRound
+  ? `รอบ ${order.latestRound.roundNo} ${ROUND_STATUS_TEXT[order.latestRound.status] ?? ''}`.trim() : 'ยังไม่ขอส่ง');
 const TH = 'px-4 py-2 text-left text-xs font-bold text-text-secondary';
 const TD = 'px-4 py-3 align-middle';
 const NUM = `${TD} text-right tabular-nums`;
@@ -75,14 +68,13 @@ const money = (v) => (v == null ? '—' : formatMoney(v));
 
 // Desktop (drawing DealOverview): one row per order and the server's project totals underneath.
 function OrdersTable({ orders, totals, currentId }) {
-  const { catalog } = useStageCatalog();
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-sm">
         <thead className="bg-surface-subtle">
           <tr>
-            <th className={TH}>ออเดอร์</th><th className={TH}>ขั้นตอน</th><th className={TH}>ใบกำกับ / ส่งของ</th>
-            <th className={`${TH} text-right`}>มูลค่าก่อน VAT</th><th className={`${TH} text-right`}>รับแล้ว (รวม VAT)</th><th className={`${TH} text-right`}>ค้างรับ (รวม VAT)</th>
+            <th className={TH}>ออเดอร์</th><th className={TH}>ใบกำกับ / ส่งของ</th>
+            <th className={`${TH} text-right`}>มูลค่าก่อน VAT</th><th className={`${TH} text-right`} title="รวม VAT">รับแล้ว</th><th className={`${TH} text-right`} title="รวม VAT">ค้างรับ</th>
           </tr>
         </thead>
         <tbody>
@@ -90,7 +82,7 @@ function OrdersTable({ orders, totals, currentId }) {
             const current = order.ticketId === Number(currentId);
             const lifecycle = order.lifecycle && order.lifecycle !== 'ACTIVE' ? dealLifecycleLabel(order.lifecycle) : null;
             const delivery = order.fulfillmentStatus ? fulfilmentStatusLabel(order.fulfillmentStatus).label : 'ยังไม่เริ่มส่งของ';
-            const name = <b className="text-base">ออเดอร์ {order.orderNo}</b>;
+            const name = <span className="flex flex-wrap items-center gap-2"><b className="text-base">ออเดอร์ {order.orderNo}</b>{lifecycle ? <StatusBadge tone={lifecycle.tone}>{lifecycle.label}</StatusBadge> : null}</span>;
             const code = <small className="block text-xs text-text-muted"><code className="tabular-nums">{order.displayCode}</code>{order.orderNo === 1 ? ' · ออเดอร์แรก' : ' · ออเดอร์เพิ่ม'}</small>;
             return (
               <tr key={order.ticketId} aria-current={current ? 'page' : undefined} className="border-t border-border-subtle">
@@ -100,13 +92,7 @@ function OrdersTable({ orders, totals, currentId }) {
                     : <Link to={`/tickets/${order.ticketId}?tab=overview`} className="block min-h-11 text-link" data-testid={`project-order-${order.orderNo}`}>{name}{code}</Link>}
                 </td>
                 <td className={TD}>
-                  <span className="flex flex-wrap gap-1.5">
-                    <StatusBadge tone="info">{stageText(catalog, order.salesStage)}</StatusBadge>
-                    {lifecycle ? <StatusBadge tone={lifecycle.tone}>{lifecycle.label}</StatusBadge> : null}
-                  </span>
-                </td>
-                <td className={TD}>
-                  <span className="block">{order.latestRound ? `รอบ ${order.latestRound.roundNo} ${ROUND_STATUS_TEXT[order.latestRound.status] ?? ''}` : 'ยังไม่ได้ขอออกใบกำกับ'}</span>
+                  <span className="block">{order.latestRound ? roundText(order) : 'ยังไม่ได้ขอออกใบกำกับ'}</span>
                   <small className="block text-xs text-text-muted">{delivery}</small>
                 </td>
                 <td className={NUM}>{money(order.valueExVat)}</td>
@@ -119,7 +105,7 @@ function OrdersTable({ orders, totals, currentId }) {
         {totals?.valueExVat != null ? (
           <tfoot>
             <tr className="border-t border-border bg-surface-subtle font-bold" data-testid="project-orders-total">
-              <td className={TD} colSpan={3}>รวมทั้งโครงการ</td>
+              <td className={TD} colSpan={2}>รวมทั้งโครงการ</td>
               <td className={NUM}>{money(totals.valueExVat)}</td>
               <td className={NUM}>{money(totals.received)}</td>
               <td className={NUM}>{money(totals.outstanding)}</td>
@@ -165,7 +151,7 @@ export function ProjectOrdersCard({ ordersQuery, currentId, canAddOn, onAddOn })
       <section className="overflow-hidden rounded-md border border-border bg-surface" data-testid="project-orders-card">
         <div className="px-4 py-3">
           <h2 className="m-0 text-md font-extrabold">ออเดอร์ในโครงการนี้</h2>
-          <p className="m-0 text-xs text-text-muted">แยกใบเสนอราคา เงิน และนำเข้า</p>
+          <p className="m-0 text-xs text-text-muted">แยกใบเสนอราคา เงิน และนำเข้า · รับแล้ว / ค้างรับ รวม VAT</p>
         </div>
         <OrdersTable orders={orders} totals={totals} currentId={currentId} />
         {addOn ? <div className="border-t border-border-subtle px-4 py-3 [&>button]:w-auto">{addOn}</div> : null}

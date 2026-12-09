@@ -355,6 +355,8 @@
     "DealOption.ticketId",
     "DealPartyDto.contactId",
     "DealPartyDto.contactName",
+    "DealPartyDto.contactPhone",
+    "DealPartyDto.contactPosition",
     "DealPartyDto.createdAt",
     "DealPartyDto.customerId",
     "DealPartyDto.customerName",

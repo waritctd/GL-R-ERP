@@ -6,13 +6,13 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { dealLifecycleLabel } from '../../utils/format.js';
-import { baht, quarterLabel } from '../salesBoard/boardFormat.js';
+import { baht } from '../salesBoard/boardFormat.js';
 import { PhoneMainAction } from './NextStepCard.jsx';
 import { REP_STEPS } from './dealSteps.js';
 
 /**
- * The deal page header (drawing a-deal): code and lifecycle, the deal named by its project, one line of who / how
- * much / how likely, the quick actions โทรแล้ว · นัดเข้าพบ · ⋯, the S stepper and the ขั้นต่อไป card. It replaces
+ * The deal page header (drawing a-deal, board RV1): the customer's name with the lifecycle beside it, one line of code / how
+ * much / how likely / owner, the quick actions โทรแล้ว · นัดเข้าพบ · ⋯, the S stepper and the ขั้นต่อไป card. It replaces
  * DealStateHeader's five status chips (the drawing's "สถานะ 4–5 ชุด → แถบขั้น S อันเดียว").
  *
  * It keeps DealStateHeader's sticky behaviour: TicketDetailPage condenses it on scroll (`condensed`), and then only
@@ -29,8 +29,7 @@ export function DealHeader({
   quickActions = null,
   // Phone only: a tab's own header button (M19's + on ไฟล์), left of ⋯.
   headerAction = null,
-  // Who / value / chance, each null when this viewer may not see it (the page decides).
-  designerName = null,
+  // Value / chance, each null when this viewer may not see it (the page decides).
   // The deal was ordered before the portal (the rounds read's order.prePortal): a small mark beside the stage.
   prePortal = false,
   dealValue = null,
@@ -51,20 +50,20 @@ export function DealHeader({
 }) {
   const isPhone = useIsMobile();
   const lifecycle = dealLifecycleLabel(summary.lifecycle ?? 'ACTIVE');
-  const expectedQuarterLabel = quarterLabel(summary.expectedQuarter);
   const step = stepIndex >= 0 ? REP_STEPS[stepIndex] : null;
-  // Never an empty h1 (fix round 1, L4): the deal's code when it has no name at all.
-  const title = awaitingBid?.projectName || summary.projectName || summary.title || summary.customerName
+  // Never an empty h1 (fix round 1, L4): the customer's name (board RV1), else the project / deal's own name, else its code.
+  // While a bid is open the customer is only a placeholder, so the project names the deal.
+  const title = awaitingBid?.projectName || summary.customerName || summary.projectName || summary.title
     || summary.code || `งาน #${summary.id}`;
+  // RV1: code · amount · โอกาส · เจ้าของงาน. ผู้ออกแบบ and คาดปิด stay in ข้อมูลงาน. The phone bar already carries the code.
   const sub = [
     awaitingBid
       ? <StatusBadge key="bid" tone="warning">{`ลูกค้าผู้ชำระเงิน · รอผลประมูล ${awaitingBid.count} ราย`}</StatusBadge>
-      : summary.customerName && summary.customerName !== title ? <span key="customer">{summary.customerName}</span> : null,
-    designerName ? <span key="designer">ผู้ออกแบบ {designerName}</span> : null,
+      : null,
+    !isPhone && summary.code ? <span key="code" className="tabular-nums">{summary.code}</span> : null,
     dealValue != null && Number(dealValue) > 0 ? <span key="value" className="tabular-nums">{baht(dealValue)}</span> : null,
-    // Slice 6.3: คาดปิด from TicketSummaryDto.expectedQuarter (V209), in the board's own "Q4/69" style.
-    expectedQuarterLabel ? <span key="quarter" className="tabular-nums">{`คาดปิด ${expectedQuarterLabel}`}</span> : null,
     winProbability != null ? <span key="win" className="tabular-nums">{`โอกาส ${winProbability}%`}</span> : null,
+    summary.createdByName ? <span key="owner">{`เจ้าของงาน ${summary.createdByName}`}</span> : null,
   ].filter(Boolean);
   const overflow = overflowItems.length > 0
     // The trigger sits at the top of the header now (it was in the phone's bottom bar), so on a phone the menu opens
@@ -109,14 +108,6 @@ export function DealHeader({
     >
       <div data-testid="deal-state-header-bar" className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-1 basis-60 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <code className="rounded bg-surface-subtle px-2 py-0.5 text-xs text-text-muted">{summary.code}</code>
-            {condensed && step
-              ? <StatusBadge tone="info">{`${step.code} ${step.label}`}</StatusBadge>
-              : <StatusBadge tone={lifecycle.tone}>{lifecycle.label}</StatusBadge>}
-            {summary.hasEdits && !condensed ? <StatusBadge tone="warning">✎ มีการแก้ไข</StatusBadge> : null}
-            {prePortal ? <StatusBadge tone="neutral">ก่อนใช้ระบบ</StatusBadge> : null}
-          </div>
           {summary.childKind === 'ADD_ON' && summary.parentTicketId ? (
             // An add-on order (สั่งเพิ่ม) names the deal it hangs under; the link is the way back to the root.
             <Link
@@ -127,13 +118,20 @@ export function DealHeader({
               {`ออเดอร์เพิ่มของ ${summary.parentCode}`}
             </Link>
           ) : null}
-          <h1
-            className={`m-0 min-w-0 font-extrabold leading-tight text-text transition-[font-size] duration-200 ease-out motion-reduce:transition-none [overflow-wrap:anywhere] ${
-              condensed ? 'truncate text-base' : 'text-xl sm:text-2xl'
-            }`}
-          >
-            {title}
-          </h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <h1
+              className={`m-0 min-w-0 font-extrabold leading-tight text-text transition-[font-size] duration-200 ease-out motion-reduce:transition-none [overflow-wrap:anywhere] ${
+                condensed ? 'truncate text-base' : 'text-xl sm:text-2xl'
+              }`}
+            >
+              {title}
+            </h1>
+            {condensed && step
+              ? <StatusBadge tone="info">{`${step.code} ${step.label}`}</StatusBadge>
+              : <StatusBadge tone={lifecycle.tone}>{lifecycle.label}</StatusBadge>}
+            {summary.hasEdits && !condensed ? <StatusBadge tone="warning">✎ มีการแก้ไข</StatusBadge> : null}
+            {prePortal ? <StatusBadge tone="neutral">ก่อนใช้ระบบ</StatusBadge> : null}
+          </div>
         </div>
         {/* min-w-0 + wrap: on a 320px phone the cluster (โทรแล้ว, นัดเข้าพบ, ⋯, รีเฟรช) wraps instead of widening the page. */}
         <div className="flex min-w-0 flex-wrap items-center gap-2">

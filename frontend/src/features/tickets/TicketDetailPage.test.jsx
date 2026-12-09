@@ -930,7 +930,7 @@ describe('TicketDetailPage', () => {
     it('account keeps every one of the 5 tabs ("ไฟล์" included)', async () => {
       renderTicketDetailPage(accountUser);
 
-      await screen.findByRole('heading', { level: 1, name: 'โครงการทดสอบ' });
+      await screen.findByRole('heading', { level: 1, name: 'บริษัท ทดสอบ จำกัด' });
       expect(await screen.findByRole('tab', { name: /^ไฟล์/ })).not.toBeNull();
       expect(await screen.findByRole('tab', { name: /ใบเสนอราคา/ })).not.toBeNull();
       expect(await screen.findByRole('tab', { name: /^เงิน/ })).not.toBeNull();
@@ -960,7 +960,7 @@ describe('TicketDetailPage', () => {
 
     it('import still cannot reach payment content (the "การเงิน" tab predicate is unchanged)', async () => {
       renderTicketDetailPage({ id: 7, employeeId: 7, name: 'ฝ่ายนำเข้า', role: 'import' });
-      await screen.findByRole('heading', { level: 1, name: 'โครงการทดสอบ' });
+      await screen.findByRole('heading', { level: 1, name: 'บริษัท ทดสอบ จำกัด' });
       expect(screen.queryByRole('tab', { name: /^เงิน/ })).toBeNull();
       expect(screen.queryByText('การชำระเงิน')).toBeNull();
       expect(api.depositNotices.listByTicket).not.toHaveBeenCalled();
@@ -1536,7 +1536,7 @@ describe('TicketDetailPage', () => {
     it('never shows "รอชำระมัดจำ" to account — account is the role that clears it', async () => {
       waiting();
       renderTicketDetailPage(accountUser);
-      await screen.findByRole('heading', { level: 1, name: 'โครงการทดสอบ' });
+      await screen.findByRole('heading', { level: 1, name: 'บริษัท ทดสอบ จำกัด' });
       expect(screen.queryByText(/รอชำระมัดจำ/)).toBeNull();
     });
   });
