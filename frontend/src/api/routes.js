@@ -203,6 +203,7 @@ export const API_ROUTES = {
     payments: (id) => `/api/tickets/${id}/payments`,
     billing: (id) => `/api/tickets/${id}/billing`,
     deliveries: (id) => `/api/tickets/${id}/deliveries`,
+    path: (id) => `/api/tickets/${id}/path`,
     deliveryAllowance: (id) => `/api/tickets/${id}/delivery-allowance`,
     notDelivered: (id, itemId) => `/api/tickets/${id}/items/${itemId}/not-delivered`,
     // The sales view of a deal's incoming goods: lots per IR with their round's status (no price, no factory document).

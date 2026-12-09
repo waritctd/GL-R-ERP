@@ -73,7 +73,7 @@ import {
 import { repStepIndex } from './dealSteps.js';
 import { latestPricedQuotation } from './dealTimeline.js';
 import { nextStepFor } from './nextStep.js';
-import { NextStepCard, actorForGate } from './NextStepCard.jsx';
+import { NextStepCard, actorForGate, stepFromPath } from './NextStepCard.jsx';
 import { DealPartiesPanel } from './DealPartiesPanel.jsx';
 import { AddOnOrderSheet } from './AddOnOrderSheet.jsx';
 import { BidOutcomeModal } from './BidOutcomeModal.jsx';
@@ -475,6 +475,16 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // dealTracking section id and TicketService.requireDealOwnership; import/account have no business
   // in it).
   const canViewDealTracking = ['sales', 'sales_manager', 'ceo'].includes(user?.role) || reader;
+  // The eighteen-step job path (S7), already filtered for this reader by the service. A failed read just leaves the
+  // stage-based card as it was.
+  const pathQuery = useQuery({
+    queryKey: queryKeys.ticketPath(ticketId),
+    queryFn: () => api.tickets.path(ticketId),
+    enabled: !!ticketId && !!ticket && canViewDealTracking,
+    placeholderData: (previous) => previous,
+    retry: false,
+  });
+  const jobPath = pathQuery.data ?? null;
   const activitiesQuery = useQuery({
     queryKey: queryKeys.ticketActivities(ticketId),
     queryFn: () => api.tickets.listActivities(ticketId).then((r) => r.items ?? []),
@@ -614,6 +624,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
     }
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketActions(ticketId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketPayments(ticketId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketDeliveries(ticketId) });
     queryClient.invalidateQueries({ queryKey: ['tickets', 'list'] });
@@ -704,6 +715,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       queryClient.invalidateQueries({ queryKey: ['dealQuotations'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketActions(ticketId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.pricingRequestsByTicket(ticketId) });
     },
     // A refusal (409) is the way to the request page (review V12), so it reads as information.
@@ -727,6 +739,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       // An INVOICE upload unlocks ฝ่ายบัญชี's close confirmation, so the action list has to be re-read — otherwise
       // the button only appears after the user navigates away and back.
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketActions(ticketId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
       // Use queryKeys.ticketDetail (there is no bare `queryKeys.ticket`): a throw here, after the
       // two invalidations, would abort before `showToast`. react-query does not route an onSuccess
       // throw to onError and handleUploadAttachment's `catch {}` swallows the rejection, so a
@@ -745,6 +758,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) });
       // Deleting the invoice re-locks the close confirmation — same reason as upload.
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketActions(ticketId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
       // Same `queryKeys.ticket` TypeError as the upload handler above — see its comment. Deleting a file silently
       // reported nothing either.
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
@@ -1952,7 +1966,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             primaryInBar={activeTab !== 'overview'}
             onMenuOpenChange={onHeaderMenuOpenChange}
             onRefresh={refreshTicket}
-            stageLine={stageProgress}
+            stageLine={stepFromPath(jobPath, stageProgress)}
             orderCount={projectOrders.length}
             compact={isPhone && activeTab !== 'overview'}
           />
@@ -2153,6 +2167,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               // Condensed, the sticky header bar carries the button, so the card does not repeat it.
               primaryAction={ticketChromeCondensed ? null : cardAction}
               onViewSteps={() => dealStagePanelRef.current?.toggleSteps()}
+              path={jobPath}
             />
           )}
         />
