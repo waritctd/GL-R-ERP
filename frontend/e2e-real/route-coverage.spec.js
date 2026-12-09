@@ -50,7 +50,7 @@ const ROUTES = [
   '/my-orders', // ของที่ฉันสั่ง — every incoming order of the caller (GET /api/my-incoming)
   '/import/deals/1', // Import's own per-deal page (GET /api/import/deals/{id}; import/ceo, import row-scoped)
   '/commissions',
-  '/payment-slips', // สลิปรับเงิน — sales / sales_manager send customer slips; every other role refuses
+  '/payment-slips', // แนบสลิป — sales / sales_manager send customer slips; every other role refuses
   '/finance',
   '/finance/deals/1', // Account's own per-deal finance page (GET /api/finance/deals/{id}; account/ceo, account row-scoped)
   '/finance/receipts-import', // Express receipts upload (GET /api/sales/receipt-imports/latest; account only — ceo refused by guard and service)

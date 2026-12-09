@@ -17,6 +17,7 @@ import { downloadBlob } from '../../utils/download.js';
 import { ApprovalBasisPill } from './ApprovalBasisPill.jsx';
 import { cn } from '../../utils/cn.js';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
+import { isSalesSupport } from '../../app/permissions.js';
 import { partyStatusLabel } from '../tickets/dealPartyMeta.js';
 import {
   canApproveDealQuotation, canCreateDealQuotationStandalone, DEAL_QUOTATION_AMOUNT_OPTIONS,
@@ -689,7 +690,7 @@ function QuotationsTab({ user }) {
   const [amountFilter, setAmountFilter] = useState('');
   const [emailFilter, setEmailFilter] = useState('');
   const [periodFilter, setPeriodFilter] = useState('');
-  // Phone: the extra filters fold behind one button so the page opens on search and the cards (board Q01).
+  // The extra filters fold behind one button at every width, so the list opens on the document tabs, chips and search (RV4).
   const [showFilters, setShowFilters] = useState(false);
   const effectiveRepFilter = seesAll && repOptions.some((option) => option.id === repFilter) ? repFilter : '';
   const effectiveAmountFilter = seesAll ? amountFilter : '';
@@ -778,17 +779,17 @@ function QuotationsTab({ user }) {
     </div>
   );
 
-  return (
-    <DocViewerContext.Provider value={docViewerWithNotice}>
-      {/* `role="tablist"` rather than a bare row of buttons: these five ARE tabs over one list, and arrow-key
-       * semantics plus aria-selected is what a screen reader needs to say so. The panel they control is the table
-       * below. On a phone the chips sit bare under the document tabs (board Q01) and an empty one is left out. */}
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3 mobile:border-0 mobile:bg-transparent mobile:p-0">
+  // `role="tablist"` rather than a bare row of buttons: these ARE tabs over one list, and arrow-key semantics plus
+  // aria-selected is what a screen reader needs to say so. A chip with no documents is left out (RV4); the active one
+  // and ทั้งหมด stay. On a desktop they share the search row (at most two control rows above the first document).
+  const activeFilterCount = [effectiveRepFilter, effectiveAmountFilter, emailFilter, periodFilter].filter(Boolean).length;
+  const statusChips = (
+    <>
       <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="สถานะใบเสนอราคา">
-        <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted mobile:hidden">สถานะ</span>
         {DEAL_QUOTATION_STATUS_TABS.map((tab) => {
           const active = activeTab.key === tab.key;
           const count = counts?.[tab.countKey];
+          if (!active && tab.key !== 'all' && count === 0) return null;
           return (
             <button
               key={tab.key}
@@ -799,7 +800,6 @@ function QuotationsTab({ user }) {
               className={cn(
                 'inline-flex min-h-8 mobile:min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs mobile:text-sm font-bold',
                 active ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface hover:bg-surface-hover',
-                isMobile && !active && tab.key !== 'all' && count === 0 && 'hidden',
               )}
               onClick={() => selectTab(tab.key)}
             >
@@ -812,17 +812,22 @@ function QuotationsTab({ user }) {
             </button>
           );
         })}
-        <button
-          type="button"
-          aria-expanded={showFilters}
-          onClick={() => setShowFilters((open) => !open)}
-          className="hidden min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-border bg-surface px-3 text-sm font-bold mobile:inline-flex"
-        >
-          ตัวกรอง
-          <Icon name={showFilters ? 'chevronUp' : 'chevronDown'} size={12} />
-        </button>
       </div>
-      </div>
+      <button
+        type="button"
+        aria-expanded={showFilters}
+        onClick={() => setShowFilters((open) => !open)}
+        className="inline-flex min-h-8 mobile:min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-border bg-surface px-3 text-xs mobile:text-sm font-bold"
+      >
+        {activeFilterCount ? `ตัวกรอง (${activeFilterCount})` : 'ตัวกรอง'}
+        <Icon name={showFilters ? 'chevronUp' : 'chevronDown'} size={12} />
+      </button>
+    </>
+  );
+
+  return (
+    <DocViewerContext.Provider value={docViewerWithNotice}>
+      {isMobile ? <div className="flex flex-wrap items-center gap-2">{statusChips}</div> : null}
       <div id="quotation-list-panel" role="tabpanel">
         {/* Filter row: พนักงานขาย/ยอดรวม for see-all roles (sales_manager/ceo), อีเมลลูกค้า for everyone -- moved OUT of the
             column headers and rendered here, above DataTable's own
@@ -833,7 +838,7 @@ function QuotationsTab({ user }) {
             Compact, content-sized selects (not full-width) — this is a filter chip row, not a
             form — wrapping onto a second line on a narrow screen instead of stretching full width.
             44px touch target restored under `mobile:` even though the box itself stays small. */}
-        <div className={cn('mb-3 flex flex-wrap items-end gap-3', isMobile && !showFilters && 'hidden')}>
+        <div className={cn('mb-3 flex flex-wrap items-end gap-3', !showFilters && 'hidden')}>
           {seesAll ? (
             <>
               {repOptions.length > 0 ? (
@@ -912,7 +917,7 @@ function QuotationsTab({ user }) {
           rowClassName={quotationRowClassName}
           mobileCard={(row) => <QuotationCard row={row} seesRep={seesAll} />}
           mobileSkeleton={<DocCardSkeleton />}
-          toolbarExtra={isMobile ? viewToggle : undefined}
+          toolbarExtra={isMobile ? viewToggle : <div className="flex flex-wrap items-center gap-2">{statusChips}</div>}
           searchable
           searchPlaceholder="ค้นหาลูกค้า / โครงการ / เลขที่เอกสาร"
           // The filters render outside DataTable and are always visible regardless of this flag, as
@@ -1037,6 +1042,10 @@ export function QuotationListPage({ user, showToast }) {
         actions={(
           <>
             {requestInvoice}
+            {isSalesSupport(user) ? (
+              // Slips left the top menu for Sales Support (RV7): they are reached from here until S8 builds the การเงิน level.
+              <Link to="/payment-slips" className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }))}>แนบสลิป</Link>
+            ) : null}
             {canCreate ? (
               // The entry point into /quotations/new with no ?ticket=: the same role-only gate the
               // editor page checks before rendering DealCustomerCard for that URL, so this link and

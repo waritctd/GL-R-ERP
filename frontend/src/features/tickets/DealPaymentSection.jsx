@@ -66,10 +66,10 @@ function invoiceFigures(invoice) {
 
 /** Board IS10: where an invoiced round's money stands, from its slip (the confirm's slip carries the invoice number). */
 const INVOICE_SLIP_PILL = {
-  PENDING: ['bg-warning-bg text-warning', 'รอฝ่ายบัญชียืนยันจากสลิป'],
+  PENDING: ['bg-warning-bg text-warning', 'สลิปรอยืนยัน'],
   CONFIRMED: ['bg-success-bg text-success', 'ฝ่ายบัญชียืนยันแล้ว'],
-  RETURNED: ['bg-danger-bg text-danger', 'ฝ่ายบัญชีส่งสลิปกลับ'],
-  NONE: ['bg-surface-subtle text-text-secondary', 'ยังไม่มีสลิป'],
+  RETURNED: ['bg-danger-bg text-danger', 'ส่งสลิปกลับ'],
+  NONE: ['bg-surface-subtle text-text-secondary', 'ยังไม่แนบสลิป'],
 };
 
 function invoiceSlipPill(invoice, slips) {
@@ -448,7 +448,7 @@ export function DealPaymentSection({
             </p>
           ) : null}
           {slipFed.length ? (
-            <p className="m-0 text-xs text-text-muted" data-testid="invoice-slip-note">ยอดจากใบกำกับนับเป็นรับแล้วเมื่อฝ่ายบัญชียืนยันจากสลิป</p>
+            <p className="m-0 text-xs text-text-muted" data-testid="invoice-slip-note">ยอดจากใบกำกับนับเป็นรับแล้วเมื่อฝ่ายบัญชียืนยันรับเงินจากสลิป</p>
           ) : null}
         </section>
 

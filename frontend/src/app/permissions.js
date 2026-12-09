@@ -32,7 +32,7 @@ export function allowedRoute(route, user) {
   if (route === 'tickets' && !hasPermission(user.role, 'canViewDealPipeline')) return fallback;
   if (route === 'ticket-detail' && !hasPermission(user.role, 'canViewWholeDeal')) return fallback;
   if (route === 'finance' && !hasPermission(user.role, 'canConfirmPayments')) return fallback;
-  if (route === 'commissions' && !hasPermission(user.role, 'canViewCommissions')) return fallback;
+  if (route === 'commissions' && !canOpenCommissions(user)) return fallback;
   // The route only needs read access (canViewPayroll, hr+ceo); mutating controls inside
   // PayrollPage.jsx gate on canManagePayroll (hr-only).
   if (route === 'payroll' && !hasPermission(user.role, 'canViewPayroll')) return fallback;
@@ -65,6 +65,17 @@ function isActivityLogPath(path) {
 // The ใบกำกับภาษี page: grant holders (never import) act, account reads. Mirrors DeliveryRequestService#invoiceQueue.
 export function canViewTaxInvoices(user) {
   return user?.role === 'account' || (Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import');
+}
+
+/** Sales Support: a sales person holding the sales-operations grant (spec 0015, AC-18). A UI hint; CommissionService
+ * refuses the same people. The sales manager and CEO are never Sales Support. */
+export function isSalesSupport(user) {
+  return user?.role === 'sales' && user.canManageAllSalesDocuments === true;
+}
+
+/** Commissions are hidden from Sales Support (owner ruling 2026-12-09); every other commission viewer keeps them. */
+export function canOpenCommissions(user) {
+  return Boolean(user) && hasPermission(user.role, 'canViewCommissions') && !isSalesSupport(user);
 }
 
 const canOpenTaxInvoices = (user) => SALES_ENABLED && canViewTaxInvoices(user);
@@ -112,7 +123,7 @@ const PATH_GUARDS = [
   // Pathname only, so `/quotations/new?ticket=6` is held to it too.
   { test: (p) => p.split(/[?#]/)[0] === '/quotations/new', can: (u) => canCreateDealQuotationStandalone(u) },
   { test: (p) => p === '/quotations' || p.startsWith('/quotations/'), can: (u) => hasPermission(u.role, 'canViewDealQuotations') || Boolean(u.canCreateQuotation) || isOversightReader(u) },
-  { test: (p) => p === '/commissions', can: (u) => hasPermission(u.role, 'canViewCommissions') },
+  { test: (p) => p === '/commissions', can: canOpenCommissions },
   // Account's money-lifecycle worklist (งานการเงิน): mirrors ROLE_PERMISSIONS.canConfirmPayments
   // (account/ceo). The prefix arm covers /finance/deals/:id: the exact match alone would leave it
   // unclaimed, and canAccessPath fails OPEN for an unclaimed path.

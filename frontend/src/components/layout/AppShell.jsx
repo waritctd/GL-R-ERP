@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { SALES_ENABLED } from '../../app/features.js';
-import { canAccessPath, canViewTaxInvoices, hasPermission, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
+import { canAccessPath, canOpenCommissions, canViewTaxInvoices, hasPermission, isSalesSupport, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
 import { PRODUCT_NAME } from '../../app/product.js';
 import { cn } from '../../utils/cn.js';
 import { headerRoleLabel } from '../../utils/format.js';
@@ -203,11 +203,11 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     // includes account) so /commissions?ticketId=NN still deep-links into the create-from-deal
     // flow; account has no list access (canListCommissionRecords excludes it: GET
     // /api/commissions is sales/sales_manager/ceo only).
-    { id: 'commissions', path: '/commissions', label: 'ค่าคอมมิชชัน', helper: 'Commissions', icon: 'badgeDollar', group: 'sales', show: hasPermission(user.role, 'canViewCommissions') && SALES_ENABLED && user.role !== 'account' },
+    { id: 'commissions', path: '/commissions', label: 'ค่าคอมมิชชัน', helper: 'Commissions', icon: 'badgeDollar', group: 'sales', show: canOpenCommissions(user) && SALES_ENABLED && user.role !== 'account' },
     // Account's money-lifecycle worklist: deposit -> final payment -> close-ready ->
     // record-invoice/commission, one page. Deliberately NOT OR'd with the per-employee
     // canIssueBillingNote grant: see permissions.js's isBillingNoteReleaseUser for why.
-    { id: 'paymentSlips', path: '/payment-slips', label: 'สลิปรับเงิน', helper: 'Payment slips', icon: 'upload', group: 'sales', show: ['sales', 'sales_manager'].includes(user.role) && SALES_ENABLED },
+    { id: 'paymentSlips', path: '/payment-slips', label: 'สลิปรับเงิน', helper: 'Payment slips', icon: 'upload', group: 'sales', show: ['sales', 'sales_manager'].includes(user.role) && !isSalesSupport(user) && SALES_ENABLED },
     { id: 'finance', path: '/finance', label: 'งานการเงิน', helper: 'Finance worklist', icon: 'badgeDollar', group: 'finance', show: (hasPermission(user.role, 'canConfirmPayments') || reader) && SALES_ENABLED },
     { id: 'taxInvoices', path: '/tax-invoices', label: 'ใบกำกับภาษี', helper: 'Tax invoice queue', icon: 'fileText', group: user.role === 'account' ? 'finance' : 'sales', lockExempt: true, show: showTaxInvoices, badge: invoiceWaiting },
     // The Express receipts upload: the same audience as /finance (account, ceo = ReceiptImportService.UPLOAD_ROLES).

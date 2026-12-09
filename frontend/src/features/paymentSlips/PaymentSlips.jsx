@@ -14,9 +14,9 @@ import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format
 // Spec 0006: the sales side sends the customer's slip, account confirms money only from it. The server decides who may.
 
 export const SLIP_STATUS = {
-  PENDING: { label: 'รอบัญชียืนยัน', tone: 'warning' },
+  PENDING: { label: 'สลิปรอยืนยัน', tone: 'warning' },
   CONFIRMED: { label: 'ยืนยันแล้ว', tone: 'success' },
-  RETURNED: { label: 'ส่งกลับ', tone: 'danger' },
+  RETURNED: { label: 'ส่งสลิปกลับ', tone: 'danger' },
   WITHDRAWN: { label: 'ถอนแล้ว', tone: 'neutral' },
 };
 const KIND_LABEL = { DEPOSIT: 'มัดจำ', BALANCE: 'ส่วนที่เหลือ' };
@@ -54,7 +54,7 @@ function ErrorLine({ error }) {
 }
 
 /** The file, amount and transfer date. `amountDue` only prefills; the sender types what the slip says. */
-export function SlipFields({ ticketId, amountDue, submitLabel = 'ส่งให้บัญชียืนยัน', onSent }) {
+export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสลิป', onSent }) {
   const [file, setFile] = useState(null);
   const [typed, setTyped] = useState(null);
   const [date, setDate] = useState(() => bangkokTodayIso());
@@ -66,7 +66,7 @@ export function SlipFields({ ticketId, amountDue, submitLabel = 'ส่งให
   const send = useMutation({
     mutationFn: () => api.paymentSlips.submit({ ticketId, file, amount, transferDate: date, note: note.trim() }),
     onSuccess: (r) => { invalidate(); onSent?.(r.slip); },
-    onError: (e) => setError(e.message || 'ส่งสลิปไม่สำเร็จ'),
+    onError: (e) => setError(e.message || 'แนบสลิปไม่สำเร็จ'),
     onSettled: () => { sending.current = false; },
   });
   function submit() {
@@ -115,7 +115,7 @@ function ReturnModal({ slip, onClose }) {
   const send = useMutation({
     mutationFn: () => api.paymentSlips.sendBack(slip.id, reason.trim()),
     onSuccess: () => { invalidate(); onClose(); },
-    onError: (e) => setError(e.message || 'ส่งกลับไม่สำเร็จ'),
+    onError: (e) => setError(e.message || 'ส่งสลิปกลับไม่สำเร็จ'),
   });
   return (
     <Modal title="ส่งสลิปกลับให้ฝ่ายขาย" onClose={onClose}>
@@ -125,7 +125,7 @@ function ReturnModal({ slip, onClose }) {
             onChange={(e) => { setReason(e.target.value); setError(''); }} />
         </FormField>
         <ErrorLine error={error} />
-        <Button type="button" className="min-h-11" loading={send.isPending} disabled={!reason.trim()} onClick={() => send.mutate()}>ส่งกลับ</Button>
+        <Button type="button" className="min-h-11" loading={send.isPending} disabled={!reason.trim()} onClick={() => send.mutate()}>ส่งสลิปกลับ</Button>
       </div>
     </Modal>
   );
@@ -184,7 +184,7 @@ export function SlipRow({ slip, user, receipts, showDeal = false }) {
         <a className={LINK} href={api.paymentSlips.fileUrl(slip.id)} download>ดาวน์โหลด</a>
         {pending && user?.role === 'account' ? (
           <>
-            <Button type="button" variant="text" className="min-h-11" onClick={() => setModal('return')}>ส่งกลับ</Button>
+            <Button type="button" variant="text" className="min-h-11" onClick={() => setModal('return')}>ส่งสลิปกลับ</Button>
             {receipts?.length ? <Button type="button" variant="text" className="min-h-11" onClick={() => setModal('link')}>ผูกกับเงินที่บันทึกแล้ว</Button> : null}
           </>
         ) : null}
@@ -218,26 +218,26 @@ export function TicketSlips({ ticketId, ticketCode, user, amountDue, receipts })
   const prefill = amountDue ?? due.data?.find((d) => d.ticketId === Number(ticketId))?.amountDue;
   const noSlip = (missing.data ?? []).filter((r) => r.ticketId === Number(ticketId));
   const linkable = account ? (receipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind)) : [];
-  const label = sales ? 'ขอยืนยันรับเงิน' : 'แนบสลิป';
+  const label = 'แนบสลิป';
   if (!reader) return null;
   return (
     <section aria-labelledby="slips-title" className={CARD}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="slips-title" className="m-0 text-lg font-extrabold">สลิปการชำระเงิน</h2>
-        {noSlip.length ? <StatusBadge tone="warning">{`ยังไม่มีสลิป ${noSlip.length} รายการ`}</StatusBadge> : null}
+        <h2 id="slips-title" className="m-0 text-lg font-extrabold">สลิป</h2>
+        {noSlip.length ? <StatusBadge tone="warning">{`ยังไม่แนบสลิป ${noSlip.length} รายการ`}</StatusBadge> : null}
       </div>
       {slips.error ? <ErrorLine error={slips.error.message || 'โหลดสลิปไม่สำเร็จ'} /> : null}
       {slips.data?.length ? (
         <ul className="m-0 grid list-none divide-y divide-border p-0">
           {slips.data.map((s) => <SlipRow key={s.id} slip={s} user={user} receipts={linkable} />)}
         </ul>
-      ) : <p className="m-0 text-sm text-text-muted">{slips.isLoading ? 'กำลังโหลด…' : 'ยังไม่มีสลิป'}</p>}
+      ) : <p className="m-0 text-sm text-text-muted">{slips.isLoading ? 'กำลังโหลด…' : 'ยังไม่แนบสลิป'}</p>}
       {sales || account ? (
         <Button type="button" variant={sales ? 'primary' : 'secondary'} className="min-h-11" onClick={() => setAdding(true)}>{label}</Button>
       ) : null}
       {adding ? (
         <SlipModal title={label} ticketId={Number(ticketId)} amountDue={prefill}
-          submitLabel={account ? 'บันทึกสลิป' : undefined} onClose={() => setAdding(false)} />
+          submitLabel={account ? 'แนบสลิป' : undefined} onClose={() => setAdding(false)} />
       ) : null}
     </section>
   );
@@ -265,11 +265,11 @@ export function SlipPicker({ ticketId, value, onChange, amountDue }) {
           <a className={LINK} href={api.paymentSlips.fileUrl(s.id, true)} target="_blank" rel="noreferrer">ดู</a>
         </div>
       ))}
-      {!pending.length && !slips.isLoading ? <p className="m-0 text-sm text-text-muted">ยังไม่มีสลิปรอยืนยัน ฝ่ายขายส่งให้ หรือแนบเองด้านล่าง</p> : null}
+      {!pending.length && !slips.isLoading ? <p className="m-0 text-sm text-text-muted">ยังไม่มีสลิปรอยืนยัน ฝ่ายขายแนบให้ หรือแนบเองด้านล่าง</p> : null}
       {twin ? <p className="m-0 text-sm font-bold text-warning-dark">มีสลิปอีกใบที่ยอดและวันที่เท่ากัน ตรวจว่าไม่ใช่รายการเดียวกัน</p> : null}
       {adding
-        ? <SlipFields ticketId={Number(ticketId)} amountDue={amountDue} submitLabel="บันทึกสลิป" onSent={(s) => { setAdding(false); onChange(s); }} />
-        : <Button type="button" variant="text" className="min-h-11 justify-self-start" onClick={() => setAdding(true)}>+ แนบสลิปเอง</Button>}
+        ? <SlipFields ticketId={Number(ticketId)} amountDue={amountDue} submitLabel="แนบสลิป" onSent={(s) => { setAdding(false); onChange(s); }} />
+        : <Button type="button" variant="text" className="min-h-11 justify-self-start" onClick={() => setAdding(true)}>+ แนบสลิป</Button>}
     </fieldset>
   );
 }
@@ -312,7 +312,7 @@ export function ReturnedSlipsCard() {
   if (!count) return null;
   return (
     <Link to="/payment-slips" className="flex min-h-11 items-center justify-between gap-3 rounded-md border border-danger-border bg-danger-bg px-4 py-3 text-sm font-bold text-danger no-underline">
-      <span>{`บัญชีส่งสลิปกลับ ${count} รายการ ต้องส่งใหม่`}</span>
+      <span>{`บัญชีส่งสลิปกลับ ${count} รายการ ต้องแนบใหม่`}</span>
       <span aria-hidden="true">›</span>
     </Link>
   );
@@ -326,7 +326,7 @@ export function MissingSlips({ user }) {
   if (!rows.length) return null;
   return (
     <details className={CARD}>
-      <summary className="flex min-h-11 cursor-pointer items-center text-lg font-extrabold">{`ยังไม่มีสลิป (${rows.length})`}</summary>
+      <summary className="flex min-h-11 cursor-pointer items-center text-lg font-extrabold">{`ยังไม่แนบสลิป (${rows.length})`}</summary>
       <ul className="m-0 grid list-none divide-y divide-border p-0">
         {rows.map((r) => (
           <li key={r.receiptId} className="grid gap-0.5 py-2.5">
@@ -335,12 +335,12 @@ export function MissingSlips({ user }) {
               <span className="font-bold tabular-nums">{formatMoney(r.amount)}</span>
             </span>
             <span className="text-sm text-text-muted">{`${KIND_LABEL[r.kind] ?? r.kind} · รับเมื่อ ${formatThaiDate(r.receivedAt)}${r.pendingSlip ? ' · มีสลิปรอยืนยัน' : ''}`}</span>
-            {sales ? <Button type="button" variant="text" className="min-h-11 justify-self-start" onClick={() => setAdding(r)}>ส่งสลิปของรายการนี้</Button>
+            {sales ? <Button type="button" variant="text" className="min-h-11 justify-self-start" onClick={() => setAdding(r)}>แนบสลิปของรายการนี้</Button>
               : <Link to={`/finance/deals/${r.ticketId}`} className={LINK}>เปิดงาน</Link>}
           </li>
         ))}
       </ul>
-      {adding ? <SlipModal title={`ส่งสลิป ${adding.ticketCode}`} ticketId={adding.ticketId} amountDue={adding.amount} onClose={() => setAdding(null)} /> : null}
+      {adding ? <SlipModal title={`แนบสลิป ${adding.ticketCode}`} ticketId={adding.ticketId} amountDue={adding.amount} onClose={() => setAdding(null)} /> : null}
     </details>
   );
 }

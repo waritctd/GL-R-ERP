@@ -290,9 +290,9 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
             <span className="block text-text-secondary" data-testid="slip-sent-line">ส่งหลักฐานให้ฝ่ายบัญชีแล้ว</span>
           ) : round.invoice?.paymentState === 'PAID' && !(Number(round.invoice.recordedAmount) > 0)
             && !round.files.some((f) => f.kind === 'PAYMENT_PROOF') ? (
-            <span className="block text-text-secondary" data-testid="slip-missing-line">ฝ่ายขายส่งสลิปให้ฝ่ายบัญชีได้ที่แท็บเงิน</span>
+            <span className="block text-text-secondary" data-testid="slip-missing-line">ฝ่ายขายแนบสลิปได้ที่แท็บเงิน</span>
           ) : round.invoice?.paymentState === 'PAID' && !(Number(round.invoice.recordedAmount) > 0) ? (
-            <span className="block text-text-secondary" data-testid="slip-not-sent-line">ไม่ได้ส่งสลิปซ้ำ ฝ่ายบัญชีมีสลิปรอยืนยันหรือรับเงินครบแล้ว</span>
+            <span className="block text-text-secondary" data-testid="slip-not-sent-line">ไม่ต้องแนบสลิปซ้ำ ฝ่ายบัญชีมีสลิปรอยืนยันหรือรับเงินครบแล้ว</span>
           ) : null}
           </div>
         </div>

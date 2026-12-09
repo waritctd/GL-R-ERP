@@ -19145,7 +19145,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         mockPushSlip(ticket, user, { amount: slipAmount, transferDate: body.invoiceDate, note: `จากใบกำกับภาษี ${number}`, fileName: proof.fileName, mimeType: proof.mimeType, sourceInvoiceNumber: number });
         db.users.filter((u) => u.role === 'account' && u.active)
           .forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'PAYMENT_SLIP_SENT',
-            `${user.name} ส่งสลิป ${mockBaht(slipAmount)} บาท ขอให้ยืนยันรับเงิน`, `/finance/deals/${ticket.id}`));
+            `${user.name} แนบสลิป ${mockBaht(slipAmount)} บาท รอยืนยันรับเงิน`, `/finance/deals/${ticket.id}`));
       }
       round.expectedDeltas = null;
       round.receiptSeqAtConfirm = Math.max(0, ...(db.paymentReceipts ?? []).filter((r) => r.ticketId === ticket.id).map((r) => r.receiptId));

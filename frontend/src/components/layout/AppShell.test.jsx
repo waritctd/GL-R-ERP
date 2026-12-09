@@ -389,7 +389,9 @@ describe('AppShell desktop top bar', () => {
   it.each([
     [{ role: 'sales' }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'แคตตาล็อกสินค้า', 'นัดเข้าพบ']],
     [{ role: 'sales', canIssueTaxInvoice: true }, ['หน้าแรก', 'ใบกำกับภาษี', 'งานทั้งหมด', 'เอกสารขาย', 'แคตตาล็อกสินค้า', 'นัดเข้าพบ']],
-    [{ role: 'sales_manager' }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'ค่าคอมมิชชัน', 'คิวขอราคา']],
+    // Sales Support (RV7): six items at most; no ค่าคอมมิชชัน anywhere. The manager gets it under เพิ่มเติม.
+    [{ role: 'sales', canManageAllSalesDocuments: true, canIssueTaxInvoice: true }, ['งานวันนี้', 'งานทั้งหมด', 'เอกสารขาย', 'การขนส่ง', 'ใบกำกับภาษี']],
+    [{ role: 'sales_manager' }, ['งานวันนี้', 'งานทั้งหมด', 'เอกสารขาย', 'การขนส่ง']],
     [{ role: 'ceo', admin: true }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'ค่าคอมมิชชัน', 'คิวขอราคา']],
     [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'นำเข้าราคา', 'การขนส่ง']],
     [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี', 'เอกสารขาย']],
@@ -408,6 +410,26 @@ describe('AppShell desktop top bar', () => {
     expect(screen.queryByRole('button', { name: 'เมนู' })).toBeNull();
     expect(barLabels()).toEqual(bar);
     expect(desktopHrefs()).toEqual(expect.arrayContaining([...launcher, '/profile', '/tax-allowance']));
+  });
+
+  // AC-18: ค่าคอมมิชชัน is hidden from Sales Support (a sales person holding the sales-operations grant) and sits under
+  // เพิ่มเติม for the sales manager; นัดเข้าพบ sits under เพิ่มเติม for both (คิวขอราคา for whoever the server admits).
+  it.each([
+    [{ role: 'sales', canManageAllSalesDocuments: true }, false],
+    [{ role: 'sales' }, true],
+    [{ role: 'sales_manager', canManageAllSalesDocuments: true }, true],
+  ])('%o: ค่าคอมมิชชัน reachable = %s', (role, reachable) => {
+    stubDesktop();
+    renderShell(person(role), ['/'], { open: false });
+    expect(barLabels()).not.toContain('ค่าคอมมิชชัน');
+    expect(desktopHrefs().includes('/commissions')).toBe(reachable);
+    if (role.canManageAllSalesDocuments || role.role === 'sales_manager') {
+      fireEvent.click(screen.getByRole('button', { name: 'เพิ่มเติม' }));
+      const labels = within(topNav()).getAllByRole('link').map((l) => l.textContent);
+      expect(labels).toContain('นัดเข้าพบ');
+      // The queue endpoint admits import, ceo and the sales manager only, so Sales Support is not offered it.
+      expect(labels.includes('คิวขอราคา')).toBe(role.role === 'sales_manager');
+    }
   });
 
   it('marks the active link and closes เพิ่มเติม on Escape and on an outside click', () => {

@@ -300,6 +300,10 @@ describe('canAccessPath under the release lockdown', () => {
       expect(guard(path, sales), `sales -> ${path}`).toBe(false);
     }
     expect(guard('/commissions', salesManager)).toBe(true);
+    // Owner ruling 2026-12-09: a sales person with the sales-operations grant (Sales Support) is refused; a plain rep and the manager are not.
+    expect(guard('/commissions', { role: 'sales', canManageAllSalesDocuments: true })).toBe(false);
+    expect(guard('/commissions', { role: 'sales' })).toBe(true);
+    expect(guard('/commissions', { ...salesManager, canManageAllSalesDocuments: true })).toBe(true);
   });
 
   // v2.3.0 read-all grant: a per-person flag opens exactly the reader pages through the lock; the same role WITHOUT the flag
