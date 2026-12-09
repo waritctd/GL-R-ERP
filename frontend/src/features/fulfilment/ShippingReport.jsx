@@ -30,17 +30,17 @@ const PILL = { neutral: 'neutral', now: 'info', warn: 'warn', bad: 'bad' };
 const statusOf = (row) => STATUS[row.cancelled ? 'CANCELLED' : row.shipStatus ?? 'UNSET'] ?? STATUS.OTHER;
 const shortDate = (iso) => (iso ? formatThaiDate(iso).replace(/ \d{4}$/, '') : null);
 const customerOf = (row) => row.customerName || row.projectName || row.displayCode;
-const FIELD = 'min-h-10 min-w-0 mobile:min-h-12';
+const FIELD = 'min-h-9 min-w-0 mobile:min-h-12';
 
 function Filters({ value, onChange }) {
   const set = (patch) => onChange({ ...value, ...patch, page: 0 });
   return (
     <div className="flex flex-wrap items-center gap-2 px-4 py-3 mobile:grid mobile:grid-cols-2 mobile:px-0 mobile:pt-0" data-testid="report-filters">
-      <select aria-label="สถานะ" className={cn(FIELD, 'w-52 mobile:w-full')} value={value.status} onChange={(e) => set({ status: e.target.value })}>
+      <select aria-label="สถานะ" className={cn(FIELD, 'w-52 mobile:col-span-2 mobile:w-full')} value={value.status} onChange={(e) => set({ status: e.target.value })}>
         <option value="">สถานะ: ทั้งหมด</option>
         {Object.entries(STATUS).map(([code, s]) => <option key={code} value={code}>สถานะ: {s.label}</option>)}
       </select>
-      <div className="flex items-center gap-1.5 mobile:contents">
+      <div className="flex items-center gap-1.5 mobile:col-span-2 mobile:grid mobile:grid-cols-2">
         <ThaiDateInput aria-label="วันที่ขอ ตั้งแต่" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={value.from} max={value.to || undefined} onChange={(e) => set({ from: e.target.value })} />
         <span aria-hidden="true" className="text-text-muted mobile:hidden">–</span>
         <ThaiDateInput aria-label="วันที่ขอ ถึง" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={value.to} min={value.from || undefined} onChange={(e) => set({ to: e.target.value })} />
@@ -69,7 +69,7 @@ function DesktopTable({ items }) {
           const s = statusOf(r);
           return (
             <tr key={r.deliveryRequestId} data-testid={`report-row-${r.deliveryRequestId}`}>
-              <td className={cn(deskTable.td, 'whitespace-nowrap font-mono')}><InvoiceLink row={r} className="text-primary" /></td>
+              <td className={cn(deskTable.td, 'whitespace-nowrap font-mono')}><InvoiceLink row={r} className="text-text no-underline hover:underline" /></td>
               <td className={deskTable.td}><b className="font-bold [overflow-wrap:anywhere]">{customerOf(r)}</b></td>
               <td className={cn(deskTable.td, 'whitespace-nowrap')}>{shortDate(r.sentOn) ?? '—'}</td>
               <td className={deskTable.td}><DeskTag tone={s.tone}>{s.label}</DeskTag></td>
