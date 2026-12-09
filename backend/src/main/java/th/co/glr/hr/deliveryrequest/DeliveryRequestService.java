@@ -1232,6 +1232,13 @@ public class DeliveryRequestService {
      * the sales team; a plain rep sees only the deals they own or keyed. Import never reads it. */
     public DeliveryRequestDtos.ReportResponse report(LocalDate from, LocalDate to, String status, String q,
                                                      Integer page, Integer size, UserPrincipal actor) {
+        boolean wide = reportReaderIsWide(actor);
+        var pr = PageRequest.resolve(page, size == null ? 50 : size);
+        return rounds.report(from, to, status, q, wide ? null : actor.id(), pr);
+    }
+
+    /** Who reads the report and the round page (S3, S4): true = every row, false = a rep's own jobs only; a 403 for the rest. */
+    private boolean reportReaderIsWide(UserPrincipal actor) {
         if ("import".equals(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
@@ -1241,8 +1248,35 @@ public class DeliveryRequestService {
         if (!wide && !"sales".equals(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
-        var pr = PageRequest.resolve(page, size == null ? 50 : size);
-        return rounds.report(from, to, status, q, wide ? null : actor.id(), pr);
+        return wide;
+    }
+
+    /**
+     * One round for its own page (spec 0015 S4): the round as the reader may see it, the order it belongs to and its history
+     * (S2 events, oldest first). Same readers and row rule as {@link #report}; a draft is sales' private work (404). The
+     * warehouse gets no invoice amount (toDto's warehouse view); nothing here writes.
+     */
+    public DeliveryRequestDtos.DetailResponse detail(long rid, UserPrincipal actor) {
+        boolean wide = reportReaderIsWide(actor);
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        if (DeliveryRequestDtos.DRAFT.equals(round.status())) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ");
+        }
+        TicketSummaryDto s = summary(round.ticketId());
+        if (!wide && s.createdById() != actor.id() && !java.util.Objects.equals(s.keyedById(), actor.id())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        boolean warehouse = WarehouseStaff.is(actor);
+        Memo memo = memoFor(actor);
+        boolean writer = !warehouse && ticketService.canWriteDeliveryRounds(s, actor);
+        memo.statusWriter = writer;
+        // canWrite stays false: this page is read only, so no edit lines, no name choices.
+        RoundDto dto = toDto(round, s, false, warehouse, holdsGrant(actor), VoidCtx.NONE, memo);
+        var events = rounds.events(rid).stream()
+            .map(e -> new DeliveryRequestDtos.EventDto(e.kind(), e.shipStatus(), e.reason(), e.actorName(), e.createdAt())).toList();
+        boolean canAttach = DeliveryRequestDtos.INVOICED.equals(round.status()) && (warehouse || writer)
+            && rounds.files(rid).stream().filter(f -> !AttachType.SYSTEM_DOC.equals(f.kind())).count() < MAX_FILES_PER_ROUND;
+        return new DeliveryRequestDtos.DetailResponse(dto, orderRef(s), events, round.paymentState(), canAttach);
     }
 
     /** The issuer's read-only list of confirmed invoices, newest 100. {@code canVoid} is the round's own void rule (the
@@ -1631,6 +1665,7 @@ public class DeliveryRequestService {
         String block;
         Integer invoiceIssuance;
         boolean planner;
+        boolean statusWriter;
     }
 
     private RoundDto toDto(DeliveryRequestRepository.Row r, TicketSummaryDto s, boolean canWrite, boolean warehouse,
@@ -1682,7 +1717,7 @@ public class DeliveryRequestService {
             buyer.address(), editable ? invoiceNameChoices(r, s) : List.of(),
             r.deliveryAddressSource(), r.deliveryAddress(), r.deliveryMapUrl(), r.deliveryContacts(),
             editable ? rounds.contactChoices(r.ticketId(), r.id()) : List.of(), r.plannedShipDate(),
-            r.shipStatus(), r.shipRemark(), !draft && (canWrite || memo.planner), !draft && memo.planner, r.correctionCount());
+            r.shipStatus(), r.shipRemark(), !draft && (canWrite || memo.planner || memo.statusWriter), !draft && memo.planner, r.correctionCount());
     }
 
     /** A pickup says when and who; a delivered round says only the day (its recipient stays off the round list). */

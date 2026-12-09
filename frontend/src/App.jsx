@@ -77,6 +77,7 @@ const CatalogSearchPage = lazy(() => import('./features/catalog/CatalogSearchPag
 const PricingRequestQueuePage = lazy(() => import('./features/pricingRequests/PricingRequestQueuePage.jsx').then(toDefault('PricingRequestQueuePage')));
 const ImportDealPage = lazy(() => import('./features/importDeal/ImportDealPage.jsx').then(toDefault('ImportDealPage')));
 const ShipmentRoundPage = lazy(() => import('./features/fulfilment/ShipmentRoundPage.jsx').then(toDefault('ShipmentRoundPage')));
+const ShippingRoundPage = lazy(() => import('./features/fulfilment/ShippingRoundPage.jsx').then(toDefault('ShippingRoundPage')));
 const ShippingPage = lazy(() => import('./features/fulfilment/ShippingPage.jsx').then(toDefault('ShippingPage')));
 const PricingRequestDetailPage = lazy(() => import('./features/pricingRequests/PricingRequestDetailPage.jsx').then(toDefault('PricingRequestDetailPage')));
 // Quotation v2 — direct deal quotation. Sibling feature to the PricingRequest chain above, not a
@@ -572,6 +573,8 @@ export function App() {
                   path="/fulfilment/rounds/:id"
                   element={<ShipmentRoundPage user={user} showToast={showToast} />}
                 />
+                {/* One delivery round to the customer (spec 0015 S4, RV6): request, history, files. Import's inbound round above is untouched. */}
+                <Route path="/shipping/rounds/:rid" element={<ShippingRoundPage user={user} showToast={showToast} />} />
                 {/* Import's OWN per-deal page (GET /api/import/deals/{id}). Import is refused the whole-deal /tickets/:id, so
                  * this is where its deal links land. Guarded by canViewImportDeal (import/ceo) in PATH_GUARDS. */}
                 <Route

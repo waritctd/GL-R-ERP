@@ -1360,6 +1360,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long ticketId = confirmedDeal();
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
         assertThat(rounds.report(null, null, null, null, null, null, warehouse).items()).as("a draft is not listed").isEmpty();
+        refusal(() -> rounds.detail(rid, warehouse), HttpStatus.NOT_FOUND);
         rounds.send(picked(rid), null, salesActor);
         jdbc.update("UPDATE sales.delivery_request SET planned_ship_date = :d WHERE delivery_request_id = :id", Map.of("d", TODAY.plusDays(3), "id", rid));
         var all = rounds.report(null, null, null, null, null, null, warehouse);
@@ -1386,6 +1387,21 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.report(null, null, null, null, null, null, otherSales).total()).isZero();
         refusal(() -> rounds.report(null, null, null, null, null, null, actor(warehouse.id(), "import")), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.report(null, null, null, null, null, null, actor(warehouse.id(), "employee")), HttpStatus.FORBIDDEN);
+
+        // S4, the round page: the same readers and row rule; the warehouse gets the state of payment but no amount.
+        jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED', invoice_number = 'IV-DETAIL-1', invoice_date = CURRENT_DATE,"
+            + " invoice_total = 1234, payment_state = 'PAID' WHERE delivery_request_id = :id", Map.of("id", rid));
+        var seenByWarehouse = rounds.detail(rid, warehouse);
+        assertThat(seenByWarehouse.round().invoice().total()).as("no amount for the warehouse").isNull();
+        assertThat(seenByWarehouse.paymentState()).isEqualTo("PAID");
+        assertThat(seenByWarehouse.events()).singleElement().satisfies(e -> assertThat(e.kind()).isEqualTo("DOC_CORRECTION"));
+        assertThat(seenByWarehouse.canAttachProof()).isTrue();
+        var seenByOwner = rounds.detail(rid, salesActor);
+        assertThat(seenByOwner.round().invoice().total()).isEqualByComparingTo("1234");
+        assertThat(seenByOwner.round().canSetShipStatus()).as("the owner may set the status, never cancel").isTrue();
+        assertThat(seenByOwner.round().canCancelShip()).isFalse();
+        refusal(() -> rounds.detail(rid, otherSales), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.detail(rid, actor(warehouse.id(), "import")), HttpStatus.FORBIDDEN);
     }
 
     /** What a rep does before sending: the job's own customer, unless the round already has a pick. */

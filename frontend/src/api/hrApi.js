@@ -1010,6 +1010,10 @@ export const api = {
     // roundNo, displayCode, invoiceNumber, customerName, projectName, sentOn, shipStatus, plannedShipDate, tripDate, shipDate,
     // shipRemark, correctionCount, cancelled }], page, size, total }. Import is refused; a plain rep reads only their own jobs.
     report: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.report, params)),
+    // The round page (spec 0015 S4) -> { round (RoundDto as the reader sees it, no invoice amount for the warehouse), order (OrderRef),
+    // events: [{ kind STATUS_SET|DOC_CORRECTION|CANCEL, shipStatus, reason, actorName, at }] oldest first, paymentState, canAttachProof }.
+    // Same readers as report; 404 for a draft, 403 for import and for a rep who does not own the job.
+    detail: (rid) => apiRequest(API_ROUTES.deliveryRequests.detail(rid)),
     // The issuer's confirmed invoices, newest 100 -> { items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
     // invoiceNumber, invoiceDate, attachmentId, fileName, invoiceTotal, paymentState, invoicedAt, canVoid }] }.
     issued: () => apiRequest(API_ROUTES.deliveryRequests.issued),

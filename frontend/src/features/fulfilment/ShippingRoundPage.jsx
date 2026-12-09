@@ -1,0 +1,277 @@
+/* Tokens only. Spec 0015 S4, board RV6: one delivery round to the customer (/shipping/rounds/:rid). Three blocks: what sales asked
+ * for, the history, the files. One read, the server's (GET /api/delivery-requests/{rid}/detail), which already leaves out the
+ * invoice amount for the warehouse. Import's inbound round page (/fulfilment/rounds/:id) is a different page. */
+import { useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../../api/index.js';
+import { queryKeys } from '../../api/queryKeys.js';
+import { canAccessPath } from '../../app/permissions.js';
+import { Button } from '../../components/common/Button.jsx';
+import { DeskCrumb, DeskHead, DeskPanel, DeskTag, deskCols, deskStack, deskTable } from '../../components/common/desk.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
+import { PageStack } from '../../components/common/Layout.jsx';
+import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
+import { PhoneCard, PhoneKv, PhonePill, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { Skeleton } from '../../components/common/Skeleton.jsx';
+import { StatePanel } from '../../components/common/StatePanel.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { cn } from '../../utils/cn.js';
+import { formatThaiDate, thaiMonths } from '../../utils/format.js';
+import { ShipStatusSheet, shipStatusLabel } from '../tickets/delivery/ShipStatusSheet.jsx';
+import { fileSizeText, thaiDateTime, useFileOpener } from '../tickets/delivery/deliveryRound.js';
+
+const PAYMENT = { PAID: ['จ่ายแล้ว', 'ok'], AFTER_DELIVERY: ['จ่ายหลังส่ง', 'neutral'], BILLING: ['วางบิล', 'neutral'] };
+const FILE_NOTE = { INVOICE: 'ใบกำกับภาษี', DELIVERY_PROOF: 'หลักฐานส่งมอบ', PAYMENT_PROOF: 'หลักฐานการชำระเงิน', SYSTEM_DOC: 'เอกสารจากระบบ' };
+const DOT = { info: 'bg-info', ok: 'bg-success', warn: 'bg-warning', bad: 'bg-danger' };
+const NOTE = 'เซลล์เจ้าของงานได้แจ้งเตือนทุกครั้งที่สถานะเปลี่ยน แก้ไขเอกสารและยกเลิกส่งอีเมลด้วย';
+const ROW = 'flex min-h-14 items-center justify-between gap-3 border-0 border-t border-solid border-border-subtle px-4 py-2.5 first:border-t-0 desktop:px-5';
+
+const shortDate = (iso) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(iso ?? ''); return m ? `${Number(m[2])} ${thaiMonths[Number(m[1]) - 1]}` : ''; };
+const shortStamp = (instant) => thaiDateTime(instant).replace(/ \d{4} /, ' ');
+const money = (n) => Number(n).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const qty = (l) => `${Number(l.coveredQty).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${l.unit ?? ''}`.trim();
+
+/** The history, oldest first: the round's own steps (asked, forwarded, invoiced) and the S2 events, merged by time. */
+export function roundTimeline({ round, events, paymentState }) {
+  const rows = [];
+  if (round.sentAt) {
+    rows.push({ at: round.sentAt, tone: 'info', title: 'ฝ่ายขายขอส่งของ', who: round.requestedByName,
+      detail: [round.requestedDate ? `ขอให้ส่งวันที่ ${formatThaiDate(round.requestedDate)}` : null, PAYMENT[paymentState]?.[0]].filter(Boolean).join(' · ') });
+  }
+  if (round.forwardedAt) {
+    rows.push({ at: round.forwardedAt, tone: 'info', title: 'ส่งต่อให้ออกใบกำกับ', who: round.forwardedByName,
+      detail: round.plannedShipDate ? `คิวส่ง ${formatThaiDate(round.plannedShipDate)}` : null });
+  }
+  if (round.invoice?.invoicedAt) {
+    rows.push({ at: round.invoice.invoicedAt, tone: 'ok', title: `ออกใบกำกับ ${round.invoice.number}`, who: round.invoice.invoicedByName });
+  }
+  for (const e of events ?? []) {
+    const title = e.kind === 'CANCEL' ? 'ยกเลิกรอบส่ง' : e.kind === 'DOC_CORRECTION' ? 'แก้ไขเอกสาร' : `ตั้งสถานะ: ${shipStatusLabel(e.shipStatus)}`;
+    const tone = e.kind === 'CANCEL' ? 'bad' : e.kind === 'DOC_CORRECTION' || e.shipStatus === 'DOC_CORRECTED' ? 'warn' : 'info';
+    rows.push({ at: e.at, tone, title, who: e.actorName, detail: e.reason ? `เหตุผล: ${e.reason}` : null });
+  }
+  return rows.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+}
+
+function StatusTags({ data, Tag }) {
+  const { round, paymentState } = data;
+  const pay = PAYMENT[paymentState];
+  const status = round.shipStatus;
+  return (
+    <>
+      {status ? <Tag tone={status === 'CANCELLED' ? 'bad' : status === 'DOC_CORRECTED' ? 'warn' : 'now'}>{shipStatusLabel(status)}</Tag> : null}
+      {round.correctionCount > 0 ? <Tag tone="neutral">แก้ไข {round.correctionCount} ครั้ง</Tag> : null}
+      {pay ? <Tag tone={pay[1]}>{pay[0]}</Tag> : null}
+    </>
+  );
+}
+const PhoneTag = ({ tone, children }) => <PhonePill tone={tone === 'now' ? 'info' : tone}>{children}</PhonePill>;
+
+const titleOf = ({ round, order }) => order.projectName || round.customerName || order.displayCode;
+const subOf = ({ round, order }) => [round.invoice?.number ?? order.displayCode, `รอบส่งที่ ${round.roundNo}`,
+  round.plannedShipDate ? `คิวส่ง ${formatThaiDate(round.plannedShipDate)}` : null].filter(Boolean).join(' · ');
+
+function Files({ round, canAttach, onAttach, attaching, error, phone }) {
+  const [openFile, openError] = useFileOpener();
+  const inputRef = useRef(null);
+  const noProof = round.status === 'INVOICED' && !round.files.some((f) => f.kind === 'DELIVERY_PROOF');
+  const title = cn('[overflow-wrap:anywhere]', phone ? 'text-lg' : 'text-md');
+  const sub = (f) => [FILE_NOTE[f.kind] ?? null, f.uploadedAt ? shortStamp(f.uploadedAt).replace(/ \d{2}:\d{2}$/, '') : null, fileSizeText(f.fileSize)].filter(Boolean).join(' · ');
+  return (
+    <>
+      <ul className="m-0 list-none p-0" data-testid="round-files">
+        {round.files.map((f) => (
+          <li key={f.attachmentId} className={ROW}>
+            <span className="grid min-w-0 gap-0.5"><b className={title}>{f.fileName}</b><small className="text-text-muted">{sub(f)}</small></span>
+            <a href={api.attachments.fileUrl(f.attachmentId)} onClick={openFile(api.attachments.fileUrl(f.attachmentId), () => api.attachments.fileBlob(f.attachmentId))}
+              className="flex min-h-8 flex-none items-center font-bold text-link no-underline hover:underline" data-testid={`round-file-${f.attachmentId}`}>ดาวน์โหลด</a>
+          </li>
+        ))}
+        {noProof ? (
+          <li className={ROW}>
+            <span className="grid min-w-0 gap-0.5"><b className={title}>หลักฐานส่งมอบ</b><small className="text-text-muted">ยังไม่แนบ</small></span>
+            {canAttach ? (
+              <>
+                <input ref={inputRef} type="file" className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="round-proof-input"
+                  onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) onAttach(file); }} />
+                {phone
+                  ? <button type="button" className="min-h-8 flex-none cursor-pointer border-0 bg-transparent p-0 text-lg font-bold text-link" disabled={attaching} onClick={() => inputRef.current?.click()}>แนบไฟล์</button>
+                  : <Button type="button" variant="secondary" size="sm" disabled={attaching} onClick={() => inputRef.current?.click()}><Icon name="plus" size={14} />แนบไฟล์</Button>}
+              </>
+            ) : null}
+          </li>
+        ) : null}
+        {!round.files.length && !noProof ? <li className="px-4 py-3 text-sm text-text-muted desktop:px-5">ยังไม่มีไฟล์</li> : null}
+      </ul>
+      {error || openError ? <p role="alert" className="m-0 px-4 pb-3 text-sm text-danger desktop:px-5">{error || openError}</p> : null}
+    </>
+  );
+}
+
+function Timeline({ rows, phone }) {
+  return (
+    <ol className="m-0 list-none p-0" data-testid="round-history">
+      {rows.map((r, i) => (
+        <li key={`${r.at}-${i}`} className={cn(ROW, 'items-start justify-start')}>
+          <i aria-hidden="true" className={cn('mt-[7px] size-2.5 flex-none rounded-full', DOT[r.tone])} />
+          <div className="grid min-w-0 flex-1 gap-0.5">
+            <div className="flex items-baseline justify-between gap-3">
+              <b className={cn('[overflow-wrap:anywhere]', phone ? 'text-lg' : 'text-md')}>{r.title}</b>
+              <small className="flex-none text-text-muted">{phone ? shortStamp(r.at) : [r.who, shortStamp(r.at)].filter(Boolean).join(' · ')}</small>
+            </div>
+            {phone ? <small className="text-sm text-text-muted">{[r.who, r.detail].filter(Boolean).join(' · ')}</small>
+              : r.detail ? <small className="text-sm text-text-muted">{r.detail}</small> : null}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function RequestBlock({ data, phone }) {
+  const { round } = data;
+  const contacts = (round.deliveryContacts ?? []).filter((c) => c.name || c.phone);
+  const place = round.deliveryAddress || null;
+  const price = round.invoice?.total != null ? `฿${money(round.invoice.total)}` : null;
+  const asked = [round.requestedByName, phone ? shortDate(round.sentAt) : round.sentAt ? formatThaiDate(round.sentAt) : null].filter(Boolean).join(' · ');
+  if (phone) {
+    return (
+      <PhoneSection title="สิ่งที่ฝ่ายขายขอ" meta="ไม่แสดงราคา">
+        <PhoneCard className="grid gap-1.5 px-3.5 py-2">
+          {round.customerName ? <PhoneKv label="ชื่อบนใบกำกับ">{round.customerName}</PhoneKv> : null}
+          <PhoneKv label="ผู้ขอ">{asked || '—'}</PhoneKv>
+          <PhoneKv label="ต้องการให้ส่ง">{round.requestedDate ? formatThaiDate(round.requestedDate) : '—'}</PhoneKv>
+          {place ? <PhoneKv label="ส่งที่">{place.split('\n')[0]}</PhoneKv> : null}
+          {contacts.map((c, i) => (
+            <div key={i} className="flex items-center justify-between gap-3 text-phone-md">
+              <span className="text-text-muted">ผู้ติดต่อ</span>
+              {c.phone ? <a className="flex min-h-8 items-center font-bold text-link no-underline" href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}>โทร {c.phone}</a> : <b>{c.name}</b>}
+            </div>
+          ))}
+          {price ? <PhoneKv label="ยอดใบกำกับ">{price}</PhoneKv> : null}
+        </PhoneCard>
+        <PhoneCard>
+          <ul className="m-0 list-none p-0" data-testid="round-lines">
+            {round.lines.map((l) => (
+              <li key={l.itemId} className="flex min-h-12 items-center justify-between gap-3 border-0 border-t border-solid border-border-subtle px-3.5 py-2 first:border-t-0">
+                <b className="text-md [overflow-wrap:anywhere]">{l.description}</b><b className="flex-none text-md tabular-nums">{qty(l)}</b>
+              </li>
+            ))}
+          </ul>
+        </PhoneCard>
+      </PhoneSection>
+    );
+  }
+  const kv = (label, value, wide) => (value ? (
+    <div className={cn('grid min-w-0 content-start gap-0.5', wide && 'col-span-2')}><span className="text-xs text-text-muted">{label}</span><b className="text-md [overflow-wrap:anywhere]">{value}</b></div>
+  ) : null);
+  return (
+    <DeskPanel title="สิ่งที่ฝ่ายขายขอ" meta="ไม่แสดงราคาสำหรับคลัง">
+      <div className="grid gap-4 px-5 pb-[18px]">
+        <div className="grid grid-cols-3 gap-x-6 gap-y-3.5">
+          {kv('ชื่อบนใบกำกับ', round.customerName)}
+          {kv('ผู้ขอ · วันที่ขอ', asked)}
+          {kv('ต้องการให้ส่ง', round.requestedDate ? formatThaiDate(round.requestedDate) : null)}
+          {kv('ส่งที่', place, true)}
+          {kv('ผู้ติดต่อ', contacts.map((c) => [c.name, c.phone].filter(Boolean).join(' ')).join(' · '))}
+          {kv('ยอดใบกำกับ', price)}
+        </div>
+        <table className={cn(deskTable.table, 'overflow-hidden rounded-md border border-solid border-border')} data-testid="round-lines">
+          <thead><tr><th className={deskTable.th}>รายการ</th><th className={cn(deskTable.th, 'text-right')}>จำนวน</th></tr></thead>
+          <tbody>
+            {round.lines.map((l) => (
+              <tr key={l.itemId}><td className={deskTable.td}>{l.description}</td><td className={cn(deskTable.td, deskTable.num)}>{qty(l)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </DeskPanel>
+  );
+}
+
+/** Where the report tab lives for this person: the sales team reaches การขนส่ง at /my-orders. */
+const backTo = (user) => (canAccessPath('/fulfilment', user) ? '/fulfilment?leg=report' : '/my-orders?leg=report');
+
+export function ShippingRoundPage({ user }) {
+  const { rid } = useParams();
+  const phone = useIsMobile();
+  const queryClient = useQueryClient();
+  const [sheet, setSheet] = useState(null); // null | 'status' | 'cancel'
+  const query = useQuery({ queryKey: queryKeys.roundDetail(rid), queryFn: () => api.deliveryRequests.detail(rid), enabled: !!rid, retry: false });
+  const attach = useMutation({
+    mutationFn: (file) => api.deliveryRequests.addFile(Number(rid), file),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.roundDetail(rid) }),
+  });
+  const back = backTo(user);
+  const data = query.data;
+
+  if (query.isLoading) return <PageStack><Skeleton height={240} /></PageStack>;
+  if (query.isError || !data) {
+    const status = query.error?.status;
+    return (
+      <PageStack>
+        <StatePanel title={status === 404 ? 'ไม่พบรอบส่งนี้' : status === 403 ? 'ไม่มีสิทธิ์ดูรอบส่งนี้' : 'โหลดรอบส่งไม่สำเร็จ'}
+          description={<Link to={back} className="text-link">กลับไปหน้า การขนส่ง</Link>}
+          action={status ? null : <Button type="button" variant="secondary" onClick={() => query.refetch()}>ลองอีกครั้ง</Button>} />
+      </PageStack>
+    );
+  }
+  const { round } = data;
+  const rows = roundTimeline(data);
+  const sheetNode = sheet ? (
+    <ShipStatusSheet round={round} ticketId={data.order.ticketId} place={titleOf(data)} initialStatus={sheet === 'cancel' ? 'CANCELLED' : null} onClose={() => setSheet(null)} />
+  ) : null;
+  const files = <Files round={round} canAttach={data.canAttachProof} onAttach={(f) => attach.mutate(f)} attaching={attach.isPending} error={attach.error?.message} phone={phone} />;
+
+  if (phone) {
+    return (
+      <PhoneStack data-testid="round-page">
+        <PhoneHeader title="รอบส่ง" back={{ to: back, label: 'การขนส่ง' }}
+          action={round.canCancelShip ? <OverflowMenu items={[{ key: 'cancel', label: 'ยกเลิกรอบส่ง', icon: 'close', onSelect: () => setSheet('cancel') }]} /> : null} />
+        <div className="grid gap-1.5 px-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="m-0 text-xl font-bold [overflow-wrap:anywhere]">{titleOf(data)}</h1>
+            <StatusTags data={data} Tag={PhoneTag} />
+          </div>
+          <small className="text-sm text-text-muted">{subOf(data)}</small>
+        </div>
+        <RequestBlock data={data} phone />
+        <PhoneSection title="ไฟล์ของรอบนี้"><PhoneCard>{files}</PhoneCard></PhoneSection>
+        <PhoneSection title="ประวัติการแก้ไข" meta="เก็บทุกครั้ง ไม่ลบ"><PhoneCard><Timeline rows={rows} phone /></PhoneCard></PhoneSection>
+        <p className="m-0 px-1 text-sm text-text-muted">{NOTE}</p>
+        {round.canSetShipStatus ? (
+          <PhoneActionBar>
+            {round.canCancelShip ? <p className="m-0 text-center text-sm text-text-muted">ยกเลิกรอบส่งอยู่ในเมนู ⋯ เฉพาะคลัง</p> : null}
+            <Button type="button" className="min-h-12 w-full" data-testid="round-status-edit" onClick={() => setSheet('status')}>เปลี่ยนสถานะ</Button>
+          </PhoneActionBar>
+        ) : null}
+        {sheetNode}
+      </PhoneStack>
+    );
+  }
+  return (
+    <div className="grid min-w-0 max-w-page gap-[18px] text-md leading-[1.45]" data-testid="round-page">
+      <DeskCrumb items={[{ label: 'การขนส่ง', to: back }, { label: 'รายงานขนส่ง', to: back }, { label: round.invoice?.number ?? data.order.displayCode }]} />
+      <DeskHead
+        title={<span className="flex flex-wrap items-center gap-2.5">{titleOf(data)}<span className="flex flex-wrap items-center gap-2"><StatusTags data={data} Tag={DeskTag} /></span></span>}
+        sub={subOf(data)}
+      >
+        {round.canSetShipStatus ? <Button type="button" variant="secondary" data-testid="round-status-edit" onClick={() => setSheet('status')}>เปลี่ยนสถานะ</Button> : null}
+        {round.canCancelShip ? <Button type="button" variant="danger" data-testid="round-cancel" onClick={() => setSheet('cancel')}>ยกเลิกรอบส่ง</Button> : null}
+      </DeskHead>
+      <div className={deskCols}>
+        <div className={deskStack}>
+          <RequestBlock data={data} phone={false} />
+          <DeskPanel title="ประวัติการแก้ไข" meta="เก่าสุดก่อน · เก็บทุกครั้ง ไม่ลบ"><Timeline rows={rows} phone={false} /></DeskPanel>
+        </div>
+        <div className={deskStack}>
+          <DeskPanel title="ไฟล์ของรอบนี้">{files}</DeskPanel>
+          <div className="flex gap-2.5 rounded-md border border-solid border-border bg-surface-muted px-3.5 py-3 text-sm text-text-secondary"><Icon name="bell" size={16} className="mt-0.5 flex-none" />{NOTE}</div>
+        </div>
+      </div>
+      {sheetNode}
+    </div>
+  );
+}

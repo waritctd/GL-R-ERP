@@ -18640,6 +18640,25 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const page = Number(params.page) || 0;
       return delay({ items: rows.slice(page * size, page * size + size).map(({ _ticket, ...row }) => row), page, size, total: rows.length });
     },
+    // DeliveryRequestService#detail (spec 0015 S4): the report's readers and row rule; a draft is 404; the warehouse reads no amount.
+    async detail(rid) {
+      const user = requireSession();
+      if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const wide = user.role === 'warehouse' || ['account', 'ceo', 'sales_manager'].includes(user.role) || mockIsIssuer(user) || isMockOversightReader(user);
+      if (!wide && user.role !== 'sales') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const round = mockDeliveryRequests.find((r) => r.id === Number(rid));
+      if (!round || round.status === 'DRAFT') fail('ไม่พบรอบส่งที่ขอ', 404);
+      const ticket = findTicketRaw(round.ticketId);
+      if (!wide && ![ticket.createdById, ticket.keyedById].includes(user.id)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const canWrite = user.role !== 'warehouse' && mockRoundsCanWrite(ticket, user);
+      const dto = { ...mockRoundDto(round, ticket, user), canSetShipStatus: canWrite || (user.role === 'warehouse' && mockIsTripPlanner(user)) };
+      const events = (round.events ?? []).map((e) => ({ kind: e.kind, shipStatus: e.shipStatus ?? null, reason: e.reason ?? null, actorName: e.actorName, at: e.createdAt }));
+      const proofRoom = mockAttachments.filter((a) => a.deliveryRequestId === round.id && a.attachType !== 'SYSTEM_DOC').length < 10;
+      return delay({
+        round: dto, order: mockRoundOrderRef(ticket), events, paymentState: round.invoice?.paymentState ?? null,
+        canAttachProof: round.status === 'INVOICED' && (user.role === 'warehouse' || canWrite) && proofRoom,
+      });
+    },
     // DeliveryRequestService#issuedInvoices: issuer-grant holders only; the newest 100 INVOICED rounds, canVoid by the void rule.
     async issued() {
       const user = mockRequireIssuer();

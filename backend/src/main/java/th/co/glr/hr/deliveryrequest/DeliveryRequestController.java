@@ -56,6 +56,11 @@ public class DeliveryRequestController {
         return service.report(from, to, status, q, page, size, sessions.requireUser(session));
     }
 
+    @GetMapping("/delivery-requests/{rid}/detail")
+    DeliveryRequestDtos.DetailResponse detail(@PathVariable long rid, HttpSession session) {
+        return service.detail(rid, sessions.requireUser(session));
+    }
+
     @PostMapping("/delivery-requests/{rid}/payment-proof")
     RoundResponse attachPaymentProof(@PathVariable long rid, @RequestParam("file") MultipartFile file,
                                      @RequestParam("invoiceIssuance") int invoiceIssuance, HttpSession session) {

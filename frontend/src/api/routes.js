@@ -496,6 +496,7 @@ export const API_ROUTES = {
   deliveryRequests: {
     awaitingInvoice: '/api/delivery-requests/awaiting-invoice',
     report: '/api/delivery-requests/report',
+    detail: (rid) => `/api/delivery-requests/${rid}/detail`,
     issued: '/api/delivery-requests/issued',
     paymentProof: (rid) => `/api/delivery-requests/${rid}/payment-proof`,
     list: (ticketId) => `/api/tickets/${ticketId}/delivery-requests`,

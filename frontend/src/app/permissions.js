@@ -171,6 +171,8 @@ const PATH_GUARDS = [
   // ของที่ฉันสั่ง: MyIncomingService serves sales, sales_manager, ceo and read-all holders (OversightReader).
   { test: (p) => p === '/my-orders', can: (u) => hasPermission(u.role, 'canViewMyOrders') || isOversightReader(u) || Boolean(u.canCreateQuotation) || Boolean(u.canSeeShowroomOrders) },
   { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => hasPermission(u.role, 'canActOnFulfilment') || isOversightReader(u) || Boolean(u.canPlanDeliveries) },
+  // One delivery round (spec 0015 S4): who reads the report tab. The backend's detail rule (same as the report's) decides the rest.
+  { test: (p) => p.startsWith('/shipping/rounds/'), can: (u) => canReadOutbound(u) },
   // Matches the launcher's nav condition exactly (AppShell.jsx: `role === 'ceo'`).
   { test: (p) => p === '/ceo-settings', can: (u) => u.role === 'ceo' },
   // Attendance calendar admin (hr.holiday / hr.work_schedule / hr.work_schedule_assignment CRUD).
@@ -358,6 +360,8 @@ const LOCK_EXEMPTIONS = [
   { test: (p) => p.split(/[?#]/)[0] === '/my-orders', can: isMyOrdersGrantUser },
   // The warehouse planner reads the inbound rounds on the merged การขนส่ง page (the backend lets the planner read them, never write).
   { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => Boolean(u.canPlanDeliveries) },
+  // The round page opens from the report tab, which the planner reads.
+  { test: (p) => p.startsWith('/shipping/rounds/'), can: (u) => Boolean(u.canPlanDeliveries) },
   // The old งานคลัง address, which only redirects to it.
   { test: (p) => p === '/warehouse', can: (u) => Boolean(u.canPlanDeliveries) },
 ];

@@ -99,10 +99,10 @@ export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate =
   );
 }
 
-export function ShipStatusSheet({ round, ticketId, place = '', onClose }) {
+export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = null, onClose }) {
   const queryClient = useQueryClient();
   const isPhone = useIsMobile();
-  const [status, setStatus] = useState(round.shipStatus ?? null);
+  const [status, setStatus] = useState(initialStatus ?? round.shipStatus ?? null);
   const [reason, setReason] = useState('');
   const [remark, setRemark] = useState(round.shipRemark ?? '');
   const [error, setError] = useState(null);
@@ -116,6 +116,7 @@ export function ShipStatusSheet({ round, ticketId, place = '', onClose }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() });
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
+      queryClient.invalidateQueries({ queryKey: ['delivery-rounds'] }); // the round page and the report
       onClose();
     },
     onError: (e) => setError(e?.message || 'บันทึกไม่สำเร็จ'),

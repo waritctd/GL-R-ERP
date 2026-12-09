@@ -187,6 +187,15 @@ public final class DeliveryRequestDtos {
 
     public record ReportResponse(List<ReportItem> items, int page, int size, int total) {}
 
+    /** One row of the round's history (S2): {@code kind} STATUS_SET, DOC_CORRECTION or CANCEL, oldest first. */
+    public record EventDto(String kind, String shipStatus, String reason, String actorName, Instant at) {}
+
+    /** The round page (spec 0015 S4). {@code round} is the round as a reader sees it (no prices for the warehouse, lines
+     * exactly as sent); {@code paymentState} (PAID, AFTER_DELIVERY, BILLING or null) is a state, never an amount, so the
+     * warehouse reads it too; {@code canAttachProof}: the viewer may add the delivery proof file to this round. */
+    public record DetailResponse(RoundDto round, OrderRef order, List<EventDto> events, String paymentState,
+                                 boolean canAttachProof) {}
+
     public record CreateRequest(Long quotationId) {}
 
     /** {@code kind}: QUOTATION, DEPOSIT_NOTICE, REMAINING_INVOICE or IMPORT_REQUEST. */
