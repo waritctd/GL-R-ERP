@@ -700,6 +700,37 @@ export const api = {
   myIncoming: {
     get: () => apiRequest(API_ROUTES.myIncoming.get),
   },
+  // Mirrors ImportTreasuryController (spec 0016): import writes, ceo and account read, every other role gets 403.
+  importTreasury: {
+    summary: () => apiRequest(API_ROUTES.importTreasury.summary),
+    factories: () => apiRequest(API_ROUTES.importTreasury.factories),
+    factoryFiles: (factoryId) => apiRequest(API_ROUTES.importTreasury.factoryFiles(factoryId)),
+    // kind: PRICE_LIST | CONDITIONS; note and validFrom (ISO date) optional.
+    uploadFactoryFile: async (factoryId, { kind, file, note, validFrom }) => {
+      const formData = new FormData();
+      formData.append('kind', kind);
+      formData.append('file', file);
+      if (note) formData.append('note', note);
+      if (validFrom) formData.append('validFrom', validFrom);
+      const res = await apiFetch(API_ROUTES.importTreasury.factoryFiles(factoryId), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'อัปโหลดไฟล์ไม่สำเร็จ');
+      }
+      return res.json();
+    },
+    removeFactoryFile: (fileId) => apiRequest(API_ROUTES.importTreasury.factoryFile(fileId), { method: 'DELETE' }),
+    downloadFactoryFile: async (fileId) => {
+      const res = await apiFetch(API_ROUTES.importTreasury.factoryFileDownload(fileId), { credentials: 'include' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'ดาวน์โหลดไฟล์ไม่สำเร็จ');
+      }
+      return res.blob();
+    },
+  },
   // Mirrors ShipmentRoundController (V239 rounds): reads import/CEO/sales_manager/read-all holders; writes and the round's
   // documents (proforma, invoice, ...) import and CEO only. `advance` payload: { targetStep, eventDate, expectedStep, note, facts,
   // documents: [{ kind, docNo }] }; `updateFacts` payload: { facts, stepDates }.

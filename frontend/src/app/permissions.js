@@ -196,6 +196,8 @@ const PATH_GUARDS = [
   // ของที่ฉันสั่ง: MyIncomingService serves sales, sales_manager, ceo and read-all holders (OversightReader).
   { test: (p) => p === '/my-orders', can: (u) => hasPermission(u.role, 'canViewMyOrders') || isOversightReader(u) || Boolean(u.canCreateQuotation) || Boolean(u.canSeeShowroomOrders) },
   { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => hasPermission(u.role, 'canActOnFulfilment') || isOversightReader(u) || Boolean(u.canPlanDeliveries) },
+  // การเงินนำเข้า (spec 0016): import edits, ceo and account read. Mirrors ImportTreasuryPolicy#canRead.
+  { test: (p) => p === '/import-treasury', can: (u) => hasPermission(u.role, 'canViewImportTreasury') },
   // One delivery round (spec 0015 S4): who reads the report tab. The backend's detail rule (same as the report's) decides the rest.
   { test: (p) => p.startsWith('/shipping/rounds/'), can: (u) => canReadOutbound(u) },
   // Matches the launcher's nav condition exactly (AppShell.jsx: `role === 'ceo'`).
@@ -233,8 +235,8 @@ const SELF_SERVICE_EXEMPT_ROLES = ['hr', 'ceo', 'sales', 'sales_manager'];
 // admit `/finance-archive`). `/import/deals` is the queue's own per-deal
 // drill-down (dealRedirectFor), not a wider surface.
 const RELEASED_PATHS_BY_ROLE = {
-  import: ['/fulfilment', '/pricing-requests', '/import/deals'],
-  account: ['/finance'],
+  import: ['/fulfilment', '/pricing-requests', '/import/deals', '/import-treasury'],
+  account: ['/finance', '/import-treasury'],
 };
 
 // Exact pages only (no sub paths): account reads เอกสารขาย for its การเงิน level (spec 0015 S8), not the editors under it.

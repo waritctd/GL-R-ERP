@@ -314,6 +314,14 @@ export const API_ROUTES = {
   // สั่งของไม่มีโครงการ (create) and ของที่ฉันสั่ง (every incoming lot of the caller's orders and project deals).
   noProjectOrders: { create: '/api/no-project-orders', withdraw: (id) => `/api/no-project-orders/${id}/withdraw` },
   myIncoming: { get: '/api/my-incoming' },
+  // การเงินนำเข้า (ImportTreasuryController, spec 0016): import writes, ceo and account read.
+  importTreasury: {
+    summary: '/api/import-treasury/summary',
+    factories: '/api/import-treasury/factories',
+    factoryFiles: (factoryId) => `/api/import-treasury/factories/${factoryId}/files`,
+    factoryFile: (fileId) => `/api/import-treasury/factory-files/${fileId}`,
+    factoryFileDownload: (fileId) => `/api/import-treasury/factory-files/${fileId}/file`,
+  },
   // Shipment rounds (ShipmentRoundController): import's queue and round page. Documents and their files are import/CEO only.
   shipmentRounds: {
     list: () => '/api/shipment-rounds',
@@ -893,6 +901,9 @@ export const ROLE_PERMISSIONS = {
   // transitions in place. PRESENTATION ONLY, like every entry in this map: adding a role here would show it the
   // page and earn it four 403s, not grant it anything.
   canActOnFulfilment: ['import', 'ceo'],
+  // การเงินนำเข้า (/import-treasury): ImportTreasuryPolicy. Import edits, the CEO and accounting read.
+  canViewImportTreasury: ['import', 'ceo', 'account'],
+  canManageImportTreasury: ['import'],
   canProposePrices: ['import'],
   canApproveReject: ['ceo'],
   canGenerateQuotation: ['sales'],

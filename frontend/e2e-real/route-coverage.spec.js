@@ -47,6 +47,7 @@ const ROUTES = [
   '/quotations/new',
   '/quotations/1',
   '/fulfilment', // การขนส่ง — Import's fulfilment workspace (import/ceo; every other role refuses)
+  '/import-treasury', // การเงินนำเข้า — import edits, ceo and account read (GET /api/import-treasury/factories; every other role refuses)
   '/my-orders', // ของที่ฉันสั่ง — every incoming order of the caller (GET /api/my-incoming)
   '/import/deals/1', // Import's own per-deal page (GET /api/import/deals/{id}; import/ceo, import row-scoped)
   '/commissions',

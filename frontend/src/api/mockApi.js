@@ -921,6 +921,21 @@ const mockFactoryConfigs = [
   { id: 8, factoryName: 'Vives',   email: null, currency: 'EUR', unit: 'piece', country: 'ES' },
 ];
 
+// Factory files of การเงินนำเข้า (sales.factory_file, V273). A removed file stays in the array with removedAt, like the table.
+const mockFactoryFiles = [];
+let mockFactoryFileSeq = 1;
+// ImportTreasuryPolicy: canRead = import, ceo, account; canWrite = import.
+function mockImportTreasuryRead() {
+  const user = requireSession();
+  if (!['import', 'ceo', 'account'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+function mockImportTreasuryWrite() {
+  const user = requireSession();
+  if (user.role !== 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
 const mockCatalog = [
   { id: 1,  brand: 'SCG',      collection: 'Elegance Series',   color: 'ขาวนวล',      surface: 'ด้าน',         size: '60x60 ซม.',  factory: 'SCG Ceramics',      sqmPerPiece: 0.36 },
   { id: 2,  brand: 'SCG',      collection: 'Elegance Series',   color: 'เทาอ่อน',     surface: 'ด้าน',         size: '60x60 ซม.',  factory: 'SCG Ceramics',      sqmPerPiece: 0.36 },
@@ -16880,6 +16895,56 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
 
   // Mirrors ShipmentRoundController: import's queue (rounds + issued IRs still waiting for a round) and round page.
   // Reads: import, ceo, sales_manager and read-all flag holders; writes and files: import and ceo only.
+  // Mirrors ImportTreasuryController / ImportTreasuryPolicy: import writes, ceo and account read, everyone else 403.
+  importTreasury: {
+    async summary() {
+      mockImportTreasuryRead();
+      return delay({});
+    },
+    async factories() {
+      mockImportTreasuryRead();
+      const live = mockFactoryFiles.filter((f) => !f.removedAt).sort((a, b) => b.id - a.id);
+      return delay({
+        items: [...mockFactoryConfigs].sort((a, b) => a.factoryName.localeCompare(b.factoryName)).map((f) => ({
+          id: f.id, name: f.factoryName, country: f.country,
+          priceList: live.find((x) => x.factoryId === f.id && x.kind === 'PRICE_LIST') ?? null,
+          conditions: live.find((x) => x.factoryId === f.id && x.kind === 'CONDITIONS') ?? null,
+        })),
+      });
+    },
+    async factoryFiles(factoryId) {
+      mockImportTreasuryRead();
+      return delay({ items: mockFactoryFiles.filter((f) => f.factoryId === Number(factoryId) && !f.removedAt).sort((a, b) => b.id - a.id) });
+    },
+    async uploadFactoryFile(factoryId, { kind, file, note, validFrom }) {
+      const user = mockImportTreasuryWrite();
+      if (!mockFactoryConfigs.some((f) => f.id === Number(factoryId))) fail('ไม่พบโรงงานนี้', 404);
+      if (!['PRICE_LIST', 'CONDITIONS'].includes(kind)) fail('ประเภทไฟล์ไม่ถูกต้อง (ไฟล์ราคา หรือ เงื่อนไขการขาย)');
+      const ext = (file?.name ?? '').split('.').pop().toLowerCase();
+      if (!['pdf', 'xlsx', 'xls', 'docx', 'jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)) {
+        fail('รองรับเฉพาะไฟล์ PDF, Excel (.xlsx, .xls), Word (.docx) หรือรูปภาพ');
+      }
+      const row = {
+        id: mockFactoryFileSeq++, factoryId: Number(factoryId), kind, fileName: file.name, mimeType: file.type || null,
+        fileSize: file.size ?? null, note: note || null, validFrom: validFrom || null, uploadedById: user.id,
+        uploadedByName: user.name, uploadedAt: new Date().toISOString(), removedAt: null,
+      };
+      mockFactoryFiles.push(row);
+      return delay({ file: row });
+    },
+    async removeFactoryFile(fileId) {
+      mockImportTreasuryWrite();
+      const row = mockFactoryFiles.find((f) => f.id === Number(fileId) && !f.removedAt);
+      if (!row) fail('ไม่พบไฟล์นี้', 404);
+      row.removedAt = new Date().toISOString();
+      return delay(null);
+    },
+    async downloadFactoryFile(fileId) {
+      mockImportTreasuryRead();
+      if (!mockFactoryFiles.some((f) => f.id === Number(fileId) && !f.removedAt)) fail('ไม่พบไฟล์นี้', 404);
+      return new Blob(['mock factory file'], { type: 'text/plain' });
+    },
+  },
   shipmentRounds: {
     async list() {
       const user = requireSession();
