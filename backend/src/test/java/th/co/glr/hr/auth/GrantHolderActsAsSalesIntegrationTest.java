@@ -51,6 +51,13 @@ class GrantHolderActsAsSalesIntegrationTest extends AbstractPostgresIntegrationT
         assertThat(EmployeeGrants.has(jdbc, id, cap)).as("table only").isTrue();
         assertThat(EmployeeGrants.has(jdbc, id, Capability.ISSUE_TAX_INVOICE)).as("other capability").isFalse();
 
+        // the login query and the tax invoice reader use the same fragment: a grant row alone is enough
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'CREATE_QUOTATION')", Map.of("id", id));
+        assertThat(resolver.current(id)).get().extracting(UserPrincipal::role).isEqualTo("sales");
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'ISSUE_TAX_INVOICE')", Map.of("id", id));
+        assertThat(EmployeeAuthRepository.canIssueTaxInvoice(jdbc, id)).isTrue();
+        jdbc.update("DELETE FROM hr.employee_grant WHERE capability <> 'READ_ALL_SALES' AND employee_id = :id", Map.of("id", id));
+
         jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", Map.of("id", id));
         assertThat(EmployeeGrants.has(jdbc, id, cap)).as("both").isTrue();
 
