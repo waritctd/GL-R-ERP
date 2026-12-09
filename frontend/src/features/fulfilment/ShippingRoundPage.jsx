@@ -52,7 +52,7 @@ export function roundTimeline({ round, events, paymentState }) {
     const tone = e.kind === 'CANCEL' ? 'bad' : e.kind === 'DOC_CORRECTION' || e.shipStatus === 'DOC_CORRECTED' ? 'warn' : 'info';
     rows.push({ at: e.at, tone, title, who: e.actorName, detail: e.reason ? `เหตุผล: ${e.reason}` : null });
   }
-  return rows.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  return rows.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 function StatusTags({ data, Tag }) {
@@ -130,7 +130,7 @@ function Timeline({ rows, phone }) {
   );
 }
 
-function RequestBlock({ data, phone }) {
+function RequestBlock({ data, phone, noPrice }) {
   const { round } = data;
   const contacts = (round.deliveryContacts ?? []).filter((c) => c.name || c.phone);
   const place = round.deliveryAddress || null;
@@ -138,7 +138,7 @@ function RequestBlock({ data, phone }) {
   const asked = [round.requestedByName, phone ? shortDate(round.sentAt) : round.sentAt ? formatThaiDate(round.sentAt) : null].filter(Boolean).join(' · ');
   if (phone) {
     return (
-      <PhoneSection title="สิ่งที่ฝ่ายขายขอ" meta={price ? undefined : 'ไม่แสดงราคา'}>
+      <PhoneSection title="สิ่งที่ฝ่ายขายขอ" meta={noPrice ? 'ไม่แสดงราคา' : undefined}>
         <PhoneCard className="grid gap-1.5 px-3.5 py-2">
           {round.customerName ? <PhoneKv label="ชื่อบนใบกำกับ">{round.customerName}</PhoneKv> : null}
           <PhoneKv label="ผู้ขอ">{asked || '—'}</PhoneKv>
@@ -168,7 +168,7 @@ function RequestBlock({ data, phone }) {
     <div className={cn('grid min-w-0 content-start gap-0.5', wide && 'col-span-2')}><span className="text-xs text-text-muted">{label}</span><b className="text-md [overflow-wrap:anywhere]">{value}</b></div>
   ) : null);
   return (
-    <DeskPanel title="สิ่งที่ฝ่ายขายขอ" meta={price ? undefined : 'ไม่แสดงราคาสำหรับคลัง'}>
+    <DeskPanel title="สิ่งที่ฝ่ายขายขอ" meta={noPrice ? 'ไม่แสดงราคาสำหรับคลัง' : undefined}>
       <div className="grid gap-4 px-5 pb-[18px]">
         <div className="grid grid-cols-3 gap-x-6 gap-y-3.5">
           {kv('ชื่อบนใบกำกับ', round.customerName)}
@@ -220,10 +220,11 @@ export function ShippingRoundPage({ user }) {
   }
   const { round } = data;
   const rows = roundTimeline(data);
+  const noPrice = user.role === 'warehouse'; // the server leaves the amount out for the warehouse
   const sheetNode = sheet ? (
     <ShipStatusSheet round={round} ticketId={data.order.ticketId} place={titleOf(data)} initialStatus={sheet === 'cancel' ? 'CANCELLED' : null} onClose={() => setSheet(null)} />
   ) : null;
-  const files = <Files round={round} canAttach={data.canAttachProof} onAttach={(f) => attach.mutate(f)} attaching={attach.isPending} error={attach.error?.message} phone={phone} />;
+  const files = <Files round={round} canAttach={data.canAttachProof} onAttach={(f) => { attach.reset(); attach.mutate(f); }} attaching={attach.isPending} error={attach.error?.message} phone={phone} />;
 
   if (phone) {
     return (
@@ -237,7 +238,7 @@ export function ShippingRoundPage({ user }) {
           </div>
           <small className="text-sm text-text-muted">{subOf(data)}</small>
         </div>
-        <RequestBlock data={data} phone />
+        <RequestBlock data={data} phone noPrice={noPrice} />
         <PhoneSection title="ไฟล์ของรอบนี้"><PhoneCard>{files}</PhoneCard></PhoneSection>
         <PhoneSection title="ประวัติการแก้ไข" meta="เก็บทุกครั้ง ไม่ลบ"><PhoneCard><Timeline rows={rows} phone /></PhoneCard></PhoneSection>
         <p className="m-0 px-1 text-sm text-text-muted">{NOTE}</p>
@@ -263,7 +264,7 @@ export function ShippingRoundPage({ user }) {
       </DeskHead>
       <div className={deskCols}>
         <div className={deskStack}>
-          <RequestBlock data={data} phone={false} />
+          <RequestBlock data={data} phone={false} noPrice={noPrice} />
           <DeskPanel title="ประวัติการแก้ไข" meta="เก่าสุดก่อน · เก็บทุกครั้ง ไม่ลบ"><Timeline rows={rows} phone={false} /></DeskPanel>
         </div>
         <div className={deskStack}>
