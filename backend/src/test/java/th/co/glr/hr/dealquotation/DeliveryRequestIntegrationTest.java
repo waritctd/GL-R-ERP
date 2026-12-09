@@ -651,7 +651,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         invoice(r1, "IV2611-0501", "1000.00", issuer);
         // confirmFinalPayment with nothing outstanding only walks the track to FULLY_PAID (no receipt): the state it leaves.
         jdbc.update("UPDATE sales.ticket SET payment_status = 'FULLY_PAID' WHERE ticket_id = :t", Map.of("t", ticketId));
-        assertThat(refusal(() -> rounds.voidInvoice(r1, new DeliveryRequestDtos.VoidInvoiceRequest("x"), issuer), HttpStatus.CONFLICT)
+        assertThat(refusal(() -> rounds.voidInvoice(r1, new DeliveryRequestDtos.VoidInvoiceRequest("ลูกค้าขอแก้ชื่อ"), issuer), HttpStatus.CONFLICT)
             .getMessage()).contains("ยืนยันรับชำระครบแล้ว");
     }
 
