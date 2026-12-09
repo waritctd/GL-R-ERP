@@ -73,6 +73,13 @@ export function isSalesSupport(user) {
   return user?.role === 'sales' && user.canManageAllSalesDocuments === true;
 }
 
+/** The การเงิน level of เอกสารขาย (spec 0015 S8): account, the CEO, and a sales person holding MANAGE_ALL_SALES_DOCUMENTS.
+ * Mirrors SalesDocumentsService; an ordinary rep, import and the warehouse never see it. */
+export function canViewSalesFinance(user) {
+  return user?.role === 'account' || user?.role === 'ceo'
+    || (['sales', 'sales_manager'].includes(user?.role) && user.canManageAllSalesDocuments === true);
+}
+
 /** Commissions are hidden from Sales Support (owner ruling 2026-12-09); every other commission viewer keeps them. */
 export function canOpenCommissions(user) {
   return Boolean(user) && hasPermission(user.role, 'canViewCommissions') && !isSalesSupport(user);

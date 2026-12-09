@@ -19,6 +19,8 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       },
       depositNotices: { listAll: vi.fn(), counts: vi.fn() },
       storedRemainingInvoices: { listAll: vi.fn(), counts: vi.fn() },
+      paymentSlips: { list: vi.fn() },
+      salesDocuments: { taxInvoices: vi.fn(), received: vi.fn() },
     },
   };
 });
@@ -283,6 +285,43 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(await screen.findByText('QD69-0001')).not.toBeNull();
     expect(screen.queryByRole('tablist', { name: 'ประเภทเอกสาร' })).toBeNull();
     expect(api.depositNotices.listAll).not.toHaveBeenCalled();
+  });
+
+  it('S8: the การเงิน toggle shows only to account, ceo and Sales Support; its three lists carry counts and the AI kind renders', async () => {
+    api.paymentSlips.list.mockResolvedValue({ slips: [
+      { id: 1, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', amount: 10000, status: 'PENDING', submittedAt: '2026-12-08T03:00:00Z' },
+      { id: 2, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', amount: 48150, status: 'RETURNED', returnReason: 'ยอดในสลิปไม่ตรง', submittedAt: '2026-12-05T03:00:00Z' },
+    ] });
+    api.salesDocuments.taxInvoices.mockResolvedValue({ rows: [
+      { kind: 'AI', number: 'AI2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: null, date: '2026-12-08', amount: null, moneyState: 'AI_WAITING' },
+      { kind: 'IV', number: 'IV2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: 1, date: '2026-12-06', amount: 48150, moneyState: 'SLIP_SENT' },
+    ] });
+    api.salesDocuments.received.mockResolvedValue({ rows: [] });
+
+    renderListPage(salesUser);
+    await screen.findByRole('tablist', { name: 'ประเภทเอกสาร' });
+    expect(screen.queryByTestId('view-finance')).toBeNull();
+    cleanup();
+    renderListPage(importUser, '/quotations?view=finance');
+    await screen.findByText('QD69-0001');
+    expect(screen.queryByTestId('sales-finance')).toBeNull();
+    cleanup();
+
+    renderListPage({ ...salesUser, canManageAllSalesDocuments: true });
+    fireEvent.click(await screen.findByTestId('view-finance'));
+    expect(screen.getByTestId('location-search').textContent).toBe('?view=finance');
+    await waitFor(() => expect(screen.getByTestId('fin-slips').textContent).toBe('สลิปรอยืนยัน2'));
+    expect(screen.getByText('PR-2026-9001 · ฝ่ายบัญชี: ยอดในสลิปไม่ตรง')).not.toBeNull();
+    expect(screen.getAllByRole('button', { name: 'แนบสลิปใหม่' })).toHaveLength(1); // only the sent-back row
+    await waitFor(() => expect(screen.getByTestId('fin-invoices').textContent).toBe('ใบกำกับภาษี2'));
+    fireEvent.click(screen.getByTestId('fin-invoices'));
+    expect(await screen.findByText('AI2699901')).not.toBeNull();
+    expect(screen.getByText('ออก AI แล้ว รอรับเงิน')).not.toBeNull();
+    expect(screen.getByText('สลิปถูกส่งกลับ')).not.toBeNull();
+    expect(screen.queryByRole('link', { name: 'ไปหน้าใบกำกับภาษี' })).toBeNull(); // not an issuer
+    expect(screen.getByTestId('location-search').textContent).toBe('?view=finance&fin=invoices');
+    fireEvent.click(screen.getByTestId('fin-received'));
+    expect((await screen.findAllByText('ยังไม่มีรายการรับเงิน')).length).toBeGreaterThan(0);
   });
 
   it('a quotation row lists the documents made from it; an invoice opens the dialog on that quotation', async () => {
