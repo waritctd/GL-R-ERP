@@ -61,7 +61,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
   ];
 
   const refreshAll = () => Promise.all([queryClient.invalidateQueries({ queryKey: inKey }), queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() })]);
-  const canPlan = planner && leg === 'out';
+  const canPlan = planner && leg === 'out' && Boolean(hd); // the new-trip form lives in the loaded list
   const more = (
     <OverflowMenu
       items={[
@@ -77,7 +77,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
       <ShippingSwitch user={user} current={sales ? 'orders' : 'rounds'} />
       {phone ? (
         <>
-          <PhoneHeader title="การขนส่ง" action={(
+          <PhoneHeader title="การขนส่ง" back={planner && !sales ? undefined : { to: '/menu', label: 'เมนู' }} action={(
             <div className="flex items-center">
               {canPlan ? <Button type="button" variant="icon" className="border-0 bg-transparent" aria-label="สร้างรอบส่งใหม่" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={22} /></Button> : null}
               {more}

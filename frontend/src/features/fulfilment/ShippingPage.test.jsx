@@ -29,7 +29,7 @@ describe('ShippingPage', () => {
   it('import gets its rounds page with no ขาออก leg', async () => {
     show({ id: 1, role: 'import' });
     expect((await screen.findAllByText('ทั้งหมด')).length).toBeGreaterThan(0);
-    expect(screen.queryByTestId('leg-out')).toBeNull();
+    expect(screen.queryByRole('tab', { name: /ขาออก/ })).toBeNull();
     expect(api.deliveryTrips.home).not.toHaveBeenCalled();
   });
 
