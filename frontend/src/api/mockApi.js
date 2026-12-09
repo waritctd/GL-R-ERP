@@ -4165,6 +4165,29 @@ const FINANCE_STAGE_TO_MILESTONE = {
   DELIVERY_SCHEDULING: 'DELIVERY', DELIVERED: 'DELIVERY', CLOSED_PAID: 'CLOSED_PAID',
 };
 
+const MOCK_JOB_PHASES = ['', 'เสนอราคา', 'ยืนยันสั่งซื้อ', 'มัดจำ', 'จัดหาสินค้า', 'ขอส่ง / ใบกำกับ', 'ส่งมอบ', 'รับเงิน / ปิดงาน'];
+// Mirrors JobPathBuilder.DEFS (backend): key, phase, label, lane, tab, what blocks it while it is the current step.
+const MOCK_JOB_PATH = [
+  { key: 'open', phase: 1, label: 'เปิดงาน และขอราคา', lane: 'sales', tab: 'quote', blocked: null },
+  { key: 'factory-price', phase: 1, label: 'ขอราคาโรงงาน', lane: 'import', tab: 'quote', blocked: 'รอฝ่ายนำเข้าขอราคาจากโรงงาน' },
+  { key: 'quotation', phase: 1, label: 'ทำใบเสนอราคา', lane: 'sales', tab: 'quote', blocked: 'ยังไม่มีใบเสนอราคาที่อนุมัติ' },
+  { key: 'po', phase: 2, label: 'ลูกค้ายืนยัน แนบ PO', lane: 'sales', tab: 'quote', blocked: 'รอลูกค้ายืนยันสั่งซื้อ' },
+  { key: 'deposit-notice', phase: 3, label: 'ออกใบแจ้งมัดจำ', lane: 'sales', tab: 'money', blocked: 'ยังไม่มีใบแจ้งมัดจำ' },
+  { key: 'deposit-slip', phase: 3, label: 'แนบสลิปมัดจำ', lane: 'sales', tab: 'money', blocked: 'รอสลิปมัดจำจากลูกค้า' },
+  { key: 'deposit-ai', phase: 3, label: 'ออก AI ใน Express', lane: 'sales', tab: 'money', blocked: 'ยังไม่ได้ออก AI ใน Express' },
+  { key: 'deposit-confirm', phase: 3, label: 'ยืนยันรับมัดจำ', lane: 'account', tab: 'money', blocked: 'รอฝ่ายบัญชียืนยันรับมัดจำ' },
+  { key: 'sourcing', phase: 4, label: 'จัดหาสินค้า / รับเข้าคลัง', lane: 'import', tab: 'ship', blocked: 'รอสินค้าเข้าคลัง' },
+  { key: 'remaining-invoice', phase: 5, label: 'ออกใบแจ้งหนี้ส่วนที่เหลือ', lane: 'sales', tab: 'money', blocked: 'ยังไม่มีใบแจ้งหนี้ส่วนที่เหลือ' },
+  { key: 'round-request', phase: 5, label: 'ขอส่งของเป็นรอบ', lane: 'sales', tab: 'ship', blocked: 'ยังไม่ได้ขอส่งของ' },
+  { key: 'round-check', phase: 5, label: 'ตรวจรอบ ลงวันที่ส่ง', lane: 'warehouse', tab: 'ship', blocked: 'รอคลังลงวันที่ส่ง' },
+  { key: 'tax-invoice', phase: 5, label: 'ออกใบกำกับภาษี', lane: 'sales', tab: 'ship', blocked: 'ยังไม่ได้ออกใบกำกับภาษี' },
+  { key: 'ship', phase: 6, label: 'จัดของ ส่งของ', lane: 'warehouse', tab: 'ship', blocked: 'รอคลังจัดของ ส่งของ' },
+  { key: 'proof', phase: 6, label: 'แนบหลักฐานส่งมอบ', lane: 'sales', tab: 'ship', blocked: 'ยังไม่ได้แนบหลักฐานส่งมอบ' },
+  { key: 'pay-confirm', phase: 7, label: 'ยืนยันรับชำระ', lane: 'account', tab: 'money', blocked: 'รอฝ่ายบัญชียืนยันรับชำระ' },
+  { key: 'pay-express', phase: 7, label: 'ทำใน Express แล้ว', lane: 'sales', tab: 'money', blocked: 'ยังไม่ได้ทำใน Express' },
+  { key: 'close', phase: 7, label: 'ยืนยันพร้อมปิดงาน', lane: 'sales', tab: 'overview', blocked: 'รอยืนยันพร้อมปิดงาน' },
+];
+
 function findTicketRaw(id) {
   const ticket = db.tickets.find((t) => t.id === id);
   if (!ticket) fail('ไม่พบงานนี้', 404);
@@ -12380,6 +12403,38 @@ export const api = {
         totalReceived: allOne ? out.reduce((sum, i) => sum + i.received, 0) : null, irs: out,
         unlinked: mockUnlinkedIrGoods(Number(id)),
       });
+    },
+
+    // GET /api/tickets/{id}/path (JobPathService): the same eighteen steps, derived from the deal stage only (the mock
+    // has no deposit slips or rounds to read). Reader filtering mirrors the service: owner/oversight see all, import
+    // and warehouse see their lane and its neighbours. The Java service is the authority.
+    async path(id) {
+      const user = requireSession();
+      const ticket = findTicketRaw(Number(id));
+      const laneRole = { import: 'import', account: 'account', warehouse: 'warehouse' }[user.role] ?? null;
+      if (!laneRole && user.role === 'sales' && !actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const FLOOR = { ORDER_RECEIVED: 4, DEPOSIT_RECEIVED: 8, PROCUREMENT: 8, DELIVERY_SCHEDULING: 9, DELIVERED: 14, CLOSED_PAID: 18 };
+      const floor = FLOOR[ticket.salesStage] ?? 1;
+      const live = !['CLOSED_LOST', 'CANCELLED'].includes(ticket.lifecycle);
+      const defs = MOCK_JOB_PATH;
+      const doneUpTo = Math.min(floor, defs.length);
+      const current = live && doneUpTo < defs.length ? doneUpTo + 1 : 0;
+      let steps = defs.map((d, i) => {
+        const no = i + 1;
+        const state = no <= doneUpTo ? 'DONE' : no === current ? 'CURRENT' : 'WAITING';
+        return {
+          key: d.key, no, phase: d.phase, phaseLabel: `เฟส ${d.phase} ${MOCK_JOB_PHASES[d.phase]}`, label: d.label, lane: d.lane, state,
+          doneAt: state === 'DONE' ? ticket.createdAt : null, doneByName: state === 'DONE' ? 'เซลล์ ตัวอย่าง' : null,
+          blockedBy: state === 'CURRENT' ? d.blocked : null,
+          link: laneRole === 'import' ? `/import/deals/${id}` : laneRole === 'account' ? `/finance/deals/${id}` : laneRole ? '/fulfilment' : `/tickets/${id}${d.tab === 'overview' ? '' : `?tab=${d.tab}`}`,
+        };
+      });
+      if (laneRole) {
+        const keep = new Set();
+        steps.forEach((s, i) => { if (s.lane === laneRole) { keep.add(i - 1); keep.add(i); keep.add(i + 1); } });
+        steps = steps.filter((_, i) => keep.has(i));
+      }
+      return delay({ ticketId: Number(id), total: defs.length, done: doneUpTo, current, steps });
     },
 
     async listDeliveries(id) {

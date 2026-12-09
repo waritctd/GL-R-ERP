@@ -159,6 +159,7 @@ export const queryKeys = {
   // Same reasoning, for UnitBasis's four codes. See features/pricingRequests/unitBasisCatalog.js.
   unitBasisCatalog: () => ['meta', 'unit-bases'],
   // See ticketDetail's comment above for why Number() matters.
+  ticketPath: (id) => ['tickets', 'path', id == null ? id : Number(id)],
   ticketActions: (id) => ['tickets', 'actions', id == null ? id : Number(id)],
   // Finance-only read model of one deal (GET /api/finance/deals/{id}), account + ceo. Number()-coerced for the
   // same route-param-is-a-string reason as ticketDetail above.

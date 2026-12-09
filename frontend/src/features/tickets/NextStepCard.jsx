@@ -10,6 +10,9 @@
  * statement. `primaryAction` is the button the page already resolved for this viewer — nothing here decides who may
  * act. On a phone the button is not in the card: PhoneMainAction pins it to the bottom of the screen.
  */
+import { useState } from 'react';
+import { Icon } from '../../components/common/Icon.jsx';
+import { JobPath, laneWho } from './JobPath.jsx';
 import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 import { cn } from '../../utils/cn.js';
 
@@ -42,10 +45,24 @@ function Fact({ label, children, danger = false }) {
   );
 }
 
+/** The step line the card and the phone bar print: from the eighteen-step path when the service sent one, else the stage's own. */
+export function stepFromPath(path, stageStep = null) {
+  if (!path?.steps?.length) return stageStep;
+  const cur = path.steps.find((x) => x.state === 'CURRENT');
+  return { position: path.current || path.total, total: path.total, finished: path.current === 0 && path.done >= path.total, phase: cur?.phaseLabel ?? null };
+}
+
 export function NextStepCard({
-  title, hint, facts = [], nextLine = null, bannerText = null, primaryAction = null, step = null, actor = null,
-  onViewSteps, isPhone = false,
+  title, hint, facts = [], nextLine = null, bannerText: stageBanner = null, primaryAction = null, step: stageStep = null,
+  actor: stageActor = null, onViewSteps, isPhone = false, path = null,
 }) {
+  const [open, setOpen] = useState(false);
+  const cur = path?.steps?.find((x) => x.state === 'CURRENT') ?? null;
+  const step = stepFromPath(path, stageStep);
+  const actor = (cur && laneWho(cur.lane)) || stageActor;
+  const bannerText = stageBanner ?? cur?.blockedBy ?? null;
+  const onToggle = path ? () => setOpen((v) => !v) : onViewSteps;
+  const toggleLabel = path && open ? 'ซ่อนทุกขั้น' : 'ดูทุกขั้น';
   if (!title && !bannerText && !primaryAction) return null;
   const showStep = step && step.position > 0;
   return (
@@ -59,6 +76,7 @@ export function NextStepCard({
           {showStep ? (
             <span data-testid="status-step" className="w-fit rounded bg-primary-bg px-2 py-0.5 text-xs font-extrabold text-primary">
               {`ขั้น ${step.position} จาก ${step.total}`}
+              {step.phase ? <span className="font-normal text-text-secondary">{` · ${step.phase}`}</span> : null}
             </span>
           ) : <span className="text-2xs font-extrabold tracking-wide text-info">ขั้นต่อไป</span>}
           {title ? <p data-testid="next-step-title" className="m-0 text-lg font-extrabold leading-snug text-text">{title}</p> : null}
@@ -68,7 +86,7 @@ export function NextStepCard({
             </p>
           ) : null}
         </div>
-        {showStep ? <div className="w-56 mobile:w-full"><Progress done={step.finished ? step.total : step.position - 1} total={step.total} /></div> : null}
+        {showStep ? <div className="w-56 mobile:w-full"><Progress done={path ? path.done : step.finished ? step.total : step.position - 1} total={step.total} /></div> : null}
       </div>
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="grid min-w-0 flex-1 grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-x-6 gap-y-2 mobile:grid-cols-1">
@@ -76,22 +94,23 @@ export function NextStepCard({
           {bannerText ? <Fact label="ติดขัด" danger>{bannerText}</Fact> : null}
           {nextLine ? <div className="col-span-full min-w-0">{nextLine}</div> : hint ? <Fact label="ถัดไป">{hint}</Fact> : null}
         </div>
-        {!isPhone && (primaryAction || onViewSteps) ? (
+        {!isPhone && (primaryAction || onToggle) ? (
           <div className="flex flex-none flex-wrap items-center gap-3">
             {primaryAction}
-            {onViewSteps ? (
-              <button type="button" data-testid="view-all-steps" onClick={onViewSteps} className="min-h-11 cursor-pointer border-0 bg-transparent px-1 text-sm font-bold text-primary hover:underline">
-                ดูทุกขั้น
+            {onToggle ? (
+              <button type="button" data-testid="view-all-steps" aria-expanded={path ? open : undefined} onClick={onToggle} className="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent px-1 text-sm font-bold text-primary hover:underline">
+                {toggleLabel}{path ? <Icon name={open ? 'chevronUp' : 'chevronDown'} size={16} /> : null}
               </button>
             ) : null}
           </div>
         ) : null}
       </div>
-      {isPhone && onViewSteps ? (
-        <button type="button" data-testid="view-all-steps" onClick={onViewSteps} className="min-h-11 w-fit cursor-pointer border-0 bg-transparent p-0 text-sm font-bold text-primary">
-          ดูทุกขั้น
+      {isPhone && onToggle ? (
+        <button type="button" data-testid="view-all-steps" aria-expanded={path ? open : undefined} onClick={onToggle} className="inline-flex min-h-11 w-fit cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-bold text-primary">
+          {toggleLabel}{path ? <Icon name={open ? 'chevronUp' : 'chevronDown'} size={16} /> : null}
         </button>
       ) : null}
+      {path && open ? <JobPath path={path} isPhone={isPhone} /> : null}
     </section>
   );
 }
