@@ -64,7 +64,19 @@ public class ImportTreasuryService {
         card.put("overdueCount", rows.stream().mapToInt(ImportTreasuryRepository.DueTotal::overdue).sum());
         card.put("nextDueDate", rows.stream().map(ImportTreasuryRepository.DueTotal::nextDue).min(LocalDate::compareTo).orElse(null));
         card.put("totals", rows.stream().map(r -> Map.of("currency", r.currency(), "amount", r.amount())).toList());
-        return Map.of("factoryPayments", card);
+        var rates = repo.fxLatestUpTo(today);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("factoryPayments", card);
+        out.put("fxRates", rates.isEmpty() ? null : Map.of("rates", rates.stream().map(r -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("bank", r.bank());
+            m.put("currency", r.currency());
+            m.put("sellingTt", r.sellingTt());
+            m.put("change", r.change());
+            m.put("rateDate", r.rateDate());
+            return m;
+        }).toList()));
+        return out;
     }
 
     public List<FactoryDto> factories(UserPrincipal actor) {

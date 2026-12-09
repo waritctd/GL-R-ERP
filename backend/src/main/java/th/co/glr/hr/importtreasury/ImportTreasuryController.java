@@ -28,6 +28,10 @@ import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FactoryFilesResponse;
 import th.co.glr.hr.importtreasury.ImportTreasuryDtos.CancelRequest;
 import th.co.glr.hr.importtreasury.ImportTreasuryDtos.CreditDaysRequest;
 import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FactoryResponse;
+import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FxRateRequest;
+import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FxRateResponse;
+import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FxRatesResponse;
+import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FxReadResponse;
 import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FileLocation;
 import th.co.glr.hr.importtreasury.ImportTreasuryDtos.InvoiceChange;
 import th.co.glr.hr.importtreasury.ImportTreasuryDtos.PaidRequest;
@@ -39,16 +43,33 @@ import th.co.glr.hr.importtreasury.ImportTreasuryDtos.SupplierInvoicesResponse;
 @RequestMapping("/api/import-treasury")
 public class ImportTreasuryController {
     private final ImportTreasuryService service;
+    private final FxRateService fx;
     private final SessionContext sessions;
 
-    public ImportTreasuryController(ImportTreasuryService service, SessionContext sessions) {
+    public ImportTreasuryController(ImportTreasuryService service, FxRateService fx, SessionContext sessions) {
         this.service = service;
+        this.fx = fx;
         this.sessions = sessions;
     }
 
     @GetMapping("/summary")
     Map<String, Object> summary(HttpSession session) {
         return service.summary(sessions.requireUser(session));
+    }
+
+    @GetMapping("/fx-rates")
+    FxRatesResponse fxRates(@RequestParam(defaultValue = "30") int days, HttpSession session) {
+        return fx.rates(days, sessions.requireUser(session));
+    }
+
+    @PostMapping("/fx-rates")
+    FxRateResponse typeFxRate(@RequestBody FxRateRequest body, HttpSession session) {
+        return new FxRateResponse(fx.type(body, sessions.requireUser(session)));
+    }
+
+    @PostMapping("/fx-rates/read-now")
+    FxReadResponse readFxNow(HttpSession session) {
+        return new FxReadResponse(fx.readNow(sessions.requireUser(session)));
     }
 
     @GetMapping("/factories")

@@ -14,6 +14,7 @@ import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { PaymentsTab } from './PaymentsTab.jsx';
+import { RatesTab } from './RatesTab.jsx';
 import { formatFileSize, formatThaiDate } from '../../utils/format.js';
 
 const KINDS = [
@@ -194,14 +195,15 @@ function FactoryFilesTab({ canWrite, showToast }) {
 export function ImportTreasuryPage({ user, showToast }) {
   const canWrite = hasPermission(user.role, 'canManageImportTreasury');
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'payments' ? 'payments' : 'files';
-  const setTab = (id) => setParams(id === 'payments' ? { tab: 'payments' } : {}, { replace: true });
+  const tab = ['payments', 'rates'].includes(params.get('tab')) ? params.get('tab') : 'files';
+  const setTab = (id) => setParams(id === 'files' ? {} : { tab: id }, { replace: true });
   return (
     <PageStack>
       <PhoneHeader title="การเงินนำเข้า" />
       <PageHeader title="การเงินนำเข้า" subtitle={canWrite ? 'ใบแจ้งหนี้โรงงาน ไฟล์ราคาและเงื่อนไขการขาย' : 'ดูอย่างเดียว · ฝ่ายนำเข้าเป็นผู้อัปโหลด'} />
-      <Tabs idPrefix="import-treasury" ariaLabel="หมวดการเงินนำเข้า" value={tab} onChange={setTab} items={[{ id: 'payments', label: 'จ่ายโรงงาน' }, { id: 'files', label: 'ไฟล์ราคาโรงงาน' }]} />
+      <Tabs idPrefix="import-treasury" ariaLabel="หมวดการเงินนำเข้า" value={tab} onChange={setTab} items={[{ id: 'payments', label: 'จ่ายโรงงาน' }, { id: 'rates', label: 'อัตราแลกเปลี่ยน' }, { id: 'files', label: 'ไฟล์ราคาโรงงาน' }]} />
       {tab === 'payments' ? <PaymentsTab canWrite={canWrite} showToast={showToast} /> : null}
+      {tab === 'rates' ? <RatesTab canWrite={canWrite} showToast={showToast} /> : null}
       {tab === 'files' ? <FactoryFilesTab canWrite={canWrite} showToast={showToast} /> : null}
     </PageStack>
   );

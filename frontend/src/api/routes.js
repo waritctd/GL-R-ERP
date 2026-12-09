@@ -327,6 +327,8 @@ export const API_ROUTES = {
     supplierInvoiceFile: (id) => `/api/import-treasury/supplier-invoices/${id}/file`,
     supplierInvoicePaid: (id) => `/api/import-treasury/supplier-invoices/${id}/paid`,
     supplierInvoiceCancel: (id) => `/api/import-treasury/supplier-invoices/${id}/cancel`,
+    fxRates: '/api/import-treasury/fx-rates',
+    fxRatesReadNow: '/api/import-treasury/fx-rates/read-now',
   },
   // Shipment rounds (ShipmentRoundController): import's queue and round page. Documents and their files are import/CEO only.
   shipmentRounds: {

@@ -703,6 +703,9 @@ export const api = {
   // Mirrors ImportTreasuryController (spec 0016): import writes, ceo and account read, every other role gets 403.
   importTreasury: {
     summary: () => apiRequest(API_ROUTES.importTreasury.summary),
+    fxRates: (days = 30) => apiRequest(`${API_ROUTES.importTreasury.fxRates}?days=${days}`),
+    saveFxRate: (body) => apiRequest(API_ROUTES.importTreasury.fxRates, { method: 'POST', body }),
+    readFxRatesNow: () => apiRequest(API_ROUTES.importTreasury.fxRatesReadNow, { method: 'POST' }),
     factories: () => apiRequest(API_ROUTES.importTreasury.factories),
     factoryFiles: (factoryId) => apiRequest(API_ROUTES.importTreasury.factoryFiles(factoryId)),
     // kind: PRICE_LIST | CONDITIONS; note and validFrom (ISO date) optional.

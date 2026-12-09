@@ -962,6 +962,21 @@ function mockImportTreasuryWrite() {
   return user;
 }
 
+// FX rates (spec 0016 T5): made-up numbers, deterministic wiggle. UOB is read automatically, KBank is typed.
+const MOCK_FX_BASE = { UOB: { USD: 34.2, EUR: 37.6 }, KBANK: { USD: 34.3, EUR: 37.7 } };
+const mockFxTyped = [];
+function mockFxSelling(bank, currency, daysAgo) {
+  const wiggle = ((daysAgo * 7 + (bank === 'UOB' ? 3 : 5)) % 11 - 5) / 50;
+  return Math.round((MOCK_FX_BASE[bank][currency] + wiggle) * 10000) / 10000;
+}
+function mockFxPoint(bank, currency, daysAgo) {
+  const typed = mockFxTyped.find((t) => t.bank === bank && t.currency === currency && daysAgo === 0);
+  if (typed) return typed;
+  const selling = mockFxSelling(bank, currency, daysAgo);
+  return { bank, currency, rateDate: mockIsoPlusDays(-daysAgo), buyingTt: Math.round((selling - 0.3) * 10000) / 10000, sellingTt: selling,
+    source: bank === 'UOB' ? 'WEB' : 'TYPED', readAt: `${mockIsoPlusDays(-daysAgo)}T02:05:00Z` };
+}
+
 const mockCatalog = [
   { id: 1,  brand: 'SCG',      collection: 'Elegance Series',   color: 'ขาวนวล',      surface: 'ด้าน',         size: '60x60 ซม.',  factory: 'SCG Ceramics',      sqmPerPiece: 0.36 },
   { id: 2,  brand: 'SCG',      collection: 'Elegance Series',   color: 'เทาอ่อน',     surface: 'ด้าน',         size: '60x60 ซม.',  factory: 'SCG Ceramics',      sqmPerPiece: 0.36 },
@@ -16925,6 +16940,37 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // Reads: import, ceo, sales_manager and read-all flag holders; writes and files: import and ceo only.
   // Mirrors ImportTreasuryController / ImportTreasuryPolicy: import writes, ceo and account read, everyone else 403.
   importTreasury: {
+    async fxRates(days = 30) {
+      mockImportTreasuryRead();
+      const today = [];
+      const series = [];
+      ['UOB', 'KBANK'].forEach((bank) => ['USD', 'EUR'].forEach((currency) => {
+        if (bank === 'KBANK' && mockFxTyped.every((t) => t.currency !== currency)) { series.push({ bank, currency, points: [] }); return; }
+        const t = mockFxPoint(bank, currency, 0);
+        const prev = mockFxPoint(bank, currency, 1);
+        today.push({ ...t, previousSellingTt: prev.sellingTt, change: Math.round((t.sellingTt - prev.sellingTt) * 10000) / 10000 });
+        series.push({ bank, currency, points: Array.from({ length: Number(days) }, (_, i) => {
+          const p = mockFxPoint(bank, currency, Number(days) - 1 - i);
+          return { date: p.rateDate, sellingTt: p.sellingTt };
+        }) });
+      }));
+      return delay({ today, series, lastFailure: { KBANK: null, UOB: null }, autoBanks: ['UOB'] });
+    },
+    async saveFxRate({ bank, currency, buyingTt, sellingTt }) {
+      mockImportTreasuryWrite();
+      const buy = Number(buyingTt); const sell = Number(sellingTt);
+      if (buy < 10 || buy > 100 || sell < 10 || sell > 100 || buy > sell) fail('ค่าเรทไม่สมเหตุสมผล กรุณาตรวจสอบอีกครั้ง', 422);
+      const rate = { bank, currency, rateDate: bangkokTodayIso(), buyingTt: buy, sellingTt: sell, source: 'TYPED', readAt: new Date().toISOString() };
+      const i = mockFxTyped.findIndex((t) => t.bank === bank && t.currency === currency);
+      if (i >= 0) mockFxTyped.splice(i, 1);
+      mockFxTyped.push(rate);
+      const prev = mockFxPoint(bank, currency, 1);
+      return delay({ rate: { ...rate, previousSellingTt: prev.sellingTt, change: Math.round((sell - prev.sellingTt) * 10000) / 10000 } });
+    },
+    async readFxRatesNow() {
+      mockImportTreasuryWrite();
+      return delay({ results: [{ bank: 'UOB', ok: true, error: null }] });
+    },
     async summary() {
       mockImportTreasuryRead();
       const soon = mockSupplierInvoices.filter((r) => r.status === 'OPEN' && mockDaysBetween(bangkokTodayIso(), r.dueDate) <= 7);
@@ -16935,7 +16981,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ factoryPayments: {
         count: soon.length, overdueCount: soon.filter((r) => r.dueDate < bangkokTodayIso()).length,
         nextDueDate: all[0]?.dueDate ?? null, totals,
-      } });
+      },
+      fxRates: { rates: ['USD', 'EUR'].map((currency) => {
+        const t = mockFxPoint('UOB', currency, 0);
+        return { bank: 'UOB', currency, sellingTt: t.sellingTt, change: Math.round((t.sellingTt - mockFxPoint('UOB', currency, 1).sellingTt) * 10000) / 10000, rateDate: t.rateDate };
+      }) } });
     },
     async setCreditDays(factoryId, creditDays) {
       mockImportTreasuryWrite();

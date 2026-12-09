@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 public final class ImportTreasuryDtos {
     private ImportTreasuryDtos() {
@@ -57,5 +58,35 @@ public final class ImportTreasuryDtos {
     }
 
     public record CancelRequest(String reason) {
+    }
+
+    /** One stored rate; previousSellingTt and change come from the day before (null when there is none). */
+    public record FxRateDto(String bank, String currency, LocalDate rateDate, BigDecimal buyingTt, BigDecimal sellingTt,
+                            String source, Instant readAt, BigDecimal previousSellingTt, BigDecimal change) {
+    }
+
+    public record FxPoint(LocalDate date, BigDecimal sellingTt) {
+    }
+
+    public record FxSeries(String bank, String currency, List<FxPoint> points) {
+    }
+
+    public record FxFailure(Instant triedAt, String error) {
+    }
+
+    public record FxRatesResponse(List<FxRateDto> today, List<FxSeries> series, Map<String, FxFailure> lastFailure,
+                                  List<String> autoBanks) {
+    }
+
+    public record FxRateRequest(String bank, String currency, BigDecimal buyingTt, BigDecimal sellingTt) {
+    }
+
+    public record FxRateResponse(FxRateDto rate) {
+    }
+
+    public record FxReadResult(String bank, boolean ok, String error) {
+    }
+
+    public record FxReadResponse(List<FxReadResult> results) {
     }
 }

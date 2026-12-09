@@ -18,6 +18,7 @@ import { seaTimeAlert } from '../fulfilment/shipmentRounds.js';
 import { IMPORT_STEPS, importStepIndex, importStepMeta } from '../importProgress/importSteps.js';
 import { formatShortThaiDay } from '../pricingRequests/factoryContactMeta.js';
 import { formatAmount } from '../importTreasury/PaymentsTab.jsx';
+import { BANK_LABEL, ChangeArrow, formatRate } from '../importTreasury/RatesTab.jsx';
 import { failed } from './dashboardParts.jsx';
 
 /**
@@ -237,6 +238,27 @@ export function ImportOverview({ user, showToast }) {
             </span>
             {p.totals?.length ? <span className="text-sm tabular-nums text-text-secondary">{p.totals.map((t) => formatAmount(t.amount, t.currency)).join(' · ')}</span> : null}
             {p.overdueCount > 0 ? <span className="text-sm font-bold text-danger-dark" data-testid="card-factory-overdue">เกินกำหนด {p.overdueCount} ใบ</span> : null}
+          </Link>
+        );
+      })() : null}
+
+      {summaryQuery.data?.fxRates ? (() => {
+        const pick = (cur) => {
+          const rows = summaryQuery.data.fxRates.rates?.filter((r) => r.currency === cur) ?? [];
+          return rows.find((r) => r.bank === 'UOB') ?? rows[0];
+        };
+        const shown = ['USD', 'EUR'].map(pick).filter(Boolean);
+        if (!shown.length) return null;
+        return (
+          <Link to="/import-treasury?tab=rates" data-testid="card-fx-rates"
+            className="grid gap-1 rounded-md border border-border bg-surface p-4 text-text no-underline hover:border-primary-hover">
+            <b className="text-sm">อัตราแลกเปลี่ยนวันนี้</b>
+            {shown.map((r) => (
+              <span key={r.currency} className="flex flex-wrap items-baseline justify-between gap-2" data-testid={`card-fx-${r.currency}`}>
+                <span className="text-sm text-text-secondary">{r.currency} ขาย TT · {BANK_LABEL[r.bank] ?? r.bank}</span>
+                <span className="flex items-baseline gap-2"><span className="text-xl font-extrabold tabular-nums">{formatRate(r.sellingTt)}</span><ChangeArrow change={r.change} /></span>
+              </span>
+            ))}
           </Link>
         );
       })() : null}

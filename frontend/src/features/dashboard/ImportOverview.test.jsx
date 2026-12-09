@@ -17,6 +17,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       pricingRequests: { queue: vi.fn(), pickup: vi.fn() },
       storedImportRequests: { listForTicket: vi.fn() },
       shipmentRounds: { list: vi.fn() },
+      importTreasury: { summary: vi.fn() },
     },
   };
 });
@@ -105,9 +106,32 @@ describe('ImportOverview — the งานนำเข้า worklist', () => {
     const left = new Date(Date.now() - 12 * 86_400_000).toISOString().slice(0, 10);
     const round = (id, factoryCountry) => ({ id, importStep: 'IN_TRANSIT', factoryName: `โรงงาน ${id}`, factoryCountry, facts: { vessel: 'MV Test', etdActualOn: left } });
     api.shipmentRounds.list.mockResolvedValue({ rounds: [round(7, 'CN'), round(8, 'IT')], waiting: [] });
+    api.importTreasury.summary.mockResolvedValue({ factoryPayments: null, fxRates: { rates: [
+      { bank: 'KBANK', currency: 'USD', sellingTt: 34.4, change: null, rateDate: '2026-12-10' },
+      { bank: 'UOB', currency: 'USD', sellingTt: 34.25, change: -0.1, rateDate: '2026-12-10' },
+      { bank: 'KBANK', currency: 'EUR', sellingTt: 37.8, change: 0.2, rateDate: '2026-12-10' },
+    ] } });
     api.storedImportRequests.listForTicket.mockImplementation((id) => Promise.resolve({ importRequests: ROWS[id] ?? [] }));
   });
   afterEach(cleanup);
+
+  describe('อัตราแลกเปลี่ยนวันนี้', () => {
+    it('shows USD from UOB and EUR from KBank (UOB missing), and links to the rates tab', async () => {
+      renderOverview();
+      const card = await screen.findByTestId('card-fx-rates');
+      expect(within(card).getByTestId('card-fx-USD').textContent).toContain('UOB');
+      expect(within(card).getByTestId('card-fx-USD').textContent).toContain('34.25');
+      expect(within(card).getByTestId('card-fx-EUR').textContent).toContain('KBank');
+      fireEvent.click(card);
+      await waitFor(() => expect(probe()).toBe('/import-treasury'));
+    });
+    it('is hidden when the summary has no fxRates', async () => {
+      api.importTreasury.summary.mockResolvedValue({ factoryPayments: null, fxRates: null });
+      renderOverview();
+      await settled('pickup');
+      expect(screen.queryByTestId('card-fx-rates')).toBeNull();
+    });
+  });
 
   describe('รอรับเรื่อง', () => {
     it('รับเรื่อง claims inline with the existing pickup call, stays on the page, and the row moves out', async () => {

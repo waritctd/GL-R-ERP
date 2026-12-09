@@ -1,7 +1,9 @@
 package th.co.glr.hr.importtreasury;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -10,6 +12,8 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FactoryFileDto;
+import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FxFailure;
+import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FxRateDto;
 import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FileLocation;
 import th.co.glr.hr.importtreasury.ImportTreasuryDtos.SupplierInvoiceDto;
 
@@ -278,6 +282,94 @@ public class ImportTreasuryRepository {
             INSERT INTO sales.treasury_reminder_sent (item_kind, item_key, due_date) VALUES (:k, :key, :d)
             ON CONFLICT DO NOTHING
             """, Map.of("k", kind, "key", key, "d", dueDate)) == 1;
+    }
+
+    // ---- Slice T5: bank rates (spec 0016, AC-18 to AC-20) ----
+
+    private static final String FX_SELECT = """
+        SELECT r.bank, r.currency, r.rate_date, r.buying_tt, r.selling_tt, r.source, r.read_at, p.selling_tt AS previous_selling
+          FROM sales.bank_fx_rate r
+          LEFT JOIN LATERAL (SELECT x.selling_tt FROM sales.bank_fx_rate x
+                              WHERE x.bank = r.bank AND x.currency = r.currency AND x.rate_date < r.rate_date
+                              ORDER BY x.rate_date DESC LIMIT 1) p ON TRUE
+        """;
+
+    private static FxRateDto mapFx(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+        BigDecimal selling = rs.getBigDecimal("selling_tt");
+        BigDecimal previous = rs.getBigDecimal("previous_selling");
+        return new FxRateDto(rs.getString("bank"), rs.getString("currency"), rs.getObject("rate_date", LocalDate.class),
+            rs.getBigDecimal("buying_tt"), selling, rs.getString("source"), rs.getTimestamp("read_at").toInstant(),
+            previous, previous == null ? null : selling.subtract(previous));
+    }
+
+    /** The newest stored rate of each bank and currency on or before the day (weekends and holidays keep the last one). */
+    public List<FxRateDto> fxLatestUpTo(LocalDate day) {
+        return jdbc.query(FX_SELECT + " WHERE r.rate_date = (SELECT max(x.rate_date) FROM sales.bank_fx_rate x"
+            + " WHERE x.bank = r.bank AND x.currency = r.currency AND x.rate_date <= :d) ORDER BY r.bank, r.currency",
+            Map.of("d", day), ImportTreasuryRepository::mapFx);
+    }
+
+    public Optional<FxRateDto> fx(String bank, String currency, LocalDate day) {
+        return jdbc.query(FX_SELECT + " WHERE r.bank = :b AND r.currency = :c AND r.rate_date = :d",
+            Map.of("b", bank, "c", currency, "d", day), ImportTreasuryRepository::mapFx).stream().findFirst();
+    }
+
+    /** The newest stored rate of this bank and currency between the two days (the band reference). */
+    public Optional<FxRateDto> lastFxUpTo(String bank, String currency, LocalDate from, LocalDate day) {
+        return jdbc.query(FX_SELECT + " WHERE r.bank = :b AND r.currency = :c AND r.rate_date BETWEEN :f AND :d ORDER BY r.rate_date DESC LIMIT 1",
+            Map.of("b", bank, "c", currency, "f", from, "d", day), ImportTreasuryRepository::mapFx).stream().findFirst();
+    }
+
+    public record FxPointRow(String bank, String currency, LocalDate date, BigDecimal sellingTt) {
+    }
+
+    public List<FxPointRow> fxSeries(LocalDate from) {
+        return jdbc.query("SELECT bank, currency, rate_date, selling_tt FROM sales.bank_fx_rate WHERE rate_date >= :f ORDER BY rate_date",
+            Map.of("f", from), (rs, i) -> new FxPointRow(rs.getString(1), rs.getString(2), rs.getObject(3, LocalDate.class), rs.getBigDecimal(4)));
+    }
+
+    /** A web read replaces an earlier web read of the day, never a typed row. */
+    public void upsertWebFx(String bank, String currency, LocalDate day, BigDecimal buying, BigDecimal selling, Instant readAt) {
+        jdbc.update("""
+            INSERT INTO sales.bank_fx_rate (bank, currency, rate_date, buying_tt, selling_tt, source, read_at)
+            VALUES (:b, :c, :d, :buy, :sell, 'WEB', :at)
+            ON CONFLICT (bank, currency, rate_date) DO UPDATE
+               SET buying_tt = EXCLUDED.buying_tt, selling_tt = EXCLUDED.selling_tt, read_at = EXCLUDED.read_at
+             WHERE sales.bank_fx_rate.source = 'WEB'
+            """, new MapSqlParameterSource().addValue("b", bank).addValue("c", currency).addValue("d", day)
+            .addValue("buy", buying).addValue("sell", selling).addValue("at", java.sql.Timestamp.from(readAt)));
+    }
+
+    public void upsertTypedFx(String bank, String currency, LocalDate day, BigDecimal buying, BigDecimal selling, Instant at, long actorId) {
+        jdbc.update("""
+            INSERT INTO sales.bank_fx_rate (bank, currency, rate_date, buying_tt, selling_tt, source, read_at, typed_by)
+            VALUES (:b, :c, :d, :buy, :sell, 'TYPED', :at, :who)
+            ON CONFLICT (bank, currency, rate_date) DO UPDATE
+               SET buying_tt = EXCLUDED.buying_tt, selling_tt = EXCLUDED.selling_tt, source = 'TYPED',
+                   read_at = EXCLUDED.read_at, typed_by = EXCLUDED.typed_by
+            """, new MapSqlParameterSource().addValue("b", bank).addValue("c", currency).addValue("d", day)
+            .addValue("buy", buying).addValue("sell", selling).addValue("at", java.sql.Timestamp.from(at)).addValue("who", actorId));
+    }
+
+    public void logFxRead(String bank, Instant at, boolean ok, String error) {
+        jdbc.update("INSERT INTO sales.bank_fx_read_log (bank, tried_at, ok, error) VALUES (:b, :at, :ok, :e)",
+            new MapSqlParameterSource().addValue("b", bank).addValue("at", java.sql.Timestamp.from(at)).addValue("ok", ok).addValue("e", error));
+    }
+
+    public void purgeFxLog(Instant before) {
+        jdbc.update("DELETE FROM sales.bank_fx_read_log WHERE tried_at < :t", Map.of("t", java.sql.Timestamp.from(before)));
+    }
+
+    /** Per bank, the newest log entry when it is a failure. */
+    public Map<String, FxFailure> lastFxFailures() {
+        Map<String, FxFailure> out = new LinkedHashMap<>();
+        jdbc.query("SELECT DISTINCT ON (bank) bank, tried_at, ok, error FROM sales.bank_fx_read_log ORDER BY bank, tried_at DESC, bank_fx_read_log_id DESC",
+            rs -> {
+                if (!rs.getBoolean("ok")) {
+                    out.put(rs.getString("bank"), new FxFailure(rs.getTimestamp("tried_at").toInstant(), rs.getString("error")));
+                }
+            });
+        return out;
     }
 
     private static SupplierInvoiceDto mapInvoice(java.sql.ResultSet rs) throws java.sql.SQLException {

@@ -172,7 +172,7 @@ Add each method to `hrApi.js` and `mockApi.js` and regenerate both digests in `d
 
 ### Configuration required
 
-- `app.import-treasury.fx.kbank-url`, `app.import-treasury.fx.uob-url`: the rate page addresses (T5).
+- `app.import-treasury.fx.uob-url`: the UOB rate page address (T5). KBank has no address key: its page refuses automated reads (see T5 page check).
 - `app.import-treasury.fx.cron`: default `0 0 9,12,15 * * MON-FRI`, zone `Asia/Bangkok` (T5).
 - `app.import-treasury.reminder.cron`: default `0 30 7 * * *`, zone `Asia/Bangkok` (T2).
 - `app.import-treasury.fx.enabled`: default `true`; `false` on local and test stacks so tests never call a bank.
@@ -218,6 +218,17 @@ Tracer Bullet: each slice runs database, API and screen, shown in the real app b
 2. Migration: `sales.bank_fx_rate`, `sales.bank_fx_read_log`.
 3. `BankFxReader` per bank on `java.net.http.HttpClient`, scheduled like `pricing/BotFxFetchService`. Add an HTML parser dependency only if the numbers are only in HTML. Sane band check, read log, typed fallback endpoint.
 4. Tab อัตราแลกเปลี่ยน with today's table and the 30 or 90 day chart; rate card on `/`.
+
+### T5 page check (done 2026-12-10, before any code)
+
+One plain HTTP GET per page, no browser, no cookie, from the builder's machine. Field names only, no page content kept.
+
+| Bank | Result | Decision |
+|---|---|---|
+| UOB | The rate board is a public page on `ereport.uob.co.th` (`/UOBWebFrontService/Exchange/FxRateEnNew.jsp`). A plain GET returns server rendered HTML with a table: currency code, then buy sight bill, buy T/T, sell T/T, plus the rate date and update round in a small script block. Page charset is TIS-620 (numbers are ASCII). `robots.txt` on `www.uob.co.th` blocks named tool agents (curl, Wget, Go-http-client, Python-urllib, Scrapy) and allows others outside a few paths; the rate page is not in the blocked paths. The site terms page has no clause on automated reading that we could find. | **Auto.** The reader sends its own client name (never a blocked tool name), at most 3 reads a day plus manual reads. |
+| KBank | A plain GET of the foreign exchange page, and of `robots.txt`, returns 403 Access Denied from the bank's edge protection with any client name. The page is open only to a real browser. Getting around that would mean a headless browser or disguising the client, which this spec rules out. | **Manual only** (Q3 assumption). The tab shows KBank as typed by import. The reader class for KBank is not built; `app.import-treasury.fx.kbank-url` is not added. |
+
+Q4 assumption holds: selling T/T decides, buying T/T beside it. UOB also shows a sight bill rate, which is not stored.
 
 ## Consequences
 

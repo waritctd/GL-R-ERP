@@ -190,6 +190,7 @@ export const queryKeys = {
   // GET /api/import-treasury/factories and a factory's files (spec 0016).
   importTreasuryFactories: () => ['importTreasury', 'factories'],
   importTreasurySummary: () => ['importTreasury', 'summary'],
+  importTreasuryFxRates: (days) => ['importTreasury', 'fxRates', days],
   importTreasuryInvoices: (status) => ['importTreasury', 'invoices', status],
   importTreasuryFactoryFiles: (factoryId) => ['importTreasury', 'factoryFiles', Number(factoryId)],
   shipmentRound: (id) => ['shipmentRounds', 'detail', Number(id)],
