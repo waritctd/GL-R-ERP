@@ -277,7 +277,7 @@ public class NotificationRepository {
     /** Every active employee holding the can_issue_tax_invoice grant (read live, any role but import). */
     public List<Long> taxInvoiceIssuerIds() {
         return jdbc.queryForList("SELECT e.employee_id FROM hr.employee e LEFT JOIN hr.division d ON d.division_id = e.division_id"
-            + " WHERE e.is_active AND e.can_issue_tax_invoice AND " + th.co.glr.hr.auth.EmployeeAuthRepository.NOT_IMPORT_DIVISION,
+            + " WHERE e.is_active AND " + th.co.glr.hr.auth.EmployeeGrants.holds("e", th.co.glr.hr.auth.Capability.ISSUE_TAX_INVOICE) + " AND " + th.co.glr.hr.auth.EmployeeAuthRepository.NOT_IMPORT_DIVISION,
             Map.of(), Long.class);
     }
 

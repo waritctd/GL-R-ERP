@@ -34,9 +34,9 @@ public final class QuotationDisplayNameEligibility {
             EXISTS (SELECT 1 FROM hr.division d WHERE d.division_id = e.division_id
                       AND LOWER(TRIM(COALESCE(NULLIF(TRIM(d.source_code), ''), split_part(d.name_th, '-', 1))))
                           = :salesDivisionCode)
-            OR e.can_create_quotation
+            OR %s
         )
-        """;
+        """.formatted(th.co.glr.hr.auth.EmployeeGrants.holds("e", th.co.glr.hr.auth.Capability.CREATE_QUOTATION));
 
     private QuotationDisplayNameEligibility() {
     }
