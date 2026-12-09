@@ -44,7 +44,7 @@ Acceptance criteria
 - AC-15. The job page shows one status card in place of the four stage widgets, on the overview tab only. Rare actions sit in a more menu. On a phone there is one fixed main action.
 - AC-16. The warehouse has one page for its work, การขนส่ง. The งานคลัง menu item is gone and its address redirects.
 - AC-17. Every screen uses the same five slip words (see U5).
-- AC-18. The Sales Support top menu has at most six items. คิวขอราคา and นัดเข้าพบ sit under เพิ่มเติม. ค่าคอมมิชชัน is under เพิ่มเติม for the sales manager only; a Sales Support holder with role `sales` does not see the menu item and cannot open `/commissions`.
+- AC-18. The Sales Support top menu has at most six items. คิวขอราคา and นัดเข้าพบ sit under เพิ่มเติม. ค่าคอมมิชชัน is under เพิ่มเติม for the sales manager only; a Sales Support holder with role `sales` does not see the menu item and cannot open `/commissions`. Owner ruling 2026-12-09: Sales Support may open คิวขอราคา (under เพิ่มเติม). The server already admitted a `sales` holder of the grant, so only the menu and route guard changed.
 - AC-14. A received payment can be ticked "ทำใน Express แล้ว" by Sales Support or accounting, and unticked. Who and when is kept.
 
 ## Decision

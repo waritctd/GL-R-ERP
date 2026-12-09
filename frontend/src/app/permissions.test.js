@@ -304,6 +304,9 @@ describe('canAccessPath under the release lockdown', () => {
     expect(guard('/commissions', { role: 'sales', canManageAllSalesDocuments: true })).toBe(false);
     expect(guard('/commissions', { role: 'sales' })).toBe(true);
     expect(guard('/commissions', { ...salesManager, canManageAllSalesDocuments: true })).toBe(true);
+    // Same ruling day: Sales Support may open the pricing queue; a plain rep may not.
+    expect(guard('/pricing-requests', { role: 'sales', canManageAllSalesDocuments: true })).toBe(true);
+    expect(guard('/pricing-requests', { role: 'sales' })).toBe(false);
   });
 
   // v2.3.0 read-all grant: a per-person flag opens exactly the reader pages through the lock; the same role WITHOUT the flag
