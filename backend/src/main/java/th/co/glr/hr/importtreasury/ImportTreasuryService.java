@@ -25,7 +25,12 @@ import th.co.glr.hr.importtreasury.ImportTreasuryDtos.FileLocation;
 public class ImportTreasuryService {
     static final Set<String> KINDS = Set.of("PRICE_LIST", "CONDITIONS");
     /** PDF, Excel, Word and images, by file extension (a browser often sends Excel and Word as octet-stream). */
-    static final Set<String> EXTENSIONS = Set.of("pdf", "xlsx", "xls", "docx", "jpg", "jpeg", "png", "gif", "webp");
+    static final Map<String, String> MIME_BY_EXTENSION = Map.of(
+        "pdf", "application/pdf",
+        "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xls", "application/vnd.ms-excel",
+        "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "jpg", "image/jpeg", "jpeg", "image/jpeg", "png", "image/png", "gif", "image/gif", "webp", "image/webp");
     private static final String DENIED = "ไม่มีสิทธิ์เข้าถึงรายการนี้";
 
     private final ImportTreasuryRepository repo;
@@ -47,8 +52,8 @@ public class ImportTreasuryService {
     public List<FactoryDto> factories(UserPrincipal actor) {
         requireRead(actor);
         Map<Long, Map<String, FactoryFileDto>> newest = new LinkedHashMap<>();
-        for (FactoryFileDto f : repo.allFiles()) { // newest first: the first of each factory and kind wins
-            newest.computeIfAbsent(f.factoryId(), k -> new LinkedHashMap<>()).putIfAbsent(f.kind(), f);
+        for (FactoryFileDto f : repo.newestFiles()) {
+            newest.computeIfAbsent(f.factoryId(), k -> new LinkedHashMap<>()).put(f.kind(), f);
         }
         List<FactoryDto> out = new ArrayList<>();
         for (var f : repo.factories()) {
@@ -76,7 +81,8 @@ public class ImportTreasuryService {
         }
         String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
         String ext = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
-        if (!EXTENSIONS.contains(ext)) {
+        String mime = MIME_BY_EXTENSION.get(ext); // the stored type comes from the checked extension, never from the client
+        if (mime == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "รองรับเฉพาะไฟล์ PDF, Excel (.xlsx, .xls), Word (.docx) หรือรูปภาพ");
         }
         String trimmed = note == null || note.isBlank() ? null : note.trim();
@@ -84,7 +90,7 @@ public class ImportTreasuryService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "หมายเหตุยาวเกินไป (ไม่เกิน 255 ตัวอักษร)");
         }
         var stored = storage.storeInDatabase("factory-file", factoryId, file, Set.of());
-        long attachmentId = repo.insertAttachment(factoryId, stored.fileName(), stored.storageKey(), stored.mimeType(),
+        long attachmentId = repo.insertAttachment(factoryId, stored.fileName(), stored.storageKey(), mime,
             stored.fileSize(), actor.id());
         blobs.saveContent(attachmentId, stored.content());
         long id = repo.insertFile(factoryId, kind, attachmentId, trimmed, validFrom, actor.id());
