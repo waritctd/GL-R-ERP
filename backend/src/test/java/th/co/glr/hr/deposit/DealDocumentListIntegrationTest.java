@@ -184,6 +184,53 @@ class DealDocumentListIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(forAccount.customerQuotationId()).isEqualTo(qA1);
     }
 
+    @Test
+    void aiNumberAndExpressTick_areForAccountingAndSalesSupportOnly_andKeepAHistory() {
+        NoticeAiService ai = transactional(new NoticeAiService(jdbc, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), tickets,
+            new DepositNoticeRepository(jdbc), new RemainingInvoiceRepository(jdbc)));
+        long accountId = newRep("acc");
+        long supportId = newRep("sup");
+        jdbc.getJdbcTemplate().update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = " + supportId);
+        UserPrincipal account = actor(accountId, "account");
+        UserPrincipal support = actor(supportId, "sales");
+        UserPrincipal rep = actor(repA, "sales");
+        long noticeA = jdbc.getJdbcTemplate().queryForObject("SELECT deposit_notice_id FROM sales.deposit_notice WHERE ticket_id = " + ticketA, Long.class);
+        long noticeB = jdbc.getJdbcTemplate().queryForObject("SELECT deposit_notice_id FROM sales.deposit_notice WHERE ticket_id = " + ticketB, Long.class);
+        insertInvoice(ticketB, qB1, "ISSUED", "GLR6900002", 1);
+        long invoiceB = jdbc.getJdbcTemplate().queryForObject("SELECT id FROM sales.remaining_invoice WHERE ticket_id = " + ticketB, Long.class);
+        long receiptA = jdbc.getJdbcTemplate().queryForObject("SELECT receipt_id FROM sales.payment_receipt WHERE ticket_id = " + ticketA, Long.class);
+
+        // the deal's own rep and a plain sales role are refused; a non-issued notice is refused
+        assertThatThrownBy(() -> ai.setDepositAi(noticeA, new NoticeAiRequest("AI-1", LocalDate.now(), null), rep))
+            .isInstanceOf(ApiException.class).hasMessageContaining("ไม่มีสิทธิ์");
+        assertThatThrownBy(() -> ai.setExpressDone(receiptA, true, rep)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> ai.setDepositAi(noticeB, new NoticeAiRequest("AI-1", LocalDate.now(), null), account))
+            .isInstanceOf(ApiException.class).hasMessageContaining("ออกเลขแล้ว");
+        assertThatThrownBy(() -> ai.setDepositAi(noticeA, new NoticeAiRequest("AI-1", null, null), account))
+            .isInstanceOf(ApiException.class); // a number needs its date
+
+        // save: money is already on deal A, so it is not "awaiting"; deal B's invoice has none, so it is
+        var saved = ai.setDepositAi(noticeA, new NoticeAiRequest("  AI-7  ", LocalDate.now(), null), account);
+        assertThat(saved.doc().aiNumber()).isEqualTo("AI-7");
+        assertThat(saved.doc().aiAwaitingMoney()).isFalse();
+        assertThat(saved.otherJobs()).isEmpty();
+        var shared = ai.setRemainingAi(invoiceB, new NoticeAiRequest("AI-7", LocalDate.now(), null), support);
+        assertThat(shared.doc().aiAwaitingMoney()).isTrue();
+        assertThat(shared.otherJobs()).extracting(NoticeAiService.OtherJob::ticketId).containsExactly(ticketA);
+        assertThat(invoices(null, actor(9002, "ceo")).stream().anyMatch(r -> r.aiAwaitingMoney() && "AI-7".equals(r.aiNumber()))).isTrue();
+
+        // clear writes a second history row for the notice
+        assertThat(ai.setDepositAi(noticeA, new NoticeAiRequest("", null, null), account).doc().aiNumber()).isNull();
+        assertThat(jdbc.getJdbcTemplate().queryForObject(
+            "SELECT COUNT(*) FROM sales.notice_ai_event WHERE notice_kind = 'DEPOSIT' AND notice_id = " + noticeA, Integer.class)).isEqualTo(2);
+
+        // tick keeps the first tick on a repeat; untick clears who and when
+        var ticked = ai.setExpressDone(receiptA, true, account);
+        assertThat(ticked.expressDoneById()).isEqualTo(accountId);
+        assertThat(ai.setExpressDone(receiptA, true, support).expressDoneById()).isEqualTo(accountId);
+        assertThat(ai.setExpressDone(receiptA, false, support).expressDoneAt()).isNull();
+    }
+
     // ── fixtures ──
 
     private List<NoticeRow> notices(String status, UserPrincipal actor) {

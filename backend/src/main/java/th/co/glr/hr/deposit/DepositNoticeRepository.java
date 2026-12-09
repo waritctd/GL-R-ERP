@@ -110,6 +110,12 @@ public class DepositNoticeRepository {
         LEFT JOIN customers.customer own ON own.customer_id = own_t.customer_id
         """;
 
+    /** An ISSUED notice that holds an AI number and whose deal has no confirmed deposit money yet (same money test as the list's moneyReceived). */
+    static final String AI_AWAITING_SQL = """
+        (d.ai_number IS NOT NULL AND d.status = 'ISSUED' AND (SELECT COALESCE(SUM(CASE WHEN r.kind = 'ADJUSTMENT' THEN -r.amount ELSE r.amount END), 0)
+            FROM sales.payment_receipt r WHERE r.ticket_id = d.ticket_id AND r.kind IN ('DEPOSIT', 'ADJUSTMENT')) <= 0)
+        """;
+
     // ── Deposit notice CRUD ─────────────────────────────────────────────────────────
 
     public Optional<DepositNoticeDto> findById(long docId) {
@@ -127,7 +133,9 @@ public class DepositNoticeRepository {
                    d.notes, d.pdf_path, d.xlsx_path,
                    d.issued_by_name, d.preparer_name, d.preparer_id,
                    d.created_at, d.updated_at, (qc.name IS NOT NULL) AS customer_from_quotation,
-                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name, d.typed_total
+                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name, d.typed_total,
+                   d.ai_number, d.ai_date, d.ai_attachment_id, """ + AI_AWAITING_SQL + """
+                   AS ai_awaiting_money
               FROM sales.deposit_notice d
               """ + QUOTATION_CUSTOMER_JOIN + OWN_CUSTOMER_JOIN + """
              WHERE d.deposit_notice_id = :id
@@ -156,7 +164,9 @@ public class DepositNoticeRepository {
                    d.notes, d.pdf_path, d.xlsx_path,
                    d.issued_by_name, d.preparer_name, d.preparer_id,
                    d.created_at, d.updated_at, (qc.name IS NOT NULL) AS customer_from_quotation,
-                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name, d.typed_total
+                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name, d.typed_total,
+                   d.ai_number, d.ai_date, d.ai_attachment_id, """ + AI_AWAITING_SQL + """
+                   AS ai_awaiting_money
               FROM sales.deposit_notice d
               """ + QUOTATION_CUSTOMER_JOIN + OWN_CUSTOMER_JOIN + """
              WHERE d.ticket_id = :ticketId
@@ -859,7 +869,11 @@ public class DepositNoticeRepository {
             rs.getString("cancel_reason"),
             rs.getObject("cancelled_at", OffsetDateTime.class),
             rs.getString("cancelled_by_name"),
-            rs.getBigDecimal("typed_total")
+            rs.getBigDecimal("typed_total"),
+            rs.getString("ai_number"),
+            rs.getObject("ai_date", LocalDate.class),
+            (Long) rs.getObject("ai_attachment_id"),
+            rs.getBoolean("ai_awaiting_money")
         );
     }
 
@@ -873,7 +887,8 @@ public class DepositNoticeRepository {
             doc.notes(), doc.hasPdf(), doc.hasXlsx(),
             doc.issuedByName(), doc.preparerName(), doc.preparerId(),
             doc.createdAt(), doc.updatedAt(), items, doc.customerFromQuotation(), doc.addresseeCustomerId(),
-            doc.cancelReason(), doc.cancelledAt(), doc.cancelledByName(), doc.typedTotal()
+            doc.cancelReason(), doc.cancelledAt(), doc.cancelledByName(), doc.typedTotal(),
+            doc.aiNumber(), doc.aiDate(), doc.aiAttachmentId(), doc.aiAwaitingMoney()
         );
     }
 }

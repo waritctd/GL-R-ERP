@@ -53,8 +53,31 @@ public record RemainingInvoiceDocumentDto(
     // V259: set = this invoice bills that delivery round only
     Long              deliveryRequestId,
 
-    List<RemainingInvoiceDocumentItemDto> items
+    List<RemainingInvoiceDocumentItemDto> items,
+
+    // V272 (S9): the Express AI number, its date and file; aiAwaitingMoney = an AI number is set and no balance money is confirmed yet
+    String            aiNumber,
+    LocalDate         aiDate,
+    Long              aiAttachmentId,
+    boolean           aiAwaitingMoney
 ) {
+    /** The pre-V272 shape (no AI number) -- kept so every existing construction site compiles unchanged. */
+    public RemainingInvoiceDocumentDto(long id, long ticketId, Long customerQuotationId, Long depositNoticeId,
+            String baseNumber, int version, String docNumber, String status, Long supersededById, String reference,
+            String depositReference, LocalDate docDate, List<String> notes, String customerName, String customerTaxId,
+            String customerBranch, String customerAddress, String projectName, BigDecimal itemsTotal,
+            BigDecimal depositDeduction, BigDecimal netAmount, BigDecimal vatAmount, BigDecimal grandTotal,
+            Long createdById, String createdByName, Long preparerId, String preparerName, OffsetDateTime createdAt,
+            OffsetDateTime updatedAt, Long issuedById, String issuedByName, OffsetDateTime issuedAt,
+            Long addresseeCustomerId, BigDecimal typedTotal, Long deliveryRequestId,
+            List<RemainingInvoiceDocumentItemDto> items) {
+        this(id, ticketId, customerQuotationId, depositNoticeId, baseNumber, version, docNumber, status, supersededById,
+            reference, depositReference, docDate, notes, customerName, customerTaxId, customerBranch, customerAddress,
+            projectName, itemsTotal, depositDeduction, netAmount, vatAmount, grandTotal, createdById, createdByName,
+            preparerId, preparerName, createdAt, updatedAt, issuedById, issuedByName, issuedAt, addresseeCustomerId,
+            typedTotal, deliveryRequestId, items, null, null, null, false);
+    }
+
     public IssueNames names() {
         return new IssueNames(addresseeCustomerId);
     }

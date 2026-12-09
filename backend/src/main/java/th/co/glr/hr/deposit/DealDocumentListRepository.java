@@ -162,8 +162,9 @@ public class DealDocumentListRepository {
                    CASE WHEN qc.name IS NOT NULL THEN qc.name ELSE d.customer_name END AS customer_name,
                    -- PRE_PORTAL deposits are kind DEPOSIT receipts too, so they count here
                    (SELECT %s FROM sales.payment_receipt
-                     WHERE ticket_id = d.ticket_id AND kind IN ('DEPOSIT', 'ADJUSTMENT')) > 0 AS money_received
-            """.formatted(TicketRepository.SIGNED_RECEIPT_SUM)
+                     WHERE ticket_id = d.ticket_id AND kind IN ('DEPOSIT', 'ADJUSTMENT')) > 0 AS money_received,
+                   d.ai_number, %s AS ai_awaiting_money
+            """.formatted(TicketRepository.SIGNED_RECEIPT_SUM, DepositNoticeRepository.AI_AWAITING_SQL)
             + OWNER_COLS + quotationCols(v, params) + """
               FROM sales.deposit_notice d
               JOIN sales.ticket t ON t.ticket_id = d.ticket_id
@@ -174,7 +175,8 @@ public class DealDocumentListRepository {
             rs.getString("doc_number"), rs.getInt("version"), rs.getObject("issue_date", java.time.LocalDate.class),
             rs.getObject("updated_at", java.time.OffsetDateTime.class), rs.getBigDecimal("deposit_percent"),
             rs.getBigDecimal("deposit_amount"), rs.getBigDecimal("vat_amount"), rs.getBigDecimal("total_payable"),
-            rs.getBoolean("money_received"), origin(rs, rs.getString("customer_name")), mayWrite(v, rs)); });
+            rs.getBoolean("money_received"), origin(rs, rs.getString("customer_name")), mayWrite(v, rs),
+            rs.getString("ai_number"), rs.getBoolean("ai_awaiting_money")); });
         // ponytail: a page past the end has no row to carry the total; the UI never asks for one
         return new Paged<>(rows, total[0]);
     }
@@ -192,7 +194,11 @@ public class DealDocumentListRepository {
         String sql = """
             SELECT d.id, d.ticket_id, d.status, d.doc_number, d.base_number, d.version, d.doc_date, d.updated_at,
                    d.customer_quotation_id, d.project_name, d.items_total, d.deposit_deduction, d.net_amount,
-                   d.vat_amount, d.grand_total,
+                   d.vat_amount, d.grand_total, d.ai_number,
+                   (d.ai_number IS NOT NULL AND d.status = 'ISSUED' AND CASE WHEN d.delivery_request_id IS NOT NULL
+                       THEN NOT EXISTS (SELECT 1 FROM sales.delivery_request dr WHERE dr.delivery_request_id = d.delivery_request_id AND dr.receipt_id IS NOT NULL)
+                       ELSE (SELECT COALESCE(SUM(CASE WHEN p.kind = 'ADJUSTMENT' THEN -p.amount ELSE p.amount END), 0)
+                       FROM sales.payment_receipt p WHERE p.ticket_id = d.ticket_id AND p.kind IN ('BALANCE', 'ADJUSTMENT')) <= 0 END) AS ai_awaiting_money,
                    CASE WHEN qc.name IS NOT NULL THEN qc.name ELSE d.customer_name END AS customer_name
             """ + OWNER_COLS + quotationCols(v, params) + """
               FROM sales.remaining_invoice d
@@ -205,7 +211,8 @@ public class DealDocumentListRepository {
             rs.getObject("updated_at", java.time.OffsetDateTime.class), rs.getBigDecimal("items_total"),
             rs.getBigDecimal("deposit_deduction"), rs.getBigDecimal("net_amount"), rs.getBigDecimal("vat_amount"),
             rs.getBigDecimal("grand_total"), origin(rs, rs.getString("customer_name")), mayWrite(v, rs), null, List.of(),
-            (Long) rs.getObject("customer_quotation_id", Long.class)),
+            (Long) rs.getObject("customer_quotation_id", Long.class),
+            rs.getString("ai_number"), rs.getBoolean("ai_awaiting_money")),
             rs.getString("base_number"), (Long) rs.getObject("customer_quotation_id", Long.class)));
         if (raw.isEmpty()) return new Paged<>(List.of(), 0);
 
@@ -239,7 +246,8 @@ public class DealDocumentListRepository {
                 built = new InvoiceRow(row.id(), row.status(), row.docNumber(), row.version(), row.docDate(), row.updatedAt(),
                     row.itemsTotal(), row.depositDeduction(), row.netAmount(), row.vatAmount(), row.grandTotal(),
                     row.origin(), row.viewerMayWrite(), draft == null ? null
-                        : new PendingRevision(draft.row().id(), row.version() + 1), history, row.customerQuotationId());
+                        : new PendingRevision(draft.row().id(), row.version() + 1), history, row.customerQuotationId(),
+                    row.aiNumber(), row.aiAwaitingMoney());
             }
             out.add(built);
         }

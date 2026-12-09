@@ -397,6 +397,13 @@ export const api = {
     create: (payload) => apiRequest(API_ROUTES.tickets.create, { method: 'POST', body: payload }),
     get: (id) => apiRequest(API_ROUTES.tickets.detail(id)),
     listPayments: (id) => apiRequest(API_ROUTES.tickets.payments(id)),
+    // S9: the Express AI number on an ISSUED notice, { aiNumber, aiDate, attachmentId? }; an empty aiNumber clears it.
+    // -> { depositNotice | remainingInvoice, otherJobs: [{ ticketId, displayCode }] } (the same number on other jobs: a warning, not a block).
+    saveDepositNoticeAi: (id, body) => apiRequest(API_ROUTES.depositNotices.ai(id), { method: 'PUT', body }),
+    saveRemainingInvoiceAi: (id, body) => apiRequest(API_ROUTES.storedRemainingInvoices.ai(id), { method: 'PUT', body }),
+    // S9: "ทำใน Express แล้ว" tick on a received payment -> the updated receipt.
+    setReceiptExpressDone: (receiptId) => apiRequest(API_ROUTES.tickets.receiptExpressDone(receiptId), { method: 'POST' }),
+    clearReceiptExpressDone: (receiptId) => apiRequest(API_ROUTES.tickets.receiptExpressDone(receiptId), { method: 'DELETE' }),
     // The four account-only money calls below go to the finance routes, not /api/tickets; the
     // method names are unchanged. Response shape is { deal } (the finance view), not { ticket }.
     recordPayment: (id, payload) => apiRequest(API_ROUTES.finance.action(id, 'payments'), { method: 'POST', body: payload }),

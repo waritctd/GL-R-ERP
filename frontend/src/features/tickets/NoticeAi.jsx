@@ -1,0 +1,132 @@
+import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { api } from '../../api/index.js';
+import { queryKeys } from '../../api/queryKeys.js';
+import { Button } from '../../components/common/Button.jsx';
+import { Modal } from '../../components/common/Modal.jsx';
+import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
+import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
+import { invalidateDealDocuments } from '../documentChain/documentChain.js';
+import { holdsAllSalesDocumentsGrant } from './dealOwnership.js';
+
+// S9 (spec 0015, AC-13 / AC-14): the Express AI number on a notice and the "ทำใน Express แล้ว" tick on a received payment.
+
+/** Who sees the controls: accounting, the CEO and Sales Support (an all-sales-documents grant holder). A UI hint only;
+ * the server refuses everyone else with its own message. */
+export function canActOnAi(user) {
+  return user?.role === 'account' || holdsAllSalesDocumentsGrant(user);
+}
+
+/** The amber chip, same look as สลิปรอยืนยัน. Shown on a notice that has an AI number and no confirmed money. */
+export function AiAwaitingChip({ notice }) {
+  if (!notice?.aiAwaitingMoney) return null;
+  return (
+    <span className="inline-block rounded-full bg-warning-bg px-2 py-px text-xs font-bold text-warning" data-testid="ai-awaiting-chip">
+      ออก AI แล้ว รอรับเงิน
+    </span>
+  );
+}
+
+/** "AI: <number> · <date>" text, for read-only lists. */
+export function aiText(notice) {
+  if (!notice?.aiNumber) return null;
+  return `AI: ${notice.aiNumber}${notice.aiDate ? ` · ${formatThaiDate(notice.aiDate)}` : ''}`;
+}
+
+/** One small secondary line under a notice row: the AI number, the chip, and (for who may act, on an ISSUED notice)
+ * the แก้ AI / ใส่เลข AI button. `kind`: 'deposit' | 'remaining'. */
+export function NoticeAiLine({ kind, notice, ticketId, user, showToast }) {
+  const [open, setOpen] = useState(false);
+  const text = aiText(notice);
+  const canEdit = notice?.status === 'ISSUED' && canActOnAi(user);
+  if (!notice || (!text && !canEdit)) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-secondary" data-testid={`notice-ai-${kind}`}>
+      {text ? <span>{text}</span> : null}
+      <AiAwaitingChip notice={notice} />
+      {canEdit ? (
+        <button type="button" className="font-bold text-info" onClick={() => setOpen(true)}>{text ? 'แก้ AI' : 'ใส่เลข AI'}</button>
+      ) : null}
+      {open ? <NoticeAiDialog kind={kind} notice={notice} ticketId={ticketId} showToast={showToast} onClose={() => setOpen(false)} /> : null}
+    </div>
+  );
+}
+
+function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose }) {
+  const queryClient = useQueryClient();
+  const [aiNumber, setAiNumber] = useState(notice.aiNumber ?? '');
+  const [aiDate, setAiDate] = useState(notice.aiDate ?? bangkokTodayIso());
+  const [otherJobs, setOtherJobs] = useState([]);
+  const save = useMutation({
+    mutationFn: (body) => (kind === 'deposit' ? api.tickets.saveDepositNoticeAi(notice.id, body) : api.tickets.saveRemainingInvoiceAi(notice.id, body)),
+    onSuccess: (res, body) => {
+      invalidateDealDocuments(queryClient, ticketId);
+      const others = res.otherJobs ?? [];
+      if (!body.aiNumber || others.length === 0) {
+        showToast?.('success', body.aiNumber ? 'บันทึกเลข AI แล้ว' : 'ล้างเลข AI แล้ว');
+        onClose();
+      } else {
+        showToast?.('success', 'บันทึกเลข AI แล้ว');
+        setOtherJobs(others);
+      }
+    },
+    onError: (err) => showToast?.('error', err.message || 'บันทึกเลข AI ไม่สำเร็จ'),
+  });
+  const submit = (clear) => save.mutate({ aiNumber: clear ? '' : aiNumber.trim(), aiDate: aiDate || bangkokTodayIso() });
+  return (
+    <Modal
+      title="เลข AI จาก Express" size="sm" onClose={onClose} testId="notice-ai-dialog"
+      footer={otherJobs.length ? <Button type="button" variant="primary" onClick={onClose}>ปิด</Button> : (
+        <>
+          {notice.aiNumber ? <Button type="button" variant="secondary" disabled={save.isPending} onClick={() => submit(true)}>ล้างเลข AI</Button> : null}
+          <Button type="button" variant="secondary" onClick={onClose}>ยกเลิก</Button>
+          <Button type="button" variant="primary" disabled={save.isPending || !aiNumber.trim()} onClick={() => submit(false)}>บันทึก</Button>
+        </>
+      )}
+    >
+      {otherJobs.length ? (
+        <p role="status" className="m-0 text-sm text-warning" data-testid="notice-ai-other-jobs">
+          เลข AI นี้อยู่ในงานอื่นแล้ว: {otherJobs.map((j) => j.displayCode).join(', ')}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <label className="flex flex-col gap-1 text-sm font-bold text-text">
+            เลข AI
+            <input type="text" maxLength={60} value={aiNumber} onChange={(e) => setAiNumber(e.target.value)} />
+          </label>
+          <label className="flex flex-col gap-1 text-sm font-bold text-text">
+            วันที่
+            <ThaiDateInput value={aiDate} onChange={(e) => setAiDate(e.target.value)} />
+          </label>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** The tick on a received-payment row. `receipt` is a PaymentReceiptDto (expressDoneAt / expressDoneByName). Shows the
+ * state to everyone who reads the row; the control only to who may act. Reusable by S8's lists. */
+export function ExpressDoneTick({ receipt, ticketId, user, showToast }) {
+  const queryClient = useQueryClient();
+  const done = Boolean(receipt.expressDoneAt);
+  const toggle = useMutation({
+    mutationFn: () => (done ? api.tickets.clearReceiptExpressDone(receipt.receiptId) : api.tickets.setReceiptExpressDone(receipt.receiptId)),
+    onSuccess: () => {
+      if (ticketId != null) queryClient.invalidateQueries({ queryKey: queryKeys.ticketPayments(ticketId) });
+    },
+    onError: (err) => showToast?.('error', err.message || 'บันทึกไม่สำเร็จ'),
+  });
+  const canAct = canActOnAi(user);
+  if (!done && !canAct) return null;
+  return (
+    <small className="flex flex-wrap items-center gap-x-2 text-2xs text-text-muted" data-testid="express-done">
+      {canAct ? (
+        <label className="inline-flex items-center gap-1.5 font-bold text-text-secondary">
+          <input type="checkbox" checked={done} disabled={toggle.isPending} onChange={() => toggle.mutate()} />
+          ทำใน Express แล้ว
+        </label>
+      ) : <span className="font-bold text-text-secondary">ทำใน Express แล้ว</span>}
+      {done ? <span>โดย {receipt.expressDoneByName || '-'} · {formatThaiDate(receipt.expressDoneAt)}</span> : null}
+    </small>
+  );
+}

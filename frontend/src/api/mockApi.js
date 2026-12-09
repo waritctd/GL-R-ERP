@@ -5042,6 +5042,45 @@ function documentAmount(ticket) {
   return row ? dealQuotationTotals(row.items ?? [], row.documentLanguage || 'TH').subtotalAmount : 0;
 }
 
+// S9 (AC-13/14): who may set an AI number / tick Express = accounting, ceo, or an all-sales-documents grant holder
+// (AiNoticeService / PaymentReceiptService on the Java side decide; this only mirrors the shapes).
+function requireAiActor() {
+  const user = requireSession();
+  if (!(user.role === 'account' || holdsAllSalesDocumentsGrant(user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+function mockSaveNoticeAi(kind, doc, body) {
+  requireAiActor();
+  if (!doc) fail('ไม่พบเอกสาร', 404);
+  if (doc.status !== 'ISSUED') fail('ใส่เลข AI ได้เฉพาะเอกสารที่ออกแล้ว', 409);
+  const number = (body?.aiNumber ?? '').trim();
+  if (!number) {
+    Object.assign(doc, { aiNumber: null, aiDate: null, aiAttachmentId: null, aiAwaitingMoney: false });
+    return [];
+  }
+  if (number.length > 60) fail('เลข AI ยาวเกินไป', 400);
+  const paid = (db.paymentReceipts ?? []).some((r) => r.ticketId === doc.ticketId
+    && (kind === 'DEPOSIT' ? r.kind === 'DEPOSIT' : r.kind === 'BALANCE'));
+  Object.assign(doc, {
+    aiNumber: number, aiDate: body.aiDate ?? new Date().toISOString().slice(0, 10),
+    aiAttachmentId: body.attachmentId ?? null, aiAwaitingMoney: !paid,
+  });
+  return [...mockDepositNotices, ...mockRemainingInvoices]
+    .filter((d) => d !== doc && d.aiNumber === number && d.ticketId !== doc.ticketId)
+    .map((d) => ({ ticketId: d.ticketId, displayCode: findTicketRaw(d.ticketId)?.code ?? String(d.ticketId) }));
+}
+
+function mockSetExpressDone(receiptId, done) {
+  const user = requireAiActor();
+  const r = (db.paymentReceipts ?? []).find((x) => x.receiptId === Number(receiptId));
+  if (!r) fail('ไม่พบรายการรับเงิน', 404);
+  Object.assign(r, done
+    ? { expressDoneAt: new Date().toISOString(), expressDoneById: user.id, expressDoneByName: user.name }
+    : { expressDoneAt: null, expressDoneById: null, expressDoneByName: null });
+  return { source: 'MANUAL', customerName: null, ...r };
+}
+
 function receiptsForTicket(ticketId) {
   return (db.paymentReceipts ?? [])
     .filter((r) => r.ticketId === Number(ticketId))
@@ -12379,6 +12418,19 @@ export const api = {
       if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       return delay({ items: receiptsForTicket(id) });
     },
+
+    async saveDepositNoticeAi(id, body) {
+      const doc = mockDepositNotices.find((d) => d.id === Number(id));
+      const otherJobs = mockSaveNoticeAi('DEPOSIT', doc, body);
+      return delay({ depositNotice: structuredClone(doc), otherJobs });
+    },
+    async saveRemainingInvoiceAi(id, body) {
+      const doc = mockRemainingInvoices.find((d) => d.id === Number(id));
+      const otherJobs = mockSaveNoticeAi('REMAINING', doc, body);
+      return delay({ remainingInvoice: structuredClone(doc), otherJobs });
+    },
+    async setReceiptExpressDone(receiptId) { return delay(structuredClone(mockSetExpressDone(receiptId, true))); },
+    async clearReceiptExpressDone(receiptId) { return delay(structuredClone(mockSetExpressDone(receiptId, false))); },
 
     // Mirrors IncomingService: the deal's read gate, every lot of its ISSUED IRs with the round's status, never a price.
     async incoming(id) {

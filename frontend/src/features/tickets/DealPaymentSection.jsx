@@ -31,6 +31,7 @@ import { PhoneFold } from './PhoneFold.jsx';
 import { ReceiptSourceChip } from '../finance/ReceiptSourceChip.jsx';
 import { deliveryRoundsQueryOptions } from './delivery/deliveryRoundsQuery.js';
 import { useSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { ExpressDoneTick, NoticeAiLine } from './NoticeAi.jsx';
 
 /** `Date.parse`-safe timestamp, or `null`: an unparseable row sorts last rather than floating to the top as `NaN` would. */
 function toTimestamp(value) {
@@ -79,7 +80,7 @@ function invoiceSlipPill(invoice, slips) {
   return invoice.slipSent ? null : INVOICE_SLIP_PILL.NONE;
 }
 
-function MoneyReceiptRow({ receipt, round = null }) {
+function MoneyReceiptRow({ receipt, round = null, ticketId, user, showToast }) {
   const invoice = round?.invoice;
   return (
     <li className="flex items-start gap-2">
@@ -100,6 +101,7 @@ function MoneyReceiptRow({ receipt, round = null }) {
           {receipt.recordedByName || '-'}{receipt.note ? ` · ${receipt.note}` : ''}
         </small>
         <small className="block text-2xs text-text-muted">{formatThaiDate(receipt.receivedAt)}</small>
+        <ExpressDoneTick receipt={receipt} ticketId={ticketId} user={user} showToast={showToast} />
       </div>
     </li>
   );
@@ -410,7 +412,7 @@ export function DealPaymentSection({
             <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
               {rows.map((row) => (row.type === 'event'
                 ? <MoneyEventRow key={row.key} event={row.event} />
-                : <MoneyReceiptRow key={row.key} receipt={row.receipt}
+                : <MoneyReceiptRow key={row.key} receipt={row.receipt} ticketId={ticketId} user={user} showToast={showToast}
                   round={rounds.find((r) => r.invoice?.receiptId === row.receipt.receiptId) ?? null} />))}
               {unrecordedInvoiced.map((r) => {
                 const pill = invoiceSlipPill(r.invoice, invoiceSlips.data);
@@ -469,7 +471,12 @@ export function DealPaymentSection({
                 current={currentIndex === 0}
                 badge={depositLoading ? { label: 'กำลังโหลด…', tone: 'neutral' } : depositError ? ERROR_BADGE : depositBadge(chain)}
                 meta={depositLoading || depositError ? null : docMeta} hint={depositLoading || depositError ? null : depositStepHint}
-                extra={previewHtml ? (
+                extra={previewHtml || doc ? (
+                  <>
+                    {doc && !depositLoading && !depositError ? (
+                      <div className="pl-8 mobile:pl-0"><NoticeAiLine kind="deposit" notice={doc} ticketId={ticketId} user={user} showToast={showToast} /></div>
+                    ) : null}
+                    {previewHtml ? (
                   <div className="flex flex-col gap-1 pl-8 mobile:pl-0">
                     <div className="flex items-center justify-between">
                       <span className="text-2xs font-bold text-text-muted">ตัวอย่างเอกสาร</span>
@@ -477,6 +484,8 @@ export function DealPaymentSection({
                     </div>
                     <iframe srcDoc={previewHtml} title="Deposit notice preview" className="h-64 w-full rounded border border-border-subtle" />
                   </div>
+                    ) : null}
+                  </>
                 ) : null}
               >
                 {depositLoading ? null : depositError ? <ListError onRetry={() => { depositQuery.refetch(); chainQuery.refetch(); }} /> : (
@@ -527,6 +536,9 @@ export function DealPaymentSection({
                   </>
                 ) : null}
                 hint={remainingLoading || remainingError ? null : remainingStepHint}
+                extra={invoice && !remainingLoading && !remainingError ? (
+                  <div className="pl-8 mobile:pl-0"><NoticeAiLine kind="remaining" notice={invoice} ticketId={ticketId} user={user} showToast={showToast} /></div>
+                ) : null}
               >
                 {remainingLoading ? null : remainingError ? <ListError onRetry={() => { remainingQuery.refetch(); chainQuery.refetch(); }} /> : (
                   <>

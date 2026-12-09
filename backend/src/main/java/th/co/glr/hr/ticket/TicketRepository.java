@@ -2239,9 +2239,12 @@ public class TicketRepository {
             SELECT r.receipt_id, r.ticket_id, r.kind, r.amount, r.currency,
                    r.received_at, r.recorded_by,
                    NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS recorded_by_name,
-                   r.note, r.deposit_notice_id, r.receipt_ref, r.created_at, r.source, r.customer_name
+                   r.note, r.deposit_notice_id, r.receipt_ref, r.created_at, r.source, r.customer_name,
+                   r.express_done_at, r.express_done_by,
+                   NULLIF(TRIM(CONCAT_WS(' ', xe.first_name_th, xe.last_name_th)), '') AS express_done_by_name
               FROM sales.payment_receipt r
               JOIN hr.employee e ON e.employee_id = r.recorded_by
+              LEFT JOIN hr.employee xe ON xe.employee_id = r.express_done_by
              WHERE r.ticket_id = :ticketId
              ORDER BY r.received_at ASC, r.receipt_id ASC
             """,
@@ -2263,7 +2266,10 @@ public class TicketRepository {
                     rs.getString("receipt_ref"),
                     rs.getTimestamp("created_at").toInstant(),
                     rs.getString("source"),
-                    rs.getString("customer_name")
+                    rs.getString("customer_name"),
+                    rs.getTimestamp("express_done_at") == null ? null : rs.getTimestamp("express_done_at").toInstant(),
+                    (Long) rs.getObject("express_done_by"),
+                    rs.getString("express_done_by_name")
                 );
             });
     }
