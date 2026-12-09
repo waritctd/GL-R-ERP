@@ -30,26 +30,32 @@ public class GrantAdminRepository {
      * admin can find someone who holds nothing yet. */
     public List<PersonRow> findPeople(String q) {
         StringBuilder holds = new StringBuilder();
+        StringBuilder columns = new StringBuilder();
         for (Capability c : Capability.values()) {
             holds.append(holds.length() == 0 ? "" : " OR ").append(EmployeeGrants.holds("e", c));
+            columns.append(", ").append(EmployeeGrants.holds("e", c)).append(" AS ").append(c.name().toLowerCase());
         }
         boolean search = q != null && !q.isBlank();
-        List<PersonRow> rows = jdbc.query("""
-            SELECT e.employee_id, %s AS name, p.name_th AS position
+        // strpos, not LIKE: a typed % _ or backslash is then plain text
+        return jdbc.query("""
+            SELECT e.employee_id, %s AS name, p.name_th AS position%s
               FROM hr.employee e LEFT JOIN hr.position p ON p.position_id = e.position_id
              WHERE e.is_active AND (%s)
              ORDER BY name, e.employee_id
-             LIMIT 50
-            """.formatted(NAME, search
-                ? "LOWER(CONCAT_WS(' ', e.first_name_th, e.last_name_th, e.nickname, e.email)) LIKE :q"
-                : holds),
-            new MapSqlParameterSource("q", "%" + (search ? q.trim().toLowerCase().replace("%", "").replace("_", "") : "") + "%"),
-            (rs, i) -> new PersonRow(rs.getLong("employee_id"), rs.getString("name"), rs.getString("position"), List.of()));
-        return rows.stream().map(r -> new PersonRow(r.employeeId(), r.name(), r.position(), heldNow(r.employeeId()))).toList();
-    }
-
-    private List<String> heldNow(long employeeId) {
-        return Capability.stream().filter(c -> EmployeeGrants.has(jdbc, employeeId, c)).map(Capability::name).toList();
+             LIMIT %d
+            """.formatted(NAME, columns, search
+                ? "strpos(LOWER(CONCAT_WS(' ', e.first_name_th, e.last_name_th, e.nickname, e.email)), :q) > 0"
+                : holds, search ? 50 : 200),
+            new MapSqlParameterSource("q", search ? q.trim().toLowerCase() : ""),
+            (rs, i) -> {
+                List<String> held = new java.util.ArrayList<>();
+                for (Capability c : Capability.values()) {
+                    if (rs.getBoolean(c.name().toLowerCase())) {
+                        held.add(c.name());
+                    }
+                }
+                return new PersonRow(rs.getLong("employee_id"), rs.getString("name"), rs.getString("position"), held);
+            });
     }
 
     public Optional<PersonDetail> findDetail(long employeeId) {
@@ -90,7 +96,7 @@ public class GrantAdminRepository {
                     history.add(new HistoryEntry(rs.getString("capability"), "REVOKED", revoked, rs.getString("revoked_by_name"), null));
                 }
             });
-        history.sort(Comparator.comparing(HistoryEntry::at).reversed());
+        history.sort(Comparator.comparing(HistoryEntry::at).thenComparing(HistoryEntry::action).reversed()); // same instant: REVOKED above GRANTED
         PersonDetail h = head.get(0);
         return Optional.of(new PersonDetail(h.employeeId(), h.name(), h.position(), states, history));
     }
@@ -107,6 +113,11 @@ public class GrantAdminRepository {
 
     /** Closes the active row AND clears the old flag column, otherwise the dual read keeps the right alive. */
     public void revoke(long employeeId, Capability capability, long actorId) {
+        // A right held only by the old flag has no row yet: write one first so the take-away shows in the history.
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability, note)"
+                + " SELECT e.employee_id, :c, 'backfill' FROM hr.employee e WHERE e.employee_id = :id AND e." + capability.column()
+                + " ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
+            Map.of("id", employeeId, "c", capability.name()));
         jdbc.update("UPDATE hr.employee_grant SET revoked_by = :by, revoked_at = now()"
                 + " WHERE employee_id = :id AND capability = :c AND revoked_at IS NULL",
             Map.of("id", employeeId, "c", capability.name(), "by", actorId));

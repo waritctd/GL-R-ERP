@@ -67,8 +67,9 @@ class GrantAdminIntegrationTest extends AbstractPostgresIntegrationTest {
         jdbc.update("UPDATE hr.employee SET can_see_showroom_orders = TRUE WHERE employee_id = :id", Map.of("id", target));
         assertThat(service.people(as(admin), null)).extracting(p -> p.employeeId()).contains(target);
 
-        service.revoke(as(admin), target, "SEE_SHOWROOM_ORDERS");
+        var after = service.revoke(as(admin), target, "SEE_SHOWROOM_ORDERS");
         assertThat(EmployeeGrants.has(jdbc, target, Capability.SEE_SHOWROOM_ORDERS)).isFalse();
+        assertThat(after.history()).extracting(h -> h.action()).containsExactly("REVOKED", "GRANTED"); // not a silent take-away
     }
 
     @Test
@@ -87,6 +88,7 @@ class GrantAdminIntegrationTest extends AbstractPostgresIntegrationTest {
     void searchFindsPeopleWithoutRights_andBadInputIs400() {
         assertThat(service.people(as(admin), null)).isEmpty();
         assertThat(service.people(as(admin), "ผู้รับ")).extracting(p -> p.employeeId()).containsExactly(target);
+        assertThat(service.people(as(admin), "ผู้รับ\\")).isEmpty(); // a backslash is plain text, not a 500
         assertThatThrownBy(() -> service.grant(as(admin), target, new GrantRequest(List.of("NOPE"), null, null)))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
         assertThatThrownBy(() -> service.grant(as(admin), target, new GrantRequest(List.of(), null, null)))
