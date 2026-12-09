@@ -4391,6 +4391,7 @@ function mockTripRoundItem(round, state = null) {
     remaining: (round.lines ?? []).reduce((sum, l) => sum + mockRoundLineRemaining(round, l.itemId), 0),
     delayed: state == null && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'DELAYED')), state,
     deliveryAddress: round.deliveryAddress ?? null, deliveryMapUrl: round.deliveryMapUrl ?? null, deliveryContacts: round.deliveryContacts ?? [],
+    invoiceNumber: round.invoice?.number ?? null,
   };
 }
 

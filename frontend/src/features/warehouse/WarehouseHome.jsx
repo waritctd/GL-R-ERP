@@ -159,9 +159,17 @@ export function WarehouseHome({ readOnly = false, embedded = false, userId = nul
     <Section phone={phone} title="รอออกใบกำกับ" hint={`${toInvoice.length} รายการ`} testId="to-invoice">
       <ul className={CARD}>
         {toInvoice.map((r) => (
-          <li key={r.roundId} className="flex items-center gap-3 px-4 py-2">
-            <RoundText round={r} handover extra={r.forwardedAt ? `ส่งต่อแล้ว ${formatThaiDate(r.forwardedAt)}` : null} />
-            {phone ? <PhonePill tone="info">รอผู้ออกใบกำกับ</PhonePill> : null}
+          <li key={r.roundId}>
+            {readOnly ? (
+              <div className="flex items-center gap-3 px-4 py-2"><RoundText round={r} handover extra={r.forwardedAt ? `ส่งต่อแล้ว ${formatThaiDate(r.forwardedAt)}` : null} /></div>
+            ) : (
+              // Feedback #120: open read-only to see the items early; the round view allows no action while the invoice is pending.
+              <button type="button" className="flex min-h-14 w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-text" data-testid={`to-invoice-open-${r.roundId}`} onClick={() => openOrder(r)}>
+                <RoundText round={r} handover extra={r.forwardedAt ? `ส่งต่อแล้ว ${formatThaiDate(r.forwardedAt)}` : null} />
+                {phone ? <PhonePill tone="info">รอผู้ออกใบกำกับ</PhonePill> : null}
+                <Icon name="chevronRight" size={16} className="flex-none text-text-muted" />
+              </button>
+            )}
           </li>
         ))}
       </ul>
