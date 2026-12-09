@@ -69,7 +69,6 @@ export function NextStepCard({
   const title = fromPath ? cur.label : stageTitle;
   const actor = (fromPath && laneWho(cur.lane)) || stageActor;
   const bannerText = fromPath ? (cur.blockedBy ?? stageBanner) : stageBanner;
-  const nextLine = fromPath && following ? null : stageNextLine;
   const onToggle = path ? () => setOpen((v) => !v) : onViewSteps;
   const toggleLabel = path && open ? 'ซ่อนทุกขั้น' : 'ดูทุกขั้น';
   if (!title && !bannerText && !primaryAction) return null;
@@ -102,7 +101,10 @@ export function NextStepCard({
           {actor ? <Fact label="ผู้ทำต่อ">{actor}</Fact> : null}
           {bannerText ? <Fact label="ติดขัด" danger>{bannerText}</Fact> : null}
           {fromPath && following ? (!isPhone ? <Fact label="ถัดไป">{following.label}</Fact> : null)
-            : nextLine ? <div className="col-span-full min-w-0">{nextLine}</div> : hint ? <Fact label="ถัดไป">{hint}</Fact> : null}
+            : !stageNextLine && hint ? <Fact label="ถัดไป">{hint}</Fact> : null}
+          {/* The stage's own line stays as the small helper under the row: it says who moves the step and whether it
+              moves by itself (อัปเดตอัตโนมัติ…), which the path's step name does not. */}
+          {stageNextLine ? <div className="col-span-full min-w-0 text-sm">{stageNextLine}</div> : null}
         </div>
         {!isPhone && (primaryAction || onToggle) ? (
           <div className="flex flex-none flex-wrap items-center gap-3">
