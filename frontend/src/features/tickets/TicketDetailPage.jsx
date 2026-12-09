@@ -1751,7 +1751,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       key: 'addParty', label: 'เพิ่มผู้รับเหมา', icon: 'plus', onSelect: () => runOnTab('overview', () => dealPartiesRef.current?.add()), testId: 'deal-add-party',
     },
     // ส่งตัวอย่าง moved here from the header's buttons (same gate as โทรแล้ว, same dialog).
-    canAddActivity && {
+    canAddActivity && isActiveLifecycle && {
       key: 'sendSample', label: 'ส่งตัวอย่าง', icon: 'package', onSelect: () => setSampleOpen(true), testId: 'deal-send-sample',
     },
     // ขั้น 12 moves on by itself when the IR is issued, so moving on by hand there is the board's ข้ามไปขั้นอื่นด้วยตนเอง
@@ -1875,10 +1875,10 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       .sort((a, b) => new Date(b.approvedAt ?? b.issuedAt ?? b.createdAt ?? 0) - new Date(a.approvedAt ?? a.issuedAt ?? a.createdAt ?? 0))[0];
     if (sections.dealQuotation && dq) {
       const st = dealQuotationStatusLabel(dq.docStatus);
-      const when = dq.approvedAt ?? dq.issuedAt;
+      const when = dq.approvedAt;
       overviewDocumentRows.push({
         key: 'quotation', title: `ใบเสนอราคา ${dq.number}`, pill: st, to: `/quotations/${dq.id}`,
-        sub: [dq.totalAmount != null ? formatMoney(dq.totalAmount) : null, when ? `${st.label} ${formatThaiDate(when)}` : st.label].filter(Boolean).join(' · '),
+        sub: [dq.grandTotal != null ? formatMoney(dq.grandTotal) : null, when ? `${st.label} ${formatThaiDate(when)}` : st.label].filter(Boolean).join(' · '),
       });
     } else if (sections.quotation && latestQuotation) {
       const st = quotationStatusLabel(latestQuotation.docStatus);
@@ -2138,7 +2138,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             />
           )}
           contacts={canViewDealTracking ? (
-            <DealContactsCard isPhone={isPhone} parties={parties} fallback={{ name: summary.contactName, phone: summary.contactPhone }} />
+            <DealContactsCard isPhone={isPhone} parties={parties} />
           ) : null}
           timeline={(
             // id: the primary button's LOG_ACTIVITY jump target (IN_PAGE_JUMP_TARGET).

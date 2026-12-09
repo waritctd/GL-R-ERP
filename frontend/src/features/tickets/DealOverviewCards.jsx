@@ -86,16 +86,15 @@ export function RecentActivityCard({ events, onShowAll, limit = 4 }) {
   );
 }
 
-/** Party contacts (contactName set), else the deal's own contact. A phone is a tel: link, so a tap calls. */
-export function DealContactsCard({ parties = [], fallback = null, isPhone }) {
+/** Party contacts (contactName set). A phone is a tel: link, so a tap calls. */
+export function DealContactsCard({ parties = [], isPhone }) {
   const fromParties = parties.filter((p) => p.contactName).map((p) => ({
     key: `party-${p.id}`,
     name: p.contactName,
     role: p.contactPosition || PARTY_ROLE_LABEL[p.role] || '',
     phone: p.contactPhone || null,
   }));
-  const contacts = fromParties.length > 0 ? fromParties
-    : (fallback?.name ? [{ key: 'deal', name: fallback.name, role: '', phone: fallback.phone || null }] : []);
+  const contacts = fromParties;
   if (!contacts.length) return null;
   return (
     <CardShell title="ผู้ติดต่อ" testId="deal-contacts-card">
