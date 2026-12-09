@@ -462,7 +462,7 @@ describe('AppShell desktop top bar', () => {
   // staff bar when no work link is left. The lock itself must hide exactly what the phone launcher hides.
   it.each([
     [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'การขนส่ง']],
-    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี']],
+    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี', 'เอกสารขาย']],
     // The planner's one work page, การขนส่ง, survives the lock: `/` sends them there.
     [{ role: 'warehouse', canPlanDeliveries: true }, ['การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'warehouse' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],

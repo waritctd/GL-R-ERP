@@ -236,10 +236,14 @@ const RELEASED_PATHS_BY_ROLE = {
   account: ['/finance'],
 };
 
+// Exact pages only (no sub paths): account reads เอกสารขาย for its การเงิน level (spec 0015 S8), not the editors under it.
+const RELEASED_EXACT_BY_ROLE = { account: ['/quotations'] };
+
 export function isReleasedPath(path, user) {
   const pathname = path.split(/[?#]/)[0];
-  return (RELEASED_PATHS_BY_ROLE[user?.role] ?? [])
-    .some((allowed) => pathname === allowed || pathname.startsWith(`${allowed}/`));
+  return (RELEASED_EXACT_BY_ROLE[user?.role] ?? []).includes(pathname)
+    || (RELEASED_PATHS_BY_ROLE[user?.role] ?? [])
+      .some((allowed) => pathname === allowed || pathname.startsWith(`${allowed}/`));
 }
 
 export function isSelfServiceLocked(user) {

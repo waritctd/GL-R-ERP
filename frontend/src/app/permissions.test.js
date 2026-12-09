@@ -343,10 +343,10 @@ describe('canAccessPath under the release lockdown', () => {
 
   it('releases account only การเงิน', async () => {
     const { canAccessPath: guard } = await locked();
-    for (const path of ['/finance', '/finance/billing-notes', '/leave']) {
+    for (const path of ['/finance', '/finance/billing-notes', '/leave', '/quotations']) {
       expect(guard(path, account), `account -> ${path}`).toBe(true);
     }
-    for (const path of ['/tickets', '/tickets/7', '/tickets/7/deposit', '/fulfilment', '/pricing-requests', '/quotations', '/commissions', '/catalog', '/payroll', '/some-feature-added-later']) {
+    for (const path of ['/tickets', '/tickets/7', '/tickets/7/deposit', '/fulfilment', '/pricing-requests', '/quotations/new', '/quotations/7', '/commissions', '/catalog', '/payroll', '/some-feature-added-later']) {
       expect(guard(path, account), `account -> ${path}`).toBe(false);
     }
   });
@@ -597,6 +597,8 @@ describe('quotation release through the self-service lockdown', () => {
     const { canAccessPath: can } = await locked();
     for (const role of ['import', 'account', 'employee', 'warehouse', 'qc']) {
       for (const path of QUOTATION_PATHS) {
+        // account reads the /quotations list itself for its การเงิน level (S8); the pages under it stay locked.
+        if (role === 'account' && path === '/quotations') continue;
         expect(can(path, user(role)), `${role} ${path}`).toBe(false);
       }
     }

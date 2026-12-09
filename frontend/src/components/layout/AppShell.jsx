@@ -174,7 +174,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
       label: 'เอกสารขาย',
       helper: 'Sales documents',
       icon: 'fileText',
-      group: 'sales',
+      group: user.role === 'account' ? 'finance' : 'sales',
       show: (hasPermission(user.role, 'canViewDealQuotations') || Boolean(user.canCreateQuotation) || reader) && SALES_ENABLED,
       match: ['/quotations'],
     },
