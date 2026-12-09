@@ -715,7 +715,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       queryClient.invalidateQueries({ queryKey: ['dealQuotations'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketActions(ticketId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.pricingRequestsByTicket(ticketId) });
     },
     // A refusal (409) is the way to the request page (review V12), so it reads as information.
@@ -739,7 +739,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       // An INVOICE upload unlocks ฝ่ายบัญชี's close confirmation, so the action list has to be re-read — otherwise
       // the button only appears after the user navigates away and back.
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketActions(ticketId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
       // Use queryKeys.ticketDetail (there is no bare `queryKeys.ticket`): a throw here, after the
       // two invalidations, would abort before `showToast`. react-query does not route an onSuccess
       // throw to onError and handleUploadAttachment's `catch {}` swallows the rejection, so a
@@ -758,7 +758,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) });
       // Deleting the invoice re-locks the close confirmation — same reason as upload.
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketActions(ticketId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
       // Same `queryKeys.ticket` TypeError as the upload handler above — see its comment. Deleting a file silently
       // reported nothing either.
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });

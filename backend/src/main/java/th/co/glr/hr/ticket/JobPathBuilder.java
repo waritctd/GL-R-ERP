@@ -72,16 +72,10 @@ public final class JobPathBuilder {
         set(at, by, done, 16, f.balanceExpressAt(), f.balanceExpressByName(), f.balanceExpressAt() != null);
         set(at, by, done, 17, f.closedAt(), f.closedByName(), f.closedAt() != null);
 
-        // A step is implied done when the stage has passed it, or a step in an earlier phase's successor is done.
+        // The stage proves the steps before its floor done, even when this job never recorded them (older jobs).
         int floor = floorOf(f.salesStage());
-        int latestPhase = 0;
         for (int i = 0; i < n; i++) {
-            if (done[i]) {
-                latestPhase = Math.max(latestPhase, DEFS.get(i).phase());
-            }
-        }
-        for (int i = 0; i < n; i++) {
-            if (!done[i] && (i < floor || DEFS.get(i).phase() < latestPhase)) {
+            if (i < floor) {
                 done[i] = true;
             }
         }
