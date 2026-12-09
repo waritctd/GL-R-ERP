@@ -1749,7 +1749,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     },
     // ขั้น 12 moves on by itself when the IR is issued, so moving on by hand there is the board's ข้ามไปขั้นอื่นด้วยตนเอง
     // (it used to be a box above the card). Same gate as that box: the panel's own advance / guided advance.
-    (canAdvance || (summary.salesStage === 'PROCUREMENT' && next && !next.auto)) && !confirmOrderCta && {
+    (canAdvance || (summary.salesStage === 'PROCUREMENT' && advanceAwaitsReadiness)) && !confirmOrderCta && {
       key: 'advanceStage',
       label: summary.salesStage === 'PROCUREMENT' && next
         ? 'ข้ามไปขั้นอื่นด้วยตนเอง'

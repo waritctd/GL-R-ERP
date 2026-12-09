@@ -360,7 +360,7 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
       if (canAdvance && advanceReady) {
         if (!goodsArrived(summary.fulfillmentStatus)) setProcurementSkipTarget(next);
         else onUpdateStage({ stage: next.code });
-      } else if (readinessBlocked) setGuidedOpen(true);
+      } else if (canAdvance || readinessBlocked) setGuidedOpen(true);
     },
     // The page's ขั้น 1–2 main button: move now when ready, else collect the follow-up + activity first.
     startAdvance: () => {
@@ -477,12 +477,12 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
                 {showGuidedOpener ? (
                   <Button
                     type="button"
-                    variant={summary.salesStage === 'PROCUREMENT' ? 'secondary' : 'primary'}
+                    variant="primary"
                     disabled={actionLoading}
                     onClick={() => setGuidedOpen(true)}
                     data-testid="guided-advance-open"
                   >
-                    {manualMoveLabel(summary.salesStage, next, dealStageLabel(next.code, summary.entryChannel).label)}
+                    {manualMoveLabel(next, dealStageLabel(next.code, summary.entryChannel).label)}
                   </Button>
                 ) : null}
               </div>
