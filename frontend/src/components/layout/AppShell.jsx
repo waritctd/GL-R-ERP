@@ -188,7 +188,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     { id: 'priceImport', path: '/price-import', label: 'นำเข้าราคา', helper: 'Price import', icon: 'upload', group: 'settings', show: hasPermission(user.role, 'canManagePriceImport') && SALES_ENABLED },
     // Import's cross-deal PricingRequest queue — see permissions.js's PATH_GUARDS comment for why this is a
     // narrower audience than a single request's detail page.
-    { id: 'prQueue', path: '/pricing-requests', label: 'คิวขอราคา', helper: 'Pricing request queue', icon: 'clipboard', group: 'sales', show: (hasPermission(user.role, 'canViewPricingRequestQueue') || reader) && SALES_ENABLED },
+    { id: 'prQueue', path: '/pricing-requests', label: 'คิวขอราคา', helper: 'Pricing request queue', icon: 'clipboard', group: 'sales', show: (hasPermission(user.role, 'canViewPricingRequestQueue') || reader || isSalesSupport(user)) && SALES_ENABLED },
     // Import's stream-2 workspace, placed immediately after stream 1 so its two obligations to Sales read as two
     // adjacent items in the order a deal travels (price, then goods). `building`, not `clipboard`: the neighbour
     // already owns that glyph, and the chain ends at the warehouse.

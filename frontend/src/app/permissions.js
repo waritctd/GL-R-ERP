@@ -187,7 +187,8 @@ const PATH_GUARDS = [
   // rep needs to reach their OWN request's `/pricing-requests/:id` (PICKED_UP/MORE_INFO_REQUIRED
   // notifications link there), but the backend's requireViewable ownership check is what
   // enforces per-request access; this guard only decides whether the role belongs on the URL shape.
-  { test: (p) => p === '/pricing-requests', can: (u) => hasPermission(u.role, 'canViewPricingRequestQueue') || isOversightReader(u) },
+  // Sales Support (owner ruling 2026-12-09) may open the queue: the backend list already admits a sales person holding the grant.
+  { test: (p) => p === '/pricing-requests', can: (u) => hasPermission(u.role, 'canViewPricingRequestQueue') || isOversightReader(u) || isSalesSupport(u) },
   { test: (p) => p.startsWith('/pricing-requests/'), can: (u) => hasPermission(u.role, 'canViewPricingRequestQueue') || u.role === 'sales' || isOversightReader(u) },
   // งานนำเข้า — Import's cross-deal fulfilment workspace. Frontend gating only — the four endpoints enforce the
   // real gate and are unchanged. Mirrors ROLE_PERMISSIONS.canActOnFulfilment, itself a mirror of

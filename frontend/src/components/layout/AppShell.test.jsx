@@ -413,7 +413,7 @@ describe('AppShell desktop top bar', () => {
   });
 
   // AC-18: ค่าคอมมิชชัน is hidden from Sales Support (a sales person holding the sales-operations grant) and sits under
-  // เพิ่มเติม for the sales manager; นัดเข้าพบ sits under เพิ่มเติม for both (คิวขอราคา for whoever the server admits).
+  // เพิ่มเติม for the sales manager; นัดเข้าพบ sits under เพิ่มเติม for both (and คิวขอราคา, ruling 2026-12-09).
   it.each([
     [{ role: 'sales', canManageAllSalesDocuments: true }, false],
     [{ role: 'sales' }, true],
@@ -427,8 +427,8 @@ describe('AppShell desktop top bar', () => {
       fireEvent.click(screen.getByRole('button', { name: 'เพิ่มเติม' }));
       const labels = within(topNav()).getAllByRole('link').map((l) => l.textContent);
       expect(labels).toContain('นัดเข้าพบ');
-      // The queue endpoint admits import, ceo and the sales manager only, so Sales Support is not offered it.
-      expect(labels.includes('คิวขอราคา')).toBe(role.role === 'sales_manager');
+      // Owner ruling 2026-12-09: Sales Support and the sales manager both get the queue.
+      expect(labels).toContain('คิวขอราคา');
     }
   });
 
