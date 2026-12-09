@@ -30,15 +30,16 @@ describe('TaxInvoicesPage', () => {
       { roundId: 1, ticketId: 11, roundNo: 1, displayCode: 'GLRD1', buyerName: 'บริษัท ก', requestedDate: null },
       { roundId: 2, ticketId: 12, roundNo: 1, displayCode: 'GLRD2', buyerName: 'บริษัท ข', requestedDate: past },
       // Feedback #120: the warehouse's planned ship date shows as คิวส่ง and puts the round in that day's group.
-      { roundId: 4, ticketId: 14, roundNo: 1, displayCode: 'GLRD4', buyerName: 'บริษัท ง', requestedDate: null, plannedShipDate: addDaysIso(bangkokTodayIso(), 5) },
+      { roundId: 4, ticketId: 14, roundNo: 1, displayCode: 'GLRD4', buyerName: 'บริษัท ง', plannedShipDate: addDaysIso(bangkokTodayIso(), 5), requestedDate: past },
     ] });
     renderPage({ role: 'sales', canIssueTaxInvoice: true });
     await screen.findByTestId('invoice-queue');
     const groups = screen.getAllByRole('columnheader', { name: /รายการ$/ }).map((h) => h.textContent);
-    expect(groups[0]).toMatch(/^เลยวันที่ต้องการให้ส่ง/);
+    expect(groups[0]).toMatch(/^เลยวันส่ง/);
     expect(groups[1]).toMatch(/^วันถัดไป/);
     expect(groups[2]).toMatch(/^ไม่ระบุวันส่ง/);
     expect(screen.getByTestId('queue-ship-date').textContent).toMatch(/^คิวส่ง /);
+    expect(screen.getByTestId('queue-wanted-date').textContent).toMatch(/^ลูกค้าต้องการ /); // the asked-for date stays beside the planned one
     expect(screen.getAllByRole('link', { name: /^ออกใบกำกับ/ })[0].getAttribute('href')).toBe('/tickets/12?view=issue');
   });
 

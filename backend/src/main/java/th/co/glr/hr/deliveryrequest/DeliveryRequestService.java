@@ -688,6 +688,26 @@ public class DeliveryRequestService {
         return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE);
     }
 
+    /** The warehouse changes (or clears) the planned ship date while the round waits for its invoice: only a FORWARDED round. */
+    @Transactional
+    public RoundDto setPlannedShipDate(long rid, java.time.LocalDate plannedShipDate, UserPrincipal actor) {
+        if (!WarehouseStaff.is(actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        tickets.lockTicketForUpdate(round.ticketId());
+        round = rounds.findById(rid).orElseThrow();
+        if (!DeliveryRequestDtos.FORWARDED.equals(round.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "แก้วันที่จะส่งได้เฉพาะรอบที่รอออกใบกำกับ");
+        }
+        if (plannedShipDate != null && plannedShipDate.isBefore(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่จะส่งต้องไม่เป็นวันย้อนหลัง");
+        }
+        rounds.setPlannedShipDate(rid, plannedShipDate);
+        TicketSummaryDto s = summary(round.ticketId());
+        return toDto(rounds.findById(rid).orElseThrow(), s, false, true, holdsGrant(actor), VoidCtx.NONE);
+    }
+
     private static final Map<String, String> RETURN_REASONS = Map.of(
         "ADDRESS_TAX_ID", "ที่อยู่ออกใบกำกับ / เลขผู้เสียภาษี",
         "PAYMENT_PROOF", "หลักฐานการชำระเงิน",

@@ -120,6 +120,12 @@ public class DeliveryRequestController {
         return new RoundResponse(service.recordDelivery(rid, request, sessions.requireUser(session)));
     }
 
+    @PatchMapping("/delivery-requests/{rid}/planned-ship-date")
+    RoundResponse setPlannedShipDate(@PathVariable long rid, @RequestBody DeliveryRequestDtos.PlannedShipDateRequest request,
+                                     HttpSession session) {
+        return new RoundResponse(service.setPlannedShipDate(rid, request.plannedShipDate(), sessions.requireUser(session)));
+    }
+
     @PatchMapping("/delivery-requests/{rid}/pickup")
     RoundResponse setPickup(@PathVariable long rid, @RequestBody DeliveryRequestDtos.PickupRequest request, HttpSession session) {
         return new RoundResponse(service.setPickup(rid, Boolean.TRUE.equals(request.customerPickup()), sessions.requireUser(session)));

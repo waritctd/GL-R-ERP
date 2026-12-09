@@ -161,9 +161,12 @@ export function WarehouseHome({ readOnly = false, embedded = false, userId = nul
         {toInvoice.map((r) => (
           <li key={r.roundId}>
             {readOnly ? (
-              <div className="flex items-center gap-3 px-4 py-2"><RoundText round={r} handover extra={[r.forwardedAt ? `ส่งต่อแล้ว ${formatThaiDate(r.forwardedAt)}` : null, r.plannedShipDate ? `คิวส่ง ${formatThaiDate(r.plannedShipDate)}` : null].filter(Boolean).join(' · ') || null} /></div>
+              <div className="flex items-center gap-3 px-4 py-2">
+                <RoundText round={r} handover extra={[r.forwardedAt ? `ส่งต่อแล้ว ${formatThaiDate(r.forwardedAt)}` : null, r.plannedShipDate ? `คิวส่ง ${formatThaiDate(r.plannedShipDate)}` : null].filter(Boolean).join(' · ') || null} />
+                {phone ? <PhonePill tone="info">รอผู้ออกใบกำกับ</PhonePill> : null}
+              </div>
             ) : (
-              // Feedback #120: open read-only to see the items early; the round view allows no action while the invoice is pending.
+              // Feedback #120: open to see the items early. While the invoice is pending the round view reads and attaches files; it has no status action.
               <button type="button" className="flex min-h-14 w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-text" data-testid={`to-invoice-open-${r.roundId}`} onClick={() => openOrder(r)}>
                 <RoundText round={r} handover extra={[r.forwardedAt ? `ส่งต่อแล้ว ${formatThaiDate(r.forwardedAt)}` : null, r.plannedShipDate ? `คิวส่ง ${formatThaiDate(r.plannedShipDate)}` : null].filter(Boolean).join(' · ') || null} />
                 {phone ? <PhonePill tone="info">รอผู้ออกใบกำกับ</PhonePill> : null}

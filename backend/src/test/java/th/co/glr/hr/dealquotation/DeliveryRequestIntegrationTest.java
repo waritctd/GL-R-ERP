@@ -250,6 +250,13 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("UPDATE sales.delivery_request SET requested_date = :d WHERE delivery_request_id = :id", Map.of("d", today.plusDays(4), "id", secondRid));
         assertThat(rounds.invoiceQueue(actor(issuer, "employee")).stream().map(q -> q.roundId()).toList())
             .as("requested-only on the 4th day comes before planned on the 6th").containsExactly(secondRid, draft.id());
+        // The date can be changed or cleared while FORWARDED, by warehouse staff only, never into the past.
+        refusal(() -> rounds.setPlannedShipDate(draft.id(), today.plusDays(1), salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.setPlannedShipDate(draft.id(), today.minusDays(1), warehouse), HttpStatus.BAD_REQUEST);
+        assertThat(rounds.setPlannedShipDate(draft.id(), today.plusDays(1), warehouse).plannedShipDate()).isEqualTo(today.plusDays(1));
+        assertThat(rounds.setPlannedShipDate(draft.id(), null, warehouse).plannedShipDate()).isNull();
+        jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED' WHERE delivery_request_id = :id", Map.of("id", draft.id()));
+        refusal(() -> rounds.setPlannedShipDate(draft.id(), today.plusDays(1), warehouse), HttpStatus.CONFLICT);
     }
 
     @Test

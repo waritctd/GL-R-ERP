@@ -19020,6 +19020,16 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
+    // DeliveryRequestService#setPlannedShipDate: warehouse staff, only a FORWARDED round, never a past day; null clears.
+    async setPlannedShipDate(rid, plannedShipDate) {
+      const user = requireSession();
+      if (user.role !== 'warehouse') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const round = mockRoundOf(rid);
+      if (round.status !== 'FORWARDED') fail('แก้วันที่จะส่งได้เฉพาะรอบที่รอออกใบกำกับ', 409);
+      if (plannedShipDate && plannedShipDate < bangkokTodayIso()) fail('วันที่จะส่งต้องไม่เป็นวันย้อนหลัง', 400);
+      round.plannedShipDate = plannedShipDate || null;
+      return delay({ round: mockRoundDto(round, findTicketRaw(round.ticketId), user) });
+    },
     // DeliveryRequestService#setPickup: the warehouse manager only.
     async setPickup(rid, customerPickup) {
       const user = mockPlanner();

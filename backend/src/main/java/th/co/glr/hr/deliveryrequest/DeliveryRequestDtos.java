@@ -127,6 +127,9 @@ public final class DeliveryRequestDtos {
     /** {@code plannedShipDate}: optional, today (Asia/Bangkok) or later. */
     public record ForwardRequest(java.time.LocalDate plannedShipDate) {}
 
+    /** {@code plannedShipDate}: today (Asia/Bangkok) or later; null clears it. */
+    public record PlannedShipDateRequest(java.time.LocalDate plannedShipDate) {}
+
     /** Whom to call when the goods arrive (feedback #119). {@code contactId}: the customers.contact row it was picked from,
      * null when sales typed the person in. Stored on the round as a snapshot. */
     public record DeliveryContact(String name, String role, String phone, Long contactId) {}

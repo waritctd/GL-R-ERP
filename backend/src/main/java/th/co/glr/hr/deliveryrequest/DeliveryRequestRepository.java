@@ -210,6 +210,13 @@ public class DeliveryRequestRepository {
             new MapSqlParameterSource().addValue("id", id).addValue("d", date));
     }
 
+    /** Changes (or clears, with null) the planned ship date of a round still waiting for its invoice; false when it no longer is.
+     * A voided invoice puts the round back to FORWARDED with its planned date kept: the round is still planned. */
+    public boolean setPlannedShipDate(long id, java.time.LocalDate date) {
+        return jdbc.update("UPDATE sales.delivery_request SET planned_ship_date = :d WHERE delivery_request_id = :id AND status = 'FORWARDED'",
+            new MapSqlParameterSource().addValue("id", id).addValue("d", date)) == 1;
+    }
+
     public void setCustomerPickup(long id, boolean pickup) {
         jdbc.update("UPDATE sales.delivery_request SET customer_pickup = :p WHERE delivery_request_id = :id",
             new MapSqlParameterSource().addValue("id", id).addValue("p", pickup));
