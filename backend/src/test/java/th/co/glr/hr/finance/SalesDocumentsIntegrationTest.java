@@ -35,6 +35,8 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
             new MapSqlParameterSource("id", salesRep.id()));
         assertThat(docs.taxInvoices(null, null, null, salesRep).rows()).isNotNull();
+        // ...and opens a job's Express documents from the received tab (the finance read, read only)
+        assertThat(service.get(createTicket("PROCUREMENT"), salesRep)).isNotNull();
         jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
             new MapSqlParameterSource("id", importUser.id()));
         assertThatThrownBy(() -> docs.received(null, null, null, importUser))
