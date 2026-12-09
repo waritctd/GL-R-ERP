@@ -138,7 +138,7 @@ function RequestBlock({ data, phone }) {
   const asked = [round.requestedByName, phone ? shortDate(round.sentAt) : round.sentAt ? formatThaiDate(round.sentAt) : null].filter(Boolean).join(' · ');
   if (phone) {
     return (
-      <PhoneSection title="สิ่งที่ฝ่ายขายขอ" meta="ไม่แสดงราคา">
+      <PhoneSection title="สิ่งที่ฝ่ายขายขอ" meta={price ? undefined : 'ไม่แสดงราคา'}>
         <PhoneCard className="grid gap-1.5 px-3.5 py-2">
           {round.customerName ? <PhoneKv label="ชื่อบนใบกำกับ">{round.customerName}</PhoneKv> : null}
           <PhoneKv label="ผู้ขอ">{asked || '—'}</PhoneKv>
@@ -168,7 +168,7 @@ function RequestBlock({ data, phone }) {
     <div className={cn('grid min-w-0 content-start gap-0.5', wide && 'col-span-2')}><span className="text-xs text-text-muted">{label}</span><b className="text-md [overflow-wrap:anywhere]">{value}</b></div>
   ) : null);
   return (
-    <DeskPanel title="สิ่งที่ฝ่ายขายขอ" meta="ไม่แสดงราคาสำหรับคลัง">
+    <DeskPanel title="สิ่งที่ฝ่ายขายขอ" meta={price ? undefined : 'ไม่แสดงราคาสำหรับคลัง'}>
       <div className="grid gap-4 px-5 pb-[18px]">
         <div className="grid grid-cols-3 gap-x-6 gap-y-3.5">
           {kv('ชื่อบนใบกำกับ', round.customerName)}
