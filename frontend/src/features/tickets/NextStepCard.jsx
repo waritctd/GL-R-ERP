@@ -56,14 +56,20 @@ export function stepFromPath(path, stageStep = null) {
 }
 
 export function NextStepCard({
-  title, hint, facts = [], nextLine = null, bannerText: stageBanner = null, primaryAction = null, step: stageStep = null,
-  actor: stageActor = null, onViewSteps, isPhone = false, path = null,
+  title: stageTitle, hint, facts = [], nextLine: stageNextLine = null, bannerText: stageBanner = null, primaryAction = null,
+  step: stageStep = null, actor: stageActor = null, onViewSteps, isPhone = false, path = null, stageText = false,
 }) {
   const [open, setOpen] = useState(false);
   const cur = path?.steps?.find((x) => x.state === 'CURRENT') ?? null;
   const step = stepFromPath(path, stageStep);
-  const actor = (cur && laneWho(cur.lane)) || stageActor;
-  const bannerText = stageBanner ?? cur?.blockedBy ?? null;
+  // The card reads from the path (title, who, blocker, what follows) unless the job is paused, lost or cancelled:
+  // then it keeps the stage's own words, which name the resume / reopen button.
+  const fromPath = Boolean(cur) && !stageText;
+  const following = fromPath ? path.steps.find((x) => x.no > cur.no && x.state === 'WAITING') : null;
+  const title = fromPath ? cur.label : stageTitle;
+  const actor = fromPath ? laneWho(cur.lane) : stageActor;
+  const bannerText = fromPath ? cur.blockedBy : stageBanner;
+  const nextLine = fromPath ? null : stageNextLine;
   const onToggle = path ? () => setOpen((v) => !v) : onViewSteps;
   const toggleLabel = path && open ? 'ซ่อนทุกขั้น' : 'ดูทุกขั้น';
   if (!title && !bannerText && !primaryAction) return null;
@@ -95,7 +101,8 @@ export function NextStepCard({
         <div className="grid min-w-0 flex-1 grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-x-6 gap-y-2 mobile:grid-cols-1">
           {actor ? <Fact label="ผู้ทำต่อ">{actor}</Fact> : null}
           {bannerText ? <Fact label="ติดขัด" danger>{bannerText}</Fact> : null}
-          {nextLine ? <div className="col-span-full min-w-0">{nextLine}</div> : hint ? <Fact label="ถัดไป">{hint}</Fact> : null}
+          {fromPath ? (following && !isPhone ? <Fact label="ถัดไป">{following.label}</Fact> : null)
+            : nextLine ? <div className="col-span-full min-w-0">{nextLine}</div> : hint ? <Fact label="ถัดไป">{hint}</Fact> : null}
         </div>
         {!isPhone && (primaryAction || onToggle) ? (
           <div className="flex flex-none flex-wrap items-center gap-3">
