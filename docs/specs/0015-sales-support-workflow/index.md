@@ -19,11 +19,12 @@ Rulings already made by the owner. Do not reopen them.
 - R2. Checking a round, issuing its tax invoice and shipping it are not a fixed sequence. The warehouse may prepare and ship while the invoice is still being issued.
 - R3. The invoice queue is ordered by the planned ship date, nearest first.
 - R4. A rep sees only their own jobs, as today.
-- R5. Only the CEO and the system admin may give or remove a person's rights. Every change is logged with who and when.
+- R5. Only the system admins (`hr.employee.is_admin`) may give or remove a person's rights. The CEO role alone does not open the screen (owner ruling 9 Dec 2026). Every change is logged with who and when.
 - R6. A change of delivery status sends the rep a bell notice. A cancelled round or a corrected document also sends an email.
 - R7. The Express tax invoice number for money paid in advance (AI) is recorded on the deposit notice, and on the remaining balance notice when one is issued for it. Sales Support and accounting may enter or fix it at any time. Every change is kept.
 - R8. The Express documents list is for accounting, the CEO and Sales Support. Ordinary reps do not see it.
 - R9. "Done in Express" is a tick only. No receipt number is typed.
+- R10. The owner approved ten screen simplifications on 2026-12-09 (see `## Screen simplification`). New features land inside the simpler layout. No slice adds a top menu item.
 
 Acceptance criteria
 
@@ -36,10 +37,14 @@ Acceptance criteria
 - AC-7. A shipping report lists rounds with invoice number, customer or project, date requested, status, ship date, remark for the drivers and the count of corrections. It can be filtered by status and date, and it is sorted by ship date.
 - AC-8. Opening an invoice number shows what sales asked for, every correction in date order, and all files of the round.
 - AC-9. Rights are read from one table through one policy class. During the change both the table and the old flags are honoured. After one release on the table alone, the flag columns are dropped.
-- AC-10. The CEO and the system admin can give and remove a capability set on a person from a screen. The screen shows the history.
+- AC-10. A system admin can give and remove a capability set on a person from a screen. The screen shows the history.
 - AC-11. The job page shows a path card with the steps of the job, the current step, who acts next and what blocks it. Import sees only the import steps. Warehouse sees only the shipping steps and no prices.
 - AC-12. The sales documents page has three more tabs: slips waiting (read only for Sales Support), tax invoices (read only list of AI and IV numbers), and money received with a documents button per row.
 - AC-13. A deposit notice or remaining balance notice can hold an AI number, date and file. A notice with an AI and no confirmed money shows "ออก AI แล้ว รอรับเงิน".
+- AC-15. The job page shows one status card in place of the four stage widgets, on the overview tab only. Rare actions sit in a more menu. On a phone there is one fixed main action.
+- AC-16. The warehouse has one page for its work, การขนส่ง. The งานคลัง menu item is gone and its address redirects.
+- AC-17. Every screen uses the same five slip words (see U5).
+- AC-18. The Sales Support top menu has at most six items. คิวขอราคา and นัดเข้าพบ sit under เพิ่มเติม. ค่าคอมมิชชัน is under เพิ่มเติม for the sales manager only; a Sales Support holder with role `sales` does not see the menu item and cannot open `/commissions`.
 - AC-14. A received payment can be ticked "ทำใน Express แล้ว" by Sales Support or accounting, and unticked. Who and when is kept.
 
 ## Decision
@@ -53,10 +58,13 @@ Build in this order. Each slice is one branch from `origin/develop`.
 | S3 | Shipping report | no | yes | minor |
 | S4 | Invoice detail page | no | yes | minor |
 | S5 | Grants table, backfill, one policy class, read from both | yes | yes | patch, nothing visible |
-| S6 | Rights screen for CEO and system admin | no | yes | minor |
+| S6 | Rights screen for system admins | no | yes | minor |
 | S7 | Job path card | no | yes | minor |
 | S8 | Sales documents tabs | no | yes | minor |
 | S9 | AI number on notices, Express tick | yes | yes | minor |
+| U1 | Job page cleanup: one status card, more menu, boxes on overview only, one phone action | no | no | minor, before S7 |
+| U2 | Warehouse: merge งานคลัง into การขนส่ง | no | no | minor, before S2 |
+| U3 | Slip wording, เอกสารขาย control rows, Sales Support menu | no | no | patch |
 | S10 | Drop the old flag columns | yes | yes | patch, one release after S6 is live |
 
 Implementation skills: develop, check, test.
@@ -107,7 +115,7 @@ Screen
 
 - `GET /api/delivery-requests/{rid}/detail`: the round with its lines, the invoice customer block, delivery place and contacts, payment state, the event list from S2 oldest first, and the round's files.
 - Same readers as S3, and the same row rule for reps.
-- Screen: route `/shipping/rounds/:rid`. Three blocks: what sales asked for, history, files. Read only. Line prices are hidden for warehouse roles.
+- Screen: its own route `/shipping/rounds/:rid`. The existing `/fulfilment/rounds/:id` is import's inbound round and stays as it is (owner ruling 9 Dec 2026). Three blocks: what sales asked for, history, files. Read only. Line prices are hidden for warehouse roles.
 
 ### S5. Grants table and one policy class
 
@@ -127,9 +135,9 @@ Code
 ### S6. Rights screen
 
 - `GET /api/admin/grants` (people with any active grant, plus search by name), `GET /api/admin/grants/{employeeId}` (active grants and full history), `POST /api/admin/grants/{employeeId}` with `{ capabilities[] | set, note? }`, `DELETE /api/admin/grants/{employeeId}/{capability}`.
-- Who: role `ceo`, or `EmployeeAuthRepository.isAdmin`. Nobody may change their own grants.
+- Who: `is_admin` only, checked in the service. Role `ceo` without `is_admin` gets 403. Nobody may change their own grants.
 - A grant writes a row. A removal sets `revoked_by` and `revoked_at` and also sets the old flag column false while S10 has not shipped.
-- Screen: a page under the CEO settings area. A person's row shows the sets and single rights as switches, and a history list below.
+- Screen: a page under settings, shown only to system admins. A person's row shows the sets and single rights as switches, and a history list below.
 
 ### S7. Job path card
 
@@ -166,26 +174,69 @@ Rules
 
 - After S6 has been live for one release with no hand edits to the columns: `EmployeeGrants` reads the table only, then a migration drops the six columns.
 
+## Screen simplification
+
+Approved by the owner on 2026-12-09, all ten. The audit with before screenshots is kept outside the repository. The revised boards are on the portal prototype canvas, desktop and phone, each beside the old screen. A build must match its board at the drawn width.
+
+| No | Change | Built in |
+|---|---|---|
+| 1 | The warehouse's งานคลัง and การขนส่ง show the same outbound lists. Keep one page, การขนส่ง, which opens on ขาออก for the warehouse. `/warehouse` redirects to it. | U2 |
+| 2 | The job page has four stage widgets (dot stepper, next step card, skip box, adjust box). Replace them with one status card: current step, who acts next, what blocks it, one main button. | U1, then S7 fills it with the full path |
+| 3 | Rare job actions (hold, dormant, lost, reopen, cancel, move owner, stage correction, undo outcome) move into a more menu in the header. The overview keeps the one main action and at most two secondary ones. | U1 |
+| 4 | The stage card and the correction box show on the ภาพรวม tab only, not above every tab. | U1 |
+| 5 | One vocabulary for slips. See U5 below. | U3 |
+| 6 | The Sales Support top menu drops from eleven items to six: งานวันนี้, งานทั้งหมด, เอกสารขาย, การขนส่ง, ใบกำกับภาษี, เพิ่มเติม. Slip and finance items move inside เอกสารขาย. | U3, then S8 |
+| 7 | เอกสารขาย: hide chips whose count is zero and remove the note repeated on every row. At most two rows of controls above the first document. | U3 |
+| 8 | The three lists of S8 sit under one second level, การเงิน, inside เอกสารขาย. They are not three more top tabs. The tax invoices list links to `/tax-invoices` for the holders who may issue. | S8 |
+| 9 | On a phone the job page keeps one fixed main action at the bottom. The copy of it inside the page is removed. | U1 |
+| 10 | The delivery status of S2 is one chip on the round and one sheet to change it. S4 is the delivery round's own page at `/shipping/rounds/:rid`. Import's inbound round page is not changed. | S2, S4 |
+
+U5. Slip words, used everywhere:
+
+| Thing | Word |
+|---|---|
+| The file a customer sends | สลิป |
+| A rep or Sales Support adding it | แนบสลิป |
+| The list that waits for accounting | สลิปรอยืนยัน |
+| Accounting accepting it | ยืนยันรับเงิน |
+| Accounting sending it back | ส่งสลิปกลับ |
+
+Changes to earlier slices because of this table:
+
+- S4: the route is `/shipping/rounds/:rid`, a page of its own with the request block, the history block and the files block. Prices stay hidden for warehouse roles.
+- S3: the report is a tab inside การขนส่ง, beside ขาเข้า and ขาออก.
+- S7: the path card is the status card of U1 opened up. It does not add a second card.
+- S8: one การเงิน level with three lists inside.
+- An earlier ruling (2026-11-26) kept งานคลัง as the warehouse home. Change 1 replaces it.
+
+To check against the Java service before building, because the audit ran on the mock:
+
+- Whether accounting can open the slip list. The mock route table refuses `/payment-slips` to accounting. If the backend also refuses, S8 must give accounting its queue, since slip confirmation stays with accounting.
+- การขนส่ง opens `/my-orders` for reps and Sales Support and `/fulfilment` for import. Keep both addresses working. Make the menu label and the page title the same.
+
 ## Build plan
 
 Tracer bullet. Each slice: migration, repository and service, controller, `hrApi.js` and `mockApi.js`, the API digests, the screen, then one revised or new targeted test.
 
 Run one slice at a time. Suggested command for each, in a fresh session on a worktree cut from `origin/develop`:
 
-1. S1 is already being built. Finish, review, push.
+1. S1 is on develop (3ea9ca6af).
+1a. `/develop docs/specs/0015-sales-support-workflow/index.md slice U2` (AC-16)
 2. `/develop docs/specs/0015-sales-support-workflow/index.md slice S2` (AC-4, AC-5, AC-6)
 3. `/develop docs/specs/0015-sales-support-workflow/index.md slice S3` (AC-7)
 4. `/develop docs/specs/0015-sales-support-workflow/index.md slice S4` (AC-8)
 5. `/develop docs/specs/0015-sales-support-workflow/index.md slice S5` (AC-9)
 6. `/develop docs/specs/0015-sales-support-workflow/index.md slice S6` (AC-10)
+6a. `/develop docs/specs/0015-sales-support-workflow/index.md slice U1` (AC-15)
 7. `/develop docs/specs/0015-sales-support-workflow/index.md slice S7` (AC-11)
+7a. `/develop docs/specs/0015-sales-support-workflow/index.md slice U3` (AC-17, AC-18)
 8. `/develop docs/specs/0015-sales-support-workflow/index.md slice S8` (AC-12)
 9. `/develop docs/specs/0015-sales-support-workflow/index.md slice S9` (AC-13, AC-14)
 10. `/develop docs/specs/0015-sales-support-workflow/index.md slice S10` (AC-9), one release after S6 is live
 
 After each slice: `/check verify`, a code review at medium effort, then hand the SHA to the deployer with patch or minor and the migration note.
 
-Slices S2 to S4 depend on S1. S6 and S10 depend on S5. S8 reads better after S5 but does not need it. S9 does not depend on S8.
+Slices S2 to S4 depend on S1 and read better after U2. S7 depends on U1. S8 depends on U3. S6 and S10 depend on S5. S8 reads better after S5 but does not need it. S9 does not depend on S8.
 
 ## Consequences
 

@@ -1,6 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { Icon } from '../../components/common/Icon.jsx';
-import { cn } from '../../utils/cn.js';
 import { formatThaiDate } from '../../utils/format.js';
 const num = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
@@ -38,28 +37,8 @@ function setNameMode(mode) {
 const subscribe = (l) => { listeners.add(l); return () => listeners.delete(l); };
 export const useNameMode = () => useSyncExternalStore(subscribe, () => nameMode, () => 'invoice');
 
-const SWITCH = [['invoice', 'ชื่อออกใบกำกับ'], ['project', 'ชื่อโครงการ']];
-/** `segmented` (desktop IR5): one bordered control in the page header; else chips under it (the phone). */
-export function NameModeSwitch({ segmented = false }) {
-  const mode = useNameMode();
-  const buttons = SWITCH.map(([value, label]) => (
-    <button key={value} type="button" role="radio" aria-checked={mode === value} onClick={() => setNameMode(value)}
-      className={segmented
-        ? cn('min-h-9 cursor-pointer border-0 px-3 font-[inherit] text-[0.8125rem] font-bold', mode === value ? 'bg-primary-bg text-primary' : 'bg-surface text-text-secondary')
-        : cn('min-h-9 cursor-pointer rounded-full border-[1.5px] px-3 font-[inherit] text-sm font-bold',
-          mode === value ? 'border-primary bg-primary-bg text-primary' : 'border-border-input bg-surface text-text-secondary')}>
-      {label}
-    </button>
-  ));
-  return (
-    <div className={cn('flex items-center gap-2', segmented ? '' : 'px-1')} role="radiogroup" aria-label="แสดงชื่อในรายการ" data-testid="name-mode-switch">
-      <span className="text-[0.8125rem] text-text-muted">แสดงชื่อ</span>
-      {segmented ? (
-        <span className="inline-flex overflow-hidden rounded-md border-[1.5px] border-border-input" data-testid="name-mode-segments">{buttons}</span>
-      ) : buttons}
-    </div>
-  );
-}
+export const NAME_MODES = [['invoice', 'ชื่อออกใบกำกับ'], ['project', 'ชื่อโครงการ']];
+export { setNameMode };
 
 const firstName = (round) => round.deliveryContacts?.[0]?.name ?? null;
 /** The list's pin line: a pickup, else the address and the first contact, else a pointer to the note. */
@@ -70,7 +49,7 @@ export function whereText(round) {
 }
 
 /** A round's two name lines under the แสดงชื่อ choice: the lead, and the name that did not lead (the project, that there
- * is none, or the invoice name). When neither name is known the lead is the code and the second says there is no project. */
+ * is none, or the invoice name). Used by the desktop trip table (IR8). */
 export function roundNames(round, mode) {
   const byProject = mode === 'project' && round.projectName;
   const lead = byProject ? round.projectName : round.customerName || round.projectName || round.displayCode;
@@ -80,12 +59,36 @@ export function roundNames(round, mode) {
 }
 
 /** `handover`: say a delivered round goes to the customer (the check list); a pickup says so on the pin line below. */
-export function RoundText({ round, extra = null, handover = false }) {
-  const { lead, second } = roundNames(round, useNameMode());
+/** `compact`: the dense list row, a name with an optional `chip`, then one muted line ending in the ship date (planned, else requested). */
+export function RoundText({ round, extra = null, handover = false, compact = false, chip = null }) {
+  const mode = useNameMode();
+  const project = round.projectName ? `โครงการ ${round.projectName}` : 'ไม่มีชื่อโครงการ';
+  const byProject = mode === 'project' && round.projectName;
+  const lead = byProject ? round.projectName : round.customerName || round.projectName || round.displayCode;
+  // The second line is the name that did not lead: the project (or that there is none), or the invoice name.
+  const second = byProject ? round.customerName : round.customerName ? project : null;
+  if (compact) {
+    const short = (d) => formatThaiDate(d).replace(/ \d{4}$/, '');
+    const date = round.plannedShipDate ? `คิวส่ง ${short(round.plannedShipDate)}`
+      : round.requestedDate ? `${round.customerPickup ? 'ลูกค้าจะมารับ' : 'ต้องการให้ส่ง'} ${short(round.requestedDate)}` : 'คิวส่งยังไม่ระบุ';
+    // Two grid items (the row places them): the name line, then one muted meta line.
+    return (
+      <>
+        <span className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <b className="min-w-0 text-md font-semibold [overflow-wrap:anywhere] mobile:text-phone-md mobile:font-bold" data-testid="round-headline">{lead}</b>
+          {chip}
+        </span>
+        <span className="col-start-1 min-w-0 text-xs text-text-muted mobile:text-sm [overflow-wrap:anywhere]">
+          {[round.invoiceNumber, `รอบที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, extra, date].filter(Boolean).join(' · ')}
+        </span>
+      </>
+    );
+  }
   return (
     <span className="min-w-0 flex-1">
       <b className="block text-base [overflow-wrap:anywhere]" data-testid="round-headline">{lead}</b>
       {second ? <span className="block text-[0.8125rem] text-text-secondary [overflow-wrap:anywhere]">{second}</span> : null}
+      {!second && !round.customerName && !round.projectName ? <span className="block text-[0.8125rem] text-text-secondary">ไม่มีชื่อโครงการ</span> : null}
       <small className="block text-sm text-text-muted">
         {[round.invoiceNumber, round.displayCode, `รอบส่งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, handover && !round.customerPickup ? 'ส่งให้ลูกค้า' : null].filter(Boolean).join(' · ')}
       </small>

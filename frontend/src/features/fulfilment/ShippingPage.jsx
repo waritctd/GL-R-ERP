@@ -1,3 +1,4 @@
+import { useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
@@ -5,13 +6,16 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { canReadOutbound, hasPermission } from '../../app/permissions.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
-import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
+import { Tabs } from '../../components/common/Tabs.jsx';
+import { PhoneSegmented } from '../../components/common/phone.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
-import { cn } from '../../utils/cn.js';
+import { formatThaiDate } from '../../utils/format.js';
 import { MyOrdersPage } from '../myOrders/MyOrdersPage.jsx';
 import { WarehouseHome } from '../warehouse/WarehouseHome.jsx';
+import { dowLong, NAME_MODES, setNameMode, useNameMode } from '../warehouse/tripText.jsx';
 import { ImportFulfilmentPage } from './ImportFulfilmentPage.jsx';
 import { ShippingSwitch } from './ShippingSwitch.jsx';
 
@@ -29,6 +33,9 @@ const READ_ONLY_NOTE = {
  */
 export function ShippingPage({ user, showToast, sales = false }) {
   const queryClient = useQueryClient();
+  const newTripRef = useRef(null);
+  const registerNewTrip = useCallback((fn) => { newTripRef.current = fn; }, []);
+  const nameMode = useNameMode();
   const phone = useIsMobile();
   const [params, setParams] = useSearchParams();
   const planner = Boolean(user.canPlanDeliveries);
@@ -45,49 +52,61 @@ export function ShippingPage({ user, showToast, sales = false }) {
   if (!twoLegs) return sales ? <MyOrdersPage user={user} showToast={showToast} /> : <ImportFulfilmentPage user={user} showToast={showToast} />;
 
   const readOnly = { in: !sales && !hasPermission(user.role, 'canActOnFulfilment'), out: !planner };
-  const inCount = sales
-    ? (incoming.isError ? '—' : incoming.data ? `${incoming.data.rows.length} รายการ` : '…')
-    : (rounds.isError ? '—' : rounds.data ? `${rounds.data.rounds.length} รอบ · รอจัดรอบ ${rounds.data.waiting.length}` : '…');
-  const meta = {
-    in: { title: 'ขาเข้า', sub: 'โรงงาน → โกดัง · ฝ่ายนำเข้า', count: inCount },
-    out: { title: 'ขาออก', sub: 'โกดัง → ลูกค้า · ฝ่ายคลังสินค้า', count: home.isError ? '—' : home.data ? `รอตรวจ ${home.data.toCheck.length} · รอจัดรอบส่ง ${home.data.waiting.length}` : '…' },
-  };
+  const inCount = sales ? incoming.data?.rows.length : rounds.data?.rounds.length;
+  const hd = home.data;
+  const outCount = hd ? hd.toCheck.length + hd.waiting.length + hd.pickups.length : undefined;
+  const tabs = [
+    { id: 'in', label: 'ขาเข้า', badge: inCount ?? (incoming.isError || rounds.isError ? '—' : '…') },
+    { id: 'out', label: 'ขาออก', badge: outCount ?? (home.isError ? '—' : '…') },
+  ];
 
-  const refresh = (
-    <Button type="button" variant="icon" className={phone ? 'border-0 bg-transparent' : undefined} title="รีเฟรช" aria-label="รีเฟรช"
-      onClick={() => Promise.all([queryClient.invalidateQueries({ queryKey: inKey }), queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() })])}>
-      <Icon name="refresh" />
-    </Button>
+  const refreshAll = () => Promise.all([queryClient.invalidateQueries({ queryKey: inKey }), queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() })]);
+  const canPlan = planner && leg === 'out' && Boolean(hd) && !home.isError; // the new-trip form lives in the loaded list
+  const more = (
+    <OverflowMenu
+      items={[
+        { key: 'refresh', label: 'รีเฟรช', icon: 'refresh', onSelect: refreshAll },
+        ...(leg === 'out' ? NAME_MODES.map(([value, label]) => ({ key: value, label: `แสดงชื่อ: ${label}${nameMode === value ? ' ✓' : ''}`, onSelect: () => setNameMode(value) })) : []),
+      ]}
+    />
   );
+  const setLeg = (id) => setParams({ leg: id }, { replace: true });
 
   return (
     <PageStack>
       <ShippingSwitch user={user} current={sales ? 'orders' : 'rounds'} />
-      {phone ? <PhoneHeader title="การขนส่ง" back={{ to: '/menu', label: 'เมนู' }} action={refresh} /> : (
-        <PageHeader title="การขนส่ง" subtitle="ของเข้าโกดังและของออกถึงลูกค้า อยู่ในหน้าเดียว" actions={refresh} />
+      {phone ? (
+        <>
+          <PhoneHeader title="การขนส่ง" back={planner && !sales ? undefined : { to: '/menu', label: 'เมนู' }} action={(
+            <div className="flex items-center">
+              {canPlan ? <Button type="button" variant="icon" className="border-0 bg-transparent" aria-label="สร้างรอบส่งใหม่" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={22} /></Button> : null}
+              {more}
+            </div>
+          )} />
+          <PhoneSegmented label="ขาของการขนส่ง" idPrefix="shipping" value={leg} onChange={setLeg}
+            items={tabs.map((t) => ({ id: t.id, label: t.id === 'out' ? `${t.label} ${t.badge}` : t.label }))} />
+        </>
+      ) : (
+        <section className="rounded-md border border-border bg-surface">
+          <div className="flex items-center justify-between gap-3 px-4 pt-3 pb-2">
+            <div className="min-w-0">
+              <h1 className="m-0 text-xl-minus font-bold leading-tight">การขนส่ง</h1>
+              <p className="m-0 mt-0.5 text-sm text-text-muted">{hd ? `ของเข้าโกดังและของออกถึงลูกค้า · ${dowLong(hd.today)} ${formatThaiDate(hd.today)}` : 'ของเข้าโกดังและของออกถึงลูกค้า'}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              {canPlan ? <Button type="button" variant="primary" className="min-h-8" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={16} />สร้างรอบส่งใหม่</Button> : null}
+              {more}
+            </div>
+          </div>
+          <div className="border-0 border-t border-solid border-border-subtle px-3">
+            <Tabs items={tabs} value={leg} onChange={setLeg} ariaLabel="ขาของการขนส่ง" idPrefix="shipping" onSurface />
+          </div>
+        </section>
       )}
-      <div role="group" aria-label="ขาของการขนส่ง" className="grid grid-cols-2 gap-2 min-[1041px]:grid-cols-[6fr_4fr] min-[1041px]:gap-0 min-[1041px]:overflow-hidden min-[1041px]:rounded-md min-[1041px]:border min-[1041px]:border-border">
-        {['in', 'out'].map((key) => (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={leg === key}
-            data-testid={`leg-${key}`}
-            onClick={() => setParams({ leg: key }, { replace: true })}
-            className={cn(
-              'flex min-h-16 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-md border px-3.5 py-2 text-left min-[1041px]:min-h-[3.25rem] min-[1041px]:rounded-none min-[1041px]:border-0',
-              leg === key ? 'border-primary bg-primary text-surface' : 'border-border bg-surface text-text hover:bg-surface-hover',
-            )}
-          >
-            <b className="text-base">{meta[key].title}<span className="ml-2 text-xs font-normal opacity-80">{meta[key].sub}</span></b>
-            <small className="text-xs opacity-80">{meta[key].count}</small>
-          </button>
-        ))}
-      </div>
       {readOnly[leg] ? (
         <p className="m-0 rounded-md border border-border bg-surface-subtle px-3 py-2 text-sm text-text-secondary" data-testid="leg-readonly-note">{READ_ONLY_NOTE[sales && leg === 'out' ? 'salesOut' : leg]}</p>
       ) : null}
-      {leg === 'out' ? <WarehouseHome embedded readOnly={readOnly.out} userId={user.id} />
+      {leg === 'out' ? <WarehouseHome readOnly={readOnly.out} userId={user.id} registerNewTrip={registerNewTrip} />
         : sales ? <MyOrdersPage user={user} showToast={showToast} embedded />
           // Only the warehouse gets the stripped rounds view; readers keep the page they had.
           : <ImportFulfilmentPage user={user} showToast={showToast} embedded readOnly={readOnly.in && planner} />}

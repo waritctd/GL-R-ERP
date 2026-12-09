@@ -18,7 +18,7 @@ const TAB_SETS = {
   exec: [OVERVIEW, { id: 'approve', path: '/commissions', label: 'อนุมัติ', icon: 'fileText' }, DEALS, MENU],
   account: [OVERVIEW, { id: 'finance', path: '/finance', label: 'การเงิน', icon: 'fileText' }, NOTIFICATIONS, MENU],
   import: [OVERVIEW, { id: 'pricing', path: '/pricing-requests', label: 'ขอราคา', icon: 'fileText' }, NOTIFICATIONS, MENU],
-  warehouse: [HOME, { ...LEAVE, label: 'ลางาน' }, NOTIFICATIONS, MENU],
+  warehouse: [{ id: 'shipping', path: '/fulfilment', match: ['/my-orders'], label: 'การขนส่ง', icon: 'truck' }, NOTIFICATIONS, MENU],
   qc: [HOME, DEALS, NOTIFICATIONS, MENU],
 };
 

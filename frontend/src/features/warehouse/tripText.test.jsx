@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NameModeSwitch, RoundText, stopsText, useNameModeOwner } from './tripText.jsx';
+import { NAME_MODES, RoundText, setNameMode, stopsText, useNameMode, useNameModeOwner } from './tripText.jsx';
 
 globalThis.React = React;
 
@@ -11,6 +11,12 @@ const round = (over = {}) => ({
   deliveryMapUrl: null, deliveryContacts: [{ name: 'คุณวิชัย ตัวอย่าง', role: 'โฟร์แมน', phone: '081-234-5678', contactId: 5 }],
   note: null, ...over,
 });
+
+// The app puts these choices in the ⋯ menu of การขนส่ง; the store behind them is what is under test.
+function NameModeSwitch() {
+  const mode = useNameMode();
+  return <div role="radiogroup">{NAME_MODES.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={mode === value} onClick={() => setNameMode(value)}>{label}</button>)}</div>;
+}
 
 function Home({ userId, rounds }) {
   useNameModeOwner(userId);

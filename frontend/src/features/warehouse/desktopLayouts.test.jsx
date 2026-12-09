@@ -1,4 +1,4 @@
-/* Feedback #119 desktop boards IR5 (warehouse home) and IR8 (one trip): pinned at the desktop breakpoint, with the phone
+/* Feedback #119 desktop board IR8 (one trip): pinned at the desktop breakpoint, with the phone
  * layouts checked unchanged. */
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -92,43 +92,24 @@ describe('IR8: a trip on desktop is a page with a table of stops', () => {
     await waitFor(() => expect(api.deliveryTrips.delay).toHaveBeenCalledWith(9, 1, true));
   });
 
-  it('stays a sheet below desktop and the phone page has no table', () => {
+  it('stays a sheet below desktop, on a phone too, with no table', () => {
     trip(); // no media query matches: the tablet band
     expect(screen.getByTestId('trip-sheet')).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
     cleanup();
     at(PHONE);
-    wrap(<TripSheet asPage trip={TRIP} today="2026-12-08" onClose={vi.fn()} onEdit={vi.fn()} onChanged={vi.fn()} onDelivered={vi.fn()} onOpenOrder={vi.fn()} />);
-    expect(screen.getByTestId('trip-page')).toBeTruthy();
+    trip();
+    expect(screen.getByTestId('trip-sheet')).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
   });
-});
 
-describe('IR5: the warehouse home on desktop', () => {
-  it('puts the แสดงชื่อ switch in the page header as a segmented control', async () => {
+  it('opening a trip from the list shows the trip page in place of the lists, and back returns', async () => {
     at(DESKTOP);
     wrap(<WarehouseHome userId={7} />);
-    const sw = await screen.findByTestId('name-mode-switch');
-    expect(sw.closest('header')).toBeTruthy();
-    expect(within(sw).getByTestId('name-mode-segments')).toBeTruthy();
-    expect(within(sw).getAllByRole('radio').map((r) => r.textContent)).toEqual(['ชื่อออกใบกำกับ', 'ชื่อโครงการ']);
-  });
-
-  it('opening a trip on desktop shows the trip page in place of the home', async () => {
-    at(DESKTOP);
-    wrap(<WarehouseHome userId={7} />);
-    fireEvent.click(await screen.findByRole('button', { name: /สายบางนา–สมุทรปราการ/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'เปิดรอบ' }));
     expect(await screen.findByRole('table', { name: 'จุดส่งในรอบนี้' })).toBeTruthy();
-    expect(screen.queryByTestId('waiting')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'กลับไปงานคลัง' }));
-    expect(await screen.findByTestId('waiting')).toBeTruthy();
-  });
-
-  it('keeps the phone switch as chips below the header', async () => {
-    at(PHONE);
-    wrap(<WarehouseHome userId={7} />);
-    const sw = await screen.findByTestId('name-mode-switch');
-    expect(sw.closest('header')).toBeNull();
-    expect(within(sw).queryByTestId('name-mode-segments')).toBeNull();
+    expect(screen.queryByTestId('todo')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'กลับไปการขนส่ง' }));
+    expect(await screen.findByTestId('todo')).toBeTruthy();
   });
 });
