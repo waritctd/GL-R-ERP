@@ -1353,7 +1353,6 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         return new UpdateRequest(null, null, null, null, null, null, null, customerId, source, null);
     }
 
-    /** What a rep does before sending: the job's own customer, unless the round already has a pick. */
     @Test
     void shippingReport_listsSentRoundsWithoutDrafts_filtersThem_andReadsPerRole() {
         long ticketId = confirmedDeal();
@@ -1380,6 +1379,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.report(null, null, null, null, null, null, actor(warehouse.id(), "employee")), HttpStatus.FORBIDDEN);
     }
 
+    /** What a rep does before sending: the job's own customer, unless the round already has a pick. */
     private long picked(long rid) {
         jdbc.update("""
             UPDATE sales.delivery_request r SET invoice_customer_id = t.customer_id, invoice_customer_source = 'DEAL'

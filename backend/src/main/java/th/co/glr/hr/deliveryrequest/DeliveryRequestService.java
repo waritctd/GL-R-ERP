@@ -13,9 +13,11 @@ import th.co.glr.hr.attachment.AttachmentRepository;
 import th.co.glr.hr.attachment.FileStorageService;
 import th.co.glr.hr.auth.DealEntryAccess;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
+import th.co.glr.hr.auth.OversightReader;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.auth.WarehouseStaff;
 import th.co.glr.hr.common.ApiException;
+import th.co.glr.hr.common.PageRequest;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ApprovedQuotationDto;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ConfirmInvoiceRequest;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.InvoiceDto;
@@ -42,6 +44,7 @@ import th.co.glr.hr.ticket.TicketEventKind;
 import th.co.glr.hr.ticket.RoundDeliveryRequest;
 import th.co.glr.hr.ticket.TicketRepository;
 import java.time.Instant;
+import java.time.LocalDate;
 import th.co.glr.hr.ticket.TicketService;
 import th.co.glr.hr.ticket.TicketSummaryDto;
 
@@ -1223,18 +1226,18 @@ public class DeliveryRequestService {
 
     /** The shipping report (spec 0015 S3, no prices). Readers: warehouse, CEO, account, oversight readers, invoice issuers and
      * the sales team; a plain rep sees only the deals they own or keyed. Import never reads it. */
-    public DeliveryRequestDtos.ReportResponse report(java.time.LocalDate from, java.time.LocalDate to, String status, String q,
+    public DeliveryRequestDtos.ReportResponse report(LocalDate from, LocalDate to, String status, String q,
                                                      Integer page, Integer size, UserPrincipal actor) {
         if ("import".equals(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
         boolean wide = WarehouseStaff.is(actor) || List.of("account", "ceo", "sales_manager").contains(actor.role())
-            || holdsGrant(actor) || th.co.glr.hr.auth.OversightReader.holder(actor, employees::canReadAllSales)
+            || holdsGrant(actor) || OversightReader.holder(actor, employees::canReadAllSales)
             || employees.canManageAllSalesDocuments(actor);
         if (!wide && !"sales".equals(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
-        var pr = th.co.glr.hr.common.PageRequest.resolve(page, size == null ? 50 : size);
+        var pr = PageRequest.resolve(page, size == null ? 50 : size);
         return rounds.report(from, to, status, q, wide ? null : actor.id(), pr);
     }
 

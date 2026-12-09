@@ -14,6 +14,7 @@ import org.springframework.stereotype.Repository;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ApprovedQuotationDto;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.FileDto;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.LineDto;
+import th.co.glr.hr.common.PageRequest;
 import th.co.glr.hr.dealquotation.WastageCalculator;
 import th.co.glr.hr.deposit.DepositNoticeRepository;
 
@@ -101,7 +102,7 @@ public class DeliveryRequestRepository {
     /** The shipping report: non-DRAFT rounds, ship date ascending with empty last. {@code ownerId} non-null limits the rows
      * to deals that person owns or keyed. {@code status} UNSET matches a round with no stated status. */
     public DeliveryRequestDtos.ReportResponse report(java.time.LocalDate from, java.time.LocalDate to, String status, String q,
-                                                     Long ownerId, th.co.glr.hr.common.PageRequest page) {
+                                                     Long ownerId, PageRequest page) {
         String ship = "COALESCE(tr.delivery_date, r.planned_ship_date)";
         String sentOn = "(r.sent_at AT TIME ZONE 'Asia/Bangkok')::date";
         String from_ = """

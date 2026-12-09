@@ -1,6 +1,9 @@
 package th.co.glr.hr.deliveryrequest;
 
 import jakarta.servlet.http.HttpSession;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.format.annotation.DateTimeFormat.ISO;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -45,8 +48,8 @@ public class DeliveryRequestController {
     }
 
     @GetMapping("/delivery-requests/report")
-    DeliveryRequestDtos.ReportResponse report(@RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate from,
-                                              @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate to,
+    DeliveryRequestDtos.ReportResponse report(@RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate from,
+                                              @RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate to,
                                               @RequestParam(required = false) String status, @RequestParam(required = false) String q,
                                               @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
                                               HttpSession session) {
