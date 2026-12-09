@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { forwardRef, useImperativeHandle, useState } from 'react';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
@@ -30,11 +30,12 @@ function Row({ label, children }) {
  * "คาดปิด" (expected quarter) is drawn but not served on the deal (TicketSummaryDto has no expectedQuarter), so it is
  * not shown.
  */
-export function DealInfoCard({
+// `showEditButton` false: the page's ⋯ menu opens the edit form through the ref (`edit`), under the same `canEdit` gate.
+export const DealInfoCard = forwardRef(function DealInfoCard({
   summary, events = [], activities = [], designers = [], owners = [],
   latestFollowUp = null, quotationExpiry = null, assignedImport = null,
-  trackingVisible = false, canEdit = false, onUpdateTracking, updating = false,
-}) {
+  trackingVisible = false, canEdit = false, onUpdateTracking, updating = false, showEditButton = true,
+}, ref) {
   const [draft, setDraft] = useState(null); // the edit form's values while it is open
 
   const effectiveWin = summary.effectiveWinProbability ?? 0;
@@ -53,6 +54,8 @@ export function DealInfoCard({
       estimatedValue: summary.estimatedValue != null ? String(summary.estimatedValue) : '',
     });
   }
+
+  useImperativeHandle(ref, () => ({ edit: () => { if (trackingVisible && canEdit) openEdit(); } }));
 
   async function submitTracking() {
     // มูลค่าโดยประมาณ (V220 estimated_value): set when typed, cleared when emptied (`clearEstimatedValue`, because the
@@ -87,7 +90,7 @@ export function DealInfoCard({
             <Icon name={ready ? 'check' : 'clock'} size={12} />
             {ready ? 'พร้อมเลื่อนสถานะ' : 'ยังไม่พร้อม'}
           </StatusBadge>
-          {canEdit && !draft ? (
+          {canEdit && showEditButton && !draft ? (
             <Button type="button" variant="secondary" size="sm" className="mobile:min-h-[44px]" onClick={openEdit}>
               <Icon name="pencil" size={14} />
               แก้ไข
@@ -181,4 +184,4 @@ export function DealInfoCard({
       )}
     </Panel>
   );
-}
+});

@@ -256,6 +256,18 @@ describe('relocated actions keep their old permission condition', () => {
     expect(await screen.findByRole('dialog', { name: 'พักงาน' })).toBeTruthy();
   });
 
+  it('แก้ไขข้อมูลงาน and เพิ่มผู้รับเหมา are ⋯ items for the owner, opening the existing form and dialog', async () => {
+    setDeal({}, []);
+    await overviewReady(salesOwner);
+    expect(screen.queryByRole('button', { name: 'แก้ไข' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'การดำเนินการเพิ่มเติม' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'แก้ไขข้อมูลงาน' }));
+    expect(await screen.findByRole('button', { name: 'บันทึก' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'การดำเนินการเพิ่มเติม' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'เพิ่มผู้รับเหมา' }));
+    expect(await screen.findByTestId('add-party-modal')).toBeTruthy();
+  });
+
   it('wrong-way-round: no พักงาน without PLACE_ON_HOLD, nor on a paused deal', async () => {
     setDeal({}, []);
     const first = renderPage();

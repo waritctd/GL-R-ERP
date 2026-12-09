@@ -314,6 +314,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const dealStagePanelRef = useRef(null);
   // The two request cards keep their dialogs mounted on every tab; ⋯ opens them (U1).
   const stageCorrectionRef = useRef(null);
+  const dealInfoRef = useRef(null);
+  const dealPartiesRef = useRef(null);
   const depositWaiverRef = useRef(null);
   // Imperative handle onto PricingRequestPanel: the sticky header's CREATE_PCR primary CTA opens
   // its create modal directly instead of duplicating a second "สร้างคำขอราคา" button (same
@@ -1725,6 +1727,13 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     // TicketService.java:1143). The re-check inside each opener (DealStagePanel's
     // openAdvance/openEditStage/openHold/openDormant) is the actual guard; this is the visible
     // half. While ยืนยันคำสั่งซื้อ is the primary, a second เลื่อนไป would compete with it.
+    // U1: the board's first group. Both dialogs live on ภาพรวม, so the menu switches there first (runOnTab).
+    canViewDealTracking && (isOwner || role === 'sales_manager' || role === 'ceo') && {
+      key: 'editInfo', label: 'แก้ไขข้อมูลงาน', icon: 'pencil', onSelect: () => runOnTab('overview', () => dealInfoRef.current?.edit()), testId: 'deal-edit-info',
+    },
+    canViewDealTracking && canEditParties && isActiveLifecycle && {
+      key: 'addParty', label: 'เพิ่มผู้รับเหมา', icon: 'plus', onSelect: () => runOnTab('overview', () => dealPartiesRef.current?.add()), testId: 'deal-add-party',
+    },
     canAdvance && !confirmOrderCta && {
       key: 'advanceStage',
       label: summary.salesStage === 'PROCUREMENT' && next
@@ -1741,7 +1750,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       key: 'editStage', label: 'แก้ไขสถานะ…', icon: 'pencil', disabled: actionLoading, onSelect: handleOpenEditStage,
     },
     // พัก dormant: on a paused deal it also takes over the old paused banner's button (canDormantPausedDeal).
-    (canDormantDeal || canDormantPausedDeal) && { key: 'dormant', label: 'พักยาว', icon: 'clock', disabled: actionLoading, onSelect: handleOpenDormant },
+    (canDormantDeal || canDormantPausedDeal) && { key: 'dormant', label: 'ตั้งเป็นงานเงียบ', icon: 'clock', disabled: actionLoading, onSelect: handleOpenDormant },
     // A sent designer/owner quotation's outcome is recorded on its request page, whatever the
     // primary is ("always in ⋯").
     outcomeSecondary && {
@@ -1775,6 +1784,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     hasAction('GOODS_WITHOUT_ORDER') && { key: 'goodsWithoutOrder', label: 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ', icon: 'check', disabled: actionLoading, onSelect: () => depositWaiverRef.current?.goods(), testId: 'deal-goods-without-order' },
     canHoldDeal && { key: 'hold', label: 'พักงาน', icon: 'bookmark', disabled: actionLoading, onSelect: handleOpenHold },
     canLostDeal && { key: 'lose', label: 'ปิดงาน (เสียงาน)', icon: 'circleX', tone: 'danger', disabled: actionLoading, onSelect: handleOpenMarkLost },
+    canReopenDeal && { key: 'reopen', label: 'เปิดงานอีกครั้ง', icon: 'refresh', disabled: actionLoading, onSelect: () => dealStagePanelRef.current?.reopen() },
     can.cancel && { key: 'cancel', label: 'ยกเลิกงาน', icon: 'trash', tone: 'danger', disabled: actionLoading, onSelect: () => setConfirm({ kind: 'cancelTicket' }) },
   ].filter(Boolean);
 
@@ -2089,6 +2099,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             // id: the primary button's FOLLOW_UP jump target (the follow-up date lives here).
             <div id="deal-tracking-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none">
               <DealInfoCard
+                ref={dealInfoRef}
+                showEditButton={false}
                 summary={summary}
                 events={events}
                 activities={activities}
@@ -2107,6 +2119,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           parties={canViewDealTracking ? (
             // ผู้รับเหมาที่เสนอราคา: one row per bidding contractor (deal-party-model.md).
             <PhoneFold title="ผู้รับเหมาที่เสนอราคา" testId="parties-fold"><DealPartiesPanel
+              ref={dealPartiesRef}
+              showAddButton={false}
               hideTitle={isPhone}
               ticketId={ticketId}
               parties={parties}
