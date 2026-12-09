@@ -259,6 +259,28 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
+    void extraLinesRideARoundWithoutTouchingItsSteps_importOnly_andNotOnceReceived() {
+        long id = round("CONTACTED", "PORTAL");
+        lot(id, irA, 40);
+        var req = new ShipmentRoundDtos.ExtraLineRequest("Catalogue sample", new BigDecimal("2.50"), "เล่ม");
+        assertRefused(() -> rounds.addExtraLine(id, req, salesManager), HttpStatus.FORBIDDEN);
+        assertRefused(() -> rounds.addExtraLine(id, new ShipmentRoundDtos.ExtraLineRequest("x", BigDecimal.ZERO, "ชิ้น"), importUser), HttpStatus.BAD_REQUEST);
+        ShipmentRoundDto with = rounds.addExtraLine(id, req, importUser);
+        assertThat(with.extraLines()).extracting(l -> l.description() + ":" + l.qty()).containsExactly("Catalogue sample:2.50");
+        assertThat(with.factoryCountry()).isEqualTo("IT");
+        assertThat(with.importStep()).isEqualTo(ImportRequestStep.CONTACTED);
+        assertThat(rounds.get(id, salesManager).extraLines()).isEmpty(); // withheld like the documents
+        assertThat(rounds.deleteExtraLine(id, with.extraLines().get(0).id(), importUser).extraLines()).isEmpty();
+        rounds.addExtraLine(id, req, importUser);
+        rounds.addDocument(id, "PROFORMA", "PI-TEST-1", null, null, null, importUser);
+        rounds.addDocument(id, "INVOICE", "INV-TEST-1", null, null, null, importUser);
+        rounds.advance(id, advanceTo(ImportRequestStep.CONTACTED, ImportRequestStep.RECEIVED), importUser);
+        assertRefused(() -> rounds.addExtraLine(id, req, importUser), HttpStatus.CONFLICT);
+        long lineId = rounds.get(id, importUser).extraLines().get(0).id();
+        assertRefused(() -> rounds.deleteExtraLine(id, lineId, importUser), HttpStatus.CONFLICT);
+    }
+
+    @Test
     void correctingTheDateOfTheIrsCurrentStepMovesItsStepDate_whateverTheRoundsStepIsAfterwards() {
         long round = round("CONTACTED");
         lot(round, irA, 40);
@@ -671,7 +693,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
-    void anIrCanJoinARoundOrderedBeforeItWasIssued_itsDateIsClampedToFirstIssue_theRoundKeepsItsOwn() {
+    void anIrCanJoinARoundOrderedBeforeItWasIssued_itKeepsTheRoundsRealDate_evenBeforeFirstIssue() {
         LocalDate before = LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).minusDays(2);
         long r = round("ORDERED");
         lot(r, irB, 40); // a round with no lot is not a round yet
@@ -681,7 +703,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
 
         assertThat(irStep(irA)).isEqualTo(ImportRequestStep.ORDERED);
         assertThat(jdbc.queryForObject("SELECT import_step_at FROM sales.import_request WHERE import_request_id = :id", Map.of("id", irA), LocalDate.class))
-            .isEqualTo(jdbc.queryForObject("SELECT first_issued_date FROM sales.import_request WHERE import_request_id = :id", Map.of("id", irA), LocalDate.class));
+            .isEqualTo(before); // #121: the real date wins, never lifted to the portal issue date
         assertThat(rounds.get(r, importUser).orderedOn()).isEqualTo(before);
     }
 

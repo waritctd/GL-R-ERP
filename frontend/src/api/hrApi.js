@@ -707,6 +707,8 @@ export const api = {
     moveLot: (id, lotId, payload) => apiRequest(API_ROUTES.shipmentRounds.moveLot(id, lotId), { method: 'POST', body: payload }),
     // a lot recorded as exactly 0 received goes back to รอจัดรอบ (answers { round: null } when the round is left empty)
     returnLotToWaiting: (id, lotId) => apiRequest(API_ROUTES.shipmentRounds.returnLotToWaiting(id, lotId), { method: 'POST' }),
+    addExtraLine: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.extraLines(id), { method: 'POST', body: payload }),
+    removeExtraLine: (id, lineId) => apiRequest(API_ROUTES.shipmentRounds.extraLine(id, lineId), { method: 'DELETE' }),
     updateFacts: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.facts(id), { method: 'PUT', body: payload }),
     advance: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.advance(id), { method: 'POST', body: payload }),
     undo: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.undo(id), { method: 'POST', body: payload }),

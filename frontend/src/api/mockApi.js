@@ -3338,11 +3338,12 @@ const MOCK_ROUND_DATE_KEY = {
   AWAITING_CUSTOMS: 'awaitingCustomsOn', RECEIVED: 'receivedOn',
 };
 const MOCK_ROUND_FACT_KEYS = ['label', 'transportMode', 'vessel', 'voyage', 'forwarder', 'containerNos', 'port', 'goodsReadyOn',
-  'etdPlannedOn', 'etdActualOn', 'etaOn', 'arrivedOn', 'customsReleasedOn', 'grNumber', 'completePerInvoice', 'completeNote', 'note'];
+  'etdPlannedOn', 'etdActualOn', 'etaOn', 'arrivedOn', 'customsReleasedOn', 'grNumber', 'completePerInvoice', 'completeNote', 'note', 'etaSingaporeOn'];
 const MOCK_DOCUMENT_KINDS = ['PROFORMA', 'INVOICE', 'PACKING_LIST', 'BILL_OF_LADING', 'CERT_ORIGIN', 'IMPORT_ENTRY', 'OTHER'];
 // Same as ShipmentRoundService#REQUIRED_NUMBERS_BY_STEP: a PORTAL round needs a proforma and an invoice number to be received.
 const MOCK_ROUND_REQUIRED_NUMBERS_BY_STEP = { RECEIVED: ['PROFORMA', 'INVOICE'] };
 let mockShipmentDocSeq = 1;
+let mockExtraLineSeq = 1;
 
 function mockEnsureMigratedRounds() {
   mockImportRequests.filter((r) => r.status === 'ISSUED' && r.importStep && r.importStep !== 'CONTACTED'
@@ -3423,6 +3424,8 @@ function mockShipmentDto(round) {
     documents: round.documents.map(({ id, kind, docNo, docDate, note, fileName, fileSize, mimeType, createdAt }) => ({
       id, kind, docNo, docDate, note, fileName, fileSize, mimeType, createdAt,
     })).sort((a, b) => MOCK_DOCUMENT_KINDS.indexOf(a.kind) - MOCK_DOCUMENT_KINDS.indexOf(b.kind) || a.id - b.id),
+    factoryCountry: mockFactoryConfigs.find((f) => f.id === round.factoryId)?.country ?? null,
+    extraLines: (round.extraLines ?? []).map(({ id, description, qty, unit }) => ({ id, description, qty, unit })),
     undoUntil: undo ? new Date(undo.advancedAt + 30_000).toISOString() : null,
     undoById: undo ? undo.byId : null,
     undoFromStep: undo ? undo.snapshot.importStep : null,
@@ -3567,7 +3570,7 @@ function mockRequireNotLeft(round) {
 function mockRequireDeletable(round) {
   const f = round.facts;
   const typed = ['vessel', 'voyage', 'forwarder', 'containerNos', 'port', 'grNumber', 'note', 'completeNote', 'goodsReadyOn',
-    'etdPlannedOn', 'etdActualOn', 'etaOn', 'arrivedOn', 'customsReleasedOn'].some((k) => String(f[k] ?? '').trim()) || f.completePerInvoice === false;
+    'etdPlannedOn', 'etdActualOn', 'etaOn', 'etaSingaporeOn', 'arrivedOn', 'customsReleasedOn'].some((k) => String(f[k] ?? '').trim()) || f.completePerInvoice === false;
   if (round.documents.length > 0 || typed) {
     fail('ล็อตนี้เป็นล็อตสุดท้ายของรอบ และรอบนี้มีเอกสารหรือข้อมูลที่กรอกไว้ (เรือ เที่ยว ตัวแทน ตู้ วันที่ ฯลฯ) กรุณาลบข้อมูลเหล่านั้นหรือย้ายไปรอบใหม่ก่อน', 409);
   }
@@ -17017,6 +17020,26 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fileName: input.file?.name ?? null, fileSize: input.file?.size ?? null, mimeType: input.file?.type ?? null,
         createdAt: new Date().toISOString(), uploadedBy: user.id, createdByAdvance: false,
       });
+      return delay({ round: mockShipmentDto(round) });
+    },
+    // ShipmentRoundService#addExtraLine / #deleteExtraLine: free text on the round, none of any deal's business.
+    async addExtraLine(id, input) {
+      mockShipmentWrite();
+      const round = mockFindShipment(id);
+      if (round.importStep === 'RECEIVED') fail('รอบนี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
+      const description = input?.description?.trim();
+      const unit = input?.unit?.trim();
+      if (!description || !unit) fail('ต้องระบุรายการสินค้าและหน่วย', 400);
+      if (!(Number(input.qty) > 0)) fail('จำนวนต้องมากกว่า 0', 400);
+      round.extraLines = [...(round.extraLines ?? []), { id: mockExtraLineSeq++, description, qty: Number(input.qty), unit }];
+      return delay({ round: mockShipmentDto(round) });
+    },
+    async removeExtraLine(id, lineId) {
+      mockShipmentWrite();
+      const round = mockFindShipment(id);
+      if (round.importStep === 'RECEIVED') fail('รอบนี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
+      if (!(round.extraLines ?? []).some((l) => l.id === Number(lineId))) fail('ไม่พบรายการสินค้า', 404);
+      round.extraLines = round.extraLines.filter((l) => l.id !== Number(lineId));
       return delay({ round: mockShipmentDto(round) });
     },
     async updateDocument(id, docId, input) {
