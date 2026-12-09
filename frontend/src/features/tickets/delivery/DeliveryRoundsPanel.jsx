@@ -16,8 +16,9 @@ import { cn } from '../../../utils/cn.js';
 import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
 import { DeliveryRequestSheet } from './DeliveryRequestSheet.jsx';
-import { ForwardSheet, ShipDateSheet } from './ForwardSheet.jsx';
+import { ForwardSheet } from './ForwardSheet.jsx';
 import { RoundInvoiceReplace } from './ReplaceInvoiceFile.jsx';
+import { ShipStatusRow } from './ShipStatusSheet.jsx';
 import { RoundDeliveryCards } from './RoundDeliveryCards.jsx';
 import { RecordDeliverySheet } from './RecordDeliverySheet.jsx';
 import { SendBackSheet } from './SendBackSheet.jsx';
@@ -232,33 +233,7 @@ function TripPlan({ trip }) {
 }
 
 // `issuing` (IV2): the host shows the round's summary card, so no heading, steps or buyer line here.
-/** Feedback #120: the day the warehouse plans to ship, on a round waiting for its invoice; the warehouse may change or clear it. */
-function PlannedShipDate({ round, ticketId, editable }) {
-  const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState(null);
-  const save = useMutation({
-    mutationFn: (date) => api.deliveryRequests.setPlannedShipDate(round.id, date),
-    onSuccess: () => {
-      setOpen(false);
-      queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.invoiceQueue() });
-      queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() });
-    },
-    onError: (e) => setError(e?.message || 'บันทึกไม่สำเร็จ'),
-  });
-  if (round.status !== 'FORWARDED' || (!round.plannedShipDate && !editable)) return null;
-  return (
-    <div className="flex flex-wrap items-center gap-2" data-testid="planned-ship-date">
-      <span className="text-sm"><b>คิวส่ง</b> {round.plannedShipDate ? formatThaiDate(round.plannedShipDate) : 'ยังไม่ระบุ'}</span>
-      {editable ? <Button type="button" variant="text" className="min-h-11" data-testid="ship-date-edit" onClick={() => { setError(null); setOpen(true); }}>แก้วันที่จะส่ง</Button> : null}
-      {open ? <ShipDateSheet round={round} pending={save.isPending} error={error} onSave={(date) => save.mutate(date)} onClose={() => setOpen(false)} /> : null}
-    </div>
-  );
-}
-
 function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid = null, onRecord = null, issuing = false, onBill = null, ticketId }) {
-  const qty = roundQtyText(round);
   const isPhone = useIsMobile();
   const [filesOpen, setFilesOpen] = useState(false);
   // M16: on the issuer's phone the round's files wait behind step 2's ดูไฟล์.
@@ -281,15 +256,9 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
       ))}
     </ul>
   ) : null;
-  const heading = issuing ? null : (
-    <h3 className="m-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
-      {orderLabel}รอบส่งที่ {round.roundNo}
-      {qty ? <span className="font-normal text-text-muted">{qty}</span> : null}
-    </h3>
-  );
   return (
     <section className="flex flex-col gap-2" data-testid="open-round">
-      {isPhone ? null : heading}
+      {issuing ? null : <ShipStatusRow round={round} ticketId={ticketId} orderLabel={orderLabel} editableDate={Boolean(warehouse)} />}
       {round.customerPickup ? (
         <p role="status" className="m-0 rounded-md border border-border bg-surface px-3 py-2 text-sm" data-testid="pickup-plan">
           <b className="block text-base">{round.status === 'INVOICED' ? 'รอลูกค้ามารับ' : 'ลูกค้ามารับเอง'}</b>
@@ -297,7 +266,6 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
         </p>
       ) : <TripPlan trip={round.trip} />}
       {!issuing && !round.customerPickup && round.requestedDate && round.trip?.state !== 'PLANNED' ? <p className="m-0 text-sm text-text-muted">ต้องการให้ส่ง {formatThaiDate(round.requestedDate)}</p> : null}
-      <PlannedShipDate round={round} ticketId={ticketId} editable={Boolean(warehouse)} />
       {round.status === 'INVOICED' ? (
         <div role="status" className="flex items-start gap-2 rounded-md border border-success bg-success-bg px-3 py-2 text-sm text-text" data-testid="invoiced-callout">
           {isPhone ? <Icon name="check" size={18} className="mt-0.5 flex-none text-success" /> : null}
@@ -328,7 +296,6 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
           </div>
         </div>
       ) : null}
-      {isPhone ? heading : null}
       {sent && Number(round.laterQty || 0) > 0 ? (
         <p className="m-0 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="round-partial">
           <b>ส่งบางส่วน</b> · เหลือรอบหลัง {Number(round.laterQty).toLocaleString('en-US')} {round.lines[0]?.unit ?? ''}
@@ -420,6 +387,7 @@ function PastRound({ round, proof, onBill = null, ticketId }) {
         <span className="rounded-full bg-success-bg px-2.5 py-0.5 text-xs font-bold text-success">เสร็จ</span>
       </summary>
       <div className="px-4 pb-3">
+        <ShipStatusRow round={round} ticketId={ticketId} />
         <RoundFiles round={round} proof={proof} />
         <RoundInvoiceReplace round={round} ticketId={ticketId} />
         {onBill && round.status === 'INVOICED' ? (

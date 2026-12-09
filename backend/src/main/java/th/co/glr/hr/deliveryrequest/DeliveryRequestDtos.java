@@ -122,7 +122,17 @@ public final class DeliveryRequestDtos {
                            String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
                            List<DeliveryContact> deliveryContacts, List<DeliveryContact> deliveryContactChoices,
                            // Feedback #120: the warehouse's planned ship date, entered when it forwards the round.
-                           java.time.LocalDate plannedShipDate) {}
+                           java.time.LocalDate plannedShipDate,
+                           // S2: the delivery status (null = not chosen), the drivers' remark, and what the viewer may do with it.
+                           String shipStatus, String shipRemark, boolean canSetShipStatus, boolean canCancelShip,
+                           int correctionCount) {}
+
+    /** {@code shipStatus}: one of {@link #SHIP_STATUSES}. {@code reason}: 5 to 1000 characters, required for DOC_CORRECTED and CANCELLED.
+     * {@code remark}: for the drivers, at most 500; null clears it. */
+    public record ShipStatusRequest(String shipStatus, String reason, String remark) {}
+
+    public static final java.util.Set<String> SHIP_STATUSES = java.util.Set.of("BY_ROUND", "PICKUP_WAREHOUSE",
+        "PICKUP_SHOWROOM", "DOC_CORRECTED", "CANCELLED", "OTHER");
 
     /** {@code plannedShipDate}: optional, today (Asia/Bangkok) or later. */
     public record ForwardRequest(java.time.LocalDate plannedShipDate) {}

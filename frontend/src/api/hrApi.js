@@ -1054,22 +1054,27 @@ export const api = {
       return res.json();
     },
     confirmInvoice: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.confirmInvoice(rid), { method: 'POST', body }),
-    // Swaps only the PDF of a confirmed invoice (issuer grant or account); `replaces` = the file on screen -> { round, buyerMismatch }.
-    replaceInvoiceFile: async (rid, file, replaces) => {
+    // Swaps only the PDF of a confirmed invoice (issuer grant or account); `replaces` = the file on screen, `reason` required (5 to 1,000 characters) -> { round, buyerMismatch }.
+    replaceInvoiceFile: async (rid, file, replaces, reason) => {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('replaces', String(replaces));
+      formData.append('reason', reason);
       const res = await apiFetch(API_ROUTES.deliveryRequests.replaceInvoiceFile(rid), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'เปลี่ยนไฟล์ไม่สำเร็จ'); }
       return res.json();
     },
-    // Cancels a confirmed invoice before any delivery (issuer grant or account); body { reason }; the round goes back to FORWARDED.
+    // Cancels a confirmed invoice before any delivery (issuer grant or account); body { reason } (5 to 1,000 characters); the round goes back to FORWARDED.
     voidInvoice: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.voidInvoice(rid), { method: 'POST', body }),
     // The invoice issuer returns a FORWARDED round to sales; body { reason }.
     sendBackForwarded: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBackForwarded(rid), { method: 'POST', body }),
     recordDelivery: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.recordDelivery(rid), { method: 'POST', body }),
+    // Delivery status of a round (spec 0015 S2). body { shipStatus: BY_ROUND | PICKUP_WAREHOUSE | PICKUP_SHOWROOM | DOC_CORRECTED | CANCELLED | OTHER,
+    // reason? (5 to 1,000 characters; required for DOC_CORRECTED and CANCELLED), remark? (for the drivers, at most 500) } -> { round }.
+    // The job's delivery writers and the warehouse planner; CANCELLED is the planner only.
+    setShipStatus: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.shipStatus(rid), { method: 'PATCH', body }),
     setPickup: (rid, customerPickup) => apiRequest(API_ROUTES.deliveryRequests.pickup(rid), { method: 'PATCH', body: { customerPickup } }),
   },
   attachments: {

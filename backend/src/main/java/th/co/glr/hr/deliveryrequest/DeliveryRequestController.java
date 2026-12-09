@@ -93,10 +93,11 @@ public class DeliveryRequestController {
 
     @PostMapping("/delivery-requests/{rid}/replace-invoice-file")
     DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(@PathVariable long rid, @RequestParam("file") MultipartFile file,
-                                     @RequestParam("replaces") long replaces, HttpSession session) {
+                                     @RequestParam("replaces") long replaces, @RequestParam("reason") String reason,
+                                     HttpSession session) {
         var actor = sessions.requireUser(session);
         // Read here too: the PDF is parsed outside any transaction and row lock.
-        return service.replaceInvoiceFile(rid, file, replaces, actor, service.prepareReplacement(rid, file, actor));
+        return service.replaceInvoiceFile(rid, file, replaces, reason, actor, service.prepareReplacement(rid, file, actor));
     }
 
     @PostMapping("/delivery-requests/{rid}/confirm-invoice")
@@ -124,6 +125,11 @@ public class DeliveryRequestController {
     RoundResponse setPlannedShipDate(@PathVariable long rid, @RequestBody DeliveryRequestDtos.PlannedShipDateRequest request,
                                      HttpSession session) {
         return new RoundResponse(service.setPlannedShipDate(rid, request.plannedShipDate(), sessions.requireUser(session)));
+    }
+
+    @PatchMapping("/delivery-requests/{rid}/ship-status")
+    RoundResponse setShipStatus(@PathVariable long rid, @RequestBody DeliveryRequestDtos.ShipStatusRequest request, HttpSession session) {
+        return new RoundResponse(service.setShipStatus(rid, request, sessions.requireUser(session)));
     }
 
     @PatchMapping("/delivery-requests/{rid}/pickup")

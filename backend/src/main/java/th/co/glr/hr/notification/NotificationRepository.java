@@ -186,6 +186,9 @@ public class NotificationRepository {
         Map.entry("TAX_INVOICE_CONFIRMED", "ออกใบกำกับภาษีแล้ว ส่งของได้"),
         // TicketService#recordDeliveryInternal: goods recorded against a round by someone other than the deal's owner.
         Map.entry("DELIVERY_RECORDED", "บันทึกการส่งของแล้ว"),
+        Map.entry("DELIVERY_STATUS_CHANGED", "สถานะการส่งของเปลี่ยนแล้ว"),
+        Map.entry("DELIVERY_CANCELLED", "คลังยกเลิกรอบส่งของ"),
+        Map.entry("DELIVERY_DOC_CORRECTED", "แก้ไขเอกสารรอบส่งของแล้ว"),
         Map.entry("TAX_INVOICE_VOIDED", "ยกเลิกใบกำกับภาษี รอบส่งนี้รอออกใบกำกับใหม่"),
         // profile/ProfileRequestService#create — the HR-facing submit notification only.
         // The employee-facing approve/reject notification does NOT read this map: routing it through
