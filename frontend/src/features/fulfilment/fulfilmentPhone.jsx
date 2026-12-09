@@ -7,7 +7,7 @@ import { cn } from '../../utils/cn.js';
 import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 import { DownloadIrButton } from './DownloadIrButton.jsx';
 import { IrNo } from './IrNo.jsx';
-import { formatQty, irRows, lotWho, roundName, roundSummaryLine, singaporeArrivalFlag, stepPillText, stepTone } from './shipmentRounds.js';
+import { formatQty, irRows, lotWho, roundName, roundSummaryLine, roundTypedName, singaporeArrivalFlag, stepPillText, stepTone } from './shipmentRounds.js';
 
 // Phone (≤720px) queue of /fulfilment, board N01: the IRs waiting for a round, then one card per shipment round with its
 // lots inline. A round is the unit that moves: the button advances every IR on it.
@@ -57,7 +57,7 @@ export function RoundQueuePhone({ rounds, canOpenDeal, advanceButton }) {
     const flag = singaporeArrivalFlag(r, bangkokTodayIso());
     const line = [roundSummaryLine(r), roundSummaryLine(r).includes('ถึง') ? '' : etaText(r)].filter(Boolean).join(' · ');
     return (
-      <PhoneSection key={r.id} title={[r.factoryName || '—', roundName(r)].filter(Boolean).join(' · ')} meta={`${rows.length} ใบขอซื้อ`}>
+      <PhoneSection key={r.id} title={[r.factoryName || '—', roundName(r)].filter(Boolean).join(' · ')} meta={[roundTypedName(r), `${rows.length} ใบขอซื้อ`].filter(Boolean).join(' · ')}>
         <PhoneCard data-testid="round-card" data-round-id={r.id}>
           <div className={PHONE_PAD}>
             <div className="flex items-start justify-between gap-3">
