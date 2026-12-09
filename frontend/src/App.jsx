@@ -28,7 +28,6 @@ const HrDashboard = lazy(() => import('./features/dashboard/HrDashboard.jsx').th
 const HrOverview = lazy(() => import('./features/dashboard/HrOverview.jsx').then(toDefault('HrOverview')));
 const NotificationsPage = lazy(() => import('./features/notifications/NotificationsPage.jsx').then(toDefault('NotificationsPage')));
 const PhoneMenuPage = lazy(() => import('./components/layout/PhoneMenuPage.jsx').then(toDefault('PhoneMenuPage')));
-const WarehouseHome = lazy(() => import('./features/warehouse/WarehouseHome.jsx').then(toDefault('WarehouseHome')));
 const EmployeeDashboard = lazy(() => import('./features/dashboard/EmployeeDashboard.jsx').then(toDefault('EmployeeDashboard')));
 const InvoiceQueueLink = lazy(() => import('./features/tickets/delivery/InvoiceQueue.jsx').then(toDefault('InvoiceQueueLink')));
 const TaxInvoicesPage = lazy(() => import('./features/tickets/delivery/TaxInvoicesPage.jsx').then(toDefault('TaxInvoicesPage')));
@@ -318,7 +317,8 @@ export function App() {
                 <div className="mb-[18px] mobile:mb-4"><InvoiceQueueLink /></div>
               ) : null}
               {user.canPlanDeliveries && SALES_ENABLED ? (
-                <WarehouseHome userId={user.id} />
+                // The warehouse's one page is การขนส่ง, opened on ขาออก.
+                <Navigate to="/fulfilment" replace />
               ) : selfServiceLocked ? (
                 user.employeeId ? (
                   <EmployeeSelfService
@@ -563,6 +563,8 @@ export function App() {
                   path="/fulfilment"
                   element={<ShippingPage user={user} showToast={showToast} />}
                 />
+                {/* The old งานคลัง address: the warehouse works from การขนส่ง now. */}
+                <Route path="/warehouse" element={<Navigate to="/fulfilment" replace />} />
                 {/* การขนส่ง for the sales team: ขาเข้า = their incoming goods (MyOrdersPage), ขาออก = the warehouse queue, read only. Guarded by canViewMyOrders. */}
                 <Route path="/my-orders" element={<ShippingPage user={user} showToast={showToast} sales />} />
                 {/* One shipment round (N02/ND2): steps with real dates, shipment facts, the IRs on it. */}

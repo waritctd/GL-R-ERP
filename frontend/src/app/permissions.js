@@ -358,6 +358,8 @@ const LOCK_EXEMPTIONS = [
   { test: (p) => p.split(/[?#]/)[0] === '/my-orders', can: isMyOrdersGrantUser },
   // The warehouse planner reads the inbound rounds on the merged การขนส่ง page (the backend lets the planner read them, never write).
   { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => Boolean(u.canPlanDeliveries) },
+  // The old งานคลัง address, which only redirects to it.
+  { test: (p) => p === '/warehouse', can: (u) => Boolean(u.canPlanDeliveries) },
 ];
 
 export function canAccessPath(path, user) {

@@ -44,8 +44,7 @@ const PROFILES = {
     mine: OWN,
   },
   warehouse: {
-    labels: { home: 'งานคลัง' },
-    bar: ['home', 'shipping', 'leave', 'attendance', 'extra'],
+    bar: ['shipping', 'leave', 'attendance', 'extra'],
     more: [],
     mine: OWN_PROFILE_ONLY,
   },

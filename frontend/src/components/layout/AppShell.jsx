@@ -122,7 +122,8 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
   // v2.3.0 read-all: the 7 sales/finance pages open for sales managers and grant holders; the lock filter below keeps them in step with canAccessPath.
   const reader = isOversightReader(user);
   const navItems = [
-    { id: 'home', path: '/', label: 'แดชบอร์ด', helper: 'Dashboard', icon: 'dashboard', show: true },
+    // The warehouse planner has no dashboard: `/` sends them to การขนส่ง.
+    { id: 'home', path: '/', label: 'แดชบอร์ด', helper: 'Dashboard', icon: 'dashboard', show: !(user.canPlanDeliveries && SALES_ENABLED) },
     // Admin capability, not a role: `user.admin` comes from AuthResponse and is held by exactly one person.
     { id: 'activity', path: '/activity-log', label: 'บันทึกการใช้งาน', helper: 'Portal activity log', icon: 'clipboard', group: 'settings', lockExempt: true, show: Boolean(user.admin) },
     // Division-manager (non-sales) "ทีมของฉัน" group: reuses the /employee-requests, /leave,
@@ -279,6 +280,8 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
       // import's งานนำเข้า + คิวขอราคา and account's งานการเงิน survive the lock: the same
       // allowlist canAccessPath applies.
       || (reader && isReaderPath(item.path))
+      // The warehouse planner's one work page, the target of their `/` landing (canAccessPath admits it the same way).
+      || (item.id === 'shipping' && user.canPlanDeliveries)
       || ((item.path === '/my-orders' || item.match?.includes('/my-orders')) && isMyOrdersGrantUser(user))
       || isReleasedPath(item.path, user));
 
@@ -411,8 +414,8 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
             items={[...navItems, ...accountItems]}
             profile={topBarProfile(user, {
               locked: navLocked,
-              // `/` is a work page: the user's own role landing, or the warehouse planner's WarehouseHome.
-              ownLanding: !landsOnSelfService(user) || Boolean(user.canPlanDeliveries && SALES_ENABLED),
+              // `/` is a work page: the user's own role landing.
+              ownLanding: !landsOnSelfService(user),
               items: navItems,
             })}
             canCreateJob={SALES_ENABLED && hasPermission(user.role, 'canCreateTickets')}

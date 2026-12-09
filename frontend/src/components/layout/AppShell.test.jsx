@@ -394,7 +394,7 @@ describe('AppShell desktop top bar', () => {
     [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'นำเข้าราคา', 'การขนส่ง']],
     [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี', 'เอกสารขาย']],
     [{ role: 'hr' }, ['ภาพรวม HR', 'พนักงานทั้งหมด', 'เงินเดือน', 'คำขอแก้ไขข้อมูล', 'การลา']],
-    [{ role: 'warehouse', canPlanDeliveries: true }, ['งานคลัง', 'การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'qc', canCreateQuotation: true }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'employee', manager: true, canViewPeopleInsights: true }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
   ])('places %o as drawn and keeps every launcher destination reachable', (role, bar) => {
@@ -441,8 +441,8 @@ describe('AppShell desktop top bar', () => {
   it.each([
     [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'การขนส่ง']],
     [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี']],
-    // The phone launcher hides การขนส่ง from a locked planner too; the bar follows it.
-    [{ role: 'warehouse', canPlanDeliveries: true }, ['งานคลัง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    // The planner's one work page, การขนส่ง, survives the lock: `/` sends them there.
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'warehouse' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'qc' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
   ])('under the lock, places %o and shows nothing the launcher hides', async (role, bar) => {
@@ -492,7 +492,7 @@ describe('AppShell phone shell', () => {
     [{ role: 'ceo' }, ['ภาพรวม', 'อนุมัติ', 'งาน', 'เมนู']],
     [{ role: 'account' }, ['ภาพรวม', 'การเงิน', 'แจ้งเตือน', 'เมนู']],
     [{ role: 'import' }, ['ภาพรวม', 'ขอราคา', 'แจ้งเตือน', 'เมนู']],
-    [{ role: 'warehouse' }, ['หน้าหลัก', 'ลางาน', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['การขนส่ง', 'แจ้งเตือน', 'เมนู']],
     [{ role: 'qc' }, ['หน้าหลัก', 'ลา', 'แจ้งเตือน', 'เมนู']],
   ])('gives %o its drawn tabs and keeps every launcher destination on เมนู', async (role, tabs) => {
     const user = { employeeId: 4, name: 'ทดสอบ', email: 'x@test.local', ...role };
