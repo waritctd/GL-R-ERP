@@ -189,6 +189,8 @@ export const queryKeys = {
   shipmentRounds: () => ['shipmentRounds', 'list'],
   // GET /api/import-treasury/factories and a factory's files (spec 0016).
   importTreasuryFactories: () => ['importTreasury', 'factories'],
+  importTreasurySummary: () => ['importTreasury', 'summary'],
+  importTreasuryInvoices: (status) => ['importTreasury', 'invoices', status],
   importTreasuryFactoryFiles: (factoryId) => ['importTreasury', 'factoryFiles', Number(factoryId)],
   shipmentRound: (id) => ['shipmentRounds', 'detail', Number(id)],
   // The import-only per-deal view (GET /api/import/deals/{id}). Number() for the same route-param string vs

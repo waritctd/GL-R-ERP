@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -12,6 +13,7 @@ import { Tabs } from '../../components/common/Tabs.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { PaymentsTab } from './PaymentsTab.jsx';
 import { formatFileSize, formatThaiDate } from '../../utils/format.js';
 
 const KINDS = [
@@ -134,6 +136,33 @@ function FactoryFilesModal({ factory, canWrite, onClose, showToast }) { // facto
   );
 }
 
+/** Credit days of one factory: import types a number 0-365 (empty = no credit), saved on blur or Enter. */
+function CreditDays({ factory, canWrite, showToast }) {
+  const queryClient = useQueryClient();
+  const [value, setValue] = useState(factory.creditDays ?? '');
+  const save = useMutation({
+    mutationFn: (days) => api.importTreasury.setCreditDays(factory.id, days),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.importTreasuryFactories() }),
+    onError: (e) => { setValue(factory.creditDays ?? ''); showToast?.('error', e?.message ?? 'บันทึกวันเครดิตไม่สำเร็จ'); },
+  });
+  if (!canWrite) return <span className="text-sm">{factory.creditDays == null ? 'ไม่มีเครดิต' : `เครดิต ${factory.creditDays} วัน`}</span>;
+  const commit = () => {
+    const days = value === '' ? null : Number(value);
+    if (days === (factory.creditDays ?? null)) return;
+    if (days !== null && (!Number.isInteger(days) || days < 0 || days > 365)) { setValue(factory.creditDays ?? ''); showToast?.('error', 'วันเครดิตต้องเป็นเลข 0 ถึง 365'); return; }
+    save.mutate(days);
+  };
+  return (
+    <label className="flex items-center gap-2 text-sm">
+      <span className="text-text-secondary">เครดิต</span>
+      <input type="number" min="0" max="365" step="1" inputMode="numeric" className="min-h-11 w-20 text-base" placeholder="ไม่มี" aria-label={`วันเครดิต ${factory.name}`}
+        data-testid={`credit-days-${factory.id}`} value={value} onChange={(e) => setValue(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }} />
+      <span className="text-text-secondary">วัน</span>
+    </label>
+  );
+}
+
 function FactoryFilesTab({ canWrite, showToast }) {
   const [openId, setOpenId] = useState(null);
   const factories = useQuery({ queryKey: queryKeys.importTreasuryFactories(), queryFn: () => api.importTreasury.factories() });
@@ -147,7 +176,7 @@ function FactoryFilesTab({ canWrite, showToast }) {
       <div className="flex flex-col" data-testid="factory-files-list">
         {items.map((f) => (
           <div key={f.id} className="grid gap-2 border-t border-border-subtle px-4 py-3 first:border-t-0 tablet:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_auto] tablet:items-center" data-testid={`factory-row-${f.id}`}>
-            <b>{f.name}</b>
+            <span className="flex min-w-0 flex-col gap-1"><b>{f.name}</b><CreditDays factory={f} canWrite={canWrite} showToast={showToast} /></span>
             <span className="flex flex-col"><small className="font-bold text-text-secondary">{kindLabel('PRICE_LIST')}</small><FileLine file={f.priceList} /></span>
             <span className="flex flex-col"><small className="font-bold text-text-secondary">{kindLabel('CONDITIONS')}</small><FileLine file={f.conditions} /></span>
             <Button type="button" size="sm" variant="secondary" className="mobile:min-h-11" onClick={() => setOpenId(f.id)} data-testid={`factory-open-${f.id}`}>
@@ -164,12 +193,15 @@ function FactoryFilesTab({ canWrite, showToast }) {
 /** การเงินนำเข้า (spec 0016). Slice T1: the factory file box. The other tabs join as their slices ship. */
 export function ImportTreasuryPage({ user, showToast }) {
   const canWrite = hasPermission(user.role, 'canManageImportTreasury');
-  const [tab, setTab] = useState('files');
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'payments' ? 'payments' : 'files';
+  const setTab = (id) => setParams(id === 'payments' ? { tab: 'payments' } : {}, { replace: true });
   return (
     <PageStack>
       <PhoneHeader title="การเงินนำเข้า" />
-      <PageHeader title="การเงินนำเข้า" subtitle={canWrite ? 'ไฟล์ราคาและเงื่อนไขการขายของแต่ละโรงงาน' : 'ดูอย่างเดียว · ฝ่ายนำเข้าเป็นผู้อัปโหลด'} />
-      <Tabs idPrefix="import-treasury" ariaLabel="หมวดการเงินนำเข้า" value={tab} onChange={setTab} items={[{ id: 'files', label: 'ไฟล์ราคาโรงงาน' }]} />
+      <PageHeader title="การเงินนำเข้า" subtitle={canWrite ? 'ใบแจ้งหนี้โรงงาน ไฟล์ราคาและเงื่อนไขการขาย' : 'ดูอย่างเดียว · ฝ่ายนำเข้าเป็นผู้อัปโหลด'} />
+      <Tabs idPrefix="import-treasury" ariaLabel="หมวดการเงินนำเข้า" value={tab} onChange={setTab} items={[{ id: 'payments', label: 'จ่ายโรงงาน' }, { id: 'files', label: 'ไฟล์ราคาโรงงาน' }]} />
+      {tab === 'payments' ? <PaymentsTab canWrite={canWrite} showToast={showToast} /> : null}
       {tab === 'files' ? <FactoryFilesTab canWrite={canWrite} showToast={showToast} /> : null}
     </PageStack>
   );

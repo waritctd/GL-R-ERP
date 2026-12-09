@@ -924,6 +924,32 @@ const mockFactoryConfigs = [
 // Factory files of การเงินนำเข้า (sales.factory_file, V273). A removed file stays in the array with removedAt, like the table.
 const mockFactoryFiles = [];
 let mockFactoryFileSeq = 1;
+// Supplier invoices of การเงินนำเข้า (sales.supplier_invoice, T2); dates relative to today so the demo always has overdue / due soon rows.
+const mockCreditDays = { 1: 60, 2: 30, 6: null };
+const mockIsoPlusDays = (n) => { const d = new Date(`${bangkokTodayIso()}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const mockDaysBetween = (a, b) => Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86400000);
+const mockSupplierInvoices = [
+  { id: 1, factoryId: 1, invoiceNo: 'INV-DEMO-001', amount: 12500, currency: 'USD', dueDate: mockIsoPlusDays(-3), status: 'OPEN' },
+  { id: 2, factoryId: 2, invoiceNo: 'INV-DEMO-002', amount: 8400, currency: 'EUR', dueDate: mockIsoPlusDays(3), status: 'OPEN' },
+  { id: 3, factoryId: 1, invoiceNo: 'INV-DEMO-003', amount: 20000, currency: 'USD', dueDate: mockIsoPlusDays(20), status: 'OPEN' },
+  { id: 4, factoryId: 6, invoiceNo: 'INV-DEMO-004', amount: 5000, currency: 'EUR', dueDate: mockIsoPlusDays(-30), status: 'PAID', paidOn: mockIsoPlusDays(-28) },
+].map((r) => ({
+  invoiceDate: mockIsoPlusDays(-40), shipmentRoundId: null, shipmentRoundLabel: null, hasFile: false, fileName: null, note: null,
+  paidOn: null, paidByName: null, paidMarkedAt: null, cancelledAt: null, cancelledByName: null, cancelReason: null,
+  createdByName: 'ทดลอง นำเข้า', createdAt: new Date().toISOString(), ...r,
+}));
+let mockSupplierInvoiceSeq = 5;
+function mockInvoiceDto(r) {
+  const f = mockFactoryConfigs.find((x) => x.id === r.factoryId);
+  const days = mockCreditDays[r.factoryId] ?? null;
+  return { ...r, factoryName: f?.factoryName ?? '', creditDays: days, daysToDue: mockDaysBetween(bangkokTodayIso(), r.dueDate) };
+}
+function mockFindInvoice(id, openOnly) {
+  const r = mockSupplierInvoices.find((x) => x.id === Number(id));
+  if (!r) fail('ไม่พบใบแจ้งหนี้นี้', 404);
+  if (openOnly && r.status !== 'OPEN') fail('ใบแจ้งหนี้นี้จ่ายแล้วหรือยกเลิกแล้ว แก้ไขไม่ได้', 409);
+  return r;
+}
 // ImportTreasuryPolicy: canRead = import, ceo, account; canWrite = import.
 function mockImportTreasuryRead() {
   const user = requireSession();
@@ -16899,14 +16925,92 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   importTreasury: {
     async summary() {
       mockImportTreasuryRead();
-      return delay({});
+      const soon = mockSupplierInvoices.filter((r) => r.status === 'OPEN' && mockDaysBetween(bangkokTodayIso(), r.dueDate) <= 7);
+      const totals = [...new Set(soon.map((r) => r.currency))].map((currency) => ({
+        currency, amount: soon.filter((r) => r.currency === currency).reduce((n, r) => n + r.amount, 0),
+      }));
+      const all = mockSupplierInvoices.filter((r) => r.status === 'OPEN').sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+      return delay({ factoryPayments: {
+        count: soon.length, overdueCount: soon.filter((r) => r.dueDate < bangkokTodayIso()).length,
+        nextDueDate: all[0]?.dueDate ?? null, totals,
+      } });
+    },
+    async setCreditDays(factoryId, creditDays) {
+      mockImportTreasuryWrite();
+      const f = mockFactoryConfigs.find((x) => x.id === Number(factoryId));
+      if (!f) fail('ไม่พบโรงงานนี้', 404);
+      if (creditDays !== null && (!Number.isInteger(creditDays) || creditDays < 0 || creditDays > 365)) fail('จำนวนวันเครดิตต้องอยู่ระหว่าง 0 ถึง 365');
+      mockCreditDays[f.id] = creditDays;
+      return delay({ factory: { id: f.id, name: f.factoryName, creditDays } });
+    },
+    async supplierInvoices(status = 'OPEN') {
+      mockImportTreasuryRead();
+      const rows = mockSupplierInvoices.filter((r) => (status === 'ALL' ? true : status === 'PAID' ? r.status === 'PAID' : r.status === 'OPEN'));
+      return delay({ items: rows.map(mockInvoiceDto).sort((a, b) => a.dueDate.localeCompare(b.dueDate)) });
+    },
+    async createSupplierInvoice(fields) {
+      const user = mockImportTreasuryWrite();
+      const factoryId = Number(fields.factoryId);
+      if (!mockFactoryConfigs.some((f) => f.id === factoryId)) fail('ไม่พบโรงงานนี้', 404);
+      if (mockSupplierInvoices.some((r) => r.factoryId === factoryId && r.invoiceNo === fields.invoiceNo && r.status !== 'CANCELLED')) {
+        fail('เลขที่ใบแจ้งหนี้นี้มีอยู่แล้วของโรงงานนี้', 409);
+      }
+      const credit = mockCreditDays[factoryId] ?? null;
+      let dueDate = fields.dueDate || null;
+      if (!dueDate) {
+        if (credit == null) fail('โรงงานนี้ยังไม่มีวันเครดิต กรุณากรอกวันครบกำหนดจ่าย');
+        const d = new Date(`${fields.invoiceDate}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + credit); dueDate = d.toISOString().slice(0, 10);
+      }
+      const row = {
+        id: mockSupplierInvoiceSeq++, factoryId, invoiceNo: fields.invoiceNo, invoiceDate: fields.invoiceDate, amount: Number(fields.amount),
+        currency: fields.currency, dueDate, shipmentRoundId: fields.shipmentRoundId ? Number(fields.shipmentRoundId) : null, shipmentRoundLabel: null,
+        hasFile: Boolean(fields.file), fileName: fields.file?.name ?? null, note: fields.note || null, status: 'OPEN', paidOn: null, paidByName: null,
+        paidMarkedAt: null, cancelledAt: null, cancelledByName: null, cancelReason: null, createdByName: user.name, createdAt: new Date().toISOString(),
+      };
+      mockSupplierInvoices.push(row);
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async updateSupplierInvoice(id, body) {
+      mockImportTreasuryWrite();
+      const row = mockFindInvoice(id, true);
+      if (mockSupplierInvoices.some((r) => r.id !== row.id && r.factoryId === row.factoryId && r.invoiceNo === body.invoiceNo && r.status !== 'CANCELLED')) {
+        fail('เลขที่ใบแจ้งหนี้นี้มีอยู่แล้วของโรงงานนี้', 409);
+      }
+      Object.assign(row, { invoiceNo: body.invoiceNo, invoiceDate: body.invoiceDate, amount: Number(body.amount), currency: body.currency,
+        dueDate: body.dueDate || row.dueDate, note: body.note || null, shipmentRoundId: body.shipmentRoundId ? Number(body.shipmentRoundId) : null });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async markSupplierInvoicePaid(id, paidOn) {
+      const user = mockImportTreasuryWrite();
+      const row = mockFindInvoice(id, true);
+      Object.assign(row, { status: 'PAID', paidOn, paidByName: user.name, paidMarkedAt: new Date().toISOString() });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async undoSupplierInvoicePaid(id) {
+      mockImportTreasuryWrite();
+      const row = mockFindInvoice(id);
+      if (row.status !== 'PAID') fail('ใบแจ้งหนี้นี้ยังไม่ได้ทำเครื่องหมายว่าจ่าย', 409);
+      Object.assign(row, { status: 'OPEN', paidOn: null, paidByName: null, paidMarkedAt: null });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async cancelSupplierInvoice(id, reason) {
+      const user = mockImportTreasuryWrite();
+      const row = mockFindInvoice(id, true);
+      if (!String(reason ?? '').trim()) fail('กรุณาระบุเหตุผลที่ยกเลิก');
+      Object.assign(row, { status: 'CANCELLED', cancelReason: reason.trim(), cancelledByName: user.name, cancelledAt: new Date().toISOString() });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async downloadSupplierInvoiceFile(id) {
+      mockImportTreasuryRead();
+      mockFindInvoice(id);
+      return new Blob(['mock supplier invoice'], { type: 'text/plain' });
     },
     async factories() {
       mockImportTreasuryRead();
       const live = mockFactoryFiles.filter((f) => !f.removedAt).sort((a, b) => b.id - a.id);
       return delay({
         items: [...mockFactoryConfigs].sort((a, b) => a.factoryName.localeCompare(b.factoryName)).map((f) => ({
-          id: f.id, name: f.factoryName, country: f.country,
+          id: f.id, name: f.factoryName, country: f.country, creditDays: mockCreditDays[f.id] ?? null,
           priceList: live.find((x) => x.factoryId === f.id && x.kind === 'PRICE_LIST') ?? null,
           conditions: live.find((x) => x.factoryId === f.id && x.kind === 'CONDITIONS') ?? null,
         })),

@@ -722,6 +722,34 @@ export const api = {
       return res.json();
     },
     removeFactoryFile: (fileId) => apiRequest(API_ROUTES.importTreasury.factoryFile(fileId), { method: 'DELETE' }),
+    setCreditDays: (factoryId, creditDays) => apiRequest(API_ROUTES.importTreasury.factoryCreditDays(factoryId), { method: 'PUT', body: { creditDays } }),
+    // status: OPEN | PAID | ALL
+    supplierInvoices: (status = 'OPEN') => apiRequest(`${API_ROUTES.importTreasury.supplierInvoices}?status=${status}`),
+    // fields: factoryId, invoiceNo, invoiceDate, amount, currency, dueDate?, note?, shipmentRoundId?, file?
+    createSupplierInvoice: async (fields) => {
+      const formData = new FormData();
+      Object.entries(fields).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') formData.append(k, v); });
+      const res = await apiFetch(API_ROUTES.importTreasury.supplierInvoices, {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'บันทึกใบแจ้งหนี้ไม่สำเร็จ');
+      }
+      return res.json();
+    },
+    updateSupplierInvoice: (id, body) => apiRequest(API_ROUTES.importTreasury.supplierInvoice(id), { method: 'PATCH', body }),
+    markSupplierInvoicePaid: (id, paidOn) => apiRequest(API_ROUTES.importTreasury.supplierInvoicePaid(id), { method: 'POST', body: { paidOn } }),
+    undoSupplierInvoicePaid: (id) => apiRequest(API_ROUTES.importTreasury.supplierInvoicePaid(id), { method: 'DELETE' }),
+    cancelSupplierInvoice: (id, reason) => apiRequest(API_ROUTES.importTreasury.supplierInvoiceCancel(id), { method: 'POST', body: { reason } }),
+    downloadSupplierInvoiceFile: async (id) => {
+      const res = await apiFetch(API_ROUTES.importTreasury.supplierInvoiceFile(id), { credentials: 'include' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'ดาวน์โหลดไฟล์ไม่สำเร็จ');
+      }
+      return res.blob();
+    },
     downloadFactoryFile: async (fileId) => {
       const res = await apiFetch(API_ROUTES.importTreasury.factoryFileDownload(fileId), { credentials: 'include' });
       if (!res.ok) {

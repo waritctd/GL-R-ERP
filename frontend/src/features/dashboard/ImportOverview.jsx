@@ -17,6 +17,7 @@ import { bangkokTodayIso, formatShortDate, fulfilmentStatusLabel } from '../../u
 import { seaTimeAlert } from '../fulfilment/shipmentRounds.js';
 import { IMPORT_STEPS, importStepIndex, importStepMeta } from '../importProgress/importSteps.js';
 import { formatShortThaiDay } from '../pricingRequests/factoryContactMeta.js';
+import { formatAmount } from '../importTreasury/PaymentsTab.jsx';
 import { failed } from './dashboardParts.jsx';
 
 /**
@@ -125,6 +126,8 @@ export function ImportOverview({ user, showToast }) {
   });
   // The same call and cache key /fulfilment reads; a failure here only hides the sea-time alert.
   const roundsQuery = useQuery({ queryKey: queryKeys.shipmentRounds(), queryFn: () => api.shipmentRounds.list() });
+  // Factory payments card (spec 0016 AC-10); a failure only hides the card.
+  const summaryQuery = useQuery({ queryKey: queryKeys.importTreasurySummary(), queryFn: () => api.importTreasury.summary(), retry: false });
   const queue = useMemo(() => queueQuery.data ?? [], [queueQuery.data]);
   const overdueRounds = useMemo(() => {
     const today = bangkokTodayIso();
@@ -222,6 +225,21 @@ export function ImportOverview({ user, showToast }) {
           actions={<div className="flex gap-2" role="group" aria-label="งานของใคร">{scopeButton('mine', 'ของฉัน')}{scopeButton('team', 'ทั้งทีม')}</div>}
         />
       )}
+
+      {summaryQuery.data?.factoryPayments ? (() => {
+        const p = summaryQuery.data.factoryPayments;
+        return (
+          <Link to="/import-treasury?tab=payments" data-testid="card-factory-payments"
+            className="grid gap-1 rounded-md border border-border bg-surface p-4 text-text no-underline hover:border-primary-hover">
+            <span className="flex flex-wrap items-baseline justify-between gap-2">
+              <b className="text-sm">จ่ายโรงงาน 7 วัน</b>
+              <span className="text-xl font-extrabold tabular-nums">{p.count} ใบ</span>
+            </span>
+            {p.totals?.length ? <span className="text-sm tabular-nums text-text-secondary">{p.totals.map((t) => formatAmount(t.amount, t.currency)).join(' · ')}</span> : null}
+            {p.overdueCount > 0 ? <span className="text-sm font-bold text-danger-dark" data-testid="card-factory-overdue">เกินกำหนด {p.overdueCount} ใบ</span> : null}
+          </Link>
+        );
+      })() : null}
 
       {partial ? (
         <div className="grid gap-2 rounded-md border border-danger-border bg-danger-bg p-4" data-testid="import-rows-error">

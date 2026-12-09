@@ -321,6 +321,12 @@ export const API_ROUTES = {
     factoryFiles: (factoryId) => `/api/import-treasury/factories/${factoryId}/files`,
     factoryFile: (fileId) => `/api/import-treasury/factory-files/${fileId}`,
     factoryFileDownload: (fileId) => `/api/import-treasury/factory-files/${fileId}/file`,
+    factoryCreditDays: (factoryId) => `/api/import-treasury/factories/${factoryId}/credit-days`,
+    supplierInvoices: '/api/import-treasury/supplier-invoices',
+    supplierInvoice: (id) => `/api/import-treasury/supplier-invoices/${id}`,
+    supplierInvoiceFile: (id) => `/api/import-treasury/supplier-invoices/${id}/file`,
+    supplierInvoicePaid: (id) => `/api/import-treasury/supplier-invoices/${id}/paid`,
+    supplierInvoiceCancel: (id) => `/api/import-treasury/supplier-invoices/${id}/cancel`,
   },
   // Shipment rounds (ShipmentRoundController): import's queue and round page. Documents and their files are import/CEO only.
   shipmentRounds: {

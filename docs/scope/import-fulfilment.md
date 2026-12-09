@@ -20,7 +20,7 @@ One page under the import menu where the import team sees KBank debt and the TR 
 - [x] Design it (spec): `/architect import treasury dashboard`
 - [ ] Build it: `/develop import treasury dashboard`
   - [x] T1 Factory files and the page shell (AC-1 to AC-4)
-  - [ ] T2 Factory payments and reminders (AC-5 to AC-10, AC-17)
+  - [x] T2 Factory payments and reminders (AC-5 to AC-10, AC-17)
   - [ ] T3 KBank debt and TR limit (AC-11 to AC-14)
   - [ ] T4 Forward contracts (AC-15, AC-16)
   - [ ] T5 Exchange rates (AC-18 to AC-20)
