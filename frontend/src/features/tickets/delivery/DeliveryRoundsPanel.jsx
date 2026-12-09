@@ -17,7 +17,7 @@ import { cn } from '../../../utils/cn.js';
 import { useIsDesktop, useIsMobile } from '../../../hooks/useIsMobile.js';
 import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
 import { DeliveryRequestSheet } from './DeliveryRequestSheet.jsx';
-import { ForwardSheet } from './ForwardSheet.jsx';
+import { ForwardSheet, ShipDateSheet } from './ForwardSheet.jsx';
 import { RoundInvoiceReplace } from './ReplaceInvoiceFile.jsx';
 import { RoundDeliveryCards } from './RoundDeliveryCards.jsx';
 import { RecordDeliverySheet } from './RecordDeliverySheet.jsx';
@@ -232,6 +232,31 @@ function TripPlan({ trip }) {
   );
 }
 
+/** Feedback #120: the day the warehouse plans to ship, on a round waiting for its invoice; the warehouse may change or clear it. */
+function PlannedShipDate({ round, ticketId, editable }) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState(null);
+  const save = useMutation({
+    mutationFn: (date) => api.deliveryRequests.setPlannedShipDate(round.id, date),
+    onSuccess: () => {
+      setOpen(false);
+      queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.invoiceQueue() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() });
+    },
+    onError: (e) => setError(e?.message || 'บันทึกไม่สำเร็จ'),
+  });
+  if (round.status !== 'FORWARDED' || (!round.plannedShipDate && !editable)) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-testid="planned-ship-date">
+      <span className="text-sm"><b>คิวส่ง</b> {round.plannedShipDate ? formatThaiDate(round.plannedShipDate) : 'ยังไม่ระบุ'}</span>
+      {editable ? <Button type="button" variant="text" className="min-h-11" data-testid="ship-date-edit" onClick={() => { setError(null); setOpen(true); }}>แก้วันที่จะส่ง</Button> : null}
+      {open ? <ShipDateSheet round={round} pending={save.isPending} error={error} onSave={(date) => save.mutate(date)} onClose={() => setOpen(false)} /> : null}
+    </div>
+  );
+}
+
 // `issuing` (IV2): the host shows the round's summary card, so no heading, steps or buyer line here.
 // `rail` (desktop IR6): the three delivery cards go in a 400px right rail beside the round.
 function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid = null, onRecord = null, issuing = false, onBill = null, ticketId, rail = false }) {
@@ -276,6 +301,7 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
         </p>
       ) : <TripPlan trip={round.trip} />}
       {!issuing && !round.customerPickup && round.requestedDate && round.trip?.state !== 'PLANNED' ? <p className="m-0 text-sm text-text-muted">ต้องการให้ส่ง {formatThaiDate(round.requestedDate)}</p> : null}
+      <PlannedShipDate round={round} ticketId={ticketId} editable={Boolean(warehouse)} />
       {round.status === 'INVOICED' ? (
         <div role="status" className="flex items-start gap-2 rounded-md border border-success bg-success-bg px-3 py-2 text-sm text-text" data-testid="invoiced-callout">
           {isPhone ? <Icon name="check" size={18} className="mt-0.5 flex-none text-success" /> : null}
@@ -461,6 +487,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
   const [doneNotice, setDoneNotice] = useState(null);
   // Why the last warehouse action did not go through: stays up after the refetch hides the review block.
   const [forwardError, setForwardError] = useState(null);
+  const [forwardSheetError, setForwardSheetError] = useState(null);
   // Set while the rep is away creating an IR from the sheet: the way back to the same request.
   const [irTrip, setIrTrip] = useState(false);
   const sheetOpen = !readsNoDeal && (localOpen || searchParams.get('request') === 'open');
@@ -474,13 +501,15 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
   });
 
   const forward = useMutation({
-    mutationFn: (rid) => api.deliveryRequests.forward(rid),
+    mutationFn: ({ rid, plannedShipDate }) => api.deliveryRequests.forward(rid, plannedShipDate ? { plannedShipDate } : undefined),
     onSuccess: () => {
       setForwardFor(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
     },
     onError: (e) => {
+      // A refused ship date (400) stays inside the sheet so it can be corrected; anything else closes it as before.
+      if (e?.status === 400) { setForwardSheetError(e.message || 'ส่งต่อไม่สำเร็จ'); return; }
       setForwardFor(null);
       setForwardError(e?.message || 'ส่งต่อไม่สำเร็จ');
       queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
@@ -644,7 +673,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
           {isWarehouse && round.viewer?.canReview && round.id !== primaryId ? (
             <div className="flex flex-col gap-1" data-testid={`review-actions-${round.roundNo}`}>
               <Button type="button" variant="secondary" className="w-full" data-testid={`forward-button-${round.roundNo}`}
-                onClick={() => { setForwardError(null); setForwardFor(round); }}>
+                onClick={() => { setForwardError(null); setForwardSheetError(null); setForwardFor(round); }}>
                 ส่งต่อให้ออกใบกำกับ รอบส่งที่ {round.roundNo}
               </Button>
               <Button type="button" variant="text" className="min-h-12 w-full" onClick={() => setSendBackFor(round)}>
@@ -698,7 +727,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
               ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
             </Button>
             <Button type="button" variant="primary" data-testid="forward-button"
-              onClick={() => { setForwardError(null); setForwardFor(actionable.find((r) => r.id === primaryId)); }}>
+              onClick={() => { setForwardError(null); setForwardSheetError(null); setForwardFor(actionable.find((r) => r.id === primaryId)); }}>
               ส่งต่อให้ออกใบกำกับ
             </Button>
           </div>,
@@ -711,7 +740,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
               variant="primary"
               className="w-full"
               data-testid="forward-button"
-              onClick={() => { setForwardError(null); setForwardFor(actionable.find((r) => r.id === primaryId)); }}
+              onClick={() => { setForwardError(null); setForwardSheetError(null); setForwardFor(actionable.find((r) => r.id === primaryId)); }}
             >
               ส่งต่อให้ออกใบกำกับ
             </Button>
@@ -761,7 +790,8 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
         <ForwardSheet
           round={forwardFor}
           pending={forward.isPending}
-          onConfirm={() => forward.mutate(forwardFor.id)}
+          error={forwardSheetError}
+          onConfirm={(plannedShipDate) => forward.mutate({ rid: forwardFor.id, plannedShipDate })}
           onClose={() => setForwardFor(null)}
         />
       ) : null}

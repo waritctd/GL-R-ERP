@@ -251,7 +251,7 @@ describe('DeliveryRoundsPanel', () => {
     fireEvent.click(screen.getByTestId('forward-button'));
     expect(api.deliveryRequests.forward).not.toHaveBeenCalled();
     fireEvent.click(within(await screen.findByTestId('forward-sheet')).getByTestId('forward-confirm'));
-    await waitFor(() => expect(api.deliveryRequests.forward).toHaveBeenCalledWith(5));
+    await waitFor(() => expect(api.deliveryRequests.forward).toHaveBeenCalledWith(5, undefined)); // the ship date is optional (feedback #120)
     expect((await screen.findByTestId('forward-error')).textContent).toContain('ถูกดำเนินการแล้ว');
     expect(screen.queryByTestId('forward-sheet')).toBeNull();
   });

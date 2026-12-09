@@ -38,7 +38,8 @@ public class DeliveryRequestRepository {
                       String invoiceCustomerName, String invoiceCustomerTaxId, String invoiceCustomerBranch,
                       String invoiceCustomerAddress,
                       String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
-                      List<DeliveryRequestDtos.DeliveryContact> deliveryContacts) {}
+                      List<DeliveryRequestDtos.DeliveryContact> deliveryContacts,
+                      java.time.LocalDate plannedShipDate) {}
 
     /** One ticket_item's coverage facts for a new round (see {@link #coverage}). */
     public record Coverage(long itemId, String description, String unit, BigDecimal qty, BigDecimal remaining) {}
@@ -51,7 +52,7 @@ public class DeliveryRequestRepository {
                r.invoice_attachment_id, %s AS invoiced_by_name, r.invoiced_at, r.requested_date, r.customer_pickup, r.payment_state,
                r.invoice_customer_id, r.invoice_customer_source, r.invoice_customer_name, r.invoice_customer_tax_id,
                r.invoice_customer_branch, r.invoice_customer_address,
-               r.delivery_address_source, r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts
+               r.delivery_address_source, r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts, r.planned_ship_date
           FROM sales.delivery_request r
           LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
           LEFT JOIN hr.employee rb ON rb.employee_id = r.requested_by
@@ -64,12 +65,12 @@ public class DeliveryRequestRepository {
             Map.of("t", ticketId), (rs, n) -> map(rs));
     }
 
-    /** Every FORWARDED round of a deal not closed (a paused one can still be invoiced), soonest requested date first, then longest waiting. */
+    /** Every FORWARDED round of a deal not closed (a paused one can still be invoiced), the day it is meant to ship first (the planned ship date, else the requested date; none last), then longest waiting. */
     public List<Row> awaitingInvoice() {
         return jdbc.query(ROW_SELECT + """
              WHERE r.status = 'FORWARDED'
                AND EXISTS (SELECT 1 FROM sales.ticket t WHERE t.ticket_id = r.ticket_id AND t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED', 'COMPLETED'))
-             ORDER BY r.requested_date NULLS LAST, r.forwarded_at, r.delivery_request_id
+             ORDER BY COALESCE(r.planned_ship_date, r.requested_date) NULLS LAST, r.forwarded_at, r.delivery_request_id
             """, Map.of(), (rs, n) -> map(rs));
     }
 
@@ -209,6 +210,13 @@ public class DeliveryRequestRepository {
             new MapSqlParameterSource().addValue("id", id).addValue("d", date));
     }
 
+    /** Changes (or clears, with null) the planned ship date of a round still waiting for its invoice; false when it no longer is.
+     * A voided invoice puts the round back to FORWARDED with its planned date kept: the round is still planned. */
+    public boolean setPlannedShipDate(long id, java.time.LocalDate date) {
+        return jdbc.update("UPDATE sales.delivery_request SET planned_ship_date = :d WHERE delivery_request_id = :id AND status = 'FORWARDED'",
+            new MapSqlParameterSource().addValue("id", id).addValue("d", date)) == 1;
+    }
+
     public void setCustomerPickup(long id, boolean pickup) {
         jdbc.update("UPDATE sales.delivery_request SET customer_pickup = :p WHERE delivery_request_id = :id",
             new MapSqlParameterSource().addValue("id", id).addValue("p", pickup));
@@ -229,11 +237,12 @@ public class DeliveryRequestRepository {
     }
 
     /** SENT to FORWARDED, once: false when the round was no longer SENT (someone else acted first). */
-    public boolean markForwarded(long id, long by) {
+    public boolean markForwarded(long id, long by, java.time.LocalDate plannedShipDate) {
         return jdbc.update("""
-            UPDATE sales.delivery_request SET status = 'FORWARDED', forwarded_by = :by, forwarded_at = now()
+            UPDATE sales.delivery_request SET status = 'FORWARDED', forwarded_by = :by, forwarded_at = now(),
+                   planned_ship_date = :planned
              WHERE delivery_request_id = :id AND status = 'SENT'
-            """, Map.of("id", id, "by", by)) == 1;
+            """, new MapSqlParameterSource().addValue("id", id).addValue("by", by).addValue("planned", plannedShipDate)) == 1;
     }
 
     /** SENT to RETURNED with the reason; sales edits and sends it again (markSent clears the reason). */
@@ -741,6 +750,7 @@ public class DeliveryRequestRepository {
             rs.getString("invoice_customer_name"), rs.getString("invoice_customer_tax_id"),
             rs.getString("invoice_customer_branch"), rs.getString("invoice_customer_address"),
             rs.getString("delivery_address_source"), rs.getString("delivery_address"), rs.getString("delivery_map_url"),
-            DeliveryContactsJson.read(rs.getString("delivery_contacts")));
+            DeliveryContactsJson.read(rs.getString("delivery_contacts")),
+            rs.getObject("planned_ship_date", java.time.LocalDate.class));
     }
 }

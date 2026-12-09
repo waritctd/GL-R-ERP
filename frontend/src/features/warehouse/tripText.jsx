@@ -87,7 +87,7 @@ export function RoundText({ round, extra = null, handover = false }) {
       <b className="block text-base [overflow-wrap:anywhere]" data-testid="round-headline">{lead}</b>
       {second ? <span className="block text-[0.8125rem] text-text-secondary [overflow-wrap:anywhere]">{second}</span> : null}
       <small className="block text-sm text-text-muted">
-        {[round.displayCode, `รอบส่งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, handover && !round.customerPickup ? 'ส่งให้ลูกค้า' : null].filter(Boolean).join(' · ')}
+        {[round.invoiceNumber, round.displayCode, `รอบส่งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, handover && !round.customerPickup ? 'ส่งให้ลูกค้า' : null].filter(Boolean).join(' · ')}
       </small>
       <WhereLine round={round} />
       {Number(round.laterQty) > 0 ? <small className="block text-sm font-bold text-warning">ส่งบางส่วน · เหลือรอบหลัง {num(round.laterQty)}</small> : null}

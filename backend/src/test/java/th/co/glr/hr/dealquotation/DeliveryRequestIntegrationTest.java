@@ -222,8 +222,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // Then only an active can_issue_tax_invoice holder is told (an account user without the flag is not); a second forward is a 409.
         long issuer = createEmployee(employees, "ผู้ออกใบกำกับ ทดสอบ", "issuer-dr@glr.co.th", "AC", "บัญชี", null);
         jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", issuer));
-        RoundDto forwarded = rounds.forward(draft.id(), warehouse);
+        // Feedback #120: a planned ship date in the past is refused (and the round stays SENT); today or later is kept.
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok"));
+        refusal(() -> rounds.forward(draft.id(), today.minusDays(1), warehouse), HttpStatus.BAD_REQUEST);
+        RoundDto forwarded = rounds.forward(draft.id(), today, warehouse);
         assertThat(forwarded.status()).isEqualTo("FORWARDED");
+        assertThat(forwarded.plannedShipDate()).isEqualTo(today);
         assertThat(notices(issuer, "DELIVERY_REQUEST_FORWARDED")).hasSize(1);
         assertThat(notices(importHolder, "DELIVERY_REQUEST_FORWARDED")).as("import is never an issuer").isEmpty();
         long noFlag = createEmployee(employees, "บัญชี ไม่มีสิทธิ์", "acc-noflag-dr@glr.co.th", "AC", "บัญชี", null);
@@ -236,6 +240,23 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.addFile(draft.id(), new MockMultipartFile("file", "c.jpg", "image/jpeg", new byte[] {1}),
             warehouse).files()).hasSize(2);
         assertThat(eventKinds(ticketId)).contains("DELIVERY_REQUEST_RETURNED", "DELIVERY_REQUEST_FORWARDED");
+
+        // Feedback #120: the issuer's queue runs by the day a round ships (planned, else requested), not by which date field is set.
+        long second = confirmedDeal();
+        long secondRid = rounds.createDraft(second, null, salesActor).id();
+        rounds.send(picked(secondRid), null, salesActor);
+        rounds.forward(secondRid, warehouse);
+        jdbc.update("UPDATE sales.delivery_request SET planned_ship_date = :d WHERE delivery_request_id = :id", Map.of("d", today.plusDays(6), "id", draft.id()));
+        jdbc.update("UPDATE sales.delivery_request SET requested_date = :d WHERE delivery_request_id = :id", Map.of("d", today.plusDays(4), "id", secondRid));
+        assertThat(rounds.invoiceQueue(actor(issuer, "employee")).stream().map(q -> q.roundId()).toList())
+            .as("requested-only on the 4th day comes before planned on the 6th").containsExactly(secondRid, draft.id());
+        // The date can be changed or cleared while FORWARDED, by warehouse staff only, never into the past.
+        refusal(() -> rounds.setPlannedShipDate(draft.id(), today.plusDays(1), salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.setPlannedShipDate(draft.id(), today.minusDays(1), warehouse), HttpStatus.BAD_REQUEST);
+        assertThat(rounds.setPlannedShipDate(draft.id(), today.plusDays(1), warehouse).plannedShipDate()).isEqualTo(today.plusDays(1));
+        assertThat(rounds.setPlannedShipDate(draft.id(), null, warehouse).plannedShipDate()).isNull();
+        jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED' WHERE delivery_request_id = :id", Map.of("id", draft.id()));
+        refusal(() -> rounds.setPlannedShipDate(draft.id(), today.plusDays(1), warehouse), HttpStatus.CONFLICT);
     }
 
     @Test
@@ -261,7 +282,10 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.list(ticketId, issuer), HttpStatus.FORBIDDEN);
         assertThat(rounds.invoiceQueue(issuer)).as("not queued until the warehouse forwards it").isEmpty();
         rounds.forward(rid, warehouse);
-        assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> assertThat(q.roundId()).isEqualTo(rid));
+        assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> {
+            assertThat(q.roundId()).isEqualTo(rid);
+            assertThat(q.plannedShipDate()).as("forwarded with no date").isNull();
+        });
         refusal(() -> rounds.invoiceQueue(warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.invoiceQueue(salesActor), HttpStatus.FORBIDDEN);
         // Account reads the queue without the grant (the ใบกำกับภาษี page), but still cannot act.

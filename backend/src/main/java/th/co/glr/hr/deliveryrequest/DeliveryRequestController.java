@@ -79,8 +79,9 @@ public class DeliveryRequestController {
     }
 
     @PostMapping("/delivery-requests/{rid}/forward")
-    RoundResponse forward(@PathVariable long rid, HttpSession session) {
-        return new RoundResponse(service.forward(rid, sessions.requireUser(session)));
+    RoundResponse forward(@PathVariable long rid, @RequestBody(required = false) DeliveryRequestDtos.ForwardRequest request,
+                          HttpSession session) {
+        return new RoundResponse(service.forward(rid, request == null ? null : request.plannedShipDate(), sessions.requireUser(session)));
     }
 
     @PostMapping("/delivery-requests/{rid}/tax-invoice")
@@ -117,6 +118,12 @@ public class DeliveryRequestController {
     RoundResponse recordDelivery(@PathVariable long rid, @jakarta.validation.Valid @RequestBody RoundDeliveryRequest request,
                                  HttpSession session) {
         return new RoundResponse(service.recordDelivery(rid, request, sessions.requireUser(session)));
+    }
+
+    @PatchMapping("/delivery-requests/{rid}/planned-ship-date")
+    RoundResponse setPlannedShipDate(@PathVariable long rid, @RequestBody DeliveryRequestDtos.PlannedShipDateRequest request,
+                                     HttpSession session) {
+        return new RoundResponse(service.setPlannedShipDate(rid, request.plannedShipDate(), sessions.requireUser(session)));
     }
 
     @PatchMapping("/delivery-requests/{rid}/pickup")

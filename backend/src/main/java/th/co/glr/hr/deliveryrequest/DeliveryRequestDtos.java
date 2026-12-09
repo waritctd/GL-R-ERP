@@ -120,7 +120,15 @@ public final class DeliveryRequestDtos {
                            Long invoiceCustomerId, String invoiceCustomerSource, String customerAddress,
                            List<InvoiceNameChoice> invoiceNameChoices,
                            String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
-                           List<DeliveryContact> deliveryContacts, List<DeliveryContact> deliveryContactChoices) {}
+                           List<DeliveryContact> deliveryContacts, List<DeliveryContact> deliveryContactChoices,
+                           // Feedback #120: the warehouse's planned ship date, entered when it forwards the round.
+                           java.time.LocalDate plannedShipDate) {}
+
+    /** {@code plannedShipDate}: optional, today (Asia/Bangkok) or later. */
+    public record ForwardRequest(java.time.LocalDate plannedShipDate) {}
+
+    /** {@code plannedShipDate}: today (Asia/Bangkok) or later; null clears it. */
+    public record PlannedShipDateRequest(java.time.LocalDate plannedShipDate) {}
 
     /** Whom to call when the goods arrive (feedback #119). {@code contactId}: the customers.contact row it was picked from,
      * null when sales typed the person in. Stored on the round as a snapshot. */
@@ -155,7 +163,8 @@ public final class DeliveryRequestDtos {
     /** One round waiting for its tax invoice. No money: the row only says which one and how urgent. */
     public record InvoiceQueueItem(long roundId, long ticketId, int roundNo, String displayCode, String buyerName,
                                    String projectName, String ownerName, Instant forwardedAt,
-                                   java.time.LocalDate requestedDate, BigDecimal laterQty) {}
+                                   java.time.LocalDate requestedDate, BigDecimal laterQty,
+                                   java.time.LocalDate plannedShipDate) {}
 
     public record InvoiceQueueResponse(List<InvoiceQueueItem> items) {}
 

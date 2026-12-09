@@ -4385,12 +4385,14 @@ function mockTripRoundItem(round, state = null) {
   const ticket = findTicketRaw(round.ticketId);
   return {
     roundId: round.id, ticketId: round.ticketId, roundNo: round.roundNo, status: round.status, requestedDate: round.requestedDate ?? null, customerPickup: round.customerPickup ?? false,
+    plannedShipDate: round.plannedShipDate ?? null,
     displayCode: mockRoundOrderRef(ticket).displayCode, customerName: mockRoundBuyerName(round, ticket),
     projectName: mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null, ownerName: ticket.createdByName ?? null,
     note: round.note ?? null, sentAt: round.sentAt ?? null, forwardedAt: round.forwardedAt ?? null,
     remaining: (round.lines ?? []).reduce((sum, l) => sum + mockRoundLineRemaining(round, l.itemId), 0),
     delayed: state == null && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'DELAYED')), state,
     deliveryAddress: round.deliveryAddress ?? null, deliveryMapUrl: round.deliveryMapUrl ?? null, deliveryContacts: round.deliveryContacts ?? [],
+    invoiceNumber: round.invoice?.number ?? null,
   };
 }
 
@@ -4745,7 +4747,7 @@ function mockRoundDto(round, ticket, user) {
         && mockSlips.some((s) => s.ticketId === round.ticketId && s.sourceInvoiceNumber === round.invoice.number
           && ['PENDING', 'CONFIRMED'].includes(s.status)),
     } : null,
-    lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null,
+    lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null, plannedShipDate: round.plannedShipDate ?? null,
     customerPickup: round.customerPickup ?? false,
     collected: round.customerPickup ? round.collected ?? null
       : round.status === 'INVOICED' && round.collected ? { on: round.collected.on, by: null } : null,
@@ -18585,10 +18587,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         .map(({ round, ticket }) => ({
           roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
           buyerName: mockRoundBuyerName(round, ticket), projectName: ticket.projectName ?? null, ownerName: ticket.createdByName ?? null,
-          forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null,
+          forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null, plannedShipDate: round.plannedShipDate ?? null,
           laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
         }))
-        .sort((a, b) => (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999'));
+        // DeliveryRequestRepository#awaitingInvoice: the effective ship day (planned, else requested; none last), then longest waiting.
+        .sort((a, b) => (a.plannedShipDate ?? a.requestedDate ?? '9999').localeCompare(b.plannedShipDate ?? b.requestedDate ?? '9999')
+          || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
       return delay({ items });
     },
     // DeliveryRequestService#issuedInvoices: issuer-grant holders only; the newest 100 INVOICED rounds, canVoid by the void rule.
@@ -18781,13 +18785,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#lockedWarehouseRound: warehouse staff only (403), still SENT (409).
-    async forward(rid) {
+    async forward(rid, body) {
       const { round, ticket, user } = mockWarehouseRound(rid);
+      const planned = body?.plannedShipDate ?? null;
+      if (planned && planned < bangkokTodayIso()) fail('วันที่จะส่งต้องไม่เป็นวันย้อนหลัง', 400);
       // The refusal counts every holder (the actor included); only the bell leaves the actor out.
       const holders = db.users.filter((u) => u.active && mockIsIssuer(u));
       const issuers = holders.filter((u) => u.id !== user.id);
       if (holders.length === 0) fail('ยังไม่มีผู้ออกใบกำกับภาษีในระบบ กรุณาแจ้งผู้ดูแล', 409);
-      Object.assign(round, { status: 'FORWARDED', forwardedByName: user.name, forwardedAt: new Date().toISOString() });
+      Object.assign(round, { status: 'FORWARDED', forwardedByName: user.name, forwardedAt: new Date().toISOString(), plannedShipDate: planned });
       pushEvent(ticket, user, 'DELIVERY_REQUEST_FORWARDED', null, null, `ส่งต่อให้ออกใบกำกับ รอบส่งที่ ${round.roundNo}`);
       // The issuers are the people holding can_issue_tax_invoice: the mock marks them with canIssueTaxInvoice.
       issuers.forEach((u) => addNotification(
@@ -19013,6 +19019,16 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         ));
       }
       return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#setPlannedShipDate: warehouse staff, only a FORWARDED round, never a past day; null clears.
+    async setPlannedShipDate(rid, plannedShipDate) {
+      const user = requireSession();
+      if (user.role !== 'warehouse') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const round = mockRoundOf(rid);
+      if (round.status !== 'FORWARDED') fail('แก้วันที่จะส่งได้เฉพาะรอบที่รอออกใบกำกับ', 409);
+      if (plannedShipDate && plannedShipDate < bangkokTodayIso()) fail('วันที่จะส่งต้องไม่เป็นวันย้อนหลัง', 400);
+      round.plannedShipDate = plannedShipDate || null;
+      return delay({ round: mockRoundDto(round, findTicketRaw(round.ticketId), user) });
     },
     // DeliveryRequestService#setPickup: the warehouse manager only.
     async setPickup(rid, customerPickup) {
