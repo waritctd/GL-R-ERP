@@ -14,10 +14,20 @@ function show(props) {
 }
 
 describe('NextStepCard with the job path', () => {
+  it('keeps the stage words for a paused or lost job', () => {
+    show({ stageText: true });
+    expect(screen.getByTestId('next-step-title').textContent).toBe('ออกใบแจ้งหนี้');
+    expect(screen.queryByText('รอของ')).toBeNull();
+  });
+
   it('prints step, phase and blocker from the path, and opens the matrix then hides it', () => {
     show({});
     expect(screen.getByTestId('status-step').textContent).toBe('ขั้น 10 จาก 18 · เฟส 5 ขอส่ง / ใบกำกับ');
     expect(screen.getByText('รอของ')).toBeTruthy();
+    // title is the current step, ถัดไป the next waiting one, ผู้ทำต่อ the current step's lane
+    expect(screen.getByTestId('next-step-title').textContent).toBe('ขั้น10');
+    expect(screen.getByText('ขั้น11')).toBeTruthy();
+    expect(screen.getByText('เซลล์ หรือ Sales Support')).toBeTruthy();
     expect(screen.queryByTestId('path-matrix')).toBeNull();
     fireEvent.click(screen.getByTestId('view-all-steps'));
     expect(screen.getByTestId('path-matrix')).toBeTruthy();

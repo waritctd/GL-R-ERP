@@ -98,7 +98,6 @@ import {
 import { isRemainingInvoiceReady, pickRemainingInvoice } from './remainingInvoiceReadiness.js';
 import { actsAsOwner, holdsAllSalesDocumentsGrant, isSalesOwner } from './dealOwnership.js';
 import { invalidateDealDocuments, useDocumentChain } from '../documentChain/documentChain.js';
-import { manualMoveLabel } from './stageMeta.js';
 import { quoteNextPartyBanner, resolveWorkState, secondaryWorkActions } from './workState.js';
 
 // Ticket-detail IA rebuild Phase 1 (see
@@ -1748,15 +1747,17 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     canViewDealTracking && canEditParties && isActiveLifecycle && {
       key: 'addParty', label: 'เพิ่มผู้รับเหมา', icon: 'plus', onSelect: () => runOnTab('overview', () => dealPartiesRef.current?.add()), testId: 'deal-add-party',
     },
-    canAdvance && !confirmOrderCta && {
+    // ขั้น 12 moves on by itself when the IR is issued, so moving on by hand there is the board's ข้ามไปขั้นอื่นด้วยตนเอง
+    // (it used to be a box above the card). Same gate as that box: the panel's own advance / guided advance.
+    (canAdvance || (summary.salesStage === 'PROCUREMENT' && next && !next.auto)) && !confirmOrderCta && {
       key: 'advanceStage',
       label: summary.salesStage === 'PROCUREMENT' && next
-        ? manualMoveLabel(summary.salesStage, next, '')
+        ? 'ข้ามไปขั้นอื่นด้วยตนเอง'
         : `เลื่อนไป: ${next ? dealStageLabel(next.code, summary.entryChannel).label : ''}`,
       icon: 'chevronRight',
-      disabled: !readyToAdvance || actionLoading,
-      disabledReason: !readyToAdvance ? STAGE_ADVANCE_GATE_HINT : undefined,
-      onSelect: handleOpenAdvance,
+      disabled: summary.salesStage === 'PROCUREMENT' ? actionLoading : (!readyToAdvance || actionLoading),
+      disabledReason: summary.salesStage !== 'PROCUREMENT' && !readyToAdvance ? STAGE_ADVANCE_GATE_HINT : undefined,
+      onSelect: summary.salesStage === 'PROCUREMENT' ? () => dealStagePanelRef.current?.skipByHand() : handleOpenAdvance,
       testId: 'deal-stage-advance',
     },
     bidOutcomeInMenu && { key: 'recordBidOutcome', label: 'บันทึกผลประมูล', icon: 'check', disabled: actionLoading, onSelect: () => setBidOutcomeOpen(true) },
@@ -2168,6 +2169,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               primaryAction={ticketChromeCondensed ? null : cardAction}
               onViewSteps={() => dealStagePanelRef.current?.toggleSteps()}
               path={jobPath}
+              stageText={!isActiveLifecycle || lost}
             />
           )}
         />

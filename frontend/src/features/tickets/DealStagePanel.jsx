@@ -235,7 +235,7 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   const canLost = hasAction('MARK_LOST') && !lost && summary.salesStage !== 'CLOSED_PAID';
   // The page's main button carries เลื่อนไป on ขั้น 1–2; one copy on the page.
   // No เลื่อนไป beside a main button that leads elsewhere (ยืนยันคำสั่งซื้อ → 10).
-  const showGuidedOpener = readinessBlocked && !advanceInHeader && !(ctaStage === 'ORDER_RECEIVED' && ctaStage !== next?.code);
+  const showGuidedOpener = readinessBlocked && !advanceInHeader && summary.salesStage !== 'PROCUREMENT' && !(ctaStage === 'ORDER_RECEIVED' && ctaStage !== next?.code);
   // One click, three writes IN ORDER: set the follow-up date (+ optional win%), log the activity, then advance
   // through the PARENT's own onUpdateStage so its invalidation + toast still run. The gate itself is unchanged —
   // this just satisfies it in one place instead of two scattered panels.
@@ -352,6 +352,15 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
       if (!(canAdvance && advanceReady && !actionLoading && next)) return;
       if (summary.salesStage === 'PROCUREMENT' && !goodsArrived(summary.fulfillmentStatus)) setProcurementSkipTarget(next); // warn before skipping ahead
       else onUpdateStage({ stage: next.code });
+    },
+    // ⋯ ข้ามไปขั้นอื่นด้วยตนเอง at ขั้น 12: the move when it is ready (with the warning above), else the guided one that
+    // collects the follow-up and activity first. The same two paths the box above the card used to open.
+    skipByHand: () => {
+      if (!next || actionLoading) return;
+      if (canAdvance && advanceReady) {
+        if (!goodsArrived(summary.fulfillmentStatus)) setProcurementSkipTarget(next);
+        else onUpdateStage({ stage: next.code });
+      } else if (readinessBlocked) setGuidedOpen(true);
     },
     // The page's ขั้น 1–2 main button: move now when ready, else collect the follow-up + activity first.
     startAdvance: () => {
