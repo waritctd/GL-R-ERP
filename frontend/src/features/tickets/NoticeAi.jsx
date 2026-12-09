@@ -105,14 +105,16 @@ function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose }) {
 }
 
 /** The tick on a received-payment row. `receipt` is a PaymentReceiptDto (expressDoneAt / expressDoneByName). Shows the
- * state to everyone who reads the row; the control only to who may act. Reusable by S8's lists. */
-export function ExpressDoneTick({ receipt, ticketId, user, showToast }) {
+ * state to everyone who reads the row; the control only to who may act. {@code onChanged} lets a list outside the deal
+ * page refresh itself (S8's รับเงินแล้ว tab). */
+export function ExpressDoneTick({ receipt, ticketId, user, showToast, onChanged }) {
   const queryClient = useQueryClient();
   const done = Boolean(receipt.expressDoneAt);
   const toggle = useMutation({
     mutationFn: () => (done ? api.tickets.clearReceiptExpressDone(receipt.receiptId) : api.tickets.setReceiptExpressDone(receipt.receiptId)),
     onSuccess: () => {
       if (ticketId != null) queryClient.invalidateQueries({ queryKey: queryKeys.ticketPayments(ticketId) });
+      onChanged?.();
     },
     onError: (err) => showToast?.('error', err.message || 'บันทึกไม่สำเร็จ'),
   });

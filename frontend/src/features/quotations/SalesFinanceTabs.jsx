@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -13,6 +13,7 @@ import { cn } from '../../utils/cn.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
 import { canViewTaxInvoices } from '../../app/permissions.js';
 import { ExpressDocuments } from '../finance/ExpressDocuments.jsx';
+import { ExpressDoneTick } from '../tickets/NoticeAi.jsx';
 import { SlipFields, unresolvedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
 
 // เอกสารขาย › การเงิน (spec 0015 S8, board RV4): three read only lists under one second level. The server decides who
@@ -26,7 +27,8 @@ export const FIN_TABS = [
 
 const GRID_SLIPS = 'grid-cols-[minmax(0,2fr)_minmax(8rem,.8fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(9rem,.9fr)]';
 const GRID_INVOICES = 'grid-cols-[minmax(0,2fr)_minmax(11rem,1fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(10rem,1fr)]';
-const GRID_RECEIVED = 'grid-cols-[minmax(0,2fr)_minmax(8rem,.8fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)]';
+const GRID_RECEIVED = 'grid-cols-[minmax(0,2fr)_minmax(8rem,.8fr)_minmax(7rem,.8fr)_minmax(12rem,1.2fr)_minmax(7rem,.6fr)]';
+const EXPRESS_CHIPS = [['pending', 'ยังไม่ทำใน Express'], ['done', 'ทำใน Express แล้ว'], ['all', 'ทั้งหมด']];
 
 const MONEY_STATE = {
   PAID: { label: 'รับเงินแล้ว', tone: 'success' },
@@ -132,7 +134,7 @@ function InvoicesList({ rows, loading, error }) {
     const m = MONEY_STATE[r.moneyState];
     return m ? <StatusBadge tone={m.tone}>{m.label}</StatusBadge> : <span className="text-sm text-text-muted">-</span>;
   };
-  // kind is IV today; AI rows (spec 0015 S9) render the same way the day they arrive.
+  // kind is IV (a delivery round) or AI (an issued notice's Express document, S9).
   const number = (r) => (
     <span className="inline-flex items-baseline gap-1.5"><span className="text-2xs text-text-muted">{r.kind}</span><span className="font-mono text-sm">{r.number}</span></span>
   );
@@ -171,17 +173,21 @@ function ExpressDocsModal({ row, onClose }) {
   );
 }
 
-function ReceivedList({ rows, loading, error }) {
+function ReceivedList({ rows, loading, error, user }) {
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(null);
+  const tick = (r) => (
+    <ExpressDoneTick receipt={r} user={user} onChanged={() => queryClient.invalidateQueries({ queryKey: ['sales-documents', 'received'] })} />
+  );
   const docs = (r) => (
     <Button type="button" variant="secondary" className="min-h-11" onClick={() => setOpen(r)}><Icon name="fileText" size={16} />เอกสาร</Button>
   );
   const sub = (r) => [r.docCode, PURPOSE[r.kind] ?? r.kind].filter(Boolean).join(' · ');
-  // S9 hook: tick column goes here (express_done_at, "ทำใน Express แล้ว"), between วันที่รับ and the เอกสาร button.
   const columns = [
     { key: 'customer', header: 'ลูกค้า / เอกสาร', render: (r) => <CustomerCell name={r.customerName} sub={sub(r)} /> },
     { key: 'amount', header: 'ยอดรับ', align: 'right', render: (r) => money(r.amount) },
     { key: 'date', header: 'วันที่รับ', render: (r) => <span className="text-sm">{formatThaiDate(r.receivedDate)}</span> },
+    { key: 'express', header: 'Express', render: tick },
     { key: 'actions', header: '', align: 'right', render: docs },
   ];
   return (
@@ -192,7 +198,7 @@ function ReceivedList({ rows, loading, error }) {
           <div className="grid gap-2" data-testid="fin-received-card">
             <div className="flex items-start justify-between gap-2"><b className="text-sm [overflow-wrap:anywhere]">{r.customerName ?? '-'}</b>{money(r.amount)}</div>
             <span className="text-xs text-text-muted">{`${sub(r)} · รับ ${formatThaiDate(r.receivedDate)}`}</span>
-            {/* S9 hook: tick column goes here */}
+            {tick(r)}
             {docs(r)}
           </div>
         )}
@@ -206,6 +212,7 @@ function ReceivedList({ rows, loading, error }) {
 export function SalesFinance({ user, fin, onFin, toggle }) {
   const isMobile = useIsMobile();
   const [text, setText] = useState('');
+  const [express, setExpress] = useState('pending');
   const debounced = useDebounced(text.trim());
   const q = text.trim() === '' ? '' : debounced; // clearing the box (a tab change) must not wait out the debounce
   const sales = ['sales', 'sales_manager'].includes(user?.role);
@@ -215,9 +222,13 @@ export function SalesFinance({ user, fin, onFin, toggle }) {
   const invAll = useQuery({ queryKey: queryKeys.salesDocumentsTaxInvoices({}), queryFn: () => api.salesDocuments.taxInvoices({}).then((r) => r.rows ?? []), retry: false });
   const recAll = useQuery({ queryKey: queryKeys.salesDocumentsReceived({}), queryFn: () => api.salesDocuments.received({}).then((r) => r.rows ?? []), retry: false });
   const inv = useQuery({ queryKey: queryKeys.salesDocumentsTaxInvoices({ q }), queryFn: () => api.salesDocuments.taxInvoices({ q }).then((r) => r.rows ?? []), enabled: fin === 'invoices' && q !== '', retry: false });
-  const rec = useQuery({ queryKey: queryKeys.salesDocumentsReceived({ q }), queryFn: () => api.salesDocuments.received({ q }).then((r) => r.rows ?? []), enabled: fin === 'received' && q !== '', retry: false });
-  const counts = { slips: slipRows.length, invoices: invAll.data?.length, received: recAll.data?.length };
   const searching = q !== '';
+  // The list follows the Express chip on the server (`express`); with no text and 'ทั้งหมด' it is the unfiltered list above.
+  const expressParam = express === 'all' ? '' : express;
+  const rec = useQuery({ queryKey: queryKeys.salesDocumentsReceived({ q, express: expressParam }), queryFn: () => api.salesDocuments.received({ q, express: expressParam }).then((r) => r.rows ?? []), enabled: fin === 'received', retry: false });
+  const counts = { slips: slipRows.length, invoices: invAll.data?.length, received: recAll.data?.length };
+  const pendingCount = (recAll.data ?? []).filter((r) => !r.expressDoneAt).length;
+  const expressCounts = { pending: pendingCount, done: (recAll.data?.length ?? 0) - pendingCount };
   const searchBox = fin !== 'slips' ? (
     <input type="search" value={text} onChange={(e) => setText(e.target.value)} aria-label="ค้นหา"
       placeholder={fin === 'invoices' ? 'ค้นหาเลขที่ / ลูกค้า' : 'ค้นหาลูกค้า / เลขที่เอกสาร'}
@@ -268,7 +279,20 @@ export function SalesFinance({ user, fin, onFin, toggle }) {
           <InvoicesList rows={(searching ? inv : invAll).data ?? []} loading={(searching ? inv : invAll).isLoading} error={(searching ? inv : invAll).isError} />
         </>
       ) : null}
-      {fin === 'received' ? <ReceivedList rows={(searching ? rec : recAll).data ?? []} loading={(searching ? rec : recAll).isLoading} error={(searching ? rec : recAll).isError} /> : null}
+      {fin === 'received' ? (
+        <>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="กรอง Express">
+            {EXPRESS_CHIPS.map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={express === key} data-testid={`express-chip-${key}`} onClick={() => setExpress(key)}
+                className={cn('inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full border border-solid px-3 text-sm',
+                  express === key ? 'border-primary bg-primary-subtle font-bold text-primary' : 'border-border bg-surface text-text')}>
+                {label}{key !== 'all' && recAll.data ? <span className="tabular-nums">{expressCounts[key]}</span> : null}
+              </button>
+            ))}
+          </div>
+          <ReceivedList rows={rec.data ?? []} loading={rec.isLoading} error={rec.isError} user={user} />
+        </>
+      ) : null}
     </div>
   );
 }

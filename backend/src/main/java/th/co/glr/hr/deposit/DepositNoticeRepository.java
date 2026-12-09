@@ -111,7 +111,7 @@ public class DepositNoticeRepository {
         """;
 
     /** An ISSUED notice that holds an AI number and whose deal has no confirmed deposit money yet (same money test as the list's moneyReceived). */
-    static final String AI_AWAITING_SQL = """
+    public static final String AI_AWAITING_SQL = """
         (d.ai_number IS NOT NULL AND d.status = 'ISSUED' AND (SELECT COALESCE(SUM(CASE WHEN r.kind = 'ADJUSTMENT' THEN -r.amount ELSE r.amount END), 0)
             FROM sales.payment_receipt r WHERE r.ticket_id = d.ticket_id AND r.kind IN ('DEPOSIT', 'ADJUSTMENT')) <= 0)
         """;

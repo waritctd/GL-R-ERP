@@ -296,7 +296,13 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
       { kind: 'AI', number: 'AI2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: null, date: '2026-12-08', amount: null, moneyState: 'AI_WAITING' },
       { kind: 'IV', number: 'IV2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: 1, date: '2026-12-06', amount: 48150, moneyState: 'SLIP_SENT' },
     ] });
-    api.salesDocuments.received.mockResolvedValue({ rows: [] });
+    const receipts = [
+      { receiptId: 1, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', kind: 'DEPOSIT', docCode: 'GLRD69901', amount: 66250, receivedDate: '2026-12-02', expressDoneAt: null, expressDoneByName: null },
+      { receiptId: 2, ticketId: 93, ticketCode: 'PR-2026-9003', customerName: 'ร้านตัวอย่าง', kind: 'BALANCE', docCode: 'GLRD69903', amount: 24075, receivedDate: '2026-12-08', expressDoneAt: '2026-12-08T07:05:00Z', expressDoneByName: 'Sales Support' },
+    ];
+    api.salesDocuments.received.mockImplementation(async ({ express } = {}) => ({
+      rows: receipts.filter((r) => (express === 'done' ? r.expressDoneAt : express === 'pending' ? !r.expressDoneAt : true)),
+    }));
 
     renderListPage(salesUser);
     await screen.findByRole('tablist', { name: 'ประเภทเอกสาร' });
@@ -321,7 +327,16 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.queryByRole('link', { name: 'ไปหน้าใบกำกับภาษี' })).toBeNull(); // not an issuer
     expect(screen.getByTestId('location-search').textContent).toBe('?view=finance&fin=invoices');
     fireEvent.click(screen.getByTestId('fin-received'));
-    expect((await screen.findAllByText('ยังไม่มีรายการรับเงิน')).length).toBeGreaterThan(0);
+    // default chip = ยังไม่ทำใน Express, counts from the unfiltered list; the tick control shows to Sales Support
+    expect(await screen.findByText('GLRD69901 · ใบแจ้งมัดจำ')).not.toBeNull();
+    expect(screen.queryByText('GLRD69903 · ใบแจ้งหนี้ส่วนที่เหลือ')).toBeNull();
+    expect(screen.getByTestId('express-chip-pending').textContent).toBe('ยังไม่ทำใน Express1');
+    expect(screen.getByTestId('express-chip-done').textContent).toBe('ทำใน Express แล้ว1');
+    expect(screen.getByRole('checkbox', { name: 'ทำใน Express แล้ว' }).checked).toBe(false);
+    fireEvent.click(screen.getByTestId('express-chip-done'));
+    expect(await screen.findByText('GLRD69903 · ใบแจ้งหนี้ส่วนที่เหลือ')).not.toBeNull();
+    expect(screen.getByText(/โดย Sales Support/)).not.toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'ทำใน Express แล้ว' }).checked).toBe(true);
   });
 
   it('a quotation row lists the documents made from it; an invoice opens the dialog on that quotation', async () => {

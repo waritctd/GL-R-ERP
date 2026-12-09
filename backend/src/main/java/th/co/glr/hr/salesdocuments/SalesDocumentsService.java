@@ -29,9 +29,9 @@ public class SalesDocumentsService {
         return new TaxInvoices(repository.taxInvoices(from, to, q));
     }
 
-    public Received received(LocalDate from, LocalDate to, String q, UserPrincipal actor) {
+    public Received received(LocalDate from, LocalDate to, String q, String express, UserPrincipal actor) {
         require(actor);
-        return new Received(repository.received(from, to, q));
+        return new Received(repository.received(from, to, q, express));
     }
 
     private void require(UserPrincipal actor) {

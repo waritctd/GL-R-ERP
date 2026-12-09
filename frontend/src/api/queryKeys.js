@@ -36,7 +36,7 @@ export const queryKeys = {
   paymentSlipsMissing: () => ['payment-slips', 'missing'],
   // เอกสารขาย › การเงิน (spec 0015 S8). The slips tab reuses paymentSlips().
   salesDocumentsTaxInvoices: (filters = {}) => ['sales-documents', 'tax-invoices', filters.from ?? '', filters.to ?? '', filters.q ?? ''],
-  salesDocumentsReceived: (filters = {}) => ['sales-documents', 'received', filters.from ?? '', filters.to ?? '', filters.q ?? ''],
+  salesDocumentsReceived: (filters = {}) => ['sales-documents', 'received', filters.from ?? '', filters.to ?? '', filters.q ?? '', filters.express ?? ''],
   paymentSlipsOpenDeals: (q) => ['payment-slips', 'open-deals', q ?? ''],
   feedbackMine: () => ['feedback', 'mine'],
   feedbackAll: () => ['feedback', 'all'],

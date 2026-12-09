@@ -25,12 +25,12 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
     @Test
     void onlyAccountCeoAndManageAllHoldersRead() {
         for (var denied : new th.co.glr.hr.auth.UserPrincipal[] {salesRep, importUser, employeeUser, hrUser}) {
-            assertThatThrownBy(() -> docs.received(null, null, null, denied))
+            assertThatThrownBy(() -> docs.received(null, null, null, null, denied))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
             assertThatThrownBy(() -> docs.taxInvoices(null, null, null, denied))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
         }
-        docs.received(null, null, null, accountUser);
+        docs.received(null, null, null, null, accountUser);
         // the grant works for a sales person (Sales Support), never for another role
         jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
             new MapSqlParameterSource("id", salesRep.id()));
@@ -39,7 +39,7 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(service.get(createTicket("PROCUREMENT"), salesRep)).isNotNull();
         jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
             new MapSqlParameterSource("id", importUser.id()));
-        assertThatThrownBy(() -> docs.received(null, null, null, importUser))
+        assertThatThrownBy(() -> docs.received(null, null, null, null, importUser))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
     }
 
@@ -48,14 +48,23 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         long deal = createTicket("PROCUREMENT");
         insertPayment(deal, "DEPOSIT", new BigDecimal("500.00"));
         insertPayment(deal, "ADJUSTMENT", new BigDecimal("100.00"));
-        var rows = docs.received(null, null, null, accountUser).rows();
+        var rows = docs.received(null, null, null, null, accountUser).rows();
         assertThat(rows).hasSize(1);
         assertThat(rows.get(0).kind()).isEqualTo("DEPOSIT");
         assertThat(rows.get(0).amount()).isEqualByComparingTo("500.00");
         assertThat(rows.get(0).docCode()).isEqualTo("FIN-" + deal + "-DEPOSIT");
-        assertThat(docs.received(null, null, "ลูกค้าทดสอบ", accountUser).rows()).hasSize(1);
-        assertThat(docs.received(null, null, "ไม่มีชื่อนี้", accountUser).rows()).isEmpty();
-        assertThat(docs.received(LocalDate.now().plusDays(1), null, null, accountUser).rows()).isEmpty();
+        assertThat(rows.get(0).expressDoneAt()).isNull();
+        // S9 tick: "done" lists it with who and when, "pending" no longer does
+        jdbc.update("UPDATE sales.payment_receipt SET express_done_at = now(), express_done_by = :e WHERE receipt_id = :r",
+            new MapSqlParameterSource().addValue("e", accountUser.id()).addValue("r", rows.get(0).receiptId()));
+        assertThat(docs.received(null, null, null, "pending", accountUser).rows()).isEmpty();
+        var done = docs.received(null, null, null, "done", accountUser).rows();
+        assertThat(done).hasSize(1);
+        assertThat(done.get(0).expressDoneAt()).isNotNull();
+        assertThat(done.get(0).expressDoneByName()).isNotBlank();
+        assertThat(docs.received(null, null, "ลูกค้าทดสอบ", null, accountUser).rows()).hasSize(1);
+        assertThat(docs.received(null, null, "ไม่มีชื่อนี้", null, accountUser).rows()).isEmpty();
+        assertThat(docs.received(LocalDate.now().plusDays(1), null, null, null, accountUser).rows()).isEmpty();
     }
 
     @Test
@@ -75,6 +84,27 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
 
         sql("UPDATE sales.payment_slip SET status = 'CONFIRMED' WHERE source_invoice_number = 'IV2699003' AND ticket_id = :id", deal);
         assertThat(docs.taxInvoices(null, null, "IV2699003", accountUser).rows().get(0).moneyState()).isEqualTo("PAID");
+    }
+
+    @Test
+    void issuedNoticesWithAnAiNumberJoinTheTaxInvoiceList_waitingUntilMoneyIsConfirmed() {
+        long deal = createTicket("PROCUREMENT");
+        jdbc.update("""
+            INSERT INTO sales.deposit_notice (ticket_id, version, status, customer_name, deposit_percent, subtotal, deposit_amount,
+                vat_percent, vat_amount, total_payable, ai_number, ai_date)
+            VALUES (:t, 1, 'ISSUED', 'บริษัท ตัวอย่าง จำกัด', 0.3, 1000.00, 300.00, 0.07, 21.00, 321.00, 'AI2699901', DATE '2026-12-08')
+            """, new MapSqlParameterSource("t", deal));
+        invoice(deal, 1, "IV2699901", null);
+        var rows = docs.taxInvoices(null, null, "26999", accountUser).rows();
+        var ai = rows.stream().filter(r -> r.kind().equals("AI")).toList();
+        assertThat(ai).hasSize(1);
+        assertThat(ai.get(0).number()).isEqualTo("AI2699901");
+        assertThat(ai.get(0).amount()).isEqualByComparingTo("321.00");
+        assertThat(ai.get(0).date()).isEqualTo(LocalDate.of(2026, 12, 8));
+        assertThat(ai.get(0).moneyState()).isEqualTo("AI_WAITING");
+        assertThat(rows).hasSize(2); // the IV beside it
+        insertPayment(deal, "DEPOSIT", new BigDecimal("321.00"));
+        assertThat(docs.taxInvoices(null, null, "AI2699901", accountUser).rows().get(0).moneyState()).isEqualTo("PAID");
     }
 
     private void invoice(long ticketId, int round, String number, String paymentState) {

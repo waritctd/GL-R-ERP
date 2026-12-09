@@ -32,7 +32,8 @@ public class SalesDocumentsController {
     @GetMapping("/received")
     Received received(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
-                      @RequestParam(required = false) String q, HttpSession session) {
-        return service.received(from, to, q, sessions.requireUser(session));
+                      @RequestParam(required = false) String q,
+                      @RequestParam(required = false) String express, HttpSession session) {
+        return service.received(from, to, q, express, sessions.requireUser(session));
     }
 }

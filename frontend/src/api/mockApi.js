@@ -18723,17 +18723,27 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           roundNo: r.roundNo ?? null, date: r.invoice.date ?? null, amount: r.invoice.total ?? null, moneyState: state,
         };
       });
+      // AI rows (S9): an ISSUED notice or remaining invoice holding an AI number; aiAwaitingMoney is the same flag the lists use.
+      [...mockDepositNotices.map((d) => [d, d.totalPayable]), ...mockRemainingInvoices.map((d) => [d, d.grandTotal])]
+        .filter(([d]) => d.aiNumber && d.status === 'ISSUED').forEach(([d, amount]) => {
+          const ticket = db.tickets.find((t) => t.id === d.ticketId);
+          rows.push({
+            kind: 'AI', number: d.aiNumber, ticketId: d.ticketId, ticketCode: ticket?.code ?? '', customerName: d.customerName ?? ticket?.customerName ?? null,
+            roundNo: null, date: d.aiDate ?? null, amount: amount ?? null, moneyState: d.aiAwaitingMoney ? 'AI_WAITING' : 'PAID',
+          });
+        });
       return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'date', 'number') });
     },
-    async received({ from, to, q } = {}) {
+    async received({ from, to, q, express } = {}) {
       requireMockSalesDocuments();
       const rows = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
         const ticket = db.tickets.find((t) => t.id === r.ticketId);
         return {
           receiptId: r.receiptId, ticketId: r.ticketId, ticketCode: ticket?.code ?? '', customerName: ticket?.customerName ?? null, kind: r.kind,
           docCode: r.receiptRef ?? null, amount: r.amount, receivedDate: String(r.receivedAt).slice(0, 10),
+          expressDoneAt: r.expressDoneAt ?? null, expressDoneByName: r.expressDoneByName ?? null,
         };
-      });
+      }).filter((r) => express === 'done' ? r.expressDoneAt : express === 'pending' ? !r.expressDoneAt : true);
       return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'receivedDate', 'docCode') });
     },
   },
