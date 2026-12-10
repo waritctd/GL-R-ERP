@@ -52,7 +52,7 @@ class GrantHolderActsAsSalesIntegrationTest extends AbstractPostgresIntegrationT
         assertThat(EmployeeGrants.has(jdbc, id, Capability.ISSUE_TAX_INVOICE)).as("other capability").isFalse();
 
         // the login query and the tax invoice reader use the same fragment: a grant row alone is enough
-        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'CREATE_QUOTATION')", Map.of("id", id));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'CREATE_QUOTATION') ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", id));
         assertThat(resolver.current(id)).get().extracting(UserPrincipal::role).isEqualTo("sales");
         jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'ISSUE_TAX_INVOICE')", Map.of("id", id));
         assertThat(EmployeeAuthRepository.canIssueTaxInvoice(jdbc, id)).isTrue();
@@ -66,7 +66,7 @@ class GrantHolderActsAsSalesIntegrationTest extends AbstractPostgresIntegrationT
 
     private void setGrant(long id, boolean granted) {
         jdbc.update(granted
-            ? "INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'CREATE_QUOTATION')"
+            ? "INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'CREATE_QUOTATION') ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING"
             : "UPDATE hr.employee_grant SET revoked_at = now() WHERE employee_id = :id AND capability = 'CREATE_QUOTATION' AND revoked_at IS NULL",
             Map.of("id", id));
     }

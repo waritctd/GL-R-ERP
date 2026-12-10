@@ -77,7 +77,7 @@ public class GrantAdminRepository {
             if (!active.isEmpty()) {
                 return active.get(0);
             }
-            return new CapabilityState(c.name(), EmployeeGrants.has(jdbc, employeeId, c), null, null, null);
+            return new CapabilityState(c.name(), false, null, null, null);
         }).toList();
         List<HistoryEntry> history = new java.util.ArrayList<>();
         jdbc.query("""

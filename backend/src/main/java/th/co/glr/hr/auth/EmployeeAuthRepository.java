@@ -21,7 +21,7 @@ public class EmployeeAuthRepository {
                e.created_at::date AS created_at,
                e.password_hash,
                e.must_change_password,
-               @CAN_CREATE_QUOTATION@ AS CREATE_QUOTATION,
+               @CAN_CREATE_QUOTATION@ AS can_create_quotation,
                d.division_id,
                d.source_code AS division_code,
                d.name_th AS division_name,
@@ -114,7 +114,7 @@ public class EmployeeAuthRepository {
      * gives an employee/qc/warehouse holder the {@code sales} role).
      *
      * <p>Same shape and same discipline as {@link #isAdmin}: a live read against
-     * {@code hr.employee_grant CREATE_QUOTATION}, restricted to active rows, decided fresh on every
+     * {@code hr.employee_grant} (CREATE_QUOTATION), restricted to active rows, decided fresh on every
      * call rather than trusted from the session principal (which is captured at login and would
      * otherwise go stale the moment a grant is added or revoked).
      * This IS a security gate: {@code th.co.glr.hr.auth.DealEntryAccess} and
@@ -265,7 +265,7 @@ public class EmployeeAuthRepository {
             rs.getObject("created_at", LocalDate.class),
             rs.getString("password_hash"),
             rs.getBoolean("must_change_password"),
-            rs.getBoolean("CREATE_QUOTATION")
+            rs.getBoolean("can_create_quotation")
         );
     }
 

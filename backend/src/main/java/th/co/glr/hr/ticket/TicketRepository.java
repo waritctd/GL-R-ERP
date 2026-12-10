@@ -182,7 +182,6 @@ public class TicketRepository {
             "SELECT EXISTS(SELECT 1 FROM sales.commission_record WHERE source_ticket_id = :id)",
             Map.of("id", ticketId), Boolean.class));
     }
-
     /** Tests' convenience: the default {@value QuietRule#DEFAULT_QUIET_DAYS}-day quiet rule. */
     /** Live {@code MANAGE_ALL_SALES_DOCUMENTS} read, for the services that gate on deal ownership and hold no EmployeeAuthRepository. */
     public boolean holdsAllSalesDocumentsGrant(th.co.glr.hr.auth.UserPrincipal actor) {
@@ -194,7 +193,6 @@ public class TicketRepository {
         return th.co.glr.hr.auth.EmployeeAuthRepository.canIssueTaxInvoice(jdbc, employeeId);
     }
 
-    /** Live {@code READ_ALL_SALES} read, for services that hold no EmployeeAuthRepository (AttachmentController). */
     /** The showroom team's grant: reads every SHOWROOM no-project order. */
     public boolean holdsShowroomOrdersGrant(long employeeId) {
         return th.co.glr.hr.auth.EmployeeAuthRepository.canSeeShowroomOrders(jdbc, employeeId);
