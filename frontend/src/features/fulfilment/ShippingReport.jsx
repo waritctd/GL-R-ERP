@@ -19,7 +19,7 @@ const SIZE = 50;
 const STATUS = {
   UNSET: { label: 'ยังไม่ระบุสถานะ', tone: 'neutral' },
   BY_ROUND: { label: 'ตามรอบส่ง', tone: 'now' },
-  PICKUP_WAREHOUSE: { label: 'รับเองที่คลัง', tone: 'now' },
+  PICKUP_WAREHOUSE: { label: 'รับเองที่โกดัง', tone: 'now' },
   PICKUP_SHOWROOM: { label: 'รับเองที่โชว์รูม', tone: 'now' },
   DOC_CORRECTED: { label: 'แก้ไขเอกสาร', tone: 'warn' },
   CANCELLED: { label: 'ยกเลิก', tone: 'bad' },

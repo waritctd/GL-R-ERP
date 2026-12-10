@@ -139,7 +139,7 @@ class ImportTreasuryFactoryFileIntegrationTest extends AbstractPostgresIntegrati
     }
 
     @Test
-    void reminder_threeDaysBefore_oncePerDueDate_oneBellAndOneMailPerImportEmployee() {
+    void reminder_threeDaysBefore_oncePerDueDate_oneBellPerImportEmployeeAndOneMail() {
         long division = jdbc.queryForObject("INSERT INTO hr.division (source_code, name_th, is_active) VALUES ('PCIM', 'นำเข้า', TRUE)"
             + " RETURNING division_id", Map.of(), Long.class);
         jdbc.update("UPDATE hr.employee SET division_id = :d WHERE employee_id = :e", Map.of("d", division, "e", importer.id()));
@@ -162,13 +162,13 @@ class ImportTreasuryFactoryFileIntegrationTest extends AbstractPostgresIntegrati
         job.remind(today);
         job.remind(today);
         assertThat(count("SUPPLIER_INVOICE_DUE")).isEqualTo(2);
-        assertThat(mails).hasSize(2).allMatch(m -> m.startsWith("employee|")).first().asString().contains("INV-9").contains("1,200.00 USD").contains("30/11/2569");
+        assertThat(mails).hasSize(1).allMatch(m -> m.startsWith("import|")).first().asString().contains("INV-9").contains("1,200.00 USD").contains("30/11/2569");
 
         service.changeInvoice(inv.id(), new InvoiceChange(null, null, null, null, null, null, LocalDate.of(2026, 12, 5), null, null), importer);
         job.remind(today);
         job.remind(LocalDate.of(2026, 12, 2));
         assertThat(count("SUPPLIER_INVOICE_DUE")).isEqualTo(4);
-        assertThat(mails).hasSize(4);
+        assertThat(mails).hasSize(2);
     }
 
     private int count(String type) {
