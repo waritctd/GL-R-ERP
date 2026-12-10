@@ -1234,6 +1234,8 @@ export const api = {
     setRequesters: (id, employeeIds) => apiRequest(API_ROUTES.feedback.requesters(id), { method: 'PUT', body: { employeeIds } }),
   },
   commissions: {
+    // Returns the URL to GET (cookie auth), like attachments.fileUrl: the browser opens or saves the file.
+    invoiceFileUrl: (id) => API_ROUTES.commissions.invoiceFile(id),
     list: (params) => apiRequest(withQuery(API_ROUTES.commissions.list, params)),
     // sales_manager/ceo รออนุมัติ view: -> { commissions: [PendingCommissionDto] }.
     pendingApproval: () => apiRequest(API_ROUTES.commissions.pendingApproval),

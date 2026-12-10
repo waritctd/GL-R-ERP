@@ -40,6 +40,7 @@ public class CommissionService {
     // (createFromDeal) at deal close.
     private static final Set<String> SUBMIT_ROLES = Set.of("account", "sales_manager", "ceo");
     private static final Set<String> CREATE_FROM_DEAL_ROLES = Set.of("account");
+    private static final Set<String> INVOICE_FILE_ROLES = Set.of("sales_manager", "ceo");
     private static final Set<String> MANAGER_ROLES = Set.of("sales_manager");
     private static final Set<String> PENDING_VIEW_ROLES = Set.of("sales_manager", "ceo");
     private static final Set<String> CEO_ROLES = Set.of("ceo");
@@ -1226,6 +1227,35 @@ public class CommissionService {
         BigDecimal stockBonusAmount,
         BigDecimal teamOverrideAmount,
         BigDecimal totalCommission) {}
+
+    public record InvoiceFileContent(String fileName, String mimeType, byte[] content) {}
+
+    /** Tax invoice file behind a commission record: the reviewers (sales_manager, ceo) only. */
+    public InvoiceFileContent invoiceFile(long id, UserPrincipal actor) {
+        if (!INVOICE_FILE_ROLES.contains(actor.role())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        Long attachmentId = Optional.ofNullable(requireRecord(id).invoiceDetails())
+            .map(InvoiceDetails::invoiceAttachmentId).orElseThrow(() ->
+                new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์ใบกำกับภาษีของรายการนี้"));
+        CommissionAttachmentRepository.InvoiceFile file = commissionAttachments.findInvoiceFile(attachmentId)
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์ใบกำกับภาษีของรายการนี้"));
+        byte[] content = commissionAttachments.findBlobContent(attachmentId).orElse(null);
+        if (content == null && fileStorage.existsOnDisk(file.filePath())) {
+            try {
+                content = fileStorage.readDiskBytes(file.filePath());
+            } catch (java.io.IOException e) {
+                org.slf4j.LoggerFactory.getLogger(CommissionService.class)
+                    .warn("commission invoice attachment {} is on disk but unreadable", attachmentId, e);
+                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "อ่านไฟล์ใบกำกับไม่ได้ในขณะนี้ กรุณาลองใหม่");
+            }
+        }
+        if (content == null) {
+            throw new ApiException(HttpStatus.GONE, "ไฟล์เอกสารนี้สูญหายจากระบบจัดเก็บ กรุณาติดต่อฝ่ายบัญชี");
+        }
+        return new InvoiceFileContent(file.fileName(),
+            file.mimeType() != null ? file.mimeType() : "application/octet-stream", content);
+    }
 
     private CommissionRecord requireRecord(long id) {
         return commissions.findById(id)

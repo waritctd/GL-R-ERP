@@ -25,6 +25,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
     ...actual,
     api: {
       commissions: {
+        invoiceFileUrl: (id) => `/api/commissions/${id}/invoice-file`,
         list: vi.fn(),
         payrollReady: vi.fn(),
         createFromDeal: vi.fn(),
@@ -348,6 +349,9 @@ describe('CommissionPage — edit-deductions pencil gated on the viewer\'s stage
     api.commissions.list.mockResolvedValue({ commissions: [mgrStage, ceoStage] });
     api.commissions.pendingApproval.mockResolvedValue({ commissions: [dtoOf(ceoStage)] });
     renderPage(ceoUser);
+
+    // The manager/CEO opens the tax invoice file from the ใบกำกับ cell.
+    expect(within(await allRecords()).getByRole('link', { name: 'INV-405-0601' }).getAttribute('href')).toBe('/api/commissions/601/invoice-file');
 
     await openRow('INV-405-0601');
     const panel601 = await screen.findByTestId('detail-panel-601');
