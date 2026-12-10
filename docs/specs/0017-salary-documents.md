@@ -1,6 +1,6 @@
 # 0017 Salary documents: payslip and salary certificate
 
-Status: built, awaiting the owner. Design approved 2026-12-10 (canvas SC1 to SC8).
+Status: built, owner approved the open points 2026-12-10. Design approved 2026-12-10 (canvas SC1 to SC8).
 
 ## What it does
 
@@ -31,6 +31,6 @@ Status: built, awaiting the owner. Design approved 2026-12-10 (canvas SC1 to SC8
 ## Open points
 
 - The link in the notice renders a fresh copy from current data; the downloaded file is not kept.
-- The printed signer title is a placeholder until confirmed.
+- The printed signer title ผู้จัดการฝ่ายบุคคล is confirmed by the owner (2026-12-10).
 - CEO may use the issuing routes, but the HR employee page is open to HR only, so CEO has no screen for it.
 - An English certificate needs the English name and position on file.
