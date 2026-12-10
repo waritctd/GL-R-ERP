@@ -46,7 +46,7 @@ Slice T2, factory payments (item 3)
 - AC-7. The same invoice number twice for one factory is refused, unless the first was cancelled.
 - AC-8. Tab จ่ายโรงงาน lists unpaid invoices sorted by due date, nearest first. Overdue rows are red, rows due within 7 days are highlighted. A filter shows paid ones too.
 - AC-9. Import can mark an invoice paid with a paid date, and undo it. Import can cancel an invoice with a reason. Who and when is kept for each.
-- AC-10. The import dashboard card จ่ายโรงงาน 7 วัน shows the count and the total per currency of unpaid invoices due within 7 days (overdue included), and opens the tab.
+- AC-10. The import dashboard card จ่ายโรงงาน 7 วัน shows the count and an estimated baht total (at today's UOB selling TT) of unpaid invoices due within 7 days (overdue included), and opens the tab; if any currency has no rate it shows the totals per currency instead. (Changed 2026-12-10 by the approved redesign.)
 
 Slice T3, KBank debt and TR limit (items 1, 2)
 - AC-11. Import uploads the KBank daily debt file on tab หนี้ธนาคาร. The portal reads every debt line (reference, kind, currency, amount, due date) and the TR limit (limit, used, left) and shows them. The file is kept and downloadable.
@@ -137,7 +137,7 @@ Add each method to `hrApi.js` and `mockApi.js` and regenerate both digests in `d
 |---|---|---|
 | Add invoice | due date default | `invoice_date` + `price_catalog.factories.credit_days`; when null, the typed `dueDate` is required |
 | Invoice list | days to due | `due_date` minus today in `Asia/Bangkok` |
-| Card จ่ายโรงงาน 7 วัน | total per currency | sum of `amount` grouped by `currency`, unpaid and not cancelled, `due_date <= today + 7`. No conversion to baht. |
+| Card จ่ายโรงงาน 7 วัน | total per currency | sum of `amount` grouped by `currency`, unpaid and not cancelled, `due_date <= today + 7`; the screen converts to baht at the UOB selling TT for display only. |
 | Bank tabs | current data | newest `READ` upload of that kind by (`report_date`, `uploaded_at`) |
 | Bank upload | report date | read from the file; if the file carries none, the upload form asks for it (decided when the sample arrives) |
 | Card TR | percent used | `used_amount / limit_amount × 100`, 0 decimals, `HALF_UP`; hidden when limit is 0 |

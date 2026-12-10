@@ -1,6 +1,6 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RatesTab } from './RatesTab.jsx';
 import { api } from '../../api/index.js';
@@ -35,16 +35,19 @@ describe('RatesTab', () => {
     show(true);
     expect((await screen.findByTestId('fx-selling-UOB-USD')).textContent).toBe('34.20');
     expect(screen.getByTestId('fx-change-UOB-USD').textContent).toContain('▼');
-    expect(screen.getByTestId('fx-manual-KBANK').textContent).toContain('ต้องกรอกเรทเอง');
+    expect(screen.getByTestId('fx-manual-KBANK').textContent).toContain('ต้องกรอกเอง');
     expect(screen.queryByTestId('fx-manual-UOB')).toBeNull();
     expect(screen.getByTestId('fx-line-USD-UOB').getAttribute('d')).toMatch(/^M.*L/);
     expect(screen.getByTestId('fx-chart-empty-EUR')).toBeTruthy();
+    expect(screen.queryByTestId('fx-form')).toBeNull();
+    fireEvent.click(screen.getByTestId('fx-type'));
     expect(screen.getByTestId('fx-form')).toBeTruthy();
   });
 
   it('hides the form and read-now from a read-only user', async () => {
     show(false);
     await screen.findByTestId('fx-selling-UOB-USD');
-    await waitFor(() => expect(screen.queryByTestId('fx-write')).toBeNull());
+    expect(screen.queryByTestId('fx-type')).toBeNull();
+    expect(screen.queryByTestId('fx-read-now')).toBeNull();
   });
 });

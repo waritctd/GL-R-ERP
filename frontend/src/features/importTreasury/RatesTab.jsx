@@ -1,111 +1,188 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
-import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { Panel } from '../../components/common/Layout.jsx';
-import { bangkokTodayIso, formatBangkokTime, formatShortDate, formatThaiDate } from '../../utils/format.js';
+import { Modal } from '../../components/common/Modal.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { cn } from '../../utils/cn.js';
+import { bangkokTodayIso, formatBangkokTime, formatThaiDate } from '../../utils/format.js';
+import { Segmented } from './Segmented.jsx';
+import { formatShortThaiDay } from './treasury.js';
 
 export const BANK_LABEL = { KBANK: 'KBank', UOB: 'UOB' };
 const BANKS = ['UOB', 'KBANK'];
 const CURRENCIES = ['USD', 'EUR'];
-const BANK_COLOR = { UOB: '#1d4ed8', KBANK: '#15803d' };
+const BANK_STROKE = { UOB: { stroke: 'var(--color-primary)' }, KBANK: { stroke: 'var(--color-text-faint)', strokeDasharray: '4 3' } };
 
 export const formatRate = (n) => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const readTime = (iso) => `${formatThaiDate(iso)} ${formatBangkokTime(iso)} น.`;
 
 /** Up/down arrow with colour; nothing when the change is unknown. Up (rate rose, costs more baht per foreign unit) is red, down is green. */
-export function ChangeArrow({ change, testId }) {
+export function ChangeArrow({ change, testId, className }) {
   if (change === null || change === undefined) return null;
-  if (Number(change) === 0) return <span className="text-sm text-text-muted" data-testid={testId}>เท่าเดิม</span>;
+  if (Number(change) === 0) return <span className={cn('text-sm text-text-muted', className)} data-testid={testId}>เท่าเดิม</span>;
   const up = Number(change) > 0;
   return (
-    <span className={up ? 'text-sm font-bold text-danger-dark' : 'text-sm font-bold text-success-dark'} data-testid={testId}>
-      {up ? '▲' : '▼'} {formatRate(Math.abs(change))}
+    <span className={cn('whitespace-nowrap text-sm font-semibold', up ? 'text-danger-dark' : 'text-success', className)} data-testid={testId}>
+      {up ? '▲' : '▼'} {formatRate(Math.abs(change))}<span className="sr-only">{up ? ' แพงขึ้น' : ' ถูกลง'}</span>
     </span>
   );
 }
 
-const W = 600;
-const H = 200;
-const PAD = { l: 52, r: 12, t: 12, b: 28 };
+const H = 180;
+const PAD = { l: 44, r: 52, t: 16, b: 36 };
 
-/** One currency, one line per bank. Plain SVG: min/max labels on the y axis, short Buddhist-era dates at both ends. */
+/** One currency, one line per bank. Plain SVG: three gridlines, the latest value at the end, short Thai dates at both ends. */
 export function RateChart({ currency, series }) {
+  const phone = useIsMobile();
+  const W = phone ? 340 : 540;
   const lines = series.filter((s) => s.points?.length);
   if (lines.length === 0) return <p className="m-0 text-sm text-text-muted" data-testid={`fx-chart-empty-${currency}`}>ยังไม่มีข้อมูลย้อนหลัง</p>;
   const all = lines.flatMap((s) => s.points);
   const times = all.map((p) => Date.parse(`${p.date}T00:00:00Z`));
   const t0 = Math.min(...times);
   const t1 = Math.max(...times);
-  let lo = Math.min(...all.map((p) => p.sellingTt));
-  let hi = Math.max(...all.map((p) => p.sellingTt));
+  let lo = Math.floor(Math.min(...all.map((p) => p.sellingTt)) * 10) / 10;
+  let hi = Math.ceil(Math.max(...all.map((p) => p.sellingTt)) * 10) / 10;
   if (hi === lo) { lo -= 0.1; hi += 0.1; }
   const x = (date) => (t1 === t0 ? (PAD.l + W - PAD.r) / 2 : PAD.l + ((Date.parse(`${date}T00:00:00Z`) - t0) / (t1 - t0)) * (W - PAD.l - PAD.r));
   const y = (v) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
-  const firstDate = new Date(t0).toISOString().slice(0, 10);
-  const lastDate = new Date(t1).toISOString().slice(0, 10);
+  const day = (t) => formatShortThaiDay(new Date(t).toISOString().slice(0, 10));
+  const main = lines.find((s) => s.bank === 'UOB') ?? lines[0];
+  const end = main.points[main.points.length - 1];
   return (
-    <div className="grid max-w-xl gap-1" data-testid={`fx-chart-${currency}`}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`กราฟอัตราขาย TT ${currency}`}>
-        <line x1={PAD.l} x2={W - PAD.r} y1={y(hi)} y2={y(hi)} stroke="currentColor" strokeOpacity="0.12" />
-        <line x1={PAD.l} x2={W - PAD.r} y1={y(lo)} y2={y(lo)} stroke="currentColor" strokeOpacity="0.12" />
-        <text x={PAD.l - 6} y={y(hi) + 4} textAnchor="end" fontSize="12" fill="currentColor">{formatRate(hi)}</text>
-        <text x={PAD.l - 6} y={y(lo) + 4} textAnchor="end" fontSize="12" fill="currentColor">{formatRate(lo)}</text>
-        <text x={PAD.l} y={H - 8} textAnchor="start" fontSize="12" fill="currentColor">{formatShortDate(firstDate)}</text>
-        {t1 !== t0 ? <text x={W - PAD.r} y={H - 8} textAnchor="end" fontSize="12" fill="currentColor">{formatShortDate(lastDate)}</text> : null}
-        {lines.map((s) => (s.points.length === 1
-          ? <circle key={s.bank} data-testid={`fx-line-${currency}-${s.bank}`} cx={x(s.points[0].date)} cy={y(s.points[0].sellingTt)} r="4" fill={BANK_COLOR[s.bank]} />
-          : <path key={s.bank} data-testid={`fx-line-${currency}-${s.bank}`} fill="none" stroke={BANK_COLOR[s.bank]} strokeWidth="2" strokeLinejoin="round"
-            d={s.points.map((p, i) => `${i ? 'L' : 'M'}${x(p.date).toFixed(1)} ${y(p.sellingTt).toFixed(1)}`).join('')} />))}
-      </svg>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary">
-        {lines.map((s) => (
-          <span key={s.bank} className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className="inline-block h-0.5 w-4" style={{ background: BANK_COLOR[s.bank] }} />{BANK_LABEL[s.bank]}
+    <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full text-text-muted" role="img"
+      aria-label={`กราฟอัตราขาย TT ${currency} สิ้นสุด ${formatRate(end.sellingTt)}`} data-testid={`fx-chart-${currency}`}>
+      {[lo, (lo + hi) / 2, hi].map((v) => (
+        <g key={v}>
+          <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} style={{ stroke: 'var(--color-border)' }} />
+          <text x={PAD.l - 8} y={y(v) + 4} textAnchor="end" fontSize="12" fill="currentColor">{v.toFixed(2)}</text>
+        </g>
+      ))}
+      <text x={PAD.l} y={H - 10} fontSize="12" fill="currentColor">{day(t0)}</text>
+      {t1 !== t0 ? <text x={W - PAD.r} y={H - 10} textAnchor="end" fontSize="12" fill="currentColor">{day(t1)}</text> : null}
+      {lines.map((s) => (s.points.length === 1
+        ? <circle key={s.bank} data-testid={`fx-line-${currency}-${s.bank}`} cx={x(s.points[0].date)} cy={y(s.points[0].sellingTt)} r="4" style={{ fill: BANK_STROKE[s.bank].stroke }} />
+        : <path key={s.bank} data-testid={`fx-line-${currency}-${s.bank}`} fill="none" style={BANK_STROKE[s.bank]} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"
+          d={s.points.map((p, i) => `${i ? 'L' : 'M'}${x(p.date).toFixed(1)} ${y(p.sellingTt).toFixed(1)}`).join('')} />))}
+      <circle cx={x(end.date)} cy={y(end.sellingTt)} r="4.5" strokeWidth="2" style={{ fill: BANK_STROKE[main.bank].stroke, stroke: 'var(--color-surface)' }} />
+      <text x={x(end.date) + 9} y={y(end.sellingTt) + 5} fontSize="13" fontWeight="700" style={{ fill: 'var(--color-text)' }}>{formatRate(end.sellingTt)}</text>
+    </svg>
+  );
+}
+
+function Legend({ series }) {
+  return (
+    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-text-secondary">
+      {BANKS.map((bank) => {
+        const empty = !series.some((s) => s.bank === bank && s.points?.length);
+        return (
+          <span key={bank} className={cn('inline-flex items-center gap-2', empty && 'text-text-muted')}>
+            <svg width="28" height="8" viewBox="0 0 28 8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" strokeWidth="2" style={BANK_STROKE[bank]} /></svg>
+            {BANK_LABEL[bank]}{empty ? ' ยังไม่มีข้อมูล' : ''}
           </span>
-        ))}
-      </div>
+        );
+      })}
     </div>
   );
 }
 
-function RateCard({ rate }) {
-  const id = `${rate.bank}-${rate.currency}`;
+const isStale = (rate) => Boolean(rate) && rate.rateDate < bangkokTodayIso();
+
+/** Under a figure older than today: its own date, since the currencies of one bank can differ. */
+function StaleNote({ rate }) {
+  return isStale(rate) ? <span className="block text-xs font-normal text-text-muted">ณ {formatShortThaiDay(rate.rateDate)}</span> : null;
+}
+
+/** When a bank's figures were last read or typed; the oldest date shows if any is older than today. */
+function sourceLine(bank, rows) {
+  const r = [...rows].sort((a, b) => a.rateDate.localeCompare(b.rateDate))[0];
+  if (!r) return null;
+  const stale = isStale(r) ? `อัตราล่าสุด ณ ${formatThaiDate(r.rateDate)} · ` : '';
+  const how = r.source === 'TYPED' ? 'กรอกเอง' : `อ่านจากเว็บ ${BANK_LABEL[bank]}`;
+  return `${BANK_LABEL[bank]}: ${stale}${how} ${formatThaiDate(r.readAt)} ${formatBangkokTime(r.readAt)} น.`;
+}
+
+const TH = 'px-3 py-2 text-xs font-semibold text-text-muted';
+const CARD = 'rounded-xl border border-border bg-surface shadow-sm';
+
+function RateTable({ find }) {
   return (
-    <div className="grid gap-1 rounded-md border border-border bg-surface p-4" data-testid={`fx-today-${id}`}>
-      <span className="flex flex-wrap items-baseline justify-between gap-2">
-        <b className="text-sm">{BANK_LABEL[rate.bank]} · {rate.currency}</b>
-        {rate.source === 'TYPED' ? <StatusBadge tone="neutral">พิมพ์เอง</StatusBadge> : null}
-      </span>
-      <span className="flex flex-wrap items-baseline gap-x-3">
-        <span className="text-2xl font-extrabold tabular-nums" data-testid={`fx-selling-${id}`}>{formatRate(rate.sellingTt)}</span>
-        <ChangeArrow change={rate.change} testId={`fx-change-${id}`} />
-      </span>
-      <span className="text-xs text-text-secondary">ขาย TT · ซื้อ TT {formatRate(rate.buyingTt)}</span>
-      <span className="text-xs text-text-muted">{rate.rateDate < bangkokTodayIso() ? 'อัตราล่าสุด ณ' : 'อัตราวันที่'} {formatShortDate(rate.rateDate)} · อ่านเมื่อ {readTime(rate.readAt)}</span>
+    <div className="overflow-x-auto">
+      <table className="w-full table-fixed border-collapse text-right tabular-nums">
+        <thead className="bg-surface-muted">
+          <tr>
+            <th rowSpan={2} className={cn(TH, 'w-[14%] pl-5 text-left align-bottom')}>สกุลเงิน</th>
+            <th colSpan={3} className={cn(TH, 'border-b border-border text-center text-text')}>UOB</th>
+            <th colSpan={2} className={cn(TH, 'border-b border-l border-border text-center text-text')}>KBank</th>
+          </tr>
+          <tr>
+            <th className={cn(TH, 'text-right')}>ขาย TT</th>
+            <th className={cn(TH, 'text-right')}>ซื้อ TT</th>
+            <th className={cn(TH, 'text-right')}>เทียบเมื่อวาน</th>
+            <th className={cn(TH, 'border-l border-border text-right')}>ขาย TT</th>
+            <th className={cn(TH, 'pr-5 text-right')}>ซื้อ TT</th>
+          </tr>
+        </thead>
+        <tbody>
+          {CURRENCIES.map((c) => {
+            const u = find('UOB', c);
+            const k = find('KBANK', c);
+            return (
+              <tr key={c} className="border-t border-border" data-testid={`fx-row-${c}`}>
+                <th scope="row" className="px-5 py-4 text-left text-lg font-semibold">{c}</th>
+                <td className="px-3 py-4 text-2xl font-bold" data-testid={`fx-selling-UOB-${c}`}>{u ? formatRate(u.sellingTt) : '—'}<StaleNote rate={u} /></td>
+                <td className="px-3 py-4 text-text-secondary">{u ? formatRate(u.buyingTt) : '—'}</td>
+                <td className="px-3 py-4"><ChangeArrow change={u?.change} testId={`fx-change-UOB-${c}`} className="text-md" /></td>
+                <td className={cn('border-l border-border px-3 py-4 text-2xl font-bold', !k && 'text-text-muted')} data-testid={`fx-selling-KBANK-${c}`}>{k ? formatRate(k.sellingTt) : '—'}
+                  <ChangeArrow change={k?.change} testId={`fx-change-KBANK-${c}`} className="block font-semibold" />
+                  <StaleNote rate={k} />
+                </td>
+                <td className={cn('py-4 pl-3 pr-5', k ? 'text-text-secondary' : 'text-text-muted')}>{k ? formatRate(k.buyingTt) : '—'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
 
-function BankBanner({ bank, auto, failure }) {
-  if (failure) {
-    return <p role="alert" className="m-0 rounded-md bg-warning-bg-soft p-3 text-sm font-bold text-warning-dark" data-testid={`fx-fail-${bank}`}>
-      อ่านเรทจาก {BANK_LABEL[bank]} ไม่สำเร็จ เมื่อ {readTime(failure.triedAt)}</p>;
-  }
-  if (!auto) {
-    return <p className="m-0 rounded-md bg-surface-subtle p-3 text-sm text-text-secondary" data-testid={`fx-manual-${bank}`}>
-      {BANK_LABEL[bank]} ต้องกรอกเรทเอง (เว็บไซต์ธนาคารไม่ให้ระบบอ่านอัตโนมัติ)</p>;
-  }
-  return null;
+/** Phone: one block per currency, UOB large, KBank underneath. */
+function RateBlock({ currency, uob, kbank, onType }) {
+  const typedToday = kbank && !isStale(kbank);
+  return (
+    <section className={cn(CARD, 'overflow-hidden')} data-testid={`fx-row-${currency}`}>
+      <div className="p-4">
+        <div className="flex items-center justify-between">
+          <h2 className="m-0 text-lg-plus font-semibold">{currency}</h2>
+          {uob?.change === null || uob?.change === undefined ? null : (
+            <ChangeArrow change={uob.change} testId={`fx-change-UOB-${currency}`}
+              className={cn('rounded-pill px-2.5 py-0.5', Number(uob.change) < 0 && 'bg-success-bg', Number(uob.change) > 0 && 'bg-danger-bg')} />
+          )}
+        </div>
+        <div className="mt-1 flex items-baseline gap-1.5">
+          <b className="text-[32px] leading-tight tabular-nums" data-testid={`fx-selling-UOB-${currency}`}>{uob ? formatRate(uob.sellingTt) : '—'}</b>
+          <span className="text-text-muted">UOB ขาย TT</span>
+        </div>
+        {uob ? <div className="text-xs text-text-muted">ซื้อ TT {formatRate(uob.buyingTt)}{isStale(uob) ? ` · ณ ${formatShortThaiDay(uob.rateDate)}` : ''}</div> : null}
+      </div>
+      <div className="flex min-h-[52px] items-center justify-between gap-2 border-t border-border pl-4 pr-2">
+        <span className={cn('text-sm', typedToday ? 'text-text-secondary' : 'text-warning-dark')} data-testid={`fx-kbank-${currency}`}>
+          {kbank ? <>KBank ขาย TT <b data-testid={`fx-selling-KBANK-${currency}`}>{formatRate(kbank.sellingTt)}</b>{typedToday ? '' : ` ณ ${formatShortThaiDay(kbank.rateDate)}`} <ChangeArrow change={kbank.change} /></> : 'KBank ยังไม่ได้กรอกวันนี้'}
+        </span>
+        {onType ? <Button type="button" variant="text" className="min-h-11 min-w-16" onClick={() => onType(currency)} data-testid={`fx-type-${currency}`}>กรอก</Button> : null}
+      </div>
+    </section>
+  );
 }
 
-function RateForm({ showToast }) {
+function RateForm({ initialBank = 'KBANK', initialCurrency = 'USD', onSaved, showToast }) {
   const qc = useQueryClient();
-  const [f, setF] = useState({ bank: 'KBANK', currency: 'USD', buyingTt: '', sellingTt: '' });
+  const [f, setF] = useState({ bank: initialBank, currency: initialCurrency, buyingTt: '', sellingTt: '' });
   const [error, setError] = useState('');
   const valid = Number(f.buyingTt) > 0 && Number(f.sellingTt) > 0;
   const save = useMutation({
@@ -114,6 +191,7 @@ function RateForm({ showToast }) {
       setError(''); setF((c) => ({ ...c, buyingTt: '', sellingTt: '' }));
       showToast?.('success', 'บันทึกอัตราแลกเปลี่ยนแล้ว');
       qc.invalidateQueries({ queryKey: ['importTreasury'] });
+      onSaved?.();
     },
     onError: (e) => setError(e?.message || 'บันทึกไม่สำเร็จ'),
   });
@@ -145,9 +223,12 @@ function RateForm({ showToast }) {
 /** อัตราแลกเปลี่ยน (spec 0016 T5): today's TT rates per bank, 30/90 day chart, import types a rate or reads now. */
 export function RatesTab({ canWrite, showToast }) {
   const qc = useQueryClient();
+  const phone = useIsMobile();
   const [days, setDays] = useState(30);
+  const [currency, setCurrency] = useState('USD');
+  const [typing, setTyping] = useState(null); // { bank, currency } the typing dialog opens on
   const [results, setResults] = useState(null);
-  const q = useQuery({ queryKey: queryKeys.importTreasuryFxRates(days), queryFn: () => api.importTreasury.fxRates(days), retry: false });
+  const q = useQuery({ queryKey: queryKeys.importTreasuryFxRates(days), queryFn: () => api.importTreasury.fxRates(days), retry: false, placeholderData: keepPreviousData });
   const readNow = useMutation({
     mutationFn: () => api.importTreasury.readFxRatesNow(),
     onSuccess: (r) => { setResults(r?.results ?? []); qc.invalidateQueries({ queryKey: ['importTreasury'] }); },
@@ -156,59 +237,100 @@ export function RatesTab({ canWrite, showToast }) {
   if (q.isPending) return <StatePanel kind="loading" title="กำลังโหลดอัตราแลกเปลี่ยน" />;
   if (q.isError) return <StatePanel kind="error" title="โหลดอัตราแลกเปลี่ยนไม่สำเร็จ" description={q.error?.message} />;
   const { today = [], series = [], lastFailure = {}, autoBanks = [] } = q.data;
-  return (
-    <div className="grid gap-4">
-      {BANKS.map((bank) => {
-        const rows = today.filter((r) => r.bank === bank);
-        return (
-          <Panel key={bank} className="grid gap-3 p-4">
-            <h2 className="m-0 text-md font-extrabold">{BANK_LABEL[bank]}</h2>
-            <BankBanner bank={bank} auto={autoBanks.includes(bank)} failure={lastFailure[bank]} />
-            {rows.length ? <div className="grid gap-3 tablet:grid-cols-2">{rows.map((r) => <RateCard key={r.currency} rate={r} />)}</div>
-              : <p className="m-0 text-sm text-text-muted" data-testid={`fx-none-${bank}`}>ยังไม่มีอัตรา</p>}
-          </Panel>
-        );
-      })}
-
-      {canWrite ? (
-        <Panel className="grid gap-3 p-4" data-testid="fx-write">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="m-0 text-md font-extrabold">อัปเดตเรท</h2>
-            <Button type="button" variant="secondary" className="min-h-11" disabled={readNow.isPending} onClick={() => readNow.mutate()} data-testid="fx-read-now">อัปเดตตอนนี้</Button>
-          </div>
-          {results ? (
-            <ul className="m-0 grid list-none gap-1 p-0 text-sm" data-testid="fx-read-results">
-              {results.map((r) => (
-                <li key={r.bank} className={r.ok ? 'text-success-dark' : 'font-bold text-danger-dark'}>
-                  {BANK_LABEL[r.bank] ?? r.bank}: {r.ok ? 'อ่านเรทสำเร็จ' : (r.error || 'อ่านเรทไม่สำเร็จ')}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          <h3 className="m-0 text-sm font-extrabold">พิมพ์เรทวันนี้เอง</h3>
-          <RateForm showToast={showToast} />
-        </Panel>
+  const find = (bank, c) => today.find((r) => r.bank === bank && r.currency === c);
+  const manual = !autoBanks.includes('KBANK');
+  const sources = BANKS.map((bank) => sourceLine(bank, today.filter((r) => r.bank === bank))).filter(Boolean);
+  const manualNote = 'KBank ต้องกรอกเอง เพราะเว็บธนาคารไม่ให้ระบบอ่าน';
+  const readButton = canWrite ? (
+    <Button type="button" variant="secondary" className="min-h-11" disabled={readNow.isPending} onClick={() => readNow.mutate()} data-testid="fx-read-now">อ่านเรท UOB อีกครั้ง</Button>
+  ) : null;
+  const typeButton = canWrite ? (
+    <Button type="button" variant="primary" className="min-h-11" onClick={() => setTyping({ bank: 'KBANK', currency: 'USD' })} data-testid="fx-type">กรอกเรท KBank วันนี้</Button>
+  ) : null;
+  const notices = (
+    <>
+      {BANKS.filter((b) => lastFailure[b]).map((bank) => (
+        <p key={bank} role="alert" className="m-0 rounded-md bg-warning-bg p-3 text-sm font-semibold text-warning-dark" data-testid={`fx-fail-${bank}`}>
+          อ่านเรทจาก {BANK_LABEL[bank]} ไม่สำเร็จ เมื่อ {readTime(lastFailure[bank].triedAt)}
+          {canWrite ? <Button type="button" variant="text" className="ml-2 min-h-11" onClick={() => setTyping({ bank, currency: 'USD' })} data-testid={`fx-type-${bank}-manual`}>กรอกเรท {BANK_LABEL[bank]} เอง</Button> : null}
+        </p>
+      ))}
+      {results ? (
+        <ul className="m-0 grid list-none gap-1 p-0 text-sm" data-testid="fx-read-results">
+          {results.map((r) => (
+            <li key={r.bank} className={r.ok ? 'text-success-dark' : 'font-semibold text-danger-dark'}>
+              {BANK_LABEL[r.bank] ?? r.bank}: {r.ok ? 'อ่านเรทสำเร็จ' : (r.error || 'อ่านเรทไม่สำเร็จ')}
+            </li>
+          ))}
+        </ul>
       ) : null}
+    </>
+  );
+  const range = (
+    <Segmented label="ช่วงเวลา" value={days} onChange={setDays} className={phone ? undefined : 'w-[200px]'}
+      items={[30, 90].map((d) => ({ id: d, label: `${d} วัน`, testId: `fx-days-${d}` }))} />
+  );
+  return (
+    <div className={cn('grid', phone ? 'gap-3' : 'gap-4')}>
+      {phone ? (
+        <>
+          {CURRENCIES.map((c) => <RateBlock key={c} currency={c} uob={find('UOB', c)} kbank={find('KBANK', c)} onType={canWrite ? (cur) => setTyping({ bank: 'KBANK', currency: cur }) : null} />)}
+          {notices}
+          <p className="m-0 text-xs text-text-muted">
+            {sources.map((s) => <span key={s} className="block">{s}</span>)}
+            {manual ? <span className="block" data-testid="fx-manual-KBANK">{manualNote}</span> : null}
+          </p>
+          {readButton}
+        </>
+      ) : (
+        <section className={cn(CARD, 'overflow-hidden')}>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4">
+            <h2 className="m-0 text-lg-plus font-semibold">อัตราแลกเปลี่ยนวันนี้</h2>
+            {readButton}
+          </div>
+          <RateTable find={find} />
+          <div className="border-t border-border px-5 py-3 text-xs text-text-muted">
+            {sources.length ? sources.map((s) => <span key={s} className="block">{s}</span>) : 'ยังไม่มีอัตรา'}
+          </div>
+          <div className="mx-5 mb-4 grid gap-2">
+            {notices}
+            {manual ? (
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-md bg-warning-bg px-3 py-2.5 text-warning-dark">
+                <span className="text-sm font-medium" data-testid="fx-manual-KBANK">{manualNote}</span>
+                {typeButton}
+              </div>
+            ) : typeButton}
+          </div>
+        </section>
+      )}
 
-      <Panel className="grid gap-4 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-md font-extrabold">อัตราขาย TT ย้อนหลัง</h2>
-          <div className="flex gap-2" role="group" aria-label="ช่วงเวลา">
-            {[30, 90].map((d) => (
-              <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)} data-testid={`fx-days-${d}`}
-                className={`inline-flex min-h-11 items-center rounded-full border px-4 text-sm font-bold ${days === d ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface text-text'}`}>
-                {d} วัน
-              </button>
-            ))}
-          </div>
+      <section className={cn(CARD, phone ? 'p-4' : 'px-6 py-5')}>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="m-0 text-lg-plus font-semibold">อัตราขาย TT ย้อนหลัง</h2>
+          {phone ? null : range}
         </div>
-        {CURRENCIES.map((c) => (
-          <div key={c} className="grid gap-1">
-            <b className="text-sm">{c}</b>
-            <RateChart currency={c} series={series.filter((s) => s.currency === c)} />
+        {phone ? (
+          <div className="mb-3 grid gap-2">
+            <Segmented label="สกุลเงิน" value={currency} onChange={setCurrency} items={CURRENCIES.map((c) => ({ id: c, label: c, testId: `fx-currency-${c}` }))} />
+            {range}
           </div>
-        ))}
-      </Panel>
+        ) : null}
+        <Legend series={series} />
+        <div className={cn('mt-3 grid gap-6', !phone && 'grid-cols-2')}>
+          {(phone ? [currency] : CURRENCIES).map((c) => (
+            <div key={c} className="grid content-start gap-1">
+              {phone ? null : <b>{c}</b>}
+              <RateChart currency={c} series={series.filter((s) => s.currency === c)} />
+            </div>
+          ))}
+        </div>
+      </section>
+      <p className="m-0 text-xs text-text-muted">เรท KBank ที่กรอกจะแสดงในตารางและกราฟทันที</p>
+      {typing ? (
+        <Modal title={`กรอกเรท ${BANK_LABEL[typing.bank]} วันนี้`} size="sm" testId="fx-modal" onClose={() => setTyping(null)}>
+          <RateForm initialBank={typing.bank} initialCurrency={typing.currency} onSaved={() => setTyping(null)} showToast={showToast} />
+        </Modal>
+      ) : null}
     </div>
   );
 }

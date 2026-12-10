@@ -18,7 +18,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       pricingRequests: { queue: vi.fn(), pickup: vi.fn() },
       storedImportRequests: { listForTicket: vi.fn() },
       shipmentRounds: { list: vi.fn() },
-      importTreasury: { summary: vi.fn() },
+      importTreasury: { summary: vi.fn(), fxRates: vi.fn(), supplierInvoices: vi.fn() },
     },
   };
 });
@@ -112,6 +112,8 @@ describe('ImportOverview — the งานนำเข้า worklist', () => {
       { bank: 'UOB', currency: 'USD', sellingTt: 34.25, change: -0.1, rateDate: '2026-12-10' },
       { bank: 'KBANK', currency: 'EUR', sellingTt: 37.8, change: 0.2, rateDate: '2026-12-10' },
     ] } });
+    api.importTreasury.fxRates.mockResolvedValue({ today: [] });
+    api.importTreasury.supplierInvoices.mockResolvedValue({ items: [{ factoryName: 'Panaria', dueDate: '2026-12-07', daysToDue: -3 }] });
     api.storedImportRequests.listForTicket.mockImplementation((id) => Promise.resolve({ importRequests: ROWS[id] ?? [] }));
   });
   afterEach(cleanup);
@@ -123,7 +125,7 @@ describe('ImportOverview — the งานนำเข้า worklist', () => {
       expect(within(card).getByTestId('card-fx-USD').textContent).toContain('UOB');
       expect(within(card).getByTestId('card-fx-USD').textContent).toContain('34.25');
       expect(within(card).getByTestId('card-fx-EUR').textContent).toContain('KBank');
-      fireEvent.click(card);
+      fireEvent.click(within(card).getByRole('link', { name: 'ดูอัตรา' }));
       await waitFor(() => expect(probe()).toBe('/import-treasury'));
     });
     it('is hidden when the summary has no fxRates', async () => {
@@ -131,6 +133,19 @@ describe('ImportOverview — the งานนำเข้า worklist', () => {
       renderOverview();
       await settled('pickup');
       expect(screen.queryByTestId('card-fx-rates')).toBeNull();
+    });
+  });
+
+  describe('จ่ายโรงงาน 7 วัน', () => {
+    it('totals the due amounts in baht at the UOB rate and names the overdue invoice', async () => {
+      api.importTreasury.summary.mockResolvedValue({
+        factoryPayments: { count: 2, overdueCount: 1, totals: [{ currency: 'USD', amount: 12500 }] },
+        fxRates: { rates: [{ bank: 'UOB', currency: 'USD', sellingTt: 34.16, change: null }] },
+      });
+      renderOverview();
+      const card = await screen.findByTestId('card-factory-payments');
+      expect(card.textContent).toContain('2 ใบ · 427,000 บาท');
+      await waitFor(() => expect(screen.getByTestId('card-factory-overdue').textContent).toContain('(Panaria 7 ธ.ค.)'));
     });
   });
 
