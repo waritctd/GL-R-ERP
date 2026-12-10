@@ -12,7 +12,7 @@
  */
 import { useState } from 'react';
 import { Icon } from '../../components/common/Icon.jsx';
-import { JobPath, laneWho } from './JobPath.jsx';
+import { JobPath, laneWho, AI_AWAITING } from './JobPath.jsx';
 import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
 import { cn } from '../../utils/cn.js';
 
@@ -73,6 +73,8 @@ export function NextStepCard({
   const toggleLabel = path && open ? 'ซ่อนทุกขั้น' : 'ดูทุกขั้น';
   if (!title && !bannerText && !primaryAction) return null;
   const showStep = step && step.position > 0;
+  // AC-13: shown with the path closed too, unless it already is the current step's blocker.
+  const aiAwaiting = bannerText !== AI_AWAITING && path?.steps?.some((x) => x.blockedBy === AI_AWAITING);
   return (
     <section
       data-testid="next-step-card"
@@ -100,6 +102,7 @@ export function NextStepCard({
         <div className="grid min-w-0 flex-1 grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-x-6 gap-y-2 mobile:grid-cols-1">
           {actor ? <Fact label="ผู้ทำต่อ">{actor}</Fact> : null}
           {bannerText ? <Fact label="ติดขัด" danger>{bannerText}</Fact> : null}
+          {aiAwaiting ? <Fact label="รอเงิน"><span data-testid="path-ai-awaiting" className="text-warning">{AI_AWAITING}</span></Fact> : null}
           {fromPath && following ? (!isPhone ? <Fact label="ถัดไป">{following.label}</Fact> : null)
             : !stageNextLine && hint ? <Fact label="ถัดไป">{hint}</Fact> : null}
           {/* The stage's own line stays as the small helper under the row: it says who moves the step and whether it

@@ -10,6 +10,8 @@ public final class JobPathBuilder {
     private JobPathBuilder() {
     }
 
+    static final String AI_AWAITING = "ออก AI แล้ว รอรับเงิน";
+
     static final String[] PHASES = {"", "เสนอราคา", "ยืนยันสั่งซื้อ", "มัดจำ", "จัดหาสินค้า", "ขอส่ง / ใบกำกับ", "ส่งมอบ", "รับเงิน / ปิดงาน"};
 
     private record Def(String key, int phase, String label, String lane, String tab, String blocked) {
@@ -106,6 +108,13 @@ public final class JobPathBuilder {
             Def d = DEFS.get(i);
             String state = skip[i] ? "SKIPPED" : done[i] ? "DONE" : (i == current && live) ? "CURRENT" : "WAITING";
             String blocked = "CURRENT".equals(state) ? blockedText(d, f.lifecycle()) : null;
+            // AC-13: a notice with an AI number and no confirmed money says so on its step, done or not.
+            // A dead job expects no money, and a held or quiet job keeps its own blocker.
+            boolean held = "CURRENT".equals(state) && ("ON_HOLD".equals(f.lifecycle()) || "DORMANT".equals(f.lifecycle()));
+            if (live && !held && (("deposit-ai".equals(d.key()) && f.depositAiAwaiting())
+                    || ("remaining-invoice".equals(d.key()) && f.remainingAiAwaiting()))) {
+                blocked = AI_AWAITING;
+            }
             String link = "/tickets/" + ticketId + ("overview".equals(d.tab()) ? "" : "?tab=" + d.tab());
             out.add(new Step(d.key(), i + 1, d.phase(), "เฟส " + d.phase() + " " + PHASES[d.phase()], d.label(), d.lane(),
                 state, "DONE".equals(state) ? at[i] : null, "DONE".equals(state) ? by[i] : null, blocked, link));

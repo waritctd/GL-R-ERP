@@ -57,6 +57,15 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
         assertThat(tickets.payableBeforeCredits(deal)).isEqualByComparingTo(before);
         assertThat(notes.list(deal, salesRep).creditNotes()).hasSize(1);
 
+        // Sales Support (all sales documents grant) reads another rep's notes but never writes one; a plain rep reads none
+        var support = principal(createEmployee(new th.co.glr.hr.employee.EmployeeRepository(jdbc,
+            new th.co.glr.hr.employee.EmployeeReferenceRepository(jdbc), new th.co.glr.hr.employee.EmployeeCodeGenerator(jdbc)), "ซัพพอร์ต ทดสอบ", "fin-support@glr.co.th"), "sales");
+        assertStatus(403, () -> notes.list(deal, support));
+        jdbc.getJdbcTemplate().update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = " + support.id());
+        assertThat(notes.list(deal, support).creditNotes()).hasSize(1);
+        assertThat(notes.list(deal, support).canManage()).isFalse();
+        assertStatus(403, () -> notes.issue(deal, request("1", "1"), support));
+
         // nothing overpaid yet, so nothing to give back
         assertStatus(400, () -> notes.refund(note.id(), new CreditNoteDto.CreditNoteRefundRequest(BigDecimal.ONE, null, null), accountUser));
 

@@ -168,7 +168,8 @@ function FileCell({ file, onDownload, empty, phone }) {
         className={cn('flex max-w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left font-[inherit] font-medium text-primary', phone && 'min-h-0')}>
         {icon}<span className={phone ? 'truncate' : '[overflow-wrap:anywhere]'}>{file.fileName}</span>
       </button>
-      {phone ? null : <span className="ml-[22px] block text-xs text-text-muted">{formatThaiDate(file.uploadedAt)}</span>}
+      {/* AC-1 (spec 0016): the row says who uploaded the newest file. */}
+      <span className="ml-[22px] block text-xs text-text-muted">{[phone ? null : formatThaiDate(file.uploadedAt), file.uploadedByName].filter(Boolean).join(' · ')}</span>
     </span>
   );
 }
@@ -280,7 +281,8 @@ export function ImportTreasuryPage({ user, showToast }) {
   const tab = ['rates', 'files'].includes(params.get('tab')) ? params.get('tab') : 'payments';
   const setTab = (id) => setParams(id === 'payments' ? {} : { tab: id }, { replace: true });
   return (
-    <PageStack>
+    // The boards' column: 1120px, centred.
+    <PageStack className="mx-auto max-w-[1120px]">
       <PhoneHeader title="การเงินนำเข้า" />
       {/* The boards draw no page title under the phone header; only a read-only user needs the line. */}
       {phone ? (canWrite ? null : <p className="m-0 text-md text-text-muted">ดูอย่างเดียว · ฝ่ายนำเข้าเป็นผู้อัปโหลด</p>)

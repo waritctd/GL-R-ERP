@@ -1083,8 +1083,8 @@ export function QuotationListPage({ user, showToast }) {
       {hasLists && view === 'docs' ? (
         <div className={cn(canFinance && !isMobile && 'flex flex-wrap items-center justify-between gap-3 border-b border-border', canFinance && isMobile && 'grid gap-2')}>
         {canFinance && isMobile ? viewToggle : null}
-        <div role="tablist" aria-label="ประเภทเอกสาร" className={cn('flex gap-1 mobile:grid mobile:grid-cols-3 mobile:gap-0', !(canFinance && !isMobile) && 'border-b border-border')}>
-          {DOC_TABS.map((tab) => {
+        <div role="tablist" aria-label="ประเภทเอกสาร" className={cn('flex gap-1 mobile:grid mobile:grid-flow-col mobile:auto-cols-fr mobile:gap-0', !(canFinance && !isMobile) && 'border-b border-border')}>
+          {DOC_TABS.filter((tab) => tab.key === 'quotation' || tab.key === doc || docCounts[tab.key] !== 0).map((tab) => {
             const active = doc === tab.key;
             const count = docCounts[tab.key];
             // Approvers' ใบเสนอราคา tab carries the queue waiting on them instead of the total (board Q13).

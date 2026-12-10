@@ -23,7 +23,7 @@ import { ShipStatusSheet, shipStatusLabel } from '../tickets/delivery/ShipStatus
 import { fileSizeText, thaiDateTime, useFileOpener } from '../tickets/delivery/deliveryRound.js';
 
 const PAYMENT = { PAID: ['จ่ายแล้ว', 'ok'], AFTER_DELIVERY: ['จ่ายหลังส่ง', 'neutral'], BILLING: ['วางบิล', 'neutral'] };
-const FILE_NOTE = { INVOICE: 'ใบกำกับภาษี', DELIVERY_PROOF: 'หลักฐานส่งมอบ', PAYMENT_PROOF: 'หลักฐานการชำระเงิน', SYSTEM_DOC: 'เอกสารจากระบบ' };
+const FILE_NOTE = { INVOICE: 'ใบกำกับภาษี', DELIVERY_PROOF: 'หลักฐานส่งมอบ', PAYMENT_PROOF: 'สลิป', SYSTEM_DOC: 'เอกสารจากระบบ' };
 const DOT = { info: 'bg-info', ok: 'bg-success', warn: 'bg-warning', bad: 'bg-danger' };
 const NOTE = 'เซลล์เจ้าของงานได้แจ้งเตือนทุกครั้งที่สถานะเปลี่ยน แก้ไขเอกสารและยกเลิกส่งอีเมลด้วย';
 const ROW = 'flex min-h-14 items-center justify-between gap-3 border-0 border-t border-solid border-border-subtle px-4 py-2.5 first:border-t-0 desktop:px-5';

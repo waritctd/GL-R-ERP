@@ -182,7 +182,7 @@ function ReceivedList({ rows, loading, error, user, showToast, express }) {
   const docs = (r) => (
     <Button type="button" variant="secondary" className="min-h-11" onClick={() => setOpen(r)}><Icon name="fileText" size={16} />เอกสาร</Button>
   );
-  const sub = (r) => [r.docCode, PURPOSE[r.kind] ?? r.kind].filter(Boolean).join(' · ');
+  const sub = (r) => [r.ticketCode, r.docCode, PURPOSE[r.kind] ?? r.kind].filter(Boolean).join(' · ');
   const columns = [
     { key: 'customer', header: 'ลูกค้า / เอกสาร', render: (r) => <CustomerCell name={r.customerName} sub={sub(r)} /> },
     { key: 'amount', header: 'ยอดรับ', align: 'right', render: (r) => money(r.amount) },
@@ -212,7 +212,7 @@ function ReceivedList({ rows, loading, error, user, showToast, express }) {
 export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
   const isMobile = useIsMobile();
   const [text, setText] = useState('');
-  const [express, setExpress] = useState('pending');
+  const [expressPick, setExpress] = useState(null);
   const debounced = useDebounced(text.trim());
   const q = text.trim() === '' ? '' : debounced; // clearing the box (a tab change) must not wait out the debounce
   const sales = ['sales', 'sales_manager'].includes(user?.role);
@@ -223,12 +223,16 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
   const recAll = useQuery({ queryKey: queryKeys.salesDocumentsReceived({}), queryFn: () => api.salesDocuments.received({}).then((r) => r.rows ?? []), retry: false });
   const inv = useQuery({ queryKey: queryKeys.salesDocumentsTaxInvoices({ q }), queryFn: () => api.salesDocuments.taxInvoices({ q }).then((r) => r.rows ?? []), enabled: fin === 'invoices' && q !== '', retry: false });
   const searching = q !== '';
+  // Counted by the server per filter: the unfiltered list is capped, so an old unticked row can be missing from it.
+  const countOf = (express) => ({ queryKey: queryKeys.salesDocumentsReceived({ q: '', express }), queryFn: () => api.salesDocuments.received({ q: '', express }).then((r) => r.rows ?? []), retry: false });
+  const pendingCount = useQuery(countOf('pending')).data?.length;
+  const expressCounts = { pending: pendingCount, done: useQuery(countOf('done')).data?.length };
+  // Zero count chips are hidden, so with nothing pending the list opens on ทั้งหมด.
+  const express = expressPick ?? (pendingCount === 0 ? 'all' : 'pending');
   // The list follows the Express chip on the server (`express`); with no text and 'ทั้งหมด' it is the unfiltered list above.
   const expressParam = express === 'all' ? '' : express;
   const rec = useQuery({ queryKey: queryKeys.salesDocumentsReceived({ q, express: expressParam }), queryFn: () => api.salesDocuments.received({ q, express: expressParam }).then((r) => r.rows ?? []), enabled: fin === 'received', retry: false });
   const counts = { slips: slipRows.length, invoices: invAll.data?.length, received: recAll.data?.length };
-  const pendingCount = (recAll.data ?? []).filter((r) => !r.expressDoneAt).length;
-  const expressCounts = { pending: pendingCount, done: (recAll.data?.length ?? 0) - pendingCount };
   const searchBox = fin !== 'slips' ? (
     <input type="search" value={text} onChange={(e) => setText(e.target.value)} aria-label="ค้นหา"
       placeholder={fin === 'invoices' ? 'ค้นหาเลขที่ / ลูกค้า' : 'ค้นหาลูกค้า / เลขที่เอกสาร'}
@@ -282,11 +286,11 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
       {fin === 'received' ? (
         <>
           <div className="flex flex-wrap gap-2" role="group" aria-label="กรอง Express">
-            {EXPRESS_CHIPS.map(([key, label]) => (
+            {EXPRESS_CHIPS.filter(([key]) => key === 'all' || key === express || expressCounts[key] > 0).map(([key, label]) => (
               <button key={key} type="button" aria-pressed={express === key} data-testid={`express-chip-${key}`} onClick={() => setExpress(key)}
                 className={cn('inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full border border-solid px-3 text-sm',
                   express === key ? 'border-primary bg-primary-subtle font-bold text-primary' : 'border-border bg-surface text-text')}>
-                {label}{key !== 'all' && recAll.data ? <span className="tabular-nums">{expressCounts[key]}</span> : null}
+                {label}{key !== 'all' && expressCounts[key] != null ? <span className="tabular-nums">{expressCounts[key]}</span> : null}
               </button>
             ))}
           </div>

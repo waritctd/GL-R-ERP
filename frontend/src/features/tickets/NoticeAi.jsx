@@ -44,6 +44,9 @@ export function NoticeAiLine({ kind, notice, ticketId, user, showToast }) {
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-secondary" data-testid={`notice-ai-${kind}`}>
       {text ? <span>{text}</span> : null}
       <AiAwaitingChip notice={notice} />
+      {notice.aiAttachmentId ? (
+        <a className="font-bold text-info" href={api.attachments.fileUrl(notice.aiAttachmentId)} target="_blank" rel="noreferrer">ดูไฟล์ AI</a>
+      ) : null}
       {canEdit ? (
         <button type="button" className="font-bold text-info" onClick={() => setOpen(true)}>{text ? 'แก้ AI' : 'ใส่เลข AI'}</button>
       ) : null}
@@ -57,10 +60,23 @@ function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose }) {
   const [aiNumber, setAiNumber] = useState(notice.aiNumber ?? '');
   const [aiDate, setAiDate] = useState(notice.aiDate ?? bangkokTodayIso());
   const [otherJobs, setOtherJobs] = useState([]);
+  const [file, setFile] = useState(null);
+  const [keptId, setKeptId] = useState(notice.aiAttachmentId ?? null);
   const save = useMutation({
-    mutationFn: (body) => (kind === 'deposit' ? api.tickets.saveDepositNoticeAi(notice.id, body) : api.tickets.saveRemainingInvoiceAi(notice.id, body)),
+    mutationFn: async (body) => {
+      let next = body;
+      if (body.aiNumber && file) {
+        const { attachment } = await api.attachments.upload(ticketId, file, 'AI_DOCUMENT');
+        setKeptId(attachment.id); // a failed save then retries with the same file, not a second copy
+        setFile(null);
+        next = { ...body, attachmentId: attachment.id };
+      }
+      return kind === 'deposit' ? api.tickets.saveDepositNoticeAi(notice.id, next) : api.tickets.saveRemainingInvoiceAi(notice.id, next);
+    },
     onSuccess: (res, body) => {
       invalidateDealDocuments(queryClient, ticketId);
+      queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) });
       const others = res.otherJobs ?? [];
       if (!body.aiNumber || others.length === 0) {
         showToast?.('success', body.aiNumber ? 'บันทึกเลข AI แล้ว' : 'ล้างเลข AI แล้ว');
@@ -72,7 +88,7 @@ function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose }) {
     },
     onError: (err) => showToast?.('error', err.message || 'บันทึกเลข AI ไม่สำเร็จ'),
   });
-  const submit = (clear) => save.mutate({ aiNumber: clear ? '' : aiNumber.trim(), aiDate: aiDate || bangkokTodayIso() });
+  const submit = (clear) => save.mutate({ aiNumber: clear ? '' : aiNumber.trim(), aiDate: aiDate || bangkokTodayIso(), attachmentId: clear ? null : keptId });
   return (
     <Modal
       title="เลข AI จาก Express" size="sm" onClose={onClose} testId="notice-ai-dialog"
@@ -98,6 +114,16 @@ function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose }) {
             วันที่
             <ThaiDateInput value={aiDate} onChange={(e) => setAiDate(e.target.value)} />
           </label>
+          <label className="flex flex-col gap-1 text-sm font-bold text-text">
+            ไฟล์จาก Express (ไม่บังคับ)
+            <input type="file" accept="application/pdf,image/jpeg,image/png" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          </label>
+          {keptId && !file ? (
+            <p className="m-0 flex flex-wrap gap-x-3 text-sm">
+              <a className="font-bold text-info" href={api.attachments.fileUrl(keptId)} target="_blank" rel="noreferrer">ดูไฟล์ที่แนบไว้</a>
+              <button type="button" className="font-bold text-danger" onClick={() => setKeptId(null)}>เอาไฟล์ออก</button>
+            </p>
+          ) : null}
         </div>
       )}
     </Modal>

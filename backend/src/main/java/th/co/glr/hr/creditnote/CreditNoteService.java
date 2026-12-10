@@ -220,7 +220,9 @@ public class CreditNoteService {
         if ("account".equals(actor.role()) && !tickets.isInAccountScope(ticketId)) {
             throw forbidden();
         }
-        if ("sales".equals(actor.role()) && !DealOwnership.isOwnerOrKeyer(s, actor.id())) {
+        // Sales Support reads every job's sales documents (spec 0015); writing stays account only.
+        if ("sales".equals(actor.role()) && !DealOwnership.isOwnerOrKeyer(s, actor.id())
+                && !tickets.holdsAllSalesDocumentsGrant(actor)) {
             throw forbidden();
         }
         return s;

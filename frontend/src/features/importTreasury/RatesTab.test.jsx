@@ -33,7 +33,7 @@ describe('RatesTab', () => {
 
   it('shows today, the KBank manual note and a chart line for two points; import gets the form', async () => {
     show(true);
-    expect((await screen.findByTestId('fx-selling-UOB-USD')).textContent).toBe('34.20');
+    expect((await screen.findByTestId('fx-selling-UOB-USD')).textContent).toBe('34.2000');
     expect(screen.getByTestId('fx-change-UOB-USD').textContent).toContain('▼');
     expect(screen.getByTestId('fx-manual-KBANK').textContent).toContain('ต้องกรอกเอง');
     expect(screen.queryByTestId('fx-manual-UOB')).toBeNull();

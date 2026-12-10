@@ -16,7 +16,8 @@ class JobPathBuilderTest {
         return new JobPathFacts(stage, lifecycle, deposit, T, "เซลล์",
             pricing, null, null, quote, "เซลล์", order, null, null, null, null, null, null, null, depositReceived, "บัญชี",
             ir, null, null, remaining, "เซลล์",
-            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+            false, false);
     }
 
     private static Step at(List<Step> steps, int no) {
@@ -33,6 +34,21 @@ class JobPathBuilderTest {
         assertThat(at(s, 9).blockedBy()).isEqualTo("รอสินค้าเข้าคลัง");
         assertThat(at(s, 10).state()).isEqualTo("WAITING");
         assertThat(at(s, 10).link()).isEqualTo("/tickets/7?tab=money");
+    }
+
+    @Test
+    void anAiNumberAwaitingMoneyIsSaidOnItsStepEvenWhenDone() {
+        List<Step> s = JobPathBuilder.build(7, new JobPathFacts("ORDER_RECEIVED", "ACTIVE", "REQUIRED", T, "เซลล์",
+            true, T, "เซลล์", T, "เซลล์", T, "เซลล์", T, "เซลล์", null, null, T, "บัญชี", null, null,
+            false, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+            null, null, true, false));
+        assertThat(at(s, 7).state()).isEqualTo("DONE");
+        assertThat(at(s, 7).blockedBy()).isEqualTo("ออก AI แล้ว รอรับเงิน");
+        // a dead job expects no money
+        assertThat(at(JobPathBuilder.build(7, new JobPathFacts("ORDER_RECEIVED", "CANCELLED", "REQUIRED", T, "เซลล์",
+            true, T, "เซลล์", T, "เซลล์", T, "เซลล์", T, "เซลล์", null, null, T, "บัญชี", null, null,
+            false, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+            null, null, true, false)), 7).blockedBy()).isNull();
     }
 
     @Test

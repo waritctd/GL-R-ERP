@@ -233,7 +233,7 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     api.depositNotices.listAll.mockResolvedValue({ depositNotices: [noticeRow()] });
     api.depositNotices.counts.mockResolvedValue({ all: 3, draft: 1, issued: 2 });
     api.storedRemainingInvoices.listAll.mockResolvedValue({ remainingInvoices: [] });
-    api.storedRemainingInvoices.counts.mockResolvedValue({ all: 0, draft: 0, issued: 0 });
+    api.storedRemainingInvoices.counts.mockResolvedValue({ all: 1, draft: 0, issued: 1 });
   });
 
   const docTabs = () => within(screen.getByRole('tablist', { name: 'ประเภทเอกสาร' })).getAllByRole('tab');
@@ -252,6 +252,12 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
 
     fireEvent.click(docTabs()[2]);
     expect((await screen.findAllByText('ยังไม่มีใบแจ้งหนี้ส่วนที่เหลือ')).length).toBeGreaterThan(0);
+  });
+
+  it('hides a document tab whose count is zero', async () => {
+    api.storedRemainingInvoices.counts.mockResolvedValue({ all: 0, draft: 0, issued: 0 });
+    renderListPage(salesUser);
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /^ใบแจ้งหนี้ส่วนที่เหลือ/ })).toBeNull());
   });
 
   it('a notice row names its quotation and links it only when the quotation is known', async () => {
@@ -328,13 +334,13 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.getByTestId('location-search').textContent).toBe('?view=finance&fin=invoices');
     fireEvent.click(screen.getByTestId('fin-received'));
     // default chip = ยังไม่ทำใน Express, counts from the unfiltered list; the tick control shows to Sales Support
-    expect(await screen.findByText('GLRD69901 · ใบแจ้งมัดจำ')).not.toBeNull();
-    expect(screen.queryByText('GLRD69903 · ใบแจ้งหนี้ส่วนที่เหลือ')).toBeNull();
+    expect(await screen.findByText('PR-2026-9001 · GLRD69901 · ใบแจ้งมัดจำ')).not.toBeNull();
+    expect(screen.queryByText('PR-2026-9003 · GLRD69903 · ใบแจ้งหนี้ส่วนที่เหลือ')).toBeNull();
     expect(screen.getByTestId('express-chip-pending').textContent).toBe('ยังไม่ทำใน Express1');
     expect(screen.getByTestId('express-chip-done').textContent).toBe('ทำใน Express แล้ว1');
     expect(screen.getByRole('checkbox', { name: 'ทำใน Express แล้ว' }).checked).toBe(false);
     fireEvent.click(screen.getByTestId('express-chip-done'));
-    expect(await screen.findByText('GLRD69903 · ใบแจ้งหนี้ส่วนที่เหลือ')).not.toBeNull();
+    expect(await screen.findByText('PR-2026-9003 · GLRD69903 · ใบแจ้งหนี้ส่วนที่เหลือ')).not.toBeNull();
     expect(screen.getByText(/โดย Sales Support/)).not.toBeNull();
     expect(screen.getByRole('checkbox', { name: 'ทำใน Express แล้ว' }).checked).toBe(true);
   });

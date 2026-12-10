@@ -244,7 +244,7 @@ describe('DeliveryRoundsPanel', () => {
     const sheet = await screen.findByTestId('send-back-sheet');
     expect(within(sheet).getByText(/เรื่องจะกลับไปที่คุณขาย/)).toBeTruthy();
     expect(within(sheet).getByTestId('send-back-submit').disabled).toBe(true);
-    fireEvent.click(within(sheet).getByLabelText('หลักฐานการชำระเงิน'));
+    fireEvent.click(within(sheet).getByLabelText('สลิป'));
     fireEvent.click(within(sheet).getByTestId('send-back-submit'));
     await waitFor(() => expect(api.deliveryRequests.sendBack).toHaveBeenCalledWith(5, { reasonCodes: ['PAYMENT_PROOF'], detail: null }));
 
@@ -272,12 +272,12 @@ describe('DeliveryRoundsPanel', () => {
     renderPanel();
 
     const alert = await screen.findByTestId('returned-reason');
-    expect(alert.textContent).toContain('หลักฐานการชำระเงิน · สลิปไม่ชัด');
+    expect(alert.textContent).toContain('สลิป · สลิปไม่ชัด');
     expect(within(alert).queryByRole('button')).toBeNull();
     expect(screen.getByTestId('request-delivery-button').textContent).toBe('แก้ไขแล้วส่งอีกครั้ง');
     fireEvent.click(screen.getByTestId('request-delivery-button'));
     const sheet = await screen.findByTestId('delivery-request-sheet');
-    expect(within(sheet).getByTestId('sheet-returned-reason').textContent).toContain('หลักฐานการชำระเงิน · สลิปไม่ชัด');
+    expect(within(sheet).getByTestId('sheet-returned-reason').textContent).toContain('สลิป · สลิปไม่ชัด');
   });
 
   it('the invoice issuer reads no deal, attaches the PDF, checks what was read, confirms; the round then reads as invoiced', async () => {
@@ -326,8 +326,8 @@ describe('DeliveryRoundsPanel', () => {
     const callout = await screen.findByTestId('invoiced-callout');
     expect(callout.textContent).toContain('ออกใบกำกับแล้ว ส่งของได้');
     expect(callout.textContent).toContain('IV2611-0042');
-    expect(callout.textContent).toContain('ส่งหลักฐานให้ฝ่ายบัญชีแล้ว');
-    expect(screen.getByTestId('round-step-3').textContent).toContain('ส่งหลักฐานให้ฝ่ายบัญชีแล้ว');
+    expect(callout.textContent).toContain('ส่งสลิปให้ฝ่ายบัญชีแล้ว');
+    expect(screen.getByTestId('round-step-3').textContent).toContain('ส่งสลิปให้ฝ่ายบัญชีแล้ว');
     expect(screen.getByTestId('round-step-3').textContent).not.toContain('บันทึกรับเงินแล้ว');
     expect(screen.queryByTestId('tax-invoice-step')).toBeNull();
   });

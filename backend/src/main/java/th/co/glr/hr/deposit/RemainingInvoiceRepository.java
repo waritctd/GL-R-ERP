@@ -25,6 +25,14 @@ public class RemainingInvoiceRepository {
         this.jdbc = jdbc;
     }
 
+    /** Spec 0015 AC-13 (alias r): an AI number on an issued invoice whose money is not in. */
+    public static final String AI_AWAITING_SQL = """
+        (r.ai_number IS NOT NULL AND r.status = 'ISSUED' AND CASE WHEN r.delivery_request_id IS NOT NULL
+            THEN NOT EXISTS (SELECT 1 FROM sales.delivery_request dr WHERE dr.delivery_request_id = r.delivery_request_id AND dr.receipt_id IS NOT NULL)
+            ELSE (SELECT COALESCE(SUM(CASE WHEN p.kind = 'ADJUSTMENT' THEN -p.amount ELSE p.amount END), 0)
+            FROM sales.payment_receipt p WHERE p.ticket_id = r.ticket_id AND p.kind IN ('BALANCE', 'ADJUSTMENT')) <= 0 END)
+        """;
+
     /** The customer header is the QUOTATION's party customer whenever the reference names a new-engine quotation of this
      * deal that has a party (a deal can hold several BUYER parties, and the stored snapshot may name the headline one);
      * the stored columns are used only when no such quotation resolves (legacy reference, no party). A เรียน picked from
@@ -43,10 +51,8 @@ public class RemainingInvoiceRepository {
                r.issued_by_id, r.issued_by_name, r.issued_at,
                r.addressee_customer_id, r.typed_total, r.delivery_request_id,
                r.ai_number, r.ai_date, r.ai_attachment_id,
-               (r.ai_number IS NOT NULL AND r.status = 'ISSUED' AND CASE WHEN r.delivery_request_id IS NOT NULL
-                   THEN NOT EXISTS (SELECT 1 FROM sales.delivery_request dr WHERE dr.delivery_request_id = r.delivery_request_id AND dr.receipt_id IS NOT NULL)
-                   ELSE (SELECT COALESCE(SUM(CASE WHEN p.kind = 'ADJUSTMENT' THEN -p.amount ELSE p.amount END), 0)
-                   FROM sales.payment_receipt p WHERE p.ticket_id = r.ticket_id AND p.kind IN ('BALANCE', 'ADJUSTMENT')) <= 0 END) AS ai_awaiting_money
+               """ + AI_AWAITING_SQL + """
+               AS ai_awaiting_money
           FROM sales.remaining_invoice r
           LEFT JOIN LATERAL (
               SELECT c.name, c.tax_id, c.address, c.branch

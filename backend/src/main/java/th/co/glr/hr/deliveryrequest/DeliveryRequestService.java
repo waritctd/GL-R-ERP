@@ -833,7 +833,7 @@ public class DeliveryRequestService {
 
     private static final Map<String, String> RETURN_REASONS = Map.of(
         "ADDRESS_TAX_ID", "ที่อยู่ออกใบกำกับ / เลขผู้เสียภาษี",
-        "PAYMENT_PROOF", "หลักฐานการชำระเงิน",
+        "PAYMENT_PROOF", "สลิป",
         "DELIVERY_DATE_PLACE", "วันและสถานที่ส่ง");
 
     /** The warehouse sends a round back to sales with a reason (a known code, free text, or both); sales may edit it and
@@ -1114,7 +1114,7 @@ public class DeliveryRequestService {
         String slipText = "";
         if ("PAID".equals(paymentState)) {
             slipText = switch (sendProofToAccount(rid, s, number, request.invoiceDate(), total, actor)) {
-                case SENT -> " · ส่งหลักฐานให้ฝ่ายบัญชีแล้ว";
+                case SENT -> " · ส่งสลิปให้ฝ่ายบัญชีแล้ว";
                 case ALREADY_WAITING -> " · ฝ่ายบัญชีมีสลิปรอยืนยันอยู่แล้ว";
                 case NONE -> "";
             };
@@ -1234,7 +1234,7 @@ public class DeliveryRequestService {
                                                      Integer page, Integer size, UserPrincipal actor) {
         boolean wide = reportReaderIsWide(actor);
         var pr = PageRequest.resolve(page, size == null ? 50 : size);
-        return rounds.report(from, to, status, q, wide ? null : actor.id(), pr);
+        return rounds.report(from, to, status == null || status.isBlank() ? null : status, q, wide ? null : actor.id(), pr);
     }
 
     /** Who reads the report and the round page (S3, S4): true = every row, false = a rep's own jobs only; a 403 for the rest. */

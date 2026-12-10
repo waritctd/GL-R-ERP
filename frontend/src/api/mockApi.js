@@ -4975,7 +4975,7 @@ function mockRoundOf(rid) {
 
 const MOCK_ROUND_RETURN_REASONS = {
   ADDRESS_TAX_ID: 'ที่อยู่ออกใบกำกับ / เลขผู้เสียภาษี',
-  PAYMENT_PROOF: 'หลักฐานการชำระเงิน',
+  PAYMENT_PROOF: 'สลิป',
   DELIVERY_DATE_PLACE: 'วันและสถานที่ส่ง',
 };
 
@@ -12558,6 +12558,12 @@ export const api = {
           link: laneRole === 'import' ? `/import/deals/${id}` : laneRole === 'account' ? `/finance/deals/${id}` : laneRole ? '/fulfilment' : `/tickets/${id}${d.tab === 'overview' ? '' : `?tab=${d.tab}`}`,
         };
       });
+      const awaiting = (list) => list.some((d) => d.ticketId === Number(id) && d.aiAwaitingMoney);
+      if (mockDepositNotices.some((d) => d.ticketId === Number(id) && d.status === 'ISSUED' && d.aiNumber)) {
+        steps = steps.map((s) => (s.key === 'deposit-ai' ? { ...s, state: 'DONE', doneAt: ticket.createdAt, doneByName: 'เซลล์ ตัวอย่าง' } : s));
+      }
+      steps = steps.map((s) => ((live && s.key === 'deposit-ai' && awaiting(mockDepositNotices)) || (live && s.key === 'remaining-invoice' && awaiting(mockRemainingInvoices))
+        ? { ...s, blockedBy: 'ออก AI แล้ว รอรับเงิน' } : s));
       if (laneRole) {
         const keep = new Set();
         steps.forEach((s, i) => { if (s.lane === laneRole) { keep.add(i - 1); keep.add(i); keep.add(i + 1); } });
@@ -19469,7 +19475,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const slipAmount = moneyValue(Math.min(total, owed));
       const slipSent = Boolean(proof) && !alreadyWaiting && slipAmount > 0;
       if (slipSent && !Object.values(MOCK_ROUND_MIME_BY_EXT).includes(proof.mimeType)) {
-        fail('ไฟล์หลักฐานการรับเงินไม่รองรับ', 400);
+        fail('ไฟล์สลิปไม่รองรับ', 400);
       }
       if (slipSent) {
         mockPushSlip(ticket, user, { amount: slipAmount, transferDate: body.invoiceDate, note: `จากใบกำกับภาษี ${number}`, fileName: proof.fileName, mimeType: proof.mimeType, sourceInvoiceNumber: number });
@@ -19488,7 +19494,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           invoicedByName: user.name, invoicedAt: new Date().toISOString(), paymentState,
         },
       });
-      pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)}${slipSent ? ' · ส่งหลักฐานให้ฝ่ายบัญชีแล้ว' : alreadyWaiting ? ' · ฝ่ายบัญชีมีสลิปรอยืนยันอยู่แล้ว' : ''}`);
+      pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)}${slipSent ? ' · ส่งสลิปให้ฝ่ายบัญชีแล้ว' : alreadyWaiting ? ' · ฝ่ายบัญชีมีสลิปรอยืนยันอยู่แล้ว' : ''}`);
       const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ออกใบกำกับ ${number} แล้ว ส่งของได้`;
       const link = `/tickets/${ticket.id}?tab=ship`;
       // Warehouse, the people who asked (owner, keyer, sender), then account and sales manager; never the issuer.
@@ -19673,7 +19679,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const draftRound = (a) => a.deliveryRequestId != null
         && mockDeliveryRequests.find((r) => r.id === a.deliveryRequestId)?.status === 'DRAFT';
       return delay({ attachments: structuredClone(mockAttachments.filter((a) => a.ticketId === Number(ticketId)
-        && !(user.role === 'import' && (a.deliveryRequestId != null || a.uploaderSide != null))
+        && !(user.role === 'import' && (a.deliveryRequestId != null || a.uploaderSide != null || a.attachType === 'AI_DOCUMENT'))
         && !(flagOnly && draftRound(a)))).map((a) => ({ ...a, deliveryRequestId: a.deliveryRequestId ?? null })) });
     },
     // `quotationId` is accepted by hrApi (sent as a multipart field when truthy) and threaded
@@ -19681,7 +19687,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     // a quotation-scoped attachment, and any caller branching on that field would silently take the
     // "unscoped" path forever.
     async upload(ticketId, file, attachType, quotationId) {
-      const { user } = requireAttachmentTicketAccess(ticketId, { write: true });
+      // AttachmentController#upload: accounting may add only the AI file, on any deal.
+      const aiFile = requireSession().role === 'account' && String(attachType).toUpperCase() === 'AI_DOCUMENT';
+      const user = aiFile ? requireSession() : requireAttachmentTicketAccess(ticketId, { write: true }).user;
       const attachment = {
         id: mockAttachSeq++, ticketId: Number(ticketId),
         quotationId: quotationId ? Number(quotationId) : null,
@@ -19705,6 +19713,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // everyone else goes through the deal's WRITE gate.
       if (mockAttachments[idx].uploadedBy !== user.id) {
         requireAttachmentTicketAccess(mockAttachments[idx].ticketId, { write: true });
+      }
+      if ([...mockDepositNotices, ...mockRemainingInvoices].some((d) => d.aiAttachmentId === Number(id))) {
+        fail('ไฟล์นี้ผูกกับเลข AI อยู่ เอาไฟล์ออกที่เลข AI ก่อน', 409);
       }
       // AttachmentController#delete: a round's files are frozen once sent, except the uploader's own extra file while SENT.
       const owner = mockDeliveryRequests.find((r) => r.id === mockAttachments[idx].deliveryRequestId);

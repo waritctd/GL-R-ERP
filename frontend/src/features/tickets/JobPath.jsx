@@ -17,6 +17,12 @@ const LANES = [
 ];
 export const laneWho = (lane) => LANES.find((l) => l.key === lane)?.who ?? null;
 
+export const AI_AWAITING = 'ออก AI แล้ว รอรับเงิน';
+/** AC-13: the step's own note, kept on the step after it is done (the current step's blocker is on the card). */
+const aiNote = (step) => (step.blockedBy === AI_AWAITING ? step.blockedBy : null);
+const AiNote = ({ step }) => (aiNote(step)
+  ? <span className="block text-2xs font-bold text-warning" data-testid="path-ai-note">{aiNote(step)}</span> : null);
+
 const phaseName = (label) => label.replace(/^เฟส \d+ /, '');
 const stateWord = { DONE: 'ทำแล้ว', CURRENT: 'ขั้นปัจจุบัน', WAITING: 'ยังไม่ถึง', SKIPPED: 'ข้าม' };
 
@@ -38,7 +44,7 @@ function MatrixPill({ step }) {
       title={step.doneByName ? `${stateWord[step.state]} · ${step.doneByName}` : stateWord[step.state]}
       className={cn('flex min-h-9 items-center gap-1.5 rounded-full border px-2 py-1 text-xs leading-tight no-underline', tone, !step.link && 'pointer-events-none')}>
       {step.state === 'DONE' ? <Icon name="check" size={13} /> : <span className="font-extrabold">{step.no}</span>}
-      <span className="min-w-0">{step.label}</span>
+      <span className="min-w-0">{step.label}<AiNote step={step} /></span>
     </Link>
   );
 }
@@ -99,7 +105,7 @@ function PhoneList({ steps }) {
             s.state === 'CURRENT' ? 'bg-info-bg font-extrabold text-text' : s.state === 'WAITING' || s.state === 'SKIPPED' ? 'text-text' : 'text-text-secondary',
             s.state === 'SKIPPED' && 'line-through opacity-60')}>
           <NoBadge step={s} />
-          <span className="min-w-0 flex-1">{s.label}</span>
+          <span className="min-w-0 flex-1">{s.label}<AiNote step={s} /></span>
           <span className="flex-none text-xs font-normal text-text-secondary">{LANES.find((l) => l.key === s.lane)?.short}</span>
         </Link>
       )];

@@ -123,7 +123,7 @@ describe('ImportOverview — the งานนำเข้า worklist', () => {
       renderOverview();
       const card = await screen.findByTestId('card-fx-rates');
       expect(within(card).getByTestId('card-fx-USD').textContent).toContain('UOB');
-      expect(within(card).getByTestId('card-fx-USD').textContent).toContain('34.25');
+      expect(within(card).getByTestId('card-fx-USD').textContent).toContain('34.2500');
       expect(within(card).getByTestId('card-fx-EUR').textContent).toContain('KBank');
       fireEvent.click(within(card).getByRole('link', { name: 'ดูอัตรา' }));
       await waitFor(() => expect(probe()).toBe('/import-treasury'));

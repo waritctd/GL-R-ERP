@@ -80,7 +80,7 @@ export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสล
   }
   return (
     <div className="grid gap-3">
-      <FormField label="สลิปหรือหลักฐานการจ่ายของลูกค้า" htmlFor={`slip-file-${ticketId}`} hint="รูป JPG, PNG หรือ PDF ไม่ใช้ภาพยอดเงินในบัญชีธนาคาร">
+      <FormField label="สลิปของลูกค้า" htmlFor={`slip-file-${ticketId}`} hint="รูป JPG, PNG หรือ PDF ไม่ใช้ภาพยอดเงินในบัญชีธนาคาร">
         <FileUploadField id={`slip-file-${ticketId}`} accept="image/jpeg,image/png,application/pdf" buttonLabel="เลือกสลิป"
           onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(''); }} />
       </FormField>

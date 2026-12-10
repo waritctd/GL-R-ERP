@@ -200,7 +200,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(returned.status()).isEqualTo("RETURNED");
         assertThat(returned.returnReasonCodes()).containsExactly("PAYMENT_PROOF");
         assertThat(returned.returnReasonText()).isEqualTo("สลิปไม่ชัด");
-        assertThat(notices(salesActor.id(), "DELIVERY_REQUEST_RETURNED")).singleElement().asString().contains("หลักฐานการชำระเงิน");
+        assertThat(notices(salesActor.id(), "DELIVERY_REQUEST_RETURNED")).singleElement().asString().contains("สลิป");
         assertThat(notices(warehouseEmployeeId, "DELIVERY_REQUEST_RETURNED")).isEmpty();
         refusal(() -> rounds.forward(draft.id(), warehouse), HttpStatus.CONFLICT);
         refusal(() -> rounds.addFile(draft.id(), new MockMultipartFile("file", "b.jpg", "image/jpeg", new byte[] {1}),
@@ -1372,6 +1372,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             assertThat(i.correctionCount()).isZero();
         });
         assertThat(rounds.report(null, null, "UNSET", null, null, null, warehouse).total()).isEqualTo(1);
+        assertThat(rounds.report(null, null, "", null, null, null, warehouse).total()).as("an empty status filters nothing").isEqualTo(1);
         assertThat(rounds.report(null, null, "BY_ROUND", null, null, null, warehouse).total()).isZero();
         jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DOC_CORRECTED', ship_remark = 'โทรก่อนถึง' WHERE delivery_request_id = :id", Map.of("id", rid));
         jdbc.update("INSERT INTO sales.delivery_request_event (delivery_request_id, kind, ship_status, reason, actor_id, actor_name) VALUES (:id, 'DOC_CORRECTION', NULL, 'แก้ไขเลขที่ใบกำกับ', :a, 'x')", Map.of("id", rid, "a", warehouse.id()));

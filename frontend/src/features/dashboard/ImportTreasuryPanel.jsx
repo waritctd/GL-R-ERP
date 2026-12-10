@@ -57,9 +57,9 @@ export function ImportTreasuryPanel({ summary }) {
       {rates.length ? (
         <div className={cn('px-6 py-5 mobile:p-4', payments && 'border-l border-border mobile:border-l-0 mobile:border-t')} data-testid="card-fx-rates">
           <h2 className="m-0 text-md font-semibold">อัตราขาย TT {stale ? 'ล่าสุด' : 'วันนี้'}{banks.length === 1 ? ` · ${BANK_LABEL[banks[0]] ?? banks[0]}` : ''}</h2>
-          <p className="m-0 mt-1 flex flex-wrap gap-x-7 gap-y-1 text-2xl font-bold tabular-nums mobile:gap-x-6 mobile:text-xl">
+          <p className="m-0 mt-1 flex flex-wrap gap-x-7 gap-y-1 text-2xl font-bold tabular-nums mobile:gap-x-3 mobile:text-lg">
             {rates.map((r) => (
-              <span key={r.currency} className="inline-flex items-baseline gap-1.5" data-testid={`card-fx-${r.currency}`}>
+              <span key={r.currency} className="inline-flex items-baseline gap-1.5 whitespace-nowrap mobile:gap-1" data-testid={`card-fx-${r.currency}`}>
                 {r.currency} {formatRate(r.sellingTt)}
                 {banks.length > 1 ? <small className="text-xs font-normal text-text-muted">{BANK_LABEL[r.bank] ?? r.bank}</small> : null}
                 <ChangeArrow change={r.change} />

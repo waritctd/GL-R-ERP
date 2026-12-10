@@ -362,7 +362,7 @@ export function DealPaymentSection({
             title={`รอบส่งที่ ${r.roundNo} · ${formatMoney(r.invoice.total)}`}
             badge={ROW_BADGE[state]}
             lines={[
-              [r.invoice.number, state === 'NONE' ? (r.invoice.slipSent ? 'ส่งหลักฐานให้ฝ่ายบัญชีแล้ว' : 'ยังไม่มีสลิป') : slipLine(slip, receipt)].filter(Boolean).join(' · '),
+              [r.invoice.number, state === 'NONE' ? (r.invoice.slipSent ? 'ส่งสลิปให้ฝ่ายบัญชีแล้ว' : 'ยังไม่มีสลิป') : slipLine(slip, receipt)].filter(Boolean).join(' · '),
               recorded ? invoiceFigures(r.invoice) : null,
               state === 'RETURNED' ? { bad: `เหตุผล: ${slip.returnReason}` } : null,
             ]}

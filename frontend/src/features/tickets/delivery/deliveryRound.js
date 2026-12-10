@@ -91,7 +91,7 @@ export function fileCaption(file) {
   const source = file.kind === 'SYSTEM_DOC' ? 'จากระบบ · PDF'
     : file.kind === 'INVOICE' ? 'ใบกำกับภาษี'
       : file.kind === 'DELIVERY_PROOF' ? 'หลักฐานการส่ง'
-      : file.kind === 'PAYMENT_PROOF' ? 'หลักฐานการรับเงิน'
+      : file.kind === 'PAYMENT_PROOF' ? 'สลิป'
       : file.uploaderSide === 'WAREHOUSE' ? 'คลังแนบ' : file.uploaderSide === 'SALES' ? 'ฝ่ายขายแนบ' : null;
   return [source, file.kind === 'SYSTEM_DOC' ? null : fileSizeText(file.fileSize)].filter(Boolean).join(' · ');
 }
@@ -99,7 +99,7 @@ export function fileCaption(file) {
 /** What the warehouse can say is missing when it sends a round back (the server's DeliveryRequestService.RETURN_REASONS). */
 export const RETURN_REASONS = [
   { code: 'ADDRESS_TAX_ID', label: 'ที่อยู่ออกใบกำกับ / เลขผู้เสียภาษี' },
-  { code: 'PAYMENT_PROOF', label: 'หลักฐานการชำระเงิน' },
+  { code: 'PAYMENT_PROOF', label: 'สลิป' },
   { code: 'DELIVERY_DATE_PLACE', label: 'วันและสถานที่ส่ง' },
 ];
 

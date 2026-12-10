@@ -64,6 +64,16 @@ public class JobPathRepository {
             "x.submitted_at", "x.submitted_by", id);
         When dx = first("sales.payment_receipt x", "x.ticket_id = :id AND x.kind = 'DEPOSIT' AND (x.express_doc_no IS NOT NULL OR x.source = 'EXPRESS')",
             "x.created_at", "x.recorded_by", id);
+        // The AI number typed on the deposit notice is step 7 (spec 0015 S9); an Express receipt covers older jobs.
+        When ai = first("sales.notice_ai_event x JOIN sales.deposit_notice d ON x.notice_kind = 'DEPOSIT' AND x.notice_id = d.deposit_notice_id",
+            "d.ticket_id = :id AND d.status = 'ISSUED' AND x.ai_number = d.ai_number", "x.created_at", "x.actor_id", id);
+        if (ai.at() != null) {
+            dx = ai;
+        }
+        boolean depositAiAwaiting = exists("SELECT 1 FROM sales.deposit_notice d WHERE d.ticket_id = :id AND "
+            + th.co.glr.hr.deposit.DepositNoticeRepository.AI_AWAITING_SQL, id);
+        boolean remainingAiAwaiting = exists("SELECT 1 FROM sales.remaining_invoice r WHERE r.ticket_id = :id AND "
+            + th.co.glr.hr.deposit.RemainingInvoiceRepository.AI_AWAITING_SQL, id);
         When dr = first("sales.payment_receipt x", "x.ticket_id = :id AND x.kind = 'DEPOSIT'", "x.received_at", "x.recorded_by", id);
         When gr = first("sales.import_request x", "x.ticket_id = :id AND x.status = 'ISSUED' AND x.import_step = 'RECEIVED'",
             "COALESCE(x.import_step_at::timestamp " + DAY + ", x.step_advanced_at)", "x.import_step_by_id", id);
@@ -87,7 +97,8 @@ public class JobPathRepository {
             hasPricing, pricing.at(), pricing.who(), quote.at(), quote.who(), order.at(), order.who(),
             dn.at(), dn.who(), slip.at(), slip.who(), dx.at(), dx.who(), dr.at(), dr.who(),
             hasIr, gr.at(), gr.who(), ri.at(), ri.who(), rq.at(), rq.who(), rc.at(), rc.who(), ti.at(), ti.who(),
-            dv.at(), dv.who(), pf.at(), pf.who(), br.at(), br.who(), bx.at(), bx.who(), closed.at(), closed.who()));
+            dv.at(), dv.who(), pf.at(), pf.who(), br.at(), br.who(), bx.at(), bx.who(), closed.at(), closed.who(),
+            depositAiAwaiting, remainingAiAwaiting));
     }
 
     /** Does the job have a delivery request the warehouse has been given (sent, not cancelled)? */

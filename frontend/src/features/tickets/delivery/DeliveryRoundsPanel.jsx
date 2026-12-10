@@ -72,7 +72,7 @@ function stepCaption(round, index, warehouse, phone) {
   if (index === 2 && state === 'done') {
     return [who(round.invoice?.invoicedByName), thaiDateTime(round.invoice?.invoicedAt),
       // Only an invoice confirmed before 2026-12-05 recorded money itself.
-      Number(round.invoice?.recordedAmount) > 0 ? 'บันทึกรับเงินแล้ว' : round.invoice?.slipSent ? 'ส่งหลักฐานให้ฝ่ายบัญชีแล้ว' : null].filter(Boolean).join(' · ');
+      Number(round.invoice?.recordedAmount) > 0 ? 'บันทึกรับเงินแล้ว' : round.invoice?.slipSent ? 'ส่งสลิปให้ฝ่ายบัญชีแล้ว' : null].filter(Boolean).join(' · ');
   }
   if (index === 3 && state === 'now') return 'ฝ่ายขายหรือเจ้าหน้าที่คลังบันทึกได้';
   // M16: the issuer's own step 3 leaves step 4 bare.
@@ -280,14 +280,14 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
               {paymentStateLabel(round.invoice.paymentState)}
               {(() => {
                 const proof = round.files.find((f) => f.kind === 'PAYMENT_PROOF');
-                if (proof) return <> · <a href={api.attachments.fileUrl(proof.attachmentId)} target="_blank" rel="noreferrer" className="font-bold text-primary" data-testid="payment-proof-link">หลักฐานการรับเงิน</a></>;
-                return round.invoice.paymentState === 'PAID' && !(Number(round.invoice.recordedAmount) > 0) ? ' · ไม่ได้แนบหลักฐาน' : null;
+                if (proof) return <> · <a href={api.attachments.fileUrl(proof.attachmentId)} target="_blank" rel="noreferrer" className="font-bold text-primary" data-testid="payment-proof-link">สลิป</a></>;
+                return round.invoice.paymentState === 'PAID' && !(Number(round.invoice.recordedAmount) > 0) ? ' · ไม่ได้แนบสลิป' : null;
               })()}
             </span>
           ) : null}
           {/* Board IS07: where the money now goes. An invoice confirmed before 2026-12-05 recorded money itself. */}
           {round.invoice?.slipSent ? (
-            <span className="block text-text-secondary" data-testid="slip-sent-line">ส่งหลักฐานให้ฝ่ายบัญชีแล้ว</span>
+            <span className="block text-text-secondary" data-testid="slip-sent-line">ส่งสลิปให้ฝ่ายบัญชีแล้ว</span>
           ) : round.invoice?.paymentState === 'PAID' && !(Number(round.invoice.recordedAmount) > 0)
             && !round.files.some((f) => f.kind === 'PAYMENT_PROOF') ? (
             <span className="block text-text-secondary" data-testid="slip-missing-line">ฝ่ายขายแนบสลิปได้ที่แท็บเงิน</span>

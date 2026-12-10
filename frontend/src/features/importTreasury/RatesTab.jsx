@@ -17,7 +17,9 @@ const BANKS = ['UOB', 'KBANK'];
 const CURRENCIES = ['USD', 'EUR'];
 const BANK_STROKE = { UOB: { stroke: 'var(--color-primary)' }, KBANK: { stroke: 'var(--color-text-faint)', strokeDasharray: '4 3' } };
 
-export const formatRate = (n) => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+// Banks publish up to 4 decimals: every rate shows all four (nothing rounded), so tab, table, card and chart line up.
+export const formatRate = (n) => Number(n).toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+const formatChange = (n) => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const readTime = (iso) => `${formatThaiDate(iso)} ${formatBangkokTime(iso)} น.`;
 
 /** Up/down arrow with colour; nothing when the change is unknown. Up (rate rose, costs more baht per foreign unit) is red, down is green. */
@@ -27,13 +29,15 @@ export function ChangeArrow({ change, testId, className }) {
   const up = Number(change) > 0;
   return (
     <span className={cn('whitespace-nowrap text-sm font-semibold', up ? 'text-danger-dark' : 'text-success', className)} data-testid={testId}>
-      {up ? '▲' : '▼'} {formatRate(Math.abs(change))}<span className="sr-only">{up ? ' แพงขึ้น' : ' ถูกลง'}</span>
+      {up ? '▲' : '▼'} {formatChange(Math.abs(change))}<span className="sr-only">{up ? ' แพงขึ้น' : ' ถูกลง'}</span>
     </span>
   );
 }
 
 const H = 180;
-const PAD = { l: 44, r: 52, t: 16, b: 36 };
+const PAD = { l: 44, t: 16, b: 36 };
+// Room right of the plot for the bold end value (13px: under 8 units a character, plus the 9 unit gap).
+const endLabelRoom = (text) => 9 + text.length * 8 + 4;
 
 /** One currency, one line per bank. Plain SVG: three gridlines, the latest value at the end, short Thai dates at both ends. */
 export function RateChart({ currency, series }) {
@@ -42,34 +46,36 @@ export function RateChart({ currency, series }) {
   const lines = series.filter((s) => s.points?.length);
   if (lines.length === 0) return <p className="m-0 text-sm text-text-muted" data-testid={`fx-chart-empty-${currency}`}>ยังไม่มีข้อมูลย้อนหลัง</p>;
   const all = lines.flatMap((s) => s.points);
+  const main = lines.find((s) => s.bank === 'UOB') ?? lines[0];
+  const end = main.points[main.points.length - 1];
+  const endText = formatRate(end.sellingTt);
+  const padR = endLabelRoom(endText);
   const times = all.map((p) => Date.parse(`${p.date}T00:00:00Z`));
   const t0 = Math.min(...times);
   const t1 = Math.max(...times);
   let lo = Math.floor(Math.min(...all.map((p) => p.sellingTt)) * 10) / 10;
   let hi = Math.ceil(Math.max(...all.map((p) => p.sellingTt)) * 10) / 10;
   if (hi === lo) { lo -= 0.1; hi += 0.1; }
-  const x = (date) => (t1 === t0 ? (PAD.l + W - PAD.r) / 2 : PAD.l + ((Date.parse(`${date}T00:00:00Z`) - t0) / (t1 - t0)) * (W - PAD.l - PAD.r));
+  const x = (date) => (t1 === t0 ? (PAD.l + W - padR) / 2 : PAD.l + ((Date.parse(`${date}T00:00:00Z`) - t0) / (t1 - t0)) * (W - PAD.l - padR));
   const y = (v) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
   const day = (t) => formatShortThaiDay(new Date(t).toISOString().slice(0, 10));
-  const main = lines.find((s) => s.bank === 'UOB') ?? lines[0];
-  const end = main.points[main.points.length - 1];
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full text-text-muted" role="img"
       aria-label={`กราฟอัตราขาย TT ${currency} สิ้นสุด ${formatRate(end.sellingTt)}`} data-testid={`fx-chart-${currency}`}>
       {[lo, (lo + hi) / 2, hi].map((v) => (
         <g key={v}>
-          <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} style={{ stroke: 'var(--color-border)' }} />
+          <line x1={PAD.l} x2={W - padR} y1={y(v)} y2={y(v)} style={{ stroke: 'var(--color-border)' }} />
           <text x={PAD.l - 8} y={y(v) + 4} textAnchor="end" fontSize="12" fill="currentColor">{v.toFixed(2)}</text>
         </g>
       ))}
       <text x={PAD.l} y={H - 10} fontSize="12" fill="currentColor">{day(t0)}</text>
-      {t1 !== t0 ? <text x={W - PAD.r} y={H - 10} textAnchor="end" fontSize="12" fill="currentColor">{day(t1)}</text> : null}
+      {t1 !== t0 ? <text x={W - padR} y={H - 10} textAnchor="end" fontSize="12" fill="currentColor">{day(t1)}</text> : null}
       {lines.map((s) => (s.points.length === 1
         ? <circle key={s.bank} data-testid={`fx-line-${currency}-${s.bank}`} cx={x(s.points[0].date)} cy={y(s.points[0].sellingTt)} r="4" style={{ fill: BANK_STROKE[s.bank].stroke }} />
         : <path key={s.bank} data-testid={`fx-line-${currency}-${s.bank}`} fill="none" style={BANK_STROKE[s.bank]} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"
           d={s.points.map((p, i) => `${i ? 'L' : 'M'}${x(p.date).toFixed(1)} ${y(p.sellingTt).toFixed(1)}`).join('')} />))}
       <circle cx={x(end.date)} cy={y(end.sellingTt)} r="4.5" strokeWidth="2" style={{ fill: BANK_STROKE[main.bank].stroke, stroke: 'var(--color-surface)' }} />
-      <text x={x(end.date) + 9} y={y(end.sellingTt) + 5} fontSize="13" fontWeight="700" style={{ fill: 'var(--color-text)' }}>{formatRate(end.sellingTt)}</text>
+      <text x={x(end.date) + 9} y={y(end.sellingTt) + 5} fontSize="13" fontWeight="700" style={{ fill: 'var(--color-text)' }}>{endText}</text>
     </svg>
   );
 }
