@@ -142,7 +142,7 @@ public class CommissionController {
     }
 
     @GetMapping("/{id}/invoice-file")
-    @PreAuthorize("hasAnyRole('SALES_MANAGER','CEO','ACCOUNT')")
+    @PreAuthorize("hasAnyRole('SALES_MANAGER','CEO')")
     public org.springframework.http.ResponseEntity<byte[]> invoiceFile(@PathVariable long id, HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
         CommissionService.InvoiceFileContent file = commissionService.invoiceFile(id, user);

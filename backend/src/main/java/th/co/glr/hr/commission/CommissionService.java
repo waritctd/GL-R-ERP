@@ -40,7 +40,7 @@ public class CommissionService {
     // (createFromDeal) at deal close.
     private static final Set<String> SUBMIT_ROLES = Set.of("account", "sales_manager", "ceo");
     private static final Set<String> CREATE_FROM_DEAL_ROLES = Set.of("account");
-    private static final Set<String> INVOICE_FILE_ROLES = Set.of("sales_manager", "ceo", "account");
+    private static final Set<String> INVOICE_FILE_ROLES = Set.of("sales_manager", "ceo");
     private static final Set<String> MANAGER_ROLES = Set.of("sales_manager");
     private static final Set<String> PENDING_VIEW_ROLES = Set.of("sales_manager", "ceo");
     private static final Set<String> CEO_ROLES = Set.of("ceo");
@@ -1230,7 +1230,7 @@ public class CommissionService {
 
     public record InvoiceFileContent(String fileName, String mimeType, byte[] content) {}
 
-    /** Tax invoice file behind a commission record: sales_manager, ceo, account only. */
+    /** Tax invoice file behind a commission record: the reviewers (sales_manager, ceo) only. */
     public InvoiceFileContent invoiceFile(long id, UserPrincipal actor) {
         if (!INVOICE_FILE_ROLES.contains(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
@@ -1245,7 +1245,9 @@ public class CommissionService {
             try {
                 content = fileStorage.readDiskBytes(file.filePath());
             } catch (java.io.IOException e) {
-                content = null;
+                org.slf4j.LoggerFactory.getLogger(CommissionService.class)
+                    .warn("commission invoice attachment {} is on disk but unreadable", attachmentId, e);
+                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "อ่านไฟล์ใบกำกับไม่ได้ในขณะนี้ กรุณาลองใหม่");
             }
         }
         if (content == null) {

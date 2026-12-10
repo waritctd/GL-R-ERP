@@ -561,7 +561,7 @@ export const API_ROUTES = {
     // sales_manager-only per-item weight adjustment. Mirrors CommissionController#pendingApproval / #itemWeights.
     pendingApproval: '/api/commissions/pending-approval',
     itemWeights: (id) => `/api/commissions/${id}/item-weights`,
-    // The tax invoice file behind a record (sales_manager/ceo/account). A same-origin cookie link, opened in a new tab.
+    // The tax invoice file behind a record (sales_manager/ceo). A same-origin cookie link, opened in a new tab.
     invoiceFile: (id) => `/api/commissions/${id}/invoice-file`,
     deductions: (id) => `/api/commissions/${id}/deductions`,
     approve: (id) => `/api/commissions/${id}/approve`,
