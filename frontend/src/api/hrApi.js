@@ -10,6 +10,17 @@ function withQuery(path, params = {}) {
   return text ? `${path}?${text}` : path;
 }
 
+// A payslip or salary certificate PDF. The server says why it refused (no signer set up, no English name,
+// period not processed), and the employee needs to read that.
+async function fetchSalaryDocument(path) {
+  const res = await apiFetch(path, { credentials: 'include' });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null);
+    throw new Error(payload?.message || 'ดาวน์โหลดไม่สำเร็จ');
+  }
+  return res.blob();
+}
+
 /** The H1 confirm flag as a query object: present only when true, so a normal call's URL is unchanged. */
 function duplicateQuery(options) {
   return options?.confirmPossibleDuplicate ? { confirmPossibleDuplicate: true } : {};
@@ -1209,6 +1220,15 @@ export const api = {
     // Mirrors CommissionController#monthlySummary.
     monthlySummary: (params) => apiRequest(withQuery(API_ROUTES.commissions.monthlySummary, params)),
   },
+  salaryDocuments: {
+    myMonths: () => apiRequest(API_ROUTES.salaryDocuments.myMonths),
+    employeeMonths: (employeeId) => apiRequest(API_ROUTES.salaryDocuments.employeeMonths(employeeId)),
+    downloadMyCertificate: (periodId, lang) => fetchSalaryDocument(API_ROUTES.salaryDocuments.myCertificate(periodId, lang)),
+    downloadEmployeePayslip: (employeeId, periodId) =>
+      fetchSalaryDocument(API_ROUTES.salaryDocuments.employeePayslip(employeeId, periodId)),
+    downloadEmployeeCertificate: (employeeId, periodId, lang) =>
+      fetchSalaryDocument(API_ROUTES.salaryDocuments.employeeCertificate(employeeId, periodId, lang)),
+  },
   payroll: {
     current: (params) => apiRequest(withQuery(API_ROUTES.payroll.current, params)),
     // Pre-fill suggestions only: read-only, never feeds preview/process directly. Mirrors
@@ -1245,11 +1265,7 @@ export const api = {
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
-    downloadOwnPayslip: async (periodId) => {
-      const res = await apiFetch(API_ROUTES.payroll.ownPayslip(periodId), { credentials: 'include' });
-      if (!res.ok) throw new Error('Download failed');
-      return res.blob();
-    },
+    downloadOwnPayslip: (periodId) => fetchSalaryDocument(API_ROUTES.payroll.ownPayslip(periodId)),
     // Bulk payslip ZIP: every payslip for a processed period, so HR can review the batch before
     // distributePayslips() emails it. Mirrors PayrollController#bulkPayslipZip.
     downloadPayslipsZip: async (periodId) => {

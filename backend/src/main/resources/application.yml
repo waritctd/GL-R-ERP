@@ -230,6 +230,16 @@ app:
     max-ip-failures: ${APP_LOGIN_MAX_IP_FAILURES:20}
     window-seconds: ${APP_LOGIN_WINDOW_SECONDS:900}
     lockout-seconds: ${APP_LOGIN_LOCKOUT_SECONDS:900}
+  # Payslips and salary certificates. The signer's name and signature image are personal data and are never
+  # committed (this repository is public): set them per environment. Without them a payslip prints a blank
+  # signature line and no salary certificate is issued.
+  salary-documents:
+    signer-name-th: ${APP_SALARY_SIGNER_NAME_TH:}
+    signer-name-en: ${APP_SALARY_SIGNER_NAME_EN:}
+    signer-title-th: ${APP_SALARY_SIGNER_TITLE_TH:ผู้จัดการฝ่ายบุคคล}
+    signer-title-en: ${APP_SALARY_SIGNER_TITLE_EN:Human Resources Manager}
+    # A PNG, as a file path or classpath: resource.
+    signature-location: ${APP_SALARY_SIGNATURE:}
   payroll:
     # Employer registration constants stamped into the statutory export files (KBank PCT, PND1,
     # SSO สปส.1-10). Blank by default so nothing bogus reaches a real bank/tax/SSO filing — set the

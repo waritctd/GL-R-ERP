@@ -7,8 +7,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import org.apache.pdfbox.pdmodel.font.PDFont;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import th.co.glr.hr.common.PdfDocumentWriter;
+import th.co.glr.hr.salarydocument.SalarySignatory;
 
 /** Employee-facing payslip PDF. This class only renders. Every figure is read verbatim from the
  * already-computed PayrollLineDto; no payroll math happens here. */
@@ -24,6 +26,18 @@ public class PayslipRenderer {
     private static final float BODY = 10f;
     private static final float COL_GAP = 20f;
     private static final float ROW_H = 15f;
+
+    private final SalarySignatory signatory;
+
+    /** No signer configured: the signature block prints blank. */
+    public PayslipRenderer() {
+        this(SalarySignatory.unconfigured());
+    }
+
+    @Autowired
+    public PayslipRenderer(SalarySignatory signatory) {
+        this.signatory = signatory;
+    }
 
     public byte[] toPdf(PayrollLineDto line, PayrollPeriodDto period) {
         try (PdfDocumentWriter pdf = new PdfDocumentWriter()) {
@@ -135,9 +149,26 @@ public class PayslipRenderer {
             pdf.moveTo(pdf.cursorY() - 55f);
 
             // --- Signature ----------------------------------------------------------------
-            pdf.textAt(regular, BODY, left + 18, "……………………………………   ผู้รับเงิน");
-            pdf.textAt(regular, BODY, mid + 18, "……………………………………   วันที่");
-            pdf.moveTo(pdf.cursorY() - 25f);
+            // Left: the employee signs. Right: the paymaster's signature, stamped from configuration.
+            float leftCentre = (left + mid) / 2f;
+            float rightCentre = (mid + right) / 2f;
+            float signingLine = pdf.cursorY() - 8f;
+            String dots = "……………………………………";
+            pdf.moveTo(signingLine);
+            centred(pdf, regular, leftCentre, dots);
+            if (signatory.signature().isPresent()) {
+                pdf.image(signatory.signature().get(), rightCentre, signingLine, 140f, 38f);
+            } else {
+                centred(pdf, regular, rightCentre, dots);
+            }
+            pdf.moveTo(signingLine - 15f);
+            centred(pdf, regular, leftCentre, "ผู้รับเงิน");
+            if (!signatory.name("th").isBlank()) {
+                centred(pdf, regular, rightCentre, "(" + signatory.name("th") + ")");
+                pdf.moveTo(signingLine - 29f);
+            }
+            centred(pdf, regular, rightCentre, "ผู้จ่ายเงิน");
+            pdf.moveTo(signingLine - 52f);
 
             // --- Over-withholding notice ---------------------------------------------------
             // Printed only when an excess exists, and printed as prose rather than a deduction row,
@@ -195,6 +226,10 @@ public class PayslipRenderer {
         } catch (IOException e) {
             throw new RuntimeException("Payslip PDF render failed: " + e.getMessage(), e);
         }
+    }
+
+    private void centred(PdfDocumentWriter pdf, PDFont font, float centre, String value) throws IOException {
+        pdf.textAt(font, BODY, centre - pdf.width(font, BODY, value) / 2f, value);
     }
 
     /** Greedy word wrap to a pixel width, measured with the real font rather than guessed from a character count —

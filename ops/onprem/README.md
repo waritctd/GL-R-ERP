@@ -168,6 +168,12 @@ docker compose up -d backend          # recreates the backend; sign-ins survive
 - `BACKEND_HEAP` is the Java memory limit (default 2g; the server currently uses `1g` because the
   VM has about 3 GB).
 
+### Payslip and certificate signer
+
+Copy the signature PNG to `~/glr/ops/onprem/private/` (gitignored, mounted read only at `/app/private`),
+make it readable by the container, set the `APP_SALARY_*` values in `.env` (see `.env.example`), then
+`docker compose up -d backend`. The signer's name and signature never go into git.
+
 ## Updating the stack files from git
 
 The server's clone is shallow, so update it with fetch + reset, not `git pull`:
