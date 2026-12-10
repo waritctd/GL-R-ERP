@@ -41,7 +41,7 @@ public final class TicketAccessPolicy {
         return canViewDocuments(summary, actor, inRoleScope, false);
     }
 
-    /** {@code holdsAllDocumentsGrant}: the caller's live {@code can_manage_all_sales_documents} read; a holder acts as owner of every deal. */
+    /** {@code holdsAllDocumentsGrant}: the caller's live {@code MANAGE_ALL_SALES_DOCUMENTS} read; a holder acts as owner of every deal. */
     public static boolean canViewDocuments(TicketSummaryDto summary, UserPrincipal actor, boolean inRoleScope,
                                            boolean holdsAllDocumentsGrant) {
         if (actor == null) {
@@ -66,7 +66,7 @@ public final class TicketAccessPolicy {
         return canManageDocuments(summary, actor, false);
     }
 
-    /** {@code holdsAllDocumentsGrant}: the caller's live {@code can_manage_all_sales_documents} read. */
+    /** {@code holdsAllDocumentsGrant}: the caller's live {@code MANAGE_ALL_SALES_DOCUMENTS} read. */
     public static boolean canManageDocuments(TicketSummaryDto summary, UserPrincipal actor, boolean holdsAllDocumentsGrant) {
         if (actor == null) {
             return false;

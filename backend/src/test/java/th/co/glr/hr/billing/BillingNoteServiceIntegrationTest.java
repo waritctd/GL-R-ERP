@@ -439,7 +439,7 @@ class BillingNoteServiceIntegrationTest extends AbstractPostgresIntegrationTest 
         CustomerDto customer = createCustomer("FlagOnlyIssue");
         BillingNoteDocumentDto draft = billingNoteService.createDraft(customer.id(),
             manualDraftRequest(null, "100.00"), employeeWithGrantActor);
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", Map.of("id", hrActor.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", hrActor.id()));
 
         assertThatThrownBy(() -> billingNoteService.issue(draft.id(), hrActor))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
@@ -562,7 +562,7 @@ class BillingNoteServiceIntegrationTest extends AbstractPostgresIntegrationTest 
             email, null, divisionSourceCode, divisionNameTh, divisionNameTh,
             null, null, null, "ACT", new BigDecimal("30000"), null, null, null, null, null, null, null));
         if (canIssueBillingNote) {
-            jdbc.update("UPDATE hr.employee SET can_issue_billing_note = TRUE WHERE employee_id = :id",
+            jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_BILLING_NOTE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
                 Map.of("id", id));
         }
         return id;

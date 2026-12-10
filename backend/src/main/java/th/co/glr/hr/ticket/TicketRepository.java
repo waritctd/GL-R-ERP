@@ -184,17 +184,17 @@ public class TicketRepository {
     }
 
     /** Tests' convenience: the default {@value QuietRule#DEFAULT_QUIET_DAYS}-day quiet rule. */
-    /** Live {@code can_manage_all_sales_documents} read, for the services that gate on deal ownership and hold no EmployeeAuthRepository. */
+    /** Live {@code MANAGE_ALL_SALES_DOCUMENTS} read, for the services that gate on deal ownership and hold no EmployeeAuthRepository. */
     public boolean holdsAllSalesDocumentsGrant(th.co.glr.hr.auth.UserPrincipal actor) {
         return th.co.glr.hr.auth.EmployeeAuthRepository.canManageAllSalesDocuments(jdbc, actor);
     }
 
-    /** Live {@code can_issue_tax_invoice} read, for services that hold no EmployeeAuthRepository (AttachmentController). */
+    /** Live {@code ISSUE_TAX_INVOICE} read, for services that hold no EmployeeAuthRepository (AttachmentController). */
     public boolean holdsTaxInvoiceGrant(long employeeId) {
         return th.co.glr.hr.auth.EmployeeAuthRepository.canIssueTaxInvoice(jdbc, employeeId);
     }
 
-    /** Live {@code can_read_all_sales} read, for services that hold no EmployeeAuthRepository (AttachmentController). */
+    /** Live {@code READ_ALL_SALES} read, for services that hold no EmployeeAuthRepository (AttachmentController). */
     /** The showroom team's grant: reads every SHOWROOM no-project order. */
     public boolean holdsShowroomOrdersGrant(long employeeId) {
         return th.co.glr.hr.auth.EmployeeAuthRepository.canSeeShowroomOrders(jdbc, employeeId);

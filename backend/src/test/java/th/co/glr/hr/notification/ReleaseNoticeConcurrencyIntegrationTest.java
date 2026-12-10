@@ -167,8 +167,8 @@ class ReleaseNoticeConcurrencyIntegrationTest extends AbstractPostgresIntegratio
         params.put("email", email);
         params.put("division", divisionId);
         return jdbc.queryForObject("""
-            INSERT INTO hr.employee (employee_code, first_name_th, email, division_id, is_active, can_create_quotation)
-            VALUES (:code, :first, :email, :division, true, false) RETURNING employee_id
+            INSERT INTO hr.employee (employee_code, first_name_th, email, division_id, is_active)
+            VALUES (:code, :first, :email, :division, true) RETURNING employee_id
             """, params, Long.class);
     }
 }

@@ -34,12 +34,12 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThatThrownBy(() -> docs.received(null, null, null, "Done", accountUser))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(400));
         // the grant works for a sales person (Sales Support), never for another role
-        jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             new MapSqlParameterSource("id", salesRep.id()));
         assertThat(docs.taxInvoices(null, null, null, salesRep).rows()).isNotNull();
         // ...and opens a job's Express documents from the received tab (the finance read, read only)
         assertThat(service.get(createTicket("PROCUREMENT"), salesRep)).isNotNull();
-        jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             new MapSqlParameterSource("id", importUser.id()));
         assertThatThrownBy(() -> docs.received(null, null, null, null, importUser))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));

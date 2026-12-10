@@ -194,7 +194,7 @@ class AttachmentTicketAccessIntegrationTest extends AbstractPostgresIntegrationT
         // The read-all grant (any role but import) reads the deal's files, but a DRAFT round is sales' private work: its file
         // is neither listed nor downloadable (as if absent) until the round is sent. Without the flag hr stays refused.
         assertForbidden(() -> controller.list(ticketId, sessionFor(hr)));
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id IN (:h, :i)",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id IN (:h, :i) ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("h", hr.id(), "i", importUser.id()));
         assertThatCode(() -> controller.download(attachmentId, sessionFor(hr))).doesNotThrowAnyException();
         // ...but the grant is READ only: a flag-only holder neither attaches nor removes a file.
@@ -205,10 +205,10 @@ class AttachmentTicketAccessIntegrationTest extends AbstractPostgresIntegrationT
             .isInstanceOf(ApiException.class).extracting(e -> ((ApiException) e).getStatus()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(controller.list(ticketId, sessionFor(importUser)).get("attachments")).extracting(a -> a.id()).containsExactly(attachmentId);
         // A warehouse-role holder is no different: the draft's file stays hidden from the list and the download.
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :w", Map.of("w", warehouse.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :w ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("w", warehouse.id()));
         assertThat(controller.list(ticketId, sessionFor(warehouse)).get("attachments")).extracting(a -> a.id()).containsExactly(attachmentId);
         assertThatThrownBy(() -> controller.download(roundFile, sessionFor(warehouse))).isInstanceOf(ApiException.class);
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = FALSE WHERE employee_id = :w", Map.of("w", warehouse.id()));
+        jdbc.update("UPDATE hr.employee_grant SET revoked_at = now() WHERE capability = 'READ_ALL_SALES' AND revoked_at IS NULL AND employee_id = :w", Map.of("w", warehouse.id()));
         jdbc.update("UPDATE sales.delivery_request SET status = 'SENT' WHERE delivery_request_id = :r", Map.of("r", requestId));
         assertThatCode(() -> controller.download(roundFile, sessionFor(hr))).doesNotThrowAnyException();
         assertThat(controller.list(ticketId, sessionFor(hr)).get("attachments")).hasSize(2);
@@ -267,7 +267,7 @@ class AttachmentTicketAccessIntegrationTest extends AbstractPostgresIntegrationT
         // The issued tax invoice: the issuer (a per-person grant, any role) reads it from FORWARDED on and may replace or
         // remove it only until the round is confirmed; import never reads it even when it holds the grant.
         jdbc.update("UPDATE sales.delivery_request SET status = 'FORWARDED' WHERE delivery_request_id = :r", Map.of("r", roundId));
-        jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id IN (:a, :b)",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id IN (:a, :b) ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("a", salesOther.id(), "b", importUser.id()));
         UserPrincipal issuer = actor(salesOther.id(), "employee");
         FileStorageService.StoredFile iv = storeFile("iv-" + UUID.randomUUID() + ".pdf");

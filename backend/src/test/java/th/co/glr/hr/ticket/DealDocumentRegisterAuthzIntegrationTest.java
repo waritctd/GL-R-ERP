@@ -228,7 +228,7 @@ class DealDocumentRegisterAuthzIntegrationTest extends AbstractPostgresIntegrati
     }
 
     private void grant(UserPrincipal holder) {
-        jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("id", holder.id()));
     }
 
@@ -292,7 +292,7 @@ class DealDocumentRegisterAuthzIntegrationTest extends AbstractPostgresIntegrati
             """, Map.of("t", ticketId, "q", quotationId));
         assertThat(registers.listNotices(null, null, null, salesOtherActor).rows()).as("a plain rep sees only her own").isEmpty();
         assertThat(registers.listInvoices(null, null, null, salesOtherActor).rows()).as("a plain rep sees only her own").isEmpty();
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id IN (:a, :b, :c, :d)",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id IN (:a, :b, :c, :d) ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("a", hrActor.id(), "b", employeeActor.id(), "c", salesOtherActor.id(), "d", importAssigneeActor.id()));
         for (UserPrincipal who : holders) {
             assertThatCode(() -> depositNoticeService.listByTicket(ticketId, who)).as(who.role()).doesNotThrowAnyException();

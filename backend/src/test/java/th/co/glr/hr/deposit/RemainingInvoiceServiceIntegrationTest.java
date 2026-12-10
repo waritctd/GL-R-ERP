@@ -596,7 +596,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
     void flagOnlyReader_cannotCreateOrIssueARemainingInvoice() {
         DealFixture fixture = buildAcceptedDeal(salesActor, "FlagOnlyWrite");
         long draftId = remainingInvoiceService.createDraft(fixture.ticketId(), null, salesActor).id();
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", Map.of("id", otherSalesActor.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", otherSalesActor.id()));
 
         assertThatThrownBy(() -> remainingInvoiceService.createDraft(fixture.ticketId(), null, otherSalesActor))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));

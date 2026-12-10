@@ -19,7 +19,7 @@ import th.co.glr.hr.ticket.QuotationStatus;
 /**
  * Who may create / approve a deal quotation, with every actor's principal produced by {@link
  * SessionAccountResolver} from a real employee row (never a hand-written role string). Guards the
- * 2026-10-14 ruling that a can_create_quotation holder outside ฝ่ายขาย acts as {@code sales}: the
+ * 2026-10-14 ruling that a CREATE_QUOTATION holder outside ฝ่ายขาย acts as {@code sales}: the
  * ฝ่ายขาย grant holder (จินตนา) and the CEO must be unaffected, and acting as sales must not
  * confer approval rights.
  */
@@ -93,8 +93,9 @@ class QuotationRolesFromResolvedPrincipalIntegrationTest extends AbstractDealDir
     private UserPrincipal resolved(String name, String email, String divCode, String divName, String position,
                                    boolean grant) {
         long id = createEmployee(employees, name, email, divCode, divName, position);
-        jdbc.update("UPDATE hr.employee SET can_create_quotation = :g WHERE employee_id = :id",
-            Map.of("g", grant, "id", id));
+        if (grant) {
+            jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'CREATE_QUOTATION')", Map.of("id", id));
+        }
         return resolver.current(id).orElseThrow();
     }
 }

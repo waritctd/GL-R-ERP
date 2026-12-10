@@ -1956,7 +1956,7 @@ public class DealQuotationRepository {
      * V179 — who may appear as a ผู้พิมพ์/พนักงานขาย print-name OPTION: the union of (a) active
      * employees in the sales division ({@code DivisionAccessPolicy.SALES_DIVISION_CODE}, the SAME
      * population {@code CommissionRepository#findActiveSalesRepOptions} already queries) and (b)
-     * any active employee holding the {@code hr.employee.can_create_quotation} grant (e.g.
+     * any active employee holding the {@code hr.employee_grant CREATE_QUOTATION} grant (e.g.
      * a {@code qc}-role employee outside the sales division).
      *
      * <p>The predicate itself lives in

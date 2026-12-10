@@ -216,12 +216,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             new EmployeeCodeGenerator(jdbc));
         // The import division holds the grant here, and still does not count: it is price-free, so nobody can issue.
         long importHolder = createEmployee(employees, "ฝ่ายนำเข้า ถือสิทธิ์", "imp-holder-dr@glr.co.th", "PCIM", "ฝ่ายนำเข้า", null);
-        jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", importHolder));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", importHolder));
         refusal(() -> rounds.forward(draft.id(), warehouse), HttpStatus.CONFLICT);
         assertThat(rounds.list(ticketId, warehouse).rounds().get(0).status()).isEqualTo("SENT");
-        // Then only an active can_issue_tax_invoice holder is told (an account user without the flag is not); a second forward is a 409.
+        // Then only an active ISSUE_TAX_INVOICE holder is told (an account user without the flag is not); a second forward is a 409.
         long issuer = createEmployee(employees, "ผู้ออกใบกำกับ ทดสอบ", "issuer-dr@glr.co.th", "AC", "บัญชี", null);
-        jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", issuer));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", issuer));
         // Feedback #120: a planned ship date in the past is refused (and the round stays SENT); today or later is kept.
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok"));
         refusal(() -> rounds.forward(draft.id(), today.minusDays(1), warehouse), HttpStatus.BAD_REQUEST);
@@ -291,17 +291,17 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
         long issuerId = createEmployee(employees, "ผู้ออกใบกำกับ สอง", "issuer2-dr@glr.co.th", "QC", "คิวซี", null);
-        jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", issuerId));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", issuerId));
         UserPrincipal issuer = actor(issuerId, "employee"); // a role with no deal access: the grant is what admits it
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
         // The read-all grant opens the deal's reads but never sales' private DRAFT round.
         refusal(() -> rounds.list(ticketId, issuer), HttpStatus.FORBIDDEN);
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", Map.of("id", issuerId));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", issuerId));
         assertThat(rounds.list(ticketId, issuer).rounds()).isEmpty();
         rounds.send(picked(rid), null, salesActor);
         // Once sent the same flagged reader does see the round (so the empty list above was the draft filter, not a blanket no).
         assertThat(rounds.list(ticketId, issuer).rounds()).singleElement().satisfies(r -> assertThat(r.status()).isEqualTo("SENT"));
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = FALSE WHERE employee_id = :id", Map.of("id", issuerId));
+        jdbc.update("UPDATE hr.employee_grant SET revoked_at = now() WHERE capability = 'READ_ALL_SALES' AND revoked_at IS NULL AND employee_id = :id", Map.of("id", issuerId));
         refusal(() -> rounds.list(ticketId, issuer), HttpStatus.FORBIDDEN);
         assertThat(rounds.invoiceQueue(issuer)).as("not queued until the warehouse forwards it").isEmpty();
         rounds.forward(rid, warehouse);
@@ -408,7 +408,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
         long issuerId = createEmployee(employees, "ผู้ออกใบกำกับ สาม", "issuer3-dr@glr.co.th", "AC", "บัญชี", null);
-        jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", issuerId));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", issuerId));
         UserPrincipal issuer = actor(issuerId, "account");
         TicketRepository tickets = new TicketRepository(jdbc);
 
@@ -664,7 +664,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long issuerId = createEmployee(employees, "ผู้ออกใบกำกับ สี่", "issuer4-dr@glr.co.th", "QC", "คิวซี", null);
         long importId = createEmployee(employees, "ฝ่ายนำเข้า ถือสิทธิ์", "import-dr@glr.co.th", "OPS", "ฝ่ายปฏิบัติการ", null);
         long accountId = createEmployee(employees, "บัญชี ดูอย่างเดียว", "acc-view-dr@glr.co.th", "AC", "บัญชี", null);
-        jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id IN (:a, :b)", Map.of("a", issuerId, "b", importId));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id IN (:a, :b) ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("a", issuerId, "b", importId));
         UserPrincipal issuer = actor(issuerId, "employee");
         UserPrincipal importer = actor(importId, "import");
         UserPrincipal account = actor(accountId, "account");
@@ -704,7 +704,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
         long issuerId = createEmployee(employees, "ผู้ออกใบกำกับ สี่", "issuer4-dr@glr.co.th", "AC", "บัญชี", null);
-        jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", issuerId));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", issuerId));
         UserPrincipal issuer = actor(issuerId, "account");
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
         rounds.send(picked(rid), null, salesActor);
@@ -753,7 +753,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
         long issuerId = createEmployee(employees, "ผู้ออกใบกำกับ ห้า", "issuer5-dr@glr.co.th", "AC", "บัญชี", null);
-        jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", issuerId));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", issuerId));
         UserPrincipal issuer = actor(issuerId, "account");
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
         rounds.send(picked(rid), null, salesActor);
@@ -796,7 +796,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     @Test
     void forward_isNotRefusedWhenTheWarehousePersonIsTheOnlyIssuer() {
         long ticketId = confirmedDeal();
-        jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", warehouseEmployeeId));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", warehouseEmployeeId));
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
         rounds.send(picked(rid), null, salesActor);
         assertThat(rounds.forward(rid, warehouse).status()).isEqualTo("FORWARDED");
@@ -957,7 +957,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     void salesManagerWithTheAllDocumentsGrant_mayWriteRounds_andOneWithoutStillMayNot() {
         long ticketId = confirmedDeal();
         refusal(() -> rounds.createDraft(ticketId, null, salesManagerActor), HttpStatus.FORBIDDEN);
-        jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("id", salesManagerActor.id()));
         assertThat(rounds.createDraft(ticketId, null, salesManagerActor).status()).isEqualTo("DRAFT");
     }
@@ -990,7 +990,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
         long actingAsSales = createEmployee(employees, "พนักงานคลัง ขาย", "wh-sales-dr@glr.co.th", "WH", "คลังสินค้า", null);
-        jdbc.update("UPDATE hr.employee SET can_create_quotation = TRUE WHERE employee_id = :id", Map.of("id", actingAsSales));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'CREATE_QUOTATION' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", actingAsSales));
         long manager = createEmployee(employees, "หัวหน้าคลัง ส่งคำขอ", "wh-mgr-send@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ");
         issuer("issuer-send@glr.co.th");
         long ticketId = confirmedDeal();
@@ -1122,7 +1122,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
         long id = createEmployee(employees, "ผู้ออกใบกำกับ ทดสอบ", email, "QC", "คิวซี", null);
-        jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", id));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", id));
         return actor(id, "employee");
     }
 

@@ -233,7 +233,7 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
     }
 
     private long eligibleRep() {
-        jdbc.update("UPDATE hr.employee SET can_create_quotation = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'CREATE_QUOTATION' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("id", otherSalesRep.employeeId()));
         return otherSalesRep.employeeId();
     }

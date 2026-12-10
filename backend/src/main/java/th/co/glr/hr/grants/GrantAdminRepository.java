@@ -111,17 +111,10 @@ public class GrantAdminRepository {
             .addValue("by", actorId).addValue("note", note));
     }
 
-    /** Closes the active row AND clears the old flag column, otherwise the dual read keeps the right alive. */
+    /** Closes the active row. */
     public void revoke(long employeeId, Capability capability, long actorId) {
-        // A right held only by the old flag has no row yet: write one first so the take-away shows in the history.
-        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability, note)"
-                + " SELECT e.employee_id, :c, 'backfill' FROM hr.employee e WHERE e.employee_id = :id AND e." + capability.column()
-                + " ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
-            Map.of("id", employeeId, "c", capability.name()));
         jdbc.update("UPDATE hr.employee_grant SET revoked_by = :by, revoked_at = now()"
                 + " WHERE employee_id = :id AND capability = :c AND revoked_at IS NULL",
             Map.of("id", employeeId, "c", capability.name(), "by", actorId));
-        jdbc.update("UPDATE hr.employee SET " + capability.column() + " = FALSE WHERE employee_id = :id",
-            Map.of("id", employeeId));
     }
 }

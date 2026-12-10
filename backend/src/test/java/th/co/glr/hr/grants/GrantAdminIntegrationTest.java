@@ -35,8 +35,8 @@ class GrantAdminIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
-    void adminGrantsSetAndRevokeClearsTableAndOldFlag() {
-        jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", target));
+    void adminGrantsSetAndRevoke() {
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", target));
 
         service.grant(as(admin), target, new GrantRequest(null, "SALES_OPERATIONS", "ทำแทนเซลล์"));
         service.grant(as(admin), target, new GrantRequest(List.of("READ_ALL_SALES"), null, null)); // idempotent
@@ -45,10 +45,7 @@ class GrantAdminIntegrationTest extends AbstractPostgresIntegrationTest {
 
         var after = service.revoke(as(admin), target, "ISSUE_TAX_INVOICE");
 
-        // flag was true AND a row existed: both must be gone, or the dual read keeps the right
         assertThat(EmployeeGrants.has(jdbc, target, Capability.ISSUE_TAX_INVOICE)).isFalse();
-        assertThat(jdbc.queryForObject("SELECT can_issue_tax_invoice FROM hr.employee WHERE employee_id = :id",
-            Map.of("id", target), Boolean.class)).isFalse();
         assertThat(after.capabilities()).filteredOn(c -> c.capability().equals("ISSUE_TAX_INVOICE"))
             .allMatch(c -> !c.active());
         // history keeps both the give and the take, newest first
@@ -60,16 +57,6 @@ class GrantAdminIntegrationTest extends AbstractPostgresIntegrationTest {
         // regranting after a revoke starts a fresh row
         service.grant(as(admin), target, new GrantRequest(List.of("ISSUE_TAX_INVOICE"), null, null));
         assertThat(EmployeeGrants.has(jdbc, target, Capability.ISSUE_TAX_INVOICE)).isTrue();
-    }
-
-    @Test
-    void flagOnlyRightCanBeRevoked() {
-        jdbc.update("UPDATE hr.employee SET can_see_showroom_orders = TRUE WHERE employee_id = :id", Map.of("id", target));
-        assertThat(service.people(as(admin), null)).extracting(p -> p.employeeId()).contains(target);
-
-        var after = service.revoke(as(admin), target, "SEE_SHOWROOM_ORDERS");
-        assertThat(EmployeeGrants.has(jdbc, target, Capability.SEE_SHOWROOM_ORDERS)).isFalse();
-        assertThat(after.history()).extracting(h -> h.action()).containsExactly("REVOKED", "GRANTED"); // not a silent take-away
     }
 
     @Test

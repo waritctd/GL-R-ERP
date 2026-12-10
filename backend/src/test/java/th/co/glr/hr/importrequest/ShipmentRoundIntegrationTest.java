@@ -488,7 +488,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         assertRefused(() -> irService.get(order, otherRep), HttpStatus.FORBIDDEN);
         assertRefused(() -> irService.renderStored(order, otherRep), HttpStatus.FORBIDDEN);
         assertThat(irService.renderStored(order, owner)).isNotEmpty();
-        jdbc.update("UPDATE hr.employee SET can_see_showroom_orders = TRUE WHERE employee_id = :id", Map.of("id", otherRep.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'SEE_SHOWROOM_ORDERS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", otherRep.id()));
         irService.get(order, otherRep);
         long sample = noProject.create(orderRequest("SAMPLE", 3), owner).id();
         assertRefused(() -> irService.get(sample, otherRep), HttpStatus.FORBIDDEN); // the flag reads SHOWROOM only
@@ -554,7 +554,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
 
         // a quotation-grant holder (any role) may raise and read their own order; delivered long ago it drops off the page
         UserPrincipal qc = principal(employee("RND-QC"), "qc");
-        jdbc.update("UPDATE hr.employee SET can_create_quotation = TRUE WHERE employee_id = :id", Map.of("id", qc.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'CREATE_QUOTATION' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", qc.id()));
         long mine = noProject.create(orderRequest("SAMPLE", 2), qc).id();
         assertThat(irService.get(mine, qc).id()).isEqualTo(mine);
         assertThat(myIncoming.myIncoming(qc).rows()).extracting(r -> r.importRequestId()).containsExactly(mine);

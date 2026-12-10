@@ -83,7 +83,7 @@ import th.co.glr.hr.ticket.TicketSummaryDto;
  * <p>Every authz decision lives here, not in {@link DealQuotationController} (which only calls
  * {@code sessions.requireUser} and delegates).
  *
- * <p><strong>Per-employee grant:</strong> {@code hr.employee.can_create_quotation} lets someone outside ฝ่ายขาย
+ * <p><strong>Per-employee grant:</strong> {@code hr.employee_grant CREATE_QUOTATION} lets someone outside ฝ่ายขาย
  * (e.g. QC&amp;ISO) create quotations. It is a plain boolean capability read LIVE via
  * {@link EmployeeAuthRepository#canCreateQuotation}, never inferred from the session principal. A grant lets its
  * holder create/edit/submit/cancel/revise and view/list/download on ANY deal ({@link #requireEditAccess} /
@@ -675,7 +675,7 @@ public class DealQuotationService {
         TicketSummaryDto ticket = requireTicketSummary(ticketId);
         // account is row-scoped: before the grant bypass, like #requireViewAccess.
         if (hasAllDocumentsGrant(actor)) {
-            // a can_manage_all_sales_documents holder (sales / sales_manager only) acts as owner of every deal
+            // a MANAGE_ALL_SALES_DOCUMENTS holder (sales / sales_manager only) acts as owner of every deal
         } else if ("account".equals(actor.role())) {
             requireAccountScope(ticketId);
         } else if (isOversightReader(actor)) {
@@ -838,7 +838,7 @@ public class DealQuotationService {
         DealQuotationDto existing = requireQuotation(id);
         TicketSummaryDto ticket = requireTicketSummary(existing.ticketId());
         // #requireEditAccessForQuotation is origin-aware (it uses `existing`, loaded above); the raw
-        // #requireEditAccess(actor, ticket) would let a `can_create_quotation` grant holder of ANY role update a
+        // #requireEditAccess(actor, ticket) would let a `CREATE_QUOTATION` grant holder of ANY role update a
         // PRICING_REQUEST-origin quotation.
         requireEditAccessForQuotation(actor, existing);
         // ผู้รับ on update. Omitted/null keeps the stored value (an old client, or the editor on a PRICING_REQUEST row,
@@ -2002,7 +2002,7 @@ public class DealQuotationService {
      *
      * <p><strong>Order of checks</strong>: quotation exists on this engine (404; a LEGACY {@code origin IS NULL} id is
      * a 404 too, via {@link #requireQuotation}) → authz {@link #requireEditAccess} against the deal (403: the owning
-     * {@code sales} rep, any {@code sales_manager}, or a {@code can_create_quotation} grantee; before any 409, so a
+     * {@code sales} rep, any {@code sales_manager}, or a {@code CREATE_QUOTATION} grantee; before any 409, so a
      * caller with no access learns nothing about the quotation's state) → {@code origin = DEAL_DIRECT} (409) → [lock]
      * → idempotent replay: a {@link TicketEventKind#DEAL_PROMOTED_FROM_QUOTATION} event already exists → return the
      * current state, write nothing → {@code doc_status = APPROVED} (409) → deal lifecycle {@code ACTIVE} (409) → deal
@@ -2808,7 +2808,7 @@ public class DealQuotationService {
     //
     // AUTHZ is the same rule as editing the quotation: every write goes through #requireEditablePicture, which calls
     // the same #requireEditAccessForQuotation as #update/#submit/#cancel (sales on their OWN deal; sales_manager or the
-    // live can_create_quotation grant on any deal, the set DealEntryAccess#canEnterDeal admits), then refuses anything
+    // live CREATE_QUOTATION grant on any deal, the set DealEntryAccess#canEnterDeal admits), then refuses anything
     // not DRAFT as #update does (409). The repository re-states DRAFT in every UPDATE's WHERE, so a submit racing an
     // upload cannot put a picture on a PENDING_APPROVAL document. Reads use #requireViewAccess, as
     // GET /deal-quotations/{id} does.
@@ -2899,7 +2899,7 @@ public class DealQuotationService {
      * a SUPERSEDED one: this does NOT go through {@link #renderPdf}'s view gate. The one exception is a
      * PRICING_REQUEST-origin quotation, which carries the CEO-approved prices: it needs
      * {@link #canViewPricingRequestOriginRow} (403 otherwise), which admits owner/sales_manager/ceo, a
-     * {@code can_manage_all_sales_documents} holder and account inside its list scope, with no status filter. */
+     * {@code MANAGE_ALL_SALES_DOCUMENTS} holder and account inside its list scope, with no status filter. */
     public byte[] renderPdfForDealDocument(long id, long ticketId, UserPrincipal actor) {
         DealQuotationDto quotation = requireQuotation(id);
         if (quotation.ticketId() != ticketId) {
@@ -3413,8 +3413,8 @@ public class DealQuotationService {
      * did it themselves).
      */
     private void moveOwnerToSalesRep(TicketSummaryDto ticket, Long salesRepId, UserPrincipal actor) {
-        // A can_manage_all_sales_documents holder may set the printed พนักงานขาย but does not MOVE the deal (Ploy 2026-11-19):
-        // only who could move it before the grant: the real owner/keyer, sales_manager, ceo or a can_create_quotation holder.
+        // A MANAGE_ALL_SALES_DOCUMENTS holder may set the printed พนักงานขาย but does not MOVE the deal (Ploy 2026-11-19):
+        // only who could move it before the grant: the real owner/keyer, sales_manager, ceo or a CREATE_QUOTATION holder.
         boolean mayMove = DealOwnership.isOwnerOrKeyer(ticket, actor.id()) || "sales_manager".equals(actor.role())
             || "ceo".equals(actor.role()) || hasQuotationGrant(actor);
         if (!mayMove || salesRepId == null || tickets.moveOwnerToSalesRep(ticket.id(), salesRepId) == 0) {
@@ -3440,7 +3440,7 @@ public class DealQuotationService {
      * Validates a {@code printedByDisplayId}/{@code salesRepDisplayId} candidate before it is written. Null passes
      * (it means "use the real name"). A non-null id must be in the SAME eligible union
      * {@link #findQuotationDisplayNameOptions} lists (active AND a sales-division member OR a
-     * {@code can_create_quotation} grant holder), checked by {@link DealQuotationRepository#isEligibleQuotationDisplayName},
+     * {@code CREATE_QUOTATION} grant holder), checked by {@link DealQuotationRepository#isEligibleQuotationDisplayName},
      * which shares its predicate with the options query. Used by both {@link #create} and {@link #update}.
      */
     private Long requireEligibleDisplayEmployeeId(Long employeeId) {
@@ -3456,7 +3456,7 @@ public class DealQuotationService {
 
     /**
      * The option list for the ผู้พิมพ์/พนักงานขาย print-name selectors. Gated like every other quotation WRITE action
-     * ({@link #EDIT_ROLES} or the live {@code can_create_quotation} grant), not {@link #requireEditAccess}'s per-deal
+     * ({@link #EDIT_ROLES} or the live {@code CREATE_QUOTATION} grant), not {@link #requireEditAccess}'s per-deal
      * ownership rule: the list has no single deal's context (the dropdown can open before a quotation is loaded), and
      * anyone who may set the field on SOME deal may see who they can choose from.
      */
@@ -4287,7 +4287,7 @@ public class DealQuotationService {
 
     private void requireEditAccessForQuotation(UserPrincipal actor, DealQuotationDto quotation) {
         // Origin-aware, mirroring requireViewAccess's branch below. The grant bypasses EDIT_ROLES in #requireEditAccess, so an
-        // `account` holder of `can_create_quotation` could update/cancel/restore a PRICING_REQUEST row while GET 403s for
+        // `account` holder of `CREATE_QUOTATION` could update/cancel/restore a PRICING_REQUEST row while GET 403s for
         // them: a write-without-read hole exposing every ceo* field in the write response (#update/#restoreRemovedItem
         // return #requireQuotation(id) with no view check). EDIT_ROLES (sales, sales_manager) is unchanged; only the grant
         // bypass and its "any deal regardless of role" shortcut are removed for PRICING_REQUEST rows. Covers every write path
@@ -4388,7 +4388,7 @@ public class DealQuotationService {
         return employeeAuth.canManageAllSalesDocuments(actor);
     }
 
-    /** Owner/keyer of the deal, or a live {@code can_manage_all_sales_documents} holder (acts as owner of every deal). */
+    /** Owner/keyer of the deal, or a live {@code MANAGE_ALL_SALES_DOCUMENTS} holder (acts as owner of every deal). */
     private boolean ownsDealOrHolder(TicketSummaryDto ticket, UserPrincipal actor) {
         return DealOwnership.isOwnerOrKeyer(ticket, actor.id()) || employeeAuth.canManageAllSalesDocuments(actor);
     }

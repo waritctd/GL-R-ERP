@@ -190,7 +190,7 @@ class DealDocumentListIntegrationTest extends AbstractPostgresIntegrationTest {
             new DepositNoticeRepository(jdbc), new RemainingInvoiceRepository(jdbc)));
         long accountId = newRep("acc");
         long supportId = newRep("sup");
-        jdbc.getJdbcTemplate().update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = " + supportId);
+        jdbc.getJdbcTemplate().update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = " + supportId + " ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING");
         UserPrincipal account = actor(accountId, "account");
         UserPrincipal support = actor(supportId, "sales");
         UserPrincipal rep = actor(repA, "sales");
