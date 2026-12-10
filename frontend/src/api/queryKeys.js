@@ -9,6 +9,7 @@ export const queryKeys = {
   employeeDetail: (id) => ['employeeDetail', id],
   profileRequests: () => ['profileRequests'],
   dashboardSummary: () => ['dashboardSummary'],
+  salaryDocumentMonths: (employeeId) => ['salaryDocuments', 'months', employeeId],
   payrollCurrent: (payrollMonth) => ['payroll', 'current', payrollMonth ?? ''],
   // Garnishment shortfall ledger. employeeId is the only server-side filter the
   // ledger page uses; the rest of its narrowing is client-side over the returned rows.

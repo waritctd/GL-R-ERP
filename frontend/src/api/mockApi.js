@@ -2504,6 +2504,17 @@ function hasRole(...roles) {
   return user;
 }
 
+// The six months before this one, newest first, as if each had been paid.
+function mockPaidMonths(employeeId, signer) {
+  const today = new Date();
+  const months = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(today.getFullYear(), today.getMonth() - 1 - index, 1);
+    const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    return { periodId: Number(month.replace('-', '')), month };
+  });
+  return { employeeId, months, signer };
+}
+
 // Mirrors DealEntryAccess.canEnterDeal — who may enter a deal from scratch: create a ticket, or
 // create/read a customer/contact/project on the deal-entry flow (TicketCreateModal /
 // /quotations/new with no ?ticket=). Admits sales, sales_manager and any user holding the live
@@ -15502,6 +15513,31 @@ export const api = {
   // db.deductionObligationRemittances' comment), so every progress read below reports totalRemitted
   // = 0 -- an honest reflection of "mock mode never runs real payroll", not a bug to fix.
 
+  // Mirrors SalaryDocumentController: the month list is made up, and no PDF is rendered here.
+  salaryDocuments: {
+    async myMonths() {
+      const user = requireSession();
+      return mockPaidMonths(user.employeeId, null);
+    },
+    async employeeMonths(employeeId) {
+      hasRole('hr', 'ceo');
+      return mockPaidMonths(Number(employeeId), {
+        nameTh: 'นางสาวตัวอย่าง ผู้ลงนาม', titleTh: 'ผู้จัดการฝ่ายบุคคล', signatureDataUrl: null,
+      });
+    },
+    async downloadMyCertificate(periodId, lang) {
+      requireSession();
+      fail(`ดาวน์โหลดหนังสือรับรองเงินเดือนไม่รองรับในโหมดทดลองใช้งาน (mock mode) งวด ${periodId} ${lang}`, 501);
+    },
+    async downloadEmployeePayslip(employeeId, periodId) {
+      hasRole('hr', 'ceo');
+      fail(`ดาวน์โหลดสลิปเงินเดือนไม่รองรับในโหมดทดลองใช้งาน (mock mode) พนักงาน ${employeeId} งวด ${periodId}`, 501);
+    },
+    async downloadEmployeeCertificate(employeeId, periodId, lang) {
+      hasRole('hr', 'ceo');
+      fail(`ดาวน์โหลดหนังสือรับรองเงินเดือนไม่รองรับในโหมดทดลองใช้งาน (mock mode) พนักงาน ${employeeId} งวด ${periodId} ${lang}`, 501);
+    },
+  },
   // `current` returns a fabricated mock period so the draft path (getInputDraft/saveInputDraft
   // below -- genuine in-memory implementations, unlike preview/process) is reachable under
   // VITE_USE_MOCKS=true: PayrollPage's canSaveDraft requires a real period (see mockPayrollLine's

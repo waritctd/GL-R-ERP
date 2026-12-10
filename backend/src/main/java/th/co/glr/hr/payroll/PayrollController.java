@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import th.co.glr.hr.auth.SessionContext;
 import th.co.glr.hr.auth.UserPrincipal;
+import th.co.glr.hr.salarydocument.SalaryDocumentNoticeMailer;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.payroll.export.PayrollExportFile;
 import th.co.glr.hr.payroll.export.PayrollExportKind;
@@ -41,7 +42,11 @@ public class PayrollController {
     private final PayslipDistributionService payslipDistributionService;
     private final SessionContext sessions;
 
-    public PayrollController(PayrollService payrollService, PayslipDistributionService payslipDistributionService, SessionContext sessions) {
+    private final SalaryDocumentNoticeMailer salaryDocumentNotices;
+
+    public PayrollController(PayrollService payrollService, PayslipDistributionService payslipDistributionService, SessionContext sessions,
+                             SalaryDocumentNoticeMailer salaryDocumentNotices) {
+        this.salaryDocumentNotices = salaryDocumentNotices;
         this.payrollService = payrollService;
         this.payslipDistributionService = payslipDistributionService;
         this.sessions = sessions;
@@ -228,6 +233,9 @@ public class PayrollController {
     public ResponseEntity<byte[]> ownPayslipPdf(@PathVariable long periodId, HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
         byte[] body = payrollService.ownPayslipPdf(periodId, user);
+        if (session.getAttribute(SessionContext.VIEW_AS_USER_KEY) == null) {
+            salaryDocumentNotices.payslipDownloaded(user.employeeId(), periodId);
+        }
         return ResponseEntity.ok()
             .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
                 .filename("glr-my-payslip-" + periodId + ".pdf")

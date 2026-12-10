@@ -15,6 +15,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
     ...actual,
     api: {
       ...actual.api,
+      salaryDocuments: { myMonths: vi.fn().mockResolvedValue({ employeeId: 9, months: [], signer: null }) },
       employees: {
         hasSignature: vi.fn().mockResolvedValue(false),
         getSignature: vi.fn((id) => `/api/employees/${id}/signature`),
@@ -95,5 +96,18 @@ describe('ProfilePage desktop layout', () => {
     expect(screen.getByText('081-old')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'ขอแก้ไข' })).toHaveLength(4);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('ProfilePage salary documents', () => {
+  it('puts the panel before ข้อมูลติดต่อ for anyone linked to an employee record, and nobody else', () => {
+    const { unmount } = renderProfilePage({ role: 'employee', employeeId: 9 });
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent);
+    expect(headings.indexOf('เอกสารเงินเดือน')).toBeGreaterThanOrEqual(0);
+    expect(headings.indexOf('เอกสารเงินเดือน')).toBeLessThan(headings.indexOf('ข้อมูลติดต่อ'));
+    unmount();
+
+    renderProfilePage({ role: 'employee', employeeId: null });
+    expect(screen.queryByText('เอกสารเงินเดือน')).toBeNull();
   });
 });
