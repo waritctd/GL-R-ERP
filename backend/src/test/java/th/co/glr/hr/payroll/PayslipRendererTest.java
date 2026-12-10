@@ -10,9 +10,26 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
+import th.co.glr.hr.salarydocument.SalarySignatory;
 
 class PayslipRendererTest {
     private final PayslipRenderer renderer = new PayslipRenderer();
+
+    /** The HR signature block: the signer's name from configuration and ผู้จ่ายเงิน, on every payslip. */
+    @Test
+    void thePaymasterSignatureBlockNamesTheConfiguredSignerAndCarriesTheirSignature() throws Exception {
+        byte[] signature = getClass().getResourceAsStream("/salary/test-signature.png").readAllBytes();
+        PayslipRenderer signed = new PayslipRenderer(SalarySignatory.of(
+            "นางสาวทดสอบ ผู้ลงนาม", "Miss Test Signer", "ผู้จัดการฝ่ายบุคคล", "Human Resources Manager", signature));
+        PayrollLineDto line = lineWithExcessWithheld(BigDecimal.ZERO);
+
+        byte[] pdf = signed.toPdf(line, periodFor(line));
+
+        assertThat(extractText(pdf)).contains("(นางสาวทดสอบ ผู้ลงนาม)").contains("ผู้จ่ายเงิน").contains("ผู้รับเงิน");
+        try (PDDocument doc = Loader.loadPDF(pdf)) {
+            assertThat(doc.getPage(0).getResources().getXObjectNames()).hasSize(1);
+        }
+    }
 
     private String extractText(byte[] pdf) throws Exception {
         try (PDDocument doc = Loader.loadPDF(pdf)) {
@@ -139,5 +156,14 @@ class PayslipRendererTest {
 
     private BigDecimal money(String value) {
         return new BigDecimal(value);
+    }
+
+    /** A wrong file configured as the signature is ignored, so payslips keep printing. */
+    @org.junit.jupiter.api.Test
+    void aSignatureFileThatIsNotAnImageIsIgnored() {
+        SalarySignatory signatory = new SalarySignatory("ก", "a", "ข", "b", "classpath:fonts/Sarabun-Regular.ttf",
+            new org.springframework.core.io.DefaultResourceLoader());
+
+        org.assertj.core.api.Assertions.assertThat(signatory.signature()).isEmpty();
     }
 }

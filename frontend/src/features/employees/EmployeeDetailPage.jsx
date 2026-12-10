@@ -19,6 +19,7 @@ import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { formatAddress, formatMoney, formatThaiDate } from '../../utils/format.js';
+import { SalaryDocumentPanel } from '../salaryDocuments/SalaryDocumentPanel.jsx';
 import { TaxAllowanceDrilldown } from '../taxAllowance/TaxAllowanceDrilldown.jsx';
 import { EmployeeFormModal } from './EmployeeFormModal.jsx';
 import { ResetPasswordDialog } from './ResetPasswordDialog.jsx';
@@ -163,6 +164,8 @@ export function EmployeeDetailPage({ user, onUpdateEmployee, showToast }) {
       )}
 
       <div className={cn('grid min-w-0 gap-4', PHONE_FIELDS)}>
+        {/* Mirrors SalaryDocumentController: only HR and CEO issue in someone else's name. */}
+        {activeTab === 'personal' && ['hr', 'ceo'].includes(user.role) ? <SalaryDocumentPanel key={employee.id} employeeId={employee.id} /> : null}
         {activeTab === 'personal' ? <PersonalTab employee={employee} /> : null}
         {activeTab === 'employment' ? <EmploymentTab employee={employee} canSeeSalary={canSeeSensitive} /> : null}
         {activeTab === 'history' ? <HistoryTab employee={employee} canSeeSalary={canSeeSensitive} /> : null}

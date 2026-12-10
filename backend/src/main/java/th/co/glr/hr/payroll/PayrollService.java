@@ -688,6 +688,7 @@ public class PayrollService {
             .filter(item -> item.id() != null && item.id() == lineId)
             .findFirst()
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรายการเงินเดือนนี้"));
+        requireProcessedPayslip(period);
         byte[] pdf = payslipRenderer.toPdf(line, period);
         auditPayrollLineAccess("VIEW_PAYSLIP_PDF", actor, period, line,
             "earnings,sso,tax,deductions,net_pay,bank_account");
@@ -701,14 +702,33 @@ public class PayrollService {
         }
         PayrollPeriodDto period = payrollRepository.findPeriodById(periodId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงวดเงินเดือนนี้"));
+        return paidPayslipPdf(period, actor.employeeId(), actor, "VIEW_OWN_PAYSLIP_PDF");
+    }
+
+    /** Any employee's payslip for a paid period, issued on their behalf by HR or CEO. */
+    public byte[] employeePayslipPdf(long periodId, long employeeId, UserPrincipal actor) {
+        requireRole(actor, PAYROLL_VIEW_ROLES);
+        PayrollPeriodDto period = payrollRepository.findPeriodById(periodId)
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงวดเงินเดือนนี้"));
+        return paidPayslipPdf(period, employeeId, actor, "VIEW_PAYSLIP_PDF");
+    }
+
+    // A payslip carries the paymaster's signature, so only for a period that was actually run.
+    static void requireProcessedPayslip(PayrollPeriodDto period) {
+        if (!"PROCESSED".equals(period.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "งวดนี้ยังไม่ได้ประมวลผล ไม่สามารถออกสลิปเงินเดือนได้");
+        }
+    }
+
+    private byte[] paidPayslipPdf(PayrollPeriodDto period, long employeeId, UserPrincipal actor, String action) {
         PayrollLineDto line = period.lines().stream()
-            .filter(item -> item.employeeId() == actor.employeeId())
+            .filter(item -> item.employeeId() == employeeId)
             .findFirst()
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบสลิปเงินเดือนสำหรับงวดนี้"));
+        requireProcessedPayslip(period);
         byte[] pdf = payslipRenderer.toPdf(line, period);
-        auditPayrollLineAccess("VIEW_OWN_PAYSLIP_PDF", actor, period, line,
-            "earnings,sso,tax,deductions,net_pay,bank_account");
-        auditService.record(actor, "VIEW_OWN_PAYSLIP_PDF", "payroll_line", line.id(), null, auditPayload(period, line));
+        auditPayrollLineAccess(action, actor, period, line, "earnings,sso,tax,deductions,net_pay,bank_account");
+        auditService.record(actor, action, "payroll_line", line.id(), null, auditPayload(period, line));
         return pdf;
     }
 

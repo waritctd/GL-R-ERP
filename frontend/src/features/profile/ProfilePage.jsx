@@ -14,6 +14,7 @@ import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal.jsx';
 import { cn } from '../../utils/cn.js';
 import { formatAddress, formatShortDate, employeeInitials, requestStatus } from '../../utils/format.js';
+import { SalaryDocumentPanel } from '../salaryDocuments/SalaryDocumentPanel.jsx';
 import { TaxAllowanceSummaryPanel } from '../taxAllowance/TaxAllowanceSummaryPanel.jsx';
 import { ChangeRequestModal } from './ChangeRequestModal.jsx';
 import { SignatureCard } from './SignatureCard.jsx';
@@ -88,6 +89,7 @@ export function ProfilePage({ user, employee, profileRequests, onCreateRequest, 
   const header = <PageHeader title="ข้อมูลของฉัน" subtitle={`${employee?.positionTh || ''} · ${employee?.divisionTh || ''}`} />;
   const taxPanel = <TaxAllowanceSummaryPanel summary={taxAllowanceSummary} />;
   const signatureCard = SIGNATURE_CARD_ROLES.has(user.role) ? <SignatureCard user={user} /> : null;
+  const salaryDocuments = user.employeeId ? <SalaryDocumentPanel /> : null;
   const modal = requestField ? <ChangeRequestModal key="change-request" requestField={requestField} onClose={() => setRequestField(null)} onSubmit={submitRequest} /> : null;
   const emptyHistory = (
     <EmptyState
@@ -158,6 +160,7 @@ export function ProfilePage({ user, employee, profileRequests, onCreateRequest, 
             {signatureCard}
           </div>
           <div className={deskStack}>
+            {salaryDocuments}
             <DeskPanel aria-label="ข้อมูลติดต่อ">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-5 pb-3 pt-4">
                 <h2 className="m-0 text-lg font-bold leading-[1.45]">ข้อมูลติดต่อ</h2>
@@ -257,6 +260,8 @@ export function ProfilePage({ user, employee, profileRequests, onCreateRequest, 
           {employee?.statusTh ? <PhonePill tone={PILL_TONE[employee.statusTone] ?? 'neutral'}>{employee.statusTh}</PhonePill> : null}
         </section>
 
+        {salaryDocuments}
+
         <PhoneSection title="ข้อมูลติดต่อ">
           <PhoneCard>
             {requestableFields.map((field) => (
@@ -329,6 +334,8 @@ export function ProfilePage({ user, employee, profileRequests, onCreateRequest, 
         </div>
         <StatusBadge tone={employee?.statusTone}>{employee?.statusTh}</StatusBadge>
       </DetailHero>
+
+      {salaryDocuments}
 
       <Panel title="ข้อมูลติดต่อ">
         <div className="editable-list grid gap-2.5">

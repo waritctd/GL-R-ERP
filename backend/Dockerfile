@@ -27,51 +27,24 @@ WORKDIR /app
 # renders real Thai glyphs instead of hollow .notdef boxes. It does NOT replace the licensed fonts:
 # only they have the exact metrics the templates were laid out against — see backend/fonts/README.md.
 #
-# Quotation v2 (owner ruling 2026-09-10, "the excel template approach is giving too much
-# problem"): the direct-deal quotation's PDF is now an HTML document printed by headless Chromium
-# (th.co.glr.hr.common.ChromiumPdfPrinter), not LibreOffice — chromium is the Debian package
-# providing /usr/bin/chromium. It reads the SAME fontconfig setup as LibreOffice above (the
-# licensed Thai fonts, or the fonts-thai-tlwg substitutes), so no separate font install is
-# needed for it. The legacy/PCR quotation PDF and every other XLS→PDF document still go through
-# LibreOffice, untouched — libreoffice-calc stays required.
+# Headless Chromium (th.co.glr.hr.common.ChromiumPdfPrinter) prints the salary documents, leave
+# form, credit note and chromium-engine quotation. It is Google Chrome from Google's apt repo
+# (amd64 only): Ubuntu's `chromium` and `chromium-browser` packages are shims for a snap, which
+# cannot run in a container. Chrome is deliberately unpinned, so each build takes current stable.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends libreoffice-calc fontconfig fonts-thai-tlwg chromium && \
+    apt-get install -y --no-install-recommends ca-certificates curl && \
+    mkdir -p /etc/apt/keyrings && \
+    curl -fsSL https://dl.google.com/linux/linux_signing_key.pub -o /etc/apt/keyrings/google-chrome.asc && \
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" \
+      > /etc/apt/sources.list.d/google-chrome.list && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends libreoffice-calc fontconfig fonts-thai-tlwg google-chrome-stable && \
     rm -rf /var/lib/apt/lists/*
 
-# CHROMIUM_PATH points ChromiumPdfPrinter at the Debian package's binary instead of trying to
-# download Playwright's own bundled Chromium at runtime (the container has no reason to carry
-# two copies of Chromium, and a runtime download would be both slow and a new outbound-network
-# dependency for a request path). PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD stops Playwright's own
-# postinstall/first-launch download attempt entirely — belt and suspenders with the explicit
-# executable path above, and avoids surprise network calls during `docker build` or first boot.
-#
-# With CHROMIUM_PATH set, ChromiumPdfPrinter launches the browser with the container flags
-# --no-sandbox --disable-dev-shm-usage --disable-gpu --font-render-hinting=none, and each one is
-# load-bearing here: the process runs as the unprivileged USER 10001 (below) in a container with
-# no user-namespace sandbox, so without --no-sandbox Chromium refuses to start at all; Docker's
-# default /dev/shm is 64 MB, which the renderer's shared memory exhausts on a multi-page document
-# unless --disable-dev-shm-usage moves it to /tmp; there is no GPU; and hinting is switched off so
-# glyph shaping does not depend on the host. XDG_* below give the non-root user (whose HOME does
-# not exist — `useradd -r` creates none) somewhere writable for Chromium's config/cache; the
-# browser profile itself is a Playwright temp dir under java.io.tmpdir and needs nothing else.
-#
-# Image size: the Playwright dependency adds ~200 MB to app.jar (driver-bundle carries a Node
-# runtime for five platforms and Maven Central has no per-platform artifact — see backend/pom.xml),
-# and the Debian chromium package ~250 MB on top of libreoffice-calc's ~150 MB.
-#
-# ⚠️ FIRST DEPLOY OF THIS IMAGE NEEDS A SMOKE RENDER. Before switching
-# APP_QUOTATION_PDF_RENDERER=chromium on, download one direct-deal quotation PDF on the deployed
-# image and read the logs: a launch failure surfaces as 503 "ระบบสร้าง PDF ไม่พร้อมใช้งาน" and a
-# "Headless Chromium is not available" warning; the default `xls` engine is unaffected either way.
-#
-# The path below is VERIFIED against the built image, not assumed — the first build of this file
-# (v2026-09-10.1) shipped CHROMIUM_PATH=/usr/bin/chromium while this base image's chromium package
-# installs the binary as /usr/bin/chromium-browser. Nothing failed at build time; the engine would
-# simply have been unavailable at runtime, because PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD keeps a bundled
-# browser out of the image. ChromiumPdfPrinter now also tries the known package paths and warns
-# when this variable points at nothing, so the same mistake cannot be silent again. Re-check with:
-#   docker run --rm --entrypoint sh <image> -c 'command -v chromium || command -v chromium-browser'
-ENV CHROMIUM_PATH=/usr/bin/chromium-browser
+# CHROMIUM_PATH makes ChromiumPdfPrinter launch this binary with its container flags
+# (--no-sandbox for the non-root user, --disable-dev-shm-usage for Docker's 64 MB /dev/shm).
+# XDG_* give that user, who has no HOME, somewhere writable.
+ENV CHROMIUM_PATH=/usr/bin/google-chrome-stable
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 ENV XDG_CONFIG_HOME=/tmp/.config
 ENV XDG_CACHE_HOME=/tmp/.cache
@@ -202,6 +175,10 @@ RUN useradd -r -u 10001 appuser
 RUN mkdir -p /app/uploads && chown 10001:10001 /app/uploads
 
 USER 10001
+
+# Fail the build, not the first user, if the browser cannot start as the runtime user.
+RUN "$CHROMIUM_PATH" --headless --no-sandbox --disable-dev-shm-usage --disable-gpu \
+      --dump-dom about:blank | grep -q '<html' && rm -rf /tmp/.config /tmp/.cache
 
 # Render injects PORT; application.yml binds server.port to ${PORT:...}.
 ENV JAVA_OPTS=""

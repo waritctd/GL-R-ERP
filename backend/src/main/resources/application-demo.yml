@@ -7,6 +7,11 @@ spring:
 
 app:
   uploads-dir: ${APP_UPLOADS_DIR:./uploads}
+  # A made up signer, so the demo can issue payslips and salary certificates.
+  salary-documents:
+    signer-name-th: "นางสาวตัวอย่าง ผู้ลงนาม"
+    signer-name-en: "Miss Sample Signer"
+    signature-location: classpath:salary-documents/demo-signature.png
   # A demo run never calls a bank (spec 0016 T5); tests have scheduling off already.
   import-treasury:
     fx:

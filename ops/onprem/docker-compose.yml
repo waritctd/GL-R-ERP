@@ -58,6 +58,8 @@ services:
       JAVA_TOOL_OPTIONS: -Xmx${BACKEND_HEAP:-2g} -XX:+UseG1GC
     volumes:
       - uploads:/app/uploads
+      # Files that must never be in git, such as the payslip signer's signature image.
+      - ./private:/app/private:ro
 
   web:
     <<: *logging

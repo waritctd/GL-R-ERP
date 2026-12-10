@@ -577,6 +577,15 @@ export const API_ROUTES = {
     // config a real payroll run uses. Mirrors CommissionController#monthlySummary.
     monthlySummary: '/api/commissions/monthly-summary',
   },
+  // Mirrors SalaryDocumentController. The own payslip stays payroll.ownPayslip.
+  salaryDocuments: {
+    myMonths: '/api/salary-documents/me/months',
+    myCertificate: (periodId, lang) => `/api/salary-documents/me/certificate?periodId=${periodId}&lang=${lang}`,
+    employeeMonths: (employeeId) => `/api/salary-documents/employees/${employeeId}/months`,
+    employeePayslip: (employeeId, periodId) => `/api/salary-documents/employees/${employeeId}/payslip?periodId=${periodId}`,
+    employeeCertificate: (employeeId, periodId, lang) =>
+      `/api/salary-documents/employees/${employeeId}/certificate?periodId=${periodId}&lang=${lang}`,
+  },
   payroll: {
     current: '/api/payroll',
     // Read-only pre-fill suggestions for a brand-new monthly run, from each employee's most recent
