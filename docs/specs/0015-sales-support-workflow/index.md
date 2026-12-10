@@ -30,7 +30,7 @@ Acceptance criteria
 
 - AC-1. A round with an issued tax invoice shows the invoice number first in every outbound list and in the round header.
 - AC-2. A warehouse planner can open a round that waits for its invoice and read its lines. No new action appears there.
-- AC-3. On forwarding a round the planner may enter a planned ship date. A past date is refused. The date shows on the invoice queue and on the waiting rows, and the queue sorts by it, empty dates last.
+- AC-3. On forwarding a round the planner may enter a planned ship date. A past date is refused. The date shows on the invoice queue and on the waiting rows, and the queue sorts by the day a round ships: the planned date, else the requested date (feedback #120, ruled 2026-12-10).
 - AC-4. A round carries one delivery status out of six: by delivery round, pickup at warehouse, pickup at showroom, document corrected, cancelled, other. The job's writers and the planner may set it. Only the planner may cancel, and a reason is required. Document corrected requires a reason.
 - AC-5. Every status change, correction and cancel is kept as a row with actor, time and reason. Nothing is overwritten.
 - AC-6. The rep who asked for the round gets a bell notice on each change, and an email on cancel and on correction.
