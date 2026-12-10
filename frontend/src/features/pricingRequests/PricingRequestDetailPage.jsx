@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { isOwnerOrKeyer } from '../tickets/dealOwnership.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { hasPermission } from '../../app/permissions.js';
+import { hasPermission, isSalesSupport } from '../../app/permissions.js';
 import { fxRateFor, isFxRateStale, MAX_FX_RATE_AGE_DAYS, quotedPriceInThb } from './quotedPriceThb.js';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -1140,7 +1140,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
     return refetched; // resolves once the detail + factory quotes have been re-read
   }
 
-  const canReturnToPricingQueue = hasPermission(user?.role, 'canViewPricingRequestQueue');
+  const canReturnToPricingQueue = hasPermission(user?.role, 'canViewPricingRequestQueue') || isSalesSupport(user);
   const returnToSafeList = () => {
     if (canReturnToPricingQueue) {
       navigate('/pricing-requests');

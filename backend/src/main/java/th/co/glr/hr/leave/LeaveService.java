@@ -628,8 +628,8 @@ public class LeaveService {
      *
      * <p>{@code counters} (emergencyFilingsRemaining/noCertificateOccasionsRemaining) are always
      * computed, regardless of {@code depth} or whether dates were supplied -- both are scoped to the
-     * CURRENT calendar month (see {@link #previewCounters}), not to the request's own dates, so
-     * neither needs them.
+     * calendar month of the request's {@code startDate} when one is given (the month the submit gates
+     * count), else the current month (see {@link #previewCounters}).
      *
      * <p><b>{@code ruleWarnings}/{@code unpaidByRuleDays}:</b> the SAME
      * §5 WARN_UNPAID_* signal {@link #submit} persists to {@code rule_warnings}/{@code
@@ -662,8 +662,9 @@ public class LeaveService {
         boolean hasAttachment = Boolean.TRUE.equals(request.hasAttachment());
         LeavePreviewDepth depth = request.depth() == null ? LeavePreviewDepth.FULL : request.depth();
 
-        // Independent of dates/depth -- see #previewCounters's Javadoc.
-        LeavePreviewCounters counters = previewCounters(leaveType, employeeId);
+        // Follows startDate's month (like the submit gates), else today -- see #previewCounters.
+        LeavePreviewCounters counters = previewCounters(
+            leaveType, employeeId, request.startDate() != null ? request.startDate() : LocalDate.now(clock));
 
         LocalDate startDate = request.startDate();
         LocalDate endDate = request.endDate();
@@ -727,19 +728,18 @@ public class LeaveService {
 
     /** The counters #autoRejectNote's SICK/PERSONAL branches already compute as locals -- exposed here for #preview
      * via the SAME two repository methods those branches call, without changing how either gate USES them. */
-    private LeavePreviewCounters previewCounters(LeaveTypeDto leaveType, long employeeId) {
-        LocalDate today = LocalDate.now(clock);
+    private LeavePreviewCounters previewCounters(LeaveTypeDto leaveType, long employeeId, LocalDate monthAnchor) {
         int tolerance = leaveType.noCertificateMonthlyTolerance();
         int noCertificateUsed = tolerance > 0
             ? leaveRepository.countNoCertificateRequestsInMonth(
-                employeeId, leaveType.code(), today.withDayOfMonth(1),
-                today.withDayOfMonth(1).plusMonths(1).minusDays(1), ACTIVE_QUOTA_STATUSES)
+                employeeId, leaveType.code(), monthAnchor.withDayOfMonth(1),
+                monthAnchor.withDayOfMonth(1).plusMonths(1).minusDays(1), ACTIVE_QUOTA_STATUSES)
             : 0;
         int noCertificateOccasionsRemaining = Math.max(0, tolerance - noCertificateUsed);
 
         Integer emergencyAllowance = leaveType.emergencyMonthlyAllowance();
         int emergencyUsed = emergencyAllowance != null
-            ? leaveRepository.countEmergencyFilings(employeeId, leaveType.code(), today, ACTIVE_QUOTA_STATUSES)
+            ? leaveRepository.countEmergencyFilings(employeeId, leaveType.code(), monthAnchor, ACTIVE_QUOTA_STATUSES)
             : 0;
         int emergencyFilingsRemaining =
             Math.max(0, (emergencyAllowance == null ? 0 : emergencyAllowance) - emergencyUsed);

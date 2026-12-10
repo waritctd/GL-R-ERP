@@ -122,7 +122,6 @@ public class ShipmentRoundService {
         if (!receipts.isEmpty() && !ImportRequestStep.RECEIVED.equals(round.importStep())) {
             throw new ApiException(HttpStatus.CONFLICT, "แก้จำนวนที่ถึงโกดังได้เมื่อรอบถึงโกดังแล้วเท่านั้น");
         }
-        List<IrLock> locked = rounds.lockImportRequestsOnRounds(List.of(id));
         Map<String, LocalDate> dates = request == null || request.stepDates() == null ? Map.of() : request.stepDates();
         for (Map.Entry<String, LocalDate> e : dates.entrySet()) {
             if (!ImportRequestStep.isValid(e.getKey()) || e.getValue() == null
@@ -132,7 +131,6 @@ public class ShipmentRoundService {
             if (e.getValue().isAfter(LocalDate.now(BANGKOK))) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ของขั้นตอนต้องไม่เป็นวันที่ในอนาคต");
             }
-            requireNotBeforeFirstIssue(e.getValue(), locked);
         }
         List<IrLock> irs = endUndoWindow(id);
         // only the IRs whose receipt really changes: a save on a shared round must not roll up a neighbouring deal
@@ -182,7 +180,6 @@ public class ShipmentRoundService {
         if (eventDate.isAfter(LocalDate.now(BANGKOK))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ของขั้นตอนต้องไม่เป็นวันที่ในอนาคต");
         }
-        requireNotBeforeFirstIssue(eventDate, irs);
         validateFacts(request.facts());
         Map<Long, BigDecimal> receipts = Map.of();
         if (ImportRequestStep.RECEIVED.equals(target)) {
@@ -577,6 +574,44 @@ public class ShipmentRoundService {
         return get(id, actor);
     }
 
+    /** Samples / catalogues the factory adds to its invoice: free text, on no deal, no effect on any step. */
+    @Transactional
+    public ShipmentRoundDto addExtraLine(long id, ShipmentRoundDtos.ExtraLineRequest request, UserPrincipal actor) {
+        requireWrite(actor);
+        if (request == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุรายการสินค้า");
+        }
+        ShipmentRoundDto round = lockRound(id);
+        requireNotReceived(round);
+        String description = limit(blankToNull(request.description()), 200, "รายการสินค้า");
+        String unit = limit(blankToNull(request.unit()), 20, "หน่วย");
+        if (description == null || unit == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุรายการสินค้าและหน่วย");
+        }
+        if (request.qty() == null || request.qty().signum() <= 0 || request.qty().scale() > 2
+            || request.qty().precision() - request.qty().scale() > 10) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "จำนวนต้องมากกว่า 0");
+        }
+        rounds.insertExtraLine(id, description, request.qty(), unit, actor.id());
+        return get(id, actor);
+    }
+
+    @Transactional
+    public ShipmentRoundDto deleteExtraLine(long id, long lineId, UserPrincipal actor) {
+        requireWrite(actor);
+        requireNotReceived(lockRound(id));
+        if (rounds.deleteExtraLine(id, lineId) == 0) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรายการสินค้า");
+        }
+        return get(id, actor);
+    }
+
+    private static void requireNotReceived(ShipmentRoundDto round) {
+        if (ImportRequestStep.RECEIVED.equals(round.importStep())) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้");
+        }
+    }
+
     @Transactional
     public ShipmentRoundDto deleteDocument(long id, long docId, UserPrincipal actor) {
         requireWrite(actor);
@@ -809,19 +844,6 @@ public class ShipmentRoundService {
         return new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบขนส่ง");
     }
 
-    /** The step date may not predate the first issue of any IR on the round. */
-    private static void requireNotBeforeFirstIssue(LocalDate date, List<IrLock> irs) {
-        if (date == null) {
-            return;
-        }
-        for (IrLock ir : irs) {
-            if (ir.firstIssuedDate() != null && date.isBefore(ir.firstIssuedDate())) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ของขั้นตอนต้องไม่ก่อนวันที่ออกใบขอซื้อ "
-                    + ir.docNumber() + " ครั้งแรก (" + ir.firstIssuedDate() + ")");
-            }
-        }
-    }
-
     /** Transport mode and the text limits of V239, for the facts editor and the advance alike. */
     private static void validateFacts(ShipmentFacts f) {
         if (f == null) {
@@ -829,6 +851,9 @@ public class ShipmentRoundService {
         }
         if (f.transportMode() != null && !TRANSPORT_MODES.contains(f.transportMode())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ประเภทการขนส่งไม่ถูกต้อง");
+        }
+        if (f.etaSingaporeOn() != null && f.etdActualOn() != null && f.etaSingaporeOn().isBefore(f.etdActualOn())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่เรือถึงสิงคโปร์ต้องไม่ก่อนวันที่เรือออกจริง");
         }
         limit(f.label(), 100, "ชื่อรอบ");
         limit(f.vessel(), 200, "ชื่อเรือ / เที่ยวบิน / ทะเบียนรถ");
@@ -912,11 +937,13 @@ public class ShipmentRoundService {
         List<Long> ids = base.stream().map(ShipmentRoundDto::id).toList();
         var lots = rounds.lotsByRound(ids);
         var docMap = rounds.documentsByRound(ids);
+        var extraMap = rounds.extraLinesByRound(ids);
         return base.stream().map(r -> new ShipmentRoundDto(r.id(), r.factoryId(), r.factoryName(), r.source(), r.importStep(),
             r.contactedOn(), r.orderedOn(), r.pickedUpOn(), r.inTransitOn(), r.awaitingCustomsOn(), r.receivedOn(),
             r.stepByName(), r.stepNote(), r.facts(), lots.getOrDefault(r.id(), List.of()),
             documents ? docMap.getOrDefault(r.id(), List.of()) : List.of(),
             r.undoUntil() == null ? null : r.undoUntil().plusSeconds(ImportRequestService.STEP_UNDO_WINDOW_SECONDS),
-            r.undoById(), r.undoFromStep(), r.advanceId(), r.updatedAt())).toList();
+            r.undoById(), r.undoFromStep(), r.advanceId(), r.updatedAt(), r.factoryCountry(),
+            documents ? extraMap.getOrDefault(r.id(), List.of()) : List.of())).toList();
     }
 }

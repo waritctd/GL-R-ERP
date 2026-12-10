@@ -1,6 +1,9 @@
 package th.co.glr.hr.deliveryrequest;
 
 import jakarta.servlet.http.HttpSession;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.format.annotation.DateTimeFormat.ISO;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -44,6 +47,20 @@ public class DeliveryRequestController {
         return new DeliveryRequestDtos.IssuedInvoicesResponse(service.issuedInvoices(sessions.requireUser(session)));
     }
 
+    @GetMapping("/delivery-requests/report")
+    DeliveryRequestDtos.ReportResponse report(@RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate from,
+                                              @RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate to,
+                                              @RequestParam(required = false) String status, @RequestParam(required = false) String q,
+                                              @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+                                              HttpSession session) {
+        return service.report(from, to, status, q, page, size, sessions.requireUser(session));
+    }
+
+    @GetMapping("/delivery-requests/{rid}/detail")
+    DeliveryRequestDtos.DetailResponse detail(@PathVariable long rid, HttpSession session) {
+        return service.detail(rid, sessions.requireUser(session));
+    }
+
     @PostMapping("/delivery-requests/{rid}/payment-proof")
     RoundResponse attachPaymentProof(@PathVariable long rid, @RequestParam("file") MultipartFile file,
                                      @RequestParam("invoiceIssuance") int invoiceIssuance, HttpSession session) {
@@ -79,8 +96,9 @@ public class DeliveryRequestController {
     }
 
     @PostMapping("/delivery-requests/{rid}/forward")
-    RoundResponse forward(@PathVariable long rid, HttpSession session) {
-        return new RoundResponse(service.forward(rid, sessions.requireUser(session)));
+    RoundResponse forward(@PathVariable long rid, @RequestBody(required = false) DeliveryRequestDtos.ForwardRequest request,
+                          HttpSession session) {
+        return new RoundResponse(service.forward(rid, request == null ? null : request.plannedShipDate(), sessions.requireUser(session)));
     }
 
     @PostMapping("/delivery-requests/{rid}/tax-invoice")
@@ -92,10 +110,11 @@ public class DeliveryRequestController {
 
     @PostMapping("/delivery-requests/{rid}/replace-invoice-file")
     DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(@PathVariable long rid, @RequestParam("file") MultipartFile file,
-                                     @RequestParam("replaces") long replaces, HttpSession session) {
+                                     @RequestParam("replaces") long replaces, @RequestParam(value = "reason", required = false) String reason,
+                                     HttpSession session) {
         var actor = sessions.requireUser(session);
         // Read here too: the PDF is parsed outside any transaction and row lock.
-        return service.replaceInvoiceFile(rid, file, replaces, actor, service.prepareReplacement(rid, file, actor));
+        return service.replaceInvoiceFile(rid, file, replaces, reason, actor, service.prepareReplacement(rid, file, actor));
     }
 
     @PostMapping("/delivery-requests/{rid}/confirm-invoice")
@@ -117,6 +136,17 @@ public class DeliveryRequestController {
     RoundResponse recordDelivery(@PathVariable long rid, @jakarta.validation.Valid @RequestBody RoundDeliveryRequest request,
                                  HttpSession session) {
         return new RoundResponse(service.recordDelivery(rid, request, sessions.requireUser(session)));
+    }
+
+    @PatchMapping("/delivery-requests/{rid}/planned-ship-date")
+    RoundResponse setPlannedShipDate(@PathVariable long rid, @RequestBody DeliveryRequestDtos.PlannedShipDateRequest request,
+                                     HttpSession session) {
+        return new RoundResponse(service.setPlannedShipDate(rid, request.plannedShipDate(), sessions.requireUser(session)));
+    }
+
+    @PatchMapping("/delivery-requests/{rid}/ship-status")
+    RoundResponse setShipStatus(@PathVariable long rid, @RequestBody DeliveryRequestDtos.ShipStatusRequest request, HttpSession session) {
+        return new RoundResponse(service.setShipStatus(rid, request, sessions.requireUser(session)));
     }
 
     @PatchMapping("/delivery-requests/{rid}/pickup")

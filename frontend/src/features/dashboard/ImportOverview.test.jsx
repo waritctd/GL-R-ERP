@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImportOverview } from './ImportOverview.jsx';
 import { api } from '../../api/index.js';
+import { bangkokTodayIso } from '../../utils/format.js';
 
 globalThis.React = React;
 
@@ -16,6 +17,8 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       tickets: { list: vi.fn() },
       pricingRequests: { queue: vi.fn(), pickup: vi.fn() },
       storedImportRequests: { listForTicket: vi.fn() },
+      shipmentRounds: { list: vi.fn() },
+      importTreasury: { summary: vi.fn(), fxRates: vi.fn(), supplierInvoices: vi.fn() },
     },
   };
 });
@@ -100,9 +103,51 @@ describe('ImportOverview — the งานนำเข้า worklist', () => {
     queue = QUEUE();
     api.pricingRequests.queue.mockImplementation(() => Promise.resolve({ items: queue }));
     api.tickets.list.mockResolvedValue({ tickets: TICKETS });
+    // 12 days at sea from a Chinese factory (limit 6) is overdue; 12 days from an Italian one (limit 40) is not
+    const left = bangkokTodayIso(new Date(Date.now() - 12 * 86_400_000));
+    const round = (id, factoryCountry) => ({ id, importStep: 'IN_TRANSIT', factoryName: `โรงงาน ${id}`, factoryCountry, facts: { vessel: 'MV Test', etdActualOn: left } });
+    api.shipmentRounds.list.mockResolvedValue({ rounds: [round(7, 'CN'), round(8, 'IT')], waiting: [] });
+    api.importTreasury.summary.mockResolvedValue({ factoryPayments: null, fxRates: { rates: [
+      { bank: 'KBANK', currency: 'USD', sellingTt: 34.4, change: null, rateDate: '2026-12-10' },
+      { bank: 'UOB', currency: 'USD', sellingTt: 34.25, change: -0.1, rateDate: '2026-12-10' },
+      { bank: 'KBANK', currency: 'EUR', sellingTt: 37.8, change: 0.2, rateDate: '2026-12-10' },
+    ] } });
+    api.importTreasury.fxRates.mockResolvedValue({ today: [] });
+    api.importTreasury.supplierInvoices.mockResolvedValue({ items: [{ factoryName: 'Panaria', dueDate: '2026-12-07', daysToDue: -3 }] });
     api.storedImportRequests.listForTicket.mockImplementation((id) => Promise.resolve({ importRequests: ROWS[id] ?? [] }));
   });
   afterEach(cleanup);
+
+  describe('อัตราแลกเปลี่ยนวันนี้', () => {
+    it('shows USD from UOB and EUR from KBank (UOB missing), and links to the rates tab', async () => {
+      renderOverview();
+      const card = await screen.findByTestId('card-fx-rates');
+      expect(within(card).getByTestId('card-fx-USD').textContent).toContain('UOB');
+      expect(within(card).getByTestId('card-fx-USD').textContent).toContain('34.2500');
+      expect(within(card).getByTestId('card-fx-EUR').textContent).toContain('KBank');
+      fireEvent.click(within(card).getByRole('link', { name: 'ดูอัตรา' }));
+      await waitFor(() => expect(probe()).toBe('/import-treasury'));
+    });
+    it('is hidden when the summary has no fxRates', async () => {
+      api.importTreasury.summary.mockResolvedValue({ factoryPayments: null, fxRates: null });
+      renderOverview();
+      await settled('pickup');
+      expect(screen.queryByTestId('card-fx-rates')).toBeNull();
+    });
+  });
+
+  describe('จ่ายโรงงาน 7 วัน', () => {
+    it('totals the due amounts in baht at the UOB rate and names the overdue invoice', async () => {
+      api.importTreasury.summary.mockResolvedValue({
+        factoryPayments: { count: 2, overdueCount: 1, totals: [{ currency: 'USD', amount: 12500 }] },
+        fxRates: { rates: [{ bank: 'UOB', currency: 'USD', sellingTt: 34.16, change: null }] },
+      });
+      renderOverview();
+      const card = await screen.findByTestId('card-factory-payments');
+      expect(card.textContent).toContain('2 ใบ · 427,000 บาท');
+      await waitFor(() => expect(screen.getByTestId('card-factory-overdue').textContent).toContain('(Panaria 7 ธ.ค.)'));
+    });
+  });
 
   describe('รอรับเรื่อง', () => {
     it('รับเรื่อง claims inline with the existing pickup call, stays on the page, and the row moves out', async () => {
@@ -128,6 +173,17 @@ describe('ImportOverview — the งานนำเข้า worklist', () => {
       expect(rowIds('pricing').sort()).toEqual(['import-row-pricing-111', 'import-row-pricing-112']);
       fireEvent.click(within(screen.getByTestId('import-row-pricing-112')).getByRole('button', { name: 'เปิด' }));
       expect(probe()).toBe('/pricing-requests/112');
+    });
+  });
+
+  describe('เรือออกนานเกินกำหนด', () => {
+    it('alerts only the round past its country limit and opens that round', async () => {
+      renderOverview();
+      const row = await screen.findByTestId('import-row-sea-7');
+      expect(row.textContent).toContain('เรือออกมาแล้ว 12 วัน (เกินกำหนด 6 วัน)');
+      expect(screen.queryByTestId('import-row-sea-8')).toBeNull();
+      fireEvent.click(within(row).getByRole('button', { name: 'เปิด' }));
+      expect(probe()).toBe('/fulfilment/rounds/7');
     });
   });
 

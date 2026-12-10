@@ -1,3 +1,4 @@
+import { canOpenCommissions } from '../../app/permissions.js';
 import { ReturnedSlipsCard } from '../paymentSlips/PaymentSlips.jsx';
 import { useMemo } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
@@ -71,7 +72,10 @@ function SalesToday({ user, switcher, panelProps, ctx }) {
     queryFn: () => api.pricingRequests.queue({}).then((response) => response.items ?? []),
   });
   // Server-computed monthly commission estimate (CommissionService#monthlySummary), never re-derived client-side.
+  // Sales Support see no commissions at all (owner ruling 2026-12-09): no request, no tile.
+  const showCommission = canOpenCommissions(user);
   const commissionSummaryQuery = useQuery({
+    enabled: showCommission,
     queryKey: ['commissions', 'monthly-summary', payrollMonth],
     queryFn: () => api.commissions.monthlySummary({ payrollMonth }).then((response) => response.summary),
   });
@@ -190,8 +194,8 @@ function SalesToday({ user, switcher, panelProps, ctx }) {
         reportFailed={failed(reportQuery)}
         undated={undated.reduce((t, o) => t + o.outstanding, 0)}
         undatedCount={undated.length}
-        commission={dash(commissionSummaryQuery, summary && formatMoney(summary.totalCommission ?? 0))}
-        onCommission={() => navigate('/commissions')}
+        commission={showCommission ? dash(commissionSummaryQuery, summary && formatMoney(summary.totalCommission ?? 0)) : null}
+        onCommission={showCommission ? () => navigate('/commissions') : undefined}
         visits={todaysVisits}
         tomorrowCount={(tomorrowQuery.data ?? []).filter((v) => v.status !== 'CANCELLED').length}
         rows={rows}
@@ -247,16 +251,18 @@ function SalesToday({ user, switcher, panelProps, ctx }) {
                     value={`${dueVisits.length} นัด`}
                     caption={dueVisits.length ? dayLineLabel([...dueVisits].sort((a, b) => b.plannedDate.localeCompare(a.plannedDate))[0].plannedDate) : 'ไม่มีนัดค้าง'}
                   />
-                  <Figure
-                    label="ค่าคอมประมาณการ (เดือนนี้)"
-                    value={dash(commissionSummaryQuery, summary && formatMoney(summary.totalCommission ?? 0))}
-                    caption={(
-                      <>
-                        ฐานคิดค่าคอม {dash(commissionSummaryQuery, summary && formatMoney(summary.commissionableBase ?? 0))}{' · '}
-                        <Button type="button" variant="text" size="sm" onClick={() => navigate('/commissions')} className="mobile:min-h-[44px]">ดูรายละเอียดค่าคอม</Button>
-                      </>
-                    )}
-                  />
+                  {showCommission ? (
+                    <Figure
+                      label="ค่าคอมประมาณการ (เดือนนี้)"
+                      value={dash(commissionSummaryQuery, summary && formatMoney(summary.totalCommission ?? 0))}
+                      caption={(
+                        <>
+                          ฐานคิดค่าคอม {dash(commissionSummaryQuery, summary && formatMoney(summary.commissionableBase ?? 0))}{' · '}
+                          <Button type="button" variant="text" size="sm" onClick={() => navigate('/commissions')} className="mobile:min-h-[44px]">ดูรายละเอียดค่าคอม</Button>
+                        </>
+                      )}
+                    />
+                  ) : null}
                 </dl>
               </div>
             )}

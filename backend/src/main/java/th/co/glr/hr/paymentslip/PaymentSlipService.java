@@ -145,13 +145,13 @@ public class PaymentSlipService {
         var proof = attachments.findById(proofAttachmentId).orElseThrow();
         // The proof was checked on upload by DeliveryRequestService#attachPaymentProof; accept exactly what it accepts.
         if (!th.co.glr.hr.deliveryrequest.DeliveryRequestService.ALLOWED_MIME.contains(proof.mimeType())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "ไฟล์หลักฐานการรับเงินไม่รองรับ");
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไฟล์สลิปไม่รองรับ");
         }
         byte[] bytes;
         try {
             bytes = files.readDiskBytes(attachments.findFilePathById(proofAttachmentId));
         } catch (java.io.IOException e) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "อ่านไฟล์หลักฐานการรับเงินไม่ได้ กรุณาแนบใหม่");
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "อ่านไฟล์สลิปไม่ได้ กรุณาแนบใหม่");
         }
         // A copy: voiding the invoice deletes the round's proof, and a sent slip keeps its file.
         FileStorageService.StoredFile stored = files.storeBytes("payment-slips", ticketId, proof.fileName(), proof.mimeType(), bytes);

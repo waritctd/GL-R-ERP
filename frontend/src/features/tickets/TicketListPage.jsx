@@ -4,7 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ROLE_PERMISSIONS } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
-import { isOversightReader } from '../../app/permissions.js';
+import { isOversightReader, isSalesSupport } from '../../app/permissions.js';
 import { Button } from '../../components/common/Button.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
@@ -1028,7 +1028,7 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
       // the bare HTML attribute; aria-hidden covers browsers without inert.
       {...(mobileSheetOpen ? { inert: '', 'aria-hidden': 'true' } : {})}
     >
-      <SalesTabs role={user.role} />
+      <SalesTabs role={user.role} salesSupport={isSalesSupport(user)} />
       <PageHeader
         title="งานทั้งหมด"
         subtitle="ติดตามงานตามขอบเขตบทบาทและตัวกรองที่เลือก"

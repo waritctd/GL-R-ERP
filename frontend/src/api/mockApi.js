@@ -921,6 +921,62 @@ const mockFactoryConfigs = [
   { id: 8, factoryName: 'Vives',   email: null, currency: 'EUR', unit: 'piece', country: 'ES' },
 ];
 
+// Factory files of การเงินนำเข้า (sales.factory_file, V273). A removed file stays in the array with removedAt, like the table.
+const mockFactoryFiles = [];
+let mockFactoryFileSeq = 1;
+// Supplier invoices of การเงินนำเข้า (sales.supplier_invoice, T2); dates relative to today so the demo always has overdue / due soon rows.
+const mockCreditDays = { 1: 60, 2: 30, 6: null };
+const mockIsoPlusDays = (n) => { const d = new Date(`${bangkokTodayIso()}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const mockDaysBetween = (a, b) => Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86400000);
+const mockSupplierInvoices = [
+  { id: 1, factoryId: 1, invoiceNo: 'INV-DEMO-001', amount: 12500, currency: 'USD', dueDate: mockIsoPlusDays(-3), status: 'OPEN' },
+  { id: 2, factoryId: 2, invoiceNo: 'INV-DEMO-002', amount: 8400, currency: 'EUR', dueDate: mockIsoPlusDays(3), status: 'OPEN' },
+  { id: 3, factoryId: 1, invoiceNo: 'INV-DEMO-003', amount: 20000, currency: 'USD', dueDate: mockIsoPlusDays(20), status: 'OPEN' },
+  { id: 4, factoryId: 6, invoiceNo: 'INV-DEMO-004', amount: 5000, currency: 'EUR', dueDate: mockIsoPlusDays(-30), status: 'PAID', paidOn: mockIsoPlusDays(-28) },
+].map((r) => ({
+  invoiceDate: mockIsoPlusDays(-40), shipmentRoundId: null, shipmentRoundLabel: null, hasFile: false, fileName: null, note: null,
+  paidOn: null, paidByName: null, paidMarkedAt: null, cancelledAt: null, cancelledByName: null, cancelReason: null,
+  createdByName: 'ทดลอง นำเข้า', createdAt: new Date().toISOString(), ...r,
+}));
+let mockSupplierInvoiceSeq = 5;
+function mockInvoiceDto(r) {
+  const f = mockFactoryConfigs.find((x) => x.id === r.factoryId);
+  const days = mockCreditDays[r.factoryId] ?? null;
+  return { ...r, factoryName: f?.factoryName ?? '', creditDays: days, daysToDue: mockDaysBetween(bangkokTodayIso(), r.dueDate) };
+}
+function mockFindInvoice(id, openOnly) {
+  const r = mockSupplierInvoices.find((x) => x.id === Number(id));
+  if (!r) fail('ไม่พบใบแจ้งหนี้นี้', 404);
+  if (openOnly && r.status !== 'OPEN') fail('ใบแจ้งหนี้นี้จ่ายแล้วหรือยกเลิกแล้ว แก้ไขไม่ได้', 409);
+  return r;
+}
+// ImportTreasuryPolicy: canRead = import, ceo, account; canWrite = import.
+function mockImportTreasuryRead() {
+  const user = requireSession();
+  if (!['import', 'ceo', 'account'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+function mockImportTreasuryWrite() {
+  const user = requireSession();
+  if (user.role !== 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+// FX rates (spec 0016 T5): made-up numbers, deterministic wiggle. UOB is read automatically, KBank is typed.
+const MOCK_FX_BASE = { UOB: { USD: 34.2, EUR: 37.6 }, KBANK: { USD: 34.3, EUR: 37.7 } };
+const mockFxTyped = [];
+function mockFxSelling(bank, currency, daysAgo) {
+  const wiggle = ((daysAgo * 7 + (bank === 'UOB' ? 3 : 5)) % 11 - 5) / 50;
+  return Math.round((MOCK_FX_BASE[bank][currency] + wiggle) * 10000) / 10000;
+}
+function mockFxPoint(bank, currency, daysAgo) {
+  const typed = mockFxTyped.find((t) => t.bank === bank && t.currency === currency && daysAgo === 0);
+  if (typed) return typed;
+  const selling = mockFxSelling(bank, currency, daysAgo);
+  return { bank, currency, rateDate: mockIsoPlusDays(-daysAgo), buyingTt: Math.round((selling - 0.3) * 10000) / 10000, sellingTt: selling,
+    source: bank === 'UOB' ? 'WEB' : 'TYPED', readAt: `${mockIsoPlusDays(-daysAgo)}T02:05:00Z` };
+}
+
 const mockCatalog = [
   { id: 1,  brand: 'SCG',      collection: 'Elegance Series',   color: 'ขาวนวล',      surface: 'ด้าน',         size: '60x60 ซม.',  factory: 'SCG Ceramics',      sqmPerPiece: 0.36 },
   { id: 2,  brand: 'SCG',      collection: 'Elegance Series',   color: 'เทาอ่อน',     surface: 'ด้าน',         size: '60x60 ซม.',  factory: 'SCG Ceramics',      sqmPerPiece: 0.36 },
@@ -2492,6 +2548,52 @@ function isMockOversightReader(user) {
 }
 
 // Mirrors the admin capability gate (ActivityLogService.requireAdmin): `user.admin`, held by one person, never a role.
+// ---- adminGrants mock state (mirrors hr.employee_grant + the old can_* flags; see GrantAdminRepository) ----
+const MOCK_CAPABILITY_FLAGS = {
+  CREATE_QUOTATION: 'canCreateQuotation',
+  MANAGE_ALL_SALES_DOCUMENTS: 'canManageAllSalesDocuments',
+  READ_ALL_SALES: 'readAllSales',
+  ISSUE_TAX_INVOICE: 'canIssueTaxInvoice',
+  ISSUE_BILLING_NOTE: 'canIssueBillingNote',
+  SEE_SHOWROOM_ORDERS: 'canSeeShowroomOrders',
+};
+const MOCK_CAPABILITIES = Object.keys(MOCK_CAPABILITY_FLAGS);
+const MOCK_SALES_OPERATIONS = ['MANAGE_ALL_SALES_DOCUMENTS', 'READ_ALL_SALES', 'ISSUE_TAX_INVOICE', 'ISSUE_BILLING_NOTE'];
+const mockGrantRows = [];
+let mockGrantsSeeded = false;
+
+function mockSeedGrants() {
+  if (mockGrantsSeeded) return;
+  mockGrantsSeeded = true;
+  db.users.forEach((user) => MOCK_CAPABILITIES.filter((c) => user[MOCK_CAPABILITY_FLAGS[c]] === true).forEach((c) => {
+    mockGrantRows.push({ employeeId: user.employeeId, capability: c, grantedAt: '2026-12-08T00:00:00+07:00', grantedByName: null, note: 'backfill', revokedAt: null });
+  }));
+}
+
+// Held now = an active row OR the old flag, the same dual read as EmployeeGrants.
+function mockHeld(employeeId) {
+  mockSeedGrants();
+  const user = db.users.find((u) => u.employeeId === employeeId);
+  return MOCK_CAPABILITIES.filter((c) => user?.[MOCK_CAPABILITY_FLAGS[c]] === true
+    || mockGrantRows.some((row) => row.employeeId === employeeId && row.capability === c && !row.revokedAt));
+}
+
+function mockGrantDetail(employeeId) {
+  const employee = db.employees.find((e) => e.id === employeeId);
+  if (!employee) fail('ไม่พบพนักงาน', 404);
+  const held = mockHeld(employeeId);
+  const rows = mockGrantRows.filter((row) => row.employeeId === employeeId);
+  const capabilities = MOCK_CAPABILITIES.map((c) => {
+    const active = rows.find((row) => row.capability === c && !row.revokedAt);
+    return { capability: c, active: held.includes(c), grantedAt: active?.grantedAt ?? null, grantedByName: active?.grantedByName ?? null, note: active?.note ?? null };
+  });
+  const history = rows.flatMap((row) => [
+    { capability: row.capability, action: 'GRANTED', at: row.grantedAt, byName: row.grantedByName, note: row.note },
+    ...(row.revokedAt ? [{ capability: row.capability, action: 'REVOKED', at: row.revokedAt, byName: row.revokedByName ?? null, note: null }] : []),
+  ]).sort((a, b) => b.at.localeCompare(a.at));
+  return { employeeId, name: employee.nameTh, position: employee.positionTh ?? null, capabilities, history };
+}
+
 function requireAdmin() {
   const user = requireSession();
   if (!user.admin) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -3303,11 +3405,12 @@ const MOCK_ROUND_DATE_KEY = {
   AWAITING_CUSTOMS: 'awaitingCustomsOn', RECEIVED: 'receivedOn',
 };
 const MOCK_ROUND_FACT_KEYS = ['label', 'transportMode', 'vessel', 'voyage', 'forwarder', 'containerNos', 'port', 'goodsReadyOn',
-  'etdPlannedOn', 'etdActualOn', 'etaOn', 'arrivedOn', 'customsReleasedOn', 'grNumber', 'completePerInvoice', 'completeNote', 'note'];
+  'etdPlannedOn', 'etdActualOn', 'etaOn', 'arrivedOn', 'customsReleasedOn', 'grNumber', 'completePerInvoice', 'completeNote', 'note', 'etaSingaporeOn'];
 const MOCK_DOCUMENT_KINDS = ['PROFORMA', 'INVOICE', 'PACKING_LIST', 'BILL_OF_LADING', 'CERT_ORIGIN', 'IMPORT_ENTRY', 'OTHER'];
 // Same as ShipmentRoundService#REQUIRED_NUMBERS_BY_STEP: a PORTAL round needs a proforma and an invoice number to be received.
 const MOCK_ROUND_REQUIRED_NUMBERS_BY_STEP = { RECEIVED: ['PROFORMA', 'INVOICE'] };
 let mockShipmentDocSeq = 1;
+let mockExtraLineSeq = 1;
 
 function mockEnsureMigratedRounds() {
   mockImportRequests.filter((r) => r.status === 'ISSUED' && r.importStep && r.importStep !== 'CONTACTED'
@@ -3388,6 +3491,8 @@ function mockShipmentDto(round) {
     documents: round.documents.map(({ id, kind, docNo, docDate, note, fileName, fileSize, mimeType, createdAt }) => ({
       id, kind, docNo, docDate, note, fileName, fileSize, mimeType, createdAt,
     })).sort((a, b) => MOCK_DOCUMENT_KINDS.indexOf(a.kind) - MOCK_DOCUMENT_KINDS.indexOf(b.kind) || a.id - b.id),
+    factoryCountry: mockFactoryConfigs.find((f) => f.id === round.factoryId)?.country ?? null,
+    extraLines: (round.extraLines ?? []).map(({ id, description, qty, unit }) => ({ id, description, qty, unit })),
     undoUntil: undo ? new Date(undo.advancedAt + 30_000).toISOString() : null,
     undoById: undo ? undo.byId : null,
     undoFromStep: undo ? undo.snapshot.importStep : null,
@@ -3532,7 +3637,7 @@ function mockRequireNotLeft(round) {
 function mockRequireDeletable(round) {
   const f = round.facts;
   const typed = ['vessel', 'voyage', 'forwarder', 'containerNos', 'port', 'grNumber', 'note', 'completeNote', 'goodsReadyOn',
-    'etdPlannedOn', 'etdActualOn', 'etaOn', 'arrivedOn', 'customsReleasedOn'].some((k) => String(f[k] ?? '').trim()) || f.completePerInvoice === false;
+    'etdPlannedOn', 'etdActualOn', 'etaOn', 'etaSingaporeOn', 'arrivedOn', 'customsReleasedOn'].some((k) => String(f[k] ?? '').trim()) || f.completePerInvoice === false;
   if (round.documents.length > 0 || typed) {
     fail('ล็อตนี้เป็นล็อตสุดท้ายของรอบ และรอบนี้มีเอกสารหรือข้อมูลที่กรอกไว้ (เรือ เที่ยว ตัวแทน ตู้ วันที่ ฯลฯ) กรุณาลบข้อมูลเหล่านั้นหรือย้ายไปรอบใหม่ก่อน', 409);
   }
@@ -4127,6 +4232,29 @@ const FINANCE_STAGE_TO_MILESTONE = {
   DELIVERY_SCHEDULING: 'DELIVERY', DELIVERED: 'DELIVERY', CLOSED_PAID: 'CLOSED_PAID',
 };
 
+const MOCK_JOB_PHASES = ['', 'เสนอราคา', 'ยืนยันสั่งซื้อ', 'มัดจำ', 'จัดหาสินค้า', 'ขอส่ง / ใบกำกับ', 'ส่งมอบ', 'รับเงิน / ปิดงาน'];
+// Mirrors JobPathBuilder.DEFS (backend): key, phase, label, lane, tab, what blocks it while it is the current step.
+const MOCK_JOB_PATH = [
+  { key: 'open', phase: 1, label: 'เปิดงาน และขอราคา', lane: 'sales', tab: 'quote', blocked: null },
+  { key: 'factory-price', phase: 1, label: 'ขอราคาโรงงาน', lane: 'import', tab: 'quote', blocked: 'รอฝ่ายนำเข้าขอราคาจากโรงงาน' },
+  { key: 'quotation', phase: 1, label: 'ทำใบเสนอราคา', lane: 'sales', tab: 'quote', blocked: 'ยังไม่มีใบเสนอราคาที่อนุมัติ' },
+  { key: 'po', phase: 2, label: 'ลูกค้ายืนยัน แนบ PO', lane: 'sales', tab: 'quote', blocked: 'รอลูกค้ายืนยันสั่งซื้อ' },
+  { key: 'deposit-notice', phase: 3, label: 'ออกใบแจ้งมัดจำ', lane: 'sales', tab: 'money', blocked: 'ยังไม่มีใบแจ้งมัดจำ' },
+  { key: 'deposit-slip', phase: 3, label: 'แนบสลิปมัดจำ', lane: 'sales', tab: 'money', blocked: 'รอสลิปมัดจำจากลูกค้า' },
+  { key: 'deposit-ai', phase: 3, label: 'ออก AI ใน Express', lane: 'sales', tab: 'money', blocked: 'ยังไม่ได้ออก AI ใน Express' },
+  { key: 'deposit-confirm', phase: 3, label: 'ยืนยันรับมัดจำ', lane: 'account', tab: 'money', blocked: 'รอฝ่ายบัญชียืนยันรับมัดจำ' },
+  { key: 'sourcing', phase: 4, label: 'จัดหาสินค้า / รับเข้าคลัง', lane: 'import', tab: 'ship', blocked: 'รอสินค้าเข้าคลัง' },
+  { key: 'remaining-invoice', phase: 5, label: 'ออกใบแจ้งหนี้ส่วนที่เหลือ', lane: 'sales', tab: 'money', blocked: 'ยังไม่มีใบแจ้งหนี้ส่วนที่เหลือ' },
+  { key: 'round-request', phase: 5, label: 'ขอส่งของเป็นรอบ', lane: 'sales', tab: 'ship', blocked: 'ยังไม่ได้ขอส่งของ' },
+  { key: 'round-check', phase: 5, label: 'ตรวจรอบ ลงวันที่ส่ง', lane: 'warehouse', tab: 'ship', blocked: 'รอคลังลงวันที่ส่ง' },
+  { key: 'tax-invoice', phase: 5, label: 'ออกใบกำกับภาษี', lane: 'sales', tab: 'ship', blocked: 'ยังไม่ได้ออกใบกำกับภาษี' },
+  { key: 'ship', phase: 6, label: 'จัดของ ส่งของ', lane: 'warehouse', tab: 'ship', blocked: 'รอคลังจัดของ ส่งของ' },
+  { key: 'proof', phase: 6, label: 'แนบหลักฐานส่งมอบ', lane: 'sales', tab: 'ship', blocked: 'ยังไม่ได้แนบหลักฐานส่งมอบ' },
+  { key: 'pay-confirm', phase: 7, label: 'ยืนยันรับชำระ', lane: 'account', tab: 'money', blocked: 'รอฝ่ายบัญชียืนยันรับชำระ' },
+  { key: 'pay-express', phase: 7, label: 'ทำใน Express แล้ว', lane: 'sales', tab: 'money', blocked: 'ยังไม่ได้ทำใน Express' },
+  { key: 'close', phase: 7, label: 'ยืนยันพร้อมปิดงาน', lane: 'sales', tab: 'overview', blocked: 'รอยืนยันพร้อมปิดงาน' },
+];
+
 function findTicketRaw(id) {
   const ticket = db.tickets.find((t) => t.id === id);
   if (!ticket) fail('ไม่พบงานนี้', 404);
@@ -4263,6 +4391,15 @@ function mockRoundsCanWrite(ticket, user) {
   return user.role === 'ceo' || isSalesOwner(ticket, user);
 }
 
+const MOCK_SHIP_STATUSES = ['BY_ROUND', 'PICKUP_WAREHOUSE', 'PICKUP_SHOWROOM', 'DOC_CORRECTED', 'CANCELLED', 'OTHER'];
+const MOCK_SHIP_LABEL = { BY_ROUND: 'ตามรอบส่ง', PICKUP_WAREHOUSE: 'รับเองที่โกดัง', PICKUP_SHOWROOM: 'รับเองที่โชว์รูม', DOC_CORRECTED: 'แก้ไขเอกสาร', CANCELLED: 'ยกเลิก', OTHER: 'อื่น ๆ' };
+
+// DeliveryRequestService#recordDocCorrection: a voided invoice or a replaced file is one history row and one DELIVERY_DOC_CORRECTED event.
+function mockDocCorrection(round, ticket, user, reason, what) {
+  (round.events ??= []).push({ kind: 'DOC_CORRECTION', shipStatus: null, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+  pushEvent(ticket, user, 'DELIVERY_DOC_CORRECTED', null, null, `รอบส่งที่ ${round.roundNo} · ${what} · เหตุผล: ${reason}`);
+}
+
 function mockRoundsWrite(ticket) {
   const user = requireSession();
   if (!mockRoundsCanWrite(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -4396,12 +4533,14 @@ function mockTripRoundItem(round, state = null) {
   const ticket = findTicketRaw(round.ticketId);
   return {
     roundId: round.id, ticketId: round.ticketId, roundNo: round.roundNo, status: round.status, requestedDate: round.requestedDate ?? null, customerPickup: round.customerPickup ?? false,
+    plannedShipDate: round.plannedShipDate ?? null,
     displayCode: mockRoundOrderRef(ticket).displayCode, customerName: mockRoundBuyerName(round, ticket),
     projectName: mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null, ownerName: ticket.createdByName ?? null,
     note: round.note ?? null, sentAt: round.sentAt ?? null, forwardedAt: round.forwardedAt ?? null,
     remaining: (round.lines ?? []).reduce((sum, l) => sum + mockRoundLineRemaining(round, l.itemId), 0),
     delayed: state == null && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'DELAYED')), state,
     deliveryAddress: round.deliveryAddress ?? null, deliveryMapUrl: round.deliveryMapUrl ?? null, deliveryContacts: round.deliveryContacts ?? [],
+    invoiceNumber: round.invoice?.number ?? null,
   };
 }
 
@@ -4756,7 +4895,10 @@ function mockRoundDto(round, ticket, user) {
         && mockSlips.some((s) => s.ticketId === round.ticketId && s.sourceInvoiceNumber === round.invoice.number
           && ['PENDING', 'CONFIRMED'].includes(s.status)),
     } : null,
-    lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null,
+    lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null, plannedShipDate: round.plannedShipDate ?? null,
+    shipStatus: round.shipStatus ?? null, shipRemark: round.shipRemark ?? null, correctionCount: (round.events ?? []).filter((e) => e.kind === 'DOC_CORRECTION').length,
+    canSetShipStatus: round.status !== 'DRAFT' && (mockRoundsCanWrite(ticket, user) || (user.role === 'warehouse' && mockIsTripPlanner(user))),
+    canCancelShip: round.status !== 'DRAFT' && user.role === 'warehouse' && mockIsTripPlanner(user),
     customerPickup: round.customerPickup ?? false,
     collected: round.customerPickup ? round.collected ?? null
       : round.status === 'INVOICED' && round.collected ? { on: round.collected.on, by: null } : null,
@@ -4844,7 +4986,7 @@ function mockRoundOf(rid) {
 
 const MOCK_ROUND_RETURN_REASONS = {
   ADDRESS_TAX_ID: 'ที่อยู่ออกใบกำกับ / เลขผู้เสียภาษี',
-  PAYMENT_PROOF: 'หลักฐานการชำระเงิน',
+  PAYMENT_PROOF: 'สลิป',
   DELIVERY_DATE_PLACE: 'วันและสถานที่ส่ง',
 };
 
@@ -4965,6 +5107,45 @@ function documentAmount(ticket) {
   // Before VAT, like the other branches (the payable is this grossed up).
   const row = mockDealQuotations.find((q) => q.id === chosen?.id);
   return row ? dealQuotationTotals(row.items ?? [], row.documentLanguage || 'TH').subtotalAmount : 0;
+}
+
+// S9 (AC-13/14): who may set an AI number / tick Express = accounting, ceo, or an all-sales-documents grant holder
+// (AiNoticeService / PaymentReceiptService on the Java side decide; this only mirrors the shapes).
+function requireAiActor() {
+  const user = requireSession();
+  if (!(user.role === 'account' || holdsAllSalesDocumentsGrant(user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+function mockSaveNoticeAi(kind, doc, body) {
+  requireAiActor();
+  if (!doc) fail('ไม่พบเอกสาร', 404);
+  if (doc.status !== 'ISSUED') fail('ใส่เลข AI ได้เฉพาะเอกสารที่ออกแล้ว', 409);
+  const number = (body?.aiNumber ?? '').trim();
+  if (!number) {
+    Object.assign(doc, { aiNumber: null, aiDate: null, aiAttachmentId: null, aiAwaitingMoney: false });
+    return [];
+  }
+  if (number.length > 60) fail('เลข AI ยาวเกินไป', 400);
+  const paid = (db.paymentReceipts ?? []).some((r) => r.ticketId === doc.ticketId
+    && (kind === 'DEPOSIT' ? r.kind === 'DEPOSIT' : r.kind === 'BALANCE'));
+  Object.assign(doc, {
+    aiNumber: number, aiDate: body.aiDate ?? new Date().toISOString().slice(0, 10),
+    aiAttachmentId: body.attachmentId ?? null, aiAwaitingMoney: !paid,
+  });
+  return [...mockDepositNotices, ...mockRemainingInvoices]
+    .filter((d) => d !== doc && d.aiNumber === number && d.ticketId !== doc.ticketId)
+    .map((d) => ({ ticketId: d.ticketId, displayCode: findTicketRaw(d.ticketId)?.code ?? String(d.ticketId) }));
+}
+
+function mockSetExpressDone(receiptId, done) {
+  const user = requireAiActor();
+  const r = (db.paymentReceipts ?? []).find((x) => x.receiptId === Number(receiptId));
+  if (!r) fail('ไม่พบรายการรับเงิน', 404);
+  Object.assign(r, done
+    ? { expressDoneAt: new Date().toISOString(), expressDoneById: user.id, expressDoneByName: user.name }
+    : { expressDoneAt: null, expressDoneById: null, expressDoneByName: null });
+  return { source: 'MANUAL', customerName: null, ...r };
 }
 
 function receiptsForTicket(ticketId) {
@@ -9825,6 +10006,8 @@ function buildDealPartyDto(party) {
     customerName: customer?.name ?? null,
     contactId: party.contactId,
     contactName: contact ? `${contact.firstName} ${contact.lastName ?? ''}`.trim() : null,
+    contactPhone: contact?.phone ?? null,
+    contactPosition: contact?.position ?? null,
     role: party.role,
     status: party.status,
     notAwardedReason: party.notAwardedReason,
@@ -10475,6 +10658,23 @@ const mockRefundable = (ticketId) => {
 const mockCreditVatPercent = (ticketId) => (mockApprovedQuotationsOf(ticketId)
   .some((a) => mockDealQuotations.find((q) => q.id === a.id)?.documentLanguage === 'EN') ? 0 : 7);
 const mockSlips = [];
+
+function requireMockSalesDocuments() {
+  const user = requireSession();
+  const grant = ['sales', 'sales_manager'].includes(user.role) && holdsAllSalesDocumentsGrant(user);
+  if (!['account', 'ceo'].includes(user.role) && !grant) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+// Date range + contains-match over customer, job code and document number, newest first, capped at 500 (the backend's LIMIT).
+function mockSalesDocumentRows(rows, { from, to, q }, dateKey, numberKey) {
+  const needle = (q ?? '').trim().toLowerCase();
+  return rows
+    .filter((r) => (!from || (r[dateKey] ?? '') >= from) && (!to || (r[dateKey] ?? '') <= to))
+    .filter((r) => !needle || [r.customerName, r.ticketCode, r[numberKey]].some((v) => String(v ?? '').toLowerCase().includes(needle)))
+    .sort((a, b) => String(b[dateKey] ?? '').localeCompare(String(a[dateKey] ?? '')))
+    .slice(0, 500);
+}
 
 function mockPushSlip(ticket, user, { amount, transferDate, note, fileName, mimeType, sourceInvoiceNumber = null }) {
   const slip = {
@@ -11909,6 +12109,52 @@ export const api = {
       throw new Error('weeklyDigest.test is not supported in mock mode - run against the real backend');
     },
   },
+  // Mirrors GrantAdminController/GrantAdminService: is_admin only (`user.admin`, never the CEO role), nobody edits their own
+  // rights, a revoke closes the row AND clears the old flag on the user, one transaction per call (so a set shares one instant).
+  adminGrants: {
+    async people(params = {}) {
+      requireAdmin();
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const rows = db.employees
+        .map((employee) => ({ employee, held: mockHeld(employee.id) }))
+        .filter(({ employee, held }) => (q ? String(employee.nameTh ?? '').toLowerCase().includes(q) : held.length > 0))
+        .slice(0, 50)
+        .map(({ employee, held }) => ({ employeeId: employee.id, name: employee.nameTh, position: employee.positionTh ?? null, capabilities: held }));
+      return delay(rows);
+    },
+    async detail(employeeId) {
+      requireAdmin();
+      return delay(mockGrantDetail(Number(employeeId)));
+    },
+    async grant(employeeId, payload = {}) {
+      const actor = requireAdmin();
+      const id = Number(employeeId);
+      if (actor.employeeId === id) fail('แก้สิทธิ์ของตัวเองไม่ได้', 403);
+      const wanted = [...(payload.capabilities ?? []), ...(payload.set === 'SALES_OPERATIONS' ? MOCK_SALES_OPERATIONS : [])];
+      if (!wanted.length || wanted.some((c) => !MOCK_CAPABILITIES.includes(c))) fail('เลือกสิทธิ์อย่างน้อยหนึ่งรายการ', 400);
+      const detail = mockGrantDetail(id);
+      const at = new Date().toISOString();
+      wanted.filter((c) => !mockHeld(id).includes(c)).forEach((c) => {
+        mockGrantRows.push({ employeeId: id, capability: c, grantedAt: at, grantedByName: actor.name, note: payload.note?.trim() || null, revokedAt: null });
+      });
+      return delay(mockGrantDetail(detail.employeeId));
+    },
+    async revoke(employeeId, capability) {
+      const actor = requireAdmin();
+      const id = Number(employeeId);
+      if (actor.employeeId === id) fail('แก้สิทธิ์ของตัวเองไม่ได้', 403);
+      const targets = capability === 'SALES_OPERATIONS' ? MOCK_SALES_OPERATIONS : [capability];
+      if (targets.some((c) => !MOCK_CAPABILITIES.includes(c))) fail('ไม่รู้จักสิทธิ์นี้', 400);
+      const at = new Date().toISOString();
+      targets.forEach((c) => {
+        mockGrantRows.filter((row) => row.employeeId === id && row.capability === c && !row.revokedAt)
+          .forEach((row) => Object.assign(row, { revokedAt: at, revokedByName: actor.name }));
+        const user = db.users.find((u) => u.employeeId === id);
+        if (user) user[MOCK_CAPABILITY_FLAGS[c]] = false;
+      });
+      return delay(mockGrantDetail(id));
+    },
+  },
   // Mirrors ActivityLogController: bare row arrays, canned for the chosen range (see mockSeedFill.js). The gate is
   // ActivityLogService.requireAdmin: the per-person admin capability (`user.admin`), not a role.
   activityLog: {
@@ -12259,6 +12505,19 @@ export const api = {
       return delay({ items: receiptsForTicket(id) });
     },
 
+    async saveDepositNoticeAi(id, body) {
+      const doc = mockDepositNotices.find((d) => d.id === Number(id));
+      const otherJobs = mockSaveNoticeAi('DEPOSIT', doc, body);
+      return delay({ depositNotice: structuredClone(doc), otherJobs });
+    },
+    async saveRemainingInvoiceAi(id, body) {
+      const doc = mockRemainingInvoices.find((d) => d.id === Number(id));
+      const otherJobs = mockSaveNoticeAi('REMAINING', doc, body);
+      return delay({ remainingInvoice: structuredClone(doc), otherJobs });
+    },
+    async setReceiptExpressDone(receiptId) { return delay(structuredClone(mockSetExpressDone(receiptId, true))); },
+    async clearReceiptExpressDone(receiptId) { return delay(structuredClone(mockSetExpressDone(receiptId, false))); },
+
     // Mirrors IncomingService: the deal's read gate, every lot of its ISSUED IRs with the round's status, never a price.
     async incoming(id) {
       if (requireTicketViewer(id).user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -12284,6 +12543,44 @@ export const api = {
         totalReceived: allOne ? out.reduce((sum, i) => sum + i.received, 0) : null, irs: out,
         unlinked: mockUnlinkedIrGoods(Number(id)),
       });
+    },
+
+    // GET /api/tickets/{id}/path (JobPathService): the same eighteen steps, derived from the deal stage only (the mock
+    // has no deposit slips or rounds to read). Reader filtering mirrors the service: owner/oversight see all, import
+    // and warehouse see their lane and its neighbours. The Java service is the authority.
+    async path(id) {
+      const user = requireSession();
+      const ticket = findTicketRaw(Number(id));
+      const laneRole = { import: 'import', account: 'account', warehouse: 'warehouse' }[user.role] ?? null;
+      if (!laneRole && user.role === 'sales' && !actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const FLOOR = { ORDER_RECEIVED: 4, DEPOSIT_RECEIVED: 8, PROCUREMENT: 8, DELIVERY_SCHEDULING: 9, DELIVERED: 14, CLOSED_PAID: 18 };
+      const floor = FLOOR[ticket.salesStage] ?? 1;
+      const live = !['CLOSED_LOST', 'CANCELLED'].includes(ticket.lifecycle);
+      const defs = MOCK_JOB_PATH;
+      const doneUpTo = Math.min(floor, defs.length);
+      const current = live && doneUpTo < defs.length ? doneUpTo + 1 : 0;
+      let steps = defs.map((d, i) => {
+        const no = i + 1;
+        const state = no <= doneUpTo ? 'DONE' : no === current ? 'CURRENT' : 'WAITING';
+        return {
+          key: d.key, no, phase: d.phase, phaseLabel: `เฟส ${d.phase} ${MOCK_JOB_PHASES[d.phase]}`, label: d.label, lane: d.lane, state,
+          doneAt: state === 'DONE' ? ticket.createdAt : null, doneByName: state === 'DONE' ? 'เซลล์ ตัวอย่าง' : null,
+          blockedBy: state === 'CURRENT' ? d.blocked : null,
+          link: laneRole === 'import' ? `/import/deals/${id}` : laneRole === 'account' ? `/finance/deals/${id}` : laneRole ? '/fulfilment' : `/tickets/${id}${d.tab === 'overview' ? '' : `?tab=${d.tab}`}`,
+        };
+      });
+      const awaiting = (list) => list.some((d) => d.ticketId === Number(id) && d.aiAwaitingMoney);
+      if (mockDepositNotices.some((d) => d.ticketId === Number(id) && d.status === 'ISSUED' && d.aiNumber)) {
+        steps = steps.map((s) => (s.key === 'deposit-ai' ? { ...s, state: 'DONE', doneAt: ticket.createdAt, doneByName: 'เซลล์ ตัวอย่าง' } : s));
+      }
+      steps = steps.map((s) => ((live && s.key === 'deposit-ai' && awaiting(mockDepositNotices)) || (live && s.key === 'remaining-invoice' && awaiting(mockRemainingInvoices))
+        ? { ...s, blockedBy: 'ออก AI แล้ว รอรับเงิน' } : s));
+      if (laneRole) {
+        const keep = new Set();
+        steps.forEach((s, i) => { if (s.lane === laneRole) { keep.add(i - 1); keep.add(i); keep.add(i + 1); } });
+        steps = steps.filter((_, i) => keep.has(i));
+      }
+      return delay({ ticketId: Number(id), total: defs.length, done: doneUpTo, current, steps });
     },
 
     async listDeliveries(id) {
@@ -16683,6 +16980,169 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
 
   // Mirrors ShipmentRoundController: import's queue (rounds + issued IRs still waiting for a round) and round page.
   // Reads: import, ceo, sales_manager and read-all flag holders; writes and files: import and ceo only.
+  // Mirrors ImportTreasuryController / ImportTreasuryPolicy: import writes, ceo and account read, everyone else 403.
+  importTreasury: {
+    async fxRates(days = 30) {
+      mockImportTreasuryRead();
+      const today = [];
+      const series = [];
+      ['UOB', 'KBANK'].forEach((bank) => ['USD', 'EUR'].forEach((currency) => {
+        if (bank === 'KBANK' && mockFxTyped.every((t) => t.currency !== currency)) { series.push({ bank, currency, points: [] }); return; }
+        const t = mockFxPoint(bank, currency, 0);
+        const prev = mockFxPoint(bank, currency, 1);
+        today.push({ ...t, previousSellingTt: prev.sellingTt, change: Math.round((t.sellingTt - prev.sellingTt) * 10000) / 10000 });
+        series.push({ bank, currency, points: Array.from({ length: Number(days) }, (_, i) => {
+          const p = mockFxPoint(bank, currency, Number(days) - 1 - i);
+          return { date: p.rateDate, sellingTt: p.sellingTt };
+        }) });
+      }));
+      return delay({ today, series, lastFailure: { KBANK: null, UOB: null }, autoBanks: ['UOB'] });
+    },
+    async saveFxRate({ bank, currency, buyingTt, sellingTt }) {
+      mockImportTreasuryWrite();
+      const buy = Number(buyingTt); const sell = Number(sellingTt);
+      if (buy < 10 || buy > 100 || sell < 10 || sell > 100 || buy > sell) fail('ค่าเรทไม่สมเหตุสมผล กรุณาตรวจสอบอีกครั้ง', 422);
+      const rate = { bank, currency, rateDate: bangkokTodayIso(), buyingTt: buy, sellingTt: sell, source: 'TYPED', readAt: new Date().toISOString() };
+      const i = mockFxTyped.findIndex((t) => t.bank === bank && t.currency === currency);
+      if (i >= 0) mockFxTyped.splice(i, 1);
+      mockFxTyped.push(rate);
+      const prev = mockFxPoint(bank, currency, 1);
+      return delay({ rate: { ...rate, previousSellingTt: prev.sellingTt, change: Math.round((sell - prev.sellingTt) * 10000) / 10000 } });
+    },
+    async readFxRatesNow() {
+      mockImportTreasuryWrite();
+      return delay({ results: [{ bank: 'UOB', ok: true, error: null }] });
+    },
+    async summary() {
+      mockImportTreasuryRead();
+      const soon = mockSupplierInvoices.filter((r) => r.status === 'OPEN' && mockDaysBetween(bangkokTodayIso(), r.dueDate) <= 7);
+      const totals = [...new Set(soon.map((r) => r.currency))].map((currency) => ({
+        currency, amount: soon.filter((r) => r.currency === currency).reduce((n, r) => n + r.amount, 0),
+      }));
+      const all = mockSupplierInvoices.filter((r) => r.status === 'OPEN').sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+      return delay({ factoryPayments: {
+        count: soon.length, overdueCount: soon.filter((r) => r.dueDate < bangkokTodayIso()).length,
+        nextDueDate: all[0]?.dueDate ?? null, totals,
+      },
+      fxRates: { rates: ['USD', 'EUR'].map((currency) => {
+        const t = mockFxPoint('UOB', currency, 0);
+        return { bank: 'UOB', currency, sellingTt: t.sellingTt, change: Math.round((t.sellingTt - mockFxPoint('UOB', currency, 1).sellingTt) * 10000) / 10000, rateDate: t.rateDate };
+      }) } });
+    },
+    async setCreditDays(factoryId, creditDays) {
+      mockImportTreasuryWrite();
+      const f = mockFactoryConfigs.find((x) => x.id === Number(factoryId));
+      if (!f) fail('ไม่พบโรงงานนี้', 404);
+      if (creditDays !== null && (!Number.isInteger(creditDays) || creditDays < 0 || creditDays > 365)) fail('จำนวนวันเครดิตต้องอยู่ระหว่าง 0 ถึง 365');
+      mockCreditDays[f.id] = creditDays;
+      return delay({ factory: { id: f.id, name: f.factoryName, creditDays } });
+    },
+    async supplierInvoices(status = 'OPEN') {
+      mockImportTreasuryRead();
+      const rows = mockSupplierInvoices.filter((r) => (status === 'ALL' ? true : status === 'PAID' ? r.status === 'PAID' : r.status === 'OPEN'));
+      return delay({ items: rows.map(mockInvoiceDto).sort((a, b) => a.dueDate.localeCompare(b.dueDate)) });
+    },
+    async createSupplierInvoice(fields) {
+      const user = mockImportTreasuryWrite();
+      const factoryId = Number(fields.factoryId);
+      if (!mockFactoryConfigs.some((f) => f.id === factoryId)) fail('ไม่พบโรงงานนี้', 404);
+      if (mockSupplierInvoices.some((r) => r.factoryId === factoryId && r.invoiceNo === fields.invoiceNo && r.status !== 'CANCELLED')) {
+        fail('เลขที่ใบแจ้งหนี้นี้มีอยู่แล้วของโรงงานนี้', 409);
+      }
+      const credit = mockCreditDays[factoryId] ?? null;
+      let dueDate = fields.dueDate || null;
+      if (!dueDate) {
+        if (credit == null) fail('โรงงานนี้ยังไม่มีวันเครดิต กรุณากรอกวันครบกำหนดจ่าย');
+        const d = new Date(`${fields.invoiceDate}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + credit); dueDate = d.toISOString().slice(0, 10);
+      }
+      const row = {
+        id: mockSupplierInvoiceSeq++, factoryId, invoiceNo: fields.invoiceNo, invoiceDate: fields.invoiceDate, amount: Number(fields.amount),
+        currency: fields.currency, dueDate, shipmentRoundId: fields.shipmentRoundId ? Number(fields.shipmentRoundId) : null, shipmentRoundLabel: null,
+        hasFile: Boolean(fields.file), fileName: fields.file?.name ?? null, note: fields.note || null, status: 'OPEN', paidOn: null, paidByName: null,
+        paidMarkedAt: null, cancelledAt: null, cancelledByName: null, cancelReason: null, createdByName: user.name, createdAt: new Date().toISOString(),
+      };
+      mockSupplierInvoices.push(row);
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async updateSupplierInvoice(id, body) {
+      mockImportTreasuryWrite();
+      const row = mockFindInvoice(id, true);
+      if (mockSupplierInvoices.some((r) => r.id !== row.id && r.factoryId === row.factoryId && r.invoiceNo === body.invoiceNo && r.status !== 'CANCELLED')) {
+        fail('เลขที่ใบแจ้งหนี้นี้มีอยู่แล้วของโรงงานนี้', 409);
+      }
+      Object.assign(row, { invoiceNo: body.invoiceNo, invoiceDate: body.invoiceDate, amount: Number(body.amount), currency: body.currency,
+        dueDate: body.dueDate || row.dueDate, note: body.note || null, shipmentRoundId: body.shipmentRoundId ? Number(body.shipmentRoundId) : null });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async markSupplierInvoicePaid(id, paidOn) {
+      const user = mockImportTreasuryWrite();
+      const row = mockFindInvoice(id, true);
+      Object.assign(row, { status: 'PAID', paidOn, paidByName: user.name, paidMarkedAt: new Date().toISOString() });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async undoSupplierInvoicePaid(id) {
+      mockImportTreasuryWrite();
+      const row = mockFindInvoice(id);
+      if (row.status !== 'PAID') fail('ใบแจ้งหนี้นี้ยังไม่ได้ทำเครื่องหมายว่าจ่าย', 409);
+      Object.assign(row, { status: 'OPEN', paidOn: null, paidByName: null, paidMarkedAt: null });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async cancelSupplierInvoice(id, reason) {
+      const user = mockImportTreasuryWrite();
+      const row = mockFindInvoice(id, true);
+      if (!String(reason ?? '').trim()) fail('กรุณาระบุเหตุผลที่ยกเลิก');
+      Object.assign(row, { status: 'CANCELLED', cancelReason: reason.trim(), cancelledByName: user.name, cancelledAt: new Date().toISOString() });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async downloadSupplierInvoiceFile(id) {
+      mockImportTreasuryRead();
+      mockFindInvoice(id);
+      return new Blob(['mock supplier invoice'], { type: 'text/plain' });
+    },
+    async factories() {
+      mockImportTreasuryRead();
+      const live = mockFactoryFiles.filter((f) => !f.removedAt).sort((a, b) => b.id - a.id);
+      return delay({
+        items: [...mockFactoryConfigs].sort((a, b) => a.factoryName.localeCompare(b.factoryName)).map((f) => ({
+          id: f.id, name: f.factoryName, country: f.country, creditDays: mockCreditDays[f.id] ?? null,
+          priceList: live.find((x) => x.factoryId === f.id && x.kind === 'PRICE_LIST') ?? null,
+          conditions: live.find((x) => x.factoryId === f.id && x.kind === 'CONDITIONS') ?? null,
+        })),
+      });
+    },
+    async factoryFiles(factoryId) {
+      mockImportTreasuryRead();
+      return delay({ items: mockFactoryFiles.filter((f) => f.factoryId === Number(factoryId) && !f.removedAt).sort((a, b) => b.id - a.id) });
+    },
+    async uploadFactoryFile(factoryId, { kind, file, note, validFrom }) {
+      const user = mockImportTreasuryWrite();
+      if (!mockFactoryConfigs.some((f) => f.id === Number(factoryId))) fail('ไม่พบโรงงานนี้', 404);
+      if (!['PRICE_LIST', 'CONDITIONS'].includes(kind)) fail('ประเภทไฟล์ไม่ถูกต้อง (ไฟล์ราคา หรือ เงื่อนไขการขาย)');
+      const ext = (file?.name ?? '').split('.').pop().toLowerCase();
+      if (!['pdf', 'xlsx', 'xls', 'docx', 'jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)) {
+        fail('รองรับเฉพาะไฟล์ PDF, Excel (.xlsx, .xls), Word (.docx) หรือรูปภาพ');
+      }
+      const row = {
+        id: mockFactoryFileSeq++, factoryId: Number(factoryId), kind, fileName: file.name, mimeType: file.type || null,
+        fileSize: file.size ?? null, note: note || null, validFrom: validFrom || null, uploadedById: user.id,
+        uploadedByName: user.name, uploadedAt: new Date().toISOString(), removedAt: null,
+      };
+      mockFactoryFiles.push(row);
+      return delay({ file: row });
+    },
+    async removeFactoryFile(fileId) {
+      mockImportTreasuryWrite();
+      const row = mockFactoryFiles.find((f) => f.id === Number(fileId) && !f.removedAt);
+      if (!row) fail('ไม่พบไฟล์นี้', 404);
+      row.removedAt = new Date().toISOString();
+      return delay(null);
+    },
+    async downloadFactoryFile(fileId) {
+      mockImportTreasuryRead();
+      if (!mockFactoryFiles.some((f) => f.id === Number(fileId) && !f.removedAt)) fail('ไม่พบไฟล์นี้', 404);
+      return new Blob(['mock factory file'], { type: 'text/plain' });
+    },
+  },
   shipmentRounds: {
     async list() {
       const user = requireSession();
@@ -16949,6 +17409,26 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fileName: input.file?.name ?? null, fileSize: input.file?.size ?? null, mimeType: input.file?.type ?? null,
         createdAt: new Date().toISOString(), uploadedBy: user.id, createdByAdvance: false,
       });
+      return delay({ round: mockShipmentDto(round) });
+    },
+    // ShipmentRoundService#addExtraLine / #deleteExtraLine: free text on the round, none of any deal's business.
+    async addExtraLine(id, input) {
+      mockShipmentWrite();
+      const round = mockFindShipment(id);
+      if (round.importStep === 'RECEIVED') fail('รอบนี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
+      const description = input?.description?.trim();
+      const unit = input?.unit?.trim();
+      if (!description || !unit) fail('ต้องระบุรายการสินค้าและหน่วย', 400);
+      if (!(Number(input.qty) > 0)) fail('จำนวนต้องมากกว่า 0', 400);
+      round.extraLines = [...(round.extraLines ?? []), { id: mockExtraLineSeq++, description, qty: Number(input.qty), unit }];
+      return delay({ round: mockShipmentDto(round) });
+    },
+    async removeExtraLine(id, lineId) {
+      mockShipmentWrite();
+      const round = mockFindShipment(id);
+      if (round.importStep === 'RECEIVED') fail('รอบนี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
+      if (!(round.extraLines ?? []).some((l) => l.id === Number(lineId))) fail('ไม่พบรายการสินค้า', 404);
+      round.extraLines = round.extraLines.filter((l) => l.id !== Number(lineId));
       return delay({ round: mockShipmentDto(round) });
     },
     async updateDocument(id, docId, input) {
@@ -18490,6 +18970,46 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return mockSetSlip(id, 'CONFIRMED');
     },
   },
+  // Mirrors SalesDocumentsController + SalesDocumentsService (salesdocuments/): read only, account, ceo, and the
+  // MANAGE_ALL_SALES_DOCUMENTS holder in a sales role. Money state mirrors SalesDocumentsRepository#taxInvoices.
+  salesDocuments: {
+    async taxInvoices({ from, to, q } = {}) {
+      requireMockSalesDocuments();
+      const rows = mockDeliveryRequests.filter((r) => r.invoice?.number).map((r) => {
+        const ticket = db.tickets.find((t) => t.id === r.ticketId);
+        const slip = [...mockSlips].reverse().find((s) => s.ticketId === r.ticketId && s.sourceInvoiceNumber === r.invoice.number && s.status !== 'WITHDRAWN');
+        const state = r.invoice.receiptId != null || slip?.status === 'CONFIRMED' ? 'PAID'
+          : slip?.status === 'PENDING' ? 'SLIP_WAITING' : slip?.status === 'RETURNED' ? 'SLIP_SENT'
+            : r.invoice.paymentState === 'AFTER_DELIVERY' ? 'PAY_AFTER_DELIVERY' : r.invoice.paymentState === 'BILLING' ? 'BILLING' : null;
+        return {
+          kind: 'IV', number: r.invoice.number, ticketId: r.ticketId, ticketCode: ticket?.code ?? '', customerName: ticket?.customerName ?? null,
+          roundNo: r.roundNo ?? null, date: r.invoice.date ?? null, amount: r.invoice.total ?? null, moneyState: state,
+        };
+      });
+      // AI rows (S9): an ISSUED notice or remaining invoice holding an AI number; aiAwaitingMoney is the same flag the lists use.
+      [...mockDepositNotices.map((d) => [d, d.totalPayable]), ...mockRemainingInvoices.map((d) => [d, d.grandTotal])]
+        .filter(([d]) => d.aiNumber && d.status === 'ISSUED').forEach(([d, amount]) => {
+          const ticket = db.tickets.find((t) => t.id === d.ticketId);
+          rows.push({
+            kind: 'AI', number: d.aiNumber, ticketId: d.ticketId, ticketCode: ticket?.code ?? '', customerName: d.customerName ?? ticket?.customerName ?? null,
+            roundNo: null, date: d.aiDate ?? null, amount: amount ?? null, moneyState: d.aiAwaitingMoney ? 'AI_WAITING' : 'PAID',
+          });
+        });
+      return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'date', 'number') });
+    },
+    async received({ from, to, q, express } = {}) {
+      requireMockSalesDocuments();
+      const rows = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
+        const ticket = db.tickets.find((t) => t.id === r.ticketId);
+        return {
+          receiptId: r.receiptId, ticketId: r.ticketId, ticketCode: ticket?.code ?? '', customerName: ticket?.customerName ?? null, kind: r.kind,
+          docCode: r.receiptRef ?? null, amount: r.amount, receivedDate: String(r.receivedAt).slice(0, 10),
+          expressDoneAt: r.expressDoneAt ?? null, expressDoneByName: r.expressDoneByName ?? null,
+        };
+      }).filter((r) => express === 'done' ? r.expressDoneAt : express === 'pending' ? !r.expressDoneAt : true);
+      return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'receivedDate', 'docCode') });
+    },
+  },
   finance: {
     async getDeal(id) {
       const { user, raw, readOnly } = requireMockFinanceRead(id);
@@ -18623,11 +19143,65 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         .map(({ round, ticket }) => ({
           roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
           buyerName: mockRoundBuyerName(round, ticket), projectName: ticket.projectName ?? null, ownerName: ticket.createdByName ?? null,
-          forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null,
+          forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null, plannedShipDate: round.plannedShipDate ?? null,
           laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
         }))
-        .sort((a, b) => (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999'));
+        // DeliveryRequestRepository#awaitingInvoice: the effective ship day (planned, else requested; none last), then longest waiting.
+        .sort((a, b) => (a.plannedShipDate ?? a.requestedDate ?? '9999').localeCompare(b.plannedShipDate ?? b.requestedDate ?? '9999')
+          || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
       return delay({ items });
+    },
+    // DeliveryRequestService#report (spec 0015 S3): no prices. Warehouse, CEO, account, oversight readers, issuers and sales; a plain rep
+    // reads only the deals they own or keyed; import never. Rows not DRAFT, ship date ascending with empty last, 50 a page.
+    async report(params = {}) {
+      const user = requireSession();
+      if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const wide = user.role === 'warehouse' || ['account', 'ceo', 'sales_manager'].includes(user.role) || mockIsIssuer(user) || isMockOversightReader(user);
+      if (!wide && user.role !== 'sales') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const rows = mockDeliveryRequests.filter((r) => r.status !== 'DRAFT').map((round) => {
+        const ticket = findTicketRaw(round.ticketId);
+        const plan = mockTripPlan(round.id);
+        const tripDate = plan?.state === 'PLANNED' ? plan.deliveryDate : null;
+        return {
+          deliveryRequestId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
+          invoiceNumber: round.invoice?.number ?? null, customerName: round.invoice?.customerName ?? ticket.customerName ?? null,
+          projectName: mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null,
+          sentOn: round.sentAt ? String(round.sentAt).slice(0, 10) : null,
+          shipStatus: round.shipStatus ?? null,
+          plannedShipDate: round.plannedShipDate ?? null, tripDate, shipDate: tripDate ?? round.plannedShipDate ?? null,
+          shipRemark: round.shipRemark ?? null, correctionCount: (round.events ?? []).filter((e) => e.kind === 'DOC_CORRECTION').length,
+          cancelled: round.shipStatus === 'CANCELLED', _ticket: ticket,
+        };
+      })
+        .filter((r) => wide || [r._ticket.createdById, r._ticket.keyedById].includes(user.id))
+        .filter((r) => !params.from || (r.sentOn && r.sentOn >= params.from))
+        .filter((r) => !params.to || (r.sentOn && r.sentOn <= params.to))
+        .filter((r) => !params.status || (r.shipStatus ?? 'UNSET') === params.status)
+        .filter((r) => !q || [r.invoiceNumber, r.customerName, r.projectName].some((v) => String(v ?? '').toLowerCase().includes(q)))
+        .sort((a, b) => (a.shipDate ?? '9999').localeCompare(b.shipDate ?? '9999') || a.deliveryRequestId - b.deliveryRequestId);
+      const size = Math.min(Number(params.size) || 50, 500);
+      const page = Number(params.page) || 0;
+      return delay({ items: rows.slice(page * size, page * size + size).map(({ _ticket, ...row }) => row), page, size, total: rows.length });
+    },
+    // DeliveryRequestService#detail (spec 0015 S4): the report's readers and row rule; a draft is 404; the warehouse reads no amount.
+    async detail(rid) {
+      const user = requireSession();
+      if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const wide = user.role === 'warehouse' || ['account', 'ceo', 'sales_manager'].includes(user.role) || mockIsIssuer(user) || isMockOversightReader(user);
+      if (!wide && user.role !== 'sales') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const round = mockDeliveryRequests.find((r) => r.id === Number(rid));
+      if (!round || round.status === 'DRAFT') fail('ไม่พบรอบส่งที่ขอ', 404);
+      const ticket = findTicketRaw(round.ticketId);
+      if (!wide && ![ticket.createdById, ticket.keyedById].includes(user.id)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const canWrite = user.role !== 'warehouse' && mockRoundsCanWrite(ticket, user);
+      const dto = { ...mockRoundDto(round, ticket, user), canSetShipStatus: canWrite || (user.role === 'warehouse' && mockIsTripPlanner(user)) };
+      const events = (round.events ?? []).map((e) => ({ kind: e.kind, shipStatus: e.shipStatus ?? null, reason: e.reason ?? null, actorName: e.actorName, at: e.createdAt }));
+      const proofRoom = mockAttachments.filter((a) => a.deliveryRequestId === round.id && a.attachType !== 'SYSTEM_DOC').length < 10;
+      return delay({
+        round: dto, order: mockRoundOrderRef(ticket), events, paymentState: round.invoice?.paymentState ?? null,
+        canAttachProof: round.status === 'INVOICED' && (user.role === 'warehouse' || canWrite) && proofRoom,
+      });
     },
     // DeliveryRequestService#issuedInvoices: issuer-grant holders only; the newest 100 INVOICED rounds, canVoid by the void rule.
     async issued() {
@@ -18819,13 +19393,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#lockedWarehouseRound: warehouse staff only (403), still SENT (409).
-    async forward(rid) {
+    async forward(rid, body) {
       const { round, ticket, user } = mockWarehouseRound(rid);
+      const planned = body?.plannedShipDate ?? null;
+      if (planned && planned < bangkokTodayIso()) fail('วันที่จะส่งต้องไม่เป็นวันย้อนหลัง', 400);
       // The refusal counts every holder (the actor included); only the bell leaves the actor out.
       const holders = db.users.filter((u) => u.active && mockIsIssuer(u));
       const issuers = holders.filter((u) => u.id !== user.id);
       if (holders.length === 0) fail('ยังไม่มีผู้ออกใบกำกับภาษีในระบบ กรุณาแจ้งผู้ดูแล', 409);
-      Object.assign(round, { status: 'FORWARDED', forwardedByName: user.name, forwardedAt: new Date().toISOString() });
+      Object.assign(round, { status: 'FORWARDED', forwardedByName: user.name, forwardedAt: new Date().toISOString(), plannedShipDate: planned });
       pushEvent(ticket, user, 'DELIVERY_REQUEST_FORWARDED', null, null, `ส่งต่อให้ออกใบกำกับ รอบส่งที่ ${round.roundNo}`);
       // The issuers are the people holding can_issue_tax_invoice: the mock marks them with canIssueTaxInvoice.
       issuers.forEach((u) => addNotification(
@@ -18866,12 +19442,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ attachmentId: attachment.id, read, readOk: Boolean(named), totalWeak: Boolean(named && /weak/i.test(name)), buyerMismatch: mockBuyerMismatch(name, round, ticket) });
     },
     // DeliveryRequestService#replaceInvoiceFile: the file of a confirmed invoice only; money and status stay.
-    async replaceInvoiceFile(rid, file, replaces) {
+    async replaceInvoiceFile(rid, file, replaces, reason) {
       const user = requireSession();
       if (user.role === 'import') fail(MOCK_IMPORT_CANNOT_ISSUE, 403);
       const round = mockRoundOf(rid);
       const ticket = findTicketRaw(round.ticketId);
       if (!mockMayVoidHere(user, ticket)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const why = String(reason ?? '').trim();
+      if (why.length < 5 || why.length > 1000) fail('ระบุเหตุผลที่เปลี่ยนไฟล์ใบกำกับ (5 ถึง 1,000 ตัวอักษร)', 400);
       const name = file?.name ?? 'invoice.pdf';
       if (!/\.pdf$/i.test(name)) fail('ใบกำกับภาษีต้องเป็นไฟล์ PDF', 400);
       if ((file?.size ?? 0) > MAX_UPLOAD_BYTES) fail(`ไฟล์ใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB)`, 400);
@@ -18883,6 +19461,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockAttachments.push({
         ...old, id: round.invoice.attachmentId, fileName: name, fileSize: file?.size ?? 0, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
       });
+      mockDocCorrection(round, ticket, user, why, `เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number}`);
       pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null,
         `รอบส่งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} หลังยืนยันแล้ว จาก ${old.fileName} เป็น ${name} · เลขที่และยอดคงเดิม`);
       const notice = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} แล้ว กรุณาเปิดไฟล์ใหม่`;
@@ -18932,13 +19511,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const slipAmount = moneyValue(Math.min(total, owed));
       const slipSent = Boolean(proof) && !alreadyWaiting && slipAmount > 0;
       if (slipSent && !Object.values(MOCK_ROUND_MIME_BY_EXT).includes(proof.mimeType)) {
-        fail('ไฟล์หลักฐานการรับเงินไม่รองรับ', 400);
+        fail('ไฟล์สลิปไม่รองรับ', 400);
       }
       if (slipSent) {
         mockPushSlip(ticket, user, { amount: slipAmount, transferDate: body.invoiceDate, note: `จากใบกำกับภาษี ${number}`, fileName: proof.fileName, mimeType: proof.mimeType, sourceInvoiceNumber: number });
         db.users.filter((u) => u.role === 'account' && u.active)
           .forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'PAYMENT_SLIP_SENT',
-            `${user.name} ส่งสลิป ${mockBaht(slipAmount)} บาท ขอให้ยืนยันรับเงิน`, `/finance/deals/${ticket.id}`));
+            `${user.name} แนบสลิป ${mockBaht(slipAmount)} บาท รอยืนยันรับเงิน`, `/finance/deals/${ticket.id}`));
       }
       round.expectedDeltas = null;
       round.receiptSeqAtConfirm = Math.max(0, ...(db.paymentReceipts ?? []).filter((r) => r.ticketId === ticket.id).map((r) => r.receiptId));
@@ -18951,7 +19530,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           invoicedByName: user.name, invoicedAt: new Date().toISOString(), paymentState,
         },
       });
-      pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)}${slipSent ? ' · ส่งหลักฐานให้ฝ่ายบัญชีแล้ว' : alreadyWaiting ? ' · ฝ่ายบัญชีมีสลิปรอยืนยันอยู่แล้ว' : ''}`);
+      pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)}${slipSent ? ' · ส่งสลิปให้ฝ่ายบัญชีแล้ว' : alreadyWaiting ? ' · ฝ่ายบัญชีมีสลิปรอยืนยันอยู่แล้ว' : ''}`);
       const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ออกใบกำกับ ${number} แล้ว ส่งของได้`;
       const link = `/tickets/${ticket.id}?tab=ship`;
       // Warehouse, the people who asked (owner, keyer, sender), then account and sales manager; never the issuer.
@@ -18974,7 +19553,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!mockMayVoidHere(user, ticket)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (round.status !== 'INVOICED') fail('รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
       const reason = String(body?.reason ?? '').trim();
-      if (!reason || reason.length > 300) fail('ระบุเหตุผลที่ยกเลิกใบกำกับ (ไม่เกิน 300 ตัวอักษร)', 400);
+      if (reason.length < 5 || reason.length > 1000) fail('ระบุเหตุผลที่ยกเลิกใบกำกับ (5 ถึง 1,000 ตัวอักษร)', 400);
       const blocked = mockVoidBlock(round);
       if (blocked) fail(blocked, 409);
       const { number, total, recordedAmount, receiptId } = round.invoice;
@@ -18991,6 +19570,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
         if (mockAttachments[i].deliveryRequestId === round.id && mockAttachments[i].attachType === 'PAYMENT_PROOF') mockAttachments.splice(i, 1);
       }
+      mockDocCorrection(round, ticket, user, reason, `ยกเลิกใบกำกับ ${number}`);
       pushEvent(ticket, user, 'TAX_INVOICE_VOIDED', null, null,
         `รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} ฿${mockBaht(total)} · ลบรายการรับเงิน ฿${mockBaht(recordedAmount ?? 0)} · เหตุผล: ${reason}${steppedBack ? ` · สถานะการชำระเงินย้อนกลับเป็น ${{ CUSTOMER_CONFIRMED: 'ลูกค้ายืนยันคำสั่งซื้อ', DEPOSIT_NOTICE_ISSUED: 'ออกใบแจ้งมัดจำ' }[steppedBack] ?? steppedBack}` : ''} · ขั้นของงานคงไว้ตามเดิม ไม่ย้อนกลับ`);
       const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} แล้ว รอออกใบกำกับใหม่ · ${reason}`;
@@ -19052,6 +19632,46 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
+    // DeliveryRequestService#setPlannedShipDate: warehouse staff, only a FORWARDED round, never a past day; null clears.
+    async setPlannedShipDate(rid, plannedShipDate) {
+      const user = requireSession();
+      if (user.role !== 'warehouse') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const round = mockRoundOf(rid);
+      if (round.status !== 'FORWARDED') fail('แก้วันที่จะส่งได้เฉพาะรอบที่รอออกใบกำกับ', 409);
+      if (plannedShipDate && plannedShipDate < bangkokTodayIso()) fail('วันที่จะส่งต้องไม่เป็นวันย้อนหลัง', 400);
+      round.plannedShipDate = plannedShipDate || null;
+      return delay({ round: mockRoundDto(round, findTicketRaw(round.ticketId), user) });
+    },
+    // DeliveryRequestService#setShipStatus: the job's delivery writers and the planner; cancel is the planner only.
+    async setShipStatus(rid, body = {}) {
+      const user = requireSession();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      const planner = user.role === 'warehouse' && mockIsTripPlanner(user);
+      if (!planner && !mockRoundsCanWrite(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const status = body?.shipStatus;
+      if (!MOCK_SHIP_STATUSES.includes(status)) fail('เลือกสถานะการส่งของ', 400);
+      if (status === 'CANCELLED' && !planner) fail('เฉพาะผู้จัดรอบส่งของคลังที่ยกเลิกรอบส่งได้', 403);
+      const needsReason = status === 'CANCELLED' || status === 'DOC_CORRECTED';
+      const reason = needsReason ? String(body?.reason ?? '').trim() : null;
+      if (needsReason && (reason.length < 5 || reason.length > 1000)) fail('ระบุเหตุผล (5 ถึง 1,000 ตัวอักษร)', 400);
+      const remark = String(body?.remark ?? '').trim() || null;
+      if (remark && remark.length > 500) fail('หมายเหตุถึงคนขับต้องไม่เกิน 500 ตัวอักษร', 400);
+      if (round.status === 'DRAFT') fail('รอบนี้ยังไม่ได้ส่งขอออกใบกำกับ', 409);
+      if (round.shipStatus === 'CANCELLED' && !planner) fail('รอบที่ยกเลิกแล้ว เฉพาะผู้จัดรอบส่งของคลังที่เปลี่ยนสถานะได้', 403);
+      const offTrip = () => mockTrips.forEach((t) => t.rows.forEach((r) => { if (r.roundId === round.id && r.state === 'PLANNED') r.state = 'REMOVED'; }));
+      Object.assign(round, { shipStatus: status, shipRemark: remark });
+      if (status.startsWith('PICKUP_')) { offTrip(); round.customerPickup = true; } else if (status === 'BY_ROUND') round.customerPickup = false; else if (status === 'CANCELLED') offTrip();
+      const kind = status === 'CANCELLED' ? 'CANCEL' : status === 'DOC_CORRECTED' ? 'DOC_CORRECTION' : 'STATUS_SET';
+      (round.events ??= []).push({ kind, shipStatus: status, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+      const type = { CANCEL: 'DELIVERY_CANCELLED', DOC_CORRECTION: 'DELIVERY_DOC_CORRECTED', STATUS_SET: 'DELIVERY_STATUS_CHANGED' }[kind];
+      const text = `รอบส่งที่ ${round.roundNo} · สถานะการส่งของ: ${MOCK_SHIP_LABEL[status]}${reason ? ` · เหตุผล: ${reason}` : ''}`;
+      pushEvent(ticket, user, type, null, null, text);
+      new Set([round.requestedById, ticket.createdById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
+        id, ticket.id, ticket.code, type, `${mockRoundOrderRef(ticket).displayCode} ${text}`, `/tickets/${ticket.id}?tab=ship`,
+      ));
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
     // DeliveryRequestService#setPickup: the warehouse manager only.
     async setPickup(rid, customerPickup) {
       const user = mockPlanner();
@@ -19095,7 +19715,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const draftRound = (a) => a.deliveryRequestId != null
         && mockDeliveryRequests.find((r) => r.id === a.deliveryRequestId)?.status === 'DRAFT';
       return delay({ attachments: structuredClone(mockAttachments.filter((a) => a.ticketId === Number(ticketId)
-        && !(user.role === 'import' && (a.deliveryRequestId != null || a.uploaderSide != null))
+        && !(user.role === 'import' && (a.deliveryRequestId != null || a.uploaderSide != null || a.attachType === 'AI_DOCUMENT'))
         && !(flagOnly && draftRound(a)))).map((a) => ({ ...a, deliveryRequestId: a.deliveryRequestId ?? null })) });
     },
     // `quotationId` is accepted by hrApi (sent as a multipart field when truthy) and threaded
@@ -19103,7 +19723,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     // a quotation-scoped attachment, and any caller branching on that field would silently take the
     // "unscoped" path forever.
     async upload(ticketId, file, attachType, quotationId) {
-      const { user } = requireAttachmentTicketAccess(ticketId, { write: true });
+      // AttachmentController#upload: accounting may add only the AI file, on any deal.
+      const aiFile = requireSession().role === 'account' && String(attachType).toUpperCase() === 'AI_DOCUMENT';
+      const user = aiFile ? requireSession() : requireAttachmentTicketAccess(ticketId, { write: true }).user;
       const attachment = {
         id: mockAttachSeq++, ticketId: Number(ticketId),
         quotationId: quotationId ? Number(quotationId) : null,
@@ -19127,6 +19749,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // everyone else goes through the deal's WRITE gate.
       if (mockAttachments[idx].uploadedBy !== user.id) {
         requireAttachmentTicketAccess(mockAttachments[idx].ticketId, { write: true });
+      }
+      if ([...mockDepositNotices, ...mockRemainingInvoices].some((d) => d.aiAttachmentId === Number(id))) {
+        fail('ไฟล์นี้ผูกกับเลข AI อยู่ เอาไฟล์ออกที่เลข AI ก่อน', 409);
       }
       // AttachmentController#delete: a round's files are frozen once sent, except the uploader's own extra file while SENT.
       const owner = mockDeliveryRequests.find((r) => r.id === mockAttachments[idx].deliveryRequestId);

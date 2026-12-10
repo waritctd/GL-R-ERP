@@ -32,7 +32,7 @@ export function allowedRoute(route, user) {
   if (route === 'tickets' && !hasPermission(user.role, 'canViewDealPipeline')) return fallback;
   if (route === 'ticket-detail' && !hasPermission(user.role, 'canViewWholeDeal')) return fallback;
   if (route === 'finance' && !hasPermission(user.role, 'canConfirmPayments')) return fallback;
-  if (route === 'commissions' && !hasPermission(user.role, 'canViewCommissions')) return fallback;
+  if (route === 'commissions' && !canOpenCommissions(user)) return fallback;
   // The route only needs read access (canViewPayroll, hr+ceo); mutating controls inside
   // PayrollPage.jsx gate on canManagePayroll (hr-only).
   if (route === 'payroll' && !hasPermission(user.role, 'canViewPayroll')) return fallback;
@@ -54,6 +54,10 @@ function isRoundWorkPath(path, user) {
   return works && /^\/tickets\/\d+\/?$/.test(path.split(/[?#]/)[0]);
 }
 
+function isRightsPath(path) {
+  return path === '/settings/rights' || path.startsWith('/settings/rights/');
+}
+
 function isActivityLogPath(path) {
   return path === '/activity-log' || path.startsWith('/activity-log/');
 }
@@ -61,6 +65,24 @@ function isActivityLogPath(path) {
 // The ใบกำกับภาษี page: grant holders (never import) act, account reads. Mirrors DeliveryRequestService#invoiceQueue.
 export function canViewTaxInvoices(user) {
   return user?.role === 'account' || (Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import');
+}
+
+/** Sales Support: a sales person holding the sales-operations grant (spec 0015, AC-18). A UI hint; CommissionService
+ * refuses the same people. The sales manager and CEO are never Sales Support. */
+export function isSalesSupport(user) {
+  return user?.role === 'sales' && user.canManageAllSalesDocuments === true;
+}
+
+/** The การเงิน level of เอกสารขาย (spec 0015 S8): account, the CEO, and a sales person holding MANAGE_ALL_SALES_DOCUMENTS.
+ * Mirrors SalesDocumentsService; an ordinary rep, import and the warehouse never see it. */
+export function canViewSalesFinance(user) {
+  return user?.role === 'account' || user?.role === 'ceo'
+    || (['sales', 'sales_manager'].includes(user?.role) && user.canManageAllSalesDocuments === true);
+}
+
+/** Commissions are hidden from Sales Support (owner ruling 2026-12-09); every other commission viewer keeps them. */
+export function canOpenCommissions(user) {
+  return Boolean(user) && hasPermission(user.role, 'canViewCommissions') && !isSalesSupport(user);
 }
 
 const canOpenTaxInvoices = (user) => SALES_ENABLED && canViewTaxInvoices(user);
@@ -71,6 +93,8 @@ const PATH_GUARDS = [
   // AuthResponse). This only decides whether the route renders; the server re-reads hr.employee.is_admin on
   // every call, so forging `admin` on the client gains nothing.
   { test: (p) => isActivityLogPath(p), can: (u) => Boolean(u.admin) },
+  // The rights screen: system admins only (owner ruling 9 Dec 2026, never the CEO role); GrantAdminService re-reads is_admin.
+  { test: isRightsPath, can: (u) => Boolean(u.admin) },
   // Server hint (ceo/hr/team head); PeopleInsightsService re-decides the scope on every call.
   { test: (p) => p === '/people-insights', can: (u) => Boolean(u.canViewPeopleInsights) },
   { test: (p) => p === '/hr', can: (u) => hasPermission(u.role, 'canViewEmployees') },
@@ -106,7 +130,7 @@ const PATH_GUARDS = [
   // Pathname only, so `/quotations/new?ticket=6` is held to it too.
   { test: (p) => p.split(/[?#]/)[0] === '/quotations/new', can: (u) => canCreateDealQuotationStandalone(u) },
   { test: (p) => p === '/quotations' || p.startsWith('/quotations/'), can: (u) => hasPermission(u.role, 'canViewDealQuotations') || Boolean(u.canCreateQuotation) || isOversightReader(u) },
-  { test: (p) => p === '/commissions', can: (u) => hasPermission(u.role, 'canViewCommissions') },
+  { test: (p) => p === '/commissions', can: canOpenCommissions },
   // Account's money-lifecycle worklist (งานการเงิน): mirrors ROLE_PERMISSIONS.canConfirmPayments
   // (account/ceo). The prefix arm covers /finance/deals/:id: the exact match alone would leave it
   // unclaimed, and canAccessPath fails OPEN for an unclaimed path.
@@ -163,7 +187,8 @@ const PATH_GUARDS = [
   // rep needs to reach their OWN request's `/pricing-requests/:id` (PICKED_UP/MORE_INFO_REQUIRED
   // notifications link there), but the backend's requireViewable ownership check is what
   // enforces per-request access; this guard only decides whether the role belongs on the URL shape.
-  { test: (p) => p === '/pricing-requests', can: (u) => hasPermission(u.role, 'canViewPricingRequestQueue') || isOversightReader(u) },
+  // Sales Support (owner ruling 2026-12-09) may open the queue: the backend list already admits a sales person holding the grant.
+  { test: (p) => p === '/pricing-requests', can: (u) => hasPermission(u.role, 'canViewPricingRequestQueue') || isOversightReader(u) || isSalesSupport(u) },
   { test: (p) => p.startsWith('/pricing-requests/'), can: (u) => hasPermission(u.role, 'canViewPricingRequestQueue') || u.role === 'sales' || isOversightReader(u) },
   // งานนำเข้า — Import's cross-deal fulfilment workspace. Frontend gating only — the four endpoints enforce the
   // real gate and are unchanged. Mirrors ROLE_PERMISSIONS.canActOnFulfilment, itself a mirror of
@@ -171,6 +196,10 @@ const PATH_GUARDS = [
   // ของที่ฉันสั่ง: MyIncomingService serves sales, sales_manager, ceo and read-all holders (OversightReader).
   { test: (p) => p === '/my-orders', can: (u) => hasPermission(u.role, 'canViewMyOrders') || isOversightReader(u) || Boolean(u.canCreateQuotation) || Boolean(u.canSeeShowroomOrders) },
   { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => hasPermission(u.role, 'canActOnFulfilment') || isOversightReader(u) || Boolean(u.canPlanDeliveries) },
+  // การเงินนำเข้า (spec 0016): import edits, ceo and account read. Mirrors ImportTreasuryPolicy#canRead.
+  { test: (p) => p === '/import-treasury', can: (u) => hasPermission(u.role, 'canViewImportTreasury') },
+  // One delivery round (spec 0015 S4): who reads the report tab. The backend's detail rule (same as the report's) decides the rest.
+  { test: (p) => p.startsWith('/shipping/rounds/'), can: (u) => canReadOutbound(u) },
   // Matches the launcher's nav condition exactly (AppShell.jsx: `role === 'ceo'`).
   { test: (p) => p === '/ceo-settings', can: (u) => u.role === 'ceo' },
   // Attendance calendar admin (hr.holiday / hr.work_schedule / hr.work_schedule_assignment CRUD).
@@ -206,14 +235,18 @@ const SELF_SERVICE_EXEMPT_ROLES = ['hr', 'ceo', 'sales', 'sales_manager'];
 // admit `/finance-archive`). `/import/deals` is the queue's own per-deal
 // drill-down (dealRedirectFor), not a wider surface.
 const RELEASED_PATHS_BY_ROLE = {
-  import: ['/fulfilment', '/pricing-requests', '/import/deals'],
-  account: ['/finance'],
+  import: ['/fulfilment', '/pricing-requests', '/import/deals', '/import-treasury'],
+  account: ['/finance', '/import-treasury'],
 };
+
+// Exact pages only (no sub paths): account reads เอกสารขาย for its การเงิน level (spec 0015 S8), not the editors under it.
+const RELEASED_EXACT_BY_ROLE = { account: ['/quotations'] };
 
 export function isReleasedPath(path, user) {
   const pathname = path.split(/[?#]/)[0];
-  return (RELEASED_PATHS_BY_ROLE[user?.role] ?? [])
-    .some((allowed) => pathname === allowed || pathname.startsWith(`${allowed}/`));
+  return (RELEASED_EXACT_BY_ROLE[user?.role] ?? []).includes(pathname)
+    || (RELEASED_PATHS_BY_ROLE[user?.role] ?? [])
+      .some((allowed) => pathname === allowed || pathname.startsWith(`${allowed}/`));
 }
 
 export function isSelfServiceLocked(user) {
@@ -347,6 +380,7 @@ export function isMyOrdersGrantUser(user) {
 // (A team head is not hr/ceo, so the lock would otherwise hide their one page.)
 const LOCK_EXEMPTIONS = [
   { test: isActivityLogPath, can: (u) => Boolean(u.admin) },
+  { test: isRightsPath, can: (u) => Boolean(u.admin) },
   { test: (p) => p === '/tax-invoices', can: canOpenTaxInvoices },
   { test: isQuotationPath, can: isQuotationReleaseUser },
   // The warehouse and the invoice issuer stay locked to self-service except for the one page their bell notices open.
@@ -358,6 +392,10 @@ const LOCK_EXEMPTIONS = [
   { test: (p) => p.split(/[?#]/)[0] === '/my-orders', can: isMyOrdersGrantUser },
   // The warehouse planner reads the inbound rounds on the merged การขนส่ง page (the backend lets the planner read them, never write).
   { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => Boolean(u.canPlanDeliveries) },
+  // The round page opens from the report tab, which the planner reads.
+  { test: (p) => p.startsWith('/shipping/rounds/'), can: (u) => Boolean(u.canPlanDeliveries) },
+  // The old งานคลัง address, which only redirects to it.
+  { test: (p) => p === '/warehouse', can: (u) => Boolean(u.canPlanDeliveries) },
 ];
 
 export function canAccessPath(path, user) {

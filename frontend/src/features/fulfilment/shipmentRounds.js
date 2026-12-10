@@ -10,6 +10,7 @@ export const STEP_FACT_FIELDS = {
   IN_TRANSIT: [
     { key: 'vessel', label: 'ชื่อเรือ', type: 'text' },
     { key: 'etdActualOn', label: 'เรือออกจริง', type: 'date' },
+    { key: 'etaSingaporeOn', label: 'เรือถึงสิงคโปร์ (คาดการณ์)', type: 'date' },
     { key: 'etaOn', label: 'คาดว่าถึงไทย', type: 'date' },
     { key: 'port', label: 'ท่าเรือ', type: 'text' },
   ],
@@ -50,6 +51,7 @@ export const ALL_FACT_FIELDS = [
   { key: 'goodsReadyOn', label: 'ของพร้อมที่โรงงาน', type: 'date' },
   { key: 'etdPlannedOn', label: 'เรือออกตามแผน', type: 'date' },
   { key: 'etdActualOn', label: 'เรือออกจริง', type: 'date' },
+  { key: 'etaSingaporeOn', label: 'เรือถึงสิงคโปร์ (คาดการณ์)', type: 'date' },
   { key: 'etaOn', label: 'คาดว่าถึงไทย', type: 'date' },
   { key: 'port', label: 'ท่าเรือ', type: 'text' },
   { key: 'arrivedOn', label: 'วันที่ของถึงไทย', type: 'date' },
@@ -90,8 +92,39 @@ export function roundProjectNames(round) {
   return [...new Set((round.lots ?? []).map(lotProjectName).filter(Boolean))].join(' / ');
 }
 
+/** The round's name on screen (#121): the IR numbers of its lots, else the typed name. The stored name is never changed. */
+export function roundName(round) {
+  const irs = [...new Set((round.lots ?? []).map((l) => l.docNumber).filter(Boolean))];
+  return irs.length ? irs.join(' / ') : round.facts?.label ?? '';
+}
+
+/** The typed name as a small second line, only when an IR number replaced it and the two differ. */
+export const roundTypedName = (round) => (round.facts?.label && round.facts.label !== roundName(round) ? round.facts.label : '');
+
 export function roundTitle(round) {
-  return [round.factoryName, roundProjectNames(round), round.facts?.label].filter(Boolean).join(' · ') || `รอบขนส่ง #${round.id}`;
+  return [round.factoryName, roundProjectNames(round), roundName(round)].filter(Boolean).join(' · ') || `รอบขนส่ง #${round.id}`;
+}
+
+/** "The ship reaches Singapore today / tomorrow" for a round in transit; `today` is a Bangkok ISO date. */
+export function singaporeArrivalFlag(round, today) {
+  const on = round.facts?.etaSingaporeOn;
+  if (!on || !today || round.importStep !== 'IN_TRANSIT') return null;
+  if (on === today) return 'เรือถึงสิงคโปร์วันนี้';
+  const next = new Date(`${today}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return on === next.toISOString().slice(0, 10) ? 'อีก 1 วันเรือจะถึงสิงคโปร์' : null;
+}
+
+/** Days at sea after which an in-transit round is overdue, by the factory's country (#121). Other countries: no alert. */
+export const SEA_TIME_LIMIT_DAYS = { ES: 40, IT: 40, CN: 6 };
+
+/** {days, limit} when an IN_TRANSIT round left `etdActualOn` at least its country's limit ago (`today` is a Bangkok ISO date), else null. */
+export function seaTimeAlert(round, today) {
+  const left = round.facts?.etdActualOn;
+  const limit = SEA_TIME_LIMIT_DAYS[round.factoryCountry];
+  if (round.importStep !== 'IN_TRANSIT' || !left || !limit || !today) return null;
+  const days = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${left}T00:00:00Z`)) / 86_400_000);
+  return days >= limit ? { days, limit } : null;
 }
 
 /** The date a round is placed by: the day it reached Thailand, else its ETA. */
@@ -116,7 +149,7 @@ export const lotArrivalText = (lot, roundStep) => {
   return `ถึงโกดัง ${formatQty(lot.receivedQty)} จาก ${formatQty(lot.qty)}${unit} · ขาด ${formatQty(Number(lot.qty) - Number(lot.receivedQty))}${unit}`;
 };
 
-export const lotProduct = (lot) => [[lot.brand, lot.model].filter(Boolean).join(' ') || lot.code, lot.size].filter(Boolean).join(' ');
+export const lotProduct = (lot) => [lot.model || lot.code, lot.size].filter(Boolean).join(' ');
 
 /** Who the lot is for: the deal's customer/project. */
 export const PURPOSE_LABELS = { SAMPLE: 'ตัวอย่าง', SHOWROOM: 'โชว์รูม', STOCK: 'สต็อก', PROJECT: 'โครงการ' };
@@ -156,7 +189,7 @@ export const roundSubline = (round) => (round.documents ?? []).find((d) => d.kin
   ?? round.facts?.grNumber ?? '';
 
 /** What tells two rounds of one project apart: the round label and the proforma (or GR) number. */
-export const roundReference = (round) => [...new Set([round.facts?.label, roundSubline(round)].filter(Boolean))].join(' · ');
+export const roundReference = (round) => [...new Set([roundName(round), roundTypedName(round), roundSubline(round)].filter(Boolean))].join(' · ');
 
 /** The quantity ("n รายการ" unless every line shares a unit) and "x โครงการ · y ตัวอย่าง" for the IRs on a round. */
 export function roundIrSummary(round) {

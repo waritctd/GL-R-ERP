@@ -1,0 +1,43 @@
+import React from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../../api/index.js';
+import { ShipStatusRow } from './ShipStatusSheet.jsx';
+
+globalThis.React = React;
+
+vi.mock('../../../api/index.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  api: { deliveryRequests: { setShipStatus: vi.fn().mockResolvedValue({ round: {} }) } },
+}));
+
+const round = (extra = {}) => ({ id: 5, roundNo: 2, status: 'INVOICED', shipStatus: null, shipRemark: null, canSetShipStatus: true, canCancelShip: false, invoice: { number: 'IV2699907' }, ...extra });
+const mount = (r) => render(<QueryClientProvider client={new QueryClient()}><ShipStatusRow round={r} ticketId={9} /></QueryClientProvider>);
+
+describe('ShipStatusRow', () => {
+  afterEach(cleanup);
+
+  it('shows the unset label, hides the button without the right, and keeps cancel disabled for a non-planner', () => {
+    mount(round({ canSetShipStatus: false }));
+    expect(screen.getByTestId('ship-status-chip').textContent).toBe('ยังไม่ระบุสถานะ');
+    expect(screen.queryByTestId('ship-status-edit')).toBeNull();
+    cleanup();
+    mount(round());
+    fireEvent.click(screen.getByTestId('ship-status-edit'));
+    expect(screen.getByTestId('ship-status-option-CANCELLED').querySelector('input').disabled).toBe(true);
+  });
+
+  it('asks for a reason only for แก้ไขเอกสาร and saves it with the remark', async () => {
+    mount(round());
+    fireEvent.click(screen.getByTestId('ship-status-edit'));
+    fireEvent.click(screen.getByTestId('ship-status-option-PICKUP_SHOWROOM').querySelector('input'));
+    expect(screen.queryByTestId('ship-status-reason')).toBeNull();
+    fireEvent.click(screen.getByTestId('ship-status-option-DOC_CORRECTED').querySelector('input'));
+    expect(screen.getByTestId('ship-status-save').disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('ship-status-reason'), { target: { value: 'แก้ชื่อผู้ซื้อ' } });
+    fireEvent.change(screen.getByTestId('ship-status-remark'), { target: { value: 'โทรก่อนถึง' } });
+    fireEvent.click(screen.getByTestId('ship-status-save'));
+    await waitFor(() => expect(api.deliveryRequests.setShipStatus).toHaveBeenCalledWith(5, { shipStatus: 'DOC_CORRECTED', reason: 'แก้ชื่อผู้ซื้อ', remark: 'โทรก่อนถึง' }));
+  });
+});

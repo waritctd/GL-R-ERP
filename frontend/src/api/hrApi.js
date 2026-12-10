@@ -59,6 +59,13 @@ export const api = {
     accounts: () => apiRequest(API_ROUTES.testSite.accounts),
     switchTo: (email) => apiRequest(API_ROUTES.testSite.switch, { method: 'POST', body: { email } }),
   },
+  // System admins only. Mirrors GrantAdminController.
+  adminGrants: {
+    people: (params) => apiRequest(withQuery(API_ROUTES.adminGrants.root, params)),
+    detail: (employeeId) => apiRequest(`${API_ROUTES.adminGrants.root}/${employeeId}`),
+    grant: (employeeId, payload) => apiRequest(`${API_ROUTES.adminGrants.root}/${employeeId}`, { method: 'POST', body: payload }),
+    revoke: (employeeId, capability) => apiRequest(`${API_ROUTES.adminGrants.root}/${employeeId}/${capability}`, { method: 'DELETE' }),
+  },
   // Admin-only cross-employee activity. Mirrors ActivityLogController; the gate is
   // ActivityLogService.requireAdmin, which re-reads hr.employee.is_admin per request — a client that fakes
   // `admin` on the session gains nothing.
@@ -401,11 +408,19 @@ export const api = {
     create: (payload) => apiRequest(API_ROUTES.tickets.create, { method: 'POST', body: payload }),
     get: (id) => apiRequest(API_ROUTES.tickets.detail(id)),
     listPayments: (id) => apiRequest(API_ROUTES.tickets.payments(id)),
+    // S9: the Express AI number on an ISSUED notice, { aiNumber, aiDate, attachmentId? }; an empty aiNumber clears it.
+    // -> { depositNotice | remainingInvoice, otherJobs: [{ ticketId, displayCode }] } (the same number on other jobs: a warning, not a block).
+    saveDepositNoticeAi: (id, body) => apiRequest(API_ROUTES.depositNotices.ai(id), { method: 'PUT', body }),
+    saveRemainingInvoiceAi: (id, body) => apiRequest(API_ROUTES.storedRemainingInvoices.ai(id), { method: 'PUT', body }),
+    // S9: "ทำใน Express แล้ว" tick on a received payment -> the updated receipt.
+    setReceiptExpressDone: (receiptId) => apiRequest(API_ROUTES.tickets.receiptExpressDone(receiptId), { method: 'POST' }),
+    clearReceiptExpressDone: (receiptId) => apiRequest(API_ROUTES.tickets.receiptExpressDone(receiptId), { method: 'DELETE' }),
     // The four account-only money calls below go to the finance routes, not /api/tickets; the
     // method names are unchanged. Response shape is { deal } (the finance view), not { ticket }.
     recordPayment: (id, payload) => apiRequest(API_ROUTES.finance.action(id, 'payments'), { method: 'POST', body: payload }),
     setBilling: (id, payload) => apiRequest(API_ROUTES.tickets.billing(id), { method: 'POST', body: payload }),
     listDeliveries: (id) => apiRequest(API_ROUTES.tickets.deliveries(id)),
+    path: (id) => apiRequest(API_ROUTES.tickets.path(id)),
     incoming: (id) => apiRequest(API_ROUTES.tickets.incoming(id)),
     reserveStock: (id, payload) => apiRequest(API_ROUTES.tickets.reserveStock(id), { method: 'POST', body: payload }),
     // "จัดซื้อสินค้า" dialog: where each deal line comes from (stock vs import). GET -> { legacy,
@@ -696,6 +711,68 @@ export const api = {
   myIncoming: {
     get: () => apiRequest(API_ROUTES.myIncoming.get),
   },
+  // Mirrors ImportTreasuryController (spec 0016): import writes, ceo and account read, every other role gets 403.
+  importTreasury: {
+    summary: () => apiRequest(API_ROUTES.importTreasury.summary),
+    fxRates: (days = 30) => apiRequest(`${API_ROUTES.importTreasury.fxRates}?days=${days}`),
+    saveFxRate: (body) => apiRequest(API_ROUTES.importTreasury.fxRates, { method: 'POST', body }),
+    readFxRatesNow: () => apiRequest(API_ROUTES.importTreasury.fxRatesReadNow, { method: 'POST' }),
+    factories: () => apiRequest(API_ROUTES.importTreasury.factories),
+    factoryFiles: (factoryId) => apiRequest(API_ROUTES.importTreasury.factoryFiles(factoryId)),
+    // kind: PRICE_LIST | CONDITIONS; note and validFrom (ISO date) optional.
+    uploadFactoryFile: async (factoryId, { kind, file, note, validFrom }) => {
+      const formData = new FormData();
+      formData.append('kind', kind);
+      formData.append('file', file);
+      if (note) formData.append('note', note);
+      if (validFrom) formData.append('validFrom', validFrom);
+      const res = await apiFetch(API_ROUTES.importTreasury.factoryFiles(factoryId), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'อัปโหลดไฟล์ไม่สำเร็จ');
+      }
+      return res.json();
+    },
+    removeFactoryFile: (fileId) => apiRequest(API_ROUTES.importTreasury.factoryFile(fileId), { method: 'DELETE' }),
+    setCreditDays: (factoryId, creditDays) => apiRequest(API_ROUTES.importTreasury.factoryCreditDays(factoryId), { method: 'PUT', body: { creditDays } }),
+    // status: OPEN | PAID | ALL
+    supplierInvoices: (status = 'OPEN') => apiRequest(`${API_ROUTES.importTreasury.supplierInvoices}?status=${status}`),
+    // fields: factoryId, invoiceNo, invoiceDate, amount, currency, dueDate?, note?, shipmentRoundId?, file?
+    createSupplierInvoice: async (fields) => {
+      const formData = new FormData();
+      Object.entries(fields).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') formData.append(k, v); });
+      const res = await apiFetch(API_ROUTES.importTreasury.supplierInvoices, {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'บันทึกใบแจ้งหนี้ไม่สำเร็จ');
+      }
+      return res.json();
+    },
+    updateSupplierInvoice: (id, body) => apiRequest(API_ROUTES.importTreasury.supplierInvoice(id), { method: 'PATCH', body }),
+    markSupplierInvoicePaid: (id, paidOn) => apiRequest(API_ROUTES.importTreasury.supplierInvoicePaid(id), { method: 'POST', body: { paidOn } }),
+    undoSupplierInvoicePaid: (id) => apiRequest(API_ROUTES.importTreasury.supplierInvoicePaid(id), { method: 'DELETE' }),
+    cancelSupplierInvoice: (id, reason) => apiRequest(API_ROUTES.importTreasury.supplierInvoiceCancel(id), { method: 'POST', body: { reason } }),
+    downloadSupplierInvoiceFile: async (id) => {
+      const res = await apiFetch(API_ROUTES.importTreasury.supplierInvoiceFile(id), { credentials: 'include' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'ดาวน์โหลดไฟล์ไม่สำเร็จ');
+      }
+      return res.blob();
+    },
+    downloadFactoryFile: async (fileId) => {
+      const res = await apiFetch(API_ROUTES.importTreasury.factoryFileDownload(fileId), { credentials: 'include' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'ดาวน์โหลดไฟล์ไม่สำเร็จ');
+      }
+      return res.blob();
+    },
+  },
   // Mirrors ShipmentRoundController (V239 rounds): reads import/CEO/sales_manager/read-all holders; writes and the round's
   // documents (proforma, invoice, ...) import and CEO only. `advance` payload: { targetStep, eventDate, expectedStep, note, facts,
   // documents: [{ kind, docNo }] }; `updateFacts` payload: { facts, stepDates }.
@@ -711,6 +788,8 @@ export const api = {
     moveLot: (id, lotId, payload) => apiRequest(API_ROUTES.shipmentRounds.moveLot(id, lotId), { method: 'POST', body: payload }),
     // a lot recorded as exactly 0 received goes back to รอจัดรอบ (answers { round: null } when the round is left empty)
     returnLotToWaiting: (id, lotId) => apiRequest(API_ROUTES.shipmentRounds.returnLotToWaiting(id, lotId), { method: 'POST' }),
+    addExtraLine: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.extraLines(id), { method: 'POST', body: payload }),
+    removeExtraLine: (id, lineId) => apiRequest(API_ROUTES.shipmentRounds.extraLine(id, lineId), { method: 'DELETE' }),
     updateFacts: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.facts(id), { method: 'PUT', body: payload }),
     advance: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.advance(id), { method: 'POST', body: payload }),
     undo: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.undo(id), { method: 'POST', body: payload }),
@@ -980,6 +1059,11 @@ export const api = {
     withdraw: (id) => apiRequest(API_ROUTES.paymentSlips.action(id, 'withdraw'), { method: 'POST' }),
     link: (id, receiptId) => apiRequest(API_ROUTES.paymentSlips.action(id, 'link'), { method: 'POST', body: { receiptId } }),
   },
+  // เอกสารขาย › การเงิน lists (spec 0015 S8), mirrors SalesDocumentsController. Read only: account, ceo, MANAGE_ALL holders.
+  salesDocuments: {
+    taxInvoices: (filters = {}) => apiRequest(withQuery(API_ROUTES.salesDocuments.taxInvoices, filters)),
+    received: (filters = {}) => apiRequest(withQuery(API_ROUTES.salesDocuments.received, filters)),
+  },
   creditNotes: {
     list: (ticketId) => apiRequest(API_ROUTES.creditNotes.list(ticketId)),
     create: (ticketId, body) => apiRequest(API_ROUTES.creditNotes.list(ticketId), { method: 'POST', body }),
@@ -1017,6 +1101,14 @@ export const api = {
   },
   deliveryRequests: {
     awaitingInvoice: () => apiRequest(API_ROUTES.deliveryRequests.awaitingInvoice),
+    // Shipping report, no prices (spec 0015 S3). params { from, to, status, q, page, size } -> { items: [{ deliveryRequestId, ticketId,
+    // roundNo, displayCode, invoiceNumber, customerName, projectName, sentOn, shipStatus, plannedShipDate, tripDate, shipDate,
+    // shipRemark, correctionCount, cancelled }], page, size, total }. Import is refused; a plain rep reads only their own jobs.
+    report: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.report, params)),
+    // The round page (spec 0015 S4) -> { round (RoundDto as the reader sees it, no invoice amount for the warehouse), order (OrderRef),
+    // events: [{ kind STATUS_SET|DOC_CORRECTION|CANCEL, shipStatus, reason, actorName, at }] oldest first, paymentState, canAttachProof }.
+    // Same readers as report; 404 for a draft, 403 for import and for a rep who does not own the job.
+    detail: (rid) => apiRequest(API_ROUTES.deliveryRequests.detail(rid)),
     // The issuer's confirmed invoices, newest 100 -> { items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
     // invoiceNumber, invoiceDate, attachmentId, fileName, invoiceTotal, paymentState, invoicedAt, canVoid }] }.
     issued: () => apiRequest(API_ROUTES.deliveryRequests.issued),
@@ -1048,7 +1140,10 @@ export const api = {
     // body: { systemDocs: [{ kind: QUOTATION | DEPOSIT_NOTICE | REMAINING_INVOICE | IMPORT_REQUEST, id }] }
     send: (rid, body = {}) => apiRequest(API_ROUTES.deliveryRequests.send(rid), { method: 'POST', body }),
     // Warehouse only, from SENT. sendBack body: { reasonCodes: [ADDRESS_TAX_ID | PAYMENT_PROOF | DELIVERY_DATE_PLACE], detail }.
-    forward: (rid) => apiRequest(API_ROUTES.deliveryRequests.forward(rid), { method: 'POST' }),
+    // body (optional): { plannedShipDate: 'YYYY-MM-DD' }, the date the warehouse plans to ship (today or later).
+    forward: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.forward(rid), { method: 'POST', ...(body ? { body } : {}) }),
+    // Warehouse only, while FORWARDED: change the planned ship date ('YYYY-MM-DD', today or later) or clear it (null).
+    setPlannedShipDate: (rid, plannedShipDate) => apiRequest(API_ROUTES.deliveryRequests.plannedShipDate(rid), { method: 'PATCH', body: { plannedShipDate } }),
     sendBack: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBack(rid), { method: 'POST', body }),
     // The invoice issuer (a per-person grant), from FORWARDED. attachTaxInvoice -> { attachmentId, read: { invoiceNumber,
     // invoiceDate, total }, readOk, buyerMismatch ({ pdfName, pdfTaxId, roundName, roundTaxId } or null) } (nothing recorded yet); confirmInvoice body { invoiceNumber, invoiceDate, total, paymentState? (PAID | AFTER_DELIVERY | BILLING) } -> { round }. Records no money; PAID with proof sends account a payment slip.
@@ -1062,22 +1157,27 @@ export const api = {
       return res.json();
     },
     confirmInvoice: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.confirmInvoice(rid), { method: 'POST', body }),
-    // Swaps only the PDF of a confirmed invoice (issuer grant or account); `replaces` = the file on screen -> { round, buyerMismatch }.
-    replaceInvoiceFile: async (rid, file, replaces) => {
+    // Swaps only the PDF of a confirmed invoice (issuer grant or account); `replaces` = the file on screen, `reason` required (5 to 1,000 characters) -> { round, buyerMismatch }.
+    replaceInvoiceFile: async (rid, file, replaces, reason) => {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('replaces', String(replaces));
+      formData.append('reason', reason);
       const res = await apiFetch(API_ROUTES.deliveryRequests.replaceInvoiceFile(rid), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'เปลี่ยนไฟล์ไม่สำเร็จ'); }
       return res.json();
     },
-    // Cancels a confirmed invoice before any delivery (issuer grant or account); body { reason }; the round goes back to FORWARDED.
+    // Cancels a confirmed invoice before any delivery (issuer grant or account); body { reason } (5 to 1,000 characters); the round goes back to FORWARDED.
     voidInvoice: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.voidInvoice(rid), { method: 'POST', body }),
     // The invoice issuer returns a FORWARDED round to sales; body { reason }.
     sendBackForwarded: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBackForwarded(rid), { method: 'POST', body }),
     recordDelivery: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.recordDelivery(rid), { method: 'POST', body }),
+    // Delivery status of a round (spec 0015 S2). body { shipStatus: BY_ROUND | PICKUP_WAREHOUSE | PICKUP_SHOWROOM | DOC_CORRECTED | CANCELLED | OTHER,
+    // reason? (5 to 1,000 characters; required for DOC_CORRECTED and CANCELLED), remark? (for the drivers, at most 500) } -> { round }.
+    // The job's delivery writers and the warehouse planner; CANCELLED is the planner only.
+    setShipStatus: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.shipStatus(rid), { method: 'PATCH', body }),
     setPickup: (rid, customerPickup) => apiRequest(API_ROUTES.deliveryRequests.pickup(rid), { method: 'PATCH', body: { customerPickup } }),
   },
   attachments: {

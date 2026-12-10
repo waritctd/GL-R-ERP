@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { SALES_ENABLED } from '../../app/features.js';
-import { canAccessPath, canViewTaxInvoices, hasPermission, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
+import { canAccessPath, canOpenCommissions, canViewTaxInvoices, hasPermission, isSalesSupport, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
 import { PRODUCT_NAME } from '../../app/product.js';
 import { cn } from '../../utils/cn.js';
 import { headerRoleLabel } from '../../utils/format.js';
@@ -122,9 +122,11 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
   // v2.3.0 read-all: the 7 sales/finance pages open for sales managers and grant holders; the lock filter below keeps them in step with canAccessPath.
   const reader = isOversightReader(user);
   const navItems = [
-    { id: 'home', path: '/', label: 'แดชบอร์ด', helper: 'Dashboard', icon: 'dashboard', show: true },
+    // The warehouse planner has no dashboard: `/` sends them to การขนส่ง.
+    { id: 'home', path: '/', label: 'แดชบอร์ด', helper: 'Dashboard', icon: 'dashboard', show: !(user.canPlanDeliveries && SALES_ENABLED) },
     // Admin capability, not a role: `user.admin` comes from AuthResponse and is held by exactly one person.
     { id: 'activity', path: '/activity-log', label: 'บันทึกการใช้งาน', helper: 'Portal activity log', icon: 'clipboard', group: 'settings', lockExempt: true, show: Boolean(user.admin) },
+    { id: 'rights', path: '/settings/rights', label: 'สิทธิ์การใช้งาน', helper: 'Per-person rights', icon: 'lock', group: 'settings', lockExempt: true, show: Boolean(user.admin) },
     // Division-manager (non-sales) "ทีมของฉัน" group: reuses the /employee-requests, /leave,
     // /attendance routes every role already has (dual submit+approve pages for anyone with
     // reports), framed as team-facing entry points. The 'self' entries below stay the manager's
@@ -172,7 +174,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
       label: 'เอกสารขาย',
       helper: 'Sales documents',
       icon: 'fileText',
-      group: 'sales',
+      group: user.role === 'account' ? 'finance' : 'sales',
       show: (hasPermission(user.role, 'canViewDealQuotations') || Boolean(user.canCreateQuotation) || reader) && SALES_ENABLED,
       match: ['/quotations'],
     },
@@ -186,7 +188,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     { id: 'priceImport', path: '/price-import', label: 'นำเข้าราคา', helper: 'Price import', icon: 'upload', group: 'settings', show: hasPermission(user.role, 'canManagePriceImport') && SALES_ENABLED },
     // Import's cross-deal PricingRequest queue — see permissions.js's PATH_GUARDS comment for why this is a
     // narrower audience than a single request's detail page.
-    { id: 'prQueue', path: '/pricing-requests', label: 'คิวขอราคา', helper: 'Pricing request queue', icon: 'clipboard', group: 'sales', show: (hasPermission(user.role, 'canViewPricingRequestQueue') || reader) && SALES_ENABLED },
+    { id: 'prQueue', path: '/pricing-requests', label: 'คิวขอราคา', helper: 'Pricing request queue', icon: 'clipboard', group: 'sales', show: (hasPermission(user.role, 'canViewPricingRequestQueue') || reader || isSalesSupport(user)) && SALES_ENABLED },
     // Import's stream-2 workspace, placed immediately after stream 1 so its two obligations to Sales read as two
     // adjacent items in the order a deal travels (price, then goods). `building`, not `clipboard`: the neighbour
     // already owns that glyph, and the chain ends at the warehouse.
@@ -194,6 +196,9 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     // team's list (/my-orders, v2.5.0). A person who may open both gets a switch inside the page (ShippingSwitch).
     { id: 'shipping', path: canAccessPath('/fulfilment', user) ? '/fulfilment' : '/my-orders', match: ['/fulfilment', '/my-orders'], label: 'การขนส่ง', helper: 'Shipments — rounds for import, incoming orders for sales', icon: 'building', group: 'sales',
       show: (hasPermission(user.role, 'canActOnFulfilment') || hasPermission(user.role, 'canViewMyOrders') || reader || Boolean(user.canCreateQuotation) || Boolean(user.canSeeShowroomOrders) || Boolean(user.canPlanDeliveries)) && SALES_ENABLED },
+    // การเงินนำเข้า (spec 0016): bank debt, factory payments, rates and the factory file box. Import edits, ceo and account read.
+    { id: 'importTreasury', path: '/import-treasury', label: 'การเงินนำเข้า', helper: 'Import treasury', icon: 'badgeDollar', group: user.role === 'account' ? 'finance' : 'sales',
+      show: hasPermission(user.role, 'canViewImportTreasury') && SALES_ENABLED },
     // Account has NO ค่าคอมมิชชัน nav item: the invoice+commission step (บันทึกใบกำกับ /
     // create-from-deal at close) is the LAST STAGE of the งานการเงิน money lifecycle + the
     // Overview worklist (รับมัดจำ → รับชำระส่วนที่เหลือ → ยืนยันพร้อมปิดงาน → บันทึกใบกำกับ), not a
@@ -201,11 +206,11 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     // includes account) so /commissions?ticketId=NN still deep-links into the create-from-deal
     // flow; account has no list access (canListCommissionRecords excludes it: GET
     // /api/commissions is sales/sales_manager/ceo only).
-    { id: 'commissions', path: '/commissions', label: 'ค่าคอมมิชชัน', helper: 'Commissions', icon: 'badgeDollar', group: 'sales', show: hasPermission(user.role, 'canViewCommissions') && SALES_ENABLED && user.role !== 'account' },
+    { id: 'commissions', path: '/commissions', label: 'ค่าคอมมิชชัน', helper: 'Commissions', icon: 'badgeDollar', group: 'sales', show: canOpenCommissions(user) && SALES_ENABLED && user.role !== 'account' },
     // Account's money-lifecycle worklist: deposit -> final payment -> close-ready ->
     // record-invoice/commission, one page. Deliberately NOT OR'd with the per-employee
     // canIssueBillingNote grant: see permissions.js's isBillingNoteReleaseUser for why.
-    { id: 'paymentSlips', path: '/payment-slips', label: 'สลิปรับเงิน', helper: 'Payment slips', icon: 'upload', group: 'sales', show: ['sales', 'sales_manager'].includes(user.role) && SALES_ENABLED },
+    { id: 'paymentSlips', path: '/payment-slips', label: 'แนบสลิป', helper: 'Payment slips', icon: 'upload', group: 'sales', show: user.role === 'sales' && !isSalesSupport(user) && SALES_ENABLED },
     { id: 'finance', path: '/finance', label: 'งานการเงิน', helper: 'Finance worklist', icon: 'badgeDollar', group: 'finance', show: (hasPermission(user.role, 'canConfirmPayments') || reader) && SALES_ENABLED },
     { id: 'taxInvoices', path: '/tax-invoices', label: 'ใบกำกับภาษี', helper: 'Tax invoice queue', icon: 'fileText', group: user.role === 'account' ? 'finance' : 'sales', lockExempt: true, show: showTaxInvoices, badge: invoiceWaiting },
     // The Express receipts upload: the same audience as /finance (account, ceo = ReceiptImportService.UPLOAD_ROLES).
@@ -279,6 +284,8 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
       // import's งานนำเข้า + คิวขอราคา and account's งานการเงิน survive the lock: the same
       // allowlist canAccessPath applies.
       || (reader && isReaderPath(item.path))
+      // The warehouse planner's one work page, the target of their `/` landing (canAccessPath admits it the same way).
+      || (item.id === 'shipping' && user.canPlanDeliveries)
       || ((item.path === '/my-orders' || item.match?.includes('/my-orders')) && isMyOrdersGrantUser(user))
       || isReleasedPath(item.path, user));
 
@@ -411,8 +418,8 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
             items={[...navItems, ...accountItems]}
             profile={topBarProfile(user, {
               locked: navLocked,
-              // `/` is a work page: the user's own role landing, or the warehouse planner's WarehouseHome.
-              ownLanding: !landsOnSelfService(user) || Boolean(user.canPlanDeliveries && SALES_ENABLED),
+              // `/` is a work page: the user's own role landing.
+              ownLanding: !landsOnSelfService(user),
               items: navItems,
             })}
             canCreateJob={SALES_ENABLED && hasPermission(user.role, 'canCreateTickets')}

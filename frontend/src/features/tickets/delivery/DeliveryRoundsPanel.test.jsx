@@ -91,6 +91,8 @@ describe('DeliveryRoundsPanel', () => {
     fireEvent.click(within(sheet).getByTestId('send-to-warehouse'));
 
     await waitFor(() => expect(api.deliveryRequests.send).toHaveBeenCalledWith(5, { systemDocs: [{ kind: 'QUOTATION', id: 11 }, { kind: 'DEPOSIT_NOTICE', id: 31 }, { kind: 'IMPORT_REQUEST', id: 41 }] }));
+    // RV2: a sent round is one dense row; its steps open under it.
+    fireEvent.click(await screen.findByTestId('round-toggle-1'));
     await waitFor(() => expect(screen.getByTestId('round-step-2').getAttribute('data-state')).toBe('now'));
     expect(screen.getByTestId('round-step-1').getAttribute('data-state')).toBe('done');
     expect(screen.getByText('ฝ่ายขายส่งเรื่อง')).toBeTruthy();
@@ -242,7 +244,7 @@ describe('DeliveryRoundsPanel', () => {
     const sheet = await screen.findByTestId('send-back-sheet');
     expect(within(sheet).getByText(/เรื่องจะกลับไปที่คุณขาย/)).toBeTruthy();
     expect(within(sheet).getByTestId('send-back-submit').disabled).toBe(true);
-    fireEvent.click(within(sheet).getByLabelText('หลักฐานการชำระเงิน'));
+    fireEvent.click(within(sheet).getByLabelText('สลิป'));
     fireEvent.click(within(sheet).getByTestId('send-back-submit'));
     await waitFor(() => expect(api.deliveryRequests.sendBack).toHaveBeenCalledWith(5, { reasonCodes: ['PAYMENT_PROOF'], detail: null }));
 
@@ -251,7 +253,7 @@ describe('DeliveryRoundsPanel', () => {
     fireEvent.click(screen.getByTestId('forward-button'));
     expect(api.deliveryRequests.forward).not.toHaveBeenCalled();
     fireEvent.click(within(await screen.findByTestId('forward-sheet')).getByTestId('forward-confirm'));
-    await waitFor(() => expect(api.deliveryRequests.forward).toHaveBeenCalledWith(5));
+    await waitFor(() => expect(api.deliveryRequests.forward).toHaveBeenCalledWith(5, undefined)); // the ship date is optional (feedback #120)
     expect((await screen.findByTestId('forward-error')).textContent).toContain('ถูกดำเนินการแล้ว');
     expect(screen.queryByTestId('forward-sheet')).toBeNull();
   });
@@ -270,12 +272,12 @@ describe('DeliveryRoundsPanel', () => {
     renderPanel();
 
     const alert = await screen.findByTestId('returned-reason');
-    expect(alert.textContent).toContain('หลักฐานการชำระเงิน · สลิปไม่ชัด');
+    expect(alert.textContent).toContain('สลิป · สลิปไม่ชัด');
     expect(within(alert).queryByRole('button')).toBeNull();
     expect(screen.getByTestId('request-delivery-button').textContent).toBe('แก้ไขแล้วส่งอีกครั้ง');
     fireEvent.click(screen.getByTestId('request-delivery-button'));
     const sheet = await screen.findByTestId('delivery-request-sheet');
-    expect(within(sheet).getByTestId('sheet-returned-reason').textContent).toContain('หลักฐานการชำระเงิน · สลิปไม่ชัด');
+    expect(within(sheet).getByTestId('sheet-returned-reason').textContent).toContain('สลิป · สลิปไม่ชัด');
   });
 
   it('the invoice issuer reads no deal, attaches the PDF, checks what was read, confirms; the round then reads as invoiced', async () => {
@@ -324,8 +326,8 @@ describe('DeliveryRoundsPanel', () => {
     const callout = await screen.findByTestId('invoiced-callout');
     expect(callout.textContent).toContain('ออกใบกำกับแล้ว ส่งของได้');
     expect(callout.textContent).toContain('IV2611-0042');
-    expect(callout.textContent).toContain('ส่งหลักฐานให้ฝ่ายบัญชีแล้ว');
-    expect(screen.getByTestId('round-step-3').textContent).toContain('ส่งหลักฐานให้ฝ่ายบัญชีแล้ว');
+    expect(callout.textContent).toContain('ส่งสลิปให้ฝ่ายบัญชีแล้ว');
+    expect(screen.getByTestId('round-step-3').textContent).toContain('ส่งสลิปให้ฝ่ายบัญชีแล้ว');
     expect(screen.getByTestId('round-step-3').textContent).not.toContain('บันทึกรับเงินแล้ว');
     expect(screen.queryByTestId('tax-invoice-step')).toBeNull();
   });
@@ -442,6 +444,8 @@ describe('DeliveryRoundsPanel', () => {
     api.deliveryRequests.replaceInvoiceFile.mockResolvedValue({ round: round('INVOICED'), buyerMismatch: mismatch });
     renderPanel({ dealless: true });
     fireEvent.change(await screen.findByTestId('replace-invoice-input-' + round('INVOICED').id), { target: { files: [new File(['%PDF-'], 'b.pdf', { type: 'application/pdf' })] } });
+    fireEvent.change(await screen.findByTestId('replace-reason'), { target: { value: 'ไฟล์ผิดคน' } });
+    fireEvent.click(screen.getByTestId('replace-reason-go'));
     expect((await screen.findByTestId('invoice-buyer-mismatch')).textContent).toContain('บริษัท ชื่อในไฟล์ จำกัด');
   });
 
@@ -476,7 +480,7 @@ describe('DeliveryRoundsPanel', () => {
     const list = (v1, v2) => ({ order: ORDER, rounds: [{ ...r2, viewer: v2 }, { ...r1, viewer: v1 }], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 1000 });
     api.deliveryRequests.list.mockResolvedValue(list({ ...viewer(false), canIssue: true }, viewer(false)));
     const issuer = renderPanel({ dealless: true });
-    expect((await screen.findAllByTestId('open-round')).map((n) => n.textContent)).toEqual([expect.stringContaining('รอบส่งที่ 1'), expect.stringContaining('รอบส่งที่ 2')]);
+    expect((await screen.findAllByTestId('open-round')).map((n) => n.textContent)).toEqual([expect.stringContaining('รอบที่ 1'), expect.stringContaining('รอบที่ 2')]);
     expect(screen.getAllByTestId('invoice-confirm')).toHaveLength(1);
     issuer.unmount();
     api.deliveryRequests.list.mockResolvedValue(list(viewer(false), viewer(false)));
@@ -665,9 +669,13 @@ describe('DeliveryRoundsPanel', () => {
     renderPanel({ hostRecordRoundId: 5, hostHasPrimary: true }, '/?record=5');
     expect(await screen.findByTestId('record-delivery-sheet')).toBeTruthy();
     expect(screen.queryByTestId('record-delivery-button')).toBeNull();
+    // RV2: one row per round (oldest first); the delivered round has no record button, the others open under their rows.
+    expect(screen.getByTestId('round-row-1').textContent).toContain('รอบที่ 1');
+    expect(screen.queryByTestId('round-body-4')).toBeNull(); // a delivered round stays closed
+    fireEvent.click(screen.getByTestId('round-toggle-2'));
+    fireEvent.click(screen.getByTestId('round-toggle-3'));
     expect(screen.queryByTestId('record-delivery-secondary-2')).toBeNull();
     expect(screen.getByTestId('record-delivery-secondary-3')).toBeTruthy();
-    expect(screen.getByTestId('past-round-1').textContent).toContain('ส่งของแล้ว · 8 ก.ค. 2569');
     expect(screen.getAllByTestId('open-round')).toHaveLength(2);
   });
 

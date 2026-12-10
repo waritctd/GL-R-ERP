@@ -13,7 +13,7 @@ import { EmployeeSelfService } from './EmployeeSelfService.jsx';
 import { DESK_BUTTON } from './EmployeeDeskHome.jsx';
 import { cn } from '../../utils/cn.js';
 import { formatShortDate, greetingName, requestStatus } from '../../utils/format.js';
-import { hasPermission, canAccessPath } from '../../app/permissions.js';
+import { hasPermission, canAccessPath, canOpenCommissions } from '../../app/permissions.js';
 import { SALES_ENABLED } from '../../app/features.js';
 import { TaxAllowanceActionRow } from '../taxAllowance/TaxAllowanceActionRow.jsx';
 import { ActionQueue } from './ActionQueue.jsx';
@@ -56,7 +56,7 @@ function dashboardAccess(user) {
     overtime: () => canOvertime,
     leave: () => canLeave,
     tickets: () => SALES_ENABLED && hasPermission(user?.role, 'canViewTickets'),
-    commissions: () => SALES_ENABLED && hasPermission(user?.role, 'canViewCommissions'),
+    commissions: () => SALES_ENABLED && canOpenCommissions(user),
     attendance: () => true,
   };
 }

@@ -23,7 +23,7 @@ public final class DealDocumentRows {
     public record NoticeRow(long id, String status, String docNumber, int version, LocalDate issueDate,
                             OffsetDateTime updatedAt, BigDecimal depositPercent, BigDecimal depositAmount,
                             BigDecimal vatAmount, BigDecimal totalPayable, boolean moneyReceived,
-                            Origin origin, boolean viewerMayWrite) {}
+                            Origin origin, boolean viewerMayWrite, String aiNumber, boolean aiAwaitingMoney) {}
 
     public record OlderVersion(long id, String docNumber, int version, LocalDate docDate, BigDecimal grandTotal) {}
 
@@ -31,7 +31,8 @@ public final class DealDocumentRows {
                              OffsetDateTime updatedAt, BigDecimal itemsTotal, BigDecimal depositDeduction,
                              BigDecimal netAmount, BigDecimal vatAmount, BigDecimal grandTotal,
                              Origin origin, boolean viewerMayWrite, PendingRevision pendingRevision,
-                             List<OlderVersion> olderVersions, Long customerQuotationId) {}
+                             List<OlderVersion> olderVersions, Long customerQuotationId,
+                             String aiNumber, boolean aiAwaitingMoney) {}
 
     /** A DRAFT revision waiting beside the ISSUED invoice it will replace. */
     public record PendingRevision(long id, int nextVersion) {}

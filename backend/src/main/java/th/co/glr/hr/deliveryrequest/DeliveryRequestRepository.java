@@ -14,12 +14,15 @@ import org.springframework.stereotype.Repository;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.ApprovedQuotationDto;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.FileDto;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.LineDto;
+import th.co.glr.hr.common.PageRequest;
 import th.co.glr.hr.dealquotation.WastageCalculator;
 import th.co.glr.hr.deposit.DepositNoticeRepository;
 
 @Repository
 public class DeliveryRequestRepository {
     private static final String NAME = "NULLIF(TRIM(CONCAT_WS(' ', %s.first_name_th, %s.last_name_th)), '')";
+
+    private static final String DISPLAY_CODE_SQL = "CASE WHEN t.child_kind = 'ADD_ON' THEN t.code ELSE t.code || '-1' END";
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -38,7 +41,11 @@ public class DeliveryRequestRepository {
                       String invoiceCustomerName, String invoiceCustomerTaxId, String invoiceCustomerBranch,
                       String invoiceCustomerAddress,
                       String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
-                      List<DeliveryRequestDtos.DeliveryContact> deliveryContacts) {}
+                      List<DeliveryRequestDtos.DeliveryContact> deliveryContacts,
+                      java.time.LocalDate plannedShipDate, String shipStatus, String shipRemark, int correctionCount) {}
+
+    /** One row of a round's delivery history (S2). */
+    public record EventRow(String kind, String shipStatus, String reason, long actorId, String actorName, Instant createdAt) {}
 
     /** One ticket_item's coverage facts for a new round (see {@link #coverage}). */
     public record Coverage(long itemId, String description, String unit, BigDecimal qty, BigDecimal remaining) {}
@@ -51,7 +58,10 @@ public class DeliveryRequestRepository {
                r.invoice_attachment_id, %s AS invoiced_by_name, r.invoiced_at, r.requested_date, r.customer_pickup, r.payment_state,
                r.invoice_customer_id, r.invoice_customer_source, r.invoice_customer_name, r.invoice_customer_tax_id,
                r.invoice_customer_branch, r.invoice_customer_address,
-               r.delivery_address_source, r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts
+               r.delivery_address_source, r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts, r.planned_ship_date,
+               r.ship_status, r.ship_remark,
+               (SELECT count(*) FROM sales.delivery_request_event ev WHERE ev.delivery_request_id = r.delivery_request_id
+                   AND ev.kind = 'DOC_CORRECTION') AS correction_count
           FROM sales.delivery_request r
           LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
           LEFT JOIN hr.employee rb ON rb.employee_id = r.requested_by
@@ -64,12 +74,12 @@ public class DeliveryRequestRepository {
             Map.of("t", ticketId), (rs, n) -> map(rs));
     }
 
-    /** Every FORWARDED round of a deal not closed (a paused one can still be invoiced), soonest requested date first, then longest waiting. */
+    /** Every FORWARDED round of a deal not closed (a paused one can still be invoiced), the day it is meant to ship first (the planned ship date, else the requested date; none last), then longest waiting. */
     public List<Row> awaitingInvoice() {
         return jdbc.query(ROW_SELECT + """
              WHERE r.status = 'FORWARDED'
                AND EXISTS (SELECT 1 FROM sales.ticket t WHERE t.ticket_id = r.ticket_id AND t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED', 'COMPLETED'))
-             ORDER BY r.requested_date NULLS LAST, r.forwarded_at, r.delivery_request_id
+             ORDER BY COALESCE(r.planned_ship_date, r.requested_date) NULLS LAST, r.forwarded_at, r.delivery_request_id
             """, Map.of(), (rs, n) -> map(rs));
     }
 
@@ -77,6 +87,52 @@ public class DeliveryRequestRepository {
     public List<Row> issued() {
         return jdbc.query(ROW_SELECT + " WHERE r.status = 'INVOICED' ORDER BY r.invoiced_at DESC, r.delivery_request_id DESC LIMIT 100",
             Map.of(), (rs, n) -> map(rs));
+    }
+
+    private static final String REPORT_CORRECTIONS = """
+        (SELECT count(*) FROM sales.delivery_request_event ev WHERE ev.delivery_request_id = r.delivery_request_id
+            AND ev.kind = 'DOC_CORRECTION')""";
+
+    /** The shipping report: non-DRAFT rounds, ship date ascending with empty last. {@code ownerId} non-null limits the rows
+     * to deals that person owns or keyed. {@code status} UNSET matches a round with no stated status. */
+    public DeliveryRequestDtos.ReportResponse report(java.time.LocalDate from, java.time.LocalDate to, String status, String q,
+                                                     Long ownerId, PageRequest page) {
+        String ship = "COALESCE(tr.delivery_date, r.planned_ship_date)";
+        String sentOn = "(r.sent_at AT TIME ZONE 'Asia/Bangkok')::date";
+        String from_ = """
+              FROM sales.delivery_request r
+              JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+              LEFT JOIN customers.project p ON p.project_id = t.project_id
+              LEFT JOIN LATERAL (SELECT dt.delivery_date FROM sales.delivery_trip_round x
+                                   JOIN sales.delivery_trip dt ON dt.delivery_trip_id = x.delivery_trip_id
+                                  WHERE x.delivery_request_id = r.delivery_request_id AND x.state = 'PLANNED' LIMIT 1) tr ON TRUE
+             WHERE r.status <> 'DRAFT'
+               AND (CAST(:from AS date) IS NULL OR %1$s >= CAST(:from AS date))
+               AND (CAST(:to AS date) IS NULL OR %1$s <= CAST(:to AS date))
+               AND (CAST(:status AS text) IS NULL OR COALESCE(r.ship_status, 'UNSET') = CAST(:status AS text))
+               AND (CAST(:q AS text) IS NULL OR r.invoice_number ILIKE :qlike
+                    OR COALESCE(r.invoice_customer_name, t.customer_name) ILIKE :qlike OR p.name ILIKE :qlike)
+               AND (CAST(:owner AS bigint) IS NULL OR t.created_by = :owner OR t.keyed_by = :owner)
+            """.formatted(sentOn);
+        String like = q == null || q.isBlank() ? null : "%" + q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        var params = new MapSqlParameterSource().addValue("from", from).addValue("to", to).addValue("status", status)
+            .addValue("q", like).addValue("qlike", like).addValue("owner", ownerId)
+            .addValue("lim", page.size()).addValue("off", page.offset());
+        Integer total = jdbc.queryForObject("SELECT COUNT(*) " + from_, params, Integer.class);
+        String select = """
+            SELECT r.delivery_request_id, r.ticket_id, r.round_no, %s AS display_code, r.invoice_number,
+                   COALESCE(r.invoice_customer_name, t.customer_name) AS customer_name, p.name AS project_name,
+                   %s AS sent_on, r.ship_status, r.planned_ship_date, tr.delivery_date AS trip_date,
+                   %s AS ship_date, r.ship_remark, %s AS corrections, (r.ship_status = 'CANCELLED') AS cancelled
+            """.formatted(DISPLAY_CODE_SQL, sentOn, ship, REPORT_CORRECTIONS);
+        var items = jdbc.query(select + from_ + " ORDER BY " + ship + " NULLS LAST, r.delivery_request_id LIMIT :lim OFFSET :off", params, (rs, n) ->
+            new DeliveryRequestDtos.ReportItem(rs.getLong("delivery_request_id"), rs.getLong("ticket_id"), rs.getInt("round_no"),
+                rs.getString("display_code"), rs.getString("invoice_number"), rs.getString("customer_name"),
+                rs.getString("project_name"), rs.getObject("sent_on", java.time.LocalDate.class), rs.getString("ship_status"),
+                rs.getObject("planned_ship_date", java.time.LocalDate.class), rs.getObject("trip_date", java.time.LocalDate.class),
+                rs.getObject("ship_date", java.time.LocalDate.class), rs.getString("ship_remark"), rs.getInt("corrections"),
+                rs.getBoolean("cancelled")));
+        return new DeliveryRequestDtos.ReportResponse(items, page.page(), page.size(), total == null ? 0 : total);
     }
 
     /** File names by attachment id. */
@@ -209,9 +265,44 @@ public class DeliveryRequestRepository {
             new MapSqlParameterSource().addValue("id", id).addValue("d", date));
     }
 
+    /** Changes (or clears, with null) the planned ship date of a round still waiting for its invoice; false when it no longer is.
+     * A voided invoice puts the round back to FORWARDED with its planned date kept: the round is still planned. */
+    public boolean setPlannedShipDate(long id, java.time.LocalDate date) {
+        return jdbc.update("UPDATE sales.delivery_request SET planned_ship_date = :d WHERE delivery_request_id = :id AND status = 'FORWARDED'",
+            new MapSqlParameterSource().addValue("id", id).addValue("d", date)) == 1;
+    }
+
     public void setCustomerPickup(long id, boolean pickup) {
         jdbc.update("UPDATE sales.delivery_request SET customer_pickup = :p WHERE delivery_request_id = :id",
             new MapSqlParameterSource().addValue("id", id).addValue("p", pickup));
+    }
+
+    public void setShipStatus(long id, String status, String remark) {
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = :s, ship_remark = :r WHERE delivery_request_id = :id",
+            new MapSqlParameterSource().addValue("id", id).addValue("s", status).addValue("r", remark));
+    }
+
+    /** Takes the round off its open trip (if any); it stays in the trip's history as REMOVED. */
+    public void removeFromOpenTrip(long id) {
+        jdbc.update("UPDATE sales.delivery_trip_round SET state = 'REMOVED', updated_at = clock_timestamp() WHERE delivery_request_id = :id AND state = 'PLANNED'",
+            Map.of("id", id));
+    }
+
+    /** Insert only: the history of a round is never changed. */
+    public void addEvent(long id, String kind, String shipStatus, String reason, long actorId, String actorName) {
+        jdbc.update("""
+            INSERT INTO sales.delivery_request_event (delivery_request_id, kind, ship_status, reason, actor_id, actor_name)
+            VALUES (:id, :k, :s, :r, :a, :n)
+            """, new MapSqlParameterSource().addValue("id", id).addValue("k", kind).addValue("s", shipStatus)
+            .addValue("r", reason).addValue("a", actorId).addValue("n", actorName));
+    }
+
+    public List<EventRow> events(long id) {
+        return jdbc.query("""
+            SELECT kind, ship_status, reason, actor_id, actor_name, created_at FROM sales.delivery_request_event
+             WHERE delivery_request_id = :id ORDER BY created_at, event_id
+            """, Map.of("id", id), (rs, n) -> new EventRow(rs.getString("kind"), rs.getString("ship_status"),
+            rs.getString("reason"), rs.getLong("actor_id"), rs.getString("actor_name"), rs.getTimestamp("created_at").toInstant()));
     }
 
     public boolean onOpenTrip(long id) {
@@ -229,11 +320,12 @@ public class DeliveryRequestRepository {
     }
 
     /** SENT to FORWARDED, once: false when the round was no longer SENT (someone else acted first). */
-    public boolean markForwarded(long id, long by) {
+    public boolean markForwarded(long id, long by, java.time.LocalDate plannedShipDate) {
         return jdbc.update("""
-            UPDATE sales.delivery_request SET status = 'FORWARDED', forwarded_by = :by, forwarded_at = now()
+            UPDATE sales.delivery_request SET status = 'FORWARDED', forwarded_by = :by, forwarded_at = now(),
+                   planned_ship_date = :planned
              WHERE delivery_request_id = :id AND status = 'SENT'
-            """, Map.of("id", id, "by", by)) == 1;
+            """, new MapSqlParameterSource().addValue("id", id).addValue("by", by).addValue("planned", plannedShipDate)) == 1;
     }
 
     /** SENT to RETURNED with the reason; sales edits and sends it again (markSent clears the reason). */
@@ -741,6 +833,8 @@ public class DeliveryRequestRepository {
             rs.getString("invoice_customer_name"), rs.getString("invoice_customer_tax_id"),
             rs.getString("invoice_customer_branch"), rs.getString("invoice_customer_address"),
             rs.getString("delivery_address_source"), rs.getString("delivery_address"), rs.getString("delivery_map_url"),
-            DeliveryContactsJson.read(rs.getString("delivery_contacts")));
+            DeliveryContactsJson.read(rs.getString("delivery_contacts")),
+            rs.getObject("planned_ship_date", java.time.LocalDate.class),
+            rs.getString("ship_status"), rs.getString("ship_remark"), rs.getInt("correction_count"));
     }
 }

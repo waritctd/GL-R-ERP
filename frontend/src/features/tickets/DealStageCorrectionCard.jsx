@@ -1,6 +1,6 @@
 // "ปรับสถานะให้ตรงกับความจริง": an old deal is brought up to its real stage (or real rep) by approval, spec 0009.
 // Every button follows the server's availableActions; this card decides no permission of its own.
-import { useState } from 'react';
+import { forwardRef, useImperativeHandle, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -26,7 +26,10 @@ const DIALOGS = {
   revert: { title: 'ย้อนการปรับสถานะ', submit: 'ยืนยันย้อนกลับ', field: 'เหตุผล', hint: 'งานจะกลับไปเป็นอย่างก่อนอนุมัติ', required: true },
 };
 
-export function DealStageCorrectionCard({ ticketId, salesStage, ownerId, catalog, availableActions, onUpdated, showToast }) {
+// The card shows a pending / decided request on ภาพรวม (`inline`); asking is a ⋯ menu item (U1), opened through the ref.
+export const DealStageCorrectionCard = forwardRef(function DealStageCorrectionCard({
+  ticketId, salesStage, ownerId, catalog, availableActions, onUpdated, showToast, inline = true,
+}, ref) {
   const queryClient = useQueryClient();
   const names = new Set(availableActions.map((a) => a.action));
   const [dialog, setDialog] = useState(null);
@@ -75,10 +78,12 @@ export function DealStageCorrectionCard({ ticketId, salesStage, ownerId, catalog
     setDialog(kind);
   };
 
+  useImperativeHandle(ref, () => ({ ask: () => { if (canAsk) open('ask'); } }));
+
   const pending = request?.status === 'PENDING';
   const canDecide = pending && names.has('DECIDE_STAGE_CORRECTION');
   const canRevert = Boolean(revertible) && names.has('REVERT_STAGE_CORRECTION');
-  if (isError && !data && canDecideAny) {
+  if (inline && isError && !data && canDecideAny) {
     return (
       <section data-testid="deal-stage-correction-card" className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-4 py-3">
         <p className="m-0 text-sm">โหลดคำขอปรับสถานะไม่สำเร็จ</p>
@@ -95,7 +100,11 @@ export function DealStageCorrectionCard({ ticketId, salesStage, ownerId, catalog
     || stageIndexIn(catalog, c.stage) > stageIndexIn(catalog, salesStage));
   const incomplete = (dialog === 'ask' && (!kase || (kase === 'D' && !newOwnerId))) || (copy?.required && !text.trim());
 
+  const showInline = inline && (pending || (request?.status === 'REJECTED' && canAsk) || canRevert);
+
   return (
+    <>
+      {showInline ? (
     <section data-testid="deal-stage-correction-card" aria-label="ปรับสถานะงาน" className="flex flex-col gap-2 rounded-md border border-border bg-surface px-4 py-3">
       {pending ? (
         <p className="m-0 text-sm">
@@ -112,8 +121,9 @@ export function DealStageCorrectionCard({ ticketId, salesStage, ownerId, catalog
         {canDecide ? <Button type="button" onClick={() => open('approve')}>อนุมัติปรับสถานะ</Button> : null}
         {canDecide ? <Button type="button" variant="danger" onClick={() => open('reject')}>ไม่อนุมัติ</Button> : null}
         {canRevert ? <Button type="button" variant="secondary" onClick={() => open('revert')}>ย้อนการปรับสถานะ</Button> : null}
-        {canAsk ? <Button type="button" variant="secondary" onClick={() => open('ask')}>ปรับสถานะให้ตรงกับความจริง</Button> : null}
       </div>
+    </section>
+      ) : null}
       {copy ? (
         <Modal
           title={copy.title}
@@ -163,6 +173,6 @@ export function DealStageCorrectionCard({ ticketId, salesStage, ownerId, catalog
           </div>
         </Modal>
       ) : null}
-    </section>
+    </>
   );
-}
+});

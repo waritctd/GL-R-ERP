@@ -28,7 +28,6 @@ const HrDashboard = lazy(() => import('./features/dashboard/HrDashboard.jsx').th
 const HrOverview = lazy(() => import('./features/dashboard/HrOverview.jsx').then(toDefault('HrOverview')));
 const NotificationsPage = lazy(() => import('./features/notifications/NotificationsPage.jsx').then(toDefault('NotificationsPage')));
 const PhoneMenuPage = lazy(() => import('./components/layout/PhoneMenuPage.jsx').then(toDefault('PhoneMenuPage')));
-const WarehouseHome = lazy(() => import('./features/warehouse/WarehouseHome.jsx').then(toDefault('WarehouseHome')));
 const EmployeeDashboard = lazy(() => import('./features/dashboard/EmployeeDashboard.jsx').then(toDefault('EmployeeDashboard')));
 const InvoiceQueueLink = lazy(() => import('./features/tickets/delivery/InvoiceQueue.jsx').then(toDefault('InvoiceQueueLink')));
 const TaxInvoicesPage = lazy(() => import('./features/tickets/delivery/TaxInvoicesPage.jsx').then(toDefault('TaxInvoicesPage')));
@@ -42,6 +41,7 @@ const DivisionManagerOverview = lazy(() => import('./features/dashboard/Division
 // Role-scoped views: Sales Manager's team-cockpit Overview (landing).
 const ManagerOverview = lazy(() => import('./features/dashboard/ManagerOverview.jsx').then(toDefault('ManagerOverview')));
 const WhatsNewPage = lazy(() => import('./features/whatsNew/WhatsNewPage.jsx').then(toDefault('WhatsNewPage')));
+const RightsPage = lazy(() => import('./features/rights/RightsPage.jsx').then(toDefault('RightsPage')));
 const ActivityLogPage = lazy(() => import('./features/activityLog/ActivityLogPage.jsx').then(toDefault('ActivityLogPage')));
 const EmployeeListPage = lazy(() => import('./features/employees/EmployeeListPage.jsx').then(toDefault('EmployeeListPage')));
 const EmployeeDetailPage = lazy(() => import('./features/employees/EmployeeDetailPage.jsx').then(toDefault('EmployeeDetailPage')));
@@ -78,6 +78,8 @@ const CatalogSearchPage = lazy(() => import('./features/catalog/CatalogSearchPag
 const PricingRequestQueuePage = lazy(() => import('./features/pricingRequests/PricingRequestQueuePage.jsx').then(toDefault('PricingRequestQueuePage')));
 const ImportDealPage = lazy(() => import('./features/importDeal/ImportDealPage.jsx').then(toDefault('ImportDealPage')));
 const ShipmentRoundPage = lazy(() => import('./features/fulfilment/ShipmentRoundPage.jsx').then(toDefault('ShipmentRoundPage')));
+const ShippingRoundPage = lazy(() => import('./features/fulfilment/ShippingRoundPage.jsx').then(toDefault('ShippingRoundPage')));
+const ImportTreasuryPage = lazy(() => import('./features/importTreasury/ImportTreasuryPage.jsx').then(toDefault('ImportTreasuryPage')));
 const ShippingPage = lazy(() => import('./features/fulfilment/ShippingPage.jsx').then(toDefault('ShippingPage')));
 const PricingRequestDetailPage = lazy(() => import('./features/pricingRequests/PricingRequestDetailPage.jsx').then(toDefault('PricingRequestDetailPage')));
 // Quotation v2 — direct deal quotation. Sibling feature to the PricingRequest chain above, not a
@@ -318,7 +320,8 @@ export function App() {
                 <div className="mb-[18px] mobile:mb-4"><InvoiceQueueLink /></div>
               ) : null}
               {user.canPlanDeliveries && SALES_ENABLED ? (
-                <WarehouseHome userId={user.id} />
+                // The warehouse's one page is การขนส่ง, opened on ขาออก.
+                <Navigate to="/fulfilment" replace />
               ) : selfServiceLocked ? (
                 user.employeeId ? (
                   <EmployeeSelfService
@@ -427,6 +430,8 @@ export function App() {
             {/* Admin-only. permissions.js guards it on user.admin and exempts it narrowly from the self-service lockdown;
              * the server re-checks hr.employee.is_admin per call. */}
             <Route path="/activity-log" element={<ActivityLogPage />} />
+            <Route path="/settings/rights" element={<RightsPage />} />
+            <Route path="/settings/rights/:employeeId" element={<RightsPage />} />
             <Route path="/tax-invoices" element={<TaxInvoicesPage user={user} />} />
             {/* มีอะไรใหม่: every employee (SELF_SERVICE_PATHS). The bell row and the release email link to /whats-new/:id. */}
             <Route path="/whats-new" element={<WhatsNewPage user={user} showToast={showToast} />} />
@@ -563,6 +568,10 @@ export function App() {
                   path="/fulfilment"
                   element={<ShippingPage user={user} showToast={showToast} />}
                 />
+                {/* การเงินนำเข้า (spec 0016): import edits, ceo and account read. Guarded by canViewImportTreasury in PATH_GUARDS. */}
+                <Route path="/import-treasury" element={<ImportTreasuryPage user={user} showToast={showToast} />} />
+                {/* The old งานคลัง address: the warehouse works from การขนส่ง now. */}
+                <Route path="/warehouse" element={<Navigate to="/fulfilment" replace />} />
                 {/* การขนส่ง for the sales team: ขาเข้า = their incoming goods (MyOrdersPage), ขาออก = the warehouse queue, read only. Guarded by canViewMyOrders. */}
                 <Route path="/my-orders" element={<ShippingPage user={user} showToast={showToast} sales />} />
                 {/* One shipment round (N02/ND2): steps with real dates, shipment facts, the IRs on it. */}
@@ -570,6 +579,8 @@ export function App() {
                   path="/fulfilment/rounds/:id"
                   element={<ShipmentRoundPage user={user} showToast={showToast} />}
                 />
+                {/* One delivery round to the customer (spec 0015 S4, RV6): request, history, files. Import's inbound round above is untouched. */}
+                <Route path="/shipping/rounds/:rid" element={<ShippingRoundPage user={user} showToast={showToast} />} />
                 {/* Import's OWN per-deal page (GET /api/import/deals/{id}). Import is refused the whole-deal /tickets/:id, so
                  * this is where its deal links land. Guarded by canViewImportDeal (import/ceo) in PATH_GUARDS. */}
                 <Route

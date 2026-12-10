@@ -224,6 +224,19 @@ class PricingRequestFlowIntegrationTest extends AbstractPostgresIntegrationTest 
             .extracting(PricingRequestSummaryDto::id)
             .contains(id);
 
+        // Sales Support (owner ruling 2026-12-09): a sales person holding the grant reads the whole queue, drafts included.
+        jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
+            java.util.Map.of("id", secondSalesRepId));
+        try {
+            assertThat(pricingRequestService.list(null, null, false, secondSalesActor))
+                .extracting(PricingRequestSummaryDto::id)
+                .contains(id);
+            assertThat(pricingRequestService.get(id, secondSalesActor).summary().id()).isEqualTo(id);
+        } finally {
+            jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = FALSE WHERE employee_id = :id",
+                java.util.Map.of("id", secondSalesRepId));
+        }
+
         assertThat(pricingRequestService.get(id, ceoActor).summary().id()).isEqualTo(id);
         assertThat(pricingRequestService.listForTicket(ticketId, ceoActor))
             .extracting(PricingRequestSummaryDto::id)

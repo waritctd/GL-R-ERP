@@ -1,6 +1,8 @@
 // Where a visible menu item sits on the desktop top bar (design board NV5). Visibility is AppShell's `show`
 // and lockdown rules; nothing here adds or removes access. Anything a profile does not place goes under
 // เพิ่มเติม in its own launcher section, so no item can become unreachable.
+import { isSalesSupport } from '../../app/permissions.js';
+
 const OWN = ['leave', 'attendance', 'extra', 'profile', 'taxAllowance'];
 const OWN_PROFILE_ONLY = ['profile', 'taxAllowance'];
 
@@ -11,7 +13,24 @@ const PROFILES = {
     more: [['งานขาย', ['prQueue', 'shipping', 'commissions']]],
     mine: OWN,
   },
+  // Sales Support (RV7): six items. คิวขอราคา and นัดเข้าพบ sit under เพิ่มเติม; slips live inside เอกสารขาย; no ค่าคอมมิชชัน.
+  support: {
+    labels: { home: 'งานวันนี้' },
+    bar: ['home', 'deals', 'quotations', 'shipping', 'taxInvoices'],
+    more: [['งานขาย', ['catalog', 'prQueue', 'visits']]],
+    mine: OWN,
+  },
   manager: {
+    labels: { home: 'งานวันนี้' },
+    bar: ['home', 'deals', 'quotations', 'shipping', 'taxInvoices'],
+    more: [
+      ['งานขาย', ['catalog', 'prQueue', 'visits', 'commissions']],
+      ['ราคา', ['ceoSettings', 'priceImport']],
+      ['บุคคล', ['payroll', 'insights', 'activity']],
+    ],
+    mine: OWN,
+  },
+  ceo: {
     labels: { home: 'หน้าแรก' },
     bar: ['home', 'deals', 'quotations', 'commissions', 'prQueue'],
     more: [
@@ -44,8 +63,7 @@ const PROFILES = {
     mine: OWN,
   },
   warehouse: {
-    labels: { home: 'งานคลัง' },
-    bar: ['home', 'shipping', 'leave', 'attendance', 'extra'],
+    bar: ['shipping', 'leave', 'attendance', 'extra'],
     more: [],
     mine: OWN_PROFILE_ONLY,
   },
@@ -61,8 +79,10 @@ const PROFILES = {
 const PERSONAL = ['leave', 'attendance', 'extra'];
 
 function roleProfile(user) {
+  if (isSalesSupport(user)) return 'support';
   if (user.role === 'sales') return 'rep';
-  if (user.role === 'sales_manager' || user.role === 'ceo') return 'manager';
+  if (user.role === 'sales_manager') return 'manager';
+  if (user.role === 'ceo') return 'ceo';
   return ['import', 'account', 'hr', 'warehouse'].includes(user.role) ? user.role : 'staff';
 }
 

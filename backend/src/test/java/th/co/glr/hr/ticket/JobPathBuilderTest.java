@@ -1,0 +1,65 @@
+package th.co.glr.hr.ticket;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import th.co.glr.hr.ticket.JobPathDto.Step;
+
+class JobPathBuilderTest {
+    private static final Instant T = Instant.parse("2026-12-01T03:00:00Z");
+
+    /** Facts of a job at the stage, with the evidence given; everything else empty. */
+    private static JobPathFacts facts(String stage, String lifecycle, String deposit, boolean pricing, boolean ir,
+                                      Instant quote, Instant order, Instant depositReceived, Instant remaining) {
+        return new JobPathFacts(stage, lifecycle, deposit, T, "เซลล์",
+            pricing, null, null, quote, "เซลล์", order, null, null, null, null, null, null, null, depositReceived, "บัญชี",
+            ir, null, null, remaining, "เซลล์",
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+            false, false);
+    }
+
+    private static Step at(List<Step> steps, int no) {
+        return steps.get(no - 1);
+    }
+
+    @Test
+    void jobWaitingForRemainingInvoiceIsAtStepTen() {
+        List<Step> s = JobPathBuilder.build(7, facts("PROCUREMENT", "ACTIVE", "REQUIRED", true, true, T, T, T, null));
+        assertThat(s).hasSize(18);
+        // the stage proves steps 1-8 done; step 9 (goods in) is still open, so it is the current one
+        assertThat(at(s, 8).state()).isEqualTo("DONE");
+        assertThat(at(s, 9).state()).isEqualTo("CURRENT");
+        assertThat(at(s, 9).blockedBy()).isEqualTo("รอสินค้าเข้าคลัง");
+        assertThat(at(s, 10).state()).isEqualTo("WAITING");
+        assertThat(at(s, 10).link()).isEqualTo("/tickets/7?tab=money");
+    }
+
+    @Test
+    void anAiNumberAwaitingMoneyIsSaidOnItsStepEvenWhenDone() {
+        List<Step> s = JobPathBuilder.build(7, new JobPathFacts("ORDER_RECEIVED", "ACTIVE", "REQUIRED", T, "เซลล์",
+            true, T, "เซลล์", T, "เซลล์", T, "เซลล์", T, "เซลล์", null, null, T, "บัญชี", null, null,
+            false, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+            null, null, true, false));
+        assertThat(at(s, 7).state()).isEqualTo("DONE");
+        assertThat(at(s, 7).blockedBy()).isEqualTo("ออก AI แล้ว รอรับเงิน");
+        // a dead job expects no money
+        assertThat(at(JobPathBuilder.build(7, new JobPathFacts("ORDER_RECEIVED", "CANCELLED", "REQUIRED", T, "เซลล์",
+            true, T, "เซลล์", T, "เซลล์", T, "เซลล์", T, "เซลล์", null, null, T, "บัญชี", null, null,
+            false, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+            null, null, true, false)), 7).blockedBy()).isNull();
+    }
+
+    @Test
+    void noDepositNoFactoryPriceNoImportAreSkippedAndLostJobHasNoCurrentStep() {
+        List<Step> s = JobPathBuilder.build(8, facts("DELIVERY_SCHEDULING", "ACTIVE", "NOT_REQUIRED", false, false, T, T, null, null));
+        assertThat(at(s, 2).state()).isEqualTo("SKIPPED");
+        assertThat(at(s, 5).state()).isEqualTo("SKIPPED");
+        assertThat(at(s, 8).state()).isEqualTo("SKIPPED");
+        assertThat(at(s, 9).state()).isEqualTo("SKIPPED");
+        assertThat(at(s, 10).state()).isEqualTo("CURRENT");
+        List<Step> lost = JobPathBuilder.build(8, facts("NEGOTIATION", "CLOSED_LOST", "REQUIRED", false, false, T, null, null, null));
+        assertThat(lost).noneMatch(x -> "CURRENT".equals(x.state()));
+    }
+}

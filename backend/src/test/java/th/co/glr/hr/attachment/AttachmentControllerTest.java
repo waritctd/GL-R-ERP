@@ -144,6 +144,30 @@ class AttachmentControllerTest {
             .andExpect(status().isConflict());
     }
 
+    /** The Express AI file carries prices (import never gets it), is added by account on any deal, and cannot be
+     * deleted while a notice names it. */
+    @Test
+    void aiFileIsHiddenFromImportAddedByAccountAnywhereAndKeptWhileNamed() throws Exception {
+        AttachmentDto ai = new AttachmentDto(ATTACHMENT_ID, TICKET_ID, null, "ai.pdf", "AI_DOCUMENT",
+            "application/pdf", 123L, UPLOADER_ID, Instant.parse("2026-07-01T00:00:00Z"), null);
+        when(ticketRepository.findById(TICKET_ID)).thenReturn(Optional.of(ticket()));
+        when(attachmentRepository.findById(ATTACHMENT_ID)).thenReturn(Optional.of(ai));
+        mvc.perform(get("/api/attachments/{id}/file", ATTACHMENT_ID).session(session(STRANGER_ID, "import")))
+            .andExpect(status().isNotFound());
+
+        when(fileStorageService.store(any(), anyLong(), any(), any()))
+            .thenReturn(new FileStorageService.StoredFile("ai.pdf", missingFilePath(), "application/pdf", 3L));
+        when(attachmentRepository.save(anyLong(), any(), any(), any(), any(), anyLong(), any(), anyLong())).thenReturn(ai);
+        mvc.perform(multipart("/api/tickets/{ticketId}/attachments", TICKET_ID).file(pdfFile())
+                .param("attachType", "AI_DOCUMENT").session(session(STRANGER_ID, "account")))
+            .andExpect(status().isOk());
+
+        when(attachmentRepository.backsNoticeAi(ATTACHMENT_ID)).thenReturn(true);
+        mvc.perform(delete("/api/attachments/{id}", ATTACHMENT_ID).session(session(UPLOADER_ID, "sales")))
+            .andExpect(status().isConflict());
+        verify(attachmentRepository, never()).delete(ATTACHMENT_ID);
+    }
+
     // ── fixtures ─────────────────────────────────────────────────────────────
 
     private AttachmentDto attachment() {

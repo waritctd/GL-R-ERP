@@ -31,6 +31,7 @@ import {
   formatThaiDate,
   formatMoney,
   quotationRecipientLabel,
+  quotationStatusLabel,
 } from '../../utils/format.js';
 import { downloadBlob } from '../../utils/download.js';
 import { activePricingRequestsSummary } from '../pricingRequests/pricingRequestMeta.js';
@@ -51,29 +52,30 @@ import { DealHistoryPanel } from './DealHistoryPanel.jsx';
 import { DealLegacyQuotations } from './DealLegacyQuotations.jsx';
 import { DealPaymentSection } from './DealPaymentSection.jsx';
 import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
-import { TicketSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { SlipWhoTable } from '../paymentSlips/PaymentSlips.jsx';
 import { ExpectedPaymentsPanel } from '../salesBoard/ExpectedPaymentsPanel.jsx';
 import { ADD_EXPECTED_PARAM } from '../salesBoard/cashFormat.js';
 import { DealQuotationPanel } from './DealQuotationPanel.jsx';
 import {
   canReviseDealQuotation, orderConfirmationOf, canViewDealQuotation, newestQuotationByRequest,
-  DEAD_PRICING_REQUEST_STATUSES, stageForQuotationRecipient,
+  DEAD_PRICING_REQUEST_STATUSES, stageForQuotationRecipient, dealQuotationStatusLabel,
 } from '../quotations/quotationMeta.js';
 import {
-  canMoveDealToS2, DealStagePanel, NextStageLine, nextStageLine,
+  AwaitingInvoiceNotice, canMoveDealToS2, DealStagePanel, NextStageLine, nextStageLine,
 } from './DealStagePanel.jsx';
 import { DealHeader } from './DealHeader.jsx';
 import { DealInfoCard } from './DealInfoCard.jsx';
 import { DealItemsPanel, useDealItemsEdit } from './DealItemsPanel.jsx';
 import { DealLatestQuotationItems } from './DealLatestQuotationItems.jsx';
-import { DealQuickActions } from './DealQuickActions.jsx';
-import { DealQuietLinks } from './DealQuietLinks.jsx';
+import { DealQuickActions, DealSampleDialog } from './DealQuickActions.jsx';
+import { DealContactsCard, DealDocumentsCard, RecentActivityCard } from './DealOverviewCards.jsx';
 import {
   DealFilesTab, DealMoneyTab, DealOverviewTab, DealQuoteTab, DealShipTab,
 } from './DealTabBodies.jsx';
 import { repStepIndex } from './dealSteps.js';
 import { latestPricedQuotation } from './dealTimeline.js';
 import { nextStepFor } from './nextStep.js';
+import { NextStepCard, actorForGate, stepFromPath } from './NextStepCard.jsx';
 import { DealPartiesPanel } from './DealPartiesPanel.jsx';
 import { AddOnOrderSheet } from './AddOnOrderSheet.jsx';
 import { BidOutcomeModal } from './BidOutcomeModal.jsx';
@@ -98,7 +100,6 @@ import {
 import { isRemainingInvoiceReady, pickRemainingInvoice } from './remainingInvoiceReadiness.js';
 import { actsAsOwner, holdsAllSalesDocumentsGrant, isSalesOwner } from './dealOwnership.js';
 import { invalidateDealDocuments, useDocumentChain } from '../documentChain/documentChain.js';
-import { manualMoveLabel } from './stageMeta.js';
 import { quoteNextPartyBanner, resolveWorkState, secondaryWorkActions } from './workState.js';
 
 // Ticket-detail IA rebuild Phase 1 (see
@@ -312,6 +313,11 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // danger zone trigger its modals from here, but DealStagePanel stays the sole owner of whether
   // each is available and of the modal/mutation itself.
   const dealStagePanelRef = useRef(null);
+  // The two request cards keep their dialogs mounted on every tab; ⋯ opens them (U1).
+  const stageCorrectionRef = useRef(null);
+  const dealInfoRef = useRef(null);
+  const dealPartiesRef = useRef(null);
+  const depositWaiverRef = useRef(null);
   // Imperative handle onto PricingRequestPanel: the sticky header's CREATE_PCR primary CTA opens
   // its create modal directly instead of duplicating a second "สร้างคำขอราคา" button (same
   // convention as dealStagePanelRef above).
@@ -470,6 +476,16 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // dealTracking section id and TicketService.requireDealOwnership; import/account have no business
   // in it).
   const canViewDealTracking = ['sales', 'sales_manager', 'ceo'].includes(user?.role) || reader;
+  // The eighteen-step job path (S7), already filtered for this reader by the service. A failed read just leaves the
+  // stage-based card as it was.
+  const pathQuery = useQuery({
+    queryKey: queryKeys.ticketPath(ticketId),
+    queryFn: () => api.tickets.path(ticketId),
+    enabled: !!ticketId && !!ticket && canViewDealTracking,
+    placeholderData: (previous) => previous,
+    retry: false,
+  });
+  const jobPath = pathQuery.data ?? null;
   const activitiesQuery = useQuery({
     queryKey: queryKeys.ticketActivities(ticketId),
     queryFn: () => api.tickets.listActivities(ticketId).then((r) => r.items ?? []),
@@ -500,6 +516,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const [shipDetailsOpen, setShipDetailsOpen] = useState(false);
   // Phone folds (M05): ประวัติ opens before the main button scrolls to it.
   const [timelineOpen, setTimelineOpen] = useState(false);
+  const [sampleOpen, setSampleOpen] = useState(false);
   // The project's orders (root + add-ons): the overview box, the order chips on เงิน / ส่งของ / ไฟล์ and the quotation
   // tab's per-order lists. Same audience as the whole-deal read (sales, sales_manager, ceo).
   const ordersQuery = useProjectOrders(ticketId, canViewDealTracking && !!ticket);
@@ -609,6 +626,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
     }
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketActions(ticketId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketPayments(ticketId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketDeliveries(ticketId) });
     queryClient.invalidateQueries({ queryKey: ['tickets', 'list'] });
@@ -699,6 +717,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       queryClient.invalidateQueries({ queryKey: ['dealQuotations'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketActions(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.pricingRequestsByTicket(ticketId) });
     },
     // A refusal (409) is the way to the request page (review V12), so it reads as information.
@@ -722,6 +741,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       // An INVOICE upload unlocks ฝ่ายบัญชี's close confirmation, so the action list has to be re-read — otherwise
       // the button only appears after the user navigates away and back.
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketActions(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
       // Use queryKeys.ticketDetail (there is no bare `queryKeys.ticket`): a throw here, after the
       // two invalidations, would abort before `showToast`. react-query does not route an onSuccess
       // throw to onError and handleUploadAttachment's `catch {}` swallows the rejection, so a
@@ -740,6 +760,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) });
       // Deleting the invoice re-locks the close confirmation — same reason as upload.
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketActions(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
       // Same `queryKeys.ticket` TypeError as the upload handler above — see its comment. Deleting a file silently
       // reported nothing either.
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
@@ -1657,6 +1678,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // What the old paused / lost banners said (fix round 1, M2): the stage the deal was left at, and for a lost deal
   // why and when it was lost. Shown under the ขั้นต่อไป card's title.
   const leftAtStage = findStage(stageCatalog, summary.salesStage);
+  const stageProgress = stageCatalog?.stages?.length ? routePositionForChannel(stageCatalog, summary.salesStage, summary.entryChannel) : null;
   const leftAt = leftAtStage
     ? `ขั้นเดิม ${leftAtStage.no}. ${dealStageLabel(summary.salesStage, summary.entryChannel).label}`
     : null;
@@ -1721,24 +1743,36 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     // TicketService.java:1143). The re-check inside each opener (DealStagePanel's
     // openAdvance/openEditStage/openHold/openDormant) is the actual guard; this is the visible
     // half. While ยืนยันคำสั่งซื้อ is the primary, a second เลื่อนไป would compete with it.
-    canAdvance && !confirmOrderCta && {
+    // U1: the board's first group. Both dialogs live on ภาพรวม, so the menu switches there first (runOnTab).
+    canViewDealTracking && (isOwner || role === 'sales_manager' || role === 'ceo') && {
+      key: 'editInfo', label: 'แก้ไขข้อมูลงาน', icon: 'pencil', onSelect: () => runOnTab('overview', () => dealInfoRef.current?.edit()), testId: 'deal-edit-info',
+    },
+    canViewDealTracking && canEditParties && isActiveLifecycle && {
+      key: 'addParty', label: 'เพิ่มผู้รับเหมา', icon: 'plus', onSelect: () => runOnTab('overview', () => dealPartiesRef.current?.add()), testId: 'deal-add-party',
+    },
+    // ส่งตัวอย่าง moved here from the header's buttons (same gate as โทรแล้ว, same dialog).
+    canAddActivity && isActiveLifecycle && {
+      key: 'sendSample', label: 'ส่งตัวอย่าง', icon: 'package', onSelect: () => setSampleOpen(true), testId: 'deal-send-sample',
+    },
+    // ขั้น 12 moves on by itself when the IR is issued, so moving on by hand there is the board's ข้ามไปขั้นอื่นด้วยตนเอง
+    // (it used to be a box above the card). Same gate as that box: the panel's own advance / guided advance.
+    (canAdvance || (summary.salesStage === 'PROCUREMENT' && advanceAwaitsReadiness)) && !confirmOrderCta && {
       key: 'advanceStage',
       label: summary.salesStage === 'PROCUREMENT' && next
-        ? manualMoveLabel(summary.salesStage, next, '')
+        ? 'ข้ามไปขั้นอื่นด้วยตนเอง'
         : `เลื่อนไป: ${next ? dealStageLabel(next.code, summary.entryChannel).label : ''}`,
       icon: 'chevronRight',
-      disabled: !readyToAdvance || actionLoading,
-      disabledReason: !readyToAdvance ? STAGE_ADVANCE_GATE_HINT : undefined,
-      onSelect: handleOpenAdvance,
+      disabled: summary.salesStage === 'PROCUREMENT' ? actionLoading : (!readyToAdvance || actionLoading),
+      disabledReason: summary.salesStage !== 'PROCUREMENT' && !readyToAdvance ? STAGE_ADVANCE_GATE_HINT : undefined,
+      onSelect: summary.salesStage === 'PROCUREMENT' ? () => dealStagePanelRef.current?.skipByHand() : handleOpenAdvance,
       testId: 'deal-stage-advance',
     },
     bidOutcomeInMenu && { key: 'recordBidOutcome', label: 'บันทึกผลประมูล', icon: 'check', disabled: actionLoading, onSelect: () => setBidOutcomeOpen(true) },
     canEditStage && {
       key: 'editStage', label: 'แก้ไขสถานะ…', icon: 'pencil', disabled: actionLoading, onSelect: handleOpenEditStage,
     },
-    // พักงาน (was "พักดีลไว้" here) is a quiet link at the foot of ภาพรวม now. พัก dormant stays here, and on a
-    // paused deal it also takes over the old paused banner's button (canDormantPausedDeal).
-    (canDormantDeal || canDormantPausedDeal) && { key: 'dormant', label: 'พักยาว', icon: 'clock', disabled: actionLoading, onSelect: handleOpenDormant },
+    // พัก dormant: on a paused deal it also takes over the old paused banner's button (canDormantPausedDeal).
+    (canDormantDeal || canDormantPausedDeal) && { key: 'dormant', label: 'ตั้งเป็นงานเงียบ', icon: 'clock', disabled: actionLoading, onSelect: handleOpenDormant },
     // A sent designer/owner quotation's outcome is recorded on its request page, whatever the
     // primary is ("always in ⋯").
     outcomeSecondary && {
@@ -1765,10 +1799,15 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       }),
     },
     can.revise && { key: 'revise', label: 'ขอแก้ไข', icon: 'pencil', onSelect: handleOpenRevise },
-    // M51: on a phone the quiet links join the sheet, behind the SAME gates and opening the same dialogs.
-    isPhone && canHoldDeal && { key: 'hold', label: 'พักงาน', icon: 'bookmark', disabled: actionLoading, onSelect: handleOpenHold },
-    isPhone && canLostDeal && { key: 'lose', label: 'ปิดงาน (เสียงาน)', icon: 'circleX', tone: 'danger', disabled: actionLoading, onSelect: handleOpenMarkLost },
-    isPhone && can.cancel && { key: 'cancel', label: 'ยกเลิกงาน', icon: 'trash', tone: 'danger', disabled: actionLoading, onSelect: () => setConfirm({ kind: 'cancelTicket' }) },
+    // U1: the rare moves live here on every screen (they were quiet links and two boxes on ภาพรวม), behind the
+    // SAME gates, opening the same dialogs. The cards read the server's availableActions themselves.
+    hasAction('REQUEST_STAGE_CORRECTION') && { key: 'stageCorrection', label: 'ปรับสถานะให้ตรงกับความจริง', icon: 'check', disabled: actionLoading, onSelect: () => stageCorrectionRef.current?.ask(), testId: 'deal-stage-correction-ask' },
+    hasAction('REQUEST_DEPOSIT_WAIVER') && { key: 'depositWaiver', label: 'ขอไม่เก็บมัดจำ', icon: 'check', disabled: actionLoading, onSelect: () => depositWaiverRef.current?.ask(), testId: 'deal-waiver-ask' },
+    hasAction('GOODS_WITHOUT_ORDER') && { key: 'goodsWithoutOrder', label: 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ', icon: 'check', disabled: actionLoading, onSelect: () => depositWaiverRef.current?.goods(), testId: 'deal-goods-without-order' },
+    canHoldDeal && { key: 'hold', label: 'พักงาน', icon: 'bookmark', disabled: actionLoading, onSelect: handleOpenHold },
+    canLostDeal && { key: 'lose', label: 'ปิดงาน (เสียงาน)', icon: 'circleX', tone: 'danger', disabled: actionLoading, onSelect: handleOpenMarkLost },
+    canReopenDeal && { key: 'reopen', label: 'เปิดงานอีกครั้ง', icon: 'refresh', disabled: actionLoading, onSelect: () => dealStagePanelRef.current?.reopen() },
+    can.cancel && { key: 'cancel', label: 'ยกเลิกงาน', icon: 'trash', tone: 'danger', disabled: actionLoading, onSelect: () => setConfirm({ kind: 'cancelTicket' }) },
   ].filter(Boolean);
 
   async function handleUploadAttachment(e) {
@@ -1828,6 +1867,48 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
 
   // openDeliveryModal/closeDeliveryModal/openStockModal live in DealFulfilmentPanel.
 
+  // เอกสารของงาน (board RV1): the in-force deal quotation (else the legacy one) and the deposit notice, each under the
+  // flag the page already uses for it. A row with no data is left out.
+  const overviewDocumentRows = [];
+  if (sections.dealQuotation || sections.quotation) {
+    // A live quotation over a draft one, then the newest.
+    const dq = (dealQuotationsQuery.data ?? []).filter((q) => !['SUPERSEDED', 'CANCELLED'].includes(q.docStatus))
+      .sort((a, b) => (a.docStatus === 'DRAFT') - (b.docStatus === 'DRAFT') || b.id - a.id)[0];
+    if (sections.dealQuotation && dq) {
+      const st = dealQuotationStatusLabel(dq.docStatus);
+      const when = dq.approvedAt;
+      overviewDocumentRows.push({
+        key: 'quotation', title: `ใบเสนอราคา ${dq.number}`, pill: st, to: `/quotations/${dq.id}`,
+        sub: [dq.grandTotal != null ? formatMoney(dq.grandTotal) : null, when ? `${st.label} ${formatThaiDate(when)}` : st.label].filter(Boolean).join(' · '),
+      });
+    } else if (sections.quotation && latestQuotation) {
+      const st = quotationStatusLabel(latestQuotation.docStatus);
+      overviewDocumentRows.push({
+        key: 'quotation', title: `ใบเสนอราคา ${latestQuotation.number}`, pill: st,
+        busy: downloadingQuotationKey === `${latestQuotation.id}-pdf`,
+        onOpen: () => handleDownloadQuotation(latestQuotation.id, latestQuotation.number, 'pdf'),
+        sub: [latestQuotation.totalAmount != null ? formatMoney(latestQuotation.totalAmount) : null, st.label].filter(Boolean).join(' · '),
+      });
+    }
+  }
+  if (sections.depositNotice && depositNotice) {
+    const issued = depositNotice.status === 'ISSUED';
+    // รับเงินแล้ว: the deposit receipt (recorded only once the account has confirmed the money), earliest first.
+    const depositReceipt = !sections.payment ? null : [...paymentReceipts].filter((r) => r.kind === 'DEPOSIT')
+      .sort((a, b) => new Date(a.receivedAt ?? 0) - new Date(b.receivedAt ?? 0))[0];
+    overviewDocumentRows.push({
+      key: 'deposit', title: depositNotice.docNumber ? `ใบแจ้งมัดจำ ${depositNotice.docNumber}` : 'ใบแจ้งมัดจำ (ฉบับร่าง)',
+      pill: depositReceipt ? { label: 'รับเงินแล้ว', tone: 'success' } : { label: issued ? 'ออกเอกสารแล้ว' : 'ร่าง', tone: issued ? 'success' : 'neutral' },
+      to: `/tickets/${ticketId}/deposit`,
+      sub: depositReceipt
+        ? `${formatMoney(depositReceipt.amount)} · รับเงินแล้ว ${formatThaiDate(depositReceipt.receivedAt)}`
+        : [sections.payment && depositNotice.totalPayable != null ? formatMoney(depositNotice.totalPayable) : null,
+          issued && (depositNotice.issueDate ?? depositNotice.docDate) ? `ออกเมื่อ ${formatThaiDate(depositNotice.issueDate ?? depositNotice.docDate)}` : null].filter(Boolean).join(' · '),
+    });
+  }
+  // ความเคลื่อนไหวล่าสุด: the audit trail, newest first.
+  const recentEvents = [...(events ?? [])].sort((a, b) => new Date(b.createdAt ?? 0) - new Date(a.createdAt ?? 0) || b.id - a.id).slice(0, 4);
+
   const quotationsNode = (
     <>
       {/* ใบเสนอราคาของงานนี้: the register's quotation family (was the เอกสาร tab's first section). Its header
@@ -1877,7 +1958,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   );
 
   const incomingGoods = (
-    <IncomingGoodsPanel ticketId={ticketId} canMessage={role === 'ceo' || (role === 'sales' && isSalesOwner(ticket?.summary, user))} showToast={showToast} />
+    <IncomingGoodsPanel ticketId={ticketId} canMessage={role === 'ceo' || (role === 'sales' && isSalesOwner(ticket?.summary, user))} showToast={showToast} collapsed />
   );
 
   return (
@@ -1907,12 +1988,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           <DealHeader
             summary={summary}
             stepIndex={repStepIndex(stageCatalog, summary.salesStage)}
-            nextStep={{ ...nextStep, title: cardTitle }}
-            facts={cardFacts}
-            // At a money stage the line under the title is the document chain's next step (nextStep.fromChain), the
-            // same sentence the quotation page's chain card prints; elsewhere it is the stage line, as before.
-            nextLine={!nextStep.fromChain && nextLine?.lineStage ? <NextStageLine line={nextLine} entryChannel={summary.entryChannel} /> : null}
-            bannerText={bannerText}
             primaryAction={cardAction}
             overflowItems={overflowItems}
             headerAction={activeTab === 'files' && canViewDocumentsTab && !(showOrderSwitcher && allScope) && !TERMINAL.includes(st) && canManageDocuments ? (
@@ -1932,19 +2007,15 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 showToast={showToast}
               />
             )}
-            designerName={designerNames.join(', ') || summary.designerName || null}
             prePortal={deliveryRoundsQuery.data?.order?.prePortal === true}
             dealValue={sections.payment ? summary.amountPayable ?? null : null}
             winProbability={canViewDealTracking ? summary.effectiveWinProbability ?? null : null}
             awaitingBid={awaitingBid ? { projectName: summary.projectName, count: buyerParties(parties).length } : null}
             condensed={ticketChromeCondensed}
+            primaryInBar={activeTab !== 'overview'}
             onMenuOpenChange={onHeaderMenuOpenChange}
             onRefresh={refreshTicket}
-            stageLine={isPhone && stageCatalog?.stages?.length ? {
-              ...routePositionForChannel(stageCatalog, summary.salesStage, summary.entryChannel),
-              label: dealStageLabel(summary.salesStage, summary.entryChannel).label,
-            } : null}
-            onViewSteps={() => dealStagePanelRef.current?.openSteps()}
+            stageLine={stepFromPath(jobPath, stageProgress)}
             orderCount={projectOrders.length}
             compact={isPhone && activeTab !== 'overview'}
           />
@@ -1969,16 +2040,16 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
 
       {/* DealStagePanel: no longer the "สถานะดีล (Pipeline)" panel (the S stepper and ขั้นต่อไป card above replace
           it) but still mounted on every tab — it owns the stage / hold / dormant / lost / resume modals the header,
-          the card and the quiet links open through its ref — and shows the slim "ถัดไป: …" strip with the full
+          the card and the ⋯ menu open through its ref — and shows the slim "ถัดไป: …" strip with the full
           route behind ดูขั้นตอนทั้งหมด. Generation buttons reuse the exact handlers/permissions of the action row. */}
-      {!isPhone || activeTab === 'overview' ? (
-        <DealWaiverCard ticketId={ticketId} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
-      ) : null}
-      {!isPhone || activeTab === 'overview' ? (
-        <DealStageCorrectionCard ticketId={ticketId} salesStage={summary.salesStage} ownerId={summary.createdById} catalog={stageCatalog} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
-      ) : null}
-      {/* Collapsed (phone, not ภาพรวม) it draws nothing, only its dialogs: `contents`, so it takes no gap. */}
-      <div className={isPhone && activeTab !== 'overview' ? 'contents' : 'min-w-0'}>
+      {/* Both cards stay mounted for the ⋯ menu's dialogs, and draw a request's state on ภาพรวม only. */}
+      <DealSampleDialog deal={quickActionDeal} open={sampleOpen} onClose={() => setSampleOpen(false)} canSetFollowUp={canAddActivity && isActiveLifecycle} showToast={showToast} />
+      <DealWaiverCard ref={depositWaiverRef} inline={activeTab === 'overview'} ticketId={ticketId} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
+      <DealStageCorrectionCard ref={stageCorrectionRef} inline={activeTab === 'overview'} ticketId={ticketId} salesStage={summary.salesStage} ownerId={summary.createdById} catalog={stageCatalog} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
+      {activeTab !== 'overview' && summary.salesStage === 'CLOSED_PAID' && !summary.invoiceOnFile ? <AwaitingInvoiceNotice /> : null}
+      {/* Off ภาพรวม it draws nothing, only its dialogs: `contents`, so it takes no gap. */}
+      {/* Always `contents`: the panel draws nothing on ภาพรวม, and a box here added an empty flex row (a ~50px band under the tabs). */}
+      <div className="contents">
       <DealStagePanel
         ref={dealStagePanelRef}
         summary={summary}
@@ -1988,7 +2059,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         events={ticket.events}
         quoteParties={workStateAction?.key === 'quote_next_party' ? workStateAction.parties : null}
         ctaStage={ctaStage}
-        collapsed={isPhone && activeTab !== 'overview'}
+        collapsed={activeTab !== 'overview'}
+        stepsToggle={false}
         // Its "ถัดไป" line is shown in the ขั้นต่อไป card (one "what's next" statement on the page).
         showNextLine={false}
         // primaryAction lives solely in the ขั้นต่อไป card ("one primary CTA"); not passed here too.
@@ -2034,7 +2106,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       {/* The five tabs (ticketDetailTabs.js): ภาพรวม · ใบเสนอราคา · เงิน · ส่งของ · ไฟล์. Each body is a layout
           (DealTabBodies.jsx); every panel in it keeps the gate it had in the old six tabs, decided right here. Tabs.jsx
           keeps only the active one mounted. */}
-      <div className="min-w-0">
+      <div className="min-w-0 [&>[role=tabpanel]]:pt-0">
       <TabPanel id="overview" idPrefix="ticket-detail" active={activeTab === 'overview'}>
         <DealOverviewTab
           banner={(() => {
@@ -2063,6 +2135,19 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               onAddOn={() => setAddOnOpen(true)}
             />
           )}
+          documents={<DealDocumentsCard isPhone={isPhone} rows={overviewDocumentRows} />}
+          recent={(
+            <RecentActivityCard
+              events={recentEvents}
+              onShowAll={() => {
+                flushSync(() => setTimelineOpen(true));
+                scrollToSection('deal-timeline-panel');
+              }}
+            />
+          )}
+          contacts={canViewDealTracking ? (
+            <DealContactsCard isPhone={isPhone} parties={parties} />
+          ) : null}
           timeline={(
             // id: the primary button's LOG_ACTIVITY jump target (IN_PAGE_JUMP_TARGET).
             <div id="deal-timeline-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none">
@@ -2092,6 +2177,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             // id: the primary button's FOLLOW_UP jump target (the follow-up date lives here).
             <div id="deal-tracking-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none">
               <DealInfoCard
+                ref={dealInfoRef}
+                showEditButton={false}
                 summary={summary}
                 events={events}
                 activities={activities}
@@ -2110,6 +2197,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           parties={canViewDealTracking ? (
             // ผู้รับเหมาที่เสนอราคา: one row per bidding contractor (deal-party-model.md).
             <PhoneFold title="ผู้รับเหมาที่เสนอราคา" testId="parties-fold"><DealPartiesPanel
+              ref={dealPartiesRef}
+              showAddButton={false}
               hideTitle={isPhone}
               ticketId={ticketId}
               parties={parties}
@@ -2127,17 +2216,23 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               showToast={showToast}
             />
           ) : null}
-          quietLinks={isPhone ? null : (
-            // พักงาน / ปิดงาน (เสียงาน) / ยกเลิกงาน — the old ⋯ "พักดีลไว้" and the red "จัดการดีล" danger zone's
-            // เสียงาน / ยกเลิก, behind the SAME gates (canHoldDeal, canLostDeal, can.cancel), opening the same dialogs.
-            <DealQuietLinks
-              canHold={canHoldDeal}
-              canLose={canLostDeal}
-              canCancel={can.cancel}
-              disabled={actionLoading}
-              onHold={handleOpenHold}
-              onLose={handleOpenMarkLost}
-              onCancel={() => setConfirm({ kind: 'cancelTicket' })}
+          status={(
+            <NextStepCard
+              isPhone={isPhone}
+              title={cardTitle}
+              hint={nextStep.hint}
+              step={nextStep.kind === 'step' || nextStep.kind === 'done' ? { ...stageProgress, finished: nextStep.kind === 'done' } : null}
+              actor={nextStep.kind === 'step' ? actorForGate(findStage(stageCatalog, summary.salesStage)?.gate) : null}
+              facts={cardFacts}
+              // At a money stage the line under the title is the document chain's next step (nextStep.fromChain), the
+              // same sentence the quotation page's chain card prints; elsewhere it is the stage line.
+              nextLine={!nextStep.fromChain && nextLine?.lineStage ? <NextStageLine line={nextLine} entryChannel={summary.entryChannel} /> : null}
+              bannerText={bannerText}
+              // Condensed, the sticky header bar carries the button, so the card does not repeat it.
+              primaryAction={ticketChromeCondensed ? null : cardAction}
+              onViewSteps={() => dealStagePanelRef.current?.toggleSteps()}
+              path={jobPath}
+              stageText={!isActiveLifecycle || lost}
             />
           )}
         />
@@ -2190,9 +2285,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         <DealMoneyTab
           orderSwitcher={orderSwitcherFor('money', 'รวมโครงการ')}
           projectTotals={showOrderSwitcher && allScope ? <ProjectTotalsTiles totals={ordersQuery.data?.totals} /> : null}
+          legend={sections.payment && ['sales', 'sales_manager', 'account', 'ceo'].includes(user?.role) ? <SlipWhoTable /> : null}
           payment={sections.payment ? (
             <>
-            {['sales', 'sales_manager'].includes(user?.role) ? <TicketSlips ticketId={ticketId} ticketCode={summary.code} user={user} /> : null}
             <CreditNotes key={ticketId} ticketId={ticketId} user={user} />
             <DealPaymentSection
               ticketId={ticketId}
@@ -2254,13 +2349,12 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             // trackers (read-only here, ดูอย่างเดียว) and the delivery table. id (DOM): the primary button's
             // fulfilment jump target.
             <div id="deal-fulfilment-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none mobile:flex mobile:flex-col">
-              {/* On a phone the incoming goods sit inside the rounds panel (M10), so it gets them as a slot. */}
-              {sections.delivery && canViewDealTracking && !isPhone ? <div className="mb-4">{incomingGoods}</div> : null}
+              {/* RV2: the closed นำเข้า row sits inside the rounds panel, between its rounds and the goods table. */}
               {sections.delivery && canViewDealTracking ? <div className="mb-4 mobile:order-1"><DeliveryRoundsPanel
                 ticketId={ticketId}
                 user={user}
                 canAddProof={(isSales && isOwner) || role === 'ceo'} // DeliveryRequestService#requireWrite
-                phoneIncoming={isPhone ? incomingGoods : null}
+                phoneIncoming={incomingGoods}
                 multiOrder={showOrderSwitcher}
                 pinInvoiceToShell={issuerPinned}
                 canBillRound={isSalesOwner(summary, user)}
@@ -2275,7 +2369,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 onCreateIr={() => { flushSync(() => setShipDetailsOpen(true)); return fulfilmentPanelRef.current?.createIrDrafts(); }}
               /></div> : null}
               {sections.delivery ? (
-                <div className="mobile:order-3"><PhoneFold title="การนำเข้าและการส่งมอบ (รายละเอียด)" open={shipDetailsOpen} onToggle={setShipDetailsOpen} testId="ship-details-fold"><DealFulfilmentPanel
+                <div className="mobile:order-3"><PhoneFold always title="การนำเข้าและการส่งมอบ (รายละเอียด)" open={shipDetailsOpen} onToggle={setShipDetailsOpen} testId="ship-details-fold"><DealFulfilmentPanel
                   ref={fulfilmentPanelRef}
                   ticketId={ticketId}
                   prePortal={deliveryRoundsQuery.data?.order?.prePortal === true}

@@ -17,6 +17,8 @@ import { downloadBlob } from '../../utils/download.js';
 import { ApprovalBasisPill } from './ApprovalBasisPill.jsx';
 import { cn } from '../../utils/cn.js';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
+import { canViewSalesFinance, isSalesSupport } from '../../app/permissions.js';
+import { FIN_TABS, FinanceToggle, SalesFinance } from './SalesFinanceTabs.jsx';
 import { partyStatusLabel } from '../tickets/dealPartyMeta.js';
 import {
   canApproveDealQuotation, canCreateDealQuotationStandalone, DEAL_QUOTATION_AMOUNT_OPTIONS,
@@ -689,7 +691,7 @@ function QuotationsTab({ user }) {
   const [amountFilter, setAmountFilter] = useState('');
   const [emailFilter, setEmailFilter] = useState('');
   const [periodFilter, setPeriodFilter] = useState('');
-  // Phone: the extra filters fold behind one button so the page opens on search and the cards (board Q01).
+  // The extra filters fold behind one button at every width, so the list opens on the document tabs, chips and search (RV4).
   const [showFilters, setShowFilters] = useState(false);
   const effectiveRepFilter = seesAll && repOptions.some((option) => option.id === repFilter) ? repFilter : '';
   const effectiveAmountFilter = seesAll ? amountFilter : '';
@@ -778,17 +780,17 @@ function QuotationsTab({ user }) {
     </div>
   );
 
-  return (
-    <DocViewerContext.Provider value={docViewerWithNotice}>
-      {/* `role="tablist"` rather than a bare row of buttons: these five ARE tabs over one list, and arrow-key
-       * semantics plus aria-selected is what a screen reader needs to say so. The panel they control is the table
-       * below. On a phone the chips sit bare under the document tabs (board Q01) and an empty one is left out. */}
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3 mobile:border-0 mobile:bg-transparent mobile:p-0">
+  // `role="tablist"` rather than a bare row of buttons: these ARE tabs over one list, and arrow-key semantics plus
+  // aria-selected is what a screen reader needs to say so. A chip with no documents is left out (RV4); the active one
+  // and ทั้งหมด stay. On a desktop they share the search row (at most two control rows above the first document).
+  const activeFilterCount = [effectiveRepFilter, effectiveAmountFilter, emailFilter, periodFilter].filter(Boolean).length;
+  const statusChips = (
+    <>
       <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="สถานะใบเสนอราคา">
-        <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted mobile:hidden">สถานะ</span>
         {DEAL_QUOTATION_STATUS_TABS.map((tab) => {
           const active = activeTab.key === tab.key;
           const count = counts?.[tab.countKey];
+          if (!active && tab.key !== 'all' && count === 0) return null;
           return (
             <button
               key={tab.key}
@@ -799,7 +801,6 @@ function QuotationsTab({ user }) {
               className={cn(
                 'inline-flex min-h-8 mobile:min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs mobile:text-sm font-bold',
                 active ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface hover:bg-surface-hover',
-                isMobile && !active && tab.key !== 'all' && count === 0 && 'hidden',
               )}
               onClick={() => selectTab(tab.key)}
             >
@@ -812,17 +813,22 @@ function QuotationsTab({ user }) {
             </button>
           );
         })}
-        <button
-          type="button"
-          aria-expanded={showFilters}
-          onClick={() => setShowFilters((open) => !open)}
-          className="hidden min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-border bg-surface px-3 text-sm font-bold mobile:inline-flex"
-        >
-          ตัวกรอง
-          <Icon name={showFilters ? 'chevronUp' : 'chevronDown'} size={12} />
-        </button>
       </div>
-      </div>
+      <button
+        type="button"
+        aria-expanded={showFilters}
+        onClick={() => setShowFilters((open) => !open)}
+        className="inline-flex min-h-8 mobile:min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-border bg-surface px-3 text-xs mobile:text-sm font-bold"
+      >
+        {activeFilterCount ? `ตัวกรอง (${activeFilterCount})` : 'ตัวกรอง'}
+        <Icon name={showFilters ? 'chevronUp' : 'chevronDown'} size={12} />
+      </button>
+    </>
+  );
+
+  return (
+    <DocViewerContext.Provider value={docViewerWithNotice}>
+      {isMobile ? <div className="flex flex-wrap items-center gap-2">{statusChips}</div> : null}
       <div id="quotation-list-panel" role="tabpanel">
         {/* Filter row: พนักงานขาย/ยอดรวม for see-all roles (sales_manager/ceo), อีเมลลูกค้า for everyone -- moved OUT of the
             column headers and rendered here, above DataTable's own
@@ -833,7 +839,7 @@ function QuotationsTab({ user }) {
             Compact, content-sized selects (not full-width) — this is a filter chip row, not a
             form — wrapping onto a second line on a narrow screen instead of stretching full width.
             44px touch target restored under `mobile:` even though the box itself stays small. */}
-        <div className={cn('mb-3 flex flex-wrap items-end gap-3', isMobile && !showFilters && 'hidden')}>
+        <div className={cn('mb-3 flex flex-wrap items-end gap-3', !showFilters && 'hidden')}>
           {seesAll ? (
             <>
               {repOptions.length > 0 ? (
@@ -912,7 +918,7 @@ function QuotationsTab({ user }) {
           rowClassName={quotationRowClassName}
           mobileCard={(row) => <QuotationCard row={row} seesRep={seesAll} />}
           mobileSkeleton={<DocCardSkeleton />}
-          toolbarExtra={isMobile ? viewToggle : undefined}
+          toolbarExtra={isMobile ? viewToggle : <div className="flex flex-wrap items-center gap-2">{statusChips}</div>}
           searchable
           searchPlaceholder="ค้นหาลูกค้า / โครงการ / เลขที่เอกสาร"
           // The filters render outside DataTable and are always visible regardless of this flag, as
@@ -971,6 +977,14 @@ export function QuotationListPage({ user, showToast }) {
   function selectDoc(key) {
     setSearchParams(key === 'quotation' ? {} : { doc: key }, { replace: true });
   }
+  // ?view=finance&fin= opens the การเงิน level (account, CEO, Sales Support); anyone else always gets the documents.
+  const canFinance = hasLists && canViewSalesFinance(user);
+  const view = canFinance && searchParams.get('view') === 'finance' ? 'finance' : 'docs';
+  const requestedFin = searchParams.get('fin');
+  const fin = FIN_TABS.some((tab) => tab.key === requestedFin) ? requestedFin : 'slips';
+  const selectView = (next) => setSearchParams(next === 'finance' ? { view: 'finance' } : {}, { replace: true });
+  const selectFin = (key) => setSearchParams({ view: 'finance', fin: key }, { replace: true });
+  const viewToggle = canFinance ? <FinanceToggle view={view} onChange={selectView} /> : null;
   // Advisory counts for the tab labels (a failed call just leaves the number off). The quotation count shares its
   // cache entry with QuotationsTab's own counts call when no period filter is set.
   const quotationCounts = useQuery({ queryKey: queryKeys.dealQuotationCounts(undefined), queryFn: () => api.dealQuotations.counts().then((r) => r ?? null) }).data;
@@ -1005,6 +1019,10 @@ export function QuotationListPage({ user, showToast }) {
       ขอออกใบกำกับ / ส่งของ
     </Button>
   ) : null;
+  // Slips left the top menu for Sales Support and the manager (RV7), so เอกสารขาย links to them on every width.
+  const slipsLink = isSalesSupport(user) || user?.role === 'sales_manager' ? (
+    <Link to="/payment-slips" className={cn(buttonVariants({ variant: 'secondary', size: isMobile ? undefined : 'sm' }))}>แนบสลิป</Link>
+  ) : null;
 
   return (
     <PageStack>
@@ -1020,7 +1038,7 @@ export function QuotationListPage({ user, showToast }) {
               </Link>
             ) : undefined}
           />
-          {requestInvoice ? <PhoneActionBar>{requestInvoice}</PhoneActionBar> : null}
+          {requestInvoice || slipsLink ? <PhoneActionBar>{requestInvoice}{slipsLink}</PhoneActionBar> : null}
         </>
       ) : (
       <PageHeader
@@ -1037,6 +1055,7 @@ export function QuotationListPage({ user, showToast }) {
         actions={(
           <>
             {requestInvoice}
+            {slipsLink}
             {canCreate ? (
               // The entry point into /quotations/new with no ?ticket=: the same role-only gate the
               // editor page checks before rendering DealCustomerCard for that URL, so this link and
@@ -1060,9 +1079,12 @@ export function QuotationListPage({ user, showToast }) {
       />
       )}
 
-      {hasLists ? (
-        <div role="tablist" aria-label="ประเภทเอกสาร" className="flex gap-1 border-b border-border mobile:grid mobile:grid-cols-3 mobile:gap-0">
-          {DOC_TABS.map((tab) => {
+      {view === 'finance' ? <SalesFinance user={user} fin={fin} onFin={selectFin} toggle={viewToggle} showToast={showToast} /> : null}
+      {hasLists && view === 'docs' ? (
+        <div className={cn(canFinance && !isMobile && 'flex flex-wrap items-center justify-between gap-3 border-b border-border', canFinance && isMobile && 'grid gap-2')}>
+        {canFinance && isMobile ? viewToggle : null}
+        <div role="tablist" aria-label="ประเภทเอกสาร" className={cn('flex gap-1 mobile:grid mobile:grid-flow-col mobile:auto-cols-fr mobile:gap-0', !(canFinance && !isMobile) && 'border-b border-border')}>
+          {DOC_TABS.filter((tab) => tab.key === 'quotation' || tab.key === doc || docCounts[tab.key] !== 0).map((tab) => {
             const active = doc === tab.key;
             const count = docCounts[tab.key];
             // Approvers' ใบเสนอราคา tab carries the queue waiting on them instead of the total (board Q13).
@@ -1098,12 +1120,16 @@ export function QuotationListPage({ user, showToast }) {
             );
           })}
         </div>
+        {canFinance && !isMobile ? viewToggle : null}
+        </div>
       ) : null}
+      {view === 'docs' ? (
       <div id="sales-docs-panel" role="tabpanel" aria-labelledby={hasLists ? `doc-tab-${doc}` : undefined}>
         <DocViewerContext.Provider value={docViewer}>
           {doc === 'quotation' ? <QuotationsTab user={user} /> : <DealDocumentList key={doc} kind={doc} user={user} onGoToQuotations={() => selectDoc('quotation')} />}
         </DocViewerContext.Provider>
       </div>
+      ) : null}
       {picking ? (
         <DealPickSheet onClose={() => setPicking(false)} onCreateNew={() => { setPicking(false); setCreating(true); }} />
       ) : null}

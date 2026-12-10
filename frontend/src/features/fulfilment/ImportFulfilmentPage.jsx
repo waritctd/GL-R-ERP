@@ -16,14 +16,14 @@ import { LegacyDealsPhone, RoundQueuePhone, WaitingPhone } from './fulfilmentPho
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
-import { formatThaiDate, fulfilmentStatusLabel } from '../../utils/format.js';
+import { bangkokTodayIso, formatThaiDate, fulfilmentStatusLabel } from '../../utils/format.js';
 import { AdvanceRoundSheet } from './AdvanceRoundSheet.jsx';
 import { DownloadIrButton } from './DownloadIrButton.jsx';
 import { IrNo } from './IrNo.jsx';
 import { canAccessPath } from '../../app/permissions.js';
 import { PlanRoundSheet } from './PlanRoundSheet.jsx';
 import {
-  compareRoundEta, formatQty, irRows, lotProjectName, lotProduct, lotWho, lotWhoSub, roundIrSummary, roundProjectNames, roundArrivalKey, roundReference, roundSummaryLine, roundTitle, STEP_CHIPS, stepPillText, stepTone, waitingFactories,
+  compareRoundEta, formatQty, irRows, lotProjectName, lotProduct, lotWho, lotWhoSub, roundIrSummary, roundName, roundProjectNames, roundArrivalKey, roundReference, roundSummaryLine, roundTitle, singaporeArrivalFlag, STEP_CHIPS, stepPillText, stepTone, waitingFactories,
 } from './shipmentRounds.js';
 import { useRoundUndo } from './useRoundUndo.jsx';
 
@@ -35,13 +35,18 @@ const arrivalText = (r) => (r.facts?.arrivedOn ? `ถึงไทยแล้ว
   : r.facts?.etaOn ? formatThaiDate(r.facts.etaOn) : 'ยังไม่ระบุ');
 
 /** A round's IR numbers; past `limit` the rest stay one tap away. */
-function IrChips({ rows, limit }) {
+function IrChips({ rows, limit, flag }) {
   const [open, setOpen] = useState(false);
   const shown = open ? rows : rows.slice(0, limit);
   const hidden = rows.length - shown.length;
   return (
     <span className="flex flex-wrap items-center gap-1">
-      {shown.map((row) => <code key={row.key} className="max-w-full break-all rounded-sm bg-surface-subtle px-1.5 text-xs text-text-secondary">{row.docNumber}</code>)}
+      {shown.map((row) => (
+        <span key={row.key} className="flex flex-wrap items-center gap-1">
+          <code className="max-w-full break-all rounded-sm bg-surface-subtle px-1.5 text-xs text-text-secondary">{row.docNumber}</code>
+          {flag ? <StatusBadge tone="warning">{flag}</StatusBadge> : null}
+        </span>
+      ))}
       {hidden > 0 ? (
         <button type="button" onClick={() => setOpen(true)} aria-label={`แสดงเลขที่ IR อีก ${hidden} ใบ`}
           className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-xs font-bold text-primary hover:bg-surface-hover">
@@ -111,7 +116,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
       .some((f) => (f ?? '').toLowerCase().includes(term))), [waiting, chip, term]);
   const visibleRounds = useMemo(() => rounds
     .filter((r) => chip === 'ALL' || chip === r.importStep)
-    .filter((r) => !term || [roundTitle(r), r.facts?.label, r.facts?.vessel, r.facts?.proformaNo, r.facts?.invoiceNo, ...(r.documents ?? []).map((d) => d.docNo),
+    .filter((r) => !term || [roundTitle(r), r.facts?.label, roundName(r), r.facts?.vessel, r.facts?.proformaNo, r.facts?.invoiceNo, ...(r.documents ?? []).map((d) => d.docNo),
       ...r.lots.flatMap((l) => [l.docNumber, l.ticketCode, l.customerName, l.projectName])]
       .some((f) => (f ?? '').toLowerCase().includes(term)))
     .sort((a, b) => compareRoundEta(a, b, etaDescending)), [rounds, chip, term, etaDescending]);
@@ -184,7 +189,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
         );
       },
     },
-    { key: 'irNos', header: 'เลขที่ IR', render: (r) => <IrChips rows={irRows(r)} limit={3} /> },
+    { key: 'irNos', header: 'เลขที่ IR', render: (r) => <IrChips rows={irRows(r)} limit={3} flag={singaporeArrivalFlag(r, bangkokTodayIso())} /> },
     {
       key: 'qty',
       header: 'จำนวน',
@@ -244,7 +249,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
         </div>
         <p className="m-0 text-sm font-semibold">{r.facts?.arrivedOn ? '' : 'คาดว่าถึงไทย · '}{arrivalText(r)}</p>
         {roundSummaryLine(r) ? <p className="m-0 text-sm text-text-muted">{roundSummaryLine(r)}</p> : null}
-        <IrChips rows={irRows(r)} limit={2} />
+        <IrChips rows={irRows(r)} limit={2} flag={singaporeArrivalFlag(r, bangkokTodayIso())} />
         <div className="flex items-baseline justify-between gap-3 text-sm">
           <span className="text-text-muted">{sum.mix}</span>
           <b className="text-right tabular-nums">{sum.qty}</b>

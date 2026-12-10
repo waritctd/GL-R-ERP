@@ -57,10 +57,10 @@ function ReportCard({ rep, undated, undatedCount, commission, onCommission }) {
         <span className="text-text-muted">ยังไม่นับในประมาณการ<small className="block text-xs">{undatedCount} งานยังไม่ระบุวันรับเงิน</small></span>
         <b className="tabular-nums">{formatMoney(undated)}</b>
       </div>
-      <button type="button" onClick={onCommission} className="flex min-h-11 w-full cursor-pointer justify-between gap-3 border-0 border-t border-solid border-border-subtle bg-transparent px-0 pt-2.5 pb-0 text-left font-[inherit] text-phone-md text-text">
+      {onCommission ? <button type="button" onClick={onCommission} className="flex min-h-11 w-full cursor-pointer justify-between gap-3 border-0 border-t border-solid border-border-subtle bg-transparent px-0 pt-2.5 pb-0 text-left font-[inherit] text-phone-md text-text">
         <span className="text-text-muted">ค่าคอมประมาณการ (เดือนนี้)<small className="block text-xs">คิดจากยอดที่บันทึกรับชำระแล้ว</small></span>
         <b className="tabular-nums">{commission}</b>
-      </button>
+      </button> : null}
     </PhoneCard>
   );
 }

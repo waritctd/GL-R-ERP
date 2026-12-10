@@ -95,10 +95,17 @@ public class CommissionService {
         this.ceoApprovers = ceoApprovers;
     }
 
-    public List<CommissionRecord> list(LocalDate payrollMonth, UserPrincipal actor) {
-        if (!LIST_VIEWER_ROLES.contains(actor.role())) {
+    /** The role gate for every rep-facing commission read, plus the Sales Support ruling (2026-12-09): a {@code sales}
+     * person holding the sales-operations grant sees no commissions at all. */
+    private void requireCommissionViewer(UserPrincipal actor) {
+        if (!LIST_VIEWER_ROLES.contains(actor.role())
+            || ("sales".equals(actor.role()) && commissions.isSalesSupport(actor.id()))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
+    }
+
+    public List<CommissionRecord> list(LocalDate payrollMonth, UserPrincipal actor) {
+        requireCommissionViewer(actor);
         Long salesRepFilter = "sales".equals(actor.role()) ? actor.id() : null;
         return commissions.findRecords(salesRepFilter, payrollMonth);
     }
@@ -806,6 +813,9 @@ public class CommissionService {
     }
 
     public CommissionSimulationDto simulate(CommissionSimulatorRequest request, UserPrincipal actor) {
+        if ("sales".equals(actor.role())) {
+            requireCommissionViewer(actor);
+        }
         long salesRepId = resolveSalesRep(request.salesRepId(), actor);
         if ("sales".equals(actor.role()) && hasDeductionOverride(request)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ฝ่ายขายไม่มีสิทธิ์แก้ไขช่องรายการหักเงิน");
@@ -892,9 +902,7 @@ public class CommissionService {
      * treated as "not a recipient".
      */
     public CommissionMonthlySummaryDto monthlySummary(Long salesRepId, LocalDate payrollMonth, UserPrincipal actor) {
-        if (!LIST_VIEWER_ROLES.contains(actor.role())) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
-        }
+        requireCommissionViewer(actor);
         long repId = resolveSalesRep(salesRepId, actor);
         LocalDate month = payrollMonth == null ? currentPayrollMonth() : payrollMonth(payrollMonth);
 

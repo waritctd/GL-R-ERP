@@ -30,20 +30,25 @@ export function useInvoiceQueue(enabled = true) {
 
 const nameOf = (item) => item.buyerName || item.projectName || item.displayCode;
 const qtyOf = (item) => (Number(item.laterQty) > 0 ? Number(item.laterQty).toLocaleString('en-US') : null);
+// The day the round is meant to leave: the warehouse's planned ship date, else the date sales asked for.
+const shipBy = (item) => item.plannedShipDate ?? item.requestedDate;
+// Feedback #120: once a planned date is the row's day, the date the customer asked for stays on the row (warning when past).
+const wantedLine = (item, today) => (item.plannedShipDate && item.requestedDate && item.requestedDate !== item.plannedShipDate
+  ? { text: `ลูกค้าต้องการ ${formatThaiDate(item.requestedDate)}`, late: item.requestedDate < today } : null);
 const stampTone = { overdue: 'text-danger-dark', today: 'text-warning-dark' };
 
 /** The queue grouped by how soon the customer wants delivery (only non-empty groups), soonest first inside a group. */
 export function dueGroups(items, today) {
   const tomorrow = addDaysIso(today, 1);
   const bucket = (item) => {
-    const d = item.requestedDate;
+    const d = shipBy(item);
     if (!d) return 'none';
     if (d < today) return 'overdue';
     if (d === today) return 'today';
     return d === tomorrow ? 'tomorrow' : 'later';
   };
-  const order = [['overdue', 'เลยวันที่ต้องการให้ส่ง'], ['today', 'วันนี้'], ['tomorrow', 'พรุ่งนี้'], ['later', 'วันถัดไป'], ['none', 'ไม่ระบุวันส่ง']];
-  const sorted = [...items].sort((a, b) => (a.requestedDate ?? '').localeCompare(b.requestedDate ?? '') || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
+  const order = [['overdue', 'เลยวันส่ง'], ['today', 'วันนี้'], ['tomorrow', 'พรุ่งนี้'], ['later', 'วันถัดไป'], ['none', 'ไม่ระบุวันส่ง']];
+  const sorted = [...items].sort((a, b) => (shipBy(a) ?? '9999').localeCompare(shipBy(b) ?? '9999') || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
   return order.map(([id, label]) => ({ id, label, items: sorted.filter((i) => bucket(i) === id) })).filter((g) => g.items.length > 0);
 }
 
@@ -88,13 +93,16 @@ function QueueState({ query, phone, readOnly }) {
 
 function QueueCells({ item, tone, readOnly }) {
   const name = nameOf(item);
+  const wanted = wantedLine(item, bangkokTodayIso());
   const qty = qtyOf(item);
   return (
     <>
-      <td className={cn(deskTable.td, 'align-middle')}><DateStamp date={item.requestedDate} tone={tone} /></td>
+      <td className={cn(deskTable.td, 'align-middle')}><DateStamp date={shipBy(item)} tone={tone} /></td>
       <td className={cn(deskTable.td, 'align-middle')}>
         <b className="block text-md font-bold [overflow-wrap:anywhere]">{name}</b>
         <small className={deskTable.small}>{item.displayCode} · รอบส่งที่ {item.roundNo}</small>
+        {item.plannedShipDate ? <small className={cn(deskTable.small, 'font-bold')} data-testid="queue-ship-date">คิวส่ง {formatThaiDate(item.plannedShipDate)}</small> : null}
+        {wanted ? <small className={cn(deskTable.small, wanted.late && 'font-bold text-warning-dark')} data-testid="queue-wanted-date">{wanted.text}</small> : null}
         <small className={cn(deskTable.small, 'hidden nav-drawer:block')}>ฝ่ายขาย {item.ownerName ?? '-'} · ส่งต่อมา {thaiDateTime(item.forwardedAt)}</small>
         {qty ? <span className="mt-1 inline-flex"><DeskTag tone="warn">ส่งบางส่วน · เหลือรอบหลัง {qty}</DeskTag></span> : null}
       </td>
@@ -116,7 +124,7 @@ export function QueueTable({ groups, readOnly = false, bare = false }) {
       {bare ? null : (
         <thead>
           <tr>
-            <th className={deskTable.th}>ต้องการให้ส่ง</th>
+            <th className={deskTable.th}>วันส่ง</th>
             <th className={deskTable.th}>ผู้ซื้อ</th>
             <th className={cn(deskTable.th, 'nav-drawer:hidden')}>ฝ่ายขาย</th>
             <th className={cn(deskTable.th, 'nav-drawer:hidden')}>ส่งต่อมา</th>
@@ -145,13 +153,16 @@ export function QueueTable({ groups, readOnly = false, bare = false }) {
 /** One phone row: the whole row is the link. `trailing` replaces the chevron (next-item card). */
 function QueueRow({ item, tone, readOnly, trailing }) {
   const qty = qtyOf(item);
+  const wanted = wantedLine(item, bangkokTodayIso());
   return (
     <Link to={rowTo(item, readOnly)} aria-label={trailing ? `ออกใบกำกับ ${nameOf(item)}` : undefined} data-testid="invoice-queue-row"
       className="flex min-h-14 items-center gap-3 border-0 border-t border-solid border-border-subtle px-4 py-2.5 text-text no-underline first:border-t-0">
-      <DateStamp compact date={item.requestedDate} tone={tone} />
+      <DateStamp compact date={shipBy(item)} tone={tone} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <b className="text-lg font-bold [overflow-wrap:anywhere]">{nameOf(item)}</b>
         <small className="text-sm text-text-muted">{item.displayCode} · รอบส่งที่ {item.roundNo}</small>
+        {item.plannedShipDate ? <small className="text-sm font-bold text-text-muted" data-testid="queue-ship-date">คิวส่ง {formatThaiDate(item.plannedShipDate)}</small> : null}
+        {wanted ? <small className={cn('text-sm text-text-muted', wanted.late && 'font-bold text-warning-dark')} data-testid="queue-wanted-date">{wanted.text}</small> : null}
         {item.ownerName ? <small className="text-sm text-text-muted">ฝ่ายขาย {item.ownerName}</small> : null}
         {qty ? <span><PhonePill tone="warn">ส่งบางส่วน · เหลือรอบหลัง {qty}</PhonePill></span> : null}
       </span>
@@ -303,7 +314,7 @@ export function InvoiceQueueLink() {
   const n = query.data?.length ?? 0;
   const groups = dueGroups(query.data ?? [], bangkokTodayIso());
   const count = (id) => groups.find((g) => g.id === id)?.items.length ?? 0;
-  const sub = [count('today') ? `ต้องส่งวันนี้ ${count('today')}` : null, count('overdue') ? `เลยวันที่ต้องการให้ส่ง ${count('overdue')}` : null].filter(Boolean).join(' · ');
+  const sub = [count('today') ? `ส่งวันนี้ ${count('today')}` : null, count('overdue') ? `เลยวันส่ง ${count('overdue')}` : null].filter(Boolean).join(' · ');
   const title = !query.data ? 'ใบกำกับภาษี' : n === 0 ? 'ไม่มีใบกำกับภาษีรอออก' : `ใบกำกับภาษีรอออก ${n} รายการ`;
   return (
     <Link to="/tax-invoices" data-testid="invoice-queue-link" className="flex min-h-14 items-center gap-3 rounded-md border border-solid border-border bg-surface px-4 py-2.5 text-text no-underline">
