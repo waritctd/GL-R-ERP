@@ -47,10 +47,11 @@ const ROUTES = [
   '/quotations/new',
   '/quotations/1',
   '/fulfilment', // การขนส่ง — Import's fulfilment workspace (import/ceo; every other role refuses)
+  '/import-treasury', // การเงินนำเข้า — import edits, ceo and account read (GET /api/import-treasury/factories; every other role refuses)
   '/my-orders', // ของที่ฉันสั่ง — every incoming order of the caller (GET /api/my-incoming)
   '/import/deals/1', // Import's own per-deal page (GET /api/import/deals/{id}; import/ceo, import row-scoped)
   '/commissions',
-  '/payment-slips', // สลิปรับเงิน — sales / sales_manager send customer slips; every other role refuses
+  '/payment-slips', // แนบสลิป — sales / sales_manager send customer slips; every other role refuses
   '/finance',
   '/finance/deals/1', // Account's own per-deal finance page (GET /api/finance/deals/{id}; account/ceo, account row-scoped)
   '/finance/receipts-import', // Express receipts upload (GET /api/sales/receipt-imports/latest; account only — ceo refused by guard and service)
@@ -73,6 +74,10 @@ const EXCLUDED_ROUTE_PATTERNS = [
   '/__e2e/safe-form-submitter-probe',
   // One shipment round: no seeded round has a stable id, so cash-and-ops.spec.js opens a round it creates itself.
   '/fulfilment/rounds/:id',
+  // One delivery round to the customer (S4): no seeded round has a stable id; the backend IT and the mock tests walk every role.
+  '/shipping/rounds/:rid',
+  // Old warehouse address: a bare redirect to '/fulfilment', which ROUTES already sweeps.
+  '/warehouse',
   // Admin-only portal activity log. NO seeded persona holds the admin capability, so every
   // persona this suite can log in as gets the access-denied page — sweeping it would assert
   // nothing about the page itself.
@@ -86,6 +91,10 @@ const EXCLUDED_ROUTE_PATTERNS = [
   // The gate itself is covered where it belongs: ActivityLogAuthzIntegrationTest drives the real
   // service and repository against real Postgres, twelve cases, all wrong-way-round.
   '/activity-log',
+  // Rights screen (S6): system admins only, same reason as '/activity-log' (no seeded persona is is_admin, and seeding one
+  // would grant it on production). The gate is covered by GrantAdminIntegrationTest and the page by RightsPage.test.jsx.
+  '/settings/rights',
+  '/settings/rights/:employeeId',
 ];
 
 function declaredRoutes() {

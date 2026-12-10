@@ -21,7 +21,7 @@ public class EmployeeAuthRepository {
                e.created_at::date AS created_at,
                e.password_hash,
                e.must_change_password,
-               e.can_create_quotation,
+               @CAN_CREATE_QUOTATION@ AS can_create_quotation,
                d.division_id,
                d.source_code AS division_code,
                d.name_th AS division_name,
@@ -30,7 +30,7 @@ public class EmployeeAuthRepository {
           FROM hr.employee e
           LEFT JOIN hr.division d ON d.division_id = e.division_id
           LEFT JOIN hr.position p ON p.position_id = e.position_id
-        """;
+        """.replace("@CAN_CREATE_QUOTATION@", EmployeeGrants.holds("e", Capability.CREATE_QUOTATION));
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -123,13 +123,7 @@ public class EmployeeAuthRepository {
      * carries the result as a UI hint, exactly as {@code admin} does, but the hint is never trusted.
      */
     public boolean canCreateQuotation(long employeeId) {
-        Boolean granted = jdbc.queryForObject("""
-            SELECT EXISTS (
-                SELECT 1 FROM hr.employee
-                 WHERE employee_id = :id AND is_active AND can_create_quotation
-            )
-            """, Map.of("id", employeeId), Boolean.class);
-        return Boolean.TRUE.equals(granted);
+        return EmployeeGrants.has(jdbc, employeeId, Capability.CREATE_QUOTATION);
     }
 
     /** Live read of {@code hr.employee.can_manage_all_sales_documents} (active rows) for an actor in the {@code sales} or
@@ -145,13 +139,7 @@ public class EmployeeAuthRepository {
         if (!"sales".equals(actor.role()) && !"sales_manager".equals(actor.role())) {
             return false;
         }
-        Boolean granted = jdbc.queryForObject("""
-            SELECT EXISTS (
-                SELECT 1 FROM hr.employee
-                 WHERE employee_id = :id AND is_active AND can_manage_all_sales_documents
-            )
-            """, Map.of("id", actor.id()), Boolean.class);
-        return Boolean.TRUE.equals(granted);
+        return EmployeeGrants.has(jdbc, actor.id(), Capability.MANAGE_ALL_SALES_DOCUMENTS);
     }
 
     /**
@@ -167,13 +155,7 @@ public class EmployeeAuthRepository {
      * Javadoc for the full write/read gate this grant participates in.
      */
     public boolean canIssueBillingNote(long employeeId) {
-        Boolean granted = jdbc.queryForObject("""
-            SELECT EXISTS (
-                SELECT 1 FROM hr.employee
-                 WHERE employee_id = :id AND is_active AND can_issue_billing_note
-            )
-            """, Map.of("id", employeeId), Boolean.class);
-        return Boolean.TRUE.equals(granted);
+        return EmployeeGrants.has(jdbc, employeeId, Capability.ISSUE_BILLING_NOTE);
     }
 
     /** The per-person invoice-issuer grant ({@code hr.employee.can_issue_tax_invoice}, any role): a live read of an active
@@ -189,10 +171,10 @@ public class EmployeeAuthRepository {
 
     /** The one SQL copy, for repositories that already hold a jdbc template (TicketRepository). */
     public static boolean canIssueTaxInvoice(NamedParameterJdbcTemplate jdbc, long employeeId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT EXISTS (SELECT 1 FROM hr.employee e LEFT JOIN hr.division d ON d.division_id = e.division_id
-                            WHERE e.employee_id = :id AND e.is_active AND e.can_issue_tax_invoice AND """
-                + " " + NOT_IMPORT_DIVISION + ")", Map.of("id", employeeId), Boolean.class));
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM hr.employee e LEFT JOIN hr.division d ON d.division_id = e.division_id"
+                + " WHERE e.employee_id = :id AND e.is_active AND " + EmployeeGrants.holds("e", Capability.ISSUE_TAX_INVOICE)
+                + " AND " + NOT_IMPORT_DIVISION + ")", Map.of("id", employeeId), Boolean.class));
     }
 
     /** The per-person read-everything grant ({@code hr.employee.can_read_all_sales}): a live read of an active row, never
@@ -203,9 +185,7 @@ public class EmployeeAuthRepository {
 
     /** The one SQL copy, for repositories that already hold a jdbc template (TicketRepository). */
     public static boolean canReadAllSales(NamedParameterJdbcTemplate jdbc, long employeeId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject(
-            "SELECT EXISTS (SELECT 1 FROM hr.employee WHERE employee_id = :id AND is_active AND can_read_all_sales)",
-            Map.of("id", employeeId), Boolean.class));
+        return EmployeeGrants.has(jdbc, employeeId, Capability.READ_ALL_SALES);
     }
 
     /** The showroom team's grant ({@code hr.employee.can_see_showroom_orders}): reads every SHOWROOM no-project order. A
@@ -215,9 +195,7 @@ public class EmployeeAuthRepository {
     }
 
     public static boolean canSeeShowroomOrders(NamedParameterJdbcTemplate jdbc, long employeeId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject(
-            "SELECT EXISTS (SELECT 1 FROM hr.employee WHERE employee_id = :id AND is_active AND can_see_showroom_orders)",
-            Map.of("id", employeeId), Boolean.class));
+        return EmployeeGrants.has(jdbc, employeeId, Capability.SEE_SHOWROOM_ORDERS);
     }
 
     /** Stores a user-chosen password and clears the forced-change flag. */

@@ -163,6 +163,7 @@ public class NotificationRepository {
         // Deposit, payment, and order confirmation.
         Map.entry("PAYMENT_DUE_TODAY", "ครบกำหนดชำระวันนี้"),
         Map.entry("PAYMENT_OVERDUE", "เกินกำหนดชำระ"),
+        Map.entry("SUPPLIER_INVOICE_DUE", "ใบแจ้งหนี้โรงงานใกล้ครบกำหนดจ่าย"),
         Map.entry("ORDER_CONFIRMED", "ลูกค้ายืนยันคำสั่งซื้อแล้ว"),
         Map.entry("DEPOSIT_NOTICE_DRAFTED_FROM_QUOTATION", "สร้างร่างใบแจ้งยอดเงินรับมัดจำแล้ว"),
         // DepositNoticeService.issue notifies the account role. TicketEventKind.DEPOSIT_NOTICE_ISSUED
@@ -186,6 +187,9 @@ public class NotificationRepository {
         Map.entry("TAX_INVOICE_CONFIRMED", "ออกใบกำกับภาษีแล้ว ส่งของได้"),
         // TicketService#recordDeliveryInternal: goods recorded against a round by someone other than the deal's owner.
         Map.entry("DELIVERY_RECORDED", "บันทึกการส่งของแล้ว"),
+        Map.entry("DELIVERY_STATUS_CHANGED", "สถานะการส่งของเปลี่ยนแล้ว"),
+        Map.entry("DELIVERY_CANCELLED", "คลังยกเลิกรอบส่งของ"),
+        Map.entry("DELIVERY_DOC_CORRECTED", "แก้ไขเอกสารรอบส่งของแล้ว"),
         Map.entry("TAX_INVOICE_VOIDED", "ยกเลิกใบกำกับภาษี รอบส่งนี้รอออกใบกำกับใหม่"),
         // profile/ProfileRequestService#create — the HR-facing submit notification only.
         // The employee-facing approve/reject notification does NOT read this map: routing it through
@@ -274,7 +278,7 @@ public class NotificationRepository {
     /** Every active employee holding the can_issue_tax_invoice grant (read live, any role but import). */
     public List<Long> taxInvoiceIssuerIds() {
         return jdbc.queryForList("SELECT e.employee_id FROM hr.employee e LEFT JOIN hr.division d ON d.division_id = e.division_id"
-            + " WHERE e.is_active AND e.can_issue_tax_invoice AND " + th.co.glr.hr.auth.EmployeeAuthRepository.NOT_IMPORT_DIVISION,
+            + " WHERE e.is_active AND " + th.co.glr.hr.auth.EmployeeGrants.holds("e", th.co.glr.hr.auth.Capability.ISSUE_TAX_INVOICE) + " AND " + th.co.glr.hr.auth.EmployeeAuthRepository.NOT_IMPORT_DIVISION,
             Map.of(), Long.class);
     }
 

@@ -39,7 +39,7 @@ public class DealPartyRepository {
      */
     private static final String SELECT = """
         SELECT p.party_id, p.ticket_id, p.customer_id, c.name AS customer_name,
-               p.contact_id, NULLIF(TRIM(CONCAT_WS(' ', ct.first_name, ct.last_name)), '') AS contact_name,
+               p.contact_id, NULLIF(TRIM(CONCAT_WS(' ', ct.first_name, ct.last_name)), '') AS contact_name, ct.phone AS contact_phone, ct.position AS contact_position,
                p.role, p.status, p.not_awarded_reason, p.is_headline, p.split_ticket_id, st.code AS split_ticket_code,
                lq.quotation_id AS latest_quotation_id, lq.number AS latest_quotation_number,
                lq.doc_status AS latest_quotation_status, lq.total_amount AS latest_subtotal,
@@ -525,7 +525,7 @@ public class DealPartyRepository {
         }
         return new DealPartyDto(
             rs.getLong("party_id"), rs.getLong("ticket_id"), rs.getLong("customer_id"), rs.getString("customer_name"),
-            nullableLong(rs, "contact_id"), rs.getString("contact_name"),
+            nullableLong(rs, "contact_id"), rs.getString("contact_name"), rs.getString("contact_phone"), rs.getString("contact_position"),
             rs.getString("role"), rs.getString("status"), rs.getString("not_awarded_reason"), rs.getBoolean("is_headline"),
             nullableLong(rs, "split_ticket_id"), rs.getString("split_ticket_code"),
             nullableLong(rs, "latest_quotation_id"), rs.getString("latest_quotation_number"),

@@ -4,10 +4,10 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCard, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
 import { importStepMeta } from '../importProgress/importSteps.js';
 import { cn } from '../../utils/cn.js';
-import { formatThaiDate } from '../../utils/format.js';
+import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 import { DownloadIrButton } from './DownloadIrButton.jsx';
 import { IrNo } from './IrNo.jsx';
-import { formatQty, irRows, lotWho, roundSummaryLine, stepPillText, stepTone } from './shipmentRounds.js';
+import { formatQty, irRows, lotWho, roundName, roundSummaryLine, roundTypedName, singaporeArrivalFlag, stepPillText, stepTone } from './shipmentRounds.js';
 
 // Phone (≤720px) queue of /fulfilment, board N01: the IRs waiting for a round, then one card per shipment round with its
 // lots inline. A round is the unit that moves: the button advances every IR on it.
@@ -54,9 +54,10 @@ const ROW = 'flex min-h-14 gap-3 border-0 border-t border-solid border-border-su
 export function RoundQueuePhone({ rounds, canOpenDeal, advanceButton }) {
   return rounds.map((r) => {
     const rows = irRows(r);
+    const flag = singaporeArrivalFlag(r, bangkokTodayIso());
     const line = [roundSummaryLine(r), roundSummaryLine(r).includes('ถึง') ? '' : etaText(r)].filter(Boolean).join(' · ');
     return (
-      <PhoneSection key={r.id} title={[r.factoryName || '—', r.facts?.label].filter(Boolean).join(' · ')} meta={`${rows.length} ใบขอซื้อ`}>
+      <PhoneSection key={r.id} title={[r.factoryName || '—', roundName(r)].filter(Boolean).join(' · ')} meta={[roundTypedName(r), `${rows.length} ใบขอซื้อ`].filter(Boolean).join(' · ')}>
         <PhoneCard data-testid="round-card" data-round-id={r.id}>
           <div className={PHONE_PAD}>
             <div className="flex items-start justify-between gap-3">
@@ -71,7 +72,7 @@ export function RoundQueuePhone({ rounds, canOpenDeal, advanceButton }) {
               <>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <b className="text-lg">{row.who}</b>
-                  <small className="text-sm text-text-muted"><code className="font-mono">{row.docNumber}</code> · {row.lotText}</small>
+                  <small className="text-sm text-text-muted"><code className="font-mono">{row.docNumber}</code> · {row.lotText}{flag ? ` · ${flag}` : ''}</small>
                 </span>
                 <b className="max-w-[45%] flex-none text-right text-phone-md tabular-nums">{row.qtyText}</b>
               </>

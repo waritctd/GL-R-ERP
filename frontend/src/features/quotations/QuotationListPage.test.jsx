@@ -19,6 +19,8 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       },
       depositNotices: { listAll: vi.fn(), counts: vi.fn() },
       storedRemainingInvoices: { listAll: vi.fn(), counts: vi.fn() },
+      paymentSlips: { list: vi.fn() },
+      salesDocuments: { taxInvoices: vi.fn(), received: vi.fn() },
     },
   };
 });
@@ -231,7 +233,7 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     api.depositNotices.listAll.mockResolvedValue({ depositNotices: [noticeRow()] });
     api.depositNotices.counts.mockResolvedValue({ all: 3, draft: 1, issued: 2 });
     api.storedRemainingInvoices.listAll.mockResolvedValue({ remainingInvoices: [] });
-    api.storedRemainingInvoices.counts.mockResolvedValue({ all: 0, draft: 0, issued: 0 });
+    api.storedRemainingInvoices.counts.mockResolvedValue({ all: 1, draft: 0, issued: 1 });
   });
 
   const docTabs = () => within(screen.getByRole('tablist', { name: 'ประเภทเอกสาร' })).getAllByRole('tab');
@@ -250,6 +252,12 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
 
     fireEvent.click(docTabs()[2]);
     expect((await screen.findAllByText('ยังไม่มีใบแจ้งหนี้ส่วนที่เหลือ')).length).toBeGreaterThan(0);
+  });
+
+  it('hides a document tab whose count is zero', async () => {
+    api.storedRemainingInvoices.counts.mockResolvedValue({ all: 0, draft: 0, issued: 0 });
+    renderListPage(salesUser);
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /^ใบแจ้งหนี้ส่วนที่เหลือ/ })).toBeNull());
   });
 
   it('a notice row names its quotation and links it only when the quotation is known', async () => {
@@ -283,6 +291,58 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(await screen.findByText('QD69-0001')).not.toBeNull();
     expect(screen.queryByRole('tablist', { name: 'ประเภทเอกสาร' })).toBeNull();
     expect(api.depositNotices.listAll).not.toHaveBeenCalled();
+  });
+
+  it('S8: the การเงิน toggle shows only to account, ceo and Sales Support; its three lists carry counts and the AI kind renders', async () => {
+    api.paymentSlips.list.mockResolvedValue({ slips: [
+      { id: 1, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', amount: 10000, status: 'PENDING', submittedAt: '2026-12-08T03:00:00Z' },
+      { id: 2, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', amount: 48150, status: 'RETURNED', returnReason: 'ยอดในสลิปไม่ตรง', submittedAt: '2026-12-05T03:00:00Z' },
+    ] });
+    api.salesDocuments.taxInvoices.mockResolvedValue({ rows: [
+      { kind: 'AI', number: 'AI2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: null, date: '2026-12-08', amount: null, moneyState: 'AI_WAITING' },
+      { kind: 'IV', number: 'IV2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: 1, date: '2026-12-06', amount: 48150, moneyState: 'SLIP_SENT' },
+    ] });
+    const receipts = [
+      { receiptId: 1, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', kind: 'DEPOSIT', docCode: 'GLRD69901', amount: 66250, receivedDate: '2026-12-02', expressDoneAt: null, expressDoneByName: null },
+      { receiptId: 2, ticketId: 93, ticketCode: 'PR-2026-9003', customerName: 'ร้านตัวอย่าง', kind: 'BALANCE', docCode: 'GLRD69903', amount: 24075, receivedDate: '2026-12-08', expressDoneAt: '2026-12-08T07:05:00Z', expressDoneByName: 'Sales Support' },
+    ];
+    api.salesDocuments.received.mockImplementation(async ({ express } = {}) => ({
+      rows: receipts.filter((r) => (express === 'done' ? r.expressDoneAt : express === 'pending' ? !r.expressDoneAt : true)),
+    }));
+
+    renderListPage(salesUser);
+    await screen.findByRole('tablist', { name: 'ประเภทเอกสาร' });
+    expect(screen.queryByTestId('view-finance')).toBeNull();
+    cleanup();
+    renderListPage(importUser, '/quotations?view=finance');
+    await screen.findByText('QD69-0001');
+    expect(screen.queryByTestId('sales-finance')).toBeNull();
+    cleanup();
+
+    renderListPage({ ...salesUser, canManageAllSalesDocuments: true });
+    fireEvent.click(await screen.findByTestId('view-finance'));
+    expect(screen.getByTestId('location-search').textContent).toBe('?view=finance');
+    await waitFor(() => expect(screen.getByTestId('fin-slips').textContent).toBe('สลิปรอยืนยัน2'));
+    expect(screen.getByText('PR-2026-9001 · ฝ่ายบัญชี: ยอดในสลิปไม่ตรง')).not.toBeNull();
+    expect(screen.getAllByRole('button', { name: 'แนบสลิปใหม่' })).toHaveLength(1); // only the sent-back row
+    await waitFor(() => expect(screen.getByTestId('fin-invoices').textContent).toBe('ใบกำกับภาษี2'));
+    fireEvent.click(screen.getByTestId('fin-invoices'));
+    expect(await screen.findByText('AI2699901')).not.toBeNull();
+    expect(screen.getByText('ออก AI แล้ว รอรับเงิน')).not.toBeNull();
+    expect(screen.getByText('สลิปถูกส่งกลับ')).not.toBeNull();
+    expect(screen.queryByRole('link', { name: 'ไปหน้าใบกำกับภาษี' })).toBeNull(); // not an issuer
+    expect(screen.getByTestId('location-search').textContent).toBe('?view=finance&fin=invoices');
+    fireEvent.click(screen.getByTestId('fin-received'));
+    // default chip = ยังไม่ทำใน Express, counts from the unfiltered list; the tick control shows to Sales Support
+    expect(await screen.findByText('PR-2026-9001 · GLRD69901 · ใบแจ้งมัดจำ')).not.toBeNull();
+    expect(screen.queryByText('PR-2026-9003 · GLRD69903 · ใบแจ้งหนี้ส่วนที่เหลือ')).toBeNull();
+    expect(screen.getByTestId('express-chip-pending').textContent).toBe('ยังไม่ทำใน Express1');
+    expect(screen.getByTestId('express-chip-done').textContent).toBe('ทำใน Express แล้ว1');
+    expect(screen.getByRole('checkbox', { name: 'ทำใน Express แล้ว' }).checked).toBe(false);
+    fireEvent.click(screen.getByTestId('express-chip-done'));
+    expect(await screen.findByText('PR-2026-9003 · GLRD69903 · ใบแจ้งหนี้ส่วนที่เหลือ')).not.toBeNull();
+    expect(screen.getByText(/โดย Sales Support/)).not.toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'ทำใน Express แล้ว' }).checked).toBe(true);
   });
 
   it('a quotation row lists the documents made from it; an invoice opens the dialog on that quotation', async () => {

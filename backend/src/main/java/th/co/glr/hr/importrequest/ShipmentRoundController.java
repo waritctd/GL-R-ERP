@@ -118,6 +118,16 @@ public class ShipmentRoundController {
         return Map.of("round", service.addDocument(id, kind, docNo, docDate, note, file, sessions.requireUser(session)));
     }
 
+    @PostMapping("/{id}/extra-lines")
+    Map<String, ShipmentRoundDto> addExtraLine(@PathVariable long id, @RequestBody ShipmentRoundDtos.ExtraLineRequest request, HttpSession session) {
+        return Map.of("round", service.addExtraLine(id, request, sessions.requireUser(session)));
+    }
+
+    @DeleteMapping("/{id}/extra-lines/{lineId}")
+    Map<String, ShipmentRoundDto> deleteExtraLine(@PathVariable long id, @PathVariable long lineId, HttpSession session) {
+        return Map.of("round", service.deleteExtraLine(id, lineId, sessions.requireUser(session)));
+    }
+
     @PutMapping("/{id}/documents/{docId}")
     Map<String, ShipmentRoundDto> updateDocument(@PathVariable long id, @PathVariable long docId,
                                                  @RequestBody DocumentRequest request, HttpSession session) {

@@ -35,6 +35,9 @@ export const queryKeys = {
   paymentSlips: ({ ticketId, status } = {}) => ['payment-slips', 'list', ticketId == null ? '' : Number(ticketId), status ?? ''],
   creditNotes: (ticketId) => ['credit-notes', Number(ticketId)],
   paymentSlipsMissing: () => ['payment-slips', 'missing'],
+  // เอกสารขาย › การเงิน (spec 0015 S8). The slips tab reuses paymentSlips().
+  salesDocumentsTaxInvoices: (filters = {}) => ['sales-documents', 'tax-invoices', filters.from ?? '', filters.to ?? '', filters.q ?? ''],
+  salesDocumentsReceived: (filters = {}) => ['sales-documents', 'received', filters.from ?? '', filters.to ?? '', filters.q ?? '', filters.express ?? ''],
   paymentSlipsOpenDeals: (q) => ['payment-slips', 'open-deals', q ?? ''],
   feedbackMine: () => ['feedback', 'mine'],
   feedbackAll: () => ['feedback', 'all'],
@@ -124,6 +127,8 @@ export const queryKeys = {
   // The project's orders (root + add-ons) for the order box / switcher; under 'tickets' so a stage or money change refreshes it.
   // A deal's delivery rounds; under 'tickets' so any deal refresh reloads it.
   deliveryTripsHome: () => ['delivery-trips', 'home'],
+  roundDetail: (rid) => ['delivery-rounds', 'detail', Number(rid)],
+  shippingReport: (params) => ['delivery-rounds', 'report', params],
   invoiceQueue: () => ['delivery-rounds', 'awaiting-invoice'],
   issuedInvoices: () => ['delivery-rounds', 'issued-invoices'],
   deliveryRequests: (id) => ['tickets', 'delivery-requests', id == null ? id : Number(id)],
@@ -158,6 +163,7 @@ export const queryKeys = {
   // Same reasoning, for UnitBasis's four codes. See features/pricingRequests/unitBasisCatalog.js.
   unitBasisCatalog: () => ['meta', 'unit-bases'],
   // See ticketDetail's comment above for why Number() matters.
+  ticketPath: (id) => ['tickets', 'path', id == null ? id : Number(id)],
   ticketActions: (id) => ['tickets', 'actions', id == null ? id : Number(id)],
   // Finance-only read model of one deal (GET /api/finance/deals/{id}), account + ceo. Number()-coerced for the
   // same route-param-is-a-string reason as ticketDetail above.
@@ -182,6 +188,12 @@ export const queryKeys = {
   storedImportRequestDetail: (id) => ['importRequests', 'detail', id],
   // Import's queue (rounds + waiting IRs) and one round by id (GET /api/shipment-rounds[/{id}]).
   shipmentRounds: () => ['shipmentRounds', 'list'],
+  // GET /api/import-treasury/factories and a factory's files (spec 0016).
+  importTreasuryFactories: () => ['importTreasury', 'factories'],
+  importTreasurySummary: () => ['importTreasury', 'summary'],
+  importTreasuryFxRates: (days) => ['importTreasury', 'fxRates', days],
+  importTreasuryInvoices: (status) => ['importTreasury', 'invoices', status],
+  importTreasuryFactoryFiles: (factoryId) => ['importTreasury', 'factoryFiles', Number(factoryId)],
   shipmentRound: (id) => ['shipmentRounds', 'detail', Number(id)],
   // The import-only per-deal view (GET /api/import/deals/{id}). Number() for the same route-param string vs
   // numeric-field reason as ticketDetail above.

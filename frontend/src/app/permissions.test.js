@@ -300,6 +300,13 @@ describe('canAccessPath under the release lockdown', () => {
       expect(guard(path, sales), `sales -> ${path}`).toBe(false);
     }
     expect(guard('/commissions', salesManager)).toBe(true);
+    // Owner ruling 2026-12-09: a sales person with the sales-operations grant (Sales Support) is refused; a plain rep and the manager are not.
+    expect(guard('/commissions', { role: 'sales', canManageAllSalesDocuments: true })).toBe(false);
+    expect(guard('/commissions', { role: 'sales' })).toBe(true);
+    expect(guard('/commissions', { ...salesManager, canManageAllSalesDocuments: true })).toBe(true);
+    // Same ruling day: Sales Support may open the pricing queue; a plain rep may not.
+    expect(guard('/pricing-requests', { role: 'sales', canManageAllSalesDocuments: true })).toBe(true);
+    expect(guard('/pricing-requests', { role: 'sales' })).toBe(false);
   });
 
   // v2.3.0 read-all grant: a per-person flag opens exactly the reader pages through the lock; the same role WITHOUT the flag
@@ -339,10 +346,10 @@ describe('canAccessPath under the release lockdown', () => {
 
   it('releases account only การเงิน', async () => {
     const { canAccessPath: guard } = await locked();
-    for (const path of ['/finance', '/finance/billing-notes', '/leave']) {
+    for (const path of ['/finance', '/finance/billing-notes', '/leave', '/quotations']) {
       expect(guard(path, account), `account -> ${path}`).toBe(true);
     }
-    for (const path of ['/tickets', '/tickets/7', '/tickets/7/deposit', '/fulfilment', '/pricing-requests', '/quotations', '/commissions', '/catalog', '/payroll', '/some-feature-added-later']) {
+    for (const path of ['/tickets', '/tickets/7', '/tickets/7/deposit', '/fulfilment', '/pricing-requests', '/quotations/new', '/quotations/7', '/commissions', '/catalog', '/payroll', '/some-feature-added-later']) {
       expect(guard(path, account), `account -> ${path}`).toBe(false);
     }
   });
@@ -593,6 +600,8 @@ describe('quotation release through the self-service lockdown', () => {
     const { canAccessPath: can } = await locked();
     for (const role of ['import', 'account', 'employee', 'warehouse', 'qc']) {
       for (const path of QUOTATION_PATHS) {
+        // account reads the /quotations list itself for its การเงิน level (S8); the pages under it stay locked.
+        if (role === 'account' && path === '/quotations') continue;
         expect(can(path, user(role)), `${role} ${path}`).toBe(false);
       }
     }

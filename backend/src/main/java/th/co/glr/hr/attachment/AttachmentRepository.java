@@ -130,6 +130,14 @@ public class AttachmentRepository {
         jdbc.update("DELETE FROM sales.attachment WHERE attachment_id = :id", Map.of("id", id));
     }
 
+    /** Whether a deposit notice or remaining invoice names this file as its Express AI document. */
+    public boolean backsNoticeAi(long attachmentId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.deposit_notice WHERE ai_attachment_id = :id)
+                OR EXISTS (SELECT 1 FROM sales.remaining_invoice WHERE ai_attachment_id = :id)
+            """, Map.of("id", attachmentId), Boolean.class));
+    }
+
     /** CommissionService#createFromDeal registers ONE physical file into TWO independent registries that share
      * nothing but the file's path — this table and hr.file_attachment. */
     public boolean backsLiveCommission(String filePath) {

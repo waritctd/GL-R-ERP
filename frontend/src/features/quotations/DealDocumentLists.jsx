@@ -132,22 +132,12 @@ export function QuotationDocuments({ row, card = false, heading = card }) {
   const docs = row.documents;
   const notice = docs?.depositNotice ?? null;
   const invoices = docs?.remainingInvoices ?? [];
-  if (!notice && invoices.length === 0) {
-    if (card) {
-      if (row.docStatus === 'DRAFT') return null;
-      return (
-        <InfoNote testId="quotation-documents-empty">
-          {row.docStatus === 'PENDING_APPROVAL' ? 'ยังไม่มีเอกสารต่อ ออกได้หลังใบเสนอราคาอนุมัติและยืนยันคำสั่งซื้อ' : 'ยังไม่มีเอกสารต่อ'}
-        </InfoNote>
-      );
-    }
-    return <span className="text-xs text-text-muted" data-testid="quotation-documents-empty">ยังไม่มีเอกสารต่อ</span>;
-  }
+  // No follow-on documents: nothing to say. The explanatory note used to repeat on every row (RV4).
+  if (!notice && invoices.length === 0) return null;
   const received = notice ? receivedNoticeIds?.has(notice.id) === true : false;
   const otherNumber = notice && !notice.forThisQuotation ? noticeQuotationOf?.get(row.ticketId) ?? null : null;
   const lineClass = 'inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs';
   const invoiceNumber = (invoice) => invoice.docNumber ?? (invoice.version ? `ฉบับร่าง -${invoice.version}` : null);
-  const noInvoiceNote = notice && invoices.length === 0 && !received ? 'ออกได้หลังฝ่ายบัญชียืนยันรับมัดจำ' : null;
 
   return (
     <span className={cn('flex min-w-0 flex-col items-start', card ? 'gap-1.5' : 'gap-1')} data-testid="quotation-documents">
@@ -176,7 +166,6 @@ export function QuotationDocuments({ row, card = false, heading = card }) {
               badges={<DocStatusBadge status={invoice.status} />}
             />
           ))}
-          {noInvoiceNote ? <InfoNote>{`ใบแจ้งหนี้ส่วนที่เหลือ: ${noInvoiceNote}แล้ว`}</InfoNote> : null}
         </>
       ) : (
         <>
@@ -204,7 +193,6 @@ export function QuotationDocuments({ row, card = false, heading = card }) {
               <DocStatusBadge status={invoice.status} />
             </span>
           ))}
-          {noInvoiceNote ? <span className="text-2xs text-text-muted">{`แจ้งหนี้ที่เหลือ: ${noInvoiceNote}`}</span> : null}
         </>
       )}
       {openInvoice ? (
@@ -664,6 +652,7 @@ export function DealDocumentList({ kind, user, onGoToQuotations }) {
           {chips.map((chip) => {
             const active = status === chip.key;
             const count = chip.match ? rows.filter(chip.match).length : counts?.[chip.countKey];
+            if (!active && chip.key !== 'all' && count === 0) return null;
             return (
               <button
                 key={chip.key}

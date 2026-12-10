@@ -200,7 +200,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(returned.status()).isEqualTo("RETURNED");
         assertThat(returned.returnReasonCodes()).containsExactly("PAYMENT_PROOF");
         assertThat(returned.returnReasonText()).isEqualTo("สลิปไม่ชัด");
-        assertThat(notices(salesActor.id(), "DELIVERY_REQUEST_RETURNED")).singleElement().asString().contains("หลักฐานการชำระเงิน");
+        assertThat(notices(salesActor.id(), "DELIVERY_REQUEST_RETURNED")).singleElement().asString().contains("สลิป");
         assertThat(notices(warehouseEmployeeId, "DELIVERY_REQUEST_RETURNED")).isEmpty();
         refusal(() -> rounds.forward(draft.id(), warehouse), HttpStatus.CONFLICT);
         refusal(() -> rounds.addFile(draft.id(), new MockMultipartFile("file", "b.jpg", "image/jpeg", new byte[] {1}),
@@ -222,8 +222,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // Then only an active can_issue_tax_invoice holder is told (an account user without the flag is not); a second forward is a 409.
         long issuer = createEmployee(employees, "ผู้ออกใบกำกับ ทดสอบ", "issuer-dr@glr.co.th", "AC", "บัญชี", null);
         jdbc.update("UPDATE hr.employee SET can_issue_tax_invoice = TRUE WHERE employee_id = :id", Map.of("id", issuer));
-        RoundDto forwarded = rounds.forward(draft.id(), warehouse);
+        // Feedback #120: a planned ship date in the past is refused (and the round stays SENT); today or later is kept.
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok"));
+        refusal(() -> rounds.forward(draft.id(), today.minusDays(1), warehouse), HttpStatus.BAD_REQUEST);
+        RoundDto forwarded = rounds.forward(draft.id(), today, warehouse);
         assertThat(forwarded.status()).isEqualTo("FORWARDED");
+        assertThat(forwarded.plannedShipDate()).isEqualTo(today);
         assertThat(notices(issuer, "DELIVERY_REQUEST_FORWARDED")).hasSize(1);
         assertThat(notices(importHolder, "DELIVERY_REQUEST_FORWARDED")).as("import is never an issuer").isEmpty();
         long noFlag = createEmployee(employees, "บัญชี ไม่มีสิทธิ์", "acc-noflag-dr@glr.co.th", "AC", "บัญชี", null);
@@ -236,6 +240,46 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.addFile(draft.id(), new MockMultipartFile("file", "c.jpg", "image/jpeg", new byte[] {1}),
             warehouse).files()).hasSize(2);
         assertThat(eventKinds(ticketId)).contains("DELIVERY_REQUEST_RETURNED", "DELIVERY_REQUEST_FORWARDED");
+
+        // Feedback #120: the issuer's queue runs by the day a round ships (planned, else requested), not by which date field is set.
+        long second = confirmedDeal();
+        long secondRid = rounds.createDraft(second, null, salesActor).id();
+        rounds.send(picked(secondRid), null, salesActor);
+        rounds.forward(secondRid, warehouse);
+        jdbc.update("UPDATE sales.delivery_request SET planned_ship_date = :d WHERE delivery_request_id = :id", Map.of("d", today.plusDays(6), "id", draft.id()));
+        jdbc.update("UPDATE sales.delivery_request SET requested_date = :d WHERE delivery_request_id = :id", Map.of("d", today.plusDays(4), "id", secondRid));
+        assertThat(rounds.invoiceQueue(actor(issuer, "employee")).stream().map(q -> q.roundId()).toList())
+            .as("requested-only on the 4th day comes before planned on the 6th").containsExactly(secondRid, draft.id());
+        // The date can be changed or cleared while FORWARDED, by warehouse staff only, never into the past.
+        refusal(() -> rounds.setPlannedShipDate(draft.id(), today.plusDays(1), salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.setPlannedShipDate(draft.id(), today.minusDays(1), warehouse), HttpStatus.BAD_REQUEST);
+        assertThat(rounds.setPlannedShipDate(draft.id(), today.plusDays(1), warehouse).plannedShipDate()).isEqualTo(today.plusDays(1));
+        assertThat(rounds.setPlannedShipDate(draft.id(), null, warehouse).plannedShipDate()).isNull();
+        jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED' WHERE delivery_request_id = :id", Map.of("id", draft.id()));
+        refusal(() -> rounds.setPlannedShipDate(draft.id(), today.plusDays(1), warehouse), HttpStatus.CONFLICT);
+
+        // Spec 0015 S2: delivery status. Sales picks it, only the planner (the one warehouse person here) cancels, a reason is needed.
+        long rid2 = secondRid;
+        var ship = (java.util.function.BiFunction<String, String, DeliveryRequestDtos.ShipStatusRequest>)
+            (st, why) -> new DeliveryRequestDtos.ShipStatusRequest(st, why, "โทรก่อนถึง");
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("CANCELLED", "ลูกค้าเลื่อนนัด"), salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("DOC_CORRECTED", "x"), salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("BOGUS", null), salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("OTHER", null), actor(noFlag, "account")), HttpStatus.FORBIDDEN);
+        var picked = rounds.setShipStatus(rid2, ship.apply("PICKUP_WAREHOUSE", null), salesActor);
+        assertThat(picked.shipStatus()).isEqualTo("PICKUP_WAREHOUSE");
+        assertThat(picked.customerPickup()).as("only the planner flips the pickup flag").isFalse();
+        assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).as("no notice to the actor").isEmpty();
+        var cancelled = rounds.setShipStatus(rid2, ship.apply("CANCELLED", "ลูกค้าเลื่อนนัด"), warehouse);
+        assertThat(cancelled.shipStatus()).isEqualTo("CANCELLED");
+        assertThat(cancelled.shipRemark()).isEqualTo("โทรก่อนถึง");
+        assertThat(cancelled.canCancelShip()).isTrue();
+        assertThat(notices(salesActor.id(), "DELIVERY_CANCELLED")).hasSize(1);
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("BY_ROUND", null), salesActor), HttpStatus.FORBIDDEN);
+        assertThat(rounds.setShipStatus(rid2, ship.apply("BY_ROUND", null), warehouse).customerPickup()).isFalse();
+        assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).hasSize(1);
+        assertThat(jdbc.queryForList("SELECT kind FROM sales.delivery_request_event WHERE delivery_request_id = :r ORDER BY event_id",
+            Map.of("r", rid2), String.class)).containsExactly("STATUS_SET", "CANCEL", "STATUS_SET");
     }
 
     @Test
@@ -261,7 +305,10 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.list(ticketId, issuer), HttpStatus.FORBIDDEN);
         assertThat(rounds.invoiceQueue(issuer)).as("not queued until the warehouse forwards it").isEmpty();
         rounds.forward(rid, warehouse);
-        assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> assertThat(q.roundId()).isEqualTo(rid));
+        assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> {
+            assertThat(q.roundId()).isEqualTo(rid);
+            assertThat(q.plannedShipDate()).as("forwarded with no date").isNull();
+        });
         refusal(() -> rounds.invoiceQueue(warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.invoiceQueue(salesActor), HttpStatus.FORBIDDEN);
         // Account reads the queue without the grant (the ใบกำกับภาษี page), but still cannot act.
@@ -417,22 +464,25 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         long wrong = jdbc.queryForObject(fileSql, Map.of("r", r2), Long.class);
         var right = new MockMultipartFile("file", "right.pdf", "application/pdf", TaxInvoicePdfReaderTest.pdf("No. IV2611-0002"));
         var paidBefore = tickets.sumPaid(ticketId);
-        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, salesActor), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, warehouse), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.replaceInvoiceFile(r2, new MockMultipartFile("file", "x.pdf", "application/pdf", new byte[] {1}), wrong, issuer),
+        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, "ไฟล์ผิดคน", salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, "ไฟล์ผิดคน", warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.replaceInvoiceFile(r2, new MockMultipartFile("file", "x.pdf", "application/pdf", new byte[] {1}), wrong, "ไฟล์ผิดคน", issuer),
             HttpStatus.BAD_REQUEST);
-        RoundDto swapped = rounds.replaceInvoiceFile(r2, right, wrong, issuer).round();
+        RoundDto swapped = rounds.replaceInvoiceFile(r2, right, wrong, "ไฟล์ผิดคน", issuer).round();
         assertThat(swapped.status()).isEqualTo("INVOICED");
         assertThat(swapped.invoice().number()).isEqualTo("IV2611-0002");
         assertThat(swapped.files()).filteredOn(f -> "INVOICE".equals(f.kind())).extracting(f -> f.fileName()).containsExactly("right.pdf");
         assertThat(jdbc.queryForObject(fileSql, Map.of("r", r2), Long.class)).isNotEqualTo(wrong);
         assertThat(tickets.sumPaid(ticketId)).isEqualByComparingTo(paidBefore);
         assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_FILE_REPLACED");
-        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, issuer), HttpStatus.CONFLICT); // a stale screen
+        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, "x", issuer), HttpStatus.BAD_REQUEST);
+        assertThat(jdbc.queryForList("SELECT kind FROM sales.delivery_request_event WHERE delivery_request_id = :r", Map.of("r", r2), String.class))
+            .containsExactly("DOC_CORRECTION");
+        refusal(() -> rounds.replaceInvoiceFile(r2, right, wrong, "ไฟล์ผิดคน", issuer), HttpStatus.CONFLICT); // a stale screen
         assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).anyMatch(n -> String.valueOf(n).contains("เปลี่ยนไฟล์"));
         // Account in scope, without the issuer grant, may swap too.
         var account = actor(createEmployee(employees, "บัญชี เปลี่ยนไฟล์", "acc-swap-dr@glr.co.th", "AC", "บัญชี", null), "account");
-        rounds.replaceInvoiceFile(r2, right, jdbc.queryForObject(fileSql, Map.of("r", r2), Long.class), account);
+        rounds.replaceInvoiceFile(r2, right, jdbc.queryForObject(fileSql, Map.of("r", r2), Long.class), "ไฟล์ผิดคน", account);
         jdbc.update("DELETE FROM sales.delivery_record WHERE delivery_request_id = :r", Map.of("r", r2));
         RoundDto back = rounds.voidInvoice(r2, new DeliveryRequestDtos.VoidInvoiceRequest("พิมพ์ยอดผิด"), issuer);
         assertThat(back.status()).isEqualTo("FORWARDED");
@@ -601,7 +651,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         invoice(r1, "IV2611-0501", "1000.00", issuer);
         // confirmFinalPayment with nothing outstanding only walks the track to FULLY_PAID (no receipt): the state it leaves.
         jdbc.update("UPDATE sales.ticket SET payment_status = 'FULLY_PAID' WHERE ticket_id = :t", Map.of("t", ticketId));
-        assertThat(refusal(() -> rounds.voidInvoice(r1, new DeliveryRequestDtos.VoidInvoiceRequest("x"), issuer), HttpStatus.CONFLICT)
+        assertThat(refusal(() -> rounds.voidInvoice(r1, new DeliveryRequestDtos.VoidInvoiceRequest("ลูกค้าขอแก้ชื่อ"), issuer), HttpStatus.CONFLICT)
             .getMessage()).contains("ยืนยันรับชำระครบแล้ว");
     }
 
@@ -852,7 +902,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.setPickup(rid, false, warehouse), HttpStatus.FORBIDDEN);
         assertThat(rounds.setPickup(rid, false, manager).customerPickup()).isFalse();
         assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(rid);
-        assertThat(rounds.setPickup(rid, true, manager).customerPickup()).isTrue();
+        var pickedUp = rounds.setPickup(rid, true, manager);
+        assertThat(pickedUp.customerPickup()).isTrue();
+        assertThat(pickedUp.canCancelShip()).as("the planner keeps the cancel right in every round response").isTrue();
 
         refusal(() -> rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "  ", null, null), manager), HttpStatus.BAD_REQUEST);
         refusal(() -> ticketService.completeDelivery(ticket, new th.co.glr.hr.ticket.CompleteDeliveryRequest(null, null), salesActor),
@@ -1301,6 +1353,56 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
 
     private static UpdateRequest invoicePick(Long customerId, String source) {
         return new UpdateRequest(null, null, null, null, null, null, null, customerId, source, null);
+    }
+
+    @Test
+    void shippingReport_listsSentRoundsWithoutDrafts_filtersThem_andReadsPerRole() {
+        long ticketId = confirmedDeal();
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        assertThat(rounds.report(null, null, null, null, null, null, warehouse).items()).as("a draft is not listed").isEmpty();
+        refusal(() -> rounds.detail(rid, warehouse), HttpStatus.NOT_FOUND);
+        rounds.send(picked(rid), null, salesActor);
+        jdbc.update("UPDATE sales.delivery_request SET planned_ship_date = :d WHERE delivery_request_id = :id", Map.of("d", TODAY.plusDays(3), "id", rid));
+        var all = rounds.report(null, null, null, null, null, null, warehouse);
+        assertThat(all.total()).isEqualTo(1);
+        assertThat(all.items().get(0)).satisfies(i -> {
+            assertThat(i.deliveryRequestId()).isEqualTo(rid);
+            assertThat(i.shipDate()).isEqualTo(TODAY.plusDays(3));
+            assertThat(i.shipStatus()).as("none chosen yet").isNull();
+            assertThat(i.correctionCount()).isZero();
+        });
+        assertThat(rounds.report(null, null, "UNSET", null, null, null, warehouse).total()).isEqualTo(1);
+        assertThat(rounds.report(null, null, "", null, null, null, warehouse).total()).as("an empty status filters nothing").isEqualTo(1);
+        assertThat(rounds.report(null, null, "BY_ROUND", null, null, null, warehouse).total()).isZero();
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DOC_CORRECTED', ship_remark = 'โทรก่อนถึง' WHERE delivery_request_id = :id", Map.of("id", rid));
+        jdbc.update("INSERT INTO sales.delivery_request_event (delivery_request_id, kind, ship_status, reason, actor_id, actor_name) VALUES (:id, 'DOC_CORRECTION', NULL, 'แก้ไขเลขที่ใบกำกับ', :a, 'x')", Map.of("id", rid, "a", warehouse.id()));
+        assertThat(rounds.report(null, null, "DOC_CORRECTED", null, null, null, warehouse).items()).singleElement().satisfies(i -> {
+            assertThat(i.correctionCount()).isEqualTo(1);
+            assertThat(i.shipRemark()).isEqualTo("โทรก่อนถึง");
+        });
+        assertThat(rounds.report(null, null, "UNSET", null, null, null, warehouse).total()).as("a chosen status leaves UNSET").isZero();
+        assertThat(rounds.report(TODAY.plusDays(1), null, null, null, null, null, warehouse).total()).as("requested before the range").isZero();
+        assertThat(rounds.report(null, null, null, "zzz-no-match", null, null, warehouse).total()).isZero();
+        // The owning rep reads it, another rep sees none of it, import and a role with no business there are refused.
+        assertThat(rounds.report(null, null, null, null, null, null, salesActor).total()).isEqualTo(1);
+        assertThat(rounds.report(null, null, null, null, null, null, otherSales).total()).isZero();
+        refusal(() -> rounds.report(null, null, null, null, null, null, actor(warehouse.id(), "import")), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.report(null, null, null, null, null, null, actor(warehouse.id(), "employee")), HttpStatus.FORBIDDEN);
+
+        // S4, the round page: the same readers and row rule; the warehouse gets the state of payment but no amount.
+        jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED', invoice_number = 'IV-DETAIL-1', invoice_date = CURRENT_DATE,"
+            + " invoice_total = 1234, payment_state = 'PAID' WHERE delivery_request_id = :id", Map.of("id", rid));
+        var seenByWarehouse = rounds.detail(rid, warehouse);
+        assertThat(seenByWarehouse.round().invoice().total()).as("no amount for the warehouse").isNull();
+        assertThat(seenByWarehouse.paymentState()).isEqualTo("PAID");
+        assertThat(seenByWarehouse.events()).singleElement().satisfies(e -> assertThat(e.kind()).isEqualTo("DOC_CORRECTION"));
+        assertThat(seenByWarehouse.canAttachProof()).isTrue();
+        var seenByOwner = rounds.detail(rid, salesActor);
+        assertThat(seenByOwner.round().invoice().total()).isEqualByComparingTo("1234");
+        assertThat(seenByOwner.round().canSetShipStatus()).as("the owner may set the status, never cancel").isTrue();
+        assertThat(seenByOwner.round().canCancelShip()).isFalse();
+        refusal(() -> rounds.detail(rid, otherSales), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.detail(rid, actor(warehouse.id(), "import")), HttpStatus.FORBIDDEN);
     }
 
     /** What a rep does before sending: the job's own customer, unless the round already has a pick. */
@@ -1762,11 +1864,11 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             + " WHERE customer_id = :c", Map.of("c", buyer));
         String fileSql = "SELECT invoice_attachment_id FROM sales.delivery_request WHERE delivery_request_id = :r";
         var wrong = rounds.replaceInvoiceFile(rid, buyerPdf("บริษัท รายอื่น จำกัด", "0100000000555"),
-            jdbc.queryForObject(fileSql, Map.of("r", rid), Long.class), issuer);
+            jdbc.queryForObject(fileSql, Map.of("r", rid), Long.class), "ไฟล์ผิดคน", issuer);
         assertThat(wrong.buyerMismatch()).isEqualTo(other);
         assertThat(wrong.round().status()).isEqualTo("INVOICED");
         assertThat(rounds.replaceInvoiceFile(rid, buyerPdf(name, "0100000000444"),
-            jdbc.queryForObject(fileSql, Map.of("r", rid), Long.class), issuer).buyerMismatch()).isNull();
+            jdbc.queryForObject(fileSql, Map.of("r", rid), Long.class), "ไฟล์ผิดคน", issuer).buyerMismatch()).isNull();
     }
 
     @Test

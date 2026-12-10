@@ -85,7 +85,9 @@ public class FinanceDealService {
     /** Oversight readers (sales_manager role or read-all holder) that are NOT finance roles themselves. */
     private boolean isReadOnlyViewer(UserPrincipal actor) {
         return actor != null && !ALLOWED_ROLES.contains(actor.role())
-            && OversightReader.is(actor, tickets::holdsReadAllSalesGrant);
+            && (OversightReader.is(actor, tickets::holdsReadAllSalesGrant)
+                // Sales Support opens the Express documents set from เอกสารขาย › การเงิน (spec 0015 S8): same read only view.
+                || tickets.holdsManageAllSalesDocuments(actor));
     }
 
     // ── money actions (each delegates, then returns the finance view) ───────────────────────

@@ -106,6 +106,23 @@ class CommissionListScopeIntegrationTest extends AbstractPostgresIntegrationTest
         }
     }
 
+    /** Owner ruling 2026-12-09: a sales person holding the sales-operations grant (Sales Support) gets 403 on every
+     * rep-facing commission read; a plain rep and the sales manager (even with the grant) keep their access. */
+    @Test
+    void salesSupportHolderIsForbidden_plainRepAndManagerAreNot() {
+        seedManualCommission(repAId, PAYROLL_MONTH);
+        jdbc.getJdbcOperations().update(
+            "UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = ?", repBId);
+        UserPrincipal supportActor = principal(repBId, "sales");
+
+        assertThatThrownBy(() -> commissionService.list(PAYROLL_MONTH, supportActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+        assertThatThrownBy(() -> commissionService.monthlySummary(null, PAYROLL_MONTH, supportActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+        assertThat(commissionService.list(PAYROLL_MONTH, repAActor)).isNotEmpty();
+        assertThat(commissionService.list(PAYROLL_MONTH, managerActor)).isNotEmpty();
+    }
+
     // ── helpers ───────────────────────────────────────────────────────────────────────────
 
     /** Seeds one real commission row via the real CommissionService#createManualCommission path (a sales_manager

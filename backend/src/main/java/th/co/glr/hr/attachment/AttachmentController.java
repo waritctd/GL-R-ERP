@@ -55,7 +55,10 @@ public class AttachmentController {
     Map<String, List<AttachmentDto>> list(@PathVariable long ticketId, HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
         boolean grantOnly = requireTicketReadAccess(ticketId, user);
-        return Map.of("attachments", attachments.findByTicketId(ticketId, mayReadRoundFiles(user), !grantOnly));
+        return Map.of("attachments", attachments.findByTicketId(ticketId, mayReadRoundFiles(user), !grantOnly).stream()
+            // The Express AI file carries prices: import never sees it, like the notices it belongs to.
+            .filter(a -> mayReadRoundFiles(user) || !AttachType.AI_DOCUMENT.equals(a.attachType()))
+            .toList());
     }
 
     @PostMapping("/tickets/{ticketId}/attachments")
@@ -67,7 +70,13 @@ public class AttachmentController {
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
-        requireTicketWriteAccess(ticketId, user);
+        // Accounting sets a notice's AI number on any deal (NoticeAiService) but writes no other deal document: it may
+        // add that one file, wherever it may set the number.
+        if ("account".equals(user.role()) && AttachType.AI_DOCUMENT.equalsIgnoreCase(attachType)) {
+            requireTicketSummary(ticketId);
+        } else {
+            requireTicketWriteAccess(ticketId, user);
+        }
         if (file.isEmpty()) throw new ApiException(HttpStatus.BAD_REQUEST, "ไฟล์ว่างเปล่า");
 
         FileStorageService.StoredFile storedFile = fileStorage.store("tickets", ticketId, file, Set.of());
@@ -86,7 +95,7 @@ public class AttachmentController {
             throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์");
         }
         // A delivery round's files carry prices: refused as if absent, before any other gate.
-        if (!mayReadRoundFiles(user) && attachments.isRoundFile(id)) {
+        if (!mayReadRoundFiles(user) && (AttachType.AI_DOCUMENT.equals(dto.attachType()) || attachments.isRoundFile(id))) {
             throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์");
         }
         boolean grantOnly = requireAttachmentReadAccess(dto, user);
@@ -127,6 +136,10 @@ public class AttachmentController {
             throw new ApiException(HttpStatus.CONFLICT, "สลิปที่ส่งแล้วลบไม่ได้");
         }
         requireAttachmentWriteAccess(dto, user);
+        // ai_attachment_id has no foreign key: deleting the file would leave a dead link on the notice.
+        if (attachments.backsNoticeAi(id)) {
+            throw new ApiException(HttpStatus.CONFLICT, "ไฟล์นี้ผูกกับเลข AI อยู่ เอาไฟล์ออกที่เลข AI ก่อน");
+        }
         if (isIssuerFile(dto)) {
             tickets.lockTicketForUpdate(dto.ticketId()); // serialize with the invoice confirm before reading the round status
             requireInvoiceFileDeletable(id, dto, user);

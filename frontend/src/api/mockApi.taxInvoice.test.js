@@ -101,10 +101,10 @@ describe('mockApi delivery rounds — tax invoice', () => {
     const issued = (await api.deliveryRequests.issued()).items;
     expect(issued[0]).toMatchObject({ roundId: round.id, invoiceNumber: 'IV2611-0042', invoiceTotal: 100, paymentState: 'PAID', canVoid: true });
     expect(done.viewer.canVoid).toBe(true);
-    const swapped = await api.deliveryRequests.replaceInvoiceFile(round.id, pdf('right.pdf'), issued[0].attachmentId);
+    const swapped = await api.deliveryRequests.replaceInvoiceFile(round.id, pdf('right.pdf'), issued[0].attachmentId, 'ไฟล์ผิดคน');
     expect(swapped.buyerMismatch).toBeNull();
     expect((await api.deliveryRequests.issued()).items[0].fileName).toBe('right.pdf');
-    await expect(api.deliveryRequests.replaceInvoiceFile(round.id, pdf('again.pdf'), issued[0].attachmentId)).rejects.toThrow('ถูกเปลี่ยนไปแล้ว');
+    await expect(api.deliveryRequests.replaceInvoiceFile(round.id, pdf('again.pdf'), issued[0].attachmentId, 'ไฟล์ผิดคน')).rejects.toThrow('ถูกเปลี่ยนไปแล้ว');
     await expect(api.deliveryRequests.confirmInvoice(round.id, body)).rejects.toThrow('ถูกดำเนินการแล้ว');
 
     // Account (in scope) may read non-draft rounds and void; a rep may not void; import never sees money or files.
@@ -178,17 +178,17 @@ describe('mockApi delivery rounds — tax invoice', () => {
     // Now r1 is not the latest any more: the reason is shown and the void refused.
     const shown = (await api.deliveryRequests.list(18)).rounds;
     expect(shown.find((r) => r.id === r1.id).viewer).toMatchObject({ canVoid: false, voidBlockedReason: expect.stringContaining(`รอบส่งที่ ${r2.roundNo}`) });
-    await expect(api.deliveryRequests.voidInvoice(r1.id, { reason: 'x' })).rejects.toThrow('เฉพาะใบกำกับที่ยืนยันล่าสุด');
+    await expect(api.deliveryRequests.voidInvoice(r1.id, { reason: 'ยอดผิด' })).rejects.toThrow('เฉพาะใบกำกับที่ยืนยันล่าสุด');
     // The latest invoice cannot be voided once money was recorded after it, nor once the deal is confirmed paid in full.
     await login('account@glr.co.th');
     await api.finance.recordPayment(18, { kind: 'BALANCE', amount: 1, allowOverpayment: true, note: 'ทดสอบ', confirmPossibleDuplicate: true });
     await login('qc@glr.co.th');
-    await expect(api.deliveryRequests.voidInvoice(r2.id, { reason: 'x' })).rejects.toThrow('มีการบันทึกรับเงินหลังใบกำกับนี้แล้ว');
+    await expect(api.deliveryRequests.voidInvoice(r2.id, { reason: 'ยอดผิด' })).rejects.toThrow('มีการบันทึกรับเงินหลังใบกำกับนี้แล้ว');
     patchTicketForTests(18, { paymentStatus: 'FULLY_PAID' });
     expect((await api.deliveryRequests.list(18)).rounds.find((r) => r.id === r2.id).viewer.voidBlockedReason).toContain('ชำระครบแล้ว');
     patchTicketForTests(18, { paymentStatus: 'DEPOSIT_PAID' });
     await login('import@glr.co.th');
-    await expect(api.deliveryRequests.voidInvoice(r2.id, { reason: 'x' })).rejects.toThrow('บทบาทนำเข้าไม่สามารถออกใบกำกับได้');
+    await expect(api.deliveryRequests.voidInvoice(r2.id, { reason: 'ยอดผิด' })).rejects.toThrow('บทบาทนำเข้าไม่สามารถออกใบกำกับได้');
   });
 
   it('asks the pre-portal deposit on an old deal and writes exactly one PRE_PORTAL receipt', async () => {

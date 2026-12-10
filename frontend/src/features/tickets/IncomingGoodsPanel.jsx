@@ -94,7 +94,8 @@ export function LotSheet({ ticketId, ir, lot, wantedBy, canMessage, showToast, o
  * no round. An IR on one whole round shows one row, ครบทั้งใบ. Read-only; no price, no factory document. Renders nothing
  * for a deal with no issued IR.
  */
-export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast }) {
+/** `collapsed` (RV2): the whole tracker sits behind one closed row, "6 ขั้นตอน · ยังไม่เริ่ม". */
+export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast, collapsed = false }) {
   const [open, setOpen] = useState(null); // { ir, lot }
   const phone = useIsMobile();
   const query = useQuery({
@@ -202,9 +203,23 @@ export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast }) 
           );
   };
 
+  const lots = data.irs.flatMap((ir) => ir.lots);
+  const progress = lots.length === 0 ? 'ยังไม่เริ่ม' : lots.every((l) => l.step === 'RECEIVED') && data.irs.every((ir) => ir.waiting.length === 0) ? 'ถึงโกดังครบแล้ว' : 'กำลังดำเนินการ';
+  const fold = (node) => (collapsed ? (
+    <details className="group overflow-hidden rounded-md border border-border bg-surface" data-testid="incoming-fold">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-2 [&::-webkit-details-marker]:hidden">
+        <span className="flex min-w-0 flex-1 flex-col">
+          <b className="text-base">นำเข้า · ติดตามของจากโรงงาน</b>
+          <small className="text-xs text-text-muted">{IMPORT_STEPS.length} ขั้นตอน · {progress}</small>
+        </span>
+        <Icon name="chevronDown" size={18} className="transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="border-t border-border-subtle p-3">{node}</div>
+    </details>
+  ) : node);
   // M10: on a phone each IR is one row (นำเข้าสินค้า); its lots open under it.
   if (phone) {
-    return (
+    return fold(
       <section className="flex flex-col gap-2" data-testid="incoming-panel" aria-label="นำเข้าสินค้า">
         <h2 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">นำเข้าสินค้า</h2>
         {unlinked}
@@ -231,11 +246,11 @@ export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast }) 
           })}
         </ul>
         {open ? <LotSheet ticketId={ticketId} ir={open.ir} lot={open.lot} wantedBy={data.wantedBy} canMessage={canMessage} showToast={showToast} onClose={() => setOpen(null)} /> : null}
-      </section>
+      </section>,
     );
   }
 
-  return (
+  return fold(
     <Panel title="ของกำลังมา" data-testid="incoming-panel">
       <p className="m-0 mb-3 text-sm text-text-muted" data-testid="incoming-total">
         {data.totalUnit ? <>ถึงโกดังแล้ว <b className="text-text">{formatQty(data.totalReceived)} / {formatQty(data.totalOrdered)}</b> {data.totalUnit} · </> : null}
@@ -244,6 +259,6 @@ export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast }) 
       {unlinked}
       <div className="flex flex-col gap-4">{data.irs.map(renderIr)}</div>
       {open ? <LotSheet ticketId={ticketId} ir={open.ir} lot={open.lot} wantedBy={data.wantedBy} canMessage={canMessage} showToast={showToast} onClose={() => setOpen(null)} /> : null}
-    </Panel>
+    </Panel>,
   );
 }

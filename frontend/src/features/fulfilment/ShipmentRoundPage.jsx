@@ -24,9 +24,10 @@ import { canAccessPath } from '../../app/permissions.js';
 import { LotModal } from './LotModal.jsx';
 import { PlanRoundSheet } from './PlanRoundSheet.jsx';
 import { RoundDocuments } from './RoundDocuments.jsx';
+import { RoundExtraLines } from './RoundExtraLines.jsx';
 import { RoundFactsModal } from './RoundFactsModal.jsx';
 import {
-  factLabel, formatQty, lotArrivalText, lotLabel, lotProduct, lotsEditable, lotWho, lotWhoSub, roundIrCount, roundIrSummary, roundTitle, STEP_DATE_KEY, stepPillText, stepTone,
+  factLabel, formatQty, lotArrivalText, lotLabel, lotProduct, lotsEditable, lotWho, lotWhoSub, roundIrCount, roundIrSummary, roundName, roundTitle, roundTypedName, STEP_DATE_KEY, stepPillText, stepTone,
 } from './shipmentRounds.js';
 import { invalidateAfterRoundChange, useRoundUndo } from './useRoundUndo.jsx';
 
@@ -164,7 +165,8 @@ export function ShipmentRoundPage({ user, showToast }) {
         <>
           <PhoneHeader title="รอบขนส่ง" back={{ to: '/fulfilment', label: 'การขนส่ง' }} />
           <header className="grid gap-1.5">
-            <h1 className="m-0 text-2xl font-bold leading-[1.25]">{[round.factoryName, f.label].filter(Boolean).join(' · ') || roundTitle(round)}</h1>
+            <h1 className="m-0 text-2xl font-bold leading-[1.25]">{[round.factoryName, roundName(round)].filter(Boolean).join(' · ') || roundTitle(round)}</h1>
+            {roundTypedName(round) && <p className="m-0 text-sm text-text-muted" data-testid="round-typed-name">{roundTypedName(round)}</p>}
             <p className="m-0 flex flex-wrap items-center gap-2 text-md text-text-muted">
               <PhonePill tone={PILL_TONE[stepTone(round.importStep)]}>{stepPillText(round.importStep)}</PhonePill>
               {roundIrCount(round)} ใบขอซื้อ · {roundIrSummary(round).qty}
@@ -185,6 +187,7 @@ export function ShipmentRoundPage({ user, showToast }) {
           <span className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={stepTone(round.importStep)}>{stepPillText(round.importStep)}</StatusBadge>
             <span>{roundIrCount(round)} ใบขอซื้อ</span>
+            {roundTypedName(round) && <span data-testid="round-typed-name">· {roundTypedName(round)}</span>}
           </span>
         )}
         actions={(canEditLots || (editable && round.importStep !== 'RECEIVED')) ? (
@@ -215,6 +218,7 @@ export function ShipmentRoundPage({ user, showToast }) {
             <Kv k="ของพร้อมที่โรงงาน" v={f.goodsReadyOn && formatThaiDate(f.goodsReadyOn)} />
             <Kv k={factLabel({ key: 'etdPlannedOn' }, mode)} v={f.etdPlannedOn && formatThaiDate(f.etdPlannedOn)} />
             <Kv k={factLabel({ key: 'etdActualOn' }, mode)} v={f.etdActualOn && formatThaiDate(f.etdActualOn)} />
+            <Kv k="เรือถึงสิงคโปร์ (คาดการณ์)" v={f.etaSingaporeOn && formatThaiDate(f.etaSingaporeOn)} />
             <Kv k="คาดว่าถึงไทย" v={f.etaOn && formatThaiDate(f.etaOn)} />
             <Kv k={factLabel({ key: 'port' }, mode)} v={f.port} />
             <Kv k="ของถึงไทย" v={f.arrivedOn && formatThaiDate(f.arrivedOn)} />
@@ -237,6 +241,7 @@ export function ShipmentRoundPage({ user, showToast }) {
           {canEditLots ? (
             <Button type="button" variant="secondary" className="w-full sm:w-auto min-[1041px]:hidden" onClick={() => setPlanning(true)} data-testid="round-add-ir">เพิ่มใบขอซื้อเข้ารอบนี้</Button>
           ) : null}
+          {editable ? <RoundExtraLines round={round} showToast={showToast} /> : null}
           {editable && !lotsEditable(round) ? <p className="m-0 text-xs text-text-muted">เพิ่มหรือแบ่งของได้จนกว่าเรือจะออก หลังจากนั้นแก้ได้เฉพาะข้อมูลและเอกสารของรอบ</p> : null}
           <p className="m-0 text-xs text-text-muted">ใบขอซื้อทุกใบในรอบนี้เลื่อนขั้นตอนพร้อมกัน · แก้ไขข้อมูลใบขอซื้อ (ระยะเวลานำเข้า อีเมลสั่งซื้อ PDF) ที่หน้าของใบนั้น</p>
         </section>

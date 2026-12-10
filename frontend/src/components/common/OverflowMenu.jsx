@@ -203,7 +203,7 @@ export function OverflowMenu({
               </li>
             ))}
           </ul>
-          <p className="m-0 mt-3 text-md text-text-muted">รายการที่ทำไม่ได้ในขั้นนี้ จะแสดงจางพร้อมเหตุผล</p>
+          {items.some((item) => item.disabled) ? <p className="m-0 mt-3 text-md text-text-muted">รายการที่ทำไม่ได้ในขั้นนี้ จะแสดงจางพร้อมเหตุผล</p> : null}
         </Modal>
       ) : null}
       {open && menuPosition && !(isMobile && sheetTitle) ? createPortal(

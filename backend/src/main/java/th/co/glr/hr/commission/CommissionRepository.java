@@ -13,6 +13,8 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
+import th.co.glr.hr.auth.Capability;
+import th.co.glr.hr.auth.EmployeeGrants;
 
 @Repository
 public class CommissionRepository {
@@ -58,6 +60,12 @@ public class CommissionRepository {
 
     public CommissionRepository(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    /** Sales Support = a {@code sales} holder of the sales-operations grant (manage all sales documents). The owner
+     * ruling of 2026-12-09 keeps commissions away from them; the sales manager and CEO are never Sales Support. */
+    public boolean isSalesSupport(long employeeId) {
+        return EmployeeGrants.has(jdbc, employeeId, Capability.MANAGE_ALL_SALES_DOCUMENTS);
     }
 
     public List<CommissionRecord> findRecords(Long salesRepId, LocalDate payrollMonth) {

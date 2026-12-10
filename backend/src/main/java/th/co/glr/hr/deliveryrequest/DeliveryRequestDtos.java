@@ -120,7 +120,25 @@ public final class DeliveryRequestDtos {
                            Long invoiceCustomerId, String invoiceCustomerSource, String customerAddress,
                            List<InvoiceNameChoice> invoiceNameChoices,
                            String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
-                           List<DeliveryContact> deliveryContacts, List<DeliveryContact> deliveryContactChoices) {}
+                           List<DeliveryContact> deliveryContacts, List<DeliveryContact> deliveryContactChoices,
+                           // Feedback #120: the warehouse's planned ship date, entered when it forwards the round.
+                           java.time.LocalDate plannedShipDate,
+                           // S2: the delivery status (null = not chosen), the drivers' remark, and what the viewer may do with it.
+                           String shipStatus, String shipRemark, boolean canSetShipStatus, boolean canCancelShip,
+                           int correctionCount) {}
+
+    /** {@code shipStatus}: one of {@link #SHIP_STATUSES}. {@code reason}: 5 to 1000 characters, required for DOC_CORRECTED and CANCELLED.
+     * {@code remark}: for the drivers, at most 500; null clears it. */
+    public record ShipStatusRequest(String shipStatus, String reason, String remark) {}
+
+    public static final java.util.Set<String> SHIP_STATUSES = java.util.Set.of("BY_ROUND", "PICKUP_WAREHOUSE",
+        "PICKUP_SHOWROOM", "DOC_CORRECTED", "CANCELLED", "OTHER");
+
+    /** {@code plannedShipDate}: optional, today (Asia/Bangkok) or later. */
+    public record ForwardRequest(java.time.LocalDate plannedShipDate) {}
+
+    /** {@code plannedShipDate}: today (Asia/Bangkok) or later; null clears it. */
+    public record PlannedShipDateRequest(java.time.LocalDate plannedShipDate) {}
 
     /** Whom to call when the goods arrive (feedback #119). {@code contactId}: the customers.contact row it was picked from,
      * null when sales typed the person in. Stored on the round as a snapshot. */
@@ -155,9 +173,28 @@ public final class DeliveryRequestDtos {
     /** One round waiting for its tax invoice. No money: the row only says which one and how urgent. */
     public record InvoiceQueueItem(long roundId, long ticketId, int roundNo, String displayCode, String buyerName,
                                    String projectName, String ownerName, Instant forwardedAt,
-                                   java.time.LocalDate requestedDate, BigDecimal laterQty) {}
+                                   java.time.LocalDate requestedDate, BigDecimal laterQty,
+                                   java.time.LocalDate plannedShipDate) {}
 
     public record InvoiceQueueResponse(List<InvoiceQueueItem> items) {}
+
+    /** One round in the shipping report (spec 0015 S3). No money. {@code shipDate} is the trip date when planned, else the
+     * planned ship date. {@code shipStatus}: one of the six delivery statuses, null when none is chosen. */
+    public record ReportItem(long deliveryRequestId, long ticketId, int roundNo, String displayCode, String invoiceNumber,
+                             String customerName, String projectName, java.time.LocalDate sentOn, String shipStatus,
+                             java.time.LocalDate plannedShipDate, java.time.LocalDate tripDate, java.time.LocalDate shipDate,
+                             String shipRemark, int correctionCount, boolean cancelled) {}
+
+    public record ReportResponse(List<ReportItem> items, int page, int size, int total) {}
+
+    /** One row of the round's history (S2): {@code kind} STATUS_SET, DOC_CORRECTION or CANCEL, oldest first. */
+    public record EventDto(String kind, String shipStatus, String reason, String actorName, Instant at) {}
+
+    /** The round page (spec 0015 S4). {@code round} is the round as a reader sees it (no prices for the warehouse, lines
+     * exactly as sent); {@code paymentState} (PAID, AFTER_DELIVERY, BILLING or null) is a state, never an amount, so the
+     * warehouse reads it too; {@code canAttachProof}: the viewer may add the delivery proof file to this round. */
+    public record DetailResponse(RoundDto round, OrderRef order, List<EventDto> events, String paymentState,
+                                 boolean canAttachProof) {}
 
     public record CreateRequest(Long quotationId) {}
 

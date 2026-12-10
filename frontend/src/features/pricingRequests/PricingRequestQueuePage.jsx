@@ -12,6 +12,7 @@ import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { PILL_TONE, PhoneChips, PhonePill } from '../../components/common/phone.jsx';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { isSalesSupport } from '../../app/permissions.js';
 import { SalesTabs } from '../sales/SalesTabs.jsx';
 import { formatThaiDate, pricingRequestStatusLabel } from '../../utils/format.js';
 import { canPickupPricingRequest, pricingRequestRecipientLabel } from './pricingRequestMeta.js';
@@ -205,7 +206,7 @@ function QueueCard({ row, user, onPickup, canPickup, pickingUp }) {
 
 /**
  * Import's cross-deal PricingRequest queue. Route-guarded by
- * ROLE_PERMISSIONS.canViewPricingRequestQueue (import/ceo/sales_manager),
+ * ROLE_PERMISSIONS.canViewPricingRequestQueue (import/ceo/sales_manager) plus Sales Support (2026-12-09),
  * see app/permissions.js PATH_GUARDS for '/pricing-requests'.
  *
  * import and ceo also get task tabs above the status chips (TASK_TABS_BY_ROLE), each scoping the
@@ -508,7 +509,7 @@ export function PricingRequestQueuePage({ user, showToast }) {
     <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
       {isMobile ? (
         <PhoneHeader title="คิวขอราคา" back={user.role === 'import' ? undefined : { to: '/menu', label: 'เมนู' }} action={<Button type="button" variant="icon" className="border-0 bg-transparent text-primary" onClick={() => queryClient.invalidateQueries({ queryKey: ['pricingRequests', 'queue'] })} aria-label="รีเฟรช"><Icon name="refresh" size={22} /></Button>} />
-      ) : <SalesTabs role={user.role} />}
+      ) : <SalesTabs role={user.role} salesSupport={isSalesSupport(user)} />}
       <PageHeader
         className="mobile:hidden"
         title="คิวขอราคา"

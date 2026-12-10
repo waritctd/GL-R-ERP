@@ -82,10 +82,10 @@ function ReviewSheet({ values, invoiceable, paymentState, file, proof, pending, 
       {row('ยอดรวม รวม VAT', formatMoney(amountOf(values.total)), { num: true })}
       {invoiceable != null ? row('ออกใบกำกับได้อีก', formatMoney(invoiceable), { testId: 'invoiceable-line', plain: true, num: true }) : null}
       {paymentState ? row('การรับเงิน', paymentStateLabel(paymentState)) : null}
-      {paymentState === 'PAID' ? row('หลักฐานการรับเงิน', proof ? 'แนบแล้ว' : 'ไม่ได้แนบ', { testId: 'confirm-proof-line' }) : null}
+      {paymentState === 'PAID' ? row('สลิป', proof ? 'แนบแล้ว' : 'ไม่ได้แนบ', { testId: 'confirm-proof-line' }) : null}
     </dl>
   );
-  const note = <p className="m-0 text-sm text-text-secondary">ตรวจว่าเลขที่ วันที่ และยอดตรงกับไฟล์ เมื่อยืนยันแล้วจะลบไฟล์และเปลี่ยนหลักฐานการรับเงินไม่ได้ ส่วนไฟล์ใบกำกับยังเปลี่ยนได้ภายหลัง คลังจะได้รับแจ้งว่าส่งของได้ ยอดเงินบันทึกเมื่อฝ่ายบัญชียืนยันจากสลิป</p>;
+  const note = <p className="m-0 text-sm text-text-secondary">ตรวจว่าเลขที่ วันที่ และยอดตรงกับไฟล์ เมื่อยืนยันแล้วจะลบไฟล์และเปลี่ยนสลิปไม่ได้ ส่วนไฟล์ใบกำกับยังเปลี่ยนได้ภายหลัง คลังจะได้รับแจ้งว่าส่งของได้ ยอดเงินบันทึกเมื่อฝ่ายบัญชียืนยันรับเงินจากสลิป</p>;
   const errorLine = error ? <p role="alert" className="m-0 text-center text-sm text-danger" data-testid="invoice-confirm-error">{error}</p> : null;
   const go = (
     <Button type="button" variant="primary" className="w-full" disabled={pending} data-testid="invoice-confirm-go" onClick={onConfirm}>
@@ -93,7 +93,7 @@ function ReviewSheet({ values, invoiceable, paymentState, file, proof, pending, 
     </Button>
   );
   const invoiceFigure = file ? <ReviewFile file={file} label="ใบกำกับภาษี" icon="fileText" testId="review-invoice-file" mobile={mobile} /> : null;
-  const proofFigure = showProof ? <ReviewFile file={proof} label="หลักฐานการรับเงิน" icon="image" testId="review-proof-file" mobile={mobile} /> : null;
+  const proofFigure = showProof ? <ReviewFile file={proof} label="สลิป" icon="image" testId="review-proof-file" mobile={mobile} /> : null;
   return (
     <Modal
       size="lg"
@@ -137,7 +137,7 @@ function RemoveFileDialog({ target, busy, onConfirm, onCancel }) {
     <ConfirmDialog
       open={Boolean(target)}
       tone="danger"
-      title={isInvoice ? 'ลบใบกำกับภาษี?' : 'ลบหลักฐานการรับเงิน?'}
+      title={isInvoice ? 'ลบใบกำกับภาษี?' : 'ลบสลิป?'}
       message={target ? `${target.fileName} จะถูกลบออกจากรอบส่งนี้ แนบไฟล์ใหม่ได้ก่อนยืนยันใบกำกับ` : ''}
       confirmLabel="ลบไฟล์"
       cancelLabel="ยกเลิก"
@@ -341,7 +341,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
   });
 
   // A confirm during a proof upload would unmount this step and swallow the upload's error.
-  const problem = proofBusy ? 'กำลังอัปโหลดหลักฐานการรับเงิน รอสักครู่'
+  const problem = proofBusy ? 'กำลังอัปโหลดสลิป รอสักครู่'
     : !file ? 'แนบไฟล์ใบกำกับภาษีก่อน' : invoiceFormProblem({ number, date, total });
   // On the round page the one primary round pins its confirm above the phone tabs (board IV2). Deal pages pin their
   // own bar, so there it just sits in the card.
@@ -424,7 +424,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
           ) : null}
           <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-4" data-testid="payment-state-box">
             <label className="flex flex-col gap-1 text-sm font-bold text-text-secondary">
-              การรับเงิน <span className="font-normal text-text-muted">ไม่บังคับ · ถ้ารับเงินแล้ว แนบหลักฐาน ระบบจะส่งให้ฝ่ายบัญชียืนยัน</span>
+              การรับเงิน <span className="font-normal text-text-muted">ไม่บังคับ · ถ้ารับเงินแล้ว แนบสลิป ระบบจะส่งให้ฝ่ายบัญชียืนยัน</span>
               <select className={fieldClass} value={paymentState} data-testid="payment-state" onChange={(e) => setPaymentState(e.target.value)}>
                 <option value="">ไม่ระบุ</option>
                 {PAYMENT_STATES.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
@@ -451,11 +451,11 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
                   <>
                     <p role="status" className="m-0 flex items-start gap-2 text-sm text-text-muted" data-testid="payment-proof-hint">
                       <Icon name="info" size={16} className="mt-0.5 flex-none" />
-                      <span>ฝ่ายบัญชีต้องใช้หลักฐานเพื่อบันทึกรับเงิน แนบก่อนยืนยันใบกำกับ หลังยืนยันแล้วแนบเพิ่มที่นี่ไม่ได้</span>
+                      <span>ฝ่ายบัญชีต้องใช้สลิปเพื่อบันทึกรับเงิน แนบก่อนยืนยันใบกำกับ หลังยืนยันแล้วแนบเพิ่มที่นี่ไม่ได้</span>
                     </p>
                     <Button type="button" variant="secondary" className="min-h-12 w-full gap-2" disabled={proofBusy} data-testid="payment-proof-attach" onClick={() => proofRef.current?.click()}>
                       <Icon name="paperclip" size={18} />
-                      {proofBusy ? 'กำลังอัปโหลด…' : 'แนบหลักฐานการรับเงิน'}
+                      {proofBusy ? 'กำลังอัปโหลด…' : 'แนบสลิป'}
                     </Button>
                     <small className="text-center text-xs text-text-muted">รูป JPG, PNG หรือ PDF</small>
                   </>
@@ -466,7 +466,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
               </>
             ) : null}
           </div>
-          <p className="m-0 px-1 text-sm text-text-muted">เมื่อยืนยัน คลังจะได้รับแจ้งว่าส่งของได้ ยอดเงินจะบันทึกเมื่อฝ่ายบัญชียืนยันจากสลิป</p>
+          <p className="m-0 px-1 text-sm text-text-muted">เมื่อยืนยัน คลังจะได้รับแจ้งว่าส่งของได้ ยอดเงินจะบันทึกเมื่อฝ่ายบัญชียืนยันรับเงินจากสลิป</p>
         </>
       ) : null}
 

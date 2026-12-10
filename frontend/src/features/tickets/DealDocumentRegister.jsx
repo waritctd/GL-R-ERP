@@ -31,6 +31,7 @@ import {
   groupDirectQuotations, groupLegacyQuotations, groupRemainingInvoices, sortGroupsNewestFirst,
 } from './dealDocumentVersions.js';
 import { isOversightReader, isSalesOwner } from './dealOwnership.js';
+import { AiAwaitingChip, aiText } from './NoticeAi.jsx';
 
 /** Same read gate as ImportRequestService#requireRead: import / CEO / sales_manager, or the OWNING sales rep. */
 export function canReadStoredImportRequests(user, summary) {
@@ -377,8 +378,11 @@ export function DealDocumentRegister({
     // The number links to the quotation (the query that lists these is gated on canViewDealQuotation).
     to: `/quotations/${q.id}`,
   });
+  // S9: the AI number and the amber chip ride the document's terms line.
+  const aiLine = (d) => (aiText(d) || d.aiAwaitingMoney ? <>{aiText(d)} <AiAwaitingChip notice={d} /></> : null);
   const depositItem = (doc) => ({
     id: doc.id,
+    terms: aiLine(doc),
     testId: `document-version-deposit-${doc.id}`,
     title: doc.docNumber ?? `ร่างใบแจ้งยอดมัดจำ #${doc.id}`,
     status: depositNoticeStatusLabel(doc.status),
@@ -394,6 +398,7 @@ export function DealDocumentRegister({
   });
   const remainingItem = (v) => ({
     id: v.id,
+    terms: aiLine(v),
     testId: `document-version-remaining-${v.id}`,
     title: v.docNumber ?? 'ใบแจ้งหนี้ส่วนที่เหลือ (ยังไม่ออกเลข)',
     status: depositNoticeStatusLabel(v.status),

@@ -2,7 +2,7 @@
  * Tokens only. "ผู้รับเหมาที่เสนอราคา" (docs/decisions/deal-party-model.md, prototype screen 2): one
  * row per bidding contractor (BUYER party) of the deal, each with its own quotation chain.
  */
-import { useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/index.js';
@@ -228,9 +228,13 @@ function AddPartyModal({ ticketId, onClose, showToast }) {
  * add / price / ⋯ controls only to its editors (`canEdit`: owner or keyer sales, sales_manager, ceo,
  * the gate DealPartyService re-checks).
  */
-export function DealPartiesPanel({ hideTitle = false, ticketId, parties = [], loading = false, canEdit = false, showToast }) {
+// `showAddButton` false: the page's ⋯ menu opens the add dialog through the ref (`add`), under the same `canEdit` gate.
+export const DealPartiesPanel = forwardRef(function DealPartiesPanel({
+  hideTitle = false, ticketId, parties = [], loading = false, canEdit = false, showToast, showAddButton = true,
+}, ref) {
   const queryClient = useQueryClient();
   const [adding, setAdding] = useState(false);
+  useImperativeHandle(ref, () => ({ add: () => { if (canEdit) setAdding(true); } }));
   const buyers = buyerParties(parties);
   // Render ONE layout, not both hidden by CSS: a hidden copy still holds a ⋯ menu trigger in the DOM, which
   // assistive tech and the e2e walk of every `main [aria-haspopup="menu"]` would meet.
@@ -325,7 +329,7 @@ export function DealPartiesPanel({ hideTitle = false, ticketId, parties = [], lo
           )}
         </>
       )}
-      {canEdit ? (
+      {canEdit && showAddButton ? (
         <div className="border-t border-border-subtle px-5 py-3 mobile:px-4">
           <Button variant="secondary" size="sm" className="mobile:min-h-[44px]" onClick={() => setAdding(true)} data-testid="add-party">
             <Icon name="plus" size={14} />
@@ -336,4 +340,4 @@ export function DealPartiesPanel({ hideTitle = false, ticketId, parties = [], lo
       {adding ? <AddPartyModal ticketId={ticketId} onClose={() => setAdding(false)} showToast={showToast} /> : null}
     </Panel>
   );
-}
+});

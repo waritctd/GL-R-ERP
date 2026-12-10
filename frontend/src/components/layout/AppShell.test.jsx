@@ -389,12 +389,14 @@ describe('AppShell desktop top bar', () => {
   it.each([
     [{ role: 'sales' }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'แคตตาล็อกสินค้า', 'นัดเข้าพบ']],
     [{ role: 'sales', canIssueTaxInvoice: true }, ['หน้าแรก', 'ใบกำกับภาษี', 'งานทั้งหมด', 'เอกสารขาย', 'แคตตาล็อกสินค้า', 'นัดเข้าพบ']],
-    [{ role: 'sales_manager' }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'ค่าคอมมิชชัน', 'คิวขอราคา']],
+    // Sales Support (RV7): six items at most; no ค่าคอมมิชชัน anywhere. The manager gets it under เพิ่มเติม.
+    [{ role: 'sales', canManageAllSalesDocuments: true, canIssueTaxInvoice: true }, ['งานวันนี้', 'งานทั้งหมด', 'เอกสารขาย', 'การขนส่ง', 'ใบกำกับภาษี']],
+    [{ role: 'sales_manager' }, ['งานวันนี้', 'งานทั้งหมด', 'เอกสารขาย', 'การขนส่ง']],
     [{ role: 'ceo', admin: true }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'ค่าคอมมิชชัน', 'คิวขอราคา']],
     [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'นำเข้าราคา', 'การขนส่ง']],
     [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี', 'เอกสารขาย']],
     [{ role: 'hr' }, ['ภาพรวม HR', 'พนักงานทั้งหมด', 'เงินเดือน', 'คำขอแก้ไขข้อมูล', 'การลา']],
-    [{ role: 'warehouse', canPlanDeliveries: true }, ['งานคลัง', 'การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'qc', canCreateQuotation: true }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'employee', manager: true, canViewPeopleInsights: true }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
   ])('places %o as drawn and keeps every launcher destination reachable', (role, bar) => {
@@ -408,6 +410,26 @@ describe('AppShell desktop top bar', () => {
     expect(screen.queryByRole('button', { name: 'เมนู' })).toBeNull();
     expect(barLabels()).toEqual(bar);
     expect(desktopHrefs()).toEqual(expect.arrayContaining([...launcher, '/profile', '/tax-allowance']));
+  });
+
+  // AC-18: ค่าคอมมิชชัน is hidden from Sales Support (a sales person holding the sales-operations grant) and sits under
+  // เพิ่มเติม for the sales manager; นัดเข้าพบ sits under เพิ่มเติม for both (and คิวขอราคา, ruling 2026-12-09).
+  it.each([
+    [{ role: 'sales', canManageAllSalesDocuments: true }, false],
+    [{ role: 'sales' }, true],
+    [{ role: 'sales_manager', canManageAllSalesDocuments: true }, true],
+  ])('%o: ค่าคอมมิชชัน reachable = %s', (role, reachable) => {
+    stubDesktop();
+    renderShell(person(role), ['/'], { open: false });
+    expect(barLabels()).not.toContain('ค่าคอมมิชชัน');
+    expect(desktopHrefs().includes('/commissions')).toBe(reachable);
+    if (role.canManageAllSalesDocuments || role.role === 'sales_manager') {
+      fireEvent.click(screen.getByRole('button', { name: 'เพิ่มเติม' }));
+      const labels = within(topNav()).getAllByRole('link').map((l) => l.textContent);
+      expect(labels).toContain('นัดเข้าพบ');
+      // Owner ruling 2026-12-09: Sales Support and the sales manager both get the queue.
+      expect(labels).toContain('คิวขอราคา');
+    }
   });
 
   it('marks the active link and closes เพิ่มเติม on Escape and on an outside click', () => {
@@ -440,9 +462,9 @@ describe('AppShell desktop top bar', () => {
   // staff bar when no work link is left. The lock itself must hide exactly what the phone launcher hides.
   it.each([
     [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'การขนส่ง']],
-    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี']],
-    // The phone launcher hides การขนส่ง from a locked planner too; the bar follows it.
-    [{ role: 'warehouse', canPlanDeliveries: true }, ['งานคลัง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี', 'เอกสารขาย']],
+    // The planner's one work page, การขนส่ง, survives the lock: `/` sends them there.
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'warehouse' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'qc' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
   ])('under the lock, places %o and shows nothing the launcher hides', async (role, bar) => {
@@ -492,7 +514,7 @@ describe('AppShell phone shell', () => {
     [{ role: 'ceo' }, ['ภาพรวม', 'อนุมัติ', 'งาน', 'เมนู']],
     [{ role: 'account' }, ['ภาพรวม', 'การเงิน', 'แจ้งเตือน', 'เมนู']],
     [{ role: 'import' }, ['ภาพรวม', 'ขอราคา', 'แจ้งเตือน', 'เมนู']],
-    [{ role: 'warehouse' }, ['หน้าหลัก', 'ลางาน', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['การขนส่ง', 'แจ้งเตือน', 'เมนู']],
     [{ role: 'qc' }, ['หน้าหลัก', 'ลา', 'แจ้งเตือน', 'เมนู']],
   ])('gives %o its drawn tabs and keeps every launcher destination on เมนู', async (role, tabs) => {
     const user = { employeeId: 4, name: 'ทดสอบ', email: 'x@test.local', ...role };

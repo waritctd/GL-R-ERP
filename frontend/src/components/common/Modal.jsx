@@ -8,6 +8,7 @@ import { cn } from '../../utils/cn.js';
 // Sizes carry their own width/height so exactly one w-[...]/max-h-[...] pair is ever present on the panel. One
 // size's classes on the element at a time sidesteps that.
 const SIZE_CLASSNAMES = {
+  sm: 'w-[min(420px,100%)] max-h-[min(640px,calc(100dvh-40px))]',
   md: 'w-[min(720px,100%)] max-h-[min(760px,calc(100dvh-40px))]',
   lg: 'w-[min(1040px,100%)] max-h-[calc(100dvh-40px)]',
 };

@@ -6,7 +6,6 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
-import { Icon } from '../../components/common/Icon.jsx';
 import { SkeletonText } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
@@ -27,10 +26,10 @@ import { depositBadge, depositHint, remainingBadge, remainingHint } from '../doc
 import { EVENT_KIND_LABEL, PAYMENT_TRACK_KINDS } from './DealHistoryPanel.jsx';
 import { pickRemainingInvoice } from './remainingInvoiceReadiness.js';
 import { isSalesOwner } from './dealOwnership.js';
-import { PhoneFold } from './PhoneFold.jsx';
 import { ReceiptSourceChip } from '../finance/ReceiptSourceChip.jsx';
 import { deliveryRoundsQueryOptions } from './delivery/deliveryRoundsQuery.js';
-import { useSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { SlipActions, unresolvedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { ExpressDoneTick, NoticeAiLine } from './NoticeAi.jsx';
 
 /** `Date.parse`-safe timestamp, or `null`: an unparseable row sorts last rather than floating to the top as `NaN` would. */
 function toTimestamp(value) {
@@ -52,8 +51,6 @@ function MoneyEventRow({ event }) {
   );
 }
 
-/** `round`: the delivery round whose tax invoice this receipt is (source TAX_INVOICE), when the rounds are loaded. Shows both
- * figures (R2.7): the invoice total, and the part of it recorded now (the rest was already on the order). */
 /** The invoice line of a round, with both figures: ใบกำกับ ฿X · รับไว้ก่อนแล้ว ฿Y · บันทึกรับเพิ่ม ฿Z. */
 function invoiceFigures(invoice) {
   if (invoice?.total == null) return '';
@@ -62,83 +59,6 @@ function invoiceFigures(invoice) {
   if (recorded <= 0) return `ใบกำกับ ${formatMoney(invoice.total)}`;
   const earlier = Number(invoice.total) - recorded;
   return [`ใบกำกับ ${formatMoney(invoice.total)}`, `รับไว้ก่อนแล้ว ${formatMoney(earlier)}`, `บันทึกรับเพิ่ม ${formatMoney(recorded)}`].join(' · ');
-}
-
-/** Board IS10: where an invoiced round's money stands, from its slip (the confirm's slip carries the invoice number). */
-const INVOICE_SLIP_PILL = {
-  PENDING: ['bg-warning-bg text-warning', 'รอฝ่ายบัญชียืนยันจากสลิป'],
-  CONFIRMED: ['bg-success-bg text-success', 'ฝ่ายบัญชียืนยันแล้ว'],
-  RETURNED: ['bg-danger-bg text-danger', 'ฝ่ายบัญชีส่งสลิปกลับ'],
-  NONE: ['bg-surface-subtle text-text-secondary', 'ยังไม่มีสลิป'],
-};
-
-function invoiceSlipPill(invoice, slips) {
-  if (Number(invoice.recordedAmount ?? 0) > 0) return null;
-  const slip = slips?.find((x) => x.note === `จากใบกำกับภาษี ${invoice.number}` && x.status !== 'WITHDRAWN');
-  if (slip) return INVOICE_SLIP_PILL[slip.status] ?? null;
-  return invoice.slipSent ? null : INVOICE_SLIP_PILL.NONE;
-}
-
-function MoneyReceiptRow({ receipt, round = null }) {
-  const invoice = round?.invoice;
-  return (
-    <li className="flex items-start gap-2">
-      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-info" aria-hidden="true" />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-2">
-          <strong className="text-sm text-text">{PAYMENT_KIND_LABEL[receipt.kind] ?? receipt.kind}</strong>
-          <span className="font-mono text-sm text-text">{formatMoney(receipt.amount)}</span>
-          <ReceiptSourceChip source={receipt.source} />
-        </div>
-        {receipt.source === 'TAX_INVOICE' ? (
-          <small className="block text-xs text-text-secondary" data-testid="tax-invoice-receipt">
-            {round ? `รอบส่งที่ ${round.roundNo} · ` : ''}{receipt.receiptRef}
-            {invoice?.total != null ? ` · ${invoiceFigures(invoice)}` : ''}
-          </small>
-        ) : null}
-        <small className="block text-2xs text-text-muted">
-          {receipt.recordedByName || '-'}{receipt.note ? ` · ${receipt.note}` : ''}
-        </small>
-        <small className="block text-2xs text-text-muted">{formatThaiDate(receipt.receivedAt)}</small>
-      </div>
-    </li>
-  );
-}
-
-// Step-card look shared with the old document pipeline: number (a check once done), title, the
-// "ขั้นตอนถัดไป" chip on the current step, a status badge, then meta / hint / actions.
-function Step({
-  no, id, title, done, current, muted, badge, meta, hint, extra, children,
-}) {
-  return (
-    <div
-      data-testid={`payment-step-${id}`}
-      className={cn(
-        'flex flex-col gap-2 rounded-md border p-3',
-        current ? 'border-info bg-info-bg/40' : 'border-border bg-surface',
-        muted && 'opacity-65',
-      )}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className={cn(
-            'grid h-6 w-6 shrink-0 place-items-center rounded-full text-2xs font-extrabold text-surface',
-            done ? 'bg-success' : 'bg-info',
-          )}
-          >
-            {done ? <Icon name="check" size={13} /> : no}
-          </span>
-          <strong className="text-md">{title}</strong>
-          {current ? <span className="rounded-full bg-info-bg px-2 py-0.5 text-2xs font-bold text-info">ขั้นตอนถัดไป</span> : null}
-        </div>
-        <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-      </div>
-      {meta ? <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-xs text-text-muted mobile:pl-0 pl-8">{meta}</div> : null}
-      {hint ? <p className="m-0 text-xs text-text-muted pl-8 mobile:pl-0">{hint}</p> : null}
-      {children ? <div className="flex flex-wrap gap-2 pl-8 mobile:pl-0">{children}</div> : null}
-      {extra}
-    </div>
-  );
 }
 
 // The two document steps' STATES are the server's (GET /tickets/{id}/document-chain — the summary the quotation
@@ -158,8 +78,6 @@ function ListError({ onRetry }) {
     </>
   );
 }
-
-const mono = (text) => <span className="font-mono text-sm font-bold text-text">{text}</span>;
 
 /**
  * The deal page's เงิน tab (drawing a-deal-money, 2026-11-16; before that the one-panel การเงิน tab of
@@ -186,7 +104,6 @@ export function DealPaymentSection({
 }) {
   const queryClient = useQueryClient();
   const isPhone = useIsMobile();
-  const [docsOpen, setDocsOpen] = useState(null);
   const isOwnerSales = isSalesOwner(summary, user);
   const ps = summary.paymentStatus;
   const hasAction = (action) => availableActions.some((item) => item.action === action);
@@ -215,15 +132,10 @@ export function DealPaymentSection({
   // announced (its money comes from the invoice). A role that may not read rounds simply sees neither.
   const roundsQuery = useQuery({ ...deliveryRoundsQueryOptions(ticketId), retry: false });
   const rounds = roundsQuery.data?.rounds ?? [];
-  const waitingRounds = rounds.filter((r) => ['SENT', 'FORWARDED'].includes(r.status));
-  // A confirmed invoice that recorded nothing new (all of it was already received) has no receipt row: it is listed here so
-  // it never vanishes from the tab.
-  const unrecordedInvoiced = rounds.filter((r) => r.status === 'INVOICED' && r.invoice?.total != null
-    && !paymentReceipts.some((p) => p.receiptId === r.invoice.receiptId));
-  const showInvoiceNote = paymentReceipts.some((r) => r.source === 'TAX_INVOICE');
-  const slipFed = unrecordedInvoiced.filter((r) => !(Number(r.invoice.recordedAmount ?? 0) > 0));
+  const waitingRounds = rounds.filter((r) => ['SENT', 'FORWARDED'].includes(r.status)).sort((x, y) => x.roundNo - y.roundNo);
   // Mirrors PaymentSlipService's readers; any other role gets the rows without a slip status.
-  const invoiceSlips = useSlips({ ticketId }, slipFed.length > 0 && ['sales', 'sales_manager', 'account', 'ceo'].includes(user?.role));
+  const slipRoles = ['sales', 'sales_manager', 'account', 'ceo'].includes(user?.role);
+  const slipsQuery = useSlips({ ticketId }, slipRoles);
 
   const chainQuery = useDocumentChain(ticketId, { enabled: !!ticketId && canReadDepositNotices });
   const chain = chainQuery.data ?? null;
@@ -276,7 +188,6 @@ export function DealPaymentSection({
     () => pricingRequests.filter((pr) => pr.status === 'QUOTATION_ACCEPTED').sort((a, b) => b.id - a.id)[0] ?? null,
     [pricingRequests],
   );
-  const orderConfirmed = Boolean(chain?.order?.confirmed);
   const canCreateNotice = acceptedPr != null && canCreateDepositNoticeFromQuotation(
     user, acceptedPr, newestQuotationByRequest(dealQuotations).get(acceptedPr.id) ?? null, depositQuery.data,
   );
@@ -285,7 +196,6 @@ export function DealPaymentSection({
     && summary.status === 'quotation_issued' && ps === 'CUSTOMER_CONFIRMED';
 
   const dep = DEPOSIT_STEP[chain?.deposit?.state] ?? 'notyet';
-  const depositDone = dep === 'skipped' || dep === 'paid';
   // A direct-quotation deal has neither an accepted pricing request nor (on the Java service) an
   // ISSUE_DEPOSIT_NOTICE action, so neither button above exists for it: when the page's main button does not create
   // the notice either (e.g. it is บันทึกผลประมูล for a deal still holding another bidder), the step offers the same
@@ -300,258 +210,253 @@ export function DealPaymentSection({
   const depositReceipt = paymentReceipts
     .filter((r) => r.kind === 'DEPOSIT')
     .sort((a, b) => (toTimestamp(b.receivedAt) ?? -Infinity) - (toTimestamp(a.receivedAt) ?? -Infinity))[0];
-  const docMeta = doc ? (
-    <>
-      {doc.docNumber ? mono(doc.docNumber) : <span>ฉบับร่าง — ยังไม่ออกเลขที่เอกสาร</span>}
-      <span>มัดจำ {Math.round(Number(doc.depositPercent ?? 0.5) * 100)}%</span>
-      <span className="font-bold tabular-nums text-text-secondary">{formatMoney(doc.totalPayable)}</span>
-      {dep === 'paid' && depositReceipt ? <span>รับเงิน {formatThaiDate(depositReceipt.receivedAt)}</span>
-        : (doc.issueDate ?? doc.docDate) ? <span>ออกเมื่อ {formatThaiDate(doc.issueDate ?? doc.docDate)}</span> : null}
-    </>
-  ) : null;
+  const docMeta = doc ? [
+    doc.docNumber ?? 'ฉบับร่าง — ยังไม่ออกเลขที่เอกสาร',
+    dep === 'paid' && depositReceipt ? `รับเงิน ${formatThaiDate(depositReceipt.receivedAt)}`
+      : (doc.issueDate ?? doc.docDate) ? `ออกเมื่อ ${formatThaiDate(doc.issueDate ?? doc.docDate)}` : null,
+  ].filter(Boolean).join(' · ') : null;
   const depositStepHint = chain ? depositHint(chain, { mainButtonCreatesNotice }) : null;
 
   // ── Step 2: ใบแจ้งหนี้ส่วนที่เหลือ ──────────────────────────────────────────────────────────────
-  const fullyPaid = ps === 'FULLY_PAID';
   const rem = REMAINING_STEP[chain?.remaining?.state] ?? 'wait';
-  const remDone = invoice?.status === 'ISSUED' || rem === 'notneeded';
   const remainingLoading = remainingQuery.isLoading || chainLoading;
   const remainingError = remainingQuery.isError || chainError;
   const remainingStepHint = chain ? remainingHint(chain) : null;
 
-  // ── Step 3: รับชำระครบ ────────────────────────────────────────────────────────────────────────
+  // ── Step 3: รับชำระครบ (the stat row says it) ───────────────────────────────────────────────────
   const outstanding = Number(summary.amountOutstanding ?? 0);
-  const finalHint = fullyPaid ? null
-    : rem === 'issued' ? 'รอลูกค้าชำระ — ฝ่ายบัญชีบันทึกรับชำระที่หน้าการเงินของฝ่ายบัญชี'
-      : 'รอใบแจ้งหนี้ส่วนที่เหลือ';
-
-  const doneFlags = [depositDone, remDone, fullyPaid];
-  // Nothing is "next" before the order is confirmed (even if step 1 is skipped), nor while a list is
-  // loading or failed (the marker would jump the moment data settles).
-  const currentIndex = (!orderConfirmed || depositLoading || remainingLoading || depositError || remainingError) ? -1 : doneFlags.indexOf(false);
 
   // ── Balance + progress ────────────────────────────────────────────────────────────────────────
   const payable = Number(summary.amountPayable ?? 0);
   const paidAmount = Number(summary.amountPaid ?? 0);
   const percentPaid = payable > 0 ? Math.min(100, Math.max(0, Math.floor((paidAmount / payable) * 100))) : 0;
 
-  // ── Timeline rows: money-track events + receipts, newest first ────────────────────────────────
-  const rows = useMemo(() => {
-    const eventRows = events
-      .filter((event) => PAYMENT_TRACK_KINDS.has(event.kind))
-      .map((event) => ({ key: `event-${event.id}`, type: 'event', ts: toTimestamp(event.createdAt), event }));
-    const receiptRows = paymentReceipts.map((receipt) => ({
-      key: `receipt-${receipt.receiptId}`, type: 'receipt', ts: toTimestamp(receipt.receivedAt), receipt,
-    }));
-    return [...eventRows, ...receiptRows].sort((a, b) => {
-      if (a.ts == null && b.ts == null) return 0;
-      if (a.ts == null) return 1;
-      if (b.ts == null) return -1;
-      if (b.ts !== a.ts) return b.ts - a.ts;
-      // Same instant: one fixed secondary key for EVERY pair (the non-transitive same-kind-only
-      // shortcut is the bug DealHistoryPanel's "FIX 4" comment documents): events before receipts,
-      // then the higher id (written later) first.
-      const aRank = a.type === 'event' ? 0 : 1;
-      const bRank = b.type === 'event' ? 0 : 1;
-      if (aRank !== bRank) return aRank - bRank;
-      const aId = a.type === 'event' ? a.event.id : a.receipt.receiptId;
-      const bId = b.type === 'event' ? b.event.id : b.receipt.receiptId;
-      return bId - aId;
-    });
-  }, [events, paymentReceipts]);
-
+  const historyEvents = useMemo(
+    () => events.filter((event) => PAYMENT_TRACK_KINDS.has(event.kind))
+      .sort((a, b) => (toTimestamp(b.createdAt) ?? -Infinity) - (toTimestamp(a.createdAt) ?? -Infinity)),
+    [events],
+  );
   const stage = paymentStageLabel(summary.paymentStage);
 
-  // Deal page redesign (drawing a-deal-money, 2026-11-16): three KPI tiles, then รับแล้ว beside เอกสาร. The same
-  // numbers (the server's amountPayable / amountPaid / amountOutstanding, never recomputed), the same steps and the
-  // same timeline rows as the one-panel layout this replaces.
+  // ── U4 (spec 0015, board RV3): one card, a row per money step. A slip sits on the row it belongs to: a confirmed slip by its
+  // receipt, a round's slip by the invoice note SlipFields prefills; whatever is left gets a row of its own.
+  const slips = (slipsQuery.data ?? []).filter((x) => x.status !== 'WITHDRAWN');
+  const newest = (match) => slips.filter(match).sort((x, y) => y.id - x.id)[0] ?? null;
+  const slipForReceipt = (receipt) => (receipt ? newest((x) => x.receiptId === receipt.receiptId) : null);
+  const receiptOfRound = (r) => paymentReceipts.find((p) => p.receiptId === r.invoice?.receiptId) ?? null;
+  const invoicedRounds = rounds.filter((r) => r.status === 'INVOICED' && r.invoice?.total != null).sort((x, y) => x.roundNo - y.roundNo);
+  const roundNote = (r) => `จากใบกำกับภาษี ${r.invoice.number}`;
+  const roundSlip = (r) => slipForReceipt(receiptOfRound(r)) ?? newest((x) => x.note === roundNote(r));
+  const usedReceiptIds = new Set([depositReceipt?.receiptId, ...invoicedRounds.map((r) => receiptOfRound(r)?.receiptId)].filter(Boolean));
+  const otherReceipts = paymentReceipts.filter((r) => !usedReceiptIds.has(r.receiptId));
+  const roundNotes = new Set(invoicedRounds.map(roundNote));
+  const rowSlipIds = new Set([slipForReceipt(depositReceipt), ...invoicedRounds.map(roundSlip), ...otherReceipts.map(slipForReceipt)]
+    .filter(Boolean).map((x) => x.id));
+  const returnedOpen = new Set(unresolvedReturns(slips).map((x) => x.id));
+  const straySlips = slips.filter((x) => !rowSlipIds.has(x.id) && !roundNotes.has(x.note) && (x.status !== 'RETURNED' || returnedOpen.has(x.id)));
+  const linkable = paymentReceipts.map((r) => ({ id: r.receiptId, kind: r.kind, amount: r.amount, receivedAt: r.receivedAt }));
+  const slipActions = (slip, extra = {}) => (
+    <SlipActions slip={slip} user={user} ticketId={ticketId} amountDue={outstanding} receipts={linkable} {...extra} />
+  );
+  const noRows = !depositLoading && !roundsQuery.isLoading && !slipsQuery.isLoading && !doc && !invoice && !rounds.length && !paymentReceipts.length && !slips.length;
+
+  const stats = (
+    <div data-testid="money-kpis" className="flex flex-wrap items-end gap-x-8 gap-y-3 px-4 py-3.5 mobile:flex-col mobile:items-stretch mobile:gap-2.5">
+      <div className="flex flex-col mobile:flex-row mobile:items-baseline mobile:justify-between"><span className="text-xs text-text-muted mobile:text-phone-md">มูลค่ารวม VAT</span><b className="text-xl tabular-nums mobile:text-phone-md">{formatMoney(payable)}</b></div>
+      <div className="flex flex-col mobile:flex-row mobile:items-baseline mobile:justify-between"><span className="text-xs text-text-muted mobile:text-phone-md">{isPhone ? 'รับแล้ว' : `รับแล้ว · ${percentPaid}%`}</span><b className="text-xl tabular-nums text-success-dark mobile:text-phone-md">{formatMoney(paidAmount)}</b></div>
+      <div className="flex flex-col mobile:flex-row mobile:items-baseline mobile:justify-between"><span className="text-xs text-text-muted mobile:text-phone-md">ค้างรับ</span><b className="text-xl tabular-nums mobile:text-phone-md">{formatMoney(outstanding)}</b></div>
+      <div
+        role="progressbar" aria-label={`ชำระแล้ว ${percentPaid}%`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentPaid}
+        className="h-1.5 min-w-32 flex-1 overflow-hidden rounded-full bg-surface-subtle mobile:hidden"
+      >
+        <div className="h-full rounded-full bg-success" style={{ width: `${percentPaid}%` }} />
+      </div>
+    </div>
+  );
+
+  const rowsCard = (
+    <section data-testid="money-card" aria-label="เงิน" className="flex min-w-0 flex-col overflow-hidden rounded-md border border-border bg-surface">
+      {isPhone ? null : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+            <h2 className="m-0 text-md font-extrabold">เงิน</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge tone={stage.tone}>{stage.label}</StatusBadge>
+              {summary.overdue && <StatusBadge tone={overdueBadgeLabel(true).tone}>{overdueBadgeLabel(true).label}</StatusBadge>}
+            </div>
+          </div>
+          {stats}
+        </>
+      )}
+      <MoneyRow
+        testId="payment-step-deposit"
+        title={doc ? `มัดจำ ${Math.round(Number(doc.depositPercent ?? 0.5) * 100)}% · ${formatMoney(doc.totalPayable)}` : 'ใบแจ้งยอดเงินรับมัดจำ'}
+        badge={depositReceipt ? { label: 'ยืนยันรับเงินแล้ว', tone: 'success' }
+          : depositLoading ? { label: 'กำลังโหลด…', tone: 'neutral' } : depositError ? ERROR_BADGE : depositBadge(chain)}
+        muted={dep === 'skipped'}
+        lines={depositLoading || depositError ? [] : [docMeta, depositReceipt ? `${depositReceipt.recordedByName || '-'} ยืนยัน ${formatThaiDate(depositReceipt.receivedAt)}${depositReceipt.note ? ` · ${depositReceipt.note}` : ''}` : null, depositStepHint]}
+        extra={(
+          <>
+            {doc && !depositLoading && !depositError ? <NoticeAiLine kind="deposit" notice={doc} ticketId={ticketId} user={user} showToast={showToast} /> : null}
+            {depositReceipt ? <ExpressDoneTick receipt={depositReceipt} ticketId={ticketId} user={user} showToast={showToast} /> : null}
+            {previewHtml ? (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-2xs font-bold text-text-muted">ตัวอย่างเอกสาร</span>
+                  <Button type="button" variant="icon" onClick={() => setPreviewHtml('')} aria-label="ปิดตัวอย่าง">×</Button>
+                </div>
+                <iframe srcDoc={previewHtml} title="Deposit notice preview" className="h-64 w-full rounded border border-border-subtle" />
+              </div>
+            ) : null}
+          </>
+        )}
+      >
+        {depositLoading ? null : depositError ? <ListError onRetry={() => { depositQuery.refetch(); chainQuery.refetch(); }} /> : (
+          <>
+            {dep === 'create' && !mainButtonCreatesNotice && (canCreateNotice || chainCreate) ? (
+              <Button type="button" variant="primary" disabled={actionLoading} onClick={() => onCreateDepositNotice?.()}>
+                สร้างใบแจ้งยอดเงินรับมัดจำ
+              </Button>
+            ) : null}
+            {dep === 'create' && !mainButtonCreatesNotice && legacyCreate ? (
+              <Link to={`/tickets/${ticketId}/deposit`} className={buttonVariants({ variant: 'primary' })}>
+                สร้างใบแจ้งยอดเงินรับมัดจำ
+              </Link>
+            ) : null}
+            {dep === 'draft' ? (
+              <>
+                <Button type="button" variant="secondary" disabled={previewMutation.isPending}
+                  onClick={() => previewMutation.mutate()}>
+                  {previewMutation.isPending ? 'กำลังโหลดตัวอย่าง…' : 'ตัวอย่าง'}
+                </Button>
+                {isOwnerSales ? (
+                  <>
+                    <Link to={`/tickets/${ticketId}/deposit`} className={buttonVariants({ variant: 'secondary' })}>แก้ไขรายการ</Link>
+                    <Button type="button" variant="primary" disabled={issueMutation.isPending}
+                      onClick={() => setConfirmIssue(true)} data-testid="deal-deposit-issue-notice">
+                      ออกเอกสาร
+                    </Button>
+                  </>
+                ) : null}
+              </>
+            ) : null}
+            {(dep === 'issued' || dep === 'paid') && doc?.status === 'ISSUED' ? (
+              <>
+                {downloadButton('dep-pdf', 'PDF', () => api.depositNotices.downloadPdf(doc.id), depositNoticeFileName(doc, ticketId), 'pdf')}
+                {downloadButton('dep-xlsx', 'Excel', () => api.depositNotices.downloadXlsx(doc.id), depositNoticeFileName(doc, ticketId), 'xlsx')}
+              </>
+            ) : null}
+            {depositReceipt && slipRoles ? slipActions(slipForReceipt(depositReceipt)) : null}
+          </>
+        )}
+      </MoneyRow>
+
+      {invoicedRounds.map((r) => {
+        const receipt = receiptOfRound(r);
+        const slip = roundSlip(r);
+        const recorded = receipt != null && Number(r.invoice.recordedAmount ?? 0) > 0;
+        const state = recorded ? 'CONFIRMED' : (slip?.status ?? 'NONE');
+        return (
+          <MoneyRow
+            key={`round-${r.id}`} testId="round-invoiced-no-receipt"
+            title={`รอบส่งที่ ${r.roundNo} · ${formatMoney(r.invoice.total)}`}
+            badge={ROW_BADGE[state]}
+            lines={[
+              [r.invoice.number, state === 'NONE' ? (r.invoice.slipSent ? 'ส่งสลิปให้ฝ่ายบัญชีแล้ว' : 'ยังไม่มีสลิป') : slipLine(slip, receipt)].filter(Boolean).join(' · '),
+              recorded ? invoiceFigures(r.invoice) : null,
+              state === 'RETURNED' ? { bad: `เหตุผล: ${slip.returnReason}` } : null,
+            ]}
+            extra={receipt ? <ExpressDoneTick receipt={receipt} ticketId={ticketId} user={user} showToast={showToast} /> : null}
+          >
+            {slipRoles ? slipActions(slip, { defaultNote: roundNote(r), amountDue: r.invoice.total }) : null}
+          </MoneyRow>
+        );
+      })}
+
+      {waitingRounds.map((r) => (
+        <MoneyRow key={`wait-${r.id}`} testId="round-waiting-invoice" title={`รอบส่งที่ ${r.roundNo}`}
+          badge={{ label: 'รอใบกำกับ', tone: 'warning' }} lines={['รอผู้ออกใบกำกับภาษี']} />
+      ))}
+
+      <MoneyRow
+        testId="payment-step-remaining" title="ใบแจ้งหนี้ส่วนที่เหลือ"
+        badge={remainingLoading ? { label: 'กำลังโหลด…', tone: 'neutral' } : remainingError ? ERROR_BADGE : remainingBadge(chain)}
+        lines={remainingLoading || remainingError ? [] : [
+          invoice ? [invoice.docNumber ?? 'ฉบับร่าง — ยังไม่ออกเลขที่เอกสาร', invoice.docDate ? `${invoice.status === 'ISSUED' ? 'ออกเมื่อ' : 'วันที่'} ${formatThaiDate(invoice.docDate)}` : null].filter(Boolean).join(' · ') : null,
+          remainingStepHint,
+        ]}
+        extra={invoice && !remainingLoading && !remainingError
+          ? <NoticeAiLine kind="remaining" notice={invoice} ticketId={ticketId} user={user} showToast={showToast} /> : null}
+      >
+        {remainingLoading ? null : remainingError ? <ListError onRetry={() => { remainingQuery.refetch(); chainQuery.refetch(); }} /> : (
+          <>
+            {rem === 'create' && canManageRemainingInvoice && chain?.remaining?.canCreate ? (
+              <Button type="button" variant="primary" onClick={() => onManageRemainingInvoice?.()}>สร้างใบแจ้งหนี้ส่วนที่เหลือ</Button>
+            ) : null}
+            {invoice?.status === 'ISSUED' ? downloadButton(
+              'rem-pdf', 'PDF', () => api.storedRemainingInvoices.download(invoice.id), invoice.docNumber, 'pdf',
+            ) : null}
+            {invoice && canManageRemainingInvoice ? (
+              <Button type="button" variant="secondary" onClick={() => onManageRemainingInvoice?.()}>จัดการเอกสาร</Button>
+            ) : null}
+          </>
+        )}
+      </MoneyRow>
+
+      {otherReceipts.map((rc) => (
+        <MoneyRow key={`receipt-${rc.receiptId}`} testId="money-receipt" title={`${PAYMENT_KIND_LABEL[rc.kind] ?? rc.kind} · ${formatMoney(rc.amount)}`}
+          badge={ROW_BADGE.CONFIRMED}
+          lines={[`${rc.recordedByName || '-'}${rc.note ? ` · ${rc.note}` : ''} · ${formatThaiDate(rc.receivedAt)}`]}
+          extra={(
+            <>
+              <ReceiptSourceChip source={rc.source} />
+              <ExpressDoneTick receipt={rc} ticketId={ticketId} user={user} showToast={showToast} />
+            </>
+          )}
+        >
+          {slipRoles ? slipActions(slipForReceipt(rc), { amountDue: rc.amount }) : null}
+        </MoneyRow>
+      ))}
+
+      {straySlips.map((x) => (
+        <MoneyRow key={`slip-${x.id}`} testId="payment-slip" title={`สลิป · ${formatMoney(x.amount)}`}
+          badge={ROW_BADGE[x.status] ?? ROW_BADGE.NONE}
+          lines={[slipLine(x), x.note, x.status === 'RETURNED' ? { bad: `เหตุผล: ${x.returnReason}` } : null]}>
+          {slipActions(x, { amountDue: x.amount })}
+        </MoneyRow>
+      ))}
+
+      {noRows ? <div className="border-t border-border px-4 py-3"><EmptyState icon="clock" title="ยังไม่มีความเคลื่อนไหว" description="เหตุการณ์และการรับชำระของงานนี้จะปรากฏที่นี่" /></div> : null}
+      {paymentsLoading ? <div className="border-t border-border px-4 py-3"><SkeletonText lines={2} /></div> : null}
+
+      {slipsQuery.isError ? (
+        <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2.5">
+          <span role="alert" className="text-xs text-danger">โหลดสลิปไม่สำเร็จ</span>
+          <Button type="button" variant="secondary" onClick={() => slipsQuery.refetch()}>ลองใหม่</Button>
+        </div>
+      ) : null}
+      {slipRoles ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5">
+          <span className="text-xs text-text-muted">ยอดจากใบกำกับนับเป็นรับแล้วเมื่อฝ่ายบัญชียืนยันรับเงินจากสลิป</span>
+          {slipActions(null, { variant: 'secondary' })}
+        </div>
+      ) : null}
+      {historyEvents.length ? (
+        <details className="border-t border-border px-4 py-2.5" data-testid="money-history">
+          <summary className="min-h-11 cursor-pointer text-sm font-bold leading-[44px] text-text-secondary">ประวัติการชำระ</summary>
+          <ul className="m-0 flex list-none flex-col gap-2.5 p-0 pb-2">
+            {historyEvents.map((event) => <MoneyEventRow key={`event-${event.id}`} event={event} />)}
+          </ul>
+        </details>
+      ) : null}
+    </section>
+  );
+
   return (
     <div className="flex flex-col gap-4">
-      {isPhone ? (
-        // M09: the three figures as one summary card.
-        <div data-testid="money-kpis" className="flex flex-col gap-2.5 rounded-md border border-border bg-surface px-4 py-3.5">
-          <div className="flex items-baseline justify-between gap-3 text-phone-md"><span className="text-text-muted">มูลค่ารวม VAT</span><b className="tabular-nums">{formatMoney(payable)}</b></div>
-          <div className="flex items-baseline justify-between gap-3 text-phone-md"><span className="text-text-muted">รับแล้ว</span><b className="tabular-nums text-success-dark">{formatMoney(paidAmount)}</b></div>
-          <div
-            role="progressbar" aria-label={`ชำระแล้ว ${percentPaid}%`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentPaid}
-            className="h-1.5 overflow-hidden rounded-full bg-surface-subtle"
-          >
-            <div className="h-full rounded-full bg-success" style={{ width: `${percentPaid}%` }} />
-          </div>
-          <div className="flex items-baseline justify-between gap-3 text-phone-md"><span className="text-text-muted">ค้างรับ</span><b className="text-xl tabular-nums">{formatMoney(outstanding)}</b></div>
-        </div>
-      ) : (
-      <div data-testid="money-kpis" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Kpi label="มูลค่างาน" value={formatMoney(payable)} sub={stage.label} />
-        <Kpi label="รับแล้ว" value={formatMoney(paidAmount)} valueClassName="text-success-dark" sub={`ชำระแล้ว ${percentPaid}%`}>
-          <div
-            role="progressbar" aria-label={`ชำระแล้ว ${percentPaid}%`}
-            aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentPaid}
-            className="h-1.5 overflow-hidden rounded-full bg-surface-subtle"
-          >
-            <div className="h-full rounded-full bg-success" style={{ width: `${percentPaid}%` }} />
-          </div>
-        </Kpi>
-        <Kpi label="คงค้าง" value={formatMoney(outstanding)} valueClassName={outstanding > 0 ? 'text-danger' : 'text-text'} />
-      </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
-        <section data-testid="money-received" className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="m-0 text-md font-extrabold text-text">{isPhone ? 'รายการรับเงิน' : 'รับแล้ว'}</h3>
-            <span className="text-2xs text-text-muted">รับเงินและความเคลื่อนไหวการชำระ ล่าสุดก่อน</span>
-          </div>
-          {paymentsLoading ? (
-            <SkeletonText lines={2} />
-          ) : rows.length === 0 && waitingRounds.length === 0 && unrecordedInvoiced.length === 0 ? (
-            <EmptyState icon="clock" title="ยังไม่มีความเคลื่อนไหว" description="เหตุการณ์และการรับชำระของงานนี้จะปรากฏที่นี่" />
-          ) : (
-            <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
-              {rows.map((row) => (row.type === 'event'
-                ? <MoneyEventRow key={row.key} event={row.event} />
-                : <MoneyReceiptRow key={row.key} receipt={row.receipt}
-                  round={rounds.find((r) => r.invoice?.receiptId === row.receipt.receiptId) ?? null} />))}
-              {unrecordedInvoiced.map((r) => {
-                const pill = invoiceSlipPill(r.invoice, invoiceSlips.data);
-                return (
-                  <li key={`invoiced-${r.id}`} className="flex items-start gap-2" data-testid="round-invoiced-no-receipt">
-                    <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-info" aria-hidden="true" />
-                    <div className="min-w-0 flex-1">
-                      <strong className="block text-sm text-text">รอบส่งที่ {r.roundNo} · ใบกำกับ {r.invoice.number}</strong>
-                      <small className="block text-xs text-text-secondary">
-                        {[invoiceFigures(r.invoice), r.invoice.slipSent ? 'ส่งหลักฐานให้ฝ่ายบัญชีแล้ว' : null].filter(Boolean).join(' · ')}
-                      </small>
-                      {pill ? <span className={`mt-1 inline-block rounded-full px-2 py-px text-xs font-bold ${pill[0]}`} data-testid="invoice-slip-pill">{pill[1]}</span> : null}
-                    </div>
-                    {/* A confirmed slip's money is its own receipt row above. */}
-                    {slipFed.includes(r) && pill !== INVOICE_SLIP_PILL.CONFIRMED
-                      ? <span className="shrink-0 text-sm font-bold text-text-muted">{isPhone ? '—' : 'ยังไม่บันทึก'}</span> : null}
-                  </li>
-                );
-              })}
-              {waitingRounds.map((r) => (
-                <li key={`round-${r.id}`} className="flex items-start gap-2" data-testid="round-waiting-invoice">
-                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-warning" aria-hidden="true" />
-                  <div className="min-w-0 flex-1">
-                    <strong className="block text-sm text-text">รอบส่งที่ {r.roundNo}</strong>
-                    <small className="block text-xs text-text-muted">รอผู้ออกใบกำกับภาษี</small>
-                    <span className="mt-1 inline-block rounded-full bg-warning-bg px-2 py-px text-xs font-bold text-warning">รอใบกำกับ</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-          {showInvoiceNote ? (
-            <p className="m-0 text-xs text-text-muted" data-testid="tax-invoice-note">
-              ยอดในใบกำกับภาษีถูกบันทึกเป็นเงินที่รับแล้วของรอบส่งนั้น บัญชีไม่ต้องบันทึกซ้ำ
-            </p>
-          ) : null}
-          {slipFed.length ? (
-            <p className="m-0 text-xs text-text-muted" data-testid="invoice-slip-note">ยอดจากใบกำกับนับเป็นรับแล้วเมื่อฝ่ายบัญชียืนยันจากสลิป</p>
-          ) : null}
-        </section>
-
-        {/* Phone (M09): folded once the deposit is settled; open while a deposit step still needs the rep. Closed until the
-          * chain has loaded, because a details that opened once stays open. */}
-        <PhoneFold title="ขั้นตอนเอกสาร" testId="money-documents-fold" open={docsOpen ?? Boolean(chain && !depositDone)} onToggle={setDocsOpen}>
-          <section data-testid="money-documents" className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="m-0 text-md font-extrabold text-text">เอกสาร</h3>
-              <div className="flex flex-wrap gap-2">
-                <StatusBadge tone={stage.tone}>{stage.label}</StatusBadge>
-                {summary.overdue && <StatusBadge tone={overdueBadgeLabel(true).tone}>{overdueBadgeLabel(true).label}</StatusBadge>}
-              </div>
-            </div>
-            <div className="flex flex-col gap-2">
-              <Step
-                no={1} id="deposit" title="ใบแจ้งยอดเงินรับมัดจำ" done={depositDone} muted={dep === 'skipped'}
-                current={currentIndex === 0}
-                badge={depositLoading ? { label: 'กำลังโหลด…', tone: 'neutral' } : depositError ? ERROR_BADGE : depositBadge(chain)}
-                meta={depositLoading || depositError ? null : docMeta} hint={depositLoading || depositError ? null : depositStepHint}
-                extra={previewHtml ? (
-                  <div className="flex flex-col gap-1 pl-8 mobile:pl-0">
-                    <div className="flex items-center justify-between">
-                      <span className="text-2xs font-bold text-text-muted">ตัวอย่างเอกสาร</span>
-                      <Button type="button" variant="icon" onClick={() => setPreviewHtml('')} aria-label="ปิดตัวอย่าง">×</Button>
-                    </div>
-                    <iframe srcDoc={previewHtml} title="Deposit notice preview" className="h-64 w-full rounded border border-border-subtle" />
-                  </div>
-                ) : null}
-              >
-                {depositLoading ? null : depositError ? <ListError onRetry={() => { depositQuery.refetch(); chainQuery.refetch(); }} /> : (
-                  <>
-                    {dep === 'create' && !mainButtonCreatesNotice && (canCreateNotice || chainCreate) ? (
-                      <Button type="button" variant="primary" disabled={actionLoading} onClick={() => onCreateDepositNotice?.()}>
-                        สร้างใบแจ้งยอดเงินรับมัดจำ
-                      </Button>
-                    ) : null}
-                    {dep === 'create' && !mainButtonCreatesNotice && legacyCreate ? (
-                      <Link to={`/tickets/${ticketId}/deposit`} className={buttonVariants({ variant: 'primary' })}>
-                        สร้างใบแจ้งยอดเงินรับมัดจำ
-                      </Link>
-                    ) : null}
-                    {dep === 'draft' ? (
-                      <>
-                        <Button type="button" variant="secondary" disabled={previewMutation.isPending}
-                          onClick={() => previewMutation.mutate()}>
-                          {previewMutation.isPending ? 'กำลังโหลดตัวอย่าง…' : 'ตัวอย่าง'}
-                        </Button>
-                        {isOwnerSales ? (
-                          <>
-                            <Link to={`/tickets/${ticketId}/deposit`} className={buttonVariants({ variant: 'secondary' })}>แก้ไขรายการ</Link>
-                            <Button type="button" variant="primary" disabled={issueMutation.isPending}
-                              onClick={() => setConfirmIssue(true)} data-testid="deal-deposit-issue-notice">
-                              ออกเอกสาร
-                            </Button>
-                          </>
-                        ) : null}
-                      </>
-                    ) : null}
-                    {(dep === 'issued' || dep === 'paid') && doc?.status === 'ISSUED' ? (
-                      <>
-                        {downloadButton('dep-pdf', 'PDF', () => api.depositNotices.downloadPdf(doc.id), depositNoticeFileName(doc, ticketId), 'pdf')}
-                        {downloadButton('dep-xlsx', 'Excel', () => api.depositNotices.downloadXlsx(doc.id), depositNoticeFileName(doc, ticketId), 'xlsx')}
-                      </>
-                    ) : null}
-                  </>
-                )}
-              </Step>
-              <Step
-                no={2} id="remaining" title="ใบแจ้งหนี้ส่วนที่เหลือ" done={remDone} current={currentIndex === 1}
-                badge={remainingLoading ? { label: 'กำลังโหลด…', tone: 'neutral' } : remainingError ? ERROR_BADGE : remainingBadge(chain)}
-                meta={invoice && !remainingLoading && !remainingError ? (
-                  <>
-                    {invoice.docNumber ? mono(invoice.docNumber) : <span>ฉบับร่าง — ยังไม่ออกเลขที่เอกสาร</span>}
-                    {invoice.docDate ? <span>{invoice.status === 'ISSUED' ? 'ออกเมื่อ' : 'วันที่'} {formatThaiDate(invoice.docDate)}</span> : null}
-                  </>
-                ) : null}
-                hint={remainingLoading || remainingError ? null : remainingStepHint}
-              >
-                {remainingLoading ? null : remainingError ? <ListError onRetry={() => { remainingQuery.refetch(); chainQuery.refetch(); }} /> : (
-                  <>
-                    {rem === 'create' && canManageRemainingInvoice && chain?.remaining?.canCreate ? (
-                      <Button type="button" variant="primary" onClick={() => onManageRemainingInvoice?.()}>สร้างใบแจ้งหนี้ส่วนที่เหลือ</Button>
-                    ) : null}
-                    {invoice?.status === 'ISSUED' ? downloadButton(
-                      'rem-pdf', 'PDF', () => api.storedRemainingInvoices.download(invoice.id), invoice.docNumber, 'pdf',
-                    ) : null}
-                    {invoice && canManageRemainingInvoice ? (
-                      <Button type="button" variant="secondary" onClick={() => onManageRemainingInvoice?.()}>จัดการเอกสาร</Button>
-                    ) : null}
-                  </>
-                )}
-              </Step>
-
-              <Step
-                no={3} id="final" title="รับชำระครบ" done={fullyPaid} current={currentIndex === 2}
-                badge={fullyPaid ? { label: 'ชำระครบแล้ว', tone: 'success' } : { label: `คงเหลือ ${formatMoney(outstanding)}`, tone: 'neutral' }}
-                hint={finalHint}
-              />
-            </div>
-          </section>
-        </PhoneFold>
-      </div>
+      {isPhone ? <div className="overflow-hidden rounded-md border border-border bg-surface">{stats}</div> : null}
+      {rowsCard}
+      {isPhone ? <p className="m-0 px-1 text-sm text-text-muted">ยืนยันรับเงินและส่งสลิปกลับ ทำได้เฉพาะฝ่ายบัญชี</p> : null}
 
       {doc ? (
         <ConfirmDialog
@@ -573,14 +478,33 @@ export function DealPaymentSection({
   );
 }
 
-/** One of the เงิน tab's three KPI tiles (drawing a-deal-money). */
-function Kpi({ label, value, sub = null, valueClassName = 'text-text', children = null }) {
+const ROW_BADGE = {
+  CONFIRMED: { label: 'ยืนยันรับเงินแล้ว', tone: 'success' },
+  PENDING: { label: 'สลิปรอยืนยัน', tone: 'warning' },
+  RETURNED: { label: 'ส่งสลิปกลับ', tone: 'danger' },
+  NONE: { label: 'ยังไม่แนบสลิป', tone: 'neutral' },
+};
+
+function slipLine(slip, receipt = null) {
+  if (slip) return `โอน ${formatThaiDate(slip.transferDate)} · ส่งโดย ${slip.submittedByName ?? '—'}`;
+  return receipt ? `${receipt.recordedByName || '-'} · ${formatThaiDate(receipt.receivedAt)}` : '';
+}
+
+/** One row of the เงิน card (board RV3): title + state, grey lines (a `{ bad }` line is red), the buttons on the right. */
+function MoneyRow({ testId, title, badge, muted = false, lines = [], extra = null, children = null }) {
   return (
-    <div data-testid="money-kpi" className="flex min-w-0 flex-col gap-1 rounded-md border border-border bg-surface px-4 py-3">
-      <span className="text-xs font-bold text-text-muted">{label}</span>
-      <strong className={`text-xl font-extrabold tabular-nums [overflow-wrap:anywhere] ${valueClassName}`}>{value}</strong>
-      {children}
-      {sub ? <span className="text-2xs text-text-muted">{sub}</span> : null}
+    <div data-testid={testId} className={cn('grid gap-x-4 gap-y-2 border-t border-border px-4 py-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center', muted && 'opacity-65')}>
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <strong className="text-md [overflow-wrap:anywhere]">{title}</strong>
+          <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+        </div>
+        {lines.filter(Boolean).map((line, i) => (typeof line === 'string'
+          ? <span key={`${i}-${line}`} className="text-xs text-text-muted [overflow-wrap:anywhere]">{line}</span>
+          : line.bad ? <span key={`${i}-bad`} className="text-xs font-bold text-danger [overflow-wrap:anywhere]">{line.bad}</span> : null))}
+        {extra}
+      </div>
+      {children ? <div className="flex flex-wrap items-center justify-end gap-2 [&>*]:mobile:min-h-11">{children}</div> : null}
     </div>
   );
 }

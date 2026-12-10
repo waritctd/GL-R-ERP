@@ -17,5 +17,8 @@ public final class AttachType {
     /** A system document (quotation, deposit notice, remaining invoice, IR) copied onto a delivery round at send time. */
     public static final String SYSTEM_DOC        = "SYSTEM_DOC";
 
+    /** The Express file behind a notice's AI number (spec 0015 AC-13). */
+    public static final String AI_DOCUMENT       = "AI_DOCUMENT";
+
     private AttachType() {}
 }

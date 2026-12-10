@@ -46,6 +46,9 @@ public final class DealPartyDtos {
         String customerName,
         Long contactId,
         String contactName,
+        /** The contact's phone and position (for the job page's tap-to-call ผู้ติดต่อ list); null when none is recorded. */
+        String contactPhone,
+        String contactPosition,
         String role,
         String status,
         String notAwardedReason,
