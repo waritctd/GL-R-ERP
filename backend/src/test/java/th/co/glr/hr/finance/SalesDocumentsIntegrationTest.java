@@ -66,7 +66,7 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(done.get(0).expressDoneByName()).isNotBlank();
         assertThat(docs.received(null, null, "ลูกค้าทดสอบ", null, accountUser).rows()).hasSize(1);
         assertThat(docs.received(null, null, "ไม่มีชื่อนี้", null, accountUser).rows()).isEmpty();
-        assertThat(docs.received(LocalDate.now().plusDays(1), null, null, null, accountUser).rows()).isEmpty();
+        assertThat(docs.received(LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).plusDays(1), null, null, null, accountUser).rows()).isEmpty();
     }
 
     @Test
