@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RatesTab } from './RatesTab.jsx';
 import { api } from '../../api/index.js';
+import { addDaysIso, bangkokTodayIso } from '../../utils/format.js';
 
 globalThis.React = React;
 
@@ -12,10 +13,14 @@ vi.mock('../../api/index.js', async (importOriginal) => ({
   api: { importTreasury: { fxRates: vi.fn(), saveFxRate: vi.fn(), readFxRatesNow: vi.fn() } },
 }));
 
+// Dates follow the Bangkok day: RatesTab marks any rate older than today as stale.
+const today = bangkokTodayIso();
+const yesterday = addDaysIso(today, -1);
+
 const data = {
-  today: [{ bank: 'UOB', currency: 'USD', rateDate: '2026-12-10', buyingTt: 33.9, sellingTt: 34.2, source: 'WEB', readAt: '2026-12-10T02:05:00Z', previousSellingTt: 34.3, change: -0.1 }],
+  today: [{ bank: 'UOB', currency: 'USD', rateDate: today, buyingTt: 33.9, sellingTt: 34.2, source: 'WEB', readAt: `${today}T02:05:00Z`, previousSellingTt: 34.3, change: -0.1 }],
   series: [
-    { bank: 'UOB', currency: 'USD', points: [{ date: '2026-12-09', sellingTt: 34.3 }, { date: '2026-12-10', sellingTt: 34.2 }] },
+    { bank: 'UOB', currency: 'USD', points: [{ date: yesterday, sellingTt: 34.3 }, { date: today, sellingTt: 34.2 }] },
     { bank: 'KBANK', currency: 'USD', points: [] },
   ],
   lastFailure: { KBANK: null, UOB: null },
