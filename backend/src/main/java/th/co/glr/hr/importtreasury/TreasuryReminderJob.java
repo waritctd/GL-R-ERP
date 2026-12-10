@@ -47,9 +47,8 @@ public class TreasuryReminderJob {
                 String message = "โรงงาน " + inv.factoryName() + " ใบแจ้งหนี้ " + inv.invoiceNo() + " จำนวน "
                     + String.format("%,.2f", inv.amount()) + " " + inv.currency() + " ครบกำหนดจ่ายวันที่ "
                     + inv.dueDate().format(DAY_MONTH) + (inv.dueDate().getYear() + 543);
-                for (long employeeId : team) {
-                    notifications.notifyEmployeeAtLink(employeeId, SUPPLIER_INVOICE_DUE, message, LINK);
-                }
+                // One bell per import person, one role email: every import mail lands in the same shared box.
+                notifications.notifyByRoleAtLink("import", SUPPLIER_INVOICE_DUE, message, LINK);
             }
         }
     }
