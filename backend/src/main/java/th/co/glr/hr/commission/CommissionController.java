@@ -141,7 +141,6 @@ public class CommissionController {
         return new CommissionDetailResponse(commissionService.updateDeductions(id, request, user));
     }
 
-    /** The caller's approval queue: sales_manager -> SUBMITTED, ceo -> MANAGER_APPROVED SALE commissions, any payroll month. */
     @GetMapping("/{id}/invoice-file")
     @PreAuthorize("hasAnyRole('SALES_MANAGER','CEO','ACCOUNT')")
     public org.springframework.http.ResponseEntity<byte[]> invoiceFile(@PathVariable long id, HttpSession session) {
@@ -155,6 +154,7 @@ public class CommissionController {
             .body(file.content());
     }
 
+    /** The caller's approval queue: sales_manager -> SUBMITTED, ceo -> MANAGER_APPROVED SALE commissions, any payroll month. */
     @GetMapping("/pending-approval")
     @PreAuthorize("hasAnyRole('SALES_MANAGER','CEO')")
     public PendingCommissionsResponse pendingApproval(HttpSession session) {
