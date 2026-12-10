@@ -61,7 +61,7 @@ class CreditNoteIntegrationTest extends FinanceDealTestBase {
         var support = principal(createEmployee(new th.co.glr.hr.employee.EmployeeRepository(jdbc,
             new th.co.glr.hr.employee.EmployeeReferenceRepository(jdbc), new th.co.glr.hr.employee.EmployeeCodeGenerator(jdbc)), "ซัพพอร์ต ทดสอบ", "fin-support@glr.co.th"), "sales");
         assertStatus(403, () -> notes.list(deal, support));
-        jdbc.getJdbcTemplate().update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = " + support.id());
+        jdbc.getJdbcTemplate().update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = " + support.id() + " ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING");
         assertThat(notes.list(deal, support).creditNotes()).hasSize(1);
         assertThat(notes.list(deal, support).canManage()).isFalse();
         assertStatus(403, () -> notes.issue(deal, request("1", "1"), support));

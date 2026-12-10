@@ -237,7 +237,7 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         return new DepositNoticeDraftRequest(null, null, null, null, null, null, null, items);
     }
 
-    // ── "manage all sales documents" grant (Ploy 2026-11-18): hr.employee.can_manage_all_sales_documents ──
+    // ── "manage all sales documents" grant (Ploy 2026-11-18): MANAGE_ALL_SALES_DOCUMENTS ──
     // A holder acts as the OWNER of every deal's deposit notice / remaining invoice. The flag is set with SQL, so
     // before V227 exists these error on the missing column (not on an assertion); the non-holder pin is green today.
 
@@ -282,7 +282,7 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
             INSERT INTO hr.employee (employee_code, first_name_th, last_name_th)
             VALUES (:c, 'ทดสอบ', 'สิทธิ์') RETURNING employee_id""", Map.of("c", code), Long.class);
         if (manageAllSalesDocuments) {
-            jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
+            jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
                 Map.of("id", id));
         }
         return new UserPrincipal(id, code + "@glr.co.th", code, role, id, true, LocalDate.of(2020, 1, 1), false, null, false);

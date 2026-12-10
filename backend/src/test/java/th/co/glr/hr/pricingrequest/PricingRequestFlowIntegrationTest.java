@@ -225,7 +225,7 @@ class PricingRequestFlowIntegrationTest extends AbstractPostgresIntegrationTest 
             .contains(id);
 
         // Sales Support (owner ruling 2026-12-09): a sales person holding the grant reads the whole queue, drafts included.
-        jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             java.util.Map.of("id", secondSalesRepId));
         try {
             assertThat(pricingRequestService.list(null, null, false, secondSalesActor))
@@ -233,7 +233,7 @@ class PricingRequestFlowIntegrationTest extends AbstractPostgresIntegrationTest 
                 .contains(id);
             assertThat(pricingRequestService.get(id, secondSalesActor).summary().id()).isEqualTo(id);
         } finally {
-            jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = FALSE WHERE employee_id = :id",
+            jdbc.update("UPDATE hr.employee_grant SET revoked_at = now() WHERE capability = 'MANAGE_ALL_SALES_DOCUMENTS' AND revoked_at IS NULL AND employee_id = :id",
                 java.util.Map.of("id", secondSalesRepId));
         }
 

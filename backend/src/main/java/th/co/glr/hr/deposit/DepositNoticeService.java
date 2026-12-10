@@ -1659,7 +1659,7 @@ public class DepositNoticeService {
             || tickets.holdsAllSalesDocumentsGrant(actor);
     }
 
-    /** Owner/keyer of the deal, or a live {@code can_manage_all_sales_documents} holder (acts as owner of every deal). */
+    /** Owner/keyer of the deal, or a live {@code MANAGE_ALL_SALES_DOCUMENTS} holder (acts as owner of every deal). */
     private boolean ownsDeal(TicketSummaryDto s, UserPrincipal actor) {
         return DealOwnership.isOwnerOrKeyer(s, actor.id()) || tickets.holdsAllSalesDocumentsGrant(actor);
     }
@@ -1674,7 +1674,7 @@ public class DepositNoticeService {
     }
 
     private void requireRole(UserPrincipal actor, java.util.Set<String> allowed) {
-        // a can_manage_all_sales_documents holder (sales / sales_manager only, see the grant read) acts as the sales owner
+        // a MANAGE_ALL_SALES_DOCUMENTS holder (sales / sales_manager only, see the grant read) acts as the sales owner
         if (!allowed.contains(actor.role()) && !(allowed.contains("sales") && tickets.holdsAllSalesDocumentsGrant(actor))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }

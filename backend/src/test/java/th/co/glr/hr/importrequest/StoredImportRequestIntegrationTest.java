@@ -317,7 +317,7 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
             assertThatThrownBy(() -> service.get(id, who)).isInstanceOfSatisfying(ApiException.class,
                 e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
         }
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id IN (:a, :b)",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id IN (:a, :b) ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("a", hr.id(), "b", otherSalesRep.id()));
         for (UserPrincipal who : List.of(hr, otherSalesRep)) {
             assertThat(service.get(id, who).status()).isEqualTo(ImportRequestStatus.DRAFT);

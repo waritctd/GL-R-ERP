@@ -114,7 +114,7 @@ public class EmployeeAuthRepository {
      * gives an employee/qc/warehouse holder the {@code sales} role).
      *
      * <p>Same shape and same discipline as {@link #isAdmin}: a live read against
-     * {@code hr.employee.can_create_quotation}, restricted to active rows, decided fresh on every
+     * {@code hr.employee_grant} (CREATE_QUOTATION), restricted to active rows, decided fresh on every
      * call rather than trusted from the session principal (which is captured at login and would
      * otherwise go stale the moment a grant is added or revoked).
      * This IS a security gate: {@code th.co.glr.hr.auth.DealEntryAccess} and
@@ -126,7 +126,7 @@ public class EmployeeAuthRepository {
         return EmployeeGrants.has(jdbc, employeeId, Capability.CREATE_QUOTATION);
     }
 
-    /** Live read of {@code hr.employee.can_manage_all_sales_documents} (active rows) for an actor in the {@code sales} or
+    /** Live read of {@code hr.employee_grant MANAGE_ALL_SALES_DOCUMENTS} (active rows) for an actor in the {@code sales} or
      * {@code sales_manager} role: the holder acts as the OWNER of every deal's sales documents. The grant gives nothing to
      * any other role (Ploy 2026-11-19), and that rule lives only here. Same discipline as {@link #canCreateQuotation}:
      * never cached on the principal. */
@@ -143,7 +143,7 @@ public class EmployeeAuthRepository {
     }
 
     /**
-     * Whether this employee holds the {@code hr.employee.can_issue_billing_note} grant — the per-employee capability that lets a caller in
+     * Whether this employee holds the {@code hr.employee_grant ISSUE_BILLING_NOTE} grant — the per-employee capability that lets a caller in
      * ANY role create/update/issue/revise/cancel/mark-received a ใบวางบิล (billing note) without
      * being handed the {@code account} role wholesale. Same shape and same discipline as {@link
      * #canCreateQuotation}/{@link #isAdmin}: a live read against {@code hr.employee}, restricted to
@@ -158,7 +158,7 @@ public class EmployeeAuthRepository {
         return EmployeeGrants.has(jdbc, employeeId, Capability.ISSUE_BILLING_NOTE);
     }
 
-    /** The per-person invoice-issuer grant ({@code hr.employee.can_issue_tax_invoice}, any role): a live read of an active
+    /** The per-person invoice-issuer grant ({@code hr.employee_grant ISSUE_TAX_INVOICE}, any role): a live read of an active
      * row, never cached on the session. */
     public boolean canIssueTaxInvoice(long employeeId) {
         return canIssueTaxInvoice(jdbc, employeeId);
@@ -177,7 +177,7 @@ public class EmployeeAuthRepository {
                 + " AND " + NOT_IMPORT_DIVISION + ")", Map.of("id", employeeId), Boolean.class));
     }
 
-    /** The per-person read-everything grant ({@code hr.employee.can_read_all_sales}): a live read of an active row, never
+    /** The per-person read-everything grant ({@code hr.employee_grant READ_ALL_SALES}): a live read of an active row, never
      * cached on the session. Role handling (import excluded) lives in {@link OversightReader}. */
     public boolean canReadAllSales(long employeeId) {
         return canReadAllSales(jdbc, employeeId);
@@ -188,7 +188,7 @@ public class EmployeeAuthRepository {
         return EmployeeGrants.has(jdbc, employeeId, Capability.READ_ALL_SALES);
     }
 
-    /** The showroom team's grant ({@code hr.employee.can_see_showroom_orders}): reads every SHOWROOM no-project order. A
+    /** The showroom team's grant ({@code hr.employee_grant SEE_SHOWROOM_ORDERS}): reads every SHOWROOM no-project order. A
      * live read of an active row, like the other per-person grants. */
     public boolean canSeeShowroomOrders(long employeeId) {
         return canSeeShowroomOrders(jdbc, employeeId);

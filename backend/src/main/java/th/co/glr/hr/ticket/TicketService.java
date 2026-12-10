@@ -541,7 +541,7 @@ public class TicketService {
         if (ownerId != actor.id()) {
             // Owner/keyer split (2026-11-05): the chosen owner must be someone who could have entered
             // this deal themselves: the SAME eligible set the เจ้าของงาน picker lists (active sales
-            // division members + can_create_quotation holders).
+            // division members + CREATE_QUOTATION holders).
             boolean eligible = tickets.isEligibleDealOwner(ownerId);
             if (!eligible) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "ผู้ที่เลือกไม่สามารถเป็นเจ้าของงานได้");
@@ -1074,7 +1074,7 @@ public class TicketService {
      *
      * <p><strong>Why a second entry point instead of calling {@link #confirmCustomer}:</strong>
      * that method's gate is sales-role AND deal-owner only. Promotion's audience is wider
-     * — the owning rep, any {@code sales_manager}, or a {@code can_create_quotation} grantee
+     * — the owning rep, any {@code sales_manager}, or a {@code CREATE_QUOTATION} grantee
      * (the same audience that may write the direct quotation, {@code
      * DealQuotationService#requireEditAccess}) — and a sales_manager promoting a rep's approved
      * quotation would otherwise hit {@link #confirmCustomer}'s owner 403 halfway through the
@@ -4576,7 +4576,7 @@ public class TicketService {
         }
     }
 
-    /** The sales-owner gate: owner/keyer in a sales role, or a live {@code can_manage_all_sales_documents} holder (acts as owner of every deal). */
+    /** The sales-owner gate: owner/keyer in a sales role, or a live {@code MANAGE_ALL_SALES_DOCUMENTS} holder (acts as owner of every deal). */
     private boolean ownsDeal(TicketSummaryDto s, UserPrincipal actor) {
         return (SALES_ROLES.contains(actor.role()) && DealOwnership.isOwnerOrKeyer(s, actor.id()))
             || employeeAuth.canManageAllSalesDocuments(actor);
@@ -5097,7 +5097,7 @@ public class TicketService {
      * as an oversight/override, not through ownership — the same shape as {@link #canWriteDelivery}.
      */
     private boolean canDeclareStockCoverage(TicketSummaryDto s, UserPrincipal actor) {
-        // the can_manage_all_sales_documents grant deliberately does NOT reach here (Ploy 2026-11-19)
+        // the MANAGE_ALL_SALES_DOCUMENTS grant deliberately does NOT reach here (Ploy 2026-11-19)
         return CEO_ROLES.contains(actor.role())
             || (SALES_ROLES.contains(actor.role()) && DealOwnership.isOwnerOrKeyer(s, actor.id()));
     }
@@ -5376,7 +5376,7 @@ public class TicketService {
     }
 
     private void requireRole(UserPrincipal actor, Set<String> allowed) {
-        // a can_manage_all_sales_documents holder (sales / sales_manager only, see the grant read) acts as the sales owner
+        // a MANAGE_ALL_SALES_DOCUMENTS holder (sales / sales_manager only, see the grant read) acts as the sales owner
         if (!allowed.contains(actor.role()) && !(allowed.contains("sales") && employeeAuth.canManageAllSalesDocuments(actor))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }

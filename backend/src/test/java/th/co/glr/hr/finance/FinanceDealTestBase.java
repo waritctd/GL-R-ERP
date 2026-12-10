@@ -98,7 +98,7 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
         employeeUser = principal(createEmployee(employees, "พนักงาน ทดสอบ", "fin-emp@glr.co.th"), "employee");
         accountUser = principal(createEmployee(employees, "ฝ่ายบัญชี ทดสอบ", "fin-account@glr.co.th"), "account");
         readAllHolder = principal(createEmployee(employees, "ผู้ดูทั้งหมด ทดสอบ", "fin-reader@glr.co.th"), "employee");
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             new MapSqlParameterSource("id", readAllHolder.id()));
     }
 

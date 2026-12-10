@@ -527,7 +527,7 @@ public final class DealQuotationRequests {
          * signature slot prints THIS employee's name instead of the real {@code createdBy}'s. Does
          * NOT change who created the document, who may edit it, or anything about access/commission.
          * Must name an active employee in the eligible union (sales-division member OR a
-         * {@code can_create_quotation} grant holder — {@code DealQuotationService}
+         * {@code CREATE_QUOTATION} grant holder — {@code DealQuotationService}
          * {@code #requireEligibleDisplayEmployeeId}) or the request is refused with 400. Null (the
          * default) means "use the real name".
          */

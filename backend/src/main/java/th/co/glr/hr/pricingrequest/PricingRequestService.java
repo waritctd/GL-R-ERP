@@ -178,7 +178,7 @@ public class PricingRequestService {
         if (status != null && !PricingRequestStatus.isValid(status)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่รองรับสถานะ '" + status + "'");
         }
-        // a can_manage_all_sales_documents holder acts as owner of every deal: all requests, drafts included
+        // a MANAGE_ALL_SALES_DOCUMENTS holder acts as owner of every deal: all requests, drafts included
         boolean holder = tickets.holdsAllSalesDocumentsGrant(actor);
         Long createdByFilter = "sales".equals(actor.role()) && !holder && !reader ? actor.id() : null;
         boolean draftOversight = "ceo".equals(actor.role()) || "sales_manager".equals(actor.role()) || holder || reader;
@@ -1185,7 +1185,7 @@ public class PricingRequestService {
         // printedByDisplayId/salesRepDisplayId must be checked before the repository: an unknown id
         // would 500 on the sales.pricing_request FK constraint instead of a clean 400, and an
         // active-but-ineligible employee (any id at all, sales division or not, holding no
-        // can_create_quotation grant) would be silently accepted.
+        // CREATE_QUOTATION grant) would be silently accepted.
         // requireEligibleDisplayEmployeeId reuses the exact eligibility predicate
         // direct-deal's DealQuotationService#requireEligibleDisplayEmployeeId already enforces for
         // the identically-named fields on sales.quotation (see

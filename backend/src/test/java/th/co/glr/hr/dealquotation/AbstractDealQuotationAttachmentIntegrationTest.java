@@ -55,7 +55,7 @@ abstract class AbstractDealQuotationAttachmentIntegrationTest extends AbstractDe
     protected UserPrincipal ceoActor;
     protected UserPrincipal accountActor;
     protected UserPrincipal importActor;
-    /** Role {@code qc} holding {@code can_create_quotation}, as production's one grant holder does. */
+    /** Role {@code qc} holding {@code CREATE_QUOTATION}, as production's one grant holder does. */
     protected UserPrincipal grantedQcActor;
     /** Role {@code qc} without the grant, and role {@code employee}. Neither may open a quotation. */
     protected UserPrincipal qcActor;
@@ -196,7 +196,7 @@ abstract class AbstractDealQuotationAttachmentIntegrationTest extends AbstractDe
     }
 
     private long granted(long employeeId) {
-        jdbc.update("UPDATE hr.employee SET can_create_quotation = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'CREATE_QUOTATION' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("id", employeeId));
         return employeeId;
     }

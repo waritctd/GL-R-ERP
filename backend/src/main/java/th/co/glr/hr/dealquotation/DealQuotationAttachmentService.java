@@ -25,7 +25,7 @@ import th.co.glr.hr.ticket.QuotationStatus;
  * <ul>
  *   <li>List and download: whoever may view that quotation ({@link DealQuotationService#get}),
  *       except the roles {@code account} and {@code import}. Those two open the quotation itself,
- *       and the {@code can_create_quotation} grant does not change what they get here.</li>
+ *       and the {@code CREATE_QUOTATION} grant does not change what they get here.</li>
  *   <li>Upload: whoever may edit it ({@link DealQuotationService#getForEdit}, the identity rule
  *       of {@code update}), while it is DRAFT or PENDING_APPROVAL.</li>
  *   <li>Delete: the same identity, while it is DRAFT or PENDING_APPROVAL (not final yet, so a

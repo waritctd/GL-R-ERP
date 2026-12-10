@@ -154,7 +154,7 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
 
         // v2.3.0 read-all grant: the same strangers (and flagged import, still refused files) read the quotation, its
         // list, its PDF and its files, and are still refused every write.
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id IN (:a, :b, :c, :d)",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id IN (:a, :b, :c, :d) ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             java.util.Map.of("a", otherSalesActor.id(), "b", qcActor.id(), "c", employeeActor.id(), "d", importActor.id()));
         for (UserPrincipal reader : List.of(otherSalesActor, qcActor, employeeActor)) {
             String who = reader.role() + " " + reader.id() + " holding the read-all grant";
@@ -178,7 +178,7 @@ class DealQuotationAttachmentAuthzIntegrationTest extends AbstractDealQuotationA
         assertThat(fileRows()).as("nothing stored, nothing removed").isEqualTo(rows);
         assertThat(statusOf(quotation.id())).isEqualTo(QuotationStatus.DRAFT);
         // The grant is not a per-test fixture: take it back so the control below is about a plain rep.
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = FALSE", java.util.Map.of());
+        jdbc.update("UPDATE hr.employee_grant SET revoked_at = now() WHERE capability = 'READ_ALL_SALES' AND revoked_at IS NULL", java.util.Map.of());
 
         // Control: the other rep does all four on a quotation of his OWN deal.
         DealQuotationDto his = draftOwnedBy(otherSalesActor);

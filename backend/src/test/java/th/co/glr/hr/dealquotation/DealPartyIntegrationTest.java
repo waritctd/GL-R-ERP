@@ -106,7 +106,7 @@ class DealPartyIntegrationTest extends AbstractDealDirectQuotationIntegrationTes
     void readAllHolderListsPartiesButChangesNone() {
         long ticketId = deal(salesActor);
         refusal(() -> partyService.list(ticketId, otherSalesActor), HttpStatus.FORBIDDEN);
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", Map.of("id", otherSalesActor.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", otherSalesActor.id()));
         assertThat(partyService.list(ticketId, otherSalesActor)).isNotEmpty();
         refusal(() -> partyService.add(ticketId, new AddPartyRequest(1L, "BUYER", null), otherSalesActor), HttpStatus.FORBIDDEN);
     }

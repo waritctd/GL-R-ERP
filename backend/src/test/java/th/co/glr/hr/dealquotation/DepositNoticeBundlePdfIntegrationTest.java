@@ -117,7 +117,7 @@ class DepositNoticeBundlePdfIntegrationTest extends DirectQuotationDealTestBase 
         assertForbidden(() -> quotationService.renderPdf(deal.quotation().id(), importActor)); // the premise
         // a read-all-flag holder (hr) sees the approved prices on that row, as the sales manager does
         UserPrincipal holder = actor(createEmployee("ผู้อ่านราคา 222", "price-reader-222@glr.co.th", "HR", "ฝ่ายบุคคล", null), "hr");
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", java.util.Map.of("id", holder.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", java.util.Map.of("id", holder.id()));
         assertThat(quotationService.renderPdf(deal.quotation().id(), holder)).isNotEmpty();
         var bundle = new th.co.glr.hr.deposit.DocumentBundle(attachments, quotationService,
             new th.co.glr.hr.deposit.DepositNoticeRepository(jdbc));
@@ -216,7 +216,7 @@ class DepositNoticeBundlePdfIntegrationTest extends DirectQuotationDealTestBase 
         depositNoticeService.saveBundleSelection(id, salesActor,
             new th.co.glr.hr.deposit.DocumentBundle.Selection(false, List.of(draftFile)));
         UserPrincipal reader = actor(createEmployee("ผู้อ่าน 222", "reader-222@glr.co.th", "HR", "ฝ่ายบุคคล", null), "hr");
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", java.util.Map.of("id", reader.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", java.util.Map.of("id", reader.id()));
 
         assertThat(firstPageContaining(pageTexts(depositNoticeService.getPdfBundle(id, reader).pdf()), "DRAFT-ROUND-SENTINEL"))
             .as("reader").isEqualTo(-1);

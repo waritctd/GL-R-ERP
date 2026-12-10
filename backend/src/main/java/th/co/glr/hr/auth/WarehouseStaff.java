@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * The ONE definition of "warehouse staff": a person whose effective role is {@code warehouse}, any rank. The effective
  * role is what {@link DivisionAccessPolicy#roleFor} resolves (WH division, not an executive, and not an employee-tier
- * person acting as sales through the can_create_quotation grant). Notification recipients, deal-document read/upload,
+ * person acting as sales through the CREATE_QUOTATION grant). Notification recipients, deal-document read/upload,
  * round review and recording a delivery all ask this class, so they cannot drift apart.
  */
 public final class WarehouseStaff {

@@ -50,7 +50,7 @@ class FinanceDealIntegrationTest extends FinanceDealTestBase {
             .extracting(FinanceDealDto.FileDoc::id).doesNotContain(draftFile);
         assertThat(service.get(ticketId, salesManager).documents().contracts())
             .extracting(FinanceDealDto.FileDoc::id).contains(draftFile);
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             new org.springframework.jdbc.core.namedparam.MapSqlParameterSource("id", importUser.id()));
         assertThatThrownBy(() -> service.get(ticketId, importUser))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
