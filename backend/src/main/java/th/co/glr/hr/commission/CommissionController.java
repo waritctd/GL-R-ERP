@@ -142,6 +142,19 @@ public class CommissionController {
     }
 
     /** The caller's approval queue: sales_manager -> SUBMITTED, ceo -> MANAGER_APPROVED SALE commissions, any payroll month. */
+    @GetMapping("/{id}/invoice-file")
+    @PreAuthorize("hasAnyRole('SALES_MANAGER','CEO','ACCOUNT')")
+    public org.springframework.http.ResponseEntity<byte[]> invoiceFile(@PathVariable long id, HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        CommissionService.InvoiceFileContent file = commissionService.invoiceFile(id, user);
+        return org.springframework.http.ResponseEntity.ok()
+            .contentType(MediaType.parseMediaType(file.mimeType()))
+            .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                org.springframework.http.ContentDisposition.inline().filename(file.fileName(),
+                    java.nio.charset.StandardCharsets.UTF_8).build().toString())
+            .body(file.content());
+    }
+
     @GetMapping("/pending-approval")
     @PreAuthorize("hasAnyRole('SALES_MANAGER','CEO')")
     public PendingCommissionsResponse pendingApproval(HttpSession session) {

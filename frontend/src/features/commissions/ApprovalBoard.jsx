@@ -4,6 +4,7 @@ import { Button } from '../../components/common/Button.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { api } from '../../api/index.js';
 import { cn } from '../../utils/cn.js';
 import {
   commissionStatusLabel as statusInfo,
@@ -299,6 +300,7 @@ export function ApprovalBoard({
   canCreateManual, onManual, manualForm, onApprove, onReject, onClawback, onEdit, editor, onAdjust, onEntryUpdate, onSaved,
 }) {
   const isCeo = user.role === 'ceo';
+  const canOpenInvoiceFile = user.role === 'sales_manager' || isCeo;
   const isMobile = useIsMobile();
   // Phone: the standalone invoice view (board H49) is `?invoice=<id>`, so back and the tab bar behave like a page.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -388,7 +390,9 @@ export function ApprovalBoard({
         </span>
       ) : (
         <span>
-          <strong>{record.invoiceDetails.invoiceNumber}</strong>
+          {canOpenInvoiceFile && record.invoiceDetails.invoiceAttachmentId ? (
+            <a href={api.commissions.invoiceFileUrl(record.id)} target="_blank" rel="noreferrer" title="เปิดไฟล์ใบกำกับ" className="font-bold text-info underline">{record.invoiceDetails.invoiceNumber}</a>
+          ) : <strong>{record.invoiceDetails.invoiceNumber}</strong>}
           {pendingById.get(record.id)?.ticketCode ? <small className="block text-text-muted">{pendingById.get(record.id).ticketCode}</small> : null}
         </span>
       )),
@@ -522,6 +526,7 @@ export function ApprovalBoard({
           entry={record ? pendingById.get(record.id) : null}
           panel={record ? panelFor(record, true) : null}
           canReview={Boolean(record) && canReview(record)}
+          canOpenInvoiceFile={canOpenInvoiceFile}
           stageWho={stageWho}
           busy={saving || (record ? savingIds.has(record.id) : false)}
           onApprove={() => onApprove(record.id)}

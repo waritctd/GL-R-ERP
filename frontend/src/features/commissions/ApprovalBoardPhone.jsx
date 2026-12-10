@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Button } from '../../components/common/Button.jsx';
+import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import {
   PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCallout, PhoneCard, PhoneChips, PhoneKv, PhonePill, PhoneRow, PhoneSection,
 } from '../../components/common/phone.jsx';
 import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { api } from '../../api/index.js';
 import { cn } from '../../utils/cn.js';
 import {
   commissionStatusLabel as statusInfo,
@@ -259,7 +260,7 @@ export function PhoneApproval({ data, on }) {
 
 /** H49: one invoice on its own screen: hero, the shared detail panel (calculation, weights, approval, edit form) and
  * the approve / reject bar for whoever may review it. */
-export function PhoneInvoiceDetail({ record, entry, panel, canReview, stageWho, busy, onApprove, onReject, onClawback }) {
+export function PhoneInvoiceDetail({ record, entry, panel, canReview, canOpenInvoiceFile, stageWho, busy, onApprove, onReject, onClawback }) {
   if (!record) {
     return (
       <>
@@ -289,6 +290,16 @@ export function PhoneInvoiceDetail({ record, entry, panel, canReview, stageWho, 
           <p className="m-0 text-sm text-text-muted">{`ผู้จัดการ: ${who(record.managerApprovedByName, record.managerApprovedAt)} · CEO: ${who(record.ceoApprovedByName, record.ceoApprovedAt)}`}</p>
         ) : null}
       </header>
+      {canOpenInvoiceFile && invoice?.invoiceAttachmentId ? (
+        <a
+          href={api.commissions.invoiceFileUrl(record.id)}
+          target="_blank"
+          rel="noreferrer"
+          className={cn(buttonVariants({ variant: 'secondary' }), PHONE_BTN, 'mx-4 mt-3 no-underline')}
+        >
+          <Icon name="fileText" aria-hidden="true" />เปิดไฟล์ใบกำกับ
+        </a>
+      ) : null}
       {panel}
       {canReview || (record.kind === 'SALE' && record.status === 'APPROVED') ? (
         <PhoneActionBar>

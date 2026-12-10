@@ -65,4 +65,22 @@ public class CommissionAttachmentRepository {
                AND domain = :domain
             """, Map.of("id", id, "domain", DOMAIN), String.class);
     }
+
+    public record InvoiceFile(String fileName, String mimeType, String filePath) {}
+
+    public java.util.Optional<InvoiceFile> findInvoiceFile(long id) {
+        return jdbc.query("""
+            SELECT file_name, mime_type, file_path
+              FROM hr.file_attachment
+             WHERE attachment_id = :id
+               AND domain = :domain
+            """, Map.of("id", id, "domain", DOMAIN),
+            (rs, n) -> new InvoiceFile(rs.getString("file_name"), rs.getString("mime_type"), rs.getString("file_path")))
+            .stream().findFirst();
+    }
+
+    /** Blob first (V134 dual-write), empty when only the disk copy exists. */
+    public java.util.Optional<byte[]> findBlobContent(long id) {
+        return blobs.findContent(id);
+    }
 }

@@ -15122,6 +15122,7 @@ export const api = {
   // /{id}/item-weights, and the monthly-summary / payroll-ready DTOs including their team-override fields --
   // shape only, never the maths.
   commissions: {
+    invoiceFileUrl: (id) => `#mock-commission-invoice-${id}`,
     // Mirrors CommissionController#list PreAuthorize exactly: SALES, SALES_MANAGER, CEO only. Neither ACCOUNT nor
     // HR may call this — account only ever gets createFromDeal, hr reads via payrollReady instead.
     async list(params = {}) {
