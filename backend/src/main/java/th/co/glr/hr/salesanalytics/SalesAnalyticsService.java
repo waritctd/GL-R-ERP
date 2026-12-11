@@ -39,7 +39,7 @@ public class SalesAnalyticsService {
         this.clock = clock;
     }
 
-    /** Read-only: the latest ended week with its week-before values and data checks; nulls and empty lists before the first run. */
+    /** Read-only: the current week as of this morning (spec 0019) with its week-before values and data checks; nulls and empty lists before the first run. */
     public SalesAnalyticsRepository.MetricsDto metrics() {
         return repository.metrics(java.time.LocalDate.now(clock));
     }
