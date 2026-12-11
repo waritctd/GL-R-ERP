@@ -8,7 +8,7 @@ const range = (K) => (rangeText(K) ? <span>{rangeText(K)}</span> : null);
 const fcTone = (r) => (r >= 80 && r <= 120 ? 'success' : r >= 50 && r <= 200 ? 'warning' : 'danger');
 const fillTone = (v) => (v >= 80 ? 'success' : v >= 30 ? 'warning' : 'danger');
 
-function Sales({ K }) {
+export function Sales({ K }) {
   const sorted = K.reps.slice().sort((a, b) => b.rev - a.rev);
   const q = quarterOf(K);
   return (
@@ -38,7 +38,7 @@ function Sales({ K }) {
   );
 }
 
-function Comm({ K }) {
+export function Comm({ K }) {
   const c = K.comm;
   return (
     <InsightPanel id="comm-panel" title="ค่าคอมมิชชัน 12 เดือน" side={range(K)}>
@@ -63,7 +63,7 @@ function Comm({ K }) {
   );
 }
 
-function Cust({ K }) {
+export function Cust({ K }) {
   const c = K.cust;
   return (
     <>
@@ -84,7 +84,8 @@ function Cust({ K }) {
   );
 }
 
-function Pipe({ K }) {
+/** Expected work per rep, against 12 month revenue (ทีมขาย detail). */
+export function PipeByRep({ K }) {
   const p = K.pipe;
   const fcByRep = K.fc?.by_rep ?? {};
   return (
@@ -109,6 +110,16 @@ function Pipe({ K }) {
           </InsightTable>
         </InsightPanel>
       ) : null}
+    </>
+  );
+}
+
+/** How completely deal fields are filled, and deal sizes (งานในมือ tab). */
+export function PipeQuality({ K }) {
+  const p = K.pipe;
+  if (!p.fill && !p.buckets) return null;
+  return (
+    <>
       <div className="grid grid-cols-2 items-start gap-[18px] nav-drawer:grid-cols-1">
         {p.fill ? (
           <InsightPanel id="fill" title="ข้อมูลในงานคาดหวังกรอกครบแค่ไหน">
@@ -117,6 +128,14 @@ function Pipe({ K }) {
         ) : null}
         {p.buckets ? <InsightPanel id="size" title="ขนาดงานคาดหวัง (บาท)"><Pad><Pairs rows={p.buckets} a="สัดส่วนจำนวน" b="สัดส่วนมูลค่า" /></Pad></InsightPanel> : null}
       </div>
+    </>
+  );
+}
+
+/** Forecast accuracy and pipeline data quality per rep (ทีมขาย detail). */
+export function RepForecastAndQuality({ K }) {
+  return (
+    <>
       {K.fc_stats?.length ? (
         <InsightPanel id="fcs" title="ความแม่นของประมาณการรายคน" side="รับจริง × 1.07 เทียบประมาณการต้นเดือน" foot="เป้าหมายที่ใช้ได้คือ 85–115%">
           <InsightTable cols={[['พนักงานขาย'], ['เดือนที่มีประมาณการ', true], ['รับต่อประมาณ', true], ['คลาดเคลื่อน', true], ['ส่งรายงาน', true]]}>
@@ -142,6 +161,14 @@ function Pipe({ K }) {
           </InsightTable>
         </InsightPanel>
       ) : null}
+    </>
+  );
+}
+
+/** The 10 largest expected deals (งานในมือ tab). */
+export function TopDeals({ K }) {
+  return (
+    <>
       {K.top_deals?.length ? (
         <InsightPanel id="deals" title="10 งานใหญ่สุดในงานคาดหวัง">
           <InsightTable cols={[['#'], ['โครงการ'], ['พนักงานขาย'], ['มูลค่า', true], ['สัดส่วนของงานคาดหวัง'], ['%', true]]}>
@@ -159,8 +186,26 @@ function Pipe({ K }) {
   );
 }
 
-function Des({ K }) {
+/** Design firms: value against visits (งานในมือ tab). */
+export function Designers({ K }) {
   const top = K.designers?.[0];
+  return K.designers?.length ? (
+    <InsightPanel id="des" title="ผู้ออกแบบ: มูลค่างานเทียบการเข้าพบ" side="สั่งซื้อแล้ว + คาดหวัง" foot={K.designer_meta ? `ผู้ออกแบบ 5 รายแรกถือ ${num(K.designer_meta.top5, '%')} ของมูลค่าจากทั้งหมด ${num(K.designer_meta.n)} ราย` : null}>
+      <InsightTable cols={[['บริษัทออกแบบ'], ['พนักงานขาย'], ['สั่งซื้อแล้ว', true], ['คาดหวัง', true], ['โครงการ', true], ['รวม'], ['เข้าพบ', true]]}>
+        {K.designers.map((d, i) => (
+          <tr key={`${i}-${d.name}`}>
+            <Td><b>{d.name}</b></Td><Td>{d.reps}</Td><Td right>{ml(d.ordered)}</Td><Td right>{ml(d.expected)}</Td><Td right>{num(d.n)}</Td>
+            <Td><ProgressBar part={d.ordered + d.expected} whole={top.ordered + top.expected} label={`${d.name ?? '—'}: ${ml(d.ordered + d.expected)}`} /></Td>
+            <Td right>{d.visits || <StatusBadge tone="warning">ไม่พบในบันทึก</StatusBadge>}</Td>
+          </tr>
+        ))}
+      </InsightTable>
+    </InsightPanel>
+  ) : null;
+}
+
+/** Where each rep's logged time went (ทีมขาย detail). */
+export function TimeUse({ K }) {
   const tu = Object.entries(K.time ?? {}).map(([k, v]) => {
     const [visit, logistics, internal] = [v.visit, v.logistics, v.internal].map((x) => Number(x) || 0);
     const s = visit + logistics + internal;
@@ -168,19 +213,6 @@ function Des({ K }) {
   }).sort((a, b) => b[2] - a[2]);
   return (
     <>
-      {K.designers?.length ? (
-        <InsightPanel id="des" title="ผู้ออกแบบ: มูลค่างานเทียบการเข้าพบ" side="สั่งซื้อแล้ว + คาดหวัง" foot={K.designer_meta ? `ผู้ออกแบบ 5 รายแรกถือ ${num(K.designer_meta.top5, '%')} ของมูลค่าจากทั้งหมด ${num(K.designer_meta.n)} ราย` : null}>
-          <InsightTable cols={[['บริษัทออกแบบ'], ['พนักงานขาย'], ['สั่งซื้อแล้ว', true], ['คาดหวัง', true], ['โครงการ', true], ['รวม'], ['เข้าพบ', true]]}>
-            {K.designers.map((d, i) => (
-              <tr key={`${i}-${d.name}`}>
-                <Td><b>{d.name}</b></Td><Td>{d.reps}</Td><Td right>{ml(d.ordered)}</Td><Td right>{ml(d.expected)}</Td><Td right>{num(d.n)}</Td>
-                <Td><ProgressBar part={d.ordered + d.expected} whole={top.ordered + top.expected} label={`${d.name ?? '—'}: ${ml(d.ordered + d.expected)}`} /></Td>
-                <Td right>{d.visits || <StatusBadge tone="warning">ไม่พบในบันทึก</StatusBadge>}</Td>
-              </tr>
-            ))}
-          </InsightTable>
-        </InsightPanel>
-      ) : null}
       {tu.length ? (
         <InsightPanel id="time" title="เซลส์ใช้เวลากับอะไร" side="รายการที่บันทึกว่าไปจริง">
           <Pad>
@@ -192,4 +224,3 @@ function Des({ K }) {
   );
 }
 
-export const SECTION_VIEW = { sales: Sales, comm: Comm, cust: Cust, pipe: Pipe, des: Des };

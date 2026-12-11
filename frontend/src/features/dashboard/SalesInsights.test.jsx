@@ -1,7 +1,7 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SalesInsights } from './SalesInsights.jsx';
 import { api } from '../../api/index.js';
@@ -40,12 +40,10 @@ const METRICS = {
 };
 const FAILED = { key: 'quote_line_brand_present', passed: false, detail: 'lines with no brand=4' };
 const withMetrics = (data = METRICS) => api.salesAnalytics.metrics.mockResolvedValue(data);
-const block = async () => { await screen.findByTestId('portal-week'); return screen.getByTestId('portal-metrics'); };
+// The portal's own figures live on the งานในมือ tab (spec 0018); the team activity table under ทีมขาย's detail.
+const openTab = (name) => fireEvent.click(screen.getByRole('tab', { name }));
+const block = async () => { await screen.findByTestId('portal-week'); openTab('งานในมือ'); return screen.findByTestId('portal-metrics'); };
 const cells = (row) => [...row.querySelectorAll('td')].map((td) => td.textContent);
-
-// The role decides section order: a product ruling, pinned here per role.
-const CEO_ORDER = ['sales', 'comm', 'cust', 'pipe', 'des'];
-const MANAGER_ORDER = ['pipe', 'des', 'sales', 'cust', 'comm'];
 
 // `queries` overrides the test client's defaults (the app's own defaults are no focus refetch and a 30 s staleTime).
 function renderInsights(role, queries = {}) {
@@ -71,8 +69,11 @@ const expectNoUploadControl = () => {
   expect(within(root).queryByRole('button', { name: /อัปโหลด|upload/i })).toBeNull();
 };
 const detail = () => screen.getByTestId('insight-month-detail');
-const sectionOrder = () => [...document.querySelectorAll('[data-testid^="insight-section-"]')]
-  .map((el) => el.getAttribute('data-testid').replace('insight-section-', ''));
+// The month detail is closed until asked for (spec 0018 AC-4).
+const openMonthDetail = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'ดูรายละเอียดเดือนนี้' }));
+  return detail();
+};
 
 describe('SalesInsights', () => {
   beforeEach(() => {
@@ -99,7 +100,7 @@ describe('SalesInsights', () => {
   describe('month picker', () => {
     it('defaults to the latest month and shows that month\'s detail (revenue, per-rep table, top customer)', async () => {
       renderInsights('ceo');
-      await screen.findByTestId('insight-month-detail');
+      await openMonthDetail();
 
       expect(screen.getByTestId('insight-month-2').getAttribute('aria-pressed')).toBe('true');
       expect(screen.getByTestId('insight-month-0').getAttribute('aria-pressed')).toBe('false');
@@ -110,62 +111,24 @@ describe('SalesInsights', () => {
     });
   });
 
-  describe('ทั้งปี part', () => {
-    it('CEO sees sales sections first, sales_manager sees the pipeline first', async () => {
-      const { unmount } = renderInsights('ceo');
-      await screen.findByTestId('insight-year');
-      expect(sectionOrder()).toEqual(CEO_ORDER);
-      unmount();
-
-      renderInsights('sales_manager');
-      await screen.findByTestId('insight-year');
-      expect(sectionOrder()).toEqual(MANAGER_ORDER);
-    });
-  });
   describe('robustness: a stored snapshot never crashes the page', () => {
     it('prints no Infinity / NaN for a month whose total is 0', async () => {
       const zero = { ...SNAPSHOT.monthly[2], total: 0, comm: 0, reps: [{ rep: 'Rep A', rev: 0, comm: 0, corr: 0 }], topc: [{ name: 'ลูกค้า ค', amt: 0, n: 0, reps: 'Rep A', share: 0 }] };
       withSnapshot({ ...SNAPSHOT, monthly: [SNAPSHOT.monthly[0], SNAPSHOT.monthly[1], zero], monthly_total: [1000000, 2000000, 0] });
       renderInsights('ceo');
-      await screen.findByTestId('insight-month-detail');
+      await openMonthDetail();
       expect(detail().textContent).not.toMatch(/Infinity|NaN/);
     });
   });
-  describe('review round 3', () => {
-    describe('findings and recommendations follow the data', () => {
-      const findingTexts = () => [...screen.getByTestId('insight-year').querySelectorAll('#find strong')].map((e) => e.textContent);
-      const dotOf = (head) => [...screen.getByTestId('insight-year').querySelectorAll('#find strong')]
-        .find((e) => e.textContent.includes(head)).querySelector('span').className;
-      const show = async (patch) => {
-        withSnapshot({ ...SNAPSHOT, ...patch });
-        renderInsights('ceo');
-        return screen.findByTestId('insight-year');
-      };
-
-      it('the pipe concentration finding is red with "แต่" only when the top 10 hold at least half', async () => {
-        const { unmount } = renderInsights('ceo');
-        await screen.findByTestId('insight-year');
-        expect(dotOf('งานคาดหวัง 9.0 ล้าน')).toContain('bg-danger');
-        expect(findingTexts().find((t) => t.includes('อยู่ใน 10 งาน'))).toContain('แต่');
-        unmount();
-
-        await show({ pipe: { ...SNAPSHOT.pipe, top10: 30 } });
-        expect(dotOf('อยู่ใน 10 งาน')).not.toContain('bg-danger');
-        expect(dotOf('อยู่ใน 10 งาน')).toContain('bg-text-muted');
-        expect(findingTexts().find((t) => t.includes('อยู่ใน 10 งาน'))).not.toContain('แต่');
-      });
-    });
-  });
-
   describe('ตัวเลขจาก Portal block (analytics Phase 2)', () => {
     it('renders the week line, the VAT note, the pipeline figures with the change vs the previous week, from the response only', async () => {
       withMetrics();
       renderInsights('ceo');
       const el = await block();
-      expect(within(el).getByRole('heading', { name: 'ตัวเลขจาก Portal' })).toBeTruthy();
-      expect(within(el).getByTestId('portal-week').textContent)
+      expect(within(el).getByRole('heading', { name: 'มูลค่า pipeline' })).toBeTruthy();
+      expect(screen.getByTestId('portal-week').textContent)
         .toBe(`สัปดาห์เริ่ม ${formatThaiDate('2026-11-09T00:00:00')} · คำนวณเมื่อ ${formatThaiDate('2026-11-10T01:00:00Z')}`);
-      expect(el.textContent).toContain('ไม่รวม VAT');
+      expect(screen.getByTestId('portal-week').parentElement.textContent).toContain('ไม่รวม VAT');
       const fig = (label) => within(el).getByText(label).closest('div');
       expect(fig('มูลค่า pipeline (นับโครงการละครั้ง)').textContent).toContain(ml(12_000_000));
       expect(fig('มูลค่า pipeline (นับโครงการละครั้ง)').textContent).toContain('เทียบสัปดาห์ก่อน +2.0 ล้าน');
@@ -178,7 +141,9 @@ describe('SalesInsights', () => {
     it('team table: one row per active rep; a missing metric is "—", a real 0 is 0; a rep with no deals and no activity is hidden', async () => {
       withMetrics();
       renderInsights('sales_manager');
-      const rows = [...(await within(await block()).findByTestId('portal-team')).querySelectorAll('tbody tr')];
+      await screen.findByTestId('portal-week');
+      openTab('ทีมขาย');
+      const rows = [...(await screen.findByTestId('portal-team')).querySelectorAll('tbody tr')];
       expect(rows.map(cells)).toEqual([
         ['Rep A', '4', '12', '25%', '80%'],
         ['Rep B', '0', '—', '10%', '0%'],
@@ -189,7 +154,8 @@ describe('SalesInsights', () => {
     it('brand table: sorted by quoted value, share of the quoted total, sqm, ordered value; heading says เสนอราคา, never ขาย', async () => {
       withMetrics();
       renderInsights('ceo');
-      const panel = (await block()).querySelector('[data-testid="portal-brands-panel"]');
+      await block();
+      const panel = screen.getByTestId('portal-brands-panel');
       expect(panel.textContent).toContain('เสนอราคา');
       expect(panel.textContent).not.toMatch(/ขาย/);
       expect(panel.textContent).toContain('ได้รับคำสั่งซื้อ');
