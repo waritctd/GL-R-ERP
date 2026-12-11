@@ -3439,7 +3439,7 @@ const MOCK_PURPOSE_LABELS = { SAMPLE: 'ตัวอย่าง', SHOWROOM: 'โ
 let mockNoProjectDocSeq = 900;
 // One allocator over every stored IR number, so an override on a project IR can never be issued again here.
 function mockAllocateNoProjectDocNumber() {
-  const yy = String(new Date().getFullYear() + 543).slice(2);
+  const yy = String(new Date().getFullYear()).slice(-2);
   let docNumber;
   do { docNumber = `IR${yy}${String(mockNoProjectDocSeq++).padStart(3, '0')}`; } while (mockImportRequests.some((r) => r.docNumber === docNumber));
   return docNumber;
@@ -17716,9 +17716,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail(`เลขที่ใบขอซื้อ ${override} ถูกใช้แล้ว`, 409);
       }
       const today = new Date().toISOString().slice(0, 10);
-      const thaiYear = String(new Date().getFullYear() + 543).slice(-2);
-      const seqForYear = mockImportRequests.filter((r) => r.docNumber?.startsWith(`IR${thaiYear}`)).length + 1;
-      const docNumber = override || `IR${thaiYear}${String(seqForYear).padStart(3, '0')}`;
+      const yy = String(new Date().getFullYear()).slice(-2);
+      let seqForYear = mockImportRequests.filter((r) => r.docNumber?.startsWith(`IR${yy}`)).length;
+      let docNumber = override;
+      while (!docNumber || (!override && mockImportRequests.some((r) => r.docNumber === docNumber))) docNumber = `IR${yy}${String(++seqForYear).padStart(3, '0')}`;
 
       // The predecessor this issue supersedes (this row's OWN previous version, if any) carries its progress step
       // and first-issue date forward — mirrors lockIssuedPredecessor.

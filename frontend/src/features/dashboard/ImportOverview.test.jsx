@@ -57,7 +57,7 @@ const TICKETS = [
   { id: 9, code: 'PR-009', customerName: 'Delivered', fulfillmentStatus: 'FULLY_DELIVERED' },
 ];
 const ir = (id, ticketId, importStep, o = {}) => ({
-  id, ticketId, status: 'ISSUED', importStep, docNumber: `IR69${id}`, factoryName: `โรงงาน ${id}`,
+  id, ticketId, status: 'ISSUED', importStep, docNumber: `IR26${id}`, factoryName: `โรงงาน ${id}`,
   expectedArrivalFrom: null, expectedArrivalTo: null, importStepAt: '2026-11-08', ...o,
 });
 const ROWS = {
@@ -193,7 +193,7 @@ describe('ImportOverview — the งานนำเข้า worklist', () => {
       await settled('transit');
       expect(rowIds('transit').sort()).toEqual(['import-row-transit-31', 'import-row-transit-41', 'import-row-transit-legacy-5']);
       const row = screen.getByTestId('import-row-transit-31');
-      expect(row.textContent).toContain('IR6931');
+      expect(row.textContent).toContain('IR2631');
       expect(row.textContent).toContain('Siam Mall');
       expect(row.textContent).toContain('Mutina');
       expect(row.textContent).toContain('กำลังเดินทาง');

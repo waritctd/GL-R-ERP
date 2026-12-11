@@ -132,12 +132,17 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
 
     @Test
     void issue_mintsTheNumberAndFreezesTheDate_andSetsTheFirstStepToContacted() {
-        long id = byFactory(DraftSeed.seed(jdbc, ticketId, owner), padanaFactoryId).id();
+        List<ImportRequestDto> drafts = DraftSeed.seed(jdbc, ticketId, owner);
+        long id = byFactory(drafts, padanaFactoryId).id();
+        // A hand-typed number sits where the counter is about to land: it must be skipped, not collide.
+        String prefix = "IR" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).getYear() % 100;
+        service.issue(byFactory(drafts, leaFactoryId).id(),
+            new ImportRequestRequests.IssueImportRequestRequest(prefix + "001"), owner);
 
         ImportRequestDto issued = service.issue(id, null, owner);
 
         assertThat(issued.status()).isEqualTo(ImportRequestStatus.ISSUED);
-        assertThat(issued.docNumber()).matches("IR\\d{2}\\d{3}");
+        assertThat(issued.docNumber()).isEqualTo(prefix + "002");
         assertThat(issued.issueDate()).isNotNull();
         assertThat(issued.issuedByName()).isNotNull();
         // First issue for this (deal, factory): step defaults to CONTACTED.

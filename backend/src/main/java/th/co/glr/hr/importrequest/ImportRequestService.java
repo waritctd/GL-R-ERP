@@ -2033,7 +2033,7 @@ public class ImportRequestService {
 
     // ── helpers ───────────────────────────────────────────────────────────────────────────────
 
-    /** Buddhist year — the document number's own convention ({@code IR69068} = 2569). */
+    /** Buddhist year — the document counter's key (the printed number carries the Western year, see nextDocNumber). */
     private static int thaiYear(LocalDate date) {
         return date.getYear() + 543;
     }

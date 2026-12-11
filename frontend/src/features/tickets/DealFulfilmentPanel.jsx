@@ -1065,7 +1065,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
                 <input
                   className="w-32"
                   value={irRef}
-                  placeholder="IR69068"
+                  placeholder="IR26001"
                   onChange={(event) => setIrRef(event.target.value)}
                   data-testid="deal-fulfilment-ir-ref"
                 />
