@@ -40,6 +40,14 @@ public class SalesAnalyticsController {
         return service.metrics();
     }
 
+    /** Figures computed live from the sales tables on every request (spec 0020); ceo + sales_manager, as /metrics. */
+    @GetMapping("/erp")
+    SalesErpRepository.ErpInsightDto erp(HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        sessions.requireAnyRole(user, "ceo", "sales_manager");
+        return service.erp();
+    }
+
     /** The raw stream, not a parsed body, so the service can cap how much of it is ever read. */
     @PutMapping("/snapshot")
     Map<String, Boolean> upload(HttpServletRequest request, HttpSession session) throws IOException {

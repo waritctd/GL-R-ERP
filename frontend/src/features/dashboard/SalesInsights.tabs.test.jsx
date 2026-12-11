@@ -5,13 +5,15 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SalesInsights } from './SalesInsights.jsx';
 import { api } from '../../api/index.js';
-import { SNAPSHOT, SNAPSHOT_WITH_NOW } from '../../test/fixtures/salesAnalyticsSnapshot.js';
+import { SNAPSHOT } from '../../test/fixtures/salesAnalyticsSnapshot.js';
+import { ERP_INSIGHT } from '../../test/fixtures/salesAnalyticsErp.js';
 
-// Spec 0018 (four tabs). Every name and number is invented, as in the shared fixture.
+// Spec 0018 (tabs), updated by spec 0020 (five tabs, ERP figures). Every name and number is invented, as in the shared
+// fixtures. The ERP panels themselves are pinned in insight/erpInsight.test.jsx.
 globalThis.React = React;
 
 vi.mock('../../api/index.js', () => ({
-  api: { salesAnalytics: { snapshot: vi.fn(), metrics: vi.fn() } },
+  api: { salesAnalytics: { snapshot: vi.fn(), metrics: vi.fn(), erp: vi.fn() } },
 }));
 
 const NO_METRICS = { weekStart: null, computedAt: null, metrics: [], checks: [] };
@@ -57,22 +59,22 @@ const withSnapshot = (payload = SNAPSHOT) => api.salesAnalytics.snapshot.mockRes
 const withMetrics = (data = METRICS) => api.salesAnalytics.metrics.mockResolvedValue(data);
 const tab = (name) => screen.getByRole('tab', { name });
 const selectedTab = () => screen.getAllByRole('tab').find((t) => t.getAttribute('aria-selected') === 'true')?.textContent;
-const cells = (row) => [...row.querySelectorAll('th, td')].map((c) => c.textContent);
-const figure = (label) => within(screen.getByTestId('insight-headline')).getByText(label).closest('[data-testid="insight-figure"]');
 
-describe('SalesInsights in four tabs (spec 0018)', () => {
+describe('SalesInsights in five tabs (spec 0018, spec 0020)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     withSnapshot();
     withMetrics(NO_METRICS);
+    api.salesAnalytics.erp.mockResolvedValue(ERP_INSIGHT);
   });
 
   describe('AC-1 tabs and the URL', () => {
-    it('shows the four tabs with ภาพรวม selected when the URL has no tab, for the CEO and the sales manager alike', async () => {
+    it('shows the five tabs with ภาพรวม selected when the URL has no tab, for the CEO and the sales manager alike', async () => {
       for (const role of ['ceo', 'sales_manager']) {
         const { unmount } = renderAt('/?view=insight', role);
-        await screen.findByTestId('insight-headline');
-        expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['ภาพรวม', 'ทีมขาย', 'งานในมือ', 'ลูกค้าและค่าคอมมิชชัน']);
+        await screen.findByTestId('erp-headline');
+        expect(screen.getAllByRole('tab').map((t) => t.textContent))
+          .toEqual(['ภาพรวม', 'ทีมขาย', 'งานในมือ', 'เก็บเงินและนำเข้า', 'ลูกค้าและค่าคอมมิชชัน']);
         expect(selectedTab()).toBe('ภาพรวม');
         unmount();
       }
@@ -80,109 +82,30 @@ describe('SalesInsights in four tabs (spec 0018)', () => {
 
     it('opens the tab the URL names, and a click writes the tab into the URL (ภาพรวม removes it), keeping view', async () => {
       renderAt('/?view=insight&tab=team');
-      await screen.findByTestId('insight-team');
+      await screen.findAllByTestId('erp-rep-card');
       expect(selectedTab()).toBe('ทีมขาย');
-      expect(screen.queryByTestId('insight-headline')).toBeNull();
+      expect(screen.queryByTestId('erp-headline')).toBeNull();
 
       fireEvent.click(tab('ลูกค้าและค่าคอมมิชชัน'));
       expect(new URLSearchParams(location.search).get('tab')).toBe('cust');
       expect(new URLSearchParams(location.search).get('view')).toBe('insight');
       expect(screen.getByTestId('insight-tab-cust')).toBeTruthy();
-      expect(screen.queryByTestId('insight-team')).toBeNull();
+      expect(screen.queryByTestId('erp-rep-card')).toBeNull();
 
       fireEvent.click(tab('ภาพรวม'));
       expect(new URLSearchParams(location.search).has('tab')).toBe(false);
-      expect(await screen.findByTestId('insight-headline')).toBeTruthy();
+      expect(await screen.findByTestId('erp-headline')).toBeTruthy();
     });
 
     it('an unknown tab in the URL falls back to ภาพรวม', async () => {
       renderAt('/?view=insight&tab=nope');
-      await screen.findByTestId('insight-headline');
+      await screen.findByTestId('erp-headline');
       expect(selectedTab()).toBe('ภาพรวม');
     });
   });
 
-  describe('AC-2 headline figures', () => {
-    it('month in progress: received over forecast, only over reps who reported', async () => {
-      withSnapshot(SNAPSHOT_WITH_NOW);
-      renderAt();
-      await screen.findByTestId('insight-headline');
-      const f = figure('รับเงินแล้ว เม.ย. 69 (รวม VAT)').textContent;
-      expect(f).toContain('0.4 ล้าน');
-      expect(f).toContain('40% ของประมาณการ 1.0 ล้าน');
-      expect(f).toContain('1 คนที่รายงาน');
-    });
-
-    it('with no month in progress, the latest closed month and its change on the month before', async () => {
-      withSnapshot({ ...SNAPSHOT, monthly: SNAPSHOT.monthly.map((d, i) => (i === 2 ? { ...d, mom: -25 } : d)) });
-      renderAt();
-      await screen.findByTestId('insight-headline');
-      const f = figure('รายรับ มี.ค. 69').textContent;
-      expect(f).toContain('1.5 ล้าน');
-      expect(f).toContain('เทียบเดือนก่อน -25%');
-    });
-
-    it('12 months with the quarter change; pipeline with its weekly change; quiet share with its approximate baht value', async () => {
-      withMetrics();
-      renderAt();
-      await screen.findByText('ราว 3.0 ล้าน');
-      expect(figure('รายรับ 12 เดือน').textContent).toContain('4.5 ล้าน');
-      expect(figure('รายรับ 12 เดือน').textContent).toContain('ไตรมาส 1/70 เทียบไตรมาส 1/69 -9.1%');
-      expect(figure('งานในมือ (นับโครงการละครั้ง)').textContent).toContain('12.0 ล้าน');
-      expect(figure('งานในมือ (นับโครงการละครั้ง)').textContent).toContain('เทียบสัปดาห์ก่อน +2.0 ล้าน');
-      expect(figure('งานในมือที่เงียบเกิน 14 วัน').textContent).toContain('25%');
-      expect(figure('งานในมือที่เงียบเกิน 14 วัน').textContent).toContain('เทียบสัปดาห์ก่อน +5 จุด');
-    });
-
-    it('a missing portal week prints "—" for both portal figures, never NaN or a made up baht value', async () => {
-      renderAt();
-      await screen.findByTestId('insight-headline');
-      const text = screen.getByTestId('insight-headline').textContent;
-      expect(figure('งานในมือ (นับโครงการละครั้ง)').textContent).toContain('—');
-      expect(figure('งานในมือที่เงียบเกิน 14 วัน').textContent).toContain('—');
-      expect(text).not.toMatch(/NaN|Infinity|undefined|ราว/);
-    });
-  });
-
-  describe('AC-3 ควรดูสัปดาห์นี้', () => {
-    const items = () => [...screen.getByTestId('insight-watch').querySelectorAll('li')];
-
-    it('lists red items before amber before grey, the portal quiet share included', async () => {
-      withMetrics();
-      renderAt();
-      await screen.findByText(/งานในมือ 25% ไม่มีความเคลื่อนไหวเกิน 14 วัน/);
-      const tones = items().map((li) => li.dataset.tone);
-      const rank = { bad: 0, warn: 1, info: 2 };
-      expect(tones).toEqual([...tones].sort((a, b) => rank[a] - rank[b]));
-      expect(tones[0]).toBe('bad');
-      expect(tones).toContain('info');
-    });
-
-    it('each item opens the tab that holds its detail', async () => {
-      renderAt();
-      await screen.findByTestId('insight-watch');
-      const pipe = items().find((li) => li.textContent.includes('อยู่ใน 10 งาน'));
-      fireEvent.click(within(pipe).getByRole('button'));
-      expect(selectedTab()).toBe('งานในมือ');
-      expect(new URLSearchParams(location.search).get('tab')).toBe('pipe');
-    });
-
-    it('the pipe concentration item stays red with "แต่" only when the top 10 hold at least half', async () => {
-      const { unmount } = renderAt();
-      await screen.findByTestId('insight-watch');
-      let li = items().find((x) => x.textContent.includes('อยู่ใน 10 งาน'));
-      expect(li.dataset.tone).toBe('bad');
-      expect(li.textContent).toContain('แต่');
-      unmount();
-
-      withSnapshot({ ...SNAPSHOT, pipe: { ...SNAPSHOT.pipe, top10: 30 } });
-      renderAt();
-      await screen.findByTestId('insight-watch');
-      li = items().find((x) => x.textContent.includes('อยู่ใน 10 งาน'));
-      expect(li.dataset.tone).toBe('info');
-      expect(li.textContent).not.toContain('แต่');
-    });
-  });
+  // AC-2 (file headline figures) and AC-3 (ควรดูสัปดาห์นี้ from the weekly reports) were removed by spec 0020: the
+  // overview now opens on four ERP cards and ควรดูวันนี้, both pinned in insight/erpInsight.test.jsx.
 
   describe('AC-4 monthly chart and month detail', () => {
     it('the month detail stays closed until asked for, then follows the selected month', async () => {
@@ -213,37 +136,13 @@ describe('SalesInsights in four tabs (spec 0018)', () => {
     });
   });
 
-  describe('AC-5 ทีมขาย: one row per rep, portal joined by exact name', () => {
-    it('merges the per rep figures of both sources into one row, sorted by 12 month revenue', async () => {
-      withSnapshot(SNAPSHOT_WITH_NOW);
+  // AC-5's per-rep table and the overview's team summary flags were built on the weekly reports (coverage, forecast
+  // accuracy, quiet share per rep) and were removed by spec 0020; the ERP rep cards replace them.
+  describe('AC-5 ทีมขาย keeps the file and portal detail tables', () => {
+    it('keeps the file sales tables and the portal team activity reachable under ตารางรายละเอียด', async () => {
       withMetrics();
       renderAt('/?view=insight&tab=team');
-      const table = await screen.findByTestId('insight-team');
-      await within(table).findByText('25%');
-      expect([...table.querySelectorAll('thead th')].map((c) => c.textContent)).toEqual([
-        'พนักงานขาย', 'รายรับ 12 เดือน', 'ไตรมาส 1/70 เทียบไตรมาส 1/69', 'เม.ย. 69 รับแล้ว / ประมาณการ', 'งานในมือ',
-        'รับจริงต่อประมาณการ', 'งานเงียบเกิน 14 วัน', 'ข้อมูลงานครบ', 'รายงานสัปดาห์',
-      ]);
-      expect([...table.querySelectorAll('tbody tr')].map(cells)).toEqual([
-        ['Rep A', '2.7 ล้าน', '-10%', '0.4 / 1.0 ล้าน', '5.0 ล้าน', '80%', '25%', '80%', 'ส่งครบ 10/12'],
-        ['Rep B', '1.8 ล้าน', '-10%', 'ยังไม่รายงาน / 0.5 ล้าน', '—', '110%', '10%', '0%', '—'],
-      ]);
-    });
-
-    it('a rep with no exact name match in the portal shows "—", never a near miss', async () => {
-      withMetrics({ ...METRICS, metrics: METRICS.metrics.filter((x) => x.label !== 'Rep A') });
-      renderAt('/?view=insight&tab=team');
-      const table = await screen.findByTestId('insight-team');
-      await within(table).findByText('10%');
-      const repA = [...table.querySelectorAll('tbody tr')].find((r) => r.textContent.startsWith('Rep A'));
-      expect(cells(repA).slice(6, 8)).toEqual(['—', '—']);
-      expect(table.textContent).not.toContain('99%');
-    });
-
-    it('keeps the existing detail tables reachable under ตารางรายละเอียด', async () => {
-      withMetrics();
-      renderAt('/?view=insight&tab=team');
-      await screen.findByTestId('insight-team');
+      await screen.findAllByTestId('erp-rep-card');
       const more = screen.getByTestId('insight-team-detail');
       expect(more.tagName).toBe('DETAILS');
       expect(within(more).getByTestId('insight-section-sales')).toBeTruthy();
@@ -251,33 +150,17 @@ describe('SalesInsights in four tabs (spec 0018)', () => {
     });
   });
 
-  describe('overview team summary flags', () => {
-    it('names what to talk about per rep from the recorded thresholds, "ไม่มี" when nothing applies', async () => {
-      withMetrics();
-      withSnapshot({ ...SNAPSHOT, reps: [SNAPSHOT.reps[0], { ...SNAPSHOT.reps[1], qchg: 4 }], fc: { ...SNAPSHOT.fc, by_rep: { 'Rep A': 0.8, 'Rep B': 1 } },
-        coverage: { 'Rep A': { weeks: 2, of: 12, stale_wk: 5 } } });
-      renderAt();
-      const table = await screen.findByTestId('insight-team-summary');
-      await within(table).findByText(/ข้อมูลงานครบ 0%/);
-      const row = (name) => [...table.querySelectorAll('tbody tr')].find((r) => r.textContent.startsWith(name)).lastElementChild.textContent;
-      expect(row('Rep A')).toContain('ไตรมาสลดลง 10%');
-      expect(row('Rep A')).toContain('รับจริง 80% ของประมาณการ');
-      expect(row('Rep A')).toContain('ขาดรายงาน 5 สัปดาห์');
-      expect(row('Rep A')).not.toContain('งานเงียบ');
-      expect(row('Rep B')).toBe('ข้อมูลงานครบ 0%');
-
-      withMetrics(NO_METRICS);
-    });
-  });
-
   describe('AC-6 งานในมือ and ลูกค้าและค่าคอมมิชชัน', () => {
-    it('งานในมือ holds the pipeline figures, brands and data completeness; ลูกค้า holds customers and commission', async () => {
+    it('งานในมือ holds the portal pipeline figures and the ERP brands; ลูกค้า holds customers and commission', async () => {
       withMetrics();
       renderAt('/?view=insight&tab=pipe');
-      const pipe = await screen.findByTestId('insight-tab-pipe');
-      expect(await within(pipe).findByTestId('portal-brands-panel')).toBeTruthy();
-      expect(pipe.querySelector('#fill')).toBeTruthy();
-      expect(within(pipe).getByText('มูลค่า pipeline (รวมทุกงาน)')).toBeTruthy();
+      // The panel remounts once when the snapshot arrives (keyed on uploadedAt), so look it up after the data is in.
+      await screen.findByTestId('erp-brands');
+      const pipe = screen.getByTestId('insight-tab-pipe');
+      expect(within(pipe).getByTestId('erp-brands')).toBeTruthy();
+      // The file's data-completeness panel came from the weekly reports and is gone (spec 0020).
+      expect(pipe.querySelector('#fill')).toBeNull();
+      expect(await within(pipe).findByText('มูลค่า pipeline (รวมทุกงาน)')).toBeTruthy();
       expect(pipe.querySelector('#comm-panel')).toBeNull();
 
       fireEvent.click(tab('ลูกค้าและค่าคอมมิชชัน'));
@@ -292,8 +175,8 @@ describe('SalesInsights in four tabs (spec 0018)', () => {
     it('shows the banner above the tab content on every tab', async () => {
       withMetrics({ ...METRICS, checks: [...METRICS.checks, FAILED] });
       renderAt();
-      await screen.findByTestId('insight-headline');
-      for (const name of ['ภาพรวม', 'ทีมขาย', 'งานในมือ', 'ลูกค้าและค่าคอมมิชชัน']) {
+      await screen.findByTestId('erp-headline');
+      for (const name of ['ภาพรวม', 'ทีมขาย', 'งานในมือ', 'เก็บเงินและนำเข้า', 'ลูกค้าและค่าคอมมิชชัน']) {
         fireEvent.click(tab(name));
         const banner = await screen.findByTestId('portal-checks');
         expect(banner.textContent).toContain('lines with no brand=4');

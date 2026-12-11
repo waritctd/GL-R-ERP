@@ -8,11 +8,12 @@ import { api } from '../../api/index.js';
 import { ml, pct } from './insight/insightFormat.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { SNAPSHOT } from '../../test/fixtures/salesAnalyticsSnapshot.js';
+import { ERP_INSIGHT } from '../../test/fixtures/salesAnalyticsErp.js';
 
 globalThis.React = React;
 
 vi.mock('../../api/index.js', () => ({
-  api: { salesAnalytics: { snapshot: vi.fn(), metrics: vi.fn() } },
+  api: { salesAnalytics: { snapshot: vi.fn(), metrics: vi.fn(), erp: vi.fn() } },
 }));
 
 const NO_METRICS = { weekStart: null, computedAt: null, metrics: [], checks: [] };
@@ -80,14 +81,16 @@ describe('SalesInsights', () => {
     vi.clearAllMocks();
     withSnapshot();
     api.salesAnalytics.metrics.mockResolvedValue(NO_METRICS);
+    api.salesAnalytics.erp.mockResolvedValue(ERP_INSIGHT);
   });
 
   describe('empty state', () => {
-    it('offers no upload control to anyone, the CEO included: the data arrives through the weekly update', async () => {
+    // Spec 0020: the file now arrives monthly (around the 25th) and only the file's parts go empty; the ERP figures stay.
+    it('offers no upload control to anyone, the CEO included: the file arrives through the monthly update', async () => {
       api.salesAnalytics.snapshot.mockResolvedValue({ snapshot: null });
       const { unmount } = renderInsights('ceo');
       const ceoEmpty = await screen.findByTestId('insight-empty');
-      expect(ceoEmpty.textContent).toBe('ยังไม่มีข้อมูลวิเคราะห์ — ข้อมูลอัปเดตทุกสัปดาห์');
+      expect(ceoEmpty.textContent).toBe('ยังไม่มีข้อมูลจากไฟล์ค่าคอม — อัปโหลดราววันที่ 25 ของทุกเดือน');
       expectNoUploadControl();
       unmount();
 
@@ -151,21 +154,7 @@ describe('SalesInsights', () => {
       ]);
     });
 
-    it('brand table: sorted by quoted value, share of the quoted total, sqm, ordered value; heading says เสนอราคา, never ขาย', async () => {
-      withMetrics();
-      renderInsights('ceo');
-      await block();
-      const panel = screen.getByTestId('portal-brands-panel');
-      expect(panel.textContent).toContain('เสนอราคา');
-      expect(panel.textContent).not.toMatch(/ขาย/);
-      expect(panel.textContent).toContain('ได้รับคำสั่งซื้อ');
-      const rows = [...within(panel).getByTestId('portal-brands').querySelectorAll('tbody tr')];
-      expect(rows.map(cells)).toEqual([
-        ['Brand X', ml(8_000_000), '80%', '4,000 ตร.ม.', ml(3_000_000)],
-        ['Brand Y', ml(2_000_000), '20%', '1,000 ตร.ม.', '—'],
-      ]);
-      expect(panel.className).toContain('[&_td]:whitespace-nowrap');
-    });
+    // The portal brand table was replaced by the ERP brands panel (spec 0020), pinned in insight/erpInsight.test.jsx.
 
     it('shows a warning banner listing only the failed checks, and none when every check passed', async () => {
       withMetrics({ ...METRICS, checks: [...METRICS.checks, FAILED] });
