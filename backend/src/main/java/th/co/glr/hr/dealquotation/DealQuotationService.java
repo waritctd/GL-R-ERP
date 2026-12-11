@@ -1190,13 +1190,6 @@ public class DealQuotationService {
         }
         // ผู้ติดต่อ is optional: it is picked per quotation (the server stores its name in ordered_by_name, never
         // printed); the deal's own contact is never inherited (see #resolveContact).
-        // A zero-deposit ("ไม่รับมัดจำ") document must name ONE of the three payment terms before an approver sees it:
-        // create/update let a DRAFT save with no term, so submit is the gate ("create/update permissive, submit strict",
-        // like #requireEveryTileItemHasALeadTime and the DATE-mode check below). Not re-checked for a row whose
-        // depositPercent is not exactly 0: #resolveFullPaymentTerm already keeps such a row's fullPaymentTerm null.
-        if (isZeroDeposit(quotation.depositPercent()) && isBlank(quotation.fullPaymentTerm())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาเลือกเงื่อนไขการชำระเงินเต็มจำนวน");
-        }
         // Submit-time half of the credit-days rule: create/update refuse an explicit invalid VALUE
         // (#requireValidCreditDays) but let a CREDIT-remainder draft save with creditDays BLANK; submit requires it. Not
         // re-checked for a non-null value: one already accepted by create/update is never invalid.
@@ -3355,8 +3348,8 @@ public class DealQuotationService {
     /**
      * A {@code fullPaymentTerm} only applies to a zero-deposit document; on any other (including a null depositPercent,
      * which defaults to 30%, see {@link #isZeroDeposit}) it is forced to null, so unticking "ไม่รับมัดจำ" never leaves a
-     * stale term. On a zero-deposit document null/blank passes through: a DRAFT may be saved before the rep picks one;
-     * only {@link #submit} refuses to advance it. An unrecognised code never reaches here ({@code @Pattern} 400s it).
+     * stale term. On a zero-deposit document null/blank passes through: the term is optional (feedback #123): with none, the
+     * document prints no payment-term remark. An unrecognised code never reaches here ({@code @Pattern} 400s it).
      */
     private String resolveFullPaymentTerm(Integer depositPercent, String fullPaymentTerm) {
         return isZeroDeposit(depositPercent) ? blankToNull(fullPaymentTerm) : null;

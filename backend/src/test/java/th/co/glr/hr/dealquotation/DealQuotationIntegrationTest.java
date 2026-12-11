@@ -515,16 +515,19 @@ class DealQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(created.creditDays()).isEqualTo(30);
     }
 
-    /** Wrong-way-round: a zero-deposit DRAFT is SAVEABLE with no term chosen yet. */
+    /** ไม่รับมัดจำ needs no payment term (feedback #123), and the document then prints no payment remark. */
     @Test
-    void submit_zeroDepositWithNoTermChosen_isBadRequest() {
+    void submit_zeroDepositWithNoTermChosen_goesForApproval_withNoPaymentRemark() {
         DealQuotationDto created = quotationService.create(ticketId,
             withDepositAndTerm(upsertRequest(List.of(sampleItem("100.00", 10))), 0, null, null, null),
             salesActor);
-        assertThatThrownBy(() -> quotationService.submit(created.id(), salesActor))
-            .isInstanceOf(ApiException.class)
-            .hasFieldOrPropertyWithValue("status", HttpStatus.BAD_REQUEST)
-            .hasMessageContaining("เงื่อนไขการชำระเงิน");
+
+        DealQuotationDto submitted = quotationService.submit(created.id(), salesActor);
+
+        assertThat(submitted.docStatus()).isEqualTo("PENDING_APPROVAL");
+        assertThat(DealQuotationRenderAdapter.toRenderModel(submitted, null, null).remarkLines())
+            .noneMatch(line -> line.contains("ชำระ") || line.contains("มัดจำ"))
+            .anyMatch(line -> line.startsWith("2."));
     }
 
     /** CREDIT keeps its day count at 0% deposit; a draft may save without days, submit refuses it. */

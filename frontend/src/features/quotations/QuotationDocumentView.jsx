@@ -135,7 +135,7 @@ export function QuotationDocumentView({ quotation }) {
       // so this summary never disagrees with the printed document.
       : (quotation.remainderMode === 'CREDIT' && quotation.creditDays
           ? `ชำระเต็มจำนวนเป็นเครดิต ${quotation.creditDays} วัน`
-          : 'ชำระเต็มจำนวนก่อนส่งมอบสินค้าหรือเมื่อส่งมอบสินค้า')
+          : quotation.remainderMode ? 'ชำระเต็มจำนวนก่อนส่งมอบสินค้าหรือเมื่อส่งมอบสินค้า' : '-')
   ) : (
     `${remainderModeLabel(quotation.remainderMode)}${quotation.remainderMode === 'CREDIT' && quotation.creditDays ? ` ${quotation.creditDays} วัน` : ''}`
   );

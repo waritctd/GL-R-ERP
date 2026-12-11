@@ -570,7 +570,7 @@ describe('buildQuotationChecklist', () => {
         'locationLabels', 'orderedByEmail', 'priceModeLanguage', 'project', 'recipient', 'recipientOffRoute'],
     );
     // The submit-only set: บันทึกร่าง still works, ส่งขออนุมัติ is disabled (QuotationEditorPage guards).
-    expect([...meta.QUOTATION_SUBMIT_BLOCKING_CHECKS].sort()).toEqual(['creditDays', 'fullPaymentTerm', 'leadTime']);
+    expect([...meta.QUOTATION_SUBMIT_BLOCKING_CHECKS].sort()).toEqual(['creditDays', 'leadTime']);
     // Wrong-way-round: no header field a customer might simply not have is blocking, and the
     // blank-creditDays reminder is a warning, not a blocker.
     ['customerAddress', 'customerTaxId', 'customerPhone', 'dealProject', 'creditDays']

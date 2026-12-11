@@ -24082,14 +24082,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       // Submit does not REQUIRE a ผู้สั่งซื้อ: mirroring DealQuotationService#submit, a row with no
       // contact at all submits successfully.
-      // "ไม่รับมัดจำ": a zero-deposit document must name a payment term before an approver ever
-      // sees it -- create/update allow a DRAFT with none chosen yet. Mirrors
-      // DealQuotationService#submit exactly.
-      if (row.depositPercent === 0 && !row.fullPaymentTerm) {
-        fail('กรุณาเลือกเงื่อนไขการชำระเงินเต็มจำนวน', 400);
-      }
-      // The submit-time half of the credit-days rule, right after the fullPaymentTerm check above:
-      // "create/update permissive, submit strict". Mirrors DealQuotationService#submit's gate.
+      // The submit-time half of the credit-days rule: "create/update permissive, submit strict". Mirrors DealQuotationService#submit's gate.
       if (row.remainderMode === 'CREDIT' && row.creditDays == null) {
         fail('กรุณาระบุจำนวนวันเครดิต อย่างน้อย 1 วัน', 400);
       }
