@@ -29,8 +29,8 @@ export function LandingTop({ switcher, note = null }) {
   );
 }
 
-/** The landing page's view switch; the view lives in `?view=report|insight` (absent = today's dashboard). Leaving the
- * report drops its own `week` / `rep` params. */
+/** The landing page's view switch; the view lives in `?view=report|insight` (absent = today's dashboard). Switching
+ * drops the report's own `week` / `rep` params and the insight view's `tab`. */
 function useLandingView(allowed) {
   const [params, setParams] = useSearchParams();
   const asked = params.get('view');
@@ -40,6 +40,7 @@ function useLandingView(allowed) {
     if (next === 'today') copy.delete('view'); else copy.set('view', next);
     copy.delete('week');
     copy.delete('rep');
+    copy.delete('tab'); // the insight view's own tab (spec 0018)
     return copy;
   });
   return [view, setView];

@@ -15,6 +15,8 @@ const ratioTone = (r) => (r >= 0.8 && r <= 1.2 ? 'success' : r >= 0.5 && r <= 2 
 export function MonthPicker({ K, sel, onSelect }) {
   const isMobile = useIsMobile();
   const n = K.months.length;
+  // The same month a year earlier, when the snapshot reaches that far back (spec 0018).
+  const prevYear = (i) => (i >= 12 && typeof K.monthly_total[i - 12] === 'number' ? K.monthly_total[i - 12] : null);
   const max = Math.max(0, ...K.monthly_total);
   const idx = sel === 'now' ? n : sel;
   const columns = (
@@ -26,10 +28,10 @@ export function MonthPicker({ K, sel, onSelect }) {
               type="button"
               data-testid={`insight-month-${i}`}
               aria-pressed={sel === i}
-              aria-label={`${K.months[i]} ${ml(v)}`}
-              title={`${K.months[i]}: ${ml(v)}`}
+              aria-label={`${K.months[i]} ${ml(v)}${prevYear(i) != null ? ` · ปีก่อน ${ml(prevYear(i))}` : ''}`}
+              title={`${K.months[i]}: ${ml(v)}${prevYear(i) != null ? ` · ปีก่อน ${ml(prevYear(i))}` : ''}`}
               onClick={() => onSelect(i)}
-              className="group flex h-full min-w-0 flex-1 items-end border-0 bg-transparent p-0"
+              className="group relative flex h-full min-w-0 flex-1 items-end border-0 bg-transparent p-0"
             >
               <span
                 aria-hidden="true"
@@ -37,6 +39,10 @@ export function MonthPicker({ K, sel, onSelect }) {
                 className={cn('insight-grow-y block w-full rounded-t', sel === i ? 'bg-primary' : 'bg-primary/40 group-hover:bg-primary/60')}
                 style={{ height: `${barWidth(v, max)}%` }}
               />
+              {prevYear(i) != null ? (
+                <span aria-hidden="true" data-testid={`insight-month-prev-${i}`} className="absolute -inset-x-0.5 h-0.5 rounded-pill bg-text"
+                  style={{ bottom: `${barWidth(prevYear(i), max)}%` }} />
+              ) : null}
             </button>
           ))}
         </div>
@@ -74,7 +80,7 @@ export function MonthPicker({ K, sel, onSelect }) {
           ) : null}
         </span>
       )}
-      foot="รายรับไม่รวม VAT หน่วยล้านบาท · กดแท่งเพื่อดูเดือนนั้น"
+      foot={`รายรับไม่รวม VAT หน่วยล้านบาท · กดแท่งเพื่อดูเดือนนั้น${n > 12 ? ' · เส้นดำคือเดือนเดียวกันปีก่อน' : ''}`}
     >
       {columns}
     </InsightPanel>
@@ -194,6 +200,33 @@ export function NowDetail({ now }) {
           )))}
         </InsightTable>
       </InsightPanel>
+    </div>
+  );
+}
+
+/** The selected month in one line under the chart, and the switch that opens its detail (closed by default). */
+export function MonthSummary({ K, sel, open, onToggle }) {
+  const isNow = sel === 'now';
+  const label = isNow ? K.now.label : K.months[sel];
+  const d = isNow ? null : K.monthly[sel];
+  const prev = !isNow && sel >= 12 ? K.monthly_total[sel - 12] : null;
+  return (
+    <div data-testid="insight-month-summary" className="flex flex-wrap items-center gap-x-7 gap-y-2 rounded-md border border-border bg-surface-muted px-4 py-3">
+      <div>
+        <div className="text-xs font-bold text-text-muted">{isNow ? `${label} (ยังไม่จบเดือน)` : `รายรับ ${label}`}</div>
+        <div className="text-xl font-bold tabular-nums">{isNow ? 'ดูตัวเลขที่รายงานแล้ว' : ml(d.total)}</div>
+      </div>
+      {!isNow ? (
+        <div>
+          <div className="text-xs font-bold text-text-muted">เทียบเดือนเดียวกันปีก่อน</div>
+          <div className={cn('text-md font-bold tabular-nums', d.yoy < 0 ? 'text-danger-dark' : 'text-text')}>
+            {signed(d.yoy)}{typeof prev === 'number' ? <span className="ml-1.5 text-xs font-normal text-text-muted">จาก {ml(prev)}</span> : null}
+          </div>
+        </div>
+      ) : null}
+      <Button variant="secondary" className="ml-auto" aria-expanded={open} aria-controls="insight-month-detail-region" onClick={onToggle}>
+        {open ? 'ซ่อนรายละเอียดเดือนนี้' : 'ดูรายละเอียดเดือนนี้'}
+      </Button>
     </div>
   );
 }
