@@ -21,6 +21,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       storedRemainingInvoices: { listAll: vi.fn(), counts: vi.fn() },
       paymentSlips: { list: vi.fn() },
       salesDocuments: { taxInvoices: vi.fn(), received: vi.fn() },
+      attachments: { fileUrl: (id) => `/api/attachments/${id}/file` },
     },
   };
 });
@@ -300,7 +301,7 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     ] });
     api.salesDocuments.taxInvoices.mockResolvedValue({ rows: [
       { kind: 'AI', number: 'AI2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: null, date: '2026-12-08', amount: null, moneyState: 'AI_WAITING' },
-      { kind: 'IV', number: 'IV2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: 1, date: '2026-12-06', amount: 48150, moneyState: 'SLIP_SENT' },
+      { kind: 'IV', number: 'IV2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: 1, date: '2026-12-06', amount: 48150, moneyState: 'SLIP_SENT', fileId: 501 },
     ] });
     const receipts = [
       { receiptId: 1, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', kind: 'DEPOSIT', docCode: 'GLRD69901', amount: 66250, receivedDate: '2026-12-02', expressDoneAt: null, expressDoneByName: null },
@@ -332,6 +333,14 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.getByText('สลิปถูกส่งกลับ')).not.toBeNull();
     expect(screen.queryByRole('link', { name: 'ไปหน้าใบกำกับภาษี' })).toBeNull(); // not an issuer
     expect(screen.getByTestId('location-search').textContent).toBe('?view=finance&fin=invoices');
+    // a focused row downloads its file on Enter; a row with nothing attached fetches nothing
+    const fetched = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
+    vi.stubGlobal('fetch', fetched);
+    fireEvent.click(screen.getByText('AI2699901').closest('tr'));
+    expect(fetched).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByText('IV2699901').closest('tr'), { key: 'Enter' });
+    await waitFor(() => expect(fetched).toHaveBeenCalledWith(expect.stringContaining('/api/attachments/501/file'), expect.anything()));
+    vi.unstubAllGlobals();
     fireEvent.click(screen.getByTestId('fin-received'));
     // default chip = ยังไม่ทำใน Express, counts from the unfiltered list; the tick control shows to Sales Support
     expect(await screen.findByText('PR-2026-9001 · GLRD69901 · ใบแจ้งมัดจำ')).not.toBeNull();

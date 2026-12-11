@@ -13,10 +13,11 @@ public final class SalesDocumentsDtos {
     /**
      * One AI or IV number. {@code kind} is IV (a delivery round's tax invoice) or AI (a notice's Express document, S9). {@code moneyState}: PAID, SLIP_WAITING, SLIP_SENT (the slip was sent back), PAY_AFTER_DELIVERY,
      * BILLING, AI_WAITING (AI issued, money not confirmed: S9) or null when nothing is known. {@code amount} is null
-     * when the document has none.
+     * when the document has none. {@code fileId} is the attached IV or AI file (read it at /api/attachments/{id}/file,
+     * which applies its own access rules), null when nothing is attached.
      */
     public record TaxInvoiceRow(String kind, String number, long ticketId, String ticketCode, String customerName,
-                                Integer roundNo, LocalDate date, BigDecimal amount, String moneyState) {
+                                Integer roundNo, LocalDate date, BigDecimal amount, String moneyState, Long fileId) {
     }
 
     /** One receipt. {@code kind} DEPOSIT (ใบแจ้งมัดจำ) or BALANCE (ใบแจ้งหนี้ส่วนที่เหลือ); {@code docCode} is the Express

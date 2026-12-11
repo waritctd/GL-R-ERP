@@ -1174,7 +1174,7 @@ export const api = {
     // The invoice issuer returns a FORWARDED round to sales; body { reason }.
     sendBackForwarded: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBackForwarded(rid), { method: 'POST', body }),
     recordDelivery: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.recordDelivery(rid), { method: 'POST', body }),
-    // Delivery status of a round (spec 0015 S2). body { shipStatus: BY_ROUND | PICKUP_WAREHOUSE | PICKUP_SHOWROOM | DOC_CORRECTED | CANCELLED | OTHER,
+    // Delivery status of a round (spec 0015 S2). body { shipStatus: BY_ROUND | PICKUP_WAREHOUSE | PICKUP_SHOWROOM | DELIVERED | DAMAGED | DOC_CORRECTED | CANCELLED | OTHER,
     // reason? (5 to 1,000 characters; required for DOC_CORRECTED and CANCELLED), remark? (for the drivers, at most 500) } -> { round }.
     // The job's delivery writers and the warehouse planner; CANCELLED is the planner only.
     setShipStatus: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.shipStatus(rid), { method: 'PATCH', body }),

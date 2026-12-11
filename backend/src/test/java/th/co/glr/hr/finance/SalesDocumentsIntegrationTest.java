@@ -77,12 +77,16 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         invoice(deal, 3, "IV2699003", null);
         slipFor(deal, "IV2699002", "RETURNED");
         slipFor(deal, "IV2699003", "PENDING");
+        long ivFile = attach(deal, "IV2699001.pdf", "INVOICE");
+        jdbc.update("UPDATE sales.delivery_request SET invoice_attachment_id = :a WHERE invoice_number = 'IV2699001'",
+            new MapSqlParameterSource("a", ivFile));
         sql("INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:id, 4, 'DRAFT')", deal); // no number: not listed
 
         var rows = docs.taxInvoices(null, null, "iv26990", accountUser).rows();
         assertThat(rows).extracting(r -> r.number() + ":" + r.moneyState()).containsExactlyInAnyOrder(
             "IV2699001:PAY_AFTER_DELIVERY", "IV2699002:SLIP_SENT", "IV2699003:SLIP_WAITING");
         assertThat(rows).allMatch(r -> r.kind().equals("IV") && r.ticketId() == deal);
+        assertThat(rows).extracting(r -> r.fileId()).containsExactlyInAnyOrder(ivFile, null, null);
 
         sql("UPDATE sales.payment_slip SET status = 'CONFIRMED' WHERE source_invoice_number = 'IV2699003' AND ticket_id = :id", deal);
         assertThat(docs.taxInvoices(null, null, "IV2699003", accountUser).rows().get(0).moneyState()).isEqualTo("PAID");

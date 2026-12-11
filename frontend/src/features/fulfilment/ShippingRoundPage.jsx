@@ -25,7 +25,7 @@ import { fileSizeText, thaiDateTime, useFileOpener } from '../tickets/delivery/d
 const PAYMENT = { PAID: ['จ่ายแล้ว', 'ok'], AFTER_DELIVERY: ['จ่ายหลังส่ง', 'neutral'], BILLING: ['วางบิล', 'neutral'] };
 const FILE_NOTE = { INVOICE: 'ใบกำกับภาษี', DELIVERY_PROOF: 'หลักฐานส่งมอบ', PAYMENT_PROOF: 'สลิป', SYSTEM_DOC: 'เอกสารจากระบบ' };
 const DOT = { info: 'bg-info', ok: 'bg-success', warn: 'bg-warning', bad: 'bg-danger' };
-const NOTE = 'เซลล์เจ้าของงานได้แจ้งเตือนทุกครั้งที่สถานะเปลี่ยน แก้ไขเอกสารและยกเลิกส่งอีเมลด้วย';
+const NOTE = 'เซลล์เจ้าของงานได้แจ้งเตือนทุกครั้งที่สถานะเปลี่ยน สินค้าชำรุด แก้ไขเอกสาร และยกเลิก ส่งอีเมลด้วย';
 const ROW = 'flex min-h-14 items-center justify-between gap-3 border-0 border-t border-solid border-border-subtle px-4 py-2.5 first:border-t-0 desktop:px-5';
 
 const shortDate = (iso) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(iso ?? ''); return m ? `${Number(m[2])} ${thaiMonths[Number(m[1]) - 1]}` : ''; };
@@ -49,7 +49,7 @@ export function roundTimeline({ round, events, paymentState }) {
   }
   for (const e of events ?? []) {
     const title = e.kind === 'CANCEL' ? 'ยกเลิกรอบส่ง' : e.kind === 'DOC_CORRECTION' ? 'แก้ไขเอกสาร' : `ตั้งสถานะ: ${shipStatusLabel(e.shipStatus)}`;
-    const tone = e.kind === 'CANCEL' ? 'bad' : e.kind === 'DOC_CORRECTION' || e.shipStatus === 'DOC_CORRECTED' ? 'warn' : 'info';
+    const tone = e.kind === 'CANCEL' || e.shipStatus === 'DAMAGED' ? 'bad' : e.kind === 'DOC_CORRECTION' || e.shipStatus === 'DOC_CORRECTED' ? 'warn' : 'info';
     rows.push({ at: e.at, tone, title, who: e.actorName, detail: e.reason ? `เหตุผล: ${e.reason}` : null });
   }
   return rows.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -61,7 +61,7 @@ function StatusTags({ data, Tag }) {
   const status = round.shipStatus;
   return (
     <>
-      {status ? <Tag tone={status === 'CANCELLED' ? 'bad' : status === 'DOC_CORRECTED' ? 'warn' : 'now'}>{shipStatusLabel(status)}</Tag> : null}
+      {status ? <Tag tone={status === 'CANCELLED' || status === 'DAMAGED' ? 'bad' : status === 'DOC_CORRECTED' ? 'warn' : status === 'DELIVERED' ? 'ok' : 'now'}>{shipStatusLabel(status)}</Tag> : null}
       {round.correctionCount > 0 ? <Tag tone="neutral">แก้ไข {round.correctionCount} ครั้ง</Tag> : null}
       {pay ? <Tag tone={pay[1]}>{pay[0]}</Tag> : null}
     </>

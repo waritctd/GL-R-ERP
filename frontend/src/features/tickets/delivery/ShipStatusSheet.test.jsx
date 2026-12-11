@@ -28,6 +28,16 @@ describe('ShipStatusRow', () => {
     expect(screen.getByTestId('ship-status-option-CANCELLED').querySelector('input').disabled).toBe(true);
   });
 
+  it('saves สินค้าชำรุด with its remark and no reason', async () => {
+    mount(round({ shipRemark: 'โทรก่อนถึง' }));
+    fireEvent.click(screen.getByTestId('ship-status-edit'));
+    fireEvent.click(screen.getByTestId('ship-status-option-DAMAGED').querySelector('input'));
+    expect(screen.getByTestId('ship-status-remark').value).toBe('');
+    fireEvent.change(screen.getByTestId('ship-status-remark'), { target: { value: 'แตก 2 แผ่น' } });
+    fireEvent.click(screen.getByTestId('ship-status-save'));
+    await waitFor(() => expect(api.deliveryRequests.setShipStatus).toHaveBeenCalledWith(5, { shipStatus: 'DAMAGED', remark: 'แตก 2 แผ่น' }));
+  });
+
   it('asks for a reason only for แก้ไขเอกสาร and saves it with the remark', async () => {
     mount(round());
     fireEvent.click(screen.getByTestId('ship-status-edit'));

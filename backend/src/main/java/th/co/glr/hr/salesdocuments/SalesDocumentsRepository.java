@@ -39,7 +39,8 @@ public class SalesDocumentsRepository {
                        WHEN s.status = 'RETURNED' THEN 'SLIP_SENT'
                        WHEN r.payment_state = 'AFTER_DELIVERY' THEN 'PAY_AFTER_DELIVERY'
                        WHEN r.payment_state = 'BILLING' THEN 'BILLING'
-                     END AS money_state
+                     END AS money_state,
+                     r.invoice_attachment_id AS file_id
                 FROM sales.delivery_request r
                 JOIN sales.ticket t ON t.ticket_id = r.ticket_id
                 LEFT JOIN LATERAL (SELECT status FROM sales.payment_slip
@@ -51,7 +52,8 @@ public class SalesDocumentsRepository {
               SELECT 'AI', d.ai_number, d.ticket_id, t.code,
                      COALESCE(NULLIF(btrim(d.customer_name), ''), t.customer_name),
                      NULL::int, d.ai_date, d.total_payable,
-                     CASE WHEN %s THEN 'AI_WAITING' ELSE 'PAID' END
+                     CASE WHEN %s THEN 'AI_WAITING' ELSE 'PAID' END,
+                     d.ai_attachment_id
                 FROM sales.deposit_notice d
                 JOIN sales.ticket t ON t.ticket_id = d.ticket_id
                WHERE d.ai_number IS NOT NULL AND d.status = 'ISSUED'
@@ -63,7 +65,8 @@ public class SalesDocumentsRepository {
                        THEN NOT EXISTS (SELECT 1 FROM sales.delivery_request x2 WHERE x2.delivery_request_id = d.delivery_request_id AND x2.receipt_id IS NOT NULL)
                        ELSE (SELECT COALESCE(SUM(CASE WHEN p.kind = 'ADJUSTMENT' THEN -p.amount ELSE p.amount END), 0)
                        FROM sales.payment_receipt p WHERE p.ticket_id = d.ticket_id AND p.kind IN ('BALANCE', 'ADJUSTMENT')) <= 0 END)
-                       THEN 'AI_WAITING' ELSE 'PAID' END
+                       THEN 'AI_WAITING' ELSE 'PAID' END,
+                     d.ai_attachment_id
                 FROM sales.remaining_invoice d
                 JOIN sales.ticket t ON t.ticket_id = d.ticket_id
                 LEFT JOIN sales.delivery_request dr ON dr.delivery_request_id = d.delivery_request_id
@@ -76,7 +79,7 @@ public class SalesDocumentsRepository {
         return jdbc.query(sql.toString(), params, (rs, i) -> new TaxInvoiceRow(rs.getString("kind"),
             rs.getString("number"), rs.getLong("ticket_id"), rs.getString("code"), rs.getString("customer_name"),
             (Integer) rs.getObject("round_no"), localDate(rs.getDate("doc_date")), rs.getBigDecimal("amount"),
-            rs.getString("money_state")));
+            rs.getString("money_state"), (Long) rs.getObject("file_id")));
     }
 
     /** One row per incoming receipt (deposit or balance, THB) on any source. {@code express}: "done" or "pending" filters on

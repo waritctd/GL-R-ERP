@@ -1,6 +1,11 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
+import { Button } from '../../components/common/Button.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
+import { downloadBlob, extensionForBlob, fetchDocumentBlob } from '../../utils/download.js';
+import { zipBlob } from '../../utils/zip.js';
 import { useSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { DownloadButton } from './FinanceMilestoneSections.jsx';
 
@@ -34,10 +39,35 @@ export function ExpressDocuments({ deal, onError }) {
     ...(files.data ?? []).filter((f) => f.attachType === 'DELIVERY_PROOF').map(fromFile('หลักฐานการส่งมอบ')),
   ];
   const failed = slips.isError || files.isError;
+  const loading = slips.isLoading || files.isLoading;
+  const [zipping, setZipping] = useState(false);
+  // Every file comes through its own endpoint, so each keeps its own access check. One refusal fails the whole set:
+  // a zip with a document silently missing would be filed in Express as complete.
+  async function downloadAll() {
+    setZipping(true);
+    onError?.('');
+    try {
+      const entries = [];
+      for (const r of rows) {
+        const blob = await fetchDocumentBlob(r.path);
+        entries.push({ name: `${r.label} ${r.filename}`, ext: extensionForBlob(blob, r.format ?? 'pdf'), blob });
+      }
+      downloadBlob(await zipBlob(entries), `เอกสาร ${deal.code ?? deal.id}`, 'zip');
+    } catch (err) {
+      onError?.(err.message || 'ดาวน์โหลดไม่สำเร็จ');
+    } finally {
+      setZipping(false);
+    }
+  }
   return (
     <section aria-labelledby="express-title" className="grid min-w-0 gap-2 rounded-md border border-border bg-surface p-4" data-testid="express-documents">
       <h2 id="express-title" className="m-0 text-lg font-extrabold text-text">เอกสารสำหรับ Express</h2>
       {failed ? <p role="alert" className="m-0 text-sm text-danger">โหลดเอกสารบางส่วนไม่สำเร็จ รายการนี้อาจไม่ครบ</p> : null}
+      {rows.length > 1 && !loading && !failed ? (
+        <Button type="button" className="min-h-11 justify-self-stretch sm:justify-self-start" loading={zipping} onClick={downloadAll}>
+          <Icon name="download" size={16} />ดาวน์โหลดทั้งหมด ({rows.length})
+        </Button>
+      ) : null}
       {slips.isLoading || files.isLoading ? <p role="status" className="m-0 text-sm text-text-muted">กำลังโหลด…</p> : null}
       {rows.length ? (
         <ul className="m-0 grid list-none divide-y divide-border p-0">

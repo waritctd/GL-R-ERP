@@ -280,6 +280,11 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).hasSize(1);
         assertThat(jdbc.queryForList("SELECT kind FROM sales.delivery_request_event WHERE delivery_request_id = :r ORDER BY event_id",
             Map.of("r", rid2), String.class)).containsExactly("STATUS_SET", "CANCEL", "STATUS_SET");
+        // #124: the two warehouse statuses; damaged goods tell the sales owner.
+        assertThat(rounds.setShipStatus(rid2, ship.apply("DELIVERED", null), salesActor).shipStatus()).isEqualTo("DELIVERED");
+        assertThat(rounds.setShipStatus(rid2, ship.apply("DAMAGED", null), warehouse).shipStatus()).isEqualTo("DAMAGED");
+        assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).hasSize(2)
+            .anyMatch(n -> String.valueOf(n).contains("สินค้าชำรุด") && String.valueOf(n).contains("หมายเหตุ: โทรก่อนถึง"));
     }
 
     @Test
@@ -384,7 +389,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("UPDATE sales.ticket SET lifecycle = 'ACTIVE' WHERE ticket_id = :t", Map.of("t", ticketId));
         refusal(() -> rounds.confirmInvoice(rid, confirm, issuer), HttpStatus.CONFLICT);
         assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoice().total()).as("no money for the warehouse").isNull();
-        assertThat(notices(warehouseEmployeeId, "TAX_INVOICE_CONFIRMED")).hasSize(1);
+        assertThat(notices(warehouseEmployeeId, "TAX_INVOICE_CONFIRMED")).hasSize(1)
+            .allMatch(n -> String.valueOf(n).contains("รายการสินค้าในรอบนี้:") && String.valueOf(n).contains("ฝ่ายขาย: คุณ"));
         assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).hasSize(1);
         assertThat(notices(issuerId, "TAX_INVOICE_CONFIRMED")).isEmpty();
 
