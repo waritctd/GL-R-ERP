@@ -112,6 +112,32 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
+    void salesSupportRunsRoundsButNeverSeesOrTouchesCostDocuments() {
+        UserPrincipal support = principal(employee("RND-SUP"), "sales");
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'MANAGE_ALL_SALES_DOCUMENTS')",
+            Map.of("id", support.id()));
+        long round = round("CONTACTED");
+        lot(round, irA, 40);
+        rounds.addDocument(round, "PROFORMA", "PI-TEST-S", null, "cost note", null, importUser);
+        rounds.addExtraLine(round, new ShipmentRoundDtos.ExtraLineRequest("sample", BigDecimal.ONE, "ชิ้น"), importUser);
+
+        ShipmentRoundDto after = rounds.advance(round, advanceTo(ImportRequestStep.CONTACTED, ImportRequestStep.ORDERED), support);
+        long doc = after.documents().get(0).id();
+
+        assertThat(after.documents()).extracting(d -> d.docNo()).containsExactly("PI-TEST-S");
+        assertThat(after.documents().get(0).note()).isNull();
+        assertThat(after.extraLines()).isEmpty();
+        assertRefused(() -> rounds.file(round, doc, support), HttpStatus.FORBIDDEN);
+        assertRefused(() -> rounds.addDocument(round, "OTHER", "X-1", null, null, null, support), HttpStatus.FORBIDDEN);
+        assertRefused(() -> rounds.deleteDocument(round, doc, support), HttpStatus.FORBIDDEN);
+        rounds.undo(round, new UndoShipmentRoundRequest(ImportRequestStep.ORDERED, after.advanceId()), support);
+        assertThat(irStep(irA)).isEqualTo(ImportRequestStep.CONTACTED);
+        irService.setLeadTime(irA, new ImportRequestRequests.SetLeadTimeRequest(10, 20), support);
+        irService.advanceStep(irB, new ImportRequestRequests.AdvanceImportStepRequest(ImportRequestStep.ORDERED, null, null), support);
+        assertThat(irStep(irB)).isEqualTo(ImportRequestStep.ORDERED);
+    }
+
+    @Test
     void aRoundCarryingTwoIrsAdvancesBoth_andTheUndoRestoresRoundAndIrs() {
         long round = round("CONTACTED");
         lot(round, irA, 40);

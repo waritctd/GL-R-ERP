@@ -36,7 +36,8 @@ public class ImportDealService {
         // Read-only for oversight readers (sales_manager role, read-all holder; helper excludes import). They are
         // not in IMPORT_DEAL_ROLES, so importRequests.list below applies their own reader arm; no write uses this.
         if (!IMPORT_DEAL_ROLES.contains(actor.role())
-                && !OversightReader.is(actor, tickets::holdsReadAllSalesGrant)) {
+                && !OversightReader.is(actor, tickets::holdsReadAllSalesGrant)
+                && !importRequests.runsImportSteps(actor)) { // Sales Support links IR lines from this price-free view
             throw forbidden();
         }
         // Detail read only: also a lost/cancelled deal that still has an issued IR (the link in its notice).

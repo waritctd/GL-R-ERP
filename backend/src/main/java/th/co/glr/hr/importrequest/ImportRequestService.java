@@ -76,6 +76,8 @@ import th.co.glr.hr.ticket.TicketSummaryDto;
  *   <li>{@code import}: read, advance steps, the post-issue lead-time route, edit/mark-sent on the
  *       order-email draft (a DIFFERENT "footer"-shaped surface from the printed footer;
  *       see {@link #requireFooterWrite}'s own Javadoc);
+ *   <li>Sales Support: the same step, lead-time and shipment-round actions as import, without cost documents
+ *       ({@link #runsImportSteps});
  *   <li>{@code sales_manager}: read only.
  * </ul>
  */
@@ -512,10 +514,10 @@ public class ImportRequestService {
     }
 
     /**
-     * Sets lead time on an ISSUED row — {@code import}/{@code ceo} only (the DRAFT-stage edit for
+     * Sets lead time on an ISSUED row — {@link #runsImportSteps} only (the DRAFT-stage edit for
      * the owning rep/CEO goes through {@link #update} instead — see {@link
      * ImportRequestRequests.SetLeadTimeRequest}'s own Javadoc): the lead time is editable by the
-     * owning rep/CEO while DRAFT, and by import/CEO after issue.
+     * owning rep/CEO while DRAFT, and by {@link #runsImportSteps} after issue.
      *
      * <p>A new range moves {@code expectedArrivalFrom}/{@code To} (both
      * derived — {@link #withPageCount}), so the two OTHER places that quote the same estimate must
@@ -528,7 +530,7 @@ public class ImportRequestService {
      */
     @Transactional
     public ImportRequestDto setLeadTime(long id, SetLeadTimeRequest request, UserPrincipal actor) {
-        if (!ADVANCE_STEP_ROLES.contains(actor.role())) {
+        if (!runsImportSteps(actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
         ImportRequestDto existing = requireDealStored(id);
@@ -1107,7 +1109,7 @@ public class ImportRequestService {
 
     /**
      * Advances an ISSUED row's per-factory progress by ONE step (V184, S12-S17) —
-     * {@link #ADVANCE_STEP_ROLES} ({@code import}/{@code ceo}) only.
+     * {@link #runsImportSteps} only.
      *
      * <p>Forward-only, and a skip is allowed (forward skips allowed, never
      * backwards — correct via revision), so the target need only be STRICTLY AHEAD of the row's
@@ -1125,7 +1127,7 @@ public class ImportRequestService {
      */
     @Transactional
     public ImportRequestDto advanceStep(long id, AdvanceImportStepRequest request, UserPrincipal actor) {
-        if (!ADVANCE_STEP_ROLES.contains(actor.role())) {
+        if (!runsImportSteps(actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
         ImportRequestDto existing = requireDealStored(id);
@@ -1319,7 +1321,7 @@ public class ImportRequestService {
     /**
      * Undoes the caller's OWN latest step advance within {@link #STEP_UNDO_WINDOW_SECONDS} (V216), new in slice 5.
      *
-     * <p>Authorisation: the SAME role gate as {@link #advanceStep} ({@link #ADVANCE_STEP_ROLES}, 403), then
+     * <p>Authorisation: the SAME role gate as {@link #advanceStep} ({@link #runsImportSteps}, 403), then
      * actor-only: the advance must have been made by this caller (403 otherwise; the CEO cannot undo import's).
      * Refused with 409: not ISSUED; nothing to undo (never advanced, or already undone: one level only); the row is no
      * longer at {@code expectedStep} (a later advance by anyone ends the window); the advance reached RECEIVED (it may
@@ -1338,7 +1340,7 @@ public class ImportRequestService {
      */
     @Transactional
     public ImportRequestDto undoStep(long id, ImportRequestRequests.UndoImportStepRequest request, UserPrincipal actor) {
-        if (!ADVANCE_STEP_ROLES.contains(actor.role())) {
+        if (!runsImportSteps(actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
         String expected = request == null ? null : request.expectedStep();
@@ -2098,6 +2100,16 @@ public class ImportRequestService {
             r.emailTo(), r.emailSubject(), r.emailBody(), r.emailSentAt(), r.emailSentById(), r.emailSentByName(),
             r.createdById(), r.createdByName(), r.issuedById(), r.issuedByName(), r.issuedByEmail(),
             r.supersededById(), r.createdAt(), r.updatedAt(), r.issuedAt(), pages, r.items());
+    }
+
+    /**
+     * Who runs the factory side of an IR and its shipment rounds (steps, undo, lead time, line link, round planning):
+     * import, the CEO, and Sales Support (a {@code sales} person holding {@code MANAGE_ALL_SALES_DOCUMENTS}, owner
+     * ruling 2026-12-11). Cost documents stay with {@link #ADVANCE_STEP_ROLES}.
+     */
+    public boolean runsImportSteps(UserPrincipal actor) {
+        return ADVANCE_STEP_ROLES.contains(actor.role())
+            || ("sales".equals(actor.role()) && tickets.holdsAllSalesDocumentsGrant(actor));
     }
 
     /** PREVIEW-path gate only ({@link #IR_ROLES}). */

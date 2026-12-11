@@ -73,6 +73,12 @@ export function isSalesSupport(user) {
   return user?.role === 'sales' && user.canManageAllSalesDocuments === true;
 }
 
+/** Who runs an IR's factory side and its shipment rounds: import, the CEO, and Sales Support (owner ruling 2026-12-11).
+ * Cost documents stay with import and the CEO. Mirrors ImportRequestService#runsImportSteps. */
+export function runsImportSteps(user) {
+  return user?.role === 'import' || user?.role === 'ceo' || isSalesSupport(user);
+}
+
 /** The การเงิน level of เอกสารขาย (spec 0015 S8): account, the CEO, and a sales person holding MANAGE_ALL_SALES_DOCUMENTS.
  * Mirrors SalesDocumentsService; an ordinary rep, import and the warehouse never see it. */
 export function canViewSalesFinance(user) {
@@ -195,7 +201,7 @@ const PATH_GUARDS = [
   // TicketService.FULFILMENT_ROLES {import, ceo}.
   // ของที่ฉันสั่ง: MyIncomingService serves sales, sales_manager, ceo and read-all holders (OversightReader).
   { test: (p) => p === '/my-orders', can: (u) => hasPermission(u.role, 'canViewMyOrders') || isOversightReader(u) || Boolean(u.canCreateQuotation) || Boolean(u.canSeeShowroomOrders) },
-  { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => hasPermission(u.role, 'canActOnFulfilment') || isOversightReader(u) || Boolean(u.canPlanDeliveries) },
+  { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => hasPermission(u.role, 'canActOnFulfilment') || isOversightReader(u) || isSalesSupport(u) || Boolean(u.canPlanDeliveries) },
   // การเงินนำเข้า (spec 0016): import edits, ceo and account read. Mirrors ImportTreasuryPolicy#canRead.
   { test: (p) => p === '/import-treasury', can: (u) => hasPermission(u.role, 'canViewImportTreasury') },
   // One delivery round (spec 0015 S4): who reads the report tab. The backend's detail rule (same as the report's) decides the rest.

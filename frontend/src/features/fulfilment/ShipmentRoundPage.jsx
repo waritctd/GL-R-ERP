@@ -20,7 +20,7 @@ import { IMPORT_STEPS, importStepIndex } from '../importProgress/importSteps.js'
 import { AdvanceRoundSheet } from './AdvanceRoundSheet.jsx';
 import { DownloadIrButton } from './DownloadIrButton.jsx';
 import { IrNo } from './IrNo.jsx';
-import { canAccessPath } from '../../app/permissions.js';
+import { canAccessPath, isSalesSupport, runsImportSteps } from '../../app/permissions.js';
 import { LotModal } from './LotModal.jsx';
 import { PlanRoundSheet } from './PlanRoundSheet.jsx';
 import { RoundDocuments } from './RoundDocuments.jsx';
@@ -77,9 +77,10 @@ const Kv = ({ k, v }) => (
 /** N02 / ND2 — one shipment round: its steps with the real dates, the shipment facts, and the IRs (lots) on it. */
 export function ShipmentRoundPage({ user, showToast }) {
   const { id } = useParams();
-  const editable = user?.role === 'import' || user?.role === 'ceo';
+  const editable = runsImportSteps(user);
+  const seesCosts = user?.role === 'import' || user?.role === 'ceo';
   const canOpenDeal = canAccessPath('/import/deals/1', user);
-  const canDownloadIr = user?.role !== 'warehouse'; // the stored IR PDF is import's (cost and factory data)
+  const canDownloadIr = user?.role !== 'warehouse' && !isSalesSupport(user); // the stored IR PDF is import's (cost and factory data)
   const [advancing, setAdvancing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [planning, setPlanning] = useState(false);
@@ -205,8 +206,8 @@ export function ShipmentRoundPage({ user, showToast }) {
       <div className="grid grid-cols-1 gap-4 min-[1041px]:grid-cols-[22rem_minmax(0,1fr)] min-[1041px]:items-start">
         <div className="flex min-w-0 flex-col gap-4">
           <Panel title="ขั้นตอน"><StepList round={round} phone={phone} /></Panel>
-          {/* Documents (factory numbers, notes, files) are for import and the CEO only: the server sends them nothing else. */}
-          {editable ? <Panel title="เอกสาร"><RoundDocuments round={round} editable={editable} showToast={showToast} /></Panel> : null}
+          {/* Import and the CEO manage documents; Sales Support reads the numbers only (the server sends nothing else). */}
+          {editable ? <Panel title="เอกสาร"><RoundDocuments round={round} editable={seesCosts} showToast={showToast} /></Panel> : null}
           <Panel
             title="ข้อมูลรอบนี้"
             actions={editable ? <Button type="button" size="sm" variant="secondary" onClick={() => setEditing(true)} data-testid="round-facts-edit">แก้ไข</Button> : null}
@@ -241,7 +242,7 @@ export function ShipmentRoundPage({ user, showToast }) {
           {canEditLots ? (
             <Button type="button" variant="secondary" className="w-full sm:w-auto min-[1041px]:hidden" onClick={() => setPlanning(true)} data-testid="round-add-ir">เพิ่มใบขอซื้อเข้ารอบนี้</Button>
           ) : null}
-          {editable ? <RoundExtraLines round={round} showToast={showToast} /> : null}
+          {seesCosts ? <RoundExtraLines round={round} showToast={showToast} /> : null}
           {editable && !lotsEditable(round) ? <p className="m-0 text-xs text-text-muted">เพิ่มหรือแบ่งของได้จนกว่าเรือจะออก หลังจากนั้นแก้ได้เฉพาะข้อมูลและเอกสารของรอบ</p> : null}
           <p className="m-0 text-xs text-text-muted">ใบขอซื้อทุกใบในรอบนี้เลื่อนขั้นตอนพร้อมกัน · แก้ไขข้อมูลใบขอซื้อ (ระยะเวลานำเข้า อีเมลสั่งซื้อ PDF) ที่หน้าของใบนั้น</p>
         </section>

@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
-import { canReadOutbound, hasPermission } from '../../app/permissions.js';
+import { canReadOutbound, runsImportSteps } from '../../app/permissions.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
@@ -52,7 +52,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
 
   if (!twoLegs) return sales ? <MyOrdersPage user={user} showToast={showToast} /> : <ImportFulfilmentPage user={user} showToast={showToast} />;
 
-  const readOnly = { in: !sales && !hasPermission(user.role, 'canActOnFulfilment'), out: !planner };
+  const readOnly = { in: !sales && !runsImportSteps(user), out: !planner };
   const inCount = sales ? incoming.data?.rows.length : rounds.data?.rounds.length;
   const hd = home.data;
   const outCount = hd ? hd.toCheck.length + hd.waiting.length + hd.pickups.length : undefined;

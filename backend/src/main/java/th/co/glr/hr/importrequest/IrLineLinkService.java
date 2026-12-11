@@ -39,7 +39,7 @@ public class IrLineLinkService {
 
     @Transactional
     public void link(long lineId, long ticketItemId, UserPrincipal actor) {
-        if (!"import".equals(actor.role()) && !"ceo".equals(actor.role())) {
+        if (!irService.runsImportSteps(actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
         ImportRequestRepository.LineToLink probe = stored.findLine(lineId);

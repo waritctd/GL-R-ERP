@@ -23,6 +23,7 @@ import { ImportRequestFactoryCard } from './ImportRequestFactoryCard.jsx';
 import { NotDeliveredSheet } from './delivery/NotDeliveredSheet.jsx';
 import { procurementPath } from './stageMeta.js';
 import { isOwnerOrKeyer, isSalesOwner } from './dealOwnership.js';
+import { runsImportSteps } from '../../app/permissions.js';
 
 const MISSING_COUNTRY_PREFIX = 'กรุณาระบุประเทศให้กับโรงงานใหม่: ';
 // 409 prefix of ImportRequestService#MISSING_LEAD_TIME_PREFIX: the factories listed after it have
@@ -333,7 +334,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
   // ImportRequestService.REQUIRED_BY_ROLES = {sales, ceo} (a sales_manager holder gets the IR controls, not this field).
   const canSetRequiredBy = role === 'ceo' || (role === 'sales' && isOwner);
   const canFooterWriteStoredIr = role === 'ceo';
-  const canAdvanceStoredIr = role === 'import' || role === 'ceo';
+  const canAdvanceStoredIr = runsImportSteps(user);
   const canEmailWriteStoredIr = canFullWriteStoredIr || role === 'import';
 
   const hasAction = (action) => availableActions.some((item) => item.action === action);

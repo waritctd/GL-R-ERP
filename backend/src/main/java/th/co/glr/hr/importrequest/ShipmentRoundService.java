@@ -23,6 +23,7 @@ import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.auth.WarehouseStaff;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.importrequest.ImportRequestService.StepChange;
+import th.co.glr.hr.importrequest.ShipmentRoundDtos.ShipmentDocumentDto;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.AdvanceShipmentRoundRequest;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.AddLotsRequest;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.ChangeLotRequest;
@@ -542,7 +543,7 @@ public class ShipmentRoundService {
     @Transactional
     public ShipmentRoundDto addDocument(long id, String kind, String docNo, LocalDate docDate, String note,
                                         MultipartFile file, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         String k = requireKind(kind);
         lockRound(id);
         String no = limit(blankToNull(docNo), 100, "เลขที่เอกสาร");
@@ -560,7 +561,7 @@ public class ShipmentRoundService {
 
     @Transactional
     public ShipmentRoundDto updateDocument(long id, long docId, DocumentRequest request, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         ShipmentRoundDto round = lockRound(id);
         var doc = requireDocument(id, docId);
         String no = limit(blankToNull(request.docNo()), 100, "เลขที่เอกสาร");
@@ -577,7 +578,7 @@ public class ShipmentRoundService {
     /** Samples / catalogues the factory adds to its invoice: free text, on no deal, no effect on any step. */
     @Transactional
     public ShipmentRoundDto addExtraLine(long id, ShipmentRoundDtos.ExtraLineRequest request, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         if (request == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุรายการสินค้า");
         }
@@ -598,7 +599,7 @@ public class ShipmentRoundService {
 
     @Transactional
     public ShipmentRoundDto deleteExtraLine(long id, long lineId, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         requireNotReceived(lockRound(id));
         if (rounds.deleteExtraLine(id, lineId) == 0) {
             throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรายการสินค้า");
@@ -614,7 +615,7 @@ public class ShipmentRoundService {
 
     @Transactional
     public ShipmentRoundDto deleteDocument(long id, long docId, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         ShipmentRoundDto round = lockRound(id);
         var doc = requireDocument(id, docId);
         requireNumbersKept(round, doc, null);
@@ -626,7 +627,7 @@ public class ShipmentRoundService {
 
     @Transactional
     public ShipmentRoundDto attachFile(long id, long docId, MultipartFile file, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         lockRound(id);
         var doc = requireDocument(id, docId);
         if (file == null || file.isEmpty()) {
@@ -640,7 +641,7 @@ public class ShipmentRoundService {
 
     @Transactional
     public ShipmentRoundDto removeFile(long id, long docId, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         lockRound(id);
         var doc = requireDocument(id, docId);
         if (doc.filePath() == null) {
@@ -656,7 +657,7 @@ public class ShipmentRoundService {
     }
 
     public ShipmentRoundRepository.DocumentRow file(long id, long docId, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         var doc = requireDocument(id, docId);
         if (doc.filePath() == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์");
@@ -916,14 +917,21 @@ public class ShipmentRoundService {
     }
 
     private void requireRead(UserPrincipal actor) {
-        if (!ImportRequestService.ADVANCE_STEP_ROLES.contains(actor.role())
+        if (!irService.runsImportSteps(actor)
             && !OversightReader.is(actor, tickets::holdsReadAllSalesGrant)
             && !WarehouseStaff.isPlanner(actor, employees)) { // the outbound leg's planner reads the inbound rounds (documents stay withheld, see assemble)
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
     }
 
-    private static void requireWrite(UserPrincipal actor) {
+    private void requireWrite(UserPrincipal actor) {
+        if (!irService.runsImportSteps(actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+    }
+
+    /** Factory documents, their files and the invoice's extra lines show cost: import and the CEO only. */
+    private static void requireCostAccess(UserPrincipal actor) {
         if (!ImportRequestService.ADVANCE_STEP_ROLES.contains(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
@@ -932,8 +940,10 @@ public class ShipmentRoundService {
     /** Lots and files joined on, and the stored advance stamp (undoUntil) turned into the undo deadline. */
     private List<ShipmentRoundDto> assemble(List<ShipmentRoundDto> base, UserPrincipal actor) {
         // A factory invoice shows cost prices and other deals' lines: only import and the CEO receive the documents
-        // (numbers, notes, file names); the sales manager and read-all holders read the round without them.
+        // (numbers, notes, file names); the sales manager and read-all holders read the round without them. Sales Support
+        // moves rounds, so it gets each document's kind and number only (what the ถึงโกดัง step asks for), no note or file.
         boolean documents = ImportRequestService.ADVANCE_STEP_ROLES.contains(actor.role());
+        boolean numbersOnly = !documents && irService.runsImportSteps(actor);
         List<Long> ids = base.stream().map(ShipmentRoundDto::id).toList();
         var lots = rounds.lotsByRound(ids);
         var docMap = rounds.documentsByRound(ids);
@@ -941,7 +951,9 @@ public class ShipmentRoundService {
         return base.stream().map(r -> new ShipmentRoundDto(r.id(), r.factoryId(), r.factoryName(), r.source(), r.importStep(),
             r.contactedOn(), r.orderedOn(), r.pickedUpOn(), r.inTransitOn(), r.awaitingCustomsOn(), r.receivedOn(),
             r.stepByName(), r.stepNote(), r.facts(), lots.getOrDefault(r.id(), List.of()),
-            documents ? docMap.getOrDefault(r.id(), List.of()) : List.of(),
+            documents ? docMap.getOrDefault(r.id(), List.of())
+                : numbersOnly ? docMap.getOrDefault(r.id(), List.of()).stream().map(d -> new ShipmentDocumentDto(d.id(), d.kind(),
+                    d.docNo(), d.docDate(), null, null, null, null, d.createdAt())).toList() : List.of(),
             r.undoUntil() == null ? null : r.undoUntil().plusSeconds(ImportRequestService.STEP_UNDO_WINDOW_SECONDS),
             r.undoById(), r.undoFromStep(), r.advanceId(), r.updatedAt(), r.factoryCountry(),
             documents ? extraMap.getOrDefault(r.id(), List.of()) : List.of())).toList();
