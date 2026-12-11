@@ -25,18 +25,26 @@ public class SalesAnalyticsService {
     public record SnapshotDto(Object payload, String asOf, OffsetDateTime uploadedAt) {}
 
     private final SalesAnalyticsRepository repository;
+    private final SalesErpRepository erpRepository;
     private final ObjectMapper mapper;
     private final java.time.Clock clock;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public SalesAnalyticsService(SalesAnalyticsRepository repository, ObjectMapper mapper) {
-        this(repository, mapper, java.time.Clock.system(java.time.ZoneId.of("Asia/Bangkok")));
+    public SalesAnalyticsService(SalesAnalyticsRepository repository, SalesErpRepository erpRepository, ObjectMapper mapper) {
+        this(repository, erpRepository, mapper, java.time.Clock.system(java.time.ZoneId.of("Asia/Bangkok")));
     }
 
-    SalesAnalyticsService(SalesAnalyticsRepository repository, ObjectMapper mapper, java.time.Clock clock) {
+    SalesAnalyticsService(SalesAnalyticsRepository repository, SalesErpRepository erpRepository, ObjectMapper mapper,
+                          java.time.Clock clock) {
         this.repository = repository;
+        this.erpRepository = erpRepository;
         this.mapper = mapper;
         this.clock = clock;
+    }
+
+    /** Read-only, computed on every call from the live sales tables (spec 0020); "today" and "now" are Bangkok, from the clock. */
+    public SalesErpRepository.ErpInsightDto erp() {
+        return erpRepository.compute(java.time.LocalDate.now(clock), java.time.OffsetDateTime.now(clock));
     }
 
     /** Read-only: the current week as of this morning (spec 0019) with its week-before values and data checks; nulls and empty lists before the first run. */

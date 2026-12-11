@@ -12,7 +12,8 @@ import { formatMoney } from '../../../utils/format.js';
 const ratioTone = (r) => (r >= 0.8 && r <= 1.2 ? 'success' : r >= 0.5 && r <= 2 ? 'warning' : 'danger');
 
 /** Clickable monthly revenue columns + prev/next. `sel` is a month index or 'now'. */
-export function MonthPicker({ K, sel, onSelect }) {
+/** `chip`: the source chip (spec 0020), shown in the panel header, or above the picker on a phone. */
+export function MonthPicker({ K, sel, onSelect, chip = null }) {
   const isMobile = useIsMobile();
   const n = K.months.length;
   // The same month a year earlier, when the snapshot reaches that far back (spec 0018).
@@ -54,6 +55,7 @@ export function MonthPicker({ K, sel, onSelect }) {
   if (isMobile) {
     return (
       <div className="grid gap-2">
+        {chip ? <div className="flex justify-end">{chip}</div> : null}
         <PhoneMonthPicker K={K} sel={sel} onSelect={onSelect} />
         <PhoneCard>{columns}</PhoneCard>
       </div>
@@ -62,9 +64,10 @@ export function MonthPicker({ K, sel, onSelect }) {
   return (
     <InsightPanel
       id="months"
-      title="รายเดือน"
+      title="รายรับรายเดือน"
       side={(
         <span className="flex items-center gap-2">
+          {chip}
           <Button variant="secondary" aria-label="เดือนก่อนหน้า" disabled={idx <= 0} onClick={() => onSelect(sel === 'now' ? n - 1 : sel - 1)}>‹</Button>
           <Button variant="secondary" aria-label="เดือนถัดไป" disabled={sel === 'now' || sel >= n - 1} onClick={() => onSelect(sel + 1)}>›</Button>
           {K.now ? (
