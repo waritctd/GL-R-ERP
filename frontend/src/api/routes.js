@@ -163,6 +163,7 @@ export const API_ROUTES = {
   salesAnalytics: {
     snapshot: '/api/sales-analytics/snapshot',
     metrics: '/api/sales-analytics/metrics',
+    erp: '/api/sales-analytics/erp',
   },
   // PeopleInsightsController (peopleinsights/): leave + check-in analytics, ceo/hr (any scope) and team heads (their team).
   peopleInsights: {

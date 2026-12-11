@@ -158,6 +158,8 @@ export const queryKeys = {
   salesAnalyticsSnapshot: () => ['salesAnalytics', 'snapshot'],
   // The weekly figures computed in the portal (analytics.metric_weekly); recomputed by a job, no write in the app changes them.
   salesAnalyticsMetrics: () => ['salesAnalytics', 'metrics'],
+  // The live ERP figures (spec 0020), recomputed by the server on every request.
+  salesAnalyticsErp: () => ['salesAnalytics', 'erp'],
   // The leave + check-in analytics page, per served scope. No write in the app changes it.
   peopleInsights: (scope, year) => ['peopleInsights', scope ?? 'default', year ?? 'default'],
   // Same reasoning, for UnitBasis's four codes. See features/pricingRequests/unitBasisCatalog.js.

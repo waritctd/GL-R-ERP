@@ -95,6 +95,7 @@ import {
 import { baseContribution, countsTowardBase } from '../features/commissions/commissionRecord.js';
 import { mockActivityLog, mockHolidayRows, rebaseDealDates, seedMockFill } from './mockSeedFill.js';
 import { SNAPSHOT_WITH_NOW } from '../test/fixtures/salesAnalyticsSnapshot.js';
+import { ERP_INSIGHT } from '../test/fixtures/salesAnalyticsErp.js';
 import { PEOPLE_FIXTURE } from '../features/insights/peopleInsightsFixture.js';
 
 const db = createDemoDatabase();
@@ -18194,6 +18195,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireSession();
       if (!['ceo', 'sales_manager'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       return delay(mockAnalyticsMetrics);
+    },
+    // Mirrors SalesErpRepository (GET /api/sales-analytics/erp): a fixed synthetic response with the approved
+    // prototype's figures. The real figures are computed in SQL; the mock does not reimplement them.
+    async erp() {
+      const user = requireSession();
+      if (!['ceo', 'sales_manager'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      return delay({ ...ERP_INSIGHT, asOf: new Date().toISOString() });
     },
   },
 

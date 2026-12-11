@@ -869,6 +869,8 @@ export const api = {
     snapshot: () => apiRequest(API_ROUTES.salesAnalytics.snapshot),
     // metrics: {weekStart, computedAt, metrics: [{key, dimension, label, value, previous}], checks: [{key, passed, detail}]}.
     metrics: () => apiRequest(API_ROUTES.salesAnalytics.metrics),
+    // erp: SalesErpRepository.ErpInsightDto, computed live from the sales tables on every call (spec 0020).
+    erp: () => apiRequest(API_ROUTES.salesAnalytics.erp),
   },
   // Mirrors PeopleInsightsController (peopleinsights/). get({ year?, scope? }): scope 'all' or a team id the caller may pick.
   peopleInsights: {

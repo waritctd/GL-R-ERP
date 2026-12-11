@@ -5,16 +5,14 @@ import { Skeleton } from '../../../components/common/Skeleton.jsx';
 import { formatMoney, formatThaiDate } from '../../../utils/format.js';
 import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { PHONE_PAD, PhoneCard, PhoneKv, PhoneRow, PhoneSection } from '../../../components/common/phone.jsx';
-import { BarRow } from './insightPhone.jsx';
 import { Figure, failed } from '../dashboardParts.jsx';
-import { isNum, ml, num, pct, pctOf, portalIndex } from './insightFormat.js';
+import { isNum, ml, num, pct, portalIndex } from './insightFormat.js';
 import { FigureBand, InsightPanel, InsightTable, Td } from './insightParts.jsx';
 
 // The weekly figures computed inside the portal (analytics.metric_weekly). Every number is shown as served; the only
 // derived one is the quiet share in baht (spec 0018), labelled "ราว".
 
 const NOWRAP = '[&_td]:whitespace-nowrap [&_th]:whitespace-nowrap';
-const sqm = (v) => (isNum(v) ? `${Math.round(v).toLocaleString('en-US')} ตร.ม.` : '—');
 const baht = (v) => (isNum(v) ? formatMoney(v) : '—');
 
 // The four checks of analytics.dq_check (V223). An unknown key is shown as it comes.
@@ -145,45 +143,6 @@ export function PortalTeamActivity() {
           <tr key={dim}>
             <Td><b>{label}</b></Td><Td right>{num(val('rep_stage_moves_week', dim))}</Td><Td right>{num(val('rep_activities_week', dim))}</Td>
             <Td right>{pct(val('rep_quiet_deal_share', dim))}</Td><Td right>{pct(val('hygiene_score', dim))}</Td>
-          </tr>
-        ))}
-      </InsightTable>
-    </InsightPanel>
-  );
-}
-
-/** Quoted value, area and ordered value per brand (งานในมือ tab). */
-export function PortalBrands() {
-  const isMobile = useIsMobile();
-  const { P } = usePortalMetrics();
-  if (!P.has) return null;
-  const quoted = (dim) => P.val('quoted_value', dim);
-  const brands = [...new Map(P.metrics.filter((m) => m.dimension.startsWith('brand=')).map((m) => [m.dimension, m.label])).entries()]
-    .sort((a, b) => (isNum(quoted(b[0])) ? quoted(b[0]) : -1) - (isNum(quoted(a[0])) ? quoted(a[0]) : -1));
-  if (!brands.length) return null;
-  const quotedTotal = brands.reduce((sum, [dim]) => sum + (isNum(quoted(dim)) ? quoted(dim) : 0), 0);
-  const foot = 'ได้รับคำสั่งซื้อ = งานที่อยู่ขั้นรับคำสั่งซื้อหรือหลังจากนั้น · นับโครงการละครั้ง';
-  if (isMobile) {
-    const brandTop = Math.max(0, ...brands.map(([dim]) => (isNum(quoted(dim)) ? quoted(dim) : 0)));
-    return (
-      <div data-testid="portal-brands-panel"><PhoneSection title="เสนอราคาตามแบรนด์" meta="มูลค่าที่เสนอราคา">
-        <PhoneCard data-testid="portal-brands">
-          {brands.map(([dim, label]) => (
-            <BarRow key={dim} label={label} value={`${baht(quoted(dim))} · ${pctOf(quoted(dim), quotedTotal)}`} part={isNum(quoted(dim)) ? quoted(dim) : 0} whole={brandTop}
-              line={`${sqm(P.val('quoted_sqm', dim))} · ได้รับคำสั่งซื้อ ${baht(P.val('ordered_value', dim))}`} />
-          ))}
-        </PhoneCard>
-        <p className="m-0 px-1 text-sm text-text-muted">{foot}</p>
-      </PhoneSection></div>
-    );
-  }
-  return (
-    <InsightPanel className={NOWRAP} data-testid="portal-brands-panel" title="เสนอราคาตามแบรนด์" foot={foot}>
-      <InsightTable testId="portal-brands" cols={[['แบรนด์'], ['มูลค่าที่เสนอราคา', true], ['สัดส่วนของยอดที่เสนอ', true], ['พื้นที่ที่เสนอราคา', true], ['มูลค่าที่ได้รับคำสั่งซื้อ', true]]}>
-        {brands.map(([dim, label]) => (
-          <tr key={dim}>
-            <Td><b>{label}</b></Td><Td right>{ml(quoted(dim))}</Td><Td right>{pctOf(quoted(dim), quotedTotal)}</Td>
-            <Td right>{sqm(P.val('quoted_sqm', dim))}</Td><Td right>{ml(P.val('ordered_value', dim))}</Td>
           </tr>
         ))}
       </InsightTable>
