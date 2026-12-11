@@ -1,4 +1,4 @@
-/* Tokens only. Spec 0015 S2: one chip with the round's delivery status and one sheet to change it (board RV2). Six one-line
+/* Tokens only. Spec 0015 S2: one chip with the round's delivery status and one sheet to change it (board RV2). One-line
  * choices; a reason only for แก้ไขเอกสาร and ยกเลิก; cancel is shown to everyone but only the warehouse planner may pick it. */
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -17,12 +17,14 @@ export const SHIP_STATUSES = [
   { code: 'BY_ROUND', label: 'ตามรอบส่ง', hint: 'คลังจัดรอบและส่งถึงลูกค้า' },
   { code: 'PICKUP_WAREHOUSE', label: 'รับเองที่โกดัง', hint: 'ลูกค้ามารับที่คลัง' },
   { code: 'PICKUP_SHOWROOM', label: 'รับเองที่โชว์รูม', hint: 'ลูกค้ามารับที่โชว์รูม' },
+  { code: 'DELIVERED', label: 'ส่งมอบสินค้าเรียบร้อย', hint: 'บันทึกจำนวนส่งแยกต่างหาก', phoneHint: 'จำนวนส่งบันทึกแยก' },
+  { code: 'DAMAGED', label: 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', hint: 'ระบุในหมายเหตุ', phoneHint: '' },
   { code: 'DOC_CORRECTED', label: 'แก้ไขเอกสาร', hint: 'ต้องแก้ใบกำกับหรือไฟล์ของรอบนี้', phoneHint: 'แก้ใบกำกับหรือไฟล์', reason: true },
   { code: 'CANCELLED', label: 'ยกเลิก', hint: 'เฉพาะคลังสินค้า', phoneHint: 'เฉพาะคลัง', reason: true },
   { code: 'OTHER', label: 'อื่น ๆ', hint: 'ระบุในหมายเหตุ' },
 ];
 const BY_CODE = Object.fromEntries(SHIP_STATUSES.map((s) => [s.code, s]));
-const TONE = { CANCELLED: 'bg-danger-bg text-danger', DOC_CORRECTED: 'bg-warning-bg text-warning' };
+const TONE = { DELIVERED: 'bg-success-bg text-success-dark', DAMAGED: 'bg-danger-bg text-danger', CANCELLED: 'bg-danger-bg text-danger', DOC_CORRECTED: 'bg-warning-bg text-warning' };
 
 // "14 ธ.ค." for a phone line (the board drops the year there).
 const formatThaiDateShort = (iso) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(iso ?? ''); return m ? `${Number(m[2])} ${thaiMonths[Number(m[1]) - 1]}` : ''; };
@@ -59,7 +61,7 @@ export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate =
     `รอบที่ ${round.roundNo}`, roundQtyText(round), queue, round.shipRemark, isPhone ? corrections : null,
   ].filter(Boolean);
   const chip = (
-    <span className={cn('wrap-normal shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold', TONE[round.shipStatus] ?? (round.shipStatus ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid="ship-status-chip">
+    <span className={cn('wrap-normal rounded-full px-2.5 py-0.5 text-xs font-bold', TONE[round.shipStatus] ?? (round.shipStatus ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid="ship-status-chip">
       {shipStatusLabel(round.shipStatus)}
     </span>
   );
@@ -152,7 +154,11 @@ export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = n
                 className={cn('flex min-h-11 items-center gap-2.5 rounded-md px-2 md:min-h-9', status === s.code && 'bg-primary-bg', locked ? 'cursor-not-allowed text-text-muted' : 'cursor-pointer')}
                 data-testid={`ship-status-option-${s.code}`}
               >
-                <input type="radio" name="ship-status" className="peer sr-only" checked={status === s.code} disabled={locked || save.isPending} onChange={() => setStatus(s.code)} />
+                <input type="radio" name="ship-status" className="peer sr-only" checked={status === s.code} disabled={locked || save.isPending} onChange={() => {
+                  // One remark field, two meanings: a driver note must not turn into the damage description, nor back.
+                  if ((s.code === 'DAMAGED') !== (status === 'DAMAGED')) setRemark((s.code === 'DAMAGED') === (round.shipStatus === 'DAMAGED') ? round.shipRemark ?? '' : '');
+                  setStatus(s.code);
+                }} />
                 <span aria-hidden="true" className={cn('size-5 flex-none rounded-full border-2 border-border-muted bg-surface md:size-4', status === s.code && 'border-[6px] border-primary md:border-[5px]')} />
                 <b className="whitespace-nowrap text-[0.9375rem] md:text-sm md:font-semibold">{s.label}</b>
                 <small className="min-w-0 truncate text-[0.8125rem] font-normal text-text-muted md:text-xs">{isPhone ? s.phoneHint ?? s.hint : s.hint}</small>
@@ -167,7 +173,7 @@ export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = n
           </label>
         ) : null}
         <label className="mt-2 flex flex-col gap-1 px-2 text-[0.8125rem] font-bold text-text-secondary">
-          <span>หมายเหตุถึงคนขับ <span className="font-normal text-text-muted">(ไม่บังคับ)</span></span>
+          <span>หมายเหตุ <span className="font-normal text-text-muted">(ไม่บังคับ · ถึงคนขับ หรือรายการที่ชำรุด)</span></span>
           <input className={cn(field, 'min-h-11')} value={remark} maxLength={500} data-testid="ship-status-remark" onChange={(e) => setRemark(e.target.value)} />
         </label>
       </div>

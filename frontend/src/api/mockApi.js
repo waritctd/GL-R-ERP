@@ -4403,8 +4403,8 @@ function mockRoundsCanWrite(ticket, user) {
   return user.role === 'ceo' || isSalesOwner(ticket, user);
 }
 
-const MOCK_SHIP_STATUSES = ['BY_ROUND', 'PICKUP_WAREHOUSE', 'PICKUP_SHOWROOM', 'DOC_CORRECTED', 'CANCELLED', 'OTHER'];
-const MOCK_SHIP_LABEL = { BY_ROUND: 'ตามรอบส่ง', PICKUP_WAREHOUSE: 'รับเองที่โกดัง', PICKUP_SHOWROOM: 'รับเองที่โชว์รูม', DOC_CORRECTED: 'แก้ไขเอกสาร', CANCELLED: 'ยกเลิก', OTHER: 'อื่น ๆ' };
+const MOCK_SHIP_STATUSES = ['BY_ROUND', 'PICKUP_WAREHOUSE', 'PICKUP_SHOWROOM', 'DELIVERED', 'DAMAGED', 'DOC_CORRECTED', 'CANCELLED', 'OTHER'];
+const MOCK_SHIP_LABEL = { BY_ROUND: 'ตามรอบส่ง', PICKUP_WAREHOUSE: 'รับเองที่โกดัง', PICKUP_SHOWROOM: 'รับเองที่โชว์รูม', DELIVERED: 'ส่งมอบสินค้าเรียบร้อย', DAMAGED: 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', DOC_CORRECTED: 'แก้ไขเอกสาร', CANCELLED: 'ยกเลิก', OTHER: 'อื่น ๆ' };
 
 // DeliveryRequestService#recordDocCorrection: a voided invoice or a replaced file is one history row and one DELIVERY_DOC_CORRECTED event.
 function mockDocCorrection(round, ticket, user, reason, what) {
@@ -19545,7 +19545,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         },
       });
       pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)}${slipSent ? ' · ส่งสลิปให้ฝ่ายบัญชีแล้ว' : alreadyWaiting ? ' · ฝ่ายบัญชีมีสลิปรอยืนยันอยู่แล้ว' : ''}`);
-      const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ออกใบกำกับ ${number} แล้ว ส่งของได้`;
+      const customer = buyer.name ?? ticket.customerName;
+      const items = mockRoundDto(round, ticket, user).lines;
+      const message = [
+        `ออกใบกำกับ ${number} แล้ว ส่งของได้`, `ลูกค้า: ${customer}`, ...(ticket.projectName ? [`โครงการ: ${ticket.projectName}`] : []),
+        `ฝ่ายขาย: คุณ${ticket.createdByName}`, `งาน: ${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo}`, '', 'รายการสินค้าในรอบนี้:',
+        ...items.slice(0, 10).map((l, i) => `${i + 1}. ${l.description} · ${Number(l.coveredQty)} ${l.unit ?? ''}`.trim()),
+        ...(items.length > 10 ? [`และอีก ${items.length - 10} รายการ (ดูในระบบ)`] : []),
+      ].join('\n');
       const link = `/tickets/${ticket.id}?tab=ship`;
       // Warehouse, the people who asked (owner, keyer, sender), then account and sales manager; never the issuer.
       const told = new Set([
@@ -19679,7 +19686,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const kind = status === 'CANCELLED' ? 'CANCEL' : status === 'DOC_CORRECTED' ? 'DOC_CORRECTION' : 'STATUS_SET';
       (round.events ??= []).push({ kind, shipStatus: status, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
       const type = { CANCEL: 'DELIVERY_CANCELLED', DOC_CORRECTION: 'DELIVERY_DOC_CORRECTED', STATUS_SET: 'DELIVERY_STATUS_CHANGED' }[kind];
-      const text = `รอบส่งที่ ${round.roundNo} · สถานะการส่งของ: ${MOCK_SHIP_LABEL[status]}${reason ? ` · เหตุผล: ${reason}` : ''}`;
+      const text = `รอบส่งที่ ${round.roundNo} · สถานะการส่งของ: ${MOCK_SHIP_LABEL[status]}${reason ? ` · เหตุผล: ${reason}` : ''}${status === 'DAMAGED' && remark ? ` · หมายเหตุ: ${remark}` : ''}`;
       pushEvent(ticket, user, type, null, null, text);
       new Set([round.requestedById, ticket.createdById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
         id, ticket.id, ticket.code, type, `${mockRoundOrderRef(ticket).displayCode} ${text}`, `/tickets/${ticket.id}?tab=ship`,

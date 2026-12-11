@@ -21,11 +21,13 @@ const STATUS = {
   BY_ROUND: { label: 'ตามรอบส่ง', tone: 'now' },
   PICKUP_WAREHOUSE: { label: 'รับเองที่โกดัง', tone: 'now' },
   PICKUP_SHOWROOM: { label: 'รับเองที่โชว์รูม', tone: 'now' },
+  DELIVERED: { label: 'ส่งมอบสินค้าเรียบร้อย', tone: 'ok' },
+  DAMAGED: { label: 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', tone: 'bad' },
   DOC_CORRECTED: { label: 'แก้ไขเอกสาร', tone: 'warn' },
   CANCELLED: { label: 'ยกเลิก', tone: 'bad' },
   OTHER: { label: 'อื่น ๆ', tone: 'neutral' },
 };
-const PILL = { neutral: 'neutral', now: 'info', warn: 'warn', bad: 'bad' };
+const PILL = { ok: 'ok', neutral: 'neutral', now: 'info', warn: 'warn', bad: 'bad' };
 const statusOf = (row) => STATUS[row.cancelled ? 'CANCELLED' : row.shipStatus ?? 'UNSET'] ?? STATUS.OTHER;
 const shortDate = (iso) => (iso ? formatThaiDate(iso).replace(/ \d{4}$/, '') : null);
 const customerOf = (row) => row.customerName || row.projectName || row.displayCode;
@@ -61,7 +63,7 @@ function DesktopTable({ items }) {
   return (
     <table className={deskTable.table} data-testid="report-table">
       <thead>
-        <tr>{['เลขใบกำกับ', 'ลูกค้า / โครงการ', 'วันที่ขอ', 'สถานะ', 'วันที่ส่ง', 'หมายเหตุถึงคนขับ', ''].map((h, i) => <th key={i} className={deskTable.th}>{h}</th>)}</tr>
+        <tr>{['เลขใบกำกับ', 'ลูกค้า / โครงการ', 'วันที่ขอ', 'สถานะ', 'วันที่ส่ง', 'หมายเหตุ', ''].map((h, i) => <th key={i} className={deskTable.th}>{h}</th>)}</tr>
       </thead>
       <tbody>
         {items.map((r) => {

@@ -294,7 +294,8 @@ public class DeliveryRequestService {
     }
 
     private static final Map<String, String> SHIP_LABEL = Map.of("BY_ROUND", "ตามรอบส่ง", "PICKUP_WAREHOUSE", "รับเองที่โกดัง",
-        "PICKUP_SHOWROOM", "รับเองที่โชว์รูม", "DOC_CORRECTED", "แก้ไขเอกสาร", "CANCELLED", "ยกเลิก", "OTHER", "อื่น ๆ");
+        "PICKUP_SHOWROOM", "รับเองที่โชว์รูม", "DELIVERED", "ส่งมอบสินค้าเรียบร้อย", "DAMAGED", "สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)",
+        "DOC_CORRECTED", "แก้ไขเอกสาร", "CANCELLED", "ยกเลิก", "OTHER", "อื่น ๆ");
 
     /** Trimmed reason of 5 to 1000 characters, or a 400 saying {@code what}. */
     private static String requiredReason(String reason, String what) {
@@ -308,7 +309,7 @@ public class DeliveryRequestService {
     /**
      * Sets the delivery status of a round (spec 0015 S2). The job's delivery writers and the warehouse planner may; only the
      * planner may cancel. A document correction and a cancel need a reason. One history row per accepted call, a bell to the
-     * rep who asked and the job owner (an email too for a cancel and a correction), none to the actor. A pickup status sets
+     * rep who asked and the job owner (an email too for a cancel, a correction and damaged goods), none to the actor. A pickup status sets
      * customer_pickup and takes the round off an open trip; BY_ROUND clears customer_pickup. The round's document status stays.
      */
     @Transactional
@@ -369,9 +370,12 @@ public class DeliveryRequestService {
         String eventKind = "CANCEL".equals(kind) ? TicketEventKind.DELIVERY_CANCELLED
             : "DOC_CORRECTION".equals(kind) ? TicketEventKind.DELIVERY_DOC_CORRECTED : TicketEventKind.DELIVERY_STATUS_CHANGED;
         String text = "รอบส่งที่ " + round.roundNo() + " · สถานะการส่งของ: " + SHIP_LABEL.get(status)
-            + (reason == null ? "" : " · เหตุผล: " + reason);
+            + (reason == null ? "" : " · เหตุผล: " + reason)
+            // What is damaged is typed in the remark; the history keeps it after the remark is replaced.
+            + ("DAMAGED".equals(status) && remark != null ? " · หมายเหตุ: " + remark : "");
         tickets.addEvent(s.id(), actor.id(), actor.name(), eventKind, null, null, text);
-        notifyRequester(s, round, eventKind, displayCode(s) + " " + text, actor, !"STATUS_SET".equals(kind));
+        notifyRequester(s, round, eventKind, displayCode(s) + " " + text, actor,
+            !"STATUS_SET".equals(kind) || "DAMAGED".equals(status));
         return toDto(rounds.findById(rid).orElseThrow(), s, ticketService.canWriteDeliveryRounds(s, actor), WarehouseStaff.is(actor),
             holdsGrant(actor), VoidCtx.NONE, planner ? plannerMemo() : new Memo());
     }
@@ -1121,8 +1125,10 @@ public class DeliveryRequestService {
         }
         String money = "ใบกำกับ " + number + " ฿" + baht(total) + slipText;
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_CONFIRMED, null, null, money);
-        notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED,
-            displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · ออกใบกำกับ " + number + " แล้ว ส่งของได้", actor);
+        // Feedback #125: the mail subject names the invoice, customer and sales owner, so notices do not look alike or
+        // thread together in a mail app; the body lists what to ship.
+        notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED, invoicedTitle(s, number, copy.name()),
+            invoicedMessage(s, round, number, copy.name()), actor);
         return toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, voidCtx(s.id(), true));
     }
 
@@ -1192,9 +1198,45 @@ public class DeliveryRequestService {
         return String.format(Locale.US, "%,.2f", v);
     }
 
+    /** hr.notification.title is VARCHAR(200). */
+    private static String invoicedTitle(TicketSummaryDto s, String number, String customer) {
+        String title = "ส่งของได้ · " + number + " · ลูกค้า: " + customer + " · ฝ่ายขาย: คุณ" + s.createdByName();
+        return title.length() <= 200 ? title : title.substring(0, 199) + "…";
+    }
+
+    /** No prices: the warehouse reads this. */
+    private String invoicedMessage(TicketSummaryDto s, DeliveryRequestRepository.Row round, String number, String customer) {
+        StringBuilder text = new StringBuilder("ออกใบกำกับ " + number + " แล้ว ส่งของได้\nลูกค้า: " + customer);
+        if (s.projectName() != null && !s.projectName().isBlank()) {
+            text.append("\nโครงการ: ").append(s.projectName());
+        }
+        text.append("\nฝ่ายขาย: คุณ").append(s.createdByName())
+            .append("\nงาน: ").append(displayCode(s)).append(" รอบส่งที่ ").append(round.roundNo())
+            .append("\n\nรายการสินค้าในรอบนี้:");
+        List<LineDto> lines = rounds.lines(round.id());
+        for (int i = 0; i < Math.min(lines.size(), NOTICE_ITEMS); i++) {
+            LineDto l = lines.get(i);
+            text.append('\n').append(i + 1).append(". ").append(l.description().replaceAll("\\s+", " ").trim())
+                .append(" · ").append(l.coveredQty().stripTrailingZeros().toPlainString())
+                .append(l.unit() == null ? "" : " " + l.unit());
+        }
+        if (lines.size() > NOTICE_ITEMS) {
+            text.append("\nและอีก ").append(lines.size() - NOTICE_ITEMS).append(" รายการ (ดูในระบบ)");
+        }
+        return text.toString();
+    }
+
+    private static final int NOTICE_ITEMS = 10;
+
     /** Warehouse (can deliver now), the people who asked (owner, keyer, sender), then account and sales manager (view only). */
     private void notifyInvoiced(TicketSummaryDto s, DeliveryRequestRepository.Row round, String type, String message,
                                 UserPrincipal actor) {
+        notifyInvoiced(s, round, type, null, message, actor);
+    }
+
+    /** {@code title}: null keeps the type's fixed title. The role fan-out (account, sales manager) always uses it. */
+    private void notifyInvoiced(TicketSummaryDto s, DeliveryRequestRepository.Row round, String type, String title,
+                                String message, UserPrincipal actor) {
         String link = "/tickets/" + s.id() + "?tab=ship";
         java.util.Set<Long> direct = new java.util.LinkedHashSet<>(WarehouseStaff.recipientIds(employees));
         direct.add(s.createdById());
@@ -1205,7 +1247,13 @@ public class DeliveryRequestService {
             direct.add(round.requestedById());
         }
         direct.remove(actor.id());
-        direct.forEach(id -> notifications.notifyEmployeeAtLink(id, type, message, link));
+        direct.forEach(id -> {
+            if (title == null) {
+                notifications.notifyEmployeeAtLink(id, type, message, link);
+            } else {
+                notifications.notifyEmployeeAtLinkTitled(id, type, title, message, link);
+            }
+        });
         long[] skip = java.util.stream.LongStream.concat(java.util.stream.LongStream.of(actor.id()),
             direct.stream().mapToLong(Long::longValue)).toArray();
         for (String role : List.of("account", "sales_manager")) {
