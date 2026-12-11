@@ -113,7 +113,7 @@ export function seedMockFill(ctx) {
   function makeIr({ ticketId = null, purpose = null, note = null, factoryId, requester = null, issued, step, stepAt, wantedBy = null, lead = [14, 28], lines }) {
     const id = irId++;
     const ticket = ticketId == null ? null : findTicketRaw(ticketId);
-    const docNumber = ticket ? `IR69${String(30 + id).padStart(3, '0')}` : `IR69${noProjectSeq++}`;
+    const docNumber = ticket ? `IR26${String(30 + id).padStart(3, '0')}` : `IR26${noProjectSeq++}`;
     const who = ticket ? (ticket.createdByName ?? null) : requester.name;
     const row = {
       id, ticketId, ticketCode: ticket?.code ?? null, brand: factoryName(factoryId), factoryId, factoryName: factoryName(factoryId),

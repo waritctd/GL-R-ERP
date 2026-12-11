@@ -8,6 +8,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { isSalesOwner } from './dealOwnership.js';
 import { ImportRequestFactoryCard } from './ImportRequestFactoryCard.jsx';
+import { runsImportSteps } from '../../app/permissions.js';
 
 export function IrDraftPage({ user, showToast }) {
   const { ticketId, irId } = useParams();
@@ -38,7 +39,7 @@ export function IrDraftPage({ user, showToast }) {
         showToast={showToast}
         canFullWrite={user.role === 'ceo' || owner}
         canFooterWrite={user.role === 'ceo'}
-        canSetLeadTime={user.role === 'import' || user.role === 'ceo'}
+        canSetLeadTime={runsImportSteps(user)}
         canEmailWrite={user.role === 'ceo' || owner}
         dealLabel={[summary?.customerName, summary?.code].filter(Boolean).join(' · ')}
       />

@@ -538,8 +538,8 @@ export function depositTermsSummary({ depositPercent, fullPaymentTerm, remainder
     const term = FULL_PAYMENT_TERM_SHORT[fullPaymentTerm]
       ?? (remainderMode === 'CREDIT'
         ? `ชำระเต็มจำนวนเป็นเครดิต ${creditDays ?? 0} วัน`
-        : 'ชำระเต็มจำนวนก่อนส่งมอบสินค้าหรือเมื่อส่งมอบสินค้า');
-    return `ไม่รับมัดจำ · ${term}`;
+        : remainderMode ? 'ชำระเต็มจำนวนก่อนส่งมอบสินค้าหรือเมื่อส่งมอบสินค้า' : null);
+    return term ? `ไม่รับมัดจำ · ${term}` : 'ไม่รับมัดจำ';
   }
   const remainder = remainderMode === 'CREDIT'
     ? `ส่วนที่เหลือเครดิต ${creditDays ?? 0} วัน`
@@ -1926,13 +1926,12 @@ export const QUOTATION_CHECK = Object.freeze({
   LOCATION_LABELS: 'locationLabels',
   PRICE_MODE_LANGUAGE: 'priceModeLanguage',
   ITEMS: 'items',
-  FULL_PAYMENT_TERM: 'fullPaymentTerm',
-  // CREDIT_DAYS is the blank-on-draft reminder (non-blocking, like FULL_PAYMENT_TERM above);
+  // CREDIT_DAYS is the blank-on-draft reminder (non-blocking);
   // CREDIT_DAYS_INVALID is an EXPLICIT invalid value (0 or negative), blocking since the backend
   // refuses it on every save. Two check names so the severities never share one flag.
   CREDIT_DAYS: 'creditDays',
   CREDIT_DAYS_INVALID: 'creditDaysInvalid',
-  // Submit-only, like FULL_PAYMENT_TERM: a draft still saves with no lead time; ส่งขออนุมัติ does not.
+  // Submit-only: a draft still saves with no lead time; ส่งขออนุมัติ does not.
   LEAD_TIME: 'leadTime',
   // All three blocking, each mirroring a server refusal on create: no ticket to hang the quotation on
   // (DEAL), a 400 on a DEAL_DIRECT create with no recipient (RECIPIENT), and the N6 409 (LIVE_DIRECT).
@@ -1975,9 +1974,8 @@ export const QUOTATION_BLOCKING_CHECKS = Object.freeze(new Set([
 ]));
 
 /** Checks that keep บันทึกร่าง open but disable ส่งขออนุมัติ (not in the blocking set above) — mirrors
- * QuotationEditorPage's hasUnresolvedZeroDeposit / hasMissingCreditDays guards. */
+ * QuotationEditorPage's hasMissingCreditDays guard. */
 export const QUOTATION_SUBMIT_BLOCKING_CHECKS = Object.freeze(new Set([
-  QUOTATION_CHECK.FULL_PAYMENT_TERM,
   QUOTATION_CHECK.CREDIT_DAYS,
   QUOTATION_CHECK.LEAD_TIME,
 ]));
@@ -2204,9 +2202,6 @@ export function buildQuotationChecklist({
   }
   if (priceModeLanguageConflict) {
     push(QUOTATION_CHECK.PRICE_MODE_LANGUAGE, 'เอกสารภาษาอังกฤษใช้ราคาพิเศษ บาท/ตร.ม. ไม่ได้ กรุณาเลือกวิธีกรอกราคาอื่น');
-  }
-  if (isEffectiveZeroDeposit({ noDeposit, depositPercentCustom, depositPercent }) && blankValue(fullPaymentTerm)) {
-    push(QUOTATION_CHECK.FULL_PAYMENT_TERM, 'มัดจำ 0% กรุณาเลือกเงื่อนไขการชำระเงิน', 'fullPaymentTerm');
   }
   // Mirrors DealQuotationService's credit-days rule. At effective-zero-deposit the remainder is forced null
   // server-side, so only the CREDIT full-payment term carries days there.

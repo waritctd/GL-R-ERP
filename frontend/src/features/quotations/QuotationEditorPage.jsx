@@ -630,10 +630,7 @@ export function QuotationEditorPage({ user, showToast }) {
     }
   }, [docHasSpecialPricing, terms.validityMode, setDirty]);
   // 0% is not a typeable percentage: the custom "อื่นๆ" input points the rep at the "ไม่รับมัดจำ"
-  // checkbox. This message alone is only VISUAL: `onChange` writes whatever is typed, and
-  // DealQuotationService#submit's isZeroDeposit() gate refuses depositPercent === 0 identically
-  // whether it came via this field or the checkbox. #hasUnresolvedZeroDeposit a few lines down is the
-  // ACTUAL guard that blocks ส่งขออนุมัติ; this `depositZeroError` is only an inline hint.
+  // checkbox. This is only an inline hint: a typed 0 is saved and treated like the ticked checkbox.
   const depositZeroError = !terms.noDeposit && terms.depositPercentCustom
     && terms.depositPercent !== '' && Number(terms.depositPercent) === 0
     ? 'ถ้าไม่รับมัดจำ ให้ติ๊ก “ไม่รับมัดจำ” แทนการพิมพ์ 0'
@@ -1275,22 +1272,8 @@ export function QuotationEditorPage({ user, showToast }) {
   const leadTimeBlockMessage = hasMissingLeadTimes
     ? missingLeadTimeMessage(missingLeadTimeSeqs) : null;
 
-  // Mirrors DealQuotationService#submit's own gate (isZeroDeposit(depositPercent) &&
-  // isBlank(fullPaymentTerm)). SUBMIT only, like hasMissingLeadTimes above: a draft with this shape
-  // still saves (buildQuotationChecklist's FULL_PAYMENT_TERM check stays non-blocking because
-  // DealQuotationService#create/#update accept it); only #submit refuses it. depositPercent = 0 is
-  // reached by the "ไม่รับมัดจำ" checkbox (`terms.noDeposit`) AND by typing "0" into the custom
-  // "อื่นๆ" percent input while UNticked (buildUpsertPayload's ternary), so
-  // #isEffectiveZeroDeposit (quotationMeta.js) recognises both and is shared with
-  // buildQuotationChecklist's check so the two can't disagree.
-  const hasUnresolvedZeroDeposit = isEffectiveZeroDeposit({
-    noDeposit: terms.noDeposit, depositPercentCustom: terms.depositPercentCustom, depositPercent: terms.depositPercent,
-  }) && (!terms.fullPaymentTerm || !terms.fullPaymentTerm.trim());
-  const zeroDepositBlockMessage = hasUnresolvedZeroDeposit
-    ? 'มัดจำ 0% ต้องเลือกเงื่อนไขการชำระเงินก่อนส่งขออนุมัติ' : null;
-
   // Mirrors DealQuotationService#submit's own gate (remainderMode === 'CREDIT' && creditDays == null).
-  // SUBMIT only, like hasUnresolvedZeroDeposit above: a draft with a CREDIT remainder and no creditDays
+  // SUBMIT only: a draft with a CREDIT remainder and no creditDays
   // still saves (buildQuotationChecklist's CREDIT_DAYS check stays non-blocking); only #submit refuses
   // it. An explicit INVALID (<=0) value is the already-blocking QUOTATION_CHECK.CREDIT_DAYS_INVALID
   // (in hasValidationErrors) and is not repeated here.
@@ -2396,8 +2379,8 @@ export function QuotationEditorPage({ user, showToast }) {
       variant="primary"
       // Disabled while ANY save is in flight (create/update/handleInlineCreate, all covered
       // by `saving`) so the confirm dialog can't open over an autosave still on the wire.
-      disabled={hasValidationErrors || hasMissingLeadTimes || hasUnresolvedZeroDeposit || hasMissingCreditDays || saving}
-      title={hasValidationErrors ? validationErrors.join(' ') : (leadTimeBlockMessage ?? zeroDepositBlockMessage ?? creditDaysBlockMessage ?? undefined)}
+      disabled={hasValidationErrors || hasMissingLeadTimes || hasMissingCreditDays || saving}
+      title={hasValidationErrors ? validationErrors.join(' ') : (leadTimeBlockMessage ?? creditDaysBlockMessage ?? undefined)}
       onClick={() => setSubmitConfirmOpen(true)}
     >
       ส่งขออนุมัติ
@@ -2452,7 +2435,7 @@ export function QuotationEditorPage({ user, showToast }) {
               if (fullPaymentTerm === 'CREDIT') setTimeout(() => document.getElementById('creditDays')?.focus(), 0);
             }}
           >
-            <option value="">- เลือกเงื่อนไข -</option>
+            <option value="">- ไม่ระบุเงื่อนไข -</option>
             {FULL_PAYMENT_TERM_OPTIONS.map((opt) => (
               <option key={opt.code} value={opt.code}>{opt.label}</option>
             ))}
@@ -3993,11 +3976,10 @@ export function QuotationEditorPage({ user, showToast }) {
                 variant="primary"
                 loading={submitMutation.isPending}
                 // Defensive: the opening button is already disabled while `hasMissingLeadTimes`/
-                // `hasUnresolvedZeroDeposit`/`hasMissingCreditDays`, so this only matters if an edit
-                // mid-dialog removed a lead time, re-typed a 0% deposit, or blanked a CREDIT
-                // remainder's days.
-                disabled={saving || hasMissingLeadTimes || hasUnresolvedZeroDeposit || hasMissingCreditDays}
-                title={leadTimeBlockMessage ?? zeroDepositBlockMessage ?? creditDaysBlockMessage ?? undefined}
+                // `hasMissingCreditDays`, so this only matters if an edit
+                // mid-dialog removed a lead time or blanked a CREDIT remainder's days.
+                disabled={saving || hasMissingLeadTimes || hasMissingCreditDays}
+                title={leadTimeBlockMessage ?? creditDaysBlockMessage ?? undefined}
                 onClick={() => submitMutation.mutate()}
               >
                 ส่งขออนุมัติ
@@ -4010,18 +3992,12 @@ export function QuotationEditorPage({ user, showToast }) {
           ) : (
             <p>ส่งใบเสนอราคา {quotation?.number} ให้ผู้จัดการฝ่ายขายหรือผู้บริหารอนุมัติ ต้องการดำเนินการต่อหรือไม่</p>
           )}
-          {/* Unlike checklistWarnings below, these THREE genuinely block (the opening button is
+          {/* Unlike checklistWarnings below, these TWO genuinely block (the opening button is
               disabled while any is true), so they only show if the dialog was already open when a
-              concurrent edit removed a lead time, re-typed a 0% deposit, or blanked a CREDIT
-              remainder's days. */}
+              concurrent edit removed a lead time or blanked a CREDIT remainder's days. */}
           {leadTimeBlockMessage ? (
             <p role="alert" className="mt-3 rounded-md border border-danger-border bg-danger/10 p-3 text-xs text-danger">
               {leadTimeBlockMessage}
-            </p>
-          ) : null}
-          {zeroDepositBlockMessage ? (
-            <p role="alert" className="mt-3 rounded-md border border-danger-border bg-danger/10 p-3 text-xs text-danger">
-              {zeroDepositBlockMessage}
             </p>
           ) : null}
           {creditDaysBlockMessage ? (

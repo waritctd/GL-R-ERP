@@ -3,6 +3,7 @@ import { formatThaiAddress } from '../features/locations/thaiAddress.js';
 import { isPastProcurement } from '../features/finance/moneyMilestone.js';
 import { accountOwesStep } from '../features/tickets/accountActions.js';
 import { docBelongsToRound, MAX_UPLOAD_BYTES } from '../features/tickets/delivery/deliveryRound.js';
+import { isSalesSupport, runsImportSteps } from '../app/permissions.js';
 import { actsAsOwner, holdsAllSalesDocumentsGrant, isOwnerOrKeyer, isSalesOwner } from '../features/tickets/dealOwnership.js';
 import {
   chainDepositBlockedReason, chainDepositState, chainListStage, chainOrderConfirmed, chainRemainingBlockedReason,
@@ -3438,7 +3439,7 @@ const MOCK_PURPOSE_LABELS = { SAMPLE: 'ตัวอย่าง', SHOWROOM: 'โ
 let mockNoProjectDocSeq = 900;
 // One allocator over every stored IR number, so an override on a project IR can never be issued again here.
 function mockAllocateNoProjectDocNumber() {
-  const yy = String(new Date().getFullYear() + 543).slice(2);
+  const yy = String(new Date().getFullYear()).slice(-2);
   let docNumber;
   do { docNumber = `IR${yy}${String(mockNoProjectDocSeq++).padStart(3, '0')}`; } while (mockImportRequests.some((r) => r.docNumber === docNumber));
   return docNumber;
@@ -3485,7 +3486,7 @@ function mockShipmentLotDtos(round) {
 
 function mockShipmentDto(round) {
   const { undo, ...rest } = round;
-  return structuredClone({
+  const dto = structuredClone({
     ...rest,
     lots: mockShipmentLotDtos(round),
     documents: round.documents.map(({ id, kind, docNo, docDate, note, fileName, fileSize, mimeType, createdAt }) => ({
@@ -3499,6 +3500,11 @@ function mockShipmentDto(round) {
     advanceId: undo ? undo.advanceId : null,
     updatedAt: round.updatedAt ?? null,
   });
+  if (isSalesSupport(requireSession())) { // kind and number only, as ShipmentRoundService#assemble
+    dto.documents = dto.documents.map((d) => ({ ...d, note: null, fileName: null, fileSize: null, mimeType: null }));
+    dto.extraLines = [];
+  }
+  return dto;
 }
 
 // ShipmentStepDerivation#derive: the slowest round's step (a tie: the later date, then the higher round id); CONTACTED
@@ -3714,8 +3720,14 @@ function mockFinishLots(rounds, irIds, user, forwardOnly = false) {
   });
 }
 
+function requireImportSteps() {
+  const user = requireSession();
+  if (!runsImportSteps(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
 function mockShipmentWrite() {
-  return hasRole('import', 'ceo');
+  return requireImportSteps();
 }
 
 function mockFindShipment(id) {
@@ -16835,7 +16847,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // Mirrors ImportDealService / ImportDealDtos — GET /api/import/deals/{id}, the import-only per-deal view.
   importDeals: {
     async get(ticketId) {
-      const user = isMockOversightReader(requireSession()) ? requireSession() : hasRole('import', 'ceo');
+      const user = isMockOversightReader(requireSession()) ? requireSession() : requireImportSteps();
       const raw = db.tickets.find((t) => t.id === Number(ticketId));
       if (user.role === 'import' && !(raw && importListScopeIncludes(raw))) {
         fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -17148,7 +17160,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   shipmentRounds: {
     async list() {
       const user = requireSession();
-      const mayRead = ['import', 'ceo', 'sales_manager'].includes(user.role)
+      const mayRead = ['import', 'ceo', 'sales_manager'].includes(user.role) || runsImportSteps(user)
         || (user.readAllSales === true && user.role !== 'account')
         || (user.role === 'warehouse' && mockIsTripPlanner(user));
       if (!mayRead) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -17174,7 +17186,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     },
     async get(id) {
       const user = requireSession();
-      const mayRead = ['import', 'ceo', 'sales_manager'].includes(user.role)
+      const mayRead = ['import', 'ceo', 'sales_manager'].includes(user.role) || runsImportSteps(user)
         || (user.readAllSales === true && user.role !== 'account')
         || (user.role === 'warehouse' && mockIsTripPlanner(user));
       if (!mayRead) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -17400,7 +17412,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: last ? null : mockShipmentDto(src) });
     },
     async addDocument(id, input) {
-      const user = mockShipmentWrite();
+      const user = hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       if (!MOCK_DOCUMENT_KINDS.includes(input?.kind)) fail('ประเภทเอกสารไม่ถูกต้อง', 400);
       const docNo = input.docNo?.trim() || null;
@@ -17415,7 +17427,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     },
     // ShipmentRoundService#addExtraLine / #deleteExtraLine: free text on the round, none of any deal's business.
     async addExtraLine(id, input) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       if (round.importStep === 'RECEIVED') fail('รอบนี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
       const description = input?.description?.trim();
@@ -17426,7 +17438,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockShipmentDto(round) });
     },
     async removeExtraLine(id, lineId) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       if (round.importStep === 'RECEIVED') fail('รอบนี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
       if (!(round.extraLines ?? []).some((l) => l.id === Number(lineId))) fail('ไม่พบรายการสินค้า', 404);
@@ -17434,7 +17446,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockShipmentDto(round) });
     },
     async updateDocument(id, docId, input) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       const doc = round.documents.find((d) => d.id === Number(docId));
       if (!doc) fail('ไม่พบเอกสาร', 404);
@@ -17446,7 +17458,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockShipmentDto(round) });
     },
     async deleteDocument(id, docId) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       if (!round.documents.some((d) => d.id === Number(docId))) fail('ไม่พบเอกสาร', 404);
       round.undo = null;
@@ -17454,7 +17466,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockShipmentDto(round) });
     },
     async attachFile(id, docId, file) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       const doc = round.documents.find((d) => d.id === Number(docId));
       if (!doc) fail('ไม่พบเอกสาร', 404);
@@ -17464,7 +17476,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockShipmentDto(round) });
     },
     async removeFile(id, docId) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       const doc = round.documents.find((d) => d.id === Number(docId));
       if (!doc?.fileName) fail('ไม่พบไฟล์', 404);
@@ -17474,7 +17486,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockShipmentDto(round) });
     },
     async downloadFile(id, docId) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const doc = mockFindShipment(id).documents.find((d) => d.id === Number(docId));
       if (!doc?.fileName) fail('ไม่พบไฟล์', 404);
       return new Blob(['mock factory document'], { type: 'text/plain' });
@@ -17483,8 +17495,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   storedImportRequests: {
     // IrLineLinkService#link: import/CEO give an unlinked IR line its deal line; a second identical call changes nothing.
     async linkLine(lineId, ticketItemId) {
-      const user = requireSession();
-      if (!['import', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const user = requireImportSteps();
       const ir = mockImportRequests.find((r) => r.items.some((i) => String(i.id) === String(lineId)));
       const line = ir?.items.find((i) => String(i.id) === String(lineId));
       if (!line || ir.ticketId == null) fail('ไม่พบรายการในใบขอซื้อของงาน', 404);
@@ -17705,9 +17716,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail(`เลขที่ใบขอซื้อ ${override} ถูกใช้แล้ว`, 409);
       }
       const today = new Date().toISOString().slice(0, 10);
-      const thaiYear = String(new Date().getFullYear() + 543).slice(-2);
-      const seqForYear = mockImportRequests.filter((r) => r.docNumber?.startsWith(`IR${thaiYear}`)).length + 1;
-      const docNumber = override || `IR${thaiYear}${String(seqForYear).padStart(3, '0')}`;
+      const yy = String(new Date().getFullYear()).slice(-2);
+      let seqForYear = mockImportRequests.filter((r) => r.docNumber?.startsWith(`IR${yy}`)).length;
+      let docNumber = override;
+      while (!docNumber || (!override && mockImportRequests.some((r) => r.docNumber === docNumber))) docNumber = `IR${yy}${String(++seqForYear).padStart(3, '0')}`;
 
       // The predecessor this issue supersedes (this row's OWN previous version, if any) carries its progress step
       // and first-issue date forward — mirrors lockIssuedPredecessor.
@@ -17787,7 +17799,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ status: 'deleted' });
     },
     async advanceStep(id, request) {
-      const user = hasRole('import', 'ceo');
+      const user = requireImportSteps();
       const row = findStoredImportRequestRaw(id);
       const ticket = findTicketRaw(row.ticketId);
       requireActive(ticket);
@@ -17869,7 +17881,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     // Mirrors ImportRequestService#undoStep (V216): advance's role gate, actor-only, the step it set, within 30 s,
     // one level, never RECEIVED. The undo is logged as IMPORT_STEP_ADVANCED with a เลิกทำ message.
     async undoStep(id, request) {
-      const user = hasRole('import', 'ceo');
+      const user = requireImportSteps();
       const expected = request?.expectedStep;
       if (!MOCK_IMPORT_REQUEST_STEPS.includes(expected)) fail('ต้องระบุขั้นตอนที่จะเลิกทำ', 400);
       const row = findStoredImportRequestRaw(id);
@@ -17900,7 +17912,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ importRequest: mockImportRequestDto(row) });
     },
     async setLeadTime(id, request) {
-      const user = hasRole('import', 'ceo');
+      const user = requireImportSteps();
       void user;
       const row = findStoredImportRequestRaw(id);
       const ticket = findTicketRaw(row.ticketId);
@@ -24070,14 +24082,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       // Submit does not REQUIRE a ผู้สั่งซื้อ: mirroring DealQuotationService#submit, a row with no
       // contact at all submits successfully.
-      // "ไม่รับมัดจำ": a zero-deposit document must name a payment term before an approver ever
-      // sees it -- create/update allow a DRAFT with none chosen yet. Mirrors
-      // DealQuotationService#submit exactly.
-      if (row.depositPercent === 0 && !row.fullPaymentTerm) {
-        fail('กรุณาเลือกเงื่อนไขการชำระเงินเต็มจำนวน', 400);
-      }
-      // The submit-time half of the credit-days rule, right after the fullPaymentTerm check above:
-      // "create/update permissive, submit strict". Mirrors DealQuotationService#submit's gate.
+      // The submit-time half of the credit-days rule: "create/update permissive, submit strict". Mirrors DealQuotationService#submit's gate.
       if (row.remainderMode === 'CREDIT' && row.creditDays == null) {
         fail('กรุณาระบุจำนวนวันเครดิต อย่างน้อย 1 วัน', 400);
       }

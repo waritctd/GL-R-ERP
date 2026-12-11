@@ -7,7 +7,7 @@ import { Modal } from '../../components/common/Modal.jsx';
 const itemName = (i) => [i.brand, i.model, i.size].filter(Boolean).join(' ') || `รายการ ${i.id}`;
 
 /**
- * The stuck-deal exit: an ISSUED IR line that points at no deal line is given its deal line (import / CEO, any IR step).
+ * The stuck-deal exit: an ISSUED IR line that points at no deal line is given its deal line (import / CEO / Sales Support, any IR step).
  * Quantities, lots, receipts and history do not change; the server refuses another deal's line or another product's size.
  */
 export function LinkIrLineSheet({ ticketId, line, onClose, onLinked, showToast }) {

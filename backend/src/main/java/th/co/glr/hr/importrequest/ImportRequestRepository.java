@@ -464,7 +464,8 @@ public class ImportRequestRepository {
                 rs.getLong("import_request_id"), rs.getLong("factory_id"), rs.getString("import_step")));
     }
 
-    /** Next IR<yy><nnn> for the Buddhist year, from the shared sales.document_sequence V29 deliberately kept
+    /** Next IR<yy><nnn>, yy being the WESTERN year (2569 prints IR26001) while the counter stays keyed by the Buddhist
+     * year, from the shared sales.document_sequence V29 deliberately kept
      * generic. Must be called INSIDE the issuing transaction so a refused issue rolls the number back rather than
      * burning it — the same property that method documents. */
     public String nextDocNumber(int yearTh) {
@@ -472,12 +473,16 @@ public class ImportRequestRepository {
             INSERT INTO sales.document_sequence (doc_type, year_th, last_seq)
             VALUES ('IMPORT_REQUEST', :y, 0) ON CONFLICT DO NOTHING
             """, Map.of("y", yearTh));
-        Integer seq = jdbc.queryForObject("""
-            UPDATE sales.document_sequence SET last_seq = last_seq + 1
-             WHERE doc_type = 'IMPORT_REQUEST' AND year_th = :y
-            RETURNING last_seq
-            """, Map.of("y", yearTh), Integer.class);
-        return String.format("IR%02d%03d", yearTh % 100, seq);
+        String number;
+        do {   // skip numbers already typed by hand, or every later issue would hit the same unique violation
+            Integer seq = jdbc.queryForObject("""
+                UPDATE sales.document_sequence SET last_seq = last_seq + 1
+                 WHERE doc_type = 'IMPORT_REQUEST' AND year_th = :y
+                RETURNING last_seq
+                """, Map.of("y", yearTh), Integer.class);
+            number = String.format("IR%02d%03d", (yearTh - 543) % 100, seq);
+        } while (docNumberExists(number));
+        return number;
     }
 
     /** True when ANY line of the form is already covered from stock (qty_from_stock >= qty, qty > 0): never ordered. */

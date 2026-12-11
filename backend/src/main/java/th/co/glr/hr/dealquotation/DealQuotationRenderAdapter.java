@@ -609,7 +609,8 @@ public final class DealQuotationRenderAdapter {
         int leadTimeLineIndex = lines.size();
         lines.add(nonTileLeadTimeLine(quotation.items(), depositPct));
         lines.add(noReturnLine(4));
-        return dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex);
+        return dropUnpickedTermLine(quotation,
+            dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex));
     }
 
     private static List<String> remarkLines(DealQuotationDto quotation) {
@@ -625,7 +626,9 @@ public final class DealQuotationRenderAdapter {
         String line7 = WastageCalculator.VALIDITY_MODE_DATE.equals(quotation.validityMode())
             && quotation.validityUntil() != null
             && hasSpecialPricing(quotation)
-            ? LINE7_DATE_PREFIX + shortThaiDate(quotation.validityUntil())
+            // ไม่รับมัดจำ has no deposit to pay by that date (feedback #123).
+            ? (depositPct == 0 ? LINE7_DATE_PREFIX.replace("และชำระมัดจำ", "") : LINE7_DATE_PREFIX)
+                + shortThaiDate(quotation.validityUntil())
             : "7.กำหนดยืนยันราคา " + validityDays + " วัน นับจากวันที่ในใบเสนอราคา";
 
         List<String> lines = new ArrayList<>();
@@ -642,7 +645,8 @@ public final class DealQuotationRenderAdapter {
         // When NOTHING on the document carries a lead time (leadTimeLine above would
         // have printed LINE3_FALLBACK), the line is dropped ENTIRELY (not left blank) and every
         // remark after it renumbers down by one. See #dropLeadTimeLineAndRenumber.
-        return dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex);
+        return dropUnpickedTermLine(quotation,
+            dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex));
     }
 
     /** {@code "3.ระยะเวลานำเข้า : รายการที่ 1-2 ประมาณ 75-90 วัน  รายการที่ 3 ประมาณ 30-45 วัน"} —
@@ -734,6 +738,17 @@ public final class DealQuotationRenderAdapter {
     // for any other reason.
     private static final java.util.regex.Pattern LEADING_REMARK_NUMBER =
         java.util.regex.Pattern.compile("^(\\d+)\\.");
+
+    /**
+     * ไม่รับมัดจำ with no term picked prints NO payment remark (feedback #123): line 2 is dropped and the rest renumber.
+     * An older document with a remainderMode keeps its line (every save since forces it to null at 0%); production
+     * held no approved 0% document with both columns null when this was written.
+     */
+    private static List<String> dropUnpickedTermLine(DealQuotationDto quotation, List<String> lines) {
+        boolean unpicked = Integer.valueOf(0).equals(quotation.depositPercent())
+            && blank(quotation.fullPaymentTerm()) && blank(quotation.remainderMode());
+        return dropLeadTimeLineAndRenumber(lines, !unpicked, 1);
+    }
 
     /** Drops the lead-time line at leadTimeLineIndex from lines when hasLeadTime is false — ENTIRELY, not blanked —
      * and renumbers every subsequent line's leading "N." digit down by one, so e.g. old 4→3, 5→4, 6→5, 7→6, 8→7
@@ -881,6 +896,8 @@ public final class DealQuotationRenderAdapter {
         boolean hasBankBlock = bankBlockLines != null && bankBlockLines.size() == 3
             && bankBlockLines.stream().noneMatch(DealQuotationRenderAdapter::blank);
 
+        String specialPriceFor = depositPct == 0 ? "Special price for orders placed by "
+            : "Special price for orders with deposit paid by ";
         List<String> lines = new ArrayList<>();
         lines.add("1.The quantities above are as received on " + shortEnglishDate(offerDate)
             + ". Please re-confirm the actual quantities with your installer before ordering.");
@@ -898,7 +915,7 @@ public final class DealQuotationRenderAdapter {
             // border. Both are now well inside the 130 that the pre-existing line 1 proves fits in both PDF engines, and
             // DealQuotationEnglishFormTest guards the length of every line in both layouts.
             lines.add(validityIsDate
-                ? "4.Special price for orders with deposit paid by " + validityUntilEn
+                ? "4." + specialPriceFor + validityUntilEn
                     + "; sizes may vary slightly within ISO and TIS tolerances."
                 : "4.Price validity : " + validityDays + " " + validityDayWord + " from the date of this quotation; "
                     + "sizes may vary slightly within ISO and TIS tolerances.");
@@ -909,7 +926,7 @@ public final class DealQuotationRenderAdapter {
             lines.add(englishLeadTimeLine(quotation.items()));
             lines.add(BANK_BLOCK_PLACEHOLDER_LINE);
             lines.add(validityIsDate
-                ? "5.Special price for orders with deposit paid by " + validityUntilEn + "."
+                ? "5." + specialPriceFor + validityUntilEn + "."
                 : "5.Price validity : " + validityDays + " " + validityDayWord + " from the date of this quotation.");
             lines.add("6.Actual tile sizes may vary slightly from the sizes stated above, within ISO "
                 + "and TIS tolerances.");
@@ -922,7 +939,8 @@ public final class DealQuotationRenderAdapter {
         // bank-block layout (after the 2 numbered + 3 unnumbered bank lines) and 2 in the no-bank
         // layout; either way the method only ever renumbers a NUMBERED line, so the bank block's
         // own unnumbered lines are untouched.
-        return dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex);
+        return dropUnpickedTermLine(quotation,
+            dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex));
     }
 
     /** The standalone "no exchange or return" sentence — the English twin of #LINE6, reused (not retyped) by both
@@ -994,7 +1012,8 @@ public final class DealQuotationRenderAdapter {
         int leadTimeLineIndex = lines.size();
         lines.add(englishNonTileLeadTimeLine(quotation.items(), depositPct));
         lines.add(enNoReturnLine(4));
-        return dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex);
+        return dropUnpickedTermLine(quotation,
+            dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex));
     }
 
     /**
