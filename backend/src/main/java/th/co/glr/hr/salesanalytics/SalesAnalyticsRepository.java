@@ -45,13 +45,15 @@ public class SalesAnalyticsRepository {
     }
 
     /**
-     * The headline week is the latest ENDED Bangkok week (week_start + 7 <= today) carrying the pipeline snapshot: the week-based rep metrics exist for later
-     * weeks too, but a week without the snapshot would show a page of blanks. A rep's label is the name the sales board
+     * The headline week is the latest Bangkok week that has started (week_start <= today) and carries the pipeline snapshot:
+     * the job refreshes the current week every morning (spec 0019), so its figures are as of today, compared with the week
+     * before. A week whose activity rows exist but whose snapshot has not been written would show a page of blanks, so it is
+     * skipped. A rep's label is the name the sales board
      * shows (Thai first + last name), else the raw dimension, so an unknown id is visible rather than hidden.
      */
     public MetricsDto metrics(LocalDate today) {
         LocalDate week = jdbc.queryForObject(
-            "SELECT max(week_start) FROM analytics.metric_weekly WHERE metric_key = 'pipeline_value_dedup' AND week_start + 7 <= :today",
+            "SELECT max(week_start) FROM analytics.metric_weekly WHERE metric_key = 'pipeline_value_dedup' AND week_start <= :today",
             new MapSqlParameterSource().addValue("today", today), LocalDate.class);
         if (week == null) return new MetricsDto(null, null, List.of(), List.of());
         var p = new MapSqlParameterSource().addValue("w", week).addValue("prev", week.minusDays(7));

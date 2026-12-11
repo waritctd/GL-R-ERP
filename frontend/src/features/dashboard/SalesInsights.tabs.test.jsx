@@ -300,4 +300,16 @@ describe('SalesInsights in four tabs (spec 0018)', () => {
       }
     });
   });
+
+  describe('spec 0019: portal figures refresh every morning', () => {
+    it('says the figures are computed every morning, not on Mondays', async () => {
+      withMetrics({ weekStart: null, computedAt: null, metrics: [], checks: [] });
+      renderAt('/?view=insight&tab=pipe');
+      const empty = await screen.findByTestId('portal-metrics-empty');
+      expect(empty.textContent).toContain('ระบบคำนวณทุกเช้า');
+      expect(empty.textContent).not.toContain('วันจันทร์');
+      fireEvent.click(screen.getByText('หมายเหตุข้อมูล'));
+      expect(document.body.textContent).not.toContain('วันจันทร์');
+    });
+  });
 });

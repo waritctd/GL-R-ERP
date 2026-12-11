@@ -76,7 +76,7 @@ export function PortalPipeline() {
   if (!P.has) {
     return query.data ? (
       <p data-testid="portal-metrics-empty" className="m-0 rounded-md border border-border bg-surface p-5 text-sm text-text-muted">
-        ยังไม่มีตัวเลขรายสัปดาห์ — ระบบคำนวณทุกเช้าวันจันทร์
+        ยังไม่มีตัวเลขจากพอร์ทัล — ระบบคำนวณทุกเช้า
       </p>
     ) : null;
   }
