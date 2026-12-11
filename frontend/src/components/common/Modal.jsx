@@ -5,12 +5,15 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { Button } from './Button.jsx';
 import { cn } from '../../utils/cn.js';
 
-// Sizes carry their own width/height so exactly one w-[...]/max-h-[...] pair is ever present on the panel. One
-// size's classes on the element at a time sidesteps that.
+// Sizes carry their own width/height so exactly one w-[...]/max-h-[...] pair is ever present on the panel per
+// breakpoint (`wide` adds a `desktop:` pair, which tailwind-merge keeps apart). One size's classes on the element at a
+// time sidesteps that.
 const SIZE_CLASSNAMES = {
   sm: 'w-[min(420px,100%)] max-h-[min(640px,calc(100dvh-40px))]',
   md: 'w-[min(720px,100%)] max-h-[min(760px,calc(100dvh-40px))]',
   lg: 'w-[min(1040px,100%)] max-h-[calc(100dvh-40px)]',
+  // md below desktop, 960px from the desktop band up (the delivery request, #119 IR7).
+  wide: 'w-[min(720px,100%)] max-h-[min(760px,calc(100dvh-40px))] desktop:w-[min(960px,100%)] desktop:max-h-[calc(100dvh-40px)]',
 };
 
 // On a phone (the `mobile` band) every dialog is a bottom sheet, as drawn on M07, M40-M45, M86, M89, M96:

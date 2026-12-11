@@ -48,6 +48,16 @@ export function whereText(round) {
   return parts.length ? parts.join(' · ') : 'ยังไม่ระบุที่ส่ง · ดูหมายเหตุ';
 }
 
+/** A round's two name lines under the แสดงชื่อ choice: the lead, and the name that did not lead (the project, that there
+ * is none, or the invoice name). Used by the desktop trip table (IR8). */
+export function roundNames(round, mode) {
+  const byProject = mode === 'project' && round.projectName;
+  const lead = byProject ? round.projectName : round.customerName || round.projectName || round.displayCode;
+  const project = round.projectName ? `โครงการ ${round.projectName}` : 'ไม่มีชื่อโครงการ';
+  const second = byProject ? round.customerName : round.customerName ? project : !round.projectName ? 'ไม่มีชื่อโครงการ' : null;
+  return { lead, second };
+}
+
 /** `handover`: say a delivered round goes to the customer (the check list); a pickup says so on the pin line below. */
 /** `compact`: the dense list row, a name with an optional `chip`, then one muted line ending in the ship date (planned, else requested). */
 export function RoundText({ round, extra = null, handover = false, compact = false, chip = null }) {

@@ -10,7 +10,7 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
-import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { TripFormSheet } from './TripFormSheet.jsx';
 import { PickupSheet } from './PickupSheet.jsx';
@@ -70,6 +70,7 @@ export function WarehouseHome({ readOnly = false, userId = null, registerNewTrip
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const phone = useIsMobile();
+  const desktop = useIsDesktop();
   const [params, setParams] = useSearchParams();
   const [form, setForm] = useState(null); // { trip, ids } to edit, { trip: null, ids } to create
   // The open trip lives in the address (?trip=), so the phone's back gesture closes it.
@@ -103,6 +104,8 @@ export function WarehouseHome({ readOnly = false, userId = null, registerNewTrip
   const openForm = (trip, ids = []) => { save.reset(); setForm({ trip, ids }); };
   const openOrder = (round) => navigate(`/tickets/${round.ticketId}?tab=ship`);
   const week = weekOf(today);
+  // IR8: on desktop one trip is a page in place of the lists; a tablet or phone keeps the sheet.
+  const deskPage = desktop && openTrip && !form;
 
   // One list, soonest ship day first (planned, else requested; undated last). Each row has the one action its round waits on.
   const todo = [
@@ -150,7 +153,8 @@ export function WarehouseHome({ readOnly = false, userId = null, registerNewTrip
   };
 
   return (
-    <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_340px]" data-testid="warehouse-home">
+    <div className={deskPage ? '' : 'grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_340px]'} data-testid="warehouse-home">
+      {deskPage ? null : <>
       <Card title="ต้องทำก่อน" hint={`${todo.length} รายการ · เรียงตามคิวส่ง`} testId="todo">
         {todo.length ? <ul className={LIST}>{todo.map(todoRow)}</ul> : <p className={EMPTY}>ไม่มีงานที่ต้องทำ</p>}
         {toInvoice.length ? (
@@ -183,6 +187,7 @@ export function WarehouseHome({ readOnly = false, userId = null, registerNewTrip
           </Card>
         ) : null}
       </div>
+      </>}
 
       {pickupRound ? (
         <PickupSheet round={pickupRound} onClose={() => setPickupRound(null)} onDone={() => { setPickupRound(null); refresh(); }} />
