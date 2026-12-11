@@ -32,7 +32,7 @@ public class SalesAnalyticsController {
         return service.latest();
     }
 
-    /** The latest ended week's figures computed inside the portal (analytics.metric_weekly); ceo + sales_manager. */
+    /** The current week's figures computed inside the portal each morning (analytics.metric_weekly); ceo + sales_manager. */
     @GetMapping("/metrics")
     MetricsDto metrics(HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
