@@ -8,9 +8,11 @@ const EXTENSION_BY_MIME = {
   'application/vnd.ms-excel': 'xls',
   'text/html': 'html',
   'text/plain': 'txt',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
 };
 
-function extensionForBlob(blob, requestedFormat) {
+export function extensionForBlob(blob, requestedFormat) {
   const type = (blob?.type || '').split(';')[0].trim().toLowerCase();
   return EXTENSION_BY_MIME[type] ?? requestedFormat;
 }
@@ -33,6 +35,10 @@ export function downloadBlob(blob, filenameBase, requestedFormat) {
 export async function fetchDocumentBlob(path) {
   const refused = () => new Error('ดาวน์โหลดไม่สำเร็จ');
   if (typeof path !== 'string' || !path) throw refused();
+  const demo = import.meta.env.VITE_USE_MOCKS === 'true';
+  const placeholder = () => new Blob(['Demo Mode — ไฟล์จริงสร้างจาก server\n', path], { type: 'text/plain;charset=utf-8' });
+  // The mock API's file urls are '#mock-file-…' anchors: there is nothing to request.
+  if (demo && path.startsWith('#mock-')) return placeholder();
   // Resolve exactly as the browser will, then compare origins: a hand-rolled regex misses browser URL
   // normalisation ('/\\evil.com/x', '\\\\evil.com/x' and '/\t/evil.com/x' all resolve cross-origin).
   let url;
@@ -42,7 +48,6 @@ export async function fetchDocumentBlob(path) {
     throw refused();
   }
   if (url.origin !== window.location.origin || !/^\/api\//.test(url.pathname)) throw refused();
-  const demo = import.meta.env.VITE_USE_MOCKS === 'true';
   let failure = refused();
   try {
     const res = await fetch(`${API_BASE_URL}${url.pathname}${url.search}`, { credentials: 'include' });
@@ -56,6 +61,6 @@ export async function fetchDocumentBlob(path) {
   } catch {
     // network failure: keep the generic refusal message
   }
-  if (demo) return new Blob(['Demo Mode — ไฟล์จริงสร้างจาก server\n', path], { type: 'text/plain;charset=utf-8' });
+  if (demo) return placeholder();
   throw failure;
 }

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/index.js';
@@ -14,8 +14,29 @@ describe('ExpressDocuments', () => {
       depositNotices: [{ id: 5, status: 'ISSUED', docNumber: 'DEMO-DN', downloadPath: '/api/x' }, { id: 6, status: 'DRAFT', docNumber: 'DEMO-DRAFT' }],
       remainingInvoices: [], taxInvoices: [{ id: 7, fileName: 'tax.pdf', downloadPath: '/api/y' }], purchaseOrders: [],
     };
-    render(<QueryClientProvider client={new QueryClient()}><ExpressDocuments deal={{ id: 1, documents }} /></QueryClientProvider>);
+    const onError = vi.fn();
+    render(<QueryClientProvider client={new QueryClient()}><ExpressDocuments deal={{ id: 1, documents }} onError={onError} /></QueryClientProvider>);
     for (const name of ['slip-ok.png', 'DEMO-DN', 'tax.pdf', 'proof.jpg']) expect(await screen.findByText(name)).toBeTruthy();
     for (const name of ['slip-bad.png', 'DEMO-DRAFT', 'memo.pdf']) expect(screen.queryByText(name)).toBeNull();
+
+    // ดาวน์โหลดทั้งหมด: one zip holding every listed file, each fetched from its own endpoint.
+    const fetched = vi.fn(async () => ({ ok: true, blob: async () => new Blob(['x'], { type: 'application/pdf' }) }));
+    vi.stubGlobal('fetch', fetched);
+    let zip;
+    URL.createObjectURL = vi.fn((blob) => { zip = blob; return 'blob:zip'; });
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(screen.getByRole('button', { name: 'ดาวน์โหลดทั้งหมด (4)' }));
+    await waitFor(() => expect(zip?.type).toBe('application/zip'));
+    expect(fetched).toHaveBeenCalledTimes(4);
+    const text = new TextDecoder().decode(await zip.arrayBuffer());
+    for (const name of ['slip-ok.pdf', 'DEMO-DN.pdf', 'tax.pdf', 'proof.pdf']) expect(text).toContain(name);
+
+    // One refused file fails the whole set, so no incomplete zip is saved.
+    URL.createObjectURL.mockClear();
+    fetched.mockResolvedValue({ ok: false, json: async () => ({ message: 'ไม่มีสิทธิ์' }) });
+    fireEvent.click(screen.getByRole('button', { name: 'ดาวน์โหลดทั้งหมด (4)' }));
+    await waitFor(() => expect(onError).toHaveBeenLastCalledWith('ไม่มีสิทธิ์'));
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 });

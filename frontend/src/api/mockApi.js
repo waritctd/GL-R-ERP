@@ -18997,7 +18997,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
             : r.invoice.paymentState === 'AFTER_DELIVERY' ? 'PAY_AFTER_DELIVERY' : r.invoice.paymentState === 'BILLING' ? 'BILLING' : null;
         return {
           kind: 'IV', number: r.invoice.number, ticketId: r.ticketId, ticketCode: ticket?.code ?? '', customerName: ticket?.customerName ?? null,
-          roundNo: r.roundNo ?? null, date: r.invoice.date ?? null, amount: r.invoice.total ?? null, moneyState: state,
+          roundNo: r.roundNo ?? null, date: r.invoice.date ?? null, amount: r.invoice.total ?? null, moneyState: state, fileId: r.invoice.attachmentId ?? null,
         };
       });
       // AI rows (S9): an ISSUED notice or remaining invoice holding an AI number; aiAwaitingMoney is the same flag the lists use.
@@ -19006,7 +19006,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           const ticket = db.tickets.find((t) => t.id === d.ticketId);
           rows.push({
             kind: 'AI', number: d.aiNumber, ticketId: d.ticketId, ticketCode: ticket?.code ?? '', customerName: d.customerName ?? ticket?.customerName ?? null,
-            roundNo: null, date: d.aiDate ?? null, amount: amount ?? null, moneyState: d.aiAwaitingMoney ? 'AI_WAITING' : 'PAID',
+            roundNo: null, date: d.aiDate ?? null, amount: amount ?? null, moneyState: d.aiAwaitingMoney ? 'AI_WAITING' : 'PAID', fileId: d.aiAttachmentId ?? null,
           });
         });
       return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'date', 'number') });

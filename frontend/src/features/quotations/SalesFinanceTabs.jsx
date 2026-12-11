@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/index.js';
@@ -10,6 +10,7 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
+import { downloadBlob, fetchDocumentBlob } from '../../utils/download.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
 import { canViewTaxInvoices } from '../../app/permissions.js';
 import { ExpressDocuments } from '../finance/ExpressDocuments.jsx';
@@ -129,14 +130,35 @@ function SlipsList({ rows, loading, error, canResend }) {
   );
 }
 
-function InvoicesList({ rows, loading, error }) {
+function InvoicesList({ rows, loading, error, showToast }) {
+  // A row click saves the file the issuer attached (IV) or the AI document; the attachment endpoint decides access.
+  const inFlight = useRef(new Set()); // a second tap while the file is still coming must not save it twice
+  const [busy, setBusy] = useState(null);
+  const download = async (r) => {
+    if (r.fileId == null) {
+      showToast?.('error', `${r.number} ยังไม่มีไฟล์แนบ`);
+      return;
+    }
+    if (inFlight.current.has(r.fileId)) return;
+    inFlight.current.add(r.fileId);
+    setBusy(r.fileId);
+    try {
+      downloadBlob(await fetchDocumentBlob(api.attachments.fileUrl(r.fileId)), r.number, 'pdf');
+    } catch (err) {
+      showToast?.('error', err.message || 'ดาวน์โหลดไม่สำเร็จ');
+    } finally {
+      inFlight.current.delete(r.fileId);
+      setBusy(null);
+    }
+  };
+  const fileIcon = (r) => (r.fileId == null ? null : <Icon name="download" size={16} className={cn('self-center text-primary', busy === r.fileId && 'animate-pulse')} />);
   const state = (r) => {
     const m = MONEY_STATE[r.moneyState];
     return m ? <StatusBadge tone={m.tone}>{m.label}</StatusBadge> : <span className="text-sm text-text-muted">-</span>;
   };
   // kind is IV (a delivery round) or AI (an issued notice's Express document, S9).
   const number = (r) => (
-    <span className="inline-flex items-baseline gap-1.5"><span className="text-2xs text-text-muted">{r.kind}</span><span className="font-mono text-sm">{r.number}</span></span>
+    <span className="inline-flex items-baseline gap-1.5"><span className="text-2xs text-text-muted">{r.kind}</span><span className="font-mono text-sm">{r.number}</span>{fileIcon(r)}</span>
   );
   const sub = (r) => (r.roundNo != null ? `${r.ticketCode} · รอบ ${r.roundNo}` : r.ticketCode);
   const columns = [
@@ -149,11 +171,14 @@ function InvoicesList({ rows, loading, error }) {
   return (
     <DataTable columns={columns} rows={rows} getRowKey={(r) => `${r.kind}-${r.number}`} gridClassName={GRID_INVOICES} loading={loading} error={error}
       hideSinglePage
+      onRowSelect={download}
       mobileCard={(r) => (
-        <div className="grid gap-1.5" data-testid="fin-invoice-card">
-          <div className="flex items-start justify-between gap-2"><b className="text-sm [overflow-wrap:anywhere]">{r.customerName ?? '-'}</b>{state(r)}</div>
+        <button type="button" onClick={() => download(r)} data-testid="fin-invoice-card"
+          className="grid min-h-11 w-full cursor-pointer gap-1.5 border-0 bg-transparent p-0 text-left text-text">
+          <span className="flex items-start justify-between gap-2"><b className="text-sm [overflow-wrap:anywhere]">{r.customerName ?? '-'}</b>{state(r)}</span>
           <span className="text-xs text-text-muted">{`${r.kind} ${r.number} · ${sub(r)} · ${formatThaiDate(r.date)}${r.amount == null ? '' : ` · ${formatMoney(r.amount)}`}`}</span>
-        </div>
+          {r.fileId == null ? null : <span className="inline-flex items-center gap-1 text-sm font-bold text-primary">{fileIcon(r)}{busy === r.fileId ? 'กำลังดาวน์โหลด…' : 'ดาวน์โหลด'}</span>}
+        </button>
       )}
       emptyState={{ icon: 'fileText', title: 'ยังไม่มีใบกำกับภาษี' }} />
   );
@@ -280,7 +305,7 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
           {canViewTaxInvoices(user) ? (
             <Link to="/tax-invoices" className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'justify-self-start')}>ไปหน้าใบกำกับภาษี</Link>
           ) : null}
-          <InvoicesList rows={(searching ? inv : invAll).data ?? []} loading={(searching ? inv : invAll).isLoading} error={(searching ? inv : invAll).isError} />
+          <InvoicesList showToast={showToast} rows={(searching ? inv : invAll).data ?? []} loading={(searching ? inv : invAll).isLoading} error={(searching ? inv : invAll).isError} />
         </>
       ) : null}
       {fin === 'received' ? (
