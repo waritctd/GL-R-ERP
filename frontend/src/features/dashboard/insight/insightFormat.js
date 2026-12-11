@@ -46,18 +46,14 @@ export function isUsable(K) {
     && K.monthly_total.every(isNum) && repRows(K.reps);
 }
 
-/** Section keys in display order per role: the CEO reads sales first, a sales manager reads the pipeline first. */
-export const SECTION_ORDER = {
-  ceo: ['sales', 'comm', 'cust', 'pipe', 'des'],
-  sales_manager: ['pipe', 'des', 'sales', 'cust', 'comm'],
-};
-export const SECTION_LABEL = {
-  sales: 'ยอดขาย',
-  comm: 'ค่าคอมมิชชัน',
-  cust: 'ลูกค้า',
-  pipe: 'งานในมือและประมาณการ',
-  des: 'ผู้ออกแบบและการใช้เวลา',
-};
+/** The page's four tabs (spec 0018), the same for every role; `overview` is the one with no `?tab`. */
+export const TABS = [
+  { id: 'overview', label: 'ภาพรวม' },
+  { id: 'team', label: 'ทีมขาย' },
+  { id: 'pipe', label: 'งานในมือ' },
+  { id: 'cust', label: 'ลูกค้าและค่าคอมมิชชัน' },
+];
+export const tabLabel = (id) => TABS.find((t) => t.id === id)?.label ?? '';
 
 const obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
@@ -82,18 +78,19 @@ const offTarget = (map) => obj(map) && Object.values(map).some((v) => isNum(v) &
 /** Tone class of the finding dot, from the project's colour tokens. */
 const DOT = { bad: 'bg-danger', warn: 'bg-warning', info: 'bg-text-muted' };
 
-/** [dot class, headline, detail] rows — each built only from the figures the snapshot actually carries. */
+/** [dot class, headline, detail, tab] rows — each built only from the figures the snapshot actually carries; `tab` is
+ * where the figures behind it are shown. */
 export function buildFindings(K) {
   const out = [];
   const q = quarterOf(K);
   if (q) {
-    out.push([q.chg < 0 ? DOT.bad : DOT.info, `${q.label} รับเงิน ${ml(q.cur)} ${moreLess(q.chg, 'สูงกว่า', 'ต่ำกว่า')}${q.prev_label} ${Math.abs(q.chg)}%`, `${q.prev_label} รับ ${ml(q.prev)}`]);
+    out.push([q.chg < 0 ? DOT.bad : DOT.info, `${q.label} รับเงิน ${ml(q.cur)} ${moreLess(q.chg, 'สูงกว่า', 'ต่ำกว่า')}${q.prev_label} ${Math.abs(q.chg)}%`, `${q.prev_label} รับ ${ml(q.prev)}`, 'team']);
   }
   if (K.reps.length >= 2) {
     const [a, b] = K.reps.slice().sort((x, y) => y.rev - x.rev);
     if (isNum(a.share) && isNum(b.share)) {
       out.push([DOT.warn, `${a.rep} และ ${b.rep} ทำ ${(a.share + b.share).toFixed(1)}% ของรายรับ 12 เดือน`,
-        `${a.rep} ${ml(a.rev)} · ${b.rep} ${ml(b.rev)}${K.t12_total ? ` จากทั้งหมด ${ml(K.t12_total)}` : ''}`]);
+        `${a.rep} ${ml(a.rev)} · ${b.rep} ${ml(b.rev)}${K.t12_total ? ` จากทั้งหมด ${ml(K.t12_total)}` : ''}`, 'team']);
     }
   }
   const p = K.pipe;
@@ -101,21 +98,21 @@ export function buildFindings(K) {
     const prob = obj(p.fill) && isNum(p.fill.prob) ? p.fill.prob : null;
     const heavy = p.top10 >= 50;
     out.push([heavy ? DOT.bad : DOT.info, `งานคาดหวัง ${ml(p.value)}${heavy ? ' แต่' : ' โดย'} ${p.top10}% อยู่ใน 10 งาน`,
-      `งานใหญ่สุดงานเดียว ${num(p.largest, '%')}${prob != null ? ` · กรอก "จะขายได้ %"${prob < LOW_FILL ? ' แค่' : ''} ${prob}% ของงาน` : ''}`]);
+      `งานใหญ่สุดงานเดียว ${num(p.largest, '%')}${prob != null ? ` · กรอก "จะขายได้ %"${prob < LOW_FILL ? ' แค่' : ''} ${prob}% ของงาน` : ''}`, 'pipe']);
   }
   if (obj(K.fc) && isNum(K.fc.mae)) {
     const byRep = repPct(K.fc.by_rep);
-    out.push([DOT.warn, `ประมาณการต้นเดือนคลาดเคลื่อนกลาง ๆ ${K.fc.mae}%`, byRep ? `รับจริงต่อที่ประมาณ: ${byRep}` : '']);
+    out.push([DOT.warn, `ประมาณการต้นเดือนคลาดเคลื่อนกลาง ๆ ${K.fc.mae}%`, byRep ? `รับจริงต่อที่ประมาณ: ${byRep}` : '', 'team']);
   }
   if (obj(K.comm) && ratio(K.comm.paid, K.comm.formula) != null) {
     const over = Math.round((ratio(K.comm.paid, K.comm.formula) - 1) * 100);
     out.push([K.comm.paid > K.comm.formula ? DOT.warn : DOT.info, `ค่าคอมจ่ายจริง ${ml(K.comm.paid)} ${moreLess(over, 'สูงกว่า', 'ต่ำกว่า')}สูตรขั้นบันได ${Math.abs(over)}%`,
-      `${num(K.comm.corr)} จาก ${num(K.comm.n)} รายการต้องแจ้งแก้ไข`]);
+      `${num(K.comm.corr)} จาก ${num(K.comm.n)} รายการต้องแจ้งแก้ไข`, 'cust']);
   }
   const b = obj(K.cust) && Array.isArray(K.cust.buckets) ? K.cust.buckets : [];
   if (b.length >= 2 && [b[0], b[1]].every((x) => obj(x) && x.b && isNum(x.cnt) && isNum(x.val)) && isNum(K.cust.n80) && isNum(K.cust.n)) {
     out.push([DOT.info, `ลูกค้า ${K.cust.n80} จาก ${K.cust.n} รายให้รายรับ 80%`,
-      `ใบเสร็จ ${b[0].b} และ ${b[1].b} มี ${(b[0].cnt + b[1].cnt).toFixed(1)}% ของจำนวน แต่ให้ยอด ${(b[0].val + b[1].val).toFixed(1)}%`]);
+      `ใบเสร็จ ${b[0].b} และ ${b[1].b} มี ${(b[0].cnt + b[1].cnt).toFixed(1)}% ของจำนวน แต่ให้ยอด ${(b[0].val + b[1].val).toFixed(1)}%`, 'cust']);
   }
   return out;
 }
@@ -134,3 +131,75 @@ export function buildRecommendations(K) {
   }
   return out;
 }
+
+// ---- Spec 0018: the portal's weekly figures read alongside the snapshot. ----
+
+/** Look-ups over a /metrics response; every reader gets undefined for a missing figure, never 0. */
+export function portalIndex(d) {
+  const metrics = Array.isArray(d?.metrics) ? d.metrics : [];
+  const by = new Map(metrics.map((x) => [`${x.key}|${x.dimension}`, x]));
+  const get = (key, dim = '') => by.get(`${key}|${dim}`);
+  // A portal rep joins a snapshot rep only on an exact (trimmed) name: spec 0018, no fuzzy matching.
+  const repDim = new Map();
+  metrics.filter((x) => typeof x.dimension === 'string' && x.dimension.startsWith('rep=') && typeof x.label === 'string')
+    .forEach((x) => { if (!repDim.has(x.label.trim())) repDim.set(x.label.trim(), x.dimension); });
+  const forRep = (key, name) => {
+    const dim = repDim.get(typeof name === 'string' ? name.trim() : '');
+    return dim ? get(key, dim)?.value : undefined;
+  };
+  return { has: Boolean(d?.weekStart), metrics, get, val: (key, dim) => get(key, dim)?.value, forRep };
+}
+
+/** The quiet share of the deduplicated pipeline as baht: share × value, only when both are numbers. */
+export function staleValue(P) {
+  const share = P.val('pipeline_stale_share');
+  const value = P.val('pipeline_value_dedup');
+  return isNum(share) && isNum(value) ? share * value : null;
+}
+
+const TONE_OF = { [DOT.bad]: 'bad', [DOT.warn]: 'warn', [DOT.info]: 'info' };
+const RANK = { bad: 0, warn: 1, info: 2 };
+
+/** ควรดูสัปดาห์นี้: the findings plus the portal's quiet share, red before amber before grey (stable within a tone). */
+export function buildWatchList(K, P) {
+  const items = [];
+  const share = P?.val('pipeline_stale_share');
+  if (P?.has && isNum(share)) {
+    const baht = staleValue(P);
+    items.push({ tone: share >= 0.3 ? 'bad' : 'warn', head: `งานในมือ ${pct(share)} ไม่มีความเคลื่อนไหวเกิน 14 วัน`,
+      detail: baht != null ? `มูลค่าราว ${ml(baht)} จากงานในมือ ${ml(P.val('pipeline_value_dedup'))}` : '', tab: 'pipe' });
+  }
+  buildFindings(K).forEach(([dot, head, detail, tab]) => items.push({ tone: TONE_OF[dot] ?? 'info', head, detail, tab }));
+  return items.map((x, i) => [x, i]).sort((a, b) => RANK[a[0].tone] - RANK[b[0].tone] || a[1] - b[1]).map(([x]) => x);
+}
+
+/** One row per snapshot rep, highest 12 month revenue first, with the figures of both sources for that name. */
+export function teamRows(K, P) {
+  const nowRows = Array.isArray(K.now?.rows) ? K.now.rows : [];
+  const pipeRows = Array.isArray(K.pipe?.by_rep) ? K.pipe.by_rep : [];
+  const fcByRep = obj(K.fc?.by_rep) ? K.fc.by_rep : {};
+  const coverage = obj(K.coverage) ? K.coverage : {};
+  return K.reps.slice().sort((a, b) => (Number(b.rev) || 0) - (Number(a.rev) || 0)).map((r) => ({
+    ...r,
+    now: nowRows.find((x) => x.rep === r.rep) ?? null,
+    pipe: pipeRows.find((x) => x.rep === r.rep) ?? null,
+    fc: fcByRep[r.rep],
+    coverage: obj(coverage[r.rep]) ? coverage[r.rep] : null,
+    quiet: P?.forRep('rep_quiet_deal_share', r.rep),
+    hygiene: P?.forRep('hygiene_score', r.rep),
+  }));
+}
+
+/** เรื่องที่ควรคุย, from the thresholds spec 0018 records; [] when nothing applies. */
+export function talkFlags(row) {
+  const out = [];
+  if (isNum(row.qchg) && row.qchg <= -10) out.push({ tone: 'warning', text: `ไตรมาสลดลง ${Math.abs(row.qchg)}%` });
+  if (isNum(row.fc) && (row.fc < 0.85 || row.fc > 1.15)) out.push({ tone: 'warning', text: `รับจริง ${pct(row.fc)} ของประมาณการ` });
+  if (isNum(row.quiet) && row.quiet > 0.5) out.push({ tone: 'danger', text: `งานเงียบ ${pct(row.quiet)}` });
+  if (isNum(row.hygiene) && row.hygiene < 0.5) out.push({ tone: 'danger', text: `ข้อมูลงานครบ ${pct(row.hygiene)}` });
+  if (isNum(row.coverage?.stale_wk) && row.coverage.stale_wk > 3) out.push({ tone: 'danger', text: `ขาดรายงาน ${row.coverage.stale_wk} สัปดาห์` });
+  return out;
+}
+
+/** "0.4" — millions with one decimal and no unit, for "รับแล้ว / ประมาณการ" pairs; "—" when missing. */
+export const millions = (n) => (numeric(n) ? (Number(n) / 1e6).toFixed(1) : '—');
