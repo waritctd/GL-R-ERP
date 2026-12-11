@@ -166,10 +166,11 @@ public class RemainingInvoiceService {
             throw new ApiException(HttpStatus.CONFLICT, resolved.blockingReason());
         }
 
-        // The quotation actually used: a caller-supplied id, or — when omitted — resolved.defaultQuotationId, which is
-        // computed as "the newest qualifying quotation" BEFORE resolveRemainingInvoice ever looks at the caller's own
-        // id, i.e. is exactly what an omitted id resolves to.
-        Long quotationId = (req != null && req.quotationId() != null) ? req.quotationId() : resolved.defaultQuotationId();
+        // The quotation actually used: a caller-supplied id, or the default (newest qualifying). With no qualifying
+        // legacy quotation there is none to store, whatever id the caller sent (the quotation page sends its direct
+        // quotation's): the invoice joins the same NULL chain the deal page's does.
+        Long quotationId = resolved.defaultQuotationId() == null || req == null || req.quotationId() == null
+            ? resolved.defaultQuotationId() : req.quotationId();
 
         List<RemainingInvoiceDocumentDto> existingForTicket = stored.findByTicket(ticketId);
         Long roundId = req == null ? null : req.deliveryRequestId();

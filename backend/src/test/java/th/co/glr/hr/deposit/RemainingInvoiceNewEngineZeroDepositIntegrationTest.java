@@ -79,6 +79,29 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         assertThat(remainingInvoices.issue(draft.id(), owner).status()).isEqualTo("ISSUED");
     }
 
+    // The quotation page names the quotation it is showing: a confirmed direct quotation is billed like no id at all.
+    @Test
+    void theQuotationPagesOwnDirectQuotationId_isAccepted_andStoredLikeTheDealPages() {
+        long ticket = deal("NOT_REQUIRED");
+        long q = quotation(ticket, "DEAL_DIRECT", "APPROVED", "1000.00");
+        line(q, 1, "กระเบื้อง A", "10", "100.00");
+        jdbc.update("""
+            INSERT INTO sales.ticket_event (ticket_id, actor_id, actor_name, kind, related_document_type, related_document_id)
+            VALUES (:t, :by, 'ทดสอบ', 'DEAL_PROMOTED_FROM_QUOTATION', 'QUOTATION', :q)""",
+            Map.of("t", ticket, "by", employeeId, "q", q));
+        var body = new RemainingInvoiceDraftRequest(q, null, null, null, null, null, null, null, null);
+
+        assertThat(depositNotices.getRemainingInvoiceOptions(ticket, q, owner).itemsTotal()).isEqualByComparingTo("1000.00");
+        var draft = remainingInvoices.createDraft(ticket, body, owner);
+
+        assertThat(draft.customerQuotationId()).as("one chain with the deal page's invoices").isNull();
+        assertThat(remainingInvoices.issue(draft.id(), owner).status()).isEqualTo("ISSUED");
+        // another quotation of the same deal, not the confirmed one
+        long other = quotation(ticket, "DEAL_DIRECT", "APPROVED", "5.00");
+        assertThatThrownBy(() -> depositNotices.getRemainingInvoiceOptions(ticket, other, owner))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
     // Ploy 11-20: the deposit a rep entered for a deal ordered before the portal is money received, so the remaining invoice
     // deducts it (pre-VAT, so the customer pays the quotation less what was received), never billing it a second time.
     @Test

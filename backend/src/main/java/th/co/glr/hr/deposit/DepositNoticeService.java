@@ -1059,7 +1059,12 @@ public class DepositNoticeService {
             : List.of();
         Long defaultQuotationId = qualifying.isEmpty() ? null : qualifying.get(0).quotation().id();
 
-        if (quotationId != null) {
+        // The quotation page names the direct quotation it shows (feedback #123). It is not a legacy CustomerQuotation:
+        // when it is the deal's answered one, it is what the no-id path below bills. Any other unknown id stays refused,
+        // as does this one on a deal with a qualifying legacy quotation, whose lines would be billed instead.
+        boolean namesAnswered = quotationId != null && qualifying.isEmpty() && docs.findAnsweredQuotation(ticketId)
+            .filter(a -> a.newEngine() && a.id() == quotationId).isPresent();
+        if (quotationId != null && !namesAnswered) {
             QualifyingQuotation chosen = qualifying.stream()
                 .filter(qq -> qq.quotation().id() == quotationId)
                 .findFirst()
