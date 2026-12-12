@@ -21,16 +21,16 @@ import { ShippingReport } from './ShippingReport.jsx';
 import { writeShippingView } from './shippingView.js';
 
 const READ_ONLY_NOTE = {
-  in: 'ขาเข้าดูได้อย่างเดียว ฝ่ายนำเข้าเป็นผู้จัดรอบและเลื่อนขั้นตอน',
-  out: 'ขาออกดูได้อย่างเดียว ฝ่ายคลังสินค้าเป็นผู้ตรวจเอกสารและจัดรอบส่ง',
-  salesOut: 'ขาออกดูได้อย่างเดียว ขอส่งของได้ที่แท็บ ส่งของ ของงานนั้น',
+  in: 'นำของเข้าดูได้อย่างเดียว ฝ่ายนำเข้าเป็นผู้จัดรอบนำเข้าและเลื่อนขั้นตอน',
+  out: 'ส่งของออกดูได้อย่างเดียว ฝ่ายคลังสินค้าเป็นผู้ตรวจเอกสารและจัดรอบรถ',
+  salesOut: 'ส่งของออกดูได้อย่างเดียว ขอส่งของได้ที่แท็บ ส่งของ ของงานนั้น',
 };
 
 /**
- * การขนส่ง, one page with two legs: ขาเข้า (factory to warehouse, import's rounds) and ขาออก (warehouse to customer, the
+ * การขนส่ง, one page with two legs: นำของเข้า (factory to warehouse, import's rounds) and ส่งของออก (warehouse to customer, the
  * warehouse manager's home). Who may act on which leg is the backend's (import writes the rounds, the warehouse planner writes
- * the trips); the other side reads. `sales` (/my-orders): the sales team's ขาเข้า is its own list (MyOrdersPage), ขาออก the
- * same read-only queue. A person who may not read ขาออก (canReadOutbound) gets their one leg as before, with no rail.
+ * the trips); the other side reads. `sales` (/my-orders): the sales team's นำของเข้า is its own list (MyOrdersPage), ส่งของออก the
+ * same read-only queue. A person who may not read ส่งของออก (canReadOutbound) gets their one leg as before, with no rail.
  */
 export function ShippingPage({ user, showToast, sales = false }) {
   const queryClient = useQueryClient();
@@ -61,8 +61,8 @@ export function ShippingPage({ user, showToast, sales = false }) {
   const hd = home.data;
   const outCount = hd ? hd.toCheck.length + hd.waiting.length + hd.pickups.length : undefined;
   const tabs = [
-    { id: 'in', label: 'ขาเข้า', badge: inCount ?? (incoming.isError || rounds.isError ? '—' : '…') },
-    { id: 'out', label: 'ขาออก', badge: outCount ?? (home.isError ? '—' : '…') },
+    { id: 'in', label: 'นำของเข้า', badge: inCount ?? (incoming.isError || rounds.isError ? '—' : '…') },
+    { id: 'out', label: 'ส่งของออก', badge: outCount ?? (home.isError ? '—' : '…') },
     { id: 'report', label: 'รายงานขนส่ง' },
   ];
 
@@ -77,10 +77,10 @@ export function ShippingPage({ user, showToast, sales = false }) {
     />
   );
   const setLeg = (id) => setParams((p) => { const next = new URLSearchParams(p); next.set('leg', id); return next; }, { replace: true });
-  // Both addresses open: one control inside ขาเข้า moves between them, keeping ?leg= and ?deal=.
+  // Both addresses open: one control inside นำของเข้า moves between them, keeping ?leg= and ?deal=.
   const pickView = (id) => { writeShippingView(user.id, id); navigate({ pathname: id === 'sales' ? '/my-orders' : '/fulfilment', search }, { replace: true }); };
   const viewControl = leg === 'in' && canAccessPath('/fulfilment', user) && canAccessPath('/my-orders', user)
-    ? <PhoneChips label="มุมมองขาเข้า" value={view} onChange={pickView} items={[{ id: 'rounds', label: 'ตามรอบนำเข้า' }, { id: 'sales', label: 'ตามงานขาย' }]} /> : null;
+    ? <PhoneChips label="มุมมองนำของเข้า" value={view} onChange={pickView} items={[{ id: 'rounds', label: 'ตามรอบนำเข้า' }, { id: 'sales', label: 'ตามงานขาย' }]} /> : null;
 
   return (
     <PageStack>
@@ -88,7 +88,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
         <>
           <PhoneHeader title="การขนส่ง" back={planner && !sales ? undefined : { to: '/menu', label: 'เมนู' }} action={(
             <div className="flex items-center">
-              {canPlan ? <Button type="button" variant="icon" className="border-0 bg-transparent" aria-label="สร้างรอบส่งใหม่" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={22} /></Button> : null}
+              {canPlan ? <Button type="button" variant="icon" className="border-0 bg-transparent" aria-label="สร้างรอบรถใหม่" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={22} /></Button> : null}
               {more}
             </div>
           )} />
@@ -103,7 +103,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
               <p className="m-0 mt-0.5 text-sm text-text-muted">{hd ? `ของเข้าโกดังและของออกถึงลูกค้า · ${dowLong(hd.today)} ${formatThaiDate(hd.today)}` : 'ของเข้าโกดังและของออกถึงลูกค้า'}</p>
             </div>
             <div className="flex items-center gap-2">
-              {canPlan ? <Button type="button" variant="primary" className="min-h-8" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={16} />สร้างรอบส่งใหม่</Button> : null}
+              {canPlan ? <Button type="button" variant="primary" className="min-h-8" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={16} />สร้างรอบรถใหม่</Button> : null}
               {more}
             </div>
           </div>

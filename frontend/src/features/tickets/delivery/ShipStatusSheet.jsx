@@ -14,12 +14,12 @@ import { ShipDateSheet } from './ForwardSheet.jsx';
 import { roundQtyText } from './deliveryRound.js';
 
 export const SHIP_STATUSES = [
-  { code: 'BY_ROUND', label: 'ตามรอบส่ง', hint: 'คลังจัดรอบและส่งถึงลูกค้า' },
+  { code: 'BY_ROUND', label: 'ตามรอบรถ', hint: 'คลังจัดรอบรถและส่งถึงลูกค้า' },
   { code: 'PICKUP_WAREHOUSE', label: 'รับเองที่โกดัง', hint: 'ลูกค้ามารับที่คลัง' },
   { code: 'PICKUP_SHOWROOM', label: 'รับเองที่โชว์รูม', hint: 'ลูกค้ามารับที่โชว์รูม' },
   { code: 'DELIVERED', label: 'ส่งมอบสินค้าเรียบร้อย', hint: 'บันทึกจำนวนส่งแยกต่างหาก', phoneHint: 'จำนวนส่งบันทึกแยก' },
   { code: 'DAMAGED', label: 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', hint: 'ระบุในหมายเหตุ', phoneHint: '' },
-  { code: 'DOC_CORRECTED', label: 'แก้ไขเอกสาร', hint: 'ต้องแก้ใบกำกับหรือไฟล์ของรอบนี้', phoneHint: 'แก้ใบกำกับหรือไฟล์', reason: true },
+  { code: 'DOC_CORRECTED', label: 'แก้ไขเอกสาร', hint: 'ต้องแก้ใบกำกับหรือไฟล์ของคำขอนี้', phoneHint: 'แก้ใบกำกับหรือไฟล์', reason: true },
   { code: 'CANCELLED', label: 'ยกเลิก', hint: 'เฉพาะคลังสินค้า', phoneHint: 'เฉพาะคลัง', reason: true },
   { code: 'OTHER', label: 'อื่น ๆ', hint: 'ระบุในหมายเหตุ' },
 ];
@@ -58,7 +58,7 @@ export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate =
   const corrections = round.correctionCount > 0 ? `แก้ไข ${round.correctionCount} ครั้ง` : null;
   const sub = [
     round.invoice?.number ?? (round.status === 'INVOICED' ? null : 'ยังไม่ออกใบกำกับ'),
-    `รอบที่ ${round.roundNo}`, roundQtyText(round), queue, round.shipRemark, isPhone ? corrections : null,
+    `คำขอส่งของ ครั้งที่ ${round.roundNo}`, roundQtyText(round), queue, round.shipRemark, isPhone ? corrections : null,
   ].filter(Boolean);
   const chip = (
     <span className={cn('wrap-normal rounded-full px-2.5 py-0.5 text-xs font-bold', TONE[round.shipStatus] ?? (round.shipStatus ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid="ship-status-chip">
@@ -79,7 +79,7 @@ export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate =
       ) : null}
       {toggle ? (
         <Button type="button" variant={isPhone ? 'text' : 'icon'} size="sm" className="mobile:min-h-11 min-h-11 md:min-h-8" aria-expanded={toggle.open} aria-controls={toggle.id}
-          aria-label={toggle.open ? 'ซ่อนรายละเอียดรอบนี้' : 'ดูรายละเอียดรอบนี้'} data-testid={`round-toggle-${round.roundNo}`} onClick={toggle.onToggle}>
+          aria-label={toggle.open ? 'ซ่อนรายละเอียดคำขอนี้' : 'ดูรายละเอียดคำขอนี้'} data-testid={`round-toggle-${round.roundNo}`} onClick={toggle.onToggle}>
           {isPhone ? (toggle.open ? 'ซ่อน' : 'รายละเอียด') : null}
           <Icon name={toggle.open ? 'chevronUp' : 'chevronDown'} size={16} />
         </Button>

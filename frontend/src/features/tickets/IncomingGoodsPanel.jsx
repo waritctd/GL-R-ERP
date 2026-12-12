@@ -90,7 +90,7 @@ export function LotSheet({ ticketId, ir, lot, wantedBy, canMessage, showToast, o
 
 /**
  * N05 / ND3 ของกำลังมา — the deal's incoming goods on its ส่งของ tab: one block per IR with a received / ordered meter, one row
- * per lot (status and expected date: the round's ETA, else the IR's expected arrival) and a รอจัดรอบ row for quantity on
+ * per lot (status and expected date: the round's ETA, else the IR's expected arrival) and a รอจัดรอบนำเข้า row for quantity on
  * no round. An IR on one whole round shows one row, ครบทั้งใบ. Read-only; no price, no factory document. Renders nothing
  * for a deal with no issued IR.
  */
@@ -120,14 +120,14 @@ export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast, co
 
   const columns = (ir) => [
     { key: 'product', header: 'สินค้า', render: (r) => <b className="text-sm">{r.product}</b> },
-    { key: 'lot', header: 'ล็อต', render: (r) => <span className="text-sm">{r.waiting ? 'ส่วนที่ยังไม่จัดรอบ' : lotNote(r)}</span> },
+    { key: 'lot', header: 'ล็อต', render: (r) => <span className="text-sm">{r.waiting ? 'ส่วนที่ยังไม่จัดรอบนำเข้า' : lotNote(r)}</span> },
     { key: 'qty', header: 'จำนวน', render: (r) => (
       <span className="flex flex-col tabular-nums">
         <b>{r.waiting ? `${formatQty(r.remainingQty)} ${r.unit ?? ''}` : lotQtyText(r)}</b>
         {!r.waiting && lotShortfall(r) ? <small className="text-danger-dark">{lotShortfall(r)}</small> : null}
       </span>
     ) },
-    { key: 'status', header: 'สถานะ', render: (r) => (r.waiting ? <StatusBadge tone="warning">รอจัดรอบ</StatusBadge> : <StatusBadge tone={stepTone(r.step)}>{stepLabel(r.step)}</StatusBadge>) },
+    { key: 'status', header: 'สถานะ', render: (r) => (r.waiting ? <StatusBadge tone="warning">รอจัดรอบนำเข้า</StatusBadge> : <StatusBadge tone={stepTone(r.step)}>{stepLabel(r.step)}</StatusBadge>) },
     { key: 'when', header: 'กำหนด', render: (r) => (r.waiting ? <span className="text-xs text-text-muted">ยังไม่มีกำหนด</span> : <span className="text-sm">{lotWhen(r)}</span>) },
     { key: 'open', header: '', render: (r) => (r.waiting ? null : <Button type="button" size="sm" variant="secondary" onClick={() => setOpen({ ir, lot: r })} data-testid={`incoming-open-${r.lotId}`}>ดู</Button>) },
   ];
@@ -135,7 +135,7 @@ export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast, co
     <div className="flex items-start justify-between gap-3 rounded-md border border-border bg-surface p-3" data-testid={r.waiting ? 'incoming-waiting' : 'incoming-lot'}>
       <span className="flex min-w-0 flex-col gap-0.5">
         <b className="text-sm">{r.product}</b>
-        <small className="text-text-muted">{r.waiting ? 'รอจัดรอบ' : `${lotNote(r)} · ${stepLabel(r.step)}`}</small>
+        <small className="text-text-muted">{r.waiting ? 'รอจัดรอบนำเข้า' : `${lotNote(r)} · ${stepLabel(r.step)}`}</small>
         <small className="text-text-muted">{r.waiting ? 'ยังไม่มีกำหนด' : lotWhen(r)}</small>
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1 text-right">
@@ -176,12 +176,12 @@ export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast, co
                     <small className="text-sm text-text-muted">{[...new Set(rows.map((r) => r.product))].join(', ')} · สั่ง {formatQty(ir.ordered)} {ir.unit ?? ''}{ir.lots.length > 1 ? ` · แบ่ง ${ir.lots.length} ล็อต` : ''}</small>
                   </div>
                   {rows.map((r) => {
-                    const pill = r.waiting ? { tone: 'warn', text: 'รอจัดรอบ' } : { tone: PILL_TONE[stepTone(r.step)], text: r.step === 'RECEIVED' ? 'ถึงโกดัง ✓' : stepLabel(r.step) };
+                    const pill = r.waiting ? { tone: 'warn', text: 'รอจัดรอบนำเข้า' } : { tone: PILL_TONE[stepTone(r.step)], text: r.step === 'RECEIVED' ? 'ถึงโกดัง ✓' : stepLabel(r.step) };
                     const body = (
                       <>
                         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <b className="text-lg">{r.waiting ? 'ส่วนที่ยังไม่จัดรอบ' : lotNote(r)} · {r.waiting ? `${formatQty(r.remainingQty)} ${r.unit ?? ''}` : lotQtyText(r)}</b>
-                          <small className="text-sm text-text-muted">{r.waiting ? 'ยังไม่มีกำหนด · ฝ่ายนำเข้ายังไม่จัดรอบ' : [r.vessel && r.step !== 'RECEIVED' ? `เรือ ${r.vessel}` : null, lotWhen(r)].filter(Boolean).join(' · ')}</small>
+                          <b className="text-lg">{r.waiting ? 'ส่วนที่ยังไม่จัดรอบนำเข้า' : lotNote(r)} · {r.waiting ? `${formatQty(r.remainingQty)} ${r.unit ?? ''}` : lotQtyText(r)}</b>
+                          <small className="text-sm text-text-muted">{r.waiting ? 'ยังไม่มีกำหนด · ฝ่ายนำเข้ายังไม่จัดรอบนำเข้า' : [r.vessel && r.step !== 'RECEIVED' ? `เรือ ${r.vessel}` : null, lotWhen(r)].filter(Boolean).join(' · ')}</small>
                           {!r.waiting && lotShortfall(r) ? <small className="text-sm text-danger-dark">{lotShortfall(r)}</small> : null}
                         </span>
                         <PhonePill tone={pill.tone}>{pill.text}</PhonePill>
@@ -227,7 +227,7 @@ export function IncomingGoodsPanel({ ticketId, canMessage = false, showToast, co
           {data.irs.map((ir) => {
             const behind = ir.lots.filter((l) => l.step !== 'RECEIVED').sort((x, y) => importStepIndex(x.step) - importStepIndex(y.step))[0];
             const arrived = ir.lots.length > 0 && !behind && ir.waiting.length === 0;
-            const status = arrived ? 'สินค้าถึงโกดังแล้ว' : behind ? stepLabel(behind.step) : 'รอจัดรอบ';
+            const status = arrived ? 'สินค้าถึงโกดังแล้ว' : behind ? stepLabel(behind.step) : 'รอจัดรอบนำเข้า';
             return (
               <li key={ir.importRequestId}>
                 <details data-testid={`incoming-row-${ir.importRequestId}`}>

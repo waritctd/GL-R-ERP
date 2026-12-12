@@ -40,14 +40,14 @@ export function TripFormSheet({ trip, today, routes, waiting, initialIds, pendin
 
   return (
     <Modal
-      title={trip ? 'แก้ไขรอบส่ง' : 'สร้างรอบส่ง'}
+      title={trip ? 'แก้ไขรอบรถ' : 'สร้างรอบรถ'}
       onClose={pending ? () => {} : onClose}
       testId="trip-form"
       footer={(
         <div className="flex w-full flex-col gap-1">
           {error ? <p role="alert" className="m-0 text-sm text-danger">{error}</p> : null}
           <Button type="submit" form="trip-form-fields" variant="primary" className="w-full" disabled={pending || Boolean(blocked)}>
-            {pending ? 'กำลังบันทึก…' : trip ? 'บันทึกการแก้ไข' : 'สร้างรอบส่งและแจ้งฝ่ายขาย'}
+            {pending ? 'กำลังบันทึก…' : trip ? 'บันทึกการแก้ไข' : 'สร้างรอบรถและแจ้งฝ่ายขาย'}
           </Button>
           <small className="text-center text-xs text-text-muted">{blocked ?? (trip
             ? 'ฝ่ายขายเจ้าของออเดอร์จะได้รับการแจ้งเตือนและอีเมล'
@@ -94,7 +94,7 @@ export function TripFormSheet({ trip, today, routes, waiting, initialIds, pendin
           </label>
         ))}
         <fieldset className="m-0 flex flex-col border-0 p-0">
-          <legend className="mb-1 p-0 text-sm font-bold">ออเดอร์ในรอบนี้ {ids.length} ออเดอร์</legend>
+          <legend className="mb-1 p-0 text-sm font-bold">ออเดอร์ในรอบรถนี้ {ids.length} ออเดอร์</legend>
           <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border p-0">
             {choices.map((r) => (
               <li key={r.roundId}>

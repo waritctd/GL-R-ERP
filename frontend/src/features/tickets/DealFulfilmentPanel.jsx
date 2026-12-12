@@ -1079,7 +1079,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
           </div>
           {/* The record action lives on the round card above (DeliveryRoundsPanel): one primary. */}
           <p className="m-0 text-xs text-text-muted" data-testid="delivery-record-hint">
-            บันทึกการส่งที่รอบส่งด้านบน (ถ้ายังไม่มีใบกำกับ ต้องระบุหมายเหตุหรือเลขอ้างอิง)
+            บันทึกการส่งที่คำขอส่งของด้านบน (ถ้ายังไม่มีใบกำกับ ต้องระบุหมายเหตุหรือเลขอ้างอิง)
           </p>
 
           <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-2.5">

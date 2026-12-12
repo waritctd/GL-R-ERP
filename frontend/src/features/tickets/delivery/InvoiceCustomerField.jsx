@@ -20,7 +20,7 @@ export function InvoiceCustomerField({ round, dealName, canSearch, disabled, onP
     <section className="flex flex-col gap-2.5 rounded-md border border-border-subtle bg-surface-muted p-3" aria-labelledby="invoice-customer-label" data-testid="invoice-customer">
       <div className="flex flex-col gap-0.5">
         <h3 id="invoice-customer-label" className="m-0 text-base font-bold text-text">ลูกค้าที่จะออกใบกำกับภาษี <span className="text-danger">*</span></h3>
-        <p className="m-0 text-xs text-text-muted">ฝ่ายบัญชีออกใบกำกับภาษีรอบนี้ในชื่อนี้ ชื่ออาจไม่ตรงกับใบเสนอราคาหรือใบแจ้งยอดเงินรับมัดจำ</p>
+        <p className="m-0 text-xs text-text-muted">ฝ่ายบัญชีออกใบกำกับภาษีของคำขอนี้ในชื่อนี้ ชื่ออาจไม่ตรงกับใบเสนอราคาหรือใบแจ้งยอดเงินรับมัดจำ</p>
       </div>
       {picked ? (
         <div className="flex flex-col gap-2.5 rounded-md border border-border bg-surface p-3" data-testid="invoice-customer-card">

@@ -2119,7 +2119,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md border border-warning-border bg-warning-bg-soft px-3.5 py-3 text-left text-phone-md text-text"
               >
                 <Icon name="clock" size={18} className="flex-none" />
-                <span className="min-w-0 flex-1"><b>รอคลังตรวจเอกสาร</b><br />{`ออเดอร์ ${orderNo} · รอบส่งที่ ${waiting.roundNo} · ส่งเรื่อง ${thaiDateTime(waiting.sentAt)}`}</span>
+                <span className="min-w-0 flex-1"><b>รอคลังตรวจเอกสาร</b><br />{`ออเดอร์ ${orderNo} · คำขอส่งของ ครั้งที่ ${waiting.roundNo} · ส่งเรื่อง ${thaiDateTime(waiting.sentAt)}`}</span>
                 <Icon name="chevronRight" size={18} className="flex-none text-text-muted" />
               </button>
             );

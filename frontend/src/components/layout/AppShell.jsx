@@ -194,7 +194,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     // adjacent items in the order a deal travels (price, then goods). `building`, not `clipboard`: the neighbour
     // already owns that glyph, and the chain ends at the warehouse.
     // การขนส่ง: ONE item for everyone. Import / CEO / readers land on the rounds (/fulfilment); a rep or a grant holder on the
-    // team's list (/my-orders, v2.5.0). A person who may open both gets a view control inside ขาเข้า, and the entry opens the last view used (shippingHomePath).
+    // team's list (/my-orders, v2.5.0). A person who may open both gets a view control inside นำของเข้า, and the entry opens the last view used (shippingHomePath).
     { id: 'shipping', path: shippingHomePath(user), match: ['/fulfilment', '/my-orders'], label: 'การขนส่ง', helper: 'Shipments — rounds for import, incoming orders for sales', icon: 'building', group: 'sales',
       show: (hasPermission(user.role, 'canActOnFulfilment') || hasPermission(user.role, 'canViewMyOrders') || reader || Boolean(user.canCreateQuotation) || Boolean(user.canSeeShowroomOrders) || Boolean(user.canPlanDeliveries)) && SALES_ENABLED },
     // การเงินนำเข้า (spec 0016): bank debt, factory payments, rates and the factory file box. Import edits, ceo and account read.

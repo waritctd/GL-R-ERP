@@ -64,7 +64,7 @@ export function TripSheet({ readOnly = false, trip, today, onClose, onEdit, onCh
   return (
     <>
       <Modal
-        title={`รอบส่ง ${formatThaiDate(trip.deliveryDate)}`}
+        title={`รอบรถ ${formatThaiDate(trip.deliveryDate)}`}
         subtitle={`${trip.route} · ${tripDayLabel(trip, today)}`}
         onClose={onClose}
         testId="trip-sheet"
@@ -75,9 +75,9 @@ export function TripSheet({ readOnly = false, trip, today, onClose, onEdit, onCh
               {deliver.isPending ? 'กำลังบันทึก…' : `ส่งของแล้ว ${planned.length} ออเดอร์`}
             </Button>
             <div className="flex justify-between gap-2">
-              <Button type="button" variant="text" className="min-h-12" disabled={busy} onClick={onEdit}>แก้ไขรอบส่ง</Button>
+              <Button type="button" variant="text" className="min-h-12" disabled={busy} onClick={onEdit}>แก้ไขรอบรถ</Button>
               {!trip.rounds.some((r) => r.state === 'DELIVERED') ? (
-                <Button type="button" variant="text" className="min-h-12 text-danger" disabled={busy} onClick={() => setConfirm('cancel')}>ยกเลิกรอบส่งนี้</Button>
+                <Button type="button" variant="text" className="min-h-12 text-danger" disabled={busy} onClick={() => setConfirm('cancel')}>ยกเลิกรอบรถนี้</Button>
               ) : null}
             </div>
           </div>
@@ -134,9 +134,9 @@ export function TripSheet({ readOnly = false, trip, today, onClose, onEdit, onCh
       {confirm === 'cancel' ? (
         <ConfirmDialog
           open
-          title="ยกเลิกรอบส่งนี้"
-          message="ออเดอร์จะกลับไปรอจัดรอบส่ง และฝ่ายขายจะได้รับแจ้ง"
-          confirmLabel="ยกเลิกรอบส่ง"
+          title="ยกเลิกรอบรถนี้"
+          message="ออเดอร์จะกลับไปรอจัดรอบรถ และฝ่ายขายจะได้รับแจ้ง"
+          confirmLabel="ยกเลิกรอบรถ"
           busy={cancel.isPending}
           onConfirm={() => cancel.mutate()}
           onCancel={() => setConfirm(null)}

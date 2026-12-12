@@ -81,7 +81,7 @@ describe('FinanceDealPage', () => {
     api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({ documentNames: [
       { kind: 'QUOTATION', label: 'QT-2026-0031', name: 'บริษัท ตัวอย่างหนึ่ง จำกัด', differsFromDeal: false },
       { kind: 'DEPOSIT_NOTICE', label: 'DN-2026-0007', name: 'บริษัท ตัวอย่างสอง จำกัด', differsFromDeal: true },
-      { kind: 'DELIVERY_ROUND', label: 'รอบส่งที่ 1', name: 'บริษัท ตัวอย่างสาม จำกัด', differsFromDeal: true },
+      { kind: 'DELIVERY_ROUND', label: 'คำขอส่งของ ครั้งที่ 1', name: 'บริษัท ตัวอย่างสาม จำกัด', differsFromDeal: true },
     ] }) });
     renderPage();
     const list = await screen.findByRole('list', { name: 'ชื่อบนเอกสาร' });
@@ -89,7 +89,7 @@ describe('FinanceDealPage', () => {
     expect(rows.map((r) => r.textContent)).toEqual([
       'ใบเสนอราคา QT-2026-0031บริษัท ตัวอย่างหนึ่ง จำกัด',
       'ใบแจ้งยอด DN-2026-0007บริษัท ตัวอย่างสอง จำกัดต่างจากลูกค้าของงาน',
-      'ใบกำกับภาษี รอบส่งที่ 1บริษัท ตัวอย่างสาม จำกัดต่างจากลูกค้าของงาน',
+      'ใบกำกับภาษี คำขอส่งของ ครั้งที่ 1บริษัท ตัวอย่างสาม จำกัดต่างจากลูกค้าของงาน',
     ]);
   });
 

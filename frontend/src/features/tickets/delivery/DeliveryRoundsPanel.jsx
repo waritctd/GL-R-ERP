@@ -130,7 +130,7 @@ function RoundFiles({ round, warehouse = null, foldOthers = false, proof = null 
   return (
     <section className="flex flex-col gap-2" data-testid="round-files">
       <h3 className="m-0 flex items-baseline justify-between px-1 text-[0.8125rem] font-bold text-text-secondary">
-        เอกสารของรอบนี้ <span className="font-normal text-text-muted">{files.length} ไฟล์</span>
+        เอกสารของคำขอนี้ <span className="font-normal text-text-muted">{files.length} ไฟล์</span>
       </h3>
       {files.length > 0 ? (
         <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
@@ -220,7 +220,7 @@ function RoundFiles({ round, warehouse = null, foldOthers = false, proof = null 
 function TripPlan({ trip }) {
   if (!trip || trip.state === 'DELIVERED') return null;
   if (trip.state !== 'PLANNED') {
-    return <p role="status" className="m-0 rounded-md border border-border bg-warning-bg px-3 py-2 text-sm text-warning-dark" data-testid="trip-plan">เลื่อนส่ง · รอจัดรอบส่งใหม่</p>;
+    return <p role="status" className="m-0 rounded-md border border-border bg-warning-bg px-3 py-2 text-sm text-warning-dark" data-testid="trip-plan">เลื่อนส่ง · รอจัดรอบรถใหม่</p>;
   }
   return (
     <div role="status" className="rounded-md border border-border bg-surface px-3 py-2 text-sm" data-testid="trip-plan">
@@ -299,7 +299,7 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
       ) : null}
       {sent && Number(round.laterQty || 0) > 0 ? (
         <p className="m-0 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="round-partial">
-          <b>ส่งบางส่วน</b> · เหลือรอบหลัง {Number(round.laterQty).toLocaleString('en-US')} {round.lines[0]?.unit ?? ''}
+          <b>ส่งบางส่วน</b> · เหลือคำขอถัดไป {Number(round.laterQty).toLocaleString('en-US')} {round.lines[0]?.unit ?? ''}
         </p>
       ) : null}
       {isPhone ? null : lines}
@@ -323,7 +323,7 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
           ))}
         </ol>
       )}
-      {isPhone && lines ? <h3 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">สินค้าของรอบนี้</h3> : null}
+      {isPhone && lines ? <h3 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">สินค้าของคำขอนี้</h3> : null}
       {isPhone ? lines : null}
       {!issuing && round.status !== 'DRAFT' ? <RoundDeliveryCards round={round} /> : null}
       {round.status === 'RETURNED' && returnReasonText(round) ? (
@@ -341,12 +341,12 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
         ? <RoundFiles round={round} warehouse={warehouse} proof={proof} foldOthers={isPhone && !warehouse && round.status === 'INVOICED'} /> : null}
       {onBill && sent ? (
         <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`round-invoice-${round.roundNo}`} onClick={() => onBill(round)}>
-          ใบแจ้งหนี้ เฉพาะรอบส่งที่ {round.roundNo}
+          ใบแจ้งหนี้ เฉพาะคำขอส่งของ ครั้งที่ {round.roundNo}
         </Button>
       ) : null}
       {onRecord ? (
         <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`record-delivery-secondary-${round.roundNo}`} onClick={() => onRecord(round)}>
-          บันทึกการส่งสินค้า รอบส่งที่ {round.roundNo}
+          บันทึกการส่งสินค้า คำขอส่งของ ครั้งที่ {round.roundNo}
         </Button>
       ) : null}
       {round.status === 'INVOICED' && round.viewer?.recordBlockedReason ? (
@@ -374,7 +374,7 @@ function PastBody({ round, proof, onBill = null, ticketId }) {
       <RoundInvoiceReplace round={round} ticketId={ticketId} />
       {onBill && round.status === 'INVOICED' ? (
         <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`round-invoice-${round.roundNo}`} onClick={() => onBill(round)}>
-          ใบแจ้งหนี้ เฉพาะรอบส่งที่ {round.roundNo}
+          ใบแจ้งหนี้ เฉพาะคำขอส่งของ ครั้งที่ {round.roundNo}
         </Button>
       ) : null}
     </>
@@ -392,7 +392,7 @@ function PastRound({ round, proof, onBill = null, ticketId }) {
         <span className="flex min-w-0 flex-1 flex-col">
           {isPhone
             ? <b className="text-base">{collected ? 'ลูกค้ารับของแล้ว' : 'ส่งของแล้ว'}</b>
-            : <b className="text-base">รอบส่งที่ {round.roundNo} <span className="font-normal text-text-muted">{roundQtyText(round)}</span></b>}
+            : <b className="text-base">คำขอส่งของ ครั้งที่ {round.roundNo} <span className="font-normal text-text-muted">{roundQtyText(round)}</span></b>}
           <small className="text-xs text-text-muted">
             {collected
               ? `${isPhone ? '' : 'ลูกค้ารับของแล้ว · '}${formatThaiDate(round.collected.on)} · โดย ${round.collected.by}`
@@ -411,7 +411,7 @@ function PastRound({ round, proof, onBill = null, ticketId }) {
   return (
     <section className="flex flex-col gap-2">
       <h3 className="m-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
-        รอบส่งที่ {round.roundNo} <span className="font-normal text-text-muted">{[roundQtyText(round), deliveredOn].filter(Boolean).join(' · ')}</span>
+        คำขอส่งของ ครั้งที่ {round.roundNo} <span className="font-normal text-text-muted">{[roundQtyText(round), deliveredOn].filter(Boolean).join(' · ')}</span>
       </h3>
       {row}
     </section>
@@ -520,7 +520,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
   if (roundsQuery.isError && readsNoDeal && roundsQuery.error?.status === 403) {
     return (
       <section className="flex flex-col gap-3" data-testid="rounds-none">
-        <p role="status" className="m-0 text-base text-text-secondary">{isWarehouse ? 'งานนี้ยังไม่มีคำขอที่ส่งถึงคลัง' : 'งานนี้ยังไม่มีรอบที่ส่งต่อให้คุณออกใบกำกับ'}</p>
+        <p role="status" className="m-0 text-base text-text-secondary">{isWarehouse ? 'งานนี้ยังไม่มีคำขอที่ส่งถึงคลัง' : 'งานนี้ยังไม่มีคำขอที่ส่งต่อให้คุณออกใบกำกับ'}</p>
         <Link to="/" className="inline-flex min-h-12 items-center font-bold text-primary">กลับหน้าแรก</Link>
       </section>
     );
@@ -529,7 +529,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
     return (
       <>
       <section className="flex flex-col gap-2" data-testid="rounds-error">
-        <p role="alert" className="m-0 text-sm text-danger">โหลดรอบส่งของไม่สำเร็จ</p>
+        <p role="alert" className="m-0 text-sm text-danger">โหลดคำขอส่งของไม่สำเร็จ</p>
         <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={() => roundsQuery.refetch()}>ลองใหม่</Button>
       </section>
       {phoneIncoming}
@@ -595,7 +595,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
         <div className="flex flex-col gap-1" data-testid={`review-actions-${round.roundNo}`}>
           <Button type="button" variant="secondary" className="w-full" data-testid={`forward-button-${round.roundNo}`}
             onClick={() => { setForwardError(null); setForwardSheetError(null); setForwardFor(round); }}>
-            ส่งต่อให้ออกใบกำกับ รอบส่งที่ {round.roundNo}
+            ส่งต่อให้ออกใบกำกับ คำขอส่งของ ครั้งที่ {round.roundNo}
           </Button>
           <Button type="button" variant="text" className="min-h-12 w-full" onClick={() => setSendBackFor(round)}>
             ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
@@ -636,8 +636,8 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
   const progress = ordered + marked > 0 ? (
     <div className={cn(isPhone ? 'flex items-baseline justify-between gap-3 px-1' : 'border-b border-border-subtle px-4 pb-3 pt-3')} data-testid="delivered-summary">
       <div className={cn('flex items-baseline justify-between gap-3', isPhone ? 'w-full' : 'text-xs text-text-secondary')}>
-        {isPhone ? <><span className="text-sm text-text-muted">ส่งแล้ว</span><b className="tabular-nums">{delivered.toLocaleString('en-US')} จาก {ordered.toLocaleString('en-US')} แผ่น · {rounds.length} รอบ</b></>
-          : <><span>ส่งแล้ว {delivered.toLocaleString('en-US')} จาก {ordered.toLocaleString('en-US')} แผ่น</span><span>{rounds.length} รอบ</span></>}
+        {isPhone ? <><span className="text-sm text-text-muted">ส่งแล้ว</span><b className="tabular-nums">{delivered.toLocaleString('en-US')} จาก {ordered.toLocaleString('en-US')} แผ่น · {rounds.length} คำขอ</b></>
+          : <><span>ส่งแล้ว {delivered.toLocaleString('en-US')} จาก {ordered.toLocaleString('en-US')} แผ่น</span><span>{rounds.length} คำขอ</span></>}
       </div>
       {marked > 0 && !isPhone ? <p className="m-0 mt-1 text-xs text-text-muted" data-testid="delivered-summary-marked">สั่ง {(ordered + marked).toLocaleString('en-US')} · ไม่ได้รับของ {marked.toLocaleString('en-US')} แผ่น</p> : null}
       {isPhone ? null : (
@@ -754,12 +754,12 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
       {nextRoundNo ? (
         <section className="flex flex-col gap-2" data-testid="next-round">
           <h3 className="m-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
-            {orderLabel}รอบส่งที่ {nextRoundNo}
+            {orderLabel}คำขอส่งของ ครั้งที่ {nextRoundNo}
             {left > 0 ? <span className="font-normal text-text-muted">{left.toLocaleString('en-US')} แผ่น</span> : null}
           </h3>
           <ol className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
             {ROUND_STEPS.map((step, index) => (
-              <Step key={step.key} index={index} state={index === 0 ? 'now' : 'todo'} label={step.label} caption={index === 3 ? 'บันทึกได้เมื่อมีใบกำกับภาษีของรอบนี้' : step.hint} />
+              <Step key={step.key} index={index} state={index === 0 ? 'now' : 'todo'} label={step.label} caption={index === 3 ? 'บันทึกได้เมื่อมีใบกำกับภาษีของคำขอนี้' : step.hint} />
             ))}
           </ol>
         </section>

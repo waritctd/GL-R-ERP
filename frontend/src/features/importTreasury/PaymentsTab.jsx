@@ -119,7 +119,7 @@ function InvoiceFormModal({ invoice, factories, onClose, onSaved, showToast }) {
             onChange={(e) => { setDueTouched(true); setF((cur) => ({ ...cur, dueDate: e.target.value })); }} />
         </Field>
         {rounds.data?.rounds?.length ? (
-          <Field id="inv-round" label="รอบขนส่ง (ไม่บังคับ)">
+          <Field id="inv-round" label="รอบนำเข้า (ไม่บังคับ)">
             <select id="inv-round" className="min-h-11 w-full text-base" value={f.shipmentRoundId} onChange={(e) => set({ shipmentRoundId: e.target.value })}>
               <option value="">ไม่ระบุ</option>
               {rounds.data.rounds.map((r) => <option key={r.id} value={r.id}>{`รอบ #${r.id}${r.factoryName ? ` · ${r.factoryName}` : ''}`}</option>)}

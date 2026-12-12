@@ -37,14 +37,14 @@ function renderPanel(props = {}) {
 afterEach(() => vi.clearAllMocks());
 
 describe('ของกำลังมา (deal ส่งของ tab)', () => {
-  it('shows one block per IR with the meter, the lot rows and a รอจัดรอบ row, and the header total', async () => {
+  it('shows one block per IR with the meter, the lot rows and a รอจัดรอบนำเข้า row, and the header total', async () => {
     vi.mocked(api.tickets.incoming).mockResolvedValue(data);
     renderPanel();
     expect(await screen.findByTestId('incoming-total')).toBeTruthy();
     expect(screen.getByTestId('incoming-total').textContent).toContain('400 / 1,600');
     expect(screen.getAllByText('ครบทั้งใบ').length).toBeGreaterThan(0); // the whole-round IR: one row
     expect(screen.getAllByText('ล็อต 1 จาก 2').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('รอจัดรอบ').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('รอจัดรอบนำเข้า').length).toBeGreaterThan(0);
     expect(within(screen.getByTestId('incoming-ir-12')).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100');
   });
 

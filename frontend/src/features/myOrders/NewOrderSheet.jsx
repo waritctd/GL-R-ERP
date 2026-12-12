@@ -123,8 +123,8 @@ export function useNewOrderForm({ onDone, showToast, wide = false, enabled = tru
           <ThaiDateInput id="order-wanted" className="min-h-11 text-base" min={bangkokTodayIso()} value={wantedBy} onChange={(e) => setWantedBy(e.target.value)} />
         </div>
         {phone
-          ? <PhoneCallout icon="info">กรอกให้ครบทุกช่องจึงส่งได้ · ไม่ต้องขออนุมัติ ไม่มีใบเสนอราคา ไม่มีขั้นตอนเงิน · ฝ่ายนำเข้ารวมไปกับรอบขนส่งถัดไปของโรงงานนี้</PhoneCallout>
-          : <p className="m-0 text-xs text-text-muted">กรอกให้ครบทุกช่องจึงส่งได้ · ไม่ต้องขออนุมัติ ไม่มีใบเสนอราคา ไม่มีขั้นตอนเงิน · ฝ่ายนำเข้ารวมไปกับรอบขนส่งถัดไปของโรงงานนี้</p>}
+          ? <PhoneCallout icon="info">กรอกให้ครบทุกช่องจึงส่งได้ · ไม่ต้องขออนุมัติ ไม่มีใบเสนอราคา ไม่มีขั้นตอนเงิน · ฝ่ายนำเข้ารวมไปกับรอบนำเข้าถัดไปของโรงงานนี้</PhoneCallout>
+          : <p className="m-0 text-xs text-text-muted">กรอกให้ครบทุกช่องจึงส่งได้ · ไม่ต้องขออนุมัติ ไม่มีใบเสนอราคา ไม่มีขั้นตอนเงิน · ฝ่ายนำเข้ารวมไปกับรอบนำเข้าถัดไปของโรงงานนี้</p>}
       </fieldset>
   );
   return { body, footer };

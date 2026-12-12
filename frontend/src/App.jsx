@@ -320,7 +320,7 @@ export function App() {
                 <div className="mb-[18px] mobile:mb-4"><InvoiceQueueLink /></div>
               ) : null}
               {user.canPlanDeliveries && SALES_ENABLED ? (
-                // The warehouse's one page is การขนส่ง, opened on ขาออก.
+                // The warehouse's one page is การขนส่ง, opened on ส่งของออก.
                 <Navigate to="/fulfilment" replace />
               ) : selfServiceLocked ? (
                 user.employeeId ? (
@@ -572,7 +572,7 @@ export function App() {
                 <Route path="/import-treasury" element={<ImportTreasuryPage user={user} showToast={showToast} />} />
                 {/* The old งานคลัง address: the warehouse works from การขนส่ง now. */}
                 <Route path="/warehouse" element={<Navigate to="/fulfilment" replace />} />
-                {/* การขนส่ง for the sales team: ขาเข้า = their incoming goods (MyOrdersPage), ขาออก = the warehouse queue, read only. Guarded by canViewMyOrders. */}
+                {/* การขนส่ง for the sales team: นำของเข้า = their incoming goods (MyOrdersPage), ส่งของออก = the warehouse queue, read only. Guarded by canViewMyOrders. */}
                 <Route path="/my-orders" element={<ShippingPage user={user} showToast={showToast} sales />} />
                 {/* One shipment round (N02/ND2): steps with real dates, shipment facts, the IRs on it. */}
                 <Route

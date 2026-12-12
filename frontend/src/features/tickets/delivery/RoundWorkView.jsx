@@ -22,15 +22,15 @@ export function RoundWorkView({ user, ticketId, onBack, showToast }) {
   const issuing = user.role !== 'warehouse' && open.length === 1 && open[0].viewer?.canIssue ? open[0] : null;
   // Feedback #119: the round's tax invoice name leads (the open round's, else the newest), then the project, then the code.
   const lead = open.find((r) => r.customerName) ?? data?.rounds?.find((r) => r.customerName);
-  const name = lead?.customerName || (order ? order.projectName || order.customerName || order.displayCode : 'รอบส่งของ');
-  const subLine = order ? [lead?.invoice?.number, order.displayCode, lead ? `รอบส่งที่ ${lead.roundNo}` : null,
+  const name = lead?.customerName || (order ? order.projectName || order.customerName || order.displayCode : 'คำขอส่งของ');
+  const subLine = order ? [lead?.invoice?.number, order.displayCode, lead ? `คำขอส่งของ ครั้งที่ ${lead.roundNo}` : null,
     order.projectName ? `โครงการ ${order.projectName}` : 'ไม่มีชื่อโครงการ', order.ownerName ? `ฝ่ายขาย ${order.ownerName}` : null].filter(Boolean).join(' · ') : null;
   const panel = <DeliveryRoundsPanel ticketId={ticketId} showToast={showToast} warehouseUserId={user.role === 'warehouse' ? user.id : null} dealless={user.role !== 'warehouse'} hostShowsSummary={user.role !== 'warehouse'} pinInvoiceActions={phone} />;
   const summary = issuing && order ? (
     <PhoneCard className={PHONE_PAD} data-testid="issue-summary">
       <b className="block text-lg [overflow-wrap:anywhere]">{name}</b>
       <small className="block text-sm text-text-muted">
-        {[order.displayCode, `รอบส่งที่ ${issuing.roundNo}`, order.ownerName ? `ฝ่ายขาย ${order.ownerName}` : null,
+        {[order.displayCode, `คำขอส่งของ ครั้งที่ ${issuing.roundNo}`, order.ownerName ? `ฝ่ายขาย ${order.ownerName}` : null,
           issuing.requestedDate ? `ต้องการให้ส่ง ${formatThaiDate(issuing.requestedDate)}` : null].filter(Boolean).join(' · ')}
       </small>
     </PhoneCard>
@@ -60,7 +60,7 @@ export function RoundWorkView({ user, ticketId, onBack, showToast }) {
             <h1 className="m-0 text-2xl [overflow-wrap:anywhere]">{name}</h1>
             {order && issuing ? <small className="text-sm text-text-muted">{[order.customerName, order.ownerName ? `ฝ่ายขาย ${order.ownerName}` : null,
               // The panel below drops the round heading while issuing.
-              `รอบส่งที่ ${issuing.roundNo}`, issuing.requestedDate ? `ต้องการให้ส่ง ${formatThaiDate(issuing.requestedDate)}` : null].filter(Boolean).join(' · ')}</small> : null}
+              `คำขอส่งของ ครั้งที่ ${issuing.roundNo}`, issuing.requestedDate ? `ต้องการให้ส่ง ${formatThaiDate(issuing.requestedDate)}` : null].filter(Boolean).join(' · ')}</small> : null}
             {order && !issuing ? <small className="text-sm text-text-muted" data-testid="round-sub-line">{subLine}</small> : null}
           </div>
         </div>

@@ -52,7 +52,7 @@ export function VoidInvoiceSheet({ round, ticketId, onClose }) {
         <p className="m-0 text-base">
           ใบกำกับ <b className="font-mono">{round.invoice?.number}</b>
           {recorded != null && Number(recorded) > 0 ? ` จะถูกยกเลิก และเงิน ${formatMoney(recorded)} ที่บันทึกรับจากใบกำกับนี้จะถูกลบออก` : ' จะถูกยกเลิก'}
-          {' '}รอบส่งนี้จะกลับไปรอผู้ออกใบกำกับแนบไฟล์ใหม่
+          {' '}คำขอนี้จะกลับไปรอผู้ออกใบกำกับแนบไฟล์ใหม่
         </p>
         <label className="flex flex-col gap-1 text-sm font-bold text-text-secondary">
           เหตุผล

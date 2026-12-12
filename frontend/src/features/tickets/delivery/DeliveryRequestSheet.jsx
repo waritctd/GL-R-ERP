@@ -31,7 +31,7 @@ function QuotationChoice({ quotations, value, onChange }) {
   return (
     <fieldset className="m-0 flex flex-col gap-2 border-0 p-0" data-testid="quotation-choice">
       <legend className={cn(SECTION_LABEL, 'mb-2 w-full p-0')}>
-        ใบเสนอราคาของรอบนี้ <span className="font-normal text-text-muted">ออเดอร์นี้มี {quotations.length} ใบ</span>
+        ใบเสนอราคาของคำขอนี้ <span className="font-normal text-text-muted">ออเดอร์นี้มี {quotations.length} ใบ</span>
       </legend>
       {quotations.map((q) => (
         // eslint-disable-next-line jsx-a11y/label-has-associated-control -- the radio is nested in its label; the text sits two levels down
@@ -61,7 +61,7 @@ function QuotationChoice({ quotations, value, onChange }) {
 
 /**
  * `order`: the response's order ref; `approvedQuotations`: its approved quotations; `summary`: the deal's summary.
- * `rounds`: the job's rounds (เหมือนรอบที่ N). `onCreateIr`: opens the IR generator (the host closes the sheet first and brings the rep back). Closing keeps the draft.
+ * `rounds`: the job's rounds (เหมือนคำขอส่งของ ครั้งที่ N). `onCreateIr`: opens the IR generator (the host closes the sheet first and brings the rep back). Closing keeps the draft.
  */
 export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations, summary, rounds = [], onCreateIr, showToast, onClose }) {
   const queryClient = useQueryClient();
@@ -96,7 +96,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
   const createDraft = useMutation({
     mutationFn: () => api.deliveryRequests.createDraft(ticketId, {}),
     onSuccess: (res) => { adopt(res); refresh(); },
-    onError: (e) => setError(e?.message || 'เปิดรอบส่งของไม่สำเร็จ'),
+    onError: (e) => setError(e?.message || 'เปิดคำขอส่งของไม่สำเร็จ'),
   });
   // The draft is created once, when the sheet opens; the server returns the existing open one if there is one.
   const started = useRef(false);
@@ -219,8 +219,8 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
   let blocked = null;
   // `error` (not createDraft.isError): StrictMode's remount resets the mutation observer, the message stays.
   const openFailed = !round && error != null;
-  if (!round) blocked = openFailed ? 'เปิดรอบส่งของไม่ได้' : 'กำลังเปิดรอบส่งของ…';
-  else if (needsChoice) blocked = 'เลือกใบเสนอราคาของรอบนี้ก่อนส่ง';
+  if (!round) blocked = openFailed ? 'เปิดคำขอส่งของไม่ได้' : 'กำลังเปิดคำขอส่งของ…';
+  else if (needsChoice) blocked = 'เลือกใบเสนอราคาของคำขอนี้ก่อนส่ง';
   else if (round.invoiceCustomerId == null) blocked = 'เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง';
   else if (pickProblem(round.lines, picks)) blocked = pickProblem(round.lines, picks);
   else if (docs.loading) blocked = 'กำลังโหลดเอกสารของงานนี้…';
@@ -230,7 +230,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
   else if (depositTooBig) blocked = 'มัดจำที่รับแล้วเกินยอดใบเสนอราคา';
   else if (depositDateError) blocked = depositDateError;
   // An old deal has no lines until its order is confirmed by this send, so only a confirmed order can be fully covered.
-  else if (round.lines.length === 0 && !order.unconfirmed) blocked = 'ทุกรายการมีรอบส่งครอบคลุมแล้ว';
+  else if (round.lines.length === 0 && !order.unconfirmed) blocked = 'ทุกรายการมีคำขอส่งของครอบคลุมแล้ว';
   const sending = send.isPending;
   // The system documents stored by an earlier send are not extra files: not listed here, not counted against the cap.
   const [openFile, openError] = useFileOpener();
@@ -240,7 +240,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
   return (
     <Modal
       title="ขอออกใบกำกับ / ส่งของ"
-      subtitle={`${order.displayCode}${round ? ` · รอบส่งที่ ${round.roundNo}` : ''}`}
+      subtitle={`${order.displayCode}${round ? ` · คำขอส่งของ ครั้งที่ ${round.roundNo}` : ''}`}
       onClose={sending ? () => {} : onClose}
       testId="delivery-request-sheet"
       footer={(
@@ -413,7 +413,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
               เลือกไฟล์
             </Button>
           </div>
-          {filesFull ? <p className="m-0 text-xs text-text-muted" data-testid="files-full">แนบไฟล์ครบ {MAX_FILES_PER_ROUND} ไฟล์ต่อรอบแล้ว</p> : null}
+          {filesFull ? <p className="m-0 text-xs text-text-muted" data-testid="files-full">แนบไฟล์ครบ {MAX_FILES_PER_ROUND} ไฟล์ต่อคำขอแล้ว</p> : null}
           <input
             ref={cameraRef}
             type="file"
@@ -459,7 +459,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
             data-testid="round-note-input"
           />
         </label>
-        <p className="m-0 text-xs text-text-muted">ที่อยู่และผู้ติดต่อจะขึ้นให้คลังและคนขับเห็นในรอบส่งนี้ · เอกสารและไฟล์ทั้งหมดจะเก็บไว้ในแท็บไฟล์ของงานนี้</p>
+        <p className="m-0 text-xs text-text-muted">ที่อยู่และผู้ติดต่อจะขึ้นให้คลังและคนขับเห็นในคำขอนี้ · เอกสารและไฟล์ทั้งหมดจะเก็บไว้ในแท็บไฟล์ของงานนี้</p>
       </div>
       {invoiceOpen ? (
         <RemainingInvoiceDialog

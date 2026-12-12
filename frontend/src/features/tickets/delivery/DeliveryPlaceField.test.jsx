@@ -23,7 +23,7 @@ describe('ส่งของที่ไหน (feedback #119)', () => {
   it('offers the invoice address, the previous round, pickup and typing; หน้างาน is not offered', () => {
     const previous = { roundNo: 1, deliveryAddress: 'ที่อยู่รอบแรก', deliveryMapUrl: 'https://maps.app.goo.gl/r1' };
     render(<DeliveryPlaceField round={round()} previous={previous} onSave={vi.fn()} />);
-    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['ที่อยู่ใบกำกับ', 'เหมือนรอบที่ 1', 'ลูกค้ามารับเอง', 'พิมพ์เอง']);
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['ที่อยู่ใบกำกับ', 'เหมือนคำขอส่งของ ครั้งที่ 1', 'ลูกค้ามารับเอง', 'พิมพ์เอง']);
     expect(screen.queryByRole('radio', { name: 'หน้างาน' })).toBeNull();
     expect(screen.queryByLabelText('ที่อยู่ส่งของ')).toBeNull(); // nothing picked yet: optional
   });
@@ -31,7 +31,7 @@ describe('ส่งของที่ไหน (feedback #119)', () => {
   it('a chip fills the editable box and saves to this round; editing the box saves only the round', () => {
     const onSave = vi.fn();
     render(<DeliveryPlaceField round={round()} previous={null} onSave={onSave} />);
-    expect(screen.queryByRole('radio', { name: /เหมือนรอบที่/ })).toBeNull();
+    expect(screen.queryByRole('radio', { name: /เหมือนคำขอส่งของ/ })).toBeNull();
     fireEvent.click(chip('ที่อยู่ใบกำกับ'));
     expect(onSave).toHaveBeenLastCalledWith({ customerPickup: false, deliveryAddressSource: 'INVOICE_ADDRESS', deliveryAddress: '99/9 ถ.สุขุมวิท เขตบางนา กรุงเทพฯ 10260', deliveryMapUrl: '' });
     expect(box().value).toBe('99/9 ถ.สุขุมวิท เขตบางนา กรุงเทพฯ 10260');
@@ -47,11 +47,11 @@ describe('ส่งของที่ไหน (feedback #119)', () => {
     expect(onSave).toHaveBeenLastCalledWith({ deliveryMapUrl: 'https://maps.app.goo.gl/x' });
   });
 
-  it('เหมือนรอบที่ N copies that round, pickup is the existing customerPickup flag, พิมพ์เอง keeps what is typed', () => {
+  it('เหมือนคำขอส่งของ ครั้งที่ N copies that round, pickup is the existing customerPickup flag, พิมพ์เอง keeps what is typed', () => {
     const onSave = vi.fn();
     const previous = { roundNo: 1, deliveryAddress: 'ที่อยู่รอบแรก', deliveryMapUrl: 'https://maps.app.goo.gl/r1' };
     render(<DeliveryPlaceField round={round()} previous={previous} onSave={onSave} />);
-    fireEvent.click(chip('เหมือนรอบที่ 1'));
+    fireEvent.click(chip('เหมือนคำขอส่งของ ครั้งที่ 1'));
     expect(onSave).toHaveBeenLastCalledWith({ customerPickup: false, deliveryAddressSource: 'PREVIOUS_ROUND', deliveryAddress: 'ที่อยู่รอบแรก', deliveryMapUrl: 'https://maps.app.goo.gl/r1' });
     fireEvent.click(chip('ลูกค้ามารับเอง'));
     expect(onSave).toHaveBeenLastCalledWith({ customerPickup: true });
@@ -66,7 +66,7 @@ describe('ส่งของที่ไหน (feedback #119)', () => {
       previous={{ roundNo: 1, deliveryAddress: 'ที่อยู่รอบแรก', deliveryMapUrl: null }} onSave={onSave} />);
     fireEvent.click(chip('ที่อยู่ใบกำกับ'));
     expect(onSave.mock.lastCall[0].deliveryMapUrl).toBe('');
-    fireEvent.click(chip('เหมือนรอบที่ 1'));
+    fireEvent.click(chip('เหมือนคำขอส่งของ ครั้งที่ 1'));
     expect(onSave.mock.lastCall[0].deliveryMapUrl).toBe('');
     expect(screen.getByLabelText('ลิงก์แผนที่ หรือปักหมุด').value).toBe('');
   });

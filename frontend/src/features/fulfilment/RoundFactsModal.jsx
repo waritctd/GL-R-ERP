@@ -8,7 +8,7 @@ import { CompletePerInvoiceField, LotReceiptFields, receiptsValid, RoundFactFiel
 import { IMPORT_STEPS, importStepIndex } from '../importProgress/importSteps.js';
 import { ALL_FACT_FIELDS, factLabel, roundTitle, STEP_DATE_KEY, TRANSPORT_MODES } from './shipmentRounds.js';
 
-/** ข้อมูลรอบนี้ → แก้ไข: every shipment fact in one sheet. Saves exactly what is shown (a cleared field is cleared). */
+/** ข้อมูลรอบนำเข้านี้ → แก้ไข: every shipment fact in one sheet. Saves exactly what is shown (a cleared field is cleared). */
 export function RoundFactsModal({ round, onClose, showToast }) {
   const queryClient = useQueryClient();
   const [facts, setFacts] = useState(() => ({ transportMode: 'SEA', ...(round.facts ?? {}) }));
@@ -25,7 +25,7 @@ export function RoundFactsModal({ round, onClose, showToast }) {
   const [openedAt] = useState(round.updatedAt ?? null);
   const save = useMutation({
     mutationFn: (payload) => api.shipmentRounds.updateFacts(round.id, payload),
-    onSuccess: () => { invalidateAfterRoundChange(queryClient, round); showToast?.('success', 'บันทึกข้อมูลรอบแล้ว'); onClose(); },
+    onSuccess: () => { invalidateAfterRoundChange(queryClient, round); showToast?.('success', 'บันทึกข้อมูลรอบนำเข้าแล้ว'); onClose(); },
     onError: (e) => showToast?.('error', e?.message ?? 'บันทึกไม่สำเร็จ'),
   });
   const noteMissing = !complete && !(facts.completeNote ?? '').trim();
@@ -44,7 +44,7 @@ export function RoundFactsModal({ round, onClose, showToast }) {
   }
   return (
     <Modal
-      title="แก้ไขข้อมูลรอบนี้"
+      title="แก้ไขข้อมูลรอบนำเข้านี้"
       subtitle={roundTitle(round)}
       onClose={onClose}
       testId="round-facts-modal"

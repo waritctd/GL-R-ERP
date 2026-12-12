@@ -23,7 +23,7 @@ export function ForwardSheet({ round, pending, error = null, onConfirm, onClose 
         </div>
       )}
     >
-      <p className="m-0 text-base">รอบส่งที่ {round.roundNo} จะไปที่ผู้ออกใบกำกับภาษี และย้อนกลับไม่ได้</p>
+      <p className="m-0 text-base">คำขอส่งของ ครั้งที่ {round.roundNo} จะไปที่ผู้ออกใบกำกับภาษี และย้อนกลับไม่ได้</p>
       <label htmlFor="forward-ship-date" className="mt-3 grid gap-1.5">
         <span className="text-sm font-bold text-text">วันที่จะส่ง <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
         <ThaiDateInput id="forward-ship-date" min={bangkokTodayIso()} value={shipDate} onChange={(e) => setShipDate(e.target.value)} />
@@ -51,7 +51,7 @@ export function ShipDateSheet({ round, pending, error = null, onSave, onClose })
       )}
     >
       <label htmlFor="ship-date-edit" className="grid gap-1.5">
-        <span className="text-sm font-bold text-text">วันที่จะส่ง รอบส่งที่ {round.roundNo} <span className="font-normal text-text-muted">เว้นว่างเพื่อลบวันที่</span></span>
+        <span className="text-sm font-bold text-text">วันที่จะส่ง คำขอส่งของ ครั้งที่ {round.roundNo}<span className="font-normal text-text-muted">เว้นว่างเพื่อลบวันที่</span></span>
         <ThaiDateInput id="ship-date-edit" min={bangkokTodayIso()} value={shipDate} onChange={(e) => setShipDate(e.target.value)} />
       </label>
       {error ? <p role="alert" className="m-0 mt-2 text-sm text-danger" data-testid="ship-date-error">{error}</p> : null}

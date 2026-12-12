@@ -48,7 +48,7 @@ export function roundTimeline({ round, events, paymentState }) {
     rows.push({ at: round.invoice.invoicedAt, tone: 'ok', title: `ออกใบกำกับ ${round.invoice.number}`, who: round.invoice.invoicedByName });
   }
   for (const e of events ?? []) {
-    const title = e.kind === 'CANCEL' ? 'ยกเลิกรอบส่ง' : e.kind === 'DOC_CORRECTION' ? 'แก้ไขเอกสาร' : `ตั้งสถานะ: ${shipStatusLabel(e.shipStatus)}`;
+    const title = e.kind === 'CANCEL' ? 'ยกเลิกคำขอส่งของ' : e.kind === 'DOC_CORRECTION' ? 'แก้ไขเอกสาร' : `ตั้งสถานะ: ${shipStatusLabel(e.shipStatus)}`;
     const tone = e.kind === 'CANCEL' || e.shipStatus === 'DAMAGED' ? 'bad' : e.kind === 'DOC_CORRECTION' || e.shipStatus === 'DOC_CORRECTED' ? 'warn' : 'info';
     rows.push({ at: e.at, tone, title, who: e.actorName, detail: e.reason ? `เหตุผล: ${e.reason}` : null });
   }
@@ -70,7 +70,7 @@ function StatusTags({ data, Tag }) {
 const PhoneTag = ({ tone, children }) => <PhonePill tone={tone === 'now' ? 'info' : tone}>{children}</PhonePill>;
 
 const titleOf = ({ round, order }) => order.projectName || round.customerName || order.displayCode;
-const subOf = ({ round, order }) => [round.invoice?.number ?? order.displayCode, `รอบส่งที่ ${round.roundNo}`,
+const subOf = ({ round, order }) => [round.invoice?.number ?? order.displayCode, `คำขอส่งของ ครั้งที่ ${round.roundNo}`,
   round.plannedShipDate ? `คิวส่ง ${formatThaiDate(round.plannedShipDate)}` : null].filter(Boolean).join(' · ');
 
 function Files({ round, canAttach, onAttach, attaching, error, phone }) {
@@ -212,7 +212,7 @@ export function ShippingRoundPage({ user }) {
     const status = query.error?.status;
     return (
       <PageStack>
-        <StatePanel title={status === 404 ? 'ไม่พบรอบส่งนี้' : status === 403 ? 'ไม่มีสิทธิ์ดูรอบส่งนี้' : 'โหลดรอบส่งไม่สำเร็จ'}
+        <StatePanel title={status === 404 ? 'ไม่พบคำขอนี้' : status === 403 ? 'ไม่มีสิทธิ์ดูคำขอนี้' : 'โหลดคำขอส่งของไม่สำเร็จ'}
           description={<Link to={back} className="text-link">กลับไปหน้า การขนส่ง</Link>}
           action={status ? null : <Button type="button" variant="secondary" onClick={() => query.refetch()}>ลองอีกครั้ง</Button>} />
       </PageStack>
@@ -229,8 +229,8 @@ export function ShippingRoundPage({ user }) {
   if (phone) {
     return (
       <PhoneStack data-testid="round-page">
-        <PhoneHeader title="รอบส่ง" back={{ to: back, label: 'การขนส่ง' }}
-          action={round.canCancelShip ? <OverflowMenu items={[{ key: 'cancel', label: 'ยกเลิกรอบส่ง', icon: 'close', onSelect: () => setSheet('cancel') }]} /> : null} />
+        <PhoneHeader title="คำขอส่งของ" back={{ to: back, label: 'การขนส่ง' }}
+          action={round.canCancelShip ? <OverflowMenu items={[{ key: 'cancel', label: 'ยกเลิกคำขอส่งของ', icon: 'close', onSelect: () => setSheet('cancel') }]} /> : null} />
         <div className="grid gap-1.5 px-1">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="m-0 text-xl font-bold [overflow-wrap:anywhere]">{titleOf(data)}</h1>
@@ -239,12 +239,12 @@ export function ShippingRoundPage({ user }) {
           <small className="text-sm text-text-muted">{subOf(data)}</small>
         </div>
         <RequestBlock data={data} phone noPrice={noPrice} />
-        <PhoneSection title="ไฟล์ของรอบนี้"><PhoneCard>{files}</PhoneCard></PhoneSection>
+        <PhoneSection title="ไฟล์ของคำขอนี้"><PhoneCard>{files}</PhoneCard></PhoneSection>
         <PhoneSection title="ประวัติการแก้ไข" meta="เก็บทุกครั้ง ไม่ลบ"><PhoneCard><Timeline rows={rows} phone /></PhoneCard></PhoneSection>
         <p className="m-0 px-1 text-sm text-text-muted">{NOTE}</p>
         {round.canSetShipStatus ? (
           <PhoneActionBar>
-            {round.canCancelShip ? <p className="m-0 text-center text-sm text-text-muted">ยกเลิกรอบส่งอยู่ในเมนู ⋯ เฉพาะคลัง</p> : null}
+            {round.canCancelShip ? <p className="m-0 text-center text-sm text-text-muted">ยกเลิกคำขอส่งของอยู่ในเมนู ⋯ เฉพาะคลัง</p> : null}
             <Button type="button" className="min-h-12 w-full" data-testid="round-status-edit" onClick={() => setSheet('status')}>เปลี่ยนสถานะ</Button>
           </PhoneActionBar>
         ) : null}
@@ -260,7 +260,7 @@ export function ShippingRoundPage({ user }) {
         sub={subOf(data)}
       >
         {round.canSetShipStatus ? <Button type="button" variant="secondary" data-testid="round-status-edit" onClick={() => setSheet('status')}>เปลี่ยนสถานะ</Button> : null}
-        {round.canCancelShip ? <Button type="button" variant="danger" data-testid="round-cancel" onClick={() => setSheet('cancel')}>ยกเลิกรอบส่ง</Button> : null}
+        {round.canCancelShip ? <Button type="button" variant="danger" data-testid="round-cancel" onClick={() => setSheet('cancel')}>ยกเลิกคำขอส่งของ</Button> : null}
       </DeskHead>
       <div className={deskCols}>
         <div className={deskStack}>
@@ -268,7 +268,7 @@ export function ShippingRoundPage({ user }) {
           <DeskPanel title="ประวัติการแก้ไข" meta="เก่าสุดก่อน · เก็บทุกครั้ง ไม่ลบ"><Timeline rows={rows} phone={false} /></DeskPanel>
         </div>
         <div className={deskStack}>
-          <DeskPanel title="ไฟล์ของรอบนี้">{files}</DeskPanel>
+          <DeskPanel title="ไฟล์ของคำขอนี้">{files}</DeskPanel>
           <div className="flex gap-2.5 rounded-md border border-solid border-border bg-surface-muted px-3.5 py-3 text-sm text-text-secondary"><Icon name="bell" size={16} className="mt-0.5 flex-none" />{NOTE}</div>
         </div>
       </div>

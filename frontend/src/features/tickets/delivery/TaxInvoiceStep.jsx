@@ -138,7 +138,7 @@ function RemoveFileDialog({ target, busy, onConfirm, onCancel }) {
       open={Boolean(target)}
       tone="danger"
       title={isInvoice ? 'ลบใบกำกับภาษี?' : 'ลบสลิป?'}
-      message={target ? `${target.fileName} จะถูกลบออกจากรอบส่งนี้ แนบไฟล์ใหม่ได้ก่อนยืนยันใบกำกับ` : ''}
+      message={target ? `${target.fileName} จะถูกลบออกจากคำขอนี้ แนบไฟล์ใหม่ได้ก่อนยืนยันใบกำกับ` : ''}
       confirmLabel="ลบไฟล์"
       cancelLabel="ยกเลิก"
       busy={busy}
@@ -223,7 +223,7 @@ function ReturnToSales({ roundId, onDone, showToast, busy = false }) {
             <textarea className="min-h-24 w-full rounded-md border border-border-input bg-surface px-3 py-2 text-base font-normal" maxLength={300} value={reason}
               placeholder="เช่น ลูกค้าแจ้งเปลี่ยนชื่อในใบกำกับ ให้ฝ่ายขายเลือกใหม่" onChange={(e) => setReason(e.target.value)} />
           </label>
-          <p className="mt-3 text-sm text-text-secondary">รอบนี้กลับไปเป็น &quot;ส่งกลับแก้ไข&quot; ฝ่ายขายเปลี่ยนชื่อแล้วส่งมาใหม่ได้ ไฟล์ที่แนบไว้ไม่ถูกลบ</p>
+          <p className="mt-3 text-sm text-text-secondary">คำขอนี้กลับไปเป็น &quot;ส่งกลับแก้ไข&quot; ฝ่ายขายเปลี่ยนชื่อแล้วส่งมาใหม่ได้ ไฟล์ที่แนบไว้ไม่ถูกลบ</p>
         </Modal>
       ) : null}
     </>
@@ -414,7 +414,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
           {round.expected ? (
             <div className="rounded-md border border-border bg-surface px-4 py-3 text-sm" data-testid="invoice-expected">
               <b className="block text-base">ยอดที่คาดไว้ {formatMoney(round.expected.amount)}</b>
-              <span className="text-text-muted">มูลค่าของรอบนี้ {formatMoney(round.expected.goodsValue)} · หักส่วนมัดจำ {formatMoney(round.expected.depositShare)}</span>
+              <span className="text-text-muted">มูลค่าของคำขอนี้{formatMoney(round.expected.goodsValue)} · หักส่วนมัดจำ {formatMoney(round.expected.depositShare)}</span>
               {Number(amountOf(total)) > 0 && Math.abs(Number(amountOf(total)) - Number(round.expected.amount)) > 1 ? (
                 <p role="status" className="m-0 mt-2 rounded-md bg-warning-bg px-3 py-2 text-warning" data-testid="invoice-expected-mismatch">
                   ยอดที่กรอกไม่ตรงกับยอดที่คาดไว้ กรุณาตรวจสอบ ยืนยันได้ถ้ายอดตามใบกำกับถูกต้อง

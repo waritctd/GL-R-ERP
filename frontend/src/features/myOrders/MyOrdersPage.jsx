@@ -33,7 +33,7 @@ const kindLabel = (kind) => (kind === 'PROJECT' ? 'โครงการ' : PURP
 const rowKey = (r) => (r.waiting ? `w-${r.importRequestId}-${r.product}` : `l-${r.lot.lotId}`);
 const statusKey = (r) => (r.waiting ? 'WAITING' : r.lot.step);
 const isArrived = (r) => !r.waiting && r.lot?.step === 'RECEIVED';
-const lotNote = (r) => (r.waiting ? 'ส่วนที่ยังไม่จัดรอบ' : r.lot.lotCount > 1 ? `ล็อต ${r.lot.lotNo} จาก ${r.lot.lotCount}` : 'ครบทั้งใบ');
+const lotNote = (r) => (r.waiting ? 'ส่วนที่ยังไม่จัดรอบนำเข้า' : r.lot.lotCount > 1 ? `ล็อต ${r.lot.lotNo} จาก ${r.lot.lotCount}` : 'ครบทั้งใบ');
 const whenText = (r) => {
   if (r.waiting) return 'ยังไม่มีกำหนด';
   if (r.lot.step === 'RECEIVED') return `ถึง ${formatThaiDate(r.lot.receivedOn ?? r.lot.arrivedOn)}`;
@@ -41,7 +41,7 @@ const whenText = (r) => {
 };
 /** The pill the phone board prints: "สั่งซื้อแล้ว", "รอออกของ", "ถึงโกดัง ✓". */
 const PHONE_STEP = { ORDERED: 'สั่งซื้อแล้ว', AWAITING_CUSTOMS: 'รอออกของ', RECEIVED: 'ถึงโกดัง ✓' };
-const phoneStatus = (r) => (r.waiting ? { tone: 'warn', text: 'รอจัดรอบ' }
+const phoneStatus = (r) => (r.waiting ? { tone: 'warn', text: 'รอจัดรอบนำเข้า' }
   : { tone: r.lot.step === 'RECEIVED' ? 'ok' : 'info', text: PHONE_STEP[r.lot.step] ?? stepLabel(r.lot.step) });
 const qtyText = (r) => {
   const q = `${formatQty(r.qty)} ${r.unit ?? ''}`.trim();
@@ -51,7 +51,7 @@ const qtyText = (r) => {
 
 /**
  * การขนส่ง (sales view, was ของที่ฉันสั่ง) — the ONE sales page for all incoming goods: every lot of every IR on the rep's project deals AND their
- * no-project orders (sample / showroom / stock), with unplanned quantity as a รอจัดรอบ row. A project row opens that deal's
+ * no-project orders (sample / showroom / stock), with unplanned quantity as a รอจัดรอบนำเข้า row. A project row opens that deal's
  * ส่งของ tab; a no-project row opens the lot sheet. The sales manager sees the team's; the showroom grant sees SHOWROOM orders.
  */
 export function MyOrdersPage({ user, showToast, embedded = false }) {
@@ -130,7 +130,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
     { key: 'product', header: 'สินค้า', render: (r) => <span className="flex flex-col"><b className="text-sm">{r.product}</b><small className="text-text-muted"><code>{r.docNumber}</code> · {lotNote(r)}</small></span> },
     { key: 'factory', header: 'โรงงาน', render: (r) => <span className="whitespace-normal [overflow-wrap:anywhere]">{r.factoryName}</span> },
     { key: 'qty', header: 'จำนวน', render: (r) => <b className="whitespace-normal tabular-nums">{qtyText(r)}</b> },
-    { key: 'status', header: 'สถานะ', render: (r) => (r.waiting ? <StatusBadge tone="warning">รอจัดรอบ</StatusBadge> : <StatusBadge tone={stepTone(r.lot.step)}>{stepLabel(r.lot.step)}</StatusBadge>) },
+    { key: 'status', header: 'สถานะ', render: (r) => (r.waiting ? <StatusBadge tone="warning">รอจัดรอบนำเข้า</StatusBadge> : <StatusBadge tone={stepTone(r.lot.step)}>{stepLabel(r.lot.step)}</StatusBadge>) },
     { key: 'when', header: 'กำหนด', render: (r) => <span className="text-sm">{whenText(r)}</span> },
     { key: 'open', header: '', render: openControl },
   ];
@@ -140,7 +140,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
         <b className="text-sm">{r.who}</b>
         <small className="text-text-muted">{kindLabel(r.kind)}{r.repName ?? r.requesterName ? ` · ${r.repName ?? r.requesterName}` : ''} · <code>{r.docNumber}</code></small>
         <small className="text-text-muted">{r.product} · {lotNote(r)}</small>
-        <small className="text-text-muted">{r.waiting ? 'รอจัดรอบ' : stepLabel(r.lot.step)} · {whenText(r)}</small>
+        <small className="text-text-muted">{r.waiting ? 'รอจัดรอบนำเข้า' : stepLabel(r.lot.step)} · {whenText(r)}</small>
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1 text-right"><b className="tabular-nums">{qtyText(r)}</b>{openControl(r)}</span>
     </div>
@@ -224,7 +224,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
             <span className="flex-none text-sm font-bold text-text-secondary">ขั้นตอน</span>
             <select value={status} onChange={(e) => setStatus(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-md border border-border-input px-2 text-base" data-testid="orders-filter-status">
               <option value="">ทุกขั้นตอน</option>
-              {statuses.map((v) => <option key={v} value={v}>{v === 'WAITING' ? 'รอจัดรอบ' : stepLabel(v)}</option>)}
+              {statuses.map((v) => <option key={v} value={v}>{v === 'WAITING' ? 'รอจัดรอบนำเข้า' : stepLabel(v)}</option>)}
             </select>
           </label>
         ) : null}
@@ -288,7 +288,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
           ))}
         </div>
         {[['rep', 'ผู้ดูแล', rep, setRep, reps], ['project', 'โครงการ', project, setProject, projects.map((p) => [p, p])],
-          ['status', 'สถานะ', status, setStatus, statuses.map((s) => [s, s === 'WAITING' ? 'รอจัดรอบ' : stepLabel(s)])]].map(([key, label, value, set, options]) => (
+          ['status', 'สถานะ', status, setStatus, statuses.map((s) => [s, s === 'WAITING' ? 'รอจัดรอบนำเข้า' : stepLabel(s)])]].map(([key, label, value, set, options]) => (
           options.length > 1 ? (
             <label key={key} className="flex min-w-0 items-center gap-2 mobile:w-full">
               <span className="sr-only">{label}</span>

@@ -86,7 +86,7 @@ function QueueState({ query, phone, readOnly }) {
   if (query.data.length > 0) return null;
   return frame(
     <div data-testid="invoice-queue-empty">
-      <StatePanel state="empty" icon="check" title="ไม่มีรายการรอออกใบกำกับ" description={readOnly ? undefined : 'เมื่อคลังตรวจเอกสารของรอบส่งแล้ว รายการจะขึ้นที่นี่ และคุณจะได้รับแจ้งเตือน'} />
+      <StatePanel state="empty" icon="check" title="ไม่มีรายการรอออกใบกำกับ" description={readOnly ? undefined : 'เมื่อคลังตรวจเอกสารของคำขอส่งของแล้ว รายการจะขึ้นที่นี่ และคุณจะได้รับแจ้งเตือน'} />
     </div>,
   );
 }
@@ -100,11 +100,11 @@ function QueueCells({ item, tone, readOnly }) {
       <td className={cn(deskTable.td, 'align-middle')}><DateStamp date={shipBy(item)} tone={tone} /></td>
       <td className={cn(deskTable.td, 'align-middle')}>
         <b className="block text-md font-bold [overflow-wrap:anywhere]">{name}</b>
-        <small className={deskTable.small}>{item.displayCode} · รอบส่งที่ {item.roundNo}</small>
+        <small className={deskTable.small}>{item.displayCode} · คำขอส่งของ ครั้งที่ {item.roundNo}</small>
         {item.plannedShipDate ? <small className={cn(deskTable.small, 'font-bold')} data-testid="queue-ship-date">คิวส่ง {formatThaiDate(item.plannedShipDate)}</small> : null}
         {wanted ? <small className={cn(deskTable.small, wanted.late && 'font-bold text-warning-dark')} data-testid="queue-wanted-date">{wanted.text}</small> : null}
         <small className={cn(deskTable.small, 'hidden nav-drawer:block')}>ฝ่ายขาย {item.ownerName ?? '-'} · ส่งต่อมา {thaiDateTime(item.forwardedAt)}</small>
-        {qty ? <span className="mt-1 inline-flex"><DeskTag tone="warn">ส่งบางส่วน · เหลือรอบหลัง {qty}</DeskTag></span> : null}
+        {qty ? <span className="mt-1 inline-flex"><DeskTag tone="warn">ส่งบางส่วน · เหลือคำขอถัดไป {qty}</DeskTag></span> : null}
       </td>
       <td className={cn(deskTable.td, 'align-middle nav-drawer:hidden')}>{item.ownerName ?? '-'}</td>
       <td className={cn(deskTable.td, 'whitespace-nowrap align-middle nav-drawer:hidden')}>{thaiDateTime(item.forwardedAt)}</td>
@@ -160,11 +160,11 @@ function QueueRow({ item, tone, readOnly, trailing }) {
       <DateStamp compact date={shipBy(item)} tone={tone} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <b className="text-lg font-bold [overflow-wrap:anywhere]">{nameOf(item)}</b>
-        <small className="text-sm text-text-muted">{item.displayCode} · รอบส่งที่ {item.roundNo}</small>
+        <small className="text-sm text-text-muted">{item.displayCode} · คำขอส่งของ ครั้งที่ {item.roundNo}</small>
         {item.plannedShipDate ? <small className="text-sm font-bold text-text-muted" data-testid="queue-ship-date">คิวส่ง {formatThaiDate(item.plannedShipDate)}</small> : null}
         {wanted ? <small className={cn('text-sm text-text-muted', wanted.late && 'font-bold text-warning-dark')} data-testid="queue-wanted-date">{wanted.text}</small> : null}
         {item.ownerName ? <small className="text-sm text-text-muted">ฝ่ายขาย {item.ownerName}</small> : null}
-        {qty ? <span><PhonePill tone="warn">ส่งบางส่วน · เหลือรอบหลัง {qty}</PhonePill></span> : null}
+        {qty ? <span><PhonePill tone="warn">ส่งบางส่วน · เหลือคำขอถัดไป {qty}</PhonePill></span> : null}
       </span>
       {trailing ?? <Icon name="chevronRight" size={18} className="flex-none text-text-muted" />}
     </Link>
@@ -237,7 +237,7 @@ export function IssuedInvoices({ phone }) {
             <div key={item.roundId} className="grid gap-1.5 border-0 border-t border-solid border-border-subtle px-4 py-3 first:border-t-0">
               <div className="flex items-baseline justify-between gap-3"><b className="text-lg">{item.invoiceNumber}</b><b className="text-phone-md tabular-nums">{formatMoney(item.invoiceTotal)}</b></div>
               <small className="text-sm text-text-muted">{nameOf(item)}</small>
-              <small className="text-sm text-text-muted">{item.displayCode} · รอบส่งที่ {item.roundNo} · {formatThaiDate(item.invoiceDate)}</small>
+              <small className="text-sm text-text-muted">{item.displayCode} · คำขอส่งของ ครั้งที่ {item.roundNo} · {formatThaiDate(item.invoiceDate)}</small>
               <span><PhonePill tone={tone(item)}>{paid(item)}</PhonePill></span>
               <div className="-mx-2 -mb-1.5 flex items-center gap-1">
                 {item.attachmentId ? file(item, linkBtn, 'เปิดไฟล์') : null}
@@ -273,7 +273,7 @@ export function IssuedInvoices({ phone }) {
               </td>
               <td className={cn(deskTable.td, 'align-middle')}>
                 <b className="block text-md font-bold [overflow-wrap:anywhere]">{nameOf(item)}</b>
-                <small className={deskTable.small}>{item.displayCode} · รอบส่งที่ {item.roundNo}<span className="hidden nav-drawer:inline"> · {formatThaiDate(item.invoiceDate)}</span></small>
+                <small className={deskTable.small}>{item.displayCode} · คำขอส่งของ ครั้งที่ {item.roundNo}<span className="hidden nav-drawer:inline"> · {formatThaiDate(item.invoiceDate)}</span></small>
               </td>
               <td className={cn(deskTable.td, deskTable.num, 'align-middle')}><b>{formatMoney(item.invoiceTotal)}</b></td>
               <td className={cn(deskTable.td, 'align-middle')}><DeskTag tone={tone(item)}>{paid(item)}</DeskTag></td>

@@ -382,7 +382,7 @@ describe('DealFulfilmentPanel — ยืนยันการออกใบข�
 
 // Task 9: recording a delivery moved to the round card (DeliveryRoundsPanel, tested there): this panel keeps the delivery
 // table and history, and no longer holds a record or complete button, whatever the server advertises.
-describe('DealFulfilmentPanel — การบันทึกส่งสินค้าย้ายไปที่รอบส่ง', () => {
+describe('DealFulfilmentPanel — การบันทึกส่งสินค้าย้ายไปที่คำขอส่งของ', () => {
   const lines = [{ id: 21, brand: 'Equipe', model: 'Raku 20x20', qty: 120, qtyDelivered: 56, qtyFromStock: 0 }];
 
   beforeEach(() => {

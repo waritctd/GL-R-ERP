@@ -159,8 +159,8 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
     >
       <div className="flex flex-col gap-4">
         <p className="m-0 text-sm text-text-secondary" data-testid="record-delivery-ref">
-          {noInvoice ? `ออเดอร์ ${order?.orderNo ?? 1}${uninvoicedRound ? ` · รอบส่งที่ ${uninvoicedRound.roundNo}` : ''} · ยังไม่มีใบกำกับภาษี` : (
-            <>ออเดอร์ {order?.orderNo ?? 1} · รอบส่งที่ {round.roundNo} · ใบกำกับ <span className="font-mono">{round.invoice?.number ?? '-'}</span></>
+          {noInvoice ? `ออเดอร์ ${order?.orderNo ?? 1}${uninvoicedRound ? ` · คำขอส่งของ ครั้งที่ ${uninvoicedRound.roundNo}` : ''} · ยังไม่มีใบกำกับภาษี` : (
+            <>ออเดอร์ {order?.orderNo ?? 1} · คำขอส่งของ ครั้งที่ {round.roundNo} · ใบกำกับ <span className="font-mono">{round.invoice?.number ?? '-'}</span></>
           )}
         </p>
         {noInvoice ? (

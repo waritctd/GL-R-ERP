@@ -10,7 +10,7 @@ import { formatQty, lotProduct, lotWho, roundTitle, stepLabel } from './shipment
 import { invalidateAfterRoundChange } from './useRoundUndo.jsx';
 
 /** One lot of a round that has not left: change its quantity, move it to another round of the same factory, or take it
- * off (the quantity goes back to "รอจัดรอบ"). `targets` are the other rounds of this factory that have not left. */
+ * off (the quantity goes back to "รอจัดรอบนำเข้า"). `targets` are the other rounds of this factory that have not left. */
 export function LotModal({ round, lot, targets, onClose, showToast }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -40,7 +40,7 @@ export function LotModal({ round, lot, targets, onClose, showToast }) {
   });
   const remove = useMutation({
     mutationFn: () => api.shipmentRounds.removeLot(round.id, lot.lotId),
-    onSuccess: (d) => finish(d, 'เอาออกจากรอบแล้ว ส่วนนี้กลับไปรอจัดรอบ'),
+    onSuccess: (d) => finish(d, 'เอาออกจากรอบนำเข้าแล้ว ส่วนนี้กลับไปรอจัดรอบนำเข้า'),
     onError: fail,
   });
   const busy = change.isPending || move.isPending || remove.isPending;
@@ -52,23 +52,23 @@ export function LotModal({ round, lot, targets, onClose, showToast }) {
       <div className="flex flex-col gap-5">
         <p className="m-0 text-sm text-text-muted">{lotProduct(lot)} · สั่ง {formatQty(lot.itemQty)} {lot.unit ?? ''}</p>
         <div className="flex flex-col gap-2">
-          <label htmlFor="lot-qty" className="text-xs font-bold text-text-secondary">จำนวนที่ไปรอบนี้ ({lot.unit ?? 'หน่วย'})</label>
+          <label htmlFor="lot-qty" className="text-xs font-bold text-text-secondary">จำนวนที่ไปรอบนำเข้านี้ ({lot.unit ?? 'หน่วย'})</label>
           <input id="lot-qty" type="number" inputMode="decimal" min="0" step="any" className="min-h-11 w-full text-base" value={qty} onChange={(e) => setQty(e.target.value)} />
           <Button type="button" variant="secondary" disabled={busy || !qtyOk || Number(qty) === Number(lot.qty)} onClick={() => change.mutate()} data-testid="lot-save-qty">บันทึกจำนวน</Button>
         </div>
         {targets.length > 0 ? (
           <div className="flex flex-col gap-2">
-            <label htmlFor="lot-move" className="text-xs font-bold text-text-secondary">ย้ายไปรอบอื่นของโรงงานนี้ (เช่น ตกเรือ / ตกตู้)</label>
+            <label htmlFor="lot-move" className="text-xs font-bold text-text-secondary">ย้ายไปรอบนำเข้าอื่นของโรงงานนี้ (เช่น ตกเรือ / ตกตู้)</label>
             <select id="lot-move" className="min-h-11 w-full text-base" value={to} onChange={(e) => setPicked(e.target.value)}>
               {targets.map((t) => <option key={t.id} value={t.id}>{roundTitle(t)} · #{t.id} · {stepLabel(t.importStep)}</option>)}
             </select>
-            {moveRewinds ? <small className="text-text-muted">รอบปลายทางอยู่ขั้น “{stepLabel(target.importStep)}” ใบขอซื้อนี้จะย้อนไปขั้นนั้น</small> : null}
+            {moveRewinds ? <small className="text-text-muted">รอบนำเข้าปลายทางอยู่ขั้น “{stepLabel(target.importStep)}” ใบขอซื้อนี้จะย้อนไปขั้นนั้น</small> : null}
             <Button type="button" variant="secondary" disabled={busy || !to} onClick={() => move.mutate()} data-testid="lot-move-go">ย้ายล็อต</Button>
           </div>
         ) : null}
         <div className="flex flex-col gap-2">
-          <Button type="button" variant="secondary" disabled={busy} onClick={() => remove.mutate()} data-testid="lot-remove">เอาออกจากรอบนี้</Button>
-          <small className="text-text-muted">ส่วนที่เอาออกกลับไปอยู่ที่ รอจัดรอบ</small>
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => remove.mutate()} data-testid="lot-remove">เอาออกจากรอบนำเข้านี้</Button>
+          <small className="text-text-muted">ส่วนที่เอาออกกลับไปอยู่ที่ รอจัดรอบนำเข้า</small>
         </div>
       </div>
     </Modal>

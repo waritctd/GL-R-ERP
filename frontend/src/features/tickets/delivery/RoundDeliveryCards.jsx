@@ -10,7 +10,7 @@ import { mapHref, telHref } from '../../warehouse/tripText.jsx';
 
 const CARD = 'flex flex-col gap-2 rounded-md border border-border bg-surface px-4 py-3';
 const TITLE = 'm-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary';
-const SOURCE_LABEL = { INVOICE_ADDRESS: 'ที่อยู่ใบกำกับ', PREVIOUS_ROUND: 'เหมือนรอบก่อน', TYPED: 'ฝ่ายขายระบุ' };
+const SOURCE_LABEL = { INVOICE_ADDRESS: 'ที่อยู่ใบกำกับ', PREVIOUS_ROUND: 'เหมือนคำขอก่อน', TYPED: 'ฝ่ายขายระบุ' };
 
 function Card({ title, meta = null, children, testId }) {
   return (

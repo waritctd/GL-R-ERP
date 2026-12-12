@@ -12,7 +12,7 @@ const LABEL = 'flex items-baseline justify-between gap-2 text-[0.8125rem] font-b
 const INPUT = 'w-full rounded-md border-[1.5px] border-border-input bg-surface px-3 py-2 text-base font-normal text-text';
 const OPTION = 'flex min-h-14 cursor-pointer items-center gap-3 rounded-md border-[1.5px] px-3 py-2';
 
-/** The newest other round of the job that has an address ("เหมือนรอบที่ N"), or null. */
+/** The newest other round of the job that has an address ("เหมือนคำขอส่งของ ครั้งที่ N"), or null. */
 export function previousDeliveryOf(rounds, roundId) {
   return [...(rounds ?? [])].filter((r) => r.id !== roundId && r.deliveryAddress)
     .sort((a, b) => b.roundNo - a.roundNo)[0] ?? null;
@@ -49,7 +49,7 @@ export function DeliveryPlaceField({ round, previous = null, disabled = false, o
   };
   const chips = [
     round.customerAddress ? ['INVOICE_ADDRESS', 'ที่อยู่ใบกำกับ', () => fill('INVOICE_ADDRESS', round.customerAddress)] : null,
-    previous ? ['PREVIOUS_ROUND', `เหมือนรอบที่ ${previous.roundNo}`,
+    previous ? ['PREVIOUS_ROUND', `เหมือนคำขอส่งของ ครั้งที่ ${previous.roundNo}`,
       () => fill('PREVIOUS_ROUND', previous.deliveryAddress, previous.deliveryMapUrl ?? '')] : null,
     ['PICKUP', 'ลูกค้ามารับเอง', () => { setPicked('PICKUP'); onSave({ customerPickup: true }); }],
     // An empty box saves nothing yet (a blank address clears it): the typing is saved when the box loses focus.

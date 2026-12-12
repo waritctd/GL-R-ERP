@@ -59,7 +59,7 @@ export function SendBackSheet({ ticketId, order, round, onClose }) {
     >
       <div className="flex flex-col gap-5">
         <p className="m-0 text-md text-text-muted">
-          {orderLabel}รอบส่งที่ {round.roundNo} · เรื่องจะกลับไปที่{order.ownerName || 'ฝ่ายขาย'} พร้อมเหตุผลนี้
+          {orderLabel}คำขอส่งของ ครั้งที่ {round.roundNo} · เรื่องจะกลับไปที่{order.ownerName || 'ฝ่ายขาย'} พร้อมเหตุผลนี้
         </p>
         {error ? <p role="alert" className="m-0 text-sm text-danger" data-testid="send-back-error">{error}</p> : null}
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">

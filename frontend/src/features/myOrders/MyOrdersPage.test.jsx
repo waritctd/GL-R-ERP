@@ -47,7 +47,7 @@ describe('การขนส่ง (มุมมองฝ่ายขาย)', (
     const incoming = await screen.findByTestId('orders-incoming');
     expect(within(incoming).getAllByText('IR-TEST-001').length).toBeGreaterThan(0);
     expect(within(screen.getByTestId('orders-arrived')).getAllByText('IR-TEST-004').length).toBeGreaterThan(0);
-    expect(within(incoming).getAllByText('รอจัดรอบ').length).toBeGreaterThan(0);
+    expect(within(incoming).getAllByText('รอจัดรอบนำเข้า').length).toBeGreaterThan(0);
     expect(within(incoming).getAllByRole('link', { name: 'เปิดงาน' })[0].getAttribute('href')).toBe('/tickets/101?tab=ship');
 
     fireEvent.click(within(incoming).getByTestId('order-open-2'));

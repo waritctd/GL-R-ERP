@@ -43,7 +43,7 @@ describe('RoundText (feedback #119)', () => {
   it('leads with the tax invoice name, then the project, then where and whom', () => {
     render(<RoundText round={round({ invoiceNumber: 'IV2601234' })} />);
     expect(headline()).toEqual(['บริษัท ตัวอย่างค้าปลีก จำกัด']);
-    expect(screen.getByText(/^IV2601234 · PR-2026-0013-1 · รอบส่งที่ 2/)).toBeTruthy(); // feedback #120
+    expect(screen.getByText(/^IV2601234 · PR-2026-0013-1 · คำขอส่งของ ครั้งที่ 2/)).toBeTruthy(); // feedback #120
     expect(screen.getByText('โครงการ Mega Bangna Retail')).toBeTruthy();
     expect(screen.getByTestId('round-where').textContent).toBe('39 ถ.บางนา–ตราด บางพลี สมุทรปราการ · คุณวิชัย ตัวอย่าง');
   });
@@ -89,7 +89,7 @@ describe('stopsText: คัดลอกทุกจุดส่งไปส่�
       ],
     };
     expect(stopsText(trip)).toBe([
-      'รอบส่ง 9 ธ.ค. 2569 · สายบางนา–สมุทรปราการ · รอบเช้า 08:00–12:00',
+      'รอบรถ 9 ธ.ค. 2569 · สายบางนา–สมุทรปราการ · รอบเช้า 08:00–12:00',
       '',
       '1. บริษัท ตัวอย่างค้าปลีก จำกัด',
       'ที่อยู่: 88 ซ.บางนา–ตราด 25 เขตบางนา',
