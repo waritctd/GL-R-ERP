@@ -111,7 +111,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
   const counts = useMemo(() => Object.fromEntries(CHIPS.map((c) => [c.key, c.key === 'ALL' ? rows.length : rows.filter((r) => r.kind === c.key).length])), [rows]);
 
   // Same gate the deal page's old incoming panel used: the CEO, or the rep who owns the deal, may message import about a lot.
-  const canMessage = (r) => r.ticketId != null && !r.waiting && (user?.role === 'ceo' || isSalesOwner({ createdById: r.repId, keyedById: r.keyedById }, user));
+  const canMessage = (r) => r.ticketId != null && !r.waiting && (user?.role === 'ceo' || (user?.role === 'sales' && isSalesOwner({ createdById: r.repId, keyedById: r.keyedById }, user)));
   const messageButton = (r) => (canMessage(r)
     ? <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(r)} data-testid={`order-open-${r.lot.lotId}`}>ข้อความ</Button> : null);
   const openControl = (r) => (r.ticketId != null

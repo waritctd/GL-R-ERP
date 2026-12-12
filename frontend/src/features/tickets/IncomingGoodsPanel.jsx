@@ -22,20 +22,29 @@ const lotShortfall = (lot) => (lot.receivedQty != null && Number(lot.receivedQty
   ? `ขาด ${formatQty(Number(lot.qty) - Number(lot.receivedQty))} ${lot.unit ?? ''}`.trim() : null);
 
 /** N06: one lot, read-only: its steps with dates, the vessel, the customer's wanted date, and a message to import. */
-export function LotSheet({ ticketId, ir, lot, wantedBy, canMessage, showToast, onClose }) {
+export function LotSheet({ ticketId, ir, lot: initialLot = null, lots = null, wantedBy, canMessage, showToast, onClose }) {
+  const list = lots ?? (initialLot ? [initialLot] : []);
+  const [pickedId, setPickedId] = useState(initialLot?.lotId ?? list[0]?.lotId);
+  const lot = list.find((l) => l.lotId === pickedId) ?? null;
   const [message, setMessage] = useState('');
   const [writing, setWriting] = useState(false);
   const send = useMutation({
-    // The existing deal comment: import reads the deal's thread on its own deal page.
-    mutationFn: () => api.tickets.comment(ticketId, { message: `ถึงฝ่ายนำเข้า · ${ir.docNumber} · ${lot.product} (${lotNote(lot)}): ${message.trim()}` }),
+    // The existing deal comment: import reads the deal's thread on its own deal page. No lot yet: the IR number alone heads it.
+    mutationFn: () => api.tickets.comment(ticketId, { message: `ถึงฝ่ายนำเข้า · ${ir.docNumber}${lot ? ` · ${lot.product} (${lotNote(lot)})` : ''}: ${message.trim()}` }),
     onSuccess: () => { showToast?.('success', 'ส่งข้อความถึงฝ่ายนำเข้าแล้ว'); setWriting(false); setMessage(''); },
     onError: (e) => showToast?.('error', e?.message ?? 'ส่งข้อความไม่สำเร็จ'),
   });
-  const current = importStepIndex(lot.step);
-  const isDone = (i) => i < current || lot.step === 'RECEIVED';
+  const current = lot ? importStepIndex(lot.step) : 0;
+  const isDone = (i) => i < current || lot?.step === 'RECEIVED';
   return (
-    <Modal title={`ล็อต ${lot.lotNo} จาก ${lot.lotCount}`} closeLabel="ปิด" onClose={onClose} testId="incoming-lot-sheet">
+    <Modal title={lot ? `ล็อต ${lot.lotNo} จาก ${lot.lotCount}` : `ใบขอซื้อ ${ir.docNumber}`} closeLabel="ปิด" onClose={onClose} testId="incoming-lot-sheet">
       <div className="flex flex-col gap-4">
+        {list.length > 1 ? (
+          <select value={pickedId} onChange={(e) => setPickedId(Number(e.target.value))} aria-label="เลือกล็อต" className="min-h-11 rounded-md border border-border-input px-2 text-base" data-testid="incoming-lot-select">
+            {list.map((l) => <option key={l.lotId} value={l.lotId}>{`${l.product} · ล็อต ${l.lotNo}/${l.lotCount}`}</option>)}
+          </select>
+        ) : null}
+        {lot ? (<>
         <div>
           <p className="m-0 text-xl font-bold leading-[1.3]">{lot.product} · {lotQtyText(lot)}</p>
           <p className="m-0 mt-1 text-sm text-text-muted">{ir.factoryName} · {ir.docNumber}</p>
@@ -63,6 +72,7 @@ export function LotSheet({ ticketId, ir, lot, wantedBy, canMessage, showToast, o
             <div key={k} className="flex justify-between gap-3 border-t border-border-subtle py-1.5 first:border-t-0"><span className="text-text-muted">{k}</span><b className="text-right">{v}</b></div>
           ))}
         </div>
+        </>) : <p className="m-0 text-sm text-text-muted">{ir.factoryName ? `${ir.factoryName} · ` : ''}{ir.docNumber} · ยังไม่ได้จัดรอบนำเข้า</p>}
         {canMessage ? (writing ? (
           <div className="flex flex-col gap-2">
             <label htmlFor="incoming-message" className="text-xs font-bold text-text-secondary">ข้อความถึงฝ่ายนำเข้า</label>

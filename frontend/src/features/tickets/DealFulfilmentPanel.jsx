@@ -21,25 +21,6 @@ import { formatQty } from '../fulfilment/shipmentRounds.js';
 import { nextFulfilmentActionCode } from './importActions.js';
 import { ImportRequestFactoryCard } from './ImportRequestFactoryCard.jsx';
 import { LotSheet } from './IncomingGoodsPanel.jsx';
-
-// A message to import about an IR that has no lot yet: the same deal comment LotSheet posts, headed by the IR number.
-function IrMessageSheet({ ticketId, docNumber, showToast, onClose }) {
-  const [message, setMessage] = useState('');
-  const send = useMutation({
-    mutationFn: () => api.tickets.comment(ticketId, { message: `ถึงฝ่ายนำเข้า · ${docNumber}: ${message.trim()}` }),
-    onSuccess: () => { showToast?.('success', 'ส่งข้อความถึงฝ่ายนำเข้าแล้ว'); onClose(); },
-    onError: (e) => showToast?.('error', e?.message ?? 'ส่งข้อความไม่สำเร็จ'),
-  });
-  return (
-    <Modal title={`ข้อความถึงฝ่ายนำเข้า · ${docNumber}`} closeLabel="ปิด" onClose={onClose} testId="incoming-lot-sheet">
-      <div className="flex flex-col gap-2">
-        <label htmlFor="incoming-message" className="text-xs font-bold text-text-secondary">ข้อความถึงฝ่ายนำเข้า</label>
-        <textarea id="incoming-message" className="min-h-24 w-full text-base" value={message} onChange={(e) => setMessage(e.target.value)} />
-        <Button type="button" variant="primary" disabled={send.isPending || !message.trim()} onClick={() => send.mutate()} data-testid="incoming-message-send">ส่งข้อความ</Button>
-      </div>
-    </Modal>
-  );
-}
 import { NotDeliveredSheet } from './delivery/NotDeliveredSheet.jsx';
 import { isOwnerOrKeyer, isSalesOwner } from './dealOwnership.js';
 import { canAccessPath, runsImportSteps } from '../../app/permissions.js';
@@ -367,9 +348,9 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
     if (ir.ordered == null) {
       return marked > 0 || ir.lots.some((l) => l.receivedQty != null && Number(l.receivedQty) < Number(l.qty)) ? { mixed: true } : null;
     }
-    if (Number(ir.received) >= Number(ir.ordered)) return null; // the marked part comes off ordered, so received can only reach ordered if nothing is marked
+    if (Number(ir.received) >= Number(ir.ordered)) return null; // ordered includes the marked part, so received only reaches it when nothing is marked
     // ขาด only when the IR is complete on received rounds; a partial whose rest is still coming is not short yet
-    // (less what was marked ไม่ได้รับของ: that part is already named on its own, never counted twice)
+    // (ordered includes the part marked ไม่ได้รับของ, so that part comes off: it is named on its own and never counted twice)
     const gap = ir.importStep === 'RECEIVED' ? Number(ir.ordered) - marked - Number(ir.received) : 0;
     const missing = gap > 0 ? gap : null;
     return { received: formatQty(ir.received), ordered: formatQty(ir.ordered), unit: ir.unit ?? '', missing: missing == null ? null : formatQty(missing),
@@ -817,7 +798,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
   });
   const linkIncoming = (myIncomingQuery.data?.rows ?? []).some((r) => String(r.ticketId) === String(ticketId));
   // The deal page's old incoming panel gate: the CEO, or the owning or keying sales rep.
-  const canMessageImport = role === 'ceo' || isSalesOwner(summary, user);
+  const canMessageImport = role === 'ceo' || (role === 'sales' && isSalesOwner(summary, user));
   const [messaging, setMessaging] = useState(null);
   function irStatusLine(row, prefix = null) {
     const step = importStepMeta(row.importStep);
@@ -833,17 +814,13 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
     const inIr = incomingIrOf(row);
     const lots = inIr?.lots ?? [];
     const docNumber = row.docNumber ?? inIr?.docNumber;
-    if (!canMessageImport || !docNumber) return line;
-    // One button per lot; an IR with no lot yet (still waiting for an import round) messages on its document number alone.
+    // Live issued IRs only; an IR with no lot waits for an import round, and that is known only once the incoming data has loaded.
+    const live = (row.status ?? 'ISSUED') === 'ISSUED';
+    if (!canMessageImport || !docNumber || !live || !incomingQuery.isSuccess) return line;
     return (
       <span className="inline-flex flex-wrap items-center gap-2">{line}
-        {lots.length === 0
-          ? <Button type="button" size="sm" variant="secondary" onClick={() => setMessaging({ docNumber })} data-testid={`ir-message-${row.id}`}>ข้อความถึงฝ่ายนำเข้า</Button>
-          : lots.map((lot) => (
-            <Button key={lot.lotId} type="button" size="sm" variant="secondary" onClick={() => setMessaging({ ir: inIr, lot })}
-              data-testid={lots.length === 1 ? `ir-message-${row.id}` : `ir-message-${row.id}-${lot.lotId}`}>
-              {lots.length === 1 ? 'ข้อความถึงฝ่ายนำเข้า' : `ข้อความถึงฝ่ายนำเข้า · ล็อต ${lot.lotNo}`}
-            </Button>))}
+        <Button type="button" size="sm" variant="secondary" data-testid={`ir-message-${row.id}`}
+          onClick={() => setMessaging({ ir: inIr ?? { docNumber, factoryName: row.factoryName }, lots })}>ข้อความถึงฝ่ายนำเข้า</Button>
       </span>
     );
   }
@@ -1127,8 +1104,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
         </div>
       </div>
 
-      {messaging?.lot ? <LotSheet ticketId={ticketId} ir={messaging.ir} lot={messaging.lot} wantedBy={incomingQuery.data?.wantedBy} canMessage={canMessageImport} showToast={showToast} onClose={() => setMessaging(null)} /> : null}
-      {messaging && !messaging.lot ? <IrMessageSheet ticketId={ticketId} docNumber={messaging.docNumber} showToast={showToast} onClose={() => setMessaging(null)} /> : null}
+      {messaging ? <LotSheet ticketId={ticketId} ir={messaging.ir} lots={messaging.lots} wantedBy={incomingQuery.data?.wantedBy} canMessage={canMessageImport} showToast={showToast} onClose={() => setMessaging(null)} /> : null}
 
       {itemsOpen ? (
         <Modal

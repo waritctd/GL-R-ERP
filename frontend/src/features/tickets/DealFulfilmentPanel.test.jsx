@@ -258,11 +258,21 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       expect(await screen.findByTestId('incoming-message-send')).not.toBeNull();
     });
 
+    it('several lots: one message button per IR, the lot is picked inside the sheet', async () => {
+      const lot = (n) => ({ lotId: n, product: 'X', qty: 70, receivedQty: null, lotNo: n, lotCount: 2, step: 'ORDERED' });
+      api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [{ importRequestId: 11, docNumber: 'IR26001', importStep: 'ORDERED', unit: 'แผ่น', ordered: 140, received: 0,
+        notDelivered: 0, lots: [lot(1), lot(2)], waiting: [] }], unlinked: [] });
+      renderPanel(CEO, [issuedRow()]);
+      fireEvent.click(await screen.findByTestId('ir-message-11'));
+      expect((await screen.findByTestId('incoming-lot-select')).querySelectorAll('option').length).toBe(2);
+    });
+
     it('an IR with no lot yet still lets the CEO message import, headed by the IR number', async () => {
       api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [], unlinked: [] });
       api.tickets.comment = vi.fn().mockResolvedValue({});
       renderPanel(CEO, [issuedRow()]);
       fireEvent.click(await screen.findByTestId('ir-message-11'));
+      fireEvent.click(await screen.findByTestId('incoming-message-open'));
       fireEvent.change(await screen.findByLabelText('ข้อความถึงฝ่ายนำเข้า'), { target: { value: 'ขอเร่ง' } });
       fireEvent.click(screen.getByTestId('incoming-message-send'));
       await waitFor(() => expect(api.tickets.comment).toHaveBeenCalledWith(1, { message: 'ถึงฝ่ายนำเข้า · IR26001: ขอเร่ง' }));
