@@ -41,6 +41,12 @@ describe('resolveWorkState', () => {
     expect(result.action).toMatchObject({ key: 'create_pcr' });
   });
 
+  it('sales_manager Sales Support (grant) gets the rep\'s CREATE_PCR; without the grant, none', () => {
+    const deal = baseDeal();
+    expect(resolveWorkState({ role: 'sales_manager', canManageAllSalesDocuments: true }, deal, []).action).toMatchObject({ key: 'create_pcr' });
+    expect(resolveWorkState({ role: 'sales_manager' }, deal, []).action).toBeNull();
+  });
+
   it('import viewer on an import-gated stage falls through to nextImportAction', () => {
     const deal = { id: 1, lifecycle: 'ACTIVE', salesStage: 'PROCUREMENT', status: 'quotation_issued', fulfillmentStatus: 'IR_SENT' };
     const result = resolveWorkState({ role: 'import' }, deal, []);

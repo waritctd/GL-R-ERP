@@ -30,6 +30,7 @@ import { canApproveDealQuotationNow } from '../quotations/quotationMeta.js';
 import {
   nextSalesAction, outcomeSecondaryAction, PARTY_LABEL, pendingRequestQuotation, reviseAction, REVISE_STAGES, SALES_ACTION,
 } from './salesActions.js';
+import { holdsAllSalesDocumentsGrant } from './dealOwnership.js';
 import { nextImportAction } from './importActions.js';
 import { nextAccountAction } from './accountActions.js';
 
@@ -85,7 +86,8 @@ export function resolveWorkState(user, deal, pricingRequests = [], { reviseTarge
     }
   }
 
-  const action = role === 'sales' ? nextSalesAction(deal, pricingRequests, { reviseTarget, offRouteParties, quotationByRequest, depositNotice, remainingInvoice, chain, importRequests, items, procurementSource })
+  // Sales Support holding the grant (a sales_manager too, e.g. ผึ้ง) works the sales side of any deal, as the server allows.
+  const action = role === 'sales' || (role === 'sales_manager' && holdsAllSalesDocumentsGrant(user)) ? nextSalesAction(deal, pricingRequests, { reviseTarget, offRouteParties, quotationByRequest, depositNotice, remainingInvoice, chain, importRequests, items, procurementSource })
     : role === 'import' ? nextImportAction(deal, pricingRequests)
       : role === 'account' ? nextAccountAction(deal)
         : null;
