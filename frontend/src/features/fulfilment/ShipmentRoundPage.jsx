@@ -20,7 +20,7 @@ import { IMPORT_STEPS, importStepIndex } from '../importProgress/importSteps.js'
 import { AdvanceRoundSheet } from './AdvanceRoundSheet.jsx';
 import { DownloadIrButton } from './DownloadIrButton.jsx';
 import { IrNo } from './IrNo.jsx';
-import { canAccessPath, isSalesSupport, runsImportSteps } from '../../app/permissions.js';
+import { canAccessPath, runsImportSteps } from '../../app/permissions.js';
 import { LotModal } from './LotModal.jsx';
 import { PlanRoundSheet } from './PlanRoundSheet.jsx';
 import { RoundDocuments } from './RoundDocuments.jsx';
@@ -80,7 +80,7 @@ export function ShipmentRoundPage({ user, showToast }) {
   const editable = runsImportSteps(user);
   const seesCosts = user?.role === 'import' || user?.role === 'ceo';
   const canOpenDeal = canAccessPath('/import/deals/1', user);
-  const canDownloadIr = user?.role !== 'warehouse' && !isSalesSupport(user); // the stored IR PDF is import's (cost and factory data)
+  const canDownloadIr = user?.role !== 'warehouse' && !(runsImportSteps(user) && !['import', 'ceo'].includes(user.role)); // the stored IR PDF is import's (cost and factory data)
   const [advancing, setAdvancing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [planning, setPlanning] = useState(false);

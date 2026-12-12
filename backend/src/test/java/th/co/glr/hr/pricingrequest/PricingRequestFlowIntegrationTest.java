@@ -213,6 +213,22 @@ class PricingRequestFlowIntegrationTest extends AbstractPostgresIntegrationTest 
     // ── Pricing Request attachments (V69, review remediation COMMIT 4) ──────
 
     @Test
+    void salesSupportWithTheSalesManagerRole_createsAndSubmitsOnAnotherRepsDeal_onlyWithTheGrant() {
+        assertThatThrownBy(() -> pricingRequestService.createDraft(ticketId, designerCreateRequest(), salesManagerActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
+            java.util.Map.of("id", salesManagerUserId));
+        try {
+            long id = pricingRequestService.createDraft(ticketId, designerCreateRequest(), salesManagerActor).summary().id();
+            assertThat(pricingRequestService.submit(id, salesManagerActor).summary().status())
+                .isNotEqualTo(PricingRequestStatus.DRAFT);
+        } finally {
+            jdbc.update("UPDATE hr.employee_grant SET revoked_at = now() WHERE capability = 'MANAGE_ALL_SALES_DOCUMENTS' AND revoked_at IS NULL AND employee_id = :id",
+                java.util.Map.of("id", salesManagerUserId));
+        }
+    }
+
+    @Test
     void draftPricingRequest_isPrivateToOwnerAndOversightUntilSubmitted() {
         long id = pricingRequestService.createDraft(ticketId, designerCreateRequest(), salesActor).summary().id();
 
