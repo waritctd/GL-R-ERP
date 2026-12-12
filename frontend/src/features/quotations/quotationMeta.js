@@ -510,6 +510,12 @@ export const FULL_PAYMENT_TERM_OPTIONS = [
   { code: 'CREDIT', label: 'บริษัทขอรับเงินค่าสินค้าภายใน … วัน นับจากวันที่ส่งมอบสินค้า (เครดิต)' },
 ];
 
+// "รับมัดจำ" (V278): which sentence the deposit line prints. ORDER = today's wording and goes through an IR; RESERVE has no IR.
+export const DEPOSIT_KIND_OPTIONS = [
+  { code: 'ORDER', label: 'เมื่อสั่งซื้อสินค้า' },
+  { code: 'RESERVE', label: 'เพื่อยืนยันการจองสินค้า' },
+];
+
 export function fullPaymentTermLabel(value) {
   return FULL_PAYMENT_TERM_OPTIONS.find((o) => o.code === value)?.label ?? value ?? '-';
 }

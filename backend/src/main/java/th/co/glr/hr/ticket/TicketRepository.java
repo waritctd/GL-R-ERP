@@ -1322,6 +1322,11 @@ public class TicketRepository {
             (rs, n) -> rs.getString(1)).stream().findFirst();
     }
 
+    public Optional<String> quotationDepositKind(long quotationId) {
+        return jdbc.query("SELECT deposit_kind FROM sales.quotation WHERE quotation_id = :id", Map.of("id", quotationId),
+            (rs, n) -> rs.getString(1)).stream().findFirst();
+    }
+
     public Optional<Instant> findProcurementSourceDecidedAt(long ticketId) {
         return jdbc.query("SELECT procurement_source_decided_at FROM sales.ticket WHERE ticket_id = :ticketId",
             Map.of("ticketId", ticketId), (rs, n) -> rs.getTimestamp(1))

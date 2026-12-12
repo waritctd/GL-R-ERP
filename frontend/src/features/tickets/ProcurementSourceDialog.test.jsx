@@ -40,6 +40,14 @@ describe('ProcurementSourceDialog', () => {
     expect(decide).toHaveBeenCalledWith(7, { lines: [{ itemId: 1, fromStock: false }, { itemId: 2, fromStock: true }] });
   });
 
+  it('starts an undecided RESERVE deal (เพื่อยืนยันการจองสินค้า) with every line from stock, and posts it', async () => {
+    decide.mockResolvedValue({ ticket: { id: 7 } });
+    const { onDecided } = renderDialog({ ...oldDeal([{ itemId: 1, fromStock: false }, { itemId: 2, fromStock: false }]), depositKind: 'RESERVE' });
+    fireEvent.click(screen.getByRole('button', { name: 'ยืนยัน' }));
+    await waitFor(() => expect(onDecided).toHaveBeenCalledWith({ id: 7 }, { anyImport: false }));
+    expect(decide).toHaveBeenCalledWith(7, { lines: [{ itemId: 1, fromStock: true }, { itemId: 2, fromStock: true }] });
+  });
+
   it("shows the server's 409 message and stays open", async () => {
     rejectWith = Object.assign(new Error('เลือกที่มาสินค้าของดีลนี้แล้ว แก้ไขไม่ได้'), { status: 409 });
     const { onDecided, onClose } = renderDialog(oldDeal([{ itemId: 1, fromStock: false }, { itemId: 2, fromStock: true }]));

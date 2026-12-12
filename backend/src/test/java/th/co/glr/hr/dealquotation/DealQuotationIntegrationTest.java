@@ -515,6 +515,24 @@ class DealQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(created.creditDays()).isEqualTo(30);
     }
 
+    /** "รับมัดจำ" RESERVE (#126): stored, kept on a revision-style update that omits it, and printed as line 2 only at 0 < % < 100. */
+    @Test
+    void reserveDepositKind_isStored_keptWhenOmitted_andPrintsTheReservationLine() {
+        DealQuotationDto created = quotationService.create(ticketId,
+            withDepositAndTerm(upsertRequest(List.of(sampleItem("100.00", 10))), 30, "CREDIT", 30, null)
+                .withDepositKind("RESERVE"), salesActor);
+        assertThat(created.depositKind()).isEqualTo("RESERVE");
+        assertThat(DealQuotationRenderAdapter.toRenderModel(created, null, null).remarkLines())
+            .contains("2.บริษัทขอรับเงินมัดจำ 30% เพื่อยืนยันการจองสินค้า ส่วนที่เหลือเครดิต 30 วัน");
+        DealQuotationDto updated = quotationService.update(created.id(),
+            withDepositAndTerm(upsertRequest(List.of(sampleItem("100.00", 10))), 30, "CREDIT", 30, null), salesActor);
+        assertThat(updated.depositKind()).isEqualTo("RESERVE");
+        DealQuotationDto full = quotationService.update(created.id(),
+            withDepositAndTerm(upsertRequest(List.of(sampleItem("100.00", 10))), 100, null, null, null), salesActor);
+        assertThat(DealQuotationRenderAdapter.toRenderModel(full, null, null).remarkLines())
+            .contains("2.บริษัทขอรับเงินค่าสินค้า 100% เมื่อสั่งซื้อสินค้า");
+    }
+
     /** ไม่รับมัดจำ needs no payment term (feedback #123), and the document then prints no payment remark. */
     @Test
     void submit_zeroDepositWithNoTermChosen_goesForApproval_withNoPaymentRemark() {

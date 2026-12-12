@@ -52,7 +52,8 @@ export function reusesApprovedPricesOnly({
     // The server compares all three whatever the deposit is (blank = null), so the caption does too.
     if (blank(terms.remainderMode) !== blank(sourceTerms.remainderMode)
       || (terms.creditDays === '' || terms.creditDays == null ? null : Number(terms.creditDays)) !== (sourceTerms.creditDays ?? null)
-      || blank(terms.fullPaymentTerm) !== blank(sourceTerms.fullPaymentTerm)) return false;
+      || blank(terms.fullPaymentTerm) !== blank(sourceTerms.fullPaymentTerm)
+      || (terms.depositKind || 'ORDER') !== (sourceTerms.depositKind || 'ORDER')) return false;
   }
   if (terms.validityMode === 'DATE' || blank(terms.customerNotes)) return false;
   return items.every((it) => {

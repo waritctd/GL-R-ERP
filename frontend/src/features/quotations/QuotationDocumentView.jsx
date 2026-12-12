@@ -6,7 +6,7 @@ import { cn } from '../../utils/cn.js';
 import { formatThaiDate } from '../../utils/format.js';
 import {
   currencyForLanguage, dealQuotationStatusLabel, documentDiscountLabel, formatQuotationMoney,
-  fullPaymentTermLabel, joinPresent, LINE_TYPE_ADJUSTMENT, LINE_TYPE_TILE, lineTypeOf, quotationRecipientOption,
+  DEPOSIT_KIND_OPTIONS, fullPaymentTermLabel, joinPresent, LINE_TYPE_ADJUSTMENT, LINE_TYPE_TILE, lineTypeOf, quotationRecipientOption,
   remainderModeLabel, stripPhoneLabel,
 } from './quotationMeta.js';
 
@@ -126,6 +126,9 @@ export function QuotationDocumentView({ quotation }) {
   // DealQuotationRenderAdapter#depositLine does for the printed document), and ส่วนที่เหลือ
   // becomes เงื่อนไขการชำระเงิน, since a remainder is meaningless once there is no deposit.
   const depositText = quotation.depositPercent === 0 ? 'ไม่รับมัดจำ' : (quotation.depositPercent != null ? `${quotation.depositPercent}%` : '-');
+  // "รับมัดจำ" (V278): which kind, only where a deposit is actually asked for (1-99%).
+  const depositKindText = quotation.depositPercent > 0 && quotation.depositPercent < 100
+    ? DEPOSIT_KIND_OPTIONS.find((o) => o.code === quotation.depositKind)?.label ?? DEPOSIT_KIND_OPTIONS[0].label : null;
   const remainderLabel = quotation.depositPercent === 0 ? 'เงื่อนไขการชำระเงิน' : 'ส่วนที่เหลือ';
   const remainderText = quotation.depositPercent === 0 ? (
     quotation.fullPaymentTerm === 'CREDIT' ? `บริษัทขอรับเงินค่าสินค้าภายใน ${quotation.creditDays ?? 0} วัน นับจากวันที่ส่งมอบสินค้า`
@@ -247,7 +250,7 @@ export function QuotationDocumentView({ quotation }) {
         <div>
           <h3 className="m-0 mb-1 text-md font-bold">เงื่อนไข</h3>
           <div className="-mx-5">
-            <DeskDl cols={2} rows={[['มัดจำ', depositText], [remainderLabel, remainderText], ['ยืนราคา', validityText]]} />
+            <DeskDl cols={2} rows={[['มัดจำ', depositText], ...(depositKindText ? [['รับมัดจำ', depositKindText]] : []), [remainderLabel, remainderText], ['ยืนราคา', validityText]]} />
             {quotation.customerNotes ? <DeskDl rows={[['หมายเหตุ', <span key="note" className="whitespace-pre-line">{quotation.customerNotes}</span>]]} /> : null}
           </div>
         </div>
@@ -395,6 +398,7 @@ export function QuotationDocumentView({ quotation }) {
         <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1 text-sm">
           <div><span className="block text-2xs font-bold uppercase text-text-muted">มัดจำ</span>
             <strong>{depositText}</strong>
+            {depositKindText ? <span className="block text-xs text-text-muted">รับมัดจำ {depositKindText}</span> : null}
           </div>
           <div>
             <span className="block text-2xs font-bold uppercase text-text-muted">{remainderLabel}</span>

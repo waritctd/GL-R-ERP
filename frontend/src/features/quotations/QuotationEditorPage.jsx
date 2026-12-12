@@ -39,7 +39,7 @@ import {
   duplicateLocationLabelGroupIds, emptyLocationGroupIds,
   newLocationGroupId,
   REMAINDER_MODE_OPTIONS, UNLABELLED_LOCATION_TEXT, validateQuotationItem, VALIDITY_DAYS_OPTIONS,
-  VALIDITY_MODE_OPTIONS, FULL_PAYMENT_TERM_OPTIONS,
+  VALIDITY_MODE_OPTIONS, FULL_PAYMENT_TERM_OPTIONS, DEPOSIT_KIND_OPTIONS,
   carryContactDetails, printedContactLine, hasDealQuotationGrant, canSeeDealQuotationAttachments,
 } from './quotationMeta.js';
 import { isOversightReader, isOwnerOrKeyer } from '../tickets/dealOwnership.js';
@@ -172,6 +172,8 @@ function emptyTerms(defaults = null) {
     depositPercentCustom: depositPercent !== '' && !DEPOSIT_PERCENT_PRESETS.includes(Number(depositPercent)),
     noDeposit,
     fullPaymentTerm: '',
+    // "รับมัดจำ" (V278): ORDER = เมื่อสั่งซื้อสินค้า, RESERVE = เพื่อยืนยันการจองสินค้า. Never remembered (like noDeposit).
+    depositKind: 'ORDER',
     remainderMode: defaults?.remainderMode ?? '',
     creditDays: defaults?.creditDays ?? '',
     validityDays: defaults?.validityDays ?? '',
@@ -595,6 +597,7 @@ export function QuotationEditorPage({ user, showToast }) {
       depositPercentCustom: !DEPOSIT_PERCENT_PRESETS.includes(Number(sourceDepositPercent)),
       remainderMode: first.remainderMode ?? t.remainderMode, creditDays: first.creditDays ?? t.creditDays,
       fullPaymentTerm: first.fullPaymentTerm ?? t.fullPaymentTerm,
+      depositKind: first.depositKind ?? t.depositKind,
     }));
   }, [id, sourceDepositPercent, sourceTerms]);
   const [dirty, setDirtyState] = useState(false);
@@ -1403,6 +1406,7 @@ export function QuotationEditorPage({ user, showToast }) {
     remainderMode: terms.noDeposit ? null : (terms.remainderMode || null),
     creditDays: terms.noDeposit && terms.fullPaymentTerm !== 'CREDIT' ? null : (terms.creditDays === '' ? null : Number(terms.creditDays)),
     fullPaymentTerm: terms.noDeposit ? (terms.fullPaymentTerm || null) : null,
+    depositKind: terms.depositKind || 'ORDER',
     validityDays: terms.validityDays === '' ? null : Number(terms.validityDays),
     // V178: validityDays is ALWAYS sent, in both modes so DAYS mode has a real number to fall back to the moment
     // the rep switches back, or the moment special pricing is lost and this editor auto-switches them back.
@@ -2389,7 +2393,7 @@ export function QuotationEditorPage({ user, showToast }) {
   const cancelButton = quotation && canCancelDealQuotation(user, quotation) ? (
     <Button variant="danger" onClick={() => setCancelConfirmOpen(true)}>{railActions ? 'ยกเลิกร่างนี้' : 'ยกเลิกร่าง'}</Button>
   ) : null;
-  // Drawn in เงื่อนไข below 1041px and in the ยอดรวม rail above it, never both.
+  // Drawn in the เงื่อนไข panel at every width, next to ส่วนที่เหลือ and ยืนราคา; the ยอดรวม rail keeps only the totals.
   // "ไม่รับมัดจำ": 0% is not a percentage a rep types (the custom input rejects it; see
   // depositZeroError), so a document with no deposit ticks this box. Ticking swaps out
   // BOTH the % chips/custom input AND the ส่วนที่เหลือ controls (a remainder is
@@ -2457,6 +2461,7 @@ export function QuotationEditorPage({ user, showToast }) {
           ) : null}
         </div>
       ) : (
+        <>
         <div className={deskEdit ? DESK_PICK : 'flex flex-wrap gap-2'}>
           {DEPOSIT_PERCENT_PRESETS.map((pct) => (
             <button
@@ -2487,6 +2492,30 @@ export function QuotationEditorPage({ user, showToast }) {
             />
           ) : null}
         </div>
+          <label className="mt-2 flex w-full flex-wrap items-center gap-2 text-xs font-bold" htmlFor="depositKind">
+            รับมัดจำ
+            <select
+              id="depositKind"
+              className="min-w-0 flex-1"
+              value={terms.depositKind || 'ORDER'}
+              onChange={(e) => {
+                const depositKind = e.target.value;
+                setTerms((t) => ({ ...t, depositKind })); setDirty(true);
+                // RESERVE is for stock or incoming goods and makes no IR: tick จากสต็อก on every empty tile line, by the same
+                // patch the row's own checkbox sends (IN_TRANSIT and already-ticked lines stay). Direct quotations only.
+                if (depositKind === 'RESERVE' && !isPricingRequestOrigin) {
+                  items.filter((it) => lineTypeOf(it) === LINE_TYPE_TILE && !it.stockSource)
+                    .forEach((it) => updateItem(it.clientId, { stockSource: 'IN_THAILAND', leadTimeMinDays: null, leadTimeMaxDays: null }));
+                }
+              }}
+            >
+              {DEPOSIT_KIND_OPTIONS.map((opt) => <option key={opt.code} value={opt.code}>{opt.label}</option>)}
+            </select>
+          </label>
+          {terms.depositKind === 'RESERVE' ? (
+            <p className="m-0 mt-1 text-xs text-text-muted">รายการที่ไม่ได้ติ๊ก “จากสต็อก” ยังต้องออกใบขอซื้อ (IR)</p>
+          ) : null}
+        </>
       )}
     </Fragment>
   );
@@ -3824,13 +3853,13 @@ export function QuotationEditorPage({ user, showToast }) {
           <Panel title="เงื่อนไข">
             <div className={cn('grid grid-cols-2 gap-3 mobile:grid-cols-1', deskEdit && 'items-start gap-x-[18px] gap-y-3.5')}>
               {(deskEdit ? [
-                ['offerDate', offerDateField], ['validity', validityField], ['remainder', remainderField],
+                ['offerDate', offerDateField], ['deposit', depositField], ['remainder', remainderField], ['validity', validityField],
                 ['notes', notesField], ['printedBy', printedByField], ['salesRepAs', salesRepAsField],
               ] : phoneEdit ? [
                 ['offerDate', offerDateField], ['deposit', depositField], ['remainder', remainderField],
                 ['validity', validityField], ['notes', notesField], ['printedBy', printedByField], ['salesRepAs', salesRepAsField],
               ] : [
-                ['offerDate', offerDateField], ['deposit', isDesktop ? null : depositField], ['remainder', remainderField],
+                ['offerDate', offerDateField], ['deposit', depositField], ['remainder', remainderField],
                 ['validity', validityField], ['printedBy', printedByField], ['salesRepAs', salesRepAsField],
               ]).map(([key, node]) => <Fragment key={key}>{node}</Fragment>)}
             </div>
@@ -3868,7 +3897,6 @@ export function QuotationEditorPage({ user, showToast }) {
               {(!quotation || dirty) && provisionalSubtotal < 0 ? (
                 <p className="m-0 px-5 pb-3 text-xs font-bold text-danger">ส่วนลดพิเศษมากกว่ายอดรวมรายการ — ระบบจะไม่รับบันทึกยอดติดลบ</p>
               ) : null}
-              <div className="border-0 border-t border-solid border-border-subtle px-5 pb-[18px] pt-3.5 [&_input:not([type=checkbox])]:text-md">{depositField}</div>
               <div className="grid gap-2.5 border-0 border-t border-solid border-border-subtle px-5 pb-[18px] pt-3.5 [&_button]:w-full [&_button]:justify-center">
                 {saveErrorNote}
                 {submitButton}

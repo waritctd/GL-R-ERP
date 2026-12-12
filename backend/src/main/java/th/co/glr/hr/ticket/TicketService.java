@@ -1818,11 +1818,12 @@ public class TicketService {
         Instant decidedAt = tickets.findProcurementSourceDecidedAt(ticketId).orElse(null);
         boolean editable = legacy && decidedAt == null && decisionStageOpen(s)
             && STOCK_DECLARATION_ROLES.contains(actor.role()) && canDeclareStockCoverage(s, actor);
-        String number = tickets.findOrderConfirmedQuotationId(ticketId)
-            .flatMap(id -> tickets.quotationNumber(id)).orElse(null);
+        Optional<Long> confirmedQuotation = tickets.findOrderConfirmedQuotationId(ticketId);
+        String number = confirmedQuotation.flatMap(id -> tickets.quotationNumber(id)).orElse(null);
+        String depositKind = confirmedQuotation.flatMap(id -> tickets.quotationDepositKind(id)).orElse("ORDER");
         List<ProcurementSourceDto.Line> lines = ticket.items().stream()
             .map(i -> new ProcurementSourceDto.Line(i.id(), isFromStock(i))).toList();
-        return new ProcurementSourceDto(legacy, editable, decisionStageOpen(s) && decidedAt == null, decidedAt, number, lines);
+        return new ProcurementSourceDto(legacy, editable, decisionStageOpen(s) && decidedAt == null, decidedAt, number, depositKind, lines);
     }
 
     /**

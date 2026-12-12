@@ -199,7 +199,7 @@ describe('copyFromQuotation — a ยืนราคา date that has passed', (
       depositPercent: 45,
       depositPercentCustom: true,
       noDeposit: false,
-      fullPaymentTerm: '',
+      fullPaymentTerm: '', depositKind: 'ORDER',
       remainderMode: 'CREDIT',
       creditDays: 30,
       customerNotes: 'ส่งของภายใน 30 วันหลังยืนยัน',

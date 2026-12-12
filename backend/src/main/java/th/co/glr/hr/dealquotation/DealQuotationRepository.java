@@ -917,6 +917,8 @@ public class DealQuotationRepository {
         Long printedByDisplayId, Long salesRepDisplayId,
         // See DealQuotationDtos' own Javadoc on each field (V180/V181).
         boolean omitContactHonorific, String fullPaymentTerm,
+        // V278 "รับมัดจำ": ORDER | RESERVE (null = ORDER).
+        String depositKind,
         BigDecimal subtotal, Long parentQuotationId, int revisionNo,
         // See DealQuotationDtos#derivedFromQuotationId's own Javadoc (V186).
         // Mutually exclusive with parentQuotationId in practice (a row is either an ordinary
@@ -972,7 +974,7 @@ public class DealQuotationRepository {
                  dept_code, unit_code, offer_date, deposit_percent, remainder_mode, credit_days,
                  validity_days, validity_mode, validity_until, customer_notes, price_mode, document_language,
                  printed_by_display_id, sales_rep_display_id,
-                 omit_contact_honorific, full_payment_term,
+                 omit_contact_honorific, full_payment_term, deposit_kind,
                  parent_quotation_id, derived_from_quotation_id, updated_at,
                  pricing_request_id, pricing_decision_id,
                  ordered_by_name, ordered_by_phone, ordered_by_email, party_id)
@@ -984,7 +986,7 @@ public class DealQuotationRepository {
                  :deptCode, :unitCode, :offerDate, :depositPercent, :remainderMode, :creditDays,
                  :validityDays, :validityMode, :validityUntil, :customerNotes, :priceMode, :documentLanguage,
                  :printedByDisplayId, :salesRepDisplayId,
-                 :omitContactHonorific, :fullPaymentTerm,
+                 :omitContactHonorific, :fullPaymentTerm, COALESCE(:depositKind, 'ORDER'),
                  :parentQuotationId, :derivedFromQuotationId, now(),
                  :pricingRequestId, :pricingDecisionId,
                  :orderedByName, :orderedByPhone, :orderedByEmail, :partyId)
@@ -1033,6 +1035,7 @@ public class DealQuotationRepository {
                 .addValue("salesRepDisplayId", p.salesRepDisplayId())
                 .addValue("omitContactHonorific", p.omitContactHonorific())
                 .addValue("fullPaymentTerm", p.fullPaymentTerm())
+                .addValue("depositKind", p.depositKind())
                 .addValue("parentQuotationId", p.parentQuotationId())
                 .addValue("derivedFromQuotationId", p.derivedFromQuotationId())
                 // See DealQuotationDtos#orderedByName.
@@ -1407,6 +1410,8 @@ public class DealQuotationRepository {
                             // apply) before calling this method, so there is nothing left to default
                             // here.
                             boolean omitContactHonorific, String fullPaymentTerm,
+                            // V278: null keeps the stored kind.
+                            String depositKind,
                             // ordered_by_name (stored only, never printed) — see DealQuotationDtos#orderedByName.
                             // DealQuotationService passes the resolved contact's name, null when
                             // none, so a DRAFT save keeps it in step with the contact columns.
@@ -1430,6 +1435,7 @@ public class DealQuotationRepository {
                    document_language = :documentLanguage, currency = :currency,
                    printed_by_display_id = :printedByDisplayId, sales_rep_display_id = :salesRepDisplayId,
                    omit_contact_honorific = :omitContactHonorific, full_payment_term = :fullPaymentTerm,
+                   deposit_kind = COALESCE(:depositKind, deposit_kind),
                    ordered_by_name = :orderedByName,
                    ordered_by_phone = :orderedByPhone, ordered_by_email = :orderedByEmail,
                    total_amount = :subtotal, updated_at = now()
@@ -1470,6 +1476,7 @@ public class DealQuotationRepository {
                 .addValue("salesRepDisplayId", salesRepDisplayId)
                 .addValue("omitContactHonorific", omitContactHonorific)
                 .addValue("fullPaymentTerm", fullPaymentTerm)
+                .addValue("depositKind", depositKind)
                 .addValue("orderedByName", orderedByName)
                 .addValue("orderedByPhone", orderedByPhone)
                 .addValue("orderedByEmail", orderedByEmail)
@@ -2341,7 +2348,7 @@ public class DealQuotationRepository {
                    q.document_language,
                    -- V180/V181 (items 2/4, 2026-09-16): "ไม่เติม “คุณ”" flag and the zero-deposit
                    -- full-payment-term code — see each column's own COMMENT ON COLUMN.
-                   q.omit_contact_honorific, q.full_payment_term,
+                   q.omit_contact_honorific, q.full_payment_term, q.deposit_kind,
                    q.total_amount, q.currency, q.issued_at AS created_at, q.updated_at,
                    q.recipient_type, q.recipient_label,
                    CASE WHEN q.approval_basis IS NOT NULL THEN FALSE
@@ -2547,7 +2554,8 @@ public class DealQuotationRepository {
             rs.getBoolean("party_headline"),
             rs.getInt("deal_buyer_count")
         )
-            .withApprovalBasis(rs.getString("approval_basis"), rs.getString("approval_source_numbers"));
+            .withApprovalBasis(rs.getString("approval_basis"), rs.getString("approval_source_numbers"))
+            .withDepositKind(rs.getString("deposit_kind"));
     }
 
     /**

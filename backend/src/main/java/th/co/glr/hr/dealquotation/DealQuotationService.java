@@ -299,6 +299,7 @@ public class DealQuotationService {
             priceMode, documentLanguage, currency,
             printedByDisplayId, salesRepDisplayId,
             resolveOmitContactHonorific(request.omitContactHonorific()), fullPaymentTerm,
+            resolveDepositKind(request.depositKind()),
             // Neither a revision (parentQuotationId) nor a reorder clone (derivedFromQuotationId): both null. revisionNo is
             // the deal family's next suffix, not a hardcoded 1.
             subtotal, null, quotationNumber.revisionNo(), null, items,
@@ -500,7 +501,7 @@ public class DealQuotationService {
             blankToNull(summary.note()),
             decision.priceMode(), WastageCalculator.DOCUMENT_LANGUAGE_TH, "THB",
             summary.printedByDisplayId(), summary.salesRepDisplayId(),
-            summary.omitContactHonorific(), null,
+            summary.omitContactHonorific(), null, null,
             subtotal, null, quotationNumber.revisionNo(), null, items,
             "PRICING_REQUEST", summary.recipientType(), summary.recipientLabel(),
             summary.id(), decision.id(),
@@ -947,7 +948,7 @@ public class DealQuotationService {
             // An editable header field: the editor always sends its CURRENT value, so there is no "missing keeps stored"
             // case; blankToNull(null) clears it, like every other free-text header field on this call.
             blankToNull(request.projectName()),
-            omitContactHonorific, fullPaymentTerm,
+            omitContactHonorific, fullPaymentTerm, resolveDepositKind(request.depositKind()),
             // Re-derived from the resolved contact on every DRAFT save, as in #create; request.orderedByName() is ignored.
             contact.name(),
             // Likewise a blank phone and a blank email.
@@ -1554,6 +1555,7 @@ public class DealQuotationService {
                 || !sameText(reference.remainderMode(), q.remainderMode())
                 || !java.util.Objects.equals(reference.creditDays(), q.creditDays())
                 || !sameText(reference.fullPaymentTerm(), q.fullPaymentTerm())
+                || !java.util.Objects.equals(reference.depositKind(), q.depositKind())
                 || WastageCalculator.VALIDITY_MODE_DATE.equals(q.validityMode())
                 || !isBlank(q.customerNotes())) {
             return false;
@@ -1614,7 +1616,7 @@ public class DealQuotationService {
         DealQuotationDto reference = referenceQuotation(ticketId, sources);
         return new ReusableApprovedItemsDto(reference == null ? null : reference.depositPercent(),
             reference == null ? null : new DealQuotationDtos.SourceTermsDto(reference.depositPercent(),
-                reference.remainderMode(), reference.creditDays(), reference.fullPaymentTerm()), items);
+                reference.remainderMode(), reference.creditDays(), reference.fullPaymentTerm(), reference.depositKind()), items);
     }
 
     private static String sameKey(String value) {
@@ -2694,7 +2696,7 @@ public class DealQuotationService {
             source.printedByDisplayId(), source.salesRepDisplayId(),
             // The copy inherits the honorific flag and full-payment term VERBATIM: copying must not re-add "คุณ" or drop a
             // chosen zero-deposit term.
-            source.omitContactHonorific(), source.fullPaymentTerm(),
+            source.omitContactHonorific(), source.fullPaymentTerm(), source.depositKind(),
             source.subtotalAmount(), parentQuotationId,
             nextRevisionNo, derivedFromQuotationId, items,
             // The copy inherits the source's ผู้รับ VERBATIM, so a DESIGNER quotation's revision stays DESIGNER
@@ -3351,6 +3353,11 @@ public class DealQuotationService {
      * stale term. On a zero-deposit document null/blank passes through: the term is optional (feedback #123): with none, the
      * document prints no payment-term remark. An unrecognised code never reaches here ({@code @Pattern} 400s it).
      */
+    /** V278: null/blank keeps the stored kind on update (the repository COALESCEs) and means ORDER on create. */
+    private String resolveDepositKind(String kind) {
+        return blankToNull(kind);
+    }
+
     private String resolveFullPaymentTerm(Integer depositPercent, String fullPaymentTerm) {
         return isZeroDeposit(depositPercent) ? blankToNull(fullPaymentTerm) : null;
     }
