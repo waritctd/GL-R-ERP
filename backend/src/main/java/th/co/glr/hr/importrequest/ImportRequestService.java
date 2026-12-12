@@ -2104,12 +2104,13 @@ public class ImportRequestService {
 
     /**
      * Who runs the factory side of an IR and its shipment rounds (steps, undo, lead time, line link, round planning):
-     * import, the CEO, and Sales Support (a {@code sales} or {@code sales_manager} person holding
-     * {@code MANAGE_ALL_SALES_DOCUMENTS}, owner ruling 2026-12-11; one of the four is a sales_manager). Cost documents stay with {@link #ADVANCE_STEP_ROLES}.
+     * import, the CEO, and Sales Support (a person holding {@code MANAGE_ALL_SALES_DOCUMENTS}, which only
+     * {@code sales} and {@code sales_manager} can hold; owner ruling 2026-12-11). Cost documents stay with
+     * {@link #ADVANCE_STEP_ROLES}.
      */
     public boolean runsImportSteps(UserPrincipal actor) {
         return ADVANCE_STEP_ROLES.contains(actor.role())
-            || (("sales".equals(actor.role()) || "sales_manager".equals(actor.role())) && tickets.holdsAllSalesDocumentsGrant(actor));
+            || tickets.holdsAllSalesDocumentsGrant(actor);
     }
 
     /** PREVIEW-path gate only ({@link #IR_ROLES}). */
