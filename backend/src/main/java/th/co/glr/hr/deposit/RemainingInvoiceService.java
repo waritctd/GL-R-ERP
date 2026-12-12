@@ -214,7 +214,7 @@ public class RemainingInvoiceService {
             }
             requireWithin(cap, typedTotal);
             notes = new java.util.ArrayList<>(notes);
-            notes.add("เรียกเก็บตามการส่งของ คำขอส่งของ ครั้งที่ " + roundNo);
+            notes.add("เรียกเก็บตามการส่งของ รอบส่งที่ " + roundNo);
         } else {
             depositNoticeService.requireTypedWithinRemainder(resolved, typedTotal);
         }
@@ -564,7 +564,7 @@ public class RemainingInvoiceService {
             // feedback #88: a typed total prints a ปรับยอด line so items - deposit + adjustment = net
             doc.typedTotal() == null || doc.itemsTotal() == null ? null
                 : doc.netAmount().subtract(doc.itemsTotal().subtract(nz(doc.depositDeduction()))),
-            doc.deliveryRequestId() == null ? null : "หัก  ส่วนที่ไม่ได้เรียกเก็บในคำขอนี้");
+            doc.deliveryRequestId() == null ? null : "หัก  ส่วนที่ไม่ได้เรียกเก็บในรอบส่งนี้");
     }
 
     private static final String ROUND_BILLED =

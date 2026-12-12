@@ -17,6 +17,7 @@ import { cn } from '../../utils/cn.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { formatQty, PURPOSE_LABELS, stepLabel, stepTone } from '../fulfilment/shipmentRounds.js';
 import { LotSheet } from '../tickets/IncomingGoodsPanel.jsx';
+import { isSalesOwner } from '../tickets/dealOwnership.js';
 import { useIsMobile, useMediaQuery } from '../../hooks/useIsMobile.js';
 import { NewOrderPanel, NewOrderSheet, useNewOrderForm } from './NewOrderSheet.jsx';
 
@@ -91,7 +92,8 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
   // only appears when the list holds someone else's.
   const mineOf = useMemo(() => allRows.filter((r) => r.repId === user?.id), [allRows, user?.id]);
   const hasOthers = allRows.some((r) => r.repId != null && r.repId !== user?.id);
-  const scope = hasOthers ? (picked ?? (user?.role === 'sales' ? 'mine' : 'all')) : 'all';
+  // ?deal= (the IR status link from any deal the user can read) always looks at the whole company list.
+  const scope = hasOthers && !deal ? (picked ?? (user?.role === 'sales' ? 'mine' : 'all')) : 'all';
   const rows = scope === 'mine' ? mineOf : allRows;
   const term = search.trim().toLowerCase();
   const visible = useMemo(() => rows
@@ -108,8 +110,16 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
   const arrived = visible.filter(isArrived);
   const counts = useMemo(() => Object.fromEntries(CHIPS.map((c) => [c.key, c.key === 'ALL' ? rows.length : rows.filter((r) => r.kind === c.key).length])), [rows]);
 
+  // Same gate the deal page's old incoming panel used: the CEO, or the rep who owns the deal, may message import about a lot.
+  const canMessage = (r) => r.ticketId != null && !r.waiting && (user?.role === 'ceo' || isSalesOwner({ createdById: r.repId }, user));
+  const messageButton = (r) => (canMessage(r)
+    ? <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(r)} data-testid={`order-open-${r.lot.lotId}`}>ข้อความ</Button> : null);
   const openControl = (r) => (r.ticketId != null
-    ? (r.canOpenDeal === false ? null : <Link to={`/tickets/${r.ticketId}?tab=ship`} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'no-underline')}>เปิดงาน</Link>)
+    ? (r.canOpenDeal === false ? null : (
+      <span className="flex flex-col items-end gap-1">
+        <Link to={`/tickets/${r.ticketId}?tab=ship`} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'no-underline')}>เปิดงาน</Link>
+        {messageButton(r)}
+      </span>))
     : (
       <span className="flex flex-col items-end gap-1">
         {r.waiting
@@ -185,6 +195,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
           : r.ticketId == null && !r.waiting
             ? <button type="button" onClick={() => setOpen(r)} className={cn(cls, 'w-full cursor-pointer border-x-0 border-b-0 bg-transparent font-[inherit]')} data-testid={`order-open-${r.lot.lotId}`}>{body}</button>
             : <div className={cls}>{body}</div>}
+        {openable && canMessage(r) ? <div className="px-4 pb-2.5">{messageButton(r)}</div> : null}
         {r.waiting && r.ticketId == null && r.canWithdraw ? (
           <div className="px-4 pb-2.5"><Button type="button" size="sm" variant="secondary" onClick={() => setWithdrawing(r)} data-testid={`order-withdraw-${r.importRequestId}`}>ยกเลิกคำขอ</Button></div>
         ) : null}
@@ -251,7 +262,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
           onCancel={() => setWithdrawing(null)}
         />
         {creating ? <NewOrderSheet form={orderForm} onClose={() => setCreating(false)} /> : null}
-        {open ? <LotSheet ticketId={null} ir={{ docNumber: open.docNumber }} lot={open.lot} wantedBy={open.wantedBy} canMessage={false} showToast={showToast} onClose={() => setOpen(null)} /> : null}
+        {open ? <LotSheet ticketId={open.ticketId} ir={{ docNumber: open.docNumber, factoryName: open.factoryName }} lot={open.lot} wantedBy={open.wantedBy} canMessage={canMessage(open)} showToast={showToast} onClose={() => setOpen(null)} /> : null}
       </PageStack>
     );
   }
@@ -329,7 +340,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
         onCancel={() => setWithdrawing(null)}
       />
       {creating && !sidePanel ? <NewOrderSheet form={orderForm} onClose={() => setCreating(false)} /> : null}
-      {open ? <LotSheet ticketId={null} ir={{ docNumber: open.docNumber }} lot={open.lot} wantedBy={open.wantedBy} canMessage={false} showToast={showToast} onClose={() => setOpen(null)} /> : null}
+      {open ? <LotSheet ticketId={open.ticketId} ir={{ docNumber: open.docNumber, factoryName: open.factoryName }} lot={open.lot} wantedBy={open.wantedBy} canMessage={canMessage(open)} showToast={showToast} onClose={() => setOpen(null)} /> : null}
     </PageStack>
   );
 }

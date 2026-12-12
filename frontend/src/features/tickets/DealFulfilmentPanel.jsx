@@ -314,6 +314,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
 
   const totalOrdered = items.reduce((sum, item) => sum + Number(item.qty || 0) - Number(item.qtyNotDelivered || 0), 0); // deliverable: less what was marked not delivered
   const totalDelivered = items.reduce((sum, item) => sum + Number(item.qtyDelivered || 0), 0);
+  const totalNotDelivered = items.reduce((sum, item) => sum + Number(item.qtyNotDelivered || 0), 0);
   const deliveryProgress = totalOrdered > 0 ? Math.min(100, Math.round((totalDelivered / totalOrdered) * 100)) : 0;
   // Every line covered from stock (non-empty): nothing is ordered from a factory, so no IR can be created.
   const allLinesFromStock = items.length > 0
@@ -330,11 +331,11 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
     enabled: !!ticketId && canReadStoredIr,
   });
   const storedIrRows = storedIrQuery.data ?? [];
-  // What is physically in the warehouse, from the same data the ส่งของ tab's incoming panel reads (import has no read of it).
+  // What is physically in the warehouse: the backend gates it on deal read access only, so every reader gets it.
   const incomingQuery = useQuery({
     queryKey: queryKeys.ticketIncoming(ticketId),
     queryFn: () => api.tickets.incoming(ticketId),
-    enabled: !!ticketId && canReadStoredIr && role !== 'import',
+    enabled: !!ticketId,
     retry: false,
   });
   // receivedQty is set only on a RECEIVED round, so 0 of 140 that arrived differs from 140 still on the way.
@@ -789,17 +790,18 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
   const myIncomingQuery = useQuery({
     queryKey: queryKeys.myIncoming(),
     queryFn: () => api.myIncoming.get(),
-    enabled: !!ticketId && canReadStoredIr && canAccessPath('/my-orders', user),
+    enabled: !!ticketId && canAccessPath('/my-orders', user),
     retry: false,
   });
   const linkIncoming = (myIncomingQuery.data?.rows ?? []).some((r) => String(r.ticketId) === String(ticketId));
-  function irStatusLine(row) {
+  function irStatusLine(row, prefix = null) {
     const step = importStepMeta(row.importStep);
     const arrival = partialArrival(incomingIrOf(row));
-    const text = [
-      step ? `${step.s} ${step.label}` : row.importStep,
-      arrival ? (arrival.mixed ? 'ถึงแล้วไม่ครบ' : ['ถึงแล้ว', arrival.received, '/', arrival.ordered, arrival.unit].filter(Boolean).join(' ')) : null,
-    ].filter(Boolean).join(' · ');
+    const arrivalText = !arrival ? null : arrival.mixed ? 'ถึงแล้วไม่ครบ'
+      : arrival.notDelivered && arrival.nothing ? `ไม่ได้รับของ ${arrival.notDelivered} ${arrival.unit}`.trim()
+        : [['ถึงแล้ว', arrival.received, '/', arrival.ordered, arrival.unit].filter(Boolean).join(' '),
+          arrival.notDelivered ? `ไม่ได้รับของ ${arrival.notDelivered}` : null, arrival.missing ? `ขาด ${arrival.missing}` : null].filter(Boolean).join(' · ');
+    const text = [prefix, step ? `${step.s} ${step.label}` : row.importStep, arrivalText].filter(Boolean).join(' · ');
     return linkIncoming ? (
       <Link to={`/my-orders?leg=in&deal=${ticketId}`} className="font-bold text-link no-underline" data-testid={`ir-status-line-${row.id}`}>{text} ›</Link>
     ) : <span className="font-bold text-text-secondary" data-testid={`ir-status-line-${row.id}`}>{text}</span>;
@@ -809,10 +811,12 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
   const incomingEverywhere = incomingQuery.data?.totalOrdered != null && (incomingQuery.data.irs ?? []).some((ir) => hasArrivedLot(ir) || Number(ir.notDelivered) > 0)
     && Number(incomingQuery.data.totalReceived) < Number(incomingQuery.data.totalOrdered);
 
+  const readsIncoming = (incomingQuery.data?.irs ?? []).length > 0 || incomingQuery.data?.unlinked?.length > 0;
+
   return (
     <div className="flex flex-col gap-4" data-testid="deal-fulfilment-panel">
       <div className="flex flex-col gap-4">
-        {canReadStoredIr || fs || can.setItemWeight ? (
+        {canReadStoredIr || fs || can.setItemWeight || readsIncoming ? (
           <div className={cn(STEP_BOX, 'border-border-strong')} data-testid="deal-fulfilment-ir-block">
             <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
               <div className="flex min-w-0 flex-col gap-2">
@@ -885,6 +889,20 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
         {/* ใบขอซื้อรายโรงงาน — the STORED aggregate. Visible to CEO/import/sales_manager
             unrestricted, and to sales only for a deal they own (mirrors
             ImportRequestService#requireRead; canReadStoredIr above). */}
+        {incomingQuery.data?.unlinked?.length > 0 ? (
+          <div role="alert" className="rounded-md border border-warning-border bg-warning-bg-soft p-3 text-sm text-text" data-testid="incoming-unlinked">
+            <b>สินค้าเหล่านี้อยู่ใน IR แต่ไม่อยู่ในรายการของงาน จึงยังส่งมอบครบไม่ได้</b>
+            <ul className="my-1 pl-5">
+              {incomingQuery.data.unlinked.map((g, i) => <li key={i}>{g.product} {formatQty(g.qty)}{g.unit ? ` ${g.unit}` : ''} ({g.docNumber})</li>)}
+            </ul>
+            สินค้านี้ถูกพักไว้ ยังส่งมอบครบไม่ได้ — ติดต่อฝ่ายนำเข้าหรือผู้ดูแลระบบ (ฝ่ายขายดูได้อย่างเดียว)
+          </div>
+        ) : null}
+        {!canReadStoredIr && (incomingQuery.data?.irs ?? []).length > 0 ? (
+          <div className="flex flex-col gap-1" data-testid="deal-fulfilment-incoming-readonly">
+            {incomingQuery.data.irs.map((ir) => <div key={ir.importRequestId} className="text-sm">{irStatusLine({ id: ir.importRequestId, importStep: ir.importStep }, ir.docNumber)}</div>)}
+          </div>
+        ) : null}
         {canReadStoredIr ? (
           <div className="flex flex-col gap-3" id="deal-fulfilment-stored-ir" data-testid="deal-fulfilment-stored-ir">
             {canFullWriteStoredIr && !allFactoriesCovered && !allLinesFromStock && !depositReady ? (
@@ -1060,7 +1078,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
 
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
           <strong className="text-sm" data-testid="delivery-total-line">
-            {`ส่งแล้ว ${totalDelivered.toLocaleString('en-US')} / ${totalOrdered.toLocaleString('en-US')} แผ่น (${deliveryProgress}%)`}
+            {`ส่งแล้ว ${totalDelivered.toLocaleString('en-US')} / ${totalOrdered.toLocaleString('en-US')} แผ่น (${deliveryProgress}%)`}{totalNotDelivered > 0 ? ` · ไม่ได้รับของ ${totalNotDelivered.toLocaleString('en-US')} แผ่น` : ''}
           </strong>
           <Button type="button" size="sm" variant="secondary" onClick={() => setItemsOpen(true)} data-testid="delivery-items-open">
             ดูรายการ

@@ -688,7 +688,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
               })}
             </div>
           ) : null}
-          {rounds.length === 0 ? (
+          {rounds.length === 0 && !nextRoundNo ? (
             <p className="m-0 px-4 pb-4 text-sm text-text-muted mobile:px-1" data-testid="rounds-empty">ยังไม่มีคำขอส่งของ</p>
           ) : null}
         </section>

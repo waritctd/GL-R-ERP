@@ -31,10 +31,10 @@ const data = { rows: [
   { ...base, kind: 'STOCK', ticketId: null, ticketCode: null, who: 'สต็อกกลาง', docNumber: 'IR-TEST-004', importRequestId: 14, waiting: false, product: 'Forest Brown', unit: 'แผ่น', qty: 60, lot: lot({ lotId: 4, qty: 60, step: 'RECEIVED', receivedOn: '2026-11-12' }) },
 ] };
 
-function renderPage(user = { id: 5, name: 'คุณ ทดสอบ', role: 'sales' }) {
+function renderPage(user = { id: 5, name: 'คุณ ทดสอบ', role: 'sales' }, url = '/') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const showToast = vi.fn();
-  render(<QueryClientProvider client={client}><MemoryRouter><MyOrdersPage user={user} showToast={showToast} /></MemoryRouter></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}><MyOrdersPage user={user} showToast={showToast} /></MemoryRouter></QueryClientProvider>);
   return showToast;
 }
 
@@ -58,6 +58,12 @@ describe('การขนส่ง (มุมมองฝ่ายขาย)', (
     fireEvent.click(screen.getByTestId('orders-chip-SAMPLE'));
     expect(screen.queryByText('IR-TEST-001')).toBeNull();
     expect(screen.getAllByText('IR-TEST-002').length).toBeGreaterThan(0);
+  });
+
+  it('?deal= shows that deal\'s rows even when another rep owns it (the IR status link)', async () => {
+    vi.mocked(api.myIncoming.get).mockResolvedValue({ rows: [{ ...data.rows[0], repId: 9, repName: 'คุณ อื่น' }, { ...data.rows[1], repId: 5 }] });
+    renderPage({ id: 5, name: 'คุณ ทดสอบ', role: 'sales' }, '/?deal=101');
+    expect((await screen.findAllByText('IR-TEST-001')).length).toBeGreaterThan(0);
   });
 
   it('from the desktop breakpoint the create form is a side panel beside the list, not a sheet', async () => {

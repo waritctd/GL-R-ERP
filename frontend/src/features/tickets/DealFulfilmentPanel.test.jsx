@@ -248,6 +248,16 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       renderPanel(OTHER_REP);
       expect(screen.queryByTestId('deal-fulfilment-stored-ir')).toBeNull();
     });
+
+    it('a reader without the stored IRs still sees one read-only status line per IR, with a short arrival and its shortfall', async () => {
+      api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [{ importRequestId: 11, docNumber: 'IR26001', importStep: 'RECEIVED', unit: 'แผ่น', ordered: 140, received: 130,
+        notDelivered: 0, lots: [{ lotId: 1, qty: 140, receivedQty: 130 }], waiting: [] }], unlinked: [] });
+      renderPanel(OTHER_REP);
+      const box = await screen.findByTestId('deal-fulfilment-incoming-readonly');
+      expect(box.textContent).toContain('IR26001');
+      expect(box.textContent).toContain('ถึงแล้ว 130 / 140 แผ่น · ขาด 10');
+      expect(screen.queryByTestId('deal-fulfilment-stored-ir')).toBeNull();
+    });
   });
 
   // The deal-level chain (ส่งคำขอนำเข้าแล้ว → ออกเดินทาง → รับสินค้า) is refused by the server once ANY
