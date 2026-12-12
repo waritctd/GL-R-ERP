@@ -2,7 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { ROLE_PERMISSIONS } from '../api/routes.js';
 import { ALL_ROLES } from '../features/whatsNew/audiences.js';
 import { userFromAuthResponse } from './authUser.js';
-import { hasPermission, allowedRoute, canAccessPath, isDivisionManager, dealRedirectFor } from './permissions.js';
+import { hasPermission, runsImportSteps, allowedRoute, canAccessPath, isDivisionManager, dealRedirectFor } from './permissions.js';
 
 // Capability table: each row pins who holds the capability and who must not (an unknown key fails closed).
 describe('hasPermission', () => {
@@ -74,6 +74,17 @@ describe('canAccessPath role matrix', () => {
     ['/my-requests', detached, false],
   ])('self-service %s for %j is %s', (path, user, expected) => {
     expect(canAccessPath(path, user)).toBe(expected);
+  });
+});
+
+describe('runsImportSteps', () => {
+  it('admits import, the CEO and a sales or sales_manager grant holder only', () => {
+    expect(['import', 'ceo'].every((role) => runsImportSteps({ role }))).toBe(true);
+    expect(runsImportSteps({ role: 'sales', canManageAllSalesDocuments: true })).toBe(true);
+    expect(runsImportSteps({ role: 'sales_manager', canManageAllSalesDocuments: true })).toBe(true);
+    expect(runsImportSteps({ role: 'sales_manager' })).toBe(false);
+    expect(runsImportSteps({ role: 'sales' })).toBe(false);
+    expect(runsImportSteps({ role: 'account', canManageAllSalesDocuments: true })).toBe(false);
   });
 });
 

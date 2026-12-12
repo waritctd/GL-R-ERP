@@ -73,10 +73,10 @@ export function isSalesSupport(user) {
   return user?.role === 'sales' && user.canManageAllSalesDocuments === true;
 }
 
-/** Who runs an IR's factory side and its shipment rounds: import, the CEO, and Sales Support (owner ruling 2026-12-11).
+/** Who runs an IR's factory side and its shipment rounds: import, the CEO, and Sales Support (owner ruling 2026-12-11), which here includes a sales_manager holding the grant.
  * Cost documents stay with import and the CEO. Mirrors ImportRequestService#runsImportSteps. */
 export function runsImportSteps(user) {
-  return user?.role === 'import' || user?.role === 'ceo' || isSalesSupport(user);
+  return user?.role === 'import' || user?.role === 'ceo' || (['sales', 'sales_manager'].includes(user?.role) && user.canManageAllSalesDocuments === true);
 }
 
 /** The การเงิน level of เอกสารขาย (spec 0015 S8): account, the CEO, and a sales person holding MANAGE_ALL_SALES_DOCUMENTS.

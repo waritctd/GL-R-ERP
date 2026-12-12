@@ -3,7 +3,7 @@ import { formatThaiAddress } from '../features/locations/thaiAddress.js';
 import { isPastProcurement } from '../features/finance/moneyMilestone.js';
 import { accountOwesStep } from '../features/tickets/accountActions.js';
 import { docBelongsToRound, MAX_UPLOAD_BYTES } from '../features/tickets/delivery/deliveryRound.js';
-import { isSalesSupport, runsImportSteps } from '../app/permissions.js';
+import { runsImportSteps } from '../app/permissions.js';
 import { actsAsOwner, holdsAllSalesDocumentsGrant, isOwnerOrKeyer, isSalesOwner } from '../features/tickets/dealOwnership.js';
 import {
   chainDepositBlockedReason, chainDepositState, chainListStage, chainOrderConfirmed, chainRemainingBlockedReason,
@@ -3501,7 +3501,8 @@ function mockShipmentDto(round) {
     advanceId: undo ? undo.advanceId : null,
     updatedAt: round.updatedAt ?? null,
   });
-  if (isSalesSupport(requireSession())) { // kind and number only, as ShipmentRoundService#assemble
+  const viewer = requireSession();
+  if (!['import', 'ceo'].includes(viewer.role) && runsImportSteps(viewer)) { // kind and number only, as ShipmentRoundService#assemble
     dto.documents = dto.documents.map((d) => ({ ...d, note: null, fileName: null, fileSize: null, mimeType: null }));
     dto.extraLines = [];
   }
