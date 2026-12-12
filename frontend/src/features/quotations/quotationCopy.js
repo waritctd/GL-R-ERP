@@ -46,6 +46,7 @@ export function editorStateFromQuotation(quotation) {
       // (see WastageCalculator's own comment); a null/other percentage is never "no deposit".
       noDeposit: quotation.depositPercent === 0,
       fullPaymentTerm: quotation.fullPaymentTerm ?? '',
+      depositKind: quotation.depositKind ?? 'ORDER',
       remainderMode: quotation.remainderMode ?? '',
       creditDays: quotation.creditDays ?? '',
       validityDays: quotation.validityDays ?? '',
@@ -82,7 +83,7 @@ export function editorStateFromQuotation(quotation) {
 /** Copied as in the source. */
 const COPIED = [
   'unitCode',             // หน่วยงาน / ผู้ออกแบบ — the project's designer, not the bidder's
-  'depositPercent', 'depositPercentCustom', 'noDeposit', 'fullPaymentTerm', 'remainderMode',
+  'depositPercent', 'depositPercentCustom', 'noDeposit', 'fullPaymentTerm', 'depositKind', 'remainderMode',
   'creditDays', 'customerNotes', 'printedByDisplayId', 'salesRepDisplayId', 'hideProjectName',
 ];
 

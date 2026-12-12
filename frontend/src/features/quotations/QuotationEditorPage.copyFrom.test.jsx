@@ -303,7 +303,7 @@ describe('/quotations/new?copyFrom= — saving it', () => {
       depositPercent: 45,
       remainderMode: 'CREDIT',
       creditDays: 30,
-      fullPaymentTerm: null,
+      fullPaymentTerm: null, depositKind: 'ORDER',
       validityDays: 30,
       validityMode: 'DATE',
       validityUntil: '2026-11-30',

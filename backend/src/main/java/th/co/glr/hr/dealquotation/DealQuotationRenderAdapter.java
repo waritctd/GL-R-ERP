@@ -488,7 +488,7 @@ public final class DealQuotationRenderAdapter {
      * either way.
      */
     private static String depositLine(int depositPct, String fullPaymentTerm, String remainderMode,
-                                       Integer creditDays, String remainderText) {
+                                       Integer creditDays, String remainderText, String depositKind) {
         // A 100% deposit is full payment, not "a deposit, with a
         // remainder" -- remainderMode/creditDays describe money that, at 100%, does not exist, and
         // printing them anyway ("...ส่วนที่เหลือขอรับก่อนส่งมอบสินค้าหรือเมื่อส่งมอบสินค้า" on top of
@@ -499,6 +499,10 @@ public final class DealQuotationRenderAdapter {
             return "2.บริษัทขอรับเงินค่าสินค้า 100% เมื่อสั่งซื้อสินค้า";
         }
         if (depositPct != 0) {
+            // V278 "รับมัดจำ" RESERVE: stock or incoming goods, no IR.
+            if ("RESERVE".equals(depositKind)) {
+                return "2.บริษัทขอรับเงินมัดจำ " + depositPct + "% เพื่อยืนยันการจองสินค้า ส่วนที่เหลือ" + remainderText;
+            }
             return "2.บริษัทฯ ขอรับมัดจำ " + depositPct + "% เมื่อสั่งซื้อสินค้า ส่วนที่เหลือ" + remainderText;
         }
         // "ไม่รับมัดจำ" (V181): a zero-deposit document names ONE
@@ -605,7 +609,7 @@ public final class DealQuotationRenderAdapter {
         List<String> lines = new ArrayList<>();
         lines.add(NON_TILE_LINE1);
         lines.add(depositLine(depositPct, quotation.fullPaymentTerm(), quotation.remainderMode(),
-            quotation.creditDays(), remainderText));
+            quotation.creditDays(), remainderText, quotation.depositKind()));
         int leadTimeLineIndex = lines.size();
         lines.add(nonTileLeadTimeLine(quotation.items(), depositPct));
         lines.add(noReturnLine(4));
@@ -634,7 +638,7 @@ public final class DealQuotationRenderAdapter {
         List<String> lines = new ArrayList<>();
         lines.add("1.จำนวนที่เสนอข้างต้นเป็นจำนวนที่ได้รับมาเมื่อวันที่  " + shortThaiDate(offerDate));
         lines.add(depositLine(depositPct, quotation.fullPaymentTerm(), quotation.remainderMode(),
-            quotation.creditDays(), remainderText));
+            quotation.creditDays(), remainderText, quotation.depositKind()));
         int leadTimeLineIndex = lines.size();
         lines.add(leadTimeLine(quotation.items()));
         lines.add(LINE4);
@@ -830,13 +834,16 @@ public final class DealQuotationRenderAdapter {
      */
     /** The English twin of #depositLine -- same zero-deposit rule, same two remainderMode variants, English words. */
     private static String englishDepositLine(int depositPct, String fullPaymentTerm, String remainderMode,
-                                              Integer creditDays, String remainderText) {
+                                              Integer creditDays, String remainderText, String depositKind) {
         // English twin of the Thai branch above; see its own comment for why 100% and the 0%
         // fullPaymentTerm sentences are different cases.
         if (depositPct == 100) {
             return "2.Full payment (100%) is required upon order confirmation.";
         }
         if (depositPct != 0) {
+            if ("RESERVE".equals(depositKind)) {
+                return "2.A deposit of " + depositPct + "% is required to confirm the stock reservation, " + remainderText + ".";
+            }
             return "2.A deposit of " + depositPct + "% is required upon order confirmation, " + remainderText + ".";
         }
         // Item 4 (V181) English twin of the Thai branch above — same legacy fallback, same reason.
@@ -902,7 +909,7 @@ public final class DealQuotationRenderAdapter {
         lines.add("1.The quantities above are as received on " + shortEnglishDate(offerDate)
             + ". Please re-confirm the actual quantities with your installer before ordering.");
         lines.add(englishDepositLine(depositPct, quotation.fullPaymentTerm(), quotation.remainderMode(),
-            quotation.creditDays(), remainderText));
+            quotation.creditDays(), remainderText, quotation.depositKind()));
         int leadTimeLineIndex;
         if (hasBankBlock) {
             // The block sits straight after the PAYMENT remark, unnumbered, as it does in both of her samples. Numbering
@@ -1005,7 +1012,7 @@ public final class DealQuotationRenderAdapter {
         List<String> lines = new ArrayList<>();
         lines.add(EN_NON_TILE_LINE1);
         lines.add(englishDepositLine(depositPct, quotation.fullPaymentTerm(), quotation.remainderMode(),
-            quotation.creditDays(), remainderText));
+            quotation.creditDays(), remainderText, quotation.depositKind()));
         if (hasBankBlock) {
             lines.addAll(bankBlockLines);
         }
