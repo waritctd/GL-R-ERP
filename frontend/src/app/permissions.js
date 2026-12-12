@@ -1,7 +1,7 @@
 import { ROLE_PERMISSIONS } from '../api/routes.js';
 import { SALES_ENABLED, SELF_SERVICE_ONLY } from './features.js';
 import { canCreateDealQuotationStandalone } from '../features/quotations/quotationMeta.js';
-import { isOversightReader } from '../features/tickets/dealOwnership.js';
+import { holdsAllSalesDocumentsGrant, isOversightReader } from '../features/tickets/dealOwnership.js';
 
 export { isOversightReader };
 
@@ -67,23 +67,24 @@ export function canViewTaxInvoices(user) {
   return user?.role === 'account' || (Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import');
 }
 
-/** Sales Support: a sales person holding the sales-operations grant (spec 0015, AC-18). A UI hint; CommissionService
- * refuses the same people. The sales manager and CEO are never Sales Support. */
+/** Sales Support of role `sales` only: a sales person holding the sales-operations grant (spec 0015, AC-18). Used for the
+ * support nav and for hiding commissions (CommissionService refuses the same people). The sales_manager Sales Support (ผึ้ง)
+ * is not matched here and keeps commissions by owner ruling; she still runs IR steps via runsImportSteps. */
 export function isSalesSupport(user) {
   return user?.role === 'sales' && user.canManageAllSalesDocuments === true;
 }
 
-/** Who runs an IR's factory side and its shipment rounds: import, the CEO, and Sales Support (owner ruling 2026-12-11).
+/** Who runs an IR's factory side and its shipment rounds: import, the CEO, and Sales Support (owner ruling 2026-12-11), which here includes a sales_manager holding the grant.
  * Cost documents stay with import and the CEO. Mirrors ImportRequestService#runsImportSteps. */
 export function runsImportSteps(user) {
-  return user?.role === 'import' || user?.role === 'ceo' || isSalesSupport(user);
+  return user?.role === 'import' || user?.role === 'ceo' || holdsAllSalesDocumentsGrant(user);
 }
 
 /** The การเงิน level of เอกสารขาย (spec 0015 S8): account, the CEO, and a sales person holding MANAGE_ALL_SALES_DOCUMENTS.
  * Mirrors SalesDocumentsService; an ordinary rep, import and the warehouse never see it. */
 export function canViewSalesFinance(user) {
   return user?.role === 'account' || user?.role === 'ceo'
-    || (['sales', 'sales_manager'].includes(user?.role) && user.canManageAllSalesDocuments === true);
+    || holdsAllSalesDocumentsGrant(user);
 }
 
 /** Commissions are hidden from Sales Support (owner ruling 2026-12-09); every other commission viewer keeps them. */

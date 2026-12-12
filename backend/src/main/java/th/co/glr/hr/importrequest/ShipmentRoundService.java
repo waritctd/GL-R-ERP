@@ -941,7 +941,7 @@ public class ShipmentRoundService {
     private List<ShipmentRoundDto> assemble(List<ShipmentRoundDto> base, UserPrincipal actor) {
         // A factory invoice shows cost prices and other deals' lines: only import and the CEO receive the documents
         // (numbers, notes, file names); the sales manager and read-all holders read the round without them. Sales Support
-        // moves rounds, so it gets each document's kind and number only (what the ถึงโกดัง step asks for), no note or file.
+        // (a sales or sales_manager holding MANAGE_ALL_SALES_DOCUMENTS) moves rounds, so it gets each document's kind and number only (what the ถึงโกดัง step asks for), no note or file.
         boolean documents = ImportRequestService.ADVANCE_STEP_ROLES.contains(actor.role());
         boolean numbersOnly = !documents && irService.runsImportSteps(actor);
         List<Long> ids = base.stream().map(ShipmentRoundDto::id).toList();

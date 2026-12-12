@@ -3,7 +3,7 @@ import { formatThaiAddress } from '../features/locations/thaiAddress.js';
 import { isPastProcurement } from '../features/finance/moneyMilestone.js';
 import { accountOwesStep } from '../features/tickets/accountActions.js';
 import { docBelongsToRound, MAX_UPLOAD_BYTES } from '../features/tickets/delivery/deliveryRound.js';
-import { isSalesSupport, runsImportSteps } from '../app/permissions.js';
+import { runsImportSteps } from '../app/permissions.js';
 import { actsAsOwner, holdsAllSalesDocumentsGrant, isOwnerOrKeyer, isSalesOwner } from '../features/tickets/dealOwnership.js';
 import {
   chainDepositBlockedReason, chainDepositState, chainListStage, chainOrderConfirmed, chainRemainingBlockedReason,
@@ -3501,7 +3501,8 @@ function mockShipmentDto(round) {
     advanceId: undo ? undo.advanceId : null,
     updatedAt: round.updatedAt ?? null,
   });
-  if (isSalesSupport(requireSession())) { // kind and number only, as ShipmentRoundService#assemble
+  const viewer = requireSession();
+  if (!['import', 'ceo'].includes(viewer.role) && runsImportSteps(viewer)) { // kind and number only, as ShipmentRoundService#assemble
     dto.documents = dto.documents.map((d) => ({ ...d, note: null, fileName: null, fileSize: null, mimeType: null }));
     dto.extraLines = [];
   }
@@ -8813,6 +8814,7 @@ function mockReusesApprovedPricesOnly(row, ticket) {
     || (reference.validityDays ?? null) !== (row.validityDays ?? null)
     || !sameMockText(reference.remainderMode, row.remainderMode) || (reference.creditDays ?? null) !== (row.creditDays ?? null)
     || !sameMockText(reference.fullPaymentTerm, row.fullPaymentTerm)
+    || (reference.depositKind ?? 'ORDER') !== (row.depositKind ?? 'ORDER')
     || row.validityMode === 'DATE' || String(row.customerNotes ?? '').trim() !== '') return false;
   return row.items.every((it) => {
     const src = sources.find((s2) => s2.item.id === it.sourceQuotationItemId);
@@ -9528,7 +9530,9 @@ function resolveDealQuotationDepositTerms(payload) {
       fail('ต้องเป็น BEFORE_DELIVERY, ON_DELIVERY, ON_OR_BEFORE_DELIVERY หรือ CREDIT', 400);
     }
   }
-  return { depositPercent, remainderMode, creditDays, fullPaymentTerm };
+  // V278 "รับมัดจำ": absent keeps the stored kind (update) / means ORDER (create), as DealQuotationService does.
+  if (payload.depositKind && !['ORDER', 'RESERVE'].includes(payload.depositKind)) fail('ต้องเป็น ORDER หรือ RESERVE', 400);
+  return { depositPercent, remainderMode, creditDays, fullPaymentTerm, ...(payload.depositKind ? { depositKind: payload.depositKind } : {}) };
 }
 
 /** V178 — DealQuotationService#requireValidityUntilForMode, mirrored exactly, same message strings, same order
@@ -9767,6 +9771,7 @@ function buildDealQuotationDto(row) {
     // "ไม่รับมัดจำ": null on every row whose depositPercent is not exactly 0 — mirrors
     // DealQuotationDto#fullPaymentTerm / DealQuotationService#resolveFullPaymentTerm.
     fullPaymentTerm: row.fullPaymentTerm ?? null,
+    depositKind: row.depositKind ?? 'ORDER',
     validityDays: row.validityDays,
     validityDate: row.validityDate,
     // V178: never null on the wire — a stored null normalises to DAYS, as the DTO does.
@@ -23448,6 +23453,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         sourceTerms: reference ? {
           depositPercent: reference.depositPercent ?? null, remainderMode: reference.remainderMode ?? null,
           creditDays: reference.creditDays ?? null, fullPaymentTerm: reference.fullPaymentTerm ?? null,
+          depositKind: reference.depositKind ?? 'ORDER',
         } : null,
         items,
       });

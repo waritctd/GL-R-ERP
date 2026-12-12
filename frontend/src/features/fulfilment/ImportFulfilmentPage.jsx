@@ -20,7 +20,7 @@ import { bangkokTodayIso, formatThaiDate, fulfilmentStatusLabel } from '../../ut
 import { AdvanceRoundSheet } from './AdvanceRoundSheet.jsx';
 import { DownloadIrButton } from './DownloadIrButton.jsx';
 import { IrNo } from './IrNo.jsx';
-import { canAccessPath, isSalesSupport, runsImportSteps } from '../../app/permissions.js';
+import { canAccessPath, runsImportSteps } from '../../app/permissions.js';
 import { PlanRoundSheet } from './PlanRoundSheet.jsx';
 import {
   compareRoundEta, formatQty, irRows, lotProjectName, lotProduct, lotWho, lotWhoSub, roundIrSummary, roundName, roundProjectNames, roundArrivalKey, roundReference, roundSummaryLine, roundTitle, singaporeArrivalFlag, STEP_CHIPS, stepPillText, stepTone, waitingFactories,
@@ -69,7 +69,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
   const queryClient = useQueryClient();
   const editable = runsImportSteps(user) && !readOnly;
   const canOpenDeal = canAccessPath('/import/deals/1', user);
-  const canDownloadIr = user?.role !== 'warehouse' && !isSalesSupport(user); // the stored IR PDF is import's (cost and factory data)
+  const canDownloadIr = user?.role !== 'warehouse' && !(runsImportSteps(user) && !['import', 'ceo'].includes(user.role)); // the stored IR PDF is import's (cost and factory data)
   const [step, setStep] = useState('ALL');
   const [waitingPicked, setWaitingPicked] = useState(false);
   const [search, setSearch] = useState('');
@@ -90,7 +90,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
   const ticketsQuery = useQuery({
     queryKey: queryKeys.ticketList(''),
     queryFn: () => api.tickets.list({}).then((r) => r?.tickets ?? []),
-    enabled: !readOnly && !isSalesSupport(user), // the old chain's links open pages only import and the CEO have
+    enabled: !readOnly && !(runsImportSteps(user) && !['import', 'ceo'].includes(user.role)), // the old chain's links open pages only import and the CEO have
   });
   const rounds = useMemo(() => listQuery.data?.rounds ?? [], [listQuery.data]);
   const waiting = useMemo(() => listQuery.data?.waiting ?? [], [listQuery.data]);

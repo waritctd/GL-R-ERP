@@ -135,6 +135,15 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         irService.setLeadTime(irA, new ImportRequestRequests.SetLeadTimeRequest(10, 20), support);
         irService.advanceStep(irB, new ImportRequestRequests.AdvanceImportStepRequest(ImportRequestStep.ORDERED, null, null), support);
         assertThat(irStep(irB)).isEqualTo(ImportRequestStep.ORDERED);
+
+        // One of the four Sales Support holds the sales_manager role: the grant alone makes her run the steps.
+        UserPrincipal supportManager = principal(employee("RND-SUPM"), "sales_manager");
+        assertThat(irService.runsImportSteps(supportManager)).isFalse();
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'MANAGE_ALL_SALES_DOCUMENTS')",
+            Map.of("id", supportManager.id()));
+        assertThat(irService.runsImportSteps(supportManager)).isTrue();
+        assertThat(rounds.get(round, supportManager).documents()).extracting(d -> d.note()).containsOnlyNulls();
+        assertRefused(() -> rounds.file(round, doc, supportManager), HttpStatus.FORBIDDEN);
     }
 
     @Test
