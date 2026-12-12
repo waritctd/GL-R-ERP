@@ -2225,7 +2225,7 @@ public class DealQuotationService {
             // The warehouse may have been reviewing a sent request: tell them it is gone.
             for (long id : th.co.glr.hr.auth.WarehouseStaff.recipientIds(employeeAuth)) {
                 for (int round : removedRounds) {
-                    notifications.notifyEmployeeAtLink(id, "DELIVERY_REQUEST_REMOVED", locked.code() + " รอบส่งที่ " + round
+                    notifications.notifyEmployeeAtLink(id, "DELIVERY_REQUEST_REMOVED", locked.code() + " คำขอส่งของ ครั้งที่ " + round
                         + " · ฝ่ายขายยกเลิกการยืนยันคำสั่งซื้อ คำขอนี้ถูกยกเลิก", "/tickets/" + ticketId);
                 }
             }
@@ -2237,7 +2237,7 @@ public class DealQuotationService {
 
     private static String deletedNote(Reverted r) {
         return (r.draftNotices() > 0 ? " · ลบใบแจ้งรับมัดจำฉบับร่างแล้ว" : "")
-            + (r.removedRounds().isEmpty() ? "" : " · ลบคำขอส่งของรอบที่ "
+            + (r.removedRounds().isEmpty() ? "" : " · ลบคำขอส่งของครั้งที่ "
                 + r.removedRounds().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + " (ไฟล์ยังอยู่ในงาน)")
             + (r.prePortal() ? " · ยกเลิกการตั้งเป็นงานที่เดินมาก่อนใช้ระบบ"
                 + (r.prePortalDeposit().signum() > 0 ? " และลบมัดจำที่รับแล้ว ฿" + r.prePortalDeposit().toPlainString() : "") : "");

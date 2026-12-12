@@ -175,7 +175,7 @@ public class RemainingInvoiceService {
         List<RemainingInvoiceDocumentDto> existingForTicket = stored.findByTicket(ticketId);
         Long roundId = req == null ? null : req.deliveryRequestId();
         Integer roundNo = roundId == null ? null : stored.sentRoundNo(ticketId, roundId).orElseThrow(
-            () -> new ApiException(HttpStatus.CONFLICT, "ออกใบแจ้งหนี้ตามรอบได้เฉพาะรอบส่งที่ส่งให้คลังแล้ว"));
+            () -> new ApiException(HttpStatus.CONFLICT, "ออกใบแจ้งหนี้ตามคำขอได้เฉพาะคำขอส่งของที่ส่งให้คลังแล้ว"));
         if (roundId == null && existingForTicket.stream().anyMatch(d -> "ISSUED".equals(d.status()) && d.deliveryRequestId() != null)) {
             throw new ApiException(HttpStatus.CONFLICT, ROUND_BILLED);
         }
@@ -197,7 +197,7 @@ public class RemainingInvoiceService {
                 && Objects.equals(d.deliveryRequestId(), roundId)));
         if (anotherDraftLive) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือรอบส่งอื่น) กรุณาออกหรือลบร่างเดิมก่อน");
+                "งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือคำขอส่งของอื่น) กรุณาออกหรือลบร่างเดิมก่อน");
         }
 
         List<RemainingInvoiceItemDto> items = resolved.items();
@@ -214,7 +214,7 @@ public class RemainingInvoiceService {
             }
             requireWithin(cap, typedTotal);
             notes = new java.util.ArrayList<>(notes);
-            notes.add("เรียกเก็บตามการส่งของ รอบส่งที่ " + roundNo);
+            notes.add("เรียกเก็บตามการส่งของ คำขอส่งของ ครั้งที่ " + roundNo);
         } else {
             depositNoticeService.requireTypedWithinRemainder(resolved, typedTotal);
         }
@@ -278,12 +278,12 @@ public class RemainingInvoiceService {
         BigDecimal typedTotal = req == null ? existing.typedTotal() : req.typedTotal();
         if (existing.deliveryRequestId() != null && "ISSUED".equals(existing.status()) && typedTotal == null) {
             // blank would bill the whole remainder, past the other rounds' invoices
-            throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาระบุยอดชำระของใบแจ้งหนี้รอบส่ง");
+            throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาระบุยอดชำระของใบแจ้งหนี้คำขอส่งของ");
         }
         if (existing.deliveryRequestId() != null && "ISSUED".equals(existing.status())
                 && stored.sentRoundNo(existing.ticketId(), existing.deliveryRequestId()).isEmpty()) {
             // the warehouse sent the round back: its issued invoice holds still until the round is sent again
-            throw new ApiException(HttpStatus.CONFLICT, "รอบส่งนี้ถูกส่งกลับ กรุณาส่งรอบอีกครั้งก่อนแก้ใบแจ้งหนี้");
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ถูกส่งกลับ กรุณาส่งคำขออีกครั้งก่อนแก้ใบแจ้งหนี้");
         }
         requireTyped(existing, resolved, typedTotal);
         DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved, typedTotal);
@@ -390,14 +390,14 @@ public class RemainingInvoiceService {
 
         BigDecimal itemsTotal = resolved.itemsTotal();
         if (draft.deliveryRequestId() != null && draft.typedTotal() == null) {
-            throw new ApiException(HttpStatus.CONFLICT, "กรอกยอดชำระของรอบส่งนี้ก่อนออกใบแจ้งหนี้");
+            throw new ApiException(HttpStatus.CONFLICT, "กรอกยอดชำระของคำขอนี้ก่อนออกใบแจ้งหนี้");
         }
         if (draft.deliveryRequestId() == null && stored.findByTicket(draft.ticketId()).stream()
                 .anyMatch(d -> "ISSUED".equals(d.status()) && d.deliveryRequestId() != null)) {
             throw new ApiException(HttpStatus.CONFLICT, ROUND_BILLED);
         }
         if (draft.deliveryRequestId() != null && stored.sentRoundNo(draft.ticketId(), draft.deliveryRequestId()).isEmpty()) {
-            throw new ApiException(HttpStatus.CONFLICT, "รอบส่งนี้ถูกส่งกลับ กรุณาส่งรอบอีกครั้งก่อนออกใบแจ้งหนี้");
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ถูกส่งกลับ กรุณาส่งคำขออีกครั้งก่อนออกใบแจ้งหนี้");
         }
         requireTyped(draft, resolved, draft.typedTotal());
         DepositNoticeService.RemainingInvoiceMoney money = depositNoticeService.computeRemainingInvoiceMoney(resolved, draft.typedTotal());
@@ -502,7 +502,7 @@ public class RemainingInvoiceService {
             .anyMatch(d -> "DRAFT".equals(d.status()) && !Objects.equals(d.customerQuotationId(), issued.customerQuotationId()));
         if (anotherDraftLive) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือรอบส่งอื่น) กรุณาออกหรือลบร่างเดิมก่อน");
+                "งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือคำขอส่งของอื่น) กรุณาออกหรือลบร่างเดิมก่อน");
         }
 
         // The two checks above are a plain SELECT-then-INSERT: two concurrent revise() calls (or a
@@ -564,11 +564,11 @@ public class RemainingInvoiceService {
             // feedback #88: a typed total prints a ปรับยอด line so items - deposit + adjustment = net
             doc.typedTotal() == null || doc.itemsTotal() == null ? null
                 : doc.netAmount().subtract(doc.itemsTotal().subtract(nz(doc.depositDeduction()))),
-            doc.deliveryRequestId() == null ? null : "หัก  ส่วนที่ไม่ได้เรียกเก็บในรอบส่งนี้");
+            doc.deliveryRequestId() == null ? null : "หัก  ส่วนที่ไม่ได้เรียกเก็บในคำขอนี้");
     }
 
     private static final String ROUND_BILLED =
-        "งานนี้เรียกเก็บเป็นรายรอบส่งแล้ว กรุณาออกใบแจ้งหนี้จากรอบส่งในแท็บส่งของ";
+        "งานนี้เรียกเก็บเป็นรายคำขอส่งของแล้ว กรุณาออกใบแจ้งหนี้จากคำขอส่งของในแท็บส่งของ";
 
     /** The most a round's invoice may be: the computed remainder less what the other rounds' invoices already ask. */
     private BigDecimal roundCap(long ticketId, long roundId, DepositNoticeService.ResolvedRemainingInvoice resolved) {
@@ -581,7 +581,7 @@ public class RemainingInvoiceService {
     private void requireNotTakingLaterMoney(long ticketId, String baseNumber, BigDecimal before, BigDecimal after) {
         if (after.compareTo(before) > 0 && stored.laterRoundHoldsMoney(ticketId, baseNumber, before)) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "เงินที่รับแล้วถูกนับให้ใบแจ้งหนี้รอบถัดไป จึงเพิ่มยอดใบนี้ไม่ได้ กรุณาเรียกเก็บส่วนเพิ่มในรอบถัดไป");
+                "เงินที่รับแล้วถูกนับให้ใบแจ้งหนี้คำขอถัดไป จึงเพิ่มยอดใบนี้ไม่ได้ กรุณาเรียกเก็บส่วนเพิ่มในคำขอถัดไป");
         }
     }
 

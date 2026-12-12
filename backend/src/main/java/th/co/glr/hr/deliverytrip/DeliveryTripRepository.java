@@ -162,7 +162,7 @@ public class DeliveryTripRepository {
             + " AS display_code, t.customer_name " + ITEM_FROM + " WHERE r.delivery_request_id = :id",
             Map.of("id", roundId), (rs, n) -> new Recipients(rs.getObject("created_by", Long.class),
                 rs.getObject("keyed_by", Long.class), rs.getObject("requested_by", Long.class),
-                rs.getString("display_code") + " รอบส่งที่ " + roundNo(roundId), rs.getString("customer_name")));
+                rs.getString("display_code") + " คำขอส่งของ ครั้งที่ " + roundNo(roundId), rs.getString("customer_name")));
     }
 
     public long ticketIdOf(long roundId) {

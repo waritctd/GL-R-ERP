@@ -29,7 +29,7 @@ import th.co.glr.hr.importrequest.ShipmentRoundDtos.ShipmentRoundDto;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.ShipmentRoundsResponse;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.UndoShipmentRoundRequest;
 
-/** รอบขนส่ง — import's queue and round page. Authorisation lives in ShipmentRoundService. */
+/** รอบนำเข้า — import's queue and round page. Authorisation lives in ShipmentRoundService. */
 @RestController
 @RequestMapping("/api/shipment-rounds")
 public class ShipmentRoundController {
@@ -76,7 +76,7 @@ public class ShipmentRoundController {
         return body;
     }
 
-    /** A lot recorded as exactly 0 received goes back to รอจัดรอบ. "round" is null when the round is left with no lot. */
+    /** A lot recorded as exactly 0 received goes back to รอจัดรอบนำเข้า. "round" is null when the round is left with no lot. */
     @PostMapping("/{id}/lots/{lotId}/return-to-waiting")
     Map<String, Object> returnLotToWaiting(@PathVariable long id, @PathVariable long lotId, HttpSession session) {
         Map<String, Object> body = new java.util.HashMap<>();

@@ -156,7 +156,7 @@ public class AttachmentController {
             }
             boolean ownExtraOnSent = "SENT".equals(status) && own && extra;
             if (!editable && !ownExtraOnSent) {
-                throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ส่งไปแล้ว ลบไฟล์ไม่ได้");
+                throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ส่งไปแล้ว ลบไฟล์ไม่ได้");
             }
         });
         String filePath = attachments.findFilePathById(id);

@@ -109,7 +109,7 @@ public class DeliveryTripService {
         removed.forEach(rid -> trips.setState(id, rid, "REMOVED"));
         Trip after = require(id);
         added.forEach(rid -> tell(rid, after, "กำหนดวันส่งสินค้าแล้ว", planText(after), actor));
-        removed.forEach(rid -> tell(rid, after, "รอจัดรอบส่งใหม่", "นำออกจากรอบส่ง " + ThaiText.date(after.deliveryDate()), actor));
+        removed.forEach(rid -> tell(rid, after, "รอจัดรอบรถใหม่", "นำออกจากรอบรถ " + ThaiText.date(after.deliveryDate()), actor));
         if (!before.deliveryDate().equals(after.deliveryDate())) {
             tellTogether(ids.stream().filter(planned::contains).toList(), after, "เปลี่ยนวันส่งสินค้า", planText(after), actor);
         }
@@ -121,10 +121,10 @@ public class DeliveryTripService {
         requirePlanner(actor);
         Trip trip = requireOpen(id);
         RoundItem row = trip.rounds().stream().filter(r -> r.roundId() == roundId).findFirst()
-            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบออเดอร์นี้ในรอบส่ง"));
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบออเดอร์นี้ในรอบรถ"));
         if (delayed && "PLANNED".equals(row.state())) {
             trips.setState(id, roundId, "DELAYED");
-            tell(roundId, trip, "เลื่อนส่งสินค้า", "เลื่อนจากรอบส่ง " + ThaiText.date(trip.deliveryDate()) + " รอจัดรอบส่งใหม่", actor);
+            tell(roundId, trip, "เลื่อนส่งสินค้า", "เลื่อนจากรอบรถ " + ThaiText.date(trip.deliveryDate()) + " รอจัดรอบรถใหม่", actor);
         } else if (!delayed && "DELAYED".equals(row.state())) {
             add(id, roundId);
             tell(roundId, trip, "กำหนดวันส่งสินค้าแล้ว", planText(trip), actor);
@@ -137,12 +137,12 @@ public class DeliveryTripService {
         requirePlanner(actor);
         Trip trip = requireOpen(id);
         if (trip.rounds().stream().anyMatch(r -> "DELIVERED".equals(r.state()))) {
-            throw new ApiException(HttpStatus.CONFLICT, "รอบส่งนี้มีออเดอร์ที่ส่งแล้ว จึงยกเลิกไม่ได้");
+            throw new ApiException(HttpStatus.CONFLICT, "รอบรถนี้มีออเดอร์ที่ส่งแล้ว จึงยกเลิกไม่ได้");
         }
         List<Long> planned = planned(trip);
         planned.forEach(rid -> trips.setState(id, rid, "REMOVED"));
         trips.setStatus(id, "CANCELLED");
-        planned.forEach(rid -> tell(rid, trip, "รอจัดรอบส่งใหม่", "ยกเลิกรอบส่ง " + ThaiText.date(trip.deliveryDate()), actor));
+        planned.forEach(rid -> tell(rid, trip, "รอจัดรอบรถใหม่", "ยกเลิกรอบรถ " + ThaiText.date(trip.deliveryDate()), actor));
         return withBuyers(require(id));
     }
 
@@ -182,7 +182,7 @@ public class DeliveryTripService {
             return null;
         }
         if (!DeliveryRequestDtos.INVOICED.equals(r.status())) {
-            return new DeliverResult(roundId, false, "ใบกำกับภาษีของรอบนี้ถูกยกเลิก");
+            return new DeliverResult(roundId, false, "ใบกำกับภาษีของคำขอนี้ถูกยกเลิก");
         }
         if (r.remaining().signum() > 0) {
             LocalDate today = LocalDate.now(BANGKOK);
@@ -209,21 +209,21 @@ public class DeliveryTripService {
 
     private void add(long tripId, long roundId) {
         if (trips.isPickup(roundId)) {
-            throw new ApiException(HttpStatus.CONFLICT, "ออเดอร์นี้ลูกค้ามารับเอง ไม่ต้องจัดรอบส่ง");
+            throw new ApiException(HttpStatus.CONFLICT, "ออเดอร์นี้ลูกค้ามารับเอง ไม่ต้องจัดรอบรถ");
         }
         if (!trips.plannable(roundId)) {
-            throw new ApiException(HttpStatus.CONFLICT, "มีออเดอร์ที่ยังจัดรอบส่งไม่ได้ กรุณาโหลดหน้าใหม่");
+            throw new ApiException(HttpStatus.CONFLICT, "มีออเดอร์ที่ยังจัดรอบรถไม่ได้ กรุณาโหลดหน้าใหม่");
         }
         if (trips.plannedElsewhere(tripId, roundId)) {
-            throw new ApiException(HttpStatus.CONFLICT, "มีออเดอร์ที่อยู่ในรอบส่งอื่นแล้ว กรุณาโหลดหน้าใหม่");
+            throw new ApiException(HttpStatus.CONFLICT, "มีออเดอร์ที่อยู่ในรอบรถอื่นแล้ว กรุณาโหลดหน้าใหม่");
         }
         if (require(tripId).deliveryDate().isBefore(LocalDate.now(BANGKOK))) {
-            throw new ApiException(HttpStatus.CONFLICT, "รอบส่งนี้เลยวันส่งแล้ว กรุณาแก้วันที่ส่งก่อนเพิ่มออเดอร์");
+            throw new ApiException(HttpStatus.CONFLICT, "รอบรถนี้เลยวันส่งแล้ว กรุณาแก้วันที่ส่งก่อนเพิ่มออเดอร์");
         }
         try {
             trips.plan(tripId, roundId);
         } catch (DuplicateKeyException raced) {
-            throw new ApiException(HttpStatus.CONFLICT, "มีออเดอร์ที่อยู่ในรอบส่งอื่นแล้ว กรุณาโหลดหน้าใหม่");
+            throw new ApiException(HttpStatus.CONFLICT, "มีออเดอร์ที่อยู่ในรอบรถอื่นแล้ว กรุณาโหลดหน้าใหม่");
         }
     }
 
@@ -298,14 +298,14 @@ public class DeliveryTripService {
     }
 
     private Trip require(long id) {
-        return trips.findTrip(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งนี้"));
+        return trips.findTrip(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบรถนี้"));
     }
 
     private Trip requireOpen(long id) {
         trips.lockTrip(id);
         Trip t = require(id);
         if (!OPEN.equals(t.status())) {
-            throw new ApiException(HttpStatus.CONFLICT, "รอบส่งนี้ปิดแล้ว");
+            throw new ApiException(HttpStatus.CONFLICT, "รอบรถนี้ปิดแล้ว");
         }
         return t;
     }
