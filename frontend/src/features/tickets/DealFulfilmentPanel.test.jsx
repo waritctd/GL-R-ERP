@@ -394,11 +394,12 @@ describe('DealFulfilmentPanel — การบันทึกส่งสิน�
       const view = renderPanel(viewer, [], {
         items: lines, availableActions: [{ action: 'RECORD_PARTIAL_DELIVERY' }, { action: 'COMPLETE_DELIVERY' }],
       });
-      expect((await screen.findByTestId('delivery-record-hint')).textContent).toContain('หมายเหตุ');
+      expect(await screen.findByTestId('delivery-total-line')).not.toBeNull();
       expect(screen.queryByTestId('deal-fulfilment-record-delivery')).toBeNull();
       expect(screen.queryByTestId('deal-fulfilment-complete')).toBeNull();
       expect(screen.queryByRole('table', { name: 'การส่งสินค้าให้ลูกค้า' })).toBeNull(); // the table lives in the sheet
       fireEvent.click(screen.getByTestId('delivery-items-open'));
+      expect(screen.getByTestId('delivery-record-hint').textContent).toContain('หมายเหตุ'); // the hint rides in the sheet
       expect(screen.getByRole('table', { name: 'การส่งสินค้าให้ลูกค้า' })).not.toBeNull();
       view.unmount();
     }

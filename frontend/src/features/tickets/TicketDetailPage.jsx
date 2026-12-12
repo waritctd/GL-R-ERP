@@ -45,7 +45,6 @@ import { ProcurementSourceDialog } from './ProcurementSourceDialog.jsx';
 import { RemainingInvoiceDialog } from './RemainingInvoiceDialog.jsx';
 import { DealFulfilmentPanel } from './DealFulfilmentPanel.jsx';
 import { DeliveryRoundsPanel } from './delivery/DeliveryRoundsPanel.jsx';
-import { IncomingGoodsPanel } from './IncomingGoodsPanel.jsx';
 import { deliveryRoundsQueryOptions, requestActionLabel, shipPrimaryOf } from './delivery/deliveryRoundsQuery.js';
 import { thaiDateTime } from './delivery/deliveryRound.js';
 import { DealHistoryPanel } from './DealHistoryPanel.jsx';
@@ -1954,10 +1953,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     </>
   );
 
-  const incomingGoods = (
-    <IncomingGoodsPanel ticketId={ticketId} canMessage={role === 'ceo' || (role === 'sales' && isSalesOwner(ticket?.summary, user))} showToast={showToast} collapsed />
-  );
-
   return (
     // Bottom room on a phone exactly when the ขั้นต่อไป card's button bar is fixed to the bottom of the screen — that is
     // whenever the card has a button (fix round 1, M1); the ⋯ menu and the work-state line sit at the top now.
@@ -2362,7 +2357,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                     ticketId={ticketId}
                     user={user}
                     canAddProof={(isSales && isOwner) || role === 'ceo'} // DeliveryRequestService#requireWrite
-                    phoneIncoming={incomingGoods}
                     multiOrder={showOrderSwitcher}
                     pinInvoiceToShell={issuerPinned}
                     canBillRound={isSalesOwner(summary, user)}

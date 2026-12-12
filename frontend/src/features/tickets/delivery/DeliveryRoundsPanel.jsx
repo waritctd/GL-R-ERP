@@ -434,7 +434,7 @@ function PastRound({ round, proof, onBill = null, ticketId }) {
  * order with no rounds, or when the rounds cannot be read.
  * Whoever holds the issuer grant gets the TaxInvoiceStep on a FORWARDED round (`round.viewer.canIssue`, the server's call).
  */
-export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, phoneIncoming = null, multiOrder = false, pinInvoiceToShell = false, canBillRound = false, canAddProof = false }) {
+export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, multiOrder = false, pinInvoiceToShell = false, canBillRound = false, canAddProof = false }) {
   const isPhone = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const [localOpen, setLocalOpen] = useState(false);
@@ -515,8 +515,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
   const createIr = onCreateIr ? () => { closeSheet(); setIrTrip(onCreateIr() === true); } : undefined;
   const backToRequest = () => { setIrTrip(false); setLocalOpen(true); };
 
-  // The phone's incoming goods ride in this panel; they must survive its loading / failed / quiet states.
-  if (quiet && (roundsQuery.isError || (roundsQuery.data && roundsQuery.data.rounds.length === 0))) return phoneIncoming;
+  if (quiet && (roundsQuery.isError || (roundsQuery.data && roundsQuery.data.rounds.length === 0))) return null;
   if (roundsQuery.isError && readsNoDeal && roundsQuery.error?.status === 403) {
     return (
       <section className="flex flex-col gap-3" data-testid="rounds-none">
@@ -527,17 +526,14 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
   }
   if (roundsQuery.isError) {
     return (
-      <>
       <section className="flex flex-col gap-2" data-testid="rounds-error">
         <p role="alert" className="m-0 text-sm text-danger">โหลดคำขอส่งของไม่สำเร็จ</p>
         <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={() => roundsQuery.refetch()}>ลองใหม่</Button>
       </section>
-      {phoneIncoming}
-      </>
     );
   }
   if (roundsQuery.isLoading || !roundsQuery.data) {
-    return <><div className="h-48 animate-pulse rounded-md bg-surface-subtle" data-testid="rounds-skeleton" aria-busy="true" />{phoneIncoming}</>;
+    return <div className="h-48 animate-pulse rounded-md bg-surface-subtle" data-testid="rounds-skeleton" aria-busy="true" />;
   }
 
   const { data } = roundsQuery;
@@ -633,21 +629,6 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
     </Button>
   ) : null;
   const requestInHeader = dense && !isPhone;
-  const progress = ordered + marked > 0 ? (
-    <div className={cn(isPhone ? 'flex items-baseline justify-between gap-3 px-1' : 'border-b border-border-subtle px-4 pb-3 pt-3')} data-testid="delivered-summary">
-      <div className={cn('flex items-baseline justify-between gap-3', isPhone ? 'w-full' : 'text-xs text-text-secondary')}>
-        {isPhone ? <><span className="text-sm text-text-muted">ส่งแล้ว</span><b className="tabular-nums">{delivered.toLocaleString('en-US')} จาก {ordered.toLocaleString('en-US')} แผ่น · {rounds.length} คำขอ</b></>
-          : <><span>ส่งแล้ว {delivered.toLocaleString('en-US')} จาก {ordered.toLocaleString('en-US')} แผ่น</span><span>{rounds.length} คำขอ</span></>}
-      </div>
-      {marked > 0 && !isPhone ? <p className="m-0 mt-1 text-xs text-text-muted" data-testid="delivered-summary-marked">สั่ง {(ordered + marked).toLocaleString('en-US')} · ไม่ได้รับของ {marked.toLocaleString('en-US')} แผ่น</p> : null}
-      {isPhone ? null : (
-        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-muted" role="img" aria-label={`ส่งมอบแล้วร้อยละ ${percent}`}>
-          <div className="h-full bg-success" style={{ width: `${percent}%` }} />
-        </div>
-      )}
-    </div>
-  ) : null;
-
   return (
     <section className="flex flex-col gap-4" data-testid="delivery-rounds-panel">
       {doneNotice ? <p role="status" className="m-0 rounded-md border border-success bg-success-bg px-3 py-2 text-sm font-bold text-success" data-testid="record-done">{doneNotice}</p> : null}
@@ -673,7 +654,6 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
           ) : null}
         </div>
       ) : null}
-      {!dense && invoicedRounds.length === 0 ? phoneIncoming : null}
 
       {irTrip ? (
         <button
@@ -689,15 +669,10 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
 
       {dense ? (
         <section className={cn('overflow-hidden', !isPhone && 'rounded-md border border-border bg-surface')} data-testid="shipping-card">
-          {isPhone ? progress : (
-            <>
-              <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-                <h2 className="m-0 text-base font-bold">ส่งของ</h2>
-                {requestInHeader ? requestButton : null}
-              </header>
-              {progress}
-            </>
-          )}
+          <header className="flex items-center justify-between gap-3 px-4 py-3 mobile:px-1">
+            <h2 className="m-0 text-base font-bold">คำขอส่งของ</h2>
+            {isPhone ? <span className="text-sm text-text-muted">{rounds.length} คำขอ</span> : requestButton}
+          </header>
           {denseRows.length > 0 ? (
             <div className={cn('divide-y divide-border-subtle', isPhone && 'mt-3 overflow-hidden rounded-md border border-border bg-surface')}>
               {denseRows.map(([round, render]) => {
@@ -713,6 +688,9 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
               })}
             </div>
           ) : null}
+          {rounds.length === 0 ? (
+            <p className="m-0 px-4 pb-4 text-sm text-text-muted mobile:px-1" data-testid="rounds-empty">ยังไม่มีคำขอส่งของ</p>
+          ) : null}
         </section>
       ) : (
         <>
@@ -720,37 +698,6 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
           {invoicedRounds.map((round) => renderInvoiced(round))}
         </>
       )}
-      {dense ? phoneIncoming : null}
-      {dense && !isPhone && items.length > 0 ? (
-        <section className="overflow-hidden rounded-md border border-border bg-surface" data-testid="shipped-items">
-          <h2 className="m-0 border-b border-border px-4 py-3 text-base font-bold">สินค้าที่ส่ง</h2>
-          <table aria-label="สินค้าที่ส่ง" className="w-full border-collapse text-sm">
-            <thead>
-              <tr className="bg-surface-subtle text-left text-xs font-semibold text-text-muted">
-                <th scope="col" className="px-4 py-2 font-semibold">รายการ</th>
-                <th scope="col" className="px-4 py-2 text-right font-semibold">สั่ง</th>
-                <th scope="col" className="px-4 py-2 text-right font-semibold">ส่งแล้ว</th>
-                <th scope="col" className="px-4 py-2 text-right font-semibold">เหลือ</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => {
-                const qty = Number(item.qty || 0);
-                const done = Number(item.qtyDelivered || 0);
-                const rest = Math.max(0, qty - Number(item.qtyNotDelivered || 0) - done);
-                return (
-                  <tr key={item.id} className="border-t border-border-subtle">
-                    <td className="px-4 py-2 [overflow-wrap:anywhere]">{[item.brand, item.model, item.size].filter(Boolean).join(' ')}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{qty.toLocaleString('en-US')}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{done.toLocaleString('en-US')}</td>
-                    <td className="px-4 py-2 text-right font-bold tabular-nums">{rest.toLocaleString('en-US')}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </section>
-      ) : null}
       {nextRoundNo ? (
         <section className="flex flex-col gap-2" data-testid="next-round">
           <h3 className="m-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
@@ -764,14 +711,13 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
           </ol>
         </section>
       ) : null}
-      {rounds.length === 0 && !nextRoundNo ? (
+      {rounds.length === 0 && !nextRoundNo && !dense ? (
         <p className="m-0 rounded-md border border-dashed border-border-input px-4 py-5 text-center text-text-muted" data-testid="rounds-empty">
-          ยังไม่ได้ขอออกใบกำกับ
+          ยังไม่มีคำขอส่งของ
         </p>
       ) : null}
 
       {dense ? null : pastRounds.map((round) => renderPast(round))}
-      {!dense && invoicedRounds.length > 0 ? phoneIncoming : null}
 
       {isWarehouse && actionable.find((r) => r.id === primaryId)?.viewer?.canReview ? (
         // M14: pinned above the tabs on a phone; in the card elsewhere.
@@ -847,7 +793,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
       {requestInHeader ? null : requestButton}
       {!canRequest && startBlockedReason && !readsNoDeal ? (
         <div className="flex flex-col gap-2">
-          <p role="status" className="m-0 text-sm text-text-secondary" data-testid="request-blocked-reason">{startBlockedReason}</p>
+          <p role="status" className="m-0 text-xs text-text-muted" data-testid="request-blocked-reason">{startBlockedReason}</p>
           {approvedQuotations.length === 0 && !openRounds.length && startBlockedReason === 'ต้องมีใบเสนอราคาที่อนุมัติแล้ว' ? (
             <Link to={`/quotations/new?ticket=${ticketId}`} className={cn(buttonVariants({ variant: 'secondary' }), 'w-full')} data-testid="create-quotation-link">
               สร้างใบเสนอราคา

@@ -1058,63 +1058,13 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
         {/* Delivery requests sit between the IR block and the delivery total (the host passes them as children). */}
         {children}
 
-        <div className={STEP_BOX}>
-          <div className="flex flex-wrap items-center gap-2">
-            <strong className={STEP_TITLE}>ส่งมอบสินค้า</strong>
-            {/* Sales is listed FIRST because stages 13-14 are its. Import is not listed:
-                TicketService#canWriteDelivery (the source of truth this tag mirrors) is CEO or the
-                deal's own owning sales rep ONLY, so badging import as a co-owner would misrepresent
-                who the mutation gate (and RECORD_PARTIAL_DELIVERY/COMPLETE_DELIVERY below) lets
-                through. sales_manager is absent too: read+comment oversight only. */}
-            <StepRoleTag owners={['sales', 'ceo']} viewerRole={role} />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <strong className="text-sm" data-testid="delivery-total-line">
-              {`ส่งแล้ว ${totalDelivered.toLocaleString('en-US')} / ${totalOrdered.toLocaleString('en-US')} (${deliveryProgress}%)`}
-            </strong>
-            <Button type="button" size="sm" variant="secondary" onClick={() => setItemsOpen(true)} data-testid="delivery-items-open">
-              ดูรายการ
-            </Button>
-          </div>
-          {/* The record action lives on the round card above (DeliveryRoundsPanel): one primary. */}
-          <p className="m-0 text-xs text-text-muted" data-testid="delivery-record-hint">
-            บันทึกการส่งที่คำขอส่งของด้านบน (ถ้ายังไม่มีใบกำกับ ต้องระบุหมายเหตุหรือเลขอ้างอิง)
-          </p>
-
-          <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-2.5">
-            <span className="text-2xs font-bold text-text-muted">ประวัติส่งมอบ</span>
-            {deliveriesQuery.isLoading ? (
-              <p className="text-xs text-text-muted">กำลังโหลดประวัติส่งมอบ…</p>
-            ) : deliveryRecords.length === 0 ? (
-              <p className="text-xs text-text-muted">ยังไม่มีรายการส่งมอบ</p>
-            ) : (
-              deliveryRecords.map((record) => (
-                <div key={record.deliveryId} className="flex flex-wrap items-baseline gap-2 text-xs">
-                  <span className="text-text-muted">{formatThaiDate(record.deliveredAt)}</span>
-                  <strong>{DELIVERY_SOURCE_LABELS[record.source] ?? record.source}</strong>
-                  {record.noInvoiceNote ? (
-                    <span className="rounded-full bg-warning-bg px-2 py-0.5 font-bold text-warning" data-testid="delivery-no-invoice">
-                      {`ส่งก่อนออกใบกำกับ · ${record.noInvoiceNote}`}
-                    </span>
-                  ) : null}
-                  <span className="text-text-muted">
-                    {(record.items ?? []).map((line) => {
-                      const item = items.find((i) => String(i.id) === String(line.itemId));
-                      const name = [item?.brand, item?.model, item?.size].filter(Boolean).join(' ') || `รายการ ${line.itemId}`;
-                      return `${name}: ${Number(line.qty).toLocaleString('en-US')}`;
-                    }).join(', ')}
-                    {record.deliveredByName ? ` · ${record.deliveredByName}` : ''}
-                    {record.note ? ` · ${record.note}` : ''}
-                    {/* Slice 6d: a back-dated record says when it was keyed in (created_at), so the date shown
-                        first — the delivery day — is not mistaken for the day it was recorded. */}
-                    {record.createdAt && bangkokTodayIso(new Date(record.createdAt)) !== bangkokTodayIso(new Date(record.deliveredAt))
-                      ? ` · บันทึก ${formatThaiDate(record.createdAt)}` : ''}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <strong className="text-sm" data-testid="delivery-total-line">
+            {`ส่งแล้ว ${totalDelivered.toLocaleString('en-US')} / ${totalOrdered.toLocaleString('en-US')} แผ่น (${deliveryProgress}%)`}
+          </strong>
+          <Button type="button" size="sm" variant="secondary" onClick={() => setItemsOpen(true)} data-testid="delivery-items-open">
+            ดูรายการ
+          </Button>
         </div>
       </div>
 
@@ -1204,6 +1154,45 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
                 })}
               </tbody>
             </table>
+          </div>
+
+          {/* The record action lives on the round card above (DeliveryRoundsPanel): one primary. */}
+          <p className="m-0 mt-3 text-xs text-text-muted" data-testid="delivery-record-hint">
+            บันทึกการส่งที่คำขอส่งของด้านบน (ถ้ายังไม่มีใบกำกับ ต้องระบุหมายเหตุหรือเลขอ้างอิง)
+          </p>
+
+          <div className="mt-3 flex flex-col gap-1.5 border-t border-border-subtle pt-2.5">
+            <span className="text-2xs font-bold text-text-muted">ประวัติส่งมอบ</span>
+            {deliveriesQuery.isLoading ? (
+              <p className="text-xs text-text-muted">กำลังโหลดประวัติส่งมอบ…</p>
+            ) : deliveryRecords.length === 0 ? (
+              <p className="text-xs text-text-muted">ยังไม่มีรายการส่งมอบ</p>
+            ) : (
+              deliveryRecords.map((record) => (
+                <div key={record.deliveryId} className="flex flex-wrap items-baseline gap-2 text-xs">
+                  <span className="text-text-muted">{formatThaiDate(record.deliveredAt)}</span>
+                  <strong>{DELIVERY_SOURCE_LABELS[record.source] ?? record.source}</strong>
+                  {record.noInvoiceNote ? (
+                    <span className="rounded-full bg-warning-bg px-2 py-0.5 font-bold text-warning" data-testid="delivery-no-invoice">
+                      {`ส่งก่อนออกใบกำกับ · ${record.noInvoiceNote}`}
+                    </span>
+                  ) : null}
+                  <span className="text-text-muted">
+                    {(record.items ?? []).map((line) => {
+                      const item = items.find((i) => String(i.id) === String(line.itemId));
+                      const name = [item?.brand, item?.model, item?.size].filter(Boolean).join(' ') || `รายการ ${line.itemId}`;
+                      return `${name}: ${Number(line.qty).toLocaleString('en-US')}`;
+                    }).join(', ')}
+                    {record.deliveredByName ? ` · ${record.deliveredByName}` : ''}
+                    {record.note ? ` · ${record.note}` : ''}
+                    {/* Slice 6d: a back-dated record says when it was keyed in (created_at), so the date shown
+                        first — the delivery day — is not mistaken for the day it was recorded. */}
+                    {record.createdAt && bangkokTodayIso(new Date(record.createdAt)) !== bangkokTodayIso(new Date(record.deliveredAt))
+                      ? ` · บันทึก ${formatThaiDate(record.createdAt)}` : ''}
+                  </span>
+                </div>
+              ))
+            )}
           </div>
         </Modal>
       ) : null}
