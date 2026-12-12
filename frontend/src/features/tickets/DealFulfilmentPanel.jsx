@@ -20,6 +20,7 @@ import { importStepIndex, importStepMeta } from '../importProgress/importSteps.j
 import { formatQty } from '../fulfilment/shipmentRounds.js';
 import { nextFulfilmentActionCode } from './importActions.js';
 import { ImportRequestFactoryCard } from './ImportRequestFactoryCard.jsx';
+import { LotSheet } from './IncomingGoodsPanel.jsx';
 import { NotDeliveredSheet } from './delivery/NotDeliveredSheet.jsx';
 import { isOwnerOrKeyer, isSalesOwner } from './dealOwnership.js';
 import { canAccessPath, runsImportSteps } from '../../app/permissions.js';
@@ -794,6 +795,9 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
     retry: false,
   });
   const linkIncoming = (myIncomingQuery.data?.rows ?? []).some((r) => String(r.ticketId) === String(ticketId));
+  // The deal page's old incoming panel gate: the CEO, or the owning or keying sales rep.
+  const canMessageImport = role === 'ceo' || (role === 'sales' && isSalesOwner(summary, user));
+  const [messaging, setMessaging] = useState(null);
   function irStatusLine(row, prefix = null) {
     const step = importStepMeta(row.importStep);
     const arrival = partialArrival(incomingIrOf(row));
@@ -802,9 +806,16 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
         : [['ถึงแล้ว', arrival.received, '/', arrival.ordered, arrival.unit].filter(Boolean).join(' '),
           arrival.notDelivered ? `ไม่ได้รับของ ${arrival.notDelivered}` : null, arrival.missing ? `ขาด ${arrival.missing}` : null].filter(Boolean).join(' · ');
     const text = [prefix, step ? `${step.s} ${step.label}` : row.importStep, arrivalText].filter(Boolean).join(' · ');
-    return linkIncoming ? (
+    const line = linkIncoming ? (
       <Link to={`/my-orders?leg=in&deal=${ticketId}`} className="font-bold text-link no-underline" data-testid={`ir-status-line-${row.id}`}>{text} ›</Link>
     ) : <span className="font-bold text-text-secondary" data-testid={`ir-status-line-${row.id}`}>{text}</span>;
+    const inIr = incomingIrOf(row);
+    const lot = inIr?.lots?.[0];
+    return canMessageImport && lot ? (
+      <span className="inline-flex flex-wrap items-center gap-2">{line}
+        <Button type="button" size="sm" variant="secondary" onClick={() => setMessaging({ ir: inIr, lot })} data-testid={`ir-message-${row.id}`}>ข้อความถึงฝ่ายนำเข้า</Button>
+      </span>
+    ) : line;
   }
 
   // Spec 0021: the ใบขอซื้อ (IR) block leads the ส่งของ tab, never inside a fold. The strip is its header line.
@@ -1085,6 +1096,8 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
           </Button>
         </div>
       </div>
+
+      {messaging ? <LotSheet ticketId={ticketId} ir={messaging.ir} lot={messaging.lot} wantedBy={incomingQuery.data?.wantedBy} canMessage={canMessageImport} showToast={showToast} onClose={() => setMessaging(null)} /> : null}
 
       {itemsOpen ? (
         <Modal

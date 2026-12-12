@@ -249,6 +249,15 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       expect(screen.queryByTestId('deal-fulfilment-stored-ir')).toBeNull();
     });
 
+    it('the CEO gets a message control on the IR line that opens the lot sheet with the send button', async () => {
+      api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [{ importRequestId: 11, docNumber: 'IR26001', importStep: 'ORDERED', unit: 'แผ่น', ordered: 140, received: 0,
+        notDelivered: 0, lots: [{ lotId: 1, product: 'X', qty: 140, receivedQty: null, lotNo: 1, lotCount: 1, step: 'ORDERED' }], waiting: [] }], unlinked: [] });
+      renderPanel(CEO, [issuedRow()]);
+      fireEvent.click(await screen.findByTestId('ir-message-11'));
+      fireEvent.click(await screen.findByTestId('incoming-message-open'));
+      expect(await screen.findByTestId('incoming-message-send')).not.toBeNull();
+    });
+
     it('a reader without the stored IRs still sees one read-only status line per IR, with a short arrival and its shortfall', async () => {
       api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [{ importRequestId: 11, docNumber: 'IR26001', importStep: 'RECEIVED', unit: 'แผ่น', ordered: 140, received: 130,
         notDelivered: 0, lots: [{ lotId: 1, qty: 140, receivedQty: 130 }], waiting: [] }], unlinked: [] });
@@ -257,6 +266,7 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       expect(box.textContent).toContain('IR26001');
       expect(box.textContent).toContain('ถึงแล้ว 130 / 140 แผ่น · ขาด 10');
       expect(screen.queryByTestId('deal-fulfilment-stored-ir')).toBeNull();
+      expect(screen.queryByTestId('ir-message-11')).toBeNull(); // not the owner, not the CEO
     });
   });
 
