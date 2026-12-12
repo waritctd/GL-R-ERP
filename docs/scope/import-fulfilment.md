@@ -32,11 +32,11 @@ The transport screens repeat themselves in three places, which is what confused 
 3. A lighter deal tab. The "การนำเข้าและการส่งมอบ (รายละเอียด)" fold in the deal's ส่งของ tab becomes a short status line that links to การขนส่ง, and "ออกใบขอซื้อ (IR)" moves to the top of the tab.
 **Done when:** การขนส่ง shows one row of tabs for every role, each of the three kinds of round has one name used everywhere, the deal's ส่งของ tab no longer repeats the import steps and shows the IR button without opening a fold, and nothing any role can do today is lost.
 - [x] Design it (spec): `/architect การขนส่ง tidy up`
-- [ ] Build it: `/develop การขนส่ง tidy up`
-  - [ ] One row of tabs: view control inside นำของเข้า, remembered view, deal filter (AC-1 to AC-4, AC-8)
-  - [ ] Deal ส่งของ tab: IR block first, status line per IR, delivery total with the table in a sheet (AC-5 to AC-7, AC-9, AC-11)
-  - [ ] Rename on screens, the mock API and backend text, with the wording guard (AC-10, AC-12)
-  - [ ] Claude Design canvas boards for every role, desktop and phone (AC-11)
+- [x] Build it: `/develop การขนส่ง tidy up`
+  - [x] One row of tabs: view control inside นำของเข้า, remembered view, deal filter (AC-1 to AC-4, AC-8)
+  - [x] Deal ส่งของ tab: IR block first, status line per IR, delivery total with the table in a sheet (AC-5 to AC-7, AC-9, AC-11)
+  - [x] Rename on screens, the mock API and backend text, with the wording guard (AC-10, AC-12)
+  - [x] Claude Design canvas boards for every role, desktop and phone (AC-11)
 - [ ] Verify it: `/check verify การขนส่ง tidy up`
 - [ ] Test it: `/test การขนส่ง tidy up`
-Spec [0021](../specs/0021-shipping-tidy-up.md)
+Spec [0021](../specs/0021-shipping-tidy-up.md) · code in `features/fulfilment`, `features/tickets/DealFulfilmentPanel.jsx`, `features/myOrders`
