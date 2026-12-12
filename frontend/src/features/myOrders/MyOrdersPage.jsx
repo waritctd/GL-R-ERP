@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
@@ -18,7 +18,6 @@ import { formatThaiDate } from '../../utils/format.js';
 import { formatQty, PURPOSE_LABELS, stepLabel, stepTone } from '../fulfilment/shipmentRounds.js';
 import { LotSheet } from '../tickets/IncomingGoodsPanel.jsx';
 import { useIsMobile, useMediaQuery } from '../../hooks/useIsMobile.js';
-import { ShippingSwitch } from '../fulfilment/ShippingSwitch.jsx';
 import { NewOrderPanel, NewOrderSheet, useNewOrderForm } from './NewOrderSheet.jsx';
 
 // Whole literal, one track per column (7): for / who, product + lot, factory, quantity, status, expected, the open control.
@@ -62,6 +61,8 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
   const [project, setProject] = useState('');
   const [status, setStatus] = useState('');
   const [picked, setPicked] = useState(null);
+  const [params, setParams] = useSearchParams();
+  const deal = params.get('deal');
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState(null);
   const [withdrawing, setWithdrawing] = useState(null);
@@ -94,11 +95,12 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
   const rows = scope === 'mine' ? mineOf : allRows;
   const term = search.trim().toLowerCase();
   const visible = useMemo(() => rows
+    .filter((r) => !deal || String(r.ticketId) === deal)
     .filter((r) => chip === 'ALL' || r.kind === chip)
     .filter((r) => !rep || String(r.repId) === rep)
     .filter((r) => !project || (r.kind === 'PROJECT' && r.who === project))
     .filter((r) => !status || statusKey(r) === status)
-    .filter((r) => !term || [r.who, r.ticketCode, r.docNumber, r.product, r.factoryName, r.requesterName, r.repName].some((f) => (f ?? '').toLowerCase().includes(term))), [rows, chip, term, rep, project, status]);
+    .filter((r) => !term || [r.who, r.ticketCode, r.docNumber, r.product, r.factoryName, r.requesterName, r.repName].some((f) => (f ?? '').toLowerCase().includes(term))), [rows, chip, term, rep, project, status, deal]);
   const reps = useMemo(() => [...new Map(rows.filter((r) => r.repId != null).map((r) => [String(r.repId), r.repName ?? `#${r.repId}`])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'th')), [rows]);
   const projects = useMemo(() => [...new Set(rows.filter((r) => r.kind === 'PROJECT').map((r) => r.who))].sort((a, b) => a.localeCompare(b, 'th')), [rows]);
   const statuses = useMemo(() => [...new Set(allRows.map(statusKey))], [allRows]);
@@ -195,6 +197,13 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
     </PhoneSection>
   ) : null);
 
+  // ?deal=<ticket id> (from the IR status line): one deal's rows, with a chip that clears it.
+  const dealChip = deal ? (
+    <button type="button" onClick={() => setParams((p) => { const next = new URLSearchParams(p); next.delete('deal'); return next; }, { replace: true })} data-testid="orders-deal-chip"
+      aria-label="ล้างตัวกรองงาน" className="inline-flex min-h-11 w-fit items-center gap-1.5 rounded-full border border-primary bg-primary/10 px-4 text-sm font-bold text-primary">
+      งาน {allRows.find((r) => String(r.ticketId) === deal)?.ticketCode ?? `#${deal}`}<Icon name="close" size={14} />
+    </button>) : null;
+
   if (phone) {
     return (
       <PageStack>
@@ -202,6 +211,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
         {hasOthers && !embedded ? <PhoneSegmented label="ขอบเขตรายการ" items={scopeItems} value={scope} onChange={setPicked} /> : null}
         <p className="m-0 text-sm text-text-muted">{scope === 'all' && hasOthers ? 'ของนำเข้าทุกใบขอซื้อของทั้งบริษัท ดูความคืบหน้าได้อย่างเดียว' : 'ของนำเข้าทุกออเดอร์ของคุณในที่เดียว ทั้งงานโครงการ ตัวอย่าง โชว์รูม และสต็อก'}</p>
         {hasOthers && embedded ? <PhoneChips label="ขอบเขตรายการ" items={scopeItems} value={scope} onChange={setPicked} /> : null}
+        {dealChip}
         <PhoneChips scroll label="กรองตามประเภท" value={chip} onChange={setChip}
           items={CHIPS.map((c) => ({ id: c.key, label: c.label }))} />
         <label className="flex flex-col gap-1.5">
@@ -248,7 +258,6 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
 
   return (
     <PageStack>
-      {embedded ? null : <ShippingSwitch user={user} current="orders" />}
       {embedded ? (newOrder ? <div className="flex justify-end">{newOrder}</div> : null) : <PageHeader
         title="การขนส่ง"
         subtitle="ของนำเข้าของทั้งทีมขายในที่เดียว กรองดูตามผู้ดูแล โครงการ หรือสถานะได้"
@@ -267,6 +276,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
           ))}
         </div>
       ) : null}
+      {dealChip}
       <FilterBar>
         <div className="flex min-w-0 max-w-full gap-2 overflow-x-auto" role="group" aria-label="กรองตามประเภท">
           {CHIPS.map((c) => (

@@ -1,14 +1,14 @@
-import { useCallback, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
-import { canReadOutbound, runsImportSteps } from '../../app/permissions.js';
+import { canAccessPath, canReadOutbound, runsImportSteps } from '../../app/permissions.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { Tabs } from '../../components/common/Tabs.jsx';
-import { PhoneSegmented } from '../../components/common/phone.jsx';
+import { PhoneChips, PhoneSegmented } from '../../components/common/phone.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
@@ -18,7 +18,7 @@ import { WarehouseHome } from '../warehouse/WarehouseHome.jsx';
 import { dowLong, NAME_MODES, setNameMode, useNameMode } from '../warehouse/tripText.jsx';
 import { ImportFulfilmentPage } from './ImportFulfilmentPage.jsx';
 import { ShippingReport } from './ShippingReport.jsx';
-import { ShippingSwitch } from './ShippingSwitch.jsx';
+import { writeShippingView } from './shippingView.js';
 
 const READ_ONLY_NOTE = {
   in: 'ขาเข้าดูได้อย่างเดียว ฝ่ายนำเข้าเป็นผู้จัดรอบและเลื่อนขั้นตอน',
@@ -39,6 +39,10 @@ export function ShippingPage({ user, showToast, sales = false }) {
   const nameMode = useNameMode();
   const phone = useIsMobile();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { search } = useLocation();
+  const view = sales ? 'sales' : 'rounds';
+  useEffect(() => writeShippingView(user.id, view), [user.id, view]); // arriving by a link counts as picking the view
   const planner = Boolean(user.canPlanDeliveries);
   const twoLegs = canReadOutbound(user);
   const requested = params.get('leg');
@@ -72,11 +76,14 @@ export function ShippingPage({ user, showToast, sales = false }) {
       ]}
     />
   );
-  const setLeg = (id) => setParams({ leg: id }, { replace: true });
+  const setLeg = (id) => setParams((p) => { const next = new URLSearchParams(p); next.set('leg', id); return next; }, { replace: true });
+  // Both addresses open: one control inside ขาเข้า moves between them, keeping ?leg= and ?deal=.
+  const pickView = (id) => { writeShippingView(user.id, id); navigate({ pathname: id === 'sales' ? '/my-orders' : '/fulfilment', search }, { replace: true }); };
+  const viewControl = leg === 'in' && canAccessPath('/fulfilment', user) && canAccessPath('/my-orders', user)
+    ? <PhoneChips label="มุมมองขาเข้า" value={view} onChange={pickView} items={[{ id: 'rounds', label: 'ตามรอบนำเข้า' }, { id: 'sales', label: 'ตามงานขาย' }]} /> : null;
 
   return (
     <PageStack>
-      <ShippingSwitch user={user} current={sales ? 'orders' : 'rounds'} />
       {phone ? (
         <>
           <PhoneHeader title="การขนส่ง" back={planner && !sales ? undefined : { to: '/menu', label: 'เมนู' }} action={(
@@ -108,6 +115,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
       {leg !== 'report' && readOnly[leg] ? (
         <p className="m-0 rounded-md border border-border bg-surface-subtle px-3 py-2 text-sm text-text-secondary" data-testid="leg-readonly-note">{READ_ONLY_NOTE[sales && leg === 'out' ? 'salesOut' : leg]}</p>
       ) : null}
+      {viewControl}
       {leg === 'report' ? <ShippingReport />
         : leg === 'out' ? <WarehouseHome readOnly={readOnly.out} userId={user.id} registerNewTrip={registerNewTrip} />
         : sales ? <MyOrdersPage user={user} showToast={showToast} embedded />

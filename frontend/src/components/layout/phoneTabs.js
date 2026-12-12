@@ -1,4 +1,5 @@
 import { isSalesSupport } from '../../app/permissions.js';
+import { shippingHomePath } from '../../features/fulfilment/shippingView.js';
 import { isItemActive } from './Launcher.jsx';
 
 // Phone (≤720px) placement only. Which pages a user may open is still decided by AppShell's navItems (each
@@ -15,13 +16,13 @@ const DEALS = { id: 'deals', path: '/tickets', label: 'งาน', icon: 'briefc
 const TAB_SETS = {
   sales: [{ ...DEALS, match: ['/'] }, { id: 'quotations', path: '/quotations', label: 'เอกสารขาย', icon: 'fileText' }, NOTIFICATIONS, MENU],
   // Sales Support (RV7): the same four slots as the desktop bar's work links; the bell stays in the header.
-  support: [DEALS, { id: 'quotations', path: '/quotations', label: 'เอกสารขาย', icon: 'fileText' }, { id: 'shipping', path: '/my-orders', match: ['/fulfilment'], label: 'การขนส่ง', icon: 'truck' }, MENU],
+  support: [DEALS, { id: 'quotations', path: '/quotations', label: 'เอกสารขาย', icon: 'fileText' }, { id: 'shipping', path: '/my-orders', match: ['/fulfilment', '/my-orders'], label: 'การขนส่ง', icon: 'truck' }, MENU],
   employee: [HOME, LEAVE, NOTIFICATIONS, MENU],
   hr: [HOME, { id: 'approve', path: '/employee-requests', match: ['/overtime'], label: 'อนุมัติ', icon: 'badgeCheck' }, { id: 'employees', path: '/employees', label: 'พนักงาน', icon: 'users' }, MENU],
   exec: [OVERVIEW, { id: 'approve', path: '/commissions', label: 'อนุมัติ', icon: 'fileText' }, DEALS, MENU],
   account: [OVERVIEW, { id: 'finance', path: '/finance', label: 'การเงิน', icon: 'fileText' }, NOTIFICATIONS, MENU],
   import: [OVERVIEW, { id: 'pricing', path: '/pricing-requests', label: 'ขอราคา', icon: 'fileText' }, NOTIFICATIONS, MENU],
-  warehouse: [{ id: 'shipping', path: '/fulfilment', match: ['/my-orders'], label: 'การขนส่ง', icon: 'truck' }, NOTIFICATIONS, MENU],
+  warehouse: [{ id: 'shipping', path: '/fulfilment', match: ['/fulfilment', '/my-orders'], label: 'การขนส่ง', icon: 'truck' }, NOTIFICATIONS, MENU],
   qc: [HOME, DEALS, NOTIFICATIONS, MENU],
 };
 
@@ -30,7 +31,9 @@ const ALWAYS = new Set(['/', '/notifications', '/menu']);
 
 export function phoneTabs(user, navItems) {
   const offered = (tab) => ALWAYS.has(tab.path) || navItems.some((item) => item.path === tab.path);
-  const set = TAB_SETS[isSalesSupport(user) ? 'support' : ROLE_SET[user.role]] ?? TAB_SETS.employee;
+  // The การขนส่ง tab opens the last view used (shippingHomePath), the same path the menu entry carries.
+  const set = (TAB_SETS[isSalesSupport(user) ? 'support' : ROLE_SET[user.role]] ?? TAB_SETS.employee)
+    .map((tab) => (tab.id === 'shipping' ? { ...tab, path: shippingHomePath(user) } : tab));
   // A role whose drawn tab is locked away (release lockdown, no grant) gets the employee set instead.
   return set.every(offered) ? set : TAB_SETS.employee.filter(offered);
 }

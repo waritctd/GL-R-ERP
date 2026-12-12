@@ -1,4 +1,3 @@
-import { ShippingSwitch } from './ShippingSwitch.jsx';
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
@@ -274,7 +273,6 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
   );
   return (
     <PageStack>
-      {embedded ? null : <ShippingSwitch user={user} current="rounds" />}
       {phone && !embedded ? (
         <>
           <PhoneHeader title="การขนส่ง" action={refreshButton} />

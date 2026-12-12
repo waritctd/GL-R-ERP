@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { SALES_ENABLED } from '../../app/features.js';
-import { canAccessPath, canOpenCommissions, canViewTaxInvoices, hasPermission, isSalesSupport, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
+import { canOpenCommissions, canViewTaxInvoices, hasPermission, isSalesSupport, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
 import { PRODUCT_NAME } from '../../app/product.js';
 import { cn } from '../../utils/cn.js';
 import { headerRoleLabel } from '../../utils/format.js';
@@ -17,6 +17,7 @@ import { NotificationBell, notificationsQueryOptions } from '../common/Notificat
 import { WhatsNewBubble } from '../../features/whatsNew/WhatsNewBubble.jsx';
 import { DesktopTopBar } from './DesktopTopBar.jsx';
 import { Launcher } from './Launcher.jsx';
+import { shippingHomePath } from '../../features/fulfilment/shippingView.js';
 import { PhoneBar, PhoneShellContext, PhoneTabBar } from './PhoneShell.jsx';
 import { activeTabId, defaultPhoneBar, phoneTabs } from './phoneTabs.js';
 import { topBarProfile } from './topBarPlacement.js';
@@ -193,8 +194,8 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     // adjacent items in the order a deal travels (price, then goods). `building`, not `clipboard`: the neighbour
     // already owns that glyph, and the chain ends at the warehouse.
     // การขนส่ง: ONE item for everyone. Import / CEO / readers land on the rounds (/fulfilment); a rep or a grant holder on the
-    // team's list (/my-orders, v2.5.0). A person who may open both gets a switch inside the page (ShippingSwitch).
-    { id: 'shipping', path: canAccessPath('/fulfilment', user) ? '/fulfilment' : '/my-orders', match: ['/fulfilment', '/my-orders'], label: 'การขนส่ง', helper: 'Shipments — rounds for import, incoming orders for sales', icon: 'building', group: 'sales',
+    // team's list (/my-orders, v2.5.0). A person who may open both gets a view control inside ขาเข้า, and the entry opens the last view used (shippingHomePath).
+    { id: 'shipping', path: shippingHomePath(user), match: ['/fulfilment', '/my-orders'], label: 'การขนส่ง', helper: 'Shipments — rounds for import, incoming orders for sales', icon: 'building', group: 'sales',
       show: (hasPermission(user.role, 'canActOnFulfilment') || hasPermission(user.role, 'canViewMyOrders') || reader || Boolean(user.canCreateQuotation) || Boolean(user.canSeeShowroomOrders) || Boolean(user.canPlanDeliveries)) && SALES_ENABLED },
     // การเงินนำเข้า (spec 0016): bank debt, factory payments, rates and the factory file box. Import edits, ceo and account read.
     { id: 'importTreasury', path: '/import-treasury', label: 'การเงินนำเข้า', helper: 'Import treasury', icon: 'badgeDollar', group: user.role === 'account' ? 'finance' : 'sales',
