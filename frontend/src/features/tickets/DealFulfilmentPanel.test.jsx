@@ -258,13 +258,23 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       expect(await screen.findByTestId('incoming-message-send')).not.toBeNull();
     });
 
-    it('a reader without the stored IRs still sees one read-only status line per IR, with a short arrival and its shortfall', async () => {
-      api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [{ importRequestId: 11, docNumber: 'IR26001', importStep: 'RECEIVED', unit: 'แผ่น', ordered: 140, received: 130,
-        notDelivered: 0, lots: [{ lotId: 1, qty: 140, receivedQty: 130 }], waiting: [] }], unlinked: [] });
+    it('an IR with no lot yet still lets the CEO message import, headed by the IR number', async () => {
+      api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [], unlinked: [] });
+      api.tickets.comment = vi.fn().mockResolvedValue({});
+      renderPanel(CEO, [issuedRow()]);
+      fireEvent.click(await screen.findByTestId('ir-message-11'));
+      fireEvent.change(await screen.findByLabelText('ข้อความถึงฝ่ายนำเข้า'), { target: { value: 'ขอเร่ง' } });
+      fireEvent.click(screen.getByTestId('incoming-message-send'));
+      await waitFor(() => expect(api.tickets.comment).toHaveBeenCalledWith(1, { message: 'ถึงฝ่ายนำเข้า · IR26001: ขอเร่ง' }));
+    });
+
+    it('a reader without the stored IRs still sees one read-only status line per IR, with a short arrival, the not-received part and only the rest as shortfall', async () => {
+      api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [{ importRequestId: 11, docNumber: 'IR26001', importStep: 'RECEIVED', unit: 'แผ่น', ordered: 140, received: 125,
+        notDelivered: 10, lots: [{ lotId: 1, qty: 140, receivedQty: 125 }], waiting: [] }], unlinked: [] });
       renderPanel(OTHER_REP);
       const box = await screen.findByTestId('deal-fulfilment-incoming-readonly');
       expect(box.textContent).toContain('IR26001');
-      expect(box.textContent).toContain('ถึงแล้ว 130 / 140 แผ่น · ขาด 10');
+      expect(box.textContent).toContain('ถึงแล้ว 125 / 140 แผ่น · ไม่ได้รับของ 10 · ขาด 5');
       expect(screen.queryByTestId('deal-fulfilment-stored-ir')).toBeNull();
       expect(screen.queryByTestId('ir-message-11')).toBeNull(); // not the owner, not the CEO
     });

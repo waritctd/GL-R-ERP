@@ -846,7 +846,7 @@ public class ShipmentRoundRepository {
                          String customerName, String projectName, String orderPurpose, String purposeNote,
                          String requesterName, Long requesterId, LocalDate wantedBy, String requiredByNote, LocalDate expectedTo,
                          long itemId, String brand, String model, String code, String size, String unit,
-                         BigDecimal itemQty, TicketLot lot, Long repId, String repName, boolean mine) {}
+                         BigDecimal itemQty, TicketLot lot, Long repId, String repName, boolean mine, Long keyedById) {}
 
     /**
      * Every ISSUED IR line of the caller's scope with its lots, in ONE query: project deals (ACTIVE; {@code allDeals} or
@@ -860,7 +860,7 @@ public class ShipmentRoundRepository {
                    NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS requester_name, ir.requester_id, ir.wanted_by,
                    COALESCE(t.created_by, ir.requester_id) AS rep_id,
                    NULLIF(TRIM(CONCAT_WS(' ', re.first_name_th, re.last_name_th)), '') AS rep_name,
-                   (t.created_by = :actor OR t.keyed_by = :actor) AS mine,
+                   (t.created_by = :actor OR t.keyed_by = :actor) AS mine, t.keyed_by AS keyed_by_id,
                    ir.required_by_note, ir.first_issued_date + ir.lead_time_max_days AS expected_to,
                    i.import_request_item_id, i.brand, i.model, i.code, i.size, i.unit, COALESCE(w.wanted_qty, i.qty) AS item_qty,
                    l.shipment_lot_id, l.qty AS lot_qty, l.received_qty,
@@ -909,7 +909,8 @@ public class ShipmentRoundRepository {
                     rs.getString("requester_name"), (Long) rs.getObject("requester_id"), date(rs, "wanted_by"), rs.getString("required_by_note"),
                     date(rs, "expected_to"), rs.getLong("import_request_item_id"), rs.getString("brand"),
                     rs.getString("model"), rs.getString("code"), rs.getString("size"), rs.getString("unit"),
-                    rs.getBigDecimal("item_qty"), lot, (Long) rs.getObject("rep_id"), rs.getString("rep_name"), rs.getBoolean("mine"));
+                    rs.getBigDecimal("item_qty"), lot, (Long) rs.getObject("rep_id"), rs.getString("rep_name"), rs.getBoolean("mine"),
+                    (Long) rs.getObject("keyed_by_id"));
             });
     }
 

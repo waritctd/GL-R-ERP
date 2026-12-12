@@ -16985,7 +16985,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           requesterName: ticket ? null : ir.requestedByName, factoryName: ir.factoryName, docNumber: ir.docNumber,
           importRequestId: ir.id, wantedBy: ticket ? (mayOpen ? ir.requiredByNote : null) : ir.wantedBy,
           repId: ticket ? ticket.createdById : ir.requesterId, repName: ticket ? ticket.createdByName ?? ticket.ownerName ?? null : ir.requestedByName,
-          canOpenDeal: mayOpen,
+          keyedById: ticket ? ticket.keyedById ?? null : null, canOpenDeal: mayOpen,
         };
         lots.filter((l) => !(l.step === 'RECEIVED' && l.receivedOn && l.receivedOn < cutoff)).forEach((l) => rows.push({
           ...base, waiting: false, product: l.product, unit: l.unit, qty: l.qty, lot: l, canWithdraw: false,

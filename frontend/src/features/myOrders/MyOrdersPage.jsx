@@ -111,7 +111,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
   const counts = useMemo(() => Object.fromEntries(CHIPS.map((c) => [c.key, c.key === 'ALL' ? rows.length : rows.filter((r) => r.kind === c.key).length])), [rows]);
 
   // Same gate the deal page's old incoming panel used: the CEO, or the rep who owns the deal, may message import about a lot.
-  const canMessage = (r) => r.ticketId != null && !r.waiting && (user?.role === 'ceo' || isSalesOwner({ createdById: r.repId }, user));
+  const canMessage = (r) => r.ticketId != null && !r.waiting && (user?.role === 'ceo' || isSalesOwner({ createdById: r.repId, keyedById: r.keyedById }, user));
   const messageButton = (r) => (canMessage(r)
     ? <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(r)} data-testid={`order-open-${r.lot.lotId}`}>ข้อความ</Button> : null);
   const openControl = (r) => (r.ticketId != null
@@ -219,9 +219,9 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
     return (
       <PageStack>
         {embedded ? null : <PhoneHeader title="ของที่ฉันสั่ง" back={{ to: '/menu', label: 'เมนู' }} />}
-        {hasOthers && !embedded ? <PhoneSegmented label="ขอบเขตรายการ" items={scopeItems} value={scope} onChange={setPicked} /> : null}
+        {hasOthers && !deal && !embedded ? <PhoneSegmented label="ขอบเขตรายการ" items={scopeItems} value={scope} onChange={setPicked} /> : null}
         <p className="m-0 text-sm text-text-muted">{scope === 'all' && hasOthers ? 'ของนำเข้าทุกใบขอซื้อของทั้งบริษัท ดูความคืบหน้าได้อย่างเดียว' : 'ของนำเข้าทุกออเดอร์ของคุณในที่เดียว ทั้งงานโครงการ ตัวอย่าง โชว์รูม และสต็อก'}</p>
-        {hasOthers && embedded ? <PhoneChips label="ขอบเขตรายการ" items={scopeItems} value={scope} onChange={setPicked} /> : null}
+        {hasOthers && !deal && embedded ? <PhoneChips label="ขอบเขตรายการ" items={scopeItems} value={scope} onChange={setPicked} /> : null}
         {dealChip}
         <PhoneChips scroll label="กรองตามประเภท" value={chip} onChange={setChip}
           items={CHIPS.map((c) => ({ id: c.key, label: c.label }))} />
@@ -276,7 +276,7 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
       />}
       <div className={cn('grid grid-cols-1 gap-4', sidePanel && 'min-[1041px]:grid-cols-[minmax(0,1fr)_24rem] min-[1041px]:items-start')}>
         <div className="flex min-w-0 flex-col gap-4">
-      {hasOthers ? (
+      {hasOthers && !deal ? (
         <div role="group" aria-label="ขอบเขตรายการ" className="flex gap-2">
           {scopeItems.map((item) => (
             <button key={item.id} type="button" aria-pressed={scope === item.id} onClick={() => setPicked(item.id)} data-testid={`orders-scope-${item.id}`}

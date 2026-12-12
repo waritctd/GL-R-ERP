@@ -183,10 +183,10 @@ function liveRemainingMoney(draft, typedTotal) {
 }
 
 // A round invoice leaves the rest of the balance for later rounds, so it must not read as a discount (as in the PDF).
-const adjustmentLabel = (doc) => (doc?.deliveryRequestId != null ? 'หัก ส่วนที่ไม่ได้เรียกเก็บในคำขอนี้' : 'ส่วนลด / ปรับยอด');
+const adjustmentLabel = (doc) => (doc?.deliveryRequestId != null ? 'หัก ส่วนที่ไม่ได้เรียกเก็บในรอบส่งนี้' : 'ส่วนลด / ปรับยอด');
 
 function RemainingSummaryLine({ net, itemsTotal, deposit, payable, adjustment = null, doc = null }) {
-  const adjustWord = doc?.deliveryRequestId != null ? 'ไม่เรียกเก็บในคำขอนี้' : 'ปรับยอด';
+  const adjustWord = doc?.deliveryRequestId != null ? 'ไม่เรียกเก็บในรอบนี้' : 'ปรับยอด';
   const phone = useIsMobile();
   const hasDeduction = deposit !== null && deposit !== undefined;
   if (phone && payable != null) {

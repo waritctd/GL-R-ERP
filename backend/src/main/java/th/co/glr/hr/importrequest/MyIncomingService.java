@@ -102,7 +102,7 @@ public class MyIncomingService {
         String wanted = project ? (openable ? l.requiredByNote() : null) : (l.wantedBy() == null ? null : ThaiText.date(l.wantedBy()));
         return new MyIncomingRow(project ? "PROJECT" : l.orderPurpose(), l.ticketId(), l.ticketCode(), who,
             project ? null : l.requesterName(), l.factoryName(), l.docNumber(), l.importRequestId(), wanted, waiting,
-            product, l.unit(), qty, lot, canWithdraw, l.repId(), l.repName(), openable);
+            product, l.unit(), qty, lot, canWithdraw, l.repId(), l.repName(), openable, l.keyedById());
     }
 
     /**
