@@ -336,7 +336,7 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
         onClose={() => setVersionSheet(null)} onDownload={downloadVersion} />
     ) : null}
     <Modal
-      title={choiceSheet ? `แก้ไข ${issued.docNumber}` : roundNo != null ? `ใบแจ้งหนี้ รอบส่งที่ ${roundNo}` : 'ใบแจ้งหนี้ส่วนที่เหลือ'}
+      title={choiceSheet ? `แก้ไข ${issued.docNumber}` : roundNo != null ? `ใบแจ้งหนี้ คำขอส่งของ ครั้งที่ ${roundNo}` : 'ใบแจ้งหนี้ส่วนที่เหลือ'}
       subtitle={!choiceSheet && !issuedSummaryFooter && issued?.docNumber ? `เลขที่เอกสารล่าสุด ${issued.docNumber}` : undefined}
       onClose={onClose}
       closeLabel={choiceSheet || issuedSummaryFooter ? 'ปิด' : undefined}
@@ -374,7 +374,7 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
                 sub: [issued.customerName, dealQuery.data?.summary?.code ? `งาน ${dealQuery.data.summary.code}` : null].filter(Boolean).join(' · ') }} />
           ) : billedByRound ? (
             <p className="m-0 rounded-md border border-border-subtle bg-surface-muted p-3 text-sm text-text-secondary" data-testid="remaining-invoice-billed-by-round">
-              งานนี้เรียกเก็บแยกตามรอบส่งแล้ว ออกหรือแก้ไขได้จากรอบส่งแต่ละรอบ
+              งานนี้เรียกเก็บแยกตามคำขอส่งของแล้ว ออกหรือแก้ไขได้จากคำขอส่งของแต่ละครั้ง
             </p>
           ) : canWrite ? (
             <CreateForm ticketId={ticketId} onCreated={invalidateList} initialQuotationId={initialQuotationId} deliveryRequestId={deliveryRequestId} />
@@ -893,7 +893,7 @@ function CreateForm({ ticketId, onCreated, initialQuotationId = null, deliveryRe
           {/* A blocked preview is a document the server will not issue, so it gets no headline figures. */}
           {deliveryRequestId != null ? (
             <p className="m-0 text-sm text-text-secondary" data-testid="remaining-invoice-round-hint">
-              เรียกเก็บเฉพาะของรอบส่งนี้ ยอดเริ่มต้นตั้งตามของในรอบ แก้ไขได้ในร่าง
+              เรียกเก็บเฉพาะของคำขอนี้ ยอดเริ่มต้นตั้งตามของในคำขอ แก้ไขได้ในร่าง
             </p>
           ) : !blockingReason ? (
             <RemainingSummaryLine net={options.netAmount} itemsTotal={options.itemsTotal} deposit={options.depositAmount} payable={options.totalPayable} />

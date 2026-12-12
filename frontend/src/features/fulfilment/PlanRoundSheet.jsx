@@ -8,7 +8,7 @@ import { formatQty, lotProduct, lotWho, TRANSPORT_MODES, waitingFactories } from
 import { invalidateAfterRoundChange } from './useRoundUndo.jsx';
 
 /**
- * N04 จัดรอบขนส่ง: pick a factory (only factories with waiting IRs), tick its waiting IRs and type, per line, the quantity
+ * N04 จัดรอบนำเข้า: pick a factory (only factories with waiting IRs), tick its waiting IRs and type, per line, the quantity
  * going (default: all that remains; less than that = a split, the rest stays waiting). With `round`, the same picker adds
  * IRs to that round (its factory only). A bottom sheet on a phone, a centred dialog from 640px.
  */
@@ -53,7 +53,7 @@ export function PlanRoundSheet({ waiting, round, onClose, onDone, showToast }) {
       : api.shipmentRounds.createRound({ factoryId, label: label.trim() || null, transportMode: mode, lots })),
     onSuccess: (data) => {
       invalidateAfterRoundChange(queryClient, data.round);
-      showToast?.('success', round ? 'เพิ่มใบขอซื้อเข้ารอบแล้ว' : 'สร้างรอบขนส่งแล้ว');
+      showToast?.('success', round ? 'เพิ่มใบขอซื้อเข้ารอบนำเข้าแล้ว' : 'สร้างรอบนำเข้าแล้ว');
       onDone(data.round);
     },
     onError: (e) => showToast?.('error', e?.message ?? 'บันทึกไม่สำเร็จ'),
@@ -61,18 +61,18 @@ export function PlanRoundSheet({ waiting, round, onClose, onDone, showToast }) {
 
   return (
     <Modal
-      title={round ? 'เพิ่มใบขอซื้อเข้ารอบนี้' : 'จัดรอบขนส่ง'}
+      title={round ? 'เพิ่มใบขอซื้อเข้ารอบนำเข้านี้' : 'จัดรอบนำเข้า'}
       subtitle={round ? round.factoryName : undefined}
       onClose={onClose}
       testId="plan-round-sheet"
       footer={(
         <Button type="button" variant="primary" className="w-full sm:w-auto" disabled={invalid || save.isPending} data-testid="plan-round-submit" onClick={() => save.mutate()}>
-          {round ? `เพิ่มเข้ารอบ · ${irCount} ใบขอซื้อ` : `สร้างรอบขนส่ง · ${irCount} ใบขอซื้อ`}
+          {round ? `เพิ่มเข้ารอบนำเข้า · ${irCount} ใบขอซื้อ` : `สร้างรอบนำเข้า ·${irCount} ใบขอซื้อ`}
         </Button>
       )}
     >
       <div className="flex flex-col gap-4">
-        {irs.length === 0 && !round ? <p className="m-0 text-sm text-text-muted">ไม่มีใบขอซื้อที่รอจัดรอบ</p> : null}
+        {irs.length === 0 && !round ? <p className="m-0 text-sm text-text-muted">ไม่มีใบขอซื้อที่รอจัดรอบนำเข้า</p> : null}
         {!round && factories.length > 0 ? (
           <div className="flex flex-col gap-1">
             <label htmlFor="plan-factory" className="text-xs font-bold text-text-secondary">โรงงาน</label>
@@ -85,7 +85,7 @@ export function PlanRoundSheet({ waiting, round, onClose, onDone, showToast }) {
         {!round ? (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1">
-              <label htmlFor="plan-label" className="text-xs font-bold text-text-secondary">ชื่อรอบ (ถ้ามี เช่น รอบ พ.ย.)</label>
+              <label htmlFor="plan-label" className="text-xs font-bold text-text-secondary">ชื่อรอบนำเข้า (ถ้ามี เช่น รอบ พ.ย.)</label>
               <input id="plan-label" type="text" maxLength={100} className="min-h-11 w-full text-base" value={label} onChange={(e) => setLabel(e.target.value)} />
             </div>
             <div className="flex flex-col gap-1">
@@ -98,7 +98,7 @@ export function PlanRoundSheet({ waiting, round, onClose, onDone, showToast }) {
         ) : null}
         {irs.length > 0 ? (
           <div className="flex flex-col gap-2">
-            <p className="m-0 text-xs font-bold text-text-secondary">ของที่ไปรอบนี้ <span className="font-normal text-text-muted">เลือกใบขอซื้อ แล้วใส่จำนวนที่ไปจริง</span></p>
+            <p className="m-0 text-xs font-bold text-text-secondary">ของที่ไปรอบนำเข้านี้ <span className="font-normal text-text-muted">เลือกใบขอซื้อ แล้วใส่จำนวนที่ไปจริง</span></p>
             {irs.map((ir) => {
               const on = Boolean(picked[ir.importRequestId]);
               return (
@@ -118,13 +118,13 @@ export function PlanRoundSheet({ waiting, round, onClose, onDone, showToast }) {
                         return (
                           <div key={l.itemId} className="flex flex-col gap-1">
                             <label htmlFor={id} className="text-xs font-bold text-text-secondary">
-                              {lotProduct(l)} · ไปรอบนี้ ({l.unit ?? 'หน่วย'}) <span className="font-normal text-text-muted">เหลือ {formatQty(l.remainingQty)}</span>
+                              {lotProduct(l)} · ไปรอบนำเข้านี้ ({l.unit ?? 'หน่วย'}) <span className="font-normal text-text-muted">เหลือ {formatQty(l.remainingQty)}</span>
                             </label>
                             <input id={id} type="number" inputMode="decimal" min="0" step="any" className="min-h-11 w-full text-base"
                               value={picked[ir.importRequestId][l.itemId] ?? ''} onChange={(e) => setQty(ir.importRequestId, l.itemId, e.target.value)} />
                             <small className={problems[l.itemId] ? 'text-danger-dark' : 'text-text-muted'}>
                               {problems[l.itemId] ?? (going > 0 && going < Number(l.remainingQty)
-                                ? `เหลือ ${formatQty(Number(l.remainingQty) - going)} ไปรอบถัดไป` : going > 0 ? 'ครบทั้งใบ' : 'ไม่ไปรอบนี้')}
+                                ? `เหลือ ${formatQty(Number(l.remainingQty) - going)} ไปรอบนำเข้าถัดไป` : going > 0 ? 'ครบทั้งใบ' : 'ไม่ไปรอบนำเข้านี้')}
                             </small>
                           </div>
                         );
@@ -136,7 +136,7 @@ export function PlanRoundSheet({ waiting, round, onClose, onDone, showToast }) {
             })}
           </div>
         ) : null}
-        <p className="m-0 rounded-md bg-info-bg px-3 py-2 text-xs text-text-secondary">ใส่จำนวนน้อยกว่าที่สั่ง = แบ่งล็อต ส่วนที่เหลือกลับไปอยู่ที่ รอจัดรอบ</p>
+        <p className="m-0 rounded-md bg-info-bg px-3 py-2 text-xs text-text-secondary">ใส่จำนวนน้อยกว่าที่สั่ง = แบ่งล็อต ส่วนที่เหลือกลับไปอยู่ที่ รอจัดรอบนำเข้า</p>
       </div>
     </Modal>
   );

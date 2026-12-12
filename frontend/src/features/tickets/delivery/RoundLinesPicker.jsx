@@ -1,4 +1,4 @@
-/* "รายการในรอบนี้" (#94): the rep picks which items, and how many of each, go in this round. Folded to one line until
+/* "รายการในคำขอนี้" (#94): the rep picks which items, and how many of each, go in this round. Folded to one line until
  * asked for, so sending everything costs no tap. `picks` is null until the rep edits (nothing is sent to the server
  * then), else { [itemId]: text }. On an order not yet confirmed `itemId` is the quotation line's id. */
 import { useState } from 'react';
@@ -15,7 +15,7 @@ export function pickProblem(lines, picks) {
   if (lines.some((l) => !Number.isFinite(Number(textOf(picks, l))))) return 'จำนวนไม่ถูกต้อง';
   const over = lines.find((l) => Number(textOf(picks, l)) > Number(l.remainingQty ?? l.coveredQty));
   if (over) return `${over.description}: ใส่ได้ไม่เกิน ${num(over.remainingQty ?? over.coveredQty)} ${over.unit ?? ''}`.trim();
-  if (!lines.some((l) => Number(textOf(picks, l)) > 0)) return 'ยังไม่มีของในรอบนี้';
+  if (!lines.some((l) => Number(textOf(picks, l)) > 0)) return 'ยังไม่มีของในคำขอนี้';
   return null;
 }
 
@@ -32,7 +32,7 @@ export function RoundLinesPicker({ lines, picks, disabled, onChange, onCommit, o
     <section className="flex flex-col gap-2" data-testid="round-lines-picker">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="m-0 text-[0.8125rem] font-bold text-text-secondary">รายการในรอบนี้</h3>
+          <h3 className="m-0 text-[0.8125rem] font-bold text-text-secondary">รายการในคำขอนี้</h3>
           <p className="m-0 text-base tabular-nums" data-testid="round-lines-summary">
             <b>{partial ? 'ส่งบางส่วน' : 'ส่งทั้งหมด'}</b> · {chosen.length} รายการ · {num(total)} {lines[0]?.unit ?? ''}
           </p>
@@ -56,7 +56,7 @@ export function RoundLinesPicker({ lines, picks, disabled, onChange, onCommit, o
                     <input
                       type="text"
                       inputMode="decimal"
-                      aria-label={`จำนวนในรอบนี้ ${line.description}`}
+                      aria-label={`จำนวนในคำขอนี้ ${line.description}`}
                       value={value}
                       disabled={disabled}
                       onFocus={(e) => e.target.select()}

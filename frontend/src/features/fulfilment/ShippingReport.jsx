@@ -18,7 +18,7 @@ import { formatThaiDate } from '../../utils/format.js';
 const SIZE = 50;
 const STATUS = {
   UNSET: { label: 'ยังไม่ระบุสถานะ', tone: 'neutral' },
-  BY_ROUND: { label: 'ตามรอบส่ง', tone: 'now' },
+  BY_ROUND: { label: 'ตามรอบรถ', tone: 'now' },
   PICKUP_WAREHOUSE: { label: 'รับเองที่โกดัง', tone: 'now' },
   PICKUP_SHOWROOM: { label: 'รับเองที่โชว์รูม', tone: 'now' },
   DELIVERED: { label: 'ส่งมอบสินค้าเรียบร้อย', tone: 'ok' },
@@ -133,7 +133,7 @@ export function ShippingReport() {
           <Button type="button" variant="secondary" className="min-h-8 mobile:min-h-11" disabled={data.page === 0} onClick={() => setFilters({ ...filters, page: data.page - 1 })}>ก่อนหน้า</Button>
           <Button type="button" variant="secondary" className="min-h-8 mobile:min-h-11" disabled={first + data.items.length >= data.total} onClick={() => setFilters({ ...filters, page: data.page + 1 })}>ถัดไป</Button>
         </span>
-      ) : <span className="mobile:hidden">เลขใบกำกับเปิดหน้ารอบ</span>}
+      ) : <span className="mobile:hidden">เลขใบกำกับเปิดหน้าคำขอส่งของ</span>}
     </div>
   ) : null;
 

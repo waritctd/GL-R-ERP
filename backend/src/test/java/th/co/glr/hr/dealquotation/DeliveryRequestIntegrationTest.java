@@ -390,7 +390,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.confirmInvoice(rid, confirm, issuer), HttpStatus.CONFLICT);
         assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoice().total()).as("no money for the warehouse").isNull();
         assertThat(notices(warehouseEmployeeId, "TAX_INVOICE_CONFIRMED")).hasSize(1)
-            .allMatch(n -> String.valueOf(n).contains("รายการสินค้าในรอบนี้:") && String.valueOf(n).contains("ฝ่ายขาย: คุณ"));
+            .allMatch(n -> String.valueOf(n).contains("รายการสินค้าในคำขอนี้:") && String.valueOf(n).contains("ฝ่ายขาย: คุณ"));
         assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).hasSize(1);
         assertThat(notices(issuerId, "TAX_INVOICE_CONFIRMED")).isEmpty();
 
@@ -454,7 +454,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         var shown = rounds.list(ticketId, issuer).rounds();
         assertThat(shown.stream().filter(r -> r.id() == r1).findFirst().orElseThrow().viewer()).satisfies(v -> {
             assertThat(v.canVoid()).isFalse();
-            assertThat(v.voidBlockedReason()).contains("รอบส่งที่ 2");
+            assertThat(v.voidBlockedReason()).contains("คำขอส่งของ ครั้งที่ 2");
         });
         assertThat(shown.stream().filter(r -> r.id() == r2).findFirst().orElseThrow().viewer().canVoid()).isTrue();
 
@@ -1326,12 +1326,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
 
         // a round past DRAFT with no pick (sent before the pick existed) reads today's derived buyer: the newest document of the quotation has no เรียน, so its customer
         jdbc.update("UPDATE sales.delivery_request SET status = 'SENT' WHERE delivery_request_id = :id", Map.of("id", rid));
-        assertThat(roundNames(finance.get(ticketId, ceo))).containsExactly("รอบส่งที่ 1|บริษัท ผู้ซื้อในใบเสนอ จำกัด|true");
+        assertThat(roundNames(finance.get(ticketId, ceo))).containsExactly("คำขอส่งของ ครั้งที่ 1|บริษัท ผู้ซื้อในใบเสนอ จำกัด|true");
 
         // the pick of the job's customer is not marked
         jdbc.update("UPDATE sales.delivery_request SET invoice_customer_id = :c, invoice_customer_source = 'DEAL'"
             + " WHERE delivery_request_id = :id", Map.of("c", deal, "id", rid));
-        assertThat(roundNames(finance.get(ticketId, ceo))).singleElement().asString().startsWith("รอบส่งที่ 1|").endsWith("|false");
+        assertThat(roundNames(finance.get(ticketId, ceo))).singleElement().asString().startsWith("คำขอส่งของ ครั้งที่ 1|").endsWith("|false");
 
         // invoiced: labelled by its tax invoice number, named by the frozen copy
         jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED', invoice_number = 'IV-TEST-1', invoice_date = CURRENT_DATE,"

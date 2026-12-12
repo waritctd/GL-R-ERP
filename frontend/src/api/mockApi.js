@@ -3457,7 +3457,7 @@ function mockIncomingForIr(ir) {
     mine.forEach(({ l, r }, i) => lots.push({
       lotId: l.lotId, product, unit: item.unit ?? null, qty: l.qty, receivedQty: r.importStep === 'RECEIVED' ? (l.receivedQty ?? l.qty) : null,
       lotNo: i + 1, lotCount: Number(item.qty) > mockSumQty(mine.map(({ l: x }) => x.qty)) ? mine.length + 1 : mine.length, step: r.importStep,
-      expectedOn: r.facts.etaOn ?? mockImportRequestDto(ir).expectedArrivalTo ?? null, roundLabel: ['import', 'ceo'].includes(sessionUser?.role) ? r.facts.label : `รอบขนส่ง #${r.id}`, transportMode: r.facts.transportMode,
+      expectedOn: r.facts.etaOn ?? mockImportRequestDto(ir).expectedArrivalTo ?? null, roundLabel: ['import', 'ceo'].includes(sessionUser?.role) ? r.facts.label : `รอบนำเข้า #${r.id}`, transportMode: r.facts.transportMode,
       vessel: r.facts.vessel, voyage: r.facts.voyage, port: r.facts.port, etdActualOn: r.facts.etdActualOn, etaOn: r.facts.etaOn,
       arrivedOn: r.facts.arrivedOn, customsReleasedOn: r.facts.customsReleasedOn, contactedOn: r.contactedOn, orderedOn: r.orderedOn,
       pickedUpOn: r.pickedUpOn, inTransitOn: r.inTransitOn, awaitingCustomsOn: r.awaitingCustomsOn, receivedOn: r.receivedOn,
@@ -3604,7 +3604,7 @@ function mockPlacedQty(itemId) {
 function mockPlaceLots(round, inputs) {
   for (const input of inputs ?? []) {
     const ir = mockImportRequests.find((r) => r.id === input.importRequestId && r.status === 'ISSUED');
-    if (!ir) fail('ใบขอซื้อนี้ไม่ได้อยู่ในสถานะที่จัดรอบได้', 409);
+    if (!ir) fail('ใบขอซื้อนี้ไม่ได้อยู่ในสถานะที่จัดรอบนำเข้าได้', 409);
     if (!mockIrActive(ir)) fail(`งานของใบขอซื้อ ${ir.docNumber} ไม่ได้อยู่ในสถานะใช้งาน`, 409);
     if (!round.factoryId || round.factoryId !== ir.factoryId) fail(`ใบขอซื้อ ${ir.docNumber} เป็นของโรงงานอื่น`, 409);
     const qty = Math.round(Number(input.qty) * 100) / 100;
@@ -3625,7 +3625,7 @@ function mockPlaceLots(round, inputs) {
 function mockApplyReceipts(round, receipts) {
   for (const r of receipts ?? []) {
     const lot = round.lots.find((l) => l.lotId === Number(r.lotId));
-    if (!lot) fail('ล็อตไม่อยู่ในรอบนี้', 400);
+    if (!lot) fail('ล็อตไม่อยู่ในรอบนำเข้านี้', 400);
     const qty = Math.round(Number(r.qty) * 100) / 100;
     if (!Number.isFinite(qty) || qty < 0 || qty > lot.qty) fail(`จำนวนที่ถึงโกดังต้องอยู่ระหว่าง 0 ถึงจำนวนของล็อต (${lot.qty})`, 400);
   }
@@ -3637,7 +3637,7 @@ function mockApplyReceipts(round, receipts) {
 
 function mockRequireNotLeft(round) {
   if (mockImportRequestStepIndex(round.importStep) >= mockImportRequestStepIndex('IN_TRANSIT')) {
-    fail('รอบนี้ออกเดินทางแล้ว แก้ไขล็อตไม่ได้ (แก้ข้อมูลและเอกสารของรอบได้ที่ แก้ไข)', 409);
+    fail('รอบนำเข้านี้ออกเดินทางแล้ว แก้ไขล็อตไม่ได้ (แก้ข้อมูลและเอกสารของรอบนำเข้าได้ที่ แก้ไข)', 409);
   }
 }
 
@@ -3647,7 +3647,7 @@ function mockRequireDeletable(round) {
   const typed = ['vessel', 'voyage', 'forwarder', 'containerNos', 'port', 'grNumber', 'note', 'completeNote', 'goodsReadyOn',
     'etdPlannedOn', 'etdActualOn', 'etaOn', 'etaSingaporeOn', 'arrivedOn', 'customsReleasedOn'].some((k) => String(f[k] ?? '').trim()) || f.completePerInvoice === false;
   if (round.documents.length > 0 || typed) {
-    fail('ล็อตนี้เป็นล็อตสุดท้ายของรอบ และรอบนี้มีเอกสารหรือข้อมูลที่กรอกไว้ (เรือ เที่ยว ตัวแทน ตู้ วันที่ ฯลฯ) กรุณาลบข้อมูลเหล่านั้นหรือย้ายไปรอบใหม่ก่อน', 409);
+    fail('ล็อตนี้เป็นล็อตสุดท้ายของรอบนำเข้า และรอบนำเข้านี้มีเอกสารหรือข้อมูลที่กรอกไว้ (เรือ เที่ยว ตัวแทน ตู้ วันที่ ฯลฯ) กรุณาลบข้อมูลเหล่านั้นหรือย้ายไปรอบนำเข้าใหม่ก่อน', 409);
   }
 }
 
@@ -3664,10 +3664,10 @@ function mockMoveLotsToRevision(old, revision) {
     const oi = oldItemOf(lot);
     let found = revision.items.filter((it) => (oi.ticketItemId == null ? sameProduct(it, oi) : it.ticketItemId === oi.ticketItemId));
     if (found.length > 1) found = found.filter((it) => sameProduct(it, oi));
-    if (found.length !== 1) fail(`ฉบับแก้ไขตัดรายการที่แบ่งล็อตส่งแล้วออก (${oi.code}) กรุณาแก้ที่รอบขนส่งก่อน`, 409);
+    if (found.length !== 1) fail(`ฉบับแก้ไขตัดรายการที่แบ่งล็อตส่งแล้วออก (${oi.code}) กรุณาแก้ที่รอบนำเข้าก่อน`, 409);
     return found[0];
   };
-  const tooLow = (it) => fail(`ฉบับแก้ไขลดจำนวนรายการที่ ${it.seq} ต่ำกว่าจำนวนที่จัดลงรอบขนส่งแล้ว กรุณาแก้ที่รอบขนส่งก่อน`, 409);
+  const tooLow = (it) => fail(`ฉบับแก้ไขลดจำนวนรายการที่ ${it.seq} ต่ำกว่าจำนวนที่จัดลงรอบนำเข้าแล้ว กรุณาแก้ที่รอบนำเข้าก่อน`, 409);
   const touched = [...new Set(oldLots.map(({ r }) => r))];
   const plan = []; // { round, itemId, qty, got }
   const whole = touched.length === 1 && old.items.every((it) => mockHundredths(mockSumQty(oldLots.filter(({ l }) => l.itemId === it.id).map(({ l }) => l.qty))) === mockHundredths(it.qty));
@@ -3735,7 +3735,7 @@ function mockShipmentWrite() {
 function mockFindShipment(id) {
   mockEnsureMigratedRounds();
   const round = mockShipmentRounds.find((r) => r.id === Number(id));
-  if (!round) fail('ไม่พบรอบขนส่ง', 404);
+  if (!round) fail('ไม่พบรอบนำเข้า', 404);
   return round;
 }
 
@@ -4406,12 +4406,12 @@ function mockRoundsCanWrite(ticket, user) {
 }
 
 const MOCK_SHIP_STATUSES = ['BY_ROUND', 'PICKUP_WAREHOUSE', 'PICKUP_SHOWROOM', 'DELIVERED', 'DAMAGED', 'DOC_CORRECTED', 'CANCELLED', 'OTHER'];
-const MOCK_SHIP_LABEL = { BY_ROUND: 'ตามรอบส่ง', PICKUP_WAREHOUSE: 'รับเองที่โกดัง', PICKUP_SHOWROOM: 'รับเองที่โชว์รูม', DELIVERED: 'ส่งมอบสินค้าเรียบร้อย', DAMAGED: 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', DOC_CORRECTED: 'แก้ไขเอกสาร', CANCELLED: 'ยกเลิก', OTHER: 'อื่น ๆ' };
+const MOCK_SHIP_LABEL = { BY_ROUND: 'ตามรอบรถ', PICKUP_WAREHOUSE: 'รับเองที่โกดัง', PICKUP_SHOWROOM: 'รับเองที่โชว์รูม', DELIVERED: 'ส่งมอบสินค้าเรียบร้อย', DAMAGED: 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', DOC_CORRECTED: 'แก้ไขเอกสาร', CANCELLED: 'ยกเลิก', OTHER: 'อื่น ๆ' };
 
 // DeliveryRequestService#recordDocCorrection: a voided invoice or a replaced file is one history row and one DELIVERY_DOC_CORRECTED event.
 function mockDocCorrection(round, ticket, user, reason, what) {
   (round.events ??= []).push({ kind: 'DOC_CORRECTION', shipStatus: null, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
-  pushEvent(ticket, user, 'DELIVERY_DOC_CORRECTED', null, null, `รอบส่งที่ ${round.roundNo} · ${what} · เหตุผล: ${reason}`);
+  pushEvent(ticket, user, 'DELIVERY_DOC_CORRECTED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · ${what} · เหตุผล: ${reason}`);
 }
 
 function mockRoundsWrite(ticket) {
@@ -4479,7 +4479,7 @@ function mockRoundRequireOfQuotation(ticketId, d, quotationId) {
   const ref = d.kind === 'DEPOSIT_NOTICE' ? doc?.reference
     : approved.find((q) => q.id === doc?.customerQuotationId)?.number;
   const { ok } = docBelongsToRound(ref, approved, quotationId);
-  if (!ok) fail('เอกสารนี้ไม่ใช่ของใบเสนอราคาที่เลือกสำหรับรอบนี้', 400);
+  if (!ok) fail('เอกสารนี้ไม่ใช่ของใบเสนอราคาที่เลือกสำหรับคำขอนี้', 400);
 }
 
 function mockRoundSystemDocs(ticketId, refs, quotationId) {
@@ -4575,13 +4575,13 @@ function mockTripPlan(roundId) {
 function mockOpenTrip(id) {
   mockPlanner();
   const trip = mockTrips.find((t) => t.id === Number(id));
-  if (!trip) fail('ไม่พบรอบส่งนี้', 404);
-  if (trip.status !== 'OPEN') fail('รอบส่งนี้ปิดแล้ว', 409);
+  if (!trip) fail('ไม่พบรอบรถนี้', 404);
+  if (trip.status !== 'OPEN') fail('รอบรถนี้ปิดแล้ว', 409);
   return trip;
 }
 
 function mockTripSetRow(trip, roundId, state) {
-  if (state === 'PLANNED' && mockRoundOf(roundId).customerPickup) fail('ออเดอร์นี้ลูกค้ามารับเอง ไม่ต้องจัดรอบส่ง', 409);
+  if (state === 'PLANNED' && mockRoundOf(roundId).customerPickup) fail('ออเดอร์นี้ลูกค้ามารับเอง ไม่ต้องจัดรอบรถ', 409);
   const row = trip.rows.find((r) => r.roundId === roundId);
   const at = Date.now();
   if (row) Object.assign(row, { state, at });
@@ -4721,7 +4721,7 @@ function mockRoundBlockedReason(ticket, user) {
   // An old deal is confirmed by its first send, so it has no lines to cover yet.
   if (mockRoundUnconfirmed(ticket)) return null;
   if ((ticket.items ?? []).length === 0) return 'ต้องยืนยันออเดอร์ก่อนจึงจะขอออกใบกำกับได้';
-  if (mockRoundCoverage(ticket, 0).every((c) => c.remaining <= 0)) return 'ทุกรายการมีรอบส่งครอบคลุมแล้ว';
+  if (mockRoundCoverage(ticket, 0).every((c) => c.remaining <= 0)) return 'ทุกรายการมีคำขอส่งของครอบคลุมแล้ว';
   return null;
 }
 
@@ -4953,12 +4953,12 @@ const mockInvoiceVoids = (ticket) => (ticket.events ?? []).filter((e) => e.kind 
 function mockVoidBlock(round) {
   if ((findTicketRaw(round.ticketId).lifecycle ?? 'ACTIVE') !== 'ACTIVE') return 'งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้';
   if ((db.deliveryRecords ?? []).some((r) => r.deliveryRequestId === round.id)
-    || (round.lines.length && !mockRoundHasRemaining(round))) return 'บันทึกการส่งของของรอบนี้แล้ว ยกเลิกใบกำกับไม่ได้';
+    || (round.lines.length && !mockRoundHasRemaining(round))) return 'บันทึกการส่งของของคำขอนี้แล้ว ยกเลิกใบกำกับไม่ได้';
   const invoiced = mockDeliveryRequests.filter((r) => r.ticketId === round.ticketId && r.status === 'INVOICED');
   const latest = invoiced.reduce((best, r) => (!best || r.invoice.invoicedAt > best.invoice.invoicedAt
     || (r.invoice.invoicedAt === best.invoice.invoicedAt && r.id > best.id) ? r : best), null);
   if (latest && latest.id !== round.id) {
-    return `ยกเลิกได้เฉพาะใบกำกับที่ยืนยันล่าสุดของออเดอร์ ให้ยกเลิกใบกำกับของรอบส่งที่ ${latest.roundNo} ก่อน`;
+    return `ยกเลิกได้เฉพาะใบกำกับที่ยืนยันล่าสุดของออเดอร์ ให้ยกเลิกใบกำกับของคำขอส่งของ ครั้งที่ ${latest.roundNo} ก่อน`;
   }
   const owner = findTicketRaw(round.ticketId);
   if (owner.paymentStatus === 'FULLY_PAID' || owner.salesStage === 'CLOSED_PAID') return 'งานนี้ยืนยันรับชำระครบแล้ว ให้ฝ่ายบัญชีปรับยอดแทน';
@@ -4994,7 +4994,7 @@ function mockLatestRound(ticketId) {
 
 function mockRoundOf(rid) {
   const round = mockDeliveryRequests.find((r) => r.id === Number(rid));
-  if (!round) fail('ไม่พบรอบส่งที่ขอ', 404);
+  if (!round) fail('ไม่พบคำขอส่งของที่ขอ', 404);
   return round;
 }
 
@@ -5440,8 +5440,8 @@ function mockNotDeliveredAllowed(ticket, item) {
   if (mine.length === 0) fail('รายการนี้ไม่มีใบขอซื้อ (IR) ที่ออกเลขแล้ว จึงบันทึกว่าไม่ได้รับของไม่ได้', 409);
   const lots = mine.flatMap((it) => mockShipmentRounds.flatMap((r) => r.lots.filter((l) => l.itemId === it.id).map((l) => ({ l, r }))));
   const inProgress = mockSumQty(lots.filter(({ r }) => r.importStep !== 'RECEIVED').map(({ l }) => l.qty));
-  if (inProgress > 0) fail(`มีสินค้าของรายการนี้อยู่ในรอบขนส่งที่ยังดำเนินการอยู่ (${inProgress}) บันทึกว่าไม่ได้รับของไม่ได้ จนกว่ารอบจะถึงโกดังหรือเอาออกจากรอบ`, 409);
-  if (lots.some(({ l, r }) => r.importStep === 'RECEIVED' && (l.receivedQty ?? l.qty) === 0)) fail('มีล็อตที่บันทึกว่าถึงโกดัง 0 ให้กดกลับไปรอจัดรอบก่อนจึงจะบันทึกว่าไม่ได้รับของได้', 409);
+  if (inProgress > 0) fail(`มีสินค้าของรายการนี้อยู่ในรอบนำเข้าที่ยังดำเนินการอยู่ (${inProgress}) บันทึกว่าไม่ได้รับของไม่ได้ จนกว่ารอบนำเข้าจะถึงโกดังหรือเอาออกจากรอบนำเข้า`, 409);
+  if (lots.some(({ l, r }) => r.importStep === 'RECEIVED' && (l.receivedQty ?? l.qty) === 0)) fail('มีล็อตที่บันทึกว่าถึงโกดัง 0 ให้กดกลับไปรอจัดรอบนำเข้าก่อนจึงจะบันทึกว่าไม่ได้รับของได้', 409);
   const received = mockSumQty(lots.filter(({ r, l }) => r.importStep === 'RECEIVED' && (l.receivedQty ?? l.qty) > 0).map(({ l }) => l.receivedQty ?? l.qty));
   const arrived = Math.max(Number(item.qtyFromStock ?? 0) + received, Number(item.qtyDelivered ?? 0));
   return Math.max(0, Math.round((Number(item.qty ?? 0) - arrived) * 100) / 100);
@@ -5585,8 +5585,8 @@ const mockRoundHasRemaining = (round) => round.lines.some((l) => mockRoundLineRe
 function mockResolveDeliveryTarget(ticketId, wantedId, noInvoiceNote) {
   if (wantedId != null) {
     const named = mockDeliveryRequests.find((r) => r.id === Number(wantedId) && r.ticketId === ticketId);
-    if (!named) fail('ไม่พบรอบส่งที่ขอ', 404);
-    if (named.status === 'DRAFT') fail('รอบนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้', 409);
+    if (!named) fail('ไม่พบคำขอส่งของที่ขอ', 404);
+    if (named.status === 'DRAFT') fail('คำขอนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้', 409);
     return { invoiced: named.status === 'INVOICED' ? named : null, linkId: named.id, cap: named };
   }
   if (String(noInvoiceNote ?? '').trim()) return { invoiced: null, linkId: null, cap: null };
@@ -5598,7 +5598,7 @@ function mockResolveDeliveryTarget(ticketId, wantedId, noInvoiceNote) {
 // TicketService#requireNoInvoiceNote: no invoice, so a trimmed non-blank note of at most 500.
 function mockRequireNoInvoiceNote(note) {
   const trimmed = String(note ?? '').trim();
-  if (!trimmed) fail('ยังไม่มีใบกำกับภาษีของรอบนี้ กรุณาระบุหมายเหตุหรือเลขอ้างอิง', 409, { code: 'NO_INVOICE_NOTE_REQUIRED' });
+  if (!trimmed) fail('ยังไม่มีใบกำกับภาษีของคำขอนี้ กรุณาระบุหมายเหตุหรือเลขอ้างอิง', 409, { code: 'NO_INVOICE_NOTE_REQUIRED' });
   if (trimmed.length > 500) fail('หมายเหตุหรือเลขอ้างอิงยาวเกิน 500 ตัวอักษร', 400);
   return trimmed;
 }
@@ -5651,7 +5651,7 @@ function recordDeliveryForTicket(ticket, user, payload = {}, completing = false)
   }
   for (const [itemId, qty] of target.cap ? combined.entries() : []) {
     const left = mockRoundLineRemaining(target.cap, itemId);
-    if (qty > left) fail(`จำนวนเกินที่รอบนี้ครอบคลุม (เหลือ ${left})`, 409, { code: 'ROUND_QTY_EXCEEDED' });
+    if (qty > left) fail(`จำนวนเกินที่คำขอนี้ครอบคลุม (เหลือ ${left})`, 409, { code: 'ROUND_QTY_EXCEEDED' });
   }
   for (const [itemId, qty] of combined.entries()) {
     const item = ticket.items.find((it) => it.id === itemId);
@@ -5711,7 +5711,7 @@ function recordDeliveryForTicket(ticket, user, payload = {}, completing = false)
   if (ticket.createdById !== user.id) {
     const total = recordItems.reduce((sum, line) => sum + line.qty, 0);
     addNotification(ticket.createdById, ticket.id, ticket.code, 'DELIVERY_RECORDED',
-      `ส่งของแล้ว ${total} แผ่น\nดีล ${ticket.code} · ลูกค้า ${String(ticket.customerName ?? '').trim() || 'ไม่ระบุลูกค้า'} · ${round ? `รอบส่งที่ ${round.roundNo}` : 'ส่งก่อนออกใบกำกับ'} · บันทึกโดย ${user.name}`,
+      `ส่งของแล้ว ${total} แผ่น\nดีล ${ticket.code} · ลูกค้า ${String(ticket.customerName ?? '').trim() || 'ไม่ระบุลูกค้า'} · ${round ? `คำขอส่งของ ครั้งที่ ${round.roundNo}` : 'ส่งก่อนออกใบกำกับ'} · บันทึกโดย ${user.name}`,
       `/tickets/${ticket.id}?tab=ship`);
   }
   if (noInvoiceNote) {
@@ -10785,7 +10785,7 @@ function mockFinanceDocumentNames(ticket, quotation) {
       const buyer = mockRoundBuyer(r, ticket);
       const frozen = r.status === 'INVOICED' && r.frozenBuyer;
       const derivedId = frozen ? null : mockQuotationPartyCustomerId(r.quotationId) ?? ticket.customerId;
-      add('DELIVERY_ROUND', r.invoice?.number ?? `รอบส่งที่ ${r.roundNo}`, buyer.name, r.invoiceCustomerId ?? derivedId);
+      add('DELIVERY_ROUND', r.invoice?.number ?? `คำขอส่งของ ครั้งที่ ${r.roundNo}`, buyer.name, r.invoiceCustomerId ?? derivedId);
     });
   return names;
 }
@@ -16953,7 +16953,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (row.status !== 'ISSUED') fail('คำขอนี้ถูกยกเลิกไปแล้ว', 409);
       mockEnsureMigratedRounds();
       if (mockShipmentRounds.some((r) => r.lots.some((l) => l.importRequestId === row.id))) {
-        fail('คำขอนี้อยู่ในรอบขนส่งแล้ว ให้ฝ่ายนำเข้าเอาออกจากรอบก่อนจึงยกเลิกได้', 409);
+        fail('คำขอนี้อยู่ในรอบนำเข้าแล้ว ให้ฝ่ายนำเข้าเอาออกจากรอบนำเข้าก่อนจึงยกเลิกได้', 409);
       }
       row.status = 'SUPERSEDED';
       row.supersededById = null;
@@ -16985,7 +16985,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           requesterName: ticket ? null : ir.requestedByName, factoryName: ir.factoryName, docNumber: ir.docNumber,
           importRequestId: ir.id, wantedBy: ticket ? (mayOpen ? ir.requiredByNote : null) : ir.wantedBy,
           repId: ticket ? ticket.createdById : ir.requesterId, repName: ticket ? ticket.createdByName ?? ticket.ownerName ?? null : ir.requestedByName,
-          canOpenDeal: mayOpen,
+          keyedById: ticket ? ticket.keyedById ?? null : null, canOpenDeal: mayOpen,
         };
         lots.filter((l) => !(l.step === 'RECEIVED' && l.receivedOn && l.receivedOn < cutoff)).forEach((l) => rows.push({
           ...base, waiting: false, product: l.product, unit: l.unit, qty: l.qty, lot: l, canWithdraw: false,
@@ -17207,12 +17207,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const dates = request?.stepDates ?? {};
       for (const [step, date] of Object.entries(dates)) {
         if (!MOCK_IMPORT_REQUEST_STEPS.includes(step) || !date
-          || mockImportRequestStepIndex(step) > mockImportRequestStepIndex(round.importStep)) fail('แก้วันที่ได้เฉพาะขั้นตอนที่รอบนี้ผ่านมาแล้ว', 400);
+          || mockImportRequestStepIndex(step) > mockImportRequestStepIndex(round.importStep)) fail('แก้วันที่ได้เฉพาะขั้นตอนที่รอบนำเข้านี้ผ่านมาแล้ว', 400);
         if (date > mockTodayIso()) fail('วันที่ของขั้นตอนต้องไม่เป็นวันที่ในอนาคต', 400);
       }
-      if ((request?.lotReceipts ?? []).length > 0 && round.importStep !== 'RECEIVED') fail('แก้จำนวนที่ถึงโกดังได้เมื่อรอบถึงโกดังแล้วเท่านั้น', 409);
+      if ((request?.lotReceipts ?? []).length > 0 && round.importStep !== 'RECEIVED') fail('แก้จำนวนที่ถึงโกดังได้เมื่อรอบนำเข้าถึงโกดังแล้วเท่านั้น', 409);
       // null is a real token: a round nobody has saved yet, so a second reader's first save is stale too
-      if (request?.expectedUpdatedAt !== undefined && request.expectedUpdatedAt !== (round.updatedAt ?? null)) fail('มีผู้อื่นแก้ข้อมูลรอบนี้ กรุณาโหลดใหม่', 409);
+      if (request?.expectedUpdatedAt !== undefined && request.expectedUpdatedAt !== (round.updatedAt ?? null)) fail('มีผู้อื่นแก้ข้อมูลรอบนำเข้านี้ กรุณาโหลดใหม่', 409);
       mockApplyReceipts(round, request?.lotReceipts);
       if ((request?.lotReceipts ?? []).length > 0) { // a receipt raised above 0 may complete a deal: the normal rollup runs (ACTIVE deals)
         [...new Set(round.lots.map((l) => l.importRequestId))].forEach((irId) => {
@@ -17239,10 +17239,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockFindShipment(id);
       const target = request?.targetStep;
       if (!MOCK_IMPORT_REQUEST_STEPS.includes(target)) fail(`ขั้นตอนไม่ถูกต้อง: ${target}`, 400);
-      if (!MOCK_IMPORT_REQUEST_STEPS.includes(request.expectedStep)) fail('ต้องระบุขั้นตอนปัจจุบันของรอบ (expectedStep)', 400);
+      if (!MOCK_IMPORT_REQUEST_STEPS.includes(request.expectedStep)) fail('ต้องระบุขั้นตอนปัจจุบันของรอบนำเข้า (expectedStep)', 400);
       if (request.expectedStep !== round.importStep) fail('ขั้นตอนถูกเปลี่ยนแปลงโดยผู้ใช้อื่น กรุณาโหลดหน้าใหม่', 409);
       if (mockImportRequestStepIndex(target) <= mockImportRequestStepIndex(round.importStep)) {
-        fail('เลื่อนขั้นตอนได้เฉพาะไปข้างหน้าเท่านั้น — แก้ไขข้อมูลของรอบได้ที่ แก้ไข', 409);
+        fail('เลื่อนขั้นตอนได้เฉพาะไปข้างหน้าเท่านั้น — แก้ไขข้อมูลของรอบนำเข้าได้ที่ แก้ไข', 409);
       }
       const eventDate = request.eventDate || mockTodayIso();
       if (eventDate > mockTodayIso()) fail('วันที่ของขั้นตอนต้องไม่เป็นวันที่ในอนาคต', 400);
@@ -17301,7 +17301,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!request.advanceId || request.advanceId !== round.undo.advanceId) fail('การเลื่อนขั้นตอนนี้ถูกเปลี่ยนไปแล้ว จึงเลิกทำไม่ได้', 409);
       if (round.importStep !== expected) fail('ขั้นตอนถูกเปลี่ยนไปแล้ว จึงเลิกทำไม่ได้', 409);
       if (round.undo.byId !== user.id) fail('เลิกทำได้เฉพาะผู้ที่เลื่อนขั้นตอนนี้', 403);
-      if (round.importStep === 'RECEIVED') fail('รับสินค้าเข้าคลังแล้ว เลิกทำไม่ได้ — แก้ไขข้อมูลของรอบที่ แก้ไข', 409);
+      if (round.importStep === 'RECEIVED') fail('รับสินค้าเข้าคลังแล้ว เลิกทำไม่ได้ — แก้ไขข้อมูลของรอบนำเข้าที่ แก้ไข', 409);
       if (Date.now() - round.undo.advancedAt > 30_000) fail('เลยเวลาเลิกทำแล้ว (30 วินาที)', 409);
       const { snapshot } = round.undo;
       round.documents = round.documents.filter((d) => !d.createdByAdvance);
@@ -17321,7 +17321,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!request?.factoryId || !(request.lots ?? []).length || request.lots.includes(null)) fail('เลือกโรงงานและใบขอซื้ออย่างน้อย 1 ใบ', 400);
       if (request.transportMode && !['SEA', 'AIR', 'LAND'].includes(request.transportMode)) fail('ประเภทการขนส่งไม่ถูกต้อง', 400);
       const sample = mockImportRequests.find((r) => r.status === 'ISSUED' && r.factoryId === request.factoryId);
-      if (!sample) fail('ไม่พบใบขอซื้อของโรงงานนี้ที่จัดรอบได้', 409);
+      if (!sample) fail('ไม่พบใบขอซื้อของโรงงานนี้ที่จัดรอบนำเข้าได้', 409);
       const round = {
         id: 0, factoryId: request.factoryId, factoryName: sample.factoryName, source: 'PORTAL', importStep: 'CONTACTED',
         contactedOn: mockTodayIso(), orderedOn: null, pickedUpOn: null, inTransitOn: null,
@@ -17350,7 +17350,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockFindShipment(id);
       mockRequireNotLeft(round);
       const lot = round.lots.find((l) => l.lotId === Number(lotId));
-      if (!lot) fail('ไม่พบล็อตในรอบนี้', 404);
+      if (!lot) fail('ไม่พบล็อตในรอบนำเข้านี้', 404);
       const qty = Math.round(Number(request?.qty) * 100) / 100;
       if (!(qty > 0)) fail('จำนวนต้องมากกว่า 0', 400);
       const ir = mockImportRequests.find((r) => r.id === lot.importRequestId);
@@ -17365,7 +17365,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockFindShipment(id);
       mockRequireNotLeft(round);
       const lot = round.lots.find((l) => l.lotId === Number(lotId));
-      if (!lot) fail('ไม่พบล็อตในรอบนี้', 404);
+      if (!lot) fail('ไม่พบล็อตในรอบนำเข้านี้', 404);
       const last = round.lots.length === 1;
       if (last) mockRequireDeletable(round);
       const irIds = round.lots.map((l) => l.importRequestId);
@@ -17380,8 +17380,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = mockShipmentWrite();
       const round = mockFindShipment(id);
       const lot = round.lots.find((l) => l.lotId === Number(lotId));
-      if (!lot) fail('ไม่พบล็อตในรอบนี้', 404);
-      if (round.importStep !== 'RECEIVED' || lot.receivedQty == null || lot.receivedQty !== 0) fail('คืนเข้ารอจัดรอบได้เฉพาะล็อตที่บันทึกว่าถึงโกดัง 0 ในรอบที่ถึงโกดังแล้ว', 409);
+      if (!lot) fail('ไม่พบล็อตในรอบนำเข้านี้', 404);
+      if (round.importStep !== 'RECEIVED' || lot.receivedQty == null || lot.receivedQty !== 0) fail('คืนเข้ารอจัดรอบนำเข้าได้เฉพาะล็อตที่บันทึกว่าถึงโกดัง 0 ในรอบนำเข้าที่ถึงโกดังแล้ว', 409);
       const irIds = round.lots.map((l) => l.importRequestId);
       const last = round.lots.length === 1;
       const irLine = mockImportRequests.find((r) => r.id === lot.importRequestId)?.items.find((it) => it.id === lot.itemId);
@@ -17398,12 +17398,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = mockShipmentWrite();
       const src = mockFindShipment(id);
       const dst = mockFindShipment(request?.toRoundId);
-      if (src === dst) fail('เลือกรอบปลายทาง', 400);
+      if (src === dst) fail('เลือกรอบนำเข้าปลายทาง', 400);
       mockRequireNotLeft(src);
       mockRequireNotLeft(dst);
-      if (!src.factoryId || src.factoryId !== dst.factoryId) fail('ย้ายล็อตได้เฉพาะระหว่างรอบของโรงงานเดียวกัน', 409);
+      if (!src.factoryId || src.factoryId !== dst.factoryId) fail('ย้ายล็อตได้เฉพาะระหว่างรอบนำเข้าของโรงงานเดียวกัน', 409);
       const lot = src.lots.find((l) => l.lotId === Number(lotId));
-      if (!lot) fail('ไม่พบล็อตในรอบนี้', 404);
+      if (!lot) fail('ไม่พบล็อตในรอบนำเข้านี้', 404);
       if (!mockIrActive(mockImportRequests.find((r) => r.id === lot.importRequestId))) {
         fail('งานของใบขอซื้อนี้ไม่ได้อยู่ในสถานะใช้งาน ย้ายล็อตไม่ได้', 409);
       }
@@ -17435,7 +17435,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async addExtraLine(id, input) {
       hasRole('import', 'ceo');
       const round = mockFindShipment(id);
-      if (round.importStep === 'RECEIVED') fail('รอบนี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
+      if (round.importStep === 'RECEIVED') fail('รอบนำเข้านี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
       const description = input?.description?.trim();
       const unit = input?.unit?.trim();
       if (!description || !unit) fail('ต้องระบุรายการสินค้าและหน่วย', 400);
@@ -17446,7 +17446,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async removeExtraLine(id, lineId) {
       hasRole('import', 'ceo');
       const round = mockFindShipment(id);
-      if (round.importStep === 'RECEIVED') fail('รอบนี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
+      if (round.importStep === 'RECEIVED') fail('รอบนำเข้านี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
       if (!(round.extraLines ?? []).some((l) => l.id === Number(lineId))) fail('ไม่พบรายการสินค้า', 404);
       round.extraLines = round.extraLines.filter((l) => l.id !== Number(lineId));
       return delay({ round: mockShipmentDto(round) });
@@ -17828,8 +17828,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockEnsureMigratedRounds();
       const itsRounds = mockShipmentRounds.filter((r) => r.lots.some((l) => l.importRequestId === row.id));
       const soleRound = mockSoleWholeRound(row, itsRounds);
-      if (itsRounds.length > 0 && !soleRound) fail('ใบขอซื้อนี้อยู่ในรอบขนส่งร่วมหรือแบ่งล็อต กรุณาเลื่อนขั้นตอนที่รอบขนส่ง', 409);
-      if (target === 'RECEIVED' && (!soleRound || soleRound.source === 'PORTAL')) fail('กรุณาเลื่อนไปถึงโกดังที่หน้ารอบขนส่ง', 409);
+      if (itsRounds.length > 0 && !soleRound) fail('ใบขอซื้อนี้อยู่ในรอบนำเข้าร่วมหรือแบ่งล็อต กรุณาเลื่อนขั้นตอนที่รอบนำเข้า', 409);
+      if (target === 'RECEIVED' && (!soleRound || soleRound.source === 'PORTAL')) fail('กรุณาเลื่อนไปถึงโกดังที่หน้ารอบนำเข้า', 409);
       const fromLabel = MOCK_IMPORT_REQUEST_STEP_LABELS_TH[row.importStep] ?? row.importStep ?? '—';
       const toLabel = MOCK_IMPORT_REQUEST_STEP_LABELS_TH[target] ?? target;
       // The round carries the step (the IR's own step is derived from it): moved, or created at the target.
@@ -19218,7 +19218,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const wide = user.role === 'warehouse' || ['account', 'ceo', 'sales_manager'].includes(user.role) || mockIsIssuer(user) || isMockOversightReader(user);
       if (!wide && user.role !== 'sales') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const round = mockDeliveryRequests.find((r) => r.id === Number(rid));
-      if (!round || round.status === 'DRAFT') fail('ไม่พบรอบส่งที่ขอ', 404);
+      if (!round || round.status === 'DRAFT') fail('ไม่พบคำขอส่งของที่ขอ', 404);
       const ticket = findTicketRaw(round.ticketId);
       if (!wide && ![ticket.createdById, ticket.keyedById].includes(user.id)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const canWrite = user.role !== 'warehouse' && mockRoundsCanWrite(ticket, user);
@@ -19252,7 +19252,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async attachPaymentProof(rid, file, invoiceIssuance) {
       const user = mockRequireIssuer();
       const round = mockRoundOf(rid);
-      if (!['FORWARDED', 'INVOICED'].includes(round.status)) fail('รอบนี้ไม่ได้รอออกใบกำกับหรือออกใบกำกับแล้ว', 409);
+      if (!['FORWARDED', 'INVOICED'].includes(round.status)) fail('คำขอนี้ไม่ได้รอออกใบกำกับหรือออกใบกำกับแล้ว', 409);
       const ticket = findTicketRaw(round.ticketId);
       // Every refusal comes before the delete, so a rejected replacement keeps the old proof.
       if (!file) fail('กรุณาแนบไฟล์', 400);
@@ -19351,11 +19351,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = warehouse ? requireSession() : mockRoundsWrite(ticket);
       // An INVOICED round takes proof of delivery (kind DELIVERY_PROOF) from sales or the warehouse.
       const proof = round.status === 'INVOICED';
-      if (!proof && !(warehouse ? ['SENT', 'FORWARDED'] : MOCK_ROUND_OPEN).includes(round.status)) fail('รอบนี้ปิดแล้ว แนบไฟล์เพิ่มไม่ได้', 409);
+      if (!proof && !(warehouse ? ['SENT', 'FORWARDED'] : MOCK_ROUND_OPEN).includes(round.status)) fail('คำขอนี้ปิดแล้ว แนบไฟล์เพิ่มไม่ได้', 409);
       const name = file?.name ?? 'file.pdf';
       const mimeType = mockRoundAllowedMime(file);
       if (mockAttachments.filter((a) => a.deliveryRequestId === round.id && a.attachType !== 'SYSTEM_DOC').length >= MOCK_ROUND_MAX_FILES) {
-        fail(`แนบไฟล์ได้ไม่เกิน ${MOCK_ROUND_MAX_FILES} ไฟล์ต่อรอบ`, 400);
+        fail(`แนบไฟล์ได้ไม่เกิน ${MOCK_ROUND_MAX_FILES} ไฟล์ต่อคำขอ`, 400);
       }
       if ((file?.size ?? 0) > 10 * 1024 * 1024) fail('ไฟล์มีขนาดใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ 10 MB)', 400);
       mockAttachments.push({
@@ -19378,7 +19378,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (notConfirmed && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE') {
         const chosen = round.quotationId != null ? mockRoundResolveQuotation(ticket.id, round.quotationId)
           : mockRoundResolveQuotation(ticket.id, null);
-        if (chosen == null) fail('เลือกใบเสนอราคาของรอบนี้ก่อนส่ง', 409);
+        if (chosen == null) fail('เลือกใบเสนอราคาของคำขอนี้ก่อนส่ง', 409);
         if (mockAsksPreDeposit(ticket)) mockConfirmAndMark(ticket, chosen, body?.preDeposit, body?.preDepositDate, user);
         else mockEnsureOrderConfirmed(ticket, chosen, user);
         const from = ticket.salesStage;
@@ -19392,10 +19392,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       const quotationId = round.quotationId != null ? mockRoundResolveQuotation(ticket.id, round.quotationId)
         : mockRoundResolveQuotation(ticket.id, null);
-      if (quotationId == null) fail('เลือกใบเสนอราคาของรอบนี้ก่อนส่ง', 409);
+      if (quotationId == null) fail('เลือกใบเสนอราคาของคำขอนี้ก่อนส่ง', 409);
       const lines = mockRoundPickable(ticket, round).filter((c) => c.coveredQty > 0);
       if (lines.some((c) => c.coveredQty > c.remainingQty)) fail('จำนวนเกินที่เหลือ กรุณาแก้จำนวนแล้วส่งอีกครั้ง', 409);
-      if (lines.length === 0) fail('ทุกรายการมีรอบส่งครอบคลุมแล้ว', 409);
+      if (lines.length === 0) fail('ทุกรายการมีคำขอส่งของครอบคลุมแล้ว', 409);
       const systemDocs = mockRoundSystemDocs(ticket.id, body?.systemDocs, quotationId);
       // A re-send replaces this round's earlier stored copies; each copy is a frozen file named by its document number.
       for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
@@ -19412,8 +19412,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         lines: lines.map((c) => ({ itemId: c.itemId, qty: c.coveredQty })),
       });
       const display = mockRoundOrderRef(ticket).displayCode;
-      pushEvent(ticket, user, 'DELIVERY_REQUEST_SENT', null, null, `ขอออกใบกำกับ รอบส่งที่ ${round.roundNo}`);
-      const message = `${display} รอบส่งที่ ${round.roundNo} · ฝ่ายขายขอออกใบกำกับ รอคลังตรวจเอกสาร`;
+      pushEvent(ticket, user, 'DELIVERY_REQUEST_SENT', null, null, `ขอออกใบกำกับ คำขอส่งของ ครั้งที่ ${round.roundNo}`);
+      const message = `${display} คำขอส่งของ ครั้งที่ ${round.roundNo} · ฝ่ายขายขอออกใบกำกับ รอคลังตรวจเอกสาร`;
       // The warehouse manager only (every warehouse person when nobody has the title).
       db.users.filter((u) => u.id !== user.id && mockIsTripPlanner(u))
         .forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_SENT', message, `/tickets/${ticket.id}?tab=ship`));
@@ -19429,11 +19429,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const issuers = holders.filter((u) => u.id !== user.id);
       if (holders.length === 0) fail('ยังไม่มีผู้ออกใบกำกับภาษีในระบบ กรุณาแจ้งผู้ดูแล', 409);
       Object.assign(round, { status: 'FORWARDED', forwardedByName: user.name, forwardedAt: new Date().toISOString(), plannedShipDate: planned });
-      pushEvent(ticket, user, 'DELIVERY_REQUEST_FORWARDED', null, null, `ส่งต่อให้ออกใบกำกับ รอบส่งที่ ${round.roundNo}`);
+      pushEvent(ticket, user, 'DELIVERY_REQUEST_FORWARDED', null, null, `ส่งต่อให้ออกใบกำกับ คำขอส่งของ ครั้งที่ ${round.roundNo}`);
       // The issuers are the people holding can_issue_tax_invoice: the mock marks them with canIssueTaxInvoice.
       issuers.forEach((u) => addNotification(
         u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_FORWARDED',
-        `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · คลังตรวจเอกสารแล้ว รอออกใบกำกับภาษี`,
+        `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · คลังตรวจเอกสารแล้ว รอออกใบกำกับภาษี`,
         `/tickets/${ticket.id}?view=issue`,
       ));
       return delay({ round: mockRoundDto(round, ticket, user) });
@@ -19449,7 +19449,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!/\.pdf$/i.test(name)) fail('ใบกำกับภาษีต้องเป็นไฟล์ PDF', 400);
       if ((file?.size ?? 0) > MAX_UPLOAD_BYTES) fail(`ไฟล์ใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB)`, 400);
       mockAttachments.filter((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE' && a.uploadedBy !== user.id).forEach((old) => {
-        pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null, `รอบส่งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${old.fileName} ที่ ${db.users.find((u) => u.id === old.uploadedBy)?.name ?? 'ผู้อื่น'} แนบไว้`);
+        pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${old.fileName} ที่ ${db.users.find((u) => u.id === old.uploadedBy)?.name ?? 'ผู้อื่น'} แนบไว้`);
       });
       for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
         if (mockAttachments[i].deliveryRequestId === round.id && mockAttachments[i].attachType === 'INVOICE') mockAttachments.splice(i, 1);
@@ -19480,7 +19480,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const name = file?.name ?? 'invoice.pdf';
       if (!/\.pdf$/i.test(name)) fail('ใบกำกับภาษีต้องเป็นไฟล์ PDF', 400);
       if ((file?.size ?? 0) > MAX_UPLOAD_BYTES) fail(`ไฟล์ใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB)`, 400);
-      if (round.status !== 'INVOICED') fail('รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
+      if (round.status !== 'INVOICED') fail('คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
       const at = mockAttachments.findIndex((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE');
       if (at < 0 || mockAttachments[at].id !== Number(replaces)) fail('ไฟล์ใบกำกับถูกเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่แล้วตรวจอีกครั้ง', 409);
       const [old] = mockAttachments.splice(at, 1);
@@ -19490,8 +19490,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       });
       mockDocCorrection(round, ticket, user, why, `เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number}`);
       pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null,
-        `รอบส่งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} หลังยืนยันแล้ว จาก ${old.fileName} เป็น ${name} · เลขที่และยอดคงเดิม`);
-      const notice = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} แล้ว กรุณาเปิดไฟล์ใหม่`;
+        `คำขอส่งของ ครั้งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} หลังยืนยันแล้ว จาก ${old.fileName} เป็น ${name} · เลขที่และยอดคงเดิม`);
+      const notice = `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} แล้ว กรุณาเปิดไฟล์ใหม่`;
       new Set([
         ...db.users.filter((u) => u.role === 'warehouse' && u.active).map((u) => u.id),
         ticket.createdById, ticket.keyedById, round.requestedById,
@@ -19518,7 +19518,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (paymentState && !['PAID', 'AFTER_DELIVERY', 'BILLING'].includes(paymentState)) fail('สถานะการชำระเงินไม่ถูกต้อง', 400);
       if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานนี้ไม่ได้เปิดอยู่ จึงยืนยันใบกำกับไม่ได้', 409);
       if (mockDeliveryRequests.some((r) => r.status === 'INVOICED' && r.invoice?.number.toUpperCase() === number.toUpperCase())) {
-        fail('เลขที่ใบกำกับนี้ถูกยืนยันไว้ในรอบอื่นแล้ว', 409);
+        fail('เลขที่ใบกำกับนี้ถูกยืนยันไว้ในคำขออื่นแล้ว', 409);
       }
       const invoicedSoFar = mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED')
         .reduce((sum, r) => sum + r.invoice.total, 0) + total;
@@ -19562,7 +19562,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const items = mockRoundDto(round, ticket, user).lines;
       const message = [
         `ออกใบกำกับ ${number} แล้ว ส่งของได้`, `ลูกค้า: ${customer}`, ...(ticket.projectName ? [`โครงการ: ${ticket.projectName}`] : []),
-        `ฝ่ายขาย: คุณ${ticket.createdByName}`, `งาน: ${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo}`, '', 'รายการสินค้าในรอบนี้:',
+        `ฝ่ายขาย: คุณ${ticket.createdByName}`, `งาน: ${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo}`, '', 'รายการสินค้าในคำขอนี้:',
         ...items.slice(0, 10).map((l, i) => `${i + 1}. ${l.description} · ${Number(l.coveredQty)} ${l.unit ?? ''}`.trim()),
         ...(items.length > 10 ? [`และอีก ${items.length - 10} รายการ (ดูในระบบ)`] : []),
       ].join('\n');
@@ -19585,7 +19585,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockRoundOf(rid);
       const ticket = findTicketRaw(round.ticketId);
       if (!mockMayVoidHere(user, ticket)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
-      if (round.status !== 'INVOICED') fail('รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
+      if (round.status !== 'INVOICED') fail('คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
       const reason = String(body?.reason ?? '').trim();
       if (reason.length < 5 || reason.length > 1000) fail('ระบุเหตุผลที่ยกเลิกใบกำกับ (5 ถึง 1,000 ตัวอักษร)', 400);
       const blocked = mockVoidBlock(round);
@@ -19606,8 +19606,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       mockDocCorrection(round, ticket, user, reason, `ยกเลิกใบกำกับ ${number}`);
       pushEvent(ticket, user, 'TAX_INVOICE_VOIDED', null, null,
-        `รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} ฿${mockBaht(total)} · ลบรายการรับเงิน ฿${mockBaht(recordedAmount ?? 0)} · เหตุผล: ${reason}${steppedBack ? ` · สถานะการชำระเงินย้อนกลับเป็น ${{ CUSTOMER_CONFIRMED: 'ลูกค้ายืนยันคำสั่งซื้อ', DEPOSIT_NOTICE_ISSUED: 'ออกใบแจ้งมัดจำ' }[steppedBack] ?? steppedBack}` : ''} · ขั้นของงานคงไว้ตามเดิม ไม่ย้อนกลับ`);
-      const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} แล้ว รอออกใบกำกับใหม่ · ${reason}`;
+        `คำขอส่งของ ครั้งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} ฿${mockBaht(total)} · ลบรายการรับเงิน ฿${mockBaht(recordedAmount ?? 0)} · เหตุผล: ${reason}${steppedBack ? ` · สถานะการชำระเงินย้อนกลับเป็น ${{ CUSTOMER_CONFIRMED: 'ลูกค้ายืนยันคำสั่งซื้อ', DEPOSIT_NOTICE_ISSUED: 'ออกใบแจ้งมัดจำ' }[steppedBack] ?? steppedBack}` : ''} · ขั้นของงานคงไว้ตามเดิม ไม่ย้อนกลับ`);
+      const message = `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} แล้ว รอออกใบกำกับใหม่ · ${reason}`;
       const told = new Set([
         ...db.users.filter((u) => u.role === 'warehouse' && u.active).map((u) => u.id),
         ticket.createdById, ticket.keyedById, round.requestedById,
@@ -19625,13 +19625,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const reason = String(body?.reason ?? '').trim();
       if (!reason || reason.length > 300) fail('ระบุเหตุผลที่ส่งกลับ (ไม่เกิน 300 ตัวอักษร)', 400);
       // Goods already recorded on the round keep it with the issuer (PR #1473 review).
-      if (round.lines.some((l) => mockRoundDelivered(round, l.itemId) > 0)) fail('รอบนี้มีการบันทึกส่งของแล้ว ส่งกลับไม่ได้', 409);
+      if (round.lines.some((l) => mockRoundDelivered(round, l.itemId) > 0)) fail('คำขอนี้มีการบันทึกส่งของแล้ว ส่งกลับไม่ได้', 409);
       Object.assign(round, { status: 'RETURNED', returnReasonCodes: [], returnReasonText: reason });
-      pushEvent(ticket, user, 'DELIVERY_REQUEST_RETURNED', null, null, `ฝ่ายบัญชีส่งกลับฝ่ายขาย รอบส่งที่ ${round.roundNo} · ${reason}`);
+      pushEvent(ticket, user, 'DELIVERY_REQUEST_RETURNED', null, null, `ฝ่ายบัญชีส่งกลับฝ่ายขาย คำขอส่งของ ครั้งที่ ${round.roundNo} · ${reason}`);
       const requester = round.requestedById ?? ticket.createdById;
       if (requester != null && requester !== user.id) {
         addNotification(requester, ticket.id, ticket.code, 'DELIVERY_REQUEST_RETURNED_BY_ISSUER',
-          `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ฝ่ายบัญชีส่งกลับ: ${reason}`, `/tickets/${ticket.id}?tab=ship`);
+          `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · ฝ่ายบัญชีส่งกลับ: ${reason}`, `/tickets/${ticket.id}?tab=ship`);
       }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
@@ -19659,7 +19659,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       round.collected = { on: body?.deliveredOn || bangkokTodayIso(), by: collector };
       if (round.customerPickup) {
-        const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ลูกค้ามารับของแล้ว โดย ${collector} · บันทึกโดย ${user.name}`;
+        const message = `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · ลูกค้ามารับของแล้ว โดย ${collector} · บันทึกโดย ${user.name}`;
         new Set([ticket.createdById, ticket.keyedById, round.requestedById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
           id, ticket.id, ticket.code, 'DELIVERY_TRIP', message, `/tickets/${ticket.id}?tab=ship`,
         ));
@@ -19671,7 +19671,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireSession();
       if (user.role !== 'warehouse') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const round = mockRoundOf(rid);
-      if (round.status !== 'FORWARDED') fail('แก้วันที่จะส่งได้เฉพาะรอบที่รอออกใบกำกับ', 409);
+      if (round.status !== 'FORWARDED') fail('แก้วันที่จะส่งได้เฉพาะคำขอที่รอออกใบกำกับ', 409);
       if (plannedShipDate && plannedShipDate < bangkokTodayIso()) fail('วันที่จะส่งต้องไม่เป็นวันย้อนหลัง', 400);
       round.plannedShipDate = plannedShipDate || null;
       return delay({ round: mockRoundDto(round, findTicketRaw(round.ticketId), user) });
@@ -19685,21 +19685,21 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!planner && !mockRoundsCanWrite(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const status = body?.shipStatus;
       if (!MOCK_SHIP_STATUSES.includes(status)) fail('เลือกสถานะการส่งของ', 400);
-      if (status === 'CANCELLED' && !planner) fail('เฉพาะผู้จัดรอบส่งของคลังที่ยกเลิกรอบส่งได้', 403);
+      if (status === 'CANCELLED' && !planner) fail('เฉพาะผู้จัดรอบรถของคลังที่ยกเลิกคำขอส่งของได้', 403);
       const needsReason = status === 'CANCELLED' || status === 'DOC_CORRECTED';
       const reason = needsReason ? String(body?.reason ?? '').trim() : null;
       if (needsReason && (reason.length < 5 || reason.length > 1000)) fail('ระบุเหตุผล (5 ถึง 1,000 ตัวอักษร)', 400);
       const remark = String(body?.remark ?? '').trim() || null;
       if (remark && remark.length > 500) fail('หมายเหตุถึงคนขับต้องไม่เกิน 500 ตัวอักษร', 400);
-      if (round.status === 'DRAFT') fail('รอบนี้ยังไม่ได้ส่งขอออกใบกำกับ', 409);
-      if (round.shipStatus === 'CANCELLED' && !planner) fail('รอบที่ยกเลิกแล้ว เฉพาะผู้จัดรอบส่งของคลังที่เปลี่ยนสถานะได้', 403);
+      if (round.status === 'DRAFT') fail('คำขอนี้ยังไม่ได้ส่งขอออกใบกำกับ', 409);
+      if (round.shipStatus === 'CANCELLED' && !planner) fail('คำขอที่ยกเลิกแล้ว เฉพาะผู้จัดรอบรถของคลังที่เปลี่ยนสถานะได้', 403);
       const offTrip = () => mockTrips.forEach((t) => t.rows.forEach((r) => { if (r.roundId === round.id && r.state === 'PLANNED') r.state = 'REMOVED'; }));
       Object.assign(round, { shipStatus: status, shipRemark: remark });
       if (status.startsWith('PICKUP_')) { offTrip(); round.customerPickup = true; } else if (status === 'BY_ROUND') round.customerPickup = false; else if (status === 'CANCELLED') offTrip();
       const kind = status === 'CANCELLED' ? 'CANCEL' : status === 'DOC_CORRECTED' ? 'DOC_CORRECTION' : 'STATUS_SET';
       (round.events ??= []).push({ kind, shipStatus: status, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
       const type = { CANCEL: 'DELIVERY_CANCELLED', DOC_CORRECTION: 'DELIVERY_DOC_CORRECTED', STATUS_SET: 'DELIVERY_STATUS_CHANGED' }[kind];
-      const text = `รอบส่งที่ ${round.roundNo} · สถานะการส่งของ: ${MOCK_SHIP_LABEL[status]}${reason ? ` · เหตุผล: ${reason}` : ''}${status === 'DAMAGED' && remark ? ` · หมายเหตุ: ${remark}` : ''}`;
+      const text = `คำขอส่งของ ครั้งที่ ${round.roundNo} · สถานะการส่งของ: ${MOCK_SHIP_LABEL[status]}${reason ? ` · เหตุผล: ${reason}` : ''}${status === 'DAMAGED' && remark ? ` · หมายเหตุ: ${remark}` : ''}`;
       pushEvent(ticket, user, type, null, null, text);
       new Set([round.requestedById, ticket.createdById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
         id, ticket.id, ticket.code, type, `${mockRoundOrderRef(ticket).displayCode} ${text}`, `/tickets/${ticket.id}?tab=ship`,
@@ -19713,8 +19713,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticket = findTicketRaw(round.ticketId);
       const pickup = customerPickup === true;
       if (Boolean(round.customerPickup) !== pickup) {
-        if (!mockRoundRecordable(round, ticket, user)) fail('เปลี่ยนวิธีรับของได้เฉพาะรอบที่ออกใบกำกับแล้วและยังมีของเหลือ', 409);
-        if (pickup && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'PLANNED'))) fail('ออเดอร์นี้อยู่ในรอบส่ง กรุณานำออกจากรอบส่งก่อน', 409);
+        if (!mockRoundRecordable(round, ticket, user)) fail('เปลี่ยนวิธีรับของได้เฉพาะคำขอที่ออกใบกำกับแล้วและยังมีของเหลือ', 409);
+        if (pickup && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'PLANNED'))) fail('ออเดอร์นี้อยู่ในรอบรถ กรุณานำออกจากรอบรถก่อน', 409);
         round.customerPickup = pickup;
       }
       return delay({ round: mockRoundDto(round, ticket, user) });
@@ -19726,11 +19726,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!codes.every((c) => Object.hasOwn(MOCK_ROUND_RETURN_REASONS, c)) || (codes.length === 0 && !detail)) fail('ระบุเหตุผลที่ส่งกลับ', 400);
       Object.assign(round, { status: 'RETURNED', returnReasonCodes: codes, returnReasonText: detail });
       const reason = [...codes.map((c) => MOCK_ROUND_RETURN_REASONS[c]), detail].filter(Boolean).join(', ');
-      pushEvent(ticket, user, 'DELIVERY_REQUEST_RETURNED', null, null, `ส่งกลับฝ่ายขาย รอบส่งที่ ${round.roundNo} · ${reason}`);
+      pushEvent(ticket, user, 'DELIVERY_REQUEST_RETURNED', null, null, `ส่งกลับฝ่ายขาย คำขอส่งของ ครั้งที่ ${round.roundNo} · ${reason}`);
       // The owner, the keyer and the sender, never the warehouse person.
       new Set([ticket.createdById, ticket.keyedById, round.requestedById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
         id, ticket.id, ticket.code, 'DELIVERY_REQUEST_RETURNED',
-        `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · คลังส่งกลับ: ${reason}`,
+        `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · คลังส่งกลับ: ${reason}`,
         `/tickets/${ticket.id}?tab=ship`,
       ));
       return delay({ round: mockRoundDto(round, ticket, user) });
@@ -19802,7 +19802,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail('ลบได้เฉพาะไฟล์ที่ตนเองแนบ', 403);
       }
       const ownExtraOnSent = owner?.status === 'SENT' && mockAttachments[idx].uploadedBy === user.id && extra;
-      if (owner && !MOCK_ROUND_EDITABLE.includes(owner.status) && !ownExtraOnSent) fail('รอบนี้ส่งไปแล้ว ลบไฟล์ไม่ได้', 409);
+      if (owner && !MOCK_ROUND_EDITABLE.includes(owner.status) && !ownExtraOnSent) fail('คำขอนี้ส่งไปแล้ว ลบไฟล์ไม่ได้', 409);
       mockAttachments.splice(idx, 1);
       return delay({ ok: true });
     },
@@ -20327,7 +20327,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         && r.status === 'DRAFT' && !((r.customerQuotationId ?? null) === quotationId
           && (r.deliveryRequestId ?? null) === (payload.deliveryRequestId ?? null)));
       if (anotherDraftLive) {
-        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือรอบส่งอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
+        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือคำขอส่งของอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
       }
       const snap = mockRemainingInvoiceSnapshot(ticket, payload.typedTotal ?? null);
       const firstQ = (ticket.quotations ?? [])[0];
@@ -20467,7 +20467,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const anotherChainDraftLive = mockRemainingInvoices.some((r) => r.ticketId === issued.ticketId
         && r.status === 'DRAFT' && (r.customerQuotationId ?? null) !== (issued.customerQuotationId ?? null));
       if (anotherChainDraftLive) {
-        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือรอบส่งอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
+        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือคำขอส่งของอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
       }
       const now = new Date().toISOString();
       const newId = mockRemainingInvoiceSeq++;
@@ -24460,7 +24460,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           if (mockDeliveryRequests[i].ticketId === ticket.id) mockDeliveryRequests.splice(i, 1);
         }
         db.users.filter((u) => u.active && u.role === 'warehouse').forEach((u) => removedRounds.forEach((n) => addNotification(u.id, ticket.id, ticket.code,
-          'DELIVERY_REQUEST_REMOVED', `${ticket.code} รอบส่งที่ ${n} · ฝ่ายขายยกเลิกการยืนยันคำสั่งซื้อ คำขอนี้ถูกยกเลิก`, `/tickets/${ticket.id}`)));
+          'DELIVERY_REQUEST_REMOVED', `${ticket.code} คำขอส่งของ ครั้งที่ ${n} · ฝ่ายขายยกเลิกการยืนยันคำสั่งซื้อ คำขอนี้ถูกยกเลิก`, `/tickets/${ticket.id}`)));
       }
       let draftNotices = 0;
       for (let i = mockDepositNotices.length - 1; i >= 0; i -= 1) {
@@ -24492,7 +24492,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       pushEvent(ticket, user, 'ORDER_CONFIRMATION_UNDONE', 'quotation_issued', 'draft',
         `ยกเลิกการยืนยันคำสั่งซื้อจากใบเสนอราคา ${row.number} (ยืนยันโดย ${promotion.actorName} เมื่อ ${mockUndoNoteTime(promotion.createdAt)})`
         + (reason ? ` · เหตุผล: ${reason}` : '') + (draftNotices > 0 ? ' · ลบใบแจ้งรับมัดจำฉบับร่างแล้ว' : '')
-        + (removedRounds.length ? ` · ลบคำขอส่งของรอบที่ ${removedRounds.join(', ')} (ไฟล์ยังอยู่ในงาน)` : '')
+        + (removedRounds.length ? ` · ลบคำขอส่งของครั้งที่ ${removedRounds.join(', ')} (ไฟล์ยังอยู่ในงาน)` : '')
         + (wasPrePortal ? ` · ยกเลิกการตั้งเป็นงานที่เดินมาก่อนใช้ระบบ${prePortalDeposit > 0 ? ` และลบมัดจำที่รับแล้ว ฿${prePortalDeposit}` : ''}` : ''));
       return result();
     },

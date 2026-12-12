@@ -16,7 +16,7 @@ public final class IncomingDtos {
                               LocalDate orderedOn, LocalDate pickedUpOn, LocalDate inTransitOn,
                               LocalDate awaitingCustomsOn, LocalDate receivedOn) {}
 
-    /** Quantity of a line that is on no round yet (รอจัดรอบ). */
+    /** Quantity of a line that is on no round yet (รอจัดรอบนำเข้า). */
     public record IncomingWaiting(String product, String unit, BigDecimal remainingQty) {}
 
     /** {@code unit}/{@code ordered}/{@code received}: only when every line of the IR shares one unit, else null.

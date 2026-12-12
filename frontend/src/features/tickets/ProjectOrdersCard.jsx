@@ -58,9 +58,9 @@ function OrderRow({ order, current }) {
 const ROUND_STATUS_TEXT = {
   DRAFT: 'ร่างคำขอ', SENT: 'รอคลังตรวจเอกสาร', RETURNED: 'คลังส่งกลับ', FORWARDED: 'รอออกใบกำกับ', INVOICED: 'ออกใบกำกับแล้ว',
 };
-// "รอบ 1 ออกใบกำกับแล้ว", or "ยังไม่ขอส่ง" while no round was requested.
+// "คำขอส่งของ ครั้งที่ 1 ออกใบกำกับแล้ว", or "ยังไม่ขอส่ง" while no round was requested.
 const roundText = (order) => (order.latestRound
-  ? `รอบ ${order.latestRound.roundNo} ${ROUND_STATUS_TEXT[order.latestRound.status] ?? ''}`.trim() : 'ยังไม่ขอส่ง');
+  ? `คำขอส่งของ ครั้งที่ ${order.latestRound.roundNo} ${ROUND_STATUS_TEXT[order.latestRound.status] ?? ''}`.trim() : 'ยังไม่ขอส่ง');
 const TH = 'px-4 py-2 text-left text-xs font-bold text-text-secondary';
 const TD = 'px-4 py-3 align-middle';
 const NUM = `${TD} text-right tabular-nums`;

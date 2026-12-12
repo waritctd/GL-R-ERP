@@ -25,7 +25,7 @@ describe('ShippingReport', () => {
     await screen.findByTestId('report-table');
     expect(screen.getByRole('link', { name: 'IV2699901' }).getAttribute('href')).toBe('/shipping/rounds/1');
     expect(screen.getByText('ยังไม่ระบุสถานะ')).toBeTruthy();
-    expect(screen.getByText('ตามรอบส่ง')).toBeTruthy();
+    expect(screen.getByText('ตามรอบรถ')).toBeTruthy();
     expect(screen.getByText('แก้ไข 2 ครั้ง')).toBeTruthy();
     expect(screen.getAllByText('—').length).toBeGreaterThan(0); // no remark, shown as a dash
     fireEvent.change(screen.getByLabelText('สถานะ'), { target: { value: 'BY_ROUND' } });

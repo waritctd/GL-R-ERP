@@ -39,7 +39,7 @@ function ExtraLineModal({ round, showToast, onClose }) {
             <input id="extra-unit" type="text" maxLength={20} className="min-h-11 w-full text-base" value={unit} onChange={(e) => setUnit(e.target.value)} />
           </div>
         </div>
-        <p className="m-0 text-xs text-text-muted">ของที่โรงงานแถมมาในใบ Invoice ไม่นับรวมกับงานใดและไม่มีผลกับขั้นตอนของรอบ</p>
+        <p className="m-0 text-xs text-text-muted">ของที่โรงงานแถมมาในใบ Invoice ไม่นับรวมกับงานใดและไม่มีผลกับขั้นตอนของรอบนำเข้า</p>
       </div>
     </Modal>
   );

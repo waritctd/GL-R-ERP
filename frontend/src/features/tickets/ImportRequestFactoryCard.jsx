@@ -65,8 +65,8 @@ export function ImportRequestFactoryCard({
   showInlineDownload = false, showOrderEmail = false,
   // Deal page only (redesign 2026-11-16): the "ดูอย่างเดียว" chip on a card this viewer cannot edit.
   dealNoun = 'งาน', showReadOnlyChip = false,
-  // { received, ordered, unit } while only part of the IR is in the warehouse (from the deal's incoming data); else null.
-  arrival = null,
+  // Deal tab (spec 0021): the one import status line, shown instead of the step tracker.
+  statusLine = null,
   // "<customer> · <deal code>": the line under M68's question and on M67's header.
   dealLabel = null,
   // M67: the phone's own draft page (IrDraftPage) instead of the card. Same mutations and dialogs.
@@ -617,7 +617,7 @@ export function ImportRequestFactoryCard({
   // between the supporting blocks so the tracker (header + bar) leads.
   return (
     <div className="flex min-w-0 flex-col gap-3 rounded-md border border-border-strong bg-surface p-4 mobile:p-3" data-testid={`ir-factory-card-${row.id}`}>
-      {isIssued ? (
+      {isIssued && !statusLine ? (
         <FactoryProgressBar
           bare
           titleExtra={docMeta}
@@ -627,7 +627,6 @@ export function ImportRequestFactoryCard({
             leadTimeMinDays: row.leadTimeMinDays, leadTimeMaxDays: row.leadTimeMaxDays,
           }}
           editable={false}
-          arrival={arrival}
         />
       ) : (
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -635,8 +634,9 @@ export function ImportRequestFactoryCard({
           {docMeta}
         </div>
       )}
+      {isIssued && statusLine ? <p className="m-0 text-sm" data-testid={`ir-status-${row.id}`}>{statusLine}</p> : null}
 
-      {isIssued ? (
+      {isIssued && !statusLine ? (
         <p className="m-0 text-xs text-text-muted" data-testid={`ir-step-readonly-${row.id}`}>
           ฝ่ายนำเข้าเลื่อนขั้นตอนนี้ที่หน้า การขนส่ง เท่านั้น หน้านี้แสดงผลให้เห็นตรงกัน
         </p>

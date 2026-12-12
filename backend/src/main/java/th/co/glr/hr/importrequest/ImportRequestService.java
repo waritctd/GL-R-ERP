@@ -1160,7 +1160,7 @@ public class ImportRequestService {
         // RECEIVED needs the round's documents: an IR with no round, or on a portal round, gets there on the round page.
         // Checked here, under the locks and after the role check; MIGRATED and BACKFILL rounds keep working.
         if (ImportRequestStep.RECEIVED.equals(target) && (soleRound.isEmpty() || rounds.hasPortalRound(id))) {
-            throw new ApiException(HttpStatus.CONFLICT, "กรุณาเลื่อนไปถึงโกดังที่หน้ารอบขนส่ง");
+            throw new ApiException(HttpStatus.CONFLICT, "กรุณาเลื่อนไปถึงโกดังที่หน้ารอบนำเข้า");
         }
         int rows = stored.advanceStep(id, existing.importStep(), target, eventDate,
             actor.id(), actor.name(), request.note());
@@ -1392,7 +1392,7 @@ public class ImportRequestService {
     }
 
     private static final String SHARED_ROUND_MESSAGE =
-        "ใบขอซื้อนี้อยู่ในรอบขนส่งร่วมหรือแบ่งล็อต กรุณาเลื่อนขั้นตอนที่รอบขนส่ง";
+        "ใบขอซื้อนี้อยู่ในรอบนำเข้าร่วมหรือแบ่งล็อต กรุณาเลื่อนขั้นตอนที่รอบนำเข้า";
 
     /** Locks the rounds this import request rides on, re-reads them under the lock, and returns the round that carries
      * only this request in full. Empty = no round yet; a shared or split request is refused. */
@@ -1428,7 +1428,7 @@ public class ImportRequestService {
         }
         if (found.size() != 1) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "ฉบับแก้ไขตัดรายการที่แบ่งล็อตส่งแล้วออก (" + lot.code() + ") กรุณาแก้ที่รอบขนส่งก่อน");
+                "ฉบับแก้ไขตัดรายการที่แบ่งล็อตส่งแล้วออก (" + lot.code() + ") กรุณาแก้ที่รอบนำเข้าก่อน");
         }
         return found.get(0);
     }
@@ -1468,7 +1468,7 @@ public class ImportRequestService {
                     .map(v -> v[0]).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
                 if (it.qty().compareTo(lotted) < 0) {
                     throw new ApiException(HttpStatus.CONFLICT,
-                        "ฉบับแก้ไขลดจำนวนรายการที่ " + it.seq() + " ต่ำกว่าจำนวนที่จัดลงรอบขนส่งแล้ว กรุณาแก้ที่รอบขนส่งก่อน");
+                        "ฉบับแก้ไขลดจำนวนรายการที่ " + it.seq() + " ต่ำกว่าจำนวนที่จัดลงรอบนำเข้าแล้ว กรุณาแก้ที่รอบนำเข้าก่อน");
                 }
             }
         }
@@ -2044,7 +2044,7 @@ public class ImportRequestService {
         ImportRequestDto row = requireStored(id);
         if (row.ticketId() == null) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "ใบขอซื้อนี้เป็นคำสั่งซื้อที่ไม่มีโครงการ — ดำเนินการที่หน้า การขนส่ง (รอบขนส่ง) หรือ ของที่ฉันสั่ง");
+                "ใบขอซื้อนี้เป็นคำสั่งซื้อที่ไม่มีโครงการ — ดำเนินการที่หน้า การขนส่ง (นำของเข้า) หรือ ของที่ฉันสั่ง");
         }
         return row;
     }

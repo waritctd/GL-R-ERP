@@ -90,7 +90,7 @@ describe('การขนส่ง queue (shipment rounds)', () => {
     expect(screen.queryByText('IR-TEST-009')).toBeNull();
     expect(screen.getAllByRole('link', { name: 'โครงการ ทดสอบ', exact: true }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('link', { name: 'รายละเอียด' })[0].getAttribute('href')).toBe('/fulfilment/rounds/7');
-    expect(screen.getByTestId('plan-round')).toBeTruthy(); // the filled จัดรอบขนส่ง button of the waiting section
+    expect(screen.getByTestId('plan-round')).toBeTruthy(); // the filled จัดรอบนำเข้า button of the waiting section
   });
 
   it('searches the numbers on a round\'s documents', async () => {
@@ -137,7 +137,7 @@ describe('การขนส่ง queue (shipment rounds)', () => {
     vi.mocked(api.tickets.list).mockRejectedValue(new Error('boom'));
     renderAt('/fulfilment');
     expect(await screen.findByTestId('fulfilment-deals-error')).toBeTruthy();
-    expect(screen.queryByText('ยังไม่มีรอบขนส่ง')).toBeNull();
+    expect(screen.queryByText('ยังไม่มีรอบนำเข้า')).toBeNull();
   });
 
   it('an order with no project reads "ตัวอย่าง · requester" and "ไม่มีโครงการ", with no deal link', async () => {
@@ -219,7 +219,7 @@ describe('การขนส่ง queue (shipment rounds)', () => {
     const sheet = await screen.findByTestId('advance-round-sheet');
     fireEvent.click(within(sheet).getByLabelText(/ถึงโกดัง/));
     fireEvent.click(within(sheet).getByTestId('advance-round-submit'));
-    await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', 'อัปเดตสถานะรอบขนส่งแล้ว'));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', 'อัปเดตสถานะรอบนำเข้าแล้ว'));
     expect(screen.queryByTestId('step-undo-snackbar')).toBeNull();
   });
 
@@ -242,7 +242,7 @@ describe('การขนส่ง queue (shipment rounds)', () => {
       targetStep: 'RECEIVED', documents: [{ kind: 'PROFORMA', docNo: 'PI-NEW' }] })));
   });
 
-  it('จัดรอบขนส่ง: ticks a waiting IR, a smaller quantity splits it, more than remains is refused', async () => {
+  it('จัดรอบนำเข้า: ticks a waiting IR, a smaller quantity splits it, more than remains is refused', async () => {
     vi.mocked(api.shipmentRounds.createRound).mockResolvedValue({ round: round({ id: 9 }) });
     renderAt('/fulfilment');
     fireEvent.click(await screen.findByTestId('plan-round'));
@@ -250,13 +250,13 @@ describe('การขนส่ง queue (shipment rounds)', () => {
     const submit = within(sheet).getByTestId('plan-round-submit');
     expect(submit.disabled).toBe(true); // nothing ticked
     fireEvent.click(within(sheet).getByLabelText('ลูกค้า รอ'));
-    const qty = within(sheet).getByLabelText(/ไปรอบนี้/);
+    const qty = within(sheet).getByLabelText(/ไปรอบนำเข้านี้/);
     expect(qty.value).toBe('450'); // default = all that remains
     fireEvent.change(qty, { target: { value: '500' } });
     expect(within(sheet).getByText(/เกินที่เหลือ/)).toBeTruthy();
     expect(submit.disabled).toBe(true);
     fireEvent.change(qty, { target: { value: '200' } });
-    expect(within(sheet).getByText('เหลือ 250 ไปรอบถัดไป')).toBeTruthy();
+    expect(within(sheet).getByText('เหลือ 250 ไปรอบนำเข้าถัดไป')).toBeTruthy();
     fireEvent.click(submit);
     await waitFor(() => expect(api.shipmentRounds.createRound).toHaveBeenCalledWith({
       factoryId: 2, label: null, transportMode: 'SEA', lots: [{ importRequestId: 21, itemId: 5, qty: 200 }] }));
@@ -277,7 +277,7 @@ describe('การขนส่ง queue (shipment rounds)', () => {
   });
 });
 
-describe('รอบขนส่ง page', () => {
+describe('รอบนำเข้า page', () => {
   const shortRound = () => round({ importStep: 'RECEIVED', receivedOn: '2026-11-01', lots: [lot({ qty: 140, itemQty: 140, lotCount: 1, remainingQty: 0, receivedQty: 130 })] });
 
   it('a short arrival shows on the lot of the round page: ถึงโกดัง 130 จาก 140 · ขาด 10', async () => {
@@ -286,17 +286,17 @@ describe('รอบขนส่ง page', () => {
     expect((await screen.findAllByTestId('lot-short'))[0].textContent).toBe('ถึงโกดัง 130 จาก 140 แผ่น · ขาด 10 แผ่น');
   });
 
-  it('a lot recorded as 0 received can go back to รอจัดรอบ (confirm first); a lot with any quantity has no such button', async () => {
+  it('a lot recorded as 0 received can go back to รอจัดรอบนำเข้า (confirm first); a lot with any quantity has no such button', async () => {
     const zero = round({ importStep: 'RECEIVED', receivedOn: '2026-11-01', lots: [
       lot({ lotId: 1, qty: 100, itemQty: 100, lotCount: 1, remainingQty: 0, receivedQty: 0 }),
       lot({ lotId: 2, importRequestId: 12, docNumber: 'IR-TEST-002', qty: 100, itemQty: 100, lotCount: 1, remainingQty: 0, receivedQty: 100 })] });
     vi.mocked(api.shipmentRounds.get).mockResolvedValue({ round: zero });
     vi.mocked(api.shipmentRounds.returnLotToWaiting).mockResolvedValue({ round: zero });
     renderAt('/fulfilment/rounds/7');
-    expect((await screen.findAllByTestId('lot-return-1'))[0].textContent).toBe('ไม่ได้รับของ · กลับไปรอจัดรอบ');
+    expect((await screen.findAllByTestId('lot-return-1'))[0].textContent).toBe('ไม่ได้รับของ · กลับไปรอจัดรอบนำเข้า');
     expect(screen.queryByTestId('lot-return-2')).toBeNull();
     fireEvent.click(screen.getAllByTestId('lot-return-1')[0]);
-    fireEvent.click(await screen.findByRole('button', { name: 'กลับไปรอจัดรอบ' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'กลับไปรอจัดรอบนำเข้า' }));
     await waitFor(() => expect(api.shipmentRounds.returnLotToWaiting).toHaveBeenCalledWith('7', 1));
   });
 

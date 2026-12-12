@@ -177,7 +177,7 @@ public class NotificationRepository {
         // DeliveryRequestService#send: the sales rep asks the warehouse to check the round's documents.
         Map.entry("DELIVERY_REQUEST_SENT", "ตรวจเอกสารขอออกใบกำกับ"),
         // DeliveryRequestService#forward / #sendBack: the warehouse's two outcomes.
-        Map.entry("DELIVERY_REQUEST_FORWARDED", "ออกใบกำกับภาษี รอบส่งนี้รอคุณ"),
+        Map.entry("DELIVERY_REQUEST_FORWARDED", "ออกใบกำกับภาษี คำขอนี้รอคุณ"),
         Map.entry("DELIVERY_REQUEST_RETURNED", "คลังส่งเอกสารกลับ แก้ไขแล้วส่งอีกครั้ง"),
         Map.entry("DELIVERY_REQUEST_RETURNED_BY_ISSUER", "ฝ่ายบัญชีส่งกลับ แก้ไขแล้วส่งอีกครั้ง"),
         // DealQuotationService#undoOrderConfirmation: the sales side withdrew the order, so a round the warehouse may be
@@ -188,9 +188,9 @@ public class NotificationRepository {
         // TicketService#recordDeliveryInternal: goods recorded against a round by someone other than the deal's owner.
         Map.entry("DELIVERY_RECORDED", "บันทึกการส่งของแล้ว"),
         Map.entry("DELIVERY_STATUS_CHANGED", "สถานะการส่งของเปลี่ยนแล้ว"),
-        Map.entry("DELIVERY_CANCELLED", "คลังยกเลิกรอบส่งของ"),
-        Map.entry("DELIVERY_DOC_CORRECTED", "แก้ไขเอกสารรอบส่งของแล้ว"),
-        Map.entry("TAX_INVOICE_VOIDED", "ยกเลิกใบกำกับภาษี รอบส่งนี้รอออกใบกำกับใหม่"),
+        Map.entry("DELIVERY_CANCELLED", "คลังยกเลิกคำขอส่งของ"),
+        Map.entry("DELIVERY_DOC_CORRECTED", "แก้ไขเอกสารคำขอส่งของแล้ว"),
+        Map.entry("TAX_INVOICE_VOIDED", "ยกเลิกใบกำกับภาษี คำขอนี้รอออกใบกำกับใหม่"),
         // profile/ProfileRequestService#create — the HR-facing submit notification only.
         // The employee-facing approve/reject notification does NOT read this map: routing it through
         // notifyEmployeeOfProfileRequest -> notifyEmployeeAt -> SalesNotificationMailRouter would

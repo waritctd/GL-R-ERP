@@ -1,4 +1,3 @@
-import { ShippingSwitch } from './ShippingSwitch.jsx';
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
@@ -59,7 +58,7 @@ function IrChips({ rows, limit, flag }) {
 
 /**
  * การขนส่ง — import's queue of SHIPMENT ROUNDS (N01 on a phone, ND1 from desktop width). A round is one factory shipment;
- * advancing it moves every IR on it. ISSUED IRs with quantity on no round wait in "รอจัดรอบขนส่ง" (planning a round
+ * advancing it moves every IR on it. ISSUED IRs with quantity on no round wait in "รอจัดรอบนำเข้า" (planning a round
  * comes in a later slice). One request feeds the page (GET /api/shipment-rounds); the IR-level actions (lead time,
  * order email, PDFs) live on each IR's own page, which every IR row links to.
  * `readOnly`: the warehouse planner reads the rounds (no actions, no legacy-deal list). `embedded`: inside the merged
@@ -141,7 +140,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
     { key: 'items', header: 'สินค้า', render: (w) => <span className="text-sm">{w.lines.map((l) => lotProduct(l)).join(', ')}</span> },
     {
       key: 'remaining',
-      header: 'ยังไม่จัดรอบ',
+      header: 'ยังไม่จัดรอบนำเข้า',
       render: (w) => <span className="tabular-nums font-bold">{w.lines.length > 1 ? `${w.lines.length} รายการ` : `${formatQty(w.lines[0].remainingQty)} ${w.lines[0].unit ?? ''}`}</span>,
     },
     {
@@ -149,7 +148,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
       header: 'สถานะ',
       render: (w) => (
         <span className="flex flex-col items-start gap-1">
-          <StatusBadge tone="warning">รอจัดรอบ</StatusBadge>
+          <StatusBadge tone="warning">รอจัดรอบนำเข้า</StatusBadge>
           {w.ticketId == null ? <DownloadIrButton hidden={!canDownloadIr} importRequestId={w.importRequestId} docNumber={w.docNumber} factoryName={w.factoryName} showToast={showToast} /> : null}
         </span>
       ),
@@ -228,7 +227,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
         </small>
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1">
-        <StatusBadge tone="warning">รอจัดรอบ</StatusBadge>
+        <StatusBadge tone="warning">รอจัดรอบนำเข้า</StatusBadge>
         {w.ticketId == null ? <DownloadIrButton hidden={!canDownloadIr} importRequestId={w.importRequestId} docNumber={w.docNumber} factoryName={w.factoryName} showToast={showToast} /> : null}
       </span>
     </div>
@@ -274,23 +273,22 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
   );
   return (
     <PageStack>
-      {embedded ? null : <ShippingSwitch user={user} current="rounds" />}
       {phone && !embedded ? (
         <>
           <PhoneHeader title="การขนส่ง" action={refreshButton} />
-          <p className="m-0 text-sm text-text-muted">เลื่อนขั้นตอนทีละรอบขนส่ง · ทุกใบขอซื้อในรอบขยับพร้อมกัน</p>
+          <p className="m-0 text-sm text-text-muted">เลื่อนขั้นตอนทีละรอบนำเข้า · ทุกใบขอซื้อในรอบนำเข้าขยับพร้อมกัน</p>
         </>
       ) : null}
       {embedded || phone ? null : <PageHeader
         title="การขนส่ง"
-        subtitle="เลื่อนขั้นตอนทีละรอบขนส่ง ทุกใบขอซื้อในรอบขยับพร้อมกัน"
+        subtitle="เลื่อนขั้นตอนทีละรอบนำเข้า ทุกใบขอซื้อในรอบนำเข้าขยับพร้อมกัน"
         actions={refreshButton}
       />}
 
       {waiting.length > 0 && !phone ? (
         <section className="flex flex-wrap items-center gap-3 rounded-md border border-warning-border bg-warning-bg-soft px-4 py-2.5 mobile:flex-col mobile:items-stretch" data-testid="waiting-banner">
           <p className="m-0 min-w-0 flex-1 text-sm">
-            <b className="text-warning-dark">{waiting.length} ใบขอซื้อรอจัดรอบ</b>{' '}
+            <b className="text-warning-dark">{waiting.length} ใบขอซื้อรอจัดรอบนำเข้า</b>{' '}
             <span className="text-text-muted">จาก {new Set(waiting.map((w) => w.factoryName)).size} โรงงาน</span>
           </p>
           <span className="flex gap-2 mobile:[&>*]:flex-1">
@@ -300,7 +298,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
               </Button>
             ) : null}
             {editable && waitingFactories(waiting).length > 0 ? (
-              <Button type="button" variant="primary" onClick={() => setPlanning(true)} data-testid="plan-round">จัดรอบขนส่ง</Button>
+              <Button type="button" variant="primary" onClick={() => setPlanning(true)} data-testid="plan-round">จัดรอบนำเข้า</Button>
             ) : null}
           </span>
         </section>
@@ -308,7 +306,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
 
       {phone ? (
         <PhoneChips scroll label="กรองตามขั้นตอน" value={chip}
-          items={[STEP_CHIPS[0], ...(waiting.length > 0 ? [{ key: 'WAITING', label: 'รอจัดรอบ' }] : []), ...STEP_CHIPS.slice(1)].map((o) => ({ id: o.key, label: o.label }))}
+          items={[STEP_CHIPS[0], ...(waiting.length > 0 ? [{ key: 'WAITING', label: 'รอจัดรอบนำเข้า' }] : []), ...STEP_CHIPS.slice(1)].map((o) => ({ id: o.key, label: o.label }))}
           onChange={(key) => { if (key === 'WAITING') { setWaitingPicked(true); } else { setStep(key); setWaitingPicked(false); } }} />
       ) : (
       <div role="group" aria-label="กรองตามขั้นตอน"
@@ -338,14 +336,14 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
       )}
 
       <label className={phone ? 'flex flex-col gap-1.5' : 'flex justify-end'}>
-        <span className={phone ? 'text-sm font-bold text-text-secondary' : 'sr-only'}>{phone ? 'ค้นหางาน' : 'ค้นหารอบขนส่ง'}</span>
+        <span className={phone ? 'text-sm font-bold text-text-secondary' : 'sr-only'}>{phone ? 'ค้นหางาน' : 'ค้นหารอบนำเข้า'}</span>
         <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={phone ? 'ค้นหาลูกค้า / เลขที่งาน' : 'ค้นหาโครงการ / โรงงาน / IR / ลูกค้า / เรือ'}
           className="min-h-11 w-80 rounded-md border border-border-input bg-surface px-3 text-sm mobile:w-full mobile:text-base" data-testid="fulfilment-search" />
       </label>
 
       {listQuery.isError ? (
         <Panel className="border-danger-border bg-danger-bg" data-testid="fulfilment-error">
-          <p className="m-0 text-sm text-danger-dark">โหลดรอบขนส่งไม่สำเร็จ — {listQuery.error?.message || 'ลองรีเฟรชหน้านี้อีกครั้ง'}</p>
+          <p className="m-0 text-sm text-danger-dark">โหลดรอบนำเข้าไม่สำเร็จ — {listQuery.error?.message || 'ลองรีเฟรชหน้านี้อีกครั้ง'}</p>
         </Panel>
       ) : null}
 
@@ -359,7 +357,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
       ) : null}
 
       {nothing ? (
-        <EmptyState icon="check" title="ยังไม่มีรอบขนส่ง" description="เมื่อมีการออกใบขอซื้อ ใบขอซื้อจะขึ้นที่นี่ให้จัดรอบและเลื่อนขั้นตอน" />
+        <EmptyState icon="check" title="ยังไม่มีรอบนำเข้า" description="เมื่อมีการออกใบขอซื้อ ใบขอซื้อจะขึ้นที่นี่ให้จัดรอบและเลื่อนขั้นตอน" />
       ) : (
         <>
           {phone && (chip === 'ALL' || chip === 'WAITING') && visibleWaiting.length > 0 ? (
@@ -369,7 +367,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
           {!phone && waitingOpen && visibleWaiting.length > 0 ? (
             <section className="flex flex-col gap-2" data-testid="waiting-section">
               <h2 className="m-0 flex items-baseline gap-2 text-base font-bold">
-                รอจัดรอบขนส่ง
+                รอจัดรอบนำเข้า
                 <span className="text-2xs font-normal text-text-muted">{visibleWaiting.length} ใบขอซื้อ · {new Set(visibleWaiting.map((w) => w.factoryName)).size} โรงงาน</span>
               </h2>
               <DataTable
@@ -379,7 +377,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
                 gridClassName={WAITING_GRID}
                 mobileCard={waitingCard}
                 loading={listQuery.isLoading}
-                emptyState={{ icon: 'check', title: 'ไม่มีใบขอซื้อที่รอจัดรอบ' }}
+                emptyState={{ icon: 'check', title: 'ไม่มีใบขอซื้อที่รอจัดรอบนำเข้า' }}
               />
             </section>
           ) : null}
@@ -390,7 +388,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
             <section className="flex flex-col gap-2" data-testid="rounds-section">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="m-0 flex items-baseline gap-2 text-base font-bold">
-                  รอบขนส่ง
+                  รอบนำเข้า
                   <span className="text-2xs font-normal text-text-muted">{visibleRounds.length} รอบ</span>
                 </h2>
                 <Button variant="secondary" size="sm" className="mobile:min-h-11" onClick={() => setEtaDescending((d) => !d)} data-testid="eta-sort">
@@ -404,7 +402,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
                 gridClassName={ROUNDS_GRID}
                 mobileCard={roundCard}
                 loading={listQuery.isLoading}
-                emptyState={{ icon: 'check', title: 'ไม่มีรอบขนส่งในขั้นตอนนี้' }}
+                emptyState={{ icon: 'check', title: 'ไม่มีรอบนำเข้าในขั้นตอนนี้' }}
               />
             </section>
           ) : null}
@@ -441,7 +439,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
       )}
 
       {embedded ? null : <p className="text-2xs text-text-muted mobile:text-center mobile:text-sm">{phone
-        ? 'หนึ่งใบขอซื้อแบ่งไปได้หลายรอบ และหนึ่งรอบมีได้หลายใบขอซื้อของโรงงานเดียวกัน'
+        ? 'หนึ่งใบขอซื้อแบ่งไปได้หลายรอบนำเข้า และหนึ่งรอบนำเข้ามีได้หลายใบขอซื้อของโรงงานเดียวกัน'
         : 'การส่งมอบสินค้าให้ลูกค้าไม่ได้อยู่ในหน้านี้ — บันทึกที่แท็บ ส่งของ ของงานนั้น'}</p>}
 
       {advancing ? (

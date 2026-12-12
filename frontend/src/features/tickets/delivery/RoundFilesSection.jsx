@@ -50,7 +50,7 @@ function RoundBlock({ round, now, openFile }) {
   return (
     <section className="flex flex-col gap-2" data-testid={`round-block-${round.roundNo}`}>
       <h3 className="m-0 flex flex-wrap items-baseline gap-x-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
-        <span>รอบส่งที่ {round.roundNo}</span>
+        <span>คำขอส่งของ ครั้งที่ {round.roundNo}</span>
         {isNew ? <span className="rounded-full bg-primary-bg px-2 text-xs font-semibold text-primary" data-testid="round-new">ใหม่</span> : null}
         <span className="ml-auto font-normal text-text-muted">{[when ? formatThaiDate(when) : null, `${round.files.length} ไฟล์`].filter(Boolean).join(' · ')}</span>
       </h3>
@@ -110,17 +110,17 @@ export function RoundFilesSection({ ticketId, heading = null, withOwnFiles = fal
       {withOwnFiles ? <OwnFiles ticketId={ticketId} openFile={openFile} /> : null}
       {openError ? <p role="alert" className="m-0 text-sm text-danger" data-testid="open-file-error">{openError}</p> : null}
       {query.isLoading ? (
-        <div className="flex flex-col gap-2" aria-busy="true" aria-label="กำลังโหลดไฟล์ของรอบส่ง">
+        <div className="flex flex-col gap-2" aria-busy="true" aria-label="กำลังโหลดไฟล์ของคำขอส่งของ">
           <Skeleton height={20} width="40%" />
           <Skeleton height={56} />
         </div>
       ) : query.isError ? (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-md border border-danger px-3 py-2">
-          <span className="text-sm text-danger">โหลดไฟล์ของรอบส่งไม่สำเร็จ</span>
+          <span className="text-sm text-danger">โหลดไฟล์ของคำขอส่งของไม่สำเร็จ</span>
           <Button type="button" variant="secondary" className="min-h-11 shrink-0" onClick={() => query.refetch()}>ลองใหม่</Button>
         </div>
       ) : rounds.length === 0 ? (
-        <p className="m-0 text-sm text-text-muted" data-testid="round-files-empty">ยังไม่มีไฟล์ของรอบส่ง</p>
+        <p className="m-0 text-sm text-text-muted" data-testid="round-files-empty">ยังไม่มีไฟล์ของคำขอส่งของ</p>
       ) : rounds.map((round) => <RoundBlock key={round.id} round={round} now={now} openFile={openFile} />)}
     </div>
   );

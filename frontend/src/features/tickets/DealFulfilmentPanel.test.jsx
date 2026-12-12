@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DealFulfilmentPanel } from './DealFulfilmentPanel.jsx';
+import { MemoryRouter } from 'react-router-dom';
 import { api } from '../../api/index.js';
 
 globalThis.React = React;
@@ -15,6 +16,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
   return {
     ...actual,
     api: {
+      myIncoming: { get: vi.fn().mockResolvedValue({ rows: [] }) },
       importRequests: { brands: vi.fn().mockResolvedValue({ brands: [] }), pages: vi.fn(), download: vi.fn() },
       storedImportRequests: {
         listForTicket: vi.fn(),
@@ -201,6 +203,29 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
     });
   });
 
+  describe('IR status line', () => {
+    it('is a link to นำของเข้า for this deal only when the viewer may open it and the list holds a row of this deal', async () => {
+      api.storedImportRequests.listForTicket.mockResolvedValue({ importRequests: [issuedRow()] });
+      api.storedImportRequests.coverage.mockRejectedValue(new Error('404'));
+      const show = (user, rows) => {
+        api.myIncoming.get.mockResolvedValue({ rows });
+        return render(
+          <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+            <MemoryRouter><DealFulfilmentPanel user={user} ticketId={1} summary={summary} items={[]} availableActions={[]} showToast={vi.fn()} /></MemoryRouter>
+          </QueryClientProvider>,
+        );
+      };
+      const first = show(OWNER, [{ ticketId: 1 }]);
+      const link = await screen.findByTestId('ir-status-line-11');
+      expect(link.textContent).toContain('S13 สั่งซื้อผู้ผลิต');
+      await waitFor(() => expect(screen.getByTestId('ir-status-line-11').getAttribute('href')).toBe('/my-orders?leg=in&deal=1'));
+      first.unmount();
+      show(OWNER, [{ ticketId: 2 }]);
+      await waitFor(() => expect(api.myIncoming.get).toHaveBeenCalledTimes(2));
+      expect((await screen.findByTestId('ir-status-line-11')).getAttribute('href')).toBeNull();
+    });
+  });
+
   describe('role visibility', () => {
     it('the owning sales rep sees the create-draft button', async () => {
       renderPanel(OWNER);
@@ -223,6 +248,46 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       renderPanel(OTHER_REP);
       expect(screen.queryByTestId('deal-fulfilment-stored-ir')).toBeNull();
     });
+
+    it('the CEO gets a message control on the IR line that opens the lot sheet with the send button', async () => {
+      api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [{ importRequestId: 11, docNumber: 'IR26001', importStep: 'ORDERED', unit: 'แผ่น', ordered: 140, received: 0,
+        notDelivered: 0, lots: [{ lotId: 1, product: 'X', qty: 140, receivedQty: null, lotNo: 1, lotCount: 1, step: 'ORDERED' }], waiting: [] }], unlinked: [] });
+      renderPanel(CEO, [issuedRow()]);
+      fireEvent.click(await screen.findByTestId('ir-message-11'));
+      fireEvent.click(await screen.findByTestId('incoming-message-open'));
+      expect(await screen.findByTestId('incoming-message-send')).not.toBeNull();
+    });
+
+    it('several lots: one message button per IR, the lot is picked inside the sheet', async () => {
+      const lot = (n) => ({ lotId: n, product: 'X', qty: 70, receivedQty: null, lotNo: n, lotCount: 2, step: 'ORDERED' });
+      api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [{ importRequestId: 11, docNumber: 'IR26001', importStep: 'ORDERED', unit: 'แผ่น', ordered: 140, received: 0,
+        notDelivered: 0, lots: [lot(1), lot(2)], waiting: [] }], unlinked: [] });
+      renderPanel(CEO, [issuedRow()]);
+      fireEvent.click(await screen.findByTestId('ir-message-11'));
+      expect((await screen.findByTestId('incoming-lot-select')).querySelectorAll('option').length).toBe(2);
+    });
+
+    it('an IR with no lot yet still lets the CEO message import, headed by the IR number', async () => {
+      api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [], unlinked: [] });
+      api.tickets.comment = vi.fn().mockResolvedValue({});
+      renderPanel(CEO, [issuedRow()]);
+      fireEvent.click(await screen.findByTestId('ir-message-11'));
+      fireEvent.click(await screen.findByTestId('incoming-message-open'));
+      fireEvent.change(await screen.findByLabelText('ข้อความถึงฝ่ายนำเข้า'), { target: { value: 'ขอเร่ง' } });
+      fireEvent.click(screen.getByTestId('incoming-message-send'));
+      await waitFor(() => expect(api.tickets.comment).toHaveBeenCalledWith(1, { message: 'ถึงฝ่ายนำเข้า · IR26001: ขอเร่ง' }));
+    });
+
+    it('a reader without the stored IRs still sees one read-only status line per IR, with a short arrival, the not-received part and only the rest as shortfall', async () => {
+      api.tickets.incoming = vi.fn().mockResolvedValue({ irs: [{ importRequestId: 11, docNumber: 'IR26001', importStep: 'RECEIVED', unit: 'แผ่น', ordered: 140, received: 125,
+        notDelivered: 10, lots: [{ lotId: 1, qty: 140, receivedQty: 125 }], waiting: [] }], unlinked: [] });
+      renderPanel(OTHER_REP);
+      const box = await screen.findByTestId('deal-fulfilment-incoming-readonly');
+      expect(box.textContent).toContain('IR26001');
+      expect(box.textContent).toContain('ถึงแล้ว 125 / 140 แผ่น · ไม่ได้รับของ 10 · ขาด 5');
+      expect(screen.queryByTestId('deal-fulfilment-stored-ir')).toBeNull();
+      expect(screen.queryByTestId('ir-message-11')).toBeNull(); // not the owner, not the CEO
+    });
   });
 
   // The deal-level chain (ส่งคำขอนำเข้าแล้ว → ออกเดินทาง → รับสินค้า) is refused by the server once ANY
@@ -236,14 +301,12 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       renderPanel(CEO, [draftRow()], { summary: legacyInFlight, availableActions: shipping });
       await screen.findByTestId('ir-factory-card-10');
       expect(screen.queryByTestId('deal-fulfilment-mark-shipping')).toBeNull();
-      expect(screen.getByTestId('deal-fulfilment-ir-tracked-note')).not.toBeNull();
     });
 
     it('the deal-level step is gone once a row is ISSUED — the server would refuse it', async () => {
       renderPanel(CEO, [issuedRow()], { summary: legacyInFlight, availableActions: shipping });
       await screen.findByTestId('ir-factory-card-11');
       expect(screen.queryByTestId('deal-fulfilment-mark-shipping')).toBeNull();
-      expect(screen.getByTestId('deal-fulfilment-ir-tracked-note')).not.toBeNull();
     });
   });
 
@@ -359,7 +422,7 @@ describe('DealFulfilmentPanel — ยืนยันการออกใบข�
 
 // Task 9: recording a delivery moved to the round card (DeliveryRoundsPanel, tested there): this panel keeps the delivery
 // table and history, and no longer holds a record or complete button, whatever the server advertises.
-describe('DealFulfilmentPanel — การบันทึกส่งสินค้าย้ายไปที่รอบส่ง', () => {
+describe('DealFulfilmentPanel — การบันทึกส่งสินค้าย้ายไปที่คำขอส่งของ', () => {
   const lines = [{ id: 21, brand: 'Equipe', model: 'Raku 20x20', qty: 120, qtyDelivered: 56, qtyFromStock: 0 }];
 
   beforeEach(() => {
@@ -371,9 +434,12 @@ describe('DealFulfilmentPanel — การบันทึกส่งสิน�
       const view = renderPanel(viewer, [], {
         items: lines, availableActions: [{ action: 'RECORD_PARTIAL_DELIVERY' }, { action: 'COMPLETE_DELIVERY' }],
       });
-      expect((await screen.findByTestId('delivery-record-hint')).textContent).toContain('หมายเหตุ');
+      expect(await screen.findByTestId('delivery-total-line')).not.toBeNull();
       expect(screen.queryByTestId('deal-fulfilment-record-delivery')).toBeNull();
       expect(screen.queryByTestId('deal-fulfilment-complete')).toBeNull();
+      expect(screen.queryByRole('table', { name: 'การส่งสินค้าให้ลูกค้า' })).toBeNull(); // the table lives in the sheet
+      fireEvent.click(screen.getByTestId('delivery-items-open'));
+      expect(screen.getByTestId('delivery-record-hint').textContent).toContain('หมายเหตุ'); // the hint rides in the sheet
       expect(screen.getByRole('table', { name: 'การส่งสินค้าให้ลูกค้า' })).not.toBeNull();
       view.unmount();
     }

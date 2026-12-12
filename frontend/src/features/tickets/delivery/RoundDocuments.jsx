@@ -60,13 +60,13 @@ export function useRoundDocuments({ ticketId, quotation, approvedQuotations = []
   rows.push(quotation
     ? { key: `QUOTATION:${quotation.id}`, kind: 'QUOTATION', id: quotation.id, present: true, legacy: quotation.legacy,
       title: `ใบเสนอราคา ${quotation.number}`, sub: `อนุมัติแล้ว · ${formatMoney(quotation.total)}` }
-    : { key: 'QUOTATION', kind: 'QUOTATION', present: false, title: 'ใบเสนอราคา', sub: 'เลือกใบเสนอราคาของรอบนี้', create: null, blocked: null });
+    : { key: 'QUOTATION', kind: 'QUOTATION', present: false, title: 'ใบเสนอราคา', sub: 'เลือกใบเสนอราคาของคำขอนี้', create: null, blocked: null });
 
   // The server's rule (docBelongsToRound): a document of another quotation, or one naming none of this order's quotations
   // while the order has several, is shown but never attached to this round.
   const verdict = (ref) => {
     const { ok, named } = docBelongsToRound(ref, approvedQuotations, quotation?.id);
-    return ok ? null : named ? `ออกจากใบเสนอราคา ${named.number} · ไม่แนบในรอบนี้` : DOC_AMBIGUOUS_TEXT;
+    return ok ? null : named ? `ออกจากใบเสนอราคา ${named.number} · ไม่แนบในคำขอนี้` : DOC_AMBIGUOUS_TEXT;
   };
 
   const deposit = chain?.deposit;

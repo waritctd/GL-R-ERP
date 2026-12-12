@@ -69,7 +69,7 @@ export function RoundText({ round, extra = null, handover = false, compact = fal
           {chip}
         </span>
         <span className="col-start-1 min-w-0 text-xs text-text-muted mobile:text-sm [overflow-wrap:anywhere]">
-          {[round.invoiceNumber, `รอบที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, extra, date].filter(Boolean).join(' · ')}
+          {[round.invoiceNumber, `คำขอส่งของ ครั้งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, extra, date].filter(Boolean).join(' · ')}
         </span>
       </>
     );
@@ -80,10 +80,10 @@ export function RoundText({ round, extra = null, handover = false, compact = fal
       {second ? <span className="block text-[0.8125rem] text-text-secondary [overflow-wrap:anywhere]">{second}</span> : null}
       {!second && !round.customerName && !round.projectName ? <span className="block text-[0.8125rem] text-text-secondary">ไม่มีชื่อโครงการ</span> : null}
       <small className="block text-sm text-text-muted">
-        {[round.invoiceNumber, round.displayCode, `รอบส่งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, handover && !round.customerPickup ? 'ส่งให้ลูกค้า' : null].filter(Boolean).join(' · ')}
+        {[round.invoiceNumber, round.displayCode, `คำขอส่งของ ครั้งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, handover && !round.customerPickup ? 'ส่งให้ลูกค้า' : null].filter(Boolean).join(' · ')}
       </small>
       <WhereLine round={round} />
-      {Number(round.laterQty) > 0 ? <small className="block text-sm font-bold text-warning">ส่งบางส่วน · เหลือรอบหลัง {num(round.laterQty)}</small> : null}
+      {Number(round.laterQty) > 0 ? <small className="block text-sm font-bold text-warning">ส่งบางส่วน · เหลือคำขอถัดไป{num(round.laterQty)}</small> : null}
       {round.requestedDate ? <b className="block text-sm">{round.customerPickup ? 'ลูกค้าจะมารับ' : 'ต้องการให้ส่ง'} {formatThaiDate(round.requestedDate)}</b> : null}
       {round.note || extra ? <small className="block text-sm text-text-muted">{[extra, round.note].filter(Boolean).join(' · ')}</small> : null}
     </span>
@@ -101,7 +101,7 @@ export const telHref = (phone) => `tel:${String(phone).split(/ต่อ|ext|#/i)
 const contactLine = (c) => [c.name, c.role ? `(${c.role})` : null, c.phone].filter(Boolean).join(' ');
 /** คัดลอกทุกจุดส่งไปส่ง LINE คนขับ: every stop as plain text, name, address, contact and phone, then the note. */
 export function stopsText(trip) {
-  const head = [`รอบส่ง ${formatThaiDate(trip.deliveryDate)}`, trip.route, trip.timeSlot].filter(Boolean).join(' · ');
+  const head = [`รอบรถ ${formatThaiDate(trip.deliveryDate)}`, trip.route, trip.timeSlot].filter(Boolean).join(' · ');
   const stops = trip.rounds.map((r, i) => [
     `${i + 1}. ${r.customerName || r.projectName || r.displayCode}`,
     r.customerPickup ? 'ลูกค้ามารับเอง' : `ที่อยู่: ${r.deliveryAddress || 'ยังไม่ระบุ ดูหมายเหตุ'}`,

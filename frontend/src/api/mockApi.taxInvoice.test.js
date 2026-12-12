@@ -136,7 +136,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
     const round = (await api.deliveryRequests.list(18)).rounds.find((r) => r.status === 'INVOICED');
     const line = round.lines[0];
     await expect(api.tickets.recordDelivery(18, { source: 'WAREHOUSE', deliveryRequestId: round.id, lines: [{ itemId: line.itemId, qty: Number(line.coveredQty) + 1 }] }))
-      .rejects.toThrow('จำนวนเกินที่รอบนี้ครอบคลุม');
+      .rejects.toThrow('จำนวนเกินที่คำขอนี้ครอบคลุม');
   });
 
   it('lets the LATEST invoiced round be voided beside another forwarded round (no jam), and import can never issue', async () => {
@@ -177,7 +177,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
     expect((await api.deliveryRequests.confirmInvoice(r2.id, second)).round.status).toBe('INVOICED');
     // Now r1 is not the latest any more: the reason is shown and the void refused.
     const shown = (await api.deliveryRequests.list(18)).rounds;
-    expect(shown.find((r) => r.id === r1.id).viewer).toMatchObject({ canVoid: false, voidBlockedReason: expect.stringContaining(`รอบส่งที่ ${r2.roundNo}`) });
+    expect(shown.find((r) => r.id === r1.id).viewer).toMatchObject({ canVoid: false, voidBlockedReason: expect.stringContaining(`คำขอส่งของ ครั้งที่ ${r2.roundNo}`) });
     await expect(api.deliveryRequests.voidInvoice(r1.id, { reason: 'ยอดผิด' })).rejects.toThrow('เฉพาะใบกำกับที่ยืนยันล่าสุด');
     // The latest invoice cannot be voided once money was recorded after it, nor once the deal is confirmed paid in full.
     await login('account@glr.co.th');

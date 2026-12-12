@@ -110,7 +110,7 @@ export function PickupSheet({ round, onClose, onDone }) {
           <input ref={pickerRef} type="file" accept="image/*,.pdf" className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="pickup-photo-input"
             onChange={(e) => { setPhoto(e.target.files?.[0] ?? null); e.target.value = ''; }} />
         </div>
-        <p className="m-0 text-sm text-text-muted">ระบบบันทึกว่าส่งครบทุกรายการของรอบนี้ และแจ้งฝ่ายขายเจ้าของงานทางแจ้งเตือนและอีเมล</p>
+        <p className="m-0 text-sm text-text-muted">ระบบบันทึกว่าส่งครบทุกรายการของคำขอนี้ และแจ้งฝ่ายขายเจ้าของงานทางแจ้งเตือนและอีเมล</p>
       </div>
     </Modal>
   );

@@ -359,7 +359,7 @@ export function DealPaymentSection({
         return (
           <MoneyRow
             key={`round-${r.id}`} testId="round-invoiced-no-receipt"
-            title={`รอบส่งที่ ${r.roundNo} · ${formatMoney(r.invoice.total)}`}
+            title={`คำขอส่งของ ครั้งที่ ${r.roundNo} · ${formatMoney(r.invoice.total)}`}
             badge={ROW_BADGE[state]}
             lines={[
               [r.invoice.number, state === 'NONE' ? (r.invoice.slipSent ? 'ส่งสลิปให้ฝ่ายบัญชีแล้ว' : 'ยังไม่มีสลิป') : slipLine(slip, receipt)].filter(Boolean).join(' · '),
@@ -374,7 +374,7 @@ export function DealPaymentSection({
       })}
 
       {waitingRounds.map((r) => (
-        <MoneyRow key={`wait-${r.id}`} testId="round-waiting-invoice" title={`รอบส่งที่ ${r.roundNo}`}
+        <MoneyRow key={`wait-${r.id}`} testId="round-waiting-invoice" title={`คำขอส่งของ ครั้งที่ ${r.roundNo}`}
           badge={{ label: 'รอใบกำกับ', tone: 'warning' }} lines={['รอผู้ออกใบกำกับภาษี']} />
       ))}
 

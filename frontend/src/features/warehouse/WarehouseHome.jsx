@@ -54,10 +54,10 @@ function WeekTrips({ trips, week, onOpen }) {
               <b className="text-md font-semibold [overflow-wrap:anywhere]">{dowShort(t.deliveryDate)} {shortDate(t.deliveryDate)} · {t.route}</b>
               <small className="text-xs text-text-muted">{sub.filter(Boolean).join(' · ')}</small>
             </span>
-            <Button type="button" variant="secondary" className={`${BTN} shrink-0 whitespace-nowrap`} onClick={() => onOpen(t.id)}>{t.status === 'DONE' ? 'ดูรอบ' : 'เปิดรอบ'}</Button>
+            <Button type="button" variant="secondary" className={`${BTN} shrink-0 whitespace-nowrap`} onClick={() => onOpen(t.id)}>{t.status === 'DONE' ? 'ดูรอบรถ' : 'เปิดรอบรถ'}</Button>
           </li>
         );
-      }) : <li className={EMPTY}>ยังไม่มีรอบส่งสัปดาห์นี้</li>}
+      }) : <li className={EMPTY}>ยังไม่มีรอบรถสัปดาห์นี้</li>}
     </ul>
   );
 }
@@ -116,7 +116,7 @@ export function WarehouseHome({ readOnly = false, userId = null, registerNewTrip
     const extra = kind === 'check' && readOnly ? 'รอคลังตรวจ' : kind === 'check' && round.sentAt ? `ส่งเรื่อง ${shortDate(round.sentAt)}` : null;
     const primary = readOnly ? null
       : kind === 'check' ? <Button type="button" variant="primary" className={BTN} data-testid={`check-${round.roundId}`} onClick={() => openOrder(round)}>ตรวจเอกสาร</Button>
-        : kind === 'plan' ? <Button type="button" variant="primary" className={BTN} data-testid={`plan-${round.roundId}`} onClick={() => openForm(null, [round.roundId])}>จัดรอบส่ง</Button>
+        : kind === 'plan' ? <Button type="button" variant="primary" className={BTN} data-testid={`plan-${round.roundId}`} onClick={() => openForm(null, [round.roundId])}>จัดรอบรถ</Button>
           : <Button type="button" variant="secondary" className={BTN} data-testid={`pickup-done-${round.roundId}`} onClick={() => setPickupRound(round)}>ลูกค้ารับของแล้ว</Button>;
     // Switching between delivery and customer pickup is rare: it sits in the row's ⋯ menu, not beside the main button.
     const more = readOnly || kind === 'check' ? null : (
@@ -164,7 +164,7 @@ export function WarehouseHome({ readOnly = false, userId = null, registerNewTrip
         {switchPickup.error ? <p role="alert" className="m-0 px-4 py-2 text-sm text-danger">{switchPickup.error.message}</p> : null}
       </Card>
       <div className="grid min-w-0 content-start gap-3">
-        <Card title="รอบส่งสัปดาห์นี้" hint={weekRangeText(week)} testId="trips">
+        <Card title="รอบรถสัปดาห์นี้" hint={weekRangeText(week)} testId="trips">
           <WeekTrips trips={trips} week={week} onOpen={setOpenId} />
         </Card>
         {!phone && pickups.length ? (

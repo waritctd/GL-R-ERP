@@ -20,10 +20,10 @@ const etaText = (round) => {
   return f.etaOn ? `คาดว่าถึง ${formatThaiDate(f.etaOn)}` : '';
 };
 
-/** "รอจัดรอบขนส่ง": every ISSUED IR with quantity on no round, and the button that plans one. */
+/** "รอจัดรอบนำเข้า":every ISSUED IR with quantity on no round, and the button that plans one. */
 export function WaitingPhone({ waiting, canOpenDeal, canDownloadIr, showToast, onPlan }) {
   return (
-    <PhoneSection title="รอจัดรอบขนส่ง" meta={`${waiting.length} ใบขอซื้อ · ${new Set(waiting.map((w) => w.factoryName)).size} โรงงาน`}>
+    <PhoneSection title="รอจัดรอบนำเข้า" meta={`${waiting.length} ใบขอซื้อ · ${new Set(waiting.map((w) => w.factoryName)).size} โรงงาน`}>
       <PhoneCard data-testid="waiting-section">
         {waiting.map((w) => (
           <div key={w.importRequestId} className={cn(ROW, 'items-start justify-between')} data-testid="waiting-card">
@@ -35,12 +35,12 @@ export function WaitingPhone({ waiting, canOpenDeal, canDownloadIr, showToast, o
               </small>
               {w.ticketId == null ? <DownloadIrButton hidden={!canDownloadIr} importRequestId={w.importRequestId} docNumber={w.docNumber} factoryName={w.factoryName} showToast={showToast} /> : null}
             </span>
-            <PhonePill tone="warn">รอจัดรอบ</PhonePill>
+            <PhonePill tone="warn">รอจัดรอบนำเข้า</PhonePill>
           </div>
         ))}
         {onPlan ? (
           <div className="border-0 border-t border-solid border-border-subtle p-3">
-            <Button type="button" variant="primary" className={PHONE_BTN} onClick={onPlan} data-testid="plan-round"><Icon name="plus" size={18} />จัดรอบขนส่ง</Button>
+            <Button type="button" variant="primary" className={PHONE_BTN} onClick={onPlan} data-testid="plan-round"><Icon name="plus" size={18} />จัดรอบนำเข้า</Button>
           </div>
         ) : null}
       </PhoneCard>
@@ -82,7 +82,7 @@ export function RoundQueuePhone({ rounds, canOpenDeal, advanceButton }) {
               : <div key={row.key} className={cn(ROW, 'items-center')}>{body}</div>;
           })}
           <div className={cn(ROW, 'items-center justify-between')}>
-            <Link to={`/fulfilment/rounds/${r.id}`} className={LINK}>รายละเอียดรอบ</Link>
+            <Link to={`/fulfilment/rounds/${r.id}`} className={LINK}>รายละเอียดรอบนำเข้า</Link>
             {advanceButton(r, 'min-h-11 px-3.5')}
           </div>
         </PhoneCard>

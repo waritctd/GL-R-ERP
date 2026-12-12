@@ -133,14 +133,14 @@ export function docBelongsToRound(refNumber, approvedQuotations, chosenQuotation
   return { ok, named };
 }
 
-export const DOC_AMBIGUOUS_TEXT = 'ไม่ระบุใบเสนอราคา ออเดอร์นี้มีหลายใบ จึงไม่แนบในรอบนี้';
+export const DOC_AMBIGUOUS_TEXT = 'ไม่ระบุใบเสนอราคา ออเดอร์นี้มีหลายใบ จึงไม่แนบในคำขอนี้';
 
 /** Where a round's tax invoice customer was picked from (DeliveryRequestDtos.PICK_SOURCES). */
 export const PICK_SOURCE_LABELS = {
   DEAL: 'ลูกค้าของงาน',
   QUOTATION: 'ใบเสนอราคา',
   DEPOSIT_NOTICE: 'เรียน ในใบแจ้งยอดมัดจำ',
-  PREVIOUS_ROUND: 'รอบส่งก่อนหน้า',
+  PREVIOUS_ROUND: 'คำขอส่งของก่อนหน้า',
   LIST: 'เลือกจากรายชื่อลูกค้า',
 };
 

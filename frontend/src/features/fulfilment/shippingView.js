@@ -1,0 +1,29 @@
+import { canAccessPath } from '../../app/permissions.js';
+import { holdsAllSalesDocumentsGrant } from '../tickets/dealOwnership.js';
+
+// การขนส่ง remembers which of its two addresses a person used last: 'rounds' (/fulfilment) or 'sales' (/my-orders).
+// Per person, per browser, like the warehouse name mode.
+const KEY = 'glr.shipping.view.v1';
+const PATHS = { rounds: '/fulfilment', sales: '/my-orders' };
+
+export function writeShippingView(userId, view) {
+  try {
+    globalThis.localStorage?.setItem(`${KEY}:${userId ?? 'anon'}`, view);
+  } catch {
+    // not saved: the page still works for this visit
+  }
+}
+
+/** Where the การขนส่ง menu entry and phone tab open: the last view used, else ตามงานขาย for Sales Support, else ตามรอบนำเข้า. */
+export function shippingHomePath(user) {
+  const allowed = Object.keys(PATHS).filter((v) => canAccessPath(PATHS[v], user));
+  if (allowed.length === 1) return PATHS[allowed[0]];
+  let stored = null;
+  try {
+    stored = globalThis.localStorage?.getItem(`${KEY}:${user?.id ?? 'anon'}`);
+  } catch {
+    // blocked storage: the default
+  }
+  const fallback = holdsAllSalesDocumentsGrant(user) ? 'sales' : 'rounds';
+  return PATHS[allowed.includes(stored) ? stored : fallback] ?? PATHS.rounds;
+}

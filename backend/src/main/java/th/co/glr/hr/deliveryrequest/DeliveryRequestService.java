@@ -251,7 +251,7 @@ public class DeliveryRequestService {
      */
     @Transactional
     public RoundDto recordDelivery(long rid, RoundDeliveryRequest request, UserPrincipal actor) {
-        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         // The warehouse acts only on a round it can read: never a draft, never a deal that was not sent to it. Checked
         // before anything is written; the whole call is one transaction, so a refused answer leaves no delivery behind.
         if (WarehouseStaff.is(actor)) {
@@ -275,17 +275,17 @@ public class DeliveryRequestService {
         if (!WarehouseStaff.is(actor) || !WarehouseStaff.managerRecipientIds(employees).contains(actor.id())) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
-        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         TicketSummaryDto s = summary(round.ticketId());
         tickets.lockTicketForUpdate(round.ticketId());
         round = rounds.findById(rid).orElseThrow();
         if (round.customerPickup() != pickup) {
             boolean goodsLeft = rounds.lines(rid).stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
             if (!DeliveryRequestDtos.INVOICED.equals(round.status()) || !DealLifecycle.ACTIVE.equals(s.lifecycle()) || !goodsLeft) {
-                throw new ApiException(HttpStatus.CONFLICT, "เปลี่ยนวิธีรับของได้เฉพาะรอบที่ออกใบกำกับแล้วและยังมีของเหลือ");
+                throw new ApiException(HttpStatus.CONFLICT, "เปลี่ยนวิธีรับของได้เฉพาะคำขอที่ออกใบกำกับแล้วและยังมีของเหลือ");
             }
             if (pickup && rounds.onOpenTrip(rid)) {
-                throw new ApiException(HttpStatus.CONFLICT, "ออเดอร์นี้อยู่ในรอบส่ง กรุณานำออกจากรอบส่งก่อน");
+                throw new ApiException(HttpStatus.CONFLICT, "ออเดอร์นี้อยู่ในรอบรถ กรุณานำออกจากรอบรถก่อน");
             }
             rounds.setCustomerPickup(rid, pickup);
         }
@@ -293,7 +293,7 @@ public class DeliveryRequestService {
         return toDto(rounds.findById(rid).orElseThrow(), s, false, true, grant, voidCtx(round.ticketId(), grant), plannerMemo());
     }
 
-    private static final Map<String, String> SHIP_LABEL = Map.of("BY_ROUND", "ตามรอบส่ง", "PICKUP_WAREHOUSE", "รับเองที่โกดัง",
+    private static final Map<String, String> SHIP_LABEL = Map.of("BY_ROUND", "ตามรอบรถ", "PICKUP_WAREHOUSE", "รับเองที่โกดัง",
         "PICKUP_SHOWROOM", "รับเองที่โชว์รูม", "DELIVERED", "ส่งมอบสินค้าเรียบร้อย", "DAMAGED", "สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)",
         "DOC_CORRECTED", "แก้ไขเอกสาร", "CANCELLED", "ยกเลิก", "OTHER", "อื่น ๆ");
 
@@ -314,7 +314,7 @@ public class DeliveryRequestService {
      */
     @Transactional
     public RoundDto setShipStatus(long rid, DeliveryRequestDtos.ShipStatusRequest request, UserPrincipal actor) {
-        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         TicketSummaryDto s = summary(peek.ticketId());
         boolean planner = WarehouseStaff.isPlanner(actor, employees);
         if (!planner && !ticketService.canWriteDeliveryRounds(s, actor)) {
@@ -325,7 +325,7 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "เลือกสถานะการส่งของ");
         }
         if ("CANCELLED".equals(status) && !planner) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "เฉพาะผู้จัดรอบส่งของคลังที่ยกเลิกรอบส่งได้");
+            throw new ApiException(HttpStatus.FORBIDDEN, "เฉพาะผู้จัดรอบรถของคลังที่ยกเลิกคำขอส่งของได้");
         }
         boolean needsReason = "CANCELLED".equals(status) || "DOC_CORRECTED".equals(status);
         String reason = needsReason ? requiredReason(request.reason(), "ระบุเหตุผล") : null;
@@ -337,14 +337,14 @@ public class DeliveryRequestService {
         var round = rounds.findById(rid).orElseThrow();
         if (DeliveryRequestDtos.DRAFT.equals(round.status())) {
             // A draft is sales' private work: the warehouse cannot see it, and it has nothing to ship yet.
-            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ยังไม่ได้ส่งขอออกใบกำกับ");
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ยังไม่ได้ส่งขอออกใบกำกับ");
         }
         if ("CANCELLED".equals(round.shipStatus()) && !planner) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "รอบที่ยกเลิกแล้ว เฉพาะผู้จัดรอบส่งของคลังที่เปลี่ยนสถานะได้");
+            throw new ApiException(HttpStatus.FORBIDDEN, "คำขอที่ยกเลิกแล้ว เฉพาะผู้จัดรอบรถของคลังที่เปลี่ยนสถานะได้");
         }
         boolean goodsLeft = rounds.lines(rid).stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
         if ("CANCELLED".equals(status) && !goodsLeft) {
-            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ส่งของครบแล้ว ยกเลิกไม่ได้");
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ส่งของครบแล้ว ยกเลิกไม่ได้");
         }
         // The pickup flag follows the status only where setPickup would allow it: an INVOICED round with goods left on a live deal.
         boolean pickupAllowed = planner && DeliveryRequestDtos.INVOICED.equals(round.status())
@@ -369,7 +369,7 @@ public class DeliveryRequestService {
         rounds.addEvent(rid, kind, status, reason, actor.id(), actor.name());
         String eventKind = "CANCEL".equals(kind) ? TicketEventKind.DELIVERY_CANCELLED
             : "DOC_CORRECTION".equals(kind) ? TicketEventKind.DELIVERY_DOC_CORRECTED : TicketEventKind.DELIVERY_STATUS_CHANGED;
-        String text = "รอบส่งที่ " + round.roundNo() + " · สถานะการส่งของ: " + SHIP_LABEL.get(status)
+        String text = "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · สถานะการส่งของ: " + SHIP_LABEL.get(status)
             + (reason == null ? "" : " · เหตุผล: " + reason)
             // What is damaged is typed in the remark; the history keeps it after the remark is replaced.
             + ("DAMAGED".equals(status) && remark != null ? " · หมายเหตุ: " + remark : "");
@@ -435,7 +435,7 @@ public class DeliveryRequestService {
 
     @Transactional
     public RoundDto update(long rid, UpdateRequest request, UserPrincipal actor) {
-        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         TicketSummaryDto s = summary(round.ticketId());
         requireWrite(s, actor);
         tickets.lockTicketForUpdate(round.ticketId());
@@ -754,7 +754,7 @@ public class DeliveryRequestService {
      * may add proof of delivery (kind DELIVERY_PROOF); the delete rule keeps it (a past-SENT round's files are frozen). */
     @Transactional
     public RoundDto addFile(long rid, MultipartFile file, UserPrincipal actor) {
-        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         TicketSummaryDto s = summary(round.ticketId());
         boolean warehouse = WarehouseStaff.is(actor);
         if (warehouse) {
@@ -770,11 +770,11 @@ public class DeliveryRequestService {
             ? Set.of(DeliveryRequestDtos.SENT, DeliveryRequestDtos.FORWARDED).contains(round.status())
             : OPEN.contains(round.status()));
         if (!attachable) {
-            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ปิดแล้ว แนบไฟล์เพิ่มไม่ได้");
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ปิดแล้ว แนบไฟล์เพิ่มไม่ได้");
         }
         String mime = allowedMime(file);
         if (rounds.files(rid).stream().filter(f -> !AttachType.SYSTEM_DOC.equals(f.kind())).count() >= MAX_FILES_PER_ROUND) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "แนบไฟล์ได้ไม่เกิน " + MAX_FILES_PER_ROUND + " ไฟล์ต่อรอบ");
+            throw new ApiException(HttpStatus.BAD_REQUEST, "แนบไฟล์ได้ไม่เกิน " + MAX_FILES_PER_ROUND + " ไฟล์ต่อคำขอ");
         }
         FileStorageService.StoredFile stored = fileStorage.store("tickets", round.ticketId(), file, Set.of());
         fileStorage.deleteOnRollback(stored);
@@ -807,9 +807,9 @@ public class DeliveryRequestService {
         List<Long> issuers = holders.stream().filter(id -> id != actor.id()).toList();
         rounds.markForwarded(rid, actor.id(), plannedShipDate);
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_REQUEST_FORWARDED, null, null,
-            "ส่งต่อให้ออกใบกำกับ รอบส่งที่ " + round.roundNo());
+            "ส่งต่อให้ออกใบกำกับ คำขอส่งของ ครั้งที่ " + round.roundNo());
         notifications.notifyTaxInvoiceIssuers(issuers, TicketEventKind.DELIVERY_REQUEST_FORWARDED,
-            displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · " + buyerName(round, s)
+            displayCode(s) + " คำขอส่งของ ครั้งที่ " + round.roundNo() + " · " + buyerName(round, s)
                 + " · คลังตรวจเอกสารแล้ว รอออกใบกำกับภาษี",
             "/tickets/" + s.id() + "?view=issue");
         return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE, memoFor(actor));
@@ -821,11 +821,11 @@ public class DeliveryRequestService {
         if (!WarehouseStaff.is(actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
-        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         tickets.lockTicketForUpdate(round.ticketId());
         round = rounds.findById(rid).orElseThrow();
         if (!DeliveryRequestDtos.FORWARDED.equals(round.status())) {
-            throw new ApiException(HttpStatus.CONFLICT, "แก้วันที่จะส่งได้เฉพาะรอบที่รอออกใบกำกับ");
+            throw new ApiException(HttpStatus.CONFLICT, "แก้วันที่จะส่งได้เฉพาะคำขอที่รอออกใบกำกับ");
         }
         if (plannedShipDate != null && plannedShipDate.isBefore(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่จะส่งต้องไม่เป็นวันย้อนหลัง");
@@ -855,14 +855,14 @@ public class DeliveryRequestService {
         TicketSummaryDto s = summary(round.ticketId());
         // returning it would let the rep pick below what already left
         if (rounds.lines(rid).stream().anyMatch(l -> l.deliveredQty().signum() > 0)) {
-            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้มีการบันทึกส่งของแล้ว ส่งกลับไม่ได้");
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้มีการบันทึกส่งของแล้ว ส่งกลับไม่ได้");
         }
         rounds.markReturned(rid, actor.id(), codes, detail);
         String reason = String.join(", ", java.util.stream.Stream.concat(
             codes.stream().map(RETURN_REASONS::get), java.util.stream.Stream.ofNullable(detail)).toList());
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_REQUEST_RETURNED, null, null,
-            "ส่งกลับฝ่ายขาย รอบส่งที่ " + round.roundNo() + " · " + reason);
-        String message = displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · คลังส่งกลับ: " + reason;
+            "ส่งกลับฝ่ายขาย คำขอส่งของ ครั้งที่ " + round.roundNo() + " · " + reason);
+        String message = displayCode(s) + " คำขอส่งของ ครั้งที่ " + round.roundNo() + " · คลังส่งกลับ: " + reason;
         java.util.Set<Long> told = new java.util.LinkedHashSet<>();
         told.add(s.createdById());
         if (s.keyedById() != null) {
@@ -889,7 +889,7 @@ public class DeliveryRequestService {
         requireForwarded(round);
         // As the warehouse's send back: goods recorded on the round must not become editable by sales.
         if (rounds.lines(rid).stream().anyMatch(l -> l.deliveredQty().signum() > 0)) {
-            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้มีการบันทึกส่งของแล้ว ส่งกลับไม่ได้");
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้มีการบันทึกส่งของแล้ว ส่งกลับไม่ได้");
         }
         String reason = request == null || request.reason() == null ? "" : request.reason().trim();
         if (reason.isEmpty() || reason.length() > 300) {
@@ -900,11 +900,11 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.CONFLICT, "เรื่องนี้ถูกดำเนินการแล้ว");
         }
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_REQUEST_RETURNED, null, null,
-            "ฝ่ายบัญชีส่งกลับฝ่ายขาย รอบส่งที่ " + round.roundNo() + " · " + reason);
+            "ฝ่ายบัญชีส่งกลับฝ่ายขาย คำขอส่งของ ครั้งที่ " + round.roundNo() + " · " + reason);
         Long requester = round.requestedById() != null ? round.requestedById() : Long.valueOf(s.createdById());
         if (requester != actor.id()) {
             notifications.notifyEmployeeAtLink(requester, ISSUER_RETURNED_NOTICE,
-                displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · ฝ่ายบัญชีส่งกลับ: " + reason,
+                displayCode(s) + " คำขอส่งของ ครั้งที่ " + round.roundNo() + " · ฝ่ายบัญชีส่งกลับ: " + reason,
                 "/tickets/" + s.id() + "?tab=ship");
         }
         return toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, VoidCtx.NONE);
@@ -975,7 +975,7 @@ public class DeliveryRequestService {
             Number by = (Number) old.get("uploaded_by");
             if (by != null && by.longValue() != actor.id()) {
                 tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_FILE_REPLACED, null, null,
-                    "รอบส่งที่ " + round.roundNo() + " · เปลี่ยนไฟล์ใบกำกับ " + old.get("file_name") + " ที่ "
+                    "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · เปลี่ยนไฟล์ใบกำกับ " + old.get("file_name") + " ที่ "
                     + (old.get("uploader_name") == null ? "ผู้อื่น" : old.get("uploader_name")) + " แนบไว้");
             }
         }
@@ -1006,7 +1006,7 @@ public class DeliveryRequestService {
         String reason = requiredReason(reasonText, "ระบุเหตุผลที่เปลี่ยนไฟล์ใบกำกับ");
         var round = lockedRound(rid);
         if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
-            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
         }
         if (!rounds.invoiceFileId(rid).equals(java.util.Optional.of(replaces))) {
             throw new ApiException(HttpStatus.CONFLICT, "ไฟล์ใบกำกับถูกเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่แล้วตรวจอีกครั้ง");
@@ -1020,11 +1020,11 @@ public class DeliveryRequestService {
         // ponytail: the old bytes stay on disk (only the row goes), so a wrong swap can still be recovered by hand.
         rounds.useInvoiceFile(rid, saved.id());
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_FILE_REPLACED, null, null,
-            "รอบส่งที่ " + round.roundNo() + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " หลังยืนยันแล้ว จาก "
+            "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " หลังยืนยันแล้ว จาก "
             + oldName + " เป็น " + stored.fileName() + " · เลขที่และยอดคงเดิม");
         recordDocCorrection(s, round, reason, "เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber(), actor);
         // The confirm's notice type again (a new type needs a migration): someone may be holding the wrong file.
-        notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED, displayCode(s) + " รอบส่งที่ " + round.roundNo()
+        notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED, displayCode(s) + " คำขอส่งของ ครั้งที่ " + round.roundNo()
             + " · เปลี่ยนไฟล์ใบกำกับ " + round.invoiceNumber() + " แล้ว กรุณาเปิดไฟล์ใหม่", actor);
         return new DeliveryRequestDtos.ReplacedInvoiceFile(
             toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true)),
@@ -1034,7 +1034,7 @@ public class DeliveryRequestService {
     /** Who may correct a confirmed invoice: an issuer-grant holder, or account inside its scope. Returns "is a holder". */
     private boolean requireInvoiceCorrector(long rid, UserPrincipal actor) {
         requireNotImport(actor);
-        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         boolean holder = holdsGrant(actor);
         boolean account = "account".equals(actor.role()) && tickets.isInAccountScope(peek.ticketId());
         if (!holder && !account) {
@@ -1077,7 +1077,7 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้เปิดอยู่ จึงยืนยันใบกำกับไม่ได้");
         }
         if (rounds.invoiceNumberUsed(number)) {
-            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในรอบอื่นแล้ว");
+            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในคำขออื่นแล้ว");
         }
         String paymentState = request.paymentState() == null || request.paymentState().isBlank() ? null : request.paymentState().trim();
         if (paymentState != null && !DeliveryRequestDtos.PAYMENT_STATES.contains(paymentState)) {
@@ -1094,7 +1094,7 @@ public class DeliveryRequestService {
         try {
             marked = rounds.markInvoiced(rid, actor.id(), number, request.invoiceDate(), total, BigDecimal.ZERO, null, fileId, null, paymentState);
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
-            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในรอบอื่นแล้ว");
+            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในคำขออื่นแล้ว");
         }
         if (!marked) {
             throw new ApiException(HttpStatus.CONFLICT, "เรื่องนี้ถูกดำเนินการแล้ว");
@@ -1163,7 +1163,7 @@ public class DeliveryRequestService {
         boolean holder = requireInvoiceCorrector(rid, actor);
         var round = lockedRound(rid);
         if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
-            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
         }
         String reason = requiredReason(request == null ? null : request.reason(), "ระบุเหตุผลที่ยกเลิกใบกำกับ");
         TicketSummaryDto s = summary(round.ticketId());
@@ -1185,11 +1185,11 @@ public class DeliveryRequestService {
         String what = "ใบกำกับ " + round.invoiceNumber() + " ฿" + baht(round.invoiceTotal())
             + " · ลบรายการรับเงิน ฿" + baht(round.recordedAmount() == null ? BigDecimal.ZERO : round.recordedAmount());
         tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_VOIDED, null, null,
-            "รอบส่งที่ " + round.roundNo() + " · ยกเลิก" + what + " · เหตุผล: " + reason
+            "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · ยกเลิก" + what + " · เหตุผล: " + reason
             + (steppedBack == null ? "" : " · สถานะการชำระเงินย้อนกลับเป็น " + PAYMENT_LABEL.getOrDefault(steppedBack, steppedBack))
             + " · ขั้นของงานคงไว้ตามเดิม ไม่ย้อนกลับ");
         recordDocCorrection(s, round, reason, "ยกเลิกใบกำกับ " + round.invoiceNumber(), actor);
-        notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_VOIDED, displayCode(s) + " รอบส่งที่ " + round.roundNo()
+        notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_VOIDED, displayCode(s) + " คำขอส่งของ ครั้งที่ " + round.roundNo()
             + " · ยกเลิกใบกำกับ " + round.invoiceNumber() + " แล้ว รอออกใบกำกับใหม่ · " + reason, actor);
         return toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true));
     }
@@ -1211,8 +1211,8 @@ public class DeliveryRequestService {
             text.append("\nโครงการ: ").append(s.projectName());
         }
         text.append("\nฝ่ายขาย: คุณ").append(s.createdByName())
-            .append("\nงาน: ").append(displayCode(s)).append(" รอบส่งที่ ").append(round.roundNo())
-            .append("\n\nรายการสินค้าในรอบนี้:");
+            .append("\nงาน: ").append(displayCode(s)).append(" คำขอส่งของ ครั้งที่ ").append(round.roundNo())
+            .append("\n\nรายการสินค้าในคำขอนี้:");
         List<LineDto> lines = rounds.lines(round.id());
         for (int i = 0; i < Math.min(lines.size(), NOTICE_ITEMS); i++) {
             LineDto l = lines.get(i);
@@ -1306,9 +1306,9 @@ public class DeliveryRequestService {
      */
     public DeliveryRequestDtos.DetailResponse detail(long rid, UserPrincipal actor) {
         boolean wide = reportReaderIsWide(actor);
-        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         if (DeliveryRequestDtos.DRAFT.equals(round.status())) {
-            throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ");
+            throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ");
         }
         TicketSummaryDto s = summary(round.ticketId());
         if (!wide && s.createdById() != actor.id() && !java.util.Objects.equals(s.keyedById(), actor.id())) {
@@ -1354,7 +1354,7 @@ public class DeliveryRequestService {
         requireIssuer(actor);
         var round = lockedRound(rid);
         if (!Set.of(DeliveryRequestDtos.FORWARDED, DeliveryRequestDtos.INVOICED).contains(round.status())) {
-            throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ไม่ได้รอออกใบกำกับหรือออกใบกำกับแล้ว");
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ไม่ได้รอออกใบกำกับหรือออกใบกำกับแล้ว");
         }
         // A delayed or retried upload must not land on the invoice that replaces a voided one.
         if (invoiceIssuance != rounds.invoiceVoids(round.ticketId())) {
@@ -1390,7 +1390,7 @@ public class DeliveryRequestService {
     }
 
     private DeliveryRequestRepository.Row lockedRound(long rid) {
-        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         tickets.lockTicketForUpdate(round.ticketId());
         return rounds.findById(rid).orElseThrow();
     }
@@ -1406,7 +1406,7 @@ public class DeliveryRequestService {
         if (!WarehouseStaff.is(actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
-        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         tickets.lockTicketForUpdate(round.ticketId());
         round = rounds.findById(rid).orElseThrow();
         if (!DeliveryRequestDtos.SENT.equals(round.status())) {
@@ -1430,7 +1430,7 @@ public class DeliveryRequestService {
     @Transactional
     public RoundDto send(long rid, List<SystemDocRef> systemDocs, BigDecimal preDeposit, java.time.LocalDate preDepositDate,
                          UserPrincipal actor) {
-        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         long ticketId = round.ticketId();
         TicketSummaryDto s = summary(ticketId);
         requireWrite(s, actor);
@@ -1444,7 +1444,7 @@ public class DeliveryRequestService {
             : resolveQuotation(ticketId, null);
         if (notConfirmed && DealLifecycle.ACTIVE.equals(s.lifecycle())) {
             if (chosen == null) {
-                throw new ApiException(HttpStatus.CONFLICT, "เลือกใบเสนอราคาของรอบนี้ก่อนส่ง");
+                throw new ApiException(HttpStatus.CONFLICT, "เลือกใบเสนอราคาของคำขอนี้ก่อนส่ง");
             }
             if (asksPreDeposit(s)) {
                 prePortal.confirmAndMark(ticketId, chosen, preDeposit, preDepositDate, actor);
@@ -1476,7 +1476,7 @@ public class DeliveryRequestService {
         Long quotationId = round.quotationId() != null ? validQuotation(ticketId, round.quotationId())
             : resolveQuotation(ticketId, null);
         if (quotationId == null) {
-            throw new ApiException(HttpStatus.CONFLICT, "เลือกใบเสนอราคาของรอบนี้ก่อนส่ง");
+            throw new ApiException(HttpStatus.CONFLICT, "เลือกใบเสนอราคาของคำขอนี้ก่อนส่ง");
         }
         // An old deal's picks are keyed by quotation line: map them onto the order lines the confirm just made.
         // Read under the ticket lock, so a pick saved while the PDFs rendered is the one sent.
@@ -1495,13 +1495,13 @@ public class DeliveryRequestService {
         }
         List<DeliveryRequestRepository.Coverage> lines = picked(ticketId, rid, picks);
         if (lines.isEmpty()) {
-            throw new ApiException(HttpStatus.CONFLICT, "ทุกรายการมีรอบส่งครอบคลุมแล้ว");
+            throw new ApiException(HttpStatus.CONFLICT, "ทุกรายการมีคำขอส่งของครอบคลุมแล้ว");
         }
         Map<SystemDocRef, String> docNumbers = validDocs(ticketId, rid, systemDocs, quotationId);
         boolean same = docNumbers.size() == rendered.size() && docNumbers.entrySet().stream()
             .allMatch(e -> rendered.containsKey(e.getKey()) && rendered.get(e.getKey()).number().equals(e.getValue()));
         if (!same) {
-            throw new ApiException(HttpStatus.CONFLICT, "เอกสารของรอบนี้เปลี่ยนไประหว่างส่ง ลองอีกครั้ง");
+            throw new ApiException(HttpStatus.CONFLICT, "เอกสารของคำขอนี้เปลี่ยนไประหว่างส่ง ลองอีกครั้ง");
         }
         rounds.updateDraft(rid, quotationId, round.note(), null);
         rounds.replaceLines(rid, lines);
@@ -1509,10 +1509,10 @@ public class DeliveryRequestService {
         storeSystemDocs(ticketId, rid, rendered, actor);
         rounds.markSent(rid, actor.id());
         var sentRow = rounds.findById(rid).orElseThrow();
-        String message = displayCode(s) + " รอบส่งที่ " + round.roundNo() + " · " + buyerName(sentRow, s)
+        String message = displayCode(s) + " คำขอส่งของ ครั้งที่ " + round.roundNo() + " · " + buyerName(sentRow, s)
             + (laterQty(ticketId).signum() > 0 ? " · ส่งบางส่วน" : "") + placeText(sentRow) + " · ฝ่ายขายขอออกใบกำกับ รอคลังตรวจเอกสาร";
         tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.DELIVERY_REQUEST_SENT, null, null,
-            "ขอออกใบกำกับ รอบส่งที่ " + round.roundNo());
+            "ขอออกใบกำกับ คำขอส่งของ ครั้งที่ " + round.roundNo());
         String link = "/tickets/" + ticketId + "?tab=ship";
         // Only the warehouse manager acts on it (the server-set cc is copied on the mail); the invoice issuer hears on forward.
         notifications.notifyDocumentCheck(
@@ -1536,7 +1536,7 @@ public class DeliveryRequestService {
                 requireOfQuotation(ticketId, d, quotationId);
             }
             if ("REMAINING_INVOICE".equals(d.kind()) && rounds.invoiceOfAnotherRound(d.id(), rid)) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "ใบแจ้งหนี้นี้เป็นของรอบส่งอื่น");
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ใบแจ้งหนี้นี้เป็นของคำขอส่งของอื่น");
             }
             out.putIfAbsent(d, number);
         }
@@ -1549,7 +1549,7 @@ public class DeliveryRequestService {
         var named = ref == null ? null : approved.stream().filter(q -> ref.equals(q.number())).findFirst().orElse(null);
         boolean ok = named != null ? quotationId != null && named.id() == quotationId : approved.size() == 1;
         if (!ok) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "เอกสารนี้ไม่ใช่ของใบเสนอราคาที่เลือกสำหรับรอบนี้");
+            throw new ApiException(HttpStatus.BAD_REQUEST, "เอกสารนี้ไม่ใช่ของใบเสนอราคาที่เลือกสำหรับคำขอนี้");
         }
     }
 
@@ -1665,7 +1665,7 @@ public class DeliveryRequestService {
             return "ต้องยืนยันออเดอร์ก่อนจึงจะขอออกใบกำกับได้";
         }
         if (rounds.coverage(s.id(), 0).stream().noneMatch(c -> c.remaining().signum() > 0)) {
-            return "ทุกรายการมีรอบส่งครอบคลุมแล้ว";
+            return "ทุกรายการมีคำขอส่งของครอบคลุมแล้ว";
         }
         return null;
     }
@@ -1801,16 +1801,16 @@ public class DeliveryRequestService {
         /** null when the round may be voided, else the Thai reason it cannot. */
         String blocked(DeliveryRequestRepository.Row r) {
             if (!DeliveryRequestDtos.INVOICED.equals(r.status())) {
-                return "รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว";
+                return "คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว";
             }
             if (!active) {
                 return "งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้";
             }
             if (delivered.contains(r.id())) {
-                return "บันทึกการส่งของของรอบนี้แล้ว ยกเลิกใบกำกับไม่ได้";
+                return "บันทึกการส่งของของคำขอนี้แล้ว ยกเลิกใบกำกับไม่ได้";
             }
             if (latest != null && latest.id() != r.id()) {
-                return "ยกเลิกได้เฉพาะใบกำกับที่ยืนยันล่าสุดของออเดอร์ ให้ยกเลิกใบกำกับของรอบส่งที่ " + latest.roundNo() + " ก่อน";
+                return "ยกเลิกได้เฉพาะใบกำกับที่ยืนยันล่าสุดของออเดอร์ ให้ยกเลิกใบกำกับของคำขอส่งของ ครั้งที่ " + latest.roundNo() + " ก่อน";
             }
             // confirmFinalPayment with nothing outstanding writes no receipt, so the receipt test below cannot see it.
             if (paidInFull) {
@@ -1859,7 +1859,7 @@ public class DeliveryRequestService {
                 if (customerId == null && !DeliveryRequestDtos.INVOICED.equals(r.status())) {
                     customerId = depositNotices.quotationBuyerCustomerId(s, r.quotationNumber());
                 }
-                String label = r.invoiceNumber() != null ? r.invoiceNumber() : "รอบส่งที่ " + r.roundNo();
+                String label = r.invoiceNumber() != null ? r.invoiceNumber() : "คำขอส่งของ ครั้งที่ " + r.roundNo();
                 return java.util.stream.Stream.of(new RoundName(label, name, customerId));
             })
             .toList();
@@ -1867,7 +1867,7 @@ public class DeliveryRequestService {
 
     /** The round's buyer, for the warehouse trip lists and notices. */
     public String buyerNameOfRound(long rid) {
-        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         return buyerName(round, summary(round.ticketId()));
     }
 

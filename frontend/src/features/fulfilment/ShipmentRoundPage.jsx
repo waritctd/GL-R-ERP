@@ -47,7 +47,7 @@ function stepNote(round, code, state) {
 function StepList({ round, phone }) {
   const current = importStepIndex(round.importStep);
   return (
-    <ol className="m-0 flex list-none flex-col p-0" aria-label="ขั้นตอนของรอบ">
+    <ol className="m-0 flex list-none flex-col p-0" aria-label="ขั้นตอนของรอบนำเข้า">
       {IMPORT_STEPS.map((s, i) => {
         const state = i < current || round.importStep === 'RECEIVED' ? 'done' : i === current ? 'now' : 'todo';
         const date = round[STEP_DATE_KEY[s.code]];
@@ -85,7 +85,7 @@ export function ShipmentRoundPage({ user, showToast }) {
   const [editing, setEditing] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [lotOpen, setLotOpen] = useState(null);
-  const [returning, setReturning] = useState(null); // a lot recorded as 0 received, asking to go back to รอจัดรอบ
+  const [returning, setReturning] = useState(null); // a lot recorded as 0 received, asking to go back to รอจัดรอบนำเข้า
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const phone = useIsMobile();
@@ -95,7 +95,7 @@ export function ShipmentRoundPage({ user, showToast }) {
       setReturning(null);
       if (data?.round == null) queryClient.removeQueries({ queryKey: queryKeys.shipmentRound(id) });
       invalidateAfterRoundChange(queryClient, { id: Number(id), lots: query.data?.lots });
-      showToast?.('success', 'คืนล็อตเข้ารอจัดรอบแล้ว');
+      showToast?.('success', 'คืนล็อตเข้ารอจัดรอบนำเข้าแล้ว');
       if (data?.round == null) navigate('/fulfilment');
     },
     onError: (e) => { setReturning(null); showToast?.('error', e?.message ?? 'คืนล็อตไม่สำเร็จ'); },
@@ -113,12 +113,12 @@ export function ShipmentRoundPage({ user, showToast }) {
   const listQuery = useQuery({ queryKey: queryKeys.shipmentRounds(), queryFn: () => api.shipmentRounds.list(), enabled: canEditLots });
   const targets = (listQuery.data?.rounds ?? []).filter((r) => r.id !== round?.id && r.factoryId === round?.factoryId && lotsEditable(r));
 
-  if (query.isLoading) return <PageStack><Panel aria-busy="true" aria-label="กำลังโหลดรอบขนส่ง"><SkeletonText lines={6} /></Panel></PageStack>;
+  if (query.isLoading) return <PageStack><Panel aria-busy="true" aria-label="กำลังโหลดรอบนำเข้า"><SkeletonText lines={6} /></Panel></PageStack>;
   if (query.isError || !round) {
     return (
       <PageStack>
         <Panel data-testid="round-error">
-          <EmptyState icon="search" title={query.error?.status === 404 ? 'ไม่พบรอบขนส่งนี้' : 'โหลดรอบขนส่งไม่สำเร็จ'}
+          <EmptyState icon="search" title={query.error?.status === 404 ? 'ไม่พบรอบนำเข้านี้' : 'โหลดรอบนำเข้าไม่สำเร็จ'}
             description={<Link to="/fulfilment" className="text-info underline">กลับไปหน้า การขนส่ง</Link>} />
         </Panel>
       </PageStack>
@@ -127,16 +127,16 @@ export function ShipmentRoundPage({ user, showToast }) {
 
   const f = round.facts ?? {};
   const mode = f.transportMode;
-  // nothing of this lot arrived: import/CEO may send its quantity back to รอจัดรอบ (the server insists on exactly 0 received)
+  // nothing of this lot arrived: import/CEO may send its quantity back to รอจัดรอบนำเข้า (the server insists on exactly 0 received)
   const canReturn = (l) => editable && round.importStep === 'RECEIVED' && l.receivedQty != null && Number(l.receivedQty) === 0;
   const returnButton = (l) => (canReturn(l)
-    ? <Button type="button" size="sm" variant="secondary" className="mt-1 whitespace-normal" onClick={() => setReturning(l)} data-testid={`lot-return-${l.lotId}`}>ไม่ได้รับของ · กลับไปรอจัดรอบ</Button> : null);
+    ? <Button type="button" size="sm" variant="secondary" className="mt-1 whitespace-normal" onClick={() => setReturning(l)} data-testid={`lot-return-${l.lotId}`}>ไม่ได้รับของ · กลับไปรอจัดรอบนำเข้า</Button> : null);
   const lotColumns = [
     { key: 'ir', header: 'ใบขอซื้อ', render: (l) => (l.ticketId == null ? <span className="flex flex-col items-start gap-1"><code>{l.docNumber}</code><DownloadIrButton hidden={!canDownloadIr} importRequestId={l.importRequestId} docNumber={l.docNumber} factoryName={round.factoryName} showToast={showToast} /></span> : <IrNo row={l} open={canOpenDeal} />) },
     { key: 'who', header: 'โครงการ / ลูกค้า', render: (l) => <span className="flex flex-col"><b className="text-sm">{lotWho(l)}</b><small className="text-text-muted">{lotWhoSub(l)}</small></span> },
     { key: 'product', header: 'สินค้า', render: (l) => lotProduct(l) },
-    { key: 'qty', header: 'ไปรอบนี้', render: (l) => <span className="flex flex-col tabular-nums"><b>{formatQty(l.qty)} {l.unit ?? ''}</b><small className="text-text-muted">จาก {formatQty(l.itemQty)}</small></span> },
-    { key: 'lot', header: 'ล็อต', render: (l) => <span className="flex flex-col"><span>{lotLabel(l, round.importStep)}</span>{l.remainingQty > 0 ? <small className="text-text-muted">เหลือ {formatQty(l.remainingQty)} รอจัดรอบ</small> : null}{lotArrivalText(l, round.importStep) ? <small className="font-bold text-danger-dark" data-testid="lot-short">{lotArrivalText(l, round.importStep)}</small> : null}{returnButton(l)}</span> },
+    { key: 'qty', header: 'ไปรอบนำเข้านี้', render: (l) => <span className="flex flex-col tabular-nums"><b>{formatQty(l.qty)} {l.unit ?? ''}</b><small className="text-text-muted">จาก {formatQty(l.itemQty)}</small></span> },
+    { key: 'lot', header: 'ล็อต', render: (l) => <span className="flex flex-col"><span>{lotLabel(l, round.importStep)}</span>{l.remainingQty > 0 ? <small className="text-text-muted">เหลือ {formatQty(l.remainingQty)} รอจัดรอบนำเข้า</small> : null}{lotArrivalText(l, round.importStep) ? <small className="font-bold text-danger-dark" data-testid="lot-short">{lotArrivalText(l, round.importStep)}</small> : null}{returnButton(l)}</span> },
     ...(canEditLots ? [{
       key: 'manage',
       header: '',
@@ -149,7 +149,7 @@ export function ShipmentRoundPage({ user, showToast }) {
         <b className="text-sm">{lotWho(l)}</b>
         {l.ticketId == null ? <DownloadIrButton hidden={!canDownloadIr} importRequestId={l.importRequestId} docNumber={l.docNumber} factoryName={round.factoryName} showToast={showToast} /> : null}
         <small className="text-text-muted">{l.ticketId == null ? <code>{l.docNumber}</code> : <IrNo row={l} open={canOpenDeal} />} · {lotProduct(l)}</small>
-        <small className="text-text-muted">{lotLabel(l, round.importStep)}{l.remainingQty > 0 ? ` · เหลือ ${formatQty(l.remainingQty)} รอจัดรอบ` : ''}</small>
+        <small className="text-text-muted">{lotLabel(l, round.importStep)}{l.remainingQty > 0 ? ` · เหลือ ${formatQty(l.remainingQty)} รอจัดรอบนำเข้า` : ''}</small>
         {lotArrivalText(l, round.importStep) ? <small className="font-bold text-danger-dark" data-testid="lot-short">{lotArrivalText(l, round.importStep)}</small> : null}
         {returnButton(l)}
       </span>
@@ -164,7 +164,7 @@ export function ShipmentRoundPage({ user, showToast }) {
     <PageStack>
       {phone ? (
         <>
-          <PhoneHeader title="รอบขนส่ง" back={{ to: '/fulfilment', label: 'การขนส่ง' }} />
+          <PhoneHeader title="รอบนำเข้า" back={{ to: '/fulfilment', label: 'การขนส่ง' }} />
           <header className="grid gap-1.5">
             <h1 className="m-0 text-2xl font-bold leading-[1.25]">{[round.factoryName, roundName(round)].filter(Boolean).join(' · ') || roundTitle(round)}</h1>
             {roundTypedName(round) && <p className="m-0 text-sm text-text-muted" data-testid="round-typed-name">{roundTypedName(round)}</p>}
@@ -183,7 +183,7 @@ export function ShipmentRoundPage({ user, showToast }) {
       ) : (
       <PageHeader
         title={roundTitle(round)}
-        breadcrumbs={[{ label: 'การขนส่ง', to: '/fulfilment' }, { label: 'รอบขนส่ง' }]}
+        breadcrumbs={[{ label: 'การขนส่ง', to: '/fulfilment' }, { label: 'รอบนำเข้า' }]}
         subtitle={(
           <span className="flex flex-wrap items-center gap-2">
             <StatusBadge tone={stepTone(round.importStep)}>{stepPillText(round.importStep)}</StatusBadge>
@@ -194,7 +194,7 @@ export function ShipmentRoundPage({ user, showToast }) {
         actions={(canEditLots || (editable && round.importStep !== 'RECEIVED')) ? (
           <>
             {canEditLots ? (
-              <Button type="button" variant="secondary" className="hidden min-[1041px]:inline-flex" onClick={() => setPlanning(true)} data-testid="round-add-ir-header">+ เพิ่มใบขอซื้อเข้ารอบนี้</Button>
+              <Button type="button" variant="secondary" className="hidden min-[1041px]:inline-flex" onClick={() => setPlanning(true)} data-testid="round-add-ir-header">+ เพิ่มใบขอซื้อเข้ารอบนำเข้านี้</Button>
             ) : null}
             {editable && round.importStep !== 'RECEIVED' ? (
               <Button type="button" variant="primary" onClick={() => setAdvancing(true)} data-testid="round-advance">เลื่อนขั้นตอน</Button>
@@ -209,7 +209,7 @@ export function ShipmentRoundPage({ user, showToast }) {
           {/* Import and the CEO manage documents; Sales Support reads the numbers only (the server sends nothing else). */}
           {editable ? <Panel title="เอกสาร"><RoundDocuments round={round} editable={seesCosts} showToast={showToast} /></Panel> : null}
           <Panel
-            title="ข้อมูลรอบนี้"
+            title="ข้อมูลรอบนำเข้านี้"
             actions={editable ? <Button type="button" size="sm" variant="secondary" onClick={() => setEditing(true)} data-testid="round-facts-edit">แก้ไข</Button> : null}
           >
             <Kv k={factLabel({ key: 'vessel' }, mode)} v={f.vessel} />
@@ -229,22 +229,22 @@ export function ShipmentRoundPage({ user, showToast }) {
             {f.completePerInvoice != null ? <Kv k="ของครบตามอินวอยซ์" v={f.completePerInvoice ? 'ครบ' : `ไม่ครบ${f.completeNote ? ` · ${f.completeNote}` : ''}`} /> : null}
           </Panel>
         </div>
-        <section className="flex min-w-0 flex-col gap-2" aria-label="ใบขอซื้อในรอบนี้">
-          <h2 className="m-0 flex items-baseline gap-2 text-base font-bold">ใบขอซื้อในรอบนี้ <span className="text-2xs font-normal text-text-muted">{roundIrCount(round)} ใบ</span></h2>
+        <section className="flex min-w-0 flex-col gap-2" aria-label="ใบขอซื้อในรอบนำเข้านี้">
+          <h2 className="m-0 flex items-baseline gap-2 text-base font-bold">ใบขอซื้อในรอบนำเข้านี้ <span className="text-2xs font-normal text-text-muted">{roundIrCount(round)} ใบ</span></h2>
           {phone && round.lots.length ? (
             <PhoneCard className="divide-y divide-border-subtle [&>*]:rounded-none [&>*]:border-0">
               {round.lots.map((l) => <Fragment key={l.lotId}>{lotCard(l)}</Fragment>)}
             </PhoneCard>
           ) : (
             <DataTable columns={lotColumns} rows={round.lots} getRowKey={(l) => l.lotId} gridClassName={canEditLots ? LOTS_GRID_EDIT : LOTS_GRID} mobileCard={lotCard}
-              emptyState={{ icon: 'check', title: 'ยังไม่มีใบขอซื้อในรอบนี้' }} />
+              emptyState={{ icon: 'check', title: 'ยังไม่มีใบขอซื้อในรอบนำเข้านี้' }} />
           )}
           {canEditLots ? (
-            <Button type="button" variant="secondary" className="w-full sm:w-auto min-[1041px]:hidden" onClick={() => setPlanning(true)} data-testid="round-add-ir">เพิ่มใบขอซื้อเข้ารอบนี้</Button>
+            <Button type="button" variant="secondary" className="w-full sm:w-auto min-[1041px]:hidden" onClick={() => setPlanning(true)} data-testid="round-add-ir">เพิ่มใบขอซื้อเข้ารอบนำเข้านี้</Button>
           ) : null}
           {seesCosts ? <RoundExtraLines round={round} showToast={showToast} /> : null}
-          {editable && !lotsEditable(round) ? <p className="m-0 text-xs text-text-muted">เพิ่มหรือแบ่งของได้จนกว่าเรือจะออก หลังจากนั้นแก้ได้เฉพาะข้อมูลและเอกสารของรอบ</p> : null}
-          <p className="m-0 text-xs text-text-muted">ใบขอซื้อทุกใบในรอบนี้เลื่อนขั้นตอนพร้อมกัน · แก้ไขข้อมูลใบขอซื้อ (ระยะเวลานำเข้า อีเมลสั่งซื้อ PDF) ที่หน้าของใบนั้น</p>
+          {editable && !lotsEditable(round) ? <p className="m-0 text-xs text-text-muted">เพิ่มหรือแบ่งของได้จนกว่าเรือจะออก หลังจากนั้นแก้ได้เฉพาะข้อมูลและเอกสารของรอบนำเข้า</p> : null}
+          <p className="m-0 text-xs text-text-muted">ใบขอซื้อทุกใบในรอบนำเข้านี้เลื่อนขั้นตอนพร้อมกัน · แก้ไขข้อมูลใบขอซื้อ (ระยะเวลานำเข้า อีเมลสั่งซื้อ PDF) ที่หน้าของใบนั้น</p>
         </section>
       </div>
 
@@ -258,9 +258,9 @@ export function ShipmentRoundPage({ user, showToast }) {
       {lotOpen ? <LotModal round={round} lot={lotOpen} targets={targets} showToast={showToast} onClose={() => setLotOpen(null)} /> : null}
       <ConfirmDialog
         open={returning != null}
-        title="กลับไปรอจัดรอบ"
-        message={returning ? `${lotProduct(returning)} (${returning.docNumber}) บันทึกว่าไม่ได้รับของเลย จะคืนจำนวน ${formatQty(returning.qty)} ${returning.unit ?? ''} กลับไปรอจัดรอบ ถ้าโรงงานส่งภายหลังให้จัดเข้ารอบใหม่` : ''}
-        confirmLabel="กลับไปรอจัดรอบ"
+        title="กลับไปรอจัดรอบนำเข้า"
+        message={returning ? `${lotProduct(returning)} (${returning.docNumber}) บันทึกว่าไม่ได้รับของเลย จะคืนจำนวน ${formatQty(returning.qty)} ${returning.unit ?? ''} กลับไปรอจัดรอบนำเข้า ถ้าโรงงานส่งภายหลังให้จัดเข้ารอบนำเข้าใหม่` : ''}
+        confirmLabel="กลับไปรอจัดรอบนำเข้า"
         busy={returnLot.isPending}
         onConfirm={() => returnLot.mutate(returning)}
         onCancel={() => setReturning(null)}

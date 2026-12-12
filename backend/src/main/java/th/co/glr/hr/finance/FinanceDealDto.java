@@ -41,7 +41,7 @@ public record FinanceDealDto(
     public static final String INCLUDING_VAT = "INCLUDING_VAT";
 
     /** {@code kind}: QUOTATION, DEPOSIT_NOTICE, REMAINING_INVOICE or DELIVERY_ROUND (the tax invoice name).
-     * {@code label}: the document number, or "รอบส่งที่ N" for a round with no tax invoice yet. */
+     * {@code label}: the document number, or "คำขอส่งของ ครั้งที่ N" for a round with no tax invoice yet. */
     public record DocumentName(String kind, String label, String name, boolean differsFromDeal) {}
 
     public record Comment(long id, String authorName, java.time.Instant createdAt, String message) {}

@@ -327,7 +327,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
         assertThatThrownBy(() -> depositNoticeService.update(fixture.depositNoticeId(),
                 noticeWithTotal(notice, payable.subtract(new BigDecimal("150.00"))), salesActor))
-            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("ใบแจ้งหนี้รายรอบรวมกัน"));
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("ใบแจ้งหนี้รายคำขอรวมกัน"));
     }
 
     @Test

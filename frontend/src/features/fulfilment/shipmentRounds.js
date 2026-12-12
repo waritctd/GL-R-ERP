@@ -41,9 +41,9 @@ export const docKindLabel = (code) => DOC_KINDS.find((k) => k.code === code)?.la
 /** Whether the round already carries a document of this kind with a number. */
 export const hasNumberedDoc = (round, kind) => (round.documents ?? []).some((d) => d.kind === kind && d.docNo);
 
-/** Every shipment fact the facts editor shows, in the order of the round page (N02 "ข้อมูลรอบนี้"). */
+/** Every shipment fact the facts editor shows, in the order of the round page (N02 "ข้อมูลรอบนำเข้านี้"). */
 export const ALL_FACT_FIELDS = [
-  { key: 'label', label: 'ชื่อรอบ (เช่น รอบ พ.ย.)', type: 'text' },
+  { key: 'label', label: 'ชื่อรอบนำเข้า (เช่น รอบ พ.ย.)', type: 'text' },
   { key: 'vessel', label: 'ชื่อเรือ', type: 'text' },
   { key: 'voyage', label: 'เที่ยวเรือ / เลขที่เที่ยว', type: 'text' },
   { key: 'forwarder', label: 'ตัวแทนขนส่ง (Forwarder)', type: 'text' },
@@ -57,7 +57,7 @@ export const ALL_FACT_FIELDS = [
   { key: 'arrivedOn', label: 'วันที่ของถึงไทย', type: 'date' },
   { key: 'customsReleasedOn', label: 'วันที่ออกของ', type: 'date' },
   { key: 'grNumber', label: 'เลขที่ใบตรวจรับ (GR)', type: 'text' },
-  { key: 'note', label: 'หมายเหตุของรอบ', type: 'text' },
+  { key: 'note', label: 'หมายเหตุของรอบนำเข้า', type: 'text' },
 ];
 
 const MODE_LABELS = {
@@ -102,7 +102,7 @@ export function roundName(round) {
 export const roundTypedName = (round) => (round.facts?.label && round.facts.label !== roundName(round) ? round.facts.label : '');
 
 export function roundTitle(round) {
-  return [round.factoryName, roundProjectNames(round), roundName(round)].filter(Boolean).join(' · ') || `รอบขนส่ง #${round.id}`;
+  return [round.factoryName, roundProjectNames(round), roundName(round)].filter(Boolean).join(' · ') || `รอบนำเข้า #${round.id}`;
 }
 
 /** "The ship reaches Singapore today / tomorrow" for a round in transit; `today` is a Bangkok ISO date. */

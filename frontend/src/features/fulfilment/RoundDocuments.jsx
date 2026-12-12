@@ -124,7 +124,7 @@ export function RoundDocuments({ round, editable, showToast }) {
       ) : null}
       <p className="m-0 pt-2 text-xs text-text-muted">
         {portal ? 'ต้องมีเลขที่ Proforma และ Invoice อย่างน้อยอย่างละ 1 ฉบับก่อนถึงโกดัง · ' : ''}
-        แนบไฟล์ได้ ไม่บังคับ · รอบหนึ่งมีได้หลายฉบับ และ Proforma ฉบับเดียวใช้กับหลายรอบได้
+        แนบไฟล์ได้ ไม่บังคับ · รอบนำเข้าหนึ่งมีได้หลายฉบับ และ Proforma ฉบับเดียวใช้กับหลายรอบนำเข้าได้
       </p>
       {editing ? <DocumentModal round={round} doc={editing === 'new' ? null : editing} showToast={showToast} onClose={() => setEditing(null)} /> : null}
     </div>

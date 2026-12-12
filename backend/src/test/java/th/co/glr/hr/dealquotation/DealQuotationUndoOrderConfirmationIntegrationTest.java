@@ -477,7 +477,7 @@ class DealQuotationUndoOrderConfirmationIntegrationTest extends DirectQuotationD
             Map.of("t", c.deal()))).containsEntry("delivery_request_id", null).containsEntry("uploader_side", "SALES");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hr.notification WHERE employee_id = :e", Map.of("e", wh), Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT message FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'ORDER_CONFIRMATION_UNDONE'",
-            Map.of("t", c.deal()), String.class)).contains("ลบคำขอส่งของรอบที่");
+            Map.of("t", c.deal()), String.class)).contains("ลบคำขอส่งของครั้งที่");
     }
 
     @Test

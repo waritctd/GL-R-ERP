@@ -362,11 +362,11 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
     });
     await settled();
     const line = await screen.findByTestId('round-invoiced-no-receipt');
-    expect(line.textContent).toContain('รอบส่งที่ 1 · ฿85,065.00');
+    expect(line.textContent).toContain('คำขอส่งของ ครั้งที่ 1 · ฿85,065.00');
     expect(line.textContent).toContain('IV2611-0042');
     expect(line.textContent).toContain('ใบกำกับ ฿85,065.00 · รับไว้ก่อนแล้ว ฿70,887.50 · บันทึกรับเพิ่ม ฿14,177.50');
     expect(line.textContent).toContain('ยืนยันรับเงินแล้ว');
-    expect((await screen.findByTestId('round-waiting-invoice')).textContent).toContain('รอบส่งที่ 2');
+    expect((await screen.findByTestId('round-waiting-invoice')).textContent).toContain('คำขอส่งของ ครั้งที่ 2');
   });
 
   it('a confirmed invoice that recorded nothing new still shows in the tab, with both figures', async () => {
@@ -376,7 +376,7 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
     renderSection({ summary: summaryOf() });
     await settled();
     const row = await screen.findByTestId('round-invoiced-no-receipt');
-    expect(row.textContent).toContain('รอบส่งที่ 3 · ฿5,000.00');
+    expect(row.textContent).toContain('คำขอส่งของ ครั้งที่ 3 · ฿5,000.00');
     expect(row.textContent).toContain('IV2611-0099');
     expect(row.textContent).not.toContain('บันทึกรับ');
     expect(row.textContent).toContain('ยังไม่แนบสลิป');

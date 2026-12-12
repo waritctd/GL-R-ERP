@@ -2146,7 +2146,7 @@ public class TicketService {
         return recordDeliveryInternal(ticket, delivery, actor, true);
     }
 
-    static final String NO_INVOICE_NOTE_MESSAGE = "ยังไม่มีใบกำกับภาษีของรอบนี้ กรุณาระบุหมายเหตุหรือเลขอ้างอิง";
+    static final String NO_INVOICE_NOTE_MESSAGE = "ยังไม่มีใบกำกับภาษีของคำขอนี้ กรุณาระบุหมายเหตุหรือเลขอ้างอิง";
 
     /** The round a delivery is recorded through: {@code invoiced} is its confirmed invoice's coverage (null when there is
      * none), {@code linkId} the round the delivery row links to (null = no round). */
@@ -2162,10 +2162,10 @@ public class TicketService {
     private DeliveryTarget resolveDeliveryTarget(long ticketId, Long roundId, String noInvoiceNote) {
         if (roundId != null) {
             String status = tickets.findRoundStatus(ticketId, roundId)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
             // a returned round is editable again: goods recorded on it could end up above its picks
             if ("DRAFT".equals(status) || "RETURNED".equals(status)) {
-                throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้");
+                throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้");
             }
             TicketRepository.InvoicedRound invoiced = !"INVOICED".equals(status) ? null
                 : tickets.findInvoicedRounds(ticketId).stream().filter(r -> r.id() == roundId).findFirst().orElse(null);
@@ -2295,7 +2295,7 @@ public class TicketService {
             RelatedDocumentType.DELIVERY_RECORD, deliveryId);
         if (pickup) {
             String collected = DealNoticeText.dealLabel(s.code(), s.customerName())
-                + (round == null ? "" : " · รอบส่งที่ " + round.roundNo())
+                + (round == null ? "" : " · คำขอส่งของ ครั้งที่ " + round.roundNo())
                 + " · ลูกค้ามารับของแล้ว โดย " + collector + " · บันทึกโดย " + actor.name();
             tickets.roundSalesPeople(target.linkId()).stream().filter(id -> id != actor.id()).forEach(id ->
                 notifications.notifyEmployeeAtLinkTitled(id, "DELIVERY_TRIP", "ลูกค้ามารับของแล้ว", collected,
@@ -2304,7 +2304,7 @@ public class TicketService {
             BigDecimal total = normalized.stream().map(RecordDeliveryRequest.Line::qty).reduce(BigDecimal.ZERO, BigDecimal::add);
             notifications.notifyEmployeeAtLink(s.createdById(), TicketEventKind.DELIVERY_RECORDED,
                 "ส่งของแล้ว " + qtyText(total) + " แผ่น\n" + DealNoticeText.dealLabel(s.code(), s.customerName())
-                    + (round == null ? " · ส่งก่อนออกใบกำกับ" : " · รอบส่งที่ " + round.roundNo()) + " · บันทึกโดย " + actor.name(),
+                    + (round == null ? " · ส่งก่อนออกใบกำกับ" : " · คำขอส่งของ ครั้งที่ " + round.roundNo()) + " · บันทึกโดย " + actor.name(),
                 "/tickets/" + s.id() + "?tab=ship");
         }
         if (noInvoiceNote != null) {
@@ -2932,7 +2932,7 @@ public class TicketService {
     /**
      * Most of a line that may be marked not delivered: what has not arrived and is not on its way. The quantity less what
      * was delivered or is in the warehouse (a RECEIVED lot with received above 0), less stock coverage; a lot on a round that
-     * has not yet received refuses, and so does a lot recorded as 0 received (it goes back to รอจัดรอบ first). A line no
+     * has not yet received refuses, and so does a lot recorded as 0 received (it goes back to รอจัดรอบนำเข้า first). A line no
      * ISSUED IR line points at does not apply. Includes what is already marked (the mark replaces it).
      */
     private BigDecimal notDeliveredAllowed(TicketItemDto item) {
@@ -2941,11 +2941,11 @@ public class TicketService {
             throw new ApiException(HttpStatus.CONFLICT, "รายการนี้ไม่มีใบขอซื้อ (IR) ที่ออกเลขแล้ว จึงบันทึกว่าไม่ได้รับของไม่ได้");
         }
         if (a.inProgress().signum() > 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "มีสินค้าของรายการนี้อยู่ในรอบขนส่งที่ยังดำเนินการอยู่ (" + qtyText(a.inProgress())
-                + ") บันทึกว่าไม่ได้รับของไม่ได้ จนกว่ารอบจะถึงโกดังหรือเอาออกจากรอบ");
+            throw new ApiException(HttpStatus.CONFLICT, "มีสินค้าของรายการนี้อยู่ในรอบนำเข้าที่ยังดำเนินการอยู่ (" + qtyText(a.inProgress())
+                + ") บันทึกว่าไม่ได้รับของไม่ได้ จนกว่ารอบนำเข้าจะถึงโกดังหรือเอาออกจากรอบนำเข้า");
         }
         if (a.zeroReceivedLots() > 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "มีล็อตที่บันทึกว่าถึงโกดัง 0 ให้กดกลับไปรอจัดรอบก่อนจึงจะบันทึกว่าไม่ได้รับของได้");
+            throw new ApiException(HttpStatus.CONFLICT, "มีล็อตที่บันทึกว่าถึงโกดัง 0 ให้กดกลับไปรอจัดรอบนำเข้าก่อนจึงจะบันทึกว่าไม่ได้รับของได้");
         }
         BigDecimal arrived = nullToZero(item.qtyFromStock()).add(a.received()).max(nullToZero(item.qtyDelivered()));
         return nullToZero(item.qty()).subtract(arrived).max(BigDecimal.ZERO);
