@@ -512,8 +512,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const parties = canViewDealTracking ? (partiesQuery.data ?? []) : [];
   const [bidOutcomeOpen, setBidOutcomeOpen] = useState(false);
   const [addOnOpen, setAddOnOpen] = useState(false);
-  // Phone ส่งของ (M10/M17): the older import/delivery panel folds under the round cards.
-  const [shipDetailsOpen, setShipDetailsOpen] = useState(false);
   // Phone folds (M05): ประวัติ opens before the main button scrolls to it.
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [sampleOpen, setSampleOpen] = useState(false);
@@ -1521,8 +1519,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           // บันทึกส่งมอบ opens the record sheet itself (the round's, or the no-invoice one): the delivery panel has no button of its own.
           actionKey === 'record_delivery' || actionKey === 'recordDelivery'
             ? setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('record', 'next'); return next; })
-            : (jumpId === 'deal-fulfilment-panel' && setShipDetailsOpen(true),
-              jumpId === 'deal-timeline-panel' && flushSync(() => setTimelineOpen(true)), scrollToSection(jumpId))))}>
+            : (jumpId === 'deal-timeline-panel' && flushSync(() => setTimelineOpen(true)), scrollToSection(jumpId))))}>
           {workStateAction.label}
           <Icon name="chevronRight" size={14} />
         </Button>
@@ -2345,31 +2342,11 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         <DealShipTab
           orderSwitcher={orderSwitcherFor('ship')}
           fulfilment={(
-            // "การส่งมอบ / นำเข้า": the deal-level IR → shipping → goods-received → delivery chain, the per-factory
-            // trackers (read-only here, ดูอย่างเดียว) and the delivery table. id (DOM): the primary button's
-            // fulfilment jump target.
-            <div id="deal-fulfilment-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none mobile:flex mobile:flex-col">
-              {/* RV2: the closed นำเข้า row sits inside the rounds panel, between its rounds and the goods table. */}
-              {sections.delivery && canViewDealTracking ? <div className="mb-4 mobile:order-1"><DeliveryRoundsPanel
-                ticketId={ticketId}
-                user={user}
-                canAddProof={(isSales && isOwner) || role === 'ceo'} // DeliveryRequestService#requireWrite
-                phoneIncoming={incomingGoods}
-                multiOrder={showOrderSwitcher}
-                pinInvoiceToShell={issuerPinned}
-                canBillRound={isSalesOwner(summary, user)}
-                showRequestButton={!deliveryRequestAvailable}
-                hostRecordRoundId={deliveryRecordRound?.id ?? null}
-                hostHasPrimary={Boolean(shipPrimary)}
-                // D9: a warehouse-role reader keeps the round review buttons; what each round allows stays the server's (round.viewer).
-                warehouseUserId={role === 'warehouse' ? user.id : null}
-                canRecordNoInvoice={actionNames.has('RECORD_PARTIAL_DELIVERY')}
-                showToast={showToast}
-                // The fold must be open in the DOM before createIrDrafts scrolls into it.
-                onCreateIr={() => { flushSync(() => setShipDetailsOpen(true)); return fulfilmentPanelRef.current?.createIrDrafts(); }}
-              /></div> : null}
+            // Spec 0021: the ใบขอซื้อ (IR) block first, then the delivery requests (DeliveryRoundsPanel, passed as children),
+            // then the delivery total line. id (DOM): the primary button's fulfilment jump target.
+            <div id="deal-fulfilment-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none">
               {sections.delivery ? (
-                <div className="mobile:order-3"><PhoneFold always title="การนำเข้าและการส่งมอบ (รายละเอียด)" open={shipDetailsOpen} onToggle={setShipDetailsOpen} testId="ship-details-fold"><DealFulfilmentPanel
+                <DealFulfilmentPanel
                   ref={fulfilmentPanelRef}
                   ticketId={ticketId}
                   prePortal={deliveryRoundsQuery.data?.order?.prePortal === true}
@@ -2380,7 +2357,25 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                   procurementSource={procurementSource}
                   onChooseProcurementSource={() => setProcurementDialogOpen(true)}
                   showToast={showToast}
-                /></PhoneFold></div>
+                >
+                  {canViewDealTracking ? <DeliveryRoundsPanel
+                    ticketId={ticketId}
+                    user={user}
+                    canAddProof={(isSales && isOwner) || role === 'ceo'} // DeliveryRequestService#requireWrite
+                    phoneIncoming={incomingGoods}
+                    multiOrder={showOrderSwitcher}
+                    pinInvoiceToShell={issuerPinned}
+                    canBillRound={isSalesOwner(summary, user)}
+                    showRequestButton={!deliveryRequestAvailable}
+                    hostRecordRoundId={deliveryRecordRound?.id ?? null}
+                    hostHasPrimary={Boolean(shipPrimary)}
+                    // D9: a warehouse-role reader keeps the round review buttons; what each round allows stays the server's (round.viewer).
+                    warehouseUserId={role === 'warehouse' ? user.id : null}
+                    canRecordNoInvoice={actionNames.has('RECORD_PARTIAL_DELIVERY')}
+                    showToast={showToast}
+                    onCreateIr={() => fulfilmentPanelRef.current?.createIrDrafts()}
+                  /> : null}
+                </DealFulfilmentPanel>
               ) : null}
             </div>
           )}

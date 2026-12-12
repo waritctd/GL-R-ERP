@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DealFulfilmentPanel } from './DealFulfilmentPanel.jsx';
+import { MemoryRouter } from 'react-router-dom';
 import { api } from '../../api/index.js';
 
 globalThis.React = React;
@@ -15,6 +16,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
   return {
     ...actual,
     api: {
+      myIncoming: { get: vi.fn().mockResolvedValue({ rows: [] }) },
       importRequests: { brands: vi.fn().mockResolvedValue({ brands: [] }), pages: vi.fn(), download: vi.fn() },
       storedImportRequests: {
         listForTicket: vi.fn(),
@@ -201,6 +203,29 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
     });
   });
 
+  describe('IR status line', () => {
+    it('is a link to นำของเข้า for this deal only when the viewer may open it and the list holds a row of this deal', async () => {
+      api.storedImportRequests.listForTicket.mockResolvedValue({ importRequests: [issuedRow()] });
+      api.storedImportRequests.coverage.mockRejectedValue(new Error('404'));
+      const show = (user, rows) => {
+        api.myIncoming.get.mockResolvedValue({ rows });
+        return render(
+          <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+            <MemoryRouter><DealFulfilmentPanel user={user} ticketId={1} summary={summary} items={[]} availableActions={[]} showToast={vi.fn()} /></MemoryRouter>
+          </QueryClientProvider>,
+        );
+      };
+      const first = show(OWNER, [{ ticketId: 1 }]);
+      const link = await screen.findByTestId('ir-status-line-11');
+      expect(link.textContent).toContain('S13 สั่งซื้อผู้ผลิต');
+      await waitFor(() => expect(screen.getByTestId('ir-status-line-11').getAttribute('href')).toBe('/my-orders?leg=in&deal=1'));
+      first.unmount();
+      show(OWNER, [{ ticketId: 2 }]);
+      await waitFor(() => expect(api.myIncoming.get).toHaveBeenCalledTimes(2));
+      expect((await screen.findByTestId('ir-status-line-11')).getAttribute('href')).toBeNull();
+    });
+  });
+
   describe('role visibility', () => {
     it('the owning sales rep sees the create-draft button', async () => {
       renderPanel(OWNER);
@@ -236,14 +261,12 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       renderPanel(CEO, [draftRow()], { summary: legacyInFlight, availableActions: shipping });
       await screen.findByTestId('ir-factory-card-10');
       expect(screen.queryByTestId('deal-fulfilment-mark-shipping')).toBeNull();
-      expect(screen.getByTestId('deal-fulfilment-ir-tracked-note')).not.toBeNull();
     });
 
     it('the deal-level step is gone once a row is ISSUED — the server would refuse it', async () => {
       renderPanel(CEO, [issuedRow()], { summary: legacyInFlight, availableActions: shipping });
       await screen.findByTestId('ir-factory-card-11');
       expect(screen.queryByTestId('deal-fulfilment-mark-shipping')).toBeNull();
-      expect(screen.getByTestId('deal-fulfilment-ir-tracked-note')).not.toBeNull();
     });
   });
 
@@ -374,6 +397,8 @@ describe('DealFulfilmentPanel — การบันทึกส่งสิน�
       expect((await screen.findByTestId('delivery-record-hint')).textContent).toContain('หมายเหตุ');
       expect(screen.queryByTestId('deal-fulfilment-record-delivery')).toBeNull();
       expect(screen.queryByTestId('deal-fulfilment-complete')).toBeNull();
+      expect(screen.queryByRole('table', { name: 'การส่งสินค้าให้ลูกค้า' })).toBeNull(); // the table lives in the sheet
+      fireEvent.click(screen.getByTestId('delivery-items-open'));
       expect(screen.getByRole('table', { name: 'การส่งสินค้าให้ลูกค้า' })).not.toBeNull();
       view.unmount();
     }
