@@ -641,7 +641,7 @@ public final class DealQuotationRequests {
         Long partyId,
         /** V278, "รับมัดจำ": ORDER (เมื่อสั่งซื้อสินค้า) or RESERVE (เพื่อยืนยันการจองสินค้า, no IR). Optional: null/blank
          * means ORDER on create and KEEP THE STORED KIND on update (a stale tab never resets it). */
-        @Pattern(regexp = "ORDER|RESERVE", message = "ต้องเป็น ORDER หรือ RESERVE")
+        @Pattern(regexp = "^$|ORDER|RESERVE", message = "ต้องเป็น ORDER หรือ RESERVE")
         String depositKind
     ) {
         /** The pre-V278 canonical shape (no {@link #depositKind}). */

@@ -533,6 +533,19 @@ class DealQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
             .contains("2.บริษัทขอรับเงินค่าสินค้า 100% เมื่อสั่งซื้อสินค้า");
     }
 
+    /** The English document's deposit line follows the kind too; ORDER keeps its sentence. */
+    @Test
+    void reserveDepositKind_printsTheEnglishReservationLine() {
+        UpsertDealQuotationRequest english = new UpsertDealQuotationRequest(null, "P003", "D002", LocalDate.now(), 30,
+            "CREDIT", 30, 30, null, null, "EN", "USD", List.of(sampleItem("100.00", 10))).withRecipientType("OWNER");
+        DealQuotationDto created = quotationService.create(ticketId, english.withDepositKind("RESERVE"), salesActor);
+        assertThat(DealQuotationRenderAdapter.toRenderModel(created, null, null).remarkLines())
+            .contains("2.A deposit of 30% is required to confirm the stock reservation, the balance on 30 days credit.");
+        DealQuotationDto order = quotationService.update(created.id(), english.withDepositKind("ORDER"), salesActor);
+        assertThat(DealQuotationRenderAdapter.toRenderModel(order, null, null).remarkLines())
+            .contains("2.A deposit of 30% is required upon order confirmation, the balance on 30 days credit.");
+    }
+
     /** ไม่รับมัดจำ needs no payment term (feedback #123), and the document then prints no payment remark. */
     @Test
     void submit_zeroDepositWithNoTermChosen_goesForApproval_withNoPaymentRemark() {

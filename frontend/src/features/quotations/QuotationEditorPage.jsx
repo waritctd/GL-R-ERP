@@ -39,7 +39,7 @@ import {
   duplicateLocationLabelGroupIds, emptyLocationGroupIds,
   newLocationGroupId,
   REMAINDER_MODE_OPTIONS, UNLABELLED_LOCATION_TEXT, validateQuotationItem, VALIDITY_DAYS_OPTIONS,
-  VALIDITY_MODE_OPTIONS, FULL_PAYMENT_TERM_OPTIONS, DEPOSIT_KIND_OPTIONS,
+  VALIDITY_MODE_OPTIONS, FULL_PAYMENT_TERM_OPTIONS, DEPOSIT_KIND_OPTIONS, defaultLeadTimeForOrigin,
   carryContactDetails, printedContactLine, hasDealQuotationGrant, canSeeDealQuotationAttachments,
 } from './quotationMeta.js';
 import { isOversightReader, isOwnerOrKeyer } from '../tickets/dealOwnership.js';
@@ -154,6 +154,14 @@ function withoutPreviewedMoney(row) {
     netUnitPrice: null, lineAmount: null,
     ...(hasTypedPrice(row.listPriceSqm) ? { unitPrice: null } : {}),
   };
+}
+
+// The รับมัดจำ kind only means something for a deposit of 1-99% (blank = the 30% default), as in the printed line.
+function depositKindApplies(terms) {
+  if (terms.noDeposit) return false;
+  if (terms.depositPercent === '' || terms.depositPercent == null) return true;
+  const pct = Number(terms.depositPercent);
+  return pct > 0 && pct < 100;
 }
 
 // `defaults` is readQuotationDefaults()'s own return value (quotationPrefs.js) -- the rep's last saved terms,
@@ -425,6 +433,8 @@ export function QuotationEditorPage({ user, showToast }) {
   const [recipientType, setRecipientType] = useState('');
   const { catalog: stageCatalog, isLoading: stageCatalogLoading } = useStageCatalog();
   const recipientTouchedRef = useRef(false);
+  // Line ids the รับมัดจำ RESERVE pick ticked จากสต็อก on, so switching back to ORDER can undo exactly those.
+  const reserveTickedRef = useRef(new Set());
   // Once-per-ticket seed guards for the ?ticket= path (โครงการ and ผู้รับ — see their effects below). Declared
   // here, ABOVE the main seeding effect, because that effect clears them when the rep picks a different deal
   // through DealPicker.
@@ -1406,7 +1416,7 @@ export function QuotationEditorPage({ user, showToast }) {
     remainderMode: terms.noDeposit ? null : (terms.remainderMode || null),
     creditDays: terms.noDeposit && terms.fullPaymentTerm !== 'CREDIT' ? null : (terms.creditDays === '' ? null : Number(terms.creditDays)),
     fullPaymentTerm: terms.noDeposit ? (terms.fullPaymentTerm || null) : null,
-    depositKind: terms.depositKind || 'ORDER',
+    depositKind: depositKindApplies(terms) ? (terms.depositKind || 'ORDER') : 'ORDER',
     validityDays: terms.validityDays === '' ? null : Number(terms.validityDays),
     // V178: validityDays is ALWAYS sent, in both modes so DAYS mode has a real number to fall back to the moment
     // the rep switches back, or the moment special pricing is lost and this editor auto-switches them back.
@@ -2492,6 +2502,7 @@ export function QuotationEditorPage({ user, showToast }) {
             />
           ) : null}
         </div>
+          {depositKindApplies(terms) ? (
           <label className="mt-2 flex w-full flex-wrap items-center gap-2 text-xs font-bold" htmlFor="depositKind">
             รับมัดจำ
             <select
@@ -2504,15 +2515,22 @@ export function QuotationEditorPage({ user, showToast }) {
                 // RESERVE is for stock or incoming goods and makes no IR: tick จากสต็อก on every empty tile line, by the same
                 // patch the row's own checkbox sends (IN_TRANSIT and already-ticked lines stay). Direct quotations only.
                 if (depositKind === 'RESERVE' && !isPricingRequestOrigin) {
-                  items.filter((it) => lineTypeOf(it) === LINE_TYPE_TILE && !it.stockSource)
-                    .forEach((it) => updateItem(it.clientId, { stockSource: 'IN_THAILAND', leadTimeMinDays: null, leadTimeMaxDays: null }));
+                  const ticked = items.filter((it) => lineTypeOf(it) === LINE_TYPE_TILE && !it.stockSource);
+                  ticked.forEach((it) => updateItem(it.clientId, { stockSource: 'IN_THAILAND', leadTimeMinDays: null, leadTimeMaxDays: null }));
+                  ticked.forEach((it) => reserveTickedRef.current.add(it.clientId));
+                } else if (depositKind === 'ORDER') {
+                  // Undo only what RESERVE ticked (same patch as the row's own untick); lines ticked by hand stay.
+                  items.filter((it) => reserveTickedRef.current.has(it.clientId) && it.stockSource === 'IN_THAILAND')
+                    .forEach((it) => updateItem(it.clientId, { stockSource: null, ...defaultLeadTimeForOrigin(it.originCountry) }));
+                  reserveTickedRef.current.clear();
                 }
               }}
             >
               {DEPOSIT_KIND_OPTIONS.map((opt) => <option key={opt.code} value={opt.code}>{opt.label}</option>)}
             </select>
           </label>
-          {terms.depositKind === 'RESERVE' ? (
+          ) : null}
+          {depositKindApplies(terms) && terms.depositKind === 'RESERVE' ? (
             <p className="m-0 mt-1 text-xs text-text-muted">รายการที่ไม่ได้ติ๊ก “จากสต็อก” ยังต้องออกใบขอซื้อ (IR)</p>
           ) : null}
         </>

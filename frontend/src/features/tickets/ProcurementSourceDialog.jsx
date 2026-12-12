@@ -28,11 +28,7 @@ export function ProcurementSourceDialog({ open, ticketId, items = [], procuremen
   // Seeded once from the server's current coverage (the parent mounts the dialog per open).
   const [fromStock, setFromStock] = useState(() => {
     const byId = new Map((procurementSource?.lines ?? []).map((l) => [l.itemId, Boolean(l.fromStock)]));
-    // A RESERVE quotation ("เพื่อยืนยันการจองสินค้า") is for stock or incoming goods and makes no IR, so an undecided deal
-    // with nothing marked from stock yet starts every line on from stock. The rep can still change it.
-    const reserveSeed = procurementSource?.depositKind === 'RESERVE' && editable && !procurementSource?.decidedAt
-      && ![...byId.values()].some(Boolean);
-    return Object.fromEntries(items.map((it) => [it.id, reserveSeed || (byId.get(it.id) ?? false)]));
+    return Object.fromEntries(items.map((it) => [it.id, byId.get(it.id) ?? false]));
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);

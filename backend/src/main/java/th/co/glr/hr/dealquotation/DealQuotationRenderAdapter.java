@@ -834,13 +834,16 @@ public final class DealQuotationRenderAdapter {
      */
     /** The English twin of #depositLine -- same zero-deposit rule, same two remainderMode variants, English words. */
     private static String englishDepositLine(int depositPct, String fullPaymentTerm, String remainderMode,
-                                              Integer creditDays, String remainderText) {
+                                              Integer creditDays, String remainderText, String depositKind) {
         // English twin of the Thai branch above; see its own comment for why 100% and the 0%
         // fullPaymentTerm sentences are different cases.
         if (depositPct == 100) {
             return "2.Full payment (100%) is required upon order confirmation.";
         }
         if (depositPct != 0) {
+            if ("RESERVE".equals(depositKind)) {
+                return "2.A deposit of " + depositPct + "% is required to confirm the stock reservation, " + remainderText + ".";
+            }
             return "2.A deposit of " + depositPct + "% is required upon order confirmation, " + remainderText + ".";
         }
         // Item 4 (V181) English twin of the Thai branch above — same legacy fallback, same reason.
@@ -906,7 +909,7 @@ public final class DealQuotationRenderAdapter {
         lines.add("1.The quantities above are as received on " + shortEnglishDate(offerDate)
             + ". Please re-confirm the actual quantities with your installer before ordering.");
         lines.add(englishDepositLine(depositPct, quotation.fullPaymentTerm(), quotation.remainderMode(),
-            quotation.creditDays(), remainderText));
+            quotation.creditDays(), remainderText, quotation.depositKind()));
         int leadTimeLineIndex;
         if (hasBankBlock) {
             // The block sits straight after the PAYMENT remark, unnumbered, as it does in both of her samples. Numbering
@@ -1009,7 +1012,7 @@ public final class DealQuotationRenderAdapter {
         List<String> lines = new ArrayList<>();
         lines.add(EN_NON_TILE_LINE1);
         lines.add(englishDepositLine(depositPct, quotation.fullPaymentTerm(), quotation.remainderMode(),
-            quotation.creditDays(), remainderText));
+            quotation.creditDays(), remainderText, quotation.depositKind()));
         if (hasBankBlock) {
             lines.addAll(bankBlockLines);
         }

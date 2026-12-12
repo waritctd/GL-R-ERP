@@ -12634,7 +12634,6 @@ export const api = {
         pending: procurementDecisionOpen(ticket) && !decidedAt,
         decidedAt,
         quotationNumber: ticket.quotation?.number ?? null,
-        depositKind: ticket.quotation?.depositKind ?? 'ORDER',
         lines: (ticket.items ?? []).map((item) => ({ itemId: item.id, fromStock: itemFromStock(item) })),
       });
     },
