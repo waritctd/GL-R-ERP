@@ -62,6 +62,8 @@ abstract class AbstractDealDirectQuotationIntegrationTest extends AbstractPostgr
     private CustomerDto customer;
     private long projectId;
 
+    protected PricingRequestService pricingRequestService;
+
     @BeforeEach
     void wireDirectQuotationServices() {
         TicketRepository tickets = new TicketRepository(jdbc);
@@ -71,7 +73,7 @@ abstract class AbstractDealDirectQuotationIntegrationTest extends AbstractPostgr
         EmployeeRepository employees = new EmployeeRepository(
             jdbc, new EmployeeReferenceRepository(jdbc), new EmployeeCodeGenerator(jdbc));
         PricingRequestRepository pricingRequests = new PricingRequestRepository(jdbc);
-        PricingRequestService pricingRequestService = new PricingRequestService(pricingRequests, tickets,
+        pricingRequestService = new PricingRequestService(pricingRequests, tickets,
             notifications, objectMapper, new ContactRepository(jdbc),
             new FileStorageService("/tmp/glr-direct-quotation-test-uploads"), factoryQuoteCarryForward());
         ticketService = new TicketService(tickets, notifications, objectMapper, customers, new QuotationRenderer(),

@@ -2,8 +2,11 @@ package th.co.glr.hr.dealquotation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -20,6 +23,8 @@ import th.co.glr.hr.dealparty.DealPartyService;
 import th.co.glr.hr.employee.EmployeeCodeGenerator;
 import th.co.glr.hr.employee.EmployeeReferenceRepository;
 import th.co.glr.hr.employee.EmployeeRepository;
+import th.co.glr.hr.pricingrequest.PricingRequestRequests;
+import th.co.glr.hr.pricingrequest.QuantityType;
 import th.co.glr.hr.ticket.DealStage;
 import th.co.glr.hr.ticket.TicketEventKind;
 import th.co.glr.hr.ticket.TicketRepository;
@@ -99,6 +104,55 @@ class DealPartyIntegrationTest extends AbstractDealDirectQuotationIntegrationTes
         refusal(() -> partyService.createAddOnOrder(-1L, salesActor), HttpStatus.NOT_FOUND);
         jdbc.update("UPDATE sales.ticket SET lifecycle = 'CANCELLED' WHERE ticket_id = :id", Map.of("id", ticketId));
         refusal(() -> partyService.createAddOnOrder(ticketId, salesActor), HttpStatus.CONFLICT);
+    }
+
+    /** A price asked after the order is confirmed lands in a new add-on order; the confirmed order is untouched. */
+    @Test
+    void priceRequestAfterTheOrder_opensOneAddOnOrder_andLeavesNoneBehindWhenRefused() {
+        var addOnRequests = transactional(new th.co.glr.hr.dealparty.AddOnPricingRequestService(partyService,
+            pricingRequestService, tickets));
+        long ticketId = deal(salesActor);
+        var item = new PricingRequestRequests.PricingRequestItemRequest(
+            null, null, null, "แบรนด์ตัวอย่าง", "รุ่นสั่งเพิ่ม", "กระเบื้องสั่งเพิ่ม", "ขาว", "ด้าน", "60x60", "โรงงานตัวอย่าง",
+            null, null, null, null, QuantityType.CONFIRMED, null, null, null,
+            null, new BigDecimal("10"), new BigDecimal("0.36"), WastageCalculator.QUANTITY_MODE_PIECES,
+            null, 40, WastageCalculator.WASTAGE_MODE_NONE, null, 4, null, false, "อิตาลี", 30, 45, null, null, null);
+        var request = new PricingRequestRequests.CreatePricingRequestRequest("BUYER", null, "ผู้ซื้อ สั่งเพิ่ม",
+            LocalDate.now().plusDays(14), null, "THB", null, UUID.randomUUID().toString(), List.of(item));
+        // Before the order is confirmed the job takes the request itself.
+        refusal(() -> addOnRequests.create(ticketId, request, salesActor), HttpStatus.CONFLICT);
+        refusal(() -> addOnRequests.create(ticketId, request, otherSalesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> addOnRequests.create(ticketId, request, otherSalesActor), HttpStatus.FORBIDDEN);
+
+        var quotation = approved(ticketId, draft().withRecipientType("BUYER"), salesActor);
+        quotationService.confirmOrderFromDirectQuotation(quotation.id(), salesActor);
+        refusal(() -> pricingRequestService.createDraft(ticketId, request, salesActor), HttpStatus.CONFLICT);
+        refusal(() -> addOnRequests.create(ticketId, request, otherSalesActor), HttpStatus.FORBIDDEN);
+        assertThat(summary(ticketId).addOnCount()).as("a refused request opens no order").isZero();
+
+        var created = addOnRequests.create(ticketId, request, salesActor);
+        TicketSummaryDto addOn = summary(created.summary().ticketId());
+        assertThat(addOn.parentTicketId()).isEqualTo(ticketId);
+        assertThat(addOn.childKind()).isEqualTo("ADD_ON");
+        assertThat(addOn.paymentStatus()).isNull();
+        assertThat(created.summary().status()).isEqualTo("DRAFT");
+        assertThat(addOnRequests.create(ticketId, request, salesActor).summary().id())
+            .as("a retry returns the same request").isEqualTo(created.summary().id());
+        assertThat(summary(ticketId).addOnCount()).isEqualTo(1);
+        assertThat(pricingRequestService.submit(created.summary().id(), salesActor).summary().status()).isEqualTo("SUBMITTED");
+        assertThat(summary(ticketId).paymentStatus()).as("the confirmed order is untouched").isNotNull();
+
+        // A finished job can still ask; a cancelled one cannot.
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'COMPLETED' WHERE ticket_id = :id", Map.of("id", ticketId));
+        var second = new PricingRequestRequests.CreatePricingRequestRequest("BUYER", null, "ผู้ซื้อ สั่งเพิ่ม",
+            LocalDate.now().plusDays(14), null, "THB", null, UUID.randomUUID().toString(), List.of(item));
+        assertThat(summary(addOnRequests.create(ticketId, second, salesActor).summary().ticketId()).code())
+            .endsWith("-3");
+        refusal(() -> partyService.createAddOnOrder(ticketId, salesActor), HttpStatus.CONFLICT);
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'CANCELLED' WHERE ticket_id = :id", Map.of("id", ticketId));
+        var third = new PricingRequestRequests.CreatePricingRequestRequest("BUYER", null, "ผู้ซื้อ สั่งเพิ่ม",
+            LocalDate.now().plusDays(14), null, "THB", null, UUID.randomUUID().toString(), List.of(item));
+        refusal(() -> addOnRequests.create(ticketId, third, salesActor), HttpStatus.CONFLICT);
     }
 
     /** v2.3.0 read-all grant: a flagged rep who does not own the deal lists its parties and still cannot add one. */

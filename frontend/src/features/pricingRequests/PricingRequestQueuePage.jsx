@@ -418,7 +418,7 @@ export function PricingRequestQueuePage({ user, showToast }) {
     },
   });
 
-  // Mirrors who canCreatePricingRequest lets through on some job: a rep, or Sales Support on any job.
+  // Mirrors who pricingRequestRoute lets through on some job: a rep, or Sales Support on any job.
   const createButton = user.role === 'sales' || holdsAllSalesDocumentsGrant(user) ? (
     <Button type="button" variant="primary" data-testid="pcr-queue-create" onClick={() => setPickingJob(true)}>
       <Icon name="plus" size={14} />

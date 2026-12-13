@@ -426,6 +426,8 @@ export function PricingRequestCreateModal({
   party = null,
   // Create mode only: the job's quotation whose product lines seed the form.
   sourceQuotation = null,
+  // Create mode only: one line above the form saying where this request will live (an add-on order).
+  notice = null,
 }) {
   const isEdit = mode === 'edit';
   const isRevision = mode === 'revision';
@@ -936,6 +938,7 @@ export function PricingRequestCreateModal({
       )}
     >
       <div ref={bodyRef} className="flex flex-col gap-4">
+        {notice ? <p className="m-0 rounded-md bg-info-bg px-3 py-2 text-sm text-text">{notice}</p> : null}
         {isRevision ? (
           <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
             เหตุผลของการแก้ไข *

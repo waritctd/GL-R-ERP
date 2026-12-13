@@ -1,5 +1,6 @@
-import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -10,14 +11,15 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { formatThaiDate, pricingRequestStatusLabel } from '../../utils/format.js';
 import {
-  canCancelPricingRequest, canCreatePricingRequest, canPickupPricingRequest,
-  canSubmitPricingRequest, canUpdatePricingRequest, pricingRequestRecipientLabel,
+  canCancelPricingRequest, canPickupPricingRequest,
+  canSubmitPricingRequest, canUpdatePricingRequest, pricingRequestRecipientLabel, pricingRequestRoute,
   RECIPIENT_OPTIONS,
 } from './pricingRequestMeta.js';
 import { PricingRequestCreateModal } from './PricingRequestCreateModal.jsx';
-import { PricePartyModal } from './PricingRequestPickers.jsx';
+import { AddOnPriceModal, PricePartyModal, WakeJobModal } from './PricingRequestPickers.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { CLOSED_PARTY_STATUSES } from '../tickets/dealPartyMeta.js';
+import { nextAddOnCode } from '../tickets/orderChain.js';
 
 /** Every action in this panel is a react-query mutation whose failure used to go NOWHERE: none of them had an
  * onError or rendered `.error`, so a rejected call left the button looking like it simply did nothing, with
@@ -58,11 +60,24 @@ const EVENT_LABEL = {
 /** Per-deal PricingRequest section (commit 6): the deal's own pricing requests, with per-row expansion showing
  * that request's items + its own event log. `deal` is the ticket's summary (createdById + lifecycle) — used
  * for the create gate and its live direct quotation; this component does not know about ticket status/stage.
- * `parties`: the deal's parties (null while loading). `openOnMount`: คิวขอราคา sent the user here to create one. */
+ * `parties`: the deal's parties (null while loading). `openOnMount`: คิวขอราคา sent the user here to create one.
+ * `wake`: `{ lost, run }` when this viewer may resume / reopen the paused or lost job (run resolves true on success). */
+// The add-on order has no product lines or parties of its own, so nothing may point at the source job's.
+function forAddOn(payload) {
+  return { ...payload, partyId: null, items: payload.items.map((item) => ({ ...item, sourceTicketItemId: null })) };
+}
+
 export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
-  ticketId, deal, ticketItems = [], parties = [], user, showToast, openOnMount = false, onOpened,
+  ticketId, deal, ticketItems = [], parties = [], user, showToast, openOnMount = false, onOpened, wake = null,
 }, ref) {
   const phone = useIsMobile();
+  const navigate = useNavigate();
+  // 'addon' | 'wake' while that sheet is up; `inAddOn` once the form is filling a request for a NEW add-on order.
+  const [gate, setGate] = useState(null);
+  const [inAddOn, setInAddOn] = useState(false);
+  const [waking, setWaking] = useState(false);
+  const wakingRef = useRef(false);
+  const addOnTicketRef = useRef(null);
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false); // false, or when it was opened
   const [createRecipientType, setCreateRecipientType] = useState(null);
@@ -114,16 +129,24 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
     onSuccess: invalidate,
   });
 
-  const canCreate = canCreatePricingRequest(user, deal);
+  const route = pricingRequestRoute(user, deal);
+  const canCreate = route === 'direct' || route === 'addon' || (route === 'wake' && wake != null);
   const live = deal?.liveDirectQuotation ?? null;
+  // The confirmed order's own quotation seeds a request that goes in an add-on order.
+  const confirmedQuery = useQuery({
+    queryKey: queryKeys.dealQuotationsByTicketWithConfirmed(ticketId),
+    queryFn: () => api.dealQuotations.listForTicket(ticketId),
+    enabled: inAddOn,
+  });
 
   // Several contractors still bidding: the price is for one of them, so ask which first.
   const openParties = (parties ?? []).filter((party) => !CLOSED_PARTY_STATUSES.includes(party.status));
-  const asksParty = openParties.filter((party) => party.role === 'BUYER').length > 1
+  const asksParty = !inAddOn && openParties.filter((party) => party.role === 'BUYER').length > 1
     && !['DESIGNER', 'OWNER'].includes(createRecipientType);
   const choosingParty = createOpen && asksParty && createParty == null;
   // The quotation whose lines seed the form: the chosen party's own, else the deal's live direct one.
-  const sourceQuotationId = createParty ? createParty.latestQuotationId : live?.id;
+  const sourceQuotationId = inAddOn ? confirmedQuery.data?.orderConfirmedQuotationId
+    : createParty ? createParty.latestQuotationId : live?.id;
   const sourceQuery = useQuery({
     // Read afresh per opening: the form copies these lines once, so a cached older copy would stay in it.
     queryKey: [...queryKeys.dealQuotationDetail(sourceQuotationId), 'price-request', createOpen],
@@ -132,25 +155,63 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
     retry: false,
   });
   // A quotation that cannot be read only costs the prefill: the form then starts from the deal's own lines.
-  const seeding = parties == null || (sourceQuotationId != null && sourceQuery.isLoading);
+  const seeding = parties == null || (inAddOn && confirmedQuery.isLoading)
+    || (sourceQuotationId != null && sourceQuery.isLoading);
 
-  function openCreate(recipientType = null) {
+  function openForm(recipientType = null, addOn = false) {
+    setGate(null);
+    setInAddOn(addOn);
     setCreateRecipientType(recipientType);
     setCreateParty(null);
     setCreateOpen(Date.now());
   }
+  // The one door: a paused job is woken first, a confirmed one asks which add-on order, else straight to the form.
+  function openCreate(recipientType = null) {
+    if (route === 'wake' || route === 'addon') {
+      setCreateRecipientType(recipientType);
+      setGate(route);
+    } else openForm(recipientType);
+  }
   function closeCreate() {
+    setGate(null);
     setCreateOpen(false);
+    setInAddOn(false);
     setCreateRecipientType(null);
     setCreateParty(null);
     // The form may have saved a DRAFT whose send then failed: re-read on close too.
     invalidate();
+    // A request saved into a new add-on order lives there: go to it.
+    if (addOnTicketRef.current != null) {
+      const addOnTicketId = addOnTicketRef.current;
+      addOnTicketRef.current = null;
+      queryClient.invalidateQueries({ queryKey: ['tickets'] });
+      showToast?.('success', 'เปิดออเดอร์เพิ่มและบันทึกคำขอราคาแล้ว');
+      navigate(`/tickets/${addOnTicketId}?tab=quote`);
+    }
   }
+
+  // เปิดงานต่อแล้วขอราคา: once the job is ACTIVE again its own route (direct or add-on) takes over.
+  async function wakeThenCreate() {
+    if (wakingRef.current) return;
+    setWaking(true);
+    wakingRef.current = true;
+    const ok = await wake.run();
+    wakingRef.current = false;
+    setWaking(false);
+    if (!ok) setGate(null);
+  }
+  useEffect(() => {
+    if (gate === 'wake' && route !== 'wake') {
+      if (route === 'direct' || route === 'addon') openCreate(createRecipientType);
+      else setGate(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gate, route]);
 
   useEffect(() => {
     if (!openOnMount) return;
     if (canCreate) openCreate();
-    else showToast?.('error', 'งานนี้สร้างคำขอราคาไม่ได้แล้ว');
+    else showToast?.('error', route === 'wake' ? 'งานนี้พักหรือปิดไว้ ต้องเปิดงานต่อก่อนจึงขอราคาได้' : 'งานนี้สร้างคำขอราคาไม่ได้แล้ว');
     onOpened?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openOnMount]);
@@ -184,9 +245,13 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
       {empty && canCreate ? (
         <div className="grid gap-3 px-5 py-4 mobile:px-4">
           <p className="m-0 text-sm text-text-muted">
-            {live
-              ? `ยังไม่มีคำขอราคา · ขอราคาใหม่จากฝ่ายนำเข้าได้ ใบเสนอราคา ${live.number} ยังใช้ได้ระหว่างรอ`
-              : 'ยังไม่มีคำขอราคา · ส่งรายการสินค้าให้ฝ่ายนำเข้าขอราคาได้'}
+            {route === 'addon'
+              ? 'ยังไม่มีคำขอราคา · ลูกค้ายืนยันคำสั่งซื้อแล้ว คำขอใหม่จะอยู่ในออเดอร์เพิ่ม ออเดอร์เดิมไม่เปลี่ยน'
+              : route === 'wake'
+                ? `ยังไม่มีคำขอราคา · ${wake.lost ? 'งานนี้ปิดเป็นเสียงานแล้ว เปิดงานอีกครั้งแล้วขอราคาได้' : 'งานนี้พักไว้อยู่ เปิดงานต่อแล้วขอราคาได้'}`
+                : live
+                  ? `ยังไม่มีคำขอราคา · ขอราคาใหม่จากฝ่ายนำเข้าได้ ใบเสนอราคา ${live.number} ยังใช้ได้ระหว่างรอ`
+                  : 'ยังไม่มีคำขอราคา · ส่งรายการสินค้าให้ฝ่ายนำเข้าขอราคาได้'}
           </p>
           {phone ? createButton : null}
         </div>
@@ -257,7 +322,7 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
                         style={{ color: 'var(--color-danger)', borderColor: 'var(--color-danger-border)' }}
                         onClick={() => setCancelDraft({ id: pr.id, reason: '' })}
                       >
-                        ยกเลิก
+                        ยกเลิกคำขอ
                       </Button>
                     ) : null}
                     {/* Cancel renders its own error inside the modal that stays open on failure; submit is the only action fired
@@ -311,6 +376,17 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
         </div>
       )}
 
+      {gate === 'wake' && wake ? (
+        <WakeJobModal lost={wake.lost} busy={waking} onClose={closeCreate} onConfirm={wakeThenCreate} />
+      ) : null}
+      {gate === 'addon' ? (
+        <AddOnPriceModal
+          deal={deal}
+          onClose={closeCreate}
+          onPickExisting={(order) => { setGate(null); navigate(`/tickets/${order.ticketId}?tab=quote&newPriceRequest=1`); }}
+          onPickNew={() => openForm(createRecipientType, true)}
+        />
+      ) : null}
       {choosingParty && parties != null ? (
         <PricePartyModal parties={openParties} onClose={closeCreate} onPick={setCreateParty} />
       ) : null}
@@ -326,14 +402,20 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
           ticketItems={ticketItems}
           deal={deal}
           showToast={showToast}
-          initialRecipientType={createRecipientType ?? RECIPIENT_OPTIONS.find((r) => r.code === live?.recipientType)?.code ?? null}
+          notice={inAddOn ? `คำขอนี้จะอยู่ในออเดอร์เพิ่ม ${nextAddOnCode(deal)} · ออเดอร์เดิมไม่เปลี่ยน` : null}
+          initialRecipientType={createRecipientType ?? RECIPIENT_OPTIONS.find((r) => r.code === (sourceQuery.data ?? live)?.recipientType)?.code ?? null}
           onClose={closeCreate}
           onCreated={closeCreate}
-          createFn={(payload) => api.pricingRequests.create(ticketId, payload)}
+          createFn={inAddOn
+            ? (payload) => api.pricingRequests.createInAddOn(ticketId, forAddOn(payload)).then((created) => {
+              addOnTicketRef.current = created?.pricingRequest?.summary?.ticketId ?? null;
+              return created;
+            })
+            : (payload) => api.pricingRequests.create(ticketId, payload)}
           submitFn={(id) => api.pricingRequests.submit(id)}
           // Wired even in create mode so the modal's duplicate-draft retry guard (Fix 1) can push a retry's edits onto
           // an already-created draft via PUT instead of calling createFn a second time.
-          updateFn={(id, payload) => api.pricingRequests.update(id, payload)}
+          updateFn={(id, payload) => api.pricingRequests.update(id, inAddOn ? forAddOn(payload) : payload)}
         />
       ) : null}
 

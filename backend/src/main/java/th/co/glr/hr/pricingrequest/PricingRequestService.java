@@ -1524,6 +1524,12 @@ public class PricingRequestService {
         }
     }
 
+    /** The actor's own request already created under this clientRequestId, if any (AddOnPricingRequestService's retry guard). */
+    public java.util.Optional<PricingRequestDetailDto> findOwnByClientRequestId(String clientRequestId, UserPrincipal actor) {
+        PricingRequestSummaryDto existing = existingForClientRequest(actor.id(), validateClientRequestId(clientRequestId));
+        return existing == null ? java.util.Optional.empty() : java.util.Optional.of(detail(existing.id()));
+    }
+
     private PricingRequestSummaryDto existingForClientRequest(long requestedBy, String clientRequestId) {
         var existing = requests.findByClientRequestId(requestedBy, clientRequestId);
         return existing == null ? null : existing.orElse(null);

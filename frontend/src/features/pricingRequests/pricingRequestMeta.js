@@ -117,12 +117,23 @@ export function unitBasisLabel(value) {
   return UNIT_BASIS_OPTIONS.find((u) => u.code === value)?.label ?? value ?? '-';
 }
 
-/** Mirrors PricingRequestService.createDraft: sales (deal owner), deal ACTIVE, order not yet confirmed. */
-export function canCreatePricingRequest(user, deal) {
-  return isSalesOwner(deal, user)
-    && (deal?.lifecycle ?? 'ACTIVE') === 'ACTIVE'
-    && deal?.paymentStatus == null;
+/**
+ * Where สร้างคำขอราคา leads for this viewer on this job, or null when it cannot be asked at all:
+ *  'direct' on the job itself (PricingRequestService.createDraft: owner sales, ACTIVE, order not confirmed);
+ *  'addon'  the order is confirmed (or the job finished), so the request goes in a สั่งเพิ่ม order
+ *           (AddOnPricingRequestService.create);
+ *  'wake'   the job is paused or lost: it must be resumed / reopened first (the server lists who may).
+ * A cancelled job has no way back, so nothing is offered.
+ */
+export function pricingRequestRoute(user, deal) {
+  if (!isSalesOwner(deal, user)) return null;
+  const lifecycle = deal?.lifecycle ?? 'ACTIVE';
+  if (['ON_HOLD', 'DORMANT', 'CLOSED_LOST'].includes(lifecycle)) return 'wake';
+  if (lifecycle !== 'ACTIVE' && lifecycle !== 'COMPLETED') return null;
+  if (deal?.paymentStatus != null) return 'addon';
+  return lifecycle === 'ACTIVE' ? 'direct' : null;
 }
+
 
 /** Mirrors PricingRequestService.updateDraft: owner sales, DRAFT only. */
 export function canUpdatePricingRequest(user, pr) {
