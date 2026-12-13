@@ -139,25 +139,19 @@ class StockDeclarationNotificationIntegrationTest extends AbstractPostgresIntegr
             .describedAs("the once-only latch rolled back too").isNull();
     }
 
-    /** Sales Support (a sales_manager holding the all-documents grant) decides the source on a deal she created,
-     * and still not on another rep's deal. */
+    /** Sales Support (a sales_manager holding the all-documents grant) decides the source on another rep's deal. */
     @Test
-    void aGrantHolderDecidesTheSourceOnHerOwnDealOnly() {
+    void aGrantHolderDecidesTheSourceOnAnotherRepsDeal() {
         UserPrincipal support = principal(salesManagerId, "ผู้จัดการ ฝ่ายขาย", "sales_manager");
         jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'MANAGE_ALL_SALES_DOCUMENTS')",
             Map.of("id", salesManagerId));
         long theirs = createLegacyTicket(List.of(item("100.00")));
-        long hers = createLegacyTicket(List.of(item("100.00")));
-        jdbc.update("UPDATE sales.ticket SET created_by = :id WHERE ticket_id = :t", Map.of("id", salesManagerId, "t", hers));
+        assertThat(ticketService.getProcurementSource(theirs, support).editable()).isTrue();
 
-        assertThatThrownBy(() -> ticketService.decideProcurementSource(theirs, split(theirs, false), support))
-            .isInstanceOf(th.co.glr.hr.common.ApiException.class).hasMessageContaining("ไม่มีสิทธิ์");
-        assertThat(ticketService.getProcurementSource(hers, support).editable()).isTrue();
-
-        ticketService.decideProcurementSource(hers, split(hers, false), support);
+        ticketService.decideProcurementSource(theirs, split(theirs, false), support);
 
         assertThat(jdbc.queryForObject("SELECT procurement_source_decided_at FROM sales.ticket WHERE ticket_id = :id",
-            Map.of("id", hers), java.sql.Timestamp.class)).isNotNull();
+            Map.of("id", theirs), java.sql.Timestamp.class)).isNotNull();
     }
 
     private TicketService newTicketService(TicketRepository ticketRepository,

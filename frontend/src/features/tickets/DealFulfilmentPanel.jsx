@@ -22,7 +22,7 @@ import { nextFulfilmentActionCode } from './importActions.js';
 import { ImportRequestFactoryCard } from './ImportRequestFactoryCard.jsx';
 import { LotSheet } from './IncomingGoodsPanel.jsx';
 import { NotDeliveredSheet } from './delivery/NotDeliveredSheet.jsx';
-import { canDeclareOwnStock, isSalesOwner } from './dealOwnership.js';
+import { isSalesOwner } from './dealOwnership.js';
 import { canAccessPath, runsImportSteps } from '../../app/permissions.js';
 
 const MISSING_COUNTRY_PREFIX = 'กรุณาระบุประเทศให้กับโรงงานใหม่: ';
@@ -291,7 +291,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
   const canFullWriteStoredIr = role === 'ceo' || isOwner;
   // TicketService#canDeclareStockCoverage: the CEO, or the deal's owner/keyer who is a sales rep or holds the
   // all-documents grant (Sales Support on her own deal). The grant does NOT reach another rep's deal.
-  const canDeclareStock = role === 'ceo' || canDeclareOwnStock(summary, user);
+  const canDeclareStock = role === 'ceo' || isSalesOwner(summary, user);
   // ImportRequestService.REQUIRED_BY_ROLES = {sales, ceo} (a sales_manager holder gets the IR controls, not this field).
   const canSetRequiredBy = role === 'ceo' || (role === 'sales' && isOwner);
   const canFooterWriteStoredIr = role === 'ceo';

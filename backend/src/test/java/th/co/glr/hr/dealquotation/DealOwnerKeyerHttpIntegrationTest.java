@@ -145,17 +145,6 @@ class DealOwnerKeyerHttpIntegrationTest extends AbstractDealQuotationSlice2Integ
         assertForbidden(() -> ticketService.verifyClose(ticketId, holder));
     }
 
-    /** Ploy 2026-11-19: declaring stock coverage stays the CEO's or the sales-role owner/keyer's; a holder is refused. */
-    @Test
-    void grantHolder_isRefusedTheStockDeclaration_onSomeoneElsesDeal() throws Exception {
-        long ticketId = keyedDeal();
-        UserPrincipal holder = grantHolder();
-
-        assertForbidden(() -> ticketService.decideProcurementSource(ticketId,
-            new th.co.glr.hr.ticket.ProcurementSourceRequest(java.util.List.of(
-                new th.co.glr.hr.ticket.ProcurementSourceRequest.Line(1L, true))), holder));
-    }
-
     /** thirdRep (role sales, not owner/keyer of anything) with the grant switched on. */
     private UserPrincipal grantHolder() {
         jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",

@@ -30,7 +30,7 @@ import { canApproveDealQuotationNow } from '../quotations/quotationMeta.js';
 import {
   nextSalesAction, outcomeSecondaryAction, PARTY_LABEL, pendingRequestQuotation, reviseAction, REVISE_STAGES, SALES_ACTION,
 } from './salesActions.js';
-import { canDeclareOwnStock, holdsAllSalesDocumentsGrant } from './dealOwnership.js';
+import { holdsAllSalesDocumentsGrant, isSalesOwner } from './dealOwnership.js';
 import { nextImportAction } from './importActions.js';
 import { nextAccountAction } from './accountActions.js';
 
@@ -106,8 +106,8 @@ export function resolveWorkState(user, deal, pricingRequests = [], { reviseTarge
 
   // Old deals pick each line's source themselves; new ones follow their quotation.
   if (action?.key === SALES_ACTION.CHOOSE_PROCUREMENT_SOURCE) {
-    // TicketService#canDeclareStockCoverage: a grant holder decides it only on a deal she created or keyed.
-    if (!canDeclareOwnStock(deal, user)) return { action: null };
+    // TicketService#canDeclareStockCoverage: the deal's rep, or Sales Support on any deal.
+    if (!isSalesOwner(deal, user)) return { action: null };
     return { action, bannerText: procurementSource?.legacy ? 'เลือกว่าสินค้าสั่งนำเข้าหรือมาจากสต็อก' : 'ตรวจที่มาสินค้าตามใบเสนอราคา' };
   }
 

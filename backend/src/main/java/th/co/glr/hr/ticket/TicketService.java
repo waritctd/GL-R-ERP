@@ -59,7 +59,7 @@ public class TicketService {
     // DERIVED from the two sets canDeclareStockCoverage actually tests ({@link #CEO_ROLES} +
     // {@link #SALES_ROLES}), never hand-written, so it cannot silently drift from them if either is
     // ever changed. requireRole also admits an all-documents grant holder against this set, and
-    // canDeclareStockCoverage then lets her through only on a deal she created or keyed. It is only the first of two gates: passing this set says "your role could declare
+    // canDeclareStockCoverage lets her through on every deal. It is only the first of two gates: passing this set says "your role could declare
     // on SOME deal", not "on THIS one" — a sales rep still has to own the deal. See requireViewAccess
     // for the same two-stage role-then-row shape.
     private static final Set<String> STOCK_DECLARATION_ROLES =
@@ -5094,19 +5094,14 @@ public class TicketService {
      * created this deal. {@code sales_manager} is deliberately NOT included even though {@link
      * #requireDealOwnership} grants it — the rule is "Sales declares", and the declaration feeds
      * the owning rep's own STOCK_BONUS input, so letting oversight write another rep's commission
-     * input is a wider grant than intended. The one exception is a deal the holder of the
-     * all-documents grant created or keyed herself: there she is the declaring party. {@code ceo} has access through {@link #CEO_ROLES}
+     * input is a wider grant than intended. A holder of the all-documents grant (Sales Support) is
+     * the exception: she declares on every deal, as its owner would. {@code ceo} has access through {@link #CEO_ROLES}
      * as an oversight/override, not through ownership — the same shape as {@link #canWriteDelivery}.
      */
     private boolean canDeclareStockCoverage(TicketSummaryDto s, UserPrincipal actor) {
-        // The MANAGE_ALL_SALES_DOCUMENTS grant does NOT reach another rep's deal (Ploy 2026-11-19). A holder who
-        // created or keyed the deal declares on it like its rep (Ploy 2026-12-14): the grant read admits only the
-        // sales and sales_manager roles, so this is how a sales_manager doing Sales Support finishes her own deal.
-        if (CEO_ROLES.contains(actor.role())) {
-            return true;
-        }
-        return DealOwnership.isOwnerOrKeyer(s, actor.id())
-            && (SALES_ROLES.contains(actor.role()) || employeeAuth.canManageAllSalesDocuments(actor));
+        // A MANAGE_ALL_SALES_DOCUMENTS holder (Sales Support) declares on every deal, as its owner would (Ploy 2026-12-14,
+        // replacing the 2026-11-19 limit to her own deals). The grant read admits only the sales and sales_manager roles.
+        return CEO_ROLES.contains(actor.role()) || ownsDeal(s, actor);
     }
 
     /**

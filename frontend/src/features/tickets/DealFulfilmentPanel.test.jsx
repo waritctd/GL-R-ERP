@@ -332,14 +332,11 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       fireEvent.click(await screen.findByTestId('deal-fulfilment-choose-source'));
       expect(onChoose).toHaveBeenCalledTimes(1);
     });
-    // TicketService#canDeclareStockCoverage: the grant counts only on the holder's own deal, never on another rep's.
-    it('a canManageAllSalesDocuments holder on another rep\'s deal gets no จัดซื้อสินค้า button (the server refuses the declaration)', async () => {
+    // TicketService#canDeclareStockCoverage: Sales Support declares on every deal.
+    it('a canManageAllSalesDocuments holder on another rep\'s deal gets the จัดซื้อสินค้า button too', async () => {
       const holder = { ...OTHER_REP, canManageAllSalesDocuments: true };
       renderPanelWithChoose(holder, vi.fn(), { legacy: true, pending: true, editable: true, decidedAt: null });
-      await screen.findByTestId('deal-fulfilment-create-ir-drafts');
-      expect(screen.queryByTestId('deal-fulfilment-choose-source')).toBeNull();
-      // ...and no hint telling them to press a button they cannot see
-      expect(screen.queryByTestId('ir-source-hint')).toBeNull();
+      expect(await screen.findByTestId('deal-fulfilment-choose-source')).toBeTruthy();
     });
     it('before the deposit is settled there is no จัดซื้อสินค้า button either (same gate as the IR button)', async () => {
       const onChoose = vi.fn();

@@ -4,7 +4,7 @@ import { isPastProcurement } from '../features/finance/moneyMilestone.js';
 import { accountOwesStep } from '../features/tickets/accountActions.js';
 import { docBelongsToRound, MAX_UPLOAD_BYTES } from '../features/tickets/delivery/deliveryRound.js';
 import { runsImportSteps } from '../app/permissions.js';
-import { actsAsOwner, canDeclareOwnStock, holdsAllSalesDocumentsGrant, isOwnerOrKeyer, isSalesOwner } from '../features/tickets/dealOwnership.js';
+import { actsAsOwner, holdsAllSalesDocumentsGrant, isOwnerOrKeyer, isSalesOwner } from '../features/tickets/dealOwnership.js';
 import {
   chainDepositBlockedReason, chainDepositState, chainListStage, chainOrderConfirmed, chainRemainingBlockedReason,
   chainRemainingPrerequisiteReason, chainRemainingState,
@@ -12635,7 +12635,7 @@ export const api = {
       const { user, ticket } = requireTicketViewer(id);
       const legacy = isLegacyStockSource(ticket);
       const decidedAt = ticket.procurementDecidedAt ?? null;
-      const owns = canDeclareOwnStock(ticket, user); // canDeclareStockCoverage: owner/keyer, the grant never reaches another rep's deal
+      const owns = isSalesOwner(ticket, user); // canDeclareStockCoverage: the deal's rep, or Sales Support on any deal
       return delay({
         legacy,
         editable: legacy && !decidedAt && procurementDecisionOpen(ticket) && (user.role === 'ceo' || owns),
@@ -12650,7 +12650,7 @@ export const api = {
       const ticket = findTicketRaw(Number(id));
       // TicketService#canDeclareStockCoverage: CEO, or the owner/keyer as a sales rep or an all-documents grant holder
       const user = requireSession();
-      if (user.role !== 'ceo' && !canDeclareOwnStock(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (user.role !== 'ceo' && !isSalesOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       requireActive(ticket);
       if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
         fail('เลือกที่มาสินค้าได้หลังจากยืนยันคำสั่งซื้อของลูกค้าแล้วเท่านั้น (ตั้งแต่ขั้นตอน ORDER_RECEIVED)', 409);

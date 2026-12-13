@@ -24,12 +24,6 @@ export function isSalesOwner(deal, user) {
   return (user?.role === 'sales' || holdsAllSalesDocumentsGrant(user)) && actsAsOwner(deal, user);
 }
 
-/** TicketService#canDeclareStockCoverage without its CEO branch: the deal's owner/keyer, as a sales rep or as a holder of
- * the all-documents grant. Narrower than isSalesOwner: the grant alone never declares stock on another rep's deal. */
-export function canDeclareOwnStock(deal, user) {
-  return isOwnerOrKeyer(deal, user?.id) && (user?.role === 'sales' || holdsAllSalesDocumentsGrant(user));
-}
-
 /** v2.3.0 oversight reader: a sales_manager (by role) or a holder of the per-person read-all grant (AuthResponse.readAllSales,
  * a hint the server re-reads live), never import or account. READ presentation only: write controls keep their own role/owner
  * checks, so a reader is never mapped to sales_manager. Mirrors the backend OversightReader. */
