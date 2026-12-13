@@ -58,7 +58,8 @@ public class TicketService {
     // "Sales declares, CEO may correct/override" (S18 is Sales's).
     // DERIVED from the two sets canDeclareStockCoverage actually tests ({@link #CEO_ROLES} +
     // {@link #SALES_ROLES}), never hand-written, so it cannot silently drift from them if either is
-    // ever changed. It is only the first of two gates: passing this set says "your role could declare
+    // ever changed. requireRole also admits an all-documents grant holder against this set, and
+    // canDeclareStockCoverage then lets her through only on a deal she created or keyed. It is only the first of two gates: passing this set says "your role could declare
     // on SOME deal", not "on THIS one" — a sales rep still has to own the deal. See requireViewAccess
     // for the same two-stage role-then-row shape.
     private static final Set<String> STOCK_DECLARATION_ROLES =
@@ -66,7 +67,7 @@ public class TicketService {
             .collect(Collectors.toUnmodifiableSet());
     // Per-item stock-commission weighting (V148): a DIFFERENT gate from STOCK_DECLARATION_ROLES
     // above, deliberately. qty_from_stock is the rep's own DECLARATION ("Sales
-    // declares" -- canDeclareStockCoverage excludes sales_manager from that gate on purpose, even
+    // declares" -- canDeclareStockCoverage excludes sales_manager oversight from that gate on purpose, even
     // though requireDealOwnership would otherwise grant it, because that write feeds the OWNING
     // rep's own commission input). This multiplier is the opposite direction: a manager APPROVING
     // a weight against a rep's commission input -- the same oversight role sales_manager already
@@ -1816,8 +1817,7 @@ public class TicketService {
         TicketSummaryDto s = ticket.summary();
         boolean legacy = tickets.isLegacyStockSourceDeal(ticketId);
         Instant decidedAt = tickets.findProcurementSourceDecidedAt(ticketId).orElse(null);
-        boolean editable = legacy && decidedAt == null && decisionStageOpen(s)
-            && STOCK_DECLARATION_ROLES.contains(actor.role()) && canDeclareStockCoverage(s, actor);
+        boolean editable = legacy && decidedAt == null && decisionStageOpen(s) && canDeclareStockCoverage(s, actor);
         String number = tickets.findOrderConfirmedQuotationId(ticketId)
             .flatMap(id -> tickets.quotationNumber(id)).orElse(null);
         List<ProcurementSourceDto.Line> lines = ticket.items().stream()
@@ -1877,7 +1877,7 @@ public class TicketService {
             Map<Long, BigDecimal> merged = new LinkedHashMap<>();
             lines.forEach(l -> merged.put(l.itemId(), l.qtyFromStock()));
             boolean leavesTheImportAxis = routeAllStockDealToDelivery(s, ticket.items(), merged, actor);
-            if (SALES_ROLES.contains(actor.role()) && wanted.containsValue(true)) {
+            if (!CEO_ROLES.contains(actor.role()) && wanted.containsValue(true)) {
                 notifySalesManagerOfRepDeclaration(s, actor, merged, ticket.items(), leavesTheImportAxis);
             }
         }
@@ -1985,7 +1985,8 @@ public class TicketService {
                                                     Map<Long, BigDecimal> mergedStock,
                                                     List<TicketItemDto> items,
                                                     boolean leavesTheImportAxis) {
-        if (!SALES_ROLES.contains(actor.role())) {
+        // every declarer but the CEO: the rep, or a grant holder on a deal she created or keyed
+        if (CEO_ROLES.contains(actor.role())) {
             return;
         }
         BigDecimal declared = items.stream()
@@ -5093,13 +5094,19 @@ public class TicketService {
      * created this deal. {@code sales_manager} is deliberately NOT included even though {@link
      * #requireDealOwnership} grants it — the rule is "Sales declares", and the declaration feeds
      * the owning rep's own STOCK_BONUS input, so letting oversight write another rep's commission
-     * input is a wider grant than intended. {@code ceo} has access through {@link #CEO_ROLES}
+     * input is a wider grant than intended. The one exception is a deal the holder of the
+     * all-documents grant created or keyed herself: there she is the declaring party. {@code ceo} has access through {@link #CEO_ROLES}
      * as an oversight/override, not through ownership — the same shape as {@link #canWriteDelivery}.
      */
     private boolean canDeclareStockCoverage(TicketSummaryDto s, UserPrincipal actor) {
-        // the MANAGE_ALL_SALES_DOCUMENTS grant deliberately does NOT reach here (Ploy 2026-11-19)
-        return CEO_ROLES.contains(actor.role())
-            || (SALES_ROLES.contains(actor.role()) && DealOwnership.isOwnerOrKeyer(s, actor.id()));
+        // The MANAGE_ALL_SALES_DOCUMENTS grant does NOT reach another rep's deal (Ploy 2026-11-19). A holder who
+        // created or keyed the deal declares on it like its rep (Ploy 2026-12-14): the grant read admits only the
+        // sales and sales_manager roles, so this is how a sales_manager doing Sales Support finishes her own deal.
+        if (CEO_ROLES.contains(actor.role())) {
+            return true;
+        }
+        return DealOwnership.isOwnerOrKeyer(s, actor.id())
+            && (SALES_ROLES.contains(actor.role()) || employeeAuth.canManageAllSalesDocuments(actor));
     }
 
     /**

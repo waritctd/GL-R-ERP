@@ -326,7 +326,13 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       fireEvent.click(await screen.findByTestId('deal-fulfilment-choose-source'));
       expect(onChoose).toHaveBeenCalledTimes(1);
     });
-    // TicketService#canDeclareStockCoverage is CEO or a sales-role owner/keyer: the all-documents grant does not reach it.
+    it('Sales Support (a sales_manager holding the all-documents grant) gets จัดซื้อสินค้า on a deal she created', async () => {
+      const onChoose = vi.fn();
+      renderPanelWithChoose({ ...OWNER, role: 'sales_manager', canManageAllSalesDocuments: true }, onChoose, { legacy: false, pending: true, editable: false, decidedAt: null });
+      fireEvent.click(await screen.findByTestId('deal-fulfilment-choose-source'));
+      expect(onChoose).toHaveBeenCalledTimes(1);
+    });
+    // TicketService#canDeclareStockCoverage: the grant counts only on the holder's own deal, never on another rep's.
     it('a canManageAllSalesDocuments holder on another rep\'s deal gets no จัดซื้อสินค้า button (the server refuses the declaration)', async () => {
       const holder = { ...OTHER_REP, canManageAllSalesDocuments: true };
       renderPanelWithChoose(holder, vi.fn(), { legacy: true, pending: true, editable: true, decidedAt: null });
