@@ -877,7 +877,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
               onClick={() => selectCustomer(c)}
               className="w-full cursor-pointer border-0 border-b border-surface-subtle bg-transparent px-3 py-2 text-left text-sm text-text">
               <strong className="block">{c.name}</strong>
-              <span className="text-2xs text-text-muted">{c.taxId} · {c.address}</span>
+              <span className="text-2xs text-text-muted">{[c.customerCode, c.taxId, c.address].filter(Boolean).join(' · ')}</span>
             </button>
           ))}
         </div>

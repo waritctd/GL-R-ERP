@@ -227,6 +227,9 @@ export const queryKeys = {
   // chain with it, with no per-site call. Number()-coerced through ticketDetail.
   documentChain: (ticketId) => [...queryKeysTicketDetail(ticketId), 'documentChain'],
   customersSearch: (q) => ['customers', 'search', q ?? ''],
+  // Every accounting customer code (รหัสลูกค้า picker). Outside the ['customers'] prefix on purpose: saving a
+  // customer field invalidates that prefix, and the code list does not change with it.
+  accountingCodes: () => ['accountingCodes'],
   // One customer MASTER row by id (quotation editor). There is no GET
   // /api/customers/{id}, so this is resolved through the name search and matched on id (see
   // QuotationEditorPage). Under the ['customers'] prefix so CustomerDetailsFields' post-save

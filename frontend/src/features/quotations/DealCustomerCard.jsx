@@ -655,6 +655,7 @@ export function DealCustomerCard({
                     onMouseDown={(e) => { e.preventDefault(); selectCustomer(c); }}
                   >
                     <strong>{c.name}</strong>
+                    {c.customerCode ? <span className="block text-2xs text-text-muted">รหัส {c.customerCode}</span> : null}
                     {c.taxId ? <span className="block text-2xs text-text-muted">เลขภาษี {c.taxId}</span> : null}
                   </button>
                 </li>

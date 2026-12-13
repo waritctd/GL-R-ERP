@@ -59,6 +59,12 @@ public class CustomerController {
         return Map.of("customers", customerService.search(search, actor));
     }
 
+    // Every accounting customer code, for the รหัสลูกค้า picker. Same gate as search() above.
+    @GetMapping("/codes")
+    Map<String, List<AccountingCodeDto>> accountingCodes(HttpSession session) {
+        return Map.of("codes", customerService.accountingCodes(sessions.requireUser(session)));
+    }
+
     // One transaction: an email (customers store none) becomes a contact of the same name, created with the customer.
     @Transactional
     @PostMapping
@@ -107,6 +113,8 @@ public class CustomerController {
         DealEntryAccess.requireCanEnterDeal(sessions.requireUser(session), employeeAuth);
         requireNotBlankIfPresent(req.name(), "กรุณาระบุชื่อลูกค้า");
         requireNotBlankIfPresent(req.branch(), "กรุณาระบุสาขา");
+        // รหัสลูกค้า first: a code that is not in the list is a 400 before any other field is written.
+        if (req.customerCode() != null) customerService.setCustomerCode(customerId, req.customerCode());
         CustomerDto updated = (structured(req.addressLine(), req.provinceCode(), req.districtCode(), req.subdistrictCode(), req.postalCode())
             ? customers.updateStructured(customerId, req.name(), req.taxId(), req.branch(), req.phone(),
                 req.addressLine(), req.provinceCode(), req.districtCode(), req.subdistrictCode(), req.postalCode())
@@ -233,7 +241,8 @@ public class CustomerController {
         @Size(max = 2) String provinceCode,
         @Size(max = 4) String districtCode,
         @Size(max = 6) String subdistrictCode,
-        @Size(max = 5) String postalCode
+        @Size(max = 5) String postalCode,
+        @Size(max = 20) String customerCode
     ) {}
 
     record CreateContactRequest(

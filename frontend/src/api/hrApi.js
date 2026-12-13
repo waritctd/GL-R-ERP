@@ -996,6 +996,8 @@ export const api = {
     // DealEntryAccess, like create().
     update: (id, payload) => apiRequest(API_ROUTES.customers.update(id), { method: 'PUT', body: payload }),
     search: (q) => apiRequest(API_ROUTES.customers.search(q ?? '')),
+    // every accounting customer code { code, name, taxId }, for the รหัสลูกค้า picker; update() takes customerCode
+    codes: () => apiRequest(API_ROUTES.customers.codes),
     contacts: (customerId) => apiRequest(API_ROUTES.customers.contacts(customerId)),
     createContact: (customerId, payload) => apiRequest(API_ROUTES.customers.createContact(customerId), { method: 'POST', body: payload }),
     // PATCH semantics on the PUT verb, as customers.update above: send ONLY the changed fields; an

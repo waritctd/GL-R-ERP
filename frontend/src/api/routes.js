@@ -443,6 +443,7 @@ export const API_ROUTES = {
     // alone (see CustomerController#update).
     update: (customerId) => `/api/customers/${customerId}`,
     search: (q) => `/api/customers${q ? `?search=${encodeURIComponent(q)}` : ''}`,
+    codes: '/api/customers/codes',
     contacts: (customerId) => `/api/customers/${customerId}/contacts`,
     createContact: (customerId) => `/api/customers/${customerId}/contacts`,
     // PUT /api/customers/{customerId}/contacts/{contactId}: PATCH-shaped, so a contact created
