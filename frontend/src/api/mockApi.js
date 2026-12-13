@@ -19840,7 +19840,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       requireDealEntry();
       // CreateCustomerRequest's @Email: a malformed email is a 400 before anything is written
       if (payload.email?.trim() && !/^[^\s@]+@[^\s@]+$/.test(payload.email.trim())) fail('รูปแบบอีเมลไม่ถูกต้อง', 400);
-      const customer = { id: mockCustomerSeq++, name: payload.name, taxId: payload.taxId || null, address: payload.address || null, branch: payload.branch || 'สำนักงานใหญ่', phone: payload.phone || null, ...structuredCustomerAddress(payload) };
+      const customer = { id: mockCustomerSeq++, name: payload.name, taxId: payload.taxId || null, address: payload.address || null, branch: payload.branch || 'สำนักงานใหญ่', phone: payload.phone || null, customerCode: null, ...structuredCustomerAddress(payload) };
       mockCustomers.push(customer);
       // CustomerController#create: an email (customers store none) becomes a contact of the same name
       if (payload.email?.trim()) {
@@ -19882,7 +19882,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         if (code && !mockAccountingCodes.some((c) => c.code === code)) fail('ไม่พบรหัสลูกค้านี้ในรายการ', 400);
         customer.customerCode = code || null;
       }
-      return delay({ customer: { ...customer } });
+      return delay({ customer: { ...customer, customerCode: customer.customerCode ?? null } });
     },
     // Ordering + truncation mirror CustomerRepository.search: `ORDER BY name LIMIT 30`, with the 30
     // hardcoded in the Java (no caller-supplied limit). Returning every match in insertion order
@@ -19893,11 +19893,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const lower = (q ?? '').trim().toLowerCase();
       const code = (c) => (c.customerCode ?? '').toLowerCase();
       const results = lower
-        ? mockCustomers.filter((c) => c.name.toLowerCase().includes(lower) || (c.taxId ?? '').includes(lower) || code(c).startsWith(lower))
+        ? mockCustomers.filter((c) => c.name.toLowerCase().includes(lower) || (c.taxId ?? '').includes(lower) || (lower.length >= 3 ? code(c).startsWith(lower) : code(c) === lower))
         : [...mockCustomers];
       // an exact code first, then by name (CustomerRepository.search)
       const ordered = [...results].sort((a, b) => (code(b) === lower) - (code(a) === lower) || pgAsc(a.name, b.name));
-      return delay({ customers: ordered.slice(0, CUSTOMER_SEARCH_LIMIT) });
+      // CustomerDto always carries customerCode (null until known)
+      return delay({ customers: ordered.slice(0, CUSTOMER_SEARCH_LIMIT).map((c) => ({ ...c, customerCode: c.customerCode ?? null })) });
     },
     async codes() {
       requireCustomerViewer();

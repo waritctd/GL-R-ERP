@@ -7,6 +7,7 @@ import { ThaiAddressFields, emptyThaiAddress, completeThaiAddress } from '../loc
 import { FormField } from '../../components/common/FormField.jsx';
 import { SearchableCombobox } from '../../components/common/SearchableCombobox.jsx';
 import { QUOTATION_FIELD_IDS } from './quotationMeta.js';
+import { queryKeys } from '../../api/queryKeys.js';
 
 const EDIT_FIELDS = ['name', 'taxId', 'phone', 'address'];
 
@@ -40,10 +41,16 @@ export function CustomerDetailsFields({ customer, onChange, showToast, disabled 
   const lastSeededRef = useRef({ id: customer?.id, ...editsFrom(customer) });
 
   // รหัสลูกค้า: picked from accounting's list, never typed. Empty until someone picks one.
-  const codesQuery = useQuery({ queryKey: ['customers', 'codes'], queryFn: () => api.customers.codes().then((r) => r.codes ?? []), staleTime: 5 * 60 * 1000 });
+  const codesQuery = useQuery({ queryKey: queryKeys.accountingCodes(), queryFn: () => api.customers.codes().then((r) => r.codes ?? []), staleTime: 5 * 60 * 1000 });
   const codeOptions = (codesQuery.data ?? []).map((c) => ({ code: c.code, nameTh: `${c.code} · ${c.name}` }));
+  // The quotation editor can hand over a snapshot with no customerCode key while the master record loads (or when
+  // it cannot be found). The picker stays locked then, so an existing code is never shown as empty and overwritten.
+  const codeKnown = customer?.customerCode !== undefined;
+  // What the parent holds NOW, so a failed save puts back only its own field and not an older copy of the record.
+  const latestRef = useRef(customer);
+  useEffect(() => { latestRef.current = customer; });
   async function saveCode(code) {
-    if (!customer?.id || code === (customer.customerCode ?? '')) return;
+    if (!customer?.id || !codeKnown || code === (customer.customerCode ?? '')) return;
     setSavingField('customerCode');
     try {
       const res = await api.customers.update(customer.id, { customerCode: code });
@@ -118,7 +125,7 @@ export function CustomerDetailsFields({ customer, onChange, showToast, disabled 
       // Any cached customer search / record still holds the stale row.
       queryClient.invalidateQueries({ queryKey: ['customers'] });
     } catch (error) {
-      onChange(restore);
+      onChange({ ...latestRef.current, [field]: restore[field] });
       setEdits((prev) => ({ ...prev, [field]: previous }));
       lastSeededRef.current = { ...lastSeededRef.current, [field]: previous };
       // A refused switch-to-foreign leaves the customer structured (restored above) — drop the toggle too, so the
@@ -150,9 +157,10 @@ export function CustomerDetailsFields({ customer, onChange, showToast, disabled 
         </FormField>
       </div>
       <div className="col-span-full">
-        <FormField label="รหัสลูกค้า" htmlFor="customer-code" hint="เลือกจากรายการของบัญชี เว้นว่างได้ถ้ายังไม่ทราบ">
+        <FormField label="รหัสลูกค้า" htmlFor="customer-code" hint="เลือกจากรายการของบัญชี เว้นว่างได้ถ้ายังไม่ทราบ"
+          error={codesQuery.isError ? 'โหลดรายการรหัสลูกค้าไม่สำเร็จ ลองเปิดหน้านี้ใหม่' : undefined}>
           <SearchableCombobox id="customer-code" label="รหัสลูกค้า" value={customer?.customerCode ?? ''} options={codeOptions}
-            onChange={saveCode} loading={codesQuery.isLoading} disabled={disabled || savingField === 'customerCode'}
+            onChange={saveCode} loading={codesQuery.isLoading} disabled={disabled || !codeKnown || Boolean(savingField)}
             placeholder="พิมพ์รหัสหรือชื่อเพื่อค้นหา…" />
         </FormField>
       </div>

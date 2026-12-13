@@ -48,8 +48,9 @@ public class CustomerRepository {
 
 
     public List<CustomerDto> search(String q) {
-        // % _ and \ typed by the user are literal. A customer code matches from its start only, and an exact code comes
-        // first, so the customer a code names is always inside the 30 rows without pushing name matches out.
+        // % _ and \ typed by the user are literal. A customer code matches whole, or from its start once three
+        // characters are typed, and an exact code comes first: the customer a code names is always inside the 30 rows
+        // and a one-letter search is not flooded by every code that starts with that letter.
         String text = q == null ? "" : q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
         String pattern = "%" + text + "%";
         return jdbc.query(
@@ -60,7 +61,7 @@ public class CustomerRepository {
              ORDER BY (customer_code IS NOT NULL AND upper(customer_code) = upper(:code)) DESC, name
              LIMIT 30
             """,
-            Map.of("q", pattern, "codePrefix", text.isEmpty() ? "%" : text + "%", "code", q == null ? "" : q.trim()),
+            Map.of("q", pattern, "codePrefix", text.isEmpty() ? "%" : text.length() >= 3 ? text + "%" : text, "code", q == null ? "" : q.trim()),
             (rs, i) -> new CustomerDto(
                 rs.getLong("customer_id"),
                 rs.getString("name"),

@@ -106,7 +106,6 @@ public class CustomerController {
      * already-issued document: {@code sales.quotation} freezes {@code customer_name}/
      * {@code customer_tax_id}/{@code customer_address}/{@code customer_phone} at save time.
      */
-    @Transactional
     @PutMapping("/{customerId}")
     Map<String, CustomerDto> update(@PathVariable long customerId,
                                     @Valid @RequestBody UpdateCustomerRequest req,
@@ -114,19 +113,13 @@ public class CustomerController {
         DealEntryAccess.requireCanEnterDeal(sessions.requireUser(session), employeeAuth);
         requireNotBlankIfPresent(req.name(), "กรุณาระบุชื่อลูกค้า");
         requireNotBlankIfPresent(req.branch(), "กรุณาระบุสาขา");
+        // รหัสลูกค้า first: a code that is not in the list is a 400 before any other field is written.
+        if (req.customerCode() != null) customerService.setCustomerCode(customerId, req.customerCode());
         CustomerDto updated = (structured(req.addressLine(), req.provinceCode(), req.districtCode(), req.subdistrictCode(), req.postalCode())
             ? customers.updateStructured(customerId, req.name(), req.taxId(), req.branch(), req.phone(),
                 req.addressLine(), req.provinceCode(), req.districtCode(), req.subdistrictCode(), req.postalCode())
             : customers.update(customerId, req.name(), req.taxId(), req.address(), req.branch(), req.phone()))
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบลูกค้ารายนี้"));
-        // รหัสลูกค้า follows the same PATCH rule: omitted is left alone, blank clears, anything else must be in the list.
-        if (req.customerCode() != null) {
-            String code = req.customerCode().isBlank() ? null : req.customerCode().trim();
-            if (!customers.setCustomerCode(customerId, code)) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบรหัสลูกค้านี้ในรายการ");
-            }
-            updated = customers.findById(customerId).orElse(updated);
-        }
         return Map.of("customer", updated);
     }
 
