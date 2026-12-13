@@ -28,6 +28,13 @@ describe('ConfirmOrderDialog deposit wording', () => {
 
 // The direct-quotation doors can take the confirmation back (undo-confirm-order); the pricing-request doors cannot,
 // so only they may say "ย้อนกลับไม่ได้".
+describe('ConfirmOrderDialog open price requests', () => {
+  it('names the price request the order cancels, and says import is told', () => {
+    open({ openRequestCodes: ['PCR-2026-9001'] });
+    expect(screen.getByTestId('confirm-order-open-requests').textContent).toMatch(/PCR-2026-9001.*ยกเลิกคำขอราคา.*ฝ่ายนำเข้า/);
+  });
+});
+
 describe('ConfirmOrderDialog undo wording', () => {
   it('undoable with a deposit: the cut-off names the deposit notice', () => {
     expect(open({ depositPercent: 50, undoable: true })).toContain('จนกว่าจะออกใบแจ้งรับมัดจำ');

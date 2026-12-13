@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { PhoneKv, PhonePill, PILL_TONE } from '../../components/common/phone.jsx';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { formatThaiDate } from '../../utils/format.js';
-import { pricingRequestRecipientLabel } from './pricingRequestMeta.js';
+import { pricingRequestCustomerName, pricingRequestRecipientLabel } from './pricingRequestMeta.js';
 
 /** Phone head of the pricing workspaces (H45 / H46): code in the bar, customer large, the job line, and the
  * terms Sales set behind one tap. */
@@ -19,7 +19,7 @@ export function PricingPhoneHeader({ testId, summary, status, jobPath, peopleLin
   return (
     <header data-testid={testId} className="grid gap-1.5">
       <PhoneHeader title={<span className="font-mono">{summary.requestCode}</span>} back={{ to: '/pricing-requests', label: 'คิวขอราคา' }} />
-      <h2 className="m-0 text-2xl font-extrabold">{summary.customerName ?? '-'}</h2>
+      <h2 className="m-0 text-2xl font-extrabold">{pricingRequestCustomerName(summary) ?? '-'}</h2>
       <div><PhonePill tone={PILL_TONE[status.tone]}>{status.label}</PhonePill></div>
       <p className="m-0 text-sm text-text-muted">
         งาน <Link to={jobPath} className="font-bold text-link">{summary.ticketCode}</Link>

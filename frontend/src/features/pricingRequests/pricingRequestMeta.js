@@ -88,6 +88,11 @@ export function pricingRequestRecipientLabel(value) {
   return RECIPIENT_OPTIONS.find((r) => r.code === value)?.label ?? value ?? '-';
 }
 
+/** Whose name heads the request: the contractor it was written for, else the งาน's own customer. */
+export function pricingRequestCustomerName(request) {
+  return (request?.partyId != null && request.recipientLabel) || request?.customerName || null;
+}
+
 export const QUANTITY_TYPE_OPTIONS = [
   { code: 'REFERENCE', label: 'อ้างอิง (เช่น 1 ตร.ม. ต่อแบบ)' },
   { code: 'ESTIMATE', label: 'ประมาณการ (ยังไม่ยืนยัน)' },

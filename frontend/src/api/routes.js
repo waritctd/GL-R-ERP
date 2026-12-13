@@ -546,6 +546,10 @@ export const API_ROUTES = {
     recordDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries`,
     pickup: (rid) => `/api/delivery-requests/${rid}/pickup`,
     shipStatus: (rid) => `/api/delivery-requests/${rid}/ship-status`,
+    // รหัสลูกค้า of a round (spec 0022)
+    customerCodeOptions: (rid, q) => `/api/delivery-requests/${rid}/customer-code-options${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+    customerCode: (rid) => `/api/delivery-requests/${rid}/customer-code`,
+    customerCodes: (rid) => `/api/delivery-requests/${rid}/customer-codes`,
   },
   attachments: {
     list: (ticketId) => `/api/tickets/${ticketId}/attachments`,

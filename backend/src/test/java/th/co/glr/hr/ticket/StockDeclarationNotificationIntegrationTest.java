@@ -139,6 +139,21 @@ class StockDeclarationNotificationIntegrationTest extends AbstractPostgresIntegr
             .describedAs("the once-only latch rolled back too").isNull();
     }
 
+    /** Sales Support (a sales_manager holding the all-documents grant) decides the source on another rep's deal. */
+    @Test
+    void aGrantHolderDecidesTheSourceOnAnotherRepsDeal() {
+        UserPrincipal support = principal(salesManagerId, "ผู้จัดการ ฝ่ายขาย", "sales_manager");
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'MANAGE_ALL_SALES_DOCUMENTS')",
+            Map.of("id", salesManagerId));
+        long theirs = createLegacyTicket(List.of(item("100.00")));
+        assertThat(ticketService.getProcurementSource(theirs, support).editable()).isTrue();
+
+        ticketService.decideProcurementSource(theirs, split(theirs, false), support);
+
+        assertThat(jdbc.queryForObject("SELECT procurement_source_decided_at FROM sales.ticket WHERE ticket_id = :id",
+            Map.of("id", theirs), java.sql.Timestamp.class)).isNotNull();
+    }
+
     private TicketService newTicketService(TicketRepository ticketRepository,
                                            NotificationRepository notificationRepository) {
         // PricingRequestService is mocked exactly as in StockDeclarationAuthzIntegrationTest: reserveStock never calls

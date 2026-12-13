@@ -49,7 +49,8 @@ import { CustomerDetailsFields } from './CustomerDetailsFields.jsx';
 import { ChangeCustomerModal } from './ChangeCustomerModal.jsx';
 import { DealChannelField, DealCustomerCard, ExistingDealNotice, QuotationRecipientField } from './DealCustomerCard.jsx';
 import { offRoutePartiesFor, recipientRouteRefusal, stageIndexIn, useStageCatalog } from '../tickets/stageCatalog.js';
-import { useDealHasLivePricingRequest } from './DealPicker.jsx';
+import { OpenRequestNote } from './ConfirmOrderDialog.jsx';
+import { useDealHasLivePricingRequest, useLivePricingRequestCodes } from './DealPicker.jsx';
 import { OrderedByContactFields, ProjectNamePrintToggle, QuotationDealFields } from './QuotationDealFields.jsx';
 import { focusQuotationField, QuotationChecklist } from './QuotationChecklist.jsx';
 import { QuotationContactPicker } from './QuotationContactPicker.jsx';
@@ -1952,6 +1953,8 @@ export function QuotationEditorPage({ user, showToast }) {
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   // "ยืนยันคำสั่งซื้อ" confirm dialog.
   const [promoteConfirmOpen, setPromoteConfirmOpen] = useState(false);
+  // Read before the dialog opens, so its warning is there from the first moment.
+  const openRequestCodes = useLivePricingRequestCodes(quotation?.ticketId ?? null, quotation?.docStatus === 'APPROVED');
   // "ยกเลิกการยืนยันคำสั่งซื้อ" dialog (opened from the chain card) and its optional reason.
   const [undoOpen, setUndoOpen] = useState(false);
   const closeUndo = () => setUndoOpen(false);
@@ -4311,6 +4314,7 @@ export function QuotationEditorPage({ user, showToast }) {
             {CONFIRM_ORDER_FROM_QUOTATION_COPY.lead(quotation?.number)} <strong>{CONFIRM_ORDER_FROM_QUOTATION_COPY.stage}</strong>
             {' '}{CONFIRM_ORDER_FROM_QUOTATION_COPY.tail(quotation?.depositPercent, true)}
           </p>
+          {openRequestCodes.length > 0 ? <div className="mt-3"><OpenRequestNote codes={openRequestCodes} /></div> : null}
         </Modal>
       ) : null}
       {/* "ผสมหลายวิธี" → one mode for the whole document. Asked only when it would re-price rows

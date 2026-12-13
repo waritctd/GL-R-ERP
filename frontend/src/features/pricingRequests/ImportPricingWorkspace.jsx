@@ -6,7 +6,7 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
 import { formatThaiDate } from '../../utils/format.js';
-import { pricingRequestRecipientLabel } from './pricingRequestMeta.js';
+import { pricingRequestCustomerName, pricingRequestRecipientLabel } from './pricingRequestMeta.js';
 import { PricingPhoneHeader } from './PricingPhoneHeader.jsx';
 import { PHONE_BTN, PhoneCard, PhonePill, PhoneRow, PhoneSection, PILL_TONE } from '../../components/common/phone.jsx';
 import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
@@ -35,7 +35,7 @@ export function ImportPricingHeader({ summary, status, actions }) {
           <h1 className="m-0 text-2xl font-extrabold">{summary.requestCode}</h1>
           <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
         </div>
-        <p className="m-0 mt-0.5 text-text-muted">{summary.customerName ?? '-'}</p>
+        <p className="m-0 mt-0.5 text-text-muted">{pricingRequestCustomerName(summary) ?? '-'}</p>
         <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-muted">
           <span>งาน <Link to={`/import/deals/${summary.ticketId}`} className="text-info underline">{summary.ticketCode}</Link></span>
           <span>ผู้รับ: {pricingRequestRecipientLabel(summary.recipientType)}{summary.recipientLabel ? ` · ${summary.recipientLabel}` : ''}</span>

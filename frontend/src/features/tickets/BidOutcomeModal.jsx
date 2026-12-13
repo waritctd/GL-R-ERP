@@ -4,6 +4,7 @@
  */
 import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
@@ -11,6 +12,7 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
+import { OpenRequestNote } from '../quotations/ConfirmOrderDialog.jsx';
 import { dealQuotationStatusLabel } from '../quotations/quotationMeta.js';
 import {
   BID_OUTCOME_REASONS, NOT_AWARDED_REASON_LABEL, childDealCode, isBiddingParty,
@@ -34,11 +36,11 @@ function Fieldset({ legend, children, className }) {
 /**
  * `parties`: the deal's parties (GET /tickets/{id}/parties). `quotations`: the deal's quotation rows,
  * only to show each bid's date. `summary`: the deal summary (code). `projectName`: the dialog's
- * subtitle. A 409 from the server (e.g. a bid whose quotation was un-approved meanwhile) is shown in
+ * subtitle. `openRequestCodes`: the live pricing requests recording a winner cancels. A 409 from the server (e.g. a bid whose quotation was un-approved meanwhile) is shown in
  * the dialog, in the server's own words.
  */
 export function BidOutcomeModal({
-  ticketId, summary, projectName, parties = [], quotations = [], onClose, showToast,
+  ticketId, summary, projectName, parties = [], quotations = [], openRequestCodes = [], onClose, showToast,
 }) {
   const queryClient = useQueryClient();
   const phone = useIsMobile();
@@ -105,7 +107,7 @@ export function BidOutcomeModal({
     onError: (err) => setError(err.message || 'บันทึกผลประมูลไม่สำเร็จ'),
   });
 
-  const quotationDate = (party) => quotations.find((q) => q.id === party.latestQuotationId)?.quotationDate ?? null;
+  const quotationOf = (party) => quotations.find((q) => q.id === party.latestQuotationId) ?? null;
 
   return (
     <Modal
@@ -135,14 +137,18 @@ export function BidOutcomeModal({
             const approved = party.latestQuotationStatus === 'APPROVED';
             const isChecked = checked.includes(party.id);
             const status = party.latestQuotationStatus ? dealQuotationStatusLabel(party.latestQuotationStatus).label : null;
-            const date = quotationDate(party);
+            const row = quotationOf(party);
+            const date = row?.quotationDate ?? null;
+            // A quotation written from a price request is won on that request (accept, then confirm), not here:
+            // DealPartyService.recordBidOutcome refuses it with the same direction.
+            const fromRequest = row?.origin === 'PRICING_REQUEST' && ['ISSUED', 'ACCEPTED'].includes(party.latestQuotationStatus);
             return (
               <label
                 key={party.id}
                 data-testid={`bid-winner-${party.id}`}
                 className={cn(
                   'flex min-h-11 items-start gap-3 rounded-md border px-3 py-2.5',
-                  approved ? 'cursor-pointer' : 'cursor-not-allowed opacity-60',
+                  approved ? 'cursor-pointer' : fromRequest ? 'cursor-default' : 'cursor-not-allowed opacity-60',
                   isChecked ? 'border-success bg-success-bg shadow-[inset_3px_0_0_var(--color-success)]' : 'border-border bg-surface',
                 )}
               >
@@ -160,7 +166,14 @@ export function BidOutcomeModal({
                     {status ? ` · ${status}` : ''}
                     {date ? ` · ${formatThaiDate(date)}` : ''}
                   </span>
-                  {!approved ? <span className="text-xs font-bold text-warning-dark">ใบเสนอราคายังไม่อนุมัติ</span> : null}
+                  {fromRequest ? (
+                    <span className="text-xs text-text-secondary">
+                      ใบนี้มาจากคำขอราคา ถ้ารายนี้ได้งาน ให้บันทึกว่าลูกค้ายอมรับที่คำขอราคา{' '}
+                      <Link to={`/pricing-requests/${row.pricingRequestId}`} className="inline-flex min-h-[38px] items-center font-bold text-link underline mobile:min-h-[44px]">
+                        เปิดคำขอราคา {row.pricingRequestCode ?? ''}
+                      </Link>
+                    </span>
+                  ) : !approved ? <span className="text-xs font-bold text-warning-dark">ใบเสนอราคายังไม่อนุมัติ</span> : null}
                 </span>
                 <span className="shrink-0 tabular-nums text-sm font-bold text-text">
                   {party.latestQuotationAmount != null ? formatMoney(party.latestQuotationAmount) : '—'}
@@ -249,6 +262,7 @@ export function BidOutcomeModal({
           )}
         </div>
 
+        {won.length > 0 && !alreadyAwarded ? <OpenRequestNote codes={openRequestCodes} /> : null}
         {error ? <p role="alert" className="m-0 text-sm font-bold text-danger">{error}</p> : null}
       </div>
     </Modal>

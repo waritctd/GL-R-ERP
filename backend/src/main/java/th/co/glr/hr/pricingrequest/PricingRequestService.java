@@ -111,19 +111,19 @@ public class PricingRequestService {
         }
         requireActive(ticket);
         requireOrderNotConfirmed(ticket);
-        // A deal with a LIVE direct (DEAL_DIRECT) quotation is priced by hand on that quotation; a
-        // pricing request on top would make it a mixed-origin deal. Keyed on the live quotation, not
-        // on the quotation_only flag (provenance only). Placed after the owner check and the replay
-        // short-circuit, so a non-owner still gets 403 and an idempotent replay still returns its
-        // original result.
-        th.co.glr.hr.ticket.DirectQuotationLocks.requireNoLiveDirectQuotation(tickets, ticketId);
+        // A deal that already has a direct quotation may ask for a price too (owner ruling 2026-12-14, request
+        // #129): that quotation stays usable while the request runs, the quotation made from the request replaces it
+        // when approved (DealQuotationRepository#supersedeOtherLiveOnTicket), and confirming the order from it
+        // cancels the request (#cancelOpenForTicket, ORDER_CONFIRMED). The reverse stays refused: no NEW direct
+        // quotation while a request is live (DirectQuotationLocks#requireNoLivePricingRequest).
         // Validate BEFORE persisting — an unvalidated value hits a CHECK constraint in the repository and fails closed
         // (500), same reasoning as TicketService.create's Priority guard.
         validateRecipient(request.recipientType());
         validateItems(request.items());
         validateCurrency(request.targetCurrency());
         validateRecipientIdentifiable(request.recipientContactId(), request.recipientLabel());
-        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket);
+        validateParty(ticketId, request.partyId(), request.recipientType());
+        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket, request.partyId());
         validateSourceItemsBelongToTicket(ticketId, request.items());
         validateHeaderTerms(request.paymentTermMode(), request.creditDays(),
             request.printedByDisplayId(), request.salesRepDisplayId());
@@ -222,11 +222,12 @@ public class PricingRequestService {
         // PricingRequestStatus.ALLOWED has no DRAFT -> SUPERSEDED edge (DRAFT only goes to
         // SUBMITTED/CANCELLED) — so a DRAFT root cannot have spawned a revision child or own any
         // downstream quotation. There is nothing yet for a recipient change to orphan.
-        if (summary.parentPricingRequestId() != null) {
+        // A request for one contractor (V281) keeps that contractor's role too.
+        if (summary.parentPricingRequestId() != null || summary.partyId() != null) {
             requireUnchangedRecipientType(request.recipientType(), summary.recipientType());
         }
         validateRecipientIdentifiable(request.recipientContactId(), request.recipientLabel());
-        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket);
+        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket, summary.partyId());
         validateCurrency(request.targetCurrency());
         validateHeaderTerms(request.paymentTermMode(), request.creditDays(),
             request.printedByDisplayId(), request.salesRepDisplayId());
@@ -299,7 +300,7 @@ public class PricingRequestService {
         }
         // Re-check against the PERSISTED recipientContactId, not a request payload — submit() takes no body, so this
         // is the only re-validation point.
-        validateRecipientContactBelongsToCustomer(summary.recipientContactId(), ticket);
+        validateRecipientContactBelongsToCustomer(summary.recipientContactId(), ticket, summary.partyId());
         if (summary.requiredDate() != null && summary.requiredDate().isBefore(LocalDate.now())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ต้องการต้องไม่ใช่วันที่ผ่านมาแล้ว");
         }
@@ -761,7 +762,7 @@ public class PricingRequestService {
         // recipient itself.
         requireUnchangedRecipientType(request.recipientType(), parent.recipientType());
         validateRecipientIdentifiable(request.recipientContactId(), request.recipientLabel());
-        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket);
+        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket, parent.partyId());
         validateCurrency(request.targetCurrency());
         validateHeaderTerms(request.paymentTermMode(), request.creditDays(),
             request.printedByDisplayId(), request.salesRepDisplayId());
@@ -935,7 +936,10 @@ public class PricingRequestService {
 
     /** Internal cascade: when a deal reaches a terminal lifecycle state (lost or cancelled — see
      * TicketService.markLost/cancel), any pricing requests still open on it can never be priced, so they are
-     * cancelled here too rather than left stranded in the Import queue forever. */
+     * cancelled here too rather than left stranded in the Import queue forever.
+     *
+     * <p>{@code ORDER_CONFIRMED}: the customer ordered from a direct quotation while a request was still open (request
+     * #129), so that price is no longer needed. {@code reason} is then the whole sentence import reads. */
     @Transactional
     public CancelOpenForTicketResult cancelOpenForTicket(long ticketId, String reason, DeadDealCause cause,
                                                          UserPrincipal actor) {
@@ -947,7 +951,8 @@ public class PricingRequestService {
         int cancelledCount = 0;
         List<Long> abandonedIds = new ArrayList<>();
         // A deal with an ISSUED IR already tells import via DEAL_LOST / DEAL_CANCELLED: one notice, not two.
-        boolean importToldByDealNotice = tickets.hasIssuedImportRequest(ticketId);
+        boolean orderConfirmed = cause == DeadDealCause.ORDER_CONFIRMED;
+        boolean importToldByDealNotice = !orderConfirmed && tickets.hasIssuedImportRequest(ticketId);
         for (Long id : openIds) {
             boolean settled = false;
             for (int attempt = 1; attempt <= CANCEL_MAX_ATTEMPTS; attempt++) {
@@ -963,6 +968,11 @@ public class PricingRequestService {
                 if (PricingRequestStatus.CANCELLED.equals(summary.status())) {
                     // Already cancelled by whatever raced us — the wanted end state already holds. Not a new cancellation of ours,
                     // so it does not add to cancelledCount, but it is settled, not abandoned.
+                    settled = true;
+                    break;
+                }
+                if (orderConfirmed && PricingRequestStatus.SUPERSEDED.equals(summary.status())) {
+                    // The deal lives on, so a replaced round keeps its own history.
                     settled = true;
                     break;
                 }
@@ -985,7 +995,7 @@ public class PricingRequestService {
                     // superseded parent was already told "รอบแก้ไขใหม่", a quotation-issued one is finished.
                     if (IMPORT_LIVE_STATUSES.contains(summary.status()) && !importToldByDealNotice) {
                         notifyAssignedImport(summary, actor, PricingRequestEventKind.PRICING_REQUEST_CANCELLED,
-                            (cause == DeadDealCause.LOST ? "ดีลถูกบันทึกว่าเสียงาน" : "ดีลถูกยกเลิก")
+                            (orderConfirmed ? reason : cause == DeadDealCause.LOST ? "ดีลถูกบันทึกว่าเสียงาน" : "ดีลถูกยกเลิก")
                                 + " — คำขอราคา " + summary.requestCode() + " จึงถูกยกเลิกอัตโนมัติ",
                             STOP_REQUEST_LINE);
                     }
@@ -1092,7 +1102,7 @@ public class PricingRequestService {
     }
 
     /** Why a deal's open requests are being cascade-cancelled: it was marked lost, or cancelled. */
-    public enum DeadDealCause { LOST, CANCELLED }
+    public enum DeadDealCause { LOST, CANCELLED, ORDER_CONFIRMED }
 
     /** Statuses in which Import (or the CEO, on Import's factory work) still has a live request. */
     private static final Set<String> IMPORT_LIVE_STATUSES = Set.of(
@@ -1473,7 +1483,7 @@ public class PricingRequestService {
             request.targetCurrency(), request.note(), request.clientRequestId(),
             request.paymentTermMode(), request.creditDays(), request.validityDays(),
             request.printedByDisplayId(), request.salesRepDisplayId(), request.deptCode(),
-            request.unitCode(), request.omitContactHonorific(), items);
+            request.unitCode(), request.omitContactHonorific(), items, request.partyId());
     }
 
     private UpdatePricingRequestRequest withResolvedItems(UpdatePricingRequestRequest request,
@@ -1536,15 +1546,37 @@ public class PricingRequestService {
             + ": ต้องระบุสินค้าที่ต้องการเสนอราคา (เลือกจากรายการในงาน หรือระบุรุ่น/รายละเอียด)";
     }
 
+    /** A named contractor must be on this deal, still in the running, and in the role the request is addressed to. */
+    private void validateParty(long ticketId, Long partyId, String recipientType) {
+        if (partyId == null) {
+            return;
+        }
+        PricingRequestRepository.RequestParty party = requests.findParty(ticketId, partyId)
+            .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบผู้รับเหมารายนี้ในงาน"));
+        if (!party.role().equals(recipientType)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ผู้รับคำขอราคาไม่ตรงกับรายที่เลือก");
+        }
+        if (Set.of("NOT_AWARDED", "WITHDRAWN", "AWARDED_SPLIT").contains(party.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ผู้รับเหมารายนี้ไม่ได้อยู่ในการประมูลแล้ว จึงขอราคาให้ไม่ได้");
+        }
+    }
+
     /** Part 2 of the review-remediation plan: a recipientContactId must belong to the SAME customer as the deal
      * itself — otherwise a pricing request on Customer A's deal could name Customer B's contact, which would later
-     * put the wrong recipient on a quotation. */
-    private void validateRecipientContactBelongsToCustomer(Long recipientContactId, TicketSummaryDto ticket) {
-        if (recipientContactId == null || ticket.customerId() == null) {
+     * put the wrong recipient on a quotation.
+     *
+     * <p>{@code partyId}: a request for one contractor takes THAT contractor's contacts, not the deal customer's. */
+    private void validateRecipientContactBelongsToCustomer(Long recipientContactId, TicketSummaryDto ticket, Long partyId) {
+        if (recipientContactId == null) {
+            return;
+        }
+        Long customerId = partyId == null ? ticket.customerId()
+            : requests.findParty(ticket.id(), partyId).map(PricingRequestRepository.RequestParty::customerId).orElse(null);
+        if (customerId == null) {
             return;
         }
         ContactDto contact = contacts.findById(recipientContactId).orElse(null);
-        if (contact == null || contact.customerId() != ticket.customerId()) {
+        if (contact == null || contact.customerId() != customerId) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ผู้รับที่เลือกไม่ได้อยู่ในลูกค้าของงานนี้");
         }
     }

@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -12,8 +12,12 @@ import { formatThaiDate, pricingRequestStatusLabel } from '../../utils/format.js
 import {
   canCancelPricingRequest, canCreatePricingRequest, canPickupPricingRequest,
   canSubmitPricingRequest, canUpdatePricingRequest, pricingRequestRecipientLabel,
+  RECIPIENT_OPTIONS,
 } from './pricingRequestMeta.js';
 import { PricingRequestCreateModal } from './PricingRequestCreateModal.jsx';
+import { PricePartyModal } from './PricingRequestPickers.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { CLOSED_PARTY_STATUSES } from '../tickets/dealPartyMeta.js';
 
 /** Every action in this panel is a react-query mutation whose failure used to go NOWHERE: none of them had an
  * onError or rendered `.error`, so a rejected call left the button looking like it simply did nothing, with
@@ -53,11 +57,16 @@ const EVENT_LABEL = {
 
 /** Per-deal PricingRequest section (commit 6): the deal's own pricing requests, with per-row expansion showing
  * that request's items + its own event log. `deal` is the ticket's summary (createdById + lifecycle) — used
- * only for the create gate; this component does not know about ticket status/stage. */
-export const PricingRequestPanel = forwardRef(function PricingRequestPanel({ ticketId, deal, ticketItems = [], user, showToast }, ref) {
+ * for the create gate and its live direct quotation; this component does not know about ticket status/stage.
+ * `parties`: the deal's parties (null while loading). `openOnMount`: คิวขอราคา sent the user here to create one. */
+export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
+  ticketId, deal, ticketItems = [], parties = [], user, showToast, openOnMount = false, onOpened,
+}, ref) {
+  const phone = useIsMobile();
   const queryClient = useQueryClient();
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false); // false, or when it was opened
   const [createRecipientType, setCreateRecipientType] = useState(null);
+  const [createParty, setCreateParty] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
   const [editingId, setEditingId] = useState(null); // pricing request id being edited (Fix 2), or null
   const [cancelDraft, setCancelDraft] = useState(null); // { id, reason }
@@ -106,14 +115,52 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({ tic
   });
 
   const canCreate = canCreatePricingRequest(user, deal);
+  const live = deal?.liveDirectQuotation ?? null;
+
+  // Several contractors still bidding: the price is for one of them, so ask which first.
+  const openParties = (parties ?? []).filter((party) => !CLOSED_PARTY_STATUSES.includes(party.status));
+  const asksParty = openParties.filter((party) => party.role === 'BUYER').length > 1
+    && !['DESIGNER', 'OWNER'].includes(createRecipientType);
+  const choosingParty = createOpen && asksParty && createParty == null;
+  // The quotation whose lines seed the form: the chosen party's own, else the deal's live direct one.
+  const sourceQuotationId = createParty ? createParty.latestQuotationId : live?.id;
+  const sourceQuery = useQuery({
+    // Read afresh per opening: the form copies these lines once, so a cached older copy would stay in it.
+    queryKey: [...queryKeys.dealQuotationDetail(sourceQuotationId), 'price-request', createOpen],
+    queryFn: () => api.dealQuotations.get(sourceQuotationId).then((r) => r.quotation),
+    enabled: createOpen && parties != null && !choosingParty && sourceQuotationId != null,
+    retry: false,
+  });
+  // A quotation that cannot be read only costs the prefill: the form then starts from the deal's own lines.
+  const seeding = parties == null || (sourceQuotationId != null && sourceQuery.isLoading);
+
+  function openCreate(recipientType = null) {
+    setCreateRecipientType(recipientType);
+    setCreateParty(null);
+    setCreateOpen(Date.now());
+  }
+  function closeCreate() {
+    setCreateOpen(false);
+    setCreateRecipientType(null);
+    setCreateParty(null);
+    // The form may have saved a DRAFT whose send then failed: re-read on close too.
+    invalidate();
+  }
+
+  useEffect(() => {
+    if (!openOnMount) return;
+    if (canCreate) openCreate();
+    else showToast?.('error', 'งานนี้สร้างคำขอราคาไม่ได้แล้ว');
+    onOpened?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openOnMount]);
 
   // Defensive re-check before acting (same convention as DealStagePanel's ref-exposed openers): a stale or
   // over-eager caller cannot force the create modal open past the real gate.
   useImperativeHandle(ref, () => ({
     openCreate: (opts) => {
       if (!canCreate) return;
-      setCreateRecipientType(opts?.recipientType ?? null);
-      setCreateOpen(true);
+      openCreate(opts?.recipientType);
     },
     // The deal page's "ส่งคำขอราคาถึง<party>": the draft's own ส่งให้ฝ่ายนำเข้า, under the same gate.
     submit: (id) => {
@@ -124,16 +171,27 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({ tic
     },
   }));
 
+  const empty = requests.length === 0;
+  const createButton = canCreate ? (
+    <Button type="button" variant="secondary" data-testid="pcr-panel-create" onClick={() => openCreate()}>
+      <Icon name="plus" size={14} />
+      สร้างคำขอราคา
+    </Button>
+  ) : null;
+
   return (
-    <Panel flush title="คำขอราคา">
-      {requests.length === 0 ? (
-        <EmptyState
-          icon="fileText"
-          title="ยังไม่มีคำขอราคา"
-          description={canCreate
-            ? 'คำขอราคาส่งรายละเอียดสินค้าให้ฝ่ายนำเข้าเสนอราคา — สร้างได้จากปุ่ม “สร้างคำขอราคา” บนแถบด้านบนของหน้า เมื่องานถึงขั้น 3'
-            : 'ยังไม่มีคำขอราคาสำหรับงานนี้'}
-        />
+    <Panel flush title="คำขอราคา" actions={phone && empty ? null : createButton}>
+      {empty && canCreate ? (
+        <div className="grid gap-3 px-5 py-4 mobile:px-4">
+          <p className="m-0 text-sm text-text-muted">
+            {live
+              ? `ยังไม่มีคำขอราคา · ขอราคาใหม่จากฝ่ายนำเข้าได้ ใบเสนอราคา ${live.number} ยังใช้ได้ระหว่างรอ`
+              : 'ยังไม่มีคำขอราคา · ส่งรายการสินค้าให้ฝ่ายนำเข้าขอราคาได้'}
+          </p>
+          {phone ? createButton : null}
+        </div>
+      ) : empty ? (
+        <EmptyState icon="fileText" title="ยังไม่มีคำขอราคา" description="ยังไม่มีคำขอราคาสำหรับงานนี้" />
       ) : (
         <div className="flex flex-col gap-2 p-4">
           {requests.map((pr) => {
@@ -253,15 +311,24 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({ tic
         </div>
       )}
 
-      {createOpen ? (
+      {choosingParty && parties != null ? (
+        <PricePartyModal parties={openParties} onClose={closeCreate} onPick={setCreateParty} />
+      ) : null}
+      {createOpen && !choosingParty && seeding ? (
+        <Modal title="สร้างคำขอราคา" onClose={closeCreate}>
+          <p className="text-xs text-text-muted">กำลังเตรียมรายการสินค้า…</p>
+        </Modal>
+      ) : null}
+      {createOpen && !choosingParty && !seeding ? (
         <PricingRequestCreateModal
+          party={createParty}
+          sourceQuotation={sourceQuery.data ?? null}
           ticketItems={ticketItems}
           deal={deal}
           showToast={showToast}
-          initialRecipientType={createRecipientType}
-          // The form may have saved a DRAFT whose send then failed: re-read on close too.
-          onClose={() => { setCreateOpen(false); setCreateRecipientType(null); invalidate(); }}
-          onCreated={() => { setCreateOpen(false); setCreateRecipientType(null); invalidate(); }}
+          initialRecipientType={createRecipientType ?? RECIPIENT_OPTIONS.find((r) => r.code === live?.recipientType)?.code ?? null}
+          onClose={closeCreate}
+          onCreated={closeCreate}
           createFn={(payload) => api.pricingRequests.create(ticketId, payload)}
           submitFn={(id) => api.pricingRequests.submit(id)}
           // Wired even in create mode so the modal's duplicate-draft retry guard (Fix 1) can push a retry's edits onto
@@ -274,6 +341,7 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({ tic
         editDetailQuery.data ? (
           <PricingRequestCreateModal
             mode="edit"
+            party={(parties ?? []).find((p) => p.id === editDetailQuery.data.summary?.partyId) ?? null}
             initialValue={editDetailQuery.data}
             showToast={showToast}
             onClose={() => setEditingId(null)}

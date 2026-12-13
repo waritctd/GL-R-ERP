@@ -70,6 +70,7 @@ export const EVENT_KIND_LABEL = {
   TAX_INVOICE_CONFIRMED: 'ยืนยันใบกำกับภาษี',
   TAX_INVOICE_VOIDED: 'ยกเลิกใบกำกับภาษี',
   TAX_INVOICE_FILE_REPLACED: 'เปลี่ยนไฟล์ใบกำกับภาษี',
+  DELIVERY_CUSTOMER_CODE_SET: 'ระบุรหัสลูกค้าของคำขอส่งของ',
   CLOSED:             'ปิดเรื่อง',
   CANCELLED:          'ยกเลิก',
   EDITED:             'แก้ไขรายการสินค้า',

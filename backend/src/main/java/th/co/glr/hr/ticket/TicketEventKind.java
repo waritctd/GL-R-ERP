@@ -194,6 +194,8 @@ public final class TicketEventKind {
     /** S2: a round's document was corrected: status set to document corrected, or an invoice voided or its file replaced (bell and email). */
     public static final String DELIVERY_DOC_CORRECTED = "DELIVERY_DOC_CORRECTED";
     public static final String TAX_INVOICE_FILE_REPLACED = "TAX_INVOICE_FILE_REPLACED";
+    /** V280: a round's รหัสลูกค้า was picked, changed or cleared (history only, no notice). */
+    public static final String DELIVERY_CUSTOMER_CODE_SET = "DELIVERY_CUSTOMER_CODE_SET";
 
     private TicketEventKind() {}
 }

@@ -304,6 +304,19 @@ function itemFromExisting(item) {
   };
 }
 
+/** Create mode on a job that already has a quotation: its tile lines seed the form, so nobody types them again.
+ * Free-text and adjustment lines have no factory price to ask for and are left out. */
+const isTileLine = (item) => (item?.lineType ?? 'TILE') === 'TILE';
+function itemFromQuotationItem(item) {
+  return itemFromExisting({
+    ...item,
+    id: null,
+    productId: item.catalogPriceId ?? null,
+    size: item.sizeText,
+    productDescription: item.itemNotes,
+  });
+}
+
 // Create-mode auto-fill for the ผู้รับ label: the per-type party name (TicketSummaryDto's
 // designerName/ownerName/buyerName), else the customer. Edit/revision never call this — they seed
 // recipientLabel from the persisted request (the seedsFromExisting guard at both call sites).
@@ -409,6 +422,10 @@ export function PricingRequestCreateModal({
   showToast,
   // Create mode only: ผู้รับ pre-selected from the deal page's เสนอราคา menu (else the deal's entry channel's party).
   initialRecipientType = null,
+  // The deal party (a contractor on a bidding job) the price is for; its role and customer are then fixed.
+  party = null,
+  // Create mode only: the job's quotation whose product lines seed the form.
+  sourceQuotation = null,
 }) {
   const isEdit = mode === 'edit';
   const isRevision = mode === 'revision';
@@ -420,15 +437,16 @@ export function PricingRequestCreateModal({
   const initialSummary = initialValue?.summary ?? null;
   // The backend (requireUnchangedRecipientType) 409s any recipientType change on a revision child,
   // in createCustomerChangeRevision and updateDraft alike.
-  const recipientLocked = isRevision || (isEdit && initialSummary?.parentPricingRequestId != null);
+  const recipientLocked = isRevision || (isEdit && initialSummary?.parentPricingRequestId != null)
+    || party != null || initialSummary?.partyId != null;
   const seededRecipientType = seedsFromExisting
     ? (initialSummary?.recipientType ?? 'DESIGNER')
-    : (initialRecipientType ?? initialSummary?.recipientType ?? (recipientForEntryChannel(deal?.entryChannel) || 'DESIGNER'));
+    : (party?.role ?? initialRecipientType ?? initialSummary?.recipientType ?? (recipientForEntryChannel(deal?.entryChannel) || 'DESIGNER'));
   const [recipientType, setRecipientType] = useState(seededRecipientType);
   const [recipientLabel, setRecipientLabel] = useState(() => (
     seedsFromExisting
       ? (initialSummary?.recipientLabel ?? '')
-      : recipientLabelForDeal(deal, seededRecipientType)
+      : party?.customerName || recipientLabelForDeal(deal, seededRecipientType)
   ));
   // Tracks whether the user has hand-edited ผู้รับ's free-text label — once true, switching the ผู้รับ chip must
   // never overwrite what they typed (see the effect below). Stays false forever in edit/revision mode since
@@ -450,8 +468,8 @@ export function PricingRequestCreateModal({
   // customerId/customerName: `deal` (create mode) or the persisted request's own summary
   // (edit/revision mode), whichever applies. Without a customerId the picker shows "เลือกลูกค้าก่อน"
   // and stays disabled, like the direct-deal editor's picker.
-  const pickerCustomerId = deal?.customerId ?? initialSummary?.customerId ?? null;
-  const pickerCustomerName = deal?.customerName ?? initialSummary?.customerName ?? '';
+  const pickerCustomerId = party?.customerId ?? deal?.customerId ?? initialSummary?.customerId ?? null;
+  const pickerCustomerName = party?.customerName ?? deal?.customerName ?? initialSummary?.customerName ?? '';
   const [requiredDate, setRequiredDate] = useState(() => initialSummary?.requiredDate ?? '');
   const [customerTargetPrice, setCustomerTargetPrice] = useState(() => (
     initialSummary?.customerTargetPrice != null ? String(initialSummary.customerTargetPrice) : ''
@@ -482,10 +500,14 @@ export function PricingRequestCreateModal({
   const [omitContactHonorific, setOmitContactHonorific] = useState(() => initialSummary?.omitContactHonorific ?? false);
   const [revisionReason, setRevisionReason] = useState('');
   const [clientRequestId] = useState(() => generateClientRequestId());
+  const sourceTileLines = seedsFromExisting ? [] : (sourceQuotation?.items ?? []).filter(isTileLine);
+  const skippedSourceLines = sourceTileLines.length > 0
+    ? (sourceQuotation.items ?? []).filter((item) => (item.lineType ?? 'TILE') === 'PLAIN').length : 0;
   const [items, setItems] = useState(() => {
     if (seedsFromExisting) {
       return initialValue?.items?.length ? initialValue.items.map(itemFromExisting) : [emptyItemFromTicketItem(null)];
     }
+    if (sourceTileLines.length > 0) return sourceTileLines.map(itemFromQuotationItem);
     return ticketItems.length
       ? ticketItems.map((ticketItem) => emptyItemFromTicketItem(ticketItem))
       : [emptyItemFromTicketItem(null)];
@@ -495,12 +517,22 @@ export function PricingRequestCreateModal({
   // the user types over it. Also runs once on mount, harmlessly recomputing the same value the useState
   // initializer above already seeded.
   useEffect(() => {
-    if (seedsFromExisting || recipientLabelTouched) return;
+    if (seedsFromExisting || recipientLabelTouched || party) return;
     setRecipientLabel(recipientLabelForDeal(deal, recipientType));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recipientType]);
 
   const [error, setError] = useState('');
+  // Each refusal brings the first message into view: on a phone it is otherwise far below the pinned buttons.
+  const bodyRef = useRef(null);
+  const [refusals, setRefusals] = useState(0);
+  function refuse(message) {
+    setError(message);
+    setRefusals((n) => n + 1);
+  }
+  useEffect(() => {
+    if (refusals > 0) bodyRef.current?.querySelector('[role="alert"]')?.scrollIntoView?.({ block: 'center' });
+  }, [refusals]);
   // Informational (non-error) banner — currently only used by the create-mode duplicate-draft guard below, to
   // tell the user a retry is reusing the draft it already created rather than making a second one.
   const [info, setInfo] = useState('');
@@ -569,19 +601,22 @@ export function PricingRequestCreateModal({
     const { clientId } = row;
     const brand = String(row.brand ?? '').trim();
     clearTimeout(brandLookupTimers.current.get(clientId));
-    if (!brand || row.catalogPriceId) return; // a catalogue pick already carried its own terms
+    // A catalogue pick carried its own terms; only a line copied from a quotation has the pick without them.
+    if (!brand || (row.catalogPriceId && row.requestedCurrency && row.requestedPriceUnitBasis)) return;
     brandLookupTimers.current.set(clientId, setTimeout(async () => {
       brandLookupTimers.current.delete(clientId);
       let terms = null;
       try {
         // ponytail: agreement is judged over the first 200 rows (CatalogController's cap) of a free-text
         // search; a factory with more rows can hide a disagreeing one. A factory-scoped endpoint closes it.
-        terms = termsFromFactoryMatches(brand, (await api.catalog.prices(brand, null, 200))?.items);
+        const found = (await api.catalog.prices(brand, null, 200))?.items ?? [];
+        const exact = row.catalogPriceId ? found.find((it) => it.priceId === row.catalogPriceId) : null;
+        terms = exact ? termsFromCatalog(exact) : termsFromFactoryMatches(brand, found);
       } catch { /* a convenience, never a blocker: the rep can still pick by hand */ }
       if (!terms) return;
       setItems((cur) => cur.map((it) => {
         // Only the row that asked, only while it still says this name, only into fields still blank.
-        if (it.clientId !== clientId || it.catalogPriceId || String(it.brand ?? '').trim() !== brand) return it;
+        if (it.clientId !== clientId || (it.catalogPriceId ?? null) !== (row.catalogPriceId ?? null) || String(it.brand ?? '').trim() !== brand) return it;
         const next = { ...it, autoTerms: { ...it.autoTerms } };
         TERM_FIELDS.forEach((key) => {
           if (!it[key] && terms[key]) { next[key] = terms[key]; next.autoTerms[key] = true; }
@@ -728,6 +763,7 @@ export function PricingRequestCreateModal({
       items: items.map(pricingRequestItemInputFromRow),
     };
     if (includeClientRequestId) payload.clientRequestId = clientRequestId;
+    if (party && mode === 'create') payload.partyId = party.id;
     return payload;
   }
 
@@ -749,8 +785,8 @@ export function PricingRequestCreateModal({
   // onCreated() fires either way so the caller's close+refresh flow is unchanged.
   async function handleSaveDraft() {
     const validationError = validate();
-    if (validationError) { setError(validationError); return; }
-    if (!validateItemFields()) { setError('กรุณากรอกข้อมูลรายการสินค้าให้ครบถ้วน'); return; }
+    if (validationError) { refuse(validationError); return; }
+    if (!validateItemFields()) { refuse('กรุณากรอกข้อมูลรายการสินค้าให้ครบถ้วน'); return; }
     setError('');
     setInfo(createdId != null ? 'ร่างถูกสร้างแล้ว กำลังบันทึกการเปลี่ยนแปลง' : '');
     setSaving(true);
@@ -764,7 +800,7 @@ export function PricingRequestCreateModal({
       }
       onCreated();
     } catch (err) {
-      setError(err.message || 'สร้างคำขอราคาไม่สำเร็จ');
+      refuse(err.message || 'สร้างคำขอราคาไม่สำเร็จ');
     } finally {
       setSaving(false);
     }
@@ -772,8 +808,8 @@ export function PricingRequestCreateModal({
 
   async function handleSubmitToImport() {
     const validationError = validate();
-    if (validationError) { setError(validationError); return; }
-    if (!validateItemFields()) { setError('กรุณากรอกข้อมูลรายการสินค้าให้ครบถ้วน'); return; }
+    if (validationError) { refuse(validationError); return; }
+    if (!validateItemFields()) { refuse('กรุณากรอกข้อมูลรายการสินค้าให้ครบถ้วน'); return; }
     setError('');
     setInfo(createdId != null ? 'ร่างถูกสร้างแล้ว กำลังส่งให้ฝ่ายนำเข้า' : '');
     setSaving(true);
@@ -789,7 +825,7 @@ export function PricingRequestCreateModal({
       if (id != null) await submitFn(id);
       onCreated();
     } catch (err) {
-      setError(err.message || 'ส่งคำขอราคาไม่สำเร็จ');
+      refuse(err.message || 'ส่งคำขอราคาไม่สำเร็จ');
     } finally {
       setSaving(false);
     }
@@ -798,15 +834,15 @@ export function PricingRequestCreateModal({
   // Edit mode: a straight PUT of the persisted DRAFT's full editable representation.
   async function handleUpdate() {
     const validationError = validate();
-    if (validationError) { setError(validationError); return; }
-    if (!validateItemFields()) { setError('กรุณากรอกข้อมูลรายการสินค้าให้ครบถ้วน'); return; }
+    if (validationError) { refuse(validationError); return; }
+    if (!validateItemFields()) { refuse('กรุณากรอกข้อมูลรายการสินค้าให้ครบถ้วน'); return; }
     setError('');
     setSaving(true);
     try {
       await updateFn(initialSummary.id, buildPayload());
       onCreated();
     } catch (err) {
-      setError(err.message || 'บันทึกการแก้ไขไม่สำเร็จ');
+      refuse(err.message || 'บันทึกการแก้ไขไม่สำเร็จ');
     } finally {
       setSaving(false);
     }
@@ -814,7 +850,7 @@ export function PricingRequestCreateModal({
 
   // Lines mode: only the lines, each keyed by its persisted id; the server updates them in place.
   async function handleSaveLines() {
-    if (!validateItemFields()) { setError('กรุณากรอกข้อมูลรายการสินค้าให้ครบถ้วน'); return; }
+    if (!validateItemFields()) { refuse('กรุณากรอกข้อมูลรายการสินค้าให้ครบถ้วน'); return; }
     setError('');
     setSaving(true);
     try {
@@ -823,7 +859,7 @@ export function PricingRequestCreateModal({
       });
       onCreated();
     } catch (err) {
-      setError(err.message || 'บันทึกการแก้ไขไม่สำเร็จ');
+      refuse(err.message || 'บันทึกการแก้ไขไม่สำเร็จ');
     } finally {
       setSaving(false);
     }
@@ -835,8 +871,8 @@ export function PricingRequestCreateModal({
   // failed attempt created nothing server-side.
   async function handleCreateRevision() {
     const validationError = validate();
-    if (validationError) { setError(validationError); return; }
-    if (!validateItemFields()) { setError('กรุณากรอกข้อมูลรายการสินค้าให้ครบถ้วน'); return; }
+    if (validationError) { refuse(validationError); return; }
+    if (!validateItemFields()) { refuse('กรุณากรอกข้อมูลรายการสินค้าให้ครบถ้วน'); return; }
     setError('');
     setSaving(true);
     try {
@@ -845,7 +881,7 @@ export function PricingRequestCreateModal({
       if (newId != null) setCreatedId(newId);
       onCreated(created);
     } catch (err) {
-      setError(err.message || 'สร้างรอบแก้ไขไม่สำเร็จ');
+      refuse(err.message || 'สร้างรอบแก้ไขไม่สำเร็จ');
     } finally {
       setSaving(false);
     }
@@ -899,7 +935,7 @@ export function PricingRequestCreateModal({
         </>
       )}
     >
-      <div className="flex flex-col gap-4">
+      <div ref={bodyRef} className="flex flex-col gap-4">
         {isRevision ? (
           <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
             เหตุผลของการแก้ไข *
@@ -936,7 +972,9 @@ export function PricingRequestCreateModal({
           </div>
           {recipientLocked ? (
             <p className="mt-1.5 text-xs text-text-muted">
-              เปลี่ยนผู้รับไม่ได้ในรอบแก้ไข — หากต้องการเสนอราคาให้ผู้รับรายอื่น ให้สร้างคำขอราคาใหม่
+              {party || initialSummary?.partyId != null
+                ? 'คำขอราคานี้เป็นของรายที่เลือกไว้ หากต้องการราคาให้รายอื่น ให้สร้างคำขอราคาใหม่'
+                : 'เปลี่ยนผู้รับไม่ได้ในรอบแก้ไข — หากต้องการเสนอราคาให้ผู้รับรายอื่น ให้สร้างคำขอราคาใหม่'}
             </p>
           ) : null}
         </div>
@@ -995,6 +1033,12 @@ export function PricingRequestCreateModal({
             draft's terms survive an edit. */}
         <div>
           <div className="mb-2 text-sm font-bold text-text-secondary">รายการสินค้า *</div>
+          {sourceTileLines.length > 0 ? (
+            <p className="m-0 mb-2 text-sm text-text-muted">
+              เติมรายการจาก {sourceQuotation.number} ให้แล้ว ตรวจและแก้ได้
+              {skippedSourceLines > 0 ? ` (ไม่รวมรายการที่ไม่ใช่กระเบื้อง ${skippedSourceLines} รายการ)` : ''}
+            </p>
+          ) : null}
           <ul className="m-0 grid list-none gap-3 pl-0">
             {items.map((item, index) => (
               <QuotationItemRow

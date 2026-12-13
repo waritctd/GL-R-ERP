@@ -88,7 +88,8 @@ public final class JobPathBuilder {
         for (int i = 4; i <= 7; i++) {
             skip[i] = noDepositWork;
         }
-        skip[1] = !f.hasPricingRequest() && f.pricingDoneAt() == null && f.quoteDoneAt() != null;
+        // A price request waiting beside an approved quotation holds nothing up: the customer can order on it (request #129).
+        skip[1] = (!f.hasPricingRequest() || f.orderConfirmedAt() == null) && f.pricingDoneAt() == null && f.quoteDoneAt() != null;
         skip[8] = !f.hasImportRequest() && f.goodsReceivedAt() == null && stageSettled;
         for (int i = 0; i < n; i++) {
             if (skip[i]) {

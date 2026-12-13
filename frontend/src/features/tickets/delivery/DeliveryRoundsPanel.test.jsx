@@ -14,7 +14,7 @@ globalThis.React = React;
 vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
-    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), sendBackForwarded: vi.fn(), attachTaxInvoice: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn(), replaceInvoiceFile: vi.fn() },
+    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), sendBackForwarded: vi.fn(), attachTaxInvoice: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn(), replaceInvoiceFile: vi.fn(), customerCodeOptions: vi.fn(), setCustomerCode: vi.fn(), createCustomerCode: vi.fn() },
     customers: { search: vi.fn(), create: vi.fn() },
     attachments: { fileUrl: (id) => `/f/${id}`, delete: vi.fn(), fileBlob: vi.fn() },
     tickets: { get: vi.fn(), recordDelivery: vi.fn(), deliveryAllowance: vi.fn().mockResolvedValue({ lines: [] }) },
@@ -472,6 +472,55 @@ describe('DeliveryRoundsPanel', () => {
     renderPanel({ dealless: true });
     expect((await screen.findByTestId('void-blocked-reason')).textContent).toContain('คำขอส่งของ ครั้งที่ 2');
     expect(screen.queryByTestId('void-invoice-button')).toBeNull();
+  });
+
+  it('รหัสลูกค้า (spec 0022): optional and neutral when empty, picked from the customer\'s codes on an invoiced round, read-only without the right, and created only when the server allows', async () => {
+    const invoice = { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 0, receiptId: null, attachmentId: 21, invoicedByName: 'ก', invoicedAt: '2026-11-19T07:03:00Z' };
+    const empty = round('INVOICED', { invoice, customerCode: null, canEditCustomerCode: true, canCreateCustomerCode: false });
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [empty], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
+    api.deliveryRequests.customerCodeOptions.mockResolvedValue({
+      suggested: 'T0412', used: [{ code: 'T0412', name: 'บริษัท ตัวอย่าง จำกัด', taxId: null, uses: 2, lastUsedOn: '2026-11-01' }],
+      matches: [{ code: 'T0412-2', name: 'บริษัท ตัวอย่าง จำกัด (สาขา 2)', taxId: null, branch: null }], canCreate: false,
+    });
+    api.deliveryRequests.setCustomerCode.mockResolvedValue({ round: empty });
+    const view = renderPanel({ dealless: true });
+    const row = await screen.findByTestId('customer-code-row');
+    expect(row.textContent).toContain('ยังไม่ระบุ');
+    expect(row.textContent).toContain('ไม่บังคับ');
+    fireEvent.click(within(row).getByTestId('customer-code-edit'));
+    const picker = await screen.findByTestId('customer-code-picker');
+    expect(await within(picker).findByText('รหัสที่ลูกค้ารายนี้เคยใช้')).toBeTruthy();
+    expect(within(picker).getByText('รหัสอื่นในทะเบียนที่ชื่อใกล้เคียง')).toBeTruthy();
+    expect(within(picker).queryByTestId('customer-code-create')).toBeNull();
+    expect(within(picker).getByTestId('customer-code-save').disabled).toBe(true);
+    fireEvent.click(within(picker).getByTestId('customer-code-choice-T0412'));
+    fireEvent.click(within(picker).getByTestId('customer-code-save'));
+    await waitFor(() => expect(api.deliveryRequests.setCustomerCode).toHaveBeenCalledWith(5, 'T0412'));
+    view.unmount();
+
+    // Set by someone else and read-only for this viewer: the line names the code, the register name, who and when; no button.
+    const set = round('INVOICED', { invoice, customerCode: 'T0412', customerCodeName: 'บริษัท ตัวอย่าง จำกัด', customerCodeSetByName: 'คุณคลัง',
+      customerCodeSetAt: '2026-11-20T18:30:00Z', canEditCustomerCode: false, canCreateCustomerCode: false });
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [set], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
+    const readOnly = renderPanel({ dealless: true });
+    const line = await screen.findByTestId('customer-code-row');
+    expect(line.textContent).toBe('รหัสลูกค้า T0412 บริษัท ตัวอย่าง จำกัด · คุณคลัง ระบุ 21 พ.ย. 2569');
+    expect(within(line).queryByTestId('customer-code-edit')).toBeNull();
+    readOnly.unmount();
+
+    // The warehouse manager or Sales Support: a new code goes to the register and onto this request in one step.
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [{ ...set, canEditCustomerCode: true, canCreateCustomerCode: true }], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
+    api.deliveryRequests.customerCodeOptions.mockResolvedValue({ suggested: 'T0412', used: [], matches: [], canCreate: true });
+    api.deliveryRequests.createCustomerCode.mockResolvedValue({ code: { code: 'T0412-3', name: 'บริษัท ตัวอย่าง จำกัด', taxId: null, branch: null }, round: set });
+    renderPanel({ dealless: true });
+    fireEvent.click(await screen.findByTestId('customer-code-edit'));
+    const creator = await screen.findByTestId('customer-code-picker');
+    fireEvent.click(await within(creator).findByTestId('customer-code-create'));
+    fireEvent.change(within(creator).getByLabelText(/^รหัสลูกค้า/), { target: { value: ' T0412-3 ' } });
+    fireEvent.change(within(creator).getByLabelText(/^ชื่อตามทะเบียนบัญชี/), { target: { value: 'บริษัท ตัวอย่าง จำกัด' } });
+    fireEvent.click(screen.getByTestId('customer-code-create-submit'));
+    await waitFor(() => expect(api.deliveryRequests.createCustomerCode).toHaveBeenCalledWith(5,
+      { code: 'T0412-3', name: 'บริษัท ตัวอย่าง จำกัด', taxId: null, branch: null, apply: true }));
   });
 
   it('renders EVERY unfinished round: a voided R1 (FORWARDED) beside R2 (SENT) shows for the issuer and for account, one primary action', async () => {

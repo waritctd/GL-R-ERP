@@ -78,9 +78,11 @@ public final class PricingRequestDtos {
         String ticketPaymentStatus,
         // sales.ticket.keyed_by (V202): who typed the deal in (null only on pre-V202 deals). Passes every
         // owner check alongside ticketCreatedById -- see ticket.DealOwnership.
-        Long ticketKeyedById
+        Long ticketKeyedById,
+        // sales.deal_party (V281): the bidding contractor this request is for. Null = the deal's own customer.
+        Long partyId
     ) {
-        /** The shape before {@link #ticketKeyedById}: defaults it to null. */
+        /** The shape before {@link #ticketKeyedById}: defaults it (and {@link #partyId}) to null. */
         public PricingRequestSummaryDto(
             long id, String requestCode, long ticketId, String ticketCode, String projectName,
             String customerName, long ticketCreatedById, String recipientType, Long recipientContactId,
@@ -100,7 +102,7 @@ public final class PricingRequestDtos {
                 parentPricingRequestId, submittedAt, pickedUpAt, cancelledAt, createdAt, updatedAt,
                 orderConfirmedAt, paymentTermMode, creditDays, validityDays, printedByDisplayId,
                 salesRepDisplayId, deptCode, unitCode, omitContactHonorific, customerId, ticketStatus,
-                ticketPaymentStatus, null);
+                ticketPaymentStatus, null, null);
         }
 
         /** The shape without the header-terms fields — kept so every existing construction site

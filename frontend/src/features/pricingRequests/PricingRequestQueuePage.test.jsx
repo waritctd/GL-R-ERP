@@ -22,6 +22,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
   return {
     ...actual,
     api: {
+      tickets: { list: vi.fn() },
       pricingRequests: {
         queue: vi.fn(),
         pickup: vi.fn(),
@@ -168,5 +169,29 @@ describe('PricingRequestQueuePage', () => {
       // make this pass for the wrong reason.
       expect(within(screen.getByRole('table')).queryByRole('button', { name: 'รับเรื่อง' })).toBeNull();
     });
+  });
+});
+
+describe('สร้างคำขอราคา (request #129)', () => {
+  it('lets Sales Support pick any job still before its order; import and the CEO get no button', async () => {
+    api.pricingRequests.queue.mockResolvedValue({ items: [] });
+    const job = (id, extra = {}) => ({ id, code: `DL-2026-90${id}`, customerName: `บริษัท ตัวอย่าง ${id} จำกัด`, createdById: 99, lifecycle: 'ACTIVE', ...extra });
+    api.tickets.list.mockResolvedValue({ tickets: [
+      job(11, { liveDirectQuotation: { number: 'QT-2026-9011-1' } }), job(12), job(13, { paymentStatus: 'CUSTOMER_CONFIRMED' }),
+    ] });
+    const { unmount } = renderQueuePage({ id: 7, name: 'ซัพพอร์ต', role: 'sales', canManageAllSalesDocuments: true });
+    fireEvent.click(await screen.findByTestId('pcr-queue-create'));
+    expect((await screen.findByText(/มี QT-2026-9011-1/)).textContent).toContain('DL-2026-9011');
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText('ค้นหางาน'), { target: { value: '9012' } });
+    expect(screen.getAllByRole('radio')).toHaveLength(1);
+    unmount();
+
+    for (const user of [importUser, ceoUser]) {
+      const view = renderQueuePage(user);
+      await waitFor(() => expect(api.pricingRequests.queue).toHaveBeenCalled());
+      expect(screen.queryByTestId('pcr-queue-create')).toBeNull();
+      view.unmount();
+    }
   });
 });

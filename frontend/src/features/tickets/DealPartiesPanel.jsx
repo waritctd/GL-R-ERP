@@ -18,10 +18,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { formatMoney } from '../../utils/format.js';
 import { dealQuotationStatusLabel } from '../quotations/quotationMeta.js';
-import { buyerParties, isBiddingParty, partyStatusLabel } from './dealPartyMeta.js';
-
-// A party that is out of the bid takes no new price.
-const CLOSED_PARTY_STATUSES = ['NOT_AWARDED', 'WITHDRAWN', 'AWARDED_SPLIT'];
+import { buyerParties, CLOSED_PARTY_STATUSES, isBiddingParty, partyStatusLabel } from './dealPartyMeta.js';
 
 function quoteLink(ticketId, party) {
   if (party.latestQuotationId != null) return { to: `/quotations/${party.latestQuotationId}`, label: 'แก้ไขราคา' };

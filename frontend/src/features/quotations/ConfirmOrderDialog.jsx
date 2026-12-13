@@ -3,8 +3,19 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { WarnNote } from '../tickets/dealDialogParts.jsx';
 import { CONFIRM_ORDER_FROM_QUOTATION_COPY } from './quotationMeta.js';
 
+/** The price request the order overtakes: said first, since someone in ฝ่ายนำเข้า is still working on it. */
+export function OpenRequestNote({ codes }) {
+  if (!codes?.length) return null;
+  return (
+    <WarnNote testId="confirm-order-open-requests">
+      <strong className="block">{CONFIRM_ORDER_FROM_QUOTATION_COPY.openRequests(codes)}</strong>
+      {CONFIRM_ORDER_FROM_QUOTATION_COPY.cancelsRequests}
+    </WarnNote>
+  );
+}
+
 /** M52: on a phone the same facts read as a lead line, a next-steps card, a warning and a note. */
-function PhoneMessage({ number, depositPercent, cancelledNumbers, undoable }) {
+function PhoneMessage({ number, depositPercent, cancelledNumbers, openRequestCodes, undoable }) {
   const zero = depositPercent != null && Number(depositPercent) === 0;
   const steps = [
     ...(zero ? [] : [['ขั้นต่อไป', 'ออกใบแจ้งรับมัดจำ']]),
@@ -24,6 +35,7 @@ function PhoneMessage({ number, depositPercent, cancelledNumbers, undoable }) {
           </div>
         ))}
       </dl>
+      <OpenRequestNote codes={openRequestCodes} />
       {cancelledNumbers?.length > 0 ? <WarnNote>{CONFIRM_ORDER_FROM_QUOTATION_COPY.cancels(cancelledNumbers)}</WarnNote> : null}
       <p className="m-0 text-md text-text-muted">
         {undoable
@@ -39,16 +51,16 @@ function PhoneMessage({ number, depositPercent, cancelledNumbers, undoable }) {
  * page, direct-quotation sticky CTA): same title, copy and button label everywhere. The caller owns the open state and
  * what confirming does; `undoable` is set by the direct-quotation doors only (the pricing-request ones have no undo);
  * `number` is the quotation / request code the copy names; `cancelledNumbers` the deal's other
- * open direct quotations the confirm cancels (direct-quotation doors only).
+ * open direct quotations the confirm cancels, and `openRequestCodes` its live pricing requests (direct-quotation doors only).
  */
-export function ConfirmOrderDialog({ open, number, depositPercent, cancelledNumbers, undoable, busy, onCancel, onConfirm, cancelLabel }) {
+export function ConfirmOrderDialog({ open, number, depositPercent, cancelledNumbers, openRequestCodes, undoable, busy, onCancel, onConfirm, cancelLabel }) {
   const phone = useIsMobile();
   return (
     <ConfirmDialog
       open={open}
       title="ยืนยันคำสั่งซื้อ"
       message={phone ? (
-        <PhoneMessage number={number} depositPercent={depositPercent} cancelledNumbers={cancelledNumbers} undoable={undoable} />
+        <PhoneMessage number={number} depositPercent={depositPercent} cancelledNumbers={cancelledNumbers} openRequestCodes={openRequestCodes} undoable={undoable} />
       ) : (
         <>
           <p className="confirm-dialog-message m-0 leading-normal text-text-secondary">
@@ -60,6 +72,7 @@ export function ConfirmOrderDialog({ open, number, depositPercent, cancelledNumb
               {CONFIRM_ORDER_FROM_QUOTATION_COPY.cancels(cancelledNumbers)}
             </p>
           )}
+          {openRequestCodes?.length > 0 ? <div className="mt-3"><OpenRequestNote codes={openRequestCodes} /></div> : null}
         </>
       )}
       confirmLabel="ยืนยันคำสั่งซื้อ"

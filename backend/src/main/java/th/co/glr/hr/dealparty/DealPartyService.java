@@ -196,8 +196,9 @@ public class DealPartyService {
         Map<Long, Long> approvedQuotationByParty = new java.util.HashMap<>();
         for (DealPartyDto w : winners) {
             long quotationId = parties.findLatestApprovedDirectQuotationId(w.id())
-                .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
-                    "ใบเสนอราคาของ " + w.customerName() + " ยังไม่อนุมัติ จึงบันทึกว่าได้งานไม่ได้"));
+                .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, parties.hasIssuedPricingRequestQuotation(w.id())
+                    ? "ใบเสนอราคาของ " + w.customerName() + " มาจากคำขอราคา กรุณาบันทึกว่าลูกค้ายอมรับ แล้วยืนยันคำสั่งซื้อที่คำขอราคานั้น"
+                    : "ใบเสนอราคาของ " + w.customerName() + " ยังไม่อนุมัติ จึงบันทึกว่าได้งานไม่ได้"));
             approvedQuotationByParty.put(w.id(), quotationId);
         }
         String othersOutcome = request.othersOutcome() == null ? DealPartyDtos.OTHERS_NOT_AWARDED

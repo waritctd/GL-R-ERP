@@ -141,9 +141,18 @@ public class DealPartyRepository {
     }
 
     public boolean hasAnyQuotation(long partyId) {
-        Boolean b = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM sales.quotation WHERE party_id = :id)",
+        Boolean b = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM sales.quotation WHERE party_id = :id)"
+                + " OR EXISTS(SELECT 1 FROM sales.pricing_request WHERE party_id = :id)", // V281
             Map.of("id", partyId), Boolean.class);
         return Boolean.TRUE.equals(b);
+    }
+
+    /** The party's live offer came from a price request (V281): its order is confirmed on that request, not here. */
+    public boolean hasIssuedPricingRequestQuotation(long partyId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM sales.quotation
+                           WHERE party_id = :id AND origin = 'PRICING_REQUEST' AND doc_status IN ('ISSUED', 'ACCEPTED'))
+            """, Map.of("id", partyId), Boolean.class));
     }
 
     /** The party's newest APPROVED direct quotation, the document a bid outcome confirms the order from. */

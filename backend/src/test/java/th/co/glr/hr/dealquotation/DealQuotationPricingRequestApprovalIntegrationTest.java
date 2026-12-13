@@ -703,8 +703,6 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
 
     @Test
     void issue_supersedesAnApprovedDirectQuotationOnTheSameDeal() {
-        // The pricing route refuses to START while a live direct quotation exists, so the pricing
-        // quotation is created+submitted first and the direct row lands afterwards, before approval.
         DealQuotationDto submitted = submittedQuotation();
         long direct = insertRawQuotation(ticketId, "QN-B4-DIRECT", "DEAL_DIRECT", "APPROVED");
         DealQuotationDto issued = quotationService.approve(submitted.id(), new ApproveRequest(null), salesManagerActor);
@@ -935,7 +933,11 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
     }
 
     private PricingDecisionDto approvedDecision() {
-        long pricingRequestId = twoItemSubmittedCosting();
+        return approvedDecision(twoItemPricingRequest());
+    }
+
+    private PricingDecisionDto approvedDecision(PricingRequestRequests.CreatePricingRequestRequest request) {
+        long pricingRequestId = twoItemSubmittedCosting(request);
         PricingDecisionDto started = decisionService.startReview(pricingRequestId,
             new StartPricingDecisionRequest(new BigDecimal("0.20"), "THB", null, UUID.randomUUID().toString()),
             ceoActor);
@@ -1000,6 +1002,66 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
         assertThat(fromRequest.revisionNo()).isEqualTo(2);
     }
 
+    /** Request #129 on a bidding deal, end to end: a price asked for ONE contractor becomes that contractor's
+     * quotation and replaces only theirs; ordering on it settles the deal. */
+    @Test
+    void aRequestForOneContractor_replacesOnlyThatContractorsQuotation_andItsOrderSettlesTheDeal() {
+        long partyA = bidder("บจก.ผู้รับเหมา เอ");
+        long partyB = bidder("บจก.ผู้รับเหมา บี");
+        DealQuotationDto quoteA = approvedDirectFor(partyA);
+        DealQuotationDto quoteB = approvedDirectFor(partyB);
+        List<Long> typedLines = tickets.findById(ticketId).orElseThrow().items().stream()
+            .map(th.co.glr.hr.ticket.TicketItemDto::id).toList();
+        var base = twoItemPricingRequest();
+        var request = new PricingRequestRequests.CreatePricingRequestRequest("BUYER", null, "บจก.ผู้รับเหมา บี",
+            base.requiredDate(), null, "THB", null, UUID.randomUUID().toString(), null, null, null, null, null, null,
+            null, false, base.items(), partyB);
+
+        DealQuotationDto draft = quotationService.createFromPricingRequest(
+            approvedDecision(request).pricingRequestId(), salesActor);
+        assertThat(draft.customerName()).isEqualTo("บจก.ผู้รับเหมา บี");
+        assertThat(DealQuotationRepository.baseNumber(draft.number(), draft.revisionNo()))
+            .isEqualTo(DealQuotationRepository.baseNumber(quoteB.number(), quoteB.revisionNo()));
+        quotationService.submit(quotationService.update(draft.id(), upsertWithValidityDays(draft, 30), salesActor).id(), salesActor);
+        DealQuotationDto issued = quotationService.approve(draft.id(), new ApproveRequest(null), salesManagerActor);
+        assertThat(statusOf(quoteB.id())).isEqualTo("SUPERSEDED");
+        assertThat(statusOf(quoteA.id())).isEqualTo("APPROVED");
+
+        long leftoverDraft = insertRawQuotation(ticketId, "QN-129-DRAFT", "DEAL_DIRECT", "DRAFT");
+        quotationService.recordOutcome(issued.id(), new DealQuotationRequests.RecordOutcomeRequest(
+            QuotationStatus.ACCEPTED, null, UUID.randomUUID().toString()), salesActor);
+        var orders = new th.co.glr.hr.orderconfirmation.OrderConfirmationService(pricingRequests, tickets, ticketService,
+            new th.co.glr.hr.customerquotation.CustomerQuotationRepository(jdbc), null,
+            new NotificationRepository(jdbc, salesMailer));
+        orders.wireDealQuotationRepository(quotationRepository);
+        orders.confirmOrder(issued.pricingRequestId(),
+            new th.co.glr.hr.orderconfirmation.OrderConfirmationRequests.ConfirmOrderRequest(UUID.randomUUID().toString()), salesActor);
+
+        assertThat(statusOf(leftoverDraft)).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT status FROM sales.deal_party WHERE party_id = :id",
+            java.util.Map.of("id", partyB), String.class)).isEqualTo("AWARDED");
+        // Only the ordered lines are left to buy and deliver; the ones typed on the deal before are closed.
+        var lines = tickets.findById(ticketId).orElseThrow().items();
+        assertThat(lines).filteredOn(line -> typedLines.contains(line.id()))
+            .allSatisfy(line -> assertThat(line.qty()).isEqualByComparingTo("0"));
+        assertThat(lines).filteredOn(line -> !typedLines.contains(line.id())).hasSize(2)
+            .allSatisfy(line -> assertThat(line.qty()).isPositive());
+    }
+
+    private long bidder(String name) {
+        long customerId = new CustomerRepository(jdbc).create(name, null, "99 ถนนผู้รับเหมา", "สนญ.", "02-999-0000").id();
+        return jdbc.queryForObject("""
+            INSERT INTO sales.deal_party (ticket_id, customer_id, role, status) VALUES (:t, :c, 'BUYER', 'ACTIVE') RETURNING party_id
+            """, java.util.Map.of("t", ticketId, "c", customerId), Long.class);
+    }
+
+    private DealQuotationDto approvedDirectFor(long partyId) {
+        DealQuotationDto created = quotationService.create(ticketId,
+            directDraft().withRecipientType("BUYER").withPartyId(partyId), salesActor);
+        quotationService.submit(created.id(), salesActor);
+        return quotationService.approve(created.id(), new ApproveRequest(null), salesManagerActor);
+    }
+
     /** A DEAL_DIRECT draft on this class's own deal. */
     private DealQuotationRequests.UpsertDealQuotationRequest directDraft() {
         DealQuotationRequests.ItemInput item = new DealQuotationRequests.ItemInput(
@@ -1017,8 +1079,8 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
             discountPct, false, null, false, null, false);
     }
 
-    private long twoItemSubmittedCosting() {
-        long pricingRequestId = pricingRequestService.createDraft(ticketId, twoItemPricingRequest(), salesActor)
+    private long twoItemSubmittedCosting(PricingRequestRequests.CreatePricingRequestRequest request) {
+        long pricingRequestId = pricingRequestService.createDraft(ticketId, request, salesActor)
             .summary().id();
         pricingRequestService.submit(pricingRequestId, salesActor);
         pricingRequestService.pickup(pricingRequestId, importActor);

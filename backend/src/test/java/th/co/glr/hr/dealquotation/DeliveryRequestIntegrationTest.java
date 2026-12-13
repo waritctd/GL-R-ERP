@@ -923,6 +923,83 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.setPickup(rid, false, manager), HttpStatus.CONFLICT);
     }
 
+    /** Spec 0022: รหัสลูกค้า is optional at every step; the sales owner picks, changes or clears it in any status (also once
+     * invoiced) but never creates one; the warehouse manager and Sales Support also create codes; a duplicate is refused. */
+    @Test
+    void customerCode_isNeverRequired_salesSetsItInAnyStatus_andOnlyTheWarehouseManagerAndSalesSupportCreateCodes() throws Exception {
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง รหัสลูกค้า", "wh-mgr-code@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
+            Map.of("id", otherSales.id()));
+        UserPrincipal salesSupport = otherSales;
+        jdbc.update("INSERT INTO customers.accounting_code (code, name, tax_id) VALUES ('T0412', 'บริษัท ทดสอบรหัส จำกัด', '0105500000412')", Map.of());
+        UserPrincipal issuer = issuer("issuer-code@glr.co.th");
+
+        // No code at any step: the request is sent, forwarded and invoiced all the same.
+        long ticket = confirmedDeal();
+        long rid = rounds.createDraft(ticket, null, salesActor).id();
+        RoundDto draft = rounds.list(ticket, salesActor).rounds().get(0);
+        assertThat(draft.customerCode()).isNull();
+        assertThat(draft.canEditCustomerCode()).isTrue();
+        assertThat(draft.canCreateCustomerCode()).as("sales picks, never creates").isFalse();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        invoice(rid, "IV2612-412", "1000", issuer);
+        assertThat(rounds.list(ticket, salesActor).rounds().get(0).status()).isEqualTo("INVOICED");
+
+        // Once invoiced, the owner still sets, changes and clears it; a code not in the register is a 400; no create.
+        RoundDto set = rounds.setCustomerCode(rid, "t0412", salesActor);
+        assertThat(set.customerCode()).as("the register's own spelling").isEqualTo("T0412");
+        assertThat(set.customerCodeName()).isEqualTo("บริษัท ทดสอบรหัส จำกัด");
+        assertThat(set.customerCodeSetAt()).isNotNull();
+        assertThat(set.customerCodeSetByName()).isNotBlank();
+        refusal(() -> rounds.setCustomerCode(rid, "NOPE-1", salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.createCustomerCode(rid, new DeliveryRequestDtos.CreateCustomerCodeRequest("T0412-2", "ชื่อ", null, null, true),
+            salesActor), HttpStatus.FORBIDDEN);
+        assertThat(rounds.setCustomerCode(rid, "  ", salesActor).customerCode()).isNull();
+        assertThat(jdbc.queryForList("SELECT message FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'DELIVERY_CUSTOMER_CODE_SET' ORDER BY event_id",
+            Map.of("t", ticket), String.class)).containsExactly("คำขอส่งของ ครั้งที่ 1 · รหัสลูกค้า ไม่ระบุ → T0412",
+                "คำขอส่งของ ครั้งที่ 1 · รหัสลูกค้า T0412 → ไม่ระบุ");
+
+        // Other warehouse staff, another rep and account only read it.
+        refusal(() -> rounds.setCustomerCode(rid, "T0412", warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.customerCodeOptions(rid, null, warehouse), HttpStatus.FORBIDDEN);
+        assertThat(rounds.list(ticket, warehouse).rounds().get(0).canEditCustomerCode()).isFalse();
+
+        // The warehouse manager and Sales Support create codes, also after the invoice; a duplicate is refused whatever its case.
+        assertThat(rounds.list(ticket, manager).rounds().get(0).canCreateCustomerCode()).isTrue();
+        var created = rounds.createCustomerCode(rid, new DeliveryRequestDtos.CreateCustomerCodeRequest(" T0412-2 ",
+            "บริษัท ทดสอบรหัส จำกัด", null, "สาขา 2", true), manager);
+        assertThat(created.code().code()).isEqualTo("T0412-2");
+        assertThat(created.round().customerCode()).isEqualTo("T0412-2");
+        assertThat(refusal(() -> rounds.createCustomerCode(rid, new DeliveryRequestDtos.CreateCustomerCodeRequest("t0412-2", "อื่น",
+            null, null, false), salesSupport), HttpStatus.CONFLICT).getMessage()).isEqualTo("รหัส T0412-2 มีอยู่แล้ว เลือกจากรายการแทน");
+        var bySupport = rounds.createCustomerCode(rid, new DeliveryRequestDtos.CreateCustomerCodeRequest("T0412-3", "บริษัท ทดสอบรหัส จำกัด",
+            "0105500000412", null, false), salesSupport);
+        assertThat(bySupport.round().customerCode()).as("not applied unless asked").isEqualTo("T0412-2");
+        refusal(() -> rounds.createCustomerCode(rid, new DeliveryRequestDtos.CreateCustomerCodeRequest("T9", " ", null, null, false),
+            manager), HttpStatus.BAD_REQUEST);
+
+        // The next request of the same customer: the used code comes first and is the suggestion; the send takes a code too.
+        long next = confirmedDeal();
+        long nextRid = rounds.createDraft(next, null, salesActor).id();
+        var options = rounds.customerCodeOptions(nextRid, null, salesActor);
+        assertThat(options.suggested()).isEqualTo("T0412-2");
+        assertThat(options.used()).extracting(DeliveryRequestDtos.UsedCodeDto::code).containsExactly("T0412-2");
+        assertThat(options.canCreate()).isFalse();
+        assertThat(rounds.customerCodeOptions(nextRid, "0412", salesActor).matches())
+            .extracting(DeliveryRequestDtos.RegisterCodeDto::code).containsExactly("T0412", "T0412-3");
+        RoundDto sent = rounds.send(picked(nextRid), null, null, null, "T0412-3", salesActor);
+        assertThat(sent.customerCode()).isEqualTo("T0412-3");
+
+        // A code that is not in the register never blocks a draft or a send: it is ignored and the round keeps what it had.
+        long third = confirmedDeal();
+        long thirdRid = rounds.createDraft(third, null, "NOPE-9", salesActor).id();
+        assertThat(rounds.list(third, salesActor).rounds().get(0).customerCode()).isNull();
+        assertThat(rounds.send(picked(thirdRid), null, null, null, "NOPE-9", salesActor).customerCode()).isNull();
+    }
+
     private void invoice(long rid, String number, String total, UserPrincipal issuer) throws Exception {
         rounds.attachTaxInvoice(rid, new MockMultipartFile("file", number + ".pdf", "application/pdf",
             TaxInvoicePdfReaderTest.pdf("No. " + number, "Grand Total " + total)), issuer);

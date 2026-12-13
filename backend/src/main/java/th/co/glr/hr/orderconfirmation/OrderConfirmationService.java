@@ -157,7 +157,11 @@ public class OrderConfirmationService {
         // — TicketService.reserveStock/completeDelivery) to whatever THIS pricing request
         // actually settled on, before any of that machinery becomes reachable. See
         // reconcileTicketItems's own Javadoc for the full "why".
+        boolean firstOrder = requireTicketSummary(locked.ticketId()).paymentStatus() == null;
+        List<Long> linesBefore = firstOrder
+            ? tickets.findById(locked.ticketId()).orElseThrow().items().stream().map(th.co.glr.hr.ticket.TicketItemDto::id).toList() : List.of();
         reconcileTicketItems(pricingRequestId, locked.ticketId(), actor);
+        tickets.closeOutUnorderedPreliminaryItems(locked.ticketId(), linesBefore);
 
         // Bug found on review, fixed in the same step: confirmOrder is meant to run once PER ACCEPTED PRICING REQUEST,
         // since reconciliation above must happen for every accepted revision, not just the deal's first one.
@@ -172,6 +176,9 @@ public class OrderConfirmationService {
                 : dealQuotations.findAcceptedForPricingRequest(pricingRequestId)
                     .flatMap(dealQuotations::findById)
                     .orElse(null);
+            if (confirmed != null) {
+                settleDirectQuotationsAndParty(confirmed, actor);
+            }
             ticketDto = ticketService.confirmCustomer(locked.ticketId(),
                 confirmed == null ? null : confirmed.number(),
                 confirmed == null ? null
@@ -189,6 +196,22 @@ public class OrderConfirmationService {
             "คำขอราคา " + locked.requestCode() + " ยืนยันคำสั่งซื้อแล้ว");
 
         return new OrderConfirmationResultDto(ticketDto, requirePricingRequest(pricingRequestId));
+    }
+
+    /** The price-request twin of what DealQuotationService's own confirmation does to the rest of the deal (request
+     * #129): the contractor this quotation is for has won, and the direct quotations still being written or waiting on
+     * approval are cancelled, since nobody can use them any more. */
+    private void settleDirectQuotationsAndParty(th.co.glr.hr.dealquotation.DealQuotationDtos.DealQuotationDto confirmed,
+                                                UserPrincipal actor) {
+        if (confirmed.partyId() != null) {
+            dealQuotations.markPartyAwarded(confirmed.partyId());
+            dealQuotations.makeAwardedPartyHeadline(confirmed.partyId());
+        }
+        for (th.co.glr.hr.dealquotation.DealQuotationRepository.CancelledQuotation cancelled
+                : dealQuotations.cancelOtherOpenDirectQuotations(confirmed.ticketId(), confirmed.id())) {
+            tickets.addEvent(confirmed.ticketId(), actor.id(), actor.name(), TicketEventKind.CANCELLED, null, null,
+                "ยกเลิกใบเสนอราคา " + cancelled.number() + " อัตโนมัติ เพราะยืนยันคำสั่งซื้อจากใบเสนอราคา " + confirmed.number());
+        }
     }
 
     /** The ticket statuses #confirmOrder's bridge can proceed from. Public so the DTO exposed to the frontend
