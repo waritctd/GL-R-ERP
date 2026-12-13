@@ -1141,7 +1141,7 @@ export const api = {
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
       return res.json();
     },
-    // body: { systemDocs: [{ kind: QUOTATION | DEPOSIT_NOTICE | REMAINING_INVOICE | IMPORT_REQUEST, id }] }
+    // body: { systemDocs: [{ kind: QUOTATION | DEPOSIT_NOTICE | REMAINING_INVOICE | IMPORT_REQUEST, id }], customerCode? (null keeps, '' clears) }
     send: (rid, body = {}) => apiRequest(API_ROUTES.deliveryRequests.send(rid), { method: 'POST', body }),
     // Warehouse only, from SENT. sendBack body: { reasonCodes: [ADDRESS_TAX_ID | PAYMENT_PROOF | DELIVERY_DATE_PLACE], detail }.
     // body (optional): { plannedShipDate: 'YYYY-MM-DD' }, the date the warehouse plans to ship (today or later).
@@ -1183,6 +1183,14 @@ export const api = {
     // The job's delivery writers and the warehouse planner; CANCELLED is the planner only.
     setShipStatus: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.shipStatus(rid), { method: 'PATCH', body }),
     setPickup: (rid, customerPickup) => apiRequest(API_ROUTES.deliveryRequests.pickup(rid), { method: 'PATCH', body: { customerPickup } }),
+    // รหัสลูกค้า (spec 0022), optional everywhere. Who may: DeliveryRequestService#codeEdit (the job's delivery writers in any
+    // status, the warehouse manager, Sales Support; only the last two create). customerCodeOptions -> { suggested,
+    // used: [{ code, name, taxId, uses, lastUsedOn }], matches: [{ code, name, taxId, branch }], canCreate }.
+    customerCodeOptions: (rid, q) => apiRequest(API_ROUTES.deliveryRequests.customerCodeOptions(rid, q?.trim() ?? '')),
+    // customerCode null or '' clears it -> { round }
+    setCustomerCode: (rid, customerCode) => apiRequest(API_ROUTES.deliveryRequests.customerCode(rid), { method: 'PATCH', body: { customerCode } }),
+    // body { code, name, taxId?, branch?, apply? } -> { code: { code, name, taxId, branch }, round }; 409 for a code already there
+    createCustomerCode: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.customerCodes(rid), { method: 'POST', body }),
   },
   attachments: {
     list: (ticketId) => apiRequest(API_ROUTES.attachments.list(ticketId)),

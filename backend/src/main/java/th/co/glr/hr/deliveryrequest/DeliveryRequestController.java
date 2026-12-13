@@ -75,8 +75,8 @@ public class DeliveryRequestController {
     @PostMapping("/tickets/{ticketId}/delivery-requests")
     RoundResponse createDraft(@PathVariable long ticketId, @RequestBody(required = false) CreateRequest request,
                               HttpSession session) {
-        return new RoundResponse(service.createDraft(ticketId,
-            request == null ? null : request.quotationId(), sessions.requireUser(session)));
+        return new RoundResponse(service.createDraft(ticketId, request == null ? null : request.quotationId(),
+            request == null ? null : request.customerCode(), sessions.requireUser(session)));
     }
 
     @PatchMapping("/delivery-requests/{rid}")
@@ -92,7 +92,8 @@ public class DeliveryRequestController {
     @PostMapping("/delivery-requests/{rid}/send")
     RoundResponse send(@PathVariable long rid, @RequestBody(required = false) SendRequest request, HttpSession session) {
         return new RoundResponse(service.send(rid, request == null ? null : request.systemDocs(),
-            request == null ? null : request.preDeposit(), request == null ? null : request.preDepositDate(), sessions.requireUser(session)));
+            request == null ? null : request.preDeposit(), request == null ? null : request.preDepositDate(),
+            request == null ? null : request.customerCode(), sessions.requireUser(session)));
     }
 
     @PostMapping("/delivery-requests/{rid}/forward")
@@ -152,6 +153,27 @@ public class DeliveryRequestController {
     @PatchMapping("/delivery-requests/{rid}/pickup")
     RoundResponse setPickup(@PathVariable long rid, @RequestBody DeliveryRequestDtos.PickupRequest request, HttpSession session) {
         return new RoundResponse(service.setPickup(rid, Boolean.TRUE.equals(request.customerPickup()), sessions.requireUser(session)));
+    }
+
+    // รหัสลูกค้า (spec 0022): optional everywhere; who may pick, clear or create is DeliveryRequestService's rule.
+    @GetMapping("/delivery-requests/{rid}/customer-code-options")
+    DeliveryRequestDtos.CustomerCodeOptions customerCodeOptions(@PathVariable long rid, @RequestParam(required = false) String q,
+                                                                HttpSession session) {
+        return service.customerCodeOptions(rid, q, sessions.requireUser(session));
+    }
+
+    @PatchMapping("/delivery-requests/{rid}/customer-code")
+    RoundResponse setCustomerCode(@PathVariable long rid, @RequestBody DeliveryRequestDtos.CustomerCodeRequest request,
+                                  HttpSession session) {
+        var actor = sessions.requireUser(session);
+        return new RoundResponse(service.setCustomerCode(rid, request == null ? null : request.customerCode(), actor));
+    }
+
+    @PostMapping("/delivery-requests/{rid}/customer-codes")
+    DeliveryRequestDtos.CreatedCustomerCode createCustomerCode(@PathVariable long rid,
+                                                               @RequestBody DeliveryRequestDtos.CreateCustomerCodeRequest request,
+                                                               HttpSession session) {
+        return service.createCustomerCode(rid, request, sessions.requireUser(session));
     }
 
     @PostMapping("/delivery-requests/{rid}/return")

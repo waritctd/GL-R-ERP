@@ -19,6 +19,7 @@ import { DeliveryRequestSheet } from './DeliveryRequestSheet.jsx';
 import { ForwardSheet } from './ForwardSheet.jsx';
 import { RoundInvoiceReplace } from './ReplaceInvoiceFile.jsx';
 import { ShipStatusRow } from './ShipStatusSheet.jsx';
+import { CustomerCodeRow } from './CustomerCodeField.jsx';
 import { RoundDeliveryCards } from './RoundDeliveryCards.jsx';
 import { RecordDeliverySheet } from './RecordDeliverySheet.jsx';
 import { SendBackSheet } from './SendBackSheet.jsx';
@@ -260,6 +261,7 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
   return (
     <section className="flex flex-col gap-2" data-testid="open-round">
       {issuing || bare ? null : <ShipStatusRow round={round} ticketId={ticketId} orderLabel={orderLabel} editableDate={Boolean(warehouse)} />}
+      {issuing ? null : <CustomerCodeRow round={round} ticketId={ticketId} />}
       {round.customerPickup ? (
         <p role="status" className="m-0 rounded-md border border-border bg-surface px-3 py-2 text-sm" data-testid="pickup-plan">
           <b className="block text-base">{round.status === 'INVOICED' ? 'รอลูกค้ามารับ' : 'ลูกค้ามารับเอง'}</b>
@@ -370,6 +372,7 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
 function PastBody({ round, proof, onBill = null, ticketId }) {
   return (
     <>
+      <CustomerCodeRow round={round} ticketId={ticketId} />
       <RoundFiles round={round} proof={proof} />
       <RoundInvoiceReplace round={round} ticketId={ticketId} />
       {onBill && round.status === 'INVOICED' ? (

@@ -163,6 +163,7 @@ public class DeliveryRequestService {
         List<ApprovedQuotationDto> approved = withPreDepositMax(s, rounds.approvedQuotations(ticketId));
         VoidCtx vctx = voidCtx(ticketId, holder);
         Memo memo = new Memo();
+        memo.codeCreator = employees.canManageAllSalesDocuments(actor);
         List<RoundDto> dtos = rounds.findByTicket(ticketId).stream().map(r -> toDto(r, s, canWrite, false, holder, vctx, memo)).toList();
         if (ticketService.readsOnlyByGrant(s, actor)) {
             // The read-all grant reads rounds sales has sent, never sales' private drafts (and their files), nor
@@ -209,7 +210,8 @@ public class DeliveryRequestService {
             d.invoiceIssuance(), d.laterQty(), null, d.invoiceCustomerId(), d.invoiceCustomerSource(), d.customerAddress(),
             d.invoiceNameChoices(), d.deliveryAddressSource(), d.deliveryAddress(), d.deliveryMapUrl(), d.deliveryContacts(),
             d.deliveryContactChoices(), d.plannedShipDate(), d.shipStatus(), d.shipRemark(),
-            d.canSetShipStatus(), d.canCancelShip(), d.correctionCount())).toList();
+            d.canSetShipStatus(), d.canCancelShip(), d.correctionCount(), d.customerCode(), d.customerCodeName(),
+            d.customerCodeSetByName(), d.customerCodeSetAt(), d.canEditCustomerCode(), d.canCreateCustomerCode())).toList();
         return new RoundsResponse(r.order(), dtos, r.approvedQuotations(), r.canStart(), r.startBlockedReason(), null);
     }
 
@@ -415,10 +417,18 @@ public class DeliveryRequestService {
         rounds.addEvent(round.id(), "DOC_CORRECTION", null, reason, actor.id(), actor.name());
     }
 
+    // Every public overload carries its own @Transactional: a call to `this` skips the Spring proxy.
     @Transactional
     public RoundDto createDraft(long ticketId, Long quotationId, UserPrincipal actor) {
+        return createDraft(ticketId, quotationId, null, actor);
+    }
+
+    /** {@code customerCode} (spec 0022): optional รหัสลูกค้า for a NEW draft; an open round already there keeps its own. */
+    @Transactional
+    public RoundDto createDraft(long ticketId, Long quotationId, String customerCode, UserPrincipal actor) {
         TicketSummaryDto s = summary(ticketId);
         requireWrite(s, actor);
+        String wantedCode = customerCode == null || customerCode.isBlank() ? null : resolveCustomerCode(customerCode);
         tickets.lockTicketForUpdate(ticketId);
         var existing = rounds.findOpen(ticketId);
         if (existing.isPresent()) {
@@ -430,6 +440,9 @@ public class DeliveryRequestService {
         }
         Long chosen = resolveQuotation(ticketId, quotationId);
         long id = rounds.insertDraft(ticketId, rounds.nextRoundNo(ticketId), chosen, actor.id());
+        if (wantedCode != null) {
+            applyCustomerCode(rounds.findById(id).orElseThrow(), ticketId, wantedCode, actor);
+        }
         return toDto(rounds.findById(id).orElseThrow(), s, true, false, false, VoidCtx.NONE);
     }
 
@@ -1318,6 +1331,7 @@ public class DeliveryRequestService {
         Memo memo = memoFor(actor);
         boolean writer = !warehouse && ticketService.canWriteDeliveryRounds(s, actor);
         memo.statusWriter = writer;
+        memo.codeCreator = employees.canManageAllSalesDocuments(actor);
         // canWrite stays false: this page is read only, so no edit lines, no name choices.
         RoundDto dto = toDto(round, s, false, warehouse, holdsGrant(actor), VoidCtx.NONE, memo);
         var events = rounds.events(rid).stream()
@@ -1422,18 +1436,28 @@ public class DeliveryRequestService {
         }
     }
 
+    @Transactional
     public RoundDto send(long rid, List<SystemDocRef> systemDocs, UserPrincipal actor) {
         return send(rid, systemDocs, null, null, actor);
     }
 
-    /** {@code preDeposit}: required (0 or more) only when this send makes the deal pre-portal; see {@link PrePortal}. */
     @Transactional
     public RoundDto send(long rid, List<SystemDocRef> systemDocs, BigDecimal preDeposit, java.time.LocalDate preDepositDate,
                          UserPrincipal actor) {
+        return send(rid, systemDocs, preDeposit, preDepositDate, null, actor);
+    }
+
+    /** {@code preDeposit}: required (0 or more) only when this send makes the deal pre-portal; see {@link PrePortal}.
+     * {@code customerCode} (spec 0022): optional; null leaves the round's รหัสลูกค้า, blank clears it. Never required. */
+    @Transactional
+    public RoundDto send(long rid, List<SystemDocRef> systemDocs, BigDecimal preDeposit, java.time.LocalDate preDepositDate,
+                         String customerCode, UserPrincipal actor) {
         var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
         long ticketId = round.ticketId();
         TicketSummaryDto s = summary(ticketId);
         requireWrite(s, actor);
+        // A code that is not in the register is a 400 before anything is rendered or written.
+        String wantedCode = customerCode == null ? null : resolveCustomerCode(customerCode);
         // Before the row lock: the confirm takes the advisory lock, then the row (and so does PrePortal's flag write).
         requireEditable(round);
         // A deal not confirmed in the portal (stage before ORDER_RECEIVED) is an old one: confirm its order from the chosen
@@ -1507,6 +1531,9 @@ public class DeliveryRequestService {
         rounds.replaceLines(rid, lines);
         rounds.setDraftPicks(rid, null);
         storeSystemDocs(ticketId, rid, rendered, actor);
+        if (customerCode != null) {
+            applyCustomerCode(round, ticketId, wantedCode, actor);
+        }
         rounds.markSent(rid, actor.id());
         var sentRow = rounds.findById(rid).orElseThrow();
         String message = displayCode(s) + " คำขอส่งของ ครั้งที่ " + round.roundNo() + " · " + buyerName(sentRow, s)
@@ -1714,6 +1741,8 @@ public class DeliveryRequestService {
         Integer invoiceIssuance;
         boolean planner;
         boolean statusWriter;
+        /** Sales Support (the MANAGE_ALL_SALES_DOCUMENTS holder): may add a รหัสลูกค้า to the register. */
+        boolean codeCreator;
     }
 
     private RoundDto toDto(DeliveryRequestRepository.Row r, TicketSummaryDto s, boolean canWrite, boolean warehouse,
@@ -1765,7 +1794,18 @@ public class DeliveryRequestService {
             buyer.address(), editable ? invoiceNameChoices(r, s) : List.of(),
             r.deliveryAddressSource(), r.deliveryAddress(), r.deliveryMapUrl(), r.deliveryContacts(),
             editable ? rounds.contactChoices(r.ticketId(), r.id()) : List.of(), r.plannedShipDate(),
-            r.shipStatus(), r.shipRemark(), !draft && (canWrite || memo.planner || memo.statusWriter), !draft && memo.planner, r.correctionCount());
+            r.shipStatus(), r.shipRemark(), !draft && (canWrite || memo.planner || memo.statusWriter), !draft && memo.planner, r.correctionCount(),
+            r.customerCode(), r.customerCodeName(), r.customerCodeSetByName(), r.customerCodeSetAt(),
+            codeEdit(canWrite || memo.statusWriter, memo.planner, memo.codeCreator, draft),
+            codeEdit(canWrite || memo.statusWriter, memo.planner, memo.codeCreator, draft) && (memo.planner || memo.codeCreator));
+    }
+
+    /** The ONE rule for who may pick, change or clear a round's รหัสลูกค้า (spec 0022), in any status: the job's delivery
+     * writers ({@link TicketService#canWriteDeliveryRounds}: owner/keyer, CEO, Sales Support), the warehouse manager
+     * ({@link WarehouseStaff#isPlanner}) and Sales Support. The warehouse never touches a draft. Creating a register code
+     * is the warehouse manager's and Sales Support's only. */
+    private static boolean codeEdit(boolean writer, boolean warehouseManager, boolean salesSupport, boolean draft) {
+        return writer || salesSupport || (warehouseManager && !draft);
     }
 
     /** A pickup says when and who; a delivered round says only the day (its recipient stays off the round list). */
@@ -1773,6 +1813,137 @@ public class DeliveryRequestService {
         if (!r.customerPickup() && !invoiced) return null;
         var last = rounds.handover(r.id());
         return r.customerPickup() || last == null ? last : new DeliveryRequestDtos.HandoverDto(last.on(), null);
+    }
+
+    // ── รหัสลูกค้า (spec 0022) ──────────────────────────────────────────────────────────────────────────────────
+
+    private static final int CODE_MATCH_LIMIT = 20;
+
+    private record CodeRights(boolean edit, boolean create) {}
+
+    private CodeRights codeRights(DeliveryRequestRepository.Row round, TicketSummaryDto s, UserPrincipal actor) {
+        boolean manager = WarehouseStaff.isPlanner(actor, employees);
+        boolean support = employees.canManageAllSalesDocuments(actor);
+        boolean writer = !WarehouseStaff.is(actor) && ticketService.canWriteDeliveryRounds(s, actor);
+        boolean edit = codeEdit(writer, manager, support, DeliveryRequestDtos.DRAFT.equals(round.status()));
+        return new CodeRights(edit, edit && (manager || support));
+    }
+
+    private CodeRights requireCodeEdit(DeliveryRequestRepository.Row round, TicketSummaryDto s, UserPrincipal actor) {
+        CodeRights rights = codeRights(round, s, actor);
+        if (!rights.edit()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        return rights;
+    }
+
+    /** Null for blank (clears); else the register's own spelling of the code, or a 400 when it is not there. */
+    private String resolveCustomerCode(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return rounds.registerCode(raw.trim()).map(DeliveryRequestDtos.RegisterCodeDto::code)
+            .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบรหัสลูกค้า " + raw.trim() + " ในทะเบียน"));
+    }
+
+    /** Stores {@code code} (null clears) and writes one history row, unless nothing changes. */
+    private void applyCustomerCode(DeliveryRequestRepository.Row round, long ticketId, String code, UserPrincipal actor) {
+        if (java.util.Objects.equals(round.customerCode(), code)) {
+            return;
+        }
+        rounds.setCustomerCode(round.id(), code, actor.id());
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.DELIVERY_CUSTOMER_CODE_SET, null, null,
+            "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · รหัสลูกค้า " + (round.customerCode() == null ? "ไม่ระบุ" : round.customerCode())
+                + " → " + (code == null ? "ไม่ระบุ" : code));
+    }
+
+    /** The round as this actor reads it, right after a รหัสลูกค้า write. */
+    private RoundDto roundAfterCodeWrite(long rid, TicketSummaryDto s, UserPrincipal actor) {
+        boolean warehouse = WarehouseStaff.is(actor);
+        boolean grant = holdsGrant(actor);
+        Memo memo = memoFor(actor);
+        memo.codeCreator = employees.canManageAllSalesDocuments(actor);
+        return toDto(rounds.findById(rid).orElseThrow(), s, !warehouse && ticketService.canWriteDeliveryRounds(s, actor),
+            warehouse, grant, voidCtx(s.id(), grant), memo);
+    }
+
+    /** Picks, changes or (null/blank) clears a round's รหัสลูกค้า, in any status. Never required by any other step. */
+    @Transactional
+    public RoundDto setCustomerCode(long rid, String raw, UserPrincipal actor) {
+        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
+        TicketSummaryDto s = summary(peek.ticketId());
+        requireCodeEdit(peek, s, actor);
+        String code = resolveCustomerCode(raw);
+        tickets.lockTicketForUpdate(peek.ticketId());
+        applyCustomerCode(rounds.findById(rid).orElseThrow(), peek.ticketId(), code, actor);
+        return roundAfterCodeWrite(rid, s, actor);
+    }
+
+    /** Adds a code to the register (warehouse manager and Sales Support only) and, with {@code apply}, sets it on the round. */
+    @Transactional
+    public DeliveryRequestDtos.CreatedCustomerCode createCustomerCode(long rid, DeliveryRequestDtos.CreateCustomerCodeRequest req,
+                                                                      UserPrincipal actor) {
+        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
+        TicketSummaryDto s = summary(peek.ticketId());
+        if (!requireCodeEdit(peek, s, actor).create()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "เฉพาะผู้จัดการคลังหรือ Sales Support ที่สร้างรหัสลูกค้าใหม่ได้");
+        }
+        String code = req == null ? null : blankToNull(req.code());
+        String name = req == null ? null : blankToNull(req.name());
+        String taxId = req == null ? null : blankToNull(req.taxId());
+        String branch = req == null ? null : blankToNull(req.branch());
+        if (code == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาระบุรหัสลูกค้า");
+        }
+        if (name == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาระบุชื่อตามทะเบียนบัญชี");
+        }
+        if (code.length() > 20 || name.length() > 200 || (taxId != null && taxId.length() > 20)
+                || (branch != null && branch.length() > 100)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                "รหัสลูกค้ายาวได้ไม่เกิน 20 ตัวอักษร ชื่อไม่เกิน 200 เลขผู้เสียภาษีไม่เกิน 20 และสาขาไม่เกิน 100");
+        }
+        rounds.lockRegister();
+        var existing = rounds.registerCode(code);
+        if (existing.isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "รหัส " + existing.get().code() + " มีอยู่แล้ว เลือกจากรายการแทน");
+        }
+        rounds.insertRegisterCode(code, name, taxId, branch, actor.id());
+        if (Boolean.TRUE.equals(req.apply())) {
+            tickets.lockTicketForUpdate(peek.ticketId());
+            applyCustomerCode(rounds.findById(rid).orElseThrow(), peek.ticketId(), code, actor);
+        }
+        return new DeliveryRequestDtos.CreatedCustomerCode(new DeliveryRequestDtos.RegisterCodeDto(code, name, taxId, branch),
+            roundAfterCodeWrite(rid, s, actor));
+    }
+
+    /** The picker's lists (for those who may edit the code): the codes this customer used on other rounds first, then
+     * register matches by code, name or tax id ({@code q}), or with no query the register rows that share the buyer's tax
+     * id or the first word of its name. */
+    public DeliveryRequestDtos.CustomerCodeOptions customerCodeOptions(long rid, String q, UserPrincipal actor) {
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
+        TicketSummaryDto s = summary(round.ticketId());
+        CodeRights rights = requireCodeEdit(round, s, actor);
+        String text = q == null || q.isBlank() ? null : q.trim();
+        var used = rounds.usedCodes(rid, text == null ? null : "%" + DeliveryRequestRepository.escapeLike(text) + "%");
+        Set<String> usedCodes = used.stream().map(DeliveryRequestDtos.UsedCodeDto::code).collect(java.util.stream.Collectors.toSet());
+        RoundBuyer buyer = roundBuyer(round, s, new Memo());
+        String name = buyer.name() != null ? buyer.name() : s.customerName();
+        var matches = rounds.registerMatches(text, firstNameWord(name), buyer.taxId(), CODE_MATCH_LIMIT + usedCodes.size())
+            .stream().filter(m -> !usedCodes.contains(m.code())).limit(CODE_MATCH_LIMIT).toList();
+        return new DeliveryRequestDtos.CustomerCodeOptions(rounds.suggestedCode(rid), used, matches, rights.create());
+    }
+
+    /** The first word of a company name once the legal form (บริษัท, จำกัด, หจก., Co., Ltd. ...) is taken out; null when
+     * nothing of two letters or more is left. */
+    static String firstNameWord(String name) {
+        if (name == null) {
+            return null;
+        }
+        String core = name.replaceAll("(?iu)ห้างหุ้นส่วนจำกัด|ห้างหุ้นส่วนสามัญ|บริษัท|จำกัด|\\(มหาชน\\)|มหาชน|\\(ประเทศไทย\\)|หจก\\.?|บจก\\.?|บมจ\\.?"
+            + "|\\bco\\b\\.?,?|\\bltd\\b\\.?|\\bcompany\\b|\\blimited\\b|\\bpublic\\b", " ").trim();
+        String first = core.isEmpty() ? "" : core.split("\\s+")[0];
+        return first.length() < 2 ? null : first;
     }
 
     /** Pieces of the order no sent round covers. */

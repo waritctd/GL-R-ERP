@@ -5,7 +5,7 @@
  * the sheet; the draft is server-side, so the sheet reopens from it with everything intact (?request=open).
  */
 import { useEffect, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../../api/index.js';
 import { queryKeys } from '../../../api/queryKeys.js';
@@ -82,6 +82,8 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
   const [preDepositDate, setPreDepositDate] = useState('');
   // null until the rep changes a quantity here, so an untouched list is never sent (the server keeps what it has).
   const [picks, setPicks] = useState(null);
+  // รหัสลูกค้า (spec 0022), optional: null until the rep picks here; shown as the round's code, else the server's suggestion.
+  const [codeEdit, setCodeEdit] = useState(null);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
@@ -131,6 +133,17 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
     // reread: the server keeps what it had
     onError: (e) => { setError(e?.message || 'บันทึกไม่สำเร็จ'); createDraft.mutate(); },
   });
+  const codeOptions = useQuery({
+    queryKey: queryKeys.customerCodeOptions(round?.id ?? 0, ''),
+    queryFn: () => api.deliveryRequests.customerCodeOptions(round.id, ''),
+    enabled: Boolean(round?.canEditCustomerCode),
+  });
+  const shownCode = codeEdit ?? round?.customerCode ?? codeOptions.data?.suggested ?? '';
+  // Only codes from the register can be picked, so the optional field can never stop the request going out.
+  const codeChoices = [...new Map([
+    ...(codeOptions.data?.used ?? []), ...(codeOptions.data?.matches ?? []),
+    { code: round?.customerCode, name: round?.customerCodeName }, { code: codeOptions.data?.suggested },
+  ].filter((c) => c.code).map((c) => [c.code, c])).values()];
   const quotation = approvedQuotations.find((q) => q.id === round?.quotationId) ?? null;
   const docs = useRoundDocuments({ ticketId, quotation, approvedQuotations, summary, canCreateIr: Boolean(onCreateIr), roundId: round?.id ?? null });
   const selected = new Set(docs.rows.filter((r) => r.present && !r.other && !(unticked ?? new Set()).has(r.key)).map((r) => r.key));
@@ -149,7 +162,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
     mutationFn: async () => {
       await api.deliveryRequests.update(round.id, draftFields());
       const systemDocs = docs.rows.filter((r) => selected.has(r.key)).map((r) => ({ kind: r.kind, id: r.id }));
-      return api.deliveryRequests.send(round.id, { systemDocs, ...(asksDeposit ? { preDeposit: parsePreDeposit(preDeposit), ...(preDepositDate ? { preDepositDate } : {}) } : {}) });
+      return api.deliveryRequests.send(round.id, { systemDocs, ...(round.canEditCustomerCode ? { customerCode: shownCode } : {}), ...(asksDeposit ? { preDeposit: parsePreDeposit(preDeposit), ...(preDepositDate ? { preDepositDate } : {}) } : {}) });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tickets'] });
@@ -447,6 +460,18 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
             onChange={(e) => { const value = e.target.value; setDateEdit(value); if (round) savePatch.mutate(datePatch(value)); }}
           />
         </label>
+        {round?.canEditCustomerCode ? (
+          <label htmlFor="round-customer-code" className="grid gap-1.5">
+            <span className={SECTION_LABEL}>รหัสลูกค้า <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
+            <select id="round-customer-code" value={shownCode} onChange={(e) => setCodeEdit(e.target.value)} data-testid="round-customer-code"
+              aria-describedby="round-customer-code-hint"
+              className="min-h-11 w-full rounded-md border-[1.5px] border-border-input bg-surface px-3 text-base font-normal text-text">
+              <option value="">ไม่ระบุ</option>
+              {codeChoices.map((c) => <option key={c.code} value={c.code}>{c.name ? `${c.code} ${c.name}` : c.code}</option>)}
+            </select>
+            <small id="round-customer-code-hint" className="text-xs text-text-muted">ไม่แน่ใจ เว้นว่างได้</small>
+          </label>
+        ) : null}
         <label className="flex flex-col gap-1.5">
           <span className={SECTION_LABEL}>หมายเหตุถึงคลัง <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
           <textarea

@@ -42,7 +42,8 @@ public class DeliveryRequestRepository {
                       String invoiceCustomerAddress,
                       String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
                       List<DeliveryRequestDtos.DeliveryContact> deliveryContacts,
-                      java.time.LocalDate plannedShipDate, String shipStatus, String shipRemark, int correctionCount) {}
+                      java.time.LocalDate plannedShipDate, String shipStatus, String shipRemark, int correctionCount,
+                      String customerCode, String customerCodeName, String customerCodeSetByName, Instant customerCodeSetAt) {}
 
     /** One row of a round's delivery history (S2). */
     public record EventRow(String kind, String shipStatus, String reason, long actorId, String actorName, Instant createdAt) {}
@@ -60,6 +61,7 @@ public class DeliveryRequestRepository {
                r.invoice_customer_branch, r.invoice_customer_address,
                r.delivery_address_source, r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts, r.planned_ship_date,
                r.ship_status, r.ship_remark,
+               r.customer_code, ac.name AS customer_code_name, %s AS customer_code_set_by_name, r.customer_code_set_at,
                (SELECT count(*) FROM sales.delivery_request_event ev WHERE ev.delivery_request_id = r.delivery_request_id
                    AND ev.kind = 'DOC_CORRECTION') AS correction_count
           FROM sales.delivery_request r
@@ -67,7 +69,10 @@ public class DeliveryRequestRepository {
           LEFT JOIN hr.employee rb ON rb.employee_id = r.requested_by
           LEFT JOIN hr.employee fb ON fb.employee_id = r.forwarded_by
           LEFT JOIN hr.employee ib ON ib.employee_id = r.invoiced_by
-        """.formatted(NAME.formatted("rb", "rb"), NAME.formatted("fb", "fb"), NAME.formatted("ib", "ib"));
+          LEFT JOIN customers.accounting_code ac ON ac.code = r.customer_code
+          LEFT JOIN hr.employee cb ON cb.employee_id = r.customer_code_set_by
+        """.formatted(NAME.formatted("rb", "rb"), NAME.formatted("fb", "fb"), NAME.formatted("ib", "ib"),
+            NAME.formatted("cb", "cb"));
 
     public List<Row> findByTicket(long ticketId) {
         return jdbc.query(ROW_SELECT + " WHERE r.ticket_id = :t ORDER BY r.round_no DESC",
@@ -802,6 +807,112 @@ public class DeliveryRequestRepository {
         return Boolean.TRUE.equals(b);
     }
 
+    // ── รหัสลูกค้า (V280, spec 0022) ──
+
+    /** Whose codes a round shares: its tax invoice customer, else the job's customer. */
+    private static final String CUSTOMER_KEY = "COALESCE(r.invoice_customer_id, t.customer_id)";
+
+    /** Sets (or with null clears) the round's code and who did it. */
+    public void setCustomerCode(long rid, String code, long by) {
+        jdbc.update("""
+            UPDATE sales.delivery_request SET customer_code = :c, customer_code_set_by = :by, customer_code_set_at = now()
+             WHERE delivery_request_id = :id
+            """, new MapSqlParameterSource().addValue("id", rid).addValue("c", code).addValue("by", by));
+    }
+
+    /** The register row whose code is {@code code}, case ignored (an exact match first). */
+    public Optional<DeliveryRequestDtos.RegisterCodeDto> registerCode(String code) {
+        return jdbc.query("""
+            SELECT code, name, tax_id, branch FROM customers.accounting_code
+             WHERE upper(code) = upper(:c) ORDER BY (code = :c) DESC, code LIMIT 1
+            """, Map.of("c", code), (rs, n) -> registerRow(rs)).stream().findFirst();
+    }
+
+    /** Serialises register writes, so two people cannot add "T1" and "t1" at the same moment. */
+    public void lockRegister() {
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtext('customers.accounting_code'))", Map.of(), Object.class);
+    }
+
+    public void insertRegisterCode(String code, String name, String taxId, String branch, long by) {
+        jdbc.update("""
+            INSERT INTO customers.accounting_code (code, name, tax_id, branch, created_by) VALUES (:c, :n, :t, :b, :by)
+            """, new MapSqlParameterSource().addValue("c", code).addValue("n", name).addValue("t", taxId)
+                .addValue("b", branch).addValue("by", by));
+    }
+
+    /** Codes on the other rounds of the same customer, most recently used first. {@code like} (escaped, or null for all)
+     * narrows them by code, name or tax id. */
+    public List<DeliveryRequestDtos.UsedCodeDto> usedCodes(long rid, String like) {
+        return jdbc.query("""
+            WITH me AS (SELECT %1$s AS customer_id FROM sales.delivery_request r JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+                         WHERE r.delivery_request_id = :rid)
+            SELECT a.code, a.name, a.tax_id, count(*) AS uses,
+                   max(COALESCE(r.invoice_date, (r.sent_at AT TIME ZONE 'Asia/Bangkok')::date,
+                                (r.created_at AT TIME ZONE 'Asia/Bangkok')::date)) AS last_used
+              FROM sales.delivery_request r
+              JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+              JOIN customers.accounting_code a ON a.code = r.customer_code
+              JOIN me ON me.customer_id = %1$s
+             WHERE r.delivery_request_id <> :rid
+               AND (CAST(:like AS text) IS NULL OR a.code ILIKE :like OR a.name ILIKE :like OR a.tax_id ILIKE :like)
+             GROUP BY a.code, a.name, a.tax_id
+             ORDER BY last_used DESC NULLS LAST, uses DESC, a.code
+             LIMIT 20
+            """.formatted(CUSTOMER_KEY), new MapSqlParameterSource().addValue("rid", rid).addValue("like", like),
+            (rs, n) -> new DeliveryRequestDtos.UsedCodeDto(rs.getString("code"), rs.getString("name"), rs.getString("tax_id"),
+                rs.getInt("uses"), rs.getObject("last_used", java.time.LocalDate.class)));
+    }
+
+    /** The code this round's customer used last on another round, else that customer's own code; null when none. */
+    public String suggestedCode(long rid) {
+        return jdbc.query("""
+            WITH me AS (SELECT %1$s AS customer_id FROM sales.delivery_request r JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+                         WHERE r.delivery_request_id = :rid)
+            SELECT code FROM (
+                SELECT r.customer_code AS code, 0 AS rank,
+                       COALESCE(r.customer_code_set_at, r.sent_at, r.created_at) AS at
+                  FROM sales.delivery_request r
+                  JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+                  JOIN me ON me.customer_id = %1$s
+                 WHERE r.delivery_request_id <> :rid AND r.customer_code IS NOT NULL
+                UNION ALL
+                SELECT c.customer_code, 1, NULL FROM customers.customer c JOIN me ON me.customer_id = c.customer_id
+                 WHERE c.customer_code IS NOT NULL
+            ) x ORDER BY rank, at DESC NULLS LAST LIMIT 1
+            """.formatted(CUSTOMER_KEY), Map.of("rid", rid), (rs, n) -> rs.getString(1)).stream().findFirst().orElse(null);
+    }
+
+    /** Register rows by code, name or tax id ({@code text}), an exact code first, then codes that start with it; or, with no
+     * query, the rows that share the customer's tax id or whose name holds {@code nameCore}. At most {@code limit}. */
+    public List<DeliveryRequestDtos.RegisterCodeDto> registerMatches(String text, String nameCore, String taxId, int limit) {
+        String escaped = text == null ? null : escapeLike(text);
+        String core = nameCore == null || nameCore.isBlank() ? null : "%" + escapeLike(nameCore) + "%";
+        return jdbc.query("""
+            SELECT code, name, tax_id, branch FROM customers.accounting_code
+             WHERE CASE WHEN CAST(:text AS text) IS NOT NULL
+                        THEN code ILIKE :contains OR name ILIKE :contains OR tax_id ILIKE :contains
+                        ELSE (CAST(:tax AS text) IS NOT NULL AND tax_id = :tax) OR (CAST(:core AS text) IS NOT NULL AND name ILIKE :core)
+                   END
+             ORDER BY (upper(code) = upper(COALESCE(CAST(:raw AS text), ''))) DESC,
+                      COALESCE(code ILIKE CAST(:prefix AS text), false) DESC,
+                      COALESCE(tax_id = CAST(:tax AS text), false) DESC, name, code
+             LIMIT :lim
+            """, new MapSqlParameterSource().addValue("text", escaped).addValue("prefix", escaped == null ? null : escaped + "%")
+                .addValue("contains", escaped == null ? null : "%" + escaped + "%").addValue("raw", text)
+                .addValue("tax", taxId == null || taxId.isBlank() ? null : taxId.trim()).addValue("core", core)
+                .addValue("lim", limit),
+            (rs, n) -> registerRow(rs));
+    }
+
+    static String escapeLike(String s) {
+        return s.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    private static DeliveryRequestDtos.RegisterCodeDto registerRow(ResultSet rs) throws SQLException {
+        return new DeliveryRequestDtos.RegisterCodeDto(rs.getString("code"), rs.getString("name"), rs.getString("tax_id"),
+            rs.getString("branch"));
+    }
+
     private static Row map(ResultSet rs) throws SQLException {
         long q = rs.getLong("quotation_id");
         Long quotationId = rs.wasNull() ? null : q;
@@ -835,6 +946,8 @@ public class DeliveryRequestRepository {
             rs.getString("delivery_address_source"), rs.getString("delivery_address"), rs.getString("delivery_map_url"),
             DeliveryContactsJson.read(rs.getString("delivery_contacts")),
             rs.getObject("planned_ship_date", java.time.LocalDate.class),
-            rs.getString("ship_status"), rs.getString("ship_remark"), rs.getInt("correction_count"));
+            rs.getString("ship_status"), rs.getString("ship_remark"), rs.getInt("correction_count"),
+            rs.getString("customer_code"), rs.getString("customer_code_name"), rs.getString("customer_code_set_by_name"),
+            rs.getTimestamp("customer_code_set_at") == null ? null : rs.getTimestamp("customer_code_set_at").toInstant());
     }
 }

@@ -125,7 +125,31 @@ public final class DeliveryRequestDtos {
                            java.time.LocalDate plannedShipDate,
                            // S2: the delivery status (null = not chosen), the drivers' remark, and what the viewer may do with it.
                            String shipStatus, String shipRemark, boolean canSetShipStatus, boolean canCancelShip,
-                           int correctionCount) {}
+                           int correctionCount,
+                           // V280 (spec 0022): the round's รหัสลูกค้า, optional everywhere. customerCodeName is the register
+                           // name; set-by/at are null for a backfilled code. canEdit: pick, change or clear it;
+                           // canCreate: also add a code to the register (warehouse manager, Sales Support).
+                           String customerCode, String customerCodeName, String customerCodeSetByName,
+                           Instant customerCodeSetAt, boolean canEditCustomerCode, boolean canCreateCustomerCode) {}
+
+    /** PATCH /delivery-requests/{rid}/customer-code: null or blank clears the code. */
+    public record CustomerCodeRequest(String customerCode) {}
+
+    /** POST /delivery-requests/{rid}/customer-codes: a new register code; {@code apply} true also sets it on the round. */
+    public record CreateCustomerCodeRequest(String code, String name, String taxId, String branch, Boolean apply) {}
+
+    /** One register row. */
+    public record RegisterCodeDto(String code, String name, String taxId, String branch) {}
+
+    /** A code already used on other rounds of the same customer: how often, and the last day it was used. */
+    public record UsedCodeDto(String code, String name, String taxId, int uses, java.time.LocalDate lastUsedOn) {}
+
+    /** The picker's lists. {@code suggested}: the code this customer used last (else the customer's own code), for a new
+     * request's prefill; null when there is none. */
+    public record CustomerCodeOptions(String suggested, List<UsedCodeDto> used, List<RegisterCodeDto> matches,
+                                      boolean canCreate) {}
+
+    public record CreatedCustomerCode(RegisterCodeDto code, RoundDto round) {}
 
     /** {@code shipStatus}: one of {@link #SHIP_STATUSES}. {@code reason}: 5 to 1000 characters, required for DOC_CORRECTED and CANCELLED.
      * {@code remark}: for the drivers, at most 500; null clears it. */
@@ -196,13 +220,24 @@ public final class DeliveryRequestDtos {
     public record DetailResponse(RoundDto round, OrderRef order, List<EventDto> events, String paymentState,
                                  boolean canAttachProof) {}
 
-    public record CreateRequest(Long quotationId) {}
+    /** {@code customerCode}: optional รหัสลูกค้า for a new draft (ignored when an open round already exists). */
+    public record CreateRequest(Long quotationId, String customerCode) {
+        public CreateRequest(Long quotationId) {
+            this(quotationId, null);
+        }
+    }
 
     /** {@code kind}: QUOTATION, DEPOSIT_NOTICE, REMAINING_INVOICE or IMPORT_REQUEST. */
     public record SystemDocRef(String kind, long id) {}
 
     /** {@code preDeposit}: the deposit already received outside the portal, required only when the send makes the deal pre-portal. */
-    public record SendRequest(List<SystemDocRef> systemDocs, BigDecimal preDeposit, java.time.LocalDate preDepositDate) {}
+    /** {@code customerCode} (spec 0022): optional; null leaves the round's code as it is, blank clears it. */
+    public record SendRequest(List<SystemDocRef> systemDocs, BigDecimal preDeposit, java.time.LocalDate preDepositDate,
+                              String customerCode) {
+        public SendRequest(List<SystemDocRef> systemDocs, BigDecimal preDeposit, java.time.LocalDate preDepositDate) {
+            this(systemDocs, preDeposit, preDepositDate, null);
+        }
+    }
 
     /** {@code reasonCodes}: ADDRESS_TAX_ID, PAYMENT_PROOF, DELIVERY_DATE_PLACE; {@code detail}: free text. One of the two is required. */
     public record ReturnRequest(List<String> reasonCodes, String detail) {}

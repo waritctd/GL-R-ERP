@@ -460,6 +460,8 @@ const mockAccountingCodes = [
   { code: 'S001', name: 'บริษัท สมมติก้าวไกล คอนสตรัคชั่น จำกัด', taxId: '0105565012345' },
   { code: 'S002-1', name: 'บริษัท สมมติ ดีเวลลอปเมนท์ จำกัด', taxId: '0105556789012' },
   { code: 'S003', name: 'บริษัท สมมติ ดีไซน์ กรุ๊ป จำกัด', taxId: null },
+  { code: 'T0412', name: 'บริษัท สมมติก้าวไกล คอนสตรัคชั่น จำกัด', taxId: '0105565012345' },
+  { code: 'T0412-2', name: 'บริษัท สมมติก้าวไกล คอนสตรัคชั่น จำกัด (สาขาบางนา)', taxId: '0105565012345', branch: 'สาขาบางนา' },
 ];
 function mockPrintsBranch(taxId) {
   const id = String(taxId ?? '').replace(/[\s-]/g, '');
@@ -4867,6 +4869,39 @@ function mockSaveInvoicePick(round, previousQuotationId, payload) {
   set(Number(id), payload.invoiceCustomerSource);
 }
 
+// รหัสลูกค้า of a round (V280, spec 0022), DeliveryRequestService#codeEdit: the job's delivery writers, Sales Support and the
+// warehouse manager (never on a draft) pick, change or clear it in any status; only the last two create register codes.
+function mockCodeRights(round, ticket, user) {
+  const manager = user.role === 'warehouse' && mockIsTripPlanner(user);
+  const support = holdsAllSalesDocumentsGrant(user);
+  const writer = user.role !== 'warehouse' && mockRoundsCanWrite(ticket, user);
+  const edit = writer || support || (manager && round.status !== 'DRAFT');
+  return { edit, create: edit && (manager || support) };
+}
+
+// DeliveryRequestService#resolveCustomerCode: blank clears; else the register's own spelling (case ignored) or a 400.
+function mockResolveCustomerCode(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  const hit = mockAccountingCodes.find((c) => c.code === text) ?? mockAccountingCodes.find((c) => c.code.toUpperCase() === text.toUpperCase());
+  if (!hit) fail(`ไม่พบรหัสลูกค้า ${text} ในทะเบียน`, 400);
+  return hit.code;
+}
+
+// DeliveryRequestService#applyCustomerCode: one DELIVERY_CUSTOMER_CODE_SET history row per change, none when nothing changes.
+function mockApplyCustomerCode(round, ticket, code, user) {
+  if ((round.customerCode ?? null) === code) return;
+  pushEvent(ticket, user, 'DELIVERY_CUSTOMER_CODE_SET', null, null,
+    `คำขอส่งของ ครั้งที่ ${round.roundNo} · รหัสลูกค้า ${round.customerCode ?? 'ไม่ระบุ'} → ${code ?? 'ไม่ระบุ'}`);
+  Object.assign(round, { customerCode: code, customerCodeSetByName: user.name, customerCodeSetAt: new Date().toISOString() });
+}
+
+// DeliveryRequestRepository CUSTOMER_KEY: the round's tax invoice customer, else the job's customer.
+function mockRoundCustomerKey(round) {
+  const ticket = findTicketRaw(round.ticketId);
+  return round.invoiceCustomerId ?? ticket?.customerId ?? null;
+}
+
 function mockRoundDto(round, ticket, user) {
   const editable = mockRoundsCanWrite(ticket, user) && MOCK_ROUND_EDITABLE.includes(round.status);
   const lines = round.status === 'DRAFT' || (editable && round.status === 'RETURNED')
@@ -4920,6 +4955,10 @@ function mockRoundDto(round, ticket, user) {
     shipStatus: round.shipStatus ?? null, shipRemark: round.shipRemark ?? null, correctionCount: (round.events ?? []).filter((e) => e.kind === 'DOC_CORRECTION').length,
     canSetShipStatus: round.status !== 'DRAFT' && (mockRoundsCanWrite(ticket, user) || (user.role === 'warehouse' && mockIsTripPlanner(user))),
     canCancelShip: round.status !== 'DRAFT' && user.role === 'warehouse' && mockIsTripPlanner(user),
+    customerCode: round.customerCode ?? null,
+    customerCodeName: mockAccountingCodes.find((c) => c.code === round.customerCode)?.name ?? null,
+    customerCodeSetByName: round.customerCodeSetByName ?? null, customerCodeSetAt: round.customerCodeSetAt ?? null,
+    canEditCustomerCode: mockCodeRights(round, ticket, user).edit, canCreateCustomerCode: mockCodeRights(round, ticket, user).create,
     customerPickup: round.customerPickup ?? false,
     collected: round.customerPickup ? round.collected ?? null
       : round.status === 'INVOICED' && round.collected ? { on: round.collected.on, by: null } : null,
@@ -19313,6 +19352,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (existing) return delay({ round: mockRoundDto(existing, ticket, user) });
       const blocked = mockRoundBlockedReason(ticket, user);
       if (blocked) fail(blocked, 409);
+      const wantedCode = mockResolveCustomerCode(payload?.customerCode);
       const round = {
         id: mockDeliveryRequestSeq++, ticketId: ticket.id,
         roundNo: mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status !== 'DRAFT').length + 1,
@@ -19320,6 +19360,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         requestedByName: user.name, sentAt: null, lines: [],
       };
       mockDeliveryRequests.push(round);
+      if (wantedCode) mockApplyCustomerCode(round, ticket, wantedCode, user);
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     async update(rid, payload) {
@@ -19376,6 +19417,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockRoundOf(rid);
       const ticket = findTicketRaw(round.ticketId);
       const user = mockRoundsWrite(ticket);
+      // รหัสลูกค้า (spec 0022): optional; null keeps, blank clears; a code not in the register is a 400 before anything else.
+      const wantedCode = body?.customerCode == null ? undefined : mockResolveCustomerCode(body.customerCode);
       if (!MOCK_ROUND_EDITABLE.includes(round.status)) fail('เรื่องนี้ส่งไปแล้ว', 409);
       if (round.invoiceCustomerId == null) fail('เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง', 409);
       // DeliveryRequestService#send: a deal not confirmed in the portal (stage before ORDER_RECEIVED) is an old one: mark it,
@@ -19413,6 +19456,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         mimeType: 'application/pdf', fileSize: 48 * 1024, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
         deliveryRequestId: round.id, uploaderSide: 'SYSTEM',
       }));
+      if (wantedCode !== undefined) mockApplyCustomerCode(round, ticket, wantedCode, user);
       Object.assign(round, {
         quotationId, status: 'SENT', sentAt: new Date().toISOString(), requestedByName: user.name, requestedById: user.id,
         returnReasonCodes: [], returnReasonText: null,
@@ -19714,6 +19758,68 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#setPickup: the warehouse manager only.
+    // DeliveryRequestService#customerCodeOptions: codes this customer used on other rounds first, then register matches.
+    async customerCodeOptions(rid, q) {
+      const user = requireSession();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      const rights = mockCodeRights(round, ticket, user);
+      if (!rights.edit) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const text = String(q ?? '').trim().toLowerCase();
+      const hits = (c) => !text || [c.code, c.name, c.taxId].some((v) => String(v ?? '').toLowerCase().includes(text));
+      const key = mockRoundCustomerKey(round);
+      const usedBy = new Map();
+      mockDeliveryRequests.filter((r) => r.id !== round.id && r.customerCode && key != null && mockRoundCustomerKey(r) === key).forEach((r) => {
+        const on = r.invoice?.date ?? r.sentAt?.slice(0, 10) ?? null;
+        const prev = usedBy.get(r.customerCode) ?? { uses: 0, lastUsedOn: null, at: '' };
+        usedBy.set(r.customerCode, { uses: prev.uses + 1, lastUsedOn: [prev.lastUsedOn, on].filter(Boolean).sort().pop() ?? null,
+          at: [prev.at, r.customerCodeSetAt ?? r.sentAt ?? ''].sort().pop() });
+      });
+      const used = [...usedBy.entries()].map(([code, u]) => ({ ...mockAccountingCodes.find((c) => c.code === code), code, uses: u.uses, lastUsedOn: u.lastUsedOn, at: u.at }))
+        .filter(hits).sort((a, b) => String(b.lastUsedOn ?? '').localeCompare(String(a.lastUsedOn ?? '')) || b.uses - a.uses);
+      const buyer = mockRoundBuyer(round, ticket);
+      const first = String(buyer.name ?? ticket.customerName ?? '').replace(/ห้างหุ้นส่วนจำกัด|บริษัท|จำกัด|\(มหาชน\)/g, ' ').trim().split(/\s+/)[0] ?? '';
+      const matches = mockAccountingCodes.filter((c) => !usedBy.has(c.code))
+        .filter((c) => (text ? hits(c) : (buyer.taxId && c.taxId === buyer.taxId) || (first.length >= 2 && c.name.includes(first))))
+        .sort((a, b) => (b.code.toLowerCase() === text) - (a.code.toLowerCase() === text) || pgAsc(a.name, b.name) || pgAsc(a.code, b.code))
+        .slice(0, 20).map((c) => ({ code: c.code, name: c.name, taxId: c.taxId ?? null, branch: c.branch ?? null }));
+      const latest = [...usedBy.entries()].sort((a, b) => String(b[1].at).localeCompare(String(a[1].at)))[0]?.[0];
+      const suggested = latest ?? mockCustomers.find((c) => c.id === key)?.customerCode ?? null;
+      return delay({ suggested, used: used.map(({ at, ...u }) => ({ code: u.code, name: u.name ?? null, taxId: u.taxId ?? null, uses: u.uses, lastUsedOn: u.lastUsedOn })), matches, canCreate: rights.create });
+    },
+    // DeliveryRequestService#setCustomerCode: any status; null or blank clears.
+    async setCustomerCode(rid, customerCode) {
+      const user = requireSession();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      if (!mockCodeRights(round, ticket, user).edit) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      mockApplyCustomerCode(round, ticket, mockResolveCustomerCode(customerCode), user);
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#createCustomerCode: warehouse manager and Sales Support; a code already there (case ignored) is a 409.
+    async createCustomerCode(rid, body = {}) {
+      const user = requireSession();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      const rights = mockCodeRights(round, ticket, user);
+      if (!rights.edit) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (!rights.create) fail('เฉพาะผู้จัดการคลังหรือ Sales Support ที่สร้างรหัสลูกค้าใหม่ได้', 403);
+      const clean = (v) => (String(v ?? '').trim() || null);
+      const code = clean(body.code);
+      const name = clean(body.name);
+      const taxId = clean(body.taxId);
+      const branch = clean(body.branch);
+      if (!code) fail('กรุณาระบุรหัสลูกค้า', 400);
+      if (!name) fail('กรุณาระบุชื่อตามทะเบียนบัญชี', 400);
+      if (code.length > 20 || name.length > 200 || (taxId?.length ?? 0) > 20 || (branch?.length ?? 0) > 100) {
+        fail('รหัสลูกค้ายาวได้ไม่เกิน 20 ตัวอักษร ชื่อไม่เกิน 200 เลขผู้เสียภาษีไม่เกิน 20 และสาขาไม่เกิน 100', 400);
+      }
+      const existing = mockAccountingCodes.find((c) => c.code.toUpperCase() === code.toUpperCase());
+      if (existing) fail(`รหัส ${existing.code} มีอยู่แล้ว เลือกจากรายการแทน`, 409);
+      mockAccountingCodes.push({ code, name, taxId, branch });
+      if (body.apply === true) mockApplyCustomerCode(round, ticket, code, user);
+      return delay({ code: { code, name, taxId, branch }, round: mockRoundDto(round, ticket, user) });
+    },
     async setPickup(rid, customerPickup) {
       const user = mockPlanner();
       const round = mockRoundOf(rid);
@@ -19902,7 +20008,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     },
     async codes() {
       requireCustomerViewer();
-      return delay({ codes: mockAccountingCodes.map((c) => ({ ...c })) });
+      return delay({ codes: mockAccountingCodes.map((c) => ({ code: c.code, name: c.name, taxId: c.taxId ?? null })) });
     },
     async contacts(customerId) {
       requireCustomerViewer();
