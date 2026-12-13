@@ -27,6 +27,7 @@ import { TaxInvoiceStep } from './TaxInvoiceStep.jsx';
 import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
 import { canRequestDelivery, deliveryRoundsQueryOptions, isDelivered, openRoundsOf, requestActionLabel } from './deliveryRoundsQuery.js';
 import { fileCaption, MAX_UPLOAD_BYTES, paymentStateLabel, useFileOpener, returnReasonText, returnedByLabel, ROUND_STEPS, roundQtyText, stepState, thaiDateTime } from './deliveryRound.js';
+import { useProofChange } from './ProofChange.jsx';
 import { PhoneFileIcon } from '../../../components/common/phone.jsx';
 import { formatThaiDate, formatMoney } from '../../../utils/format.js';
 
@@ -99,6 +100,8 @@ function RoundFiles({ round, warehouse = null, foldOthers = false, proof = null 
   const invoiceFile = foldOthers ? files.find((f) => f.kind === 'INVOICE') ?? null : null;
   const others = invoiceFile ? files.length - 1 : 0;
   const shown = invoiceFile && !showOthers ? [invoiceFile] : invoiceFile ? [invoiceFile, ...files.filter((f) => f !== invoiceFile)] : files;
+  // Spec 0023 p10: a proof attached by mistake is replaced or taken out here too, by whoever may attach it.
+  const proofChange = useProofChange({ roundId: round.id, ticketId: warehouse?.ticketId ?? proof?.ticketId });
   const refresh = () => {
     const ticketId = warehouse?.ticketId ?? proof?.ticketId;
     queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
@@ -137,6 +140,7 @@ function RoundFiles({ round, warehouse = null, foldOthers = false, proof = null 
         <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
           {shown.map((file) => {
             const removable = Boolean(warehouse) && round.status === 'SENT' && file.kind !== 'SYSTEM_DOC' && file.uploadedById === warehouse.userId;
+            const changeable = canProve && file.kind === 'DELIVERY_PROOF';
             return (
               <li key={file.attachmentId} className="flex items-center">
                 <a
@@ -153,6 +157,7 @@ function RoundFiles({ round, warehouse = null, foldOthers = false, proof = null 
                   </span>
                   {removable ? null : <Icon name="chevronRight" size={18} />}
                 </a>
+                {changeable ? <span className="mr-2 flex-none">{proofChange.menuFor(file)}</span> : null}
                 {removable ? (
                   <Button
                     type="button"
@@ -184,7 +189,8 @@ function RoundFiles({ round, warehouse = null, foldOthers = false, proof = null 
         </ul>
       ) : null}
       {uploading.map((name) => <p key={name} className="m-0 px-1 text-sm text-text-muted" aria-busy="true">{name} · กำลังอัปโหลด…</p>)}
-      {openError ? <p role="alert" className="m-0 px-1 text-sm text-danger">{openError}</p> : null}
+      {openError || proofChange.error ? <p role="alert" className="m-0 px-1 text-sm text-danger">{openError || proofChange.error}</p> : null}
+      {canProve ? proofChange.host : null}
       {errors.map((message) => <p key={message} role="alert" className="m-0 px-1 text-sm text-danger">{message}</p>)}
       {canAttach ? (
         <>
@@ -227,8 +233,10 @@ function TripPlan({ trip }) {
     <div role="status" className="rounded-md border border-border bg-surface px-3 py-2 text-sm" data-testid="trip-plan">
       <span className="block text-text-muted">จะส่งถึงลูกค้า</span>
       <b className="block text-lg">{formatThaiDate(trip.deliveryDate)}</b>
-      <b className="block">{trip.route}</b>
-      {[trip.timeSlot, trip.vehicle, trip.note].filter(Boolean).map((text) => <span key={text} className="block text-text-muted">{text}</span>)}
+      {/* Spec 0023 p7: the slot, the vehicle type and the driver sales can tell the customer; a line with nothing in it is not drawn. */}
+      {[trip.timeSlot, trip.vehicleType, trip.driver ? `คนขับ ${trip.driver}` : null].filter(Boolean).length
+        ? <b className="block" data-testid="trip-plan-who">{[trip.timeSlot, trip.vehicleType, trip.driver ? `คนขับ ${trip.driver}` : null].filter(Boolean).join(' · ')}</b> : null}
+      {[trip.route, trip.vehicle, trip.note].filter(Boolean).map((text) => <span key={text} className="block text-text-muted">{text}</span>)}
     </div>
   );
 }

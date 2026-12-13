@@ -13,7 +13,7 @@ import { useHrData } from './hooks/useHrData.js';
 import { useToast } from './hooks/useToast.js';
 import { useDocumentChain } from './features/documentChain/documentChain.js';
 import { SALES_ENABLED } from './app/features.js';
-import { hasPermission, isDivisionManager, landsOnSelfService } from './app/permissions.js';
+import { hasPermission, isDivisionManager, isWarehouseStaff, landsOnSelfService } from './app/permissions.js';
 import { RequireAccess } from './app/RequireAccess.jsx';
 import { userFromAuthResponse } from './app/authUser.js';
 import { clearLastPage, recordPage } from './features/whatsNew/lastPage.js';
@@ -319,8 +319,8 @@ export function App() {
               {user.canIssueTaxInvoice && user.role !== 'import' && SALES_ENABLED ? (
                 <div className="mb-[18px] mobile:mb-4"><InvoiceQueueLink /></div>
               ) : null}
-              {user.canPlanDeliveries && SALES_ENABLED ? (
-                // The warehouse's one page is การขนส่ง, opened on ส่งของออก.
+              {(user.canPlanDeliveries || isWarehouseStaff(user)) && SALES_ENABLED ? (
+                // The warehouse's one page is การขนส่ง, opened on ส่งของออก (spec 0023: every warehouse person, not only the manager).
                 <Navigate to="/fulfilment" replace />
               ) : selfServiceLocked ? (
                 user.employeeId ? (

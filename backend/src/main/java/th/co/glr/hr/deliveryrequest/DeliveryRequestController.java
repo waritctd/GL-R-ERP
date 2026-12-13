@@ -56,6 +56,38 @@ public class DeliveryRequestController {
         return service.report(from, to, status, q, page, size, sessions.requireUser(session));
     }
 
+    /** รายงานขนส่ง as Excel (spec 0023): the same filters as /report, every row (up to the service's cap). */
+    @GetMapping("/delivery-requests/report/export")
+    org.springframework.http.ResponseEntity<byte[]> exportReport(
+            @RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate to,
+            @RequestParam(required = false) String status, @RequestParam(required = false) String q, HttpSession session) {
+        var file = service.exportReport(from, to, status, q, sessions.requireUser(session));
+        // The screen reads these two: a filter wider than the cap says so instead of handing over a short file unannounced.
+        return org.springframework.http.ResponseEntity.ok()
+            .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                org.springframework.http.ContentDisposition.attachment().filename("shipping-report.xlsx").build().toString())
+            .header("X-Export-Rows", String.valueOf(file.rows()))
+            .header("X-Export-Truncated", String.valueOf(file.truncated()))
+            .header(org.springframework.http.HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, "X-Export-Rows, X-Export-Truncated")
+            .contentType(org.springframework.http.MediaType.parseMediaType(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+            .body(file.workbook());
+    }
+
+    /** A proof of delivery attached by mistake, swapped for the right file (spec 0023); the old one stays reachable. */
+    @PostMapping("/delivery-requests/{rid}/proof/{attachmentId}/replace")
+    RoundResponse replaceProof(@PathVariable long rid, @PathVariable long attachmentId, @RequestParam("file") MultipartFile file,
+                               HttpSession session) {
+        return new RoundResponse(service.replaceProof(rid, file, attachmentId, sessions.requireUser(session)));
+    }
+
+    /** A proof of delivery attached by mistake, taken off the round (spec 0023); the file stays, marked removed. */
+    @PostMapping("/delivery-requests/{rid}/proof/{attachmentId}/remove")
+    RoundResponse removeProof(@PathVariable long rid, @PathVariable long attachmentId, HttpSession session) {
+        return new RoundResponse(service.removeProof(rid, attachmentId, sessions.requireUser(session)));
+    }
+
     @GetMapping("/delivery-requests/{rid}/detail")
     DeliveryRequestDtos.DetailResponse detail(@PathVariable long rid, HttpSession session) {
         return service.detail(rid, sessions.requireUser(session));

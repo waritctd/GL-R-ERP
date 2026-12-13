@@ -1,19 +1,22 @@
 /* Tokens only. Board RV5 "รายงานขนส่ง": rounds of every state, no prices, filtered by status and date. One read, the server's
- * (GET /api/delivery-requests/report); the invoice number opens the round page (S4, /shipping/rounds/:rid). */
+ * (GET /api/delivery-requests/report), sorted by document number (spec 0023 p12); the invoice number opens the round page
+ * (S4, /shipping/rounds/:rid). ดาวน์โหลด Excel exports the filtered rows in the delivery team's twelve columns. */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { DeskTag, deskTable } from '../../components/common/desk.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
 import { PhonePill, PhoneStack } from '../../components/common/phone.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
-import { formatThaiDate } from '../../utils/format.js';
+import { downloadBlob } from '../../utils/download.js';
+import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 
 const SIZE = 50;
 const STATUS = {
@@ -33,7 +36,7 @@ const shortDate = (iso) => (iso ? formatThaiDate(iso).replace(/ \d{4}$/, '') : n
 const customerOf = (row) => row.customerName || row.projectName || row.displayCode;
 const FIELD = 'min-h-9 min-w-0 mobile:min-h-12';
 
-function Filters({ value, onChange }) {
+function Filters({ value, onChange, exporting, onExport }) {
   const set = (patch) => onChange({ ...value, ...patch, page: 0 });
   return (
     <div className="flex flex-wrap items-center gap-2 px-4 py-3 mobile:grid mobile:grid-cols-2 mobile:px-0 mobile:pt-0" data-testid="report-filters">
@@ -47,6 +50,9 @@ function Filters({ value, onChange }) {
         <ThaiDateInput aria-label="วันที่ขอ ถึง" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={value.to} min={value.from || undefined} onChange={(e) => set({ to: e.target.value })} />
       </div>
       <input type="search" aria-label="ค้นหา" placeholder="ค้นหาเลขใบกำกับ / ลูกค้า" className={cn(FIELD, 'min-w-48 flex-1 mobile:col-span-2')} value={value.q} onChange={(e) => set({ q: e.target.value })} />
+      <Button type="button" variant="secondary" className={cn(FIELD, 'gap-1.5 mobile:col-span-2')} disabled={exporting} data-testid="report-export" onClick={onExport}>
+        <Icon name="download" size={16} />{exporting ? 'กำลังเตรียมไฟล์…' : 'ดาวน์โหลด Excel'}
+      </Button>
     </div>
   );
 }
@@ -114,6 +120,11 @@ export function ShippingReport() {
   const query = useQuery({ queryKey: queryKeys.shippingReport(params), queryFn: () => api.deliveryRequests.report(params), placeholderData: (prev) => prev });
   const data = query.data;
   const first = data ? data.page * data.size : 0;
+  // The same filters, every row (the server caps it at 5,000), as the delivery team's xlsx.
+  const exportFile = useMutation({
+    mutationFn: () => api.deliveryRequests.exportReport({ status: params.status, from: params.from, to: params.to, q: params.q }),
+    onSuccess: ({ blob }) => downloadBlob(blob, `รายงานขนส่ง-${bangkokTodayIso()}`, 'xlsx'),
+  });
 
   let body;
   if (query.isError && !data) {
@@ -127,7 +138,7 @@ export function ShippingReport() {
   }
   const foot = data?.items.length ? (
     <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-xs text-text-muted mobile:px-0">
-      <span>แสดง {first + 1}–{first + data.items.length} จาก {data.total} รายการ · {phone ? 'ไม่มีราคา' : 'เรียงตามวันที่ส่ง ว่างไว้ท้ายสุด'}</span>
+      <span>แสดง {first + 1}–{first + data.items.length} จาก {data.total} รายการ · {phone ? 'ไม่มีราคา' : 'เรียงตามเลขที่เอกสาร ไม่มีเลขไว้ท้ายสุด'}</span>
       {data.total > data.size ? (
         <span className="flex gap-2">
           <Button type="button" variant="secondary" className="min-h-8 mobile:min-h-11" disabled={data.page === 0} onClick={() => setFilters({ ...filters, page: data.page - 1 })}>ก่อนหน้า</Button>
@@ -139,7 +150,13 @@ export function ShippingReport() {
 
   const content = (
     <>
-      <Filters value={filters} onChange={setFilters} />
+      <Filters value={filters} onChange={setFilters} exporting={exportFile.isPending} onExport={() => { exportFile.reset(); exportFile.mutate(); }} />
+      {exportFile.data?.truncated ? (
+        <p role="status" className="m-0 px-4 pb-2 text-sm text-danger" data-testid="report-export-truncated">
+          ไฟล์ที่ดาวน์โหลดมีเพียง {exportFile.data.rows.toLocaleString('en-US')} แถวแรก แต่รายการที่กรองมีมากกว่านั้น กรุณาแคบช่วงวันที่หรือสถานะแล้วดาวน์โหลดใหม่
+        </p>
+      ) : null}
+      {exportFile.error ? <p role="alert" className="m-0 px-4 pb-2 text-sm text-danger" data-testid="report-export-error">{exportFile.error.message}</p> : null}
       {query.isError && data ? <p role="alert" className="m-0 px-4 pb-2 text-sm text-danger">โหลดรายงานไม่สำเร็จ แสดงข้อมูลก่อนหน้า</p> : null}
       {body}
       {foot}

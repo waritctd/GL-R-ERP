@@ -35,13 +35,27 @@ describe('ShippingPage', () => {
 
   it('the warehouse planner lands on ส่งของออก with one ต้องทำก่อน list and its count on the tab, and sees นำของเข้า read-only', async () => {
     show({ id: 2, role: 'warehouse', canPlanDeliveries: true });
-    expect(await screen.findByTestId('plan-5')).toBeTruthy();
+    // Spec 0023 p2-p3: the row's name opens the request's page and its ⋯ is the status picker; no จัดรอบรถ button, no side panels.
+    expect(await screen.findByTestId('status-menu-5')).toBeTruthy();
+    expect(screen.getByTestId('round-link-5').getAttribute('href')).toBe('/shipping/rounds/5');
+    expect(screen.queryByTestId('plan-5')).toBeNull();
+    expect(screen.queryByTestId('trips')).toBeNull();
     expect(screen.getByRole('tab', { name: /ส่งของออก/ }).textContent).toContain('1');
+    expect(screen.getByRole('tab', { name: /รอบการจัดส่ง/ })).toBeTruthy();
     expect(screen.queryByTestId('leg-readonly-note')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: /นำของเข้า/ }));
     expect((await screen.findByTestId('leg-readonly-note')).textContent).toContain('นำของเข้าดูได้อย่างเดียว');
     expect(screen.queryByTestId('plan-round')).toBeNull();
     expect(api.tickets.list).not.toHaveBeenCalled();
+  });
+
+  it('other warehouse staff land on ส่งของออก read-only, with no นำของเข้า (the server lets only the manager read it)', async () => {
+    show({ id: 4, role: 'warehouse' });
+    expect((await screen.findByTestId('leg-readonly-note')).textContent).toContain('เลื่อนส่งได้ที่แท็บ รอบการจัดส่ง');
+    expect(await screen.findByTestId('round-link-5')).toBeTruthy();
+    expect(screen.queryByTestId('status-menu-5')).toBeNull();
+    expect(screen.queryByRole('tab', { name: /นำของเข้า/ })).toBeNull();
+    expect(api.shipmentRounds.list).not.toHaveBeenCalled();
   });
 
   it('a sales rep lands on their own นำของเข้า list and reads ส่งของออก without any action', async () => {
@@ -51,6 +65,6 @@ describe('ShippingPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: /ส่งของออก/ }));
     expect((await screen.findByTestId('leg-readonly-note')).textContent).toContain('แท็บ ส่งของ');
     expect(await screen.findByText('ลูกค้า ทดสอบ')).toBeTruthy();
-    expect(screen.queryByTestId('plan-5')).toBeNull();
+    expect(screen.queryByTestId('status-menu-5')).toBeNull();
   });
 });

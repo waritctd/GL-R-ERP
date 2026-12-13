@@ -331,8 +331,8 @@ describe('canAccessPath under the release lockdown', () => {
       const plain = { role, employeeId: 7 };
       for (const path of READER_PATHS) {
         expect(guard(path, holder), `${role} flagged -> ${path}`).toBe(true);
-        // The warehouse's own round page (/tickets/:id) is open to it with or without the flag.
-        if (!(role === 'warehouse' && path === '/tickets/7')) expect(guard(path, plain), `${role} plain -> ${path}`).toBe(false);
+        // The warehouse's own round page (/tickets/:id) and its work page การขนส่ง (/fulfilment, spec 0023) open with or without the flag.
+        if (!(role === 'warehouse' && ['/tickets/7', '/fulfilment'].includes(path))) expect(guard(path, plain), `${role} plain -> ${path}`).toBe(false);
       }
       for (const path of ['/finance/receipts-import', '/commissions', '/payroll', '/hr', '/quotations/new']) {
         expect(guard(path, holder), `${role} flagged -> ${path}`).toBe(false);

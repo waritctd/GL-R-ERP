@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { SALES_ENABLED } from '../../app/features.js';
-import { canOpenCommissions, canViewTaxInvoices, hasPermission, isSalesSupport, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
+import { canOpenCommissions, canViewTaxInvoices, hasPermission, isSalesSupport, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isWarehouseStaff, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
 import { PRODUCT_NAME } from '../../app/product.js';
 import { cn } from '../../utils/cn.js';
 import { headerRoleLabel } from '../../utils/format.js';
@@ -124,7 +124,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
   const reader = isOversightReader(user);
   const navItems = [
     // The warehouse planner has no dashboard: `/` sends them to การขนส่ง.
-    { id: 'home', path: '/', label: 'แดชบอร์ด', helper: 'Dashboard', icon: 'dashboard', show: !(user.canPlanDeliveries && SALES_ENABLED) },
+    { id: 'home', path: '/', label: 'แดชบอร์ด', helper: 'Dashboard', icon: 'dashboard', show: !((user.canPlanDeliveries || isWarehouseStaff(user)) && SALES_ENABLED) },
     // Admin capability, not a role: `user.admin` comes from AuthResponse and is held by exactly one person.
     { id: 'activity', path: '/activity-log', label: 'บันทึกการใช้งาน', helper: 'Portal activity log', icon: 'clipboard', group: 'settings', lockExempt: true, show: Boolean(user.admin) },
     { id: 'rights', path: '/settings/rights', label: 'สิทธิ์การใช้งาน', helper: 'Per-person rights', icon: 'lock', group: 'settings', lockExempt: true, show: Boolean(user.admin) },
@@ -196,7 +196,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
     // การขนส่ง: ONE item for everyone. Import / CEO / readers land on the rounds (/fulfilment); a rep or a grant holder on the
     // team's list (/my-orders, v2.5.0). A person who may open both gets a view control inside นำของเข้า, and the entry opens the last view used (shippingHomePath).
     { id: 'shipping', path: shippingHomePath(user), match: ['/fulfilment', '/my-orders'], label: 'การขนส่ง', helper: 'Shipments — rounds for import, incoming orders for sales', icon: 'building', group: 'sales',
-      show: (hasPermission(user.role, 'canActOnFulfilment') || hasPermission(user.role, 'canViewMyOrders') || reader || Boolean(user.canCreateQuotation) || Boolean(user.canSeeShowroomOrders) || Boolean(user.canPlanDeliveries)) && SALES_ENABLED },
+      show: (hasPermission(user.role, 'canActOnFulfilment') || hasPermission(user.role, 'canViewMyOrders') || reader || Boolean(user.canCreateQuotation) || Boolean(user.canSeeShowroomOrders) || Boolean(user.canPlanDeliveries) || isWarehouseStaff(user)) && SALES_ENABLED },
     // การเงินนำเข้า (spec 0016): bank debt, factory payments, rates and the factory file box. Import edits, ceo and account read.
     { id: 'importTreasury', path: '/import-treasury', label: 'การเงินนำเข้า', helper: 'Import treasury', icon: 'badgeDollar', group: user.role === 'account' ? 'finance' : 'sales',
       show: hasPermission(user.role, 'canViewImportTreasury') && SALES_ENABLED },
@@ -286,7 +286,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
       // allowlist canAccessPath applies.
       || (reader && isReaderPath(item.path))
       // The warehouse planner's one work page, the target of their `/` landing (canAccessPath admits it the same way).
-      || (item.id === 'shipping' && user.canPlanDeliveries)
+      || (item.id === 'shipping' && (user.canPlanDeliveries || isWarehouseStaff(user)))
       || ((item.path === '/my-orders' || item.match?.includes('/my-orders')) && isMyOrdersGrantUser(user))
       || isReleasedPath(item.path, user));
 

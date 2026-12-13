@@ -1097,8 +1097,20 @@ export const api = {
   // return { round }. A file is removed with attachments.delete (the uploader may) and opened with attachments.fileUrl.
   deliveryTrips: {
     home: () => apiRequest(API_ROUTES.deliveryTrips.home),
+    // The trips tab (spec 0023 p6): range THIS_WEEK (every open trip and this week's finished ones) | NEXT_WEEK | ALL (newest first),
+    // q searches an invoice number, a customer or project, a job code, เอกสารอื่น ๆ or the driver -> { today, trips, truncated } (at most 300 trips).
+    list: (params) => apiRequest(withQuery(API_ROUTES.deliveryTrips.list, params)),
+    // Whom a typed คนขับ counts as, the manager's form -> { name }: the employee who will be told, null for an outsourced driver.
+    driverMatch: (name) => apiRequest(withQuery(API_ROUTES.deliveryTrips.driverMatch, { name })),
+    // body { deliveryDate, route?, timeSlot?, vehicle?, note?, roundIds, vehicleType? (one of the seven), driver? }
     create: (body) => apiRequest(API_ROUTES.deliveryTrips.create, { method: 'POST', body }),
     update: (id, body) => apiRequest(API_ROUTES.deliveryTrips.one(id), { method: 'PATCH', body }),
+    // บันทึกข้อมูลการจัดส่ง (spec 0023), the manager only. body { roundId, deliveryDate, timeSlot: เช้า | บ่าย, vehicleType, driver?,
+    // contactName?, contactPhone?, deliveryAddress?, deliveryMapUrl? } (the last four: null keeps what the request has, '' clears it)
+    // -> the Trip the round joined (same date, slot and vehicle type) or a new one. Sets the round to ตามรอบรถ; tells sales and a matched driver.
+    schedule: (body) => apiRequest(API_ROUTES.deliveryTrips.schedule, { method: 'POST', body }),
+    // เอกสารอื่น ๆ of one job on one trip, any warehouse person; '' clears -> Trip.
+    setOtherDocs: (id, ticketId, otherDocs) => apiRequest(API_ROUTES.deliveryTrips.otherDocs(id, ticketId), { method: 'PATCH', body: { otherDocs } }),
     delay: (id, rid, delayed) => apiRequest(API_ROUTES.deliveryTrips.delay(id, rid), { method: 'POST', body: { delayed } }),
     cancel: (id) => apiRequest(API_ROUTES.deliveryTrips.cancel(id), { method: 'POST' }),
     deliver: (id) => apiRequest(API_ROUTES.deliveryTrips.deliver(id), { method: 'POST' }),
@@ -1109,8 +1121,28 @@ export const api = {
     // roundNo, displayCode, invoiceNumber, customerName, projectName, sentOn, shipStatus, plannedShipDate, tripDate, shipDate,
     // shipRemark, correctionCount, cancelled }], page, size, total }. Import is refused; a plain rep reads only their own jobs.
     report: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.report, params)),
+    // The same filters as report, at most 5,000 rows, as an xlsx (spec 0023). No amount for the warehouse.
+    // -> { blob, rows, truncated }: truncated says the filter matched more rows than the file holds.
+    exportReport: async (params) => {
+      const res = await apiFetch(withQuery(API_ROUTES.deliveryRequests.reportExport, params), { credentials: 'include' });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'ดาวน์โหลดไม่สำเร็จ'); }
+      return { blob: await res.blob(), rows: Number(res.headers.get('X-Export-Rows')) || 0, truncated: res.headers.get('X-Export-Truncated') === 'true' };
+    },
+    // A proof of delivery attached by mistake (spec 0023), whoever may attach it: replaced by `file`, or removed. The old file
+    // stays reachable as kind DELIVERY_PROOF_REMOVED -> { round }.
+    replaceProof: async (rid, attachmentId, file) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await apiFetch(API_ROUTES.deliveryRequests.replaceProof(rid, attachmentId), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'เปลี่ยนไฟล์ไม่สำเร็จ'); }
+      return res.json();
+    },
+    removeProof: (rid, attachmentId) => apiRequest(API_ROUTES.deliveryRequests.removeProof(rid, attachmentId), { method: 'POST' }),
     // The round page (spec 0015 S4) -> { round (RoundDto as the reader sees it, no invoice amount for the warehouse), order (OrderRef),
-    // events: [{ kind STATUS_SET|DOC_CORRECTION|CANCEL, shipStatus, reason, actorName, at }] oldest first, paymentState, canAttachProof }.
+    // events: [{ kind STATUS_SET|DOC_CORRECTION|CANCEL|TRIP_PLANNED|TRIP_DELAYED|TRIP_EDITED|TRIP_CANCELLED|PROOF_REPLACED|PROOF_REMOVED,
+    // shipStatus, reason, actorName, at }] oldest first, paymentState, canAttachProof, canChangeProof }.
     // Same readers as report; 404 for a draft, 403 for import and for a rep who does not own the job.
     detail: (rid) => apiRequest(API_ROUTES.deliveryRequests.detail(rid)),
     // The issuer's confirmed invoices, newest 100 -> { items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
@@ -1178,7 +1210,7 @@ export const api = {
     // The invoice issuer returns a FORWARDED round to sales; body { reason }.
     sendBackForwarded: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBackForwarded(rid), { method: 'POST', body }),
     recordDelivery: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.recordDelivery(rid), { method: 'POST', body }),
-    // Delivery status of a round (spec 0015 S2). body { shipStatus: BY_ROUND | PICKUP_WAREHOUSE | PICKUP_SHOWROOM | DELIVERED | DAMAGED | DOC_CORRECTED | CANCELLED | OTHER,
+    // Delivery status of a round (spec 0015 S2). body { shipStatus: UNSET (clears it, spec 0023) | BY_ROUND | PICKUP_WAREHOUSE | PICKUP_SHOWROOM | DELIVERED | DAMAGED | DOC_CORRECTED | CANCELLED | OTHER,
     // reason? (5 to 1,000 characters; required for DOC_CORRECTED and CANCELLED), remark? (for the drivers, at most 500) } -> { round }.
     // The job's delivery writers and the warehouse planner; CANCELLED is the planner only.
     setShipStatus: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.shipStatus(rid), { method: 'PATCH', body }),

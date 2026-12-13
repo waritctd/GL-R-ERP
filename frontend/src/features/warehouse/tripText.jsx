@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { Link } from 'react-router-dom';
 import { Icon } from '../../components/common/Icon.jsx';
 import { formatThaiDate } from '../../utils/format.js';
 const num = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -49,8 +50,9 @@ export function whereText(round) {
 }
 
 /** `handover`: say a delivered round goes to the customer (the check list); a pickup says so on the pin line below. */
-/** `compact`: the dense list row, a name with an optional `chip`, then one muted line ending in the ship date (planned, else requested). */
-export function RoundText({ round, extra = null, handover = false, compact = false, chip = null }) {
+/** `compact`: the dense list row, a name with an optional `chip`, then one muted line ending in the ship date (planned, else requested).
+ * `nameTo`: the name becomes a link there (spec 0023 p2: the request's own page), carrying `nameState` for its back link. */
+export function RoundText({ round, extra = null, handover = false, compact = false, chip = null, nameTo = null, nameState = null }) {
   const mode = useNameMode();
   const project = round.projectName ? `โครงการ ${round.projectName}` : 'ไม่มีชื่อโครงการ';
   const byProject = mode === 'project' && round.projectName;
@@ -65,7 +67,9 @@ export function RoundText({ round, extra = null, handover = false, compact = fal
     return (
       <>
         <span className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <b className="min-w-0 text-md font-semibold [overflow-wrap:anywhere] mobile:text-phone-md mobile:font-bold" data-testid="round-headline">{lead}</b>
+          <b className="min-w-0 text-md font-semibold [overflow-wrap:anywhere] mobile:text-phone-md mobile:font-bold" data-testid="round-headline">
+            {nameTo && round.canOpen !== false ? <Link to={nameTo} state={nameState} className="text-primary underline-offset-2 hover:underline" data-testid={`round-link-${round.roundId}`}>{lead}</Link> : lead}
+          </b>
           {chip}
         </span>
         <span className="col-start-1 min-w-0 text-xs text-text-muted mobile:text-sm [overflow-wrap:anywhere]">
@@ -83,7 +87,7 @@ export function RoundText({ round, extra = null, handover = false, compact = fal
         {[round.invoiceNumber, round.displayCode, `คำขอส่งของ ครั้งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, handover && !round.customerPickup ? 'ส่งให้ลูกค้า' : null].filter(Boolean).join(' · ')}
       </small>
       <WhereLine round={round} />
-      {Number(round.laterQty) > 0 ? <small className="block text-sm font-bold text-warning">ส่งบางส่วน · เหลือคำขอถัดไป{num(round.laterQty)}</small> : null}
+      {Number(round.laterQty) > 0 ? <small className="block text-sm font-bold text-warning">ส่งบางส่วน · เหลือคำขอถัดไป {num(round.laterQty)} แผ่น</small> : null}
       {round.requestedDate ? <b className="block text-sm">{round.customerPickup ? 'ลูกค้าจะมารับ' : 'ต้องการให้ส่ง'} {formatThaiDate(round.requestedDate)}</b> : null}
       {round.note || extra ? <small className="block text-sm text-text-muted">{[extra, round.note].filter(Boolean).join(' · ')}</small> : null}
     </span>
@@ -100,9 +104,12 @@ export const telHref = (phone) => `tel:${String(phone).split(/ต่อ|ext|#/i)
 
 const contactLine = (c) => [c.name, c.role ? `(${c.role})` : null, c.phone].filter(Boolean).join(' ');
 /** คัดลอกทุกจุดส่งไปส่ง LINE คนขับ: every stop as plain text, name, address, contact and phone, then the note. */
+/** The text the planner pastes to the driver's LINE: the trip's head (date, slot, vehicle type, driver, route, vehicle), then every
+ * stop still on it (a delayed or removed one is not the driver's), each with its address, map, contacts and note. */
 export function stopsText(trip) {
-  const head = [`รอบรถ ${formatThaiDate(trip.deliveryDate)}`, trip.route, trip.timeSlot].filter(Boolean).join(' · ');
-  const stops = trip.rounds.map((r, i) => [
+  const head = [`รอบรถ ${formatThaiDate(trip.deliveryDate)}`, trip.timeSlot, trip.vehicleType, trip.driver ? `คนขับ ${trip.driver}` : null, trip.route, trip.vehicle]
+    .filter(Boolean).join(' · ');
+  const stops = trip.rounds.filter((r) => r.state !== 'DELAYED').map((r, i) => [
     `${i + 1}. ${r.customerName || r.projectName || r.displayCode}`,
     r.customerPickup ? 'ลูกค้ามารับเอง' : `ที่อยู่: ${r.deliveryAddress || 'ยังไม่ระบุ ดูหมายเหตุ'}`,
     r.deliveryMapUrl ? `แผนที่: ${r.deliveryMapUrl}` : null,

@@ -4415,7 +4415,7 @@ function mockRoundsCanWrite(ticket, user) {
 }
 
 const MOCK_SHIP_STATUSES = ['BY_ROUND', 'PICKUP_WAREHOUSE', 'PICKUP_SHOWROOM', 'DELIVERED', 'DAMAGED', 'DOC_CORRECTED', 'CANCELLED', 'OTHER'];
-const MOCK_SHIP_LABEL = { BY_ROUND: 'ตามรอบรถ', PICKUP_WAREHOUSE: 'รับเองที่โกดัง', PICKUP_SHOWROOM: 'รับเองที่โชว์รูม', DELIVERED: 'ส่งมอบสินค้าเรียบร้อย', DAMAGED: 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', DOC_CORRECTED: 'แก้ไขเอกสาร', CANCELLED: 'ยกเลิก', OTHER: 'อื่น ๆ' };
+const MOCK_SHIP_LABEL = { UNSET: 'ยังไม่ระบุสถานะ', BY_ROUND: 'ตามรอบรถ', PICKUP_WAREHOUSE: 'รับเองที่โกดัง', PICKUP_SHOWROOM: 'รับเองที่โชว์รูม', DELIVERED: 'ส่งมอบสินค้าเรียบร้อย', DAMAGED: 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', DOC_CORRECTED: 'แก้ไขเอกสาร', CANCELLED: 'ยกเลิก', OTHER: 'อื่น ๆ' };
 
 // DeliveryRequestService#recordDocCorrection: a voided invoice or a replaced file is one history row and one DELIVERY_DOC_CORRECTED event.
 function mockDocCorrection(round, ticket, user, reason, what) {
@@ -4552,7 +4552,135 @@ function mockPlanner() {
   return user;
 }
 
-function mockTripRoundItem(round, state = null) {
+// DeliveryRequestService#lockedProofRound + #requireProof (spec 0023).
+function mockProofChange(rid, attachmentId) {
+  const round = mockRoundOf(rid);
+  const ticket = findTicketRaw(round.ticketId);
+  const warehouse = requireSession().role === 'warehouse';
+  if (warehouse && round.status === 'DRAFT') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  const user = warehouse ? requireSession() : mockRoundsWrite(ticket);
+  if (round.status !== 'INVOICED') fail('แก้หลักฐานส่งมอบได้เฉพาะคำขอที่ออกใบกำกับแล้ว', 409);
+  const old = mockAttachments.find((a) => a.id === Number(attachmentId) && a.deliveryRequestId === round.id && a.attachType === 'DELIVERY_PROOF');
+  if (!old) fail('ไฟล์หลักฐานนี้ถูกเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่', 409);
+  return { round, ticket, user, old };
+}
+
+function mockProofEvent(round, ticket, user, kind, text) {
+  (round.events ??= []).push({ kind, shipStatus: null, reason: text, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+  pushEvent(ticket, user, 'DELIVERY_PROOF_CHANGED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · ${text}`);
+}
+
+// DeliveryTripService#requireWarehouse (spec 0023): any warehouse person reads the trips, delays a stop and types เอกสารอื่น ๆ.
+function mockWarehouse() {
+  const user = requireSession();
+  if (user.role !== 'warehouse') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+// DeliveryTripDtos.SLOTS / VEHICLE_TYPES (V282).
+const MOCK_TRIP_SLOTS = ['เช้า', 'บ่าย'];
+const MOCK_VEHICLE_TYPES = ['รถมอไซค์', 'รถกระบะ (บริษัท)', 'รถกระบะ (รถจ้าง)', 'รถ 6 ล้อ (ธรรมดา)', 'รถ 6 ล้อเฮี๊ยบ', 'รถ 10 ล้อ (ธรรมดา)', 'รถ 10 ล้อเฮี๊ยบ'];
+
+// DeliveryTripService#label / #planText.
+const mockTripLabel = (t) => [formatThaiDateMock(t.deliveryDate), t.timeSlot, t.vehicleType ?? t.route].filter(Boolean).join(' ');
+const mockPlanText = (t) => `จะส่ง ${[formatThaiDateMock(t.deliveryDate), t.timeSlot, t.vehicleType, t.driver ? `คนขับ ${t.driver}` : null, t.route, t.vehicle, t.note].filter(Boolean).join(' · ')}`;
+function formatThaiDateMock(iso) {
+  const [y, m, d] = String(iso).split('-').map(Number);
+  return `${d} ${['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'][m - 1]} ${y + 543}`;
+}
+
+// DeliveryRequestService#recordTripEvent: the round's history and the job's (DELIVERY_TRIP_CHANGED).
+function mockTripEvent(roundId, kind, text, user) {
+  const round = mockRoundOf(roundId);
+  (round.events ??= []).push({ kind, shipStatus: null, reason: text, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+  pushEvent(findTicketRaw(round.ticketId), user, 'DELIVERY_TRIP_CHANGED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · ${text}`);
+}
+
+// DeliveryTripService#tellTogether: one bell per sales person (owner, requester) for their orders, never the actor.
+function mockTellSales(roundIds, title, detail, user, skipId = null) {
+  const byPerson = new Map();
+  roundIds.forEach((rid) => {
+    const round = mockRoundOf(rid);
+    const ticket = findTicketRaw(round.ticketId);
+    [ticket.createdById, ticket.keyedById, round.requestedById].filter((id) => id != null && id !== user.id && id !== skipId)
+      .forEach((id) => byPerson.set(id, [...new Set([...(byPerson.get(id) ?? []), rid])]));
+  });
+  byPerson.forEach((rids, person) => {
+    const first = mockRoundOf(rids[0]);
+    const ticket = findTicketRaw(first.ticketId);
+    const orders = rids.map((rid) => { const r = mockRoundOf(rid); const t = findTicketRaw(r.ticketId); return `${mockRoundOrderRef(t).displayCode} คำขอส่งของ ครั้งที่ ${r.roundNo} · ${mockRoundBuyerName(r, t)}`; }).join(', ');
+    addNotification(person, ticket.id, ticket.code, 'DELIVERY_TRIP', `${title} · ${orders} · ${detail}`, `/tickets/${ticket.id}?tab=ship`);
+  });
+}
+
+// DeliveryTripService#matchDriver (spec 0023 p14): a full name matches any active person (the one Sales Support person among
+// namesakes); a nickname or first name matches only a Sales Support person, and only when exactly one; else nobody (outsourced).
+function mockMatchDriver(typed) {
+  const norm = (v) => { const x = String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase(); return x.startsWith('คุณ') ? x.slice(3).trim() : x; };
+  const want = norm(typed);
+  if (!want) return null;
+  const active = db.users.filter((u) => u.active);
+  const full = active.filter((u) => [u.name, u.englishName].some((n) => n && norm(n) === want));
+  if (full.length === 1) return full[0];
+  if (full.length > 1) {
+    const support = full.filter((u) => u.canManageAllSalesDocuments);
+    return support.length === 1 ? support[0] : null;
+  }
+  const short = active.filter((u) => u.canManageAllSalesDocuments
+    && [u.nickname, String(u.name ?? '').split(' ')[0], String(u.englishName ?? '').split(' ')[0]].some((n) => n && norm(n) === want));
+  return short.length === 1 ? short[0] : null;
+}
+
+// One notice per action to the trip's driver, naming each stop with its place and contact; its link opens the trips tab where the
+// driver may read it (warehouse /fulfilment, sales /my-orders), else none and the text carries everything. Never the actor.
+function mockDriverLink(driver, tripId) {
+  const page = driver.role === 'warehouse' ? '/fulfilment' : driver.role === 'sales' ? '/my-orders' : null;
+  return page ? `${page}?leg=trips${tripId ? `&trip=${tripId}` : ''}` : null;
+}
+function mockStopPlace(round) {
+  return [round.deliveryAddress ? `ส่งที่ ${String(round.deliveryAddress).split('\n')[0]}` : null,
+    (round.deliveryContacts ?? []).length ? `ติดต่อ ${round.deliveryContacts.map((c) => [c.name, c.phone].filter(Boolean).join(' ')).join(', ')}` : null].filter(Boolean).join(' · ');
+}
+function mockTellDriver(trip, roundIds, user, title = 'มีงานส่งสินค้าให้คุณขับ', detail = null, linkTrip = true, driverName = trip.driver) {
+  const driver = mockMatchDriver(driverName);
+  if (!driver || driver.id === user.id || !roundIds.length) return;
+  const stops = roundIds.map((rid) => {
+    const round = mockRoundOf(rid);
+    const ticket = findTicketRaw(round.ticketId);
+    return [`${mockRoundOrderRef(ticket).displayCode} · ${mockRoundBuyerName(round, ticket)}`, mockStopPlace(round)].filter(Boolean).join(' · ');
+  }).join(' | ');
+  const first = findTicketRaw(mockRoundOf(roundIds[0]).ticketId);
+  addNotification(driver.id, first.id, first.code, 'DELIVERY_TRIP', `${title} · ${stops} · ${detail ?? mockPlanText(trip)}`, mockDriverLink(driver, linkTrip ? trip.id : null));
+}
+
+// DeliveryRequestRepository#settleTrip: an open trip with no planned stop is done when something was delivered on it, cancelled
+// when nothing waits on it, and stays open only while a delayed stop waits for a new trip.
+function mockSettleTrip(trip) {
+  if (trip.status !== 'OPEN' || trip.rows.some((r) => r.state === 'PLANNED')) return;
+  if (trip.rows.some((r) => r.state === 'DELIVERED')) trip.status = 'DONE';
+  else if (!trip.rows.some((r) => r.state === 'DELAYED')) trip.status = 'CANCELLED';
+}
+
+// DeliveryRequestService#stopLeft: a stop left its open trips for a pickup or a cancel; the driver is told and the trip settles.
+function mockStopLeft(round, why, user) {
+  mockTrips.filter((t) => t.status === 'OPEN' && t.rows.some((r) => r.roundId === round.id && r.state === 'PLANNED')).forEach((trip) => {
+    trip.rows.filter((r) => r.roundId === round.id && r.state === 'PLANNED').forEach((r) => { r.state = 'REMOVED'; });
+    mockTripEvent(round.id, 'TRIP_EDITED', `นำออกจากรอบรถ ${mockTripLabel(trip)} · ${why}`, user);
+    mockTellDriver(trip, [round.id], user, 'นำออกจากรอบรถที่คุณขับ', `${why} · ${mockPlanText(trip)}`, false);
+    mockSettleTrip(trip);
+  });
+}
+
+// DeliveryTripRepository#ITEM_COLUMNS can_open: what detail() lets the viewer open (the report's readers and row rule).
+function mockCanOpenRound(round) {
+  const user = requireSession();
+  if (user.role === 'import') return false;
+  if (user.role === 'warehouse' || ['account', 'ceo', 'sales_manager'].includes(user.role) || mockIsIssuer(user) || isMockOversightReader(user)) return true;
+  const ticket = findTicketRaw(round.ticketId);
+  return user.role === 'sales' && [ticket.createdById, ticket.keyedById].includes(user.id);
+}
+
+function mockTripRoundItem(round, state = null, otherDocs = null) {
   const ticket = findTicketRaw(round.ticketId);
   return {
     roundId: round.id, ticketId: round.ticketId, roundNo: round.roundNo, status: round.status, requestedDate: round.requestedDate ?? null, customerPickup: round.customerPickup ?? false,
@@ -4563,13 +4691,14 @@ function mockTripRoundItem(round, state = null) {
     remaining: (round.lines ?? []).reduce((sum, l) => sum + mockRoundLineRemaining(round, l.itemId), 0),
     delayed: state == null && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'DELAYED')), state,
     deliveryAddress: round.deliveryAddress ?? null, deliveryMapUrl: round.deliveryMapUrl ?? null, deliveryContacts: round.deliveryContacts ?? [],
-    invoiceNumber: round.invoice?.number ?? null,
+    invoiceNumber: round.invoice?.number ?? null, shipStatus: round.shipStatus ?? null, shipRemark: round.shipRemark ?? null, otherDocs,
+    canOpen: mockCanOpenRound(round),
   };
 }
 
 function mockTripDto(trip) {
   const { rows, ...rest } = trip;
-  return { ...rest, rounds: rows.filter((r) => r.state !== 'REMOVED').map((r) => mockTripRoundItem(mockRoundOf(r.roundId), r.state)) };
+  return { vehicleType: null, driver: null, ...rest, rounds: rows.filter((r) => r.state !== 'REMOVED').map((r) => mockTripRoundItem(mockRoundOf(r.roundId), r.state, r.otherDocs ?? null)) };
 }
 
 // DeliveryRequestRepository#tripPlan: the PLANNED row, else the latest one.
@@ -4578,11 +4707,11 @@ function mockTripPlan(roundId) {
     .sort((a, b) => Number(b.r.state === 'PLANNED') - Number(a.r.state === 'PLANNED') || b.r.at - a.r.at)[0];
   if (!found) return null;
   const { t, r } = found;
-  return { state: r.state, deliveryDate: t.deliveryDate, route: t.route, timeSlot: t.timeSlot, vehicle: t.vehicle, note: t.note };
+  return { state: r.state, deliveryDate: t.deliveryDate, route: t.route, timeSlot: t.timeSlot, vehicle: t.vehicle, note: t.note, vehicleType: t.vehicleType ?? null, driver: t.driver ?? null };
 }
 
-function mockOpenTrip(id) {
-  mockPlanner();
+function mockOpenTrip(id, who = mockPlanner) {
+  who();
   const trip = mockTrips.find((t) => t.id === Number(id));
   if (!trip) fail('ไม่พบรอบรถนี้', 404);
   if (trip.status !== 'OPEN') fail('รอบรถนี้ปิดแล้ว', 409);
@@ -4599,9 +4728,11 @@ function mockTripSetRow(trip, roundId, state) {
 
 function mockTripFields(body) {
   if (!body.deliveryDate) fail('ระบุวันที่ส่ง');
-  if (!body.route?.trim()) fail('ระบุสายส่ง');
   const clean = (v) => v?.trim() || null;
-  return { deliveryDate: body.deliveryDate, route: body.route.trim(), timeSlot: clean(body.timeSlot), vehicle: clean(body.vehicle), note: clean(body.note) };
+  const vehicleType = clean(body.vehicleType);
+  if (vehicleType && !MOCK_VEHICLE_TYPES.includes(vehicleType)) fail('เลือกประเภทรถจากรายการ');
+  // สายส่ง is optional since spec 0023.
+  return { deliveryDate: body.deliveryDate, route: clean(body.route), timeSlot: clean(body.timeSlot), vehicle: clean(body.vehicle), note: clean(body.note), vehicleType, driver: clean(body.driver) };
 }
 
 // TicketService#becomePrePortal: the flag, the deposit as ONE DEPOSIT receipt of source PRE_PORTAL (nothing when 0), and one
@@ -19175,9 +19306,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // Mirrors DeliveryTripController + DeliveryTripService (deliverytrip/). No bells or email in the mock.
   deliveryTrips: {
     async home() {
-      // Mirrors auth/OutboundReader: the CEO and the sales team (never import) read the outbound leg; every write stays the planner's.
+      // Mirrors auth/OutboundReader: the CEO and the sales team (never import) read the outbound leg, and every warehouse person (spec 0023).
       const reader = requireSession();
-      if (!['ceo', 'sales'].includes(reader.role) && !isMockOversightReader(reader)) mockPlanner();
+      if (!['ceo', 'sales'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
       const today = bangkokTodayIso();
       const planned = new Set(mockTrips.flatMap((t) => t.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId)));
       mockTrips.forEach((t) => t.rows.filter((r) => r.state === 'DELIVERED').forEach((r) => planned.add(r.roundId)));
@@ -19190,33 +19321,218 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         waiting: free.filter((r) => r.status === 'INVOICED' && r.remaining > 0 && !r.customerPickup),
         pickups: free.filter((r) => r.status === 'INVOICED' && r.remaining > 0 && r.customerPickup),
         trips: mockTrips.filter((t) => t.status !== 'CANCELLED').map(mockTripDto),
-        routes: [...new Set(mockTrips.map((t) => t.route).reverse())].slice(0, 6),
+        routes: [...new Set(mockTrips.map((t) => t.route).filter(Boolean).reverse())].slice(0, 6),
       });
     },
-    async create(body) {
+    // DeliveryTripService#list: this week (every open trip and this week's finished ones), next week, or all (newest first); searched, 300 at most.
+    async list(params = {}) {
+      const reader = requireSession();
+      if (!['ceo', 'sales'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
+      const today = bangkokTodayIso();
+      const day = new Date(`${today}T00:00:00Z`);
+      const monday = new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
+      const plus = (iso, n) => new Date(new Date(`${iso}T00:00:00Z`).getTime() + n * 86400000).toISOString().slice(0, 10);
+      const range = params.range || 'THIS_WEEK';
+      if (!['THIS_WEEK', 'NEXT_WEEK', 'ALL'].includes(range)) fail('เลือกช่วงเวลาของรอบการจัดส่ง');
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const hit = (t) => !q || t.rows.some((r) => r.state !== 'REMOVED' && [mockRoundOf(r.roundId).invoice?.number, mockRoundBuyerName(mockRoundOf(r.roundId), findTicketRaw(mockRoundOf(r.roundId).ticketId)),
+        mockRoundOrderRef(findTicketRaw(mockRoundOf(r.roundId).ticketId)).displayCode, r.otherDocs].some((v) => String(v ?? '').toLowerCase().includes(q)))
+        || [t.driver, t.vehicleType, t.route].some((v) => String(v ?? '').toLowerCase().includes(q));
+      const inRange = (t) => (range === 'ALL' ? true : range === 'THIS_WEEK' ? t.status === 'OPEN' || (t.deliveryDate >= monday && t.deliveryDate <= plus(monday, 6))
+        : t.deliveryDate >= plus(monday, 7) && t.deliveryDate <= plus(monday, 13));
+      const found = mockTrips.filter((t) => t.status !== 'CANCELLED' && inRange(t) && hit(t))
+        .sort((a, b) => (range === 'ALL' ? -1 : 1) * (a.deliveryDate.localeCompare(b.deliveryDate) || (a.timeSlot ?? '').localeCompare(b.timeSlot ?? '') || a.id - b.id));
+      return delay({ today, trips: found.slice(0, 300).map(mockTripDto), truncated: found.length > 300 });
+    },
+    // DeliveryTripService#driverMatch: the manager's form shows whom a typed driver will notify.
+    async driverMatch(name) {
       mockPlanner();
+      const hit = mockMatchDriver(name);
+      return delay({ name: hit ? (hit.nickname ? `${hit.name} (${hit.nickname})` : hit.name) : null });
+    },
+    async create(body) {
+      const user = mockPlanner();
       if (!body.roundIds?.length) fail('เลือกออเดอร์อย่างน้อย 1 รายการ');
       const trip = { id: mockTrips.length + 1, ...mockTripFields(body), status: 'OPEN', rows: [] };
       body.roundIds.forEach((rid) => mockTripSetRow(trip, rid, 'PLANNED'));
       mockTrips.push(trip);
+      body.roundIds.forEach((rid) => mockTripEvent(rid, 'TRIP_PLANNED', `จัดเข้ารอบรถ ${mockTripLabel(trip)}`, user));
+      mockTellSales(body.roundIds, 'กำหนดวันส่งสินค้าแล้ว', mockPlanText(trip), user);
+      mockTellDriver(trip, body.roundIds, user);
       return delay(mockTripDto(trip));
     },
+    // DeliveryTripService#update: any field change tells sales of every order still on the trip and goes into both histories.
     async update(id, body) {
       const trip = mockOpenTrip(id);
+      const user = requireSession();
+      const before = { ...trip };
+      const planned = trip.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId);
+      const ids = body.roundIds ?? planned;
+      if (!ids.length && !trip.rows.some((r) => r.state === 'DELIVERED')) fail('รอบรถต้องมีออเดอร์อย่างน้อย 1 รายการ ถ้าไม่ส่งรอบนี้แล้วให้กด ยกเลิกรอบรถนี้');
       Object.assign(trip, mockTripFields(body));
-      trip.rows.filter((r) => r.state === 'PLANNED' && !body.roundIds.includes(r.roundId)).forEach((r) => mockTripSetRow(trip, r.roundId, 'REMOVED'));
-      body.roundIds.forEach((rid) => mockTripSetRow(trip, rid, 'PLANNED'));
+      const removed = planned.filter((rid) => !ids.includes(rid));
+      const added = ids.filter((rid) => !planned.includes(rid));
+      const kept = ids.filter((rid) => planned.includes(rid));
+      removed.forEach((rid) => mockTripSetRow(trip, rid, 'REMOVED'));
+      added.forEach((rid) => mockTripSetRow(trip, rid, 'PLANNED'));
+      mockSettleTrip(trip);
+      const keys = [['deliveryDate', 'วันที่'], ['timeSlot', 'ช่วงเวลา'], ['vehicleType', 'ประเภทรถ'], ['driver', 'คนขับ'], ['route', 'สายส่ง'], ['vehicle', 'รถและคนขับ'], ['note', 'หมายเหตุ']];
+      const changed = keys.filter(([k]) => (before[k] ?? null) !== (trip[k] ?? null))
+        .map(([k, label]) => `${label} ${before[k] ?? 'ไม่ระบุ'} → ${trip[k] ?? 'ไม่ระบุ'}`).join(' · ') || null;
+      added.forEach((rid) => mockTripEvent(rid, 'TRIP_PLANNED', `จัดเข้ารอบรถ ${mockTripLabel(trip)}`, user));
+      removed.forEach((rid) => mockTripEvent(rid, 'TRIP_EDITED', `นำออกจากรอบรถ ${mockTripLabel(before)}`, user));
+      if (changed) kept.forEach((rid) => mockTripEvent(rid, 'TRIP_EDITED', `แก้ไขรอบรถ ${mockTripLabel(before)} · ${changed}`, user));
+      const driverUser = mockMatchDriver(trip.driver);
+      const wasUser = mockMatchDriver(before.driver);
+      const skip = (rids, title, detail) => mockTellSales(rids, title, detail, user, driverUser?.id);
+      if (added.length) skip(added, 'กำหนดวันส่งสินค้าแล้ว', mockPlanText(trip));
+      if (removed.length) skip(removed, 'รอจัดรอบรถใหม่', `นำออกจากรอบรถ ${mockTripLabel(before)}`);
+      if (changed) skip(kept, 'แก้ไขรอบรถ', `${changed} · ${mockPlanText(trip)}`);
+      // The driver hears once about the whole action; a replaced driver hears that the trip is no longer theirs.
+      if (wasUser && wasUser.id !== driverUser?.id) mockTellDriver(before, planned, user, 'เปลี่ยนคนขับ รอบรถนี้ไม่ใช่งานของคุณแล้ว', `คนขับเปลี่ยนเป็น ${trip.driver ?? 'ไม่ระบุ'} · ${mockPlanText(before)}`);
+      if (driverUser && driverUser.id !== wasUser?.id) mockTellDriver(trip, trip.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId), user);
+      else if (driverUser && (changed || added.length || removed.length)) {
+        mockTellDriver(trip, trip.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId), user, 'รอบรถที่คุณขับมีการแก้ไข',
+          [changed, added.length ? `เพิ่ม ${added.length} ออเดอร์` : null, removed.length ? `นำออก ${removed.length} ออเดอร์` : null].filter(Boolean).join(' · ') + ` · ${mockPlanText(trip)}`);
+      }
       return delay(mockTripDto(trip));
     },
+    // Any warehouse person (spec 0023 p8).
     async delay(id, rid, delayed) {
-      const trip = mockOpenTrip(id);
-      mockTripSetRow(trip, Number(rid), delayed ? 'DELAYED' : 'PLANNED');
+      const trip = mockOpenTrip(id, mockWarehouse);
+      const user = requireSession();
+      const row = trip.rows.find((r) => r.roundId === Number(rid));
+      if (!row) fail('ไม่พบออเดอร์นี้ในรอบรถ', 404);
+      if (delayed && row.state === 'PLANNED') {
+        mockTripSetRow(trip, Number(rid), 'DELAYED');
+        mockTripEvent(Number(rid), 'TRIP_DELAYED', `เลื่อนส่งจากรอบรถ ${mockTripLabel(trip)} รอจัดรอบรถใหม่`, user);
+        mockTellSales([Number(rid)], 'เลื่อนส่งสินค้า', `เลื่อนจากรอบรถ ${mockTripLabel(trip)} รอจัดรอบรถใหม่`, user, mockMatchDriver(trip.driver)?.id);
+        mockTellDriver(trip, [Number(rid)], user, 'เลื่อนส่งสินค้าในรอบรถที่คุณขับ', `เลื่อนส่ง รอจัดรอบรถใหม่ · ${mockPlanText(trip)}`);
+      } else if (!delayed && row.state === 'DELAYED') {
+        mockTripSetRow(trip, Number(rid), 'PLANNED');
+        mockTripEvent(Number(rid), 'TRIP_PLANNED', `กลับเข้ารอบรถ ${mockTripLabel(trip)}`, user);
+        mockTellSales([Number(rid)], 'กำหนดวันส่งสินค้าแล้ว', mockPlanText(trip), user, mockMatchDriver(trip.driver)?.id);
+        mockTellDriver(trip, [Number(rid)], user, 'มีงานส่งสินค้าให้คุณขับ', `กลับเข้ารอบรถ · ${mockPlanText(trip)}`);
+      }
       return delay(mockTripDto(trip));
     },
     async cancel(id) {
       const trip = mockOpenTrip(id);
-      trip.rows.filter((r) => r.state === 'PLANNED').forEach((r) => mockTripSetRow(trip, r.roundId, 'REMOVED'));
+      const user = requireSession();
+      if (trip.rows.some((r) => r.state === 'DELIVERED')) fail('รอบรถนี้มีออเดอร์ที่ส่งแล้ว จึงยกเลิกไม่ได้', 409);
+      const planned = trip.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId);
+      planned.forEach((rid) => mockTripSetRow(trip, rid, 'REMOVED'));
       trip.status = 'CANCELLED';
+      planned.forEach((rid) => mockTripEvent(rid, 'TRIP_CANCELLED', `ยกเลิกรอบรถ ${mockTripLabel(trip)} รอจัดรอบรถใหม่`, user));
+      mockTellSales(planned, 'ยกเลิกรอบรถ', `ยกเลิกรอบรถ ${mockTripLabel(trip)} รอจัดรอบรถใหม่`, user, mockMatchDriver(trip.driver)?.id);
+      mockTellDriver(trip, planned, user, 'ยกเลิกรอบรถที่คุณขับ', `ยกเลิกรอบรถ ${mockTripLabel(trip)} · ${mockPlanText(trip)}`, false);
+      return delay(mockTripDto(trip));
+    },
+    // DeliveryTripService#schedule (spec 0023): the manager's delivery form for one INVOICED round.
+    async schedule(body = {}) {
+      const user = mockPlanner();
+      const round = mockRoundOf(body.roundId);
+      if (!body.deliveryDate) fail('ระบุวันที่จัดส่ง');
+      if (body.deliveryDate < bangkokTodayIso()) fail('วันที่ส่งต้องไม่เป็นวันในอดีต');
+      if (!MOCK_TRIP_SLOTS.includes(body.timeSlot)) fail('เลือกช่วงเวลา เช้า หรือ บ่าย');
+      if (!MOCK_VEHICLE_TYPES.includes(body.vehicleType)) fail('เลือกประเภทรถ');
+      const driver = String(body.driver ?? '').trim() || null;
+      if (round.status !== 'INVOICED') fail('จัดรอบรถได้เฉพาะคำขอที่ออกใบกำกับแล้ว', 409);
+      if (round.shipStatus === 'CANCELLED') fail('คำขอนี้ยกเลิกแล้ว จัดรอบรถไม่ได้', 409);
+      const ticket = findTicketRaw(round.ticketId);
+      // DeliveryRequestService#markByRound: the remark of a damage or "other" status is not a driver note and goes.
+      if (['DAMAGED', 'OTHER'].includes(round.shipStatus)) round.shipRemark = null;
+      round.customerPickup = false;
+      if (round.shipStatus !== 'BY_ROUND') {
+        round.shipStatus = 'BY_ROUND';
+        (round.events ??= []).push({ kind: 'STATUS_SET', shipStatus: 'BY_ROUND', reason: null, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+        pushEvent(ticket, user, 'DELIVERY_STATUS_CHANGED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · สถานะการส่งของ: ตามรอบรถ`);
+      }
+      // DeliveryRequestService#correctDelivery (p5): null keeps, blank clears; written to the request with a history line.
+      const fixes = [];
+      const contacts = (round.deliveryContacts ?? []).map((c) => ({ ...c }));
+      const cleanField = (v) => (v == null ? undefined : String(v).trim() || null);
+      const cName = cleanField(body.contactName);
+      const cPhone = cleanField(body.contactPhone);
+      if (cName !== undefined || cPhone !== undefined) {
+        const first = contacts[0] ?? { name: null, phone: null, role: null };
+        const next = { ...first, ...(cName !== undefined ? { name: cName } : {}), ...(cPhone !== undefined ? { phone: cPhone } : {}) };
+        if ((first.name ?? null) !== (next.name ?? null) || (first.phone ?? null) !== (next.phone ?? null)) {
+          if (cName !== undefined && cName !== (first.name ?? null)) delete next.contactId;
+          contacts[0] = next;
+          round.deliveryContacts = contacts.filter((c) => c.name || c.phone);
+          fixes.push(`ผู้ติดต่อ ${[next.name, next.phone].filter(Boolean).join(' ') || 'ไม่ระบุ'}`);
+        }
+      }
+      const cAddr = cleanField(body.deliveryAddress);
+      if (cAddr !== undefined && cAddr !== (round.deliveryAddress ?? null)) { round.deliveryAddress = cAddr; round.deliveryAddressSource = 'TYPED'; fixes.push('สถานที่ส่ง'); }
+      const cMap = cleanField(body.deliveryMapUrl);
+      if (cMap) {
+        let ok = false;
+        try { ok = /^https?:$/.test(new URL(cMap).protocol); } catch { ok = false; }
+        if (!ok) fail('ลิงก์แผนที่ต้องขึ้นต้นด้วย http:// หรือ https://');
+      }
+      if (cMap !== undefined && cMap !== (round.deliveryMapUrl ?? null)) { round.deliveryMapUrl = cMap; fixes.push('ลิงก์แผนที่'); }
+      if (fixes.length) mockTripEvent(round.id, 'TRIP_EDITED', `คลังแก้ข้อมูลการจัดส่ง · ${fixes.join(' · ')}`, user);
+
+      const current = mockTrips.find((t) => t.status === 'OPEN' && t.rows.some((r) => r.roundId === round.id && r.state === 'PLANNED'));
+      // A trip with the same driver is preferred over one with none (DeliveryTripRepository#matchingOpenTrip).
+      const matches = mockTrips.filter((t) => t.status === 'OPEN' && t.deliveryDate === body.deliveryDate && t.timeSlot === body.timeSlot
+        && t.vehicleType === body.vehicleType && (!t.driver || !driver || t.driver.toLowerCase() === driver.toLowerCase()));
+      const target = (driver && matches.find((t) => t.driver && t.driver.toLowerCase() === driver.toLowerCase())) || matches.find((t) => !t.driver) || matches[0];
+      const already = Boolean(current) && current === target;
+      let docs = null;
+      let left = null;
+      if (current && !already) {
+        left = { ...current };
+        docs = current.rows.find((r) => r.roundId === round.id && r.state === 'PLANNED')?.otherDocs ?? null;
+        mockTripSetRow(current, round.id, 'REMOVED');
+        mockTripEvent(round.id, 'TRIP_EDITED', `ย้ายออกจากรอบรถ ${mockTripLabel(current)}`, user);
+        mockSettleTrip(current);
+      }
+      // A delayed row of this request on an older trip is retired and its เอกสารอื่น ๆ carried over.
+      mockTrips.filter((t) => t.status === 'OPEN' && t !== target).forEach((t) => t.rows.filter((r) => r.roundId === round.id && r.state === 'DELAYED').forEach((r) => {
+        docs = docs ?? r.otherDocs ?? null;
+        r.state = 'REMOVED';
+        mockSettleTrip(t);
+      }));
+      const trip = target ?? { id: mockTrips.length + 1, deliveryDate: body.deliveryDate, route: null, timeSlot: body.timeSlot, vehicle: null, note: null, vehicleType: body.vehicleType, driver, status: 'OPEN', rows: [] };
+      if (!target) mockTrips.push(trip);
+      const before = { ...trip };
+      const filled = Boolean(target) && Boolean(driver) && !trip.driver;
+      if (filled) trip.driver = driver;
+      if (!already) {
+        mockTripSetRow(trip, round.id, 'PLANNED');
+        if (docs) trip.rows.find((r) => r.roundId === round.id && r.state === 'PLANNED').otherDocs = docs;
+        mockTripEvent(round.id, 'TRIP_PLANNED', `จัดเข้ารอบรถ ${mockTripLabel(trip)}`, user);
+        const place = mockStopPlace(round);
+        mockTellSales([round.id], 'กำหนดวันส่งสินค้าแล้ว', [mockPlanText(trip), place].filter(Boolean).join(' · '), user, mockMatchDriver(trip.driver)?.id);
+      }
+      const driverUser = mockMatchDriver(trip.driver);
+      if (filled) {
+        const others = trip.rows.filter((r) => r.state === 'PLANNED' && r.roundId !== round.id).map((r) => r.roundId);
+        const changed = `คนขับ ${before.driver ?? 'ไม่ระบุ'} → ${trip.driver}`;
+        others.forEach((rid) => mockTripEvent(rid, 'TRIP_EDITED', `แก้ไขรอบรถ ${mockTripLabel(before)} · ${changed}`, user));
+        mockTellSales(others, 'แก้ไขรอบรถ', `${changed} · ${mockPlanText(trip)}`, user, driverUser?.id);
+      }
+      if (left) {
+        const leftUser = mockMatchDriver(left.driver);
+        if (leftUser && leftUser.id !== driverUser?.id) mockTellDriver(left, [round.id], user, 'นำออกจากรอบรถที่คุณขับ', `ย้ายไปรอบรถอื่น · ${mockPlanText(left)}`, false);
+      }
+      if (driverUser && (filled || !already)) mockTellDriver(trip, filled ? trip.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId) : [round.id], user);
+      return delay(mockTripDto(trip));
+    },
+    // DeliveryTripService#setOtherDocs: any warehouse person; one job's rows on one trip.
+    async setOtherDocs(id, ticketId, otherDocs) {
+      mockWarehouse();
+      const trip = mockTrips.find((t) => t.id === Number(id));
+      if (!trip) fail('ไม่พบรอบรถนี้', 404);
+      if (trip.status === 'CANCELLED') fail('รอบรถนี้ยกเลิกแล้ว', 409);
+      const text = String(otherDocs ?? '').trim() || null;
+      if (text && text.length > 500) fail('เอกสารอื่น ๆยาวเกิน 500 ตัวอักษร');
+      const rows = trip.rows.filter((r) => r.state !== 'REMOVED' && mockRoundOf(r.roundId).ticketId === Number(ticketId));
+      if (!rows.length) fail('ไม่พบงานนี้ในรอบรถ', 404);
+      rows.forEach((r) => { r.otherDocs = text; });
       return delay(mockTripDto(trip));
     },
     // Marks the rows only: the real record-delivery rules live in TicketService.
@@ -19224,7 +19540,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const trip = mockOpenTrip(id);
       const results = trip.rows.filter((r) => r.state === 'PLANNED').map((r) => ({ roundId: r.roundId, delivered: true, reason: null }));
       results.forEach((r) => mockTripSetRow(trip, r.roundId, 'DELIVERED'));
-      trip.status = 'DONE';
+      mockSettleTrip(trip);
       return delay({ trip: mockTripDto(trip), results });
     },
   },
@@ -19261,7 +19577,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const rows = mockDeliveryRequests.filter((r) => r.status !== 'DRAFT').map((round) => {
         const ticket = findTicketRaw(round.ticketId);
         const plan = mockTripPlan(round.id);
-        const tripDate = plan?.state === 'PLANNED' ? plan.deliveryDate : null;
+        const tripDate = plan && ['PLANNED', 'DELIVERED'].includes(plan.state) ? plan.deliveryDate : null;
         return {
           deliveryRequestId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
           invoiceNumber: round.invoice?.number ?? null, customerName: round.invoice?.customerName ?? ticket.customerName ?? null,
@@ -19278,7 +19594,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         .filter((r) => !params.to || (r.sentOn && r.sentOn <= params.to))
         .filter((r) => !params.status || (r.shipStatus ?? 'UNSET') === params.status)
         .filter((r) => !q || [r.invoiceNumber, r.customerName, r.projectName].some((v) => String(v ?? '').toLowerCase().includes(q)))
-        .sort((a, b) => (a.shipDate ?? '9999').localeCompare(b.shipDate ?? '9999') || a.deliveryRequestId - b.deliveryRequestId);
+        // DeliveryRequestRepository#REPORT_ORDER (spec 0023): document number ascending, none last by the job's code.
+        .sort((a, b) => (a.invoiceNumber == null) - (b.invoiceNumber == null) || String(a.invoiceNumber ?? '').localeCompare(String(b.invoiceNumber ?? ''))
+          || a.displayCode.localeCompare(b.displayCode) || a.roundNo - b.roundNo || a.deliveryRequestId - b.deliveryRequestId);
       const size = Math.min(Number(params.size) || 50, 500);
       const page = Number(params.page) || 0;
       return delay({ items: rows.slice(page * size, page * size + size).map(({ _ticket, ...row }) => row), page, size, total: rows.length });
@@ -19296,10 +19614,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const canWrite = user.role !== 'warehouse' && mockRoundsCanWrite(ticket, user);
       const dto = { ...mockRoundDto(round, ticket, user), canSetShipStatus: canWrite || (user.role === 'warehouse' && mockIsTripPlanner(user)) };
       const events = (round.events ?? []).map((e) => ({ kind: e.kind, shipStatus: e.shipStatus ?? null, reason: e.reason ?? null, actorName: e.actorName, at: e.createdAt }));
-      const proofRoom = mockAttachments.filter((a) => a.deliveryRequestId === round.id && a.attachType !== 'SYSTEM_DOC').length < 10;
+      const proofRoom = mockAttachments.filter((a) => a.deliveryRequestId === round.id && !['SYSTEM_DOC', 'DELIVERY_PROOF_REMOVED'].includes(a.attachType)).length < 10;
+      const canChangeProof = round.status === 'INVOICED' && (user.role === 'warehouse' || canWrite);
       return delay({
         round: dto, order: mockRoundOrderRef(ticket), events, paymentState: round.invoice?.paymentState ?? null,
-        canAttachProof: round.status === 'INVOICED' && (user.role === 'warehouse' || canWrite) && proofRoom,
+        canAttachProof: canChangeProof && proofRoom, canChangeProof,
       });
     },
     // DeliveryRequestService#issuedInvoices: issuer-grant holders only; the newest 100 INVOICED rounds, canVoid by the void rule.
@@ -19428,7 +19747,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!proof && !(warehouse ? ['SENT', 'FORWARDED'] : MOCK_ROUND_OPEN).includes(round.status)) fail('คำขอนี้ปิดแล้ว แนบไฟล์เพิ่มไม่ได้', 409);
       const name = file?.name ?? 'file.pdf';
       const mimeType = mockRoundAllowedMime(file);
-      if (mockAttachments.filter((a) => a.deliveryRequestId === round.id && a.attachType !== 'SYSTEM_DOC').length >= MOCK_ROUND_MAX_FILES) {
+      if (mockAttachments.filter((a) => a.deliveryRequestId === round.id && !['SYSTEM_DOC', 'DELIVERY_PROOF_REMOVED'].includes(a.attachType)).length >= MOCK_ROUND_MAX_FILES) {
         fail(`แนบไฟล์ได้ไม่เกิน ${MOCK_ROUND_MAX_FILES} ไฟล์ต่อคำขอ`, 400);
       }
       if ((file?.size ?? 0) > 10 * 1024 * 1024) fail('ไฟล์มีขนาดใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ 10 MB)', 400);
@@ -19438,6 +19757,44 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         uploadedAt: new Date().toISOString(), deliveryRequestId: round.id, uploaderSide: warehouse ? 'WAREHOUSE' : 'SALES',
       });
       return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#replaceProof / #removeProof (spec 0023): whoever may attach proof, INVOICED only; the old file stays.
+    async replaceProof(rid, attachmentId, file) {
+      const { round, ticket, user, old } = mockProofChange(rid, attachmentId);
+      const mimeType = mockRoundAllowedMime(file);
+      old.attachType = 'DELIVERY_PROOF_REMOVED';
+      mockAttachments.push({
+        id: mockAttachSeq++, ticketId: ticket.id, quotationId: null, fileName: file?.name ?? 'file.pdf', attachType: 'DELIVERY_PROOF',
+        mimeType, fileSize: file?.size ?? 0, uploadedBy: user.id, uploadedAt: new Date().toISOString(), deliveryRequestId: round.id,
+        uploaderSide: user.role === 'warehouse' ? 'WAREHOUSE' : 'SALES',
+      });
+      mockProofEvent(round, ticket, user, 'PROOF_REPLACED', `เปลี่ยนหลักฐานส่งมอบ จาก ${old.fileName} เป็น ${file?.name ?? 'file.pdf'} · ไฟล์เดิมยังเปิดดูได้`);
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    async removeProof(rid, attachmentId) {
+      const { round, ticket, user, old } = mockProofChange(rid, attachmentId);
+      old.attachType = 'DELIVERY_PROOF_REMOVED';
+      mockProofEvent(round, ticket, user, 'PROOF_REMOVED', `นำหลักฐานส่งมอบ ${old.fileName} ออก · ไฟล์เดิมยังเปิดดูได้`);
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#exportReport: the report's readers and filters, every row. The mock returns a tab-separated
+    // text stand-in (downloads as .txt) with the same header row; the real one is an xlsx workbook from ShippingReportExporter.
+    async exportReport(params = {}) {
+      const user = requireSession();
+      const { items } = await api.deliveryRequests.report({ ...params, page: 0, size: 500 });
+      const head = ['วันที่ออกเอกสาร', 'รหัสลูกค้า', 'ชื่อบริษัทฯ', 'เลขที่ผู้เสียภาษี', 'สาขา', 'ใบจอง', 'ผู้ขาย', 'วดป.ส่ง', 'ใบก/ก GL&R', 'หน่วยงาน', 'จำนวนเงินรวม vat', 'สถานที่ส่งและผู้ติดต่อ'];
+      const be = (iso) => (iso ? `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}/${Number(iso.slice(0, 4)) + 543}` : '');
+      const rows = items.map((r) => {
+        const round = mockRoundOf(r.deliveryRequestId);
+        const ticket = findTicketRaw(round.ticketId);
+        const buyer = mockRoundBuyer(round, ticket);
+        return [be(round.invoice?.date), round.customerCode ?? '', r.customerName ?? '', buyer.taxId ?? '', buyer.branch ?? '',
+          ticket.code, ticket.createdByName ?? '', be(r.shipDate), r.invoiceNumber ?? '', r.projectName ?? '',
+          user.role === 'warehouse' || round.invoice?.total == null ? '' : Number(round.invoice.total).toFixed(2),
+          [round.deliveryAddress, ...(round.deliveryContacts ?? []).map((c) => [c.name, c.phone].filter(Boolean).join(' '))].filter(Boolean).join(' / ')];
+      });
+      const cut = rows.slice(0, 5000);
+      return { blob: new Blob([[head, ...cut].map((row) => row.join('\t')).join('\n')], { type: 'text/plain' }), rows: cut.length, truncated: rows.length > 5000 };
     },
     async send(rid, body = {}) {
       const round = mockRoundOf(rid);
@@ -19735,6 +20092,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         });
       }
       round.collected = { on: body?.deliveredOn || bangkokTodayIso(), by: collector };
+      // DeliveryRequestService#recordDelivery (p11): a request fully delivered from the job page is DELIVERED on its open trip, which finishes when nothing is left.
+      if (!mockRoundHasRemaining(round)) {
+        mockTrips.filter((t) => t.status === 'OPEN').forEach((t) => {
+          const row = t.rows.find((r) => r.roundId === round.id && r.state === 'PLANNED');
+          if (row) { row.state = 'DELIVERED'; row.at = Date.now(); mockSettleTrip(t); }
+        });
+      }
       if (round.customerPickup) {
         const message = `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · ลูกค้ามารับของแล้ว โดย ${collector} · บันทึกโดย ${user.name}`;
         new Set([ticket.createdById, ticket.keyedById, round.requestedById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
@@ -19761,7 +20125,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const planner = user.role === 'warehouse' && mockIsTripPlanner(user);
       if (!planner && !mockRoundsCanWrite(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const status = body?.shipStatus;
-      if (!MOCK_SHIP_STATUSES.includes(status)) fail('เลือกสถานะการส่งของ', 400);
+      if (!MOCK_SHIP_STATUSES.includes(status) && status !== 'UNSET') fail('เลือกสถานะการส่งของ', 400);
       if (status === 'CANCELLED' && !planner) fail('เฉพาะผู้จัดรอบรถของคลังที่ยกเลิกคำขอส่งของได้', 403);
       const needsReason = status === 'CANCELLED' || status === 'DOC_CORRECTED';
       const reason = needsReason ? String(body?.reason ?? '').trim() : null;
@@ -19770,11 +20134,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (remark && remark.length > 500) fail('หมายเหตุถึงคนขับต้องไม่เกิน 500 ตัวอักษร', 400);
       if (round.status === 'DRAFT') fail('คำขอนี้ยังไม่ได้ส่งขอออกใบกำกับ', 409);
       if (round.shipStatus === 'CANCELLED' && !planner) fail('คำขอที่ยกเลิกแล้ว เฉพาะผู้จัดรอบรถของคลังที่เปลี่ยนสถานะได้', 403);
-      const offTrip = () => mockTrips.forEach((t) => t.rows.forEach((r) => { if (r.roundId === round.id && r.state === 'PLANNED') r.state = 'REMOVED'; }));
-      Object.assign(round, { shipStatus: status, shipRemark: remark });
-      if (status.startsWith('PICKUP_')) { offTrip(); round.customerPickup = true; } else if (status === 'BY_ROUND') round.customerPickup = false; else if (status === 'CANCELLED') offTrip();
+      Object.assign(round, { shipStatus: status === 'UNSET' ? null : status, shipRemark: remark });
+      if (status.startsWith('PICKUP_')) { mockStopLeft(round, 'ลูกค้ามารับเอง ไม่ต้องส่งแล้ว', user); round.customerPickup = true; } else if (status === 'BY_ROUND') round.customerPickup = false; else if (status === 'CANCELLED') mockStopLeft(round, 'ยกเลิกคำขอส่งของ', user);
       const kind = status === 'CANCELLED' ? 'CANCEL' : status === 'DOC_CORRECTED' ? 'DOC_CORRECTION' : 'STATUS_SET';
-      (round.events ??= []).push({ kind, shipStatus: status, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+      (round.events ??= []).push({ kind, shipStatus: status === 'UNSET' ? null : status, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
       const type = { CANCEL: 'DELIVERY_CANCELLED', DOC_CORRECTION: 'DELIVERY_DOC_CORRECTED', STATUS_SET: 'DELIVERY_STATUS_CHANGED' }[kind];
       const text = `คำขอส่งของ ครั้งที่ ${round.roundNo} · สถานะการส่งของ: ${MOCK_SHIP_LABEL[status]}${reason ? ` · เหตุผล: ${reason}` : ''}${status === 'DAMAGED' && remark ? ` · หมายเหตุ: ${remark}` : ''}`;
       pushEvent(ticket, user, type, null, null, text);

@@ -196,6 +196,10 @@ public final class TicketEventKind {
     public static final String TAX_INVOICE_FILE_REPLACED = "TAX_INVOICE_FILE_REPLACED";
     /** V280: a round's รหัสลูกค้า was picked, changed or cleared (history only, no notice). */
     public static final String DELIVERY_CUSTOMER_CODE_SET = "DELIVERY_CUSTOMER_CODE_SET";
+    /** V282 (spec 0023): a round was put on a รอบรถ, delayed (เลื่อนส่ง), or its รอบรถ was edited or cancelled. */
+    public static final String DELIVERY_TRIP_CHANGED = "DELIVERY_TRIP_CHANGED";
+    /** V282 (spec 0023): a wrong proof of delivery was replaced or removed (the old file is kept). */
+    public static final String DELIVERY_PROOF_CHANGED = "DELIVERY_PROOF_CHANGED";
 
     private TicketEventKind() {}
 }

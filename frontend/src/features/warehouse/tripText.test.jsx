@@ -2,6 +2,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NAME_MODES, RoundText, setNameMode, stopsText, useNameMode, useNameModeOwner } from './tripText.jsx';
+import { scheduleRows } from './TripsSchedule.jsx';
 
 globalThis.React = React;
 
@@ -79,17 +80,18 @@ describe('RoundText (feedback #119)', () => {
 });
 
 describe('stopsText: คัดลอกทุกจุดส่งไปส่ง LINE คนขับ', () => {
-  it('lists every stop as name, address, contact and phone, then the note', () => {
+  it('heads with date, slot, vehicle type and driver, then lists every stop still on the trip (not a delayed one)', () => {
     const trip = {
-      deliveryDate: '2026-12-09', route: 'สายบางนา–สมุทรปราการ', timeSlot: 'รอบเช้า 08:00–12:00',
+      deliveryDate: '2026-12-09', route: null, timeSlot: 'เช้า', vehicleType: 'รถ 6 ล้อ (ธรรมดา)', driver: 'คุณทดลอง', vehicle: null,
       rounds: [
         round({ deliveryAddress: '88 ซ.บางนา–ตราด 25 เขตบางนา', deliveryMapUrl: 'https://maps.app.goo.gl/abc',
           deliveryContacts: [{ name: 'คุณอรุณ ตัวอย่าง', role: null, phone: '089-765-4321', contactId: null }], note: 'เข้าทางลานจอดด้านหลัง' }),
+        round({ roundId: 3, customerName: 'ร้านเลื่อนส่ง ตัวอย่าง', state: 'DELAYED' }),
         round({ roundId: 2, customerName: 'คุณประเสริฐ ตัวอย่าง', deliveryAddress: null, deliveryContacts: [], note: null }),
       ],
     };
     expect(stopsText(trip)).toBe([
-      'รอบรถ 9 ธ.ค. 2569 · สายบางนา–สมุทรปราการ · รอบเช้า 08:00–12:00',
+      'รอบรถ 9 ธ.ค. 2569 · เช้า · รถ 6 ล้อ (ธรรมดา) · คนขับ คุณทดลอง',
       '',
       '1. บริษัท ตัวอย่างค้าปลีก จำกัด',
       'ที่อยู่: 88 ซ.บางนา–ตราด 25 เขตบางนา',
@@ -100,5 +102,16 @@ describe('stopsText: คัดลอกทุกจุดส่งไปส่�
       '2. คุณประเสริฐ ตัวอย่าง',
       'ที่อยู่: ยังไม่ระบุ ดูหมายเหตุ',
     ].join('\n'));
+  });
+});
+
+describe('scheduleRows: one row per job, every address kept', () => {
+  it('lists each distinct address of a job on a trip with its own map link', () => {
+    const r = (roundId, deliveryAddress, deliveryMapUrl) => ({ roundId, ticketId: 9, customerName: 'ลูกค้า', invoiceNumber: `IV-${roundId}`, deliveryAddress, deliveryMapUrl, state: 'PLANNED' });
+    const rows = scheduleRows([{ id: 1, status: 'OPEN', deliveryDate: '2026-12-20', rounds: [r(1, 'ที่อยู่ A', null), r(2, 'ที่อยู่ B', 'https://maps.example/b'), r(3, 'ที่อยู่ A', null)] }]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].places.map((p) => p.address)).toEqual(['ที่อยู่ A', 'ที่อยู่ B']);
+    expect(rows[0].places[1].map).toBe('https://maps.example/b');
+    expect(rows[0].invoices).toEqual(['IV-1', 'IV-2', 'IV-3']);
   });
 });
