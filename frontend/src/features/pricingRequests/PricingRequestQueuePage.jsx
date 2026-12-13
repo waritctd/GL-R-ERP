@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -11,11 +11,13 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { PILL_TONE, PhoneChips, PhonePill } from '../../components/common/phone.jsx';
-import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { isSalesSupport } from '../../app/permissions.js';
+import { holdsAllSalesDocumentsGrant } from '../tickets/dealOwnership.js';
 import { SalesTabs } from '../sales/SalesTabs.jsx';
 import { formatThaiDate, pricingRequestStatusLabel } from '../../utils/format.js';
-import { canPickupPricingRequest, pricingRequestRecipientLabel } from './pricingRequestMeta.js';
+import { PriceJobModal } from './PricingRequestPickers.jsx';
+import { canPickupPricingRequest, pricingRequestCustomerName, pricingRequestRecipientLabel } from './pricingRequestMeta.js';
 
 // Import's stages (รับเรื่อง, เจรจาราคากับโรงงาน, รอ CEO อนุมัติราคา) bracketed by SUBMITTED
 // (not picked up yet) and CANCELLED (dead, but must stay findable). DRAFT is the sales rep's
@@ -110,10 +112,10 @@ function buildColumns(user) {
     {
       key: 'deal',
       header: 'งาน / ลูกค้า',
-      searchAccessor: (row) => `${row.ticketCode ?? ''} ${row.customerName ?? ''} ${row.projectName ?? ''}`,
+      searchAccessor: (row) => `${row.ticketCode ?? ''} ${row.customerName ?? ''} ${row.recipientLabel ?? ''} ${row.projectName ?? ''}`,
       render: (row) => (
         <div className="flex flex-col">
-          <span className="font-bold">{row.customerName ?? '-'}</span>
+          <span className="font-bold">{pricingRequestCustomerName(row) ?? '-'}</span>
           <span className="text-2xs text-text-muted">{row.ticketCode}{row.projectName ? ` · ${row.projectName}` : ''}</span>
         </div>
       ),
@@ -175,7 +177,7 @@ function QueueCard({ row, user, onPickup, canPickup, pickingUp }) {
         <span className="hidden mobile:inline"><PhonePill tone={PILL_TONE[status.tone] ?? 'neutral'}>{status.label}</PhonePill></span>
       </div>
       <strong className="min-w-0 truncate text-md leading-snug font-extrabold text-text">
-        {row.customerName ?? '-'}
+        {pricingRequestCustomerName(row) ?? '-'}
       </strong>
       <span className="min-w-0 truncate text-xs text-text-muted">
         {row.ticketCode}{row.projectName ? ` · ${row.projectName}` : ''}
@@ -399,6 +401,8 @@ export function PricingRequestQueuePage({ user, showToast }) {
     };
   }) ?? [];
 
+  const navigate = useNavigate();
+  const [pickingJob, setPickingJob] = useState(false);
   const pickupMutation = useMutation({
     mutationFn: (id) => api.pricingRequests.pickup(id),
     onSuccess: () => {
@@ -413,6 +417,14 @@ export function PricingRequestQueuePage({ user, showToast }) {
       queryClient.invalidateQueries({ queryKey: ['pricingRequests'] });
     },
   });
+
+  // Mirrors who canCreatePricingRequest lets through on some job: a rep, or Sales Support on any job.
+  const createButton = user.role === 'sales' || holdsAllSalesDocumentsGrant(user) ? (
+    <Button type="button" variant="primary" data-testid="pcr-queue-create" onClick={() => setPickingJob(true)}>
+      <Icon name="plus" size={14} />
+      สร้างคำขอราคา
+    </Button>
+  ) : null;
 
   const columns = [
     ...buildColumns(user),
@@ -515,17 +527,28 @@ export function PricingRequestQueuePage({ user, showToast }) {
         title="คิวขอราคา"
         subtitle="คำขอราคาที่รอฝ่ายนำเข้าดำเนินการ"
         actions={(
-          <Button
-            type="button"
-            variant="icon"
-            onClick={() => queryClient.invalidateQueries({ queryKey: ['pricingRequests', 'queue'] })}
-            title="รีเฟรช"
-            aria-label="รีเฟรช"
-          >
-            <Icon name="refresh" />
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="icon"
+              onClick={() => queryClient.invalidateQueries({ queryKey: ['pricingRequests', 'queue'] })}
+              title="รีเฟรช"
+              aria-label="รีเฟรช"
+            >
+              <Icon name="refresh" />
+            </Button>
+            {isMobile ? null : createButton}
+          </>
         )}
       />
+      {isMobile && createButton ? <PhoneActionBar>{createButton}</PhoneActionBar> : null}
+      {pickingJob ? (
+        <PriceJobModal
+          user={user}
+          onClose={() => setPickingJob(false)}
+          onPick={(job) => navigate(`/tickets/${job.id}?tab=quote&newPriceRequest=1`)}
+        />
+      ) : null}
 
       {taskTabs ? (
         <>

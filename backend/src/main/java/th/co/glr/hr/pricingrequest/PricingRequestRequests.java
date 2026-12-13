@@ -43,7 +43,9 @@ public final class PricingRequestRequests {
         @Size(max = 20) String deptCode,
         @Size(max = 20) String unitCode,
         Boolean omitContactHonorific,
-        @NotEmpty List<@Valid PricingRequestItemRequest> items
+        @NotEmpty List<@Valid PricingRequestItemRequest> items,
+        /** The bidding contractor this request is for (V281); null = the deal's own customer. Fixed at creation. */
+        Long partyId
     ) {
         /** The shape without the header-term fields — kept so every existing construction site
          * (tests, mostly) compiles unchanged. Defaults every header-term field to null. */
@@ -54,7 +56,7 @@ public final class PricingRequestRequests {
                                            List<PricingRequestItemRequest> items) {
             this(recipientType, recipientContactId, recipientLabel, requiredDate,
                 customerTargetPrice, targetCurrency, note, clientRequestId,
-                null, null, null, null, null, null, null, null, items);
+                null, null, null, null, null, null, null, null, items, null);
         }
     }
 

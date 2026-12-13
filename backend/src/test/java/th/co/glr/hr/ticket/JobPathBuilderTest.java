@@ -61,5 +61,9 @@ class JobPathBuilderTest {
         assertThat(at(s, 10).state()).isEqualTo("CURRENT");
         List<Step> lost = JobPathBuilder.build(8, facts("NEGOTIATION", "CLOSED_LOST", "REQUIRED", false, false, T, null, null, null));
         assertThat(lost).noneMatch(x -> "CURRENT".equals(x.state()));
+        // a price request still waiting beside an approved quotation does not hold the job at step 2
+        List<Step> waiting = JobPathBuilder.build(8, facts("QUOTE_OWNER", "ACTIVE", "REQUIRED", true, false, T, null, null, null));
+        assertThat(at(waiting, 2).state()).isEqualTo("SKIPPED");
+        assertThat(at(waiting, 4).state()).isEqualTo("CURRENT");
     }
 }

@@ -113,8 +113,8 @@ describe('sortWorklist — RECORD_DELIVERY rank relative to CONFIRM_ORDER and FO
 });
 
 // A deal whose direct quotation (DEAL_DIRECT) is live is being priced BY HAND. Its CTA follows that
-// quotation (ส่งขออนุมัติ / รออนุมัติ / ยืนยันคำสั่งซื้อ) and must NEVER be "สร้างคำขอราคา": the three
-// buckets sit BEFORE CREATE_PCR. Keyed on `deal.liveDirectQuotation` (TicketSummaryDto: the newest
+// quotation (ส่งขออนุมัติ / รออนุมัติ / ยืนยันคำสั่งซื้อ), never "สร้างคำขอราคา" (that one is in the
+// คำขอราคา card): the three buckets sit BEFORE CREATE_PCR. Keyed on `deal.liveDirectQuotation` (TicketSummaryDto: the newest
 // live DEAL_DIRECT row, or null).
 describe('nextSalesAction — live direct quotation buckets (slice 2, flow A)', () => {
   function liveDirect(docStatus, overrides = {}) {
@@ -128,6 +128,17 @@ describe('nextSalesAction — live direct quotation buckets (slice 2, flow A)', 
       label: 'ยืนยันคำสั่งซื้อ',
       quotationId: 77,
     });
+  });
+
+  // Request #129: a price request may run beside the quotation.
+  it('keeps the main button while a price request waits, and moves to the request once its price is approved', () => {
+    const deal = baseDeal({ liveDirectQuotation: liveDirect('APPROVED', { recipientType: 'BUYER' }) });
+    const pr = (status) => [{ id: 5, ticketId: deal.id, status, recipientType: 'BUYER' }];
+    for (const status of ['DRAFT', 'SUBMITTED', 'CEO_REVIEWING', 'CANCELLED']) {
+      expect(nextSalesAction(deal, pr(status)).key).toBe(SALES_ACTION.CONFIRM_ORDER_DIRECT);
+    }
+    expect(nextSalesAction(deal, pr('APPROVED_FOR_QUOTATION'))).toMatchObject({ key: SALES_ACTION.ISSUE_QUOTATION, pricingRequestId: 5 });
+    expect(nextSalesAction(deal, pr('QUOTATION_ACCEPTED')).key).toBe(SALES_ACTION.CONFIRM_ORDER);
   });
 
   // confirmOrderFromDirectQuotation 409s unless the deal's status is still 'draft'. A legacy deal

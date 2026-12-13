@@ -3755,6 +3755,29 @@ public class TicketRepository {
                 .addValue("currentId", currentPricingRequestId));
     }
 
+    /**
+     * The customer ordered from a price request on a deal that also carried a direct quotation (request #129): the
+     * lines typed on the deal before either, which no price request still standing names, are not part of that order. Closed the way
+     * {@link #closeOutDroppedChainItems} closes a dropped line, and for the same reason. The direct-quotation
+     * confirmation needs no twin: it replaces every line. {@code originalItemIds}: the lines the deal had before this
+     * confirmation wrote its own.
+     */
+    public int closeOutUnorderedPreliminaryItems(long ticketId, java.util.Collection<Long> originalItemIds) {
+        if (originalItemIds.isEmpty()) {
+            return 0;
+        }
+        return jdbc.update("""
+            UPDATE sales.ticket_item ti
+               SET qty = ti.qty_delivered, qty_not_delivered = 0
+             WHERE ti.ticket_id = :ticketId AND ti.item_id IN (:ids)
+               AND ti.qty IS DISTINCT FROM ti.qty_delivered
+               AND EXISTS (SELECT 1 FROM sales.quotation q WHERE q.ticket_id = :ticketId AND q.origin = 'DEAL_DIRECT')
+               AND NOT EXISTS (SELECT 1 FROM sales.pricing_request_item pri
+                                 JOIN sales.pricing_request pr ON pr.pricing_request_id = pri.pricing_request_id
+                                WHERE pri.source_ticket_item_id = ti.item_id AND pr.status <> 'CANCELLED')
+            """, Map.of("ticketId", ticketId, "ids", originalItemIds));
+    }
+
     /** Inserts a brand-new ticket_item row for a pricing_request_item that has NO sourceTicketItemId — a line added
      * entirely within a customer-change revision, with no original ticket_item to reconcile against. */
     public long insertReconciledItem(long ticketId, String brand, String model, String color, String texture,

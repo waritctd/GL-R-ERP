@@ -254,6 +254,17 @@ function routeChoiceAction(ownPrs, quotationOf, offRouteParties) {
   return quoteNextPartyAction(anchor.recipientType, parties, { anchorDeclined: DECLINED_DOC_STATUSES.has(anchorQuotation?.docStatus), skipBuyer });
 }
 
+/** A price request beside a live direct quotation, once it is sales's turn on it again. */
+function pricedRequestAction(deal, pricingRequests, quotationByRequest) {
+  const ownPrs = pricingRequests.filter((pr) => pr.ticketId === deal.id);
+  if (ownPrs.some((pr) => pr.status === 'QUOTATION_ACCEPTED' && !pr.orderConfirmedAt)) {
+    return { key: SALES_ACTION.CONFIRM_ORDER, label: ACTION_LABEL[SALES_ACTION.CONFIRM_ORDER] };
+  }
+  const priced = ownPrs.find((pr) => pr.status === 'APPROVED_FOR_QUOTATION'
+    && quotationByRequest?.get(pr.id)?.docStatus !== 'PENDING_APPROVAL');
+  return priced ? issueQuotationAction(priced, quotationByRequest?.get(priced.id)) : null;
+}
+
 /**
  * The one next action `deal` needs from its owning sales rep right now, or null if nothing in the
  * cascade applies (e.g. the request is with import/CEO and the deal isn't due for a follow-up).
@@ -268,9 +279,11 @@ function routeChoiceAction(ownPrs, quotationOf, offRouteParties) {
 export function nextSalesAction(deal, pricingRequests = [], { reviseTarget = null, offRouteParties = null, quotationByRequest = null, depositNotice = null, remainingInvoice, chain = null, importRequests, items, procurementSource } = {}) {
   if (!deal || deal.lifecycle !== 'ACTIVE') return null;
 
-  // 0. A LIVE direct quotation. Checked BEFORE bucket 1 on purpose: a deal whose price is written
-  //    by hand on a DEAL_DIRECT quotation must never be told "สร้างคำขอราคา", which would open the
-  //    mixed-origin case the server refuses. Keyed only on TicketSummaryDto.liveDirectQuotation (the
+  // 0. A LIVE direct quotation. Checked BEFORE bucket 1 on purpose: it stays usable while a price
+  //    request beside it waits (request #129), so it keeps the main button, and the request is
+  //    started from the คำขอราคา card instead. Once that request has its price (or the customer
+  //    accepted its quotation), the request is the way forward: the quotation made from it
+  //    replaces the direct one. Keyed only on TicketSummaryDto.liveDirectQuotation (the
   //    newest live DEAL_DIRECT row, server-picked), so this stays a list-row-only computation; a
   //    non-live status is ignored.
   const directAction = directQuoteNextPartyAction(deal, offRouteParties) ?? liveDirectQuotationAction(deal.liveDirectQuotation);
@@ -279,7 +292,7 @@ export function nextSalesAction(deal, pricingRequests = [], { reviseTarget = nul
   // carries `status`.
   const confirmRefused = directAction?.key === SALES_ACTION.CONFIRM_ORDER_DIRECT
     && (deal.status ?? 'draft') !== 'draft';
-  if (directAction && !confirmRefused) return directAction;
+  if (directAction && !confirmRefused) return pricedRequestAction(deal, pricingRequests, quotationByRequest) ?? directAction;
   // An APPROVED direct quotation the confirm bucket refuses (deal already past 'draft') is revised
   // rather than left to fall through to CREATE_PCR. A confirmed flow-A deal keeps its direct
   // quotation APPROVED + live, so the deposit notice must outrank this revise.

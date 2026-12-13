@@ -441,6 +441,9 @@ export const CONFIRM_ORDER_FROM_QUOTATION_COPY = Object.freeze({
   },
   // The deal's OTHER open direct quotations (DRAFT / PENDING_APPROVAL), which the confirm cancels (empty when none).
   cancels: (numbers) => (numbers?.length ? `ใบเสนอราคาที่ยังเปิดอยู่ ${numbers.join(', ')} จะถูกยกเลิกอัตโนมัติ` : ''),
+  // The deal's live pricing requests, which confirming from a direct quotation cancels (the server tells import).
+  openRequests: (codes) => `งานนี้มีคำขอราคาที่ยังรออยู่ ${codes.join(', ')}`,
+  cancelsRequests: 'ถ้ายืนยันด้วยใบนี้ ระบบจะยกเลิกคำขอราคาให้ และแจ้งฝ่ายนำเข้า',
 });
 
 // An old-engine quotation that no longer stands (CustomerQuotationRepository#hasLiveQuotation's

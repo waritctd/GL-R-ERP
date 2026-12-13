@@ -57,9 +57,8 @@ class DealQuotationCreateGuardsIntegrationTest extends AbstractDealQuotationSlic
         assertThat(created.docStatus()).isEqualTo(QuotationStatus.DRAFT);
     }
 
-    /** Scope: a revision / reorder of an EXISTING direct quotation is not a new route choice. The two can only
-     * coexist with a live pricing request through legacy data (slice 1 refuses the request while the direct
-     * quotation is live), so the request is inserted behind the lock's back. */
+    /** Scope: a revision / reorder of an EXISTING direct quotation is not a new route choice, so the quotation
+     * stays editable while a pricing request beside it waits (request #129). */
     @Test
     void revisionAndReorderOfAnExistingDirectQuotation_areNotRefusedByALivePricingRequest() {
         long ticket = deal(salesActor);
@@ -72,6 +71,33 @@ class DealQuotationCreateGuardsIntegrationTest extends AbstractDealQuotationSlic
 
         DealQuotationDto reorder = quotationService.createReorder(approved.id(), salesActor);
         assertThat(reorder.docStatus()).isEqualTo(QuotationStatus.DRAFT);
+    }
+
+    /** Request #129: a price may be asked for beside a live direct quotation, and ordering on that quotation first
+     * cancels the request and tells the import person who had picked it up. */
+    @Test
+    void aPricingRequestBesideALiveDirectQuotation_isCancelledAndImportTold_whenTheOrderIsConfirmedFromTheQuotation() {
+        long ticket = deal(salesActor);
+        DealQuotationDto approved = approved(ticket, salesActor, "OWNER");
+        var item = new th.co.glr.hr.pricingrequest.PricingRequestRequests.PricingRequestItemRequest(null, null, null,
+            "SCG", "Slice2 Tile", null, "White", "Matte", "60x60", null, null, null, null, null,
+            th.co.glr.hr.pricingrequest.QuantityType.ESTIMATE, null, null, null,
+            null, new java.math.BigDecimal("10"), new java.math.BigDecimal("0.36"),
+            WastageCalculator.QUANTITY_MODE_PIECES, null, 10, WastageCalculator.WASTAGE_MODE_NONE, null, 1, null,
+            false, "ไทย-สต็อก", 3, 7, null, null, null);
+        long request = pricingRequestService.createDraft(ticket,
+            new th.co.glr.hr.pricingrequest.PricingRequestRequests.CreatePricingRequestRequest("OWNER", null, "เจ้าของ",
+                null, null, "THB", null, java.util.UUID.randomUUID().toString(), List.of(item)), salesActor).summary().id();
+        assertThat(quotationService.get(approved.id(), salesActor).docStatus()).isEqualTo(QuotationStatus.APPROVED);
+        jdbc.update("""
+            UPDATE sales.pricing_request SET status = 'IMPORT_REVIEWING', assigned_import_id = :by WHERE pricing_request_id = :id
+            """, Map.of("by", otherSalesActor.id(), "id", request));
+        employeeMails.clear();
+
+        quotationService.confirmOrderFromDirectQuotation(approved.id(), salesActor);
+
+        assertThat(pricingRequestService.get(request, salesActor).summary().status()).isEqualTo("CANCELLED");
+        assertThat(employeeMails).anyMatch(mail -> mail.startsWith(otherSalesActor.id() + "|"));
     }
 
     // ── N6 ───────────────────────────────────────────────────────────────────────────────────────

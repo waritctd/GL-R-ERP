@@ -4686,6 +4686,18 @@ public class TicketService {
         return requireTicket(ticketId);
     }
 
+    /** The customer ordered from direct quotation {@code quotationNumber}: every price request still open on the deal is
+     * cancelled and import told (request #129). All or nothing: a request left open could later write its own lines into
+     * the confirmed order. No authorization of its own; the one caller is DealQuotationService's order confirmation. */
+    @Transactional
+    public void cancelPricingRequestsForConfirmedOrder(long ticketId, String quotationNumber, UserPrincipal actor) {
+        CancelOpenForTicketResult result = pricingRequests.cancelOpenForTicket(ticketId,
+            "ลูกค้ายืนยันคำสั่งซื้อจากใบเสนอราคา " + quotationNumber + " แล้ว", DeadDealCause.ORDER_CONFIRMED, actor);
+        if (result.hasAbandoned()) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอราคาของงานนี้เพิ่งถูกเปลี่ยนแปลง กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+        }
+    }
+
     @Transactional
     public TicketDto editItems(long ticketId, EditItemsRequest request, UserPrincipal actor) {
         TicketDto ticket = requireTicket(ticketId);

@@ -12,6 +12,8 @@ vi.mock('../../api/index.js', async (importOriginal) => {
   return {
     ...actual,
     api: {
+      catalog: { prices: vi.fn().mockResolvedValue({ items: [] }) },
+      customers: { contacts: vi.fn().mockResolvedValue({ items: [] }) },
       pricingRequests: {
         listForTicket: vi.fn(),
         get: vi.fn(),
@@ -27,6 +29,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       // GLA-125: the header-terms section fetches the same eligible-display-name list the direct-deal quotation
       // editor uses (not under test here).
       dealQuotations: {
+        get: vi.fn(),
         displayNameOptions: vi.fn().mockResolvedValue({ items: [] }),
       },
     },
@@ -128,12 +131,46 @@ describe('PricingRequestPanel', () => {
           <PricingRequestPanel ref={ref} ticketId={701} deal={deal} ticketItems={[]} user={salesOwner} />
         </QueryClientProvider>,
       );
-      await screen.findByText('ยังไม่มีคำขอราคา');
+      await screen.findByText(/ยังไม่มีคำขอราคา/);
 
       act(() => ref.current.openCreate());
 
       expect(await screen.findByRole('dialog')).not.toBeNull();
     });
+  });
+
+  // Request #129: a job with a live quotation may ask for a price; on a bidding job it is asked for one contractor.
+  it('asks which contractor first, then seeds the form from that contractor\'s quotation and sends their party', async () => {
+    api.pricingRequests.listForTicket.mockResolvedValue({ items: [] });
+    api.pricingRequests.create.mockResolvedValue({ pricingRequest: { summary: summary(), items: [], events: [] } });
+    const tile = {
+      id: 5, lineType: 'TILE', catalogPriceId: 31, brand: 'โรงงานตัวอย่าง', model: 'รุ่น A', color: 'ขาว', texture: 'ด้าน', sizeText: '60x60',
+      thicknessMm: 10, sqmPerPiece: 0.36, quantityMode: 'PIECES', piecesInput: 800, wastageMode: 'NONE', wastageValue: 0,
+      piecesPerBox: 4, originCountry: 'อิตาลี',
+    };
+    api.catalog.prices.mockResolvedValue({ items: [{ priceId: 31, factoryName: 'โรงงานตัวอย่าง', currency: 'EUR', priceUnit: 'per_sqm' }] });
+    api.dealQuotations.get.mockResolvedValue({ quotation: { id: 92, number: 'QT-2026-9002-1', items: [tile, { ...tile, id: 6, lineType: 'PLAIN' }] } });
+    const party = (id, number) => ({ id, role: 'BUYER', status: 'QUOTED', customerId: id * 10, customerName: `ผู้รับเหมา ${id}`, latestQuotationId: id + 90, latestQuotationNumber: number });
+    renderPanel({
+      deal: { ...deal, liveDirectQuotation: { id: 92, number: 'QT-2026-9002-1', docStatus: 'APPROVED', recipientType: 'BUYER' } },
+      parties: [party(1, 'QT-2026-9001-1'), party(2, 'QT-2026-9002-1'), { ...party(3, null), status: 'WITHDRAWN' }],
+    });
+
+    expect((await screen.findByText(/ยังใช้ได้ระหว่างรอ/)).textContent).toContain('QT-2026-9002-1');
+    fireEvent.click(screen.getByTestId('pcr-panel-create'));
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('radio', { name: /ผู้รับเหมา 2/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'ถัดไป' }));
+
+    expect((await screen.findByText(/เติมรายการจาก/)).textContent).toContain('QT-2026-9002-1');
+    expect(api.dealQuotations.get).toHaveBeenCalledWith(92);
+    await waitFor(() => expect(screen.getByLabelText(/สกุลเงิน \(ราคาโรงงาน\)/).value).toBe('EUR'));
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึกร่าง' }));
+    await waitFor(() => expect(api.pricingRequests.create).toHaveBeenCalled());
+    const payload = api.pricingRequests.create.mock.calls[0][1];
+    expect(payload).toMatchObject({ partyId: 2, recipientType: 'BUYER', recipientLabel: 'ผู้รับเหมา 2' });
+    expect(payload.items).toHaveLength(1);
+    expect(payload.items[0]).toMatchObject({ productId: 31, model: 'รุ่น A', size: '60x60', piecesInput: 800, requestedCurrency: 'EUR', sourceTicketItemId: null });
   });
 
   it('lets the owner submit an existing DRAFT request to Import', async () => {

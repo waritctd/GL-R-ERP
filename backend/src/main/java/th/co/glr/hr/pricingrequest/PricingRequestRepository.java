@@ -78,13 +78,13 @@ public class PricingRequestRepository {
                  status, requested_by, required_date, customer_target_price, target_currency, note,
                  client_request_id, payment_term_mode, credit_days, validity_days,
                  printed_by_display_id, sales_rep_display_id, dept_code, unit_code,
-                 omit_contact_honorific)
+                 omit_contact_honorific, party_id)
             VALUES
                 (:requestCode, :ticketId, :recipientType, :recipientContactId, :recipientLabel,
                  'DRAFT', :requestedBy, :requiredDate, :customerTargetPrice, :targetCurrency, :note,
                  CAST(:clientRequestId AS uuid), :paymentTermMode, :creditDays, :validityDays,
                  :printedByDisplayId, :salesRepDisplayId, :deptCode, :unitCode,
-                 :omitContactHonorific)
+                 :omitContactHonorific, :partyId)
             ON CONFLICT (requested_by, client_request_id)
             WHERE client_request_id IS NOT NULL
             DO NOTHING
@@ -97,6 +97,7 @@ public class PricingRequestRepository {
                 .addValue("recipientContactId", request.recipientContactId())
                 .addValue("recipientLabel", request.recipientLabel())
                 .addValue("requestedBy", actorId)
+                .addValue("partyId", request.partyId())
                 .addValue("requiredDate", request.requiredDate())
                 .addValue("customerTargetPrice", request.customerTargetPrice())
                 .addValue("targetCurrency", targetCurrency)
@@ -417,13 +418,13 @@ public class PricingRequestRepository {
                  parent_pricing_request_id, root_pricing_request_id, revision_no, revision_reason,
                  client_request_id, payment_term_mode, credit_days, validity_days,
                  printed_by_display_id, sales_rep_display_id, dept_code, unit_code,
-                 omit_contact_honorific)
+                 omit_contact_honorific, party_id)
             VALUES
                 (:requestCode, :ticketId, :recipientType, :recipientContactId, :recipientLabel,
                  'DRAFT', :requestedBy, :requiredDate, :customerTargetPrice, :targetCurrency, :note,
                  :parentId, :rootId, :revisionNo, :revisionReason, CAST(:clientRequestId AS uuid),
                  :paymentTermMode, :creditDays, :validityDays, :printedByDisplayId,
-                 :salesRepDisplayId, :deptCode, :unitCode, :omitContactHonorific)
+                 :salesRepDisplayId, :deptCode, :unitCode, :omitContactHonorific, :partyId)
             ON CONFLICT (requested_by, client_request_id)
             WHERE client_request_id IS NOT NULL
             DO NOTHING
@@ -441,6 +442,7 @@ public class PricingRequestRepository {
                 .addValue("targetCurrency", targetCurrency)
                 .addValue("note", request.note())
                 .addValue("parentId", parent.id())
+                .addValue("partyId", parent.partyId()) // a revision is for the same contractor
                 .addValue("rootId", rootId)
                 .addValue("revisionNo", nextRevision)
                 .addValue("revisionReason", request.revisionReason())
@@ -465,6 +467,19 @@ public class PricingRequestRepository {
         long pricingRequestId = ids.get(0);
         replaceItems(pricingRequestId, request.items());
         return pricingRequestId;
+    }
+
+    /** The contractor a request may name (V281), read here because this package never calls the deal party one. */
+    public record RequestParty(long customerId, String customerName, String role, String status) {}
+
+    public Optional<RequestParty> findParty(long ticketId, long partyId) {
+        return jdbc.query("""
+            SELECT p.customer_id, c.name, p.role, p.status
+              FROM sales.deal_party p JOIN customers.customer c ON c.customer_id = p.customer_id
+             WHERE p.party_id = :partyId AND p.ticket_id = :ticketId
+            """, Map.of("partyId", partyId, "ticketId", ticketId),
+            (rs, rowNum) -> new RequestParty(rs.getLong("customer_id"), rs.getString("name"),
+                rs.getString("role"), rs.getString("status"))).stream().findFirst();
     }
 
     public Optional<Long> findRootPricingRequestId(long pricingRequestId) {
@@ -1038,7 +1053,7 @@ public class PricingRequestRepository {
             UPDATE sales.quotation
                SET doc_status = 'SUPERSEDED'
              WHERE pricing_request_id = :pricingRequestId
-               AND doc_status IN ('DRAFT', 'ISSUED', 'READY_TO_ISSUE', 'SENT', 'REVISION_REQUESTED')
+               AND doc_status IN ('DRAFT', 'PENDING_APPROVAL', 'ISSUED', 'READY_TO_ISSUE', 'SENT', 'REVISION_REQUESTED')
             """, Map.of("pricingRequestId", pricingRequestId));
     }
 
@@ -1355,7 +1370,8 @@ public class PricingRequestRepository {
             nullableLong(rs, "customer_id"),
             rs.getString("ticket_status"),
             rs.getString("ticket_payment_status"),
-            nullableLong(rs, "ticket_keyed_by")
+            nullableLong(rs, "ticket_keyed_by"),
+            nullableLong(rs, "party_id")
         );
     }
 

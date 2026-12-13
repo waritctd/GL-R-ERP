@@ -58,6 +58,7 @@ import {
   itemFactoryName,
   ceoGateBlockerMessage,
   groupFactoryQuotesByFactory,
+  pricingRequestCustomerName,
   pricingRequestRecipientLabel,
   unitBasisLabel,
 } from './pricingRequestMeta.js';
@@ -957,6 +958,15 @@ export function PricingRequestDetailPage({ user, showToast }) {
     queryFn: () => api.pricingRequests.get(pricingRequestId).then((r) => r.pricingRequest),
     enabled: Number.isFinite(pricingRequestId),
   });
+
+  // A request for one contractor: the revision form's contact picker needs THAT contractor's customer.
+  const requestSummary = detailQuery.data?.summary;
+  const partiesQuery = useQuery({
+    queryKey: queryKeys.ticketParties(requestSummary?.ticketId),
+    queryFn: () => api.tickets.parties(requestSummary.ticketId).then((r) => r.parties ?? []),
+    enabled: revisionModalOpen && requestSummary?.partyId != null,
+  });
+  const requestParty = (partiesQuery.data ?? []).find((p) => p.id === requestSummary?.partyId) ?? null;
 
   // send() completes synchronously (DRAFT -> REQUESTED in one call), so there is no in-flight state
   // to poll: the mutation's onSuccess invalidate (see useActionMutation) shows the result.
@@ -3283,7 +3293,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
             ]} />
           </div>
           <DeskHead
-            title={summary.customerName ?? summary.requestCode}
+            title={pricingRequestCustomerName(summary) ?? summary.requestCode}
             sub={<><span className="font-mono text-xs">{summary.requestCode}</span> · {(request.items ?? []).length} รายการ</>}
           />
         </>
@@ -3294,7 +3304,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       ) : (
         <PageHeader
           title={summary.requestCode}
-          subtitle={`${summary.customerName ?? '-'}${summary.projectName ? ` · ${summary.projectName}` : ''}`}
+          subtitle={`${pricingRequestCustomerName(summary) ?? '-'}${summary.projectName ? ` · ${summary.projectName}` : ''}`}
           actions={headerActions}
         />
       )}
@@ -4376,6 +4386,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
         <PricingRequestCreateModal
           mode="revision"
           initialValue={request}
+          party={requestParty}
           showToast={showToast}
           onClose={() => setRevisionModalOpen(false)}
           onCreated={(result) => {

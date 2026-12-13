@@ -1181,6 +1181,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const openDirectRowsOtherThan = (quotationId) => dealQuotationRows.filter(
     (q) => q.origin === 'DEAL_DIRECT' && q.id !== quotationId && (q.docStatus === 'DRAFT' || q.docStatus === 'PENDING_APPROVAL'),
   );
+  const livePricingRequestCodes = pricingRequests
+    .filter((pr) => !DEAD_PRICING_REQUEST_STATUSES.has(pr.status)).map((pr) => pr.requestCode);
   const reviseCandidate = dealQuotationRows
     .filter((q) => canReviseDealQuotation(user, q, orderConfirmationOf(ticket?.events)))
     // The server refuses a revise on a SUPERSEDED/CANCELLED request's quotation (409).
@@ -1277,8 +1279,10 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const bidOutcomeBanner = bidOutcomeAvailable && awaitingBid
     ? `รอผลประมูล · ผู้รับเหมา ${buyerParties(parties).filter(isBiddingParty).length} ราย เสนอราคาแล้ว · กด "บันทึกผลประมูล" เมื่อทราบผล เลือกผู้ชนะได้มากกว่า 1 ราย`
     : null;
-  // Once the goods are delivered the next step is the money: a contractor still waiting moves to ⋯, it does not lead.
-  const bidOutcomeInMenu = bidOutcomeAvailable && ['DELIVERED', 'CLOSED_PAID'].includes(summary.salesStage);
+  // Once a contractor has won, or the goods are delivered, the next step is the money: a contractor still waiting
+  // moves to ⋯, it does not lead.
+  const bidOutcomeInMenu = bidOutcomeAvailable && (parties.some((p) => p.status === 'AWARDED')
+    || ['DELIVERED', 'CLOSED_PAID'].includes(summary.salesStage));
   if (bidOutcomeAvailable && !bidOutcomeInMenu && !can.confirmFinalPayment && !can.confirmClose && !can.verifyClose) {
     stickyPrimaryLabel = 'บันทึกผลประมูล';
     stickyPrimaryAction = (
@@ -2266,7 +2270,14 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             // canViewPricingRequests` — the tab itself is unconditionally visible.
             <div id="pricing-request-panel" tabIndex={-1} className="mobile:scroll-mt-[420px] outline-none">
               {canViewPricingRequests && Boolean(sections.pricingRequest) ? (
-                <PricingRequestPanel ref={pricingRequestPanelRef} ticketId={ticketId} deal={summary} ticketItems={items} user={user} showToast={showToast} />
+                <PricingRequestPanel ref={pricingRequestPanelRef} ticketId={ticketId} deal={summary} ticketItems={items} user={user} showToast={showToast}
+                  parties={canViewDealTracking && partiesQuery.isLoading ? null : parties}
+                  openOnMount={searchParams.get('newPriceRequest') === '1'}
+                  onOpened={() => setSearchParams((prev) => {
+                    const next = new URLSearchParams(prev);
+                    next.delete('newPriceRequest');
+                    return next;
+                  }, { replace: true })} />
               ) : null}
             </div>
           )}
@@ -2624,6 +2635,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           projectName={summary.projectName}
           parties={parties}
           quotations={dealQuotationRows}
+          openRequestCodes={livePricingRequestCodes}
           onClose={() => setBidOutcomeOpen(false)}
           showToast={showToast}
         />
@@ -2635,6 +2647,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         depositPercent={confirmedRow?.depositPercent}
         undoable
         cancelledNumbers={confirm?.kind === 'confirmOrderDirect' ? openDirectRowsOtherThan(confirm.quotationId).map((q) => q.number) : undefined}
+        openRequestCodes={livePricingRequestCodes}
         cancelLabel="ปิด"
         // Until the row is read the deposit wording (it may be 0%) is unknown: no confirm yet.
         busy={confirmOrderDirectMutation.isPending || (confirm?.kind === 'confirmOrderDirect' && !confirmedRow)}

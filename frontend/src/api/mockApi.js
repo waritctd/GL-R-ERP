@@ -1888,6 +1888,7 @@ function buildPricingRequestSummary(pr) {
     itemCount: pr.items.length,
     revisionNo: pr.revisionNo ?? 1,
     parentPricingRequestId: pr.parentPricingRequestId ?? null,
+    partyId: pr.partyId ?? null,
     submittedAt: pr.submittedAt ?? null,
     pickedUpAt: pr.pickedUpAt ?? null,
     cancelledAt: pr.cancelledAt ?? null,
@@ -4284,9 +4285,8 @@ function findTicketRaw(id) {
   return ticket;
 }
 
-// Mirrors th.co.glr.hr.ticket.DirectQuotationLocks: the ONE refusal shared by the two deal writes
-// that must not happen while the deal has a LIVE direct quotation (DEAL_DIRECT in DRAFT /
-// PENDING_APPROVAL / APPROVED) — editing the deal's own lines, and opening a pricing request. Keyed
+// Mirrors th.co.glr.hr.ticket.DirectQuotationLocks: the deal's own lines are not edited while it has a
+// LIVE direct quotation (DEAL_DIRECT in DRAFT / PENDING_APPROVAL / APPROVED). Keyed
 // on the live quotation, not on the quotation_only flag (provenance only; nothing reads it).
 // Callers run their own authz first, so a caller with no access gets the 403, never this 409.
 const DIRECT_QUOTATION_LOCK_REFUSAL =
@@ -8993,6 +8993,20 @@ function applyMockOrderConfirmation(ticket, row, user, fromStatus = ticket.statu
   ticket.orderConfirmedQuotationId = row.id; // mock-internal: which quotation the order was confirmed from
   pushEvent(ticket, user, 'DEAL_PROMOTED_FROM_QUOTATION', fromStatus, 'quotation_issued',
     `ยืนยันคำสั่งซื้อจากใบเสนอราคา ${row.number}`);
+  // TicketService#cancelPricingRequestsForConfirmedOrder: the customer ordered on this quotation, so no price is awaited.
+  const orderedReason = `ลูกค้ายืนยันคำสั่งซื้อจากใบเสนอราคา ${row.number} แล้ว`;
+  for (const pr of mockPricingRequests) {
+    if (!hasLivePricingRequest([pr], ticket.id)) continue;
+    const before = pr.status;
+    pr.status = 'CANCELLED';
+    pr.cancelledAt = now;
+    pr.updatedAt = now;
+    pushPricingRequestEvent(pr, user, 'PRICING_REQUEST_CANCELLED', before, 'CANCELLED', orderedReason);
+    if (pr.assignedImportId != null) {
+      addNotification(pr.assignedImportId, ticket.id, ticket.code, 'PRICING_REQUEST_CANCELLED',
+        `${orderedReason} — คำขอราคา ${pr.requestCode} จึงถูกยกเลิกอัตโนมัติ`);
+    }
+  }
   // DealQuotationService#confirmOrderFromDirectQuotation: "the confirmed quotation's party has won, whichever path
   // confirmed it" (DealQuotationRepository#markPartyAwarded). Without this the mock left the party QUOTED, so the
   // deal page offered บันทึกผลประมูล after a confirm the real service had already awarded (document chain, 2026-11-17).
@@ -21345,10 +21359,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         if (existing.ticketId !== Number(ticketId)) fail('clientRequestId นี้ถูกใช้ไปแล้วกับงานอื่น', 409);
         return delay({ pricingRequest: buildPricingRequestDetail(existing) });
       }
-      // Mirrors PricingRequestService.createDraft's DirectQuotationLocks check -- after the owner
-      // check and the replay short-circuit, before any field validation: a deal priced by hand on a
-      // live direct quotation never also gets a คำขอราคา.
-      requireNoLiveDirectQuotation(ticket);
       if (!PRICING_REQUEST_RECIPIENT_VALUES.includes(payload.recipientType)) {
         fail(`ไม่รองรับประเภทผู้รับ '${payload.recipientType}'`, 400);
       }
@@ -21364,6 +21374,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       if (payload.recipientContactId == null && !payload.recipientLabel?.trim()) {
         fail('ต้องระบุผู้รับคำขอราคา (recipientContactId หรือ recipientLabel)', 400);
+      }
+      // PricingRequestService#validateParty
+      if (payload.partyId != null) {
+        const party = mockDealParties.find((p) => p.id === Number(payload.partyId) && p.ticketId === ticket.id);
+        if (!party) fail('ไม่พบผู้รับเหมารายนี้ในงาน', 400);
+        if (party.role !== payload.recipientType) fail('ผู้รับคำขอราคาไม่ตรงกับรายที่เลือก', 400);
+        if (['NOT_AWARDED', 'WITHDRAWN', 'AWARDED_SPLIT'].includes(party.status)) {
+          fail('ผู้รับเหมารายนี้ไม่ได้อยู่ในการประมูลแล้ว จึงขอราคาให้ไม่ได้', 409);
+        }
       }
       // Header terms.
       requirePricingRequestHeaderTermsValid(payload);
@@ -21463,7 +21482,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         clientRequestId: payload.clientRequestId,
         // DB column is `revision_no INTEGER NOT NULL DEFAULT 1` with `chk_pricing_request_revision CHECK (revision_no
         // >= 1)` (V58) — a mock row starting at 0 would violate that constraint in production.
-        revisionNo: 1, parentPricingRequestId: null,
+        revisionNo: 1, parentPricingRequestId: null, partyId: payload.partyId ?? null,
         submittedAt: null, pickedUpAt: null, cancelledAt: null,
         createdAt: now, updatedAt: now,
         items, events: [],
@@ -23873,7 +23892,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
 
       const now = new Date().toISOString();
-      const contactSnapshot = resolveDealQuotationContact(ticket, { contactId: pr.recipientContactId });
+      const prParty = pr.partyId != null
+        ? mockDealParties.find((p) => p.id === pr.partyId) : mockDefaultQuotationParty(ticket, pr.recipientType, user);
+      const snapTicket = mockQuotationCustomerTicket(ticket, prParty?.id);
+      const contactSnapshot = resolveDealQuotationContact(snapTicket, { contactId: pr.recipientContactId });
       const itemsById = new Map((pr.items ?? []).map((i) => [i.id, i]));
       const items = decision.items.map((di, index) => {
         const pri = itemsById.get(di.pricingRequestItemId) ?? {};
@@ -23908,7 +23930,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       });
       // Continues the DEAL's family, not a fresh base — a request-scoped numbering lookup would be
       // a defect on this path.
-      const prParty = mockDefaultQuotationParty(ticket, pr.recipientType, user);
       const prBaseNumber = mockDealBaseNumberOrMint(ticket.id, prParty?.id ?? null);
       const prRevisionNo = nextMockDealQuotationRevisionNo(ticket.id, prBaseNumber);
       const row = {
@@ -23933,7 +23954,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         approvedById: null, approvedByName: null, approvedAt: null,
         approvalDecidedAt: null, approvalDecidedBy: null, approvalNote: null,
         quotationDate: now.slice(0, 10),
-        ...mockDealQuotationCustomerSnapshot(ticket),
+        ...mockDealQuotationCustomerSnapshot(snapTicket),
         ...contactSnapshot,
         // The recipient contact's name, as create() writes it. Mirrors
         // DealQuotationService#createFromPricingRequest.

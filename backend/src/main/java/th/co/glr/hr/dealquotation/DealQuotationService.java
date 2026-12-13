@@ -477,8 +477,10 @@ public class DealQuotationService {
         }
         BigDecimal subtotal = WastageCalculator.subtotal(items.stream().map(NewItem::lineAmount).toList());
 
-        ContactSnapshot contact = resolveContact(summary.recipientContactId(), null, ticket);
-        CustomerSnapshot customerSnap = customerSnapshot(ticket);
+        // V281: a request made for one bidding contractor is quoted to THAT contractor, in its own number family.
+        DealQuotationRepository.PartyRef party = resolvePartyForCreate(summary.ticketId(), summary.partyId());
+        ContactSnapshot contact = resolveContact(summary.recipientContactId(), null, ticket, partyCustomerId(party));
+        CustomerSnapshot customerSnap = customerSnapshot(ticket, partyCustomerId(party));
         // Header terms carried over from the pricing request; editable afterwards like every other draft header field.
         Integer creditDays = "CREDIT".equals(summary.paymentTermMode()) ? summary.creditDays() : null;
 
@@ -487,7 +489,9 @@ public class DealQuotationService {
         // (.design/quote-stage-gates/VERSIONING.md) and is continued across pricing requests and origins by the same
         // counter #create and #insertCopyOf use. prReadyForReplacementAfterExpiry only decides whether an expired round
         // may be re-created; it does not affect numbering.
-        DealQuotationRepository.QuotationNumber quotationNumber = quotations.nextNumberOnDeal(summary.ticketId());
+        DealQuotationRepository.QuotationNumber quotationNumber = party != null
+            ? quotations.nextNumberOnDealForParty(summary.ticketId(), party.partyId())
+            : quotations.nextNumberOnDeal(summary.ticketId());
         long id = quotations.insertDraft(new InsertDraftParams(
             summary.ticketId(), quotationNumber.number(), actor.id(), ticket.createdById(),
             customerSnap.name(), customerSnap.address(), customerSnap.taxId(), customerSnap.phone(),
@@ -507,8 +511,12 @@ public class DealQuotationService {
             summary.id(), decision.id(),
             // ordered_by_name = the recipient contact's name, as #create writes it (never printed); no phone or email.
             contact.name(), null, null,
-            // V204: a PRICING_REQUEST-origin document belongs to the deal's one party when it has exactly one.
-            quotations.findDefaultPartyId(summary.ticketId(), ticket.customerId(), summary.recipientType()).orElse(null)));
+            // V204: no contractor named on the request: the document belongs to the deal's default party.
+            party != null ? Long.valueOf(party.partyId())
+                : quotations.findDefaultPartyId(summary.ticketId(), ticket.customerId(), summary.recipientType()).orElse(null)));
+        if (party != null) {
+            quotations.markPartyQuoted(party.partyId());
+        }
         // The same creation-time advance #create performs, on the recipient carried over from the source คำขอราคา; this
         // is the call that gets a PCR-route deal to ขั้น 4.
         advanceDealToRecipientStage(summary.ticketId(), summary.recipientType(), actor);
@@ -2117,6 +2125,8 @@ public class DealQuotationService {
                 }
             }
         }
+        // The price requests still open on the deal go with them, with a notice to the import person on each.
+        ticketService.cancelPricingRequestsForConfirmedOrder(ticketId, fresh.number(), actor);
         // The quotation is the agreed order, so it REPLACES whatever preliminary lines the deal carried. Safe: the deal is
         // still pre-order (status draft, so no delivery or stock reservation exists; both key on quotation_issued or
         // later), and the only other reference to a ticket_item, pricing_request_item.source_ticket_item_id, is ON DELETE
@@ -2167,7 +2177,7 @@ public class DealQuotationService {
      *
      * <p><strong>Deliberately not restored</strong>: {@code quotation_only} (provenance only, nothing reads it); the
      * deal's lines from before the confirmation (replaced by the quotation's, by owner ruling); sibling quotations the
-     * confirmation auto-cancelled (they stay cancelled); the notifications the confirmation sent. Afterwards the
+     * confirmation auto-cancelled, and price requests it cancelled (they stay cancelled); the notifications the confirmation sent. Afterwards the
      * quotation can be revised again and the order confirmed again.
      *
      * <p><strong>Stage and its timestamp</strong>: {@code sales_stage} is restored only from an automatic stage move the
