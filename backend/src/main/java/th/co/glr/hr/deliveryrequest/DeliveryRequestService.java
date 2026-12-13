@@ -428,11 +428,10 @@ public class DeliveryRequestService {
     public RoundDto createDraft(long ticketId, Long quotationId, String customerCode, UserPrincipal actor) {
         TicketSummaryDto s = summary(ticketId);
         requireWrite(s, actor);
-        String wantedCode = customerCode == null || customerCode.isBlank() ? null : resolveCustomerCode(customerCode);
         tickets.lockTicketForUpdate(ticketId);
         var existing = rounds.findOpen(ticketId);
         if (existing.isPresent()) {
-            return toDto(existing.get(), s, true, false, false, VoidCtx.NONE);
+            return toDto(existing.get(), s, true, false, false, VoidCtx.NONE, writeMemo(actor));
         }
         String blocked = startBlockedReason(s, true, rounds.approvedQuotations(ticketId));
         if (blocked != null) {
@@ -440,10 +439,12 @@ public class DeliveryRequestService {
         }
         Long chosen = resolveQuotation(ticketId, quotationId);
         long id = rounds.insertDraft(ticketId, rounds.nextRoundNo(ticketId), chosen, actor.id());
+        // Never blocks: an unknown or blank code is ignored (spec 0022).
+        String wantedCode = lenientCustomerCode(customerCode);
         if (wantedCode != null) {
             applyCustomerCode(rounds.findById(id).orElseThrow(), ticketId, wantedCode, actor);
         }
-        return toDto(rounds.findById(id).orElseThrow(), s, true, false, false, VoidCtx.NONE);
+        return toDto(rounds.findById(id).orElseThrow(), s, true, false, false, VoidCtx.NONE, writeMemo(actor));
     }
 
     @Transactional
@@ -477,7 +478,7 @@ public class DeliveryRequestService {
         if (request.customerPickup() != null) {
             rounds.setCustomerPickup(rid, request.customerPickup());
         }
-        return toDto(rounds.findById(rid).orElseThrow(), s, true, false, false, VoidCtx.NONE);
+        return toDto(rounds.findById(rid).orElseThrow(), s, true, false, false, VoidCtx.NONE, writeMemo(actor));
     }
 
     /** A pick that came from the old quotation's own names does not survive a change to another quotation; then whatever
@@ -1448,7 +1449,7 @@ public class DeliveryRequestService {
     }
 
     /** {@code preDeposit}: required (0 or more) only when this send makes the deal pre-portal; see {@link PrePortal}.
-     * {@code customerCode} (spec 0022): optional; null leaves the round's รหัสลูกค้า, blank clears it. Never required. */
+     * {@code customerCode} (spec 0022): optional; null, blank or unknown leaves the round's รหัสลูกค้า as it is. Never required. */
     @Transactional
     public RoundDto send(long rid, List<SystemDocRef> systemDocs, BigDecimal preDeposit, java.time.LocalDate preDepositDate,
                          String customerCode, UserPrincipal actor) {
@@ -1456,8 +1457,6 @@ public class DeliveryRequestService {
         long ticketId = round.ticketId();
         TicketSummaryDto s = summary(ticketId);
         requireWrite(s, actor);
-        // A code that is not in the register is a 400 before anything is rendered or written.
-        String wantedCode = customerCode == null ? null : resolveCustomerCode(customerCode);
         // Before the row lock: the confirm takes the advisory lock, then the row (and so does PrePortal's flag write).
         requireEditable(round);
         // A deal not confirmed in the portal (stage before ORDER_RECEIVED) is an old one: confirm its order from the chosen
@@ -1531,8 +1530,10 @@ public class DeliveryRequestService {
         rounds.replaceLines(rid, lines);
         rounds.setDraftPicks(rid, null);
         storeSystemDocs(ticketId, rid, rendered, actor);
-        if (customerCode != null) {
-            applyCustomerCode(round, ticketId, wantedCode, actor);
+        // Never blocks: an unknown or blank code is ignored and the round keeps what it had (spec 0022).
+        String wantedCode = lenientCustomerCode(customerCode);
+        if (wantedCode != null) {
+            applyCustomerCode(rounds.findById(rid).orElseThrow(), ticketId, wantedCode, actor);
         }
         rounds.markSent(rid, actor.id());
         var sentRow = rounds.findById(rid).orElseThrow();
@@ -1545,7 +1546,7 @@ public class DeliveryRequestService {
         notifications.notifyDocumentCheck(
             WarehouseStaff.managerRecipientIds(employees).stream().filter(id -> id != actor.id()).toList(),
             TicketEventKind.DELIVERY_REQUEST_SENT, message, link);
-        return toDto(rounds.findById(rid).orElseThrow(), s, true, false, false, VoidCtx.NONE);
+        return toDto(rounds.findById(rid).orElseThrow(), s, true, false, false, VoidCtx.NONE, writeMemo(actor));
     }
 
     /** Each requested document must be an issued or approved document of this order, and a deposit notice or remaining
@@ -1846,9 +1847,25 @@ public class DeliveryRequestService {
             .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบรหัสลูกค้า " + raw.trim() + " ในทะเบียน"));
     }
 
+    /** Send and create draft never fail on a code: blank or not in the register gives null (ignored). */
+    private String lenientCustomerCode(String raw) {
+        return raw == null || raw.isBlank() ? null : rounds.registerCode(raw.trim()).map(DeliveryRequestDtos.RegisterCodeDto::code).orElse(null);
+    }
+
+    /** Memo for the sales writer's own responses: carries the Sales Support right to create a code. */
+    private Memo writeMemo(UserPrincipal actor) {
+        Memo memo = new Memo();
+        memo.codeCreator = employees.canManageAllSalesDocuments(actor);
+        return memo;
+    }
+
     /** Stores {@code code} (null clears) and writes one history row, unless nothing changes. */
     private void applyCustomerCode(DeliveryRequestRepository.Row round, long ticketId, String code, UserPrincipal actor) {
         if (java.util.Objects.equals(round.customerCode(), code)) {
+            if (code == null && round.customerCodeSetAt() == null) {
+                // Cleared on purpose while nothing was set: remember it, so the send form does not suggest a code again.
+                rounds.setCustomerCode(round.id(), null, actor.id());
+            }
             return;
         }
         rounds.setCustomerCode(round.id(), code, actor.id());

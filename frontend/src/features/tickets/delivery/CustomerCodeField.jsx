@@ -73,6 +73,7 @@ function CodeChoice({ item, selected, onPick, detail }) {
 
 export function CustomerCodePicker({ round, ticketId, onClose }) {
   const refresh = useRefreshRounds(ticketId);
+  const queryClient = useQueryClient();
   const [q, setQ] = useState('');
   const query = useDeferredValue(q.trim());
   const [picked, setPicked] = useState(round.customerCode ?? null);
@@ -92,7 +93,11 @@ export function CustomerCodePicker({ round, ticketId, onClose }) {
     mutationFn: () => api.deliveryRequests.createCustomerCode(round.id, {
       code: draft.code.trim(), name: draft.name.trim(), taxId: draft.taxId.trim() || null, branch: draft.branch.trim() || null, apply: true,
     }),
-    onSuccess: () => { refresh(); onClose(); },
+    onSuccess: () => {
+      refresh();
+      queryClient.invalidateQueries({ queryKey: queryKeys.accountingCodes() }); // the customer form's code list
+      onClose();
+    },
     onError: (e) => setError(e?.message || 'สร้างรหัสไม่สำเร็จ'),
   });
   const busy = save.isPending || create.isPending;

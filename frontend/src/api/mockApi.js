@@ -4888,9 +4888,21 @@ function mockResolveCustomerCode(raw) {
   return hit.code;
 }
 
+// DeliveryRequestService#lenientCustomerCode: send and create draft never fail on a code; blank or unknown is ignored.
+function mockLenientCustomerCode(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  return mockAccountingCodes.find((c) => c.code === text)?.code
+    ?? mockAccountingCodes.find((c) => c.code.toUpperCase() === text.toUpperCase())?.code ?? null;
+}
+
 // DeliveryRequestService#applyCustomerCode: one DELIVERY_CUSTOMER_CODE_SET history row per change, none when nothing changes.
 function mockApplyCustomerCode(round, ticket, code, user) {
-  if ((round.customerCode ?? null) === code) return;
+  if ((round.customerCode ?? null) === code) {
+    // Cleared on purpose while nothing was set: remember it (no history row), so the send form does not suggest again.
+    if (code === null && !round.customerCodeSetAt) Object.assign(round, { customerCodeSetByName: user.name, customerCodeSetAt: new Date().toISOString() });
+    return;
+  }
   pushEvent(ticket, user, 'DELIVERY_CUSTOMER_CODE_SET', null, null,
     `คำขอส่งของ ครั้งที่ ${round.roundNo} · รหัสลูกค้า ${round.customerCode ?? 'ไม่ระบุ'} → ${code ?? 'ไม่ระบุ'}`);
   Object.assign(round, { customerCode: code, customerCodeSetByName: user.name, customerCodeSetAt: new Date().toISOString() });
@@ -19352,7 +19364,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (existing) return delay({ round: mockRoundDto(existing, ticket, user) });
       const blocked = mockRoundBlockedReason(ticket, user);
       if (blocked) fail(blocked, 409);
-      const wantedCode = mockResolveCustomerCode(payload?.customerCode);
+      const wantedCode = mockLenientCustomerCode(payload?.customerCode);
       const round = {
         id: mockDeliveryRequestSeq++, ticketId: ticket.id,
         roundNo: mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status !== 'DRAFT').length + 1,
@@ -19417,8 +19429,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockRoundOf(rid);
       const ticket = findTicketRaw(round.ticketId);
       const user = mockRoundsWrite(ticket);
-      // รหัสลูกค้า (spec 0022): optional; null keeps, blank clears; a code not in the register is a 400 before anything else.
-      const wantedCode = body?.customerCode == null ? undefined : mockResolveCustomerCode(body.customerCode);
+      // รหัสลูกค้า (spec 0022): optional; null, blank or a code not in the register leaves the round's code as it is.
+      const wantedCode = mockLenientCustomerCode(body?.customerCode);
       if (!MOCK_ROUND_EDITABLE.includes(round.status)) fail('เรื่องนี้ส่งไปแล้ว', 409);
       if (round.invoiceCustomerId == null) fail('เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง', 409);
       // DeliveryRequestService#send: a deal not confirmed in the portal (stage before ORDER_RECEIVED) is an old one: mark it,
@@ -19456,7 +19468,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         mimeType: 'application/pdf', fileSize: 48 * 1024, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
         deliveryRequestId: round.id, uploaderSide: 'SYSTEM',
       }));
-      if (wantedCode !== undefined) mockApplyCustomerCode(round, ticket, wantedCode, user);
+      if (wantedCode) mockApplyCustomerCode(round, ticket, wantedCode, user);
       Object.assign(round, {
         quotationId, status: 'SENT', sentAt: new Date().toISOString(), requestedByName: user.name, requestedById: user.id,
         returnReasonCodes: [], returnReasonText: null,

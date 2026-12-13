@@ -992,6 +992,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             .extracting(DeliveryRequestDtos.RegisterCodeDto::code).containsExactly("T0412", "T0412-3");
         RoundDto sent = rounds.send(picked(nextRid), null, null, null, "T0412-3", salesActor);
         assertThat(sent.customerCode()).isEqualTo("T0412-3");
+
+        // A code that is not in the register never blocks a draft or a send: it is ignored and the round keeps what it had.
+        long third = confirmedDeal();
+        long thirdRid = rounds.createDraft(third, null, "NOPE-9", salesActor).id();
+        assertThat(rounds.list(third, salesActor).rounds().get(0).customerCode()).isNull();
+        assertThat(rounds.send(picked(thirdRid), null, null, null, "NOPE-9", salesActor).customerCode()).isNull();
     }
 
     private void invoice(long rid, String number, String total, UserPrincipal issuer) throws Exception {

@@ -82,11 +82,10 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
   const [preDepositDate, setPreDepositDate] = useState('');
   // null until the rep changes a quantity here, so an untouched list is never sent (the server keeps what it has).
   const [picks, setPicks] = useState(null);
-  // รหัสลูกค้า (spec 0022), optional: null until the rep picks here; shown as the round's code, else the server's suggestion.
-  const [codeEdit, setCodeEdit] = useState(null);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
+    queryClient.invalidateQueries({ queryKey: ['delivery-rounds'] }); // the code suggestion follows the current invoice customer
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) }); // the ไฟล์ tab's count
   };
   const adopt = (res) => {
@@ -138,7 +137,15 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
     queryFn: () => api.deliveryRequests.customerCodeOptions(round.id, ''),
     enabled: Boolean(round?.canEditCustomerCode),
   });
-  const shownCode = codeEdit ?? round?.customerCode ?? codeOptions.data?.suggested ?? '';
+  // รหัสลูกค้า (spec 0022), optional: the round's own code; the server's suggestion only while it was never set or cleared.
+  const neverSet = round?.customerCode == null && round?.customerCodeSetAt == null;
+  const shownCode = round?.customerCode ?? (neverSet ? codeOptions.data?.suggested : null) ?? '';
+  // The choice is saved on the round as it is made, so closing the sheet keeps it and a cleared code stays cleared.
+  const saveCode = useMutation({
+    mutationFn: (code) => api.deliveryRequests.setCustomerCode(round.id, code || null),
+    onSuccess: (res) => { setRound(res.round); refresh(); },
+    onError: (e) => setError(e?.message || 'บันทึกรหัสลูกค้าไม่สำเร็จ'),
+  });
   // Only codes from the register can be picked, so the optional field can never stop the request going out.
   const codeChoices = [...new Map([
     ...(codeOptions.data?.used ?? []), ...(codeOptions.data?.matches ?? []),
@@ -463,7 +470,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
         {round?.canEditCustomerCode ? (
           <label htmlFor="round-customer-code" className="grid gap-1.5">
             <span className={SECTION_LABEL}>รหัสลูกค้า <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
-            <select id="round-customer-code" value={shownCode} onChange={(e) => setCodeEdit(e.target.value)} data-testid="round-customer-code"
+            <select id="round-customer-code" value={shownCode} onChange={(e) => saveCode.mutate(e.target.value)} data-testid="round-customer-code"
               aria-describedby="round-customer-code-hint"
               className="min-h-11 w-full rounded-md border-[1.5px] border-border-input bg-surface px-3 text-base font-normal text-text">
               <option value="">ไม่ระบุ</option>
