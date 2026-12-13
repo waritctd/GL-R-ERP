@@ -92,8 +92,8 @@ export function CustomerChooser({ id, label = 'ค้นหาลูกค้า
           <li key={c.id} className={ITEM}>
             <button type="button" className={OPTION} onClick={() => onPick(c)}>
               <strong className="break-words">{c.name}</strong>
-              {[c.taxId, c.phone, c.address].some(Boolean) ? (
-                <span className="break-words text-2xs text-text-muted">{[c.taxId, c.phone, c.address].filter(Boolean).join(' · ')}</span>
+              {[c.customerCode, c.taxId, c.phone, c.address].some(Boolean) ? (
+                <span className="break-words text-2xs text-text-muted">{[c.customerCode, c.taxId, c.phone, c.address].filter(Boolean).join(' · ')}</span>
               ) : null}
             </button>
           </li>

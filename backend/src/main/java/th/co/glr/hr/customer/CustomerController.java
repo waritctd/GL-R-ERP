@@ -59,6 +59,12 @@ public class CustomerController {
         return Map.of("customers", customerService.search(search, actor));
     }
 
+    // Every accounting customer code, for the รหัสลูกค้า picker. Same gate as search() above.
+    @GetMapping("/codes")
+    Map<String, List<AccountingCodeDto>> accountingCodes(HttpSession session) {
+        return Map.of("codes", customerService.accountingCodes(sessions.requireUser(session)));
+    }
+
     // One transaction: an email (customers store none) becomes a contact of the same name, created with the customer.
     @Transactional
     @PostMapping
@@ -100,6 +106,7 @@ public class CustomerController {
      * already-issued document: {@code sales.quotation} freezes {@code customer_name}/
      * {@code customer_tax_id}/{@code customer_address}/{@code customer_phone} at save time.
      */
+    @Transactional
     @PutMapping("/{customerId}")
     Map<String, CustomerDto> update(@PathVariable long customerId,
                                     @Valid @RequestBody UpdateCustomerRequest req,
@@ -112,6 +119,14 @@ public class CustomerController {
                 req.addressLine(), req.provinceCode(), req.districtCode(), req.subdistrictCode(), req.postalCode())
             : customers.update(customerId, req.name(), req.taxId(), req.address(), req.branch(), req.phone()))
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบลูกค้ารายนี้"));
+        // รหัสลูกค้า follows the same PATCH rule: omitted is left alone, blank clears, anything else must be in the list.
+        if (req.customerCode() != null) {
+            String code = req.customerCode().isBlank() ? null : req.customerCode().trim();
+            if (!customers.setCustomerCode(customerId, code)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบรหัสลูกค้านี้ในรายการ");
+            }
+            updated = customers.findById(customerId).orElse(updated);
+        }
         return Map.of("customer", updated);
     }
 
@@ -233,7 +248,8 @@ public class CustomerController {
         @Size(max = 2) String provinceCode,
         @Size(max = 4) String districtCode,
         @Size(max = 6) String subdistrictCode,
-        @Size(max = 5) String postalCode
+        @Size(max = 5) String postalCode,
+        @Size(max = 20) String customerCode
     ) {}
 
     record CreateContactRequest(

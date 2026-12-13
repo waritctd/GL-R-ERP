@@ -139,6 +139,7 @@ function CustomerSearch({ value, onSelect, onCreateNew, error, errorId }) {
               className="flex min-h-11 cursor-pointer flex-col justify-center border-b border-surface-subtle px-3 py-2 text-sm hover:bg-surface-muted"
             >
               <span className="font-semibold">{option.name}</span>
+              {option.customerCode ? <span className="text-2xs text-text-muted">รหัส {option.customerCode}</span> : null}
               {option.taxId ? <span className="text-2xs text-text-muted">เลขภาษี {option.taxId}</span> : null}
             </div>
           ))}

@@ -75,6 +75,11 @@ public class CustomerService {
         return customers.search(q);
     }
 
+    public List<AccountingCodeDto> accountingCodes(UserPrincipal actor) {
+        requireReadAccess(actor);
+        return customers.accountingCodes();
+    }
+
     public List<ContactDto> listContacts(long customerId, UserPrincipal actor) {
         requireReadAccess(actor);
         return contacts.findByCustomer(customerId);

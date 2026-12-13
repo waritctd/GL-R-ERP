@@ -1,10 +1,11 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api/index.js';
 import { Modal } from '../../components/common/Modal.jsx';
 import { Button } from '../../components/common/Button.jsx';
 import { ThaiAddressFields, emptyThaiAddress, completeThaiAddress } from '../locations/ThaiAddressFields.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
+import { SearchableCombobox } from '../../components/common/SearchableCombobox.jsx';
 import { QUOTATION_FIELD_IDS } from './quotationMeta.js';
 
 const EDIT_FIELDS = ['name', 'taxId', 'phone', 'address'];
@@ -37,6 +38,21 @@ export function CustomerDetailsFields({ customer, onChange, showToast, disabled 
   // in-flight/rolled-back value) — the baseline a field is compared against to tell "still what we seeded" (safe
   // to re-seed) from "the rep typed something else" (leave it alone).
   const lastSeededRef = useRef({ id: customer?.id, ...editsFrom(customer) });
+
+  // รหัสลูกค้า: picked from accounting's list, never typed. Empty until someone picks one.
+  const codesQuery = useQuery({ queryKey: ['customers', 'codes'], queryFn: () => api.customers.codes().then((r) => r.codes ?? []), staleTime: 5 * 60 * 1000 });
+  const codeOptions = (codesQuery.data ?? []).map((c) => ({ code: c.code, nameTh: `${c.code} · ${c.name}` }));
+  async function saveCode(code) {
+    if (!customer?.id || code === (customer.customerCode ?? '')) return;
+    setSavingField('customerCode');
+    try {
+      const res = await api.customers.update(customer.id, { customerCode: code });
+      onChange(res?.customer ?? { ...customer, customerCode: code || null });
+      queryClient.invalidateQueries({ queryKey: ['customers'] });
+    } catch (error) {
+      showToast?.('error', error.message || 'บันทึกรหัสลูกค้าไม่สำเร็จ');
+    } finally { setSavingField(null); }
+  }
 
   async function saveAddress() {
     if (!completeThaiAddress(addressEdit)) return;
@@ -131,6 +147,13 @@ export function CustomerDetailsFields({ customer, onChange, showToast, disabled 
             onBlur={() => saveField('name')}
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
           />
+        </FormField>
+      </div>
+      <div className="col-span-full">
+        <FormField label="รหัสลูกค้า" htmlFor="customer-code" hint="เลือกจากรายการของบัญชี เว้นว่างได้ถ้ายังไม่ทราบ">
+          <SearchableCombobox id="customer-code" label="รหัสลูกค้า" value={customer?.customerCode ?? ''} options={codeOptions}
+            onChange={saveCode} loading={codesQuery.isLoading} disabled={disabled || savingField === 'customerCode'}
+            placeholder="พิมพ์รหัสหรือชื่อเพื่อค้นหา…" />
         </FormField>
       </div>
       <FormField label="เลขที่ผู้เสียภาษี" htmlFor={QUOTATION_FIELD_IDS.customerTaxId}>
