@@ -72,7 +72,6 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
         // The whole 0% walk (0% skips the deposit path automatically).
         assertThat(ticketService.actions(deal, salesActor).availableActions())
             .extracting(TicketResponses.TicketActionDto::action).doesNotContain("ISSUE_DEPOSIT_NOTICE");
-        ticketService.requireImportRequestIssuable(after); // a REQUIRED deal 409s here with no deposit
         // The 0% walk never touches DEPOSIT_RECEIVED: check BEFORE the stage bump below (stage still
         // ORDER_RECEIVED, no events), so these assertions are not vacuous.
         assertThat(summary(deal).salesStage()).isNotEqualTo(DealStage.DEPOSIT_RECEIVED);

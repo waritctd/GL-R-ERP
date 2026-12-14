@@ -17777,11 +17777,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (ticket.legacyStockSource === true && !ticket.procurementDecidedAt && procurementDecisionOpen(ticket)) {
         fail('กด "จัดซื้อสินค้า" เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)', 409);
       }
-      // Payment gate FIRST (same predicate as issue() below), before any prompt-producing check.
-      if (!(['DEPOSIT_NOTICE_ISSUED', 'DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)
-        || (depositBypassesNotice(ticket) && ticket.paymentStatus === 'CUSTOMER_CONFIRMED'))) {
-        fail('ออกใบขอซื้อ (IR) ได้เฉพาะเมื่อรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น', 409);
-      }
       // Supplied per-factory lead times: 400 on a bad value, before anything is written.
       const suppliedLeadTimes = new Map();
       for (const lt of request?.leadTimes ?? []) {
@@ -17945,22 +17940,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       if (row.leadTimeMinDays == null || row.leadTimeMaxDays == null) {
         fail(`กรุณาระบุระยะเวลานำเข้า (วัน) ของโรงงาน ${row.factoryName}`, 409);
-      }
-      // Widened payment gate: the stored per-factory path accepts ANY status at or after
-      // deposit-ready, so a later factory or a revision is not blocked once the customer has paid
-      // further. A deal with no deposit at all is still refused.
-      //
-      // The bypass branch must NOT accept paymentStatus == null: that is MORE PERMISSIVE than the
-      // real gate — TicketService#requireImportRequestIssuable's comment is explicit that "null is
-      // no longer treated as 'deposit bypassed' here — null may only ever advance to
-      // CUSTOMER_CONFIRMED, so a bypass-policy deal must have actually reached CUSTOMER_CONFIRMED
-      // (via confirmCustomer) before an IR can issue." A mock more permissive than production is
-      // the dangerous direction (CLAUDE.md).
-      const depositReadyOrLater = ['DEPOSIT_NOTICE_ISSUED', 'DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)
-        || (depositBypassesNotice(ticket) && ticket.paymentStatus === 'CUSTOMER_CONFIRMED');
-      // Gated on the deposit ALONE (mirrors TicketService#requireImportRequestIssuable).
-      if (!depositReadyOrLater) {
-        fail('ออกใบขอซื้อ (IR) ได้เฉพาะเมื่อรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น', 409);
       }
       const override = request?.docNumber?.trim() || null;
       if (override && mockImportRequests.some((r) => r.docNumber === override)) {

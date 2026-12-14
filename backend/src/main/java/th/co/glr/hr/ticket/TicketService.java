@@ -1426,63 +1426,6 @@ public class TicketService {
     }
 
     /**
-     * The deposit/status readiness gate an import request must clear before it may be issued —
-     * kept in one place (V184) so {@link ImportRequestService
-     * } (the per-factory stored aggregate's {@code issue}) can share EXACTLY this rule rather than
-     * re-deriving it in a sibling package, the same "one predicate, never two copies" discipline this
-     * class already applies elsewhere (e.g. the other action predicates documents it for itself).
-     *
-     * <p>Deliberately does NOT include the {@code fulfillmentStatus == null} check that sits
-     * beside this in {@link #issueImportRequest} — that check means "never restart an in-flight
-     * DEAL-level fulfilment track", which makes sense for the legacy one-shot deal-level IR but not
-     * for a per-factory issue: a deal's second, third, ... factory is issued perfectly legitimately
-     * while {@code fulfillment_status} already reads {@code IR_ISSUED} from the first. Callers that DO
-     * need that narrower rule (this method, the other action predicates) apply it themselves on top.
-     */
-    public void requireImportRequestIssuable(TicketSummaryDto s) {
-        requireImportRequestIssuable(s, false);
-    }
-
-    /**
-     * @param allowAdvancedPayment (REVIEW ROUND 2, S-C) {@code false} keeps the ORIGINAL gate — the
-     *      three states this method has always accepted, unchanged — for the deal's very-first-IR
-     *      semantics: the narrow overload above (once used by the now-closed one-shot
-     *      {@link #issueImportRequest}) stays the first-IR gate, since "the deal's FIRST IR may issue" is a
-     *      narrower question than "may THIS factory's IR issue" once a deal can have several. {@code
-     *      true} — used ONLY by {@link th.co.glr.hr.importrequest.ImportRequestService#issue}, the
-     *      per-factory STORED path — WIDENS {@code depositReady} to any payment status AT OR AFTER
-     *      deposit-ready ({@code AWAITING_FINAL_PAYMENT}, {@code FULLY_PAID} too): a deal's second,
-     *      third, ... factory's first issue, or ANY factory's revision issue, must not be blocked
-     *      just because the customer finished paying the REST of the deal in the meantime — the
-     *      original three-state gate was written back when one deal had at most one IR ever, so
-     *      "payment has since moved past deposit" could only mean the deal's ONE IR was already long
-     *      issued; per-factory, it can just as easily mean a LATER factory has not been touched yet.
-     */
-    public void requireImportRequestIssuable(TicketSummaryDto s, boolean allowAdvancedPayment) {
-        // DEPOSIT_PAID is also acceptable: the customer often pays (and accounting
-        // confirms) before import gets to the IR — requiring DEPOSIT_NOTICE_ISSUED
-        // exactly deadlocked the fulfillment track in that ordering.
-        //
-        // Rule 5 (payment-track state machine): null is no longer treated as "deposit bypassed"
-        // here — null may only ever advance to CUSTOMER_CONFIRMED, so a bypass-policy deal must
-        // have actually reached CUSTOMER_CONFIRMED (via confirmCustomer) before an IR can issue.
-        // This is a deliberate behaviour change; see the branch report.
-        // One deposit predicate: a notice issued, or depositSettled (paid / no-deposit); the paid-further states
-        // (AWAITING_FINAL_PAYMENT, FULLY_PAID) count only with allowAdvancedPayment.
-        boolean paidFurther = PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus())
-            || PaymentTrack.FULLY_PAID.equals(s.paymentStatus());
-        boolean depositReady = PaymentTrack.DEPOSIT_NOTICE_ISSUED.equals(s.paymentStatus())
-            || (depositSettled(s) && (allowAdvancedPayment || !paidFurther));
-        // Gated on the deposit ALONE: the ticket's legacy status is not
-        // required to be quotation_issued — the redesigned pricing chain does not always
-        // advance it, and a deal whose deposit is in hand must be able to import.
-        if (!depositReady) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "ออกใบขอซื้อ (IR) ได้เฉพาะเมื่อรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น");
-        }
-    }
-
-    /**
      * CLOSED: a one-click, deal-level "issue IR" would put a deal at
      * IR_ISSUED with no document and no factory. Every deal raises its import requests per factory
      * ({@link th.co.glr.hr.importrequest.ImportRequestService#createDrafts} then {@code issue}), which

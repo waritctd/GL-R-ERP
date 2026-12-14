@@ -1527,8 +1527,6 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(eventKinds(withDeposit)).contains("DEAL_PROMOTED_FROM_QUOTATION");
         assertThat(one("SELECT sales_stage FROM sales.ticket WHERE ticket_id = :t", withDeposit)).isEqualTo("PROCUREMENT");
         assertThat(one("SELECT deposit_policy FROM sales.ticket WHERE ticket_id = :t", withDeposit)).isEqualTo("NOT_REQUIRED");
-        // The IR gate now passes by the ordinary rule, not by a pre-portal skip.
-        ticketService.requireImportRequestIssuable(new TicketRepository(jdbc).findSummaryById(withDeposit).orElseThrow(), true);
 
         // A deposit above the quotation total is refused at the confirm (account corrects with an ADJUSTMENT).
         long tooMuch = procurementStart(new BigDecimal("99999999"));
@@ -1539,9 +1537,6 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             "ปรับยอด", null, null);
         bean.ensureOrderConfirmed(tooMuch, null, ceo);
         assertThat(eventKinds(tooMuch)).contains("DEAL_PROMOTED_FROM_QUOTATION");
-        long normal = deal(salesActor);
-        refusal(() -> ticketService.requireImportRequestIssuable(new TicketRepository(jdbc).findSummaryById(normal).orElseThrow(), true),
-            HttpStatus.CONFLICT);
     }
 
     private long confirmedDeal() {

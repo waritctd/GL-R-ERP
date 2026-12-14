@@ -26,7 +26,6 @@
 
 import { bangkokTodayIso } from '../../utils/format.js';
 import { DEAD_PRICING_REQUEST_STATUSES, QUOTATION_ROUTE as PARTY_ROUTE } from '../quotations/quotationMeta.js';
-import { depositSettled } from './dealMoneyStatus.js';
 import { nextFulfilmentActionCode } from './importActions.js';
 import { isRemainingInvoiceReady } from './remainingInvoiceReadiness.js';
 
@@ -150,8 +149,6 @@ const BRIDGEABLE_TICKET_STATUSES = new Set(['draft', 'quotation_issued']);
 
 // No deposit notice is made for these (deposit policy).
 const DEPOSIT_NOT_NEEDED = new Set(['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER']);
-
-const PAID_FURTHER = new Set(['AWAITING_FINAL_PAYMENT', 'FULLY_PAID']);
 
 const QUOTED_STATUSES = new Set(['quotation_issued', 'document_issued']);
 
@@ -479,12 +476,10 @@ function depositNoticeAction(deal, depositNotice) {
 
 /** `importRequests` undefined = unknown (still the create label). A DRAFT row -> the issue label. */
 function importRequestAction(deal, importRequests, items, procurementSource) {
-  // Deposit settled (a no-deposit deal stays at CUSTOMER_CONFIRMED and may issue there), but not the paid-further
-  // states: by then the IR is long past (same behaviour as before). `items` is the page's own line list (the deal
-  // summary has none); a non-empty list fully covered from stock orders nothing from a factory.
-  const depositReady = depositSettled(deal) && !PAID_FURTHER.has(deal.paymentStatus);
+  // `items` is the page's own line list (the deal summary has none); a non-empty list fully covered from stock
+  // orders nothing from a factory.
   const allFromStock = (items?.length ?? 0) > 0 && items.every((i) => Number(i.qtyFromStock ?? 0) >= Number(i.qty ?? 0));
-  if (!depositReady || allFromStock || deal.fulfillmentStatus != null) return null;
+  if (deal.paymentStatus == null || allFromStock || deal.fulfillmentStatus != null) return null;
   if (procurementSource?.pending === true) {
     return { key: SALES_ACTION.CHOOSE_PROCUREMENT_SOURCE, label: ACTION_LABEL[SALES_ACTION.CHOOSE_PROCUREMENT_SOURCE] };
   }
