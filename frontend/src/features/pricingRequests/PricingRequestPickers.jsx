@@ -14,8 +14,8 @@ import { pricingRequestRoute } from './pricingRequestMeta.js';
 /** One radio row of the two choice sheets below. */
 function ChoiceRow({ name, checked, onSelect, title, hint }) {
   return (
-    <label className={cn('grid min-h-11 cursor-pointer grid-cols-[auto_minmax(0,1fr)] content-center gap-x-3 rounded-md px-2 py-2', checked ? 'bg-primary-bg' : 'hover:bg-surface-hover')}>
-      <input type="radio" name={name} className="row-span-2 h-4 w-4 self-center" checked={checked} onChange={onSelect} />
+    <label className={cn('grid min-h-11 cursor-pointer grid-cols-[auto_minmax(0,1fr)] content-center gap-x-3 rounded-md px-2 py-2 mobile:min-h-14 mobile:px-3', checked ? 'bg-primary-bg' : 'hover:bg-surface-hover')}>
+      <input type="radio" name={name} className="row-span-2 size-4 self-center mobile:size-5" checked={checked} onChange={onSelect} />
       <strong className="break-words text-base text-text">{title}</strong>
       <span className="break-words text-sm text-text-muted">{hint}</span>
     </label>
@@ -70,7 +70,7 @@ export function WakeJobModal({ lost, busy, onClose, onConfirm }) {
     >
       <div className="grid gap-1.5">
         <p className="m-0 text-xl font-bold leading-snug text-text">{lost ? 'งานนี้ปิดเป็นเสียงานแล้ว' : 'งานนี้พักไว้อยู่'}</p>
-        <p className="m-0 text-sm text-text-muted">
+        <p className="m-0 text-sm text-text-muted mobile:text-md">
           ต้องเปิดงานก่อน ฝ่ายนำเข้าจึงจะทำราคาให้ได้ งานจะกลับไปที่ขั้นเดิม
         </p>
       </div>
@@ -101,7 +101,7 @@ export function AddOnPriceModal({ deal, onClose, onPickExisting, onPickNew }) {
         </>
       )}
     >
-      {ordersQuery.isLoading ? <p className="m-0 text-sm text-text-muted">กำลังดูออเดอร์ของงานนี้…</p> : open.length > 0 ? (
+      {ordersQuery.isLoading ? <p className="m-0 text-sm text-text-muted mobile:text-md">กำลังดูออเดอร์ของงานนี้…</p> : open.length > 0 ? (
         <div className="grid gap-3">
           <p className="m-0 text-xl font-bold leading-snug text-text">ขอราคาในออเดอร์ไหน</p>
           <div role="radiogroup" aria-label="ออเดอร์" className="grid gap-1">
@@ -118,16 +118,16 @@ export function AddOnPriceModal({ deal, onClose, onPickExisting, onPickNew }) {
         <div className="grid gap-3">
           <div>
             <p className="m-0 text-xl font-bold leading-snug text-text">ขอราคาในออเดอร์เพิ่ม</p>
-            <p className="m-0 mt-1 text-sm text-text-muted">ลูกค้ายืนยันคำสั่งซื้อของ {displayOrderCode(deal)} แล้ว ราคาใหม่จึงแยกเป็นออเดอร์ใหม่</p>
+            <p className="m-0 mt-1 text-sm text-text-muted mobile:text-md">ลูกค้ายืนยันคำสั่งซื้อของ {displayOrderCode(deal)} แล้ว ราคาใหม่จึงแยกเป็นออเดอร์ใหม่</p>
           </div>
-          <div className="divide-y divide-border rounded-md border border-border px-3.5 py-1 text-sm">
+          <div className="divide-y divide-border rounded-md border border-border px-3.5 py-1 text-sm mobile:text-md">
             <div className="flex items-baseline justify-between gap-3 py-1.5"><span className="text-text-muted">ออเดอร์ใหม่</span><b className="tabular-nums">{newCode}</b></div>
-            <div className="flex items-baseline justify-between gap-3 py-1.5"><span className="text-text-muted">ลูกค้า / ผู้รับเหมา</span><b>เดิม</b></div>
-            <div className="flex items-baseline justify-between gap-3 py-1.5"><span className="text-text-muted">ใบเสนอราคา เงิน นำเข้า</span><b>แยกของตัวเอง</b></div>
+            <div className="flex items-baseline justify-between gap-3 py-1.5"><span className="text-text-muted">ลูกค้า / ผู้รับเหมา</span><b className="text-right">เดิม</b></div>
+            <div className="flex items-baseline justify-between gap-3 py-1.5"><span className="text-text-muted">ใบเสนอราคา เงิน นำเข้า</span><b className="text-right">แยกของตัวเอง</b></div>
           </div>
         </div>
       )}
-      <p className="m-0 mt-3 rounded-md bg-info-bg px-3.5 py-3 text-sm text-text">
+      <p className="m-0 mt-3 rounded-md bg-info-bg px-3.5 py-3 text-sm text-text mobile:text-md">
         ออเดอร์เดิมไม่ถูกแก้ไข ออเดอร์ใหม่จะเปิดเมื่อกดบันทึกหรือส่งคำขอ ถ้าปิดก่อนจะไม่มีอะไรเกิดขึ้น
       </p>
     </Modal>
@@ -173,10 +173,10 @@ export function PriceJobModal({ user, onClose, onPick }) {
       )}
     >
       <div className="grid gap-3">
-        <input type="search" aria-label="ค้นหางาน" placeholder="ค้นหาเลขงาน ลูกค้า โครงการ" value={search} onChange={(e) => setSearch(e.target.value)} />
-        {jobsQuery.isLoading ? <p className="m-0 text-sm text-text-muted">กำลังโหลดงาน…</p> : null}
-        {jobsQuery.isError ? <p role="alert" className="m-0 text-sm font-bold text-danger-dark">โหลดรายการงานไม่สำเร็จ ลองปิดแล้วเปิดใหม่</p> : null}
-        {jobsQuery.isSuccess && jobs.length === 0 ? <p className="m-0 text-sm text-text-muted">ไม่พบงานที่ขอราคาได้</p> : null}
+        <input type="search" enterKeyHint="search" aria-label="ค้นหางาน" placeholder="ค้นหาเลขงาน ลูกค้า โครงการ" value={search} onChange={(e) => setSearch(e.target.value)} />
+        {jobsQuery.isLoading ? <p className="m-0 text-sm text-text-muted mobile:text-md">กำลังโหลดงาน…</p> : null}
+        {jobsQuery.isError ? <p role="alert" className="m-0 text-sm font-bold text-danger-dark mobile:text-md">โหลดรายการงานไม่สำเร็จ ลองปิดแล้วเปิดใหม่</p> : null}
+        {jobsQuery.isSuccess && jobs.length === 0 ? <p className="m-0 text-sm text-text-muted mobile:text-md">ไม่พบงานที่ขอราคาได้</p> : null}
         <div role="radiogroup" aria-label="งาน" className="grid gap-1">
           {shown.map((job) => (
             <ChoiceRow key={job.id} name="price-job" checked={job.id === jobId} onSelect={() => setJobId(job.id)}

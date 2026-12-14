@@ -5,6 +5,7 @@ import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
+import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
@@ -29,7 +30,7 @@ function MutationError({ mutation, match }) {
   // — without this check a failure would print under all of them at once.
   if (!mutation.isError || (match !== undefined && !match)) return null;
   return (
-    <p role="alert" className="basis-full text-2xs font-bold text-danger-dark">
+    <p role="alert" className="m-0 basis-full text-xs font-bold text-danger-dark mobile:col-span-2 mobile:text-sm">
       {mutation.error?.message || 'ทำรายการไม่สำเร็จ'}
     </p>
   );
@@ -242,7 +243,14 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
 
   return (
     <Panel flush title="คำขอราคา" actions={phone && empty ? null : createButton}>
-      {empty && canCreate ? (
+      {listQuery.isLoading ? (
+        <p className="m-0 px-5 py-4 text-sm text-text-muted mobile:px-4">กำลังโหลดคำขอราคา…</p>
+      ) : listQuery.isError ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 mobile:px-4">
+          <p className="m-0 text-sm font-bold text-danger-dark">โหลดคำขอราคาไม่สำเร็จ</p>
+          <Button type="button" variant="secondary" onClick={() => listQuery.refetch()}>ลองอีกครั้ง</Button>
+        </div>
+      ) : empty && canCreate ? (
         <div className="grid gap-3 px-5 py-4 mobile:px-4">
           <p className="m-0 text-sm text-text-muted">
             {route === 'addon'
@@ -258,41 +266,48 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
       ) : empty ? (
         <EmptyState icon="fileText" title="ยังไม่มีคำขอราคา" description="ยังไม่มีคำขอราคาสำหรับงานนี้" />
       ) : (
-        <div className="flex flex-col gap-2 p-4">
+        <div className="flex flex-col gap-2 p-4 mobile:p-3">
           {requests.map((pr) => {
             const status = pricingRequestStatusLabel(pr.status);
             const expanded = expandedId === pr.id;
             const detail = expanded ? detailQuery.data : null;
             return (
-              <div key={pr.id} className="overflow-hidden rounded-lg border border-border bg-surface">
+              <div key={pr.id} className="overflow-hidden rounded-md border border-border bg-surface">
+                {/* Wider screens keep one wrapping line (the two groups are `contents`). On a phone they are two
+                    rows: what it is and where it stands, then the details indented under the code. */}
                 <button
                   type="button"
-                  className="flex w-full flex-wrap items-center gap-2 border-0 bg-transparent px-3 py-2.5 text-left text-text"
+                  className="flex w-full cursor-pointer flex-wrap items-center gap-2 border-0 bg-transparent px-3 py-2.5 text-left text-text hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-[inset_var(--shadow-focus-ring)] mobile:flex-col mobile:items-stretch mobile:gap-1.5 mobile:py-3"
                   onClick={() => setExpandedId(expanded ? null : pr.id)}
                   aria-expanded={expanded}
                 >
-                  <Icon name={expanded ? 'chevronUp' : 'chevronDown'} size={14} className="shrink-0 text-text-muted" />
-                  <code className="text-xs text-text-muted">{pr.requestCode}</code>
-                  <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-                  <span className="text-xs text-text-muted">
-                    {pricingRequestRecipientLabel(pr.recipientType)}
-                    {pr.recipientLabel ? ` · ${pr.recipientLabel}` : ''}
+                  <span className="contents mobile:flex mobile:items-center mobile:gap-2">
+                    <Icon name={expanded ? 'chevronUp' : 'chevronDown'} size={14} className="shrink-0 text-text-muted" />
+                    <code className="text-xs text-text-muted mobile:text-sm">{pr.requestCode}</code>
+                    <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                   </span>
-                  <span className="text-xs text-text-muted">{pr.itemCount} รายการ</span>
-                  {pr.requiredDate ? (
-                    <span className="text-xs text-text-muted">ต้องการภายใน {formatThaiDate(pr.requiredDate)}</span>
-                  ) : null}
-                  <span className="ml-auto text-xs text-text-muted">
-                    {pr.assignedImportName ? `ฝ่ายนำเข้า: ${pr.assignedImportName}` : 'ยังไม่มีผู้รับเรื่อง'}
+                  <span className="contents text-xs text-text-muted mobile:flex mobile:flex-wrap mobile:gap-x-3 mobile:gap-y-0.5 mobile:pl-[22px] mobile:text-sm">
+                    <span className="min-w-0 break-words mobile:basis-full">
+                      {pricingRequestRecipientLabel(pr.recipientType)}
+                      {pr.recipientLabel ? ` · ${pr.recipientLabel}` : ''}
+                    </span>
+                    <span>{pr.itemCount} รายการ</span>
+                    {pr.requiredDate ? (
+                      <span>ต้องการภายใน {formatThaiDate(pr.requiredDate)}</span>
+                    ) : null}
+                    <span className="ml-auto mobile:ml-0">
+                      {pr.assignedImportName ? `ฝ่ายนำเข้า: ${pr.assignedImportName}` : 'ยังไม่มีผู้รับเรื่อง'}
+                    </span>
                   </span>
                 </button>
 
                 {(canPickupPricingRequest(user, pr) || canUpdatePricingRequest(user, pr) || canSubmitPricingRequest(user, pr) || canCancelPricingRequest(user, pr)) ? (
-                  <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2 mobile:grid mobile:grid-cols-2 mobile:py-3">
                     {canPickupPricingRequest(user, pr) ? (
                       <Button
                         type="button"
                         variant="primary"
+                        className="mobile:col-span-2"
                         disabled={pickupMutation.isPending}
                         onClick={() => pickupMutation.mutate(pr.id)}
                         data-testid={`pcr-pickup-${pr.id}`}
@@ -308,18 +323,18 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
                     {canSubmitPricingRequest(user, pr) ? (
                       <Button
                         type="button"
-                        variant="secondary"
+                        variant="primary"
+                        className="mobile:order-first mobile:col-span-2"
                         disabled={submitMutation.isPending}
                         onClick={() => submitMutation.mutate(pr.id)}
                       >
-                        ส่งให้ฝ่ายนำเข้า
+                        {submitMutation.isPending && submitMutation.variables === pr.id ? 'กำลังส่ง…' : 'ส่งให้ฝ่ายนำเข้า'}
                       </Button>
                     ) : null}
                     {canCancelPricingRequest(user, pr) ? (
                       <Button
                         type="button"
-                        variant="secondary"
-                        style={{ color: 'var(--color-danger)', borderColor: 'var(--color-danger-border)' }}
+                        variant="danger"
                         onClick={() => setCancelDraft({ id: pr.id, reason: '' })}
                       >
                         ยกเลิกคำขอ
@@ -335,31 +350,33 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
                 {expanded ? (
                   <div className="border-t border-border px-3 py-3">
                     {detailQuery.isLoading ? (
-                      <p className="text-xs text-text-muted">กำลังโหลดรายละเอียดคำขอราคา…</p>
+                      <p className="m-0 text-xs text-text-muted mobile:text-sm">กำลังโหลดรายละเอียดคำขอราคา…</p>
+                    ) : detailQuery.isError ? (
+                      <p role="alert" className="m-0 text-xs font-bold text-danger-dark mobile:text-sm">โหลดรายละเอียดคำขอราคาไม่สำเร็จ ปิดแล้วเปิดแถวนี้ใหม่เพื่อลองอีกครั้ง</p>
                     ) : (
                       <>
                         <div className="flex flex-col gap-1.5">
-                          <span className="text-2xs font-bold text-text-muted">รายการสินค้า</span>
+                          <span className="text-xs font-bold text-text-secondary">รายการสินค้า</span>
                           {(detail?.items ?? []).map((item) => {
                             const productName = [item.brand, item.model].filter(Boolean).join(' ');
                             return (
-                              <div key={item.id} className="flex flex-wrap items-center gap-2 text-xs">
+                              <div key={item.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs mobile:text-sm">
                                 <strong>{productName || item.productDescription || 'ไม่ระบุชื่อสินค้า'}</strong>
                                 {productName && item.productDescription ? (
                                   <span className="text-text-muted">{item.productDescription}</span>
                                 ) : null}
                                 <span className="text-text-muted">{[item.color, item.texture, item.size].filter(Boolean).join(' · ')}</span>
-                                <span className="text-text-muted">{item.requestedQty} {item.requestedUnit}</span>
+                                <span className="tabular-nums text-text-muted">{item.requestedQty} {item.requestedUnit}</span>
                               </div>
                             );
                           })}
                         </div>
 
                         <div className="mt-3 flex flex-col gap-1.5 border-t border-border-subtle pt-3">
-                          <span className="text-2xs font-bold text-text-muted">ประวัติ (เฉพาะคำขอราคานี้)</span>
+                          <span className="text-xs font-bold text-text-secondary">ประวัติ (เฉพาะคำขอราคานี้)</span>
                           {(detail?.events ?? []).map((event) => (
-                            <div key={event.id} className="flex flex-wrap items-baseline gap-2 text-xs">
-                              <span className="text-text-muted">{formatThaiDate(event.createdAt)}</span>
+                            <div key={event.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs mobile:text-sm">
+                              <span className="tabular-nums text-text-muted">{formatThaiDate(event.createdAt)}</span>
                               <strong>{EVENT_LABEL[event.eventKind] ?? 'อัปเดตคำขอราคา'}</strong>
                               <span className="text-text-muted">{event.actorName}</span>
                               {event.message ? <span className="text-text-muted">— {event.message}</span> : null}
@@ -392,7 +409,7 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
       ) : null}
       {createOpen && !choosingParty && seeding ? (
         <Modal title="สร้างคำขอราคา" onClose={closeCreate}>
-          <p className="text-xs text-text-muted">กำลังเตรียมรายการสินค้า…</p>
+          <p className="m-0 text-sm text-text-muted">กำลังเตรียมรายการสินค้า…</p>
         </Modal>
       ) : null}
       {createOpen && !choosingParty && !seeding ? (
@@ -432,7 +449,7 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
           />
         ) : (
           <Modal title="แก้ไขร่างคำขอราคา" onClose={() => setEditingId(null)}>
-            <p className="text-xs text-text-muted">กำลังโหลดร่างคำขอราคา…</p>
+            <p className="m-0 text-sm text-text-muted">กำลังโหลดร่างคำขอราคา…</p>
           </Modal>
         )
       ) : null}
@@ -455,15 +472,17 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
             </>
           )}
         >
-          <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
-            เหตุผล *
-            <textarea
-              className="min-h-24"
-              value={cancelDraft.reason}
-              onChange={(e) => setCancelDraft((d) => ({ ...d, reason: e.target.value }))}
-            />
-          </label>
-          <MutationError mutation={cancelMutation} />
+          <div className="grid gap-2">
+            <FormField label="เหตุผล" htmlFor="pcr-cancel-reason" required>
+              <textarea
+                id="pcr-cancel-reason"
+                className="min-h-24"
+                value={cancelDraft.reason}
+                onChange={(e) => setCancelDraft((d) => ({ ...d, reason: e.target.value }))}
+              />
+            </FormField>
+            <MutationError mutation={cancelMutation} />
+          </div>
         </Modal>
       ) : null}
     </Panel>

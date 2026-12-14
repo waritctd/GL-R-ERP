@@ -940,19 +940,19 @@ export function PricingRequestCreateModal({
       <div ref={bodyRef} className="flex flex-col gap-4">
         {notice ? <p className="m-0 rounded-md bg-info-bg px-3 py-2 text-sm text-text">{notice}</p> : null}
         {isRevision ? (
-          <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
-            เหตุผลของการแก้ไข *
+          <FormField label="เหตุผลของการแก้ไข" htmlFor="pcr-revision-reason" required>
             <textarea
+              id="pcr-revision-reason"
               className="min-h-16"
               value={revisionReason}
               onChange={(e) => setRevisionReason(e.target.value)}
               placeholder="เช่น ลูกค้าเปลี่ยนสินค้า/จำนวน/ขนาด"
             />
-          </label>
+          </FormField>
         ) : null}
         {isLines ? null : (<>
         <div>
-          <span className="mb-1.5 block text-sm font-bold text-text-secondary">ผู้รับคำขอราคา *</span>
+          <span className="mb-1.5 block text-sm font-bold text-text-secondary">ผู้รับคำขอราคา<span className="field-required ml-0.5 text-danger" aria-hidden="true"> *</span></span>
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="ผู้รับคำขอราคา">
             {RECIPIENT_OPTIONS.map((option) => {
               const selected = recipientType === option.code;
@@ -963,8 +963,8 @@ export function PricingRequestCreateModal({
                   role="radio"
                   aria-checked={selected}
                   disabled={recipientLocked}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-bold disabled:cursor-not-allowed ${
-                    selected ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface text-text-muted'
+                  className={`inline-flex min-h-8 cursor-pointer items-center rounded-full border px-3 text-xs font-bold disabled:cursor-not-allowed mobile:min-h-11 mobile:px-4 mobile:text-sm ${
+                    selected ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-surface text-text-muted enabled:hover:bg-surface-hover'
                   } ${recipientLocked && !selected ? 'opacity-60' : ''}`}
                   onClick={() => { if (!recipientLocked) setRecipientType(option.code); }}
                 >
@@ -974,7 +974,7 @@ export function PricingRequestCreateModal({
             })}
           </div>
           {recipientLocked ? (
-            <p className="mt-1.5 text-xs text-text-muted">
+            <p className="m-0 mt-1.5 text-xs text-text-muted mobile:text-sm">
               {party || initialSummary?.partyId != null
                 ? 'คำขอราคานี้เป็นของรายที่เลือกไว้ หากต้องการราคาให้รายอื่น ให้สร้างคำขอราคาใหม่'
                 : 'เปลี่ยนผู้รับไม่ได้ในรอบแก้ไข — หากต้องการเสนอราคาให้ผู้รับรายอื่น ให้สร้างคำขอราคาใหม่'}
@@ -982,14 +982,14 @@ export function PricingRequestCreateModal({
           ) : null}
         </div>
 
-        <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
-          ชื่อผู้รับ / บริษัท *
+        <FormField label="ชื่อผู้รับ / บริษัท" htmlFor="pcr-recipient-label" required>
           <input
+            id="pcr-recipient-label"
             value={recipientLabel}
             onChange={(e) => { setRecipientLabel(e.target.value); setRecipientLabelTouched(true); }}
             placeholder="เช่น ชื่อผู้ออกแบบ หรือชื่อบริษัทผู้ซื้อ"
           />
-        </label>
+        </FormField>
 
         {/* ผู้ติดต่อ: separate from ผู้รับคำขอราคา above (see the `contact` state). Disabled ("เลือกลูกค้า
             ก่อน") when neither `deal` nor the persisted request carries a customerId (a ticket
@@ -1007,26 +1007,22 @@ export function PricingRequestCreateModal({
         />
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
-            วันที่ต้องการราคา
-            <ThaiDateInput value={requiredDate} onChange={(e) => setRequiredDate(e.target.value)} />
-          </label>
-          <div className="flex gap-2">
-            <label className="flex flex-1 flex-col gap-1.5 text-sm font-bold text-text-secondary">
-              ราคาเป้าหมายของลูกค้า
-              <input type="number" min="0" step="0.01" value={customerTargetPrice} onChange={(e) => setCustomerTargetPrice(e.target.value)} placeholder="ไม่บังคับ" />
-            </label>
-            <label className="flex w-24 flex-col gap-1.5 text-sm font-bold text-text-secondary">
-              สกุลเงิน
-              <input value={targetCurrency} onChange={(e) => setTargetCurrency(e.target.value.toUpperCase())} maxLength={3} />
-            </label>
+          <FormField label="วันที่ต้องการราคา" htmlFor="pcr-required-date">
+            <ThaiDateInput id="pcr-required-date" value={requiredDate} onChange={(e) => setRequiredDate(e.target.value)} />
+          </FormField>
+          <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
+            <FormField label="ราคาเป้าหมายของลูกค้า" htmlFor="pcr-target-price">
+              <input id="pcr-target-price" type="number" inputMode="decimal" min="0" step="0.01" value={customerTargetPrice} onChange={(e) => setCustomerTargetPrice(e.target.value)} placeholder="ไม่บังคับ" />
+            </FormField>
+            <FormField label="สกุลเงิน" htmlFor="pcr-target-currency">
+              <input id="pcr-target-currency" value={targetCurrency} onChange={(e) => setTargetCurrency(e.target.value.toUpperCase())} maxLength={3} autoCapitalize="characters" />
+            </FormField>
           </div>
         </div>
 
-        <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
-          หมายเหตุถึงฝ่ายนำเข้า
-          <textarea className="min-h-16" value={note} onChange={(e) => setNote(e.target.value)} placeholder="ข้อมูลเพิ่มเติมสำหรับฝ่ายนำเข้า (ถ้ามี)" />
-        </label>
+        <FormField label="หมายเหตุถึงฝ่ายนำเข้า" htmlFor="pcr-note">
+          <textarea id="pcr-note" className="min-h-16" value={note} onChange={(e) => setNote(e.target.value)} placeholder="ข้อมูลเพิ่มเติมสำหรับฝ่ายนำเข้า (ถ้ามี)" />
+        </FormField>
 
         </>)}
 
@@ -1035,7 +1031,7 @@ export function PricingRequestCreateModal({
             They are still carried on the wire (see the header-terms constants above), so a saved
             draft's terms survive an edit. */}
         <div>
-          <div className="mb-2 text-sm font-bold text-text-secondary">รายการสินค้า *</div>
+          <div className="mb-2 text-sm font-bold text-text-secondary">รายการสินค้า<span className="field-required ml-0.5 text-danger" aria-hidden="true"> *</span></div>
           {sourceTileLines.length > 0 ? (
             <p className="m-0 mb-2 text-sm text-text-muted">
               เติมรายการจาก {sourceQuotation.number} ให้แล้ว ตรวจและแก้ได้
@@ -1083,7 +1079,7 @@ export function PricingRequestCreateModal({
                           {UNIT_BASIS_OPTIONS.map((option) => <option key={option.code} value={option.code}>{`ต่อ ${option.label}`}</option>)}
                         </select>
                       </FormField>
-                      {isLines ? null : <label className="col-span-2 flex items-center gap-2 text-sm font-bold text-text-secondary">
+                      {isLines ? null : <label className="col-span-2 flex cursor-pointer items-center gap-2 text-sm font-bold text-text-secondary mobile:min-h-11">
                         <input type="checkbox" checked={Boolean(row.stockSource)}
                           onChange={(e) => updateItem(rowIndex, { stockSource: e.target.checked ? (row.loadedStockSource ?? 'IN_THAILAND') : null })} />
                         จากสต็อก
@@ -1097,15 +1093,15 @@ export function PricingRequestCreateModal({
           {/* Under the rows (UAT item 1): a rep adding a third line is looking at the second, not at
               the section header 760px above it — the direct-quotation editor made the same move. */}
           {isLines ? null : (
-            <Button type="button" variant="secondary" className="mt-3" style={{ fontSize: 12 }} onClick={addItem}>
-              <Icon name="plus" size={13} /> เพิ่มรายการ
+            <Button type="button" variant="secondary" className="mt-3 mobile:w-full" onClick={addItem}>
+              <Icon name="plus" size={14} /> เพิ่มรายการ
             </Button>
           )}
         </div>
 
         {isLines ? null : (
         <div>
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-bold text-text-secondary">ไฟล์แนบประกอบคำขอราคา (ไม่บังคับ)</span>
             {attachablePricingRequestId != null ? (
               <>
@@ -1119,27 +1115,26 @@ export function PricingRequestCreateModal({
                 <Button
                   type="button"
                   variant="secondary"
-                  style={{ fontSize: 12 }}
                   disabled={uploadingAttachment}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <Icon name="plus" size={13} /> {uploadingAttachment ? 'กำลังแนบไฟล์…' : 'แนบไฟล์'}
+                  <Icon name="plus" size={14} /> {uploadingAttachment ? 'กำลังแนบไฟล์…' : 'แนบไฟล์'}
                 </Button>
               </>
             ) : null}
           </div>
           {attachablePricingRequestId == null ? (
-            <p className="text-2xs text-text-muted">บันทึกร่างก่อน จึงจะแนบไฟล์ได้</p>
+            <p className="m-0 text-xs text-text-muted mobile:text-sm">บันทึกร่างก่อน จึงจะแนบไฟล์ได้</p>
           ) : attachments.length === 0 ? (
-            <p className="text-2xs text-text-muted">ยังไม่มีไฟล์แนบ</p>
+            <p className="m-0 text-xs text-text-muted mobile:text-sm">ยังไม่มีไฟล์แนบ</p>
           ) : (
             <ul className="m-0 flex list-none flex-col gap-1.5 pl-0">
               {attachments.map((attachment) => (
                 <li
                   key={attachment.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-subtle px-3 py-1.5 text-xs"
+                  className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface-subtle py-1 pr-1 pl-3 text-xs mobile:text-sm"
                 >
-                  <span className="truncate">{attachment.fileName}</span>
+                  <span className="min-w-0 truncate">{attachment.fileName}</span>
                   <Button
                     type="button"
                     variant="icon"
@@ -1152,12 +1147,12 @@ export function PricingRequestCreateModal({
               ))}
             </ul>
           )}
-          {attachmentsError ? <p role="alert" className="text-2xs font-bold text-danger-dark">{attachmentsError}</p> : null}
+          {attachmentsError ? <p role="alert" className="m-0 mt-1.5 text-xs font-bold text-danger-dark mobile:text-sm">{attachmentsError}</p> : null}
         </div>
         )}
 
-        {info ? <div className="text-xs font-bold text-info" role="status">{info}</div> : null}
-        {error ? <div className="py-2.5 px-3 rounded-md bg-danger-bg text-danger-dark font-bold text-[length:var(--text-sm)]" role="alert">{error}</div> : null}
+        {info ? <div className="text-xs font-bold text-info mobile:text-sm" role="status">{info}</div> : null}
+        {error ? <div className="rounded-md bg-danger-bg px-3 py-2.5 text-sm font-bold text-danger-dark" role="alert">{error}</div> : null}
       </div>
     </Modal>
   );
