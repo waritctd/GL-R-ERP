@@ -1311,7 +1311,8 @@ public class TicketService {
         requireActive(s);
         if (PaymentTrack.DEPOSIT_PAID.equals(s.paymentStatus())
                 || PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus())
-                || PaymentTrack.FULLY_PAID.equals(s.paymentStatus())) {
+                || PaymentTrack.FULLY_PAID.equals(s.paymentStatus())
+                || (s.paymentStatus() == null && tickets.hasDepositConfirmReceipt(ticketId))) {
             throw new ApiException(HttpStatus.CONFLICT, "ยืนยันรับมัดจำไปแล้ว");
         }
         var notice = tickets.latestIssuedDepositNotice(ticketId).orElse(null);

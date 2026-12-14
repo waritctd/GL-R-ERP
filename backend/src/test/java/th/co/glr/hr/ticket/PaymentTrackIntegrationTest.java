@@ -232,6 +232,10 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(paymentStatusOf(deal.ticketId())).isEqualTo(PaymentTrack.DEPOSIT_PAID);
         assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE ticket_id = :id AND kind = 'DEPOSIT'",
             Map.of("id", deal.ticketId()), BigDecimal.class)).isEqualByComparingTo("1234.50");
+        // No notice behind the receipt: account can still correct it.
+        ticketService.editDepositAmount(deal.ticketId(), accountActor, new BigDecimal("1000.00"));
+        assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE ticket_id = :id AND kind = 'DEPOSIT'",
+            Map.of("id", deal.ticketId()), BigDecimal.class)).isEqualByComparingTo("1000.00");
 
         assertThatThrownBy(() -> ticketService.confirmDepositPaid(deal.ticketId(), accountActor, false, new BigDecimal("10")))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));

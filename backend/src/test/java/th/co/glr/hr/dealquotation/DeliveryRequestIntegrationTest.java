@@ -725,7 +725,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     void aDeliveryNeedsTheRoundsInvoice_warehouseRecordsIt_itIsLinkedToTheRound_andTheInvoiceCannotThenBeVoided() throws Exception {
         long ticketId = confirmedDeal();
         jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticketId));
-        // The goods-received EVENT is the permanent fact a later partial delivery relies on (warehouseDeliveryAvailable).
+        // The goods-received EVENT is a permanent fact, even though it no longer gates a delivery.
         new TicketRepository(jdbc).addEvent(ticketId, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));

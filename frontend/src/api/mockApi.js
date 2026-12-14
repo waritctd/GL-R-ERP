@@ -10464,6 +10464,9 @@ async function mockConfirmDepositPaid(id, options = {}, receivedAmount = null) {
   requireMockAccountScope(user, ticket);
   requireActive(ticket);
   if (['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)) fail('ยืนยันรับมัดจำไปแล้ว', 409);
+  // A no-notice confirm on a null-status deal stores the receipt but leaves the status null (TicketRepository#hasDepositConfirmReceipt).
+  if (ticket.paymentStatus == null && (db.paymentReceipts ?? []).some((r) => r.ticketId === ticket.id && r.kind === 'DEPOSIT'
+    && r.source === 'MANUAL' && (r.note ?? '').startsWith('ยืนยันรับมัดจำ'))) fail('ยืนยันรับมัดจำไปแล้ว', 409);
   const notice = latestIssuedDepositNotice(ticket.id);
   let amount = notice?.totalPayable ?? null; // VAT-inclusive
   let note = 'ยืนยันรับมัดจำ';
@@ -10495,7 +10498,7 @@ function mockDepositConfirmNote(received, noticeTotal) {
 function mockEditableDepositReceipt(ticketId) {
   if (mockRemainingInvoices.some((r) => r.ticketId === ticketId && r.status !== 'DRAFT')) return null;
   return (db.paymentReceipts ?? [])
-    .filter((r) => r.ticketId === ticketId && r.kind === 'DEPOSIT' && r.source === 'MANUAL' && r.depositNoticeId != null && (r.note ?? '').startsWith('ยืนยันรับมัดจำ'))
+    .filter((r) => r.ticketId === ticketId && r.kind === 'DEPOSIT' && r.source === 'MANUAL' && (r.note ?? '').startsWith('ยืนยันรับมัดจำ'))
     .sort((a, b) => b.receiptId - a.receiptId)[0] ?? null;
 }
 

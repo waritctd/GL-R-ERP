@@ -2055,11 +2055,19 @@ public class TicketRepository {
               FROM sales.payment_receipt r
               LEFT JOIN sales.deposit_notice d ON d.deposit_notice_id = r.deposit_notice_id
              WHERE r.ticket_id = :t AND r.kind = 'DEPOSIT' AND r.source = 'MANUAL'
-               AND r.deposit_notice_id IS NOT NULL AND r.note LIKE 'ยืนยันรับมัดจำ%'
+               AND r.note LIKE 'ยืนยันรับมัดจำ%'
                AND NOT EXISTS (SELECT 1 FROM sales.remaining_invoice ri WHERE ri.ticket_id = :t AND ri.status <> 'DRAFT')
              ORDER BY r.receipt_id DESC LIMIT 1
             """, Map.of("t", ticketId), (rs, n) -> new EditableDepositReceipt(rs.getLong(1), rs.getBigDecimal(2),
                 rs.getBigDecimal(3), rs.getString(4))).stream().findFirst();
+    }
+
+    /** True when the deal already holds a ยืนยันรับมัดจำ receipt (a no-notice confirm leaves payment_status null). */
+    public boolean hasDepositConfirmReceipt(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.payment_receipt
+                            WHERE ticket_id = :t AND kind = 'DEPOSIT' AND source = 'MANUAL' AND note LIKE 'ยืนยันรับมัดจำ%')
+            """, Map.of("t", ticketId), Boolean.class));
     }
 
     public void updateDepositReceiptAmount(long receiptId, BigDecimal amount, String note) {
