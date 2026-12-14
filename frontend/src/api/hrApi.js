@@ -1193,6 +1193,26 @@ export const api = {
       return res.json();
     },
     confirmInvoice: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.confirmInvoice(rid), { method: 'POST', body }),
+    // Reads a PDF for a confirmed invoice with no file and compares it; writes nothing -> { read, numberMismatch, dateMismatch, totalMismatch, buyerName, buyerMismatch }.
+    checkInvoiceFile: async (rid, file) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await apiFetch(API_ROUTES.deliveryRequests.checkInvoiceFile(rid), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อ่านไฟล์ไม่สำเร็จ'); }
+      return res.json();
+    },
+    // The first file of a confirmed invoice that has none -> { round }. A file of another invoice number is a 409.
+    attachInvoiceFile: async (rid, file) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await apiFetch(API_ROUTES.deliveryRequests.attachInvoiceFile(rid), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'แนบไฟล์ไม่สำเร็จ'); }
+      return res.json();
+    },
     // Swaps only the PDF of a confirmed invoice (issuer grant or account); `replaces` = the file on screen, `reason` required (5 to 1,000 characters) -> { round, buyerMismatch }.
     replaceInvoiceFile: async (rid, file, replaces, reason) => {
       const formData = new FormData();

@@ -150,6 +150,19 @@ public class DeliveryRequestController {
         return service.replaceInvoiceFile(rid, file, replaces, reason, actor, service.prepareReplacement(rid, file, actor));
     }
 
+    @PostMapping("/delivery-requests/{rid}/check-invoice-file")
+    DeliveryRequestDtos.CheckedInvoiceFile checkInvoiceFile(@PathVariable long rid, @RequestParam("file") MultipartFile file,
+                                                            HttpSession session) {
+        return service.checkInvoiceFile(rid, file, sessions.requireUser(session));
+    }
+
+    @PostMapping("/delivery-requests/{rid}/attach-invoice-file")
+    RoundResponse attachInvoiceFile(@PathVariable long rid, @RequestParam("file") MultipartFile file, HttpSession session) {
+        var actor = sessions.requireUser(session);
+        // Read here too: the PDF is parsed outside any transaction and row lock.
+        return new RoundResponse(service.attachInvoiceFile(rid, file, actor, service.checkInvoiceFile(rid, file, actor)));
+    }
+
     @PostMapping("/delivery-requests/{rid}/confirm-invoice")
     RoundResponse confirmInvoice(@PathVariable long rid, @RequestBody ConfirmInvoiceRequest request, HttpSession session) {
         return new RoundResponse(service.confirmInvoice(rid, request, sessions.requireUser(session)));

@@ -73,6 +73,12 @@ public final class TaxInvoiceBuyerReader {
             String other = nameKey(expectedName);
             return own.isEmpty() || other.isEmpty() || own.equals(other);
         }
+
+        /** True when {@link #matches} has both tax ids or both names to compare, so a match means something. */
+        public boolean comparableTo(String expectedName, String expectedTaxId) {
+            return !digits(taxId).isEmpty() && !digits(expectedTaxId).isEmpty()
+                || !nameKey(name).isEmpty() && !nameKey(expectedName).isEmpty();
+        }
     }
 
     public static Buyer read(byte[] pdf) {

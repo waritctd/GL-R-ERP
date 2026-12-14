@@ -2149,6 +2149,60 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     @Test
+    void anInvoiceWithoutAFileGetsOne_onlyTheFileChanges_andAnotherInvoicesFileIsRefused() throws Exception {
+        long ticketId = confirmedDeal();
+        UserPrincipal issuer = issuer("issuer-attach-dr@glr.co.th");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        legacyInvoice(rid, "IV6900042", "100.00", issuer);
+        var right = invoicePdf(TaxInvoicePdfReaderTest.pdf("PO No. PO6911001", "No. IV6900042", "Grand Total 999.00"));
+        var other = invoicePdf(TaxInvoicePdfReaderTest.pdf("No. IV6900043", "Grand Total 100.00"));
+        var scan = invoicePdf(TaxInvoicePdfReaderTest.pdf("nothing to read"));
+        // an invoice that has a file goes through the replace, which asks for a reason
+        refusal(() -> rounds.checkInvoiceFile(rid, right, issuer), HttpStatus.CONFLICT);
+
+        Runnable noFile = () -> {
+            jdbc.update("UPDATE sales.delivery_request SET invoice_attachment_id = NULL WHERE delivery_request_id = :r", Map.of("r", rid));
+            jdbc.update("DELETE FROM sales.attachment WHERE delivery_request_id = :r AND attach_type = 'INVOICE'", Map.of("r", rid));
+        };
+        noFile.run(); // as the register import leaves it
+        assertThat(rounds.issuedInvoices(issuer)).as("the list opens when no invoice has a file").singleElement()
+            .satisfies(i -> assertThat(i.attachmentId()).isNull());
+        refusal(() -> rounds.checkInvoiceFile(rid, right, salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.checkInvoiceFile(rid, right, warehouse), HttpStatus.FORBIDDEN);
+        var wrong = rounds.checkInvoiceFile(rid, other, issuer);
+        assertThat(wrong.numberMismatch()).isTrue();
+        assertThat(refusal(() -> rounds.attachInvoiceFile(rid, other, issuer, wrong), HttpStatus.CONFLICT).getMessage())
+            .contains("IV6900043").contains("IV6900042");
+        assertThat(rounds.checkInvoiceFile(rid, scan, issuer)).satisfies(c -> {
+            assertThat(c.read().invoiceNumber()).isNull();
+            assertThat(c.numberMismatch()).isFalse();
+        });
+
+        var paid = new TicketRepository(jdbc).sumPaid(ticketId);
+        int told = notices(salesActor.id(), "TAX_INVOICE_CONFIRMED").size();
+        var checked = rounds.checkInvoiceFile(rid, right, issuer);
+        assertThat(checked.numberMismatch()).isFalse();
+        assertThat(checked.totalMismatch()).as("a different total only warns").isTrue();
+        RoundDto done = rounds.attachInvoiceFile(rid, right, issuer, checked);
+        assertThat(done.status()).isEqualTo("INVOICED");
+        assertThat(done.invoice().number()).isEqualTo("IV6900042");
+        assertThat(done.invoice().total()).isEqualByComparingTo("100.00");
+        assertThat(done.files()).filteredOn(f -> "INVOICE".equals(f.kind())).hasSize(1);
+        assertThat(new TicketRepository(jdbc).sumPaid(ticketId)).isEqualByComparingTo(paid);
+        assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).as("no notice").hasSize(told);
+        assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_FILE_REPLACED");
+        refusal(() -> rounds.attachInvoiceFile(rid, right, issuer, checked), HttpStatus.CONFLICT); // a second screen
+        // Account in scope, without the issuer grant, may attach too.
+        noFile.run();
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        var account = actor(createEmployee(employees, "บัญชี แนบไฟล์", "acc-attach-dr@glr.co.th", "AC", "บัญชี", null), "account");
+        assertThat(rounds.attachInvoiceFile(rid, scan, account, rounds.checkInvoiceFile(rid, scan, account)).files()).isNotEmpty();
+    }
+
+    @Test
     void invoiceName_aRoundWithNoPickIsCheckedAgainstTheBuyerItShows() throws Exception {
         long ticketId = confirmedDeal();
         UserPrincipal issuer = issuer("issuer-0014-nopick@glr.co.th");

@@ -1,6 +1,6 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { addDaysIso, bangkokTodayIso } from '../../../utils/format.js';
@@ -9,10 +9,13 @@ import { TaxInvoicesPage } from './TaxInvoicesPage.jsx';
 globalThis.React = React;
 
 const awaitingInvoice = vi.fn();
+const issued = vi.fn().mockResolvedValue({ items: [] });
+const checkInvoiceFile = vi.fn();
+const attachInvoiceFile = vi.fn();
 vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
-    deliveryRequests: { awaitingInvoice: (...a) => awaitingInvoice(...a), issued: vi.fn().mockResolvedValue({ items: [] }) },
+    deliveryRequests: { awaitingInvoice: (...a) => awaitingInvoice(...a), issued: (...a) => issued(...a), checkInvoiceFile: (...a) => checkInvoiceFile(...a), attachInvoiceFile: (...a) => attachInvoiceFile(...a) },
     attachments: { fileUrl: (id) => `/f/${id}` },
   },
 }));
@@ -52,5 +55,37 @@ describe('TaxInvoicesPage', () => {
     awaitingInvoice.mockResolvedValue({ items: [{ roundId: 3, ticketId: 13, roundNo: 1, displayCode: 'GLRD3', buyerName: 'บริษัท ค' }] });
     renderPage({ role: 'account' });
     expect((await screen.findByRole('link', { name: /^เปิดงาน/ })).getAttribute('href')).toBe('/finance/deals/13');
+  });
+
+  it('issued: an invoice with no file takes the matching PDF, and one of another invoice cannot be attached', async () => {
+    awaitingInvoice.mockResolvedValue({ items: [] });
+    issued.mockResolvedValue({ items: [{ roundId: 9, ticketId: 19, roundNo: 1, displayCode: 'GLRD9', buyerName: 'ร้านตัวอย่าง', invoiceNumber: 'IV6900042', invoiceDate: '2026-12-04', attachmentId: null, invoiceTotal: 100, canVoid: false }] });
+    const compare = { dateMismatch: false, totalMismatch: false, buyerName: null, buyerMismatch: null };
+    checkInvoiceFile
+      .mockResolvedValueOnce({ ...compare, read: { invoiceNumber: 'IV6900043', invoiceDate: null, total: null }, numberMismatch: true })
+      .mockResolvedValue({ ...compare, read: { invoiceNumber: 'IV6900042', invoiceDate: '2026-12-04', total: 100 }, numberMismatch: false });
+    attachInvoiceFile.mockResolvedValue({ round: {} });
+    renderPage({ role: 'sales', canIssueTaxInvoice: true });
+    fireEvent.click(await screen.findByRole('tab', { name: /ออกแล้ว/ }));
+    const input = await screen.findByTestId('attach-invoice-input-9');
+    expect(screen.getByText('ยังไม่มีไฟล์')).toBeTruthy();
+    const pick = (name) => fireEvent.change(input, { target: { files: [new File(['%PDF-'], name, { type: 'application/pdf' })] } });
+    pick('wrong.pdf');
+    expect((await screen.findByTestId('attach-invoice-wrong')).textContent).toContain('IV6900043');
+    expect(screen.queryByTestId('attach-invoice-go')).toBeNull();
+    pick('right.pdf');
+    await waitFor(() => expect(screen.getByTestId('attach-invoice-go').disabled).toBe(false));
+    // someone else was first: the refusal stays on screen, and the list is not refetched under it
+    attachInvoiceFile.mockRejectedValueOnce(new Error('ใบกำกับนี้มีไฟล์แล้ว'));
+    const loads = issued.mock.calls.length;
+    fireEvent.click(screen.getByTestId('attach-invoice-go'));
+    expect(await screen.findByText('ใบกำกับนี้มีไฟล์แล้ว')).toBeTruthy();
+    expect(issued.mock.calls.length).toBe(loads);
+    pick('right.pdf');
+    await waitFor(() => expect(screen.getByTestId('attach-invoice-go').disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('attach-invoice-go'));
+    await waitFor(() => expect(screen.queryByTestId('attach-invoice-sheet')).toBeNull());
+    expect(attachInvoiceFile.mock.calls[0][0]).toBe(9);
+    expect(attachInvoiceFile.mock.calls[0][1].name).toBe('right.pdf');
   });
 });

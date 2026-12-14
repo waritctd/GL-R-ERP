@@ -69,7 +69,7 @@ export const EVENT_KIND_LABEL = {
   DELIVERY_REQUEST_FORWARDED: 'คลังส่งต่อให้ออกใบกำกับ',
   TAX_INVOICE_CONFIRMED: 'ยืนยันใบกำกับภาษี',
   TAX_INVOICE_VOIDED: 'ยกเลิกใบกำกับภาษี',
-  TAX_INVOICE_FILE_REPLACED: 'เปลี่ยนไฟล์ใบกำกับภาษี',
+  TAX_INVOICE_FILE_REPLACED: 'แนบหรือเปลี่ยนไฟล์ใบกำกับภาษี',
   DELIVERY_CUSTOMER_CODE_SET: 'ระบุรหัสลูกค้าของคำขอส่งของ',
   // Spec 0023: a request filed on a trip, delayed, moved, or its trip edited or cancelled; a proof of delivery replaced or removed.
   DELIVERY_TRIP_CHANGED: 'รอบรถของคำขอส่งของ',
