@@ -312,6 +312,36 @@ class PricingRequestFlowIntegrationTest extends AbstractPostgresIntegrationTest 
 
     // ── helpers ─────────────────────────────────────────────────────────────
 
+    // Request #131: a request raised before its job is known.
+    @Test
+    void requestWithoutJob_isOwnedByRequester_visibleToImport_linksOnce_andNeedsAJobForQuotations() {
+        var req = new CreatePricingRequestRequest(PricingRequestRecipient.DESIGNER, null, "Designer Co.",
+            LocalDate.now().plusDays(14), null, "THB", null, "55555555-5555-5555-5555-555555555555",
+            List.of(pricingItem("Toyota", "Hilux")));
+        PricingRequestSummaryDto created = pricingRequestService.createDraft(null, req, salesActor).summary();
+        long id = created.id();
+
+        assertThat(created.ticketId()).isNull();
+        assertThatThrownBy(created::requireTicketId).isInstanceOf(ApiException.class)
+            .hasMessageContaining("ยังไม่ระบุงาน");
+        // the requester stands in for the owner; an unrelated rep and Import (draft) are kept out
+        assertThat(pricingRequestService.list(null, null, true, salesActor)).extracting(PricingRequestSummaryDto::id).contains(id);
+        assertThatThrownBy(() -> pricingRequestService.get(id, secondSalesActor)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> pricingRequestService.link(id, ticketId, null, secondSalesActor)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> pricingRequestService.get(id, importActor)).isInstanceOf(ApiException.class);
+
+        pricingRequestService.submit(id, salesActor);
+        assertThat(pricingRequestService.list(null, null, true, importActor)).extracting(PricingRequestSummaryDto::id).contains(id);
+        assertThat(pricingRequestService.pickup(id, importActor).summary().status())
+            .isEqualTo(PricingRequestStatus.IMPORT_REVIEWING);
+
+        PricingRequestDetailDto linked = pricingRequestService.link(id, ticketId, null, salesActor);
+        assertThat(linked.summary().ticketId()).isEqualTo(ticketId);
+        assertThat(linked.events()).allSatisfy(e -> assertThat(e.ticketId()).isEqualTo(ticketId));
+        assertThat(pricingRequestService.listForTicket(ticketId, salesActor)).extracting(PricingRequestSummaryDto::id).contains(id);
+        assertThatThrownBy(() -> pricingRequestService.link(id, ticketId, null, salesActor)).isInstanceOf(ApiException.class);
+    }
+
     private CreatePricingRequestRequest designerCreateRequest() {
         return new CreatePricingRequestRequest(
             PricingRequestRecipient.DESIGNER, null, "Designer Co.", LocalDate.now().plusDays(14),

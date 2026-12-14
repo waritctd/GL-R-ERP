@@ -363,4 +363,7 @@ public final class PricingRequestRequests {
     ) {
         public record ItemEdit(@NotNull Long pricingRequestItemId, @NotNull @Valid PricingRequestItemRequest item) {}
     }
+
+    /** Ties a request with no job to one; {@code partyId} names the contractor on a bidding job. */
+    public record LinkPricingRequestRequest(@jakarta.validation.constraints.NotNull Long ticketId, Long partyId) {}
 }

@@ -1431,7 +1431,10 @@ public class PricingDecisionService {
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอราคานี้"));
     }
 
-    private void requireActiveDeal(long ticketId) {
+    private void requireActiveDeal(Long ticketId) {
+        if (ticketId == null) {
+            return; // a request with no job yet has no job to be paused (V283)
+        }
         TicketSummaryDto ticket = tickets.findById(ticketId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"))
             .summary();
