@@ -30,7 +30,7 @@ function MutationError({ mutation, match }) {
   // — without this check a failure would print under all of them at once.
   if (!mutation.isError || (match !== undefined && !match)) return null;
   return (
-    <p role="alert" className="m-0 basis-full text-xs font-bold text-danger-dark mobile:col-span-2 mobile:text-sm">
+    <p role="alert" className="m-0 basis-full text-xs font-bold text-danger-dark col-span-full mobile:text-sm">
       {mutation.error?.message || 'ทำรายการไม่สำเร็จ'}
     </p>
   );
@@ -242,10 +242,10 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
   ) : null;
 
   return (
-    <Panel flush title="คำขอราคา" actions={phone && empty ? null : createButton}>
+    <Panel flush title="คำขอราคา" actions={phone && empty && !listQuery.isLoadingError ? null : createButton}>
       {listQuery.isLoading ? (
         <p className="m-0 px-5 py-4 text-sm text-text-muted mobile:px-4">กำลังโหลดคำขอราคา…</p>
-      ) : listQuery.isError ? (
+      ) : listQuery.isLoadingError ? (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 mobile:px-4">
           <p className="m-0 text-sm font-bold text-danger-dark">โหลดคำขอราคาไม่สำเร็จ</p>
           <Button type="button" variant="secondary" onClick={() => listQuery.refetch()}>ลองอีกครั้ง</Button>
@@ -286,7 +286,7 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
                     <code className="text-xs text-text-muted mobile:text-sm">{pr.requestCode}</code>
                     <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                   </span>
-                  <span className="contents text-xs text-text-muted mobile:flex mobile:flex-wrap mobile:gap-x-3 mobile:gap-y-0.5 mobile:pl-[22px] mobile:text-sm">
+                  <span className="contents text-xs text-text-muted mobile:flex mobile:flex-wrap mobile:gap-x-3 mobile:gap-y-0.5 mobile:pl-5.5 mobile:text-sm">
                     <span className="min-w-0 break-words mobile:basis-full">
                       {pricingRequestRecipientLabel(pr.recipientType)}
                       {pr.recipientLabel ? ` · ${pr.recipientLabel}` : ''}
@@ -315,20 +315,20 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
                         รับเรื่อง
                       </Button>
                     ) : null}
-                    {canUpdatePricingRequest(user, pr) ? (
-                      <Button type="button" variant="secondary" onClick={() => setEditingId(pr.id)}>
-                        แก้ไขร่าง
-                      </Button>
-                    ) : null}
                     {canSubmitPricingRequest(user, pr) ? (
                       <Button
                         type="button"
                         variant="primary"
-                        className="mobile:order-first mobile:col-span-2"
+                        className="mobile:col-span-2"
                         disabled={submitMutation.isPending}
                         onClick={() => submitMutation.mutate(pr.id)}
                       >
                         {submitMutation.isPending && submitMutation.variables === pr.id ? 'กำลังส่ง…' : 'ส่งให้ฝ่ายนำเข้า'}
+                      </Button>
+                    ) : null}
+                    {canUpdatePricingRequest(user, pr) ? (
+                      <Button type="button" variant="secondary" onClick={() => setEditingId(pr.id)}>
+                        แก้ไขร่าง
                       </Button>
                     ) : null}
                     {canCancelPricingRequest(user, pr) ? (
@@ -351,7 +351,7 @@ export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
                   <div className="border-t border-border px-3 py-3">
                     {detailQuery.isLoading ? (
                       <p className="m-0 text-xs text-text-muted mobile:text-sm">กำลังโหลดรายละเอียดคำขอราคา…</p>
-                    ) : detailQuery.isError ? (
+                    ) : detailQuery.isLoadingError ? (
                       <p role="alert" className="m-0 text-xs font-bold text-danger-dark mobile:text-sm">โหลดรายละเอียดคำขอราคาไม่สำเร็จ ปิดแล้วเปิดแถวนี้ใหม่เพื่อลองอีกครั้ง</p>
                     ) : (
                       <>
