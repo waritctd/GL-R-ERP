@@ -189,7 +189,6 @@ describe('App login errors (UX-06)', () => {
 // ROLE_PERMISSIONS.canViewPricingRequestQueue.
 describe('App route guard for /pricing-requests (commit 6)', () => {
   const importUser = { employeeId: 20, name: 'ฝ่ายนำเข้า ทดสอบ', role: 'import', email: 'import@glr.co' };
-  const salesUser = { employeeId: 21, name: 'พนักงานขาย ทดสอบ', role: 'sales', email: 'sales@glr.co' };
 
   beforeEach(() => {
     vi.clearAllMocks();
