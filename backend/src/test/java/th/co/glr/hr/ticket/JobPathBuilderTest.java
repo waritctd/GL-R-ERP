@@ -39,6 +39,13 @@ class JobPathBuilderTest {
         assertThat(undecided.lane()).isEqualTo("sales");
         assertThat(undecided.blockedBy()).isEqualTo("ยังไม่ได้เลือกที่มาสินค้า กด \"จัดซื้อสินค้า\"");
         assertThat(at(s, 9).lane()).isEqualTo("import");
+        // an all-import choice is made but the import request is not issued yet: the button is gone, import's turn
+        Step decided = at(JobPathBuilder.build(7, new JobPathFacts("PROCUREMENT", "ACTIVE", "REQUIRED", T, "เซลล์",
+            true, null, null, T, "เซลล์", T, null, null, null, null, null, null, null, T, "บัญชี",
+            false, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+            null, null, false, false, false)), 9);
+        assertThat(decided.lane()).isEqualTo("import");
+        assertThat(decided.blockedBy()).isEqualTo("รอสินค้าเข้าคลัง");
     }
 
     @Test

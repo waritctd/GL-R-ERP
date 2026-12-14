@@ -12822,7 +12822,7 @@ export const api = {
         const no = i + 1;
         const state = no <= doneUpTo ? 'DONE' : no === current ? 'CURRENT' : 'WAITING';
         // Mirrors JobPathBuilder: step 9 current with no goods source chosen is the rep's move (request #133).
-        const pickSource = d.key === 'sourcing' && state === 'CURRENT' && ticket.fulfillmentStatus == null
+        const pickSource = d.key === 'sourcing' && state === 'CURRENT' && ticket.fulfillmentStatus == null && ticket.procurementDecidedAt == null && !ticket.prePortal
           && !['ON_HOLD', 'DORMANT'].includes(ticket.lifecycle);
         return {
           key: d.key, no, phase: d.phase, phaseLabel: `เฟส ${d.phase} ${MOCK_JOB_PHASES[d.phase]}`, label: d.label, lane: pickSource ? 'sales' : d.lane, state,
