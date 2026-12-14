@@ -322,6 +322,11 @@ public class NotificationRepository {
         salesMailer.emailForEmployee(employeeId, title, message, link);
     }
 
+    /** The bell only, no mail: for a notice the owner wants in the portal first (a trip's driver). The title is the caller's to put in the message. */
+    public void notifyEmployeeAtLinkPortalOnly(long employeeId, String type, String title, String message, String link) {
+        insertEmployeeNotification(employeeId, type, title, message, link);
+    }
+
     private void notifyEmployeeAt(long employeeId, String type, String message, String link) {
         String title = insertEmployeeNotification(employeeId, type, message, link);
         // The Thai TITLE, never `type`. Passing the same string the in-app row stores also means the bell and the

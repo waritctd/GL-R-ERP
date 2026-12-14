@@ -22,30 +22,72 @@ function Card({ title, meta = null, children, testId }) {
 }
 
 /** Copies `text`, and says so for a moment. */
-export function CopyButton({ text, label = 'คัดลอก', className = '' }) {
+/**
+ * Copies `text`. The Clipboard API first; where it is missing or refused (an insecure address, an in-app browser, a
+ * permission prompt the phone never shows) a hidden textarea and execCommand, placed inside the open dialog so its focus
+ * trap does not swallow the selection (feedback #127 p8). Returns whether the text reached the clipboard.
+ */
+export async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText && globalThis.isSecureContext !== false) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to the textarea
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.top = '0';
+  area.style.left = '0';
+  area.style.opacity = '0';
+  const host = document.activeElement?.closest?.('dialog, [role="dialog"]') ?? document.body;
+  const before = document.activeElement;
+  host.appendChild(area);
+  area.focus();
+  area.select();
+  area.setSelectionRange?.(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand?.('copy') === true;
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  before?.focus?.();
+  return ok;
+}
+
+/** `doneText`: what the visible line under the button says once copied (a button alone gives no sign on a phone).
+ * When copying fails the text is shown, selected, so it can still be copied by hand. */
+export function CopyButton({ text, label = 'คัดลอก', className = '', doneText = 'คัดลอกแล้ว' }) {
   const [state, setState] = useState(null); // 'done' | 'failed'
-  // Cleared after a moment, so the next copy is announced again.
+  // The success line is cleared after a moment, so the next copy is announced again; a failure stays with its text.
   useEffect(() => {
-    if (!state) return undefined;
-    const t = setTimeout(() => setState(null), 2500);
+    if (state !== 'done') return undefined;
+    const t = setTimeout(() => setState(null), 4000);
     return () => clearTimeout(t);
   }, [state]);
   const copy = async () => {
     setState(null);
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
-      await navigator.clipboard.writeText(text);
-      setState('done');
-    } catch {
-      setState('failed');
-    }
+    setState((await copyText(text)) ? 'done' : 'failed');
   };
   return (
-    <Button type="button" variant="secondary" className={cn('min-h-11 gap-2', className)} onClick={copy}>
-      <Icon name="copy" size={16} />
-      {label}
-      {state ? <span role="status" className="sr-only">{state === 'done' ? 'คัดลอกแล้ว' : 'คัดลอกไม่สำเร็จ'}</span> : null}
-    </Button>
+    <>
+      <Button type="button" variant="secondary" className={cn('min-h-11 gap-2', className)} onClick={copy} data-copy-state={state ?? 'idle'}>
+        <Icon name={state === 'done' ? 'check' : 'copy'} size={16} />
+        {label}
+      </Button>
+      {state === 'done' ? <p role="status" className="m-0 w-full rounded-md bg-success-bg px-3 py-2 text-sm font-bold text-success-dark" data-testid="copy-done">{doneText}</p> : null}
+      {state === 'failed' ? (
+        <div role="alert" className="flex w-full flex-col gap-1 text-sm text-danger" data-testid="copy-failed">
+          คัดลอกอัตโนมัติไม่ได้ กดค้างที่ข้อความด้านล่างแล้วเลือกคัดลอก
+          <textarea readOnly className="min-h-24 w-full rounded-md border border-border-input bg-surface p-2 text-sm text-text" value={text} onFocus={(e) => e.target.select()} />
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -66,7 +108,7 @@ export function RoundDeliveryCards({ round }) {
           : round.deliveryAddress ? <p className="m-0 whitespace-pre-wrap text-[0.9375rem] [overflow-wrap:anywhere]">{round.deliveryAddress}</p>
             : <p className="m-0 text-[0.9375rem] text-text-muted">ยังไม่ระบุที่ส่ง ดูหมายเหตุจากฝ่ายขาย</p>}
         {map ? (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <a href={map} target="_blank" rel="noreferrer" className={cn(buttonVariants({ variant: 'secondary' }), 'min-h-11 flex-1 gap-2')}>
               <Icon name="mapPin" size={16} />เปิดแผนที่
             </a>

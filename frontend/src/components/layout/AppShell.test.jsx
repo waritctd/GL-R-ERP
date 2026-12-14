@@ -465,7 +465,8 @@ describe('AppShell desktop top bar', () => {
     [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี', 'เอกสารขาย']],
     // The planner's one work page, การขนส่ง, survives the lock: `/` sends them there.
     [{ role: 'warehouse', canPlanDeliveries: true }, ['การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
-    [{ role: 'warehouse' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    // Spec 0023: every warehouse person works from การขนส่ง, not only the manager.
+    [{ role: 'warehouse' }, ['การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
     [{ role: 'qc' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
   ])('under the lock, places %o and shows nothing the launcher hides', async (role, bar) => {
     vi.stubEnv('VITE_SELF_SERVICE_ONLY', 'true');

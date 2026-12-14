@@ -91,6 +91,7 @@ export function fileCaption(file) {
   const source = file.kind === 'SYSTEM_DOC' ? 'จากระบบ · PDF'
     : file.kind === 'INVOICE' ? 'ใบกำกับภาษี'
       : file.kind === 'DELIVERY_PROOF' ? 'หลักฐานการส่ง'
+      : file.kind === 'DELIVERY_PROOF_REMOVED' ? 'หลักฐานการส่งเดิม (นำออกแล้ว)'
       : file.kind === 'PAYMENT_PROOF' ? 'สลิป'
       : file.uploaderSide === 'WAREHOUSE' ? 'คลังแนบ' : file.uploaderSide === 'SALES' ? 'ฝ่ายขายแนบ' : null;
   return [source, file.kind === 'SYSTEM_DOC' ? null : fileSizeText(file.fileSize)].filter(Boolean).join(' · ');

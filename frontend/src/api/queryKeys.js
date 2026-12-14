@@ -127,6 +127,9 @@ export const queryKeys = {
   // The project's orders (root + add-ons) for the order box / switcher; under 'tickets' so a stage or money change refreshes it.
   // A deal's delivery rounds; under 'tickets' so any deal refresh reloads it.
   deliveryTripsHome: () => ['delivery-trips', 'home'],
+  // Under the home key, so every write that refreshes the home list refreshes the trips tab too.
+  deliveryTripsList: (range, q) => ['delivery-trips', 'home', 'list', range, q],
+  deliveryDriverMatch: (name) => ['delivery-trips', 'driver-match', name],
   roundDetail: (rid) => ['delivery-rounds', 'detail', Number(rid)],
   shippingReport: (params) => ['delivery-rounds', 'report', params],
   invoiceQueue: () => ['delivery-rounds', 'awaiting-invoice'],

@@ -185,7 +185,7 @@ public final class DeliveryRequestDtos {
     /** The warehouse's plan for this round (V248), null when it was never on a trip. {@code state}: PLANNED, DELAYED,
      * REMOVED or DELIVERED. */
     public record TripPlanDto(String state, java.time.LocalDate deliveryDate, String route, String timeSlot,
-                              String vehicle, String note) {}
+                              String vehicle, String note, String vehicleType, String driver) {}
 
     /** {@code invoiceable}: what the order may still be invoiced for (payable minus confirmed invoices); null for the
      * warehouse and import, which never see money. */
@@ -211,14 +211,23 @@ public final class DeliveryRequestDtos {
 
     public record ReportResponse(List<ReportItem> items, int page, int size, int total) {}
 
-    /** One row of the round's history (S2): {@code kind} STATUS_SET, DOC_CORRECTION or CANCEL, oldest first. */
+    /** One row of the round's history (S2): {@code kind} STATUS_SET, DOC_CORRECTION or CANCEL; since V282 (spec 0023) also
+     * TRIP_PLANNED, TRIP_DELAYED, TRIP_EDITED, TRIP_CANCELLED, PROOF_REPLACED and PROOF_REMOVED, whose {@code reason} is the
+     * description of what changed. Oldest first. */
     public record EventDto(String kind, String shipStatus, String reason, String actorName, Instant at) {}
 
     /** The round page (spec 0015 S4). {@code round} is the round as a reader sees it (no prices for the warehouse, lines
      * exactly as sent); {@code paymentState} (PAID, AFTER_DELIVERY, BILLING or null) is a state, never an amount, so the
-     * warehouse reads it too; {@code canAttachProof}: the viewer may add the delivery proof file to this round. */
+     * warehouse reads it too; {@code canAttachProof}: the viewer may add the delivery proof file to this round;
+     * {@code canChangeProof}: the viewer may replace or remove a proof attached by mistake (spec 0023). */
     public record DetailResponse(RoundDto round, OrderRef order, List<EventDto> events, String paymentState,
-                                 boolean canAttachProof) {}
+                                 boolean canAttachProof, boolean canChangeProof) {}
+
+    /** One row of the shipping report's Excel export (spec 0023 p12), in the export's column order. {@code amount} is null
+     * for a reader who never sees money (the warehouse). */
+    public record ReportExportRow(java.time.LocalDate invoiceDate, String customerCode, String customerName, String taxId,
+                                  String branch, String jobCode, String ownerName, java.time.LocalDate shipDate,
+                                  String invoiceNumber, String projectName, BigDecimal amount, String placeAndContact) {}
 
     /** {@code customerCode}: optional รหัสลูกค้า for a new draft (ignored when an open round already exists). */
     public record CreateRequest(Long quotationId, String customerCode) {

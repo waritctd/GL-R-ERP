@@ -114,6 +114,36 @@ public class DeliveryRequestService {
 
     private th.co.glr.hr.customerquotation.CustomerQuotationService customerQuotations;
     private RoundValueRepository values;
+    private TripStops tripStops;
+
+    /** Who tells a trip's driver that a stop left the trip (the trip service; a provider because it needs this service too). */
+    public interface TripStops {
+        /** {@code roundId} left the open trips {@code tripIds} (a pickup or a cancel); the trips are locked and still to settle. */
+        void stopLeft(long roundId, List<Long> tripIds, String why, UserPrincipal actor);
+    }
+
+    /** The trip service registers itself when it is built (it needs this service, so this one cannot take it in its constructor). */
+    public void wireTripStops(TripStops tripStops) {
+        this.tripStops = tripStops;
+    }
+
+    /** Closes an open trip with no PLANNED stop left (DONE if anything was delivered on it, CANCELLED if empty; one holding only
+     * delayed stops stays open). The caller holds the trip's lock. */
+    public void settleTrip(long tripId) {
+        rounds.settleTrip(tripId);
+    }
+
+    /** A round left its open trips: the trip service tells the driver and closes an emptied trip; without it the trips just settle. */
+    private void stopLeft(long rid, List<Long> tripIds, String why, UserPrincipal actor) {
+        if (tripIds.isEmpty()) {
+            return;
+        }
+        if (tripStops != null) {
+            tripStops.stopLeft(rid, tripIds, why, actor);
+        } else {
+            tripIds.forEach(rounds::settleTrip);
+        }
+    }
 
     /** Setter-injected for the same reason; without it a round shows no expected amount. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -262,7 +292,14 @@ public class DeliveryRequestService {
                 throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
             }
         }
+        // The trip's lock comes before the deal's, as in DeliveryTripService#deliver, so the two never wait on each other.
+        Long onTrip = rounds.lockOpenTripOf(rid).orElse(null);
         ticketService.recordRoundDelivery(round.ticketId(), rid, request, actor);
+        if (onTrip != null && rounds.lines(rid).stream().noneMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0)) {
+            // Spec 0023 p11: a delivery that finishes the request also finishes its stop, and the trip when no stop is left.
+            rounds.markDeliveredOnTrip(onTrip, rid);
+            rounds.settleTrip(onTrip);
+        }
         if (WarehouseStaff.is(actor)) {
             boolean grant = holdsGrant(actor);
             return toDto(rounds.findById(rid).orElseThrow(), summary(round.ticketId()), false, true, grant, voidCtx(round.ticketId(), grant), memoFor(actor));
@@ -295,9 +332,12 @@ public class DeliveryRequestService {
         return toDto(rounds.findById(rid).orElseThrow(), s, false, true, grant, voidCtx(round.ticketId(), grant), plannerMemo());
     }
 
+    /** ยังไม่ระบุสถานะ in the picker (spec 0023): clears the stated status; nothing else moves. */
+    private static final String UNSET = "UNSET";
+
     private static final Map<String, String> SHIP_LABEL = Map.of("BY_ROUND", "ตามรอบรถ", "PICKUP_WAREHOUSE", "รับเองที่โกดัง",
         "PICKUP_SHOWROOM", "รับเองที่โชว์รูม", "DELIVERED", "ส่งมอบสินค้าเรียบร้อย", "DAMAGED", "สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)",
-        "DOC_CORRECTED", "แก้ไขเอกสาร", "CANCELLED", "ยกเลิก", "OTHER", "อื่น ๆ");
+        "DOC_CORRECTED", "แก้ไขเอกสาร", "CANCELLED", "ยกเลิก", "OTHER", "อื่น ๆ", UNSET, "ยังไม่ระบุสถานะ");
 
     /** Trimmed reason of 5 to 1000 characters, or a 400 saying {@code what}. */
     private static String requiredReason(String reason, String what) {
@@ -323,7 +363,7 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
         String status = request == null ? null : request.shipStatus();
-        if (status == null || !DeliveryRequestDtos.SHIP_STATUSES.contains(status)) {
+        if (status == null || !(DeliveryRequestDtos.SHIP_STATUSES.contains(status) || UNSET.equals(status))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "เลือกสถานะการส่งของ");
         }
         if ("CANCELLED".equals(status) && !planner) {
@@ -334,6 +374,9 @@ public class DeliveryRequestService {
         String remark = blankToNull(request.remark());
         if (remark != null && remark.length() > 500) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "หมายเหตุถึงคนขับต้องไม่เกิน 500 ตัวอักษร");
+        }
+        if (status.startsWith("PICKUP_") || "CANCELLED".equals(status)) {
+            rounds.lockOpenTripOf(rid); // the trip before the deal, as everywhere else
         }
         tickets.lockTicketForUpdate(peek.ticketId());
         var round = rounds.findById(rid).orElseThrow();
@@ -351,9 +394,9 @@ public class DeliveryRequestService {
         // The pickup flag follows the status only where setPickup would allow it: an INVOICED round with goods left on a live deal.
         boolean pickupAllowed = planner && DeliveryRequestDtos.INVOICED.equals(round.status())
             && DealLifecycle.ACTIVE.equals(s.lifecycle()) && goodsLeft;
-        rounds.setShipStatus(rid, status, remark);
+        rounds.setShipStatus(rid, UNSET.equals(status) ? null : status, remark);
         if (status.startsWith("PICKUP_")) {
-            rounds.removeFromOpenTrip(rid);
+            stopLeft(rid, rounds.removeFromOpenTrip(rid), "ลูกค้ามารับเอง ไม่ต้องส่งแล้ว", actor);
             if (pickupAllowed) {
                 rounds.setCustomerPickup(rid, true);
             }
@@ -362,13 +405,13 @@ public class DeliveryRequestService {
                 rounds.setCustomerPickup(rid, false);
             }
         } else if ("CANCELLED".equals(status)) {
-            rounds.removeFromOpenTrip(rid);
+            stopLeft(rid, rounds.removeFromOpenTrip(rid), "ยกเลิกคำขอส่งของ", actor);
             if (round.customerPickup()) {
                 rounds.setCustomerPickup(rid, false);
             }
         }
         String kind = "CANCELLED".equals(status) ? "CANCEL" : "DOC_CORRECTED".equals(status) ? "DOC_CORRECTION" : "STATUS_SET";
-        rounds.addEvent(rid, kind, status, reason, actor.id(), actor.name());
+        rounds.addEvent(rid, kind, UNSET.equals(status) ? null : status, reason, actor.id(), actor.name());
         String eventKind = "CANCEL".equals(kind) ? TicketEventKind.DELIVERY_CANCELLED
             : "DOC_CORRECTION".equals(kind) ? TicketEventKind.DELIVERY_DOC_CORRECTED : TicketEventKind.DELIVERY_STATUS_CHANGED;
         String text = "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · สถานะการส่งของ: " + SHIP_LABEL.get(status)
@@ -415,6 +458,198 @@ public class DeliveryRequestService {
     private void recordDocCorrection(TicketSummaryDto s, DeliveryRequestRepository.Row round, String reason, String what,
                                      UserPrincipal actor) {
         rounds.addEvent(round.id(), "DOC_CORRECTION", null, reason, actor.id(), actor.name());
+    }
+
+    /**
+     * ตามรอบรถ chosen on the delivery form (spec 0023). The caller (DeliveryTripService#schedule) has checked the planner. The
+     * round must be INVOICED and not cancelled. Sets BY_ROUND and clears a customer pickup the way {@link #setShipStatus}
+     * would, writes history only when the status changes, and sends no notice: the trip's own notice tells sales.
+     */
+    @Transactional
+    public void markByRound(long rid, UserPrincipal actor) {
+        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
+        TicketSummaryDto s = summary(peek.ticketId());
+        tickets.lockTicketForUpdate(peek.ticketId());
+        var round = rounds.findById(rid).orElseThrow();
+        if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "จัดรอบรถได้เฉพาะคำขอที่ออกใบกำกับแล้ว");
+        }
+        if ("CANCELLED".equals(round.shipStatus())) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ยกเลิกแล้ว จัดรอบรถไม่ได้");
+        }
+        boolean goodsLeft = rounds.lines(rid).stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
+        if (round.customerPickup() && DealLifecycle.ACTIVE.equals(s.lifecycle()) && goodsLeft) {
+            rounds.setCustomerPickup(rid, false);
+        }
+        if (!"BY_ROUND".equals(round.shipStatus())) {
+            // As the status sheet does: a damage description (or an "other" remark) is not a note for the driver.
+            boolean describesTheOldStatus = "DAMAGED".equals(round.shipStatus()) || "OTHER".equals(round.shipStatus());
+            rounds.setShipStatus(rid, "BY_ROUND", describesTheOldStatus ? null : round.shipRemark());
+            rounds.addEvent(rid, "STATUS_SET", "BY_ROUND", null, actor.id(), actor.name());
+            tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_STATUS_CHANGED, null, null,
+                "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · สถานะการส่งของ: " + SHIP_LABEL.get("BY_ROUND"));
+        }
+    }
+
+    /**
+     * The delivery form's own fields (spec 0023 p5): the warehouse fills or corrects whom to call, their phone, the place and its
+     * map link, on the round's existing delivery fields (the same ones sales writes). A null field is left as stored, a blank
+     * one clears it; the first contact is the one the form shows, any others stay. One history line says what changed (and the
+     * job's history with it); nothing is written, and no line, when nothing differs. The caller has checked the planner.
+     */
+    @Transactional
+    public void correctDelivery(long rid, String contactName, String contactPhone, String address, String mapUrl, UserPrincipal actor) {
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
+        List<String> said = new java.util.ArrayList<>();
+        List<DeliveryRequestDtos.DeliveryContact> contacts = new java.util.ArrayList<>(round.deliveryContacts());
+        DeliveryRequestDtos.DeliveryContact first = contacts.isEmpty() ? null : contacts.get(0);
+        String name = contactName == null ? (first == null ? null : first.name()) : bounded(contactName, 120, "ชื่อผู้ติดต่อ");
+        String phone = contactPhone == null ? (first == null ? null : first.phone()) : bounded(contactPhone, 40, "เบอร์โทร");
+        if (!java.util.Objects.equals(name, first == null ? null : first.name()) || !java.util.Objects.equals(phone, first == null ? null : first.phone())) {
+            if (name == null && phone != null) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ใส่ชื่อผู้ติดต่อ");
+            }
+            if (name == null) {
+                contacts.remove(0);
+            } else {
+                boolean sameName = first != null && name.equals(first.name());
+                var next = new DeliveryRequestDtos.DeliveryContact(name, first == null ? null : first.role(), phone,
+                    sameName ? first.contactId() : null);
+                if (first == null) {
+                    contacts.add(0, next);
+                } else {
+                    contacts.set(0, next);
+                }
+            }
+            rounds.setDeliveryContacts(rid, contacts);
+            said.add("ผู้ติดต่อ " + (first == null ? "ไม่ระบุ" : contactLine(first)) + " → " + (name == null ? "ไม่ระบุ" : contactLine(name, phone)));
+        }
+        if (address != null) {
+            String next = bounded(address, 1000, "ที่อยู่ส่งของ");
+            if (!java.util.Objects.equals(next, round.deliveryAddress())) {
+                rounds.setDeliveryAddress(rid, next == null ? null : "TYPED", next);
+                said.add("สถานที่ส่ง " + (round.deliveryAddress() == null ? "ไม่ระบุ" : oneLine(round.deliveryAddress())) + " → " + (next == null ? "ไม่ระบุ" : oneLine(next)));
+            }
+        }
+        if (mapUrl != null) {
+            String next = bounded(mapUrl, 1000, "ลิงก์แผนที่");
+            if (next != null && !MAP_URL.matcher(next).matches()) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ลิงก์แผนที่ต้องขึ้นต้นด้วย http:// หรือ https://");
+            }
+            if (!java.util.Objects.equals(next, round.deliveryMapUrl())) {
+                rounds.setDeliveryMapUrl(rid, next);
+                said.add(next == null ? "นำลิงก์แผนที่ออก" : "ลิงก์แผนที่ " + (round.deliveryMapUrl() == null ? "ไม่ระบุ" : "เดิม") + " → ใหม่");
+            }
+        }
+        if (!said.isEmpty()) {
+            recordTripEvent(rid, "TRIP_EDITED", "คลังแก้ข้อมูลการจัดส่ง · " + String.join(" · ", said), actor);
+        }
+    }
+
+    private static String contactLine(DeliveryRequestDtos.DeliveryContact c) {
+        return contactLine(c.name(), c.phone());
+    }
+
+    private static String contactLine(String name, String phone) {
+        return java.util.stream.Stream.of(name, phone).filter(v -> v != null && !v.isBlank()).collect(java.util.stream.Collectors.joining(" "));
+    }
+
+    private static String oneLine(String text) {
+        String a = text.strip().replaceAll("\\s+", " ");
+        return a.length() > 60 ? a.substring(0, 59) + "…" : a;
+    }
+
+    /** What happened to a round on a รอบรถ (spec 0023 p9): one row in the round's history (TRIP_PLANNED, TRIP_DELAYED,
+     * TRIP_EDITED or TRIP_CANCELLED) and one in the job's. No notice here: the trip service tells sales itself. */
+    public void recordTripEvent(long rid, String kind, String text, UserPrincipal actor) {
+        var round = rounds.findById(rid).orElseThrow();
+        String reason = text.length() > 1000 ? text.substring(0, 1000) : text;
+        rounds.addEvent(rid, kind, null, reason, actor.id(), actor.name());
+        tickets.addEvent(round.ticketId(), actor.id(), actor.name(), TicketEventKind.DELIVERY_TRIP_CHANGED, null, null,
+            "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · " + text);
+    }
+
+    /** Where the round goes and whom to call, one line for a notice: the address's first line, then each contact. */
+    public String placeAndContact(long rid) {
+        var round = rounds.findById(rid).orElseThrow();
+        String place = round.deliveryAddress() == null || round.deliveryAddress().isBlank() ? null
+            : round.deliveryAddress().strip().split("\\R", 2)[0];
+        String contacts = (round.deliveryContacts() == null ? List.<DeliveryRequestDtos.DeliveryContact>of() : round.deliveryContacts())
+            .stream().map(c -> java.util.stream.Stream.of(c.name(), c.phone()).filter(v -> v != null && !v.isBlank())
+                .collect(java.util.stream.Collectors.joining(" ")))
+            .filter(v -> !v.isBlank()).collect(java.util.stream.Collectors.joining(", "));
+        return java.util.stream.Stream.of(place == null ? null : "ส่งที่ " + place, contacts.isEmpty() ? null : "ติดต่อ " + contacts)
+            .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.joining(" · "));
+    }
+
+    /** The round's files that count toward the per-round limit: system documents and retired proofs do not. */
+    private long countedFiles(long rid) {
+        return rounds.files(rid).stream()
+            .filter(f -> !AttachType.SYSTEM_DOC.equals(f.kind()) && !AttachType.DELIVERY_PROOF_REMOVED.equals(f.kind())).count();
+    }
+
+    /** Whoever may attach proof of delivery ({@link #addFile}): any warehouse person, or the job's delivery writers. The
+     * round is locked and re-read, and must be INVOICED. */
+    private DeliveryRequestRepository.Row lockedProofRound(long rid, UserPrincipal actor) {
+        var round = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
+        if (WarehouseStaff.is(actor)) {
+            requireWarehouseRead(round);
+        } else {
+            requireWrite(summary(round.ticketId()), actor);
+        }
+        tickets.lockTicketForUpdate(round.ticketId());
+        round = rounds.findById(rid).orElseThrow();
+        if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "แก้หลักฐานส่งมอบได้เฉพาะคำขอที่ออกใบกำกับแล้ว");
+        }
+        return round;
+    }
+
+    private String requireProof(long rid, long attachmentId) {
+        return rounds.proofFileName(rid, attachmentId).orElseThrow(() ->
+            new ApiException(HttpStatus.CONFLICT, "ไฟล์หลักฐานนี้ถูกเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่"));
+    }
+
+    /**
+     * A wrong proof of delivery swapped for the right one (spec 0023 p10), soft like {@link #replaceInvoiceFile}: the old row
+     * becomes DELIVERY_PROOF_REMOVED and stays downloadable; the new file is the proof. One history row each side.
+     */
+    @Transactional
+    public RoundDto replaceProof(long rid, MultipartFile file, long replaces, UserPrincipal actor) {
+        var round = lockedProofRound(rid, actor);
+        String oldName = requireProof(rid, replaces);
+        String mime = allowedMime(file);
+        FileStorageService.StoredFile stored = fileStorage.store("tickets", round.ticketId(), file, Set.of());
+        fileStorage.deleteOnRollback(stored);
+        boolean warehouse = WarehouseStaff.is(actor);
+        rounds.retireProof(replaces);
+        attachments.save(round.ticketId(), null, stored.fileName(), stored.filePath(), mime, stored.fileSize(),
+            AttachType.DELIVERY_PROOF, actor.id(), rid, warehouse ? "WAREHOUSE" : "SALES");
+        proofChanged(round, "PROOF_REPLACED", "เปลี่ยนหลักฐานส่งมอบ จาก " + oldName + " เป็น " + stored.fileName()
+            + " · ไฟล์เดิมยังเปิดดูได้", actor);
+        return proofDto(rid, actor);
+    }
+
+    /** A proof of delivery attached by mistake taken off the round (spec 0023 p10); the file stays, marked removed. */
+    @Transactional
+    public RoundDto removeProof(long rid, long attachmentId, UserPrincipal actor) {
+        var round = lockedProofRound(rid, actor);
+        String oldName = requireProof(rid, attachmentId);
+        rounds.retireProof(attachmentId);
+        proofChanged(round, "PROOF_REMOVED", "นำหลักฐานส่งมอบ " + oldName + " ออก · ไฟล์เดิมยังเปิดดูได้", actor);
+        return proofDto(rid, actor);
+    }
+
+    private void proofChanged(DeliveryRequestRepository.Row round, String kind, String text, UserPrincipal actor) {
+        rounds.addEvent(round.id(), kind, null, text.length() > 1000 ? text.substring(0, 1000) : text, actor.id(), actor.name());
+        tickets.addEvent(round.ticketId(), actor.id(), actor.name(), TicketEventKind.DELIVERY_PROOF_CHANGED, null, null,
+            "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · " + text);
+    }
+
+    private RoundDto proofDto(long rid, UserPrincipal actor) {
+        var round = rounds.findById(rid).orElseThrow();
+        boolean warehouse = WarehouseStaff.is(actor);
+        return toDto(round, summary(round.ticketId()), !warehouse, warehouse, false, VoidCtx.NONE, warehouse ? memoFor(actor) : new Memo());
     }
 
     // Every public overload carries its own @Transactional: a call to `this` skips the Spring proxy.
@@ -787,7 +1022,7 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ปิดแล้ว แนบไฟล์เพิ่มไม่ได้");
         }
         String mime = allowedMime(file);
-        if (rounds.files(rid).stream().filter(f -> !AttachType.SYSTEM_DOC.equals(f.kind())).count() >= MAX_FILES_PER_ROUND) {
+        if (countedFiles(rid) >= MAX_FILES_PER_ROUND) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "แนบไฟล์ได้ไม่เกิน " + MAX_FILES_PER_ROUND + " ไฟล์ต่อคำขอ");
         }
         FileStorageService.StoredFile stored = fileStorage.store("tickets", round.ticketId(), file, Set.of());
@@ -1299,14 +1534,37 @@ public class DeliveryRequestService {
         return rounds.report(from, to, status == null || status.isBlank() ? null : status, q, wide ? null : actor.id(), pr);
     }
 
+    /** Most rows one export carries; a wider filter is cut here (the screen says so). */
+    public static final int EXPORT_MAX_ROWS = 5000;
+
+    /** The report's rows as an Excel workbook (spec 0023 p12): same readers, filters and order as {@link #report}, every
+     * page. The warehouse gets the amount column empty (it never reads money). */
+    public ReportFile exportReport(LocalDate from, LocalDate to, String status, String q, UserPrincipal actor) {
+        boolean wide = reportReaderIsWide(actor);
+        boolean money = !WarehouseStaff.is(actor);
+        // One row past the cap says the filter was wider than the file.
+        var rows = rounds.reportExport(from, to, status == null || status.isBlank() ? null : status, q, wide ? null : actor.id(),
+            EXPORT_MAX_ROWS + 1, money);
+        boolean cut = rows.size() > EXPORT_MAX_ROWS;
+        return new ReportFile(ShippingReportExporter.write(cut ? rows.subList(0, EXPORT_MAX_ROWS) : rows), cut ? EXPORT_MAX_ROWS : rows.size(), cut);
+    }
+
+    /** The export's workbook, how many rows it holds, and whether the filter matched more than {@link #EXPORT_MAX_ROWS}. */
+    public record ReportFile(byte[] workbook, int rows, boolean truncated) {}
+
+    /** Whether the person reads every round's own page (the report and {@link #detail}); false for a rep who reads only their own jobs. */
+    public boolean readsEveryRound(UserPrincipal actor) {
+        return !"import".equals(actor.role()) && (WarehouseStaff.is(actor) || List.of("account", "ceo", "sales_manager").contains(actor.role())
+            || holdsGrant(actor) || OversightReader.holder(actor, employees::canReadAllSales)
+            || employees.canManageAllSalesDocuments(actor));
+    }
+
     /** Who reads the report and the round page (S3, S4): true = every row, false = a rep's own jobs only; a 403 for the rest. */
     private boolean reportReaderIsWide(UserPrincipal actor) {
         if ("import".equals(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
-        boolean wide = WarehouseStaff.is(actor) || List.of("account", "ceo", "sales_manager").contains(actor.role())
-            || holdsGrant(actor) || OversightReader.holder(actor, employees::canReadAllSales)
-            || employees.canManageAllSalesDocuments(actor);
+        boolean wide = readsEveryRound(actor);
         if (!wide && !"sales".equals(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
@@ -1337,9 +1595,9 @@ public class DeliveryRequestService {
         RoundDto dto = toDto(round, s, false, warehouse, holdsGrant(actor), VoidCtx.NONE, memo);
         var events = rounds.events(rid).stream()
             .map(e -> new DeliveryRequestDtos.EventDto(e.kind(), e.shipStatus(), e.reason(), e.actorName(), e.createdAt())).toList();
-        boolean canAttach = DeliveryRequestDtos.INVOICED.equals(round.status()) && (warehouse || writer)
-            && rounds.files(rid).stream().filter(f -> !AttachType.SYSTEM_DOC.equals(f.kind())).count() < MAX_FILES_PER_ROUND;
-        return new DeliveryRequestDtos.DetailResponse(dto, orderRef(s), events, round.paymentState(), canAttach);
+        boolean canChange = DeliveryRequestDtos.INVOICED.equals(round.status()) && (warehouse || writer);
+        boolean canAttach = canChange && countedFiles(rid) < MAX_FILES_PER_ROUND;
+        return new DeliveryRequestDtos.DetailResponse(dto, orderRef(s), events, round.paymentState(), canAttach, canChange);
     }
 
     /** The issuer's read-only list of confirmed invoices, newest 100. {@code canVoid} is the round's own void rule (the

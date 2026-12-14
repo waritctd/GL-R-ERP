@@ -841,14 +841,15 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
 
         assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(rid[0], rid[1], rid[2]);
         assertThat(trips.home(manager).waiting().get(0).requestedDate()).as("requested dates sort first").isEqualTo(TODAY.plusDays(3));
-        refusal(() -> trips.home(warehouse), HttpStatus.FORBIDDEN);
+        assertThat(trips.home(warehouse).waiting()).as("every warehouse person reads the trips (spec 0023)")
+            .extracting(r -> r.roundId()).contains(rid[0]);
         assertThat(trips.home(salesActor).waiting()).as("the sales team reads the outbound leg").extracting(r -> r.roundId()).contains(rid[0]);
         UserPrincipal importUser = actor(manager.id(), "import"); // import never sees the outbound leg (Ploy 11-27)
         refusal(() -> trips.home(importUser), HttpStatus.FORBIDDEN);
         var all = List.of(rid[0], rid[1], rid[2]);
-        refusal(() -> trips.create(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.minusDays(1), "สายบางนา", null, null, null, all), manager),
+        refusal(() -> trips.create(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.minusDays(1), "สายบางนา", null, null, null, all, null, null), manager),
             HttpStatus.BAD_REQUEST);
-        var request = new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(1), "สายบางนา", "เช้า", null, null, all);
+        var request = new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(1), "สายบางนา", "เช้า", null, null, all, null, null);
         refusal(() -> trips.create(request, importUser), HttpStatus.FORBIDDEN);
         refusal(() -> trips.create(request, salesActor), HttpStatus.FORBIDDEN);
         var trip = trips.create(request, manager);
@@ -860,12 +861,21 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         });
         assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).hasSize(3);
 
-        // An update without roundIds changes the fields only.
-        trips.update(trip.id(), new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(1), "สายบางนา", "บ่าย", null, null, null), manager);
+        // Spec 0023 p8: only the manager edits or cancels a trip; any warehouse person may delay a stop.
+        var edit = new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(1), "สายบางนา", "บ่าย", null, null, null, null, null);
+        refusal(() -> trips.update(trip.id(), edit, warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> trips.cancel(trip.id(), warehouse), HttpStatus.FORBIDDEN);
+        // An update without roundIds changes the fields only; any change tells sales once, not once per order (p7).
+        trips.update(trip.id(), edit, manager);
         assertThat(trips.home(manager).trips().get(0).rounds()).hasSize(3);
-        trips.update(trip.id(), new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(2), "สายบางนา", "บ่าย", null, null, null), manager);
-        assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).as("one notice for the date change, not one per order").hasSize(4);
-        trips.delay(trip.id(), rid[2], true, manager);
+        assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).as("a slot change tells sales").hasSize(4);
+        trips.update(trip.id(), new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(2), "สายบางนา", "บ่าย", null, null, null, null, null), manager);
+        assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).as("one notice for the date change, not one per order").hasSize(5);
+        assertThat(rounds.detail(rid[0], manager).events()).extracting(e -> e.kind()).contains("TRIP_PLANNED", "TRIP_EDITED");
+        trips.delay(trip.id(), rid[2], true, warehouse);
+        assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).as("เลื่อนส่ง reaches the sales owner").hasSize(6);
+        assertThat(rounds.detail(rid[2], manager).events()).extracting(e -> e.kind()).contains("TRIP_DELAYED");
+        assertThat(eventKinds(ticket[2])).as("and the job's history").contains("DELIVERY_TRIP_CHANGED");
         var pressed = trips.deliver(trip.id(), manager);
         assertThat(pressed.results()).extracting(r -> r.roundId(), r -> r.delivered())
             .containsExactly(org.assertj.core.groups.Tuple.tuple(rid[0], true), org.assertj.core.groups.Tuple.tuple(rid[1], false));
@@ -882,6 +892,143 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(trips.home(manager).waiting()).as("a delivered order leaves the queue")
             .extracting(r -> r.roundId()).doesNotContain(rid[0]);
         refusal(() -> trips.deliver(trip.id(), manager), HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void deliveryForm_groupsBySlotAndVehicle_tellsSalesAndOnlyAMatchedDriver_andCancelReachesTheOwner() throws Exception {
+        List<Long> mailed = new java.util.ArrayList<>();
+        SalesNotificationMailer mailer = new SalesNotificationMailer() {
+            @Override public void emailForRole(String role, List<Long> ids, String title, String message, String link) { }
+            @Override public void emailForEmployee(long employeeId, String title, String message, String link) { mailed.add(employeeId); }
+        };
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง ฟอร์ม", "wh-mgr-form@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        long driver = createEmployee(employees, "ทดลอง ขับดี", "driver-form@glr.co.th", "SA", "ฝ่ายขาย", "Sales Support");
+        long twinA = createEmployee(employees, "ชื่อซ้ำ ทดสอบ", "twin-a@glr.co.th", "SALES", "แผนกขาย", null);
+        long twinB = createEmployee(employees, "ชื่อซ้ำ ทดสอบ", "twin-b@glr.co.th", "WH", "คลังสินค้า", null);
+        UserPrincipal issuer = issuer("issuer-form@glr.co.th");
+        var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, mailer), transactionManager));
+        long[] rid = new long[3];
+        long[] ticket = new long[3];
+        for (int i = 0; i < 3; i++) {
+            ticket[i] = confirmedDeal();
+            rid[i] = rounds.createDraft(ticket[i], null, salesActor).id();
+            rounds.send(picked(rid[i]), null, salesActor);
+            rounds.forward(rid[i], warehouse);
+            invoice(rid[i], "IV2612-8" + i, "1000", issuer);
+        }
+        String pickup = "รถกระบะ (บริษัท)";
+        java.util.function.BiFunction<Long, String, th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest> form = (r, d) ->
+            new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(r, TODAY.plusDays(1), "เช้า", pickup, d);
+        refusal(() -> trips.schedule(form.apply(rid[0], null), warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid[0], TODAY.plusDays(1),
+            "เช้า", "รถบรรทุก", null), manager), HttpStatus.BAD_REQUEST);
+
+        // A typed name that is exactly one employee (spaces, case and "คุณ" ignored) is told; sales always is.
+        var first = trips.schedule(form.apply(rid[0], "คุณ ทดลอง  ขับดี"), manager);
+        assertThat(first.vehicleType()).isEqualTo(pickup);
+        assertThat(first.route()).as("the form has no สายส่ง").isNull();
+        assertThat(rounds.detail(rid[0], manager).round().shipStatus()).isEqualTo("BY_ROUND");
+        assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).singleElement().asString().contains("เช้า", pickup);
+        assertThat(jdbc.queryForList("SELECT link FROM hr.notification WHERE employee_id = :e AND type = 'DELIVERY_TRIP'",
+            Map.of("e", driver), String.class)).as("a sales driver opens the trips tab, never a page the driver may not read")
+            .containsExactly("/my-orders?leg=trips&trip=" + first.id());
+        // Same date, slot and vehicle: the same trip.
+        assertThat(trips.schedule(form.apply(rid[1], null), manager).id()).isEqualTo(first.id());
+        // Another slot is another trip; a name two people share, or nobody has, is an outsourced driver: nobody else hears.
+        var afternoon = trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid[2], TODAY.plusDays(1),
+            "บ่าย", pickup, "ชื่อซ้ำ ทดสอบ"), manager);
+        assertThat(afternoon.id()).isNotEqualTo(first.id());
+        assertThat(notices(twinA, "DELIVERY_TRIP")).isEmpty();
+        assertThat(notices(twinB, "DELIVERY_TRIP")).isEmpty();
+        assertThat(notices(driver, "DELIVERY_TRIP")).as("the driver hears of each of their stops").hasSize(2);
+        assertThat(notices(driver, "DELIVERY_TRIP")).as("the title leads the message, on its own line").allMatch(m -> m.startsWith("มีงานส่งสินค้าให้คุณขับ\n"));
+        assertThat(mailed).as("a driver notice is portal only: only sales is mailed").doesNotContain(driver);
+        assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).hasSize(3);
+
+        // เอกสารอื่น ๆ: any warehouse person, per job on the trip.
+        var withDocs = trips.setOtherDocs(first.id(), ticket[0], new th.co.glr.hr.deliverytrip.DeliveryTripDtos.OtherDocsRequest(" DO-001 "), warehouse);
+        assertThat(withDocs.rounds()).filteredOn(r -> r.roundId() == rid[0]).singleElement().matches(r -> "DO-001".equals(r.otherDocs()));
+
+        // ยกเลิกรอบรถนี้ reaches the sales owner and both histories.
+        trips.cancel(afternoon.id(), manager);
+        assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).hasSize(4);
+        assertThat(rounds.detail(rid[2], manager).events()).extracting(e -> e.kind()).contains("TRIP_PLANNED", "TRIP_CANCELLED");
+        assertThat(eventKinds(ticket[2])).contains("DELIVERY_TRIP_CHANGED");
+    }
+
+    @Test
+    void aTripClosesWhenItsLastStopIsDeliveredOnTheJobPage_andADelayedStopRescheduledLeavesNoOpenTrip() throws Exception {
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง ปิดรอบ", "wh-mgr-close@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        UserPrincipal issuer = issuer("issuer-close@glr.co.th");
+        var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+        long[] ticket = new long[2];
+        long[] rid = new long[2];
+        for (int i = 0; i < 2; i++) {
+            ticket[i] = confirmedDeal();
+            jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticket[i]));
+            new TicketRepository(jdbc).addEvent(ticket[i], salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+            rid[i] = rounds.createDraft(ticket[i], null, salesActor).id();
+            rounds.send(picked(rid[i]), null, salesActor);
+            rounds.forward(rid[i], warehouse);
+            invoice(rid[i], "IV2612-7" + i, "1000", issuer);
+        }
+        String vehicle = "รถกระบะ (บริษัท)";
+        var day1 = trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid[0], TODAY.plusDays(1), "เช้า", vehicle, null), manager);
+        var day2 = trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid[1], TODAY.plusDays(2), "เช้า", vehicle, null), manager);
+        java.util.function.Function<Long, String> status = id -> jdbc.queryForObject("SELECT status FROM sales.delivery_trip WHERE delivery_trip_id = :i", Map.of("i", id), String.class);
+
+        // Recording the whole request on the job page marks its row on the trip and finishes a trip with nothing left (p11).
+        var all = new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null);
+        rounds.recordDelivery(rid[0], all, warehouse);
+        assertThat(status.apply(day1.id())).isEqualTo("DONE");
+        assertThat(jdbc.queryForObject("SELECT state FROM sales.delivery_trip_round WHERE delivery_trip_id = :i AND delivery_request_id = :r",
+            Map.of("i", day1.id(), "r", rid[0]), String.class)).isEqualTo("DELIVERED");
+        assertThat(rounds.list(ticket[0], salesActor).rounds().get(0).trip().state()).isEqualTo("DELIVERED");
+
+        // A stop delayed off the only stop of its trip leaves that trip open; rescheduling it closes the old one.
+        trips.delay(day2.id(), rid[1], true, warehouse);
+        assertThat(status.apply(day2.id())).isEqualTo("OPEN");
+        var moved = trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid[1], TODAY.plusDays(3), "บ่าย", vehicle, null), manager);
+        assertThat(status.apply(day2.id())).as("no empty trip stays open").isEqualTo("CANCELLED");
+        assertThat(status.apply(moved.id())).isEqualTo("OPEN");
+        // A trip may not be emptied by an edit; ยกเลิกรอบรถนี้ is the way.
+        refusal(() -> trips.update(moved.id(), new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(3), null, "บ่าย", null, null, List.of(), vehicle, null), manager),
+            HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void aNicknameOnlyMatchesSalesSupport_aFullNameMatchesAnyone_andTheSalesCardShowsVehicleAndDriver() throws Exception {
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง คนขับ", "wh-mgr-drv@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        long outsider = createEmployee(employees, "สมหมาย ทดลองใช้", "outsider-drv@glr.co.th", "WH", "คลังสินค้า", null);
+        jdbc.update("UPDATE hr.employee SET nickname = 'หมาย' WHERE employee_id = :e", Map.of("e", outsider));
+        UserPrincipal issuer = issuer("issuer-drv@glr.co.th");
+        var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+        long ticket = confirmedDeal();
+        long rid = rounds.createDraft(ticket, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        invoice(rid, "IV2612-6", "1000", issuer);
+        String vehicle = "รถ 6 ล้อ (ธรรมดา)";
+
+        assertThat(trips.driverMatch("หมาย", manager).name()).as("a nickname outside Sales Support is nobody").isNull();
+        assertThat(trips.driverMatch("สมหมาย ทดลองใช้", manager).name()).as("a full name matches any active employee").isNotNull();
+        trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid, TODAY.plusDays(1), "บ่าย", vehicle, "หมาย"), manager);
+        assertThat(notices(outsider, "DELIVERY_TRIP")).isEmpty();
+        // The sales owner's card names the vehicle type and the driver, so it is never an empty bold line.
+        assertThat(rounds.list(ticket, salesActor).rounds().get(0).trip()).satisfies(plan -> {
+            assertThat(plan.vehicleType()).isEqualTo(vehicle);
+            assertThat(plan.driver()).isEqualTo("หมาย");
+            assertThat(plan.timeSlot()).isEqualTo("บ่าย");
+        });
     }
 
     @Test
@@ -904,7 +1051,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).doesNotContain(rid);
         assertThat(trips.home(manager).pickups()).extracting(r -> r.roundId()).contains(rid);
         refusal(() -> trips.create(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(1), "สายบางนา", null, null, null,
-            List.of(rid)), manager), HttpStatus.CONFLICT);
+            List.of(rid), null, null), manager), HttpStatus.CONFLICT);
         refusal(() -> rounds.setPickup(rid, false, warehouse), HttpStatus.FORBIDDEN);
         assertThat(rounds.setPickup(rid, false, manager).customerPickup()).isFalse();
         assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(rid);
@@ -1439,7 +1586,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     @Test
-    void shippingReport_listsSentRoundsWithoutDrafts_filtersThem_andReadsPerRole() {
+    void shippingReport_listsSentRoundsWithoutDrafts_filtersThem_andReadsPerRole() throws java.io.IOException {
         long ticketId = confirmedDeal();
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
         assertThat(rounds.report(null, null, null, null, null, null, warehouse).items()).as("a draft is not listed").isEmpty();
@@ -1486,6 +1633,33 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(seenByOwner.round().canCancelShip()).isFalse();
         refusal(() -> rounds.detail(rid, otherSales), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.detail(rid, actor(warehouse.id(), "import")), HttpStatus.FORBIDDEN);
+
+        // Spec 0023 p10: a wrong proof is replaced, then removed; each old file stays on the round, marked removed, and each
+        // step is one history row on the round and one on the job.
+        long wrong = rounds.addFile(rid, new MockMultipartFile("file", "wrong.jpg", "image/jpeg", new byte[] {1}), warehouse).files().stream()
+            .filter(f -> "DELIVERY_PROOF".equals(f.kind())).findFirst().orElseThrow().attachmentId();
+        refusal(() -> rounds.removeProof(rid, wrong, otherSales), HttpStatus.FORBIDDEN);
+        var replaced = rounds.replaceProof(rid, new MockMultipartFile("file", "right.jpg", "image/jpeg", new byte[] {2}), wrong, warehouse);
+        assertThat(replaced.files()).extracting(f -> f.fileName() + ":" + f.kind())
+            .contains("wrong.jpg:DELIVERY_PROOF_REMOVED", "right.jpg:DELIVERY_PROOF");
+        refusal(() -> rounds.removeProof(rid, wrong, warehouse), HttpStatus.CONFLICT);
+        long right = replaced.files().stream().filter(f -> "DELIVERY_PROOF".equals(f.kind())).findFirst().orElseThrow().attachmentId();
+        assertThat(rounds.removeProof(rid, right, salesActor).files()).extracting(f -> f.kind())
+            .doesNotContain("DELIVERY_PROOF").contains("DELIVERY_PROOF_REMOVED");
+        assertThat(rounds.detail(rid, warehouse).events()).extracting(e -> e.kind()).endsWith("PROOF_REPLACED", "PROOF_REMOVED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'DELIVERY_PROOF_CHANGED'",
+            Map.of("t", ticketId), Integer.class)).isEqualTo(2);
+
+        // p12: the export holds the report's rows in the team's columns; the warehouse never gets the amount.
+        try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(rounds.exportReport(null, null, null, null, salesActor).workbook()))) {
+            var row = book.getSheetAt(0).getRow(1);
+            assertThat(row.getCell(8).getStringCellValue()).isEqualTo("IV-DETAIL-1");
+            assertThat(row.getCell(10).getNumericCellValue()).isEqualTo(1234.0);
+        }
+        try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(rounds.exportReport(null, null, null, null, warehouse).workbook()))) {
+            assertThat(book.getSheetAt(0).getRow(1).getCell(10).getCellType()).isEqualTo(org.apache.poi.ss.usermodel.CellType.BLANK);
+        }
+        refusal(() -> rounds.exportReport(null, null, null, null, actor(warehouse.id(), "import")), HttpStatus.FORBIDDEN);
     }
 
     /** What a rep does before sending: the job's own customer, unless the round already has a pick. */
@@ -1811,7 +1985,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             assertThat(r.deliveryContacts()).containsExactly(ARUN);
         });
         var trip = trips.create(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(1), "สายบางนา", null, null,
-            null, List.of(rid)), manager);
+            null, List.of(rid), null, null), manager);
         assertThat(trip.rounds()).singleElement().satisfies(r -> {
             assertThat(r.deliveryAddress()).isEqualTo("ที่อยู่ใหม่ของรอบนี้");
             assertThat(r.deliveryContacts()).containsExactly(ARUN);

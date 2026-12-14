@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import th.co.glr.hr.auth.SessionContext;
 import th.co.glr.hr.deliverytrip.DeliveryTripDtos.DelayRequest;
@@ -31,9 +32,35 @@ public class DeliveryTripController {
         return service.home(sessions.requireUser(session));
     }
 
+    /** The trips tab (spec 0023 p6): THIS_WEEK, NEXT_WEEK or ALL, optionally searched, cut at a few hundred trips. */
+    @GetMapping("/list")
+    DeliveryTripDtos.Schedule list(@RequestParam(required = false) String range, @RequestParam(required = false) String q,
+                                   HttpSession session) {
+        return service.list(range, q, sessions.requireUser(session));
+    }
+
+    /** Whom a typed คนขับ counts as: the employee who will be told, or nobody (an outsourced driver). The manager's form. */
+    @GetMapping("/driver-match")
+    DeliveryTripDtos.DriverMatch driverMatch(@RequestParam(required = false) String name, HttpSession session) {
+        return service.driverMatch(name, sessions.requireUser(session));
+    }
+
     @PostMapping
     Trip create(@RequestBody TripRequest request, HttpSession session) {
         return service.create(request, sessions.requireUser(session));
+    }
+
+    /** บันทึกข้อมูลการจัดส่ง (spec 0023): one round onto the trip of its date, slot and vehicle type. */
+    @PostMapping("/schedule")
+    Trip schedule(@RequestBody DeliveryTripDtos.ScheduleRequest request, HttpSession session) {
+        return service.schedule(request, sessions.requireUser(session));
+    }
+
+    /** เอกสารอื่น ๆ of one job on one trip (spec 0023). */
+    @PatchMapping("/{id}/tickets/{ticketId}/other-docs")
+    Trip setOtherDocs(@PathVariable long id, @PathVariable long ticketId, @RequestBody DeliveryTripDtos.OtherDocsRequest request,
+                      HttpSession session) {
+        return service.setOtherDocs(id, ticketId, request, sessions.requireUser(session));
     }
 
     @PatchMapping("/{id}")

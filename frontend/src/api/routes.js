@@ -515,10 +515,15 @@ export const API_ROUTES = {
     deal: (id) => `/api/finance/deals/${id}`,
     action: (id, action) => `/api/finance/deals/${id}/${action}`,
   },
-  // Warehouse delivery trips (V248). Mirrors DeliveryTripController; the warehouse manager only.
+  // Warehouse delivery trips (V248, spec 0023). Mirrors DeliveryTripController: every warehouse person reads, delays a stop and
+  // types เอกสารอื่น ๆ; the warehouse manager plans, edits, cancels and delivers.
   deliveryTrips: {
     home: '/api/delivery-trips/home',
+    list: '/api/delivery-trips/list',
+    driverMatch: '/api/delivery-trips/driver-match',
     create: '/api/delivery-trips',
+    schedule: '/api/delivery-trips/schedule',
+    otherDocs: (id, ticketId) => `/api/delivery-trips/${id}/tickets/${ticketId}/other-docs`,
     one: (id) => `/api/delivery-trips/${id}`,
     delay: (id, rid) => `/api/delivery-trips/${id}/rounds/${rid}/delay`,
     cancel: (id) => `/api/delivery-trips/${id}/cancel`,
@@ -528,6 +533,9 @@ export const API_ROUTES = {
   deliveryRequests: {
     awaitingInvoice: '/api/delivery-requests/awaiting-invoice',
     report: '/api/delivery-requests/report',
+    reportExport: '/api/delivery-requests/report/export',
+    replaceProof: (rid, attachmentId) => `/api/delivery-requests/${rid}/proof/${attachmentId}/replace`,
+    removeProof: (rid, attachmentId) => `/api/delivery-requests/${rid}/proof/${attachmentId}/remove`,
     detail: (rid) => `/api/delivery-requests/${rid}/detail`,
     issued: '/api/delivery-requests/issued',
     paymentProof: (rid) => `/api/delivery-requests/${rid}/payment-proof`,

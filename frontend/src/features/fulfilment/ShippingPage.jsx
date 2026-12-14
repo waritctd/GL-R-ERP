@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
-import { canAccessPath, canReadOutbound, runsImportSteps } from '../../app/permissions.js';
+import { canAccessPath, canReadOutbound, isWarehouseStaff, runsImportSteps } from '../../app/permissions.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
@@ -14,6 +14,7 @@ import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { MyOrdersPage } from '../myOrders/MyOrdersPage.jsx';
+import { TripsSchedule } from '../warehouse/TripsSchedule.jsx';
 import { WarehouseHome } from '../warehouse/WarehouseHome.jsx';
 import { dowLong, NAME_MODES, setNameMode, useNameMode } from '../warehouse/tripText.jsx';
 import { ImportFulfilmentPage } from './ImportFulfilmentPage.jsx';
@@ -24,6 +25,8 @@ const READ_ONLY_NOTE = {
   in: 'นำของเข้าดูได้อย่างเดียว ฝ่ายนำเข้าเป็นผู้จัดรอบนำเข้าและเลื่อนขั้นตอน',
   out: 'ส่งของออกดูได้อย่างเดียว ฝ่ายคลังสินค้าเป็นผู้ตรวจเอกสารและจัดรอบรถ',
   salesOut: 'ส่งของออกดูได้อย่างเดียว ขอส่งของได้ที่แท็บ ส่งของ ของงานนั้น',
+  staffOut: 'ผู้จัดการคลังเป็นผู้เปลี่ยนสถานะและจัดรอบรถ · เลื่อนส่งได้ที่แท็บ รอบการจัดส่ง',
+  trips: 'รอบการจัดส่งดูได้อย่างเดียว ฝ่ายคลังสินค้าเป็นผู้จัดรอบรถ',
 };
 
 /**
@@ -31,6 +34,9 @@ const READ_ONLY_NOTE = {
  * warehouse manager's home). Who may act on which leg is the backend's (import writes the rounds, the warehouse planner writes
  * the trips); the other side reads. `sales` (/my-orders): the sales team's นำของเข้า is its own list (MyOrdersPage), ส่งของออก the
  * same read-only queue. A person who may not read ส่งของออก (canReadOutbound) gets their one leg as before, with no rail.
+ * Spec 0023: รอบการจัดส่ง is its own tab (the trips, with the new-trip button). Every warehouse person reads ส่งของออก, the trips
+ * and the report, and delays a stop; only the manager (canPlanDeliveries) sets a status or plans. A warehouse person who is
+ * not the manager does not read นำของเข้า (the server lets only the planner read it).
  */
 export function ShippingPage({ user, showToast, sales = false }) {
   const queryClient = useQueryClient();
@@ -44,35 +50,40 @@ export function ShippingPage({ user, showToast, sales = false }) {
   const view = sales ? 'sales' : 'rounds';
   useEffect(() => writeShippingView(user.id, view), [user.id, view]); // arriving by a link counts as picking the view
   const planner = Boolean(user.canPlanDeliveries);
+  const warehouse = isWarehouseStaff(user);
   const twoLegs = canReadOutbound(user);
+  const inbound = !warehouse || planner;
+  const legs = [...(inbound ? ['in'] : []), 'out', 'trips', 'report'];
   const requested = params.get('leg');
-  const leg = twoLegs && (['in', 'out', 'report'].includes(requested)) ? requested : (planner && !sales ? 'out' : 'in');
+  const leg = twoLegs && legs.includes(requested) ? requested : (warehouse && !sales ? 'out' : 'in');
 
   // The same keys the legs use, so the rail's counts and the leg below share one request each.
   const inKey = sales ? queryKeys.myIncoming() : queryKeys.shipmentRounds();
-  const rounds = useQuery({ queryKey: queryKeys.shipmentRounds(), queryFn: () => api.shipmentRounds.list(), enabled: twoLegs && !sales });
+  const rounds = useQuery({ queryKey: queryKeys.shipmentRounds(), queryFn: () => api.shipmentRounds.list(), enabled: twoLegs && !sales && inbound });
   const incoming = useQuery({ queryKey: queryKeys.myIncoming(), queryFn: () => api.myIncoming.get(), enabled: twoLegs && sales, retry: false });
   const home = useQuery({ queryKey: queryKeys.deliveryTripsHome(), queryFn: () => api.deliveryTrips.home(), enabled: twoLegs });
 
   if (!twoLegs) return sales ? <MyOrdersPage user={user} showToast={showToast} /> : <ImportFulfilmentPage user={user} showToast={showToast} />;
 
-  const readOnly = { in: !sales && !runsImportSteps(user), out: !planner };
+  const readOnly = { in: !sales && !runsImportSteps(user), out: !planner, trips: !warehouse };
   const inCount = sales ? incoming.data?.rows.length : rounds.data?.rounds.length;
   const hd = home.data;
   const outCount = hd ? hd.toCheck.length + hd.waiting.length + hd.pickups.length : undefined;
+  const openTrips = hd ? hd.trips.filter((t) => t.status === 'OPEN').length : undefined;
   const tabs = [
-    { id: 'in', label: 'นำของเข้า', badge: inCount ?? (incoming.isError || rounds.isError ? '—' : '…') },
+    ...(inbound ? [{ id: 'in', label: 'นำของเข้า', badge: inCount ?? (incoming.isError || rounds.isError ? '—' : '…') }] : []),
     { id: 'out', label: 'ส่งของออก', badge: outCount ?? (home.isError ? '—' : '…') },
+    { id: 'trips', label: 'รอบการจัดส่ง', badge: openTrips ?? (home.isError ? '—' : '…') },
     { id: 'report', label: 'รายงานขนส่ง' },
   ];
 
   const refreshAll = () => Promise.all([queryClient.invalidateQueries({ queryKey: inKey }), queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() }), queryClient.invalidateQueries({ queryKey: queryKeys.shippingReport().slice(0, 2) })]);
-  const canPlan = planner && leg === 'out' && Boolean(hd) && !home.isError; // the new-trip form lives in the loaded list
+  const canPlan = planner && leg === 'trips' && Boolean(hd) && !home.isError; // the new-trip form lives in the loaded list
   const more = (
     <OverflowMenu
       items={[
         { key: 'refresh', label: 'รีเฟรช', icon: 'refresh', onSelect: refreshAll },
-        ...(leg === 'out' ? NAME_MODES.map(([value, label]) => ({ key: value, label: `แสดงชื่อ: ${label}${nameMode === value ? ' ✓' : ''}`, onSelect: () => setNameMode(value) })) : []),
+        ...(leg === 'out' || leg === 'trips' ? NAME_MODES.map(([value, label]) => ({ key: value, label: `แสดงชื่อ: ${label}${nameMode === value ? ' ✓' : ''}`, onSelect: () => setNameMode(value) })) : []),
       ]}
     />
   );
@@ -86,14 +97,14 @@ export function ShippingPage({ user, showToast, sales = false }) {
     <PageStack>
       {phone ? (
         <>
-          <PhoneHeader title="การขนส่ง" back={planner && !sales ? undefined : { to: '/menu', label: 'เมนู' }} action={(
+          <PhoneHeader title="การขนส่ง" back={warehouse && !sales ? undefined : { to: '/menu', label: 'เมนู' }} action={(
             <div className="flex items-center">
               {canPlan ? <Button type="button" variant="icon" className="border-0 bg-transparent" aria-label="สร้างรอบรถใหม่" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={22} /></Button> : null}
               {more}
             </div>
           )} />
           <PhoneSegmented label="ขาของการขนส่ง" idPrefix="shipping" value={leg} onChange={setLeg}
-            items={tabs.map((t) => ({ id: t.id, label: t.id === 'out' ? `${t.label} ${t.badge}` : t.label }))} />
+            items={tabs.map((t) => ({ id: t.id, label: t.id === 'out' ? `${t.label} ${t.badge}` : t.id === 'report' ? 'รายงาน' : t.label }))} />
         </>
       ) : (
         <section className="rounded-md border border-border bg-surface">
@@ -113,11 +124,14 @@ export function ShippingPage({ user, showToast, sales = false }) {
         </section>
       )}
       {leg !== 'report' && readOnly[leg] ? (
-        <p className="m-0 rounded-md border border-border bg-surface-subtle px-3 py-2 text-sm text-text-secondary" data-testid="leg-readonly-note">{READ_ONLY_NOTE[sales && leg === 'out' ? 'salesOut' : leg]}</p>
+        <p className="m-0 rounded-md border border-border bg-surface-subtle px-3 py-2 text-sm text-text-secondary" data-testid="leg-readonly-note">
+          {READ_ONLY_NOTE[sales && leg === 'out' ? 'salesOut' : warehouse && leg === 'out' ? 'staffOut' : leg]}
+        </p>
       ) : null}
       {viewControl}
       {leg === 'report' ? <ShippingReport />
-        : leg === 'out' ? <WarehouseHome readOnly={readOnly.out} userId={user.id} registerNewTrip={registerNewTrip} />
+        : leg === 'out' ? <WarehouseHome readOnly={readOnly.out} userId={user.id} />
+        : leg === 'trips' ? <TripsSchedule planner={planner} warehouse={warehouse} userId={user.id} registerNewTrip={registerNewTrip} />
         : sales ? <MyOrdersPage user={user} showToast={showToast} embedded />
           // Only the warehouse gets the stripped rounds view; readers keep the page they had.
           : <ImportFulfilmentPage user={user} showToast={showToast} embedded readOnly={readOnly.in && planner} />}

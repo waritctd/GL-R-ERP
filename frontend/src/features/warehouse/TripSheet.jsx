@@ -1,4 +1,5 @@
-/* Tokens only. One trip (canvas WH4/WH5): delay an order, or press ส่งของแล้ว once for all the others. */
+/* Tokens only. One trip (canvas WH4/WH5): delay an order, or press ส่งของแล้ว once for all the others. Spec 0023 p8: the
+ * warehouse manager (`canEdit`) edits, cancels and delivers; any warehouse person (`canDelay`) opens it and uses เลื่อนส่ง. */
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
@@ -9,6 +10,7 @@ import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { cn } from '../../utils/cn.js';
 import { CopyButton } from '../tickets/delivery/RoundDeliveryCards.jsx';
+import { shipStatusLabel } from '../tickets/delivery/ShipStatusSheet.jsx';
 import { mapHref, RoundText, stopsText, telHref, tripDayLabel } from './tripText.jsx';
 
 const LINK_BTN = cn(buttonVariants({ variant: 'secondary' }), 'min-h-11 flex-1 gap-2');
@@ -36,7 +38,7 @@ function StopDetail({ round, children }) {
   );
 }
 
-export function TripSheet({ readOnly = false, trip, today, onClose, onEdit, onChanged, onDelivered, onOpenOrder }) {
+export function TripSheet({ canEdit = false, canDelay = canEdit, trip, today, onClose, onEdit, onChanged, onDelivered, onOpenOrder }) {
   const [confirm, setConfirm] = useState(null); // 'deliver' | 'cancel'
   const [results, setResults] = useState([]);
   const delay = useMutation({
@@ -53,7 +55,9 @@ export function TripSheet({ readOnly = false, trip, today, onClose, onEdit, onCh
     onSuccess: onClose,
     onSettled: () => { setConfirm(null); return onChanged(); },
   });
-  const open = trip.status === 'OPEN' && !readOnly;
+  const live = trip.status === 'OPEN';
+  const open = live && canEdit;
+  const delayable = live && canDelay;
   const planned = trip.rounds.filter((r) => r.state === 'PLANNED');
   const delivered = results.filter((r) => r.delivered).length;
   const blocked = results.filter((r) => !r.delivered);
@@ -65,27 +69,29 @@ export function TripSheet({ readOnly = false, trip, today, onClose, onEdit, onCh
     <>
       <Modal
         title={`รอบรถ ${formatThaiDate(trip.deliveryDate)}`}
-        subtitle={`${trip.route} · ${tripDayLabel(trip, today)}`}
+        subtitle={[trip.timeSlot, trip.vehicleType, trip.route, tripDayLabel(trip, today)].filter(Boolean).join(' · ')}
         onClose={onClose}
         testId="trip-sheet"
-        footer={open ? (
+        footer={open || (delayable && error) ? (
           <div className="flex w-full flex-col gap-1">
             {error ? <p role="alert" className="m-0 text-sm text-danger">{error}</p> : null}
-            <Button type="button" variant="primary" className="w-full" disabled={busy || !planned.length} onClick={() => setConfirm('deliver')}>
-              {deliver.isPending ? 'กำลังบันทึก…' : `ส่งของแล้ว ${planned.length} ออเดอร์`}
-            </Button>
-            <div className="flex justify-between gap-2">
+            {open ? (
+              <Button type="button" variant="primary" className="w-full" disabled={busy || !planned.length} onClick={() => setConfirm('deliver')}>
+                {deliver.isPending ? 'กำลังบันทึก…' : `ส่งของแล้ว ${planned.length} ออเดอร์`}
+              </Button>
+            ) : null}
+            {open ? <div className="flex justify-between gap-2">
               <Button type="button" variant="text" className="min-h-12" disabled={busy} onClick={onEdit}>แก้ไขรอบรถ</Button>
               {!trip.rounds.some((r) => r.state === 'DELIVERED') ? (
                 <Button type="button" variant="text" className="min-h-12 text-danger" disabled={busy} onClick={() => setConfirm('cancel')}>ยกเลิกรอบรถนี้</Button>
               ) : null}
-            </div>
+            </div> : null}
           </div>
         ) : null}
       >
         <div className="flex flex-col gap-3">
-          {[trip.timeSlot, trip.vehicle, trip.note].some(Boolean) ? (
-            <p className="m-0 text-sm text-text-secondary">{[trip.timeSlot, trip.vehicle, trip.note].filter(Boolean).join(' · ')}</p>
+          {[trip.driver, trip.vehicle, trip.note].some(Boolean) ? (
+            <p className="m-0 text-sm text-text-secondary" data-testid="trip-meta">{[trip.driver ? `คนขับ ${trip.driver}` : null, trip.vehicle, trip.note].filter(Boolean).join(' · ')}</p>
           ) : null}
           {results.length ? (
             <p role="status" className="m-0 rounded-md border border-border bg-surface-subtle px-3 py-2 text-sm">
@@ -99,17 +105,19 @@ export function TripSheet({ readOnly = false, trip, today, onClose, onEdit, onCh
                 <li key={r.roundId} className={`flex flex-col gap-2 px-3 py-2 ${r.state === 'DELAYED' ? 'bg-surface-subtle' : ''}`}>
                   <div className="flex items-start gap-2">
                     <RoundText round={r} />
+                    {r.state === 'PLANNED' && ['DAMAGED', 'DOC_CORRECTED', 'OTHER'].includes(r.shipStatus)
+                      ? <span className="shrink-0 rounded-full bg-warning-bg px-2 py-0.5 text-xs font-bold text-warning-dark" data-testid="stop-ship-status">{shipStatusLabel(r.shipStatus)}</span> : null}
                     {r.state === 'DELIVERED' ? <span className="shrink-0 rounded-full bg-success-bg px-2 py-0.5 text-xs font-bold text-success-dark">ส่งแล้ว</span> : null}
                     {r.state === 'DELAYED' ? <span className="shrink-0 rounded-full bg-warning-bg px-2 py-0.5 text-xs font-bold text-warning-dark">เลื่อนส่ง</span> : null}
                   </div>
                   {refused ? <p role="alert" className="m-0 text-sm text-danger">ยังส่งไม่ได้: {refused.reason}</p> : null}
                   <StopDetail round={r} />
                   <div className="flex justify-between gap-2">
-                    {readOnly ? <span /> : <Button type="button" variant="text" className="min-h-11" onClick={() => onOpenOrder(r)}>ดูเอกสาร</Button>}
-                    {open && r.state === 'PLANNED' ? (
+                    {onOpenOrder ? <Button type="button" variant="text" className="min-h-11" onClick={() => onOpenOrder(r)}>ดูเอกสาร</Button> : <span />}
+                    {delayable && r.state === 'PLANNED' ? (
                       <Button type="button" variant="secondary" disabled={busy} onClick={() => delay.mutate({ roundId: r.roundId, delayed: true })}>เลื่อนส่ง</Button>
                     ) : null}
-                    {open && r.state === 'DELAYED' ? (
+                    {delayable && r.state === 'DELAYED' ? (
                       <Button type="button" variant="text" className="min-h-11" disabled={busy} onClick={() => delay.mutate({ roundId: r.roundId, delayed: false })}>ยกเลิกการเลื่อน</Button>
                     ) : null}
                   </div>
@@ -117,7 +125,11 @@ export function TripSheet({ readOnly = false, trip, today, onClose, onEdit, onCh
               );
             })}
           </ul>
-          {trip.rounds.length ? <CopyButton text={stopsText(trip)} label="คัดลอกทุกจุดส่งไปส่ง LINE คนขับ" className="w-full" /> : null}
+          {trip.rounds.length ? (
+            <div className="flex flex-col gap-2" data-testid="trip-copy">
+              <CopyButton text={stopsText(trip)} label="คัดลอกทุกจุดส่งไปส่ง LINE คนขับ" className="w-full" doneText="คัดลอกแล้ว วางในแชต LINE ของคนขับได้เลย" />
+            </div>
+          ) : null}
         </div>
       </Modal>
       {confirm === 'deliver' ? (

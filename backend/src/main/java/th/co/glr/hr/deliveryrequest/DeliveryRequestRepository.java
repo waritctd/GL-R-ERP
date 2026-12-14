@@ -98,19 +98,21 @@ public class DeliveryRequestRepository {
         (SELECT count(*) FROM sales.delivery_request_event ev WHERE ev.delivery_request_id = r.delivery_request_id
             AND ev.kind = 'DOC_CORRECTION')""";
 
-    /** The shipping report: non-DRAFT rounds, ship date ascending with empty last. {@code ownerId} non-null limits the rows
-     * to deals that person owns or keyed. {@code status} UNSET matches a round with no stated status. */
-    public DeliveryRequestDtos.ReportResponse report(java.time.LocalDate from, java.time.LocalDate to, String status, String q,
-                                                     Long ownerId, PageRequest page) {
-        String ship = "COALESCE(tr.delivery_date, r.planned_ship_date)";
-        String sentOn = "(r.sent_at AT TIME ZONE 'Asia/Bangkok')::date";
-        String from_ = """
+    private static final String REPORT_SHIP = "COALESCE(tr.delivery_date, r.planned_ship_date)";
+    private static final String REPORT_SENT_ON = "(r.sent_at AT TIME ZONE 'Asia/Bangkok')::date";
+    /** Document number ascending (spec 0023 p12): the tax invoice number, rounds without one last by the job's code. */
+    private static final String REPORT_ORDER = " ORDER BY r.invoice_number NULLS LAST, " + DISPLAY_CODE_SQL + ", r.round_no, r.delivery_request_id";
+
+    /** The report's FROM and WHERE, shared by the page, its count and the export. */
+    private static String reportFrom() {
+        return """
               FROM sales.delivery_request r
               JOIN sales.ticket t ON t.ticket_id = r.ticket_id
               LEFT JOIN customers.project p ON p.project_id = t.project_id
               LEFT JOIN LATERAL (SELECT dt.delivery_date FROM sales.delivery_trip_round x
                                    JOIN sales.delivery_trip dt ON dt.delivery_trip_id = x.delivery_trip_id
-                                  WHERE x.delivery_request_id = r.delivery_request_id AND x.state = 'PLANNED' LIMIT 1) tr ON TRUE
+                                  WHERE x.delivery_request_id = r.delivery_request_id AND x.state IN ('PLANNED', 'DELIVERED')
+                                  ORDER BY (x.state = 'PLANNED') DESC, dt.delivery_date DESC, x.delivery_trip_id DESC LIMIT 1) tr ON TRUE
              WHERE r.status <> 'DRAFT'
                AND (CAST(:from AS date) IS NULL OR %1$s >= CAST(:from AS date))
                AND (CAST(:to AS date) IS NULL OR %1$s <= CAST(:to AS date))
@@ -118,19 +120,30 @@ public class DeliveryRequestRepository {
                AND (CAST(:q AS text) IS NULL OR r.invoice_number ILIKE :qlike
                     OR COALESCE(r.invoice_customer_name, t.customer_name) ILIKE :qlike OR p.name ILIKE :qlike)
                AND (CAST(:owner AS bigint) IS NULL OR t.created_by = :owner OR t.keyed_by = :owner)
-            """.formatted(sentOn);
+            """.formatted(REPORT_SENT_ON);
+    }
+
+    private static MapSqlParameterSource reportParams(java.time.LocalDate from, java.time.LocalDate to, String status, String q,
+                                                      Long ownerId) {
         String like = q == null || q.isBlank() ? null : "%" + q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-        var params = new MapSqlParameterSource().addValue("from", from).addValue("to", to).addValue("status", status)
-            .addValue("q", like).addValue("qlike", like).addValue("owner", ownerId)
-            .addValue("lim", page.size()).addValue("off", page.offset());
+        return new MapSqlParameterSource().addValue("from", from).addValue("to", to).addValue("status", status)
+            .addValue("q", like).addValue("qlike", like).addValue("owner", ownerId);
+    }
+
+    /** The shipping report: non-DRAFT rounds by document number (spec 0023). {@code ownerId} non-null limits the rows
+     * to deals that person owns or keyed. {@code status} UNSET matches a round with no stated status. */
+    public DeliveryRequestDtos.ReportResponse report(java.time.LocalDate from, java.time.LocalDate to, String status, String q,
+                                                     Long ownerId, PageRequest page) {
+        String from_ = reportFrom();
+        var params = reportParams(from, to, status, q, ownerId).addValue("lim", page.size()).addValue("off", page.offset());
         Integer total = jdbc.queryForObject("SELECT COUNT(*) " + from_, params, Integer.class);
         String select = """
             SELECT r.delivery_request_id, r.ticket_id, r.round_no, %s AS display_code, r.invoice_number,
                    COALESCE(r.invoice_customer_name, t.customer_name) AS customer_name, p.name AS project_name,
                    %s AS sent_on, r.ship_status, r.planned_ship_date, tr.delivery_date AS trip_date,
                    %s AS ship_date, r.ship_remark, %s AS corrections, (r.ship_status = 'CANCELLED') AS cancelled
-            """.formatted(DISPLAY_CODE_SQL, sentOn, ship, REPORT_CORRECTIONS);
-        var items = jdbc.query(select + from_ + " ORDER BY " + ship + " NULLS LAST, r.delivery_request_id LIMIT :lim OFFSET :off", params, (rs, n) ->
+            """.formatted(DISPLAY_CODE_SQL, REPORT_SENT_ON, REPORT_SHIP, REPORT_CORRECTIONS);
+        var items = jdbc.query(select + from_ + REPORT_ORDER + " LIMIT :lim OFFSET :off", params, (rs, n) ->
             new DeliveryRequestDtos.ReportItem(rs.getLong("delivery_request_id"), rs.getLong("ticket_id"), rs.getInt("round_no"),
                 rs.getString("display_code"), rs.getString("invoice_number"), rs.getString("customer_name"),
                 rs.getString("project_name"), rs.getObject("sent_on", java.time.LocalDate.class), rs.getString("ship_status"),
@@ -138,6 +151,52 @@ public class DeliveryRequestRepository {
                 rs.getObject("ship_date", java.time.LocalDate.class), rs.getString("ship_remark"), rs.getInt("corrections"),
                 rs.getBoolean("cancelled")));
         return new DeliveryRequestDtos.ReportResponse(items, page.page(), page.size(), total == null ? 0 : total);
+    }
+
+    /** The report's rows for the Excel export (spec 0023 p12), same filters and order, at most {@code limit}. The amount is
+     * the invoice total, read only when {@code withMoney}. The name, tax id and branch are the tax invoice's, else the job's
+     * customer name. */
+    public List<DeliveryRequestDtos.ReportExportRow> reportExport(java.time.LocalDate from, java.time.LocalDate to, String status,
+                                                                  String q, Long ownerId, int limit, boolean withMoney) {
+        String select = """
+            SELECT r.invoice_date, r.customer_code, COALESCE(r.invoice_customer_name, t.customer_name) AS customer_name,
+                   r.invoice_customer_tax_id, r.invoice_customer_branch, t.code AS job_code, %s AS owner_name,
+                   %s AS ship_date, r.invoice_number, p.name AS project_name, r.invoice_total,
+                   r.delivery_address, r.delivery_contacts::text AS delivery_contacts
+            """.formatted(NAME.formatted("ow", "ow"), REPORT_SHIP);
+        String from_ = reportFrom().replace("LEFT JOIN customers.project p ON p.project_id = t.project_id",
+            "LEFT JOIN customers.project p ON p.project_id = t.project_id\n              LEFT JOIN hr.employee ow ON ow.employee_id = t.created_by");
+        return jdbc.query(select + from_ + REPORT_ORDER + " LIMIT :lim",
+            reportParams(from, to, status, q, ownerId).addValue("lim", limit), (rs, n) -> {
+                String address = rs.getString("delivery_address");
+                String contacts = DeliveryContactsJson.read(rs.getString("delivery_contacts")).stream()
+                    .map(c -> java.util.stream.Stream.of(c.name(), c.phone()).filter(v -> v != null && !v.isBlank())
+                        .collect(java.util.stream.Collectors.joining(" ")))
+                    .filter(v -> !v.isBlank()).collect(java.util.stream.Collectors.joining(", "));
+                String place = java.util.stream.Stream.of(address == null || address.isBlank() ? null : address.strip(),
+                        contacts.isEmpty() ? null : "ผู้ติดต่อ " + contacts)
+                    .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.joining("\n"));
+                return new DeliveryRequestDtos.ReportExportRow(rs.getObject("invoice_date", java.time.LocalDate.class),
+                    rs.getString("customer_code"), rs.getString("customer_name"), rs.getString("invoice_customer_tax_id"),
+                    rs.getString("invoice_customer_branch"), rs.getString("job_code"), rs.getString("owner_name"),
+                    rs.getObject("ship_date", java.time.LocalDate.class), rs.getString("invoice_number"),
+                    rs.getString("project_name"), withMoney ? rs.getBigDecimal("invoice_total") : null,
+                    place.isEmpty() ? null : place);
+            });
+    }
+
+    /** The name of the round's live proof of delivery {@code attachmentId}, empty when it is not one (any more). */
+    public Optional<String> proofFileName(long rid, long attachmentId) {
+        return jdbc.queryForList("""
+            SELECT file_name FROM sales.attachment
+             WHERE attachment_id = :a AND delivery_request_id = :r AND attach_type = 'DELIVERY_PROOF'
+            """, Map.of("a", attachmentId, "r", rid), String.class).stream().findFirst();
+    }
+
+    /** Soft removal of a proof of delivery: the row and the file stay, it just no longer counts as the proof. */
+    public void retireProof(long attachmentId) {
+        jdbc.update("UPDATE sales.attachment SET attach_type = 'DELIVERY_PROOF_REMOVED' WHERE attachment_id = :a",
+            Map.of("a", attachmentId));
     }
 
     /** File names by attachment id. */
@@ -287,10 +346,40 @@ public class DeliveryRequestRepository {
             new MapSqlParameterSource().addValue("id", id).addValue("s", status).addValue("r", remark));
     }
 
-    /** Takes the round off its open trip (if any); it stays in the trip's history as REMOVED. */
-    public void removeFromOpenTrip(long id) {
-        jdbc.update("UPDATE sales.delivery_trip_round SET state = 'REMOVED', updated_at = clock_timestamp() WHERE delivery_request_id = :id AND state = 'PLANNED'",
-            Map.of("id", id));
+    /** Takes the round off its open trip (if any); it stays in the trip's history as REMOVED. Returns the trips it left. */
+    public List<Long> removeFromOpenTrip(long id) {
+        return jdbc.queryForList("UPDATE sales.delivery_trip_round SET state = 'REMOVED', updated_at = clock_timestamp() WHERE delivery_request_id = :id AND state = 'PLANNED' RETURNING delivery_trip_id",
+            Map.of("id", id), Long.class);
+    }
+
+    /** Locks the open trip the round is PLANNED on and returns its id (empty when none). Taken BEFORE the deal's lock, the
+     * order {@code DeliveryTripService#deliver} uses, so a delivery from the job page and one from the trip never deadlock. */
+    public Optional<Long> lockOpenTripOf(long id) {
+        return jdbc.queryForList("""
+            SELECT d.delivery_trip_id FROM sales.delivery_trip_round x JOIN sales.delivery_trip d ON d.delivery_trip_id = x.delivery_trip_id
+             WHERE x.delivery_request_id = :id AND x.state = 'PLANNED' AND d.status = 'OPEN'
+             ORDER BY d.delivery_trip_id LIMIT 1 FOR UPDATE OF d
+            """, Map.of("id", id), Long.class).stream().findFirst();
+    }
+
+    /** The round's row on that trip is delivered (a delivery recorded on the job page). */
+    public void markDeliveredOnTrip(long tripId, long id) {
+        jdbc.update("UPDATE sales.delivery_trip_round SET state = 'DELIVERED', updated_at = clock_timestamp() WHERE delivery_trip_id = :t AND delivery_request_id = :id AND state = 'PLANNED'",
+            Map.of("t", tripId, "id", id));
+    }
+
+    /** An open trip with no PLANNED row left closes: DONE when something was delivered on it, CANCELLED when it is empty;
+     * one that only holds delayed stops stays open for them. Call with the trip locked. */
+    public void settleTrip(long tripId) {
+        jdbc.update("""
+            UPDATE sales.delivery_trip d SET status = CASE WHEN EXISTS (SELECT 1 FROM sales.delivery_trip_round x
+                                                                        WHERE x.delivery_trip_id = d.delivery_trip_id AND x.state = 'DELIVERED')
+                                                           THEN 'DONE' ELSE 'CANCELLED' END
+             WHERE d.delivery_trip_id = :t AND d.status = 'OPEN'
+               AND NOT EXISTS (SELECT 1 FROM sales.delivery_trip_round x WHERE x.delivery_trip_id = d.delivery_trip_id AND x.state = 'PLANNED')
+               AND (EXISTS (SELECT 1 FROM sales.delivery_trip_round x WHERE x.delivery_trip_id = d.delivery_trip_id AND x.state = 'DELIVERED')
+                    OR NOT EXISTS (SELECT 1 FROM sales.delivery_trip_round x WHERE x.delivery_trip_id = d.delivery_trip_id AND x.state = 'DELAYED'))
+            """, Map.of("t", tripId));
     }
 
     /** Insert only: the history of a round is never changed. */
@@ -414,14 +503,14 @@ public class DeliveryRequestRepository {
 
     public DeliveryRequestDtos.TripPlanDto tripPlan(long roundId) {
         return jdbc.query("""
-            SELECT x.state, d.delivery_date, d.route, d.time_slot, d.vehicle, d.note
+            SELECT x.state, d.delivery_date, d.route, d.time_slot, d.vehicle, d.note, d.vehicle_type, d.driver
               FROM sales.delivery_trip_round x JOIN sales.delivery_trip d ON d.delivery_trip_id = x.delivery_trip_id
               JOIN sales.delivery_request r ON r.delivery_request_id = x.delivery_request_id
              WHERE x.delivery_request_id = :id AND (x.state <> 'PLANNED' OR r.status = 'INVOICED')
              ORDER BY (x.state = 'PLANNED') DESC, x.updated_at DESC LIMIT 1
             """, Map.of("id", roundId), (rs, n) -> new DeliveryRequestDtos.TripPlanDto(rs.getString("state"),
                 rs.getObject("delivery_date", java.time.LocalDate.class), rs.getString("route"), rs.getString("time_slot"),
-                rs.getString("vehicle"), rs.getString("note"))).stream().findFirst().orElse(null);
+                rs.getString("vehicle"), rs.getString("note"), rs.getString("vehicle_type"), rs.getString("driver"))).stream().findFirst().orElse(null);
     }
 
     /** The expected-payment deltas stored at confirm (JSON text, null when none). */

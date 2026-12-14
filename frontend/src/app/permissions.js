@@ -202,7 +202,7 @@ const PATH_GUARDS = [
   // TicketService.FULFILMENT_ROLES {import, ceo}.
   // ของที่ฉันสั่ง: MyIncomingService serves sales, sales_manager, ceo and read-all holders (OversightReader).
   { test: (p) => p === '/my-orders', can: (u) => hasPermission(u.role, 'canViewMyOrders') || isOversightReader(u) || Boolean(u.canCreateQuotation) || Boolean(u.canSeeShowroomOrders) },
-  { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => hasPermission(u.role, 'canActOnFulfilment') || isOversightReader(u) || isSalesSupport(u) || Boolean(u.canPlanDeliveries) },
+  { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => hasPermission(u.role, 'canActOnFulfilment') || isOversightReader(u) || isSalesSupport(u) || Boolean(u.canPlanDeliveries) || isWarehouseStaff(u) },
   // การเงินนำเข้า (spec 0016): import edits, ceo and account read. Mirrors ImportTreasuryPolicy#canRead.
   { test: (p) => p === '/import-treasury', can: (u) => hasPermission(u.role, 'canViewImportTreasury') },
   // One delivery round (spec 0015 S4): who reads the report tab. The backend's detail rule (same as the report's) decides the rest.
@@ -373,9 +373,15 @@ export function isReaderPath(path) {
   return READER_PATH_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
-// Reads the outbound leg of การขนส่ง (the warehouse queue and trips). Mirrors auth/OutboundReader; the planner writes it.
+// Any warehouse person. Mirrors auth/WarehouseStaff#is; the manager among them is canPlanDeliveries (WarehouseStaff#isPlanner).
+export function isWarehouseStaff(user) {
+  return user?.role === 'warehouse';
+}
+
+// Reads the outbound leg of การขนส่ง (the warehouse queue and trips). Mirrors auth/OutboundReader plus DeliveryTripService#home's
+// warehouse read (spec 0023: every warehouse person opens the trips and delays a stop); the planner writes the rest.
 export function canReadOutbound(user) {
-  return ['ceo', 'sales'].includes(user?.role) || isOversightReader(user) || Boolean(user?.canPlanDeliveries);
+  return ['ceo', 'sales'].includes(user?.role) || isOversightReader(user) || Boolean(user?.canPlanDeliveries) || isWarehouseStaff(user);
 }
 
 // /my-orders for a plain employee holding the no-project-order or showroom grant, which the page's own guard admits.
@@ -397,12 +403,12 @@ const LOCK_EXEMPTIONS = [
   { test: isReaderPath, can: (u) => isOversightReader(u) },
   // The grants that open ของที่ฉันสั่ง (no-project orders, showroom orders): this one path, no reader pages.
   { test: (p) => p.split(/[?#]/)[0] === '/my-orders', can: isMyOrdersGrantUser },
-  // The warehouse planner reads the inbound rounds on the merged การขนส่ง page (the backend lets the planner read them, never write).
-  { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => Boolean(u.canPlanDeliveries) },
-  // The round page opens from the report tab, which the planner reads.
-  { test: (p) => p.startsWith('/shipping/rounds/'), can: (u) => Boolean(u.canPlanDeliveries) },
+  // The warehouse's one work page, การขนส่ง (spec 0023: every warehouse person; the planner alone also reads the inbound rounds).
+  { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => Boolean(u.canPlanDeliveries) || isWarehouseStaff(u) },
+  // The round page opens from the lists and the report, which the warehouse reads.
+  { test: (p) => p.startsWith('/shipping/rounds/'), can: (u) => Boolean(u.canPlanDeliveries) || isWarehouseStaff(u) },
   // The old งานคลัง address, which only redirects to it.
-  { test: (p) => p === '/warehouse', can: (u) => Boolean(u.canPlanDeliveries) },
+  { test: (p) => p === '/warehouse', can: (u) => Boolean(u.canPlanDeliveries) || isWarehouseStaff(u) },
 ];
 
 export function canAccessPath(path, user) {

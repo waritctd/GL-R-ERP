@@ -1,7 +1,9 @@
-/* Tokens only. The warehouse manager's home (canvas WH1-WH5): what waits on them, what waits to be delivered, and their
- * trips. Every list and action is the server's (DeliveryTripService); no money anywhere. */
-import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+/* Tokens only. ส่งของออก (canvas WH1-WH5, spec 0023 p1-p3): one full-width list of what waits on the warehouse and what waits
+ * to be delivered, pickups included (told apart by their status). Each row's name opens the request's page; its ⋯ sets the
+ * delivery status, and ตามรอบรถ opens the delivery form. The trips are the รอบการจัดส่ง tab (TripsSchedule). Every list and
+ * action is the server's (DeliveryTripService, DeliveryRequestService); no money anywhere. */
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -10,14 +12,17 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
-import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { formatThaiDate } from '../../utils/format.js';
-import { TripFormSheet } from './TripFormSheet.jsx';
+import { cn } from '../../utils/cn.js';
+import { SHIP_TONE, ShipStatusSheet, shipStatusLabel, STATUS_CHOICES } from '../tickets/delivery/ShipStatusSheet.jsx';
+import { ScheduleDeliverySheet } from './ScheduleDeliverySheet.jsx';
 import { PickupSheet } from './PickupSheet.jsx';
-import { TripSheet } from './TripSheet.jsx';
-import { dowShort, RoundText, useNameModeOwner, weekOf, weekRangeText } from './tripText.jsx';
+import { RoundText, useNameModeOwner } from './tripText.jsx';
 
 const shortDate = (iso) => formatThaiDate(iso).replace(/ \d{4}$/, '');
+// The statuses that need a reason or a remark open the status sheet; the others are set at once.
+const NEEDS_SHEET = new Set(['DAMAGED', 'DOC_CORRECTED', 'CANCELLED', 'OTHER']);
+const BACK = { back: '/fulfilment?leg=out', backLabel: 'ส่งของออก' };
 const shipBy = (r) => r.plannedShipDate ?? r.requestedDate ?? '9999';
 const BTN = 'min-h-8 mobile:min-h-11';
 
@@ -36,73 +41,49 @@ function Card({ title, hint, testId, children }) {
 const LIST = 'm-0 list-none divide-y divide-border-subtle p-0';
 const EMPTY = 'm-0 px-4 py-3 text-sm text-text-muted';
 
-/** This week's trips (and any older one still open), soonest first; one row each with its own open button. */
-function WeekTrips({ trips, week, onOpen }) {
-  const rows = trips.filter((t) => t.status !== 'DONE' || (t.deliveryDate >= week.from && t.deliveryDate <= week.to))
-    .sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate) || a.id - b.id);
-  return (
-    <ul className={LIST} data-testid="trip-list">
-      {rows.length ? rows.map((t) => {
-        const delayed = t.rounds.filter((r) => r.state === 'DELAYED').length;
-        const done = t.rounds.filter((r) => r.state === 'DELIVERED').length;
-        const sub = t.status === 'DONE'
-          ? [`ส่งแล้ว ${done}`, delayed ? `เลื่อนส่ง ${delayed}` : null]
-          : [`${t.rounds.length} ออเดอร์`, t.timeSlot || 'ยังไม่กำหนดเวลา', t.vehicle];
-        return (
-          <li key={t.id} className="flex min-h-9 items-center justify-between gap-3 px-4 py-2 mobile:py-2.5">
-            <span className="grid min-w-0">
-              <b className="text-md font-semibold [overflow-wrap:anywhere]">{dowShort(t.deliveryDate)} {shortDate(t.deliveryDate)} · {t.route}</b>
-              <small className="text-xs text-text-muted">{sub.filter(Boolean).join(' · ')}</small>
-            </span>
-            <Button type="button" variant="secondary" className={`${BTN} shrink-0 whitespace-nowrap`} onClick={() => onOpen(t.id)}>{t.status === 'DONE' ? 'ดูรอบรถ' : 'เปิดรอบรถ'}</Button>
-          </li>
-        );
-      }) : <li className={EMPTY}>ยังไม่มีรอบรถสัปดาห์นี้</li>}
-    </ul>
-  );
-}
-
-/** `readOnly`: read-only readers of the outbound leg (CEO, sales): no trip, pickup or forward buttons.
- * Lives inside the การขนส่ง page, which owns the title, the date, the counts and the new-trip button (it calls what `registerNewTrip` was given).
+/** `readOnly`: readers of the outbound leg who may not set a status (CEO, sales, warehouse staff who are not the manager): no
+ * status menu, check or pickup buttons; the names still open the request's page.
+ * Lives inside the การขนส่ง page, which owns the title, the date and the counts.
  * `userId`: whose แสดงชื่อ choice the lists follow (kept per person in this browser). */
-export function WarehouseHome({ readOnly = false, userId = null, registerNewTrip = null }) {
+export function WarehouseHome({ readOnly = false, userId = null }) {
   useNameModeOwner(userId);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const phone = useIsMobile();
-  const [params, setParams] = useSearchParams();
-  const [form, setForm] = useState(null); // { trip, ids } to edit, { trip: null, ids } to create
-  // The open trip lives in the address (?trip=), so the phone's back gesture closes it.
-  const openId = Number(params.get('trip')) || null;
-  const setOpenId = (id) => setParams((cur) => { const next = new URLSearchParams(cur); if (id) next.set('trip', String(id)); else next.delete('trip'); return next; });
   const [pickupRound, setPickupRound] = useState(null);
-  const [justDone, setJustDone] = useState(null); // an old trip leaves the list once done; its result must stay on screen
+  const [sheet, setSheet] = useState(null); // { round, status } for the status sheet
+  const [deliveryRound, setDeliveryRound] = useState(null); // the round whose delivery form is open
+  const [notice, setNotice] = useState(null);
   const query = useQuery({ queryKey: queryKeys.deliveryTripsHome(), queryFn: () => api.deliveryTrips.home() });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() });
-  const switchPickup = useMutation({
-    mutationFn: ({ roundId, pickup }) => api.deliveryRequests.setPickup(roundId, pickup),
-    onSettled: refresh,
+  // The status shows on every page that shows it (spec 0023 p11): the job's tab, the round page and the report refetch too.
+  const refresh = (ticketId = null) => Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() }),
+    queryClient.invalidateQueries({ queryKey: ['delivery-rounds'] }),
+    ...(ticketId ? [queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) }), queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) })] : []),
+  ]);
+  const setStatus = useMutation({
+    mutationFn: ({ round, status }) => api.deliveryRequests.setShipStatus(round.roundId, {
+      shipStatus: status,
+      // A damage description or an "other" reason is not a driver note: it does not carry over to another status (as the server does).
+      remark: ['DAMAGED', 'OTHER'].includes(round.shipStatus) ? null : round.shipRemark ?? null,
+    }),
+    onSuccess: (_res, { round, status }) => setNotice(`${round.customerName || round.displayCode}: ${shipStatusLabel(status === 'UNSET' ? null : status)}`),
+    onSettled: (_res, _err, { round }) => refresh(round.ticketId),
   });
-  const save = useMutation({
-    mutationFn: ({ id, body }) => (id ? api.deliveryTrips.update(id, body) : api.deliveryTrips.create(body)),
-    onSuccess: () => setForm(null),
-    onSettled: refresh,
-  });
-  const resetSave = save.reset;
-  useEffect(() => {
-    registerNewTrip?.(() => { resetSave(); setForm({ trip: null, ids: [] }); });
-    return () => registerNewTrip?.(null);
-  }, [registerNewTrip, resetSave]);
 
   if (query.isLoading) return <Skeleton height={256} />;
   if (query.isError) {
     return <StatePanel title="โหลดข้อมูลงานคลังไม่สำเร็จ" description={query.error.message} action={<Button type="button" variant="secondary" onClick={() => query.refetch()}>ลองอีกครั้ง</Button>} />;
   }
-  const { today, toCheck, toInvoice, waiting, pickups, trips, routes } = query.data;
-  const openTrip = trips.find((t) => t.id === openId) ?? (justDone?.id === openId ? justDone : null);
-  const openForm = (trip, ids = []) => { save.reset(); setForm({ trip, ids }); };
+  const { today, toCheck, toInvoice, waiting, pickups } = query.data;
   const openOrder = (round) => navigate(`/tickets/${round.ticketId}?tab=ship`);
-  const week = weekOf(today);
+  const roundPage = (round) => `/shipping/rounds/${round.roundId}`;
+  const pick = (round, status) => {
+    setNotice(null);
+    setStatus.reset();
+    if (status === 'BY_ROUND' && round.status === 'INVOICED') { setDeliveryRound(round); return; }
+    if (NEEDS_SHEET.has(status)) { setSheet({ round, status }); return; }
+    setStatus.mutate({ round, status });
+  };
 
   // One list, soonest ship day first (planned, else requested; undated last). Each row has the one action its round waits on.
   const todo = [
@@ -112,30 +93,46 @@ export function WarehouseHome({ readOnly = false, userId = null, registerNewTrip
   ].sort((a, b) => shipBy(a.round).localeCompare(shipBy(b.round)) || a.round.roundId - b.round.roundId);
 
   const todoRow = ({ kind, round }) => {
-    const chip = kind !== 'plan' || !round.delayed ? null : <span className="shrink-0 rounded-full bg-warning-bg px-2 py-0.5 text-xs font-bold text-warning-dark">เลื่อนส่ง</span>;
-    const extra = kind === 'check' && readOnly ? 'รอคลังตรวจ' : kind === 'check' && round.sentAt ? `ส่งเรื่อง ${shortDate(round.sentAt)}` : null;
+    const chip = (
+      <>
+        <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs font-bold', SHIP_TONE[round.shipStatus] ?? (round.shipStatus ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid={`row-status-${round.roundId}`}>
+          {shipStatusLabel(round.shipStatus)}
+        </span>
+        {kind === 'plan' && round.delayed ? <span className="shrink-0 rounded-full bg-warning-bg px-2 py-0.5 text-xs font-bold text-warning-dark">เลื่อนส่ง</span> : null}
+      </>
+    );
+    const extra = kind === 'check' && readOnly ? 'รอคลังตรวจ' : kind === 'check' && round.sentAt ? `ส่งเรื่อง ${shortDate(round.sentAt)}`
+      : kind === 'pickup' && !String(round.shipStatus ?? '').startsWith('PICKUP_') ? 'ลูกค้ามารับเอง' : null;
     const primary = readOnly ? null
       : kind === 'check' ? <Button type="button" variant="primary" className={BTN} data-testid={`check-${round.roundId}`} onClick={() => openOrder(round)}>ตรวจเอกสาร</Button>
-        : kind === 'plan' ? <Button type="button" variant="primary" className={BTN} data-testid={`plan-${round.roundId}`} onClick={() => openForm(null, [round.roundId])}>จัดรอบรถ</Button>
+        : kind === 'plan' ? null
           : <Button type="button" variant="secondary" className={BTN} data-testid={`pickup-done-${round.roundId}`} onClick={() => setPickupRound(round)}>ลูกค้ารับของแล้ว</Button>;
-    // Switching between delivery and customer pickup is rare: it sits in the row's ⋯ menu, not beside the main button.
-    const more = readOnly || kind === 'check' ? null : (
+    // Spec 0023 p3: the ⋯ is the status picker. ตามรอบรถ on an invoiced request opens the delivery form.
+    const more = readOnly ? null : (
       <OverflowMenu
-        label="เปลี่ยนวิธีรับของ"
+        label="เปลี่ยนสถานะ"
+        sheetTitle={`เปลี่ยนสถานะ · ${round.customerName || round.displayCode}`}
         mobilePlacement="down"
-        items={[{ key: 'pickup', label: kind === 'plan' ? 'เปลี่ยนเป็นลูกค้ามารับเอง' : 'เปลี่ยนเป็นส่งให้ลูกค้า', disabled: switchPickup.isPending, onSelect: () => switchPickup.mutate({ roundId: round.roundId, pickup: kind === 'plan' }) }]}
+        triggerProps={{ 'data-testid': `status-menu-${round.roundId}` }}
+        items={STATUS_CHOICES.map((s) => ({
+          key: s.code,
+          label: `${s.label}${(round.shipStatus ?? 'UNSET') === s.code ? ' ✓' : ''}`,
+          tone: s.code === 'CANCELLED' ? 'danger' : undefined,
+          disabled: setStatus.isPending,
+          onSelect: () => pick(round, s.code),
+        }))}
       />
     );
     return (
       <li key={`${kind}-${round.roundId}`} className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 mobile:px-3.5 mobile:py-3">
-        <RoundText compact round={round} chip={chip} extra={extra} />
+        <RoundText compact round={round} chip={chip} extra={extra} nameTo={roundPage(round)} nameState={BACK} />
         <div className="col-start-2 row-span-2 row-start-1 flex items-center gap-1.5 mobile:col-span-2 mobile:col-start-1 mobile:row-span-1 mobile:row-start-3 mobile:mt-0.5 mobile:justify-end">{more}{primary}</div>
       </li>
     );
   };
 
   const invoiceRow = (r) => {
-    const row = <RoundText compact round={r} extra={r.forwardedAt ? `ส่งต่อแล้ว ${shortDate(r.forwardedAt)}` : null} />;
+    const row = <RoundText compact round={r} extra={r.forwardedAt ? `ส่งต่อแล้ว ${shortDate(r.forwardedAt)}` : null} nameTo={readOnly ? roundPage(r) : null} nameState={BACK} />;
     const grid = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2';
     return (
       <li key={r.roundId}>
@@ -150,7 +147,12 @@ export function WarehouseHome({ readOnly = false, userId = null, registerNewTrip
   };
 
   return (
-    <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_340px]" data-testid="warehouse-home">
+    <div className="grid min-w-0 gap-3" data-testid="warehouse-home">
+      {notice || setStatus.error ? (
+        <p role={setStatus.error ? 'alert' : 'status'} className={cn('m-0 rounded-md border px-3 py-2 text-sm', setStatus.error ? 'border-danger bg-danger-bg text-danger' : 'border-border bg-surface-subtle text-text')} data-testid="out-notice">
+          {setStatus.error?.message ?? notice}
+        </p>
+      ) : null}
       <Card title="ต้องทำก่อน" hint={`${todo.length} รายการ · เรียงตามคิวส่ง`} testId="todo">
         {todo.length ? <ul className={LIST}>{todo.map(todoRow)}</ul> : <p className={EMPTY}>ไม่มีงานที่ต้องทำ</p>}
         {toInvoice.length ? (
@@ -161,47 +163,29 @@ export function WarehouseHome({ readOnly = false, userId = null, registerNewTrip
             <ul className={`${LIST} border-0 border-t border-solid border-border-subtle`}>{toInvoice.map(invoiceRow)}</ul>
           </details>
         ) : null}
-        {switchPickup.error ? <p role="alert" className="m-0 px-4 py-2 text-sm text-danger">{switchPickup.error.message}</p> : null}
       </Card>
-      <div className="grid min-w-0 content-start gap-3">
-        <Card title="รอบรถสัปดาห์นี้" hint={weekRangeText(week)} testId="trips">
-          <WeekTrips trips={trips} week={week} onOpen={setOpenId} />
-        </Card>
-        {!phone && pickups.length ? (
-          <Card title="ลูกค้ามารับเอง" hint={`${pickups.length} ออเดอร์`} testId="pickups">
-            <ul className={LIST}>
-              {pickups.map((r) => (
-                <li key={r.roundId} className="flex min-h-9 items-center justify-between gap-3 px-4 py-2">
-                  <span className="grid min-w-0">
-                    <b className="text-md font-semibold [overflow-wrap:anywhere]">{r.customerName || r.projectName || r.displayCode}</b>
-                    <small className="text-xs text-text-muted">{[r.invoiceNumber, Number(r.remaining) > 0 ? `${Number(r.remaining).toLocaleString('en-US')} แผ่น` : null].filter(Boolean).join(' · ')}</small>
-                  </span>
-                  <span className="shrink-0 rounded-full bg-primary-bg px-2 py-0.5 text-xs font-bold text-primary">รอรับ</span>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        ) : null}
-      </div>
 
       {pickupRound ? (
-        <PickupSheet round={pickupRound} onClose={() => setPickupRound(null)} onDone={() => { setPickupRound(null); refresh(); }} />
+        <PickupSheet round={pickupRound} onClose={() => setPickupRound(null)} onDone={() => { setPickupRound(null); refresh(pickupRound.ticketId); }} />
       ) : null}
-      {openTrip && !form ? (
-        <TripSheet readOnly={readOnly} trip={openTrip} today={today} onClose={() => setOpenId(null)} onEdit={() => openForm(openTrip)} onChanged={refresh} onDelivered={setJustDone} onOpenOrder={openOrder} />
-      ) : null}
-      {form ? (
-        <TripFormSheet
-          trip={form.trip}
-          today={today}
-          routes={routes}
-          waiting={waiting}
-          initialIds={form.trip ? form.trip.rounds.filter((r) => r.state === 'PLANNED').map((r) => r.roundId) : form.ids}
-          pending={save.isPending}
-          error={save.error?.message}
-          onSubmit={(body) => save.mutate({ id: form.trip?.id, body })}
-          onClose={() => setForm(null)}
+      {sheet ? (
+        <ShipStatusSheet
+          round={{
+            id: sheet.round.roundId, status: sheet.round.status, shipStatus: sheet.round.shipStatus, shipRemark: sheet.round.shipRemark,
+            invoice: { number: sheet.round.invoiceNumber }, canCancelShip: !readOnly, scheduleItem: sheet.round, today,
+          }}
+          ticketId={sheet.round.ticketId}
+          place={sheet.round.customerName || sheet.round.displayCode}
+          initialStatus={sheet.status}
+          onClose={() => setSheet(null)}
         />
+      ) : null}
+      {deliveryRound ? (
+        <ScheduleDeliverySheet round={deliveryRound} today={today} onClose={() => setDeliveryRound(null)}
+          onDone={(trip) => {
+            setNotice(`บันทึกข้อมูลการจัดส่งแล้ว · ${[formatThaiDate(trip.deliveryDate), trip.timeSlot, trip.vehicleType].filter(Boolean).join(' · ')} · ดูที่แท็บ รอบการจัดส่ง`);
+            setDeliveryRound(null);
+          }} />
       ) : null}
     </div>
   );

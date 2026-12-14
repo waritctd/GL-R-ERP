@@ -9,7 +9,8 @@ import { Modal } from '../../../components/common/Modal.jsx';
 import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { cn } from '../../../utils/cn.js';
 import { Icon } from '../../../components/common/Icon.jsx';
-import { formatThaiDate, thaiMonths } from '../../../utils/format.js';
+import { bangkokTodayIso, formatThaiDate, thaiMonths } from '../../../utils/format.js';
+import { ScheduleDeliverySheet } from '../../warehouse/ScheduleDeliverySheet.jsx';
 import { ShipDateSheet } from './ForwardSheet.jsx';
 import { roundQtyText } from './deliveryRound.js';
 
@@ -23,14 +24,17 @@ export const SHIP_STATUSES = [
   { code: 'CANCELLED', label: 'ยกเลิก', hint: 'เฉพาะคลังสินค้า', phoneHint: 'เฉพาะคลัง', reason: true },
   { code: 'OTHER', label: 'อื่น ๆ', hint: 'ระบุในหมายเหตุ' },
 ];
-const BY_CODE = Object.fromEntries(SHIP_STATUSES.map((s) => [s.code, s]));
-const TONE = { DELIVERED: 'bg-success-bg text-success-dark', DAMAGED: 'bg-danger-bg text-danger', CANCELLED: 'bg-danger-bg text-danger', DOC_CORRECTED: 'bg-warning-bg text-warning' };
+// Spec 0023 p3: the warehouse's status menu and this sheet both start with ยังไม่ระบุสถานะ, which clears the status (UNSET).
+export const UNSET_STATUS = { code: 'UNSET', label: 'ยังไม่ระบุสถานะ', hint: 'ล้างสถานะที่ตั้งไว้' };
+export const STATUS_CHOICES = [UNSET_STATUS, ...SHIP_STATUSES];
+const BY_CODE = Object.fromEntries(STATUS_CHOICES.map((s) => [s.code, s]));
+export const SHIP_TONE = { DELIVERED: 'bg-success-bg text-success-dark', DAMAGED: 'bg-danger-bg text-danger', CANCELLED: 'bg-danger-bg text-danger', DOC_CORRECTED: 'bg-warning-bg text-warning' };
 
 // "14 ธ.ค." for a phone line (the board drops the year there).
 const formatThaiDateShort = (iso) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(iso ?? ''); return m ? `${Number(m[2])} ${thaiMonths[Number(m[1]) - 1]}` : ''; };
 
 export function shipStatusLabel(code) {
-  return code ? BY_CODE[code]?.label ?? code : 'ยังไม่ระบุสถานะ';
+  return code ? BY_CODE[code]?.label ?? code : UNSET_STATUS.label;
 }
 
 /** The board's one row per round (RV2): place first, the invoice number as the second line, one chip, and the two actions. */
@@ -61,7 +65,7 @@ export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate =
     `คำขอส่งของ ครั้งที่ ${round.roundNo}`, roundQtyText(round), queue, round.shipRemark, isPhone ? corrections : null,
   ].filter(Boolean);
   const chip = (
-    <span className={cn('wrap-normal rounded-full px-2.5 py-0.5 text-xs font-bold', TONE[round.shipStatus] ?? (round.shipStatus ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid="ship-status-chip">
+    <span className={cn('wrap-normal rounded-full px-2.5 py-0.5 text-xs font-bold', SHIP_TONE[round.shipStatus] ?? (round.shipStatus ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid="ship-status-chip">
       {shipStatusLabel(round.shipStatus)}
     </span>
   );
@@ -108,7 +112,10 @@ export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = n
   const [reason, setReason] = useState('');
   const [remark, setRemark] = useState(round.shipRemark ?? '');
   const [error, setError] = useState(null);
+  const [form, setForm] = useState(false);
   const needsReason = Boolean(status && BY_CODE[status]?.reason);
+  // Spec 0023 p3-4: for the warehouse planner, ตามรอบรถ on an invoiced request is the delivery form, from every page that has this sheet.
+  const toForm = status === 'BY_ROUND' && round.status === 'INVOICED' && Boolean(round.canCancelShip);
   const reasonOk = !needsReason || (reason.trim().length >= 5 && reason.trim().length <= 1000);
   const save = useMutation({
     mutationFn: () => api.deliveryRequests.setShipStatus(round.id, {
@@ -124,6 +131,15 @@ export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = n
     onError: (e) => setError(e?.message || 'บันทึกไม่สำเร็จ'),
   });
   const number = round.invoice?.number;
+  if (form) {
+    const item = round.scheduleItem ?? {
+      roundId: round.id, ticketId, invoiceNumber: number ?? null, customerName: round.customerName ?? null, projectName: null, displayCode: number ?? '',
+      plannedShipDate: round.plannedShipDate ?? null, deliveryContacts: round.deliveryContacts ?? [], deliveryAddress: round.deliveryAddress ?? null,
+      deliveryMapUrl: round.deliveryMapUrl ?? null, note: round.note ?? null,
+    };
+    const planned = round.trip?.state === 'PLANNED' ? round.trip : null;
+    return <ScheduleDeliverySheet round={item} trip={planned} today={round.today ?? bangkokTodayIso()} onDone={onClose} onClose={() => setForm(false)} />;
+  }
   const field = 'w-full rounded-md border-[1.5px] border-border-input bg-surface px-3 text-[0.9375rem] font-normal text-text';
   return (
     <Modal
@@ -138,15 +154,15 @@ export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = n
           {error ? <p role="alert" className="m-0 text-center text-sm text-danger md:mr-auto md:self-center" data-testid="ship-status-error">{error}</p> : null}
           <Button type="button" variant="secondary" className="min-h-11" disabled={save.isPending} onClick={onClose}>ปิด</Button>
           <Button type="button" variant="primary" className="min-h-11" disabled={!status || !reasonOk || save.isPending} data-testid="ship-status-save"
-            onClick={() => { setError(null); save.mutate(); }}>
-            {save.isPending ? 'กำลังบันทึก…' : 'บันทึกสถานะ'}
+            onClick={() => { setError(null); if (toForm) setForm(true); else save.mutate(); }}>
+            {save.isPending ? 'กำลังบันทึก…' : toForm ? 'ถัดไป: ข้อมูลการจัดส่ง' : 'บันทึกสถานะ'}
           </Button>
         </div>
       )}
     >
       <div className="-mx-2 flex flex-col md:-mx-3 md:-my-3">
         <div role="radiogroup" aria-label="สถานะการส่ง" className="flex flex-col">
-          {SHIP_STATUSES.map((s) => {
+          {STATUS_CHOICES.filter((s) => s.code !== 'UNSET' || round.shipStatus).map((s) => {
             const locked = s.code === 'CANCELLED' && !round.canCancelShip;
             return (
               <label

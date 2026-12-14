@@ -463,6 +463,27 @@ describe('DeliveryRoundsPanel', () => {
     await waitFor(() => expect(api.deliveryRequests.voidInvoice).toHaveBeenCalledWith(5, { reason: 'พิมพ์ยอดผิด' }));
   });
 
+  it('the job tab shows the planned trip with its vehicle type and driver, and lets the proof writer change a wrong proof', async () => {
+    const invoice = { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 0, receiptId: 3, attachmentId: 21, invoicedByName: 'ก', invoicedAt: '2026-11-19T07:03:00Z' };
+    const proofFile = { attachmentId: 77, fileName: 'proof.jpg', kind: 'DELIVERY_PROOF', mimeType: 'image/jpeg', uploadedAt: '2026-11-20T03:00:00Z' };
+    const planned = round('INVOICED', {
+      invoice, files: [proofFile], viewer: { ...viewer(false), canRecordDelivery: true },
+      trip: { state: 'PLANNED', deliveryDate: '2026-12-20', route: null, timeSlot: 'บ่าย', vehicle: null, note: null, vehicleType: 'รถ 6 ล้อ (ธรรมดา)', driver: 'คุณสมชาย' },
+    });
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [planned], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
+    renderPanel({ dealless: true, canAddProof: true });
+    // Spec 0023 p7: never an empty bold line; the slot, vehicle type and driver are what sales tells the customer.
+    expect((await screen.findByTestId('trip-plan-who')).textContent).toBe('บ่าย · รถ 6 ล้อ (ธรรมดา) · คนขับ คุณสมชาย');
+    // Spec 0023 p10: the same ⋯ as the round page.
+    expect(await screen.findByTestId('round-proof-menu-77')).toBeTruthy();
+    cleanup();
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [{ ...planned, trip: { ...planned.trip, vehicleType: null, driver: null, timeSlot: null } }], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
+    renderPanel({ dealless: true });
+    expect(await screen.findByTestId('trip-plan')).toBeTruthy();
+    expect(screen.queryByTestId('trip-plan-who')).toBeNull();
+    expect(screen.queryByTestId('round-proof-menu-77')).toBeNull();
+  });
+
   it('says in Thai why an invoice cannot be cancelled instead of only hiding the button', async () => {
     const earlier = round('INVOICED', {
       viewer: { ...viewer(false), canVoid: false, voidBlockedReason: 'ยกเลิกได้เฉพาะใบกำกับล่าสุดของออเดอร์ ให้ยกเลิกใบกำกับของคำขอส่งของ ครั้งที่ 2 ก่อน' },

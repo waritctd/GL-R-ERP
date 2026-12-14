@@ -27,6 +27,16 @@ public class DeliveryTripRepository {
     /** Who hears about a round's plan. */
     public record Recipients(Long ownerId, Long keyerId, Long requesterId, String displayCode, String customerName) {}
 
+    /** Who is reading the list: {@code wide} readers open every request's page, the rest only their own jobs' (RoundItem#canOpen). */
+    public record Viewer(long id, boolean wide) {
+        /** The warehouse's own writes: every page opens. */
+        public static final Viewer INTERNAL = new Viewer(-1, true);
+    }
+
+    private static MapSqlParameterSource viewerParams(Viewer v) {
+        return new MapSqlParameterSource().addValue("wide", v.wide()).addValue("viewer", v.id());
+    }
+
     private static final String DISPLAY_CODE = "CASE WHEN t.child_kind = 'ADD_ON' THEN t.code ELSE t.code || '-1' END";
 
     /** Pieces a round may still deliver: what it covers less what left against it, never more than the item still needs. */
@@ -43,7 +53,8 @@ public class DeliveryTripRepository {
         r.delivery_request_id, r.ticket_id, r.round_no, r.status, %s AS display_code, t.customer_name,
         p.name AS project_name, NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS owner_name,
         r.note, r.sent_at, r.forwarded_at, r.requested_date, r.customer_pickup, %s AS remaining,
-        r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts, r.invoice_number, r.planned_ship_date""".formatted(DISPLAY_CODE, REMAINING);
+        r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts, r.invoice_number, r.planned_ship_date, r.ship_status, r.ship_remark,
+        (CAST(:wide AS boolean) OR t.created_by = :viewer OR t.keyed_by = :viewer) AS can_open""".formatted(DISPLAY_CODE, REMAINING);
 
     private static final String ITEM_FROM = """
         FROM sales.delivery_request r
@@ -52,11 +63,11 @@ public class DeliveryTripRepository {
         LEFT JOIN hr.employee e ON e.employee_id = t.created_by""";
 
     /** Every SENT, FORWARDED and INVOICED round of a live deal that is on no open trip, by requested date. */
-    public List<RoundItem> unplanned() {
+    public List<RoundItem> unplanned(Viewer viewer) {
         return jdbc.query("SELECT " + ITEM_COLUMNS + """
             , EXISTS (SELECT 1 FROM sales.delivery_trip_round x
                        WHERE x.delivery_request_id = r.delivery_request_id AND x.state = 'DELAYED') AS delayed,
-              CAST(NULL AS text) AS state
+              CAST(NULL AS text) AS state, CAST(NULL AS text) AS other_docs
             """ + ITEM_FROM + """
              WHERE r.status IN ('SENT','FORWARDED','INVOICED') AND t.lifecycle = 'ACTIVE'
                AND NOT EXISTS (SELECT 1 FROM sales.delivery_trip_round x
@@ -66,22 +77,51 @@ public class DeliveryTripRepository {
             """ + REMAINING + """
              > 0)
              ORDER BY r.requested_date NULLS LAST, r.sent_at NULLS LAST, r.delivery_request_id
-            """, Map.of(), (rs, n) -> item(rs));
+            """, viewerParams(viewer), (rs, n) -> item(rs));
     }
 
     /** Every open trip, plus the closed (not cancelled) ones dated inside {@code from}..{@code to}. */
-    public List<Trip> trips(LocalDate from, LocalDate to) {
+    public List<Trip> trips(LocalDate from, LocalDate to, Viewer viewer) {
         return jdbc.query("""
             SELECT * FROM sales.delivery_trip
              WHERE status = 'OPEN' OR (status = 'DONE' AND delivery_date BETWEEN :from AND :to)
              ORDER BY delivery_date, delivery_trip_id
-            """, Map.of("from", from, "to", to), (rs, n) -> trip(rs, List.of()))
-            .stream().map(this::withRounds).toList();
+            """, new MapSqlParameterSource().addValue("from", from).addValue("to", to), (rs, n) -> trip(rs, List.of()))
+            .stream().map(t -> withRounds(t, viewer)).toList();
     }
 
+    /** The trips tab (spec 0023 p6). {@code thisWeek}: every open trip and the finished ones in from..to; else only those in
+     * from..to (null from: every trip, newest first). Cancelled trips never show. {@code q} matches an invoice number, a
+     * customer or project name, a job code, เอกสารอื่น ๆ, or the trip's driver, vehicle type and route. At most {@code limit} trips. */
+    public List<Trip> schedule(boolean thisWeek, LocalDate from, LocalDate to, String q, int limit, Viewer viewer) {
+        String like = q == null || q.isBlank() ? null : "%" + q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        boolean all = from == null;
+        return jdbc.query("""
+            SELECT * FROM sales.delivery_trip d
+             WHERE d.status <> 'CANCELLED'
+               AND (CAST(:all AS boolean) OR (CAST(:thisWeek AS boolean) AND d.status = 'OPEN')
+                    OR d.delivery_date BETWEEN CAST(:from AS date) AND CAST(:to AS date))
+               AND (CAST(:ql AS text) IS NULL OR d.driver ILIKE :ql OR d.vehicle_type ILIKE :ql OR d.route ILIKE :ql
+                    OR EXISTS (SELECT 1 FROM sales.delivery_trip_round x
+                                 JOIN sales.delivery_request r ON r.delivery_request_id = x.delivery_request_id
+                                 JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+                                 LEFT JOIN customers.project p ON p.project_id = t.project_id
+                                WHERE x.delivery_trip_id = d.delivery_trip_id AND x.state <> 'REMOVED'
+                                  AND (r.invoice_number ILIKE :ql OR COALESCE(r.invoice_customer_name, t.customer_name) ILIKE :ql
+                                       OR p.name ILIKE :ql OR t.code ILIKE :ql OR x.other_docs ILIKE :ql)))
+             ORDER BY CASE WHEN CAST(:all AS boolean) THEN NULL ELSE d.delivery_date END,
+                      CASE WHEN CAST(:all AS boolean) THEN d.delivery_date END DESC,
+                      CASE WHEN CAST(:all AS boolean) THEN d.delivery_trip_id END DESC, d.delivery_trip_id
+             LIMIT :lim
+            """, new MapSqlParameterSource().addValue("all", all).addValue("thisWeek", thisWeek).addValue("from", from)
+                .addValue("to", to).addValue("ql", like).addValue("lim", limit), (rs, n) -> trip(rs, List.of()))
+            .stream().map(t -> withRounds(t, viewer)).toList();
+    }
+
+    /** A trip as the warehouse's own writes read it (every page opens). */
     public Optional<Trip> findTrip(long id) {
         return jdbc.query("SELECT * FROM sales.delivery_trip WHERE delivery_trip_id = :id", Map.of("id", id),
-            (rs, n) -> trip(rs, List.of())).stream().findFirst().map(this::withRounds);
+            (rs, n) -> trip(rs, List.of())).stream().findFirst().map(t -> withRounds(t, Viewer.INTERNAL));
     }
 
     /** Serializes every change to one trip. */
@@ -89,19 +129,20 @@ public class DeliveryTripRepository {
         jdbc.queryForList("SELECT 1 FROM sales.delivery_trip WHERE delivery_trip_id = :id FOR UPDATE", Map.of("id", id));
     }
 
-    private Trip withRounds(Trip t) {
-        List<RoundItem> items = jdbc.query("SELECT " + ITEM_COLUMNS + ", FALSE AS delayed, x.state " + ITEM_FROM + """
+    private Trip withRounds(Trip t, Viewer viewer) {
+        List<RoundItem> items = jdbc.query("SELECT " + ITEM_COLUMNS + ", FALSE AS delayed, x.state, x.other_docs " + ITEM_FROM + """
              JOIN sales.delivery_trip_round x ON x.delivery_request_id = r.delivery_request_id
              WHERE x.delivery_trip_id = :id AND x.state <> 'REMOVED'
              ORDER BY r.delivery_request_id
-            """, Map.of("id", t.id()), (rs, n) -> item(rs));
-        return new Trip(t.id(), t.deliveryDate(), t.route(), t.timeSlot(), t.vehicle(), t.note(), t.status(), items);
+            """, viewerParams(viewer).addValue("id", t.id()), (rs, n) -> item(rs));
+        return new Trip(t.id(), t.deliveryDate(), t.route(), t.timeSlot(), t.vehicle(), t.note(), t.status(),
+            t.vehicleType(), t.driver(), items);
     }
 
     /** The routes used before, newest first (one-tap chips). */
     public List<String> recentRoutes() {
         return new ArrayList<>(jdbc.queryForList(
-            "SELECT route FROM sales.delivery_trip GROUP BY route ORDER BY MAX(delivery_trip_id) DESC LIMIT 6",
+            "SELECT route FROM sales.delivery_trip WHERE route IS NOT NULL GROUP BY route ORDER BY MAX(delivery_trip_id) DESC LIMIT 6",
             Map.of(), String.class));
     }
 
@@ -117,18 +158,109 @@ public class DeliveryTripRepository {
             + " > 0)", Map.of("id", roundId), Boolean.class));
     }
 
-    public long insertTrip(LocalDate date, String route, String slot, String vehicle, String note, long by) {
+    public long insertTrip(LocalDate date, String route, String slot, String vehicle, String note, String vehicleType,
+                           String driver, long by) {
         return jdbc.queryForObject("""
-            INSERT INTO sales.delivery_trip (delivery_date, route, time_slot, vehicle, note, created_by)
-            VALUES (:d, :r, :s, :v, :n, :by) RETURNING delivery_trip_id
-            """, params(date, route, slot, vehicle, note).addValue("by", by), Long.class);
+            INSERT INTO sales.delivery_trip (delivery_date, route, time_slot, vehicle, note, vehicle_type, driver, created_by)
+            VALUES (:d, :r, :s, :v, :n, :vt, :dr, :by) RETURNING delivery_trip_id
+            """, params(date, route, slot, vehicle, note).addValue("vt", vehicleType).addValue("dr", driver).addValue("by", by), Long.class);
     }
 
-    public void updateTrip(long id, LocalDate date, String route, String slot, String vehicle, String note) {
+    public void updateTrip(long id, LocalDate date, String route, String slot, String vehicle, String note, String vehicleType,
+                           String driver) {
         jdbc.update("""
-            UPDATE sales.delivery_trip SET delivery_date = :d, route = :r, time_slot = :s, vehicle = :v, note = :n
+            UPDATE sales.delivery_trip SET delivery_date = :d, route = :r, time_slot = :s, vehicle = :v, note = :n,
+                   vehicle_type = :vt, driver = :dr
              WHERE delivery_trip_id = :id
-            """, params(date, route, slot, vehicle, note).addValue("id", id));
+            """, params(date, route, slot, vehicle, note).addValue("vt", vehicleType).addValue("dr", driver).addValue("id", id));
+    }
+
+    /** The open trip a delivery-form round joins: same date, slot and vehicle type, and no other driver named on it. A trip
+     * already carrying the typed driver comes before one with nobody named. */
+    public Optional<Long> matchingOpenTrip(LocalDate date, String slot, String vehicleType, String driver) {
+        return jdbc.queryForList("""
+            SELECT delivery_trip_id FROM sales.delivery_trip
+             WHERE status = 'OPEN' AND delivery_date = :d AND time_slot = :s AND vehicle_type = :vt
+               AND (driver IS NULL OR CAST(:dr AS text) IS NULL OR lower(driver) = lower(CAST(:dr AS text)))
+             ORDER BY CASE WHEN lower(driver) = lower(CAST(:dr AS text)) THEN 0 WHEN driver IS NULL THEN 1 ELSE 2 END, delivery_trip_id
+             LIMIT 1
+            """, new MapSqlParameterSource().addValue("d", date).addValue("s", slot).addValue("vt", vehicleType)
+                .addValue("dr", driver), Long.class).stream().findFirst();
+    }
+
+    public void setDriver(long tripId, String driver) {
+        jdbc.update("UPDATE sales.delivery_trip SET driver = :dr WHERE delivery_trip_id = :id", Map.of("id", tripId, "dr", driver));
+    }
+
+    /** The open trip the round is PLANNED on, if any. */
+    public Optional<Long> openTripOf(long roundId) {
+        return jdbc.queryForList("""
+            SELECT x.delivery_trip_id FROM sales.delivery_trip_round x
+              JOIN sales.delivery_trip d ON d.delivery_trip_id = x.delivery_trip_id
+             WHERE x.delivery_request_id = :r AND x.state = 'PLANNED' AND d.status = 'OPEN'
+             ORDER BY x.delivery_trip_id LIMIT 1
+            """, Map.of("r", roundId), Long.class).stream().findFirst();
+    }
+
+    /** The open trips that still hold a delayed row of this round (it was put off and is being planned again). */
+    public List<Long> delayedTripsOf(long roundId) {
+        return jdbc.queryForList("""
+            SELECT x.delivery_trip_id FROM sales.delivery_trip_round x JOIN sales.delivery_trip d ON d.delivery_trip_id = x.delivery_trip_id
+             WHERE x.delivery_request_id = :r AND x.state = 'DELAYED' AND d.status = 'OPEN' ORDER BY x.delivery_trip_id
+            """, Map.of("r", roundId), Long.class);
+    }
+
+    /** เอกสารอื่น ๆ the round's job carries on that trip (any row of the job), null when none. */
+    public String otherDocsOf(long tripId, long roundId) {
+        return jdbc.queryForList("""
+            SELECT x.other_docs FROM sales.delivery_trip_round x
+              JOIN sales.delivery_request r ON r.delivery_request_id = x.delivery_request_id
+             WHERE x.delivery_trip_id = :t AND x.other_docs IS NOT NULL
+               AND r.ticket_id = (SELECT ticket_id FROM sales.delivery_request WHERE delivery_request_id = :r)
+             ORDER BY x.updated_at DESC LIMIT 1
+            """, Map.of("t", tripId, "r", roundId), String.class).stream().findFirst().orElse(null);
+    }
+
+    /** Writes เอกสารอื่น ๆ on one row only when it has none (a row that moved brings its job's text along). */
+    public void carryOtherDocs(long tripId, long roundId, String docs) {
+        if (docs != null) {
+            jdbc.update("UPDATE sales.delivery_trip_round SET other_docs = :o WHERE delivery_trip_id = :t AND delivery_request_id = :r AND other_docs IS NULL",
+                Map.of("t", tripId, "r", roundId, "o", docs));
+        }
+    }
+
+    /** Whether any row of the trip was delivered. */
+    public boolean hasDelivered(long tripId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.delivery_trip_round WHERE delivery_trip_id = :t AND state = 'DELIVERED')",
+            Map.of("t", tripId), Boolean.class));
+    }
+
+    /** เอกสารอื่น ๆ on every row of one job on one trip; returns how many rows took it. */
+    public int setOtherDocs(long tripId, long ticketId, String otherDocs) {
+        return jdbc.update("""
+            UPDATE sales.delivery_trip_round x SET other_docs = :o
+              FROM sales.delivery_request r
+             WHERE r.delivery_request_id = x.delivery_request_id AND x.delivery_trip_id = :t AND r.ticket_id = :k
+               AND x.state <> 'REMOVED'
+            """, new MapSqlParameterSource().addValue("t", tripId).addValue("k", ticketId).addValue("o", otherDocs));
+    }
+
+    /** One active employee a typed driver name may mean: Thai and English full and first names, nickname, and whether they are Sales Support. */
+    public record DriverCandidate(long employeeId, String thaiName, String englishName, String nickname, boolean salesSupport,
+                                  String thaiFirst, String englishFirst, String displayName) {}
+
+    public List<DriverCandidate> driverCandidates() {
+        return jdbc.query("""
+            SELECT e.employee_id, CONCAT_WS(' ', e.first_name_th, e.last_name_th) AS th,
+                   CONCAT_WS(' ', e.first_name_en, e.last_name_en) AS en, e.nickname, e.first_name_th, e.first_name_en,
+                   (%s OR COALESCE(p.name_th, '') ILIKE '%%support%%') AS support
+              FROM hr.employee e LEFT JOIN hr.position p ON p.position_id = e.position_id
+             WHERE e.is_active
+            """.formatted(th.co.glr.hr.auth.EmployeeGrants.holds("e", th.co.glr.hr.auth.Capability.MANAGE_ALL_SALES_DOCUMENTS)),
+            Map.of(), (rs, n) -> new DriverCandidate(rs.getLong("employee_id"), rs.getString("th"), rs.getString("en"),
+                rs.getString("nickname"), rs.getBoolean("support"), rs.getString("first_name_th"), rs.getString("first_name_en"),
+                rs.getString("th")));
     }
 
     public void setStatus(long id, String status) {
@@ -182,7 +314,8 @@ public class DeliveryTripRepository {
 
     private static Trip trip(ResultSet rs, List<RoundItem> items) throws SQLException {
         return new Trip(rs.getLong("delivery_trip_id"), rs.getObject("delivery_date", LocalDate.class), rs.getString("route"),
-            rs.getString("time_slot"), rs.getString("vehicle"), rs.getString("note"), rs.getString("status"), items);
+            rs.getString("time_slot"), rs.getString("vehicle"), rs.getString("note"), rs.getString("status"),
+            rs.getString("vehicle_type"), rs.getString("driver"), items);
     }
 
     private static RoundItem item(ResultSet rs) throws SQLException {
@@ -193,7 +326,7 @@ public class DeliveryTripRepository {
             instant(rs.getTimestamp("forwarded_at")), remaining, rs.getBoolean("delayed"), rs.getString("state"),
             rs.getObject("requested_date", LocalDate.class), rs.getBoolean("customer_pickup"), null, rs.getString("delivery_address"), rs.getString("delivery_map_url"),
             th.co.glr.hr.deliveryrequest.DeliveryContactsJson.read(rs.getString("delivery_contacts")), rs.getString("invoice_number"),
-            rs.getObject("planned_ship_date", LocalDate.class));
+            rs.getObject("planned_ship_date", LocalDate.class), rs.getString("ship_status"), rs.getString("ship_remark"), rs.getString("other_docs"), rs.getBoolean("can_open"));
     }
 
     private static Instant instant(Timestamp ts) {

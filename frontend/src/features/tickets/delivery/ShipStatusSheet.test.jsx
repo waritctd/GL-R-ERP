@@ -38,6 +38,22 @@ describe('ShipStatusRow', () => {
     await waitFor(() => expect(api.deliveryRequests.setShipStatus).toHaveBeenCalledWith(5, { shipStatus: 'DAMAGED', remark: 'แตก 2 แผ่น' }));
   });
 
+  it('for the planner, ตามรอบรถ on an invoiced request goes on to the delivery form instead of saving', async () => {
+    api.deliveryRequests.setShipStatus.mockClear();
+    mount(round({ canCancelShip: true, customerName: 'ลูกค้า ทดสอบ', deliveryContacts: [{ name: 'คุณเอ', phone: '0800000000' }], deliveryAddress: 'ที่อยู่ทดสอบ', note: 'โทรก่อน' }));
+    fireEvent.click(screen.getByTestId('ship-status-edit'));
+    fireEvent.click(screen.getByTestId('ship-status-option-BY_ROUND').querySelector('input'));
+    expect(screen.getByTestId('ship-status-save').textContent).toContain('ข้อมูลการจัดส่ง');
+    fireEvent.click(screen.getByTestId('ship-status-save'));
+    const form = await screen.findByTestId('delivery-form');
+    expect(form).toBeTruthy();
+    // The sales entry is a field the warehouse may correct; the sales note stays read only.
+    expect(screen.getByTestId('delivery-contact-name').value).toBe('คุณเอ');
+    expect(screen.getByTestId('delivery-address').value).toBe('ที่อยู่ทดสอบ');
+    expect(screen.getByTestId('delivery-form-given').textContent).toContain('โทรก่อน');
+    expect(api.deliveryRequests.setShipStatus).not.toHaveBeenCalled();
+  });
+
   it('asks for a reason only for แก้ไขเอกสาร and saves it with the remark', async () => {
     mount(round());
     fireEvent.click(screen.getByTestId('ship-status-edit'));
