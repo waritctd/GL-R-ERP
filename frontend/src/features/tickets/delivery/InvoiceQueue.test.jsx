@@ -63,7 +63,7 @@ describe('TaxInvoicesPage', () => {
     const compare = { dateMismatch: false, totalMismatch: false, buyerName: null, buyerMismatch: null };
     checkInvoiceFile
       .mockResolvedValueOnce({ ...compare, read: { invoiceNumber: 'IV6900043', invoiceDate: null, total: null }, numberMismatch: true })
-      .mockResolvedValueOnce({ ...compare, read: { invoiceNumber: 'IV6900042', invoiceDate: '2026-12-04', total: 100 }, numberMismatch: false });
+      .mockResolvedValue({ ...compare, read: { invoiceNumber: 'IV6900042', invoiceDate: '2026-12-04', total: 100 }, numberMismatch: false });
     attachInvoiceFile.mockResolvedValue({ round: {} });
     renderPage({ role: 'sales', canIssueTaxInvoice: true });
     fireEvent.click(await screen.findByRole('tab', { name: /ออกแล้ว/ }));
@@ -73,6 +73,14 @@ describe('TaxInvoicesPage', () => {
     pick('wrong.pdf');
     expect((await screen.findByTestId('attach-invoice-wrong')).textContent).toContain('IV6900043');
     expect(screen.queryByTestId('attach-invoice-go')).toBeNull();
+    pick('right.pdf');
+    await waitFor(() => expect(screen.getByTestId('attach-invoice-go').disabled).toBe(false));
+    // someone else was first: the refusal stays on screen, and the list is not refetched under it
+    attachInvoiceFile.mockRejectedValueOnce(new Error('ใบกำกับนี้มีไฟล์แล้ว'));
+    const loads = issued.mock.calls.length;
+    fireEvent.click(screen.getByTestId('attach-invoice-go'));
+    expect(await screen.findByText('ใบกำกับนี้มีไฟล์แล้ว')).toBeTruthy();
+    expect(issued.mock.calls.length).toBe(loads);
     pick('right.pdf');
     await waitFor(() => expect(screen.getByTestId('attach-invoice-go').disabled).toBe(false));
     fireEvent.click(screen.getByTestId('attach-invoice-go'));

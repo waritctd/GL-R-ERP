@@ -244,7 +244,7 @@ export function IssuedInvoices({ phone }) {
               <small className="text-sm text-text-muted">{item.displayCode} · คำขอส่งของ ครั้งที่ {item.roundNo} · {formatThaiDate(item.invoiceDate)}</small>
               <span className="flex flex-wrap gap-1.5"><PhonePill tone={tone(item)}>{paid(item)}</PhonePill>{item.attachmentId ? null : <PhonePill tone="warn">ยังไม่มีไฟล์</PhonePill>}</span>
               <div className="-mx-2 -mb-1.5 flex items-center gap-1">
-                {item.attachmentId ? file(item, linkBtn, 'เปิดไฟล์') : attach(item, 'min-h-11 px-2')}
+                {item.attachmentId ? file(item, linkBtn, 'เปิดไฟล์') : attach(item, 'min-h-11 px-2 mobile:min-h-11')}
                 <Link to={`/tickets/${item.ticketId}?view=issue`} className={linkBtn}>เปิดงาน</Link>
                 <span className="flex-1" />
                 {menu(item)}

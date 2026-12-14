@@ -47,14 +47,13 @@ export function AttachInvoiceFile({ roundId, ticketId, invoice, variant = 'text'
   const queryClient = useQueryClient();
   const picker = useRef(null);
   const [file, setFile] = useState(null);
+  const refresh = () => Promise.all([
+    queryKeys.deliveryRequests(ticketId), queryKeys.issuedInvoices(), queryKeys.ticketAttachments(ticketId), queryKeys.ticketDetail(ticketId),
+  ].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
   const check = useMutation({ mutationFn: (chosen) => api.deliveryRequests.checkInvoiceFile(roundId, chosen) });
   const attach = useMutation({
     mutationFn: (chosen) => api.deliveryRequests.attachInvoiceFile(roundId, chosen),
-    onSuccess: () => setFile(null),
-    // Refetch on failure too: "this invoice has a file already" needs that file on screen.
-    onSettled: () => Promise.all([
-      queryKeys.deliveryRequests(ticketId), queryKeys.issuedInvoices(), queryKeys.ticketAttachments(ticketId), queryKeys.ticketDetail(ticketId),
-    ].map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+    onSuccess: () => { setFile(null); return refresh(); },
   });
   const tooBig = Boolean(file) && file.size > MAX_UPLOAD_BYTES;
   const pick = (chosen) => {
@@ -67,7 +66,12 @@ export function AttachInvoiceFile({ roundId, ticketId, invoice, variant = 'text'
   const wrongNumber = Boolean(checked?.numberMismatch);
   const ready = Boolean(checked) && !wrongNumber && !attach.isError;
   const error = tooBig ? 'ไฟล์มีขนาดใหญ่เกินไป (สูงสุด 10 MB)' : (attach.error ?? check.error)?.message;
-  const close = () => setFile(null);
+  // After a refusal the refetch waits for the close: "this invoice has a file already" takes this component off the screen,
+  // and the message would go with it.
+  const close = () => {
+    setFile(null);
+    if (attach.isError || check.isError) refresh();
+  };
   return (
     <>
       <input ref={picker} type="file" accept="application/pdf,.pdf" hidden data-testid={`attach-invoice-input-${roundId}`}

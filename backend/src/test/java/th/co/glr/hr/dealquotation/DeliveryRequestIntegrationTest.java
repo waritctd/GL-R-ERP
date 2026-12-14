@@ -2156,7 +2156,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         rounds.send(picked(rid), null, salesActor);
         rounds.forward(rid, warehouse);
         legacyInvoice(rid, "IV6900042", "100.00", issuer);
-        var right = invoicePdf(TaxInvoicePdfReaderTest.pdf("No. IV6900042", "Grand Total 999.00"));
+        var right = invoicePdf(TaxInvoicePdfReaderTest.pdf("PO No. PO6911001", "No. IV6900042", "Grand Total 999.00"));
         var other = invoicePdf(TaxInvoicePdfReaderTest.pdf("No. IV6900043", "Grand Total 100.00"));
         var scan = invoicePdf(TaxInvoicePdfReaderTest.pdf("nothing to read"));
         // an invoice that has a file goes through the replace, which asks for a reason

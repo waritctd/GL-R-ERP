@@ -4886,6 +4886,12 @@ const mockRoundBuyerName = (round, ticket) => mockRoundBuyer(round, ticket).name
 
 // DeliveryRequestService#buyerMismatch (AC-9). The mock cannot read a PDF: a file named "…other-buyer…" stands for one
 // that names someone else.
+function mockBuyerMismatch(fileName, round, ticket) {
+  if (!/other-buyer/i.test(fileName)) return null;
+  const buyer = mockRoundBuyer(round, ticket);
+  return { pdfName: 'บริษัท ผู้ซื้ออื่น จำกัด', pdfTaxId: '0000000000000', roundName: buyer.name, roundTaxId: buyer.taxId };
+}
+
 // DeliveryRequestService#checkInvoiceFile: the same people as the void, an INVOICED round with no file yet. The mock reads the
 // number off the file name; any other name reads nothing, as a scan does.
 function mockCheckInvoiceFile(rid, file) {
@@ -4900,7 +4906,7 @@ function mockCheckInvoiceFile(rid, file) {
   if (round.status !== 'INVOICED') fail('คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
   if (mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE')) fail('ใบกำกับนี้มีไฟล์แล้ว กรุณาโหลดหน้าใหม่ ถ้าต้องการเปลี่ยน ให้ใช้ เปลี่ยนไฟล์ใบกำกับ', 409);
   const number = /[A-Z]{2,3}\d{4}-?\d{3,5}/.exec(name)?.[0] ?? null;
-  const key = (v) => String(v ?? '').replace(/[^\p{L}\p{N}]/gu, '').toUpperCase();
+  const key = (v) => String(v ?? '').replace(/[\s-]/g, '').toUpperCase();
   const buyerMismatch = mockBuyerMismatch(name, round, ticket);
   const checked = {
     read: number ? { invoiceNumber: number, invoiceDate: round.invoice.date, total: round.invoice.total } : { invoiceNumber: null, invoiceDate: null, total: null },
@@ -4908,12 +4914,6 @@ function mockCheckInvoiceFile(rid, file) {
     buyerName: number && !buyerMismatch ? mockRoundBuyerName(round, ticket) : null, buyerMismatch,
   };
   return { user, round, ticket, name, checked };
-}
-
-function mockBuyerMismatch(fileName, round, ticket) {
-  if (!/other-buyer/i.test(fileName)) return null;
-  const buyer = mockRoundBuyer(round, ticket);
-  return { pdfName: 'บริษัท ผู้ซื้ออื่น จำกัด', pdfTaxId: '0000000000000', roundName: buyer.name, roundTaxId: buyer.taxId };
 }
 
 function mockRoundBuyer(round, ticket) {
@@ -19938,7 +19938,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       };
       mockAttachments.push(attachment);
       // A file named like "IV2611-0042.pdf" reads as that number (so a demo can show both outcomes); any other file reads nothing.
-      const named = /([A-Z]{2,3}\d{4}-\d{3,5})/.exec(name);
+      const named = /([A-Z]{2,3}\d{4}-?\d{3,5})/.exec(name);
       const left = Math.max(0, payableAmount(ticket) - sumPaid(ticket.id));
       const read = named
         ? { invoiceNumber: named[1], invoiceDate: mockTodayIso(), total: left > 0 ? left : 85065 }

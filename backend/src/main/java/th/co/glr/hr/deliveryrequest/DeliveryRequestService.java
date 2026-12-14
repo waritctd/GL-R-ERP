@@ -1312,14 +1312,18 @@ public class DeliveryRequestService {
         TaxInvoicePdfReader.Read read = TaxInvoicePdfReader.read(bytes);
         BigDecimal total = read.totalWeak() ? null : read.total(); // a guessed total is not worth a warning
         TicketSummaryDto s = summary(round.ticketId());
+        // The PDF may print an order number too: it is the wrong file only when the invoice's own number is nowhere on it.
+        String own = read.numbers().stream().filter(n -> numberKey(n).equals(numberKey(round.invoiceNumber()))).findFirst().orElse(null);
+        String number = own != null ? own : read.numbers().stream().filter(n -> n.startsWith("IV")).findFirst().orElse(null);
         TaxInvoiceBuyerReader.Buyer pdfBuyer = TaxInvoiceBuyerReader.read(bytes);
+        RoundBuyer buyer = roundBuyer(round, s, new Memo());
         var mismatch = buyerMismatch(round, s, pdfBuyer);
         return new DeliveryRequestDtos.CheckedInvoiceFile(
-            new InvoiceRead(read.invoiceNumber(), read.invoiceDate(), total),
-            read.invoiceNumber() != null && !numberKey(read.invoiceNumber()).equals(numberKey(round.invoiceNumber())),
+            new InvoiceRead(number, read.invoiceDate(), total),
+            own == null && number != null,
             read.invoiceDate() != null && round.invoiceDate() != null && !read.invoiceDate().equals(round.invoiceDate()),
             total != null && round.invoiceTotal() != null && total.compareTo(round.invoiceTotal()) != 0,
-            pdfBuyer.isEmpty() || mismatch != null ? null : roundBuyer(round, s, new Memo()).name(), mismatch);
+            mismatch == null && pdfBuyer.comparableTo(buyer.name(), buyer.taxId()) ? buyer.name() : null, mismatch);
     }
 
     /**
@@ -1356,9 +1360,10 @@ public class DeliveryRequestService {
         }
     }
 
-    /** An invoice number as compared: letters and digits only, so IV2601-001 and iv2601001 are the same number. */
+    /** An invoice number as compared, without spaces and dashes: IV6901-001 and iv6901001 are the same number (as
+     * {@link DeliveryRequestRepository#invoiceNumberUsed}). */
     private static String numberKey(String number) {
-        return number == null ? "" : number.replaceAll("[^\\p{L}\\p{N}]", "").toUpperCase(Locale.ROOT);
+        return number == null ? "" : number.replaceAll("[\\s-]", "").toUpperCase(Locale.ROOT);
     }
 
     /** Who may correct a confirmed invoice: an issuer-grant holder, or account inside its scope. Returns "is a holder". */

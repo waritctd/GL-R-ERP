@@ -586,11 +586,11 @@ public class DeliveryRequestRepository {
             """, Map.of("t", ticketId), BigDecimal.class);
     }
 
-    /** Is this invoice number already confirmed on any round (any order)? */
+    /** Is this invoice number already confirmed on any round (any order)? Spaces and dashes do not count. */
     public boolean invoiceNumberUsed(String number) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
             SELECT EXISTS (SELECT 1 FROM sales.delivery_request
-                            WHERE status = 'INVOICED' AND upper(btrim(invoice_number)) = upper(btrim(:no)))
+                            WHERE status = 'INVOICED' AND regexp_replace(upper(invoice_number), '[[:space:]-]', '', 'g') = regexp_replace(upper(:no), '[[:space:]-]', '', 'g'))
             """, Map.of("no", number), Boolean.class));
     }
 
