@@ -42,7 +42,7 @@ public class JobPathRepository {
     // ponytail: about twenty small queries per read, one job at a time; fold into one statement if this read gets hot.
     public Optional<JobPathFacts> load(long id) {
         List<Map<String, Object>> t = jdbc.queryForList(
-            "SELECT t.sales_stage, t.lifecycle, t.deposit_policy, t.created_at, t.close_confirmed_at, t.close_confirmed_by, t.created_by,"
+            "SELECT t.sales_stage, t.lifecycle, t.deposit_policy, t.created_at, t.close_confirmed_at, t.close_confirmed_by, t.created_by, t.fulfillment_status,"
                 + " NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS creator"
                 + " FROM sales.ticket t LEFT JOIN hr.employee e ON e.employee_id = t.created_by WHERE t.ticket_id = :id",
             new MapSqlParameterSource("id", id));
@@ -98,7 +98,7 @@ public class JobPathRepository {
             dn.at(), dn.who(), slip.at(), slip.who(), dx.at(), dx.who(), dr.at(), dr.who(),
             hasIr, gr.at(), gr.who(), ri.at(), ri.who(), rq.at(), rq.who(), rc.at(), rc.who(), ti.at(), ti.who(),
             dv.at(), dv.who(), pf.at(), pf.who(), br.at(), br.who(), bx.at(), bx.who(), closed.at(), closed.who(),
-            depositAiAwaiting, remainingAiAwaiting));
+            depositAiAwaiting, remainingAiAwaiting, r.get("fulfillment_status") == null));
     }
 
     /** Does the job have a delivery request the warehouse has been given (sent, not cancelled)? */

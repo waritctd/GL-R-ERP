@@ -17,7 +17,7 @@ class JobPathBuilderTest {
             pricing, null, null, quote, "เซลล์", order, null, null, null, null, null, null, null, depositReceived, "บัญชี",
             ir, null, null, remaining, "เซลล์",
             null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-            false, false);
+            false, false, !ir); // no import request stands in for "no goods source chosen"
     }
 
     private static Step at(List<Step> steps, int no) {
@@ -34,6 +34,11 @@ class JobPathBuilderTest {
         assertThat(at(s, 9).blockedBy()).isEqualTo("รอสินค้าเข้าคลัง");
         assertThat(at(s, 10).state()).isEqualTo("WAITING");
         assertThat(at(s, 10).link()).isEqualTo("/tickets/7?tab=money");
+        // request #133: no goods source chosen and no import request, so the rep acts, not the import team
+        Step undecided = at(JobPathBuilder.build(7, facts("PROCUREMENT", "ACTIVE", "REQUIRED", true, false, T, T, T, null)), 9);
+        assertThat(undecided.lane()).isEqualTo("sales");
+        assertThat(undecided.blockedBy()).isEqualTo("ยังไม่ได้เลือกที่มาสินค้า กด \"จัดซื้อสินค้า\"");
+        assertThat(at(s, 9).lane()).isEqualTo("import");
     }
 
     @Test
@@ -41,14 +46,14 @@ class JobPathBuilderTest {
         List<Step> s = JobPathBuilder.build(7, new JobPathFacts("ORDER_RECEIVED", "ACTIVE", "REQUIRED", T, "เซลล์",
             true, T, "เซลล์", T, "เซลล์", T, "เซลล์", T, "เซลล์", null, null, T, "บัญชี", null, null,
             false, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-            null, null, true, false));
+            null, null, true, false, false));
         assertThat(at(s, 7).state()).isEqualTo("DONE");
         assertThat(at(s, 7).blockedBy()).isEqualTo("ออก AI แล้ว รอรับเงิน");
         // a dead job expects no money
         assertThat(at(JobPathBuilder.build(7, new JobPathFacts("ORDER_RECEIVED", "CANCELLED", "REQUIRED", T, "เซลล์",
             true, T, "เซลล์", T, "เซลล์", T, "เซลล์", T, "เซลล์", null, null, T, "บัญชี", null, null,
             false, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-            null, null, true, false)), 7).blockedBy()).isNull();
+            null, null, true, false, false)), 7).blockedBy()).isNull();
     }
 
     @Test
