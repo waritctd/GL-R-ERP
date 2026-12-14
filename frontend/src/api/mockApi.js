@@ -10829,9 +10829,8 @@ function buildTicketActions(user, ticket) {
     if (['sales_manager', 'ceo'].includes(user.role) && mockRevertibleCorrection(ticket)) {
       add('REVERT_STAGE_CORRECTION', 'policy', 'ย้อนการปรับสถานะ', { requiredFields: ['reason'] });
     }
-    if (dealOwner && depositSettled(ticket) && !ticket.fulfillmentStatus
-      && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')
-      && ['ORDER_RECEIVED', 'DEPOSIT_RECEIVED', 'PROCUREMENT', 'DELIVERY_SCHEDULING'].includes(ticket.salesStage)) {
+    if (dealOwner && ticket.paymentStatus != null && !ticket.fulfillmentStatus
+      && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')) {
       add('GOODS_WITHOUT_ORDER', 'operational', 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ', { requiredFields: ['reason'] });
     }
   } else if (['ON_HOLD', 'DORMANT'].includes(ticket.lifecycle) && dealOwner) {
@@ -13699,9 +13698,8 @@ export const api = {
       requireActive(ticket);
       if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
       if (mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')) fail('ข้ามไปรอส่งไม่ได้: งานนี้มีคำขอซื้อ (นำเข้า) แล้ว', 409);
-      if (ticket.fulfillmentStatus || !depositSettled(ticket)
-        || !['ORDER_RECEIVED', 'DEPOSIT_RECEIVED', 'PROCUREMENT', 'DELIVERY_SCHEDULING'].includes(ticket.salesStage)) {
-        fail('ข้ามไปรอส่งไม่ได้: ต้องรับมัดจำแล้ว (หรือได้ยกเว้น) และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้', 409);
+      if (ticket.fulfillmentStatus || ticket.paymentStatus == null) {
+        fail('ข้ามไปรอส่งไม่ได้: ต้องยืนยันคำสั่งซื้อแล้ว และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้', 409);
       }
       ticket.noOrderReceipt = true;
       ticket.fulfillmentStatus = 'GOODS_RECEIVED';

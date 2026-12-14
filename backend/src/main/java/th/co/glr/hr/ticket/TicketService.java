@@ -4264,7 +4264,7 @@ public class TicketService {
         String why = requireReason(reason);
         if (!goodsWithoutOrderAllowed(s)) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "ข้ามไปรอส่งไม่ได้: ต้องรับมัดจำแล้ว (หรือได้ยกเว้น) และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้");
+                "ข้ามไปรอส่งไม่ได้: ต้องยืนยันคำสั่งซื้อแล้ว และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้");
         }
         tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
             s.salesStage(), s.salesStage(), "สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ — " + why);
@@ -4450,9 +4450,7 @@ public class TicketService {
     }
 
     private boolean goodsWithoutOrderAllowed(TicketSummaryDto s) {
-        return depositSettled(s) && s.fulfillmentStatus() == null
-            && DealStage.indexOf(s.salesStage()) >= DealStage.indexOf(DealStage.ORDER_RECEIVED)
-            && DealStage.indexOf(s.salesStage()) < DealStage.indexOf(DealStage.DELIVERED)
+        return s.paymentStatus() != null && s.fulfillmentStatus() == null
             // A draft import request counts too: issued later, it would order goods already marked received.
             && !tickets.hasLiveImportRequests(s.id()) && !tickets.hasLivePurchaseOrders(s.id());
     }
