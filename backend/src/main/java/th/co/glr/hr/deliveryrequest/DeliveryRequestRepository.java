@@ -586,12 +586,13 @@ public class DeliveryRequestRepository {
             """, Map.of("t", ticketId), BigDecimal.class);
     }
 
-    /** Is this invoice number already confirmed on any round (any order)? Spaces and dashes do not count. */
-    public boolean invoiceNumberUsed(String number) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT EXISTS (SELECT 1 FROM sales.delivery_request
-                            WHERE status = 'INVOICED' AND regexp_replace(upper(invoice_number), '[[:space:]-]', '', 'g') = regexp_replace(upper(:no), '[[:space:]-]', '', 'g'))
-            """, Map.of("no", number), Boolean.class));
+    /** The job (display code) whose INVOICED round holds this invoice number, if any, on any order. Spaces and dashes do not count. */
+    public Optional<String> invoiceNumberHolder(String number) {
+        return jdbc.query("""
+            SELECT %s FROM sales.delivery_request r JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+             WHERE r.status = 'INVOICED' AND regexp_replace(upper(r.invoice_number), '[[:space:]-]', '', 'g') = regexp_replace(upper(:no), '[[:space:]-]', '', 'g')
+             LIMIT 1
+            """.formatted(DISPLAY_CODE_SQL), Map.of("no", number), (rs, n) -> rs.getString(1)).stream().findFirst();
     }
 
     /** The newest INVOICE-type file attached to the round, if any. */

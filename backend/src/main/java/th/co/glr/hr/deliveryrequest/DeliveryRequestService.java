@@ -1361,7 +1361,7 @@ public class DeliveryRequestService {
     }
 
     /** An invoice number as compared, without spaces and dashes: IV6901-001 and iv6901001 are the same number (as
-     * {@link DeliveryRequestRepository#invoiceNumberUsed}). */
+     * {@link DeliveryRequestRepository#invoiceNumberHolder}). */
     private static String numberKey(String number) {
         return number == null ? "" : number.replaceAll("[\\s-]", "").toUpperCase(Locale.ROOT);
     }
@@ -1411,8 +1411,9 @@ public class DeliveryRequestService {
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
             throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้เปิดอยู่ จึงยืนยันใบกำกับไม่ได้");
         }
-        if (rounds.invoiceNumberUsed(number)) {
-            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในคำขออื่นแล้ว");
+        var holder = rounds.invoiceNumberHolder(number);
+        if (holder.isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับ " + number + " ถูกยืนยันไว้ในงาน " + holder.get() + " แล้ว กรุณาตรวจเลขที่ใบกำกับ");
         }
         String paymentState = request.paymentState() == null || request.paymentState().isBlank() ? null : request.paymentState().trim();
         if (paymentState != null && !DeliveryRequestDtos.PAYMENT_STATES.contains(paymentState)) {
@@ -1429,7 +1430,10 @@ public class DeliveryRequestService {
         try {
             marked = rounds.markInvoiced(rid, actor.id(), number, request.invoiceDate(), total, BigDecimal.ZERO, null, fileId, null, paymentState);
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
-            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในคำขออื่นแล้ว");
+            if (!isInvoiceNumberViolation(e)) {
+                throw e;
+            }
+            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับ " + number + " ถูกยืนยันไว้ในคำขออื่นแล้ว");
         }
         if (!marked) {
             throw new ApiException(HttpStatus.CONFLICT, "เรื่องนี้ถูกดำเนินการแล้ว");
@@ -2443,5 +2447,12 @@ public class DeliveryRequestService {
 
     private String displayCode(TicketSummaryDto s) {
         return "ADD_ON".equals(s.childKind()) ? s.code() : s.code() + "-1";
+    }
+
+    /** Only the unique invoice-number index means "already confirmed elsewhere"; any other violation is re-thrown by the caller. */
+    private static boolean isInvoiceNumberViolation(org.springframework.dao.DataIntegrityViolationException e) {
+        Throwable cause = e.getMostSpecificCause();
+        String msg = cause != null ? cause.getMessage() : null;
+        return msg != null && msg.contains("ux_delivery_request_invoice_number");
     }
 }

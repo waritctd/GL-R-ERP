@@ -543,6 +543,10 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             .filteredOn(f -> "PAYMENT_PROOF".equals(f.kind())).as("the refused upload keeps the current proof").hasSize(1);
         rounds.confirmInvoice(r1, new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0101", java.time.LocalDate.now(),
             new BigDecimal("50000.00")), issuer);
+        var clash = new DeliveryRequestDtos.ConfirmInvoiceRequest("iv2611 0101", java.time.LocalDate.now(), new BigDecimal("30000.00"));
+        assertThat(refusal(() -> rounds.confirmInvoice(r2, clash, issuer), HttpStatus.CONFLICT).getMessage())
+            .contains("iv2611 0101").contains("ถูกยืนยันไว้ในงาน")
+            .contains(jdbc.queryForObject("SELECT code FROM sales.ticket WHERE ticket_id = :t", Map.of("t", ticketId), String.class));
         assertThat(rounds.confirmInvoice(r2, second, issuer).status()).isEqualTo("INVOICED");
         assertThat(tickets.sumPaid(ticketId)).as("a confirm records nothing").isEqualByComparingTo("0");
     }

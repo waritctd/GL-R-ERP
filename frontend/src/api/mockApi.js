@@ -20009,8 +20009,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const paymentState = body?.paymentState ? String(body.paymentState) : null;
       if (paymentState && !['PAID', 'AFTER_DELIVERY', 'BILLING'].includes(paymentState)) fail('สถานะการชำระเงินไม่ถูกต้อง', 400);
       if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานนี้ไม่ได้เปิดอยู่ จึงยืนยันใบกำกับไม่ได้', 409);
-      if (mockDeliveryRequests.some((r) => r.status === 'INVOICED' && r.invoice?.number.toUpperCase() === number.toUpperCase())) {
-        fail('เลขที่ใบกำกับนี้ถูกยืนยันไว้ในคำขออื่นแล้ว', 409);
+      const norm = (s) => s.replace(/[\s-]/g, '').toUpperCase();
+      const holder = mockDeliveryRequests.find((r) => r.status === 'INVOICED' && r.invoice?.number && norm(r.invoice.number) === norm(number));
+      if (holder) {
+        fail(`เลขที่ใบกำกับ ${number} ถูกยืนยันไว้ในงาน ${mockRoundOrderRef(findTicketRaw(holder.ticketId)).displayCode} แล้ว กรุณาตรวจเลขที่ใบกำกับ`, 409);
       }
       const invoicedSoFar = mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED')
         .reduce((sum, r) => sum + r.invoice.total, 0) + total;
