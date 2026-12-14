@@ -114,4 +114,11 @@ describe('scheduleRows: one row per job, every address kept', () => {
     expect(rows[0].places[1].map).toBe('https://maps.example/b');
     expect(rows[0].invoices).toEqual(['IV-1', 'IV-2', 'IV-3']);
   });
+
+  it('shows every distinct invoice name of a job on a trip, and falls back when none has one', () => {
+    const r = (roundId, customerName) => ({ roundId, ticketId: 9, customerName, projectName: 'โครงการตัวอย่าง', displayCode: 'Q-1', state: 'PLANNED' });
+    const trip = (rounds) => ({ id: 1, status: 'OPEN', deliveryDate: '2026-12-20', rounds });
+    expect(scheduleRows([trip([r(1, 'บริษัท ก จำกัด'), r(2, 'บริษัท ข จำกัด'), r(3, 'บริษัท ก จำกัด')])])[0].names).toEqual(['บริษัท ก จำกัด', 'บริษัท ข จำกัด']);
+    expect(scheduleRows([trip([r(1, null), r(2, null)])])[0].names).toEqual(['โครงการตัวอย่าง']);
+  });
 });

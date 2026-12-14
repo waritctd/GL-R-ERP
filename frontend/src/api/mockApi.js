@@ -5082,11 +5082,11 @@ function mockRoundDto(round, ticket, user) {
     returnReasonCodes: round.returnReasonCodes ?? [], returnReasonText: round.returnReasonText ?? null,
     requestedByName: round.requestedByName ?? null, sentAt: round.sentAt ?? null,
     forwardedByName: round.forwardedByName ?? null, forwardedAt: round.forwardedAt ?? null,
-    // The warehouse never sees money (RoundDto's InvoiceDto: total / recordedAmount / receiptId are null for it).
+    // The warehouse reads the invoice total and no other money (RoundDto's InvoiceDto: recordedAmount / receiptId stay null for it).
     invoice: round.invoice ? {
       number: round.invoice.number, date: round.invoice.date, attachmentId: round.invoice.attachmentId,
       invoicedByName: round.invoice.invoicedByName, invoicedAt: round.invoice.invoicedAt,
-      total: user.role === 'warehouse' ? null : round.invoice.total,
+      total: round.invoice.total,
       recordedAmount: user.role === 'warehouse' ? null : round.invoice.recordedAmount,
       receiptId: user.role === 'warehouse' ? null : round.invoice.receiptId,
       paymentState: user.role === 'warehouse' ? null : round.invoice.paymentState ?? null,
@@ -19543,7 +19543,16 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async deliver(id) {
       const trip = mockOpenTrip(id);
       const results = trip.rows.filter((r) => r.state === 'PLANNED').map((r) => ({ roundId: r.roundId, delivered: true, reason: null }));
-      results.forEach((r) => mockTripSetRow(trip, r.roundId, 'DELIVERED'));
+      const user = requireSession();
+      results.forEach((r) => {
+        mockTripSetRow(trip, r.roundId, 'DELIVERED');
+        // TicketService/DeliveryRequestService: a stop still "by round" (or unset) becomes DELIVERED, with its history row.
+        const round = mockRoundOf(r.roundId);
+        if (round.shipStatus == null || round.shipStatus === 'BY_ROUND') {
+          round.shipStatus = 'DELIVERED';
+          (round.events ??= []).push({ kind: 'STATUS_SET', shipStatus: 'DELIVERED', reason: null, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+        }
+      });
       mockSettleTrip(trip);
       return delay({ trip: mockTripDto(trip), results });
     },
@@ -19570,9 +19579,20 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
       return delay({ items });
     },
-    // DeliveryRequestService#report (spec 0015 S3): no prices. Warehouse, CEO, account, oversight readers, issuers and sales; a plain rep
+    // DeliveryRequestService#report (spec 0015 S3): the invoice total and no other money. Warehouse, CEO, account, oversight readers, issuers and sales; a plain rep
     // reads only the deals they own or keyed; import never. Rows not DRAFT, ship date ascending with empty last, 50 a page.
     async report(params = {}) {
+      const mockSheetRow = (round, ticket, shipDate) => {
+        const contacts = (round.deliveryContacts ?? []).map((c) => [c.name, c.phone].filter(Boolean).join(' ')).filter(Boolean).join(', ');
+        const place = [round.deliveryAddress?.trim() || null, contacts ? `ผู้ติดต่อ ${contacts}` : null].filter(Boolean).join('\n');
+        return {
+          invoiceDate: round.invoice?.date ?? null, customerCode: round.customerCode ?? null,
+          customerName: round.invoice?.customerName ?? ticket.customerName ?? null, taxId: round.frozenBuyer?.taxId ?? null, branch: round.frozenBuyer?.branch ?? null,
+          jobCode: ticket.code, ownerName: ticket.createdByName ?? null, shipDate, invoiceNumber: round.invoice?.number ?? null,
+          projectName: mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null,
+          amount: round.invoice?.total == null ? null : Number(round.invoice.total), placeAndContact: place || null,
+        };
+      };
       const user = requireSession();
       if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const wide = user.role === 'warehouse' || ['account', 'ceo', 'sales_manager'].includes(user.role) || mockIsIssuer(user) || isMockOversightReader(user);
@@ -19591,6 +19611,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           plannedShipDate: round.plannedShipDate ?? null, tripDate, shipDate: tripDate ?? round.plannedShipDate ?? null,
           shipRemark: round.shipRemark ?? null, correctionCount: (round.events ?? []).filter((e) => e.kind === 'DOC_CORRECTION').length,
           cancelled: round.shipStatus === 'CANCELLED', _ticket: ticket,
+          // The sheet's twelve columns (DeliveryRequestRepository#sheetRow), the same ones the export writes.
+          sheet: mockSheetRow(round, ticket, tripDate ?? round.plannedShipDate ?? null),
         };
       })
         .filter((r) => wide || [r._ticket.createdById, r._ticket.keyedById].includes(user.id))
@@ -19605,7 +19627,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const page = Number(params.page) || 0;
       return delay({ items: rows.slice(page * size, page * size + size).map(({ _ticket, ...row }) => row), page, size, total: rows.length });
     },
-    // DeliveryRequestService#detail (spec 0015 S4): the report's readers and row rule; a draft is 404; the warehouse reads no amount.
+    // DeliveryRequestService#detail (spec 0015 S4): the report's readers and row rule; a draft is 404; the warehouse reads the invoice total only.
     async detail(rid) {
       const user = requireSession();
       if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -19781,22 +19803,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockProofEvent(round, ticket, user, 'PROOF_REMOVED', `นำหลักฐานส่งมอบ ${old.fileName} ออก · ไฟล์เดิมยังเปิดดูได้`);
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
-    // DeliveryRequestService#exportReport: the report's readers and filters, every row. The mock returns a tab-separated
+    // DeliveryRequestService#exportReport: the report's readers and filters, every row, from the report's own `sheet` columns. The mock returns a tab-separated
     // text stand-in (downloads as .txt) with the same header row; the real one is an xlsx workbook from ShippingReportExporter.
     async exportReport(params = {}) {
-      const user = requireSession();
       const { items } = await api.deliveryRequests.report({ ...params, page: 0, size: 500 });
       const head = ['วันที่ออกเอกสาร', 'รหัสลูกค้า', 'ชื่อบริษัทฯ', 'เลขที่ผู้เสียภาษี', 'สาขา', 'ใบจอง', 'ผู้ขาย', 'วดป.ส่ง', 'ใบก/ก GL&R', 'หน่วยงาน', 'จำนวนเงินรวม vat', 'สถานที่ส่งและผู้ติดต่อ'];
       const be = (iso) => (iso ? `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}/${Number(iso.slice(0, 4)) + 543}` : '');
-      const rows = items.map((r) => {
-        const round = mockRoundOf(r.deliveryRequestId);
-        const ticket = findTicketRaw(round.ticketId);
-        const buyer = mockRoundBuyer(round, ticket);
-        return [be(round.invoice?.date), round.customerCode ?? '', r.customerName ?? '', buyer.taxId ?? '', buyer.branch ?? '',
-          ticket.code, ticket.createdByName ?? '', be(r.shipDate), r.invoiceNumber ?? '', r.projectName ?? '',
-          user.role === 'warehouse' || round.invoice?.total == null ? '' : Number(round.invoice.total).toFixed(2),
-          [round.deliveryAddress, ...(round.deliveryContacts ?? []).map((c) => [c.name, c.phone].filter(Boolean).join(' '))].filter(Boolean).join(' / ')];
-      });
+      const rows = items.map(({ sheet: s }) => [be(s.invoiceDate), s.customerCode ?? '', s.customerName ?? '', s.taxId ?? '', s.branch ?? '',
+        s.jobCode ?? '', s.ownerName ?? '', be(s.shipDate), s.invoiceNumber ?? '', s.projectName ?? '',
+        s.amount == null ? '' : Number(s.amount).toFixed(2), (s.placeAndContact ?? '').replace(/\n/g, ' / ')]);
       const cut = rows.slice(0, 5000);
       return { blob: new Blob([[head, ...cut].map((row) => row.join('\t')).join('\n')], { type: 'text/plain' }), rows: cut.length, truncated: rows.length > 5000 };
     },

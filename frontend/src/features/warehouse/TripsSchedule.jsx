@@ -31,9 +31,11 @@ export function scheduleRows(trips) {
       trip.rounds.forEach((r) => byJob.set(r.ticketId, [...(byJob.get(r.ticketId) ?? []), r]));
       return [...byJob.entries()].map(([ticketId, rounds]) => {
         const first = rounds[0];
+        const invoiceNames = [...new Set(rounds.map((r) => r.customerName).filter(Boolean))];
         return {
           key: `${trip.id}-${ticketId}`, trip, ticketId, rounds,
-          name: first.customerName || first.projectName || first.displayCode,
+          // Every distinct invoice name of the job's rounds on this trip, in round order; the first round's fallback when none has one.
+          names: invoiceNames.length ? invoiceNames : [first.projectName || first.displayCode],
           invoices: [...new Set(rounds.map((r) => r.invoiceNumber).filter(Boolean))],
           otherDocs: rounds.find((r) => r.otherDocs)?.otherDocs ?? '',
           // Every distinct address of the job on this trip, each with its own map: the driver must not miss one.
@@ -67,7 +69,7 @@ function OtherDocs({ row, editable }) {
           value={text}
           maxLength={500}
           placeholder="เช่น ใบส่งของ ใบรับประกัน"
-          aria-label={`เอกสารอื่น ๆ ของ ${row.name}`}
+          aria-label={`เอกสารอื่น ๆ ของ ${row.names.join(', ')}`}
           data-testid={`other-docs-${row.key}`}
           onChange={(e) => { save.reset(); setText(e.target.value); }}
           onKeyDown={(e) => { if (e.key === 'Enter' && dirty) { e.preventDefault(); save.mutate(); } }}
@@ -158,7 +160,7 @@ export function TripsSchedule({ planner = false, warehouse = false, userId = nul
                 <b className="text-sm font-semibold">{dowShort(row.trip.deliveryDate)} {formatThaiDate(row.trip.deliveryDate)}</b>
                 <small className="text-xs text-text-muted">{[row.trip.timeSlot, row.trip.vehicleType ?? row.trip.route, row.state].filter(Boolean).join(' · ')}</small>
               </span>
-              <b className="text-md font-semibold [overflow-wrap:anywhere] md:text-sm">{row.name}</b>
+              <b className="text-md font-semibold [overflow-wrap:anywhere] md:text-sm">{row.names.map((n) => <span key={n} className="block">{n}</span>)}</b>
               <span className="text-sm [overflow-wrap:anywhere]"><span className="text-text-muted md:hidden">ใบกำกับ </span>{row.invoices.length ? row.invoices.join(', ') : '—'}</span>
               <span className="flex flex-col gap-0.5"><span className="text-xs text-text-muted md:hidden">เอกสารอื่น ๆ</span><OtherDocs row={row} editable={warehouse && row.trip.status === 'OPEN'} /></span>
               <span className="flex flex-col gap-1 text-sm">

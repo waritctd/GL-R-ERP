@@ -130,59 +130,65 @@ public class DeliveryRequestRepository {
             .addValue("q", like).addValue("qlike", like).addValue("owner", ownerId);
     }
 
-    /** The shipping report: non-DRAFT rounds by document number (spec 0023). {@code ownerId} non-null limits the rows
-     * to deals that person owns or keyed. {@code status} UNSET matches a round with no stated status. */
-    public DeliveryRequestDtos.ReportResponse report(java.time.LocalDate from, java.time.LocalDate to, String status, String q,
-                                                     Long ownerId, PageRequest page) {
-        String from_ = reportFrom();
-        var params = reportParams(from, to, status, q, ownerId).addValue("lim", page.size()).addValue("off", page.offset());
-        Integer total = jdbc.queryForObject("SELECT COUNT(*) " + from_, params, Integer.class);
-        String select = """
-            SELECT r.delivery_request_id, r.ticket_id, r.round_no, %s AS display_code, r.invoice_number,
-                   COALESCE(r.invoice_customer_name, t.customer_name) AS customer_name, p.name AS project_name,
-                   %s AS sent_on, r.ship_status, r.planned_ship_date, tr.delivery_date AS trip_date,
-                   %s AS ship_date, r.ship_remark, %s AS corrections, (r.ship_status = 'CANCELLED') AS cancelled
-            """.formatted(DISPLAY_CODE_SQL, REPORT_SENT_ON, REPORT_SHIP, REPORT_CORRECTIONS);
-        var items = jdbc.query(select + from_ + REPORT_ORDER + " LIMIT :lim OFFSET :off", params, (rs, n) ->
-            new DeliveryRequestDtos.ReportItem(rs.getLong("delivery_request_id"), rs.getLong("ticket_id"), rs.getInt("round_no"),
-                rs.getString("display_code"), rs.getString("invoice_number"), rs.getString("customer_name"),
-                rs.getString("project_name"), rs.getObject("sent_on", java.time.LocalDate.class), rs.getString("ship_status"),
-                rs.getObject("planned_ship_date", java.time.LocalDate.class), rs.getObject("trip_date", java.time.LocalDate.class),
-                rs.getObject("ship_date", java.time.LocalDate.class), rs.getString("ship_remark"), rs.getInt("corrections"),
-                rs.getBoolean("cancelled")));
-        return new DeliveryRequestDtos.ReportResponse(items, page.page(), page.size(), total == null ? 0 : total);
-    }
-
-    /** The report's rows for the Excel export (spec 0023 p12), same filters and order, at most {@code limit}. The amount is
-     * the invoice total, read only when {@code withMoney}. The name, tax id and branch are the tax invoice's, else the job's
-     * customer name. */
-    public List<DeliveryRequestDtos.ReportExportRow> reportExport(java.time.LocalDate from, java.time.LocalDate to, String status,
-                                                                  String q, Long ownerId, int limit, boolean withMoney) {
-        String select = """
-            SELECT r.invoice_date, r.customer_code, COALESCE(r.invoice_customer_name, t.customer_name) AS customer_name,
+    /** The twelve sheet columns, in the export's order. The screen and the Excel file both read these, so they cannot disagree. The
+     * name, tax id and branch are the tax invoice's, else the job's customer name; the amount is the stored invoice total. */
+    private static final String SHEET_COLUMNS = """
+            r.invoice_date, r.customer_code, COALESCE(r.invoice_customer_name, t.customer_name) AS customer_name,
                    r.invoice_customer_tax_id, r.invoice_customer_branch, t.code AS job_code, %s AS owner_name,
                    %s AS ship_date, r.invoice_number, p.name AS project_name, r.invoice_total,
                    r.delivery_address, r.delivery_contacts::text AS delivery_contacts
             """.formatted(NAME.formatted("ow", "ow"), REPORT_SHIP);
-        String from_ = reportFrom().replace("LEFT JOIN customers.project p ON p.project_id = t.project_id",
+
+    private static String sheetFrom() {
+        return reportFrom().replace("LEFT JOIN customers.project p ON p.project_id = t.project_id",
             "LEFT JOIN customers.project p ON p.project_id = t.project_id\n              LEFT JOIN hr.employee ow ON ow.employee_id = t.created_by");
-        return jdbc.query(select + from_ + REPORT_ORDER + " LIMIT :lim",
-            reportParams(from, to, status, q, ownerId).addValue("lim", limit), (rs, n) -> {
-                String address = rs.getString("delivery_address");
-                String contacts = DeliveryContactsJson.read(rs.getString("delivery_contacts")).stream()
-                    .map(c -> java.util.stream.Stream.of(c.name(), c.phone()).filter(v -> v != null && !v.isBlank())
-                        .collect(java.util.stream.Collectors.joining(" ")))
-                    .filter(v -> !v.isBlank()).collect(java.util.stream.Collectors.joining(", "));
-                String place = java.util.stream.Stream.of(address == null || address.isBlank() ? null : address.strip(),
-                        contacts.isEmpty() ? null : "ผู้ติดต่อ " + contacts)
-                    .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.joining("\n"));
-                return new DeliveryRequestDtos.ReportExportRow(rs.getObject("invoice_date", java.time.LocalDate.class),
-                    rs.getString("customer_code"), rs.getString("customer_name"), rs.getString("invoice_customer_tax_id"),
-                    rs.getString("invoice_customer_branch"), rs.getString("job_code"), rs.getString("owner_name"),
-                    rs.getObject("ship_date", java.time.LocalDate.class), rs.getString("invoice_number"),
-                    rs.getString("project_name"), withMoney ? rs.getBigDecimal("invoice_total") : null,
-                    place.isEmpty() ? null : place);
-            });
+    }
+
+    private static DeliveryRequestDtos.ReportExportRow sheetRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        String address = rs.getString("delivery_address");
+        String contacts = DeliveryContactsJson.read(rs.getString("delivery_contacts")).stream()
+            .map(c -> java.util.stream.Stream.of(c.name(), c.phone()).filter(v -> v != null && !v.isBlank())
+                .collect(java.util.stream.Collectors.joining(" ")))
+            .filter(v -> !v.isBlank()).collect(java.util.stream.Collectors.joining(", "));
+        String place = java.util.stream.Stream.of(address == null || address.isBlank() ? null : address.strip(),
+                contacts.isEmpty() ? null : "ผู้ติดต่อ " + contacts)
+            .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.joining("\n"));
+        return new DeliveryRequestDtos.ReportExportRow(rs.getObject("invoice_date", java.time.LocalDate.class),
+            rs.getString("customer_code"), rs.getString("customer_name"), rs.getString("invoice_customer_tax_id"),
+            rs.getString("invoice_customer_branch"), rs.getString("job_code"), rs.getString("owner_name"),
+            rs.getObject("ship_date", java.time.LocalDate.class), rs.getString("invoice_number"),
+            rs.getString("project_name"), rs.getBigDecimal("invoice_total"), place.isEmpty() ? null : place);
+    }
+
+    /** The shipping report: non-DRAFT rounds by document number (spec 0023). {@code ownerId} non-null limits the rows
+     * to deals that person owns or keyed. {@code status} UNSET matches a round with no stated status. Each item carries
+     * the sheet's twelve columns ({@code sheet}), the same ones the Excel export writes. */
+    public DeliveryRequestDtos.ReportResponse report(java.time.LocalDate from, java.time.LocalDate to, String status, String q,
+                                                     Long ownerId, PageRequest page) {
+        var params = reportParams(from, to, status, q, ownerId).addValue("lim", page.size()).addValue("off", page.offset());
+        Integer total = jdbc.queryForObject("SELECT COUNT(*) " + reportFrom(), params, Integer.class);
+        String select = """
+            SELECT r.delivery_request_id, r.ticket_id, r.round_no, %s AS display_code,
+                   %s AS sent_on, r.ship_status, r.planned_ship_date, tr.delivery_date AS trip_date,
+                   r.ship_remark, %s AS corrections, (r.ship_status = 'CANCELLED') AS cancelled,
+                   %s
+            """.formatted(DISPLAY_CODE_SQL, REPORT_SENT_ON, REPORT_CORRECTIONS, SHEET_COLUMNS);
+        var items = jdbc.query(select + sheetFrom() + REPORT_ORDER + " LIMIT :lim OFFSET :off", params, (rs, n) -> {
+            var sheet = sheetRow(rs);
+            return new DeliveryRequestDtos.ReportItem(rs.getLong("delivery_request_id"), rs.getLong("ticket_id"), rs.getInt("round_no"),
+                rs.getString("display_code"), sheet.invoiceNumber(), sheet.customerName(), sheet.projectName(),
+                rs.getObject("sent_on", java.time.LocalDate.class), rs.getString("ship_status"),
+                rs.getObject("planned_ship_date", java.time.LocalDate.class), rs.getObject("trip_date", java.time.LocalDate.class),
+                sheet.shipDate(), rs.getString("ship_remark"), rs.getInt("corrections"), rs.getBoolean("cancelled"), sheet);
+        });
+        return new DeliveryRequestDtos.ReportResponse(items, page.page(), page.size(), total == null ? 0 : total);
+    }
+
+    /** The report's rows for the Excel export (spec 0023 p12), same filters, order and columns as {@link #report}, at most {@code limit}. */
+    public List<DeliveryRequestDtos.ReportExportRow> reportExport(java.time.LocalDate from, java.time.LocalDate to, String status,
+                                                                  String q, Long ownerId, int limit) {
+        return jdbc.query("SELECT " + SHEET_COLUMNS + sheetFrom() + REPORT_ORDER + " LIMIT :lim",
+            reportParams(from, to, status, q, ownerId).addValue("lim", limit), (rs, n) -> sheetRow(rs));
     }
 
     /** The name of the round's live proof of delivery {@code attachmentId}, empty when it is not one (any more). */

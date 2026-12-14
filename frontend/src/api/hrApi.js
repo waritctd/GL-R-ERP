@@ -1117,11 +1117,11 @@ export const api = {
   },
   deliveryRequests: {
     awaitingInvoice: () => apiRequest(API_ROUTES.deliveryRequests.awaitingInvoice),
-    // Shipping report, no prices (spec 0015 S3). params { from, to, status, q, page, size } -> { items: [{ deliveryRequestId, ticketId,
+    // Shipping report (spec 0015 S3; the invoice total, no other money). params { from, to, status, q, page, size } -> { items: [{ deliveryRequestId, ticketId,
     // roundNo, displayCode, invoiceNumber, customerName, projectName, sentOn, shipStatus, plannedShipDate, tripDate, shipDate,
-    // shipRemark, correctionCount, cancelled }], page, size, total }. Import is refused; a plain rep reads only their own jobs.
+    // shipRemark, correctionCount, cancelled, sheet: { invoiceDate, customerCode, customerName, taxId, branch, jobCode, ownerName, shipDate, invoiceNumber, projectName, amount, placeAndContact } }], page, size, total }; `sheet` holds the export's twelve columns. Import is refused; a plain rep reads only their own jobs.
     report: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.report, params)),
-    // The same filters as report, at most 5,000 rows, as an xlsx (spec 0023). No amount for the warehouse.
+    // The same filters as report, at most 5,000 rows, as an xlsx (spec 0023). The amount is the invoice total for every reader.
     // -> { blob, rows, truncated }: truncated says the filter matched more rows than the file holds.
     exportReport: async (params) => {
       const res = await apiFetch(withQuery(API_ROUTES.deliveryRequests.reportExport, params), { credentials: 'include' });

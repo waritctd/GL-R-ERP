@@ -202,12 +202,12 @@ public final class DeliveryRequestDtos {
 
     public record InvoiceQueueResponse(List<InvoiceQueueItem> items) {}
 
-    /** One round in the shipping report (spec 0015 S3). No money. {@code shipDate} is the trip date when planned, else the
+    /** One round in the shipping report (spec 0015 S3). {@code sheet}: the twelve columns of the Excel export, the invoice total included for every reader. {@code shipDate} is the trip date when planned, else the
      * planned ship date. {@code shipStatus}: one of {@link #SHIP_STATUSES}, null when none is chosen. */
     public record ReportItem(long deliveryRequestId, long ticketId, int roundNo, String displayCode, String invoiceNumber,
                              String customerName, String projectName, java.time.LocalDate sentOn, String shipStatus,
                              java.time.LocalDate plannedShipDate, java.time.LocalDate tripDate, java.time.LocalDate shipDate,
-                             String shipRemark, int correctionCount, boolean cancelled) {}
+                             String shipRemark, int correctionCount, boolean cancelled, ReportExportRow sheet) {}
 
     public record ReportResponse(List<ReportItem> items, int page, int size, int total) {}
 
@@ -223,8 +223,8 @@ public final class DeliveryRequestDtos {
     public record DetailResponse(RoundDto round, OrderRef order, List<EventDto> events, String paymentState,
                                  boolean canAttachProof, boolean canChangeProof) {}
 
-    /** One row of the shipping report's Excel export (spec 0023 p12), in the export's column order. {@code amount} is null
-     * for a reader who never sees money (the warehouse). */
+    /** One row of the shipping report's Excel export (spec 0023 p12), in the export's column order. {@code amount} is the stored
+     * invoice total, null when the round has none. */
     public record ReportExportRow(java.time.LocalDate invoiceDate, String customerCode, String customerName, String taxId,
                                   String branch, String jobCode, String ownerName, java.time.LocalDate shipDate,
                                   String invoiceNumber, String projectName, BigDecimal amount, String placeAndContact) {}

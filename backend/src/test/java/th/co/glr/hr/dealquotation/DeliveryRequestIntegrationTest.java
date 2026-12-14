@@ -388,7 +388,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("ทดสอบ"), issuer), HttpStatus.CONFLICT);
         jdbc.update("UPDATE sales.ticket SET lifecycle = 'ACTIVE' WHERE ticket_id = :t", Map.of("t", ticketId));
         refusal(() -> rounds.confirmInvoice(rid, confirm, issuer), HttpStatus.CONFLICT);
-        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoice().total()).as("no money for the warehouse").isNull();
+        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoice().total()).as("the warehouse reads the invoice total").isEqualByComparingTo("85065.00");
+        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoice().recordedAmount()).as("and no other money").isNull();
         assertThat(notices(warehouseEmployeeId, "TAX_INVOICE_CONFIRMED")).hasSize(1)
             .allMatch(n -> String.valueOf(n).contains("รายการสินค้าในคำขอนี้:") && String.valueOf(n).contains("ฝ่ายขาย: คุณ"));
         assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).hasSize(1);
@@ -897,9 +898,11 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     @Test
     void deliveryForm_groupsBySlotAndVehicle_tellsSalesAndOnlyAMatchedDriver_andCancelReachesTheOwner() throws Exception {
         List<Long> mailed = new java.util.ArrayList<>();
+        List<Long> routed = new java.util.ArrayList<>();
         SalesNotificationMailer mailer = new SalesNotificationMailer() {
             @Override public void emailForRole(String role, List<Long> ids, String title, String message, String link) { }
-            @Override public void emailForEmployee(long employeeId, String title, String message, String link) { mailed.add(employeeId); }
+            @Override public void emailForEmployee(long employeeId, String title, String message, String link) { routed.add(employeeId); }
+            @Override public void emailForEmployeeOwnAddress(long employeeId, String title, String message, String link) { mailed.add(employeeId); }
         };
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
@@ -945,7 +948,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(notices(twinB, "DELIVERY_TRIP")).isEmpty();
         assertThat(notices(driver, "DELIVERY_TRIP")).as("the driver hears of each of their stops").hasSize(2);
         assertThat(notices(driver, "DELIVERY_TRIP")).as("the title leads the message, on its own line").allMatch(m -> m.startsWith("มีงานส่งสินค้าให้คุณขับ\n"));
-        assertThat(mailed).as("a driver notice is portal only: only sales is mailed").doesNotContain(driver);
+        assertThat(mailed.stream().filter(id -> id == driver).count()).as("the matched driver is mailed once per notice, to their own address only").isEqualTo(2);
+        assertThat(routed).as("a driver notice never takes the shared-box or manager routing").doesNotContain(driver);
+        assertThat(mailed).as("an outsourced name, or one two people share, is mailed to nobody").doesNotContain(twinA, twinB);
         assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).hasSize(3);
 
         // เอกสารอื่น ๆ: any warehouse person, per job on the trip.
@@ -967,9 +972,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         UserPrincipal issuer = issuer("issuer-close@glr.co.th");
         var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
             rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
-        long[] ticket = new long[2];
-        long[] rid = new long[2];
-        for (int i = 0; i < 2; i++) {
+        long[] ticket = new long[3];
+        long[] rid = new long[3];
+        for (int i = 0; i < 3; i++) {
             ticket[i] = confirmedDeal();
             jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticket[i]));
             new TicketRepository(jdbc).addEvent(ticket[i], salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
@@ -1000,6 +1005,20 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // A trip may not be emptied by an edit; ยกเลิกรอบรถนี้ is the way.
         refusal(() -> trips.update(moved.id(), new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(3), null, "บ่าย", null, null, List.of(), vehicle, null), manager),
             HttpStatus.BAD_REQUEST);
+
+        // ส่งของแล้ว on the trip: a stop with nothing left becomes ส่งมอบสินค้าเรียบร้อย, with its history event and no second notice;
+        // a status the warehouse chose for another reason (here damaged goods, remark kept) stays.
+        trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid[2], TODAY.plusDays(3), "บ่าย", vehicle, null), manager);
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DAMAGED', ship_remark = 'กล่องแตก' WHERE delivery_request_id = :r", Map.of("r", rid[2]));
+        int noticesBefore = notices(salesActor.id(), "DELIVERY_TRIP").size();
+        trips.deliver(moved.id(), manager);
+        assertThat(status.apply(moved.id())).isEqualTo("DONE");
+        assertThat(rounds.detail(rid[1], manager).round().shipStatus()).isEqualTo("DELIVERED");
+        assertThat(rounds.detail(rid[1], manager).events()).filteredOn(e -> "STATUS_SET".equals(e.kind()) && "DELIVERED".equals(e.shipStatus()))
+            .singleElement().matches(e -> manager.name().equals(e.actorName()));
+        assertThat(rounds.detail(rid[2], manager).round().shipStatus()).isEqualTo("DAMAGED");
+        assertThat(rounds.detail(rid[2], manager).round().shipRemark()).isEqualTo("กล่องแตก");
+        assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).hasSize(noticesBefore);
     }
 
     @Test
@@ -1623,7 +1642,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED', invoice_number = 'IV-DETAIL-1', invoice_date = CURRENT_DATE,"
             + " invoice_total = 1234, payment_state = 'PAID' WHERE delivery_request_id = :id", Map.of("id", rid));
         var seenByWarehouse = rounds.detail(rid, warehouse);
-        assertThat(seenByWarehouse.round().invoice().total()).as("no amount for the warehouse").isNull();
+        assertThat(seenByWarehouse.round().invoice().total()).as("the invoice total for the warehouse too").isEqualByComparingTo("1234");
+        assertThat(seenByWarehouse.round().invoice().receiptId()).as("no receipt for the warehouse").isNull();
         assertThat(seenByWarehouse.paymentState()).isEqualTo("PAID");
         assertThat(seenByWarehouse.events()).singleElement().satisfies(e -> assertThat(e.kind()).isEqualTo("DOC_CORRECTION"));
         assertThat(seenByWarehouse.canAttachProof()).isTrue();
@@ -1650,14 +1670,14 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'DELIVERY_PROOF_CHANGED'",
             Map.of("t", ticketId), Integer.class)).isEqualTo(2);
 
-        // p12: the export holds the report's rows in the team's columns; the warehouse never gets the amount.
+        // p12: the export holds the report's rows in the team's columns; every reader, the warehouse too, gets the stored invoice total.
         try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(rounds.exportReport(null, null, null, null, salesActor).workbook()))) {
             var row = book.getSheetAt(0).getRow(1);
             assertThat(row.getCell(8).getStringCellValue()).isEqualTo("IV-DETAIL-1");
             assertThat(row.getCell(10).getNumericCellValue()).isEqualTo(1234.0);
         }
         try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(rounds.exportReport(null, null, null, null, warehouse).workbook()))) {
-            assertThat(book.getSheetAt(0).getRow(1).getCell(10).getCellType()).isEqualTo(org.apache.poi.ss.usermodel.CellType.BLANK);
+            assertThat(book.getSheetAt(0).getRow(1).getCell(10).getNumericCellValue()).isEqualTo(1234.0);
         }
         refusal(() -> rounds.exportReport(null, null, null, null, actor(warehouse.id(), "import")), HttpStatus.FORBIDDEN);
     }
