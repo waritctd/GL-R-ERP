@@ -20,7 +20,6 @@ import {
 } from '../deposits/createDepositNoticeDraft.js';
 import { DepositIssueSummary } from '../deposits/DepositNoticePage.jsx';
 import { canCreateDepositNoticeFromQuotation } from '../pricingRequests/pricingRequestMeta.js';
-import { newestQuotationByRequest } from '../quotations/quotationMeta.js';
 import { invalidateDealDocuments, useDocumentChain } from '../documentChain/documentChain.js';
 import { depositBadge, depositHint, remainingBadge, remainingHint } from '../documentChain/documentChainText.js';
 import { EVENT_KIND_LABEL, PAYMENT_TRACK_KINDS } from './DealHistoryPanel.jsx';
@@ -97,7 +96,7 @@ function ListError({ onRetry }) {
  */
 export function DealPaymentSection({
   ticketId, user, summary, events = [], paymentReceipts = [], paymentsLoading = false,
-  pricingRequests = [], dealQuotations = [], availableActions = [],
+  pricingRequests = [], availableActions = [],
   canReadDepositNotices = true, canManageRemainingInvoice = false, onManageRemainingInvoice,
   mainButtonCreatesNotice = false, onCreateDepositNotice,
   actionLoading = false, showToast,
@@ -188,12 +187,10 @@ export function DealPaymentSection({
     () => pricingRequests.filter((pr) => pr.status === 'QUOTATION_ACCEPTED').sort((a, b) => b.id - a.id)[0] ?? null,
     [pricingRequests],
   );
-  const canCreateNotice = acceptedPr != null && canCreateDepositNoticeFromQuotation(
-    user, acceptedPr, newestQuotationByRequest(dealQuotations).get(acceptedPr.id) ?? null, depositQuery.data,
-  );
+  const canCreateNotice = acceptedPr != null && canCreateDepositNoticeFromQuotation(user, acceptedPr, depositQuery.data);
   // Legacy dual-track deal (no pricing-request chain): the notice page creates it, as the old card linked.
   const legacyCreate = !doc && !canCreateNotice && isOwnerSales && hasAction('ISSUE_DEPOSIT_NOTICE')
-    && summary.status === 'quotation_issued' && ps === 'CUSTOMER_CONFIRMED';
+    && summary.status === 'quotation_issued' && ps != null;
 
   const dep = DEPOSIT_STEP[chain?.deposit?.state] ?? 'notyet';
   // A direct-quotation deal has neither an accepted pricing request nor (on the Java service) an

@@ -168,12 +168,6 @@ public class DepositNoticeService {
         });
         TicketSummaryDto s = requireApprovedTicket(ticketId, actor);
         requireActiveLifecycle(s);
-        // Both routes: a deal off the deposit path (a ไม่รับมัดจำ quotation, a waiver, a credit
-        // customer) has no deposit to bill, and issue() would refuse the draft anyway.
-        if (DepositPolicy.bypassesDepositNotice(s.depositPolicy())) {
-            throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ต้องเก็บมัดจำ (นโยบายมัดจำ "
-                + s.depositPolicy() + ") จึงสร้างใบแจ้งรับมัดจำไม่ได้");
-        }
 
         // Ticket route: the governing quotation (DepositNoticeRepository#findGoverningQuotation)
         // always supplies the percent. It supplies the lines, and with them the reference, unless
@@ -183,9 +177,6 @@ public class DepositNoticeService {
                 : docs.findGoverningQuotation(ticketId, chosenQuotationId)).orElse(null) : null;
         if (chosenQuotationId != null && governing == null && sourceDepositPercent == null) {
             throw new ApiException(HttpStatus.CONFLICT, "ใบเสนอราคานี้ใช้ออกใบแจ้งรับมัดจำไม่ได้");
-        }
-        if (governing != null && governing.depositPercent().signum() == 0) {
-            throw zeroDepositRefusal(governing.number());
         }
         List<DepositNoticeItemRequest> items = buildItemsFromRequest(req, ticketId);
         if (clientLines) items = echoOnly(items, List.of());
@@ -233,12 +224,6 @@ public class DepositNoticeService {
 
         long docId = docs.createDraft(ticketId, effective, items, actor.name(), names);
         return docs.findById(docId).orElseThrow();
-    }
-
-    /** The 409 both deposit routes give a ไม่รับมัดจำ (0%) quotation: there is no deposit to bill. */
-    public static ApiException zeroDepositRefusal(String quotationNumber) {
-        return new ApiException(HttpStatus.CONFLICT, "ใบเสนอราคา " + quotationNumber
-            + " ระบุไม่มีมัดจำ (ชำระเต็มจำนวน) จึงออกใบแจ้งยอดเงินรับมัดจำไม่ได้");
     }
 
     @Transactional
@@ -289,7 +274,6 @@ public class DepositNoticeService {
                 throw new ApiException(HttpStatus.CONFLICT,
                     "เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของงานนี้");
             }
-            if (target.depositPercent().signum() == 0) throw zeroDepositRefusal(requested);
             // lines and percent follow the new quotation (as create builds them); client-sent items are ignored
             items = docs.findDealQuotationItems(target.quotationId());
             if (items.isEmpty()) {
@@ -565,26 +549,15 @@ public class DepositNoticeService {
         TicketSummaryDto s = tickets.findById(doc.ticketId())
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"))
             .summary();
-        // A deposit notice may be
-        // (re-)issued from CUSTOMER_CONFIRMED (first issue) OR from DEPOSIT_NOTICE_ISSUED itself
-        // (a revision — PaymentTrack's one legal self-loop; docs.issue's own "AND status='DRAFT'"
-        // guard is what makes a revision safe to mint a fresh doc number here).
-        //
-        // The explicit !bypassesDepositNotice(...) guard matters beyond the paymentStatus check
-        // above: DEPOSIT_NOTICE_ISSUED is not on a bypass policy's PaymentTrack path AT ALL, so a
-        // WAIVED/NOT_REQUIRED/CREDIT_CUSTOMER deal that somehow reached CUSTOMER_CONFIRMED (the
-        // paymentStatus check alone would pass) must still be refused HERE, with a clean 409 —
-        // not left to fall through to advancePaymentStatus below, which would throw an uncaught
-        // IllegalStateException (ApiExceptionHandler has no handler for it, so it would surface as
-        // an opaque 500, not a controlled conflict). A bypass-policy deal CAN still hold a DRAFT
-        // deposit notice (one drafted while the deal was REQUIRED survives a later waiver), so this
-        // is a genuinely reachable path. On a bypass policy, issuing a deposit notice throws.
-        boolean paymentTrackReady = !DepositPolicy.bypassesDepositNotice(s.depositPolicy())
-            && ("CUSTOMER_CONFIRMED".equals(s.paymentStatus()) || "DEPOSIT_NOTICE_ISSUED".equals(s.paymentStatus()));
-        if (!TicketStatus.QUOTATION_ISSUED.equals(s.status()) || !paymentTrackReady) {
+        // Any confirmed order may take a deposit notice (payment_status is set once the order is confirmed).
+        if (!TicketStatus.QUOTATION_ISSUED.equals(s.status()) || s.paymentStatus() == null) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "ออกใบแจ้งรับมัดจำได้เฉพาะเมื่อออกใบเสนอราคาแล้วและลูกค้ายืนยันคำสั่งซื้อแล้วเท่านั้น");
         }
+        // The payment track moves only for a REQUIRED deal waiting at CUSTOMER_CONFIRMED; otherwise the notice is a
+        // document and the payment status stays where it is.
+        boolean advancesPayment = DepositPolicy.REQUIRED.equals(s.depositPolicy())
+            && "CUSTOMER_CONFIRMED".equals(s.paymentStatus());
         // A 0-baht draft (e.g. a ticket-route draft on a deal whose quotation says ไม่รับมัดจำ but
         // whose policy predates the confirmation sync) must not take a document number.
         if (doc.depositAmount() == null || doc.depositAmount().signum() <= 0) {
@@ -612,13 +585,13 @@ public class DepositNoticeService {
         // because the render participates in no invariant here.
         renderAfterCommit(docId);
 
-        // expected = s.paymentStatus(), which by the guard above is exactly CUSTOMER_CONFIRMED (first issue, single
-        // hop) or DEPOSIT_NOTICE_ISSUED (revision, the one legal self-loop).
-        int rows = tickets.advancePaymentStatus(doc.ticketId(), s.depositPolicy(), s.paymentStatus(),
-            PaymentTrack.DEPOSIT_NOTICE_ISSUED);
-        if (rows == 0) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "ขั้นตอนการรับชำระเงินถูกเปลี่ยนโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+        if (advancesPayment) {
+            int rows = tickets.advancePaymentStatus(doc.ticketId(), s.depositPolicy(), s.paymentStatus(),
+                PaymentTrack.DEPOSIT_NOTICE_ISSUED);
+            if (rows == 0) {
+                throw new ApiException(HttpStatus.CONFLICT,
+                    "ขั้นตอนการรับชำระเงินถูกเปลี่ยนโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+            }
         }
         tickets.addEvent(doc.ticketId(), actor.id(), actor.name(),
             TicketEventKind.DEPOSIT_NOTICE_ISSUED,

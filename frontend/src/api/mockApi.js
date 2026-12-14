@@ -1424,10 +1424,6 @@ function mockDepositNoticeItemsFromDealQuotation(row) {
   });
 }
 
-// Mirrors DepositNoticeService.zeroDepositRefusal: both deposit routes refuse a 0% quotation.
-const mockZeroDepositRefusal = (number) =>
-  `ใบเสนอราคา ${number} ระบุไม่มีมัดจำ (ชำระเต็มจำนวน) จึงออกใบแจ้งยอดเงินรับมัดจำไม่ได้`;
-
 // Mirrors DepositNoticeRepository#findGoverningQuotation: the quotation a ticket-level deposit
 // notice bills (lines, percent, reference), across both engines. The latest one the customer
 // answered (ACCEPTED, or a DEAL_DIRECT one APPROVED) wins, else the latest ISSUED one. "Latest"
@@ -4451,10 +4447,9 @@ function mockApprovedQuotationsOf(ticketId) {
     .map((q) => ({
       id: q.id, number: q.number, total: q.grandTotal ?? 0, docStatus: q.docStatus, legacy: false,
       // DepositNoticeRepository#findGoverningQuotation: a DEAL_DIRECT quotation sources a notice when ACCEPTED, ISSUED or
-      // APPROVED (not SENT); a 0% one is refused by the service.
+      // APPROVED (not SENT).
       depositBlockedReason: !['ACCEPTED', 'ISSUED', 'APPROVED'].includes(q.docStatus)
-        ? 'ใบเสนอราคานี้ส่งลูกค้าแล้ว ใช้ออกใบแจ้งยอดเงินรับมัดจำไม่ได้'
-        : q.depositPercent === 0 ? 'ใบเสนอราคานี้ระบุไม่มีมัดจำ (ชำระเต็มจำนวน) จึงออกใบแจ้งยอดเงินรับมัดจำไม่ได้' : null,
+        ? 'ใบเสนอราคานี้ส่งลูกค้าแล้ว ใช้ออกใบแจ้งยอดเงินรับมัดจำไม่ได้' : null,
     }));
 }
 
@@ -5253,13 +5248,6 @@ function requireActive(ticket) {
 
 function depositBypassesNotice(ticket) {
   return ['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy);
-}
-
-// Mirrors DepositNoticeService.createDraftFromQuotation's policy refusal, shared by both draft routes.
-function requireDepositNoticePath(ticket) {
-  if (depositBypassesNotice(ticket)) {
-    fail(`งานนี้ไม่ต้องเก็บมัดจำ (นโยบายมัดจำ ${ticket.depositPolicy}) จึงสร้างใบแจ้งรับมัดจำไม่ได้`, 409);
-  }
 }
 
 // Mirrors TicketService.followQuotationDepositPolicy and TicketRepository
@@ -10626,7 +10614,7 @@ function buildTicketActions(user, ticket) {
     // never advertised, so the UI never shows a button that would 404 on click. Pricing/quotation
     // runs through the PricingRequest chain instead (api.pricingRequests.*).
     if (owner && ticket.status === 'quotation_issued' && (ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED')) add('CONFIRM_CUSTOMER', 'payment', 'ลูกค้ายืนยัน');
-    if (owner && ticket.status === 'quotation_issued' && ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassesNotice(ticket)) add('ISSUE_DEPOSIT_NOTICE', 'doc', 'ออกใบแจ้งมัดจำ');
+    if (owner && ticket.status === 'quotation_issued' && ticket.paymentStatus != null) add('ISSUE_DEPOSIT_NOTICE', 'doc', 'ออกใบแจ้งมัดจำ');
     // account only -- no CEO fallback for DEPOSIT_PAID (DEPOSIT_CONFIRM_ROLES) or
     // RECORD_PAYMENT/FINAL_PAYMENT (PAYMENT_RECORD_ROLES): recording ANY payment is account-only.
     // SET_BILLING below is the one payment-adjacent action that keeps the CEO fallback
@@ -20448,7 +20436,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockEnsureOrderConfirmed(ticket, null, user);
       requireNoIssuedDepositNotice(ticket.id);
       if (!['approved', 'quotation_issued', 'document_issued'].includes(ticket.status)) fail('งานต้องได้รับการอนุมัติก่อน', 409);
-      requireDepositNoticePath(ticket);
       // The delivery request's chosen quotation (M10): it must be one of this deal's approved ones.
       if (quotationId != null && mockApprovedQuotationsOf(Number(ticketId)).find((q) => q.id === Number(quotationId))?.depositBlockedReason !== null) {
         fail('ใบเสนอราคานี้ใช้ออกใบแจ้งรับมัดจำไม่ได้', 409);
@@ -20467,9 +20454,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // the percent, and the lines and reference unless the payload or approved prices supply the
       // lines (DepositNoticeService.createDraftFromQuotation).
       const governing = mockGoverningQuotationForDepositNotice(Number(ticketId));
-      if (!governing?.legacy && governing?.quotation.depositPercent === 0) {
-        fail(mockZeroDepositRefusal(governing.quotation.number), 409);
-      }
       let items = payload.items?.length ? mockEchoOnlyDepositItems(payload.items) : legacyItems;
       const linesFromGoverning = !items.length && governing != null;
       if (linesFromGoverning) {
@@ -20642,7 +20626,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // Mirrors DepositNoticeService.issue: the document IS the payment-track step. Requires a customer-confirmed
       // quotation; advances paymentStatus and leaves the main status at quotation_issued (no more document_issued
       // flip).
-      if (ticket.status !== 'quotation_issued' || ticket.paymentStatus !== 'CUSTOMER_CONFIRMED') {
+      if (ticket.status !== 'quotation_issued' || ticket.paymentStatus == null) {
         fail('ออกใบแจ้งรับมัดจำได้เฉพาะเมื่อออกใบเสนอราคาแล้วและลูกค้ายืนยันคำสั่งซื้อแล้วเท่านั้น', 409);
       }
       // Mirrors DepositNoticeService.issue's amount guard: a 0-baht notice takes no number.
@@ -20661,7 +20645,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       doc.issuedByName = user.name;
       doc.updatedAt = new Date().toISOString();
 
-      ticket.paymentStatus = 'DEPOSIT_NOTICE_ISSUED';
+      // The payment track moves only for a REQUIRED deal waiting at CUSTOMER_CONFIRMED; otherwise a document only.
+      if (ticket.depositPolicy === 'REQUIRED' && ticket.paymentStatus === 'CUSTOMER_CONFIRMED') ticket.paymentStatus = 'DEPOSIT_NOTICE_ISSUED';
       ticket.updatedAt = doc.updatedAt;
       pushEvent(ticket, user, 'DEPOSIT_NOTICE_ISSUED', ticket.status, ticket.status, `เอกสาร ${doc.docNumber} ออกแล้ว`);
 
@@ -23670,8 +23655,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const newEngine = accepted ? null : mockDealQuotations.find(
         (q) => q.pricingRequestId === pr.id && q.origin === 'PRICING_REQUEST' && q.docStatus === 'ACCEPTED');
       if (!accepted && !newEngine) fail('ยังไม่มีใบเสนอราคาที่ลูกค้ายอมรับสำหรับคำขอราคานี้', 409);
-      // Mirrors the zero-deposit refusal: a 0% ("ไม่รับมัดจำ") quotation has nothing to bill.
-      if (newEngine?.depositPercent === 0) fail(mockZeroDepositRefusal(newEngine.number), 409);
       requireNoIssuedDepositNotice(ticket.id);
       const reference = (accepted ?? newEngine).number;
       const items = accepted
@@ -23685,7 +23668,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!['approved', 'quotation_issued', 'document_issued'].includes(ticket.status)) {
         fail('สร้างใบแจ้งรับมัดจำได้เฉพาะงานที่อนุมัติแล้วเท่านั้น', 409);
       }
-      requireDepositNoticePath(ticket);
 
       // Header autofill: this entry point never receives an explicit customer/project from its
       // caller, so the header must be sourced the way DepositNoticeService.createDraft (which this

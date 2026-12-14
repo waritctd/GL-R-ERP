@@ -391,13 +391,6 @@ public class OrderConfirmationService {
             if (newEngine == null) {
                 throw new ApiException(HttpStatus.CONFLICT, "ยังไม่มีใบเสนอราคาที่ลูกค้ายอมรับสำหรับคำขอราคานี้");
             }
-            // A zero-deposit quotation (DealQuotationService#isZeroDeposit: "ไม่รับมัดจำ", paid in
-            // full under fullPaymentTerm) has nothing to bill. The confirmation above moves such a
-            // deal to NOT_REQUIRED and createDraftFromQuotation refuses a bypass policy; this check
-            // stays for deals confirmed before that sync existed (still REQUIRED).
-            if (Integer.valueOf(0).equals(newEngine.depositPercent())) {
-                throw DepositNoticeService.zeroDepositRefusal(newEngine.number());
-            }
             reference = newEngine.number();
             items = depositNotices.itemsFromDealQuotation(newEngine.id());
             sourceDepositPercent = newEngine.depositPercent() != null ? newEngine.depositPercent()

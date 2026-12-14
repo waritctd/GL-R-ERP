@@ -4908,8 +4908,7 @@ public class TicketService {
     private boolean canCreateDepositNotice(TicketSummaryDto s, UserPrincipal actor) {
         return ownsDeal(s, actor)
             && TicketStatus.QUOTATION_ISSUED.equals(s.status())
-            && "CUSTOMER_CONFIRMED".equals(s.paymentStatus())
-            && !DepositPolicy.bypassesDepositNotice(s.depositPolicy());
+            && s.paymentStatus() != null;
     }
 
     private boolean canRecordPayment(TicketSummaryDto s, UserPrincipal actor) {

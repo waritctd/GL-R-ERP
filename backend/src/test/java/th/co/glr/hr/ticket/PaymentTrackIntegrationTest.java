@@ -254,6 +254,13 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
             deal.pricingRequestId(), new ConfirmOrderRequest(UUID.randomUUID().toString()), salesActor);
         assertThat(paymentStatusOf(deal.ticketId())).isEqualTo(PaymentTrack.CUSTOMER_CONFIRMED);
 
+        // A deposit notice on a waived deal is a document only: policy and payment status stay where they are.
+        DepositNoticeDto waivedNotice = depositNoticeService.issue(orderConfirmation.createDepositNoticeFromQuotation(
+            deal.pricingRequestId(), new CreateDepositNoticeFromQuotationRequest(null), salesActor).id(), salesActor);
+        assertThat(waivedNotice.status()).isEqualTo("ISSUED");
+        assertThat(paymentStatusOf(deal.ticketId())).isEqualTo(PaymentTrack.CUSTOMER_CONFIRMED);
+        assertThat(depositPolicyOf(deal.ticketId())).isEqualTo(DepositPolicy.WAIVED);
+
         // site 8 (no write, rule 5): eligible with no deposit notice at all — CUSTOMER_CONFIRMED plus a bypass policy
         // is sufficient.
         ticketService.recordFirstImportRequestIssued(deal.ticketId(), 0L, importActor); // pre-V184 shape: IR_ISSUED, no rows

@@ -2302,7 +2302,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               paymentReceipts={paymentReceipts}
               paymentsLoading={paymentsQuery.isLoading}
               pricingRequests={pricingRequests}
-              dealQuotations={dealQuotationRows}
               availableActions={availableActions}
               canReadDepositNotices={sections.depositNotice}
               canManageRemainingInvoice={can.downloadRemainingInvoice}

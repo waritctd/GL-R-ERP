@@ -86,7 +86,7 @@ function renderSection({
       <QueryClientProvider client={queryClient}>
         <DealPaymentSection
           ticketId={19} user={user} summary={summary} events={[]} paymentReceipts={[]}
-          pricingRequests={pricingRequests} dealQuotations={[]} availableActions={availableActions}
+          pricingRequests={pricingRequests} availableActions={availableActions}
           showToast={showToast} {...props}
         />
       </QueryClientProvider>
