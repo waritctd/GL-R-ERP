@@ -39,6 +39,7 @@ const ROUTES = [
   '/visits', // นัดเข้าพบ — sales: own week (GET /api/sales/visits); sales_manager / ceo: team grid; every other role refuses
   '/pricing-requests',
   '/pricing-requests/1',
+  '/pricing-requests/new',
   // Direct deal quotation. '/quotations/1' is deliberately a
   // placeholder: the demo seed has no sales.quotation row with origin='DEAL_DIRECT', so this
   // asserts the detail page handles "no such record" with its error panel rather than an error

@@ -146,7 +146,7 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
         // cancellation un-tells them (FYI); the DRAFT clone never reached them. Link = the cancelled document.
         TicketSummaryDto d = summary(deal);
         String message = salesActor.name() + " ยกเลิกใบเสนอราคา " + pending.number()
-            + " ที่รออนุมัติ เพราะยืนยันคำสั่งซื้อจากใบเสนอราคา " + v1.number() + " แล้ว\nดีล " + d.code() + " · ลูกค้า "
+            + " ที่รออนุมัติ เพราะยืนยันคำสั่งซื้อจากใบเสนอราคา " + v1.number() + " แล้ว\nงาน " + d.code() + " · ลูกค้า "
             + d.customerName() + "\nแจ้งเพื่อทราบ ไม่ต้องอนุมัติแล้ว";
         String title = "ใบเสนอราคาถูกยกเลิก — ไม่ต้องอนุมัติแล้ว";
         mailer.assertNoticeFor(salesManagerActor.id(), "DEAL_QUOTATION_CANCELLED", title, message, "/quotations/" + pending.id());

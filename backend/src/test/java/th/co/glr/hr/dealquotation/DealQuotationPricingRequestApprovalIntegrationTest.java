@@ -279,7 +279,7 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
     /** Notice wording: who decided (with their role), what they decided, the deal, FYI. */
     private String decidedMessage(UserPrincipal decider, String roleLabel, String decision) {
         var t = tickets.findById(ticketId).orElseThrow().summary();
-        return decider.name() + " (" + roleLabel + ") " + decision + "\nดีล " + t.code() + " · ลูกค้า " + t.customerName()
+        return decider.name() + " (" + roleLabel + ") " + decision + "\nงาน " + t.code() + " · ลูกค้า " + t.customerName()
             + "\nแจ้งเพื่อทราบ ไม่ต้องดำเนินการ";
     }
 
@@ -544,7 +544,7 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
         // The rep who owns the deal is told to chase the customer or re-quote; the CEO also gets an FYI.
         var t = tickets.findById(ticketId).orElseThrow().summary();
         salesMailer.assertNoticeFor(salesRepId, "CUSTOMER_QUOTATION_EXPIRED", "ใบเสนอราคาลูกค้าหมดอายุ",
-            "ใบเสนอราคา " + issued.number() + " หมดอายุแล้ว\nดีล " + t.code() + " · ลูกค้า " + t.customerName()
+            "ใบเสนอราคา " + issued.number() + " หมดอายุแล้ว\nงาน " + t.code() + " · ลูกค้า " + t.customerName()
                 + "\nสิ่งที่ต้องทำต่อ: ติดตามลูกค้า หรือออกใบเสนอราคาใหม่",
             "/tickets/" + ticketId);
         salesMailer.assertNoticeFor(ceoRole, "CUSTOMER_QUOTATION_EXPIRED", "ใบเสนอราคาลูกค้าหมดอายุ",

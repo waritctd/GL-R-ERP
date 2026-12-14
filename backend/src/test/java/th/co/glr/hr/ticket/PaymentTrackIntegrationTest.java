@@ -317,7 +317,7 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(depositPolicyOf(ticketId)).isEqualTo(DepositPolicy.REQUIRED);
     }
 
-    private static final String NO_DEPOSIT_TITLE = "ยืนยันคำสั่งซื้อแล้ว — ดีลนี้ไม่เก็บมัดจำ";
+    private static final String NO_DEPOSIT_TITLE = "ยืนยันคำสั่งซื้อแล้ว — งานนี้ไม่เก็บมัดจำ";
 
     @Test
     void confirmOrder_onANoDepositDeal_notifiesAccount_andAReConfirmSendsNothingMore() {
@@ -329,8 +329,8 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
             deal.pricingRequestId(), new ConfirmOrderRequest(UUID.randomUUID().toString()), salesActor);
 
         TicketSummaryDto s = tickets.findById(deal.ticketId()).orElseThrow().summary();
-        String message = "ลูกค้ายืนยันคำสั่งซื้อแล้ว และดีลนี้ไม่เก็บเงินมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n"
-            + "ดีล " + s.code() + " · ลูกค้า " + s.customerName()
+        String message = "ลูกค้ายืนยันคำสั่งซื้อแล้ว และงานนี้ไม่เก็บเงินมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n"
+            + "งาน " + s.code() + " · ลูกค้า " + s.customerName()
             + "\nแจ้งเพื่อทราบ ยอดเต็มจะเรียกเก็บด้วยใบแจ้งหนี้เมื่อสินค้าพร้อมส่ง";
         mailer.assertRoleNotice("account", "ORDER_CONFIRMED_NO_DEPOSIT", NO_DEPOSIT_TITLE, message,
             "/finance/deals/" + deal.ticketId(), accountId);

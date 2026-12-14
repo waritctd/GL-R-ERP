@@ -656,7 +656,7 @@ public class DepositNoticeService {
         String accountCustomerName = blankToNull(doc.customerName()) == null
             ? "ไม่ระบุลูกค้า" : doc.customerName().trim();
         notifications.notifyByRole("account", doc.ticketId(), TicketEventKind.DEPOSIT_NOTICE_ISSUED,
-            "ออกใบแจ้งรับมัดจำ " + docNumber + (isRevision ? " (ฉบับแก้ไข)" : "") + " แล้ว ดีล " + s.code()
+            "ออกใบแจ้งรับมัดจำ " + docNumber + (isRevision ? " (ฉบับแก้ไข)" : "") + " แล้ว งาน " + s.code()
                 + " ลูกค้า " + accountCustomerName + " ยอดมัดจำ " + ThaiText.money(doc.depositAmount()) + " บาท"
                 + " (ยอดชำระรวม VAT " + ThaiText.money(doc.totalPayable()) + " บาท)");
 

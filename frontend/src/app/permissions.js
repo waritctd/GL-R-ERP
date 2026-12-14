@@ -189,13 +189,12 @@ const PATH_GUARDS = [
   // Inlined rather than importing canSubmitOwnLeave: leaveSurfaceTabs.js imports this module.
   { test: (p) => p === '/leave/new', can: (u) => (!!u.employeeId || hasPermission(u.role, 'canViewAllLeave')) && u.role !== 'hr' && u.role !== 'ceo' },
   { test: (p) => p === '/price-import', can: (u) => hasPermission(u.role, 'canManagePriceImport') },
-  // The bare queue (`/pricing-requests`) is Import's work list: canViewPricingRequestQueue
-  // only (import/ceo/sales_manager), never sales. Detail sub-paths are a separate rule: a sales
-  // rep needs to reach their OWN request's `/pricing-requests/:id` (PICKED_UP/MORE_INFO_REQUIRED
-  // notifications link there), but the backend's requireViewable ownership check is what
-  // enforces per-request access; this guard only decides whether the role belongs on the URL shape.
-  // Sales Support (owner ruling 2026-12-09) may open the queue: the backend list already admits a sales person holding the grant.
-  { test: (p) => p === '/pricing-requests', can: (u) => hasPermission(u.role, 'canViewPricingRequestQueue') || isOversightReader(u) || isSalesSupport(u) },
+  // The bare queue (`/pricing-requests`) is Import's work list and, since request #131, every sales rep's own list
+  // (and /pricing-requests/new, where they raise one): the backend list filters a plain rep to the requests they
+  // asked for. Detail sub-paths: the backend's requireViewable ownership check enforces per-request access; this
+  // guard only decides whether the role belongs on the URL shape.
+  // Sales Support (owner ruling 2026-12-09) holds the grant and sees every rep's requests.
+  { test: (p) => p === '/pricing-requests', can: (u) => hasPermission(u.role, 'canViewPricingRequestQueue') || u.role === 'sales' || isOversightReader(u) || isSalesSupport(u) },
   { test: (p) => p.startsWith('/pricing-requests/'), can: (u) => hasPermission(u.role, 'canViewPricingRequestQueue') || u.role === 'sales' || isOversightReader(u) },
   // งานนำเข้า — Import's cross-deal fulfilment workspace. Frontend gating only — the four endpoints enforce the
   // real gate and are unchanged. Mirrors ROLE_PERMISSIONS.canActOnFulfilment, itself a mirror of

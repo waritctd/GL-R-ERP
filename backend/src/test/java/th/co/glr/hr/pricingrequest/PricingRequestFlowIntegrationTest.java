@@ -73,6 +73,8 @@ class PricingRequestFlowIntegrationTest extends AbstractPostgresIntegrationTest 
     // text.
     private long catalogProductId;
 
+    private long supportId;
+
     @BeforeEach
     void wireServicesAndCreateDeal() {
         tickets = new TicketRepository(jdbc);
@@ -100,6 +102,7 @@ class PricingRequestFlowIntegrationTest extends AbstractPostgresIntegrationTest 
         // exactly one Import recipient.
         secondImportUserId = createEmployee(employees, "ฝ่ายนำเข้า สำรอง", "import2@glr.co.th", "OPS", "ฝ่ายปฏิบัติการ");
         ceoUserId = createManagingDirector(employees, "ผู้บริหาร ทดสอบ", "ceo@glr.co.th");
+        supportId = createEmployee(employees, "ซัพพอร์ต ขาย", "support@glr.co.th", "SALES", "แผนกขาย");
         salesManagerUserId = createEmployee(employees, "ผู้จัดการฝ่ายขาย", "sales-manager@glr.co.th", "SALES", "ฝ่ายขาย");
 
         salesActor = actor(salesRepId, "sales");
@@ -311,6 +314,53 @@ class PricingRequestFlowIntegrationTest extends AbstractPostgresIntegrationTest 
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────
+
+    // Request #131: a request raised before its job is known.
+    @Test
+    void requestWithoutJob_isOwnedByRequester_visibleToImport_linksOnce_andNeedsAJobForQuotations() {
+        var req = new CreatePricingRequestRequest(PricingRequestRecipient.DESIGNER, null, "Designer Co.",
+            LocalDate.now().plusDays(14), null, "THB", null, "55555555-5555-5555-5555-555555555555",
+            List.of(pricingItem("Toyota", "Hilux")));
+        PricingRequestSummaryDto created = pricingRequestService.createDraft(null, req, salesActor).summary();
+        long id = created.id();
+
+        assertThat(created.ticketId()).isNull();
+        assertThatThrownBy(created::requireTicketId).isInstanceOf(ApiException.class)
+            .hasMessageContaining("ยังไม่ระบุงาน");
+        // the requester stands in for the owner; an unrelated rep and Import (draft) are kept out
+        assertThat(pricingRequestService.list(null, null, true, salesActor)).extracting(PricingRequestSummaryDto::id).contains(id);
+        assertThatThrownBy(() -> pricingRequestService.get(id, secondSalesActor)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> pricingRequestService.link(id, ticketId, null, secondSalesActor)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> pricingRequestService.get(id, importActor)).isInstanceOf(ApiException.class);
+
+        pricingRequestService.submit(id, salesActor);
+        assertThat(pricingRequestService.list(null, null, true, importActor)).extracting(PricingRequestSummaryDto::id).contains(id);
+        assertThat(pricingRequestService.pickup(id, importActor).summary().status())
+            .isEqualTo(PricingRequestStatus.IMPORT_REVIEWING);
+
+        PricingRequestDetailDto linked = pricingRequestService.link(id, ticketId, null, salesActor);
+        assertThat(linked.summary().ticketId()).isEqualTo(ticketId);
+        assertThat(linked.events()).allSatisfy(e -> assertThat(e.ticketId()).isEqualTo(ticketId));
+        assertThat(pricingRequestService.listForTicket(ticketId, salesActor)).extracting(PricingRequestSummaryDto::id).contains(id);
+        assertThatThrownBy(() -> pricingRequestService.link(id, ticketId, null, salesActor)).isInstanceOf(ApiException.class);
+
+        // A plain rep works only on their own jobs and cannot raise a request for someone else; Sales Support (the
+        // all-documents grant) can raise one with no job for another rep, who then owns and sees it.
+        assertThatThrownBy(() -> pricingRequestService.createDraft(ticketId, designerCreateRequest(), secondSalesActor))
+            .isInstanceOf(ApiException.class).hasMessageContaining("ไม่มีสิทธิ์");
+        var forRep = new CreatePricingRequestRequest(PricingRequestRecipient.DESIGNER, null, "Designer Co.",
+            LocalDate.now().plusDays(14), null, "THB", null, "66666666-6666-6666-6666-666666666666", null, null, null,
+            null, null, null, null, null, List.of(pricingItem("Toyota", "Hilux")), null, secondSalesRepId);
+        assertThatThrownBy(() -> pricingRequestService.createDraft(null, forRep, salesActor))
+            .isInstanceOf(ApiException.class).hasMessageContaining("ไม่มีสิทธิ์");
+        jdbc.getJdbcTemplate().update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (" + supportId + ", 'MANAGE_ALL_SALES_DOCUMENTS')");
+        // the rep named must be someone who can sell (the fixture's division code is not the real sales code)
+        jdbc.getJdbcTemplate().update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (" + secondSalesRepId + ", 'CREATE_QUOTATION')");
+        PricingRequestSummaryDto onBehalf = pricingRequestService.createDraft(null, forRep, actor(supportId, "sales")).summary();
+        assertThat(onBehalf.requestedById()).isEqualTo(secondSalesRepId);
+        assertThat(pricingRequestService.list(null, null, true, secondSalesActor)).extracting(PricingRequestSummaryDto::id).contains(onBehalf.id());
+        assertThat(pricingRequestService.get(onBehalf.id(), actor(supportId, "sales")).summary().id()).isEqualTo(onBehalf.id());
+    }
 
     private CreatePricingRequestRequest designerCreateRequest() {
         return new CreatePricingRequestRequest(

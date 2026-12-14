@@ -108,7 +108,10 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
   const statuses = useMemo(() => [...new Set(allRows.map(statusKey))], [allRows]);
   const incoming = visible.filter((r) => !isArrived(r));
   const arrived = visible.filter(isArrived);
-  const counts = useMemo(() => Object.fromEntries(CHIPS.map((c) => [c.key, c.key === 'ALL' ? rows.length : rows.filter((r) => r.kind === c.key).length])), [rows]);
+  const counts = useMemo(() => {
+    const inDeal = rows.filter((r) => !deal || String(r.ticketId) === deal);
+    return Object.fromEntries(CHIPS.map((c) => [c.key, c.key === 'ALL' ? inDeal.length : inDeal.filter((r) => r.kind === c.key).length]));
+  }, [rows, deal]);
 
   // Same gate the deal page's old incoming panel used: the CEO, or the rep who owns the deal, may message import about a lot.
   const canMessage = (r) => r.ticketId != null && !r.waiting && (user?.role === 'ceo' || (user?.role === 'sales' && isSalesOwner({ createdById: r.repId, keyedById: r.keyedById }, user)));

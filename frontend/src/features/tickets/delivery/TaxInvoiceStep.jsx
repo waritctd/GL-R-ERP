@@ -14,7 +14,7 @@ import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../../utils/format.js';
 import { BuyerMismatchWarning } from './BuyerMismatchWarning.jsx';
-import { differsFrom, fileSizeText, MAX_UPLOAD_BYTES, openAttachedFile, PAYMENT_STATES, paymentStateLabel, PICK_SOURCE_LABELS } from './deliveryRound.js';
+import { differsFrom, fileSizeText, MAX_UPLOAD_BYTES, openAttachedFile, PAYMENT_STATES, paymentStateLabel, PICK_SOURCE_LABELS, slipTexts } from './deliveryRound.js';
 
 const AMOUNT = /^\d+(\.\d{1,2})?$/;
 const amountOf = (text) => String(text ?? '').replace(/,/g, '').trim();
@@ -248,6 +248,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
   const [paymentState, setPaymentState] = useState('');
   const [proofBusy, setProofBusy] = useState(false);
   const [proofError, setProofError] = useState(null);
+  const [proofNote, setProofNote] = useState(null);
   const proofRef = useRef(null);
   const proof = round.files.find((f) => f.kind === 'PAYMENT_PROOF') ?? null;
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -290,17 +291,19 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
     }
   };
 
-  // Record only: the proof is optional and the server never refuses a confirm without it.
+  // Optional, never needed to confirm. Before the confirm it is record only; on a confirmed invoice it goes to account as a slip.
   const uploadProof = async (picked) => {
     if (!picked) return;
     setProofError(null);
+    setProofNote(null);
     if (picked.size > MAX_UPLOAD_BYTES) {
       setProofError('ไฟล์มีขนาดใหญ่เกินไป (สูงสุด 10 MB)');
       return;
     }
     setProofBusy(true);
     try {
-      await api.deliveryRequests.attachPaymentProof(round.id, picked, round.invoiceIssuance);
+      const res = await api.deliveryRequests.attachPaymentProof(round.id, picked, round.invoiceIssuance);
+      if (res?.slip) setProofNote(slipTexts[res.slip] ?? slipTexts.NONE);
       refresh();
     } catch (e) {
       setProofError(e?.message || 'อัปโหลดไม่สำเร็จ');
@@ -463,6 +466,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
                 <input ref={proofRef} type="file" accept="application/pdf,image/jpeg,image/png" className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="payment-proof-input"
                   onChange={(e) => { uploadProof(e.target.files?.[0]); e.target.value = ''; }} />
                 {proofError ? <p role="alert" className="m-0 text-sm text-danger">{proofError}</p> : null}
+                {proofNote ? <p role="status" className="m-0 text-sm text-text-muted">{proofNote}</p> : null}
               </>
             ) : null}
           </div>

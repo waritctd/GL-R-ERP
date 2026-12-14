@@ -31,14 +31,14 @@ import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestRe
 @Repository
 public class PricingRequestRepository {
     private static final String SUMMARY_SELECT = """
-        SELECT pr.*, t.code AS ticket_code, t.title AS ticket_title, t.created_by AS ticket_created_by, t.keyed_by AS ticket_keyed_by,
+        SELECT pr.*, t.code AS ticket_code, t.title AS ticket_title, COALESCE(t.created_by, pr.requested_by) AS ticket_created_by, t.keyed_by AS ticket_keyed_by,
                p.name AS project_name, t.customer_name, t.customer_id, t.status AS ticket_status, t.payment_status AS ticket_payment_status,
                er.first_name_th AS requested_by_first_name_th, er.last_name_th AS requested_by_last_name_th,
                ei.first_name_th AS assigned_import_first_name_th, ei.last_name_th AS assigned_import_last_name_th,
                (SELECT COUNT(*) FROM sales.pricing_request_item i
                  WHERE i.pricing_request_id = pr.pricing_request_id) AS item_count
           FROM sales.pricing_request pr
-          JOIN sales.ticket t ON t.ticket_id = pr.ticket_id
+          LEFT JOIN sales.ticket t ON t.ticket_id = pr.ticket_id
           LEFT JOIN customers.project p ON p.project_id = t.project_id
           JOIN hr.employee er ON er.employee_id = pr.requested_by
           LEFT JOIN hr.employee ei ON ei.employee_id = pr.assigned_import_id
@@ -70,7 +70,7 @@ public class PricingRequestRepository {
         return "PCR-" + Year.now() + "-" + String.format("%04d", seq);
     }
 
-    public long create(long ticketId, String requestCode, CreatePricingRequestRequest request, long actorId) {
+    public long create(Long ticketId, String requestCode, CreatePricingRequestRequest request, long actorId) {
         String targetCurrency = normalizeCurrency(request.targetCurrency());
         List<Long> ids = jdbc.query("""
             INSERT INTO sales.pricing_request
@@ -546,7 +546,7 @@ public class PricingRequestRepository {
         return rows;
     }
 
-    public void addEvent(long pricingRequestId, long ticketId, Long actorId, String actorName,
+    public void addEvent(long pricingRequestId, Long ticketId, Long actorId, String actorName,
                          String eventKind, String fromStatus, String toStatus, String message,
                          String metadataJson) {
         jdbc.update("""
@@ -916,16 +916,18 @@ public class PricingRequestRepository {
             params.addValue("assignedImportId", assignedImportId);
         }
         if (createdByFilter != null) {
-            sql.append(" AND (t.created_by = :createdByFilter OR t.keyed_by = :createdByFilter) ");
+            sql.append(" AND (t.created_by = :createdByFilter OR t.keyed_by = :createdByFilter"
+                + " OR (pr.ticket_id IS NULL AND pr.requested_by = :createdByFilter)) ");
             params.addValue("createdByFilter", createdByFilter);
         }
         if (activeDealsOnly) {
-            sql.append(" AND t.lifecycle = 'ACTIVE' ");
+            sql.append(" AND (pr.ticket_id IS NULL OR t.lifecycle = 'ACTIVE') ");
         }
         // A DRAFT is the owning rep's private scratchpad (see PricingRequestService's class Javadoc) — it must never
         // surface in any list for anyone else, no matter what status/assignedImportId/createdByFilter/activeDealsOnly
         // the caller passed.
-        sql.append(" AND (pr.status <> 'DRAFT' OR :draftOversight = TRUE OR t.created_by = :draftOwnerId OR t.keyed_by = :draftOwnerId) ");
+        sql.append(" AND (pr.status <> 'DRAFT' OR :draftOversight = TRUE OR t.created_by = :draftOwnerId OR t.keyed_by = :draftOwnerId"
+            + " OR (pr.ticket_id IS NULL AND pr.requested_by = :draftOwnerId)) ");
         params.addValue("draftOversight", draftOversight);
         params.addValue("draftOwnerId", draftOwnerId);
         sql.append(" ORDER BY pr.created_at DESC, pr.pricing_request_id DESC ");
@@ -937,6 +939,26 @@ public class PricingRequestRepository {
             SUMMARY_SELECT + " WHERE pr.ticket_id = :ticketId ORDER BY pr.created_at DESC, pr.pricing_request_id DESC",
             Map.of("ticketId", ticketId),
             (rs, rowNum) -> mapSummary(rs));
+    }
+
+    /** Ties a request with no job (V283), and every revision in its chain, to a job; its events follow. Returns
+     * the rows linked, 0 when the request already has a job. */
+    public int linkToTicket(long pricingRequestId, long ticketId, Long partyId) {
+        Long rootId = findRootPricingRequestId(pricingRequestId).orElse(pricingRequestId);
+        int rows = jdbc.update("""
+            UPDATE sales.pricing_request
+               SET ticket_id = :ticketId, party_id = :partyId, updated_at = now()
+             WHERE ticket_id IS NULL
+               AND (pricing_request_id = :rootId OR root_pricing_request_id = :rootId)
+            """, new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("partyId", partyId)
+                .addValue("rootId", rootId));
+        jdbc.update("""
+            UPDATE sales.pricing_request_event e SET ticket_id = :ticketId
+              FROM sales.pricing_request pr
+             WHERE e.pricing_request_id = pr.pricing_request_id AND e.ticket_id IS NULL
+               AND pr.ticket_id = :ticketId
+            """, Map.of("ticketId", ticketId));
+        return rows;
     }
 
     public List<Long> findOpenIdsForTicket(long ticketId) {
@@ -1331,7 +1353,7 @@ public class PricingRequestRepository {
         return new PricingRequestSummaryDto(
             rs.getLong("pricing_request_id"),
             rs.getString("request_code"),
-            rs.getLong("ticket_id"),
+            nullableLong(rs, "ticket_id"),
             rs.getString("ticket_code"),
             rs.getString("project_name"),
             rs.getString("customer_name"),
@@ -1465,7 +1487,7 @@ public class PricingRequestRepository {
         return new PricingRequestEventDto(
             rs.getLong("pricing_request_event_id"),
             rs.getLong("pricing_request_id"),
-            rs.getLong("ticket_id"),
+            nullableLong(rs, "ticket_id"),
             actorId,
             rs.getString("actor_name"),
             rs.getString("event_kind"),

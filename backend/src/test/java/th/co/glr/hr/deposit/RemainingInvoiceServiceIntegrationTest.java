@@ -440,7 +440,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
                                         boolean revision) {
         var s = tickets.findById(ticketId).orElseThrow().summary();
         return issuer.name() + " ออกใบแจ้งหนี้ " + doc.docNumber() + (revision ? " (ฉบับแก้ไข)" : "") + " แล้ว\n"
-            + "ดีล " + s.code() + " · ลูกค้า " + s.customerName() + " · ยอดชำระรวม VAT "
+            + "งาน " + s.code() + " · ลูกค้า " + s.customerName() + " · ยอดชำระรวม VAT "
             + th.co.glr.hr.common.ThaiText.money(doc.grandTotal()) + " บาท"
             + "\nสิ่งที่ต้องทำต่อ: ตรวจรับเงินโอนจากลูกค้า แล้วบันทึกรับชำระในระบบ";
     }

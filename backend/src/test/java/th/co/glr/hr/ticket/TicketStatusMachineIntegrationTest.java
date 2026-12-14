@@ -169,15 +169,15 @@ class TicketStatusMachineIntegrationTest extends AbstractPostgresIntegrationTest
                 assertThat(e.getMessage()).contains("ยังมียอดค้างชำระ");
             });
 
-        mailer.assertNoNotice("CLOSE_READY_FOR_CEO", "ดีลพร้อมปิด — รอ CEO ตรวจสอบ");
+        mailer.assertNoNotice("CLOSE_READY_FOR_CEO", "งานพร้อมปิด — รอ CEO ตรวจสอบ");
     }
 
-    private static final String DEAL_CLOSED_TITLE = "ดีลปิดเรียบร้อยแล้ว";
+    private static final String DEAL_CLOSED_TITLE = "งานปิดเรียบร้อยแล้ว";
     private static final String FYI = "แจ้งเพื่อทราบ ไม่ต้องดำเนินการ";
 
     private String label(long ticketId) {
         TicketSummaryDto s = tickets.findById(ticketId).orElseThrow().summary();
-        return "ดีล " + s.code() + " · ลูกค้า " + s.customerName();
+        return "งาน " + s.code() + " · ลูกค้า " + s.customerName();
     }
 
     /** verifyClose refused (account never confirmed) closes nothing and tells nobody. */
@@ -249,8 +249,8 @@ class TicketStatusMachineIntegrationTest extends AbstractPostgresIntegrationTest
 
         ticketService.markLost(ticketId, DealLostReason.PRICE, null, salesRep);
 
-        assertLifecycleNotices(ticketId, "DEAL_LOST", "ดีลเสียงาน",
-            salesRep.name() + " บันทึกว่าดีลเสียงาน (ราคา)", r, IMPORT_STOP, ACCOUNT_REFUND, true, false);
+        assertLifecycleNotices(ticketId, "DEAL_LOST", "งานถูกบันทึกว่าเสียงาน",
+            salesRep.name() + " บันทึกว่าเสียงาน (ราคา)", r, IMPORT_STOP, ACCOUNT_REFUND, true, false);
     }
 
     /** …and a terminal deal is still refused by the service's own pre-guard, not by the machine. */

@@ -81,6 +81,7 @@ const ShipmentRoundPage = lazy(() => import('./features/fulfilment/ShipmentRound
 const ShippingRoundPage = lazy(() => import('./features/fulfilment/ShippingRoundPage.jsx').then(toDefault('ShippingRoundPage')));
 const ImportTreasuryPage = lazy(() => import('./features/importTreasury/ImportTreasuryPage.jsx').then(toDefault('ImportTreasuryPage')));
 const ShippingPage = lazy(() => import('./features/fulfilment/ShippingPage.jsx').then(toDefault('ShippingPage')));
+const NewPricingRequestPage = lazy(() => import('./features/pricingRequests/NewPricingRequestPage.jsx').then(toDefault('NewPricingRequestPage')));
 const PricingRequestDetailPage = lazy(() => import('./features/pricingRequests/PricingRequestDetailPage.jsx').then(toDefault('PricingRequestDetailPage')));
 // Quotation v2 — direct deal quotation. Sibling feature to the PricingRequest chain above, not a
 // replacement.
@@ -541,6 +542,10 @@ export function App() {
                 <Route
                   path="/pricing-requests"
                   element={<PricingRequestQueuePage user={user} showToast={showToast} />}
+                />
+                <Route
+                  path="/pricing-requests/new"
+                  element={<NewPricingRequestPage user={user} showToast={showToast} />}
                 />
                 <Route
                   path="/pricing-requests/:id"

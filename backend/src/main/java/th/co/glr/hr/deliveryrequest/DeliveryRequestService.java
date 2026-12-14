@@ -1361,7 +1361,7 @@ public class DeliveryRequestService {
     }
 
     /** An invoice number as compared, without spaces and dashes: IV6901-001 and iv6901001 are the same number (as
-     * {@link DeliveryRequestRepository#invoiceNumberUsed}). */
+     * {@link DeliveryRequestRepository#invoiceNumberHolder}). */
     private static String numberKey(String number) {
         return number == null ? "" : number.replaceAll("[\\s-]", "").toUpperCase(Locale.ROOT);
     }
@@ -1411,8 +1411,9 @@ public class DeliveryRequestService {
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
             throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้เปิดอยู่ จึงยืนยันใบกำกับไม่ได้");
         }
-        if (rounds.invoiceNumberUsed(number)) {
-            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในคำขออื่นแล้ว");
+        var holder = rounds.invoiceNumberHolder(number);
+        if (holder.isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับ " + number + " ถูกยืนยันไว้ในงาน " + holder.get() + " แล้ว กรุณาตรวจเลขที่ใบกำกับ");
         }
         String paymentState = request.paymentState() == null || request.paymentState().isBlank() ? null : request.paymentState().trim();
         if (paymentState != null && !DeliveryRequestDtos.PAYMENT_STATES.contains(paymentState)) {
@@ -1429,7 +1430,10 @@ public class DeliveryRequestService {
         try {
             marked = rounds.markInvoiced(rid, actor.id(), number, request.invoiceDate(), total, BigDecimal.ZERO, null, fileId, null, paymentState);
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
-            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับนี้ถูกยืนยันไว้ในคำขออื่นแล้ว");
+            if (!isInvoiceNumberViolation(e)) {
+                throw e;
+            }
+            throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับ " + number + " ถูกยืนยันไว้ในคำขออื่นแล้ว");
         }
         if (!marked) {
             throw new ApiException(HttpStatus.CONFLICT, "เรื่องนี้ถูกดำเนินการแล้ว");
@@ -1695,6 +1699,8 @@ public class DeliveryRequestService {
             .filter(java.util.Objects::nonNull).toList());
         Map<Long, VoidCtx> ctx = new java.util.HashMap<>();
         Map<Long, TicketSummaryDto> summaries = new java.util.HashMap<>();
+        Map<Long, Integer> issuances = new java.util.HashMap<>();
+        var withProof = rounds.roundsWithPaymentProof(list.stream().map(DeliveryRequestRepository.Row::id).toList());
         return list.stream().map(r -> {
             TicketSummaryDto s = summaries.computeIfAbsent(r.ticketId(), this::summary);
             VoidCtx vctx = ctx.computeIfAbsent(r.ticketId(), t -> voidCtx(t, true));
@@ -1702,14 +1708,15 @@ public class DeliveryRequestService {
                 buyerName(r, s), s.projectName(), r.invoiceNumber(), r.invoiceDate(),
                 r.invoiceAttachmentId(), names.get(r.invoiceAttachmentId()), r.invoiceTotal(), r.recordedAmount(),
                 r.paymentState(),
-                r.invoicedAt(), vctx.blocked(r) == null);
+                r.invoicedAt(), vctx.blocked(r) == null, withProof.contains(r.id()),
+                issuances.computeIfAbsent(r.ticketId(), rounds::invoiceVoids));
         }).toList();
     }
 
-    /** The issuer attaches (or replaces) payment proof on a FORWARDED or INVOICED round. Record only: no receipt, no
-     * payment status, no amount is touched, and confirming never needs it. */
+    /** The issuer attaches (or replaces) payment proof on a FORWARDED or INVOICED round. On FORWARDED it is record only.
+     * On an INVOICED round it goes to account as a waiting slip, as a PAID confirm would have sent it, and the round turns PAID. */
     @Transactional
-    public RoundDto attachPaymentProof(long rid, MultipartFile file, int invoiceIssuance, UserPrincipal actor) {
+    public DeliveryRequestDtos.PaymentProofResponse attachPaymentProof(long rid, MultipartFile file, int invoiceIssuance, UserPrincipal actor) {
         requireIssuer(actor);
         var round = lockedRound(rid);
         if (!Set.of(DeliveryRequestDtos.FORWARDED, DeliveryRequestDtos.INVOICED).contains(round.status())) {
@@ -1726,7 +1733,15 @@ public class DeliveryRequestService {
         attachments.save(round.ticketId(), null, stored.fileName(), stored.filePath(), mime, stored.fileSize(),
             AttachType.PAYMENT_PROOF, actor.id(), rid, "ISSUER");
         TicketSummaryDto s = summary(round.ticketId());
-        return toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, voidCtx(s.id(), true));
+        SlipOutcome slip = null;
+        if (DeliveryRequestDtos.INVOICED.equals(round.status())) {
+            // one slip per invoice: a replaced proof after account has this invoice's slip must not count the money twice
+            slip = rounds.invoiceSlipSent(rid, round.invoiceNumber()) ? SlipOutcome.NONE
+                : sendProofToAccount(rid, s, round.invoiceNumber(), round.invoiceDate(), round.invoiceTotal(), actor);
+            rounds.setPaymentState(rid, "PAID");
+        }
+        return new DeliveryRequestDtos.PaymentProofResponse(
+            toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, voidCtx(s.id(), true)), slip == null ? null : slip.name());
     }
 
     private void requireIssuer(UserPrincipal actor) {
@@ -2443,5 +2458,12 @@ public class DeliveryRequestService {
 
     private String displayCode(TicketSummaryDto s) {
         return "ADD_ON".equals(s.childKind()) ? s.code() : s.code() + "-1";
+    }
+
+    /** Only the unique invoice-number index means "already confirmed elsewhere"; any other violation is re-thrown by the caller. */
+    private static boolean isInvoiceNumberViolation(org.springframework.dao.DataIntegrityViolationException e) {
+        Throwable cause = e.getMostSpecificCause();
+        String msg = cause != null ? cause.getMessage() : null;
+        return msg != null && msg.contains("ux_delivery_request_invoice_number");
     }
 }

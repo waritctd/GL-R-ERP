@@ -323,7 +323,10 @@ public class LeadTimeChangeService {
         return new ApiException(HttpStatus.CONFLICT, "คำขอถูกแก้ไขแล้ว กรุณาตรวจสอบอีกครั้ง");
     }
 
-    private void requireActiveDeal(long ticketId) {
+    private void requireActiveDeal(Long ticketId) {
+        if (ticketId == null) {
+            return; // a request with no job yet has no job to be paused (V283)
+        }
         boolean active = tickets.findById(ticketId)
             .map(t -> DealLifecycle.ACTIVE.equals(t.summary().lifecycle())).orElse(false);
         if (!active) {

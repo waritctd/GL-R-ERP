@@ -12,10 +12,11 @@ const awaitingInvoice = vi.fn();
 const issued = vi.fn().mockResolvedValue({ items: [] });
 const checkInvoiceFile = vi.fn();
 const attachInvoiceFile = vi.fn();
+const attachPaymentProof = vi.fn();
 vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
-    deliveryRequests: { awaitingInvoice: (...a) => awaitingInvoice(...a), issued: (...a) => issued(...a), checkInvoiceFile: (...a) => checkInvoiceFile(...a), attachInvoiceFile: (...a) => attachInvoiceFile(...a) },
+    deliveryRequests: { awaitingInvoice: (...a) => awaitingInvoice(...a), issued: (...a) => issued(...a), checkInvoiceFile: (...a) => checkInvoiceFile(...a), attachInvoiceFile: (...a) => attachInvoiceFile(...a), attachPaymentProof: (...a) => attachPaymentProof(...a) },
     attachments: { fileUrl: (id) => `/f/${id}` },
   },
 }));
@@ -59,7 +60,7 @@ describe('TaxInvoicesPage', () => {
 
   it('issued: an invoice with no file takes the matching PDF, and one of another invoice cannot be attached', async () => {
     awaitingInvoice.mockResolvedValue({ items: [] });
-    issued.mockResolvedValue({ items: [{ roundId: 9, ticketId: 19, roundNo: 1, displayCode: 'GLRD9', buyerName: 'ร้านตัวอย่าง', invoiceNumber: 'IV6900042', invoiceDate: '2026-12-04', attachmentId: null, invoiceTotal: 100, canVoid: false }] });
+    issued.mockResolvedValue({ items: [{ roundId: 9, ticketId: 19, roundNo: 1, displayCode: 'GLRD9', buyerName: 'ร้านตัวอย่าง', invoiceNumber: 'IV6900042', invoiceDate: '2026-12-04', attachmentId: null, invoiceTotal: 100, canVoid: false, hasPaymentProof: false, invoiceIssuance: 2 }] });
     const compare = { dateMismatch: false, totalMismatch: false, buyerName: null, buyerMismatch: null };
     checkInvoiceFile
       .mockResolvedValueOnce({ ...compare, read: { invoiceNumber: 'IV6900043', invoiceDate: null, total: null }, numberMismatch: true })
@@ -87,5 +88,11 @@ describe('TaxInvoicesPage', () => {
     await waitFor(() => expect(screen.queryByTestId('attach-invoice-sheet')).toBeNull());
     expect(attachInvoiceFile.mock.calls[0][0]).toBe(9);
     expect(attachInvoiceFile.mock.calls[0][1].name).toBe('right.pdf');
+    // an invoice confirmed without a slip takes one later, and account is told it has one
+    attachPaymentProof.mockResolvedValue({ round: {}, slip: 'SENT' });
+    fireEvent.change(screen.getByTestId('attach-slip-input'), { target: { files: [new File(['x'], 'slip.pdf', { type: 'application/pdf' })] } });
+    expect(await screen.findByText('ส่งสลิปให้ฝ่ายบัญชีแล้ว')).toBeTruthy();
+    expect(attachPaymentProof.mock.calls[0][0]).toBe(9);
+    expect(attachPaymentProof.mock.calls[0][2]).toBe(2);
   });
 });

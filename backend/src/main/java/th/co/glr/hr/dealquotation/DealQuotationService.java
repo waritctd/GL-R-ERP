@@ -385,7 +385,7 @@ public class DealQuotationService {
         if (!(DealOwnership.isOwnerOrKeyer(summary.ticketCreatedById(), summary.ticketKeyedById(), actor.id()) || employeeAuth.canManageAllSalesDocuments(actor))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
-        TicketSummaryDto ticket = requireTicketSummary(summary.ticketId());
+        TicketSummaryDto ticket = requireTicketSummary(summary.requireTicketId());
         if (!th.co.glr.hr.ticket.DealLifecycle.ACTIVE.equals(ticket.lifecycle())) {
             throw new ApiException(HttpStatus.CONFLICT, "งานต้นทางต้องอยู่ในสถานะ ACTIVE");
         }
@@ -398,7 +398,7 @@ public class DealQuotationService {
             customerQuotations.lockPricingRequest(pricingRequestId);
         }
         // PR lock first, then the deal's advisory lock (see DealQuotationRepository#lockTicket); never reverse.
-        quotations.lockTicket(summary.ticketId());
+        quotations.lockTicket(summary.requireTicketId());
         // QUOTATION_ISSUED is tolerated at the STATUS level only, so an EXPIRED quotation does not dead-end the request:
         // sales may write a FRESH quotation from the same approved decision (the expired one stays as an audit record,
         // never revived). The pricing request never rolls back from QUOTATION_ISSUED, and recordOutcome leaves it there
@@ -478,7 +478,7 @@ public class DealQuotationService {
         BigDecimal subtotal = WastageCalculator.subtotal(items.stream().map(NewItem::lineAmount).toList());
 
         // V281: a request made for one bidding contractor is quoted to THAT contractor, in its own number family.
-        DealQuotationRepository.PartyRef party = resolvePartyForCreate(summary.ticketId(), summary.partyId());
+        DealQuotationRepository.PartyRef party = resolvePartyForCreate(summary.requireTicketId(), summary.partyId());
         ContactSnapshot contact = resolveContact(summary.recipientContactId(), null, ticket, partyCustomerId(party));
         CustomerSnapshot customerSnap = customerSnapshot(ticket, partyCustomerId(party));
         // Header terms carried over from the pricing request; editable afterwards like every other draft header field.
@@ -490,10 +490,10 @@ public class DealQuotationService {
         // counter #create and #insertCopyOf use. prReadyForReplacementAfterExpiry only decides whether an expired round
         // may be re-created; it does not affect numbering.
         DealQuotationRepository.QuotationNumber quotationNumber = party != null
-            ? quotations.nextNumberOnDealForParty(summary.ticketId(), party.partyId())
-            : quotations.nextNumberOnDeal(summary.ticketId());
+            ? quotations.nextNumberOnDealForParty(summary.requireTicketId(), party.partyId())
+            : quotations.nextNumberOnDeal(summary.requireTicketId());
         long id = quotations.insertDraft(new InsertDraftParams(
-            summary.ticketId(), quotationNumber.number(), actor.id(), ticket.createdById(),
+            summary.requireTicketId(), quotationNumber.number(), actor.id(), ticket.createdById(),
             customerSnap.name(), customerSnap.address(), customerSnap.taxId(), customerSnap.phone(),
             contact,
             ticket.projectName(), blankToNull(summary.deptCode()), blankToNull(summary.unitCode()),
@@ -513,18 +513,18 @@ public class DealQuotationService {
             contact.name(), null, null,
             // V204: no contractor named on the request: the document belongs to the deal's default party.
             party != null ? Long.valueOf(party.partyId())
-                : quotations.findDefaultPartyId(summary.ticketId(), ticket.customerId(), summary.recipientType()).orElse(null)));
+                : quotations.findDefaultPartyId(summary.requireTicketId(), ticket.customerId(), summary.recipientType()).orElse(null)));
         if (party != null) {
             quotations.markPartyQuoted(party.partyId());
         }
         // The same creation-time advance #create performs, on the recipient carried over from the source คำขอราคา; this
         // is the call that gets a PCR-route deal to ขั้น 4.
-        advanceDealToRecipientStage(summary.ticketId(), summary.recipientType(), actor);
+        advanceDealToRecipientStage(summary.requireTicketId(), summary.recipientType(), actor);
 
-        pricingRequests.addEvent(summary.id(), summary.ticketId(), actor.id(), actor.name(),
+        pricingRequests.addEvent(summary.id(), summary.requireTicketId(), actor.id(), actor.name(),
             PricingRequestEventKind.CUSTOMER_QUOTATION_CREATED, summary.status(), summary.status(),
             "สร้างร่างใบเสนอราคาลูกค้า (เครื่องมือใบเสนอราคาแบบ direct)", null);
-        tickets.addEvent(summary.ticketId(), actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
+        tickets.addEvent(summary.requireTicketId(), actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
             "สร้างร่างใบเสนอราคา " + quotationNumber.number() + " จากคำขอราคา " + summary.requestCode());
         return requireQuotation(id);
     }
@@ -1772,7 +1772,7 @@ public class DealQuotationService {
         // it is idempotent under forward-only and covers a recipient changed between draft and approval on a path
         // #update's hook does not reach.
         // Review H1/M5c: the same fill as a DEAL_DIRECT approval (stage + party names from a real source).
-        ticketService.applyApprovedQuotation(summary.ticketId(), issued.id(), issued.recipientType(), actor);
+        ticketService.applyApprovedQuotation(summary.requireTicketId(), issued.id(), issued.recipientType(), actor);
         supersedeOtherLiveOnTicket(issued, actor);
         // Issuing a REVISION replaces its parent chain. Each hop is its own compare-and-set (supersede() only flips an
         // ISSUED/REVISION_REQUESTED row), so already-terminal ancestors are a safe no-op.
@@ -1784,7 +1784,7 @@ public class DealQuotationService {
         }
         tickets.addEventWithDocument(issued.ticketId(), actor.id(), actor.name(), TicketEventKind.QUOTATION_ISSUED,
             null, null, "อนุมัติและออกใบเสนอราคา " + issued.number(), RelatedDocumentType.QUOTATION, issued.id());
-        pricingRequests.addEvent(summary.id(), summary.ticketId(), actor.id(), actor.name(),
+        pricingRequests.addEvent(summary.id(), summary.requireTicketId(), actor.id(), actor.name(),
             PricingRequestEventKind.CUSTOMER_QUOTATION_ISSUED, summary.status(),
             PricingRequestStatus.QUOTATION_ISSUED, "ออกใบเสนอราคา " + issued.number(), null);
         // Parity with CustomerQuotationService#issue's "customer notification" substitute: there is no customer user to
@@ -1919,7 +1919,7 @@ public class DealQuotationService {
         }
 
         String eventKind = outcomeEventKind(request.outcome());
-        pricingRequests.addEvent(summary.id(), summary.ticketId(), actor.id(), actor.name(),
+        pricingRequests.addEvent(summary.id(), summary.requireTicketId(), actor.id(), actor.name(),
             eventKind, summary.status(), summary.status(),
             "บันทึกผลใบเสนอราคาลูกค้า " + fresh.number() + ": " + request.outcome()
                 + (request.customerNote() != null && !request.customerNote().isBlank()
@@ -2511,18 +2511,18 @@ public class DealQuotationService {
         List<DealQuotationRepository.ExpiredQuotationRow> expired = quotations.expireOverdueQuotations();
         for (DealQuotationRepository.ExpiredQuotationRow row : expired) {
             pricingRequests.findSummary(row.pricingRequestId()).ifPresent(summary -> {
-                pricingRequests.addEvent(summary.id(), summary.ticketId(), null, "System (quotation expiry sweep)",
+                pricingRequests.addEvent(summary.id(), summary.requireTicketId(), null, "System (quotation expiry sweep)",
                     PricingRequestEventKind.CUSTOMER_QUOTATION_EXPIRED, summary.status(), summary.status(),
                     "ใบเสนอราคา " + row.number() + " หมดอายุ", null);
                 notifications.notifyByRoleForPricingRequest("ceo", summary.id(),
                     PricingRequestEventKind.CUSTOMER_QUOTATION_EXPIRED, "ใบเสนอราคา " + row.number() + " หมดอายุ");
                 // The rep who owns the deal chases the customer or re-quotes, unless the deal is lost/cancelled.
-                if (!tickets.isDeadDeal(summary.ticketId())) {
+                if (!tickets.isDeadDeal(summary.requireTicketId())) {
                     notifications.notifyEmployeeAtLink(summary.ticketCreatedById(),
                         PricingRequestEventKind.CUSTOMER_QUOTATION_EXPIRED,
                         DealNoticeText.quotationExpired(row.number(), summary.ticketCode(),
                             quotationCustomerName(row.quotationId(), summary.customerName())),
-                        "/tickets/" + summary.ticketId());
+                        "/tickets/" + summary.requireTicketId());
                 }
             });
         }
@@ -3437,7 +3437,7 @@ public class DealQuotationService {
             TicketRepository.OWNER_CHANGED_MESSAGE_PREFIX + oldOwner + " → " + newOwner + " (ตามพนักงานขายในใบเสนอราคา)");
         if (salesRepId != actor.id()) {
             notifications.notifyEmployeeAtLink(salesRepId, th.co.glr.hr.ticket.TicketEventKind.DEAL_OWNER_CHANGED,
-                "คุณได้รับดีล " + ticket.code() + " เป็นเจ้าของงาน", "/tickets/" + ticket.id());
+                "คุณได้เป็นเจ้าของงาน " + ticket.code(), "/tickets/" + ticket.id());
         }
     }
 

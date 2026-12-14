@@ -707,6 +707,9 @@ export const API_ROUTES = {
     listForTicket: (ticketId) => `/api/tickets/${ticketId}/pricing-requests`,
     create: (ticketId) => `/api/tickets/${ticketId}/pricing-requests`,
     createInAddOn: (ticketId) => `/api/tickets/${ticketId}/add-on-orders/pricing-requests`,
+    // A request raised before its job is known; link ties it to one (PricingRequestController#createDraftWithoutJob / #link).
+    createWithoutJob: () => '/api/pricing-requests',
+    link: (id) => `/api/pricing-requests/${id}/link`,
     queue: (params = {}) => {
       const p = new URLSearchParams();
       if (params.status) p.set('status', params.status);

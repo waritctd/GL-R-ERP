@@ -586,12 +586,13 @@ public class DeliveryRequestRepository {
             """, Map.of("t", ticketId), BigDecimal.class);
     }
 
-    /** Is this invoice number already confirmed on any round (any order)? Spaces and dashes do not count. */
-    public boolean invoiceNumberUsed(String number) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT EXISTS (SELECT 1 FROM sales.delivery_request
-                            WHERE status = 'INVOICED' AND regexp_replace(upper(invoice_number), '[[:space:]-]', '', 'g') = regexp_replace(upper(:no), '[[:space:]-]', '', 'g'))
-            """, Map.of("no", number), Boolean.class));
+    /** The job (display code) whose INVOICED round holds this invoice number, if any, on any order. Spaces and dashes do not count. */
+    public Optional<String> invoiceNumberHolder(String number) {
+        return jdbc.query("""
+            SELECT %s FROM sales.delivery_request r JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+             WHERE r.status = 'INVOICED' AND regexp_replace(upper(r.invoice_number), '[[:space:]-]', '', 'g') = regexp_replace(upper(:no), '[[:space:]-]', '', 'g')
+             LIMIT 1
+            """.formatted(DISPLAY_CODE_SQL), Map.of("no", number), (rs, n) -> rs.getString(1)).stream().findFirst();
     }
 
     /** The newest INVOICE-type file attached to the round, if any. */
@@ -623,6 +624,24 @@ public class DeliveryRequestRepository {
                AND (r.forwarded_at IS NULL OR a.uploaded_at >= r.forwarded_at)
              ORDER BY a.attachment_id DESC LIMIT 1
             """, Map.of("id", rid), (rs, n) -> rs.getLong(1)).stream().findFirst();
+    }
+
+    /** Which of these rounds hold a payment proof of their current forward (one lookup for the issued list). */
+    public java.util.Set<Long> roundsWithPaymentProof(java.util.Collection<Long> ids) {
+        if (ids.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return new java.util.HashSet<>(jdbc.query("""
+            SELECT DISTINCT a.delivery_request_id FROM sales.attachment a
+              JOIN sales.delivery_request r ON r.delivery_request_id = a.delivery_request_id
+             WHERE a.delivery_request_id IN (:ids) AND a.attach_type = 'PAYMENT_PROOF'
+               AND (r.forwarded_at IS NULL OR a.uploaded_at >= r.forwarded_at)
+            """, Map.of("ids", ids), (rs, n) -> rs.getLong(1)));
+    }
+
+    public void setPaymentState(long rid, String paymentState) {
+        jdbc.update("UPDATE sales.delivery_request SET payment_state = :ps WHERE delivery_request_id = :id",
+            Map.of("id", rid, "ps", paymentState));
     }
 
     /** True when the round's invoice confirm handed account a slip (found by the slip's source_invoice_number). */

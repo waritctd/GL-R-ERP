@@ -1226,7 +1226,7 @@ public class ImportRequestService {
         var deal = requireTicketSummary(ticketId);
         if (!totals.short_()) {
             notifyRepOfImportProgress(deal, TicketEventKind.IMPORT_GOODS_RECEIVED_ALL,
-                "สินค้าตาม" + ir + " จากโรงงาน " + factoryName + " เข้าคลังแล้ว และครบทุกใบขอซื้อของดีลนี้",
+                "สินค้าตาม" + ir + " จากโรงงาน " + factoryName + " เข้าคลังแล้ว และครบทุกใบขอซื้อของงานนี้",
                 "สิ่งที่ต้องทำต่อ: นัดวันส่งสินค้ากับลูกค้า");
             return;
         }
@@ -1238,7 +1238,7 @@ public class ImportRequestService {
             + totals.planned().subtract(totals.received()).stripTrailingZeros().toPlainString() + unit;
         notifications.notifyEmployeeAtLinkTitled(deal.createdById(), TicketEventKind.IMPORT_GOODS_RECEIVED_ALL,
             "สินค้าถึงโกดังแล้ว แต่ไม่ครบตามที่สั่ง",
-            "สินค้าตาม" + ir + " จากโรงงาน " + factoryName + " ถึงโกดังแล้วทุกใบขอซื้อของดีลนี้ แต่ไม่ครบ: " + qty
+            "สินค้าตาม" + ir + " จากโรงงาน " + factoryName + " ถึงโกดังแล้วทุกใบขอซื้อของงานนี้ แต่ไม่ครบ: " + qty
                 + "\n" + DealNoticeText.dealLabel(deal.code(), deal.customerName())
                 + "\nสิ่งที่ต้องทำต่อ: ตรวจของที่ขาดก่อนนัดวันส่งสินค้ากับลูกค้า",
             "/tickets/" + deal.id());

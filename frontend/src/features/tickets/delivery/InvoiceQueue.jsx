@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../../../api/index.js';
 import { queryKeys } from '../../../api/queryKeys.js';
@@ -15,7 +15,7 @@ import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { cn } from '../../../utils/cn.js';
 import { addDaysIso, bangkokTodayIso, formatMoney, formatThaiDate, thaiMonths } from '../../../utils/format.js';
 import { AttachInvoiceFile } from './AttachInvoiceFile.jsx';
-import { paymentStateLabel, thaiDateTime } from './deliveryRound.js';
+import { MAX_UPLOAD_BYTES, paymentStateLabel, slipTexts, thaiDateTime } from './deliveryRound.js';
 import { ReplaceInvoiceFile } from './ReplaceInvoiceFile.jsx';
 import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
 
@@ -193,6 +193,34 @@ export function QueuePanel({ query, groups, phone, readOnly }) {
 
 const linkBtn = 'inline-flex min-h-11 items-center px-2 text-phone-md font-bold text-link no-underline';
 
+/** Attaches the payment slip of an invoice confirmed without one; account gets it as a waiting slip. */
+function AttachSlip({ item, className, message, setMessage }) {
+  const queryClient = useQueryClient();
+  const picker = useRef(null);
+  const attach = useMutation({
+    mutationFn: (file) => api.deliveryRequests.attachPaymentProof(item.roundId, file, item.invoiceIssuance),
+    onSuccess: (res) => setMessage({ text: slipTexts[res.slip] ?? slipTexts.NONE }),
+    onError: (e) => setMessage({ text: e?.message || 'อัปโหลดไม่สำเร็จ', error: true }),
+    // a stale `invoiceIssuance` reloads, so the next try carries the current one
+    onSettled: () => Promise.all([queryKeys.issuedInvoices(), queryKeys.deliveryRequests(item.ticketId), queryKeys.ticketAttachments(item.ticketId)]
+      .map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+  });
+  const pick = (file) => {
+    if (!file) return;
+    if (file.size > MAX_UPLOAD_BYTES) { setMessage({ text: 'ไฟล์มีขนาดใหญ่เกินไป (สูงสุด 10 MB)', error: true }); return; }
+    setMessage(null);
+    attach.mutate(file);
+  };
+  return (
+    <>
+      <input ref={picker} type="file" accept="image/*,application/pdf" hidden data-testid="attach-slip-input"
+        onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
+      {item.hasPaymentProof ? null : <Button variant="text" className={className} disabled={attach.isPending} onClick={() => picker.current?.click()}>{attach.isPending ? 'กำลังแนบ…' : 'แนบสลิป'}</Button>}
+      {message ? <small role="status" className={cn('text-sm', message.error ? 'text-danger-dark' : 'text-text-muted')}>{message.text}</small> : null}
+    </>
+  );
+}
+
 /** Issued tab (grant holders): the newest 100 confirmed invoices. The two rare actions sit in a ⋯ menu. */
 export function IssuedInvoices({ phone }) {
   const query = useQuery({
@@ -205,6 +233,10 @@ export function IssuedInvoices({ phone }) {
   const [replacingRoundId, setReplacingRoundId] = useState(null);
   const replacing = (query.data ?? []).find((i) => i.roundId === replacingRoundId);
   const [voiding, setVoiding] = useState(null);
+  // the outcome stays on the row after the slip lands (the button itself goes once the round has one)
+  const [slipNotes, setSlipNotes] = useState({});
+  const slip = (item, className) => (item.hasPaymentProof && !slipNotes[item.roundId] ? null
+    : <AttachSlip item={item} className={className} message={slipNotes[item.roundId]} setMessage={(m) => setSlipNotes((n) => ({ ...n, [item.roundId]: m }))} />);
   const frame = (node) => (phone ? node : <div className="p-5">{node}</div>);
   const needle = q.trim().toLowerCase();
   const items = (query.data ?? []).filter((i) => !needle || [i.invoiceNumber, i.buyerName, i.projectName, i.displayCode].some((v) => v?.toLowerCase().includes(needle)));
@@ -243,8 +275,9 @@ export function IssuedInvoices({ phone }) {
               <small className="text-sm text-text-muted">{nameOf(item)}</small>
               <small className="text-sm text-text-muted">{item.displayCode} · คำขอส่งของ ครั้งที่ {item.roundNo} · {formatThaiDate(item.invoiceDate)}</small>
               <span className="flex flex-wrap gap-1.5"><PhonePill tone={tone(item)}>{paid(item)}</PhonePill>{item.attachmentId ? null : <PhonePill tone="warn">ยังไม่มีไฟล์</PhonePill>}</span>
-              <div className="-mx-2 -mb-1.5 flex items-center gap-1">
+              <div className="-mx-2 -mb-1.5 flex flex-wrap items-center gap-1 whitespace-nowrap">
                 {item.attachmentId ? file(item, linkBtn, 'เปิดไฟล์') : attach(item, 'min-h-11 px-2 mobile:min-h-11')}
+                {slip(item, 'min-h-11 px-2')}
                 <Link to={`/tickets/${item.ticketId}?view=issue`} className={linkBtn}>เปิดงาน</Link>
                 <span className="flex-1" />
                 {menu(item)}
@@ -284,6 +317,7 @@ export function IssuedInvoices({ phone }) {
               <td className={cn(deskTable.td, deskTable.num, 'align-middle')}><b>{formatMoney(item.invoiceTotal)}</b></td>
               <td className={cn(deskTable.td, 'align-middle')}><DeskTag tone={tone(item)}>{paid(item)}</DeskTag></td>
               <td className={cn(deskTable.td, 'whitespace-nowrap text-right align-middle')}>
+                {slip(item, 'px-2')}
                 <Link to={`/tickets/${item.ticketId}?view=issue`} className={cn(buttonVariants({ variant: 'text' }), 'px-2 no-underline')}>เปิดงาน</Link>
               </td>
               <td className={cn(deskTable.td, 'w-0 pl-0 align-middle')}>{menu(item)}</td>

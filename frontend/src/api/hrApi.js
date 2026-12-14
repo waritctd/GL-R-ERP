@@ -1146,9 +1146,9 @@ export const api = {
     // Same readers as report; 404 for a draft, 403 for import and for a rep who does not own the job.
     detail: (rid) => apiRequest(API_ROUTES.deliveryRequests.detail(rid)),
     // The issuer's confirmed invoices, newest 100 -> { items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
-    // invoiceNumber, invoiceDate, attachmentId, fileName, invoiceTotal, paymentState, invoicedAt, canVoid }] }.
+    // invoiceNumber, invoiceDate, attachmentId, fileName, invoiceTotal, paymentState, invoicedAt, canVoid, hasPaymentProof, invoiceIssuance }] }.
     issued: () => apiRequest(API_ROUTES.deliveryRequests.issued),
-    // Issuer only, FORWARDED or INVOICED: record-only proof of payment -> { round }. `invoiceIssuance` is the round's own value as
+    // Issuer only, FORWARDED or INVOICED: proof of payment -> { round, slip }. On an INVOICED round it also goes to account as a waiting slip and the round turns PAID; slip is SENT, ALREADY_WAITING or NONE (null on FORWARDED, record only). `invoiceIssuance` is the round's own value as
     // shown; 409 once an invoice of the order has been voided since.
     attachPaymentProof: async (rid, file, invoiceIssuance) => {
       const formData = new FormData();
@@ -1668,6 +1668,9 @@ export const api = {
     create: (ticketId, payload) => apiRequest(API_ROUTES.pricingRequests.create(ticketId), { method: 'POST', body: payload }),
     // The job's order is confirmed: opens a สั่งเพิ่ม order and creates the DRAFT there (summary.ticketId is the new order).
     createInAddOn: (ticketId, payload) => apiRequest(API_ROUTES.pricingRequests.createInAddOn(ticketId), { method: 'POST', body: payload }),
+    // No job yet: the request is tied to one later with link ({ ticketId, partyId? }).
+    createWithoutJob: (payload) => apiRequest(API_ROUTES.pricingRequests.createWithoutJob(), { method: 'POST', body: payload }),
+    link: (id, payload) => apiRequest(API_ROUTES.pricingRequests.link(id), { method: 'POST', body: payload }),
     queue: (params) => apiRequest(API_ROUTES.pricingRequests.queue(params)),
     get: (id) => apiRequest(API_ROUTES.pricingRequests.detail(id)),
     update: (id, payload) => apiRequest(API_ROUTES.pricingRequests.detail(id), { method: 'PUT', body: payload }),

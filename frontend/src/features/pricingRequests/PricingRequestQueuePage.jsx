@@ -16,7 +16,6 @@ import { isSalesSupport } from '../../app/permissions.js';
 import { holdsAllSalesDocumentsGrant } from '../tickets/dealOwnership.js';
 import { SalesTabs } from '../sales/SalesTabs.jsx';
 import { formatThaiDate, pricingRequestStatusLabel } from '../../utils/format.js';
-import { PriceJobModal } from './PricingRequestPickers.jsx';
 import { canPickupPricingRequest, pricingRequestCustomerName, pricingRequestRecipientLabel } from './pricingRequestMeta.js';
 
 // Import's stages (รับเรื่อง, เจรจาราคากับโรงงาน, รอ CEO อนุมัติราคา) bracketed by SUBMITTED
@@ -116,7 +115,7 @@ function buildColumns(user) {
       render: (row) => (
         <div className="flex flex-col">
           <span className="font-bold">{pricingRequestCustomerName(row) ?? '-'}</span>
-          <span className="text-2xs text-text-muted">{row.ticketCode}{row.projectName ? ` · ${row.projectName}` : ''}</span>
+          {row.ticketId == null ? <span><StatusBadge tone="neutral">ยังไม่ระบุงาน</StatusBadge></span> : <span className="text-2xs text-text-muted">{row.ticketCode}{row.projectName ? ` · ${row.projectName}` : ''}</span>}
         </div>
       ),
     },
@@ -180,7 +179,7 @@ function QueueCard({ row, user, onPickup, canPickup, pickingUp }) {
         {pricingRequestCustomerName(row) ?? '-'}
       </strong>
       <span className="min-w-0 truncate text-xs text-text-muted mobile:text-sm">
-        {row.ticketCode}{row.projectName ? ` · ${row.projectName}` : ''}
+        {row.ticketId == null ? 'ยังไม่ระบุงาน' : `${row.ticketCode}${row.projectName ? ` · ${row.projectName}` : ''}`}
       </span>
       <span className="min-w-0 truncate text-xs text-text-muted mobile:text-sm">
         {pricingRequestRecipientLabel(row.recipientType)}{row.recipientLabel ? ` · ${row.recipientLabel}` : ''}
@@ -404,7 +403,6 @@ export function PricingRequestQueuePage({ user, showToast }) {
   }) ?? [];
 
   const navigate = useNavigate();
-  const [pickingJob, setPickingJob] = useState(false);
   const pickupMutation = useMutation({
     mutationFn: (id) => api.pricingRequests.pickup(id),
     onSuccess: () => {
@@ -422,7 +420,7 @@ export function PricingRequestQueuePage({ user, showToast }) {
 
   // Mirrors who pricingRequestRoute lets through on some job: a rep, or Sales Support on any job.
   const createButton = user.role === 'sales' || holdsAllSalesDocumentsGrant(user) ? (
-    <Button type="button" variant="primary" data-testid="pcr-queue-create" onClick={() => setPickingJob(true)}>
+    <Button type="button" variant="primary" data-testid="pcr-queue-create" onClick={() => navigate('/pricing-requests/new')}>
       <Icon name="plus" size={14} />
       สร้างคำขอราคา
     </Button>
@@ -544,13 +542,6 @@ export function PricingRequestQueuePage({ user, showToast }) {
         )}
       />
       {isMobile && createButton ? <PhoneActionBar>{createButton}</PhoneActionBar> : null}
-      {pickingJob ? (
-        <PriceJobModal
-          user={user}
-          onClose={() => setPickingJob(false)}
-          onPick={(job) => navigate(`/tickets/${job.id}?tab=quote&newPriceRequest=1`)}
-        />
-      ) : null}
 
       {taskTabs ? (
         <>

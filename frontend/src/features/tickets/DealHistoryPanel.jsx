@@ -109,19 +109,20 @@ export const EVENT_KIND_LABEL = {
 
 // The backend writes "kind=…, amount=…, paid=…, payable=… — note" (TicketService#recordPayment); old rows
 // keep it, so it is formatted here. Anything not in that shape is shown as written.
-// TicketService.cancel / markLost write "ยกเลิกดีล (CODE)[ — note]" / "เสียงาน (CODE)[ — note]". This is the one place
+// TicketService.cancel / markLost write "ยกเลิกงาน (CODE)[ — note]" (older rows: ยกเลิกดีล) / "เสียงาน (CODE)[ — note]". This is the one place
 // a cancelled or lost deal's reason is displayed, so the code reads as its label: the cancel codes offered since
 // 2026-11-16 and the retired ones already-cancelled deals carry (CANCEL_REASON_LABEL holds both), and the lost codes
 // with their F1–F8 tag. A message not in that shape, or an unknown code, is shown as written.
-const REASON_MESSAGE = /^(ยกเลิกดีล|เสียงาน) \(([A-Z_]+)\)(?: — (.*))?$/s;
+const REASON_MESSAGE = /^(ยกเลิกดีล|ยกเลิกงาน|เสียงาน) \(([A-Z_]+)\)(?: — (.*))?$/s;
 
 function reasonMessage(event) {
-  const m = REASON_MESSAGE.exec(event.message ?? '');
-  if (!m) return event.message;
+  const message = event.message?.replace(/^ยกเลิกดีล/, 'ยกเลิกงาน'); // rows stored before the wording change
+  const m = REASON_MESSAGE.exec(message ?? '');
+  if (!m) return message;
   const label = event.kind === 'CANCELLED'
     ? CANCEL_REASON_LABEL[m[2]]
     : (LOST_REASON_LABEL[m[2]] ? `${LOST_REASON_F_CODE[m[2]] ?? ''} ${LOST_REASON_LABEL[m[2]]}`.trim() : null);
-  if (!label) return event.message;
+  if (!label) return message;
   return m[3] ? `${label} — ${m[3]}` : label;
 }
 
