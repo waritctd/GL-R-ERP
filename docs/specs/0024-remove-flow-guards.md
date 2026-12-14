@@ -1,7 +1,7 @@
 # 0024. Remove the order of work guards from the sales flow
 
 **Date**: 2026-12-14
-**Status**: Proposed
+**Status**: In Progress
 
 ## Summary
 
@@ -115,12 +115,12 @@ Paths are under `backend/src/main/java/th/co/glr/hr/`. `TS` means `ticket/Ticket
 ### Removed guards (checklist)
 
 **Slice 1, deposit**
-- [ ] **R1** `TS.requireImportRequestIssuable` (TS:1461 to 1483), "ออกใบขอซื้อ (IR) ได้เฉพาะเมื่อรับชำระมัดจำแล้ว…". Delete the method and its two callers (`ImportRequestService` 347 and 658).
-- [ ] **R2** `TS.recordDeliveryInternal` (TS:2234), "ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว…". Also take `depositSettled` out of everything that limits a delivery: `availableToDeliver` (2908), `canCompleteWholeDelivery` (3163), `goodsCanLeave` (5203, 5207) and the soft text in `deliveryBlockedReason` (5221). Otherwise the quantity cap refuses what the guard used to refuse.
-- [ ] **R22** `TS.recordDeliveryInternal` (TS:2273), "ต้องรับสินค้าเข้าโกดังก่อนส่งจากคลังสินค้า", with `warehouseDeliveryAvailable` (2849). Delete `warehouseAllowance` (2862 to 2882) with its cap by received lots and its deposit term: the allowance for a line is its deliverable quantity (ordered minus delivered, within the round cover). Its callers follow: the record check (2923), `warehouseRemaining` (3102, served to the delivery dialog), `warehouseHasRoom` (3129), `goodsCanLeave`, `availableToDeliver`. The "held back" rule for unlinked import goods inside it goes too. Unlinked goods still block completing the delivery and the close (2283, 925). Built in slice 1 with R2, because both edit the same caps.
-- [ ] **R3** `TS.confirmDepositPaid` (TS:1312), "ต้องออกใบแจ้งรับมัดจำก่อน…". That check was also the only thing stopping a second confirmation from writing a second deposit receipt, so replace it, do not just delete it: refuse with 409 "ยืนยันรับมัดจำไปแล้ว" when `payment_status` is already `DEPOSIT_PAID` or later. With no issued notice, `receivedAmount` becomes required (today TS:1331 refuses it when there is no notice).
-- [ ] **R4** `DepositNoticeService`: the policy refusal in `createDraftInternal` (173), the 0 percent refusal (187, 292, helper 239), the same refusal in `OrderConfirmationService` (398), the 0 percent `blocked` text on `ApprovedQuotationDto` (`DeliveryRequestRepository` 852), and both halves of the payment test in `issue` (582 to 587). New rule for `issue`: the order is confirmed (`payment_status` is not null) and the ticket status is `quotation_issued`. The payment track only advances to `DEPOSIT_NOTICE_ISSUED` when the deal is at `CUSTOMER_CONFIRMED` on a `REQUIRED` policy. In every other case the notice is issued as a document and the payment status stays where it is.
-- [ ] **R5** `TS.goodsWithoutOrderAllowed` (TS:4509): drop the deposit test and the stage window. Keep "the order is confirmed" (`payment_status` is not null, so the deal has lines), "no fulfilment status yet" and "no live import request or purchase order".
+- [x] **R1** `TS.requireImportRequestIssuable` (TS:1461 to 1483), "ออกใบขอซื้อ (IR) ได้เฉพาะเมื่อรับชำระมัดจำแล้ว…". Delete the method and its two callers (`ImportRequestService` 347 and 658).
+- [x] **R2** `TS.recordDeliveryInternal` (TS:2234), "ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว…". Also take `depositSettled` out of everything that limits a delivery: `availableToDeliver` (2908), `canCompleteWholeDelivery` (3163), `goodsCanLeave` (5203, 5207) and the soft text in `deliveryBlockedReason` (5221). Otherwise the quantity cap refuses what the guard used to refuse.
+- [x] **R22** `TS.recordDeliveryInternal` (TS:2273), "ต้องรับสินค้าเข้าโกดังก่อนส่งจากคลังสินค้า", with `warehouseDeliveryAvailable` (2849). Delete `warehouseAllowance` (2862 to 2882) with its cap by received lots and its deposit term: the allowance for a line is its deliverable quantity (ordered minus delivered, within the round cover). Its callers follow: the record check (2923), `warehouseRemaining` (3102, served to the delivery dialog), `warehouseHasRoom` (3129), `goodsCanLeave`, `availableToDeliver`. The "held back" rule for unlinked import goods inside it goes too. Unlinked goods still block completing the delivery and the close (2283, 925). Built in slice 1 with R2, because both edit the same caps.
+- [x] **R3** `TS.confirmDepositPaid` (TS:1312), "ต้องออกใบแจ้งรับมัดจำก่อน…". That check was also the only thing stopping a second confirmation from writing a second deposit receipt, so replace it, do not just delete it: refuse with 409 "ยืนยันรับมัดจำไปแล้ว" when `payment_status` is already `DEPOSIT_PAID` or later. With no issued notice, `receivedAmount` becomes required (today TS:1331 refuses it when there is no notice).
+- [x] **R4** `DepositNoticeService`: the policy refusal in `createDraftInternal` (173), the 0 percent refusal (187, 292, helper 239), the same refusal in `OrderConfirmationService` (398), the 0 percent `blocked` text on `ApprovedQuotationDto` (`DeliveryRequestRepository` 852), and both halves of the payment test in `issue` (582 to 587). New rule for `issue`: the order is confirmed (`payment_status` is not null) and the ticket status is `quotation_issued`. The payment track only advances to `DEPOSIT_NOTICE_ISSUED` when the deal is at `CUSTOMER_CONFIRMED` on a `REQUIRED` policy. In every other case the notice is issued as a document and the payment status stays where it is.
+- [x] **R5** `TS.goodsWithoutOrderAllowed` (TS:4509): drop the deposit test and the stage window. Keep "the order is confirmed" (`payment_status` is not null, so the deal has lines), "no fulfilment status yet" and "no live import request or purchase order".
 
 **Slice 2, confirmed order**
 - [ ] **R6** `ImportRequestService.createDrafts` (335), "สร้างใบขอซื้อได้หลังจากยืนยันคำสั่งซื้อแล้ว (ORDER_RECEIVED) เท่านั้น", and `setRequiredByNote` (1534). Delete `ImportRequestQueryRepository.stageAtLeastOrderReceived`.
@@ -425,7 +425,12 @@ For the deployer: backend changes in every slice, no migration, a minor version 
 
 | Guard | Commit | Released in |
 |---|---|---|
-| R1 … R24 | (filled at build) | (filled at release) |
+| R1 | `3f94d5514` | |
+| R5 | `f2eef5969` | |
+| R2, R22 | `3f22a457b` (tests follow in `6941a9e71`) | |
+| R3 | `1d03faab1` (review fixes in `838c1fdc7`) | |
+| R4 | `c37f91a07` (money tab in `60b4a3a34`) | |
+| R6 … R24 | (filled at build) | (filled at release) |
 
 **Risks**: after a guard is restored, deals that used the freedom sit in a state the guard forbids again and would be refused at that step. They would need the waiver or correction requests (0008, 0009), which is why those two features are not retired in this spec.
 
