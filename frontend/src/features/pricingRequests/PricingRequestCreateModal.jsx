@@ -557,6 +557,35 @@ export function PricingRequestCreateModal({
       : [emptyItemFromTicketItem(null)];
   });
 
+  // New-request page: the job (and its live quotation) can change while the form stays mounted. The lines
+  // re-seed only while they are still exactly what was last seeded, so typed lines are never thrown away.
+  const lastSeeded = useRef(items);
+  const firstSeed = useRef(true);
+  useEffect(() => {
+    if (!page) return;
+    if (firstSeed.current) { firstSeed.current = false; return; }
+    const seed = sourceTileLines.length > 0
+      ? sourceTileLines.map(itemFromQuotationItem)
+      : ticketItems.length ? ticketItems.map((t) => emptyItemFromTicketItem(t)) : [emptyItemFromTicketItem(null)];
+    setItems((current) => {
+      const untouched = JSON.stringify(current) === JSON.stringify(lastSeeded.current);
+      if (!untouched) return current;
+      lastSeeded.current = seed;
+      return seed;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, ticketItems, sourceQuotation]);
+  // A picked contractor decides ผู้รับ; a different customer invalidates the picked contact.
+  useEffect(() => {
+    if (!page || !party) return;
+    setRecipientType(party.role);
+    setRecipientLabel(party.customerName ?? '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, party?.id]);
+  useEffect(() => {
+    if (page) setContact(null);
+  }, [page, pickerCustomerId]);
+
   // Re-fills recipientLabel from the deal whenever the ผู้รับ chip changes — create mode only, and only until
   // the user types over it. Also runs once on mount, harmlessly recomputing the same value the useState
   // initializer above already seeded.

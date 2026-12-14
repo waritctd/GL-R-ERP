@@ -22,7 +22,7 @@ export function PricingPhoneHeader({ testId, summary, status, jobPath, peopleLin
       <h2 className="m-0 text-2xl font-extrabold">{pricingRequestCustomerName(summary) ?? '-'}</h2>
       <div><PhonePill tone={PILL_TONE[status.tone]}>{status.label}</PhonePill></div>
       <p className="m-0 text-sm text-text-muted">
-        งาน <Link to={jobPath} className="font-bold text-link">{summary.ticketCode}</Link>
+        งาน {jobPath == null ? 'ยังไม่ระบุงาน' : <Link to={jobPath} className="font-bold text-link">{summary.ticketCode}</Link>}
         {` · ${pricingRequestRecipientLabel(summary.recipientType)}${summary.recipientLabel ? ` · ${summary.recipientLabel}` : ''} ${summary.requiredDate ? ` · ต้องการภายใน ${formatThaiDate(summary.requiredDate)}` : ''}`}
       </p>
       {peopleLine ? <p className="m-0 text-sm text-text-muted">{peopleLine}</p> : null}

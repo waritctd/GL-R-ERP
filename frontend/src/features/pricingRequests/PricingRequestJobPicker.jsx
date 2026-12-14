@@ -129,7 +129,11 @@ export function useJobChoice(user, { allowNone = true, linking = false, recipien
         const id = res?.ticket?.summary?.id;
         if (!id) throw new Error('สร้างงานไม่สำเร็จ');
         done.current.created[madeFor] = id;
-        queryClient.invalidateQueries({ queryKey: ['tickets'] });
+        // The job now exists: show it as the picked one, so a failed later step retries on it instead of orphaning it.
+        await queryClient.invalidateQueries({ queryKey: ['tickets'] });
+        setSearch('');
+        setJobId(id);
+        setMode('pick');
       }
       return { ticketId: done.current.created[madeFor] };
     }

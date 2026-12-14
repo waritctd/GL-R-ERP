@@ -9,6 +9,9 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { JobChoice, forAddOn, useJobChoice } from './PricingRequestJobPicker.jsx';
 import { PricingRequestCreateModal } from './PricingRequestCreateModal.jsx';
 
+// One array for "no lines", so the form's re-seed effect does not fire on every render.
+const NO_ITEMS = [];
+
 /**
  * /pricing-requests/new: a blank คำขอราคา, like /quotations/new. The งาน section says which job it belongs to (none yet,
  * an existing one, a new one); the job is woken, created or opened only when the user saves.
@@ -35,7 +38,6 @@ export function NewPricingRequestPage({ user, showToast }) {
     enabled: sourceId != null && !choice.addOn,
     retry: false,
   });
-  const seeding = job != null && (ticketQuery.isLoading || (sourceId != null && !choice.addOn && sourceQuery.isLoading));
 
   async function createFn(payload) {
     const target = await choice.resolve();
@@ -58,8 +60,6 @@ export function NewPricingRequestPage({ user, showToast }) {
 
   const customer = choice.mode === 'create' ? choice.dealForm.customer : null;
   const formDeal = choice.mode === 'pick' ? job : customer ? { customerId: customer.id, customerName: customer.name } : null;
-  // A fresh form per picked job / contractor: the lines seed once, at mount.
-  const formKey = `${choice.mode}-${job?.id ?? ''}-${party?.id ?? ''}-${seeding ? 'wait' : 'ready'}`;
 
   return (
     <div className="grid w-full min-w-0 max-w-page grid-cols-1 gap-[18px]">
@@ -72,13 +72,12 @@ export function NewPricingRequestPage({ user, showToast }) {
       />
       {(
         <PricingRequestCreateModal
-          key={formKey}
           page
           jobSection={<Panel title="งาน"><JobChoice choice={choice} showToast={showToast} /></Panel>}
           jobSummary={choice.summary}
           party={party}
-          sourceQuotation={choice.addOn ? null : sourceQuery.data ?? null}
-          ticketItems={ticketQuery.data?.items ?? []}
+          sourceQuotation={job && !choice.addOn ? (sourceQuery.data ?? null) : null}
+          ticketItems={job ? (ticketQuery.data?.items ?? NO_ITEMS) : NO_ITEMS}
           deal={formDeal}
           showToast={showToast}
           initialRecipientType={sourceQuery.data?.recipientType ?? job?.liveDirectQuotation?.recipientType ?? null}

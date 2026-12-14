@@ -31,7 +31,7 @@ export function CeoPricingHeader({ summary, status, actions }) {
   const isMobile = useIsMobile();
   if (isMobile) {
     return (
-      <PricingPhoneHeader testId="pcr-ceo-header" summary={summary} status={status} jobPath={`/tickets/${summary.ticketId}`}
+      <PricingPhoneHeader testId="pcr-ceo-header" summary={summary} status={status} jobPath={summary.ticketId == null ? null : `/tickets/${summary.ticketId}`}
         extraTerms={[['ฝ่ายนำเข้า', summary.assignedImportName || 'ผู้รับเรื่องและประสานราคาโรงงาน']]} />
     );
   }
@@ -44,7 +44,7 @@ export function CeoPricingHeader({ summary, status, actions }) {
         </div>
         <p className="m-0 mt-0.5 text-text-muted">{pricingRequestCustomerName(summary) ?? '-'}</p>
         <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-muted">
-          <span>งาน <Link to={`/tickets/${summary.ticketId}`} className="text-info underline">{summary.ticketCode}</Link></span>
+          <span>งาน {summary.ticketId == null ? 'ยังไม่ระบุงาน' : <Link to={`/tickets/${summary.ticketId}`} className="text-info underline">{summary.ticketCode}</Link>}</span>
           <span>ผู้รับ: {pricingRequestRecipientLabel(summary.recipientType)}{summary.recipientLabel ? ` · ${summary.recipientLabel}` : ''}</span>
           <span>ต้องการภายใน {formatThaiDate(summary.requiredDate)}</span>
           <span>ฝ่ายนำเข้า: ผู้รับเรื่องและประสานราคาโรงงาน</span>

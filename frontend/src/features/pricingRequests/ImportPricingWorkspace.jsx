@@ -26,7 +26,7 @@ export function ImportPricingHeader({ summary, status, actions }) {
   const isMobile = useIsMobile();
   if (isMobile) {
     const people = [summary.requestedByName && `ฝ่ายขาย: ${summary.requestedByName}`, summary.assignedImportName && `ผู้รับเรื่อง: ${summary.assignedImportName}`].filter(Boolean).join(' · ');
-    return <PricingPhoneHeader testId="pcr-import-header" summary={summary} status={status} jobPath={`/import/deals/${summary.ticketId}`} peopleLine={people} actions={actions} />;
+    return <PricingPhoneHeader testId="pcr-import-header" summary={summary} status={status} jobPath={summary.ticketId == null ? null : `/import/deals/${summary.ticketId}`} peopleLine={people} actions={actions} />;
   }
   return (
     <header data-testid="pcr-import-header" className="flex flex-wrap items-start justify-between gap-3">
@@ -37,7 +37,7 @@ export function ImportPricingHeader({ summary, status, actions }) {
         </div>
         <p className="m-0 mt-0.5 text-text-muted">{pricingRequestCustomerName(summary) ?? '-'}</p>
         <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-muted">
-          <span>งาน <Link to={`/import/deals/${summary.ticketId}`} className="text-info underline">{summary.ticketCode}</Link></span>
+          <span>งาน {summary.ticketId == null ? 'ยังไม่ระบุงาน' : <Link to={`/import/deals/${summary.ticketId}`} className="text-info underline">{summary.ticketCode}</Link>}</span>
           <span>ผู้รับ: {pricingRequestRecipientLabel(summary.recipientType)}{summary.recipientLabel ? ` · ${summary.recipientLabel}` : ''}</span>
           <span>ต้องการภายใน {formatThaiDate(summary.requiredDate)}</span>
           {summary.requestedByName ? <span>ฝ่ายขาย: {summary.requestedByName}</span> : null}
