@@ -249,8 +249,8 @@ class TicketStatusMachineIntegrationTest extends AbstractPostgresIntegrationTest
 
         ticketService.markLost(ticketId, DealLostReason.PRICE, null, salesRep);
 
-        assertLifecycleNotices(ticketId, "DEAL_LOST", "งานเสียงาน",
-            salesRep.name() + " บันทึกว่างานเสียงาน (ราคา)", r, IMPORT_STOP, ACCOUNT_REFUND, true, false);
+        assertLifecycleNotices(ticketId, "DEAL_LOST", "งานถูกบันทึกว่าเสียงาน",
+            salesRep.name() + " บันทึกว่าเสียงาน (ราคา)", r, IMPORT_STOP, ACCOUNT_REFUND, true, false);
     }
 
     /** …and a terminal deal is still refused by the service's own pre-guard, not by the machine. */

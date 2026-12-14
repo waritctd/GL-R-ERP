@@ -3845,7 +3845,7 @@ public class TicketService {
             TicketEventKind.MARKED_LOST, s.salesStage(), s.salesStage(),
             "เสียงาน (" + reason + ")" + noteSuffix(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_LOST,
-            actor.name() + " บันทึกว่างานเสียงาน (" + DealLostReason.label(reason) + ")" + noteSuffix(note),
+            actor.name() + " บันทึกว่าเสียงาน (" + DealLostReason.label(reason) + ")" + noteSuffix(note),
             IMPORT_STOP, ACCOUNT_REFUND);
         // Terminal deal state: a lost deal can never receive Import's pricing, so any pricing request still open on it
         // (DRAFT/SUBMITTED/IMPORT_REVIEWING/ MORE_INFO_REQUIRED) is cancelled here too rather than stranded in a queue
@@ -3874,7 +3874,7 @@ public class TicketService {
         tickets.addEvent(ticketId, actor.id(), actor.name(),
             TicketEventKind.REOPENED, s.salesStage(), s.salesStage(), blankToNull(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_REOPENED,
-            actor.name() + " เปิดงานที่เสียงานกลับมาอีกครั้ง" + noteSuffix(note), DealNoticeText.FYI, DealNoticeText.FYI);
+            actor.name() + " เปิดงานที่บันทึกว่าเสียงานกลับมาอีกครั้ง" + noteSuffix(note), DealNoticeText.FYI, DealNoticeText.FYI);
         return requireTicket(ticketId);
     }
 

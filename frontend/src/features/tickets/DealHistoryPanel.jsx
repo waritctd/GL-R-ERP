@@ -116,12 +116,13 @@ export const EVENT_KIND_LABEL = {
 const REASON_MESSAGE = /^(ยกเลิกดีล|ยกเลิกงาน|เสียงาน) \(([A-Z_]+)\)(?: — (.*))?$/s;
 
 function reasonMessage(event) {
-  const m = REASON_MESSAGE.exec(event.message ?? '');
-  if (!m) return event.message;
+  const message = event.message?.replace(/^ยกเลิกดีล/, 'ยกเลิกงาน'); // rows stored before the wording change
+  const m = REASON_MESSAGE.exec(message ?? '');
+  if (!m) return message;
   const label = event.kind === 'CANCELLED'
     ? CANCEL_REASON_LABEL[m[2]]
     : (LOST_REASON_LABEL[m[2]] ? `${LOST_REASON_F_CODE[m[2]] ?? ''} ${LOST_REASON_LABEL[m[2]]}`.trim() : null);
-  if (!label) return event.message.replace(/^ยกเลิกดีล/, 'ยกเลิกงาน'); // rows stored before the wording change
+  if (!label) return message;
   return m[3] ? `${label} — ${m[3]}` : label;
 }
 

@@ -930,7 +930,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
             {canDeclareStock && !allFactoriesCovered && !allLinesFromStock && depositReady && sourcePending ? (
               <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-hint">ต้องกด “จัดซื้อสินค้า” เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)</p>
             ) : null}
-            {canFullWriteStoredIr && !canDeclareStock && !allFactoriesCovered && !allLinesFromStock && depositReady && sourcePending ? (
+            {!canDeclareStock && !allFactoriesCovered && !allLinesFromStock && depositReady && sourcePending ? (
               <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-wait-hint">ต้องให้ CEO หรือฝ่ายขายเจ้าของงานกด “จัดซื้อสินค้า” ก่อนออกใบขอซื้อ (IR)</p>
             ) : null}
             {allFactoriesCovered ? (

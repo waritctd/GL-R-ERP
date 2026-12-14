@@ -23,7 +23,7 @@ const EXCLUDED = [
 const BANNED_CONCEPT_SPELLINGS = ['ไปที่งาน', 'รหัสงาน', 'Ticket ID', 'ที่หน้างาน'];
 
 /** [file, the whole normalised string, reason]. Server text the UI shows now says งาน too (fix round 1, commit B);
- * what is left is text that is stored, parsed or matched elsewhere, or that the server still sends by email. */
+ * what is left is text that is stored, parsed or matched elsewhere (old cancel notes, the V210 stage note). */
 const ALLOWED = [
   ['features/tickets/DealHistoryPanel.jsx', '/^(ยกเลิกดีล|ยกเลิกงาน|เสียงาน) \\(([A-Z_]+)\\)(?: — (.*))?$/s',
     'parses the note TicketService.cancel writes ("ยกเลิกงาน (CODE)"); rows stored before the wording change still say ยกเลิกดีล'],
@@ -33,10 +33,6 @@ const ALLOWED = [
     'mock copy of TicketService\'s stage note; migration V210 matches that exact text (e.message IS DISTINCT FROM …), so Java keeps it'],
   ['api/mockApi.js', 'ไม่ได้: ขั้นตอนนี้อัปเดตอัตโนมัติจากขั้นตอนของดีล',
     'the mock-mode stub ends with the same V210-matched phrase as the note above'],
-  ['api/mockApi.js', 'แผ่น\\nดีล',
-    'mock copy of TicketService\'s DELIVERY_RECORDED bell to the deal owner, which builds its second line with DealNoticeText.dealLabel (the same helper the notice texts above use)'],
-  ['data/demoHr.js', 'ลูกค้ายืนยันคำสั่งซื้อของดีล PR-2026-0007 แล้ว',
-    'demo bell row standing in for notification text, which Java keeps because the same text is emailed'],
 ];
 
 function sourceFiles(dir, out = []) {

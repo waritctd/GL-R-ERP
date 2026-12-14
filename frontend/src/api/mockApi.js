@@ -5935,7 +5935,7 @@ function recordDeliveryForTicket(ticket, user, payload = {}, completing = false)
   if (ticket.createdById !== user.id) {
     const total = recordItems.reduce((sum, line) => sum + line.qty, 0);
     addNotification(ticket.createdById, ticket.id, ticket.code, 'DELIVERY_RECORDED',
-      `ส่งของแล้ว ${total} แผ่น\nดีล ${ticket.code} · ลูกค้า ${String(ticket.customerName ?? '').trim() || 'ไม่ระบุลูกค้า'} · ${round ? `คำขอส่งของ ครั้งที่ ${round.roundNo}` : 'ส่งก่อนออกใบกำกับ'} · บันทึกโดย ${user.name}`,
+      `ส่งของแล้ว ${total} แผ่น\nงาน ${ticket.code} · ลูกค้า ${String(ticket.customerName ?? '').trim() || 'ไม่ระบุลูกค้า'} · ${round ? `คำขอส่งของ ครั้งที่ ${round.roundNo}` : 'ส่งก่อนออกใบกำกับ'} · บันทึกโดย ${user.name}`,
       `/tickets/${ticket.id}?tab=ship`);
   }
   if (noInvoiceNote) {
@@ -20774,7 +20774,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const accountCustomerName = doc.customerName?.trim() ? doc.customerName.trim() : 'ไม่ระบุลูกค้า';
       accountUsers.forEach((acc) => addNotification(acc.id, ticket.id, ticket.code, 'DEPOSIT_NOTICE_ISSUED',
         `ออกใบแจ้งรับมัดจำ ${doc.docNumber} แล้ว งาน ${ticket.code} ลูกค้า ${accountCustomerName}`
-          + `ยอดมัดจำ ${mockThaiMoney(doc.depositAmount)} บาท (ยอดชำระรวม VAT ${mockThaiMoney(doc.totalPayable)} บาท)`));
+          + ` ยอดมัดจำ ${mockThaiMoney(doc.depositAmount)} บาท (ยอดชำระรวม VAT ${mockThaiMoney(doc.totalPayable)} บาท)`));
 
       // Mirrors DepositNoticeService.issue's renderAfterCommit (the PDF/XLSX render runs in an
       // afterCommit callback): the DTO issue() itself returns still reports the PRE-render state,
