@@ -13265,7 +13265,7 @@ export const api = {
       ticket.updatedAt = new Date().toISOString().slice(0, 10);
       const note = (payload.note || '').trim();
       pushEvent(ticket, user, 'CANCELLED', prev, 'cancelled',
-        note ? `ยกเลิกดีล (${payload.reason}) — ${note}` : `ยกเลิกดีล (${payload.reason})`);
+        note ? `ยกเลิกงาน (${payload.reason}) — ${note}` : `ยกเลิกงาน (${payload.reason})`);
       return delay({ ticket: buildTicketDetail(ticket) });
     },
 

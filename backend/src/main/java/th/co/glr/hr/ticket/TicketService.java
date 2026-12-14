@@ -4664,8 +4664,8 @@ public class TicketService {
         }
         tickets.cancelDeal(ticketId, reason);
         String message = blankToNull(note) == null
-            ? "ยกเลิกดีล (" + reason + ")"
-            : "ยกเลิกดีล (" + reason + ") — " + note.trim();
+            ? "ยกเลิกงาน (" + reason + ")"
+            : "ยกเลิกงาน (" + reason + ") — " + note.trim();
         // The guard above already excluded the two terminal statuses, which are the only two TicketStatus.ALLOWED does
         // not let reach CANCELLED.
         requireStatusAdvanced(

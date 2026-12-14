@@ -25,10 +25,10 @@ const BANNED_CONCEPT_SPELLINGS = ['ไปที่งาน', 'รหัสง�
 /** [file, the whole normalised string, reason]. Server text the UI shows now says งาน too (fix round 1, commit B);
  * what is left is text that is stored, parsed or matched elsewhere, or that the server still sends by email. */
 const ALLOWED = [
-  ['features/tickets/DealHistoryPanel.jsx', '/^(ยกเลิกดีล|เสียงาน) \\(([A-Z_]+)\\)(?: — (.*))?$/s',
-    'parses the note TicketService.cancel writes ("ยกเลิกดีล (CODE)"); that note stays because this parser reads it, and existing rows say it'],
-  ['api/mockApi.js', 'ยกเลิกดีล (',
-    'mock copy of TicketService.cancel\'s stored note, which DealHistoryPanel parses (see above)'],
+  ['features/tickets/DealHistoryPanel.jsx', '/^(ยกเลิกดีล|ยกเลิกงาน|เสียงาน) \\(([A-Z_]+)\\)(?: — (.*))?$/s',
+    'parses the note TicketService.cancel writes ("ยกเลิกงาน (CODE)"); rows stored before the wording change still say ยกเลิกดีล'],
+  ['features/tickets/DealHistoryPanel.jsx', '/^ยกเลิกดีล/',
+    'rewrites the old stored cancel note to ยกเลิกงาน when shown'],
   ['api/mockApi.js', 'อัตโนมัติจากขั้นตอนของดีล',
     'mock copy of TicketService\'s stage note; migration V210 matches that exact text (e.message IS DISTINCT FROM …), so Java keeps it'],
   ['api/mockApi.js', 'ไม่ได้: ขั้นตอนนี้อัปเดตอัตโนมัติจากขั้นตอนของดีล',
