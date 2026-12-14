@@ -1303,6 +1303,64 @@ public class DeliveryRequestService {
             buyerMismatch(round, s, pdfBuyer));
     }
 
+    /** Reads a PDF meant for a confirmed invoice that has no file and compares it with the record. Writes nothing. */
+    public DeliveryRequestDtos.CheckedInvoiceFile checkInvoiceFile(long rid, MultipartFile file, UserPrincipal actor) {
+        requireInvoiceCorrector(rid, actor);
+        byte[] bytes = invoicePdfBytes(file);
+        var round = rounds.findById(rid).orElseThrow();
+        requireInvoicedWithoutFile(round);
+        TaxInvoicePdfReader.Read read = TaxInvoicePdfReader.read(bytes);
+        BigDecimal total = read.totalWeak() ? null : read.total(); // a guessed total is not worth a warning
+        TicketSummaryDto s = summary(round.ticketId());
+        TaxInvoiceBuyerReader.Buyer pdfBuyer = TaxInvoiceBuyerReader.read(bytes);
+        var mismatch = buyerMismatch(round, s, pdfBuyer);
+        return new DeliveryRequestDtos.CheckedInvoiceFile(
+            new InvoiceRead(read.invoiceNumber(), read.invoiceDate(), total),
+            read.invoiceNumber() != null && !numberKey(read.invoiceNumber()).equals(numberKey(round.invoiceNumber())),
+            read.invoiceDate() != null && round.invoiceDate() != null && !read.invoiceDate().equals(round.invoiceDate()),
+            total != null && round.invoiceTotal() != null && total.compareTo(round.invoiceTotal()) != 0,
+            pdfBuyer.isEmpty() || mismatch != null ? null : roundBuyer(round, s, new Memo()).name(), mismatch);
+    }
+
+    /**
+     * Gives a confirmed invoice with no file its PDF (the invoices imported from the 2569 register). Only the file is
+     * added: number, date, amount and round status stay, so it needs no reason and sends no notice. Same people as
+     * {@link #replaceInvoiceFile}, which is the way to change a file that is already there.
+     */
+    @Transactional
+    public RoundDto attachInvoiceFile(long rid, MultipartFile file, UserPrincipal actor, DeliveryRequestDtos.CheckedInvoiceFile checked) {
+        boolean holder = requireInvoiceCorrector(rid, actor);
+        var round = lockedRound(rid);
+        requireInvoicedWithoutFile(round);
+        if (checked.numberMismatch()) {
+            throw new ApiException(HttpStatus.CONFLICT, "ไฟล์นี้เป็นใบกำกับ " + checked.read().invoiceNumber() + " ไม่ใช่ "
+                + round.invoiceNumber() + " เลือกไฟล์ที่ตรงกับใบกำกับนี้");
+        }
+        TicketSummaryDto s = summary(round.ticketId());
+        FileStorageService.StoredFile stored = fileStorage.store("tickets", round.ticketId(), file, Set.of());
+        fileStorage.deleteOnRollback(stored);
+        var saved = attachments.save(round.ticketId(), null, stored.fileName(), stored.filePath(), "application/pdf",
+            stored.fileSize(), AttachType.INVOICE, actor.id(), rid, "ISSUER");
+        rounds.useInvoiceFile(rid, saved.id());
+        tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_FILE_REPLACED, null, null,
+            "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · แนบไฟล์ใบกำกับ " + round.invoiceNumber() + " · " + stored.fileName());
+        return toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true));
+    }
+
+    private void requireInvoicedWithoutFile(DeliveryRequestRepository.Row round) {
+        if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
+        }
+        if (rounds.invoiceFileId(round.id()).isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "ใบกำกับนี้มีไฟล์แล้ว กรุณาโหลดหน้าใหม่ ถ้าต้องการเปลี่ยน ให้ใช้ เปลี่ยนไฟล์ใบกำกับ");
+        }
+    }
+
+    /** An invoice number as compared: letters and digits only, so IV2601-001 and iv2601001 are the same number. */
+    private static String numberKey(String number) {
+        return number == null ? "" : number.replaceAll("[^\\p{L}\\p{N}]", "").toUpperCase(Locale.ROOT);
+    }
+
     /** Who may correct a confirmed invoice: an issuer-grant holder, or account inside its scope. Returns "is a holder". */
     private boolean requireInvoiceCorrector(long rid, UserPrincipal actor) {
         requireNotImport(actor);

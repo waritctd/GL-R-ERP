@@ -13,7 +13,7 @@ import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
 import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../../utils/format.js';
-import { BuyerMismatchWarning } from './ReplaceInvoiceFile.jsx';
+import { BuyerMismatchWarning } from './BuyerMismatchWarning.jsx';
 import { differsFrom, fileSizeText, MAX_UPLOAD_BYTES, openAttachedFile, PAYMENT_STATES, paymentStateLabel, PICK_SOURCE_LABELS } from './deliveryRound.js';
 
 const AMOUNT = /^\d+(\.\d{1,2})?$/;

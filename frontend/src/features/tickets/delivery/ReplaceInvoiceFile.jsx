@@ -5,20 +5,10 @@ import { api } from '../../../api/index.js';
 import { queryKeys } from '../../../api/queryKeys.js';
 import { Button } from '../../../components/common/Button.jsx';
 import { Modal } from '../../../components/common/Modal.jsx';
+import { PhonePill } from '../../../components/common/phone.jsx';
+import { AttachInvoiceFile } from './AttachInvoiceFile.jsx';
+import { BuyerMismatchWarning } from './BuyerMismatchWarning.jsx';
 import { MAX_UPLOAD_BYTES } from './deliveryRound.js';
-
-/** The server read another buyer off the attached PDF (spec 0014, AC-9). A warning only: nothing is blocked or stored. */
-export function BuyerMismatchWarning({ mismatch }) {
-  if (!mismatch) return null;
-  const line = (name, taxId) => [name || 'อ่านชื่อไม่ได้', taxId ? `เลขผู้เสียภาษี ${taxId}` : null].filter(Boolean).join(' · ');
-  return (
-    <div role="alert" className="w-full rounded-md bg-warning-bg px-3 py-2 text-left text-sm text-warning [overflow-wrap:anywhere]" data-testid="invoice-buyer-mismatch">
-      <b className="block">ชื่อผู้ซื้อในไฟล์ PDF ไม่ตรงกับลูกค้าของคำขอนี้ กรุณาตรวจใบกำกับ</b>
-      <span className="block">ในไฟล์: {line(mismatch.pdfName, mismatch.pdfTaxId)}</span>
-      <span className="block">ของคำขอนี้: {line(mismatch.roundName, mismatch.roundTaxId)}</span>
-    </div>
-  );
-}
 
 export function ReplaceInvoiceFile({ roundId, attachmentId, ticketId }) {
   const queryClient = useQueryClient();
@@ -74,6 +64,15 @@ export function ReplaceInvoiceFile({ roundId, attachmentId, ticketId }) {
 export function RoundInvoiceReplace({ round, ticketId }) {
   const file = round.files.find((f) => f.kind === 'INVOICE');
   const mayCorrect = round.viewer?.canVoid || Boolean(round.viewer?.voidBlockedReason);
-  if (round.status !== 'INVOICED' || !mayCorrect || !file) return null;
+  if (round.status !== 'INVOICED' || !mayCorrect) return null;
+  if (!file) {
+    return (
+      <div className="flex w-full flex-col gap-1.5" data-testid="round-invoice-no-file">
+        <p className="m-0 flex items-center justify-between gap-3 text-sm text-text-secondary">ไฟล์ใบกำกับ <PhonePill tone="warn">ยังไม่มีไฟล์</PhonePill></p>
+        <AttachInvoiceFile roundId={round.id} ticketId={ticketId} invoice={round.invoice} variant="secondary" className="min-h-12 w-full" />
+        <small className="text-center text-xs text-text-muted">แนบเฉพาะไฟล์ PDF เลขที่และยอดคงเดิม</small>
+      </div>
+    );
+  }
   return <ReplaceInvoiceFile roundId={round.id} attachmentId={file.attachmentId} ticketId={ticketId} />;
 }

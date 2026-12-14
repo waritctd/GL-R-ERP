@@ -33,8 +33,8 @@ public final class TaxInvoicePdfReader {
         new ArrayBlockingQueue<>(4), r -> { Thread t = new Thread(r, "tax-invoice-pdf"); t.setDaemon(true); return t; },
         new ThreadPoolExecutor.AbortPolicy());
 
-    private static final Pattern NUMBER = Pattern.compile("(?<![A-Z0-9])[A-Z]{2,3}\\d{4}-\\d{3,5}(?!\\d)");
-    private static final Pattern DATE = Pattern.compile("(\\d{1,2})/(\\d{1,2})/(\\d{4})");
+    private static final Pattern NUMBER = Pattern.compile("(?<![A-Z0-9])[A-Z]{2,3}\\d{4}-?\\d{3,5}(?!\\d)");
+    private static final Pattern DATE = Pattern.compile("(?<!\\d)(\\d{1,2})/(\\d{1,2})/(\\d{4}|\\d{2})(?!\\d)");
     private static final Pattern AMOUNT = Pattern.compile("\\d{1,3}(?:,\\d{3})*\\.\\d{2}");
     /** The grand-total labels; a bare "ยอดรวม" / "จำนวนเงินรวม" is also printed above the VAT line, so it is only a weak match. */
     private static final Pattern STRONG_TOTAL = Pattern.compile("รวมทั้งสิ้น|จำนวนเงินรวมทั้งสิ้น|Grand\\s*Total", Pattern.CASE_INSENSITIVE);
@@ -166,6 +166,9 @@ public final class TaxInvoicePdfReader {
     private static LocalDate toDate(Matcher m) {
         try {
             int year = Integer.parseInt(m.group(3));
+            if (year < 100) { // Express prints 12/12/26; a two digit Buddhist year (69) is read too
+                year += year >= 60 ? 2500 : 2000;
+            }
             return LocalDate.of(year > 2400 ? year - 543 : year, Integer.parseInt(m.group(2)), Integer.parseInt(m.group(1)));
         } catch (RuntimeException e) {
             return null;

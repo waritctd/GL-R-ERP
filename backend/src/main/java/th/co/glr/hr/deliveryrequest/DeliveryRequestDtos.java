@@ -72,6 +72,12 @@ public final class DeliveryRequestDtos {
     /** The round after its confirmed invoice's file was swapped, with the same warning an upload gives. */
     public record ReplacedInvoiceFile(RoundDto round, BuyerMismatch buyerMismatch) {}
 
+    /** A first file for a confirmed invoice that has none (an imported one), compared with what is recorded. A
+     * {@code numberMismatch} refuses the file; the other differences only warn. Each is false when the PDF or the record
+     * gives nothing to compare. {@code buyerName} is the invoice's buyer when the PDF names the same one, else null. */
+    public record CheckedInvoiceFile(InvoiceRead read, boolean numberMismatch, boolean dateMismatch, boolean totalMismatch,
+                                     String buyerName, BuyerMismatch buyerMismatch) {}
+
     public record VoidInvoiceRequest(String reason) {}
 
     /** The issuer sends a FORWARDED round back to sales (spec 0014). */

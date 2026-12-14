@@ -207,10 +207,10 @@ public class DeliveryRequestRepository {
 
     /** File names by attachment id. */
     public Map<Long, String> fileNames(java.util.Collection<Long> ids) {
+        Map<Long, String> out = new java.util.HashMap<>(); // not Map.of(): its get(null) throws, and a row may have no file
         if (ids.isEmpty()) {
-            return Map.of();
+            return out;
         }
-        Map<Long, String> out = new java.util.HashMap<>();
         jdbc.query("SELECT attachment_id, file_name FROM sales.attachment WHERE attachment_id IN (:ids)",
             Map.of("ids", ids), rs -> { out.put(rs.getLong(1), rs.getString(2)); });
         return out;

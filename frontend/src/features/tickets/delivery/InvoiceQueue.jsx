@@ -14,6 +14,7 @@ import { StatePanel } from '../../../components/common/StatePanel.jsx';
 import { useIsMobile } from '../../../hooks/useIsMobile.js';
 import { cn } from '../../../utils/cn.js';
 import { addDaysIso, bangkokTodayIso, formatMoney, formatThaiDate, thaiMonths } from '../../../utils/format.js';
+import { AttachInvoiceFile } from './AttachInvoiceFile.jsx';
 import { paymentStateLabel, thaiDateTime } from './deliveryRound.js';
 import { ReplaceInvoiceFile } from './ReplaceInvoiceFile.jsx';
 import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
@@ -222,6 +223,9 @@ export function IssuedInvoices({ phone }) {
   );
   const paid = (item) => (paymentStateLabel(item.paymentState) ?? 'ไม่ได้ระบุ');
   const tone = (item) => (item.paymentState === 'PAID' ? 'ok' : 'neutral');
+  const attach = (item, cls) => (
+    <AttachInvoiceFile roundId={item.roundId} ticketId={item.ticketId} className={cls} invoice={{ number: item.invoiceNumber, date: item.invoiceDate, total: item.invoiceTotal }} />
+  );
   const file = (item, cls, text) => <a href={api.attachments.fileUrl(item.attachmentId)} target="_blank" rel="noreferrer" className={cls}>{text}</a>;
 
   let body;
@@ -238,9 +242,9 @@ export function IssuedInvoices({ phone }) {
               <div className="flex items-baseline justify-between gap-3"><b className="text-lg">{item.invoiceNumber}</b><b className="text-phone-md tabular-nums">{formatMoney(item.invoiceTotal)}</b></div>
               <small className="text-sm text-text-muted">{nameOf(item)}</small>
               <small className="text-sm text-text-muted">{item.displayCode} · คำขอส่งของ ครั้งที่ {item.roundNo} · {formatThaiDate(item.invoiceDate)}</small>
-              <span><PhonePill tone={tone(item)}>{paid(item)}</PhonePill></span>
+              <span className="flex flex-wrap gap-1.5"><PhonePill tone={tone(item)}>{paid(item)}</PhonePill>{item.attachmentId ? null : <PhonePill tone="warn">ยังไม่มีไฟล์</PhonePill>}</span>
               <div className="-mx-2 -mb-1.5 flex items-center gap-1">
-                {item.attachmentId ? file(item, linkBtn, 'เปิดไฟล์') : null}
+                {item.attachmentId ? file(item, linkBtn, 'เปิดไฟล์') : attach(item, 'min-h-11 px-2')}
                 <Link to={`/tickets/${item.ticketId}?view=issue`} className={linkBtn}>เปิดงาน</Link>
                 <span className="flex-1" />
                 {menu(item)}
@@ -269,7 +273,9 @@ export function IssuedInvoices({ phone }) {
               <td className={cn(deskTable.td, 'whitespace-nowrap align-middle nav-drawer:hidden')}>{formatThaiDate(item.invoiceDate)}</td>
               <td className={cn(deskTable.td, 'align-middle')}>
                 <b className="block text-md font-bold">{item.invoiceNumber}</b>
-                {item.attachmentId ? <a href={api.attachments.fileUrl(item.attachmentId)} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 text-xs text-link no-underline"><Icon name="fileText" size={14} />{item.fileName}</a> : null}
+                {item.attachmentId ? <a href={api.attachments.fileUrl(item.attachmentId)} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 text-xs text-link no-underline"><Icon name="fileText" size={14} />{item.fileName}</a> : (
+                  <span className="mt-0.5 flex flex-wrap items-center gap-1"><DeskTag tone="warn">ยังไม่มีไฟล์</DeskTag>{attach(item, 'px-2')}</span>
+                )}
               </td>
               <td className={cn(deskTable.td, 'align-middle')}>
                 <b className="block text-md font-bold [overflow-wrap:anywhere]">{nameOf(item)}</b>
