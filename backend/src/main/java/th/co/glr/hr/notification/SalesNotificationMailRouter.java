@@ -144,6 +144,13 @@ public class SalesNotificationMailRouter implements SalesNotificationMailer {
         AfterCommit.run(() -> routeEmployee(employeeId, title, message, link));
     }
 
+    @Override
+    public void emailForEmployeeOwnAddress(long employeeId, String title, String message, String link) {
+        AfterCommit.run(() -> recipients.findRecipient(employeeId)
+            .filter(r -> !"import".equals(r.routingRole()) && !"account".equals(r.routingRole()) && r.hasOwnEmail())
+            .ifPresent(r -> emailService.send(employeeId, r.email(), r.name(), title, message, link)));
+    }
+
     private void routeRole(String role, List<Long> notifiedEmployeeIds, String title, String message, String link) {
         switch (role) {
             // The shared-box and CEO branches ignore notifiedEmployeeIds entirely, and that is the point of them: the mail

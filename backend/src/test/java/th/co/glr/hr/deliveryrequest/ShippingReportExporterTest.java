@@ -37,7 +37,7 @@ class ShippingReportExporterTest {
             assertThat(one.getCell(10).getNumericCellValue()).as("HALF_UP to 2 places").isEqualTo(1234.57);
             Row two = sheet.getRow(2);
             assertThat(two.getCell(0).getCellType()).as("no value, empty cell").isEqualTo(CellType.BLANK);
-            assertThat(two.getCell(10).getCellType()).as("no amount for a reader without money").isEqualTo(CellType.BLANK);
+            assertThat(two.getCell(10).getCellType()).as("no amount, empty cell").isEqualTo(CellType.BLANK);
         }
     }
 

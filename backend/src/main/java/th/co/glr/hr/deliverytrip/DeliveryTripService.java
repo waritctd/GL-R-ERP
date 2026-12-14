@@ -414,6 +414,7 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
             deliveryRequests.recordDelivery(roundId,
                 new RoundDeliveryRequest(null, true, deliveredOn, null, null, null), actor);
         }
+        deliveryRequests.markDeliveredByTrip(roundId, actor);
         trips.setState(tripId, roundId, "DELIVERED");
         return new DeliverResult(roundId, true, null);
     }
@@ -497,8 +498,9 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
         }
         String stops = roundIds.stream().map(rid -> trips.recipients(rid).displayCode() + " · " + deliveryRequests.buyerNameOfRound(rid)
             + placeOf(rid)).collect(Collectors.joining(" | "));
-        // Portal only (owner ruling); the notifications page shows the message alone, so the title leads it on its own line.
-        notifications.notifyEmployeeAtLinkPortalOnly(driver, "DELIVERY_TRIP", title, title + "\n" + stops + " · " + detail, driverLink(driver, tripLinkId));
+        // Bell and mail (owner ruling), the mail only to the driver's own address: never a shared box or their manager. The notifications page shows the message alone, so the title leads it on its own
+        // line (the mail repeats it as its subject).
+        notifications.notifyEmployeeAtLinkTitledOwnMail(driver, "DELIVERY_TRIP", title, title + "\n" + stops + " · " + detail, driverLink(driver, tripLinkId));
     }
 
     /** Where the driver can open the trips tab: the warehouse at /fulfilment, the sales team at /my-orders; nobody else is

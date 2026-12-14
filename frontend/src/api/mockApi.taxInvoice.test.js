@@ -127,7 +127,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
     // The number is free again: confirm anew.
     await api.deliveryRequests.confirmInvoice(round.id, body);
     await login('warehouse@glr.co.th');
-    expect((await api.deliveryRequests.list(18)).rounds[0].invoice.total).toBeNull();
+    expect((await api.deliveryRequests.list(18)).rounds[0].invoice.total).toBe(100); // the warehouse reads the invoice total (spec 0023), nothing else of money
     expect((await api.deliveryRequests.list(18)).rounds[0].invoice.paymentState).toBeNull();
   });
 

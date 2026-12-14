@@ -163,7 +163,7 @@ function RequestBlock({ data, phone, noPrice }) {
   const asked = [round.requestedByName, phone ? shortDate(round.sentAt) : round.sentAt ? formatThaiDate(round.sentAt) : null].filter(Boolean).join(' · ');
   if (phone) {
     return (
-      <PhoneSection title="สิ่งที่ฝ่ายขายขอ" meta={noPrice ? 'ไม่แสดงราคา' : undefined}>
+      <PhoneSection title="สิ่งที่ฝ่ายขายขอ" meta={noPrice ? 'ไม่แสดงราคาสินค้า' : undefined}>
         <PhoneCard className="grid gap-1.5 px-3.5 py-2">
           {round.customerName ? <PhoneKv label="ชื่อบนใบกำกับ">{round.customerName}</PhoneKv> : null}
           <PhoneKv label="ผู้ขอ">{asked || '—'}</PhoneKv>
@@ -198,7 +198,7 @@ function RequestBlock({ data, phone, noPrice }) {
     <div className={cn('grid min-w-0 content-start gap-0.5', wide && 'col-span-2')}><span className="text-xs text-text-muted">{label}</span><b className="text-md [overflow-wrap:anywhere]">{value}</b></div>
   ) : null);
   return (
-    <DeskPanel title="สิ่งที่ฝ่ายขายขอ" meta={noPrice ? 'ไม่แสดงราคาสำหรับคลัง' : undefined}>
+    <DeskPanel title="สิ่งที่ฝ่ายขายขอ" meta={noPrice ? 'ไม่แสดงราคาสินค้าสำหรับคลัง' : undefined}>
       <div className="grid gap-4 px-5 pb-[18px]">
         <div className="grid grid-cols-3 gap-x-6 gap-y-3.5">
           {kv('ชื่อบนใบกำกับ', round.customerName)}
@@ -260,7 +260,7 @@ export function ShippingRoundPage({ user }) {
   }
   const { round } = data;
   const rows = roundTimeline(data);
-  const noPrice = user.role === 'warehouse'; // the server leaves the amount out for the warehouse
+  const noPrice = user.role === 'warehouse'; // the warehouse reads the invoice total and no other money
   const sheetNode = sheet ? (
     <ShipStatusSheet round={round} ticketId={data.order.ticketId} place={titleOf(data)} initialStatus={sheet === 'cancel' ? 'CANCELLED' : null} onClose={() => setSheet(null)} />
   ) : null;

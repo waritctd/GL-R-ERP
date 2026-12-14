@@ -38,7 +38,7 @@ describe('ShippingRoundPage', () => {
     expect(roundTimeline(data()).map((r) => r.title)).toEqual(['ฝ่ายขายขอส่งของ', 'ส่งต่อให้ออกใบกำกับ', 'ออกใบกำกับ IV2699907', 'แก้ไขเอกสาร']);
   });
 
-  it('shows the three blocks for the warehouse with no invoice amount, and its status and cancel actions', async () => {
+  it('shows the three blocks for the warehouse, and its status and cancel actions', async () => {
     detail.mockResolvedValue(data());
     open();
     await screen.findByTestId('round-page');
@@ -48,11 +48,11 @@ describe('ShippingRoundPage', () => {
     expect(within(screen.getByTestId('round-lines')).getByText('200 แผ่น')).toBeTruthy();
     expect(screen.getByTestId('round-history').children).toHaveLength(4);
     expect(screen.getByText('หลักฐานส่งมอบ')).toBeTruthy();
-    expect(screen.queryByText('ยอดใบกำกับ')).toBeNull();
+    expect(screen.queryByText('ยอดใบกำกับ')).toBeNull(); // this round has no total; the warehouse reads one when the server sends it
     expect(screen.getByTestId('round-cancel')).toBeTruthy();
   });
 
-  it('shows the invoice amount only when the server sent it, and hides cancel from a non-planner', async () => {
+  it('shows the invoice total when the server sent it (the warehouse too), and hides cancel from a non-planner', async () => {
     detail.mockResolvedValue(data(round({ invoice: { ...round().invoice, total: 1234 }, canCancelShip: false })));
     open();
     expect(await screen.findByText('ยอดใบกำกับ')).toBeTruthy();

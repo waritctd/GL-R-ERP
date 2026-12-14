@@ -492,6 +492,29 @@ public class DeliveryRequestService {
     }
 
     /**
+     * ส่งของแล้ว on the trip dialog (spec 0023): when the stop's delivery leaves nothing to deliver, the request is
+     * ส่งมอบสินค้าเรียบร้อย. Only from BY_ROUND or no status: a damage, correction, other, cancelled or already delivered
+     * status stays, and the remark is kept. History only, no notice (the delivery itself tells sales). The caller holds the
+     * trip's lock and has checked the planner.
+     */
+    @Transactional
+    public void markDeliveredByTrip(long rid, UserPrincipal actor) {
+        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
+        TicketSummaryDto s = summary(peek.ticketId());
+        tickets.lockTicketForUpdate(peek.ticketId());
+        var round = rounds.findById(rid).orElseThrow();
+        boolean open = round.shipStatus() == null || "BY_ROUND".equals(round.shipStatus());
+        boolean goodsLeft = rounds.lines(rid).stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
+        if (!open || goodsLeft || !DeliveryRequestDtos.INVOICED.equals(round.status())) {
+            return;
+        }
+        rounds.setShipStatus(rid, "DELIVERED", round.shipRemark());
+        rounds.addEvent(rid, "STATUS_SET", "DELIVERED", null, actor.id(), actor.name());
+        tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_STATUS_CHANGED, null, null,
+            "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · สถานะการส่งของ: " + SHIP_LABEL.get("DELIVERED"));
+    }
+
+    /**
      * The delivery form's own fields (spec 0023 p5): the warehouse fills or corrects whom to call, their phone, the place and its
      * map link, on the round's existing delivery fields (the same ones sales writes). A null field is left as stored, a blank
      * one clears it; the first contact is the one the form shows, any others stay. One history line says what changed (and the
@@ -1525,7 +1548,7 @@ public class DeliveryRequestService {
         }).toList();
     }
 
-    /** The shipping report (spec 0015 S3, no prices). Readers: warehouse, CEO, account, oversight readers, invoice issuers and
+    /** The shipping report (spec 0015 S3; the invoice total only, never other money). Readers: warehouse, CEO, account, oversight readers, invoice issuers and
      * the sales team; a plain rep sees only the deals they own or keyed. Import never reads it. */
     public DeliveryRequestDtos.ReportResponse report(LocalDate from, LocalDate to, String status, String q,
                                                      Integer page, Integer size, UserPrincipal actor) {
@@ -1538,13 +1561,13 @@ public class DeliveryRequestService {
     public static final int EXPORT_MAX_ROWS = 5000;
 
     /** The report's rows as an Excel workbook (spec 0023 p12): same readers, filters and order as {@link #report}, every
-     * page. The warehouse gets the amount column empty (it never reads money). */
+     * page. The amount column holds the stored invoice total for every reader, the warehouse too (owner ruling 2026-12-14), the same value the
+     * report screen shows. */
     public ReportFile exportReport(LocalDate from, LocalDate to, String status, String q, UserPrincipal actor) {
         boolean wide = reportReaderIsWide(actor);
-        boolean money = !WarehouseStaff.is(actor);
         // One row past the cap says the filter was wider than the file.
         var rows = rounds.reportExport(from, to, status == null || status.isBlank() ? null : status, q, wide ? null : actor.id(),
-            EXPORT_MAX_ROWS + 1, money);
+            EXPORT_MAX_ROWS + 1);
         boolean cut = rows.size() > EXPORT_MAX_ROWS;
         return new ReportFile(ShippingReportExporter.write(cut ? rows.subList(0, EXPORT_MAX_ROWS) : rows), cut ? EXPORT_MAX_ROWS : rows.size(), cut);
     }
@@ -1574,7 +1597,7 @@ public class DeliveryRequestService {
     /**
      * One round for its own page (spec 0015 S4): the round as the reader may see it, the order it belongs to and its history
      * (S2 events, oldest first). Same readers and row rule as {@link #report}; a draft is sales' private work (404). The
-     * warehouse gets no invoice amount (toDto's warehouse view); nothing here writes.
+     * warehouse reads the invoice total and no other money; nothing here writes.
      */
     public DeliveryRequestDtos.DetailResponse detail(long rid, UserPrincipal actor) {
         boolean wide = reportReaderIsWide(actor);
@@ -2015,7 +2038,7 @@ public class DeliveryRequestService {
         boolean draft = DeliveryRequestDtos.DRAFT.equals(r.status());
         List<LineDto> lines = draft || editable ? editableLines(r, s) : rounds.lines(r.id());
         InvoiceDto invoice = r.invoiceNumber() == null ? null : new InvoiceDto(r.invoiceNumber(), r.invoiceDate(),
-            warehouse ? null : r.invoiceTotal(), warehouse ? null : r.recordedAmount(), warehouse ? null : r.receiptId(),
+            r.invoiceTotal(), warehouse ? null : r.recordedAmount(), warehouse ? null : r.receiptId(),
             r.invoiceAttachmentId(), r.invoicedByName(), r.invoicedAt(), warehouse ? null : r.paymentState(),
             !warehouse && DeliveryRequestDtos.INVOICED.equals(r.status()) && "PAID".equals(r.paymentState())
                 && rounds.invoiceSlipSent(r.id(), r.invoiceNumber()));

@@ -111,7 +111,7 @@ Screen
 - Row: `deliveryRequestId`, `ticketId`, `displayCode`, `invoiceNumber`, invoice customer name, project name, `sentAt` (date sales asked), `shipStatus`, `plannedShipDate`, trip date when planned, `shipRemark`, `correctionCount` (count of `DOC_CORRECTION` events), `cancelled`.
 - Order: ship date ascending, nulls last. Page size 50.
 - Who reads: planner and other warehouse staff, tax invoice issuers, accounting, CEO, holders of read all sales. A rep reads only rows of jobs they may read. Import does not read it.
-- Screen: a tab "รายงานขนส่ง" on the การขนส่ง page, laid out like the sales documents lists. Status chips, a badge "แก้ไข n ครั้ง", filters for status and date range. The invoice number is a link to S4. No prices on this page.
+- Screen: a tab "รายงานขนส่ง" on the การขนส่ง page, laid out like the sales documents lists. Status chips, a badge "แก้ไข n ครั้ง", filters for status and date range. The invoice number is a link to S4. No prices on this page. Superseded 2026-12-14 (spec 0023): each row also carries the export's twelve columns, the invoice total included for every reader, and S4 shows the warehouse the invoice total too; no other money.
 
 ### S4. Invoice detail page
 

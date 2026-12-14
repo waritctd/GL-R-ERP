@@ -16,7 +16,7 @@ Problem request #127. The delivery (warehouse) team sent a 12-page PDF to restru
 
 ## Owner rulings (2026-12-14)
 
-- Notifications go through the portal, not Google Calendar. Sales owners get the bell and its mail; the driver gets the bell only (owner: portal notifications first).
+- Notifications go through the portal, not Google Calendar. Sales owners get the bell and its mail; the matched employee driver gets the bell and its mail too (owner, 2026-12-14: first the bell only, then mail added).
 - The driver is either Sales Support or an outsourced driver. The portal notifies an employee driver. It never errors on an outsourced one.
 
 ## Who is who
@@ -34,7 +34,7 @@ Problem request #127. The delivery (warehouse) team sent a 12-page PDF to restru
 | p2 | Remove the รอบรถสัปดาห์นี้ panel, so the list is full width. The name opens the คำขอส่งของ page, with a way back. | The list is full width. The name links to `/shipping/rounds/:rid`, with router state `{ back: '/fulfilment?leg=out' }`. The round page's back link and crumb return to ส่งของออก. |
 | p3 | ⋯ offers the nine statuses. The chosen status shows on the row. Remove จัดรอบรถ. | ⋯ is "เปลี่ยนสถานะ", with ยังไม่ระบุสถานะ plus the eight `ship_status` values. The row shows the chip. จัดรอบรถ is gone. |
 | p4–5 | ตามรอบรถ opens a delivery form. It is prefilled with the contact, phone, place with a map link, and the sales note. The warehouse picks the date, เช้า/บ่าย, one of seven vehicle types, and an optional driver. No สายส่ง. The button reads บันทึกข้อมูลการจัดส่ง. | Built as `DeliveryFormSheet` and `POST /api/delivery-trips/schedule`. The request joins the open trip with the same date, slot and vehicle type, or a new trip is opened. |
-| p6 | No Google Calendar. Notify the sales owner and the driver. The driver rule is below. Add a new tab, รอบการจัดส่ง, with its columns and a เปิดดู button. | Sales gets the bell and mail, the driver the bell only. The tab is `TripsSchedule`: one row per job on a trip. |
+| p6 | No Google Calendar. Notify the sales owner and the driver. The driver rule is below. Add a new tab, รอบการจัดส่ง, with its columns and a เปิดดู button. | Sales gets the bell and mail, the matched employee driver the same. The tab is `TripsSchedule`: one row per job on a trip. |
 | p7 | เลื่อนส่ง, แก้ไขรอบรถ and ยกเลิกรอบรถนี้ notify the sales owner. | Done in `DeliveryTripService` delay, update and cancel. |
 | p8 | Fix "คัดลอกทุกจุดส่งไปส่ง LINE คนขับ" and give feedback after copying. แก้ไขรอบรถ is for the manager only; other staff get เลื่อนส่ง and a 403. | `copyText` falls back to a textarea and `execCommand`. A visible line says it was copied, and a failure shows the text to copy by hand. Edit, cancel, deliver and schedule check the planner. Read, delay and other docs accept any warehouse person. |
 | p9 | Every เลื่อนส่ง, edit and cancel goes into the request's history and the job's history. | Request events are `TRIP_PLANNED`, `TRIP_DELAYED`, `TRIP_EDITED` and `TRIP_CANCELLED`. Job events are `DELIVERY_TRIP_CHANGED`. |
@@ -96,6 +96,7 @@ Changed:
    - Rescheduling moves the request off its current open trip. A trip left with no PLANNED stop is closed (`settleTrip`): DONE when something was delivered on it, else CANCELLED, and it stays OPEN only while a delayed stop waits on it. A delayed row of the same request on an older trip is retired and its เอกสารอื่น ๆ carried to the new row.
    - An edit may not empty a trip (400 pointing to ยกเลิกรอบรถนี้). A stop that leaves for a pickup or a cancel (`setShipStatus`) leaves its trips through the same settle rule.
    - Recording a delivery that completes the request on the job page marks its row DELIVERED on the open trip and finishes the trip when nothing is left. The trips tab and the trip dialog show the delivery status of each row.
+   - ส่งของแล้ว in the trip dialog does the same for each stop it delivers, and also sets the request's `ship_status` to DELIVERED (ส่งมอบสินค้าเรียบร้อย) with the normal STATUS_SET history event by the actor, in that stop's own transaction, when nothing is left to deliver. Only from ตามรอบรถ or no status: damaged, document corrected, other, cancelled and an existing DELIVERED stay, and the remark is kept. No second notice goes to sales. The job page's บันทึกการส่งสินค้า is unchanged.
 5. **Driver notification.**
    - The typed name is normalised: spaces collapsed, case ignored, and a leading "คุณ" dropped.
    - A full name (Thai or English) matches any active employee when exactly one has it (among namesakes, the one Sales Support person). A nickname or first name matches only an active Sales Support employee, and only when exactly one does. Anything else is nobody: the driver is treated as outsourced and nothing fails.
@@ -114,7 +115,8 @@ Changed:
    - Removed proofs do not count towards the 10-file limit and stay downloadable, struck through on the round page.
    - The same ⋯ menu (`ProofChange.jsx`) is on the job's ส่งของ tab, for whoever may attach a proof there; a change refreshes the round page, the job's request list and its file list.
 9. **Export.**
-   - The amount is empty for the warehouse, which never reads money.
+   - The amount (`invoice_total`, the one stored value, never copied) is filled for every reader, the warehouse too, and so is the report's column. It is blank when the round has none (not invoiced, voided, or imported without one), never 0.
+   - The report screen shows the same twelve columns, in this order and with these header texts, from the same query (`ReportItem.sheet` is the export's row), then สถานะ with its remark and corrections. Desktop is a table that scrolls sideways inside its own container; phone width stacks each row as a card of label and value pairs. Dates in Buddhist era, the amount right-aligned at 2 dp, "—" when absent.
    - At most 5,000 rows. The server says when the filter matched more (`X-Export-Truncated`) and the report screen shows it.
    - ใบจอง is the job's code. ผู้ขาย is the job owner's name. วดป.ส่ง is the trip date (the planned stop's, else the delivered one's), else the planned ship date.
    - The name, tax id and branch come from the invoice customer.
@@ -134,8 +136,8 @@ Changed:
 
 - The delivery form edits the request's first contact, its place and its map link on the request itself (source TYPED), with a history line (`TRIP_EDITED`); further contacts stay as sales entered them. หมายเหตุจากฝ่ายขาย stays read only.
 - A driver who is neither warehouse nor sales (for example account) gets the notice text with no link.
-- The export carries no amount for the warehouse. The PDF's column is filled only for readers who may see money.
-- Sales notices use the existing bell plus mail channel; the driver's is the bell only (`notifyEmployeeAtLinkPortalOnly`), with its title as the message's first line because the notifications page shows the message alone. There is no LINE push.
+- The warehouse sees the invoice total (จำนวนเงินรวม vat) and nothing else of money (owner ruling 2026-12-14, as in its own register sheet): in the Excel export, in a column of รายงานขนส่ง, and as `invoice.total` on the request page. `recordedAmount`, `receiptId`, `paymentState`, unit prices, quotation values and line amounts stay hidden from it. The value is `sales.delivery_request.invoice_total`, read as it is (no migration, never copied); it is blank when the round has none. The PDF's column is filled only for readers who may see money.
+- Sales notices use the existing bell plus mail channel; the matched employee driver's is the bell plus mail too (`notifyEmployeeAtLinkTitled`), with its title as the message's first line because the notifications page shows the message alone (the mail repeats it as its subject). An outsourced driver, and the actor, get nothing. There is no LINE push.
 - The mock API's export is a tab-separated text stand-in, downloaded as .txt. The real API returns xlsx.
 
 ## Tests

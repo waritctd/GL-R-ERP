@@ -1,4 +1,4 @@
-/* Tokens only. Board RV5 "รายงานขนส่ง": rounds of every state, no prices, filtered by status and date. One read, the server's
+/* Tokens only. Board RV5 "รายงานขนส่ง": rounds of every state in the export's twelve columns (the invoice total included, no other money), filtered by status and date. One read, the server's
  * (GET /api/delivery-requests/report), sorted by document number (spec 0023 p12); the invoice number opens the round page
  * (S4, /shipping/rounds/:rid). ดาวน์โหลด Excel exports the filtered rows in the delivery team's twelve columns. */
 import { useState } from 'react';
@@ -9,14 +9,14 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { DeskTag, deskTable } from '../../components/common/desk.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
-import { PhonePill, PhoneStack } from '../../components/common/phone.jsx';
+import { PhoneKv, PhonePill, PhoneStack } from '../../components/common/phone.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { downloadBlob } from '../../utils/download.js';
-import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
+import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
 
 const SIZE = 50;
 const STATUS = {
@@ -32,8 +32,6 @@ const STATUS = {
 };
 const PILL = { ok: 'ok', neutral: 'neutral', now: 'info', warn: 'warn', bad: 'bad' };
 const statusOf = (row) => STATUS[row.cancelled ? 'CANCELLED' : row.shipStatus ?? 'UNSET'] ?? STATUS.OTHER;
-const shortDate = (iso) => (iso ? formatThaiDate(iso).replace(/ \d{4}$/, '') : null);
-const customerOf = (row) => row.customerName || row.projectName || row.displayCode;
 const FIELD = 'min-h-9 min-w-0 mobile:min-h-12';
 
 function Filters({ value, onChange, exporting, onExport }) {
@@ -65,46 +63,69 @@ function Corrections({ n, Tag }) {
   return n > 0 ? <Tag tone="warn">แก้ไข {n} ครั้ง</Tag> : null;
 }
 
+// The sheet's twelve columns, with the header texts of ShippingReportExporter.HEADERS (spec 0023 p12): the screen reads the
+// same `sheet` fields the Excel file is written from. Dates show in Buddhist era; the amount is right-aligned at 2 dp.
+const day = (iso) => (iso ? formatThaiDate(iso) : '—');
+const COLUMNS = [
+  ['วันที่ออกเอกสาร', (s) => day(s.invoiceDate), 'whitespace-nowrap'],
+  ['รหัสลูกค้า', (s) => s.customerCode, 'whitespace-nowrap'],
+  ['ชื่อบริษัทฯ', (s) => s.customerName, '[overflow-wrap:anywhere]'],
+  ['เลขที่ผู้เสียภาษี', (s) => s.taxId, 'whitespace-nowrap'],
+  ['สาขา', (s) => s.branch, ''],
+  ['ใบจอง', (s) => s.jobCode, 'whitespace-nowrap'],
+  ['ผู้ขาย', (s) => s.ownerName, ''],
+  ['วดป.ส่ง', (s) => day(s.shipDate), 'whitespace-nowrap'],
+  ['ใบก/ก GL&R', null, 'whitespace-nowrap font-mono'],
+  ['หน่วยงาน', (s) => s.projectName, '[overflow-wrap:anywhere]'],
+  ['จำนวนเงินรวม vat', (s) => (s.amount == null ? '—' : formatMoney(s.amount)), deskTable.num],
+  ['สถานที่ส่งและผู้ติดต่อ', (s) => s.placeAndContact, 'whitespace-pre-line [overflow-wrap:anywhere]'],
+];
+const cellOf = (get, s) => (get ? get(s) || '—' : null);
+
 function DesktopTable({ items }) {
   return (
-    <table className={deskTable.table} data-testid="report-table">
-      <thead>
-        <tr>{['เลขใบกำกับ', 'ลูกค้า / โครงการ', 'วันที่ขอ', 'สถานะ', 'วันที่ส่ง', 'หมายเหตุ', ''].map((h, i) => <th key={i} className={deskTable.th}>{h}</th>)}</tr>
-      </thead>
-      <tbody>
-        {items.map((r) => {
-          const s = statusOf(r);
-          return (
-            <tr key={r.deliveryRequestId} data-testid={`report-row-${r.deliveryRequestId}`}>
-              <td className={cn(deskTable.td, 'whitespace-nowrap font-mono')}><InvoiceLink row={r} className="text-text no-underline hover:underline" /></td>
-              <td className={deskTable.td}><b className="font-bold [overflow-wrap:anywhere]">{customerOf(r)}</b></td>
-              <td className={cn(deskTable.td, 'whitespace-nowrap')}>{shortDate(r.sentOn) ?? '—'}</td>
-              <td className={deskTable.td}><DeskTag tone={s.tone}>{s.label}</DeskTag></td>
-              <td className={cn(deskTable.td, 'whitespace-nowrap')}>{shortDate(r.shipDate) ?? '—'}</td>
-              <td className={cn(deskTable.td, '[overflow-wrap:anywhere]')}>{r.shipRemark || '—'}</td>
-              <td className={cn(deskTable.td, 'whitespace-nowrap text-right')}><Corrections n={r.correctionCount} Tag={DeskTag} /></td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <div className="overflow-x-auto" data-testid="report-scroll">
+      <table className={cn(deskTable.table, 'w-max min-w-full')} data-testid="report-table">
+        <thead>
+          <tr>{[...COLUMNS.map(([h]) => h), 'สถานะ'].map((h) => <th key={h} className={cn(deskTable.th, h === 'จำนวนเงินรวม vat' && 'text-right')}>{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {items.map((r) => {
+            const s = statusOf(r);
+            return (
+              <tr key={r.deliveryRequestId} data-testid={`report-row-${r.deliveryRequestId}`}>
+                {COLUMNS.map(([h, get, cls]) => (
+                  <td key={h} className={cn(deskTable.td, cls)}>
+                    {get ? cellOf(get, r.sheet ?? {}) : <InvoiceLink row={r} className="text-text no-underline hover:underline" />}
+                  </td>
+                ))}
+                <td className={deskTable.td}>
+                  <span className="flex flex-wrap items-center gap-1.5"><DeskTag tone={s.tone}>{s.label}</DeskTag><Corrections n={r.correctionCount} Tag={DeskTag} /></span>
+                  {r.shipRemark ? <small className="block text-xs text-text-muted [overflow-wrap:anywhere]">{r.shipRemark}</small> : null}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
 function PhoneList({ items }) {
   return (
-    <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0" data-testid="report-list">
+    <ul className="m-0 grid list-none gap-2 p-0" data-testid="report-list">
       {items.map((r) => {
         const s = statusOf(r);
-        const line1 = [r.invoiceNumber || r.displayCode, r.sentOn ? `ขอ ${shortDate(r.sentOn)}` : null, shortDate(r.shipDate) ? `ส่ง ${shortDate(r.shipDate)}` : 'ยังไม่ระบุวันส่ง'];
-        const line2 = [r.shipRemark, r.correctionCount > 0 ? `แก้ไข ${r.correctionCount} ครั้ง` : null].filter(Boolean).join(' · ');
+        const note = [r.shipRemark, r.correctionCount > 0 ? `แก้ไข ${r.correctionCount} ครั้ง` : null].filter(Boolean).join(' · ');
         return (
-          <li key={r.deliveryRequestId}>
-            <Link to={`/shipping/rounds/${r.deliveryRequestId}`} className="grid min-h-14 gap-0.5 px-3.5 py-2.5 text-text no-underline" data-testid={`report-row-${r.deliveryRequestId}`}>
-              <span className="flex items-center justify-between gap-2"><b className="text-lg font-bold [overflow-wrap:anywhere]">{customerOf(r)}</b><PhonePill tone={PILL[s.tone]}>{s.label}</PhonePill></span>
-              <small className="text-sm text-text-muted">{line1.join(' · ')}</small>
-              {line2 ? <small className="text-sm text-text-muted">{line2}</small> : null}
-            </Link>
+          <li key={r.deliveryRequestId} className="grid gap-1.5 rounded-md border border-solid border-border bg-surface px-3.5 py-2.5" data-testid={`report-row-${r.deliveryRequestId}`}>
+            <span className="flex items-center justify-between gap-2">
+              <InvoiceLink row={r} className="flex min-h-11 items-center text-lg font-bold text-link [overflow-wrap:anywhere]" />
+              <PhonePill tone={PILL[s.tone]}>{s.label}</PhonePill>
+            </span>
+            {note ? <small className="text-sm text-text-muted">{note}</small> : null}
+            {COLUMNS.filter(([, get]) => get).map(([h, get]) => <PhoneKv key={h} label={h}><span className="whitespace-pre-line font-normal [overflow-wrap:anywhere]">{cellOf(get, r.sheet ?? {})}</span></PhoneKv>)}
           </li>
         );
       })}
@@ -138,7 +159,7 @@ export function ShippingReport() {
   }
   const foot = data?.items.length ? (
     <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-xs text-text-muted mobile:px-0">
-      <span>แสดง {first + 1}–{first + data.items.length} จาก {data.total} รายการ · {phone ? 'ไม่มีราคา' : 'เรียงตามเลขที่เอกสาร ไม่มีเลขไว้ท้ายสุด'}</span>
+      <span>แสดง {first + 1}–{first + data.items.length} จาก {data.total} รายการ · เรียงตามเลขที่เอกสาร ไม่มีเลขไว้ท้ายสุด</span>
       {data.total > data.size ? (
         <span className="flex gap-2">
           <Button type="button" variant="secondary" className="min-h-8 mobile:min-h-11" disabled={data.page === 0} onClick={() => setFilters({ ...filters, page: data.page - 1 })}>ก่อนหน้า</Button>
