@@ -66,12 +66,13 @@ export function ShippingPage({ user, showToast, sales = false }) {
   if (!twoLegs) return sales ? <MyOrdersPage user={user} showToast={showToast} /> : <ImportFulfilmentPage user={user} showToast={showToast} />;
 
   const readOnly = { in: !sales && !runsImportSteps(user), out: !planner, trips: !warehouse };
+  const bothViews = canAccessPath('/fulfilment', user) && canAccessPath('/my-orders', user);
   const inCount = sales ? incoming.data?.rows.length : rounds.data?.rounds.length;
   const hd = home.data;
   const outCount = hd ? hd.toCheck.length + hd.waiting.length + hd.pickups.length : undefined;
   const openTrips = hd ? hd.trips.filter((t) => t.status === 'OPEN').length : undefined;
   const tabs = [
-    ...(inbound ? [{ id: 'in', label: 'นำของเข้า', badge: inCount ?? (incoming.isError || rounds.isError ? '—' : '…') }] : []),
+    ...(inbound ? [{ id: 'in', label: 'นำของเข้า', ...(bothViews ? {} : { badge: inCount ?? (incoming.isError || rounds.isError ? '—' : '…') }) }] : []),
     { id: 'out', label: 'ส่งของออก', badge: outCount ?? (home.isError ? '—' : '…') },
     { id: 'trips', label: 'รอบการจัดส่ง', badge: openTrips ?? (home.isError ? '—' : '…') },
     { id: 'report', label: 'รายงานขนส่ง' },
@@ -90,7 +91,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
   const setLeg = (id) => setParams((p) => { const next = new URLSearchParams(p); next.set('leg', id); return next; }, { replace: true });
   // Both addresses open: one control inside นำของเข้า moves between them, keeping ?leg= and ?deal=.
   const pickView = (id) => { writeShippingView(user.id, id); navigate({ pathname: id === 'sales' ? '/my-orders' : '/fulfilment', search }, { replace: true }); };
-  const viewControl = leg === 'in' && canAccessPath('/fulfilment', user) && canAccessPath('/my-orders', user)
+  const viewControl = leg === 'in' && bothViews
     ? <PhoneChips label="มุมมองนำของเข้า" value={view} onChange={pickView} items={[{ id: 'rounds', label: 'ตามรอบนำเข้า' }, { id: 'sales', label: 'ตามงานขาย' }]} /> : null;
 
   return (
