@@ -4892,6 +4892,30 @@ function mockBuyerMismatch(fileName, round, ticket) {
   return { pdfName: 'บริษัท ผู้ซื้ออื่น จำกัด', pdfTaxId: '0000000000000', roundName: buyer.name, roundTaxId: buyer.taxId };
 }
 
+// DeliveryRequestService#checkInvoiceFile: the same people as the void, an INVOICED round with no file yet. The mock reads the
+// number off the file name; any other name reads nothing, as a scan does.
+function mockCheckInvoiceFile(rid, file) {
+  const user = requireSession();
+  if (user.role === 'import') fail(MOCK_IMPORT_CANNOT_ISSUE, 403);
+  const round = mockRoundOf(rid);
+  const ticket = findTicketRaw(round.ticketId);
+  if (!mockMayVoidHere(user, ticket)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  const name = file?.name ?? 'invoice.pdf';
+  if (!/\.pdf$/i.test(name)) fail('ใบกำกับภาษีต้องเป็นไฟล์ PDF', 400);
+  if ((file?.size ?? 0) > MAX_UPLOAD_BYTES) fail(`ไฟล์ใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB)`, 400);
+  if (round.status !== 'INVOICED') fail('คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
+  if (mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE')) fail('ใบกำกับนี้มีไฟล์แล้ว กรุณาโหลดหน้าใหม่ ถ้าต้องการเปลี่ยน ให้ใช้ เปลี่ยนไฟล์ใบกำกับ', 409);
+  const number = /[A-Z]{2,3}\d{4}-?\d{3,5}/.exec(name)?.[0] ?? null;
+  const key = (v) => String(v ?? '').replace(/[\s-]/g, '').toUpperCase();
+  const buyerMismatch = mockBuyerMismatch(name, round, ticket);
+  const checked = {
+    read: number ? { invoiceNumber: number, invoiceDate: round.invoice.date, total: round.invoice.total } : { invoiceNumber: null, invoiceDate: null, total: null },
+    numberMismatch: Boolean(number) && key(number) !== key(round.invoice.number), dateMismatch: false, totalMismatch: false,
+    buyerName: number && !buyerMismatch ? mockRoundBuyerName(round, ticket) : null, buyerMismatch,
+  };
+  return { user, round, ticket, name, checked };
+}
+
 function mockRoundBuyer(round, ticket) {
   const of = (c, fromDeal) => ({ name: c?.name ?? null, taxId: c?.taxId ?? null, branch: c?.branch ?? null, address: c?.address ?? null, fromDeal });
   if (round.status === 'INVOICED' && round.frozenBuyer) return { ...round.frozenBuyer, fromDeal: false };
@@ -19914,12 +19938,27 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       };
       mockAttachments.push(attachment);
       // A file named like "IV2611-0042.pdf" reads as that number (so a demo can show both outcomes); any other file reads nothing.
-      const named = /([A-Z]{2,3}\d{4}-\d{3,5})/.exec(name);
+      const named = /([A-Z]{2,3}\d{4}-?\d{3,5})/.exec(name);
       const left = Math.max(0, payableAmount(ticket) - sumPaid(ticket.id));
       const read = named
         ? { invoiceNumber: named[1], invoiceDate: mockTodayIso(), total: left > 0 ? left : 85065 }
         : { invoiceNumber: null, invoiceDate: null, total: null };
       return delay({ attachmentId: attachment.id, read, readOk: Boolean(named), totalWeak: Boolean(named && /weak/i.test(name)), buyerMismatch: mockBuyerMismatch(name, round, ticket) });
+    },
+    async checkInvoiceFile(rid, file) {
+      return delay(mockCheckInvoiceFile(rid, file).checked);
+    },
+    // DeliveryRequestService#attachInvoiceFile: the first file of a confirmed invoice; nothing else changes and nobody is told.
+    async attachInvoiceFile(rid, file) {
+      const { user, round, ticket, name, checked } = mockCheckInvoiceFile(rid, file);
+      if (checked.numberMismatch) fail(`ไฟล์นี้เป็นใบกำกับ ${checked.read.invoiceNumber} ไม่ใช่ ${round.invoice.number} เลือกไฟล์ที่ตรงกับใบกำกับนี้`, 409);
+      round.invoice.attachmentId = mockAttachSeq++;
+      mockAttachments.push({
+        id: round.invoice.attachmentId, ticketId: ticket.id, quotationId: null, fileName: name, attachType: 'INVOICE', mimeType: 'application/pdf',
+        fileSize: file?.size ?? 0, uploadedBy: user.id, uploadedAt: new Date().toISOString(), deliveryRequestId: round.id, uploaderSide: 'ISSUER',
+      });
+      pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · แนบไฟล์ใบกำกับ ${round.invoice.number} · ${name}`);
+      return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#replaceInvoiceFile: the file of a confirmed invoice only; money and status stay.
     async replaceInvoiceFile(rid, file, replaces, reason) {
