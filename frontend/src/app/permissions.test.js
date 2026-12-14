@@ -47,7 +47,7 @@ describe('canAccessPath role matrix', () => {
     ['/finance/receipts-import', ['account'], ['ceo', 'sales', 'sales_manager']],
     ['/commissions', ['sales'], ['employee']],
     ['/price-import', ['ceo', 'import'], ['sales', 'employee', 'hr']],
-    ['/pricing-requests', ['import', 'ceo', 'sales_manager'], ['sales', 'employee']],
+    ['/pricing-requests', ['import', 'ceo', 'sales_manager', 'sales'], ['employee']],
     ['/pricing-requests/42', ['sales', 'import'], ['employee']],
     ['/ceo-settings', ['ceo'], ['hr', 'employee', 'sales', 'import', 'account', 'sales_manager']],
     ['/quotations/new', ['sales', 'sales_manager'], ['ceo', 'import', 'account']],
@@ -315,9 +315,9 @@ describe('canAccessPath under the release lockdown', () => {
     expect(guard('/commissions', { role: 'sales', canManageAllSalesDocuments: true })).toBe(false);
     expect(guard('/commissions', { role: 'sales' })).toBe(true);
     expect(guard('/commissions', { ...salesManager, canManageAllSalesDocuments: true })).toBe(true);
-    // Same ruling day: Sales Support may open the pricing queue; a plain rep may not.
+    // Same ruling day: Sales Support may open the pricing queue; and so may a plain rep since #131 (their own requests).
     expect(guard('/pricing-requests', { role: 'sales', canManageAllSalesDocuments: true })).toBe(true);
-    expect(guard('/pricing-requests', { role: 'sales' })).toBe(false);
+    expect(guard('/pricing-requests', { role: 'sales' })).toBe(true);
   });
 
   // v2.3.0 read-all grant: a per-person flag opens exactly the reader pages through the lock; the same role WITHOUT the flag

@@ -105,8 +105,10 @@ public class PricingRequestService {
         if (ticket != null && !canActOnDeal(ticket, actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
+        // Whose request it is (requested_by): the caller, or, for Sales Support raising one with no job, the rep named.
+        long ownerId = requestOwner(ticketId, request.ownerEmployeeId(), actor);
         String clientRequestId = validateClientRequestId(request.clientRequestId());
-        PricingRequestSummaryDto existing = existingForClientRequest(actor.id(), clientRequestId);
+        PricingRequestSummaryDto existing = existingForClientRequest(ownerId, clientRequestId);
         if (existing != null) {
             return detail(requireSameTicket(existing, ticketId).id());
         }
@@ -138,9 +140,9 @@ public class PricingRequestService {
         request = withResolvedItems(request, resolveItems(request.items()));
 
         String requestCode = requests.nextRequestCode();
-        long id = requests.create(ticketId, requestCode, request, actor.id());
+        long id = requests.create(ticketId, requestCode, request, ownerId);
         if (id == 0L) {
-            existing = existingForClientRequest(actor.id(), clientRequestId);
+            existing = existingForClientRequest(ownerId, clientRequestId);
             if (existing != null) {
                 return detail(requireSameTicket(existing, ticketId).id());
             }
@@ -1184,6 +1186,19 @@ public class PricingRequestService {
     }
 
     /** Same rule every create/link path applies to a job: its owner or keyer, or a holder of the all-documents grant. */
+    private long requestOwner(Long ticketId, Long ownerEmployeeId, UserPrincipal actor) {
+        if (ownerEmployeeId == null || ownerEmployeeId == actor.id()) {
+            return actor.id();
+        }
+        if (ticketId != null || !tickets.holdsAllSalesDocumentsGrant(actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์สร้างคำขอราคาแทนพนักงานขายคนอื่น");
+        }
+        if (!tickets.isEligibleDealOwner(ownerEmployeeId)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ผู้ที่เลือกไม่สามารถเป็นเจ้าของคำขอราคาได้");
+        }
+        return ownerEmployeeId;
+    }
+
     private boolean canActOnDeal(TicketSummaryDto ticket, UserPrincipal actor) {
         return canActOnDeal(ticket.createdById(), ticket.keyedById(), actor);
     }
@@ -1541,7 +1556,7 @@ public class PricingRequestService {
             request.targetCurrency(), request.note(), request.clientRequestId(),
             request.paymentTermMode(), request.creditDays(), request.validityDays(),
             request.printedByDisplayId(), request.salesRepDisplayId(), request.deptCode(),
-            request.unitCode(), request.omitContactHonorific(), items, request.partyId());
+            request.unitCode(), request.omitContactHonorific(), items, request.partyId(), request.ownerEmployeeId());
     }
 
     private UpdatePricingRequestRequest withResolvedItems(UpdatePricingRequestRequest request,

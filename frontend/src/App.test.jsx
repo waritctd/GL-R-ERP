@@ -219,8 +219,9 @@ describe('App route guard for /pricing-requests (commit 6)', () => {
     expect(await screen.findByRole('heading', { name: 'คิวขอราคา' })).toBeTruthy();
   });
 
-  it('shows an in-place access-denied view for a role without canViewPricingRequestQueue (sales), instead of redirecting to the dashboard (#391)', async () => {
-    renderAppAt('/pricing-requests', salesUser);
+  it('shows an in-place access-denied view for a role outside the pricing queue (employee), instead of redirecting to the dashboard (#391)', async () => {
+    const employeeUser = { employeeId: 33, name: 'พนักงาน ทดสอบ', role: 'employee', email: 'employee@glr.co' };
+    renderAppAt('/pricing-requests', employeeUser);
 
     // RequireAccess now renders AccessDeniedPage in place of the guarded route instead of <Navigate to="/"
     // replace/> — the user must NOT land on SalesOverview, and the refused path must be named in the copy, proving
@@ -228,7 +229,7 @@ describe('App route guard for /pricing-requests (commit 6)', () => {
     expect(await screen.findByRole('heading', { name: 'ไม่มีสิทธิ์เข้าถึงหน้านี้' })).toBeTruthy();
     expect(screen.getByText('/pricing-requests')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'คิวขอราคา' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: `สวัสดี คุณ${salesUser.name}` })).toBeNull();
+    expect(screen.queryByRole('heading', { name: `สวัสดี คุณ${employeeUser.name}` })).toBeNull();
   });
 });
 

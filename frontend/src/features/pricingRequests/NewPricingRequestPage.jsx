@@ -43,7 +43,7 @@ export function NewPricingRequestPage({ user, showToast }) {
     const target = await choice.resolve();
     addOnRef.current = target.addOn != null;
     let created;
-    if (target.ticketId == null) created = await api.pricingRequests.createWithoutJob(payload);
+    if (target.ticketId == null) created = await api.pricingRequests.createWithoutJob(target.ownerEmployeeId != null ? { ...payload, ownerEmployeeId: target.ownerEmployeeId } : payload);
     else if (target.addOn === 'new') created = await api.pricingRequests.createInAddOn(target.ticketId, forAddOn(payload));
     else if (target.addOn === 'existing') created = await api.pricingRequests.create(target.ticketId, forAddOn(payload));
     else created = await api.pricingRequests.create(target.ticketId, payload);

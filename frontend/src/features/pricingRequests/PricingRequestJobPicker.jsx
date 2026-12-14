@@ -4,6 +4,7 @@ import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { FormField } from '../../components/common/FormField.jsx';
 import { addDaysIso, bangkokTodayIso } from '../../utils/format.js';
+import { holdsAllSalesDocumentsGrant } from '../tickets/dealOwnership.js';
 import { DealCustomerCard } from '../quotations/DealCustomerCard.jsx';
 import { matchesDeal } from '../quotations/DealPicker.jsx';
 import { InfoNote, RadioCards, WarnNote } from '../tickets/dealDialogParts.jsx';
@@ -43,6 +44,16 @@ export function useJobChoice(user, { allowNone = true, linking = false, recipien
   const [addOnChoice, setAddOnChoice] = useState(null); // an open order's ticketId, or 'new'
   const [dealForm, setDealForm] = useState({ customer: null, project: null, entryChannel: 'UNSPECIFIED' });
   const [errors, setErrors] = useState({});
+  // Sales Support may raise the request, or the new job, for any rep; blank = themselves. A plain rep gets no picker.
+  const canPickOwner = holdsAllSalesDocumentsGrant(user);
+  const [ownerId, setOwnerId] = useState('');
+  const ownersQuery = useQuery({
+    queryKey: queryKeys.dealQuotationDisplayNameOptions(),
+    queryFn: () => api.dealQuotations.displayNameOptions().then((r) => r.items ?? []),
+    retry: false,
+    enabled: canPickOwner && (mode === 'none' || mode === 'create'),
+  });
+  const ownerEmployeeId = canPickOwner && ownerId && ownerId !== String(user.id) ? Number(ownerId) : null;
   // Steps already done, so a retry after a later step failed never wakes or creates twice.
   const done = useRef({ woken: new Set(), created: {} });
 
@@ -111,9 +122,9 @@ export function useJobChoice(user, { allowNone = true, linking = false, recipien
       throw new Error(problem.error);
     }
     setErrors({});
-    if (mode === 'none') return { ticketId: null };
+    if (mode === 'none') return { ticketId: null, ownerEmployeeId };
     if (mode === 'create') {
-      const madeFor = `${dealForm.customer.id}/${dealForm.project.id}/${dealForm.entryChannel}`;
+      const madeFor = `${dealForm.customer.id}/${dealForm.project.id}/${dealForm.entryChannel}/${ownerEmployeeId ?? ''}`;
       if (!done.current.created[madeFor]) {
         const res = await api.tickets.create({
           title: dealForm.customer.name,
@@ -125,6 +136,7 @@ export function useJobChoice(user, { allowNone = true, linking = false, recipien
           priority: 'NORMAL',
           items: [],
           nextFollowUpAt: addDaysIso(bangkokTodayIso(), 7),
+          ...(ownerEmployeeId != null ? { ownerEmployeeId } : {}),
         });
         const id = res?.ticket?.summary?.id;
         if (!id) throw new Error('สร้างงานไม่สำเร็จ');
@@ -151,6 +163,7 @@ export function useJobChoice(user, { allowNone = true, linking = false, recipien
   return {
     mode, setMode: (next) => { setMode(next); clearErrors(); }, search, setSearch, jobs, jobsQuery, job, jobId, pickJob,
     paid, wake, addOn, asksParty, buyers, party, setPartyId, openOrders, ordersQuery, addOnPick, setAddOnChoice,
+    canPickOwner, ownerId, setOwnerId, ownersQuery,
     dealForm, setDealForm: (patch) => { setDealForm((prev) => ({ ...prev, ...patch })); clearErrors(); }, errors,
     linking, user, resolve, summary,
   };
@@ -161,8 +174,19 @@ export function JobChoice({ choice, showToast }) {
   const {
     mode, setMode, search, setSearch, jobs, jobsQuery, job, jobId, pickJob, paid, wake, addOn, asksParty, buyers, party,
     setPartyId, openOrders, ordersQuery, addOnPick, setAddOnChoice, dealForm, setDealForm, errors, linking, user,
+    canPickOwner, ownerId, setOwnerId, ownersQuery,
   } = choice;
   const shown = jobs.slice(0, MAX_ROWS);
+  // เจ้าของคำขอ / เจ้าของงาน: Sales Support only. Blank = themselves.
+  const ownerPicker = canPickOwner && !linking ? (
+    <FormField label={mode === 'create' ? 'เจ้าของงาน (พนักงานขาย)' : 'เจ้าของคำขอ (พนักงานขาย)'} htmlFor="pcr-owner"
+      hint="เว้นว่างไว้ = ตัวเอง เลือกคนอื่นถ้าคีย์แทนพนักงานขาย">
+      <select id="pcr-owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>
+        <option value="">ตัวเอง ({user.name})</option>
+        {(ownersQuery.data ?? []).filter((o) => String(o.id) !== String(user.id)).map((o) => <option key={o.id} value={String(o.id)}>{o.name}</option>)}
+      </select>
+    </FormField>
+  ) : null;
   const options = [
     ...(linking ? [] : [{ value: 'none', title: 'ยังไม่ระบุงาน', sub: 'ขอราคาไว้ก่อน ผูกกับงานภายหลังได้' }]),
     { value: 'pick', title: 'เลือกงานที่มีอยู่', sub: 'ค้นหาจากเลขงาน ลูกค้า โครงการ' },
@@ -176,6 +200,7 @@ export function JobChoice({ choice, showToast }) {
           ฝ่ายนำเข้าทำราคาได้ตามปกติ เมื่อลูกค้าพร้อมให้กด <b>ผูกกับงาน</b> ในหน้าคำขอราคา ต้องผูกกับงานก่อนจึงจะออกใบเสนอราคาจากราคานี้ได้
         </InfoNote>
       ) : null}
+      {mode === 'none' ? ownerPicker : null}
 
       {mode === 'pick' ? (
         <div className="grid gap-3">
@@ -234,6 +259,7 @@ export function JobChoice({ choice, showToast }) {
 
       {mode === 'create' ? (
         <>
+          {ownerPicker}
           <DealCustomerCard bare hideRecipient value={dealForm} onChange={setDealForm} errors={errors} showToast={showToast} user={user} />
           <InfoNote>งานใหม่จะเปิดเมื่อกด {linking ? 'สร้างงานแล้วผูก' : 'บันทึกร่าง หรือ ส่งให้ฝ่ายนำเข้า'} ถ้าปิดหน้านี้ก่อนจะไม่มีงานเกิดขึ้น</InfoNote>
         </>

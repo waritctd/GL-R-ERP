@@ -438,7 +438,7 @@ describe('AppShell desktop top bar', () => {
     expect(within(topNav()).getByRole('link', { name: 'งานทั้งหมด' }).getAttribute('aria-current')).toBe('page');
     const more = screen.getByRole('button', { name: 'เพิ่มเติม' });
     fireEvent.click(more);
-    expect(document.activeElement.getAttribute('href')).toBe('/my-orders');
+    expect(document.activeElement.getAttribute('href')).toBe('/pricing-requests');
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(more.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(more);

@@ -21838,11 +21838,18 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         requireMockOrderNotConfirmed(ticket);
         if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       }
+      // Mirrors PricingRequestService#requestOwner: only Sales Support, and only with no job, may name another rep.
+      let owner = user;
+      if (payload.ownerEmployeeId != null && payload.ownerEmployeeId !== user.id) {
+        if (ticketId != null || !holdsAllSalesDocumentsGrant(user)) fail('ไม่มีสิทธิ์สร้างคำขอราคาแทนพนักงานขายคนอื่น', 403);
+        const named = (db.employees ?? []).find((e) => e.id === payload.ownerEmployeeId);
+        owner = { id: payload.ownerEmployeeId, name: named?.name ?? `พนักงาน ${payload.ownerEmployeeId}` };
+      }
       if (!payload.clientRequestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.clientRequestId)) {
         fail('clientRequestId ต้องเป็น UUID', 400);
       }
       const existing = mockPricingRequests.find((pr) => (
-        pr.requestedById === user.id && pr.clientRequestId === payload.clientRequestId
+        pr.requestedById === owner.id && pr.clientRequestId === payload.clientRequestId
       ));
       if (existing) {
         if ((existing.ticketId ?? null) !== (ticketId == null ? null : Number(ticketId))) fail('clientRequestId นี้ถูกใช้ไปแล้วกับงานอื่น', 409);
@@ -21953,7 +21960,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         recipientContactId: payload.recipientContactId ?? null,
         recipientLabel: payload.recipientLabel ?? null,
         status: 'DRAFT',
-        requestedById: user.id, requestedByName: user.name,
+        requestedById: owner.id, requestedByName: owner.name,
         assignedImportId: null, assignedImportName: null,
         requiredDate: payload.requiredDate ?? null,
         customerTargetPrice: payload.customerTargetPrice ?? null,
