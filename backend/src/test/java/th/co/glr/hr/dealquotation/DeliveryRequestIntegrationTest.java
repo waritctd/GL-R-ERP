@@ -406,6 +406,21 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         rounds.confirmInvoice(rid, confirm, issuer);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.payment_slip WHERE ticket_id = :t", Map.of("t", ticketId), Integer.class))
             .isEqualTo(1);
+        // A slip attached after the confirm is sent to account like a PAID confirm's, and the round turns PAID.
+        jdbc.update("UPDATE sales.payment_slip SET status = 'WITHDRAWN' WHERE ticket_id = :t", Map.of("t", ticketId));
+        jdbc.update("UPDATE sales.delivery_request SET payment_state = NULL WHERE delivery_request_id = :r", Map.of("r", rid));
+        assertThat(rounds.issuedInvoices(issuer).get(0).hasPaymentProof()).isTrue();
+        var late = rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip3.pdf", "application/pdf", new byte[] {1}), 1, issuer);
+        assertThat(late.slip()).isEqualTo("SENT");
+        assertThat(late.round().invoice().paymentState()).isEqualTo("PAID");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.payment_slip WHERE ticket_id = :t AND status = 'PENDING'", Map.of("t", ticketId), Integer.class))
+            .isEqualTo(1);
+        // once account confirmed it, a replaced slip sends no second one (the money is not counted twice)
+        jdbc.update("UPDATE sales.payment_slip SET status = 'CONFIRMED' WHERE ticket_id = :t AND status = 'PENDING'", Map.of("t", ticketId));
+        assertThat(rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip4.pdf", "application/pdf", new byte[] {1}), 1, issuer).slip())
+            .isEqualTo("NONE");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.payment_slip WHERE ticket_id = :t AND status IN ('PENDING','CONFIRMED')", Map.of("t", ticketId), Integer.class))
+            .isEqualTo(1);
     }
 
     @Test
@@ -537,7 +552,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         var slip = new MockMultipartFile("file", "slip.pdf", "application/pdf", new byte[] {1});
         refusal(() -> rounds.attachPaymentProof(r1, slip, 0, issuer), HttpStatus.CONFLICT);
         int issuance = rounds.list(ticketId, issuer).rounds().stream().filter(r -> r.id() == r1).findFirst().orElseThrow().invoiceIssuance();
-        assertThat(rounds.attachPaymentProof(r1, slip, issuance, issuer).files()).anyMatch(f -> "PAYMENT_PROOF".equals(f.kind()));
+        assertThat(rounds.attachPaymentProof(r1, slip, issuance, issuer).round().files()).anyMatch(f -> "PAYMENT_PROOF".equals(f.kind()));
         refusal(() -> rounds.attachPaymentProof(r1, slip, 0, issuer), HttpStatus.CONFLICT);
         assertThat(rounds.list(ticketId, issuer).rounds().stream().filter(r -> r.id() == r1).findFirst().orElseThrow().files())
             .filteredOn(f -> "PAYMENT_PROOF".equals(f.kind())).as("the refused upload keeps the current proof").hasSize(1);

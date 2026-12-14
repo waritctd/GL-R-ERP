@@ -1699,6 +1699,8 @@ public class DeliveryRequestService {
             .filter(java.util.Objects::nonNull).toList());
         Map<Long, VoidCtx> ctx = new java.util.HashMap<>();
         Map<Long, TicketSummaryDto> summaries = new java.util.HashMap<>();
+        Map<Long, Integer> issuances = new java.util.HashMap<>();
+        var withProof = rounds.roundsWithPaymentProof(list.stream().map(DeliveryRequestRepository.Row::id).toList());
         return list.stream().map(r -> {
             TicketSummaryDto s = summaries.computeIfAbsent(r.ticketId(), this::summary);
             VoidCtx vctx = ctx.computeIfAbsent(r.ticketId(), t -> voidCtx(t, true));
@@ -1706,14 +1708,15 @@ public class DeliveryRequestService {
                 buyerName(r, s), s.projectName(), r.invoiceNumber(), r.invoiceDate(),
                 r.invoiceAttachmentId(), names.get(r.invoiceAttachmentId()), r.invoiceTotal(), r.recordedAmount(),
                 r.paymentState(),
-                r.invoicedAt(), vctx.blocked(r) == null);
+                r.invoicedAt(), vctx.blocked(r) == null, withProof.contains(r.id()),
+                issuances.computeIfAbsent(r.ticketId(), rounds::invoiceVoids));
         }).toList();
     }
 
-    /** The issuer attaches (or replaces) payment proof on a FORWARDED or INVOICED round. Record only: no receipt, no
-     * payment status, no amount is touched, and confirming never needs it. */
+    /** The issuer attaches (or replaces) payment proof on a FORWARDED or INVOICED round. On FORWARDED it is record only.
+     * On an INVOICED round it goes to account as a waiting slip, as a PAID confirm would have sent it, and the round turns PAID. */
     @Transactional
-    public RoundDto attachPaymentProof(long rid, MultipartFile file, int invoiceIssuance, UserPrincipal actor) {
+    public DeliveryRequestDtos.PaymentProofResponse attachPaymentProof(long rid, MultipartFile file, int invoiceIssuance, UserPrincipal actor) {
         requireIssuer(actor);
         var round = lockedRound(rid);
         if (!Set.of(DeliveryRequestDtos.FORWARDED, DeliveryRequestDtos.INVOICED).contains(round.status())) {
@@ -1730,7 +1733,15 @@ public class DeliveryRequestService {
         attachments.save(round.ticketId(), null, stored.fileName(), stored.filePath(), mime, stored.fileSize(),
             AttachType.PAYMENT_PROOF, actor.id(), rid, "ISSUER");
         TicketSummaryDto s = summary(round.ticketId());
-        return toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, voidCtx(s.id(), true));
+        SlipOutcome slip = null;
+        if (DeliveryRequestDtos.INVOICED.equals(round.status())) {
+            // one slip per invoice: a replaced proof after account has this invoice's slip must not count the money twice
+            slip = rounds.invoiceSlipSent(rid, round.invoiceNumber()) ? SlipOutcome.NONE
+                : sendProofToAccount(rid, s, round.invoiceNumber(), round.invoiceDate(), round.invoiceTotal(), actor);
+            rounds.setPaymentState(rid, "PAID");
+        }
+        return new DeliveryRequestDtos.PaymentProofResponse(
+            toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, voidCtx(s.id(), true)), slip == null ? null : slip.name());
     }
 
     private void requireIssuer(UserPrincipal actor) {

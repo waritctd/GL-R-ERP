@@ -84,6 +84,9 @@ export const PAYMENT_STATES = [
   { code: 'AFTER_DELIVERY', label: 'รอรับเงินหลังส่งมอบ' },
   { code: 'BILLING', label: 'วางบิล' },
 ];
+/** What attaching a slip to a confirmed invoice did (DeliveryRequestService#attachPaymentProof's `slip`). */
+export const slipTexts = { SENT: 'ส่งสลิปให้ฝ่ายบัญชีแล้ว', ALREADY_WAITING: 'ฝ่ายบัญชีมีสลิปรอยืนยันอยู่แล้ว', NONE: 'แนบสลิปแล้ว' };
+
 export const paymentStateLabel = (code) => PAYMENT_STATES.find((s) => s.code === code)?.label ?? null;
 
 /** The one-line caption under a round file: who attached it, and its size. */

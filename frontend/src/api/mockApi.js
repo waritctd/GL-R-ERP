@@ -19696,6 +19696,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
             invoiceDate: round.invoice.date, attachmentId: file?.id ?? null, fileName: file?.fileName ?? null,
             invoiceTotal: round.invoice.total, recordedAmount: round.invoice.recordedAmount ?? null, paymentState: round.invoice.paymentState ?? null, invoicedAt: round.invoice.invoicedAt,
             canVoid: mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
+            hasPaymentProof: mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'PAYMENT_PROOF'
+              && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt)),
+            invoiceIssuance: mockInvoiceVoids(ticket),
           };
         });
       return delay({ items });
@@ -19719,7 +19722,22 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         mimeType, fileSize: file.size, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
         deliveryRequestId: round.id, uploaderSide: 'ISSUER',
       });
-      return delay({ round: mockRoundDto(round, ticket, user) });
+      // INVOICED: the proof goes to account as a waiting slip, as a PAID confirm sends it, and the round turns PAID.
+      let slip = null;
+      if (round.status === 'INVOICED') {
+        const proof = mockAttachments[mockAttachments.length - 1];
+        const owed = payableAmount(ticket) - sumPaid(ticket.id);
+        const amount = moneyValue(Math.min(round.invoice.total, owed));
+        // one slip per invoice (DeliveryRequestRepository#invoiceSlipSent): never count the money twice
+        if (mockSlips.some((s) => s.ticketId === ticket.id && s.sourceInvoiceNumber === round.invoice.number && ['PENDING', 'CONFIRMED'].includes(s.status))) slip = 'NONE';
+        else if (mockSlips.some((s) => s.ticketId === ticket.id && s.status === 'PENDING')) slip = 'ALREADY_WAITING';
+        else if (amount > 0) {
+          mockPushSlip(ticket, user, { amount, transferDate: round.invoice.date, note: `จากใบกำกับภาษี ${round.invoice.number}`, fileName: proof.fileName, mimeType: proof.mimeType, sourceInvoiceNumber: round.invoice.number });
+          slip = 'SENT';
+        } else slip = 'NONE';
+        round.invoice.paymentState = 'PAID';
+      }
+      return delay({ round: mockRoundDto(round, ticket, user), slip });
     },
     async list(ticketId) {
       const ticket = findTicketRaw(Number(ticketId));

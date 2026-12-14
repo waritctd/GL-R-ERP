@@ -97,7 +97,11 @@ public final class DeliveryRequestDtos {
     public record IssuedInvoiceItem(long roundId, long ticketId, int roundNo, String displayCode, String buyerName,
                                     String projectName, String invoiceNumber, java.time.LocalDate invoiceDate,
                                     Long attachmentId, String fileName, BigDecimal invoiceTotal, BigDecimal recordedAmount,
-                                    String paymentState, Instant invoicedAt, boolean canVoid) {}
+                                    String paymentState, Instant invoicedAt, boolean canVoid,
+                                    boolean hasPaymentProof, int invoiceIssuance) {}
+
+    /** {@code slip}: what attaching a slip to a confirmed invoice did, SENT, ALREADY_WAITING or NONE; null when the round is not confirmed yet. */
+    public record PaymentProofResponse(RoundDto round, String slip) {}
 
     public record IssuedInvoicesResponse(List<IssuedInvoiceItem> items) {}
 

@@ -94,9 +94,9 @@ public class DeliveryRequestController {
     }
 
     @PostMapping("/delivery-requests/{rid}/payment-proof")
-    RoundResponse attachPaymentProof(@PathVariable long rid, @RequestParam("file") MultipartFile file,
+    DeliveryRequestDtos.PaymentProofResponse attachPaymentProof(@PathVariable long rid, @RequestParam("file") MultipartFile file,
                                      @RequestParam("invoiceIssuance") int invoiceIssuance, HttpSession session) {
-        return new RoundResponse(service.attachPaymentProof(rid, file, invoiceIssuance, sessions.requireUser(session)));
+        return service.attachPaymentProof(rid, file, invoiceIssuance, sessions.requireUser(session));
     }
 
     @GetMapping("/tickets/{ticketId}/delivery-requests")
