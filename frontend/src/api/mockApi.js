@@ -12821,10 +12821,13 @@ export const api = {
       let steps = defs.map((d, i) => {
         const no = i + 1;
         const state = no <= doneUpTo ? 'DONE' : no === current ? 'CURRENT' : 'WAITING';
+        // Mirrors JobPathBuilder: step 9 current with no goods source chosen is the rep's move (request #133).
+        const pickSource = d.key === 'sourcing' && state === 'CURRENT' && ticket.fulfillmentStatus == null
+          && !['ON_HOLD', 'DORMANT'].includes(ticket.lifecycle);
         return {
-          key: d.key, no, phase: d.phase, phaseLabel: `เฟส ${d.phase} ${MOCK_JOB_PHASES[d.phase]}`, label: d.label, lane: d.lane, state,
+          key: d.key, no, phase: d.phase, phaseLabel: `เฟส ${d.phase} ${MOCK_JOB_PHASES[d.phase]}`, label: d.label, lane: pickSource ? 'sales' : d.lane, state,
           doneAt: state === 'DONE' ? ticket.createdAt : null, doneByName: state === 'DONE' ? 'เซลล์ ตัวอย่าง' : null,
-          blockedBy: state === 'CURRENT' ? d.blocked : null,
+          blockedBy: pickSource ? 'ยังไม่ได้เลือกที่มาสินค้า กด "จัดซื้อสินค้า"' : state === 'CURRENT' ? d.blocked : null,
           link: laneRole === 'import' ? `/import/deals/${id}` : laneRole === 'account' ? `/finance/deals/${id}` : laneRole ? '/fulfilment' : `/tickets/${id}${d.tab === 'overview' ? '' : `?tab=${d.tab}`}`,
         };
       });
