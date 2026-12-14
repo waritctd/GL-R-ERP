@@ -1646,6 +1646,8 @@ export const api = {
   pricingRequests: {
     listForTicket: (ticketId) => apiRequest(API_ROUTES.pricingRequests.listForTicket(ticketId)),
     create: (ticketId, payload) => apiRequest(API_ROUTES.pricingRequests.create(ticketId), { method: 'POST', body: payload }),
+    // The job's order is confirmed: opens a สั่งเพิ่ม order and creates the DRAFT there (summary.ticketId is the new order).
+    createInAddOn: (ticketId, payload) => apiRequest(API_ROUTES.pricingRequests.createInAddOn(ticketId), { method: 'POST', body: payload }),
     queue: (params) => apiRequest(API_ROUTES.pricingRequests.queue(params)),
     get: (id) => apiRequest(API_ROUTES.pricingRequests.detail(id)),
     update: (id, payload) => apiRequest(API_ROUTES.pricingRequests.detail(id), { method: 'PUT', body: payload }),

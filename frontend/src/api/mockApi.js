@@ -8396,6 +8396,9 @@ function factoryNameFor(factoryId) {
 }
 
 // Demo credentials for each role — mirrors V21__demo_seed_accounts.sql
+// Set only while pricingRequests.createInAddOn runs its add-on half (the server's fromFinished argument).
+let mockAddOnFromFinished = false;
+
 const DEMO_ROLE_EMAIL = {
   sales:         'demo.sales@demo.invalid',
   hr:            'demo.hr@demo.invalid',
@@ -13956,7 +13959,8 @@ export const api = {
       if (!(isOwnerOrKeyer(source, user.id) || holdsAllSalesDocumentsGrant(user))) {
         fail('ไม่มีสิทธิ์เปิดออเดอร์เพิ่มในงานนี้', 403);
       }
-      requireActive(source);
+      // AddOnPricingRequestService passes fromFinished: a COMPLETED job may also start one on that path.
+      if (!(mockAddOnFromFinished && (source.lifecycle ?? 'ACTIVE') === 'COMPLETED')) requireActive(source);
       const root = source.childKind === 'ADD_ON' && source.parentTicketId != null ? findTicketRaw(source.parentTicketId) : source;
       const n = db.tickets.filter((t) => t.parentTicketId === root.id && t.childKind === 'ADD_ON').length + 2;
       const nextId = Math.max(...db.tickets.map((t) => t.id)) + 1;
@@ -21701,6 +21705,29 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireSession();
       const pr = requirePricingRequestViewable(id, user);
       return delay({ pricingRequest: buildPricingRequestDetail(pr) });
+    },
+
+    // POST /api/tickets/{id}/add-on-orders/pricing-requests: AddOnPricingRequestService#create. The retry guard, the
+    // "order must be confirmed" 409, then the two halves' own rules.
+    async createInAddOn(ticketId, payload) {
+      const user = requireSession();
+      const source = db.tickets.find((t) => t.id === Number(ticketId));
+      if (!source) fail('ไม่พบงาน', 404);
+      if (!(isOwnerOrKeyer(source, user.id) || holdsAllSalesDocumentsGrant(user))) fail('ไม่มีสิทธิ์เปิดออเดอร์เพิ่มในงานนี้', 403);
+      const earlier = mockPricingRequests.find((pr) => pr.requestedById === user.id && pr.clientRequestId === payload.clientRequestId);
+      if (earlier) return delay({ pricingRequest: buildPricingRequestDetail(earlier) });
+      if (source.paymentStatus == null) fail('งานนี้ลูกค้ายังไม่ยืนยันคำสั่งซื้อ สร้างคำขอราคาในงานนี้ได้เลย ไม่ต้องเปิดออเดอร์เพิ่ม', 409);
+      const { addOnOrder } = await (async () => {
+        mockAddOnFromFinished = true;
+        try { return await api.tickets.createAddOnOrder(ticketId); } finally { mockAddOnFromFinished = false; }
+      })();
+      try {
+        return await api.pricingRequests.create(addOnOrder.ticketId, payload);
+      } catch (error) {
+        // One transaction on the server: a refused request leaves no order behind.
+        db.tickets = db.tickets.filter((t) => t.id !== addOnOrder.ticketId);
+        throw error;
+      }
     },
 
     async create(ticketId, payload) {

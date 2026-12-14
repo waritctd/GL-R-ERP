@@ -512,6 +512,12 @@ public class DealPartyService {
      */
     @Transactional
     public AddOnOrderResult createAddOnOrder(long ticketId, UserPrincipal actor) {
+        return createAddOnOrder(ticketId, actor, false);
+    }
+
+    /** {@code fromFinished}: a COMPLETED order may also start one (AddOnPricingRequestService: a price asked after the job closed). */
+    @Transactional
+    public AddOnOrderResult createAddOnOrder(long ticketId, UserPrincipal actor, boolean fromFinished) {
         TicketSummaryDto source = requireSummary(ticketId);
         if (!(DealOwnership.isOwnerOrKeyer(source, actor.id()) || tickets.holdsAllSalesDocumentsGrant(actor))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เปิดออเดอร์เพิ่มในงานนี้");
@@ -527,7 +533,10 @@ public class DealPartyService {
             tickets.lockTicketForUpdate(rootId);
         }
         tickets.lockTicketForUpdate(ticketId);
-        requireActive(requireSummary(ticketId));
+        TicketSummaryDto locked = requireSummary(ticketId);
+        if (!(fromFinished && DealLifecycle.COMPLETED.equals(locked.lifecycle()))) {
+            requireActive(locked);
+        }
         TicketSummaryDto root = requireSummary(rootId);
         String code = root.code() + "-" + (parties.countChildren(rootId, "ADD_ON") + 2);
         long newId = parties.forkAddOn(rootId, code, actor.id());

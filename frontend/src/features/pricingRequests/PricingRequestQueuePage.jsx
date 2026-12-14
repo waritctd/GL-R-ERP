@@ -179,18 +179,20 @@ function QueueCard({ row, user, onPickup, canPickup, pickingUp }) {
       <strong className="min-w-0 truncate text-md leading-snug font-extrabold text-text">
         {pricingRequestCustomerName(row) ?? '-'}
       </strong>
-      <span className="min-w-0 truncate text-xs text-text-muted">
+      <span className="min-w-0 truncate text-xs text-text-muted mobile:text-sm">
         {row.ticketCode}{row.projectName ? ` · ${row.projectName}` : ''}
       </span>
-      <span className="min-w-0 truncate text-xs text-text-muted">
-        {pricingRequestRecipientLabel(row.recipientType)}{row.recipientLabel ? ` · ${row.recipientLabel}` : ''} · {row.itemCount} รายการ
+      <span className="min-w-0 truncate text-xs text-text-muted mobile:text-sm">
+        {pricingRequestRecipientLabel(row.recipientType)}{row.recipientLabel ? ` · ${row.recipientLabel}` : ''}
       </span>
-      {row.requiredDate ? (
-        <span className="text-xs text-text-muted">ต้องการภายใน {formatThaiDate(row.requiredDate)}</span>
-      ) : null}
-      {assignee ? (
-        <span className="text-xs text-text-muted">ผู้รับเรื่อง: {assignee}</span>
-      ) : null}
+      {/* Its own wrapping line, so a long recipient name can never truncate the count away. */}
+      <span className="text-xs tabular-nums text-text-muted mobile:text-sm">
+        {[
+          `${row.itemCount} รายการ`,
+          row.requiredDate ? `ต้องการภายใน ${formatThaiDate(row.requiredDate)}` : null,
+          assignee ? `ผู้รับเรื่อง: ${assignee}` : null,
+        ].filter(Boolean).join(' · ')}
+      </span>
       {canPickup ? (
         <Button
           type="button"
@@ -418,7 +420,7 @@ export function PricingRequestQueuePage({ user, showToast }) {
     },
   });
 
-  // Mirrors who canCreatePricingRequest lets through on some job: a rep, or Sales Support on any job.
+  // Mirrors who pricingRequestRoute lets through on some job: a rep, or Sales Support on any job.
   const createButton = user.role === 'sales' || holdsAllSalesDocumentsGrant(user) ? (
     <Button type="button" variant="primary" data-testid="pcr-queue-create" onClick={() => setPickingJob(true)}>
       <Icon name="plus" size={14} />
@@ -475,7 +477,7 @@ export function PricingRequestQueuePage({ user, showToast }) {
         </div>
       ) : null}
 
-      {isMobile ? <p className="m-0 mb-2.5 px-1 text-md text-text-muted">คำขอราคาที่รอฝ่ายนำเข้าดำเนินการ · เรียงจากรอนานที่สุดก่อน</p> : null}
+      {isMobile ? <p className="m-0 mb-2.5 px-1 text-md text-text-muted">คำขอราคาที่รอฝ่ายนำเข้าดำเนินการ{allTabActive ? '' : ' · เรียงจากรอนานที่สุดก่อน'}</p> : null}
 
       {showEmptyWorkPrompt ? (
         // Not DataTable's own emptyState (EmptyState.jsx has no action/button slot, and this is one specific page's

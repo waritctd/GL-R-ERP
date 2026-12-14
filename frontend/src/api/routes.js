@@ -704,6 +704,7 @@ export const API_ROUTES = {
   pricingRequests: {
     listForTicket: (ticketId) => `/api/tickets/${ticketId}/pricing-requests`,
     create: (ticketId) => `/api/tickets/${ticketId}/pricing-requests`,
+    createInAddOn: (ticketId) => `/api/tickets/${ticketId}/add-on-orders/pricing-requests`,
     queue: (params = {}) => {
       const p = new URLSearchParams();
       if (params.status) p.set('status', params.status);

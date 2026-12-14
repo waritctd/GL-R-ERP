@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ALLOWED_TRANSITIONS, canActOnPricingDecision, canCancelPricingRequest, canConfirmOrder, canCreateCustomerQuotation, canCreateDepositNoticeFromQuotation, canCreatePricingRequest, canPickupPricingRequest, canRecordCustomerQuotationOutcome, canSeePricingDecisionSalesView, canSeeRawPricingDecision, canStartCeoReview, canSubmitPricingRequest, canTransition, canUpdatePricingRequest } from './pricingRequestMeta.js';
+import { ALLOWED_TRANSITIONS, canActOnPricingDecision, canCancelPricingRequest, canConfirmOrder, canCreateCustomerQuotation, canCreateDepositNoticeFromQuotation, canPickupPricingRequest, canRecordCustomerQuotationOutcome, canSeePricingDecisionSalesView, canSeeRawPricingDecision, canStartCeoReview, canSubmitPricingRequest, canTransition, canUpdatePricingRequest, pricingRequestRoute } from './pricingRequestMeta.js';
 
 const salesOwner = { id: 1, role: 'sales' };
 const otherSales = { id: 2, role: 'sales' };
@@ -115,15 +115,19 @@ describe('PricingRequestStatus.ALLOWED is the state machine, and this side must 
   });
 });
 
-describe('canCreatePricingRequest', () => {
-  it('allows the deal owner (sales) on an ACTIVE deal', () => {
-    expect(canCreatePricingRequest(salesOwner, activeDeal)).toBe(true);
+describe('pricingRequestRoute', () => {
+  it('is the job itself for the owner before the order, and nothing for anyone else', () => {
+    expect(pricingRequestRoute(salesOwner, activeDeal)).toBe('direct');
+    expect(pricingRequestRoute(otherSales, activeDeal)).toBeNull();
+    expect(pricingRequestRoute(ceo, activeDeal)).toBeNull();
   });
-  it('rejects a non-owner sales rep', () => {
-    expect(canCreatePricingRequest(otherSales, activeDeal)).toBe(false);
-  });
-  it('rejects non-sales roles', () => {
-    expect(canCreatePricingRequest(ceo, activeDeal)).toBe(false);
+  it('is an add-on order once the order is confirmed or the job finished, a wake-up when paused or lost, nothing when cancelled', () => {
+    const confirmed = { ...activeDeal, paymentStatus: 'CUSTOMER_CONFIRMED' };
+    expect(pricingRequestRoute(salesOwner, confirmed)).toBe('addon');
+    expect(pricingRequestRoute(salesOwner, { ...confirmed, lifecycle: 'COMPLETED' })).toBe('addon');
+    expect(pricingRequestRoute(salesOwner, { ...confirmed, lifecycle: 'ON_HOLD' })).toBe('wake');
+    expect(pricingRequestRoute(salesOwner, { ...activeDeal, lifecycle: 'CLOSED_LOST' })).toBe('wake');
+    expect(pricingRequestRoute(salesOwner, { ...confirmed, lifecycle: 'CANCELLED' })).toBeNull();
   });
 });
 

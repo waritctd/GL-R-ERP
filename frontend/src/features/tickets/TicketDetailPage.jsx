@@ -2272,6 +2272,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               {canViewPricingRequests && Boolean(sections.pricingRequest) ? (
                 <PricingRequestPanel ref={pricingRequestPanelRef} ticketId={ticketId} deal={summary} ticketItems={items} user={user} showToast={showToast}
                   parties={canViewDealTracking && partiesQuery.isLoading ? null : parties}
+                  wake={canResumeDeal ? { lost: false, run: () => doAction(() => api.tickets.resume(ticketId, {}), 'ดำเนินการต่อแล้ว') }
+                    : canReopenDeal ? { lost: true, run: () => doAction(() => api.tickets.reopen(ticketId, {}), 'เปิดงานอีกครั้งแล้ว') } : null}
                   openOnMount={searchParams.get('newPriceRequest') === '1'}
                   onOpened={() => setSearchParams((prev) => {
                     const next = new URLSearchParams(prev);
