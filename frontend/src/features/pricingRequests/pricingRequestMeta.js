@@ -135,6 +135,12 @@ export function pricingRequestRoute(user, deal) {
 }
 
 
+/** Mirrors PricingRequestService.link: the requester (who stands in for the owner of a request with no job), any status. */
+export function canLinkPricingRequest(user, pr) {
+  return pr?.ticketId == null
+    && isSalesOwner({ createdById: pr?.ticketCreatedById, keyedById: pr?.ticketKeyedById }, user);
+}
+
 /** Mirrors PricingRequestService.updateDraft: owner sales, DRAFT only. */
 export function canUpdatePricingRequest(user, pr) {
   return isSalesOwner({ createdById: pr?.ticketCreatedById, keyedById: pr?.ticketKeyedById }, user)

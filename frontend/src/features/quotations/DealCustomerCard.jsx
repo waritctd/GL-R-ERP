@@ -267,6 +267,8 @@ export function DealCustomerCard({
   // Desktop (>=1041px) look: ผู้รับ and ช่องทาง get their own panel, and `jobExtra` (ลูกค้า/โครงการ of
   // the picked deal) joins the งาน panel.
   desk = false, jobExtra = null,
+  // A host page that owns the งาน panel and asks for ผู้รับ itself (คำขอราคา): no own panel, no ผู้รับใบเสนอราคา.
+  bare = false, hideRecipient = false,
 }) {
   const { customer, project, entryChannel } = value;
   const phone = useIsMobile();
@@ -509,7 +511,7 @@ export function DealCustomerCard({
     </>
   );
   // M54: เปลี่ยนลูกค้า on a phone is a plain sheet body, not a titled card inside the sheet.
-  const Shell = pickOnly && phone ? PlainShell : Panel;
+  const Shell = bare || (pickOnly && phone) ? PlainShell : Panel;
   const channelBlock = creating && !pickOnly && !attachingToDeal;
   const pickedChannel = !creating && selectedDeal?.entryChannel && selectedDeal.entryChannel !== 'UNSPECIFIED'
     ? entryChannelLabel(selectedDeal.entryChannel).label : null;
@@ -542,7 +544,7 @@ export function DealCustomerCard({
   // sits at is owned elsewhere (owner ruling 2026-09-30, slice-2 scope reduction). The route the
   // off-route pills are judged against is the channel being chosen here on a NEW deal, the picked
   // deal's own channel otherwise (owner ruling 2026-11-07).
-  const recipient = pickOnly ? null : (
+  const recipient = pickOnly || hideRecipient ? null : (
     <QuotationRecipientField
       desk={desk}
       value={value.recipientType ?? ''}

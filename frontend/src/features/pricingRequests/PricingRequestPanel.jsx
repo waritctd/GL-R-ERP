@@ -18,6 +18,7 @@ import {
 } from './pricingRequestMeta.js';
 import { PricingRequestCreateModal } from './PricingRequestCreateModal.jsx';
 import { AddOnPriceModal, PricePartyModal, WakeJobModal } from './PricingRequestPickers.jsx';
+import { forAddOn } from './PricingRequestJobPicker.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { CLOSED_PARTY_STATUSES } from '../tickets/dealPartyMeta.js';
 import { nextAddOnCode } from '../tickets/orderChain.js';
@@ -63,11 +64,6 @@ const EVENT_LABEL = {
  * for the create gate and its live direct quotation; this component does not know about ticket status/stage.
  * `parties`: the deal's parties (null while loading). `openOnMount`: คิวขอราคา sent the user here to create one.
  * `wake`: `{ lost, run }` when this viewer may resume / reopen the paused or lost job (run resolves true on success). */
-// The add-on order has no product lines or parties of its own, so nothing may point at the source job's.
-function forAddOn(payload) {
-  return { ...payload, partyId: null, items: payload.items.map((item) => ({ ...item, sourceTicketItemId: null })) };
-}
-
 export const PricingRequestPanel = forwardRef(function PricingRequestPanel({
   ticketId, deal, ticketItems = [], parties = [], user, showToast, openOnMount = false, onOpened, wake = null,
 }, ref) {

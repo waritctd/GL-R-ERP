@@ -61,8 +61,10 @@ import {
   pricingRequestCustomerName,
   pricingRequestRecipientLabel,
   unitBasisLabel,
+  canLinkPricingRequest,
 } from './pricingRequestMeta.js';
 import { PricingRequestCreateModal } from './PricingRequestCreateModal.jsx';
+import { PricingRequestLinkSheet } from './PricingRequestLinkSheet.jsx';
 import { CeoPricingHeader, CeoPricingWorkspace } from './CeoPricingWorkspace.jsx';
 import {
   ceoRowFigures, cleanNumber, fractionToPct, lineProfitThb, marginOutOfRange, pctToFraction, round2,
@@ -934,6 +936,8 @@ export function PricingRequestDetailPage({ user, showToast }) {
   const [confirmAction, setConfirmAction] = useState(null);
   // Confirm-order is irreversible -> dialog first.
   const [confirmingOrder, setConfirmingOrder] = useState(false);
+  // ผูกกับงาน sheet, for a request that has no job yet.
+  const [linkOpen, setLinkOpen] = useState(false);
   // The customer-change revision UI reuses PricingRequestCreateModal in mode="revision" (seeded
   // from the current request, full item editing).
   const [revisionModalOpen, setRevisionModalOpen] = useState(false);
@@ -3309,6 +3313,16 @@ export function PricingRequestDetailPage({ user, showToast }) {
         />
       )}
 
+      {summary.ticketId == null ? (
+        <div role="note" data-testid="pcr-no-job-banner" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning-border bg-warning-bg px-4 py-3 text-sm text-warning-dark">
+          <span><strong>ยังไม่ระบุงาน</strong> · ผูกกับงานก่อน จึงจะสร้างใบเสนอราคาจากราคานี้ได้</span>
+          {canLinkPricingRequest(user, summary) ? (
+            <Button type="button" variant="primary" data-testid="pcr-link-open" onClick={() => setLinkOpen(true)}>ผูกกับงาน</Button>
+          ) : null}
+        </div>
+      ) : null}
+      {linkOpen ? <PricingRequestLinkSheet summary={summary} user={user} showToast={showToast} onClose={() => setLinkOpen(false)} /> : null}
+
       {/* A pending lead-time change waits for the OWNING rep or a sales manager: one banner per
           request, deciding the whole request at once. The CEO and import never see decide controls
           (the CEO sees only the read-only badge on the factory card). */}
@@ -3380,9 +3394,11 @@ export function PricingRequestDetailPage({ user, showToast }) {
           <DeskPanel title="ภาพรวม" className="[&>div:first-child]:pb-1.5">
             <DeskDl rows={[
               ['งาน', (
-                <Link key="ticket" to={importModel ? `/import/deals/${summary.ticketId}` : `/tickets/${summary.ticketId}`} className="font-mono text-xs text-link no-underline">
-                  {summary.ticketCode}
-                </Link>
+                summary.ticketId == null ? 'ยังไม่ระบุงาน' : (
+                  <Link key="ticket" to={importModel ? `/import/deals/${summary.ticketId}` : `/tickets/${summary.ticketId}`} className="font-mono text-xs text-link no-underline">
+                    {summary.ticketCode}
+                  </Link>
+                )
               )],
               ['โครงการ', summary.projectName],
               ['ผู้รับ', `${pricingRequestRecipientLabel(summary.recipientType)}${summary.recipientLabel ? ` · ${summary.recipientLabel}` : ''}`],
@@ -3401,7 +3417,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       ) : phoneOverview ? (
       <Panel flush title="ภาพรวม" actions={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}>
         <div className="grid gap-3 p-4 md:grid-cols-2">
-          <div className="text-sm"><strong>งาน</strong> <Link to={`/tickets/${summary.ticketId}`} className="text-info underline">{summary.ticketCode}</Link></div>
+          <div className="text-sm"><strong>งาน</strong> {summary.ticketId == null ? 'ยังไม่ระบุงาน' : <Link to={`/tickets/${summary.ticketId}`} className="text-info underline">{summary.ticketCode}</Link>}</div>
           <div className="text-sm"><strong>ผู้รับ</strong> {pricingRequestRecipientLabel(summary.recipientType)}{summary.recipientLabel ? ` · ${summary.recipientLabel}` : ''}</div>
           <div className="text-sm"><strong>ต้องการภายใน</strong> {formatThaiDate(summary.requiredDate)}</div>
           <div className="text-sm"><strong>ฝ่ายนำเข้า</strong> ผู้รับเรื่องและประสานราคาโรงงาน</div>
@@ -3859,7 +3875,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
                   type="button"
                   variant="primary"
                   className="self-start"
-                  onClick={() => createDealQuotationFromRequest.mutate()}
+                  onClick={() => (summary.ticketId == null ? setLinkOpen(true) : createDealQuotationFromRequest.mutate())}
                   disabled={createDealQuotationFromRequest.isPending}
                 >
                   เขียนใบเสนอราคาใหม่จากคำขอราคา
@@ -3878,7 +3894,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
                     plain boolean keeps the endpoint (also callable by import) free of any
                     price-shaped fact; see PricingDecisionSalesViewDto#newFormPricing. */}
                 {!decisionSalesView?.newFormPricing ? (
-                  <Button type="button" variant="secondary" className="self-start" onClick={() => createQuotation.mutate()} disabled={createQuotation.isPending}>
+                  <Button type="button" variant="secondary" className="self-start" onClick={() => (summary.ticketId == null ? setLinkOpen(true) : createQuotation.mutate())} disabled={createQuotation.isPending}>
                     สร้างร่างใบเสนอราคาลูกค้า
                   </Button>
                 ) : null}
@@ -3888,7 +3904,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
                   type="button"
                   variant="primary"
                   className="self-start"
-                  onClick={() => createDealQuotationFromRequest.mutate()}
+                  onClick={() => (summary.ticketId == null ? setLinkOpen(true) : createDealQuotationFromRequest.mutate())}
                   disabled={createDealQuotationFromRequest.isPending}
                 >
                   เขียนใบเสนอราคาจากคำขอราคา

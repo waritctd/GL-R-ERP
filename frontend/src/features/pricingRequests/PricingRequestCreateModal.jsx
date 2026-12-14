@@ -3,6 +3,10 @@ import { api } from '../../api/index.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { Panel } from '../../components/common/Layout.jsx';
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { formatThaiDate } from '../../utils/format.js';
 import { RECIPIENT_OPTIONS, UNIT_BASIS_OPTIONS } from './pricingRequestMeta.js';
 import { FormField } from '../../components/common/FormField.jsx';
 import { QuotationItemRow, newItemClientId } from '../quotations/QuotationItemRow.jsx';
@@ -389,6 +393,41 @@ function pricingRequestItemInputFromRow(item) {
   };
 }
 
+/** The form as a page (/pricing-requests/new, boards PN01/PN04): the page's งาน panel, the form, and a สรุป rail with
+ * the two send buttons (a sticky bar on a phone). */
+function PageLayout({ jobSection, jobSummary, items, requiredDate, saving, onSaveDraft, onSubmit, children }) {
+  const phone = useIsMobile();
+  const named = items.filter((row) => (row.brand || row.model || row.productDescription || row.productId)).length;
+  const actions = (
+    <>
+      <Button type="button" variant="primary" disabled={saving} onClick={onSubmit} data-testid="pcr-page-submit">
+        {saving ? 'กำลังส่ง…' : 'ส่งให้ฝ่ายนำเข้า'}
+      </Button>
+      <Button type="button" variant="secondary" disabled={saving} onClick={onSaveDraft} data-testid="pcr-page-save">
+        {saving ? 'กำลังบันทึก…' : 'บันทึกร่าง'}
+      </Button>
+    </>
+  );
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_320px] items-start gap-4 mobile:grid-cols-1">
+      <div className="grid min-w-0 gap-4">
+        {jobSection}
+        <Panel title="รายละเอียดคำขอราคา">{children}</Panel>
+      </div>
+      {phone ? <PhoneActionBar>{actions}</PhoneActionBar> : (
+        <Panel title="สรุป" className="grid gap-3">
+          <dl className="m-0 grid gap-3 text-sm">
+            <div><dt className="text-xs text-text-muted">งาน</dt><dd className="m-0 font-bold">{jobSummary || 'ยังไม่ระบุ'}</dd></div>
+            <div><dt className="text-xs text-text-muted">รายการสินค้า</dt><dd className="m-0 font-bold">{named ? `${named} รายการ` : 'ยังไม่มี'}</dd></div>
+            <div><dt className="text-xs text-text-muted">ต้องการราคาภายใน</dt><dd className="m-0 font-bold">{requiredDate ? formatThaiDate(requiredDate) : '-'}</dd></div>
+          </dl>
+          <div className="grid gap-2">{actions}</div>
+        </Panel>
+      )}
+    </div>
+  );
+}
+
 /**
  * Create/submit modal for a new PricingRequest. Also the edit modal for an existing DRAFT: pass
  * `mode="edit"` + `initialValue` (that request's summary + items, as returned by
@@ -428,6 +467,9 @@ export function PricingRequestCreateModal({
   sourceQuotation = null,
   // Create mode only: one line above the form saying where this request will live (an add-on order).
   notice = null,
+  // Page mode (/pricing-requests/new): the same form laid out as a page instead of a dialog. `jobSection` is the
+  // งาน panel the page owns, `jobSummary` its one-line answer for the สรุป rail.
+  page = false, jobSection = null, jobSummary = '',
 }) {
   const isEdit = mode === 'edit';
   const isRevision = mode === 'revision';
@@ -889,18 +931,15 @@ export function PricingRequestCreateModal({
     }
   }
 
-  return (
-    <Modal
-      title={isLines ? 'แก้ไขรายการสินค้า' : isEdit ? 'แก้ไขร่างคำขอราคา' : isRevision ? 'สร้างรอบแก้ไขตามการเปลี่ยนแปลงของลูกค้า' : 'สร้างคำขอราคา'}
-      subtitle={isLines
+  const dialogTitle = isLines ? 'แก้ไขรายการสินค้า' : isEdit ? 'แก้ไขร่างคำขอราคา' : isRevision ? 'สร้างรอบแก้ไขตามการเปลี่ยนแปลงของลูกค้า' : 'สร้างคำขอราคา';
+  const dialogSubtitle = isLines
         ? 'แก้ไขข้อมูลสินค้าที่ฝ่ายขายกรอกไม่ถูกต้อง — ราคาโรงงานที่บันทึกไว้ไม่เปลี่ยน หากสเปกเปลี่ยนให้ขอราคาโรงงานใหม่'
         : isEdit
         ? 'แก้ไขรายละเอียดคำขอราคานี้ก่อนส่งให้ฝ่ายนำเข้า — บันทึกแล้วยังคงเป็นร่างจนกว่าจะกดส่ง'
         : isRevision
           ? 'แก้ไขสินค้า/จำนวน/ผู้รับ/วันที่ตามที่ลูกค้าต้องการ — คำขอราคาเดิมจะถูกเก็บไว้ไม่เปลี่ยนแปลง และรายการนี้จะเริ่มเป็นร่างใหม่'
-          : 'ส่งรายการสินค้าให้ฝ่ายนำเข้าเสนอราคา — แนบไฟล์ประกอบได้หลังบันทึกร่าง'}
-      onClose={onClose}
-      footer={isLines ? (
+          : 'ส่งรายการสินค้าให้ฝ่ายนำเข้าเสนอราคา — แนบไฟล์ประกอบได้หลังบันทึกร่าง';
+  const footerNode = isLines ? (
         <>
           <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>ยกเลิก</Button>
           <Button type="button" variant="primary" disabled={saving} onClick={handleSaveLines}>
@@ -935,8 +974,8 @@ export function PricingRequestCreateModal({
             {saving ? 'กำลังส่ง…' : 'ส่งให้ฝ่ายนำเข้า'}
           </Button>
         </>
-      )}
-    >
+      );
+  const bodyNode = (
       <div ref={bodyRef} className="flex flex-col gap-4">
         {notice ? <p className="m-0 rounded-md bg-info-bg px-3 py-2 text-sm text-text">{notice}</p> : null}
         {isRevision ? (
@@ -1154,6 +1193,27 @@ export function PricingRequestCreateModal({
         {info ? <div className="text-xs font-bold text-info mobile:text-sm" role="status">{info}</div> : null}
         {error ? <div className="rounded-md bg-danger-bg px-3 py-2.5 text-sm font-bold text-danger-dark" role="alert">{error}</div> : null}
       </div>
+  );
+
+  if (page) {
+    return (
+      <PageLayout
+        jobSection={jobSection}
+        jobSummary={jobSummary}
+        items={items}
+        requiredDate={requiredDate}
+        saving={saving}
+        onSaveDraft={handleSaveDraft}
+        onSubmit={handleSubmitToImport}
+      >
+        {bodyNode}
+      </PageLayout>
+    );
+  }
+
+  return (
+    <Modal title={dialogTitle} subtitle={dialogSubtitle} onClose={onClose} footer={footerNode}>
+      {bodyNode}
     </Modal>
   );
 }

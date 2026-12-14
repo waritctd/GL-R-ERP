@@ -1,15 +1,10 @@
-import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../../api/index.js';
-import { queryKeys } from '../../api/queryKeys.js';
+import { useState } from 'react';
 import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { cn } from '../../utils/cn.js';
-import { matchesDeal } from '../quotations/DealPicker.jsx';
 import { PARTY_ROLE_LABEL } from '../tickets/dealPartyMeta.js';
 import { useProjectOrders } from '../tickets/OrderSwitcher.jsx';
 import { displayOrderCode, nextAddOnCode, openAddOnOrders } from '../tickets/orderChain.js';
-import { pricingRequestRoute } from './pricingRequestMeta.js';
 
 /** One radio row of the two choice sheets below. */
 function ChoiceRow({ name, checked, onSelect, title, hint }) {
@@ -130,65 +125,6 @@ export function AddOnPriceModal({ deal, onClose, onPickExisting, onPickNew }) {
       <p className="m-0 mt-3 rounded-md bg-info-bg px-3.5 py-3 text-sm text-text mobile:text-md">
         ออเดอร์เดิมไม่ถูกแก้ไข ออเดอร์ใหม่จะเปิดเมื่อกดบันทึกหรือส่งคำขอ ถ้าปิดก่อนจะไม่มีอะไรเกิดขึ้น
       </p>
-    </Modal>
-  );
-}
-
-// Enough to scroll through on a phone; the search narrows the rest.
-const MAX_ROWS = 30;
-
-/** What picking this job leads to, in the row's own words. */
-function routeHint(user, job) {
-  const route = pricingRequestRoute(user, job);
-  if (route === 'addon') return 'ยืนยันคำสั่งซื้อแล้ว จะอยู่ในออเดอร์เพิ่ม';
-  if (route === 'wake') return job.lifecycle === 'CLOSED_LOST' ? 'เสียงาน ต้องเปิดงานอีกครั้งก่อน' : 'พักงาน ต้องเปิดงานต่อก่อน';
-  return job.liveDirectQuotation ? `มี ${job.liveDirectQuotation.number}` : 'ยังไม่มีใบเสนอราคา';
-}
-
-/** คิวขอราคา's create button: pick the job first. The job page then opens the same form it always had. */
-export function PriceJobModal({ user, onClose, onPick }) {
-  const [search, setSearch] = useState('');
-  const [jobId, setJobId] = useState(null);
-  const jobsQuery = useQuery({
-    queryKey: queryKeys.ticketList(''),
-    queryFn: () => api.tickets.list({}).then((response) => response?.tickets ?? []),
-  });
-  const needle = search.trim().toLowerCase();
-  const jobs = useMemo(
-    () => (jobsQuery.data ?? []).filter((job) => pricingRequestRoute(user, job) != null && matchesDeal(job, needle)),
-    [jobsQuery.data, user, needle],
-  );
-  const shown = jobs.slice(0, MAX_ROWS);
-  const picked = shown.find((job) => job.id === jobId);
-  return (
-    <Modal
-      title="สร้างคำขอราคา"
-      subtitle="เลือกงานที่จะขอราคา"
-      onClose={onClose}
-      footer={(
-        <>
-          <Button variant="secondary" onClick={onClose}>ยกเลิก</Button>
-          <Button variant="primary" disabled={!picked} onClick={() => onPick(picked)}>ไปกรอกคำขอราคา</Button>
-        </>
-      )}
-    >
-      <div className="grid gap-3">
-        <input type="search" enterKeyHint="search" aria-label="ค้นหางาน" placeholder="ค้นหาเลขงาน ลูกค้า โครงการ" value={search} onChange={(e) => setSearch(e.target.value)} />
-        {jobsQuery.isLoading ? <p className="m-0 text-sm text-text-muted mobile:text-md">กำลังโหลดงาน…</p> : null}
-        {jobsQuery.isError ? <p role="alert" className="m-0 text-sm font-bold text-danger-dark mobile:text-md">โหลดรายการงานไม่สำเร็จ ลองปิดแล้วเปิดใหม่</p> : null}
-        {jobsQuery.isSuccess && jobs.length === 0 ? <p className="m-0 text-sm text-text-muted mobile:text-md">ไม่พบงานที่ขอราคาได้</p> : null}
-        <div role="radiogroup" aria-label="งาน" className="grid gap-1">
-          {shown.map((job) => (
-            <ChoiceRow key={job.id} name="price-job" checked={job.id === jobId} onSelect={() => setJobId(job.id)}
-              title={job.customerName ?? job.projectName ?? '-'}
-              hint={[job.code, job.customerName ? job.projectName : null, routeHint(user, job)].filter(Boolean).join(' · ')} />
-          ))}
-        </div>
-        <p className="m-0 text-sm text-text-muted">
-          {jobs.length > MAX_ROWS ? `แสดง ${MAX_ROWS} จาก ${jobs.length} งาน พิมพ์ค้นหาเพื่อให้เหลือน้อยลง · ` : ''}
-          ไม่แสดงงานที่ยกเลิกแล้ว
-        </p>
-      </div>
     </Modal>
   );
 }

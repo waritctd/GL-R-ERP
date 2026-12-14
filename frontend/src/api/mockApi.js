@@ -1736,7 +1736,7 @@ function mockCustomerQuotationViewAccess(id) {
   if (!quotation) fail('ไม่พบใบเสนอราคาลูกค้านี้', 404);
   if (user.role === 'sales') {
     const pr = findPricingRequestRaw(quotation.pricingRequestId);
-    const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+    const ticket = mockPrTicket(pr);
     if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   }
   return quotation;
@@ -1748,7 +1748,7 @@ function mockCustomerQuotationEditAccess(id, user) {
   const quotation = mockCustomerQuotations.find((q) => q.id === Number(id));
   if (!quotation) fail('ไม่พบใบเสนอราคาลูกค้านี้', 404);
   const pr = findPricingRequestRaw(quotation.pricingRequestId);
-  const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+  const ticket = mockPrTicket(pr);
   if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   return quotation;
 }
@@ -1800,7 +1800,7 @@ function ensureMockDiscountApprovalsRaised(quotation, user) {
   }
   if (newlyRequested.length === 0) return;
   const pr = findPricingRequestRaw(quotation.pricingRequestId);
-  const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+  const ticket = mockPrTicket(pr);
   const itemList = newlyRequested.map((i) => i.id).join(', ');
   const message = `ใบเสนอราคา ${quotation.number} มีส่วนลดรอการอนุมัติจาก CEO (รายการ ${itemList})`;
   pushPricingRequestEvent(pr, user, 'DISCOUNT_APPROVAL_REQUESTED', null, null, message);
@@ -1861,8 +1861,19 @@ td{border:1px solid #e2e8f0;padding:8px 10px;font-size:13px}
 // Mirrors PricingRequestService.detail()'s join: the ticket a request belongs to is looked up fresh every time
 // (never cached on the request record), same as PricingRequestSummaryDto's
 // ticketCode/projectName/customerName/ ticketCreatedById fields.
+// A request with no job yet (V283) reads as owned by its requester, like PricingRequestRepository's SUMMARY_SELECT.
+function mockPrTicket(pr) {
+  return db.tickets.find((t) => t.id === pr.ticketId)
+    ?? (pr.ticketId == null ? { createdById: pr.requestedById, keyedById: null, lifecycle: 'ACTIVE' } : undefined);
+}
+
+// Mirrors PricingRequestSummaryDto#requireTicketId: no quotation, order or purchase before a request has a job.
+function requireMockPrLinked(pr) {
+  if (pr.ticketId == null) fail('ยังไม่ระบุงาน ผูกคำขอราคากับงานก่อน จึงสร้างใบเสนอราคาจากราคานี้ได้', 409);
+}
+
 function buildPricingRequestSummary(pr) {
-  const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+  const ticket = mockPrTicket(pr);
   return {
     id: pr.id,
     requestCode: pr.requestCode,
@@ -1932,7 +1943,7 @@ function requirePricingRequestViewable(id, user) {
   const holder = holdsReadAllSalesGrant(user);
   if (!PRICING_REQUEST_VIEWER_ROLES.includes(user.role) && !holder) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   const pr = findPricingRequestRaw(id);
-  const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+  const ticket = mockPrTicket(pr);
   const draftOversight = user.role === 'ceo' || user.role === 'sales_manager' || holder;
   if (pr.status === 'DRAFT' && !draftOversight && !actsAsOwner(ticket, user)) {
     fail('ไม่พบคำขอราคานี้', 404);
@@ -21733,7 +21744,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       let list = mockPricingRequests;
       if (user.role === 'sales' && !holder) {
-        list = list.filter((pr) => actsAsOwner(db.tickets.find((t) => t.id === pr.ticketId), user));
+        list = list.filter((pr) => actsAsOwner(mockPrTicket(pr), user));
       }
       // Mirrors PricingRequestService.list's draft-privacy clause: a DRAFT is the owning rep's
       // private scratchpad, visible only to them plus ceo/sales_manager oversight. import must not
@@ -21742,7 +21753,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const draftOversight = user.role === 'ceo' || user.role === 'sales_manager' || holder;
       list = list.filter((pr) => pr.status !== 'DRAFT'
         || draftOversight
-        || actsAsOwner(db.tickets.find((t) => t.id === pr.ticketId), user));
+        || actsAsOwner(mockPrTicket(pr), user));
       if (params.status) {
         list = list.filter((pr) => pr.status === params.status);
       } else {
@@ -21752,7 +21763,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (params.assignedImportId) list = list.filter((pr) => pr.assignedImportId === Number(params.assignedImportId));
       const activeOnly = params.activeOnly === undefined || params.activeOnly === true || params.activeOnly === 'true';
       if (activeOnly) {
-        list = list.filter((pr) => (db.tickets.find((t) => t.id === pr.ticketId)?.lifecycle ?? 'ACTIVE') === 'ACTIVE');
+        list = list.filter((pr) => (mockPrTicket(pr)?.lifecycle ?? 'ACTIVE') === 'ACTIVE');
       }
       return delay({ items: list.map(buildPricingRequestSummary) });
     },
@@ -21786,15 +21797,47 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
     },
 
+    // POST /api/pricing-requests: PricingRequestService#createDraft with no ticket (V283).
+    async createWithoutJob(payload) {
+      return api.pricingRequests.create(null, payload);
+    },
+
+    // POST /api/pricing-requests/{id}/link: PricingRequestService#link. A paused or lost job is woken by the caller first.
+    async link(id, { ticketId, partyId = null }) {
+      const user = hasRole('sales');
+      const pr = requirePricingRequestViewable(id, user);
+      if (!actsAsOwner(mockPrTicket(pr), user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (pr.ticketId != null) fail('คำขอราคานี้ผูกกับงานแล้ว', 409);
+      const ticket = db.tickets.find((t) => t.id === Number(ticketId));
+      if (!ticket) fail('ไม่พบงานนี้', 404);
+      if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      requirePricingRequestDealActive(ticket);
+      if (ticket.paymentStatus != null) fail('งานนี้ยืนยันคำสั่งซื้อแล้ว ให้เลือกออเดอร์เพิ่มของงานนี้', 409);
+      if (partyId != null) {
+        const party = mockDealParties.find((p) => p.id === Number(partyId) && p.ticketId === ticket.id);
+        if (!party) fail('ไม่พบผู้รับเหมารายนี้ในงาน', 400);
+        if (party.role !== pr.recipientType) fail('ผู้รับคำขอราคาไม่ตรงกับรายที่เลือก', 400);
+      }
+      const root = pr.rootPricingRequestId ?? pr.parentPricingRequestId ?? pr.id;
+      mockPricingRequests
+        .filter((x) => x.ticketId == null && (x.id === root || x.parentPricingRequestId === root || x.id === pr.id))
+        .forEach((x) => { x.ticketId = ticket.id; x.partyId = partyId; x.events.forEach((e) => { e.ticketId = ticket.id; }); });
+      pushPricingRequestEvent(pr, user, 'PRICING_REQUEST_UPDATED', pr.status, pr.status, `ผูกกับงาน ${ticket.code}`);
+      return delay({ pricingRequest: buildPricingRequestDetail(pr) });
+    },
+
     async create(ticketId, payload) {
       // Mirrors PricingRequestService.createDraft: sales (deal owner), deal must be ACTIVE, and every field is
       // validated BEFORE persisting.
       const user = hasRole('sales');
-      const ticket = db.tickets.find((t) => t.id === Number(ticketId));
-      if (!ticket) fail('ไม่พบงานนี้', 404);
-      requirePricingRequestDealActive(ticket);
-      requireMockOrderNotConfirmed(ticket);
-      if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      // ticketId null = a request raised before its job is known (V283).
+      const ticket = ticketId == null ? null : db.tickets.find((t) => t.id === Number(ticketId));
+      if (ticketId != null && !ticket) fail('ไม่พบงานนี้', 404);
+      if (ticket) {
+        requirePricingRequestDealActive(ticket);
+        requireMockOrderNotConfirmed(ticket);
+        if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      }
       if (!payload.clientRequestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.clientRequestId)) {
         fail('clientRequestId ต้องเป็น UUID', 400);
       }
@@ -21802,7 +21845,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         pr.requestedById === user.id && pr.clientRequestId === payload.clientRequestId
       ));
       if (existing) {
-        if (existing.ticketId !== Number(ticketId)) fail('clientRequestId นี้ถูกใช้ไปแล้วกับงานอื่น', 409);
+        if ((existing.ticketId ?? null) !== (ticketId == null ? null : Number(ticketId))) fail('clientRequestId นี้ถูกใช้ไปแล้วกับงานอื่น', 409);
         return delay({ pricingRequest: buildPricingRequestDetail(existing) });
       }
       if (!PRICING_REQUEST_RECIPIENT_VALUES.includes(payload.recipientType)) {
@@ -21822,6 +21865,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail('ต้องระบุผู้รับคำขอราคา (recipientContactId หรือ recipientLabel)', 400);
       }
       // PricingRequestService#validateParty
+      if (payload.partyId != null && !ticket) fail('เลือกผู้รับเหมาได้เมื่อระบุงานแล้วเท่านั้น', 400);
       if (payload.partyId != null) {
         const party = mockDealParties.find((p) => p.id === Number(payload.partyId) && p.ticketId === ticket.id);
         if (!party) fail('ไม่พบผู้รับเหมารายนี้ในงาน', 400);
@@ -21832,7 +21876,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       // Header terms.
       requirePricingRequestHeaderTermsValid(payload);
-      const validSourceItemIds = new Set((ticket.items ?? []).map((i) => i.id));
+      const validSourceItemIds = new Set((ticket?.items ?? []).map((i) => i.id));
       for (const item of payload.items) {
         if (item.sourceTicketItemId != null && !validSourceItemIds.has(item.sourceTicketItemId)) {
           fail(`sourceTicketItemId ${item.sourceTicketItemId} ไม่ได้เป็นของงาน ${ticketId}`, 400);
@@ -21904,7 +21948,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         catalogModel: null,
       }));
       const pr = {
-        id, requestCode, ticketId: Number(ticketId),
+        id, requestCode, ticketId: ticketId == null ? null : Number(ticketId),
         recipientType: payload.recipientType,
         recipientContactId: payload.recipientContactId ?? null,
         recipientLabel: payload.recipientLabel ?? null,
@@ -21955,7 +21999,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // schema), validated unconditionally like create().
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (pr.status !== 'DRAFT') fail(`ต้องเป็นคำขอราคาที่อยู่ในสถานะ 'DRAFT' เท่านั้น (สถานะปัจจุบัน: '${pr.status}')`, 409);
       if (!payload.recipientType?.trim()) fail('recipientType ต้องไม่เว้นว่าง', 400);
@@ -22092,7 +22136,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!['IMPORT_REVIEWING', 'AWAITING_FACTORY_RESPONSE'].includes(pr.status)) {
         fail(`ระบุโรงงานได้เฉพาะคำขอราคาที่อยู่ระหว่างการดำเนินการของฝ่ายนำเข้าเท่านั้น (สถานะปัจจุบัน: '${pr.status}')`, 409);
       }
-      requirePricingRequestDealActive(db.tickets.find((t) => t.id === pr.ticketId));
+      requirePricingRequestDealActive(mockPrTicket(pr));
       const factoryId = Number(payload?.factoryId);
       const factoryMaster = mockPriceImportFactories.find((f) => f.factoryId === factoryId);
       if (!factoryId || !factoryMaster) fail('ไม่พบโรงงานนี้ในระบบ', 404);
@@ -22143,7 +22187,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!['IMPORT_REVIEWING', 'AWAITING_FACTORY_RESPONSE'].includes(pr.status)) {
         fail(`แก้ไขรายการสินค้าได้เฉพาะคำขอราคาที่อยู่ระหว่างการดำเนินการของฝ่ายนำเข้าเท่านั้น (สถานะปัจจุบัน: '${pr.status}')`, 409);
       }
-      requirePricingRequestDealActive(db.tickets.find((t) => t.id === pr.ticketId));
+      requirePricingRequestDealActive(mockPrTicket(pr));
       const edits = payload?.items ?? [];
       if (edits.length === 0) fail('items ต้องไม่ว่าง', 400);
       requirePricingRequestItemFieldsComplete(edits.map((e) => e.item));
@@ -22820,7 +22864,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async getPricingDecisionSalesView(id) {
       const user = hasRole('sales', 'sales_manager', 'ceo', 'import');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (user.role === 'sales' && !actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const decision = mockPricingDecisions.find((d) => d.pricingRequestId === pr.id && d.status === 'APPROVED');
       if (!decision) fail('ยังไม่มีมติราคาที่ได้รับอนุมัติ', 404);
@@ -23284,7 +23328,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       decision.updatedAt = new Date().toISOString();
       pr.status = 'APPROVED_FOR_QUOTATION';
       pushPricingRequestEvent(pr, user, 'PRICING_DECISION_APPROVED', 'CEO_REVIEWING', 'APPROVED_FOR_QUOTATION');
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       addNotification(pr.requestedById, pr.ticketId, ticket?.code, 'PRICING_DECISION_APPROVED',
         `คำขอราคา ${pr.requestCode} ได้รับอนุมัติราคาขายแล้ว`);
       return delay({ decision });
@@ -23309,7 +23353,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // info tone, so mock mode would be a wrong design/QA reference for the CEO return path.
       pr.status = 'AWAITING_FACTORY_RESPONSE';
       pushPricingRequestEvent(pr, user, 'PRICING_DECISION_RETURNED', 'CEO_REVIEWING', 'AWAITING_FACTORY_RESPONSE', payload.returnReason);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (pr.assignedImportId != null) {
         addNotification(pr.assignedImportId, pr.ticketId, ticket?.code, 'PRICING_DECISION_RETURNED',
           `คำขอราคา ${pr.requestCode} ถูก CEO ตีกลับให้แก้ไขต้นทุน`);
@@ -23324,8 +23368,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async createCustomerQuotation(id, payload = {}) {
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      requireMockPrLinked(pr);
       if (payload.clientRequestId) {
         const replay = mockCustomerQuotations.find(
           (q) => q.issuedById === user.id && q.clientRequestId === payload.clientRequestId);
@@ -23350,7 +23395,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = hasRole('sales', 'sales_manager', 'ceo', 'import');
       const pr = findPricingRequestRaw(id);
       if (user.role === 'sales') {
-        const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+        const ticket = mockPrTicket(pr);
         if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       }
       return delay({
@@ -23439,7 +23484,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       preview.issueClientRequestId = payload.clientRequestId ?? null;
 
       const pr = findPricingRequestRaw(preview.pricingRequestId);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       // Only the FIRST issue moves the pricing request — a revision's re-issue is a no-op transition (mirrors
       // PricingRequestStatus.QUOTATION_ISSUED being terminal).
       if (pr.status === 'APPROVED_FOR_QUOTATION') {
@@ -23487,7 +23532,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         if (replay) return delay({ quotation: replay });
       }
       const pr = findPricingRequestRaw(source.pricingRequestId);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       const decision = mockPricingDecisions.find((d) => d.pricingRequestId === pr.id && d.status === 'APPROVED');
       if (!decision) fail('ยังไม่มีราคาขายที่ CEO อนุมัติ', 409);
       // Preserve each prior line's discount by pricingRequestItemId, same as the real service.
@@ -23555,7 +23600,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (payload.outcome === 'ACCEPTED') quotation.acceptedAt = now;
       if (payload.outcome === 'REJECTED') quotation.rejectedAt = now;
 
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       const eventKind = payload.outcome === 'ACCEPTED' ? 'CUSTOMER_QUOTATION_ACCEPTED'
         : payload.outcome === 'REJECTED' ? 'CUSTOMER_QUOTATION_REJECTED' : 'CUSTOMER_QUOTATION_REVISION_REQUESTED';
       const label = payload.outcome === 'ACCEPTED' ? 'ลูกค้ายอมรับแล้ว'
@@ -23599,7 +23644,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // there is no "counter-offer" concept.
       approval.approvedFinalUnitPrice = approval.requestedFinalUnitPrice;
       const pr = findPricingRequestRaw(approval.pricingRequestId);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       const message = `CEO อนุมัติส่วนลดรายการที่ ${approval.quotationItemId} ในใบเสนอราคา ${approval.quotationNumber} ที่ราคา ${approval.approvedFinalUnitPrice}`;
       pushPricingRequestEvent(pr, user, 'DISCOUNT_APPROVED', null, null, message);
       addNotification(approval.requestedBy, pr.ticketId, ticket?.code, 'DISCOUNT_APPROVED', message);
@@ -23618,7 +23663,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       approval.decidedAt = new Date().toISOString();
       approval.rejectionReason = payload.reason.trim();
       const pr = findPricingRequestRaw(approval.pricingRequestId);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       const message = `CEO ปฏิเสธส่วนลดรายการที่ ${approval.quotationItemId} ในใบเสนอราคา ${approval.quotationNumber}: ${approval.rejectionReason}`;
       pushPricingRequestEvent(pr, user, 'DISCOUNT_REJECTED', null, null, message);
       addNotification(approval.requestedBy, pr.ticketId, ticket?.code, 'DISCOUNT_REJECTED', message);
@@ -23632,7 +23677,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async confirmOrder(id, payload = {}) {
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       // Owner-only, mirrors OrderConfirmationService.requireOwner (ticket owner, not merely the pricing request's
       // own requestedById).
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -23697,7 +23742,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async createDepositNoticeFromQuotation(id, payload = {}) { // eslint-disable-line no-unused-vars -- hrApi arity; Java ignores the typed percent
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
 
       // Mirrors OrderConfirmationService.createDepositNoticeFromQuotation: the ACCEPTED legacy
@@ -23770,7 +23815,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // identifiable, requiredDate not in the past, no duplicate sourceTicketItemId across lines.
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (pr.status !== 'DRAFT') fail(`ต้องเป็นคำขอราคาที่อยู่ในสถานะ 'DRAFT' เท่านั้น (สถานะปัจจุบัน: '${pr.status}')`, 409);
       requirePricingRequestDealActive(ticket);
@@ -23814,7 +23859,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = hasRole('import');
       const pr = findPricingRequestRaw(id);
       if (pr.status !== 'SUBMITTED') fail('รับเรื่องได้เฉพาะคำขอราคาที่ถูกยื่นแล้วเท่านั้น', 409);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       requirePricingRequestDealActive(ticket);
       const now = new Date().toISOString();
       pr.status = 'IMPORT_REVIEWING';
@@ -23934,7 +23979,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // TicketService.cancel, which has none), any status the transition table allows into CANCELLED.
       const user = requireSession();
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       const isOwnerOrCeo = user.role === 'ceo' || actsAsOwner(ticket, user);
       if (!isOwnerOrCeo) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (!pricingRequestCanTransition(pr.status, 'CANCELLED')) {
@@ -23960,7 +24005,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // visible-but-not-owned — see that helper.
       const user = hasRole('sales');
       const pr = requirePricingRequestViewable(id, user);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (pr.status !== 'DRAFT') {
         fail('แนบไฟล์ได้เฉพาะเมื่อคำขอราคายังเป็นแบบร่างเท่านั้น', 409);
@@ -24302,8 +24347,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async createFromPricingRequest(pricingRequestId) {
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(pricingRequestId);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      requireMockPrLinked(pr);
       if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานต้นทางต้องอยู่ในสถานะ ACTIVE', 409);
       // The service's re-quote: a request already QUOTATION_ISSUED may be quoted again (its quotation was
       // rejected, expired or sent back for changes; the live-quotation guard below refuses the rest),

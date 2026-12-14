@@ -172,20 +172,11 @@ describe('PricingRequestQueuePage', () => {
   });
 });
 
-describe('สร้างคำขอราคา (request #129)', () => {
-  it('lets Sales Support pick any job that is not cancelled; import and the CEO get no button', async () => {
+describe('สร้างคำขอราคา (request #129, #131)', () => {
+  it('opens the blank request page for sales and Sales Support; import and the CEO get no button', async () => {
     api.pricingRequests.queue.mockResolvedValue({ items: [] });
-    const job = (id, extra = {}) => ({ id, code: `DL-2026-90${id}`, customerName: `บริษัท ตัวอย่าง ${id} จำกัด`, createdById: 99, lifecycle: 'ACTIVE', ...extra });
-    api.tickets.list.mockResolvedValue({ tickets: [
-      job(11, { liveDirectQuotation: { number: 'QT-2026-9011-1' } }), job(12), job(13, { paymentStatus: 'CUSTOMER_CONFIRMED' }), job(14, { lifecycle: 'CANCELLED' }),
-    ] });
     const { unmount } = renderQueuePage({ id: 7, name: 'ซัพพอร์ต', role: 'sales', canManageAllSalesDocuments: true });
-    fireEvent.click(await screen.findByTestId('pcr-queue-create'));
-    expect((await screen.findByText(/มี QT-2026-9011-1/)).textContent).toContain('DL-2026-9011');
-    expect(screen.getAllByRole('radio')).toHaveLength(3);
-    expect(screen.getByText(/DL-2026-9013 · ยืนยันคำสั่งซื้อแล้ว จะอยู่ในออเดอร์เพิ่ม/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('ค้นหางาน'), { target: { value: '9012' } });
-    expect(screen.getAllByRole('radio')).toHaveLength(1);
+    expect(await screen.findByTestId('pcr-queue-create')).toBeTruthy();
     unmount();
 
     for (const user of [importUser, ceoUser]) {
@@ -194,5 +185,11 @@ describe('สร้างคำขอราคา (request #129)', () => {
       expect(screen.queryByTestId('pcr-queue-create')).toBeNull();
       view.unmount();
     }
+  });
+
+  it('tags a request that has no job', async () => {
+    api.pricingRequests.queue.mockResolvedValue({ items: [row({ ticketId: null, ticketCode: null })] });
+    renderQueuePage({ id: 7, name: 'ซัพพอร์ต', role: 'sales', canManageAllSalesDocuments: true });
+    expect((await screen.findAllByText('ยังไม่ระบุงาน')).length).toBeGreaterThan(0);
   });
 });
