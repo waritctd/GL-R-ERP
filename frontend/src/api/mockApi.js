@@ -10475,18 +10475,18 @@ async function mockConfirmDepositPaid(id, options = {}, receivedAmount = null) {
   const ticket = findTicketRaw(Number(id));
   requireMockAccountScope(user, ticket);
   requireActive(ticket);
-  if (ticket.paymentStatus !== 'DEPOSIT_NOTICE_ISSUED') fail('ต้องออกใบแจ้งรับมัดจำก่อนจึงจะยืนยันรับชำระมัดจำได้', 409);
+  if (['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)) fail('ยืนยันรับมัดจำไปแล้ว', 409);
   const notice = latestIssuedDepositNotice(ticket.id);
-  let amount = notice?.totalPayable ?? moneyValue(payableAmount(ticket) * 0.5); // VAT-inclusive
-  if (amount <= 0) fail('ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ', 409);
+  let amount = notice?.totalPayable ?? null; // VAT-inclusive
   let note = 'ยืนยันรับมัดจำ';
-  // TicketService#confirmDepositPaid: any received amount above 0 (Ploy 12-01)
+  // TicketService#confirmDepositPaid: any received amount above 0 (Ploy 12-01); with no notice it must be typed
   if (receivedAmount != null) {
     const received = round2(Number(receivedAmount));
-    if (!notice || !(received > 0)) fail('ยอดที่รับจริงต้องมากกว่า 0', 400);
+    if (!(received > 0)) fail('ยอดที่รับจริงต้องมากกว่า 0', 400);
     note = mockDepositConfirmNote(received, amount);
     amount = received;
-  }
+  } else if (amount == null) fail('ต้องระบุยอดที่รับจริง', 400);
+  if (amount <= 0) fail('ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ', 409);
   recordPaymentForTicket(ticket, user, {
     kind: 'DEPOSIT',
     amount,
@@ -10631,7 +10631,7 @@ function buildTicketActions(user, ticket) {
     // RECORD_PAYMENT/FINAL_PAYMENT (PAYMENT_RECORD_ROLES): recording ANY payment is account-only.
     // SET_BILLING below is the one payment-adjacent action that keeps the CEO fallback
     // (['account','ceo']) -- it sets billing/due dates, it never records money.
-    if (user.role === 'account' && ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED') add('DEPOSIT_PAID', 'payment', 'รับมัดจำ');
+    if (user.role === 'account' && (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED' || (ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassesNotice(ticket)))) add('DEPOSIT_PAID', 'payment', 'รับมัดจำ');
     const paymentFields = derivePaymentFields(ticket);
     if (user.role === 'account' && paymentFields.amountPayable > 0 && paymentFields.paymentStage !== 'FULLY_PAID') {
       add('RECORD_PAYMENT', 'payment', 'บันทึกรับชำระเงิน', { requiredFields: ['kind', 'amount'] });

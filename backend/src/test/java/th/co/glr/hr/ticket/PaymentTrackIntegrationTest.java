@@ -220,6 +220,26 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
+    void depositConfirmedWithNoNotice_needsTheTypedAmount_endsDepositPaid_andASecondConfirmIsRefused() {
+        Deal deal = buildDealToQuotationAccepted("no-notice");
+        orderConfirmation.confirmOrder(
+            deal.pricingRequestId(), new ConfirmOrderRequest(UUID.randomUUID().toString()), salesActor);
+
+        assertThatThrownBy(() -> ticketService.confirmDepositPaid(deal.ticketId(), accountActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        ticketService.confirmDepositPaid(deal.ticketId(), accountActor, false, new BigDecimal("1234.50"));
+        assertThat(paymentStatusOf(deal.ticketId())).isEqualTo(PaymentTrack.DEPOSIT_PAID);
+        assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE ticket_id = :id AND kind = 'DEPOSIT'",
+            Map.of("id", deal.ticketId()), BigDecimal.class)).isEqualByComparingTo("1234.50");
+
+        assertThatThrownBy(() -> ticketService.confirmDepositPaid(deal.ticketId(), accountActor, false, new BigDecimal("10")))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.payment_receipt WHERE ticket_id = :id",
+            Map.of("id", deal.ticketId()), Long.class)).isEqualTo(1L);
+    }
+
+    @Test
     void bypassPath_walksEndToEnd_nullThroughFullyPaid_neverVisitsDepositNoticeIssuedOrDepositPaid() {
         Deal deal = buildDealToQuotationAccepted("bypass");
         // waiveDeposit while paymentStatus is still null — legal (rule 4's guard only fires once

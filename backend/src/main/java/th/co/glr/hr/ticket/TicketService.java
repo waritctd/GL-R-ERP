@@ -1304,39 +1304,41 @@ public class TicketService {
         // ACCOUNT_ROLES (which would still let the CEO through).
         requireRole(actor, DEPOSIT_CONFIRM_ROLES);
         requireAccountScope(ticketId, actor);
-        // Lock before the DEPOSIT_NOTICE_ISSUED check: two concurrent confirms must not both pass it and record two receipts.
+        // Lock before the already-confirmed check: two concurrent confirms must not both pass it and record two receipts.
         tickets.lockTicketForUpdate(ticketId);
         TicketDto ticket = requireTicket(ticketId);
         TicketSummaryDto s = ticket.summary();
         requireActive(s);
-        if (!"DEPOSIT_NOTICE_ISSUED".equals(s.paymentStatus())) {
-            throw new ApiException(HttpStatus.CONFLICT, "ต้องออกใบแจ้งรับมัดจำก่อนจึงจะยืนยันรับชำระมัดจำได้");
+        if (PaymentTrack.DEPOSIT_PAID.equals(s.paymentStatus())
+                || PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus())
+                || PaymentTrack.FULLY_PAID.equals(s.paymentStatus())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยืนยันรับมัดจำไปแล้ว");
         }
         var notice = tickets.latestIssuedDepositNotice(ticketId).orElse(null);
-        // The deal payable is VAT-inclusive, so the receipt is the notice's total_payable
-        // (deposit + VAT), not the pre-VAT deposit_amount.
-        BigDecimal amount = notice != null && notice.totalPayable() != null
-            ? notice.totalPayable()
-            : payableAmount(ticket).multiply(new BigDecimal("0.50"));
+        // The deal payable is VAT-inclusive, so with a notice the receipt defaults to its total_payable (deposit + VAT),
+        // not the pre-VAT deposit_amount. With no notice the amount received must be typed.
+        BigDecimal noticeAmount = notice != null ? notice.totalPayable() : null;
+        BigDecimal amount = noticeAmount;
+        String note = "ยืนยันรับมัดจำ";
+        if (receivedAmount != null) {
+            BigDecimal received = receivedAmount.setScale(2, java.math.RoundingMode.HALF_UP);
+            if (received.signum() <= 0) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดที่รับจริงต้องมากกว่า 0");
+            }
+            note = depositConfirmNote(received, noticeAmount);
+            amount = received;
+        } else if (noticeAmount == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุยอดที่รับจริง");
+        }
         if (amount.signum() <= 0) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ");
-        }
-        String note = "ยืนยันรับมัดจำ";
-        BigDecimal noticeAmount = amount;
-        if (receivedAmount != null) {
-            BigDecimal received = receivedAmount.setScale(2, java.math.RoundingMode.HALF_UP);
-            if (notice == null || received.signum() <= 0) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดที่รับจริงต้องมากกว่า 0");
-            }
-            note = depositConfirmNote(received, amount);
-            amount = received;
         }
         // A surplus inside the tolerance (a 100% deposit paid a few satang over) is this same deposit, not an
         // overpayment to acknowledge; the note above already says what came in.
         // Only while the deal as a whole ends up under 1 baht over its payable: the shared writer's override covers the
         // deal's whole excess, so receipts already over the payable are refused as before, never waved through here.
-        boolean surplusWithinTolerance = amount.compareTo(noticeAmount) > 0
+        boolean surplusWithinTolerance = noticeAmount != null && amount.compareTo(noticeAmount) > 0
             && nullToZero(tickets.sumPaid(ticketId)).add(amount).subtract(payableAmount(ticket))
                 .compareTo(DEPOSIT_RECEIVED_TOLERANCE) < 0;
         RecordPaymentRequest request = new RecordPaymentRequest(
@@ -4745,7 +4747,9 @@ public class TicketService {
         if (canConfirmCustomer(s, actor)) actions.add(new TicketActionDto("CONFIRM_CUSTOMER", "payment", "ลูกค้ายืนยัน"));
         if (canCreateDepositNotice(s, actor)) actions.add(new TicketActionDto("ISSUE_DEPOSIT_NOTICE", "doc", "ออกใบแจ้งมัดจำ"));
         // Account only — see DEPOSIT_CONFIRM_ROLES's own Javadoc.
-        if (DEPOSIT_CONFIRM_ROLES.contains(actor.role()) && "DEPOSIT_NOTICE_ISSUED".equals(s.paymentStatus())) {
+        if (DEPOSIT_CONFIRM_ROLES.contains(actor.role())
+                && ("DEPOSIT_NOTICE_ISSUED".equals(s.paymentStatus())
+                    || ("CUSTOMER_CONFIRMED".equals(s.paymentStatus()) && !DepositPolicy.bypassesDepositNotice(s.depositPolicy())))) {
             actions.add(new TicketActionDto("DEPOSIT_PAID", "payment", "รับมัดจำ"));
         }
         if (canRecordPayment(s, actor)) {
