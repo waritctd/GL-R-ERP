@@ -5146,25 +5146,16 @@ function mockRoundDto(round, ticket, user) {
       uploadedAt: a.uploadedAt,
     })),
     viewer: { canEdit: editable, canSend: editable, canReview: user.role === 'warehouse' && round.status === 'SENT', canIssue: mockIsIssuer(user) && round.status === 'FORWARDED',
-      canRecordDelivery: mockRoundRecordable(round, ticket, user) && mockDeliveryBlockedReason(ticket, user.role === 'warehouse') == null,
-      recordBlockedReason: mockRoundRecordable(round, ticket, user) ? mockDeliveryBlockedReason(ticket, user.role === 'warehouse') : null,
+      canRecordDelivery: mockRoundRecordable(round, ticket, user),
+      recordBlockedReason: null,
       canVoid: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
       voidBlockedReason: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) ? mockVoidBlock(round) : null },
   };
 }
 
-// DeliveryRequestService#toDto: an INVOICED round with quantity left that the viewer may record against (before the goods test).
+// DeliveryRequestService#toDto: an INVOICED round with quantity left that the viewer may record against.
 const mockRoundRecordable = (round, ticket, user) => round.status === 'INVOICED' && (user.role === 'warehouse' || mockRoundsCanWrite(ticket, user))
   && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockRoundHasRemaining(round);
-
-// TicketService#deliveryBlockedReason: whether goods can leave under the record path's source rules. `sourceFixed` (the
-// warehouse, which cannot pick): FROM_STOCK means STOCK (deposit settled), else WAREHOUSE (goods received); otherwise any.
-function mockDeliveryBlockedReason(ticket, sourceFixed) {
-  const fromStock = ticket.fulfillmentStatus === 'FROM_STOCK';
-  const ok = sourceFixed ? (fromStock ? depositSettled(ticket) : warehouseAvailableFor(ticket)) : deliveryAvailable(ticket);
-  if (ok) return null;
-  return sourceFixed && fromStock ? 'ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว' : 'ต้องรับสินค้าเข้าโกดังก่อนจึงจะบันทึกการส่งได้';
-}
 
 // DeliveryRequestService.VoidCtx: an issuer-grant holder, or account inside its list scope.
 const mockMayVoidHere = (user, ticket) => mockIsIssuer(user) || (user.role === 'account' && accountListScopeIncludes(ticket));
@@ -5595,20 +5586,10 @@ function hasRemainingDelivery(ticket) {
   return (ticket.items ?? []).some((item) => Number(item.qtyDelivered ?? 0) < Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0));
 }
 
-// Goods reaching the warehouse is a permanent fact (the GOODS_RECEIVED event), not the mutable
-// fulfillmentStatus — so a stock-first partial delivery can't lock out the warehouse remainder
-// (mirrors TicketService.warehouseDeliveryAvailable).
+// Goods reaching the warehouse is a permanent fact (the GOODS_RECEIVED event), not the mutable fulfillmentStatus.
 function hasReceivedGoods(ticketId) {
   const ticket = db.tickets.find((t) => t.id === Number(ticketId));
   return (ticket?.events ?? []).some((ev) => ev.kind === 'GOODS_RECEIVED');
-}
-
-// TicketRepository#hasReceivedLot: a lot of an ISSUED IR on a RECEIVED round with something received.
-function mockHasReceivedLot(ticketId) {
-  mockEnsureMigratedRounds();
-  const irIds = new Set(mockImportRequests.filter((r) => r.ticketId === ticketId && r.status === 'ISSUED').map((r) => r.id));
-  return mockShipmentRounds.some((r) => r.importStep === 'RECEIVED'
-    && r.lots.some((l) => irIds.has(l.importRequestId) && (l.receivedQty ?? l.qty) > 0));
 }
 
 // TicketRepository#unlinkedGoods: ISSUED IR lines on no deal line
@@ -5618,43 +5599,6 @@ function mockUnlinkedIrGoods(ticketId) {
       importRequestId: ir.id, itemId: i.id, docNumber: ir.docNumber, product: [i.brand, i.model].filter(Boolean).join(' ') || i.code,
       unit: (i.unit ?? '').trim() || null, qty: Number(i.qty),
     })));
-}
-
-function mockIsGoodsLine(item) { // TicketService#isGoodsLine
-  return item.catalogPriceId != null || item.qtySqm != null || Boolean(item.model?.trim()) || Boolean(item.size?.trim());
-}
-
-// TicketRepository#lotReceipts + TicketService#warehouseAllowance: the one per-line cap the record check and the button share.
-function mockWarehouseAllowance(ticket, item) {
-  mockEnsureMigratedRounds();
-  const irs = mockImportRequests.filter((r) => r.ticketId === ticket.id && r.status === 'ISSUED');
-  const qty = Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0); // deliverable
-  const anyReturned = irs.some((ir) => ir.items.some((it) => (ticket.items ?? []).find((ti) => ti.id === it.ticketItemId)?.hadReturnedLot));
-  const dealHasLots = anyReturned || irs.some((ir) => ir.items.some((it) => mockShipmentRounds.some((r) => r.lots.some((l) => l.itemId === it.id))));
-  if (!dealHasLots) return qty;
-  const mine = irs.flatMap((ir) => ir.items.filter((it) => it.ticketItemId === item.id));
-  const irQty = mockSumQty(mine.map((it) => it.qty));
-  const receivedLotsOf = mine.flatMap((it) => mockShipmentRounds.filter((r) => r.importStep === 'RECEIVED')
-    .flatMap((r) => r.lots.filter((l) => l.itemId === it.id)));
-  const onRounds = mockSumQty(receivedLotsOf.filter((l) => (l.receivedQty ?? l.qty) > 0).map((l) => l.qty)); // a lot that got 0 holds nothing
-  // the GOODS_RECEIVED bypass is for a line with no lot on a RECEIVED round (a RECEIVED lot that got 0 is capped)
-  const heldBack = mine.length === 0 && mockUnlinkedIrGoods(ticket.id).length > 0 && mockIsGoodsLine(item);
-  if (hasReceivedGoods(ticket.id) && !heldBack && receivedLotsOf.length === 0 && !item.hadReturnedLot) return qty;
-  const declared = Number(item.qtyFromStock ?? 0);
-  const stock = depositSettled(ticket) ? declared : 0;
-  if (mine.length === 0) return Math.round(Math.min(stock, qty) * 100) / 100;
-  // the share is of the whole line (the IR still holds the marked part); the mark only lowers the ceiling
-  const importQty = Math.max(Number(item.qty ?? 0) - declared, 0);
-  const unitKey = (u) => String(u ?? '').trim().toLowerCase().replace(/^(pcs?|pieces?)$/, 'แผ่น');
-  // TicketRepository#lotReceipts: raw_unit is a price basis, so only the line's own quantity unit is compared
-  const lineUnit = unitKey(item.unit) || 'แผ่น';
-  const sameUnit = mine.every((it) => unitKey(it.unit) === '' || ((item.unitBasis ?? 'PIECE') === 'PIECE' && unitKey(it.unit) === lineUnit));
-  const arrived = mockSumQty(receivedLotsOf.map((l) => l.receivedQty ?? l.qty));
-  const wanted = mockSumQty(mine.map(mockWantedQty));
-  const imported = sameUnit
-    ? (onRounds < wanted ? Math.min(importQty, arrived) : importQty) // only what arrived, until all that is wanted is in
-    : importQty * (irQty <= 0 ? 1 : Math.min(1, onRounds / irQty));
-  return Math.round(Math.min(qty, stock + imported) * 100) / 100;
 }
 
 // TicketService#notDeliveredAllowed: what has not arrived and is not on its way (the mark replaces an earlier mark).
@@ -5690,28 +5634,11 @@ function mockCompleteDeliveryIfDone(ticket, user) {
   maybeAdvanceClosedPaid(ticket, user);
 }
 
-function warehouseAvailableFor(ticket) {
-  return ticket.fulfillmentStatus === 'GOODS_RECEIVED' || hasReceivedGoods(ticket.id) || mockHasReceivedLot(ticket.id)
-    || (ticket.prePortal === true && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status === 'ISSUED'));
-}
-
 // Mirrors TicketService.depositWaiverRequestable's fact: the order is confirmed, or a quotation has left draft.
 function mockWaiverQuotationOut(ticket) {
   return ticket.paymentStatus === 'CUSTOMER_CONFIRMED'
     || [...mockDealQuotations, ...mockCustomerQuotations].some((q) => q.ticketId === ticket.id
       && !['DRAFT', 'CANCELLED', 'PENDING_APPROVAL', 'READY_TO_ISSUE'].includes(q.docStatus));
-}
-
-// Mirrors TicketService.depositSettled: paid (or later), or a no-deposit policy at CUSTOMER_CONFIRMED. Stock goods
-// are delivered only after this (a deposit NOTICE alone is not money).
-function depositSettled(ticket) {
-  return ['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)
-    || (depositBypassesNotice(ticket) && ticket.paymentStatus === 'CUSTOMER_CONFIRMED');
-}
-
-function deliveryAvailable(ticket) {
-  const stockAvailable = (ticket.items ?? []).some((item) => Number(item.qtyFromStock ?? 0) > Number(item.qtyDelivered ?? 0));
-  return ((ticket.fulfillmentStatus === 'FROM_STOCK' || stockAvailable) && depositSettled(ticket)) || warehouseAvailableFor(ticket);
 }
 
 function reserveStockForTicket(ticket, user, payload = {}) {
@@ -5862,9 +5789,6 @@ function recordDeliveryForTicket(ticket, user, payload = {}, completing = false)
   const noInvoiceNote = round ? null : mockRequireNoInvoiceNote(payload.noInvoiceNote);
   const source = String(payload.source ?? '').trim().toUpperCase();
   if (!['WAREHOUSE', 'STOCK'].includes(source)) fail('source ต้องเป็น WAREHOUSE หรือ STOCK', 400);
-  if (source === 'STOCK' && !depositSettled(ticket)) {
-    fail('ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น', 409);
-  }
   const combined = new Map();
   for (const line of lines) {
     const item = ticket.items.find((it) => it.id === Number(line.itemId));
@@ -5883,18 +5807,6 @@ function recordDeliveryForTicket(ticket, user, payload = {}, completing = false)
     if (newDelivered > Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0)) fail('จำนวนส่งมอบเกินจำนวนที่สั่ง', 409);
     if (source === 'STOCK' && newDelivered > Number(item.qtyFromStock ?? 0)) {
       fail('ส่งจากสต็อกได้ไม่เกินจำนวนที่ประกาศว่าพร้อมจากสต็อก', 409);
-    }
-  }
-  if (source === 'WAREHOUSE' && !warehouseAvailableFor(ticket)) {
-    fail('ต้องรับสินค้าเข้าโกดังก่อนส่งจากคลังสินค้า', 409);
-  }
-  if (source === 'WAREHOUSE') {
-    for (const [itemId, qty] of combined.entries()) {
-      const item = ticket.items.find((it) => it.id === itemId);
-      const allowed = mockWarehouseAllowance(ticket, item);
-      if (moneyValue(Number(item.qtyDelivered ?? 0) + qty) > allowed) {
-        fail(`ส่งจากคลังสินค้าได้ไม่เกินจำนวนที่ถึงโกดังแล้ว: ${[item.brand, item.model, item.size].filter(Boolean).join(' ') || `รายการ ${item.id}`} (ส่งได้ไม่เกิน ${allowed})`, 409, { code: 'LOT_QTY_EXCEEDED' });
-      }
     }
   }
   const finishes = ticket.items.every((item) => Number(item.qtyDelivered ?? 0) + (combined.get(item.id) ?? 0) >= Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0));
@@ -10749,7 +10661,7 @@ function buildTicketActions(user, ticket) {
     // as requireOwningRepOrCeo (backing recordDelivery/completeDelivery's mutation gate) already
     // reflects; keeping it here would make the mock MORE permissive than the real
     // TicketService#canWriteDelivery, the one direction CLAUDE.md calls dangerous.
-    if ((user.role === 'ceo' || owner) && hasRemainingDelivery(ticket) && deliveryAvailable(ticket)) {
+    if ((user.role === 'ceo' || owner) && hasRemainingDelivery(ticket)) {
       add('RECORD_PARTIAL_DELIVERY', 'fulfillment', 'บันทึกการส่งสินค้า', { requiredFields: ['source', 'lines'] });
       add('COMPLETE_DELIVERY', 'fulfillment', 'ส่งมอบครบ');
     }
@@ -12971,12 +12883,12 @@ export const api = {
       mockRederiveTicketIrs(ticket, user);
       return delay({ ticket: buildTicketDetail(ticket) });
     },
-    // Mirrors TicketService#warehouseRemaining: per line, what the warehouse may still deliver (the shared allowance less delivered).
+    // Mirrors TicketService#warehouseRemaining: per line, what may still be delivered (deliverable less delivered).
     async deliveryAllowance(id) {
       requireSession();
       const ticket = findTicketRaw(Number(id));
       return delay({ lines: (ticket.items ?? []).map((item) => ({
-        itemId: item.id, remaining: Math.max(0, Math.round((mockWarehouseAllowance(ticket, item) - Number(item.qtyDelivered ?? 0)) * 100) / 100),
+        itemId: item.id, remaining: Math.max(0, moneyValue(Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0) - Number(item.qtyDelivered ?? 0))),
       })) });
     },
 

@@ -1490,9 +1490,8 @@ public class TicketService {
      * otherwise skip it entirely and the imported remainder could never become deliverable. For
      * exactly that one status this method writes the {@code GOODS_RECEIVED} event and a forward-only
      * advance to ขั้น 13 — no fulfilment-status write; the payment track moves DEPOSIT_PAID to AWAITING_FINAL_PAYMENT with its
-     * event, as {@code applyGoodsReceived} does — so {@code TicketRepository#hasReceivedGoods} flips true and {@code
-     * TicketService#warehouseDeliveryAvailable} lets the remainder be delivered, without disturbing a
-     * delivery that is already under way. {@code FULLY_DELIVERED} needs no write at all: the deal is
+     * event, as {@code applyGoodsReceived} does — so {@code TicketRepository#hasReceivedGoods} flips true,
+     * without disturbing a delivery that is already under way. {@code FULLY_DELIVERED} needs no write at all: the deal is
      * already fully delivered, so there is nothing left to unlock.
      *
      * <p><strong>Not a controller entry point</strong> — same contract as {@link
@@ -2174,9 +2173,6 @@ public class TicketService {
         if (!DELIVERY_SOURCES.contains(source)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "source ต้องเป็น WAREHOUSE หรือ STOCK");
         }
-        if ("STOCK".equals(source) && !depositSettled(s)) {
-            throw new ApiException(HttpStatus.CONFLICT, "ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น");
-        }
         Map<Long, TicketItemDto> itemsById = itemMap(ticket.items());
         Map<Long, BigDecimal> combined = new LinkedHashMap<>();
         for (RecordDeliveryRequest.Line line : request.lines()) {
@@ -2212,12 +2208,6 @@ public class TicketService {
                 throw new ApiException(HttpStatus.CONFLICT,
                     "ส่งจากสต็อกได้ไม่เกินจำนวนที่ประกาศว่าพร้อมจากสต็อก");
             }
-        }
-        if ("WAREHOUSE".equals(source) && !warehouseDeliveryAvailable(s, ticket.summary().id())) {
-            throw new ApiException(HttpStatus.CONFLICT, "ต้องรับสินค้าเข้าโกดังก่อนส่งจากคลังสินค้า");
-        }
-        if ("WAREHOUSE".equals(source)) {
-            requireWithinReceivedLots(s, itemsById, normalized);
         }
         boolean finishesDeal = ticket.items().stream().allMatch(item -> nullToZero(item.qtyDelivered())
             .add(combined.getOrDefault(item.id(), BigDecimal.ZERO)).compareTo(item.deliverableQty()) >= 0);
@@ -2789,84 +2779,13 @@ public class TicketService {
         return itemsById.get(itemId);
     }
 
-    private boolean warehouseDeliveryAvailable(TicketSummaryDto s, long ticketId) {
-        // Goods reaching the warehouse is a permanent fact — the current status is enough when it's still
-        // GOODS_RECEIVED, but once a delivery flips it to PARTIALLY_DELIVERED we fall back to the GOODS_RECEIVED event
-        // so a stock-first partial delivery can't wrongly block the warehouse remainder.
-        return FulfilmentStatus.GOODS_RECEIVED.equals(s.fulfillmentStatus())
-            || tickets.hasReceivedGoods(ticketId)
-            || tickets.hasReceivedLot(ticketId) // a lot is in the warehouse even though the rest has not arrived
-            || (tickets.isPrePortal(ticketId) && !tickets.hasIssuedImportRequest(ticketId)); // goods ordered before the portal, no IR in the portal
-    }
-
-    /**
-     * Per-lot delivery cap, one rule for the record check and the button. No shipment lots on the deal: uncapped (pre-portal,
-     * stock-only and lot-less deals behave as before). A GOODS_RECEIVED event means the goods arrived, so a line with no lot on
-     * a RECEIVED round is uncapped; a line with one is capped by its received share. Without the event, a line with no receipt
-     * row has no imported part available. Stock coverage counts only once the deposit is settled (the STOCK path says the
-     * same). Capped: {@code allowed = stock + max(qty - qtyFromStock, 0) * min(1, onRounds / irQty)}, to 2 places. In the line's own
-     * unit, while wanted quantity is still to come: {@code stock + min(importQty, arrived)}; once all of it is on received rounds a
-     * short arrival does not cap, or the deal could never reach FULLY_DELIVERED.
-     */
-    private static BigDecimal warehouseAllowance(TicketSummaryDto s, TicketItemDto item, TicketRepository.LotReceipts receipts,
-                                                 boolean goodsEvent) {
-        BigDecimal qty = item.deliverableQty(); // what was marked not delivered is not deliverable
-        if (!receipts.dealHasLots()) {
-            return qty;
-        }
-        TicketRepository.LineReceipt r = receipts.byItem().get(item.id());
-        // the bypass is for a line with no lot on a RECEIVED round; a RECEIVED lot that got 0 caps it to its received share
-        // while IR goods sit on no deal line, a goods line with no IR link is not what arrived: stock only
-        boolean heldBack = r == null && receipts.unlinkedGoods() && isGoodsLine(item);
-        if (goodsEvent && !heldBack && (r == null || (r.receivedLots() == 0 && !r.lotReturned()))) {
-            return qty;
-        }
-        BigDecimal declared = nullToZero(item.qtyFromStock());
-        BigDecimal stock = depositSettled(s) ? declared : BigDecimal.ZERO;
-        if (r == null) {
-            return stock.min(qty).setScale(2, java.math.RoundingMode.HALF_UP);
-        }
-        // the share is of the whole line (the IR still holds the marked part); the mark only lowers the ceiling
-        BigDecimal importQty = nullToZero(item.qty()).subtract(declared).max(BigDecimal.ZERO);
-        if (r.sameUnit()) {
-            // While wanted quantity is still to come, only what really arrived can leave. Once all of it is on received
-            // rounds a short lot does not cap (owner ruling), or the deal could never reach FULLY_DELIVERED.
-            BigDecimal imported = r.onRounds().compareTo(r.wantedQty()) < 0 ? r.arrived().min(importQty) : importQty;
-            return stock.add(imported).min(qty).setScale(2, java.math.RoundingMode.HALF_UP);
-        }
-        BigDecimal ratio = r.irQty().signum() <= 0 ? BigDecimal.ONE
-            : r.onRounds().divide(r.irQty(), 10, java.math.RoundingMode.HALF_UP).min(BigDecimal.ONE);
-        return stock.add(importQty.multiply(ratio)).min(qty).setScale(2, java.math.RoundingMode.HALF_UP);
-    }
-
-    /** Per order line, the pieces that could leave today (in the warehouse or from stock, less delivered). A hint only. */
+    /** Per order line, the pieces that may still be delivered: deliverable quantity less delivered. A hint only. */
     public Map<Long, BigDecimal> availableToDeliver(long ticketId) {
-        TicketDto ticket = requireTicket(ticketId);
-        TicketRepository.LotReceipts receipts = tickets.lotReceipts(ticketId);
-        boolean goodsEvent = tickets.hasReceivedGoods(ticketId);
-        boolean warehouse = warehouseDeliveryAvailable(ticket.summary(), ticketId);
-        Map<Long, BigDecimal> out = new java.util.HashMap<>();
-        for (TicketItemDto item : ticket.items()) {
-            BigDecimal in = warehouse ? warehouseAllowance(ticket.summary(), item, receipts, goodsEvent) : BigDecimal.ZERO;
-            BigDecimal stock = depositSettled(ticket.summary()) ? nullToZero(item.qtyFromStock()) : BigDecimal.ZERO;
-            out.put(item.id(), in.max(stock).subtract(nullToZero(item.qtyDelivered()))
-                .max(BigDecimal.ZERO));
+        Map<Long, BigDecimal> out = new LinkedHashMap<>();
+        for (TicketItemDto item : requireTicket(ticketId).items()) {
+            out.put(item.id(), item.deliverableQty().subtract(nullToZero(item.qtyDelivered())).max(BigDecimal.ZERO));
         }
         return out;
-    }
-
-    private void requireWithinReceivedLots(TicketSummaryDto s, Map<Long, TicketItemDto> itemsById,
-                                           List<RecordDeliveryRequest.Line> lines) {
-        TicketRepository.LotReceipts receipts = tickets.lotReceipts(s.id());
-        boolean goodsEvent = tickets.hasReceivedGoods(s.id());
-        for (RecordDeliveryRequest.Line line : lines) {
-            TicketItemDto item = itemsById.get(line.itemId());
-            BigDecimal allowed = warehouseAllowance(s, item, receipts, goodsEvent);
-            if (nullToZero(item.qtyDelivered()).add(line.qty()).compareTo(allowed) > 0) {
-                throw new ApiException(HttpStatus.CONFLICT, "ส่งจากคลังสินค้าได้ไม่เกินจำนวนที่ถึงโกดังแล้ว: "
-                    + deliveryLineName(item) + " (ส่งได้ไม่เกิน " + qtyText(allowed) + ")", Map.of("code", "LOT_QTY_EXCEEDED"));
-            }
-        }
     }
 
     // ── a line the factory never sent (V240) ─────────────────────────────────────────────────────────────────────────
@@ -3040,26 +2959,12 @@ public class TicketService {
         requireRole(actor, NOT_DELIVERED_ROLES);
     }
 
-    /** Per line, what the warehouse may still deliver now: the shared allowance less what was delivered (never below 0).
+    /** Per line, what the warehouse may still deliver now: deliverable less delivered (never below 0).
      * Read by whoever may record a delivery (the deal's sales side, any warehouse staff); the dialogs default to it. */
     public Map<Long, BigDecimal> warehouseRemaining(long ticketId, UserPrincipal actor) {
         TicketDto ticket = requireTicket(ticketId);
         requireRoundDeliveryAccess(ticket.summary(), actor);
-        TicketSummaryDto s = ticket.summary();
-        TicketRepository.LotReceipts receipts = tickets.lotReceipts(ticketId);
-        boolean goodsEvent = tickets.hasReceivedGoods(ticketId);
-        Map<Long, BigDecimal> out = new LinkedHashMap<>();
-        for (TicketItemDto item : ticket.items()) {
-            out.put(item.id(), warehouseAllowance(s, item, receipts, goodsEvent).subtract(nullToZero(item.qtyDelivered())).max(BigDecimal.ZERO));
-        }
-        return out;
-    }
-
-    /** ponytail: a typed line (transport fee) has no catalog price, area, model or size; ticket_item keeps no line type.
-     * A goods line misread as this stays recordable but still cannot complete the deal. */
-    private static boolean isGoodsLine(TicketItemDto item) {
-        return item.catalogPriceId() != null || item.qtySqm() != null
-            || (item.model() != null && !item.model().isBlank()) || (item.size() != null && !item.size().isBlank());
+        return availableToDeliver(ticketId);
     }
 
     private static String unlinkedGoodsMessage(List<TicketRepository.UnlinkedGoods> goods) {
@@ -3067,15 +2972,6 @@ public class TicketService {
             + goods.stream().map(g -> g.product() + " " + qtyText(g.qty()) + (g.unit() == null ? "" : " " + g.unit()) + " (" + g.docNumber() + ")")
                 .collect(java.util.stream.Collectors.joining(", "))
             + " · สินค้านี้ถูกพักไว้ ยังส่งมอบครบไม่ได้ — ติดต่อฝ่ายนำเข้าหรือผู้ดูแลระบบ";
-    }
-
-    /** Whether the warehouse can still deliver something under the cap: some line has room. */
-    private boolean warehouseHasRoom(TicketDto ticket) {
-        TicketSummaryDto s = ticket.summary();
-        TicketRepository.LotReceipts receipts = tickets.lotReceipts(s.id());
-        boolean goodsEvent = tickets.hasReceivedGoods(s.id());
-        return ticket.items().stream().anyMatch(item ->
-            warehouseAllowance(s, item, receipts, goodsEvent).compareTo(nullToZero(item.qtyDelivered())) > 0);
     }
 
     /** Whether ส่งมอบครบ would pass the source caps, for the lines completeRound would take: the oldest invoiced round's
@@ -3102,16 +2998,7 @@ public class TicketService {
         if (finishesDeal && !tickets.unlinkedGoods(s.id()).isEmpty()) {
             return false;
         }
-        if (need.entrySet().stream().allMatch(e -> e.getValue().compareTo(nullToZero(itemsById.get(e.getKey()).qtyFromStock())) <= 0)) {
-            return depositSettled(s);
-        }
-        if (!warehouseDeliveryAvailable(s, s.id())) {
-            return false;
-        }
-        TicketRepository.LotReceipts receipts = tickets.lotReceipts(s.id());
-        boolean goodsEvent = tickets.hasReceivedGoods(s.id());
-        return need.entrySet().stream().allMatch(e ->
-            warehouseAllowance(s, itemsById.get(e.getKey()), receipts, goodsEvent).compareTo(e.getValue()) >= 0);
+        return true;
     }
 
     private static boolean hasRemainingDelivery(TicketDto ticket) {
@@ -5129,43 +5016,12 @@ public class TicketService {
     }
 
     private boolean canRecordDelivery(TicketDto ticket, UserPrincipal actor) {
-        return canWriteDelivery(ticket.summary(), actor) && hasRemainingDelivery(ticket) && goodsCanLeave(ticket, false);
-    }
-
-    /**
-     * Whether goods can leave under the record path's source rules: STOCK needs the deposit settled, WAREHOUSE needs the
-     * goods received. {@code sourceFixed} (a caller who cannot pick the source, the warehouse): the source the server
-     * derives (FROM_STOCK means STOCK, else WAREHOUSE); otherwise any source will do (sales picks one on a mixed deal).
-     */
-    private boolean goodsCanLeave(TicketDto ticket, boolean sourceFixed) {
-        TicketSummaryDto s = ticket.summary();
-        boolean fromStock = FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus());
-        if (sourceFixed) {
-            return fromStock ? depositSettled(s) : warehouseDeliveryAvailable(s, s.id()) && warehouseHasRoom(ticket);
-        }
-        boolean stockAvailable = ticket.items().stream()
-            .anyMatch(item -> nullToZero(item.qtyFromStock()).compareTo(nullToZero(item.qtyDelivered())) > 0);
-        return ((fromStock || stockAvailable) && depositSettled(s))
-            || (warehouseDeliveryAvailable(s, s.id()) && warehouseHasRoom(ticket));
-    }
-
-    /** The Thai reason goods cannot leave yet, or null when they can (what a delivery round's record button says). */
-    public String deliveryBlockedReason(long ticketId, boolean sourceFixed) {
-        TicketDto ticket = requireTicket(ticketId);
-        if (goodsCanLeave(ticket, sourceFixed)) {
-            return null;
-        }
-        if (warehouseDeliveryAvailable(ticket.summary(), ticket.summary().id()) && !warehouseHasRoom(ticket)) {
-            return "ของที่ถึงโกดังส่งครบแล้ว รอล็อตถัดไป";
-        }
-        boolean stockOnly = sourceFixed && FulfilmentStatus.FROM_STOCK.equals(ticket.summary().fulfillmentStatus());
-        return stockOnly ? "ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว" : "ต้องรับสินค้าเข้าโกดังก่อนจึงจะบันทึกการส่งได้";
+        return canWriteDelivery(ticket.summary(), actor) && hasRemainingDelivery(ticket);
     }
 
     /**
      * The deposit is in hand: paid (or later), or a no-deposit policy that has reached CUSTOMER_CONFIRMED.
-     * A deposit NOTICE alone is not money. Stock goods leave the warehouse only after this (walk 4: stock
-     * lines are covered from order confirmation, so without it a deal could deliver before paying).
+     * A deposit NOTICE alone is not money.
      */
     private static boolean depositSettled(TicketSummaryDto s) {
         String ps = s.paymentStatus();

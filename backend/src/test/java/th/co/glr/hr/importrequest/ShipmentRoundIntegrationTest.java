@@ -429,9 +429,9 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
-    void aPartialReceiptAllowsWarehouseDeliveryUpToWhatArrived_aShortArrivalNeverBlocksFullDelivery() {
+    void aWarehouseDeliveryNeedsNeitherReceivedGoodsNorArrivedLots_onlyTheOrderedQuantityCaps() {
         // Deal A: 25 of 40 sit on a received round, 15 have not been planned. Deal B: its line (60) is larger than the IR
-        // line (40), and the one lot arrives short (30 of 40).
+        // line (40), and the one lot arrives short (30 of 40). Deal C: its only lot is still on an ordered round.
         long r1 = round("RECEIVED");
         lot(r1, irA, 25);
         long r2 = round("ORDERED");
@@ -443,34 +443,20 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
             null, List.of(new LotReceipt(lotB, new BigDecimal("30")))), importUser);
         assertThat(irStep(irB)).isEqualTo(ImportRequestStep.RECEIVED); // short arrival: the IR is still received
 
-        // A: allowed = 40 * min(1, 25 / 40) = 25, whatever the IR says.
-        assertRefused(() -> deliverFromWarehouse(ticketA, "26"), HttpStatus.CONFLICT);
-        deliverFromWarehouse(ticketA, "25"); // allowed although the IR is not fully in
-        assertRefused(() -> deliverFromWarehouse(ticketA, "1"), HttpStatus.CONFLICT);
-        assertThat(ticketService.deliveryBlockedReason(ticketA, false)).isEqualTo("ของที่ถึงโกดังส่งครบแล้ว รอล็อตถัดไป");
+        assertRefused(() -> deliverFromWarehouse(ticketA, "41"), HttpStatus.CONFLICT); // over what was ordered
+        deliverFromWarehouse(ticketA, "40"); // more than the 25 that arrived
+        assertThat(fulfilment(ticketA)).isEqualTo("FULLY_DELIVERED");
 
-        // B: the whole IR is on a received round, so the whole deal line (60) goes, short arrival included.
         deliverFromWarehouse(ticketB, "60");
-        assertThat(jdbc.queryForObject("SELECT fulfillment_status FROM sales.ticket WHERE ticket_id = :t", Map.of("t", ticketB), String.class))
-            .isEqualTo("FULLY_DELIVERED");
+        assertThat(fulfilment(ticketB)).isEqualTo("FULLY_DELIVERED");
 
-        // C: the IR orders 100 for a line of 40. Of a 50 lot only 30 arrived and 50 are still coming: what arrived fills the line.
         long ticketC = deal(owner.id(), "RND-OVER");
         long irC = issuedIr(ticketC, irService, "over");
-        jdbc.update("UPDATE sales.import_request_item SET qty = 100, unit = 'pcs' WHERE import_request_id = :ir", Map.of("ir", irC));
-        long in = round("RECEIVED");
-        lot(in, irC, 50);
-        jdbc.update("UPDATE sales.shipment_lot SET received_qty = 30 WHERE shipment_round_id = :r", Map.of("r", in));
-        lot(round("ORDERED"), irC, 50);
+        lot(round("ORDERED"), irC, 40);
         long itemC = jdbc.queryForObject("SELECT item_id FROM sales.ticket_item WHERE ticket_id = :t", Map.of("t", ticketC), Long.class);
-        assertThat(ticketService.warehouseRemaining(ticketC, owner).get(itemC)).isEqualByComparingTo("30");
-        jdbc.update("UPDATE sales.ticket_item SET unit = NULL, raw_unit = NULL WHERE ticket_id = :t", Map.of("t", ticketC));
-        jdbc.update("UPDATE sales.import_request_item SET unit = 'แผ่น' WHERE import_request_id = :ir", Map.of("ir", irC));
-        assertThat(ticketService.warehouseRemaining(ticketC, owner).get(itemC)).isEqualByComparingTo("30"); // a piece line with no unit text
-        jdbc.update("UPDATE sales.import_request_item SET unit = 'กล่อง' WHERE import_request_id = :ir", Map.of("ir", irC));
-        assertThat(ticketService.warehouseRemaining(ticketC, owner).get(itemC)).isEqualByComparingTo("20"); // a box is never a piece
-        jdbc.update("UPDATE sales.import_request_item SET unit = 'ตร.ม.' WHERE import_request_id = :ir", Map.of("ir", irC));
-        assertThat(ticketService.warehouseRemaining(ticketC, owner).get(itemC)).isEqualByComparingTo("20"); // another unit: 40 * 50 / 100
+        assertThat(ticketRepo.hasReceivedGoods(ticketC)).isFalse();
+        assertThat(ticketService.warehouseRemaining(ticketC, owner).get(itemC)).isEqualByComparingTo("40");
+        deliverFromWarehouse(ticketC, "40"); // recorded before any goods are marked received
     }
 
     @Test
@@ -601,14 +587,6 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
-    void aDealAlreadyMarkedReceivedDeliversWhateverStepItsIrIsOn() {
-        long r = round("ORDERED");
-        lot(r, irA, 40); // the IR is still ordered, but the deal was marked received (the legacy button / an earlier rollup)
-        ticketRepo.addEvent(ticketA, owner.id(), owner.name(), th.co.glr.hr.ticket.TicketEventKind.GOODS_RECEIVED, null, null, null);
-        deliverFromWarehouse(ticketA, "40"); // no lot on a RECEIVED round, yet nothing is capped
-    }
-
-    @Test
     void roundsOfFinishedDealsAreHiddenAndRefused_aMixedRoundStillAdvances() {
         jdbc.update("UPDATE sales.ticket SET lifecycle = 'CANCELLED' WHERE ticket_id = :t", Map.of("t", ticketB));
         long dead = round("CONTACTED");
@@ -678,31 +656,6 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(b).containsEntry("payment_status", "AWAITING_FINAL_PAYMENT").containsEntry("fulfillment_status", "PARTIALLY_DELIVERED");
         Map<String, Object> a = jdbc.queryForMap("SELECT payment_status, fulfillment_status FROM sales.ticket WHERE ticket_id = :t", Map.of("t", ticketA));
         assertThat(a).containsEntry("payment_status", "FULLY_PAID").containsEntry("fulfillment_status", "PARTIALLY_DELIVERED");
-    }
-
-    @Test
-    void theWarehouseCapCountsStockOnlyOnceTheDepositIsSettled_andALineWithNoReceiptRowHasNothingImportedYet() {
-        // A: 20 of the line come from stock, 10 of the IR's 40 arrived. Deposit not settled: stock does not count.
-        jdbc.update("UPDATE sales.ticket_item SET qty_from_stock = 20 WHERE ticket_id = :t", Map.of("t", ticketA));
-        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_NOTICE_ISSUED' WHERE ticket_id = :t", Map.of("t", ticketA));
-        long r1 = round("RECEIVED");
-        lot(r1, irA, 10);
-        assertThat(ticketService.warehouseRemaining(ticketA, owner).values()).containsExactly(new BigDecimal("10.00")); // what the dialog defaults to
-        assertRefused(() -> deliverFromWarehouse(ticketA, "11"), HttpStatus.CONFLICT); // the IR over-orders the imported 20: the 10 that arrived fill it first
-        deliverFromWarehouse(ticketA, "10");
-        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t", Map.of("t", ticketA));
-        deliverFromWarehouse(ticketA, "20"); // settled: 20 stock + 10 imported = 30 in all
-        assertRefused(() -> deliverFromWarehouse(ticketA, "1"), HttpStatus.CONFLICT);
-
-        // B: a second line no IR line points at, while the first line's lot is in: nothing of it arrived
-        jdbc.update("INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory)"
-            + " VALUES (:t, 'Other Factory', 'Kaze', '30x30', 10, 'pcs', 1, 'Other Factory')", Map.of("t", ticketB));
-        long second = jdbc.queryForObject("SELECT item_id FROM sales.ticket_item WHERE ticket_id = :t AND sort_order = 1", Map.of("t", ticketB), Long.class);
-        long r2 = round("RECEIVED");
-        lot(r2, irB, 40);
-        assertRefused(() -> deliverItemFromWarehouse(ticketB, second, "5"), HttpStatus.CONFLICT);
-        ticketRepo.addEvent(ticketB, owner.id(), owner.name(), th.co.glr.hr.ticket.TicketEventKind.GOODS_RECEIVED, null, null, null);
-        deliverItemFromWarehouse(ticketB, second, "5"); // the goods-received event: a line with no received lot is not capped
     }
 
     @Test
@@ -862,24 +815,6 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
-    void aReceivedLotThatGotZeroStaysCappedAfterTheGoodsReceivedEvent_whileALineWithNoReceivedLotIsStillFree() {
-        // IR line 2 (deal line 2, 100) received 0 on a RECEIVED round; line 1 (40) received in full; the deal rolled up
-        jdbc.update("INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory)"
-            + " VALUES (:t, 'Round Factory', 'Kaze', '30x30', 100, 'pcs', 1, 'Round Factory')", Map.of("t", ticketA));
-        long deal2 = jdbc.queryForObject("SELECT item_id FROM sales.ticket_item WHERE ticket_id = :t AND sort_order = 1", Map.of("t", ticketA), Long.class);
-        jdbc.update("INSERT INTO sales.import_request_item (import_request_id, ticket_item_id, seq, code, size, qty, unit, brand, model)"
-            + " VALUES (:ir, :ti, 2, 'LINE-2', '30x30', 100, 'pcs', 'Round Factory', 'Kaze')", Map.of("ir", irA, "ti", deal2));
-        long item2 = jdbc.queryForObject("SELECT import_request_item_id FROM sales.import_request_item WHERE import_request_id = :ir AND seq = 2", Map.of("ir", irA), Long.class);
-        long r = round("RECEIVED");
-        lot(r, irA, 40);
-        jdbc.update("UPDATE sales.shipment_lot SET qty = 100, received_qty = 0 WHERE import_request_item_id = :i", Map.of("i", item2));
-        ticketRepo.addEvent(ticketA, owner.id(), owner.name(), th.co.glr.hr.ticket.TicketEventKind.GOODS_RECEIVED, null, null, null);
-
-        assertRefused(() -> deliverItemFromWarehouse(ticketA, deal2, "1"), HttpStatus.CONFLICT); // nothing of line 2 arrived
-        deliverFromWarehouse(ticketA, "40"); // line 1 arrived in full
-    }
-
-    @Test
     void planningTheRestOnANewRoundNeverRewindsAnOrderedIr_noBackwardEventAndItsDateStays() {
         long r1 = rounds.createRound(new CreateShipmentRoundRequest(factoryId(), null, null,
             List.of(new LotInput(irA, itemOf(irA), new BigDecimal("25")))), importUser).id();
@@ -1033,7 +968,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         Line c = line("MX-3");
         long cr = receive(c, 100, 0);
         rounds.returnLotToWaiting(cr, lotOf(cr, c.ir), importUser);
-        row(c, "0", false);
+        row(c, "100", false);
         mark(c, "100");
         finish(c);
 
@@ -1045,8 +980,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(rounds.returnLotToWaiting(dr, lotOf(dr, d.ir), importUser).documents()).hasSize(1); // the round stays reachable
         assertThat(rounds.get(dr, importUser).lots()).isEmpty();
         rounds.updateFacts(dr, new UpdateShipmentRoundRequest(null, Map.of(ImportRequestStep.RECEIVED, LocalDate.now(java.time.ZoneId.of("Asia/Bangkok"))), List.of(), null), importUser);
-        row(d, "0", true);
-        assertRefused(() -> deliverItemFromWarehouse(d.ticket, d.item, "1"), HttpStatus.CONFLICT);
+        row(d, "100", true);
         mark(d, "100");
         finish(d);
 
@@ -1064,8 +998,6 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(bells(y.ticket, "IMPORT_GOODS_RECEIVED_ALL")).isZero();
         assertRefused(() -> lineNotDelivered.mark(y.ticket, x, markOf("100"), salesManager), HttpStatus.CONFLICT); // returned first
         rounds.returnLotToWaiting(r, lotX, importUser);
-        assertThat(ticketService.warehouseRemaining(y.ticket, owner).get(x)).isEqualByComparingTo("0");
-        assertRefused(() -> deliverItemFromWarehouse(y.ticket, x, "1"), HttpStatus.CONFLICT);
         lineNotDelivered.mark(y.ticket, x, markOf("50"), salesManager);
         lineNotDelivered.mark(y.ticket, x, markOf("100"), salesManager); // up after the rollup
         if (ticketRepo.hasReceivedGoods(y.ticket)) {
@@ -1101,120 +1033,6 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         deliverItemFromWarehouse(l.ticket, l.item, "100");
         deliverItemFromWarehouse(l.ticket, legacy, "100");
         finish(l);
-    }
-
-    @Test
-    void arrivedGoodsCountTowardTheDealFirst_acrossUnitsTheShareStays() {
-        Line split = sized("LM-1", 14, 32, "pcs");
-        receive(split, 14, 14);
-        allowance(split, "14");
-        deliverItemFromWarehouse(split.ticket, split.item, "14");
-        assertThat(fulfilment(split.ticket)).isEqualTo("FULLY_DELIVERED");
-
-        Line both = sized("LM-2", 14, 32, "pcs");
-        receive(both, 14, 14);
-        receive(both, 18, 18);
-        allowance(both, "14");
-
-        Line single = sized("LM-3", 18, 66, "pcs");
-        receive(single, 66, 66);
-        allowance(single, "18");
-
-        Line sqm = sized("LM-4", 600, new BigDecimal("60.12"), "ตร.ม.");
-        jdbc.update("UPDATE sales.ticket_item SET unit = NULL WHERE item_id = :i", Map.of("i", sqm.item));
-        insertAndReceive(sqm, "30.06");
-        allowance(sqm, "300");
-        insertAndReceive(sqm, "30.06");
-        allowance(sqm, "600");
-
-        Line sqmBasis = sized("LM-10", 600, new BigDecimal("60.12"), "ตร.ม.");
-        jdbc.update("UPDATE sales.ticket_item SET unit = NULL, unit_basis = 'SQM', qty_sqm = 60.12 WHERE item_id = :i", Map.of("i", sqmBasis.item));
-        insertAndReceive(sqmBasis, "30.06");
-        allowance(sqmBasis, "300"); // SQM basis: qty is not in ตร.ม., so the share applies
-
-        Line zero = sized("LM-5", 100, 100, "pcs");
-        long zr = receive(zero, 100, 0);
-        allowance(zero, "0");
-        rounds.returnLotToWaiting(zr, lotIdOf(zr, zero.irItem), importUser);
-        allowance(zero, "0");
-        mark(zero, "100");
-        assertThat(fulfilment(zero.ticket)).isEqualTo("FULLY_DELIVERED");
-
-        Line marked = sized("LM-6", 100, 100, "pcs");
-        receive(marked, 60, 60);
-        mark(marked, "40");
-        allowance(marked, "60");
-        deliverItemFromWarehouse(marked.ticket, marked.item, "60");
-        assertThat(fulfilment(marked.ticket)).isEqualTo("FULLY_DELIVERED");
-
-        Line stock = sized("LM-7", 100, 80, "pcs");
-        jdbc.update("UPDATE sales.ticket_item SET qty_from_stock = 20 WHERE item_id = :i", Map.of("i", stock.item));
-        receive(stock, 40, 40);
-        allowance(stock, "60");
-
-        Line shortLot = sized("LM-8", 100, 100, "pcs");
-        receive(shortLot, 100, 60);
-        allowance(shortLot, "100");
-
-        Line mixed = sized("LM-9", 100, 50, "pcs");
-        long other = jdbc.queryForObject("""
-            INSERT INTO sales.import_request_item (import_request_id, ticket_item_id, seq, code, size, qty, unit, brand, model)
-            VALUES (:ir, :ti, 2, 'MIX', '20x20', 50, 'กล่อง', 'Round Factory', 'Raku') RETURNING import_request_item_id""",
-            Map.of("ir", mixed.ir, "ti", mixed.item), Long.class);
-        long mr = round("ORDERED");
-        insertLot(mr, mixed.ir, mixed.irItem, 50);
-        insertLot(mr, mixed.ir, other, 25);
-        rounds.advance(mr, receiveRequest(List.of(new LotReceipt(lotIdOf(mr, mixed.irItem), new BigDecimal("50")),
-            new LotReceipt(lotIdOf(mr, other), new BigDecimal("25")))), importUser);
-        allowance(mixed, "75");
-
-        Line exact = sized("LM-11", 100, 100, "pcs");
-        receive(exact, 14, 12);
-        allowance(exact, "12"); // only what is in the warehouse while 86 are still to come
-
-        Line under = sized("LM-12", 100, 50, "pcs");
-        receive(under, 25, 25);
-        allowance(under, "25");
-
-        Line wantedIn = sized("LM-13", 100, 100, "pcs");
-        receive(wantedIn, 60, 50);
-        mark(wantedIn, "40");
-        allowance(wantedIn, "60"); // all that is wanted is in: the short lot does not cap
-        deliverItemFromWarehouse(wantedIn.ticket, wantedIn.item, "60");
-        assertThat(fulfilment(wantedIn.ticket)).isEqualTo("FULLY_DELIVERED");
-
-        Line priceBasis = sized("LM-14", 600, 60, "sqm");
-        jdbc.update("UPDATE sales.ticket_item SET unit = NULL, raw_unit = 'sqm' WHERE item_id = :i", Map.of("i", priceBasis.item));
-        receive(priceBasis, 30, 30);
-        allowance(priceBasis, "300"); // raw_unit is a price basis: ตร.ม. is never counted as pieces
-
-        Line rd56 = sized("LM-15", 14, 32, "แผ่น");
-        jdbc.update("UPDATE sales.ticket_item SET unit = NULL, raw_unit = 'แผ่น' WHERE item_id = :i", Map.of("i", rd56.item));
-        receive(rd56, 14, 12);
-        allowance(rd56, "12");
-        Line rd55 = sized("LM-16", 10, 24, "แผ่น");
-        jdbc.update("UPDATE sales.ticket_item SET unit = NULL, raw_unit = 'แผ่น' WHERE item_id = :i", Map.of("i", rd55.item));
-        receive(rd55, 10, 10);
-        allowance(rd55, "10");
-        Line third = sized("LM-17", 90, 90, "แผ่น");
-        jdbc.update("UPDATE sales.ticket_item SET unit = NULL, raw_unit = 'แผ่น' WHERE item_id = :i", Map.of("i", third.item));
-        receive(third, 90, 90);
-        allowance(third, "90");
-    }
-
-    private Line sized(String code, int dealQty, Number irQty, String irUnit) {
-        Line l = line(code);
-        jdbc.update("UPDATE sales.ticket_item SET qty = :q WHERE item_id = :i", Map.of("q", dealQty, "i", l.item));
-        jdbc.update("UPDATE sales.import_request_item SET qty = :q, unit = :u WHERE import_request_item_id = :i",
-            Map.of("q", irQty, "u", irUnit, "i", l.irItem));
-        return l;
-    }
-
-    private void insertAndReceive(Line l, String qty) {
-        long r = round("ORDERED");
-        jdbc.update("INSERT INTO sales.shipment_lot (shipment_round_id, import_request_id, import_request_item_id, qty) VALUES (:r, :ir, :i, :q)",
-            Map.of("r", r, "ir", l.ir, "i", l.irItem, "q", new BigDecimal(qty)));
-        rounds.advance(r, receiveRequest(List.of(new LotReceipt(lotIdOf(r, l.irItem), new BigDecimal(qty)))), importUser);
     }
 
     private void allowance(Line l, String expected) {
@@ -1361,17 +1179,8 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         long loose = secondLine(mixed, 40);
         receive(mixed, 100, 100);
         unlink(irItemOf(loose));
-        assertThat(ticketService.warehouseRemaining(mixed.ticket, owner).get(loose)).isEqualByComparingTo("0");
         deliverItemFromWarehouse(mixed.ticket, mixed.item, "100");
         assertThat(fulfilment(mixed.ticket)).isEqualTo("PARTIALLY_DELIVERED");
-
-        // an unrelated stock line keeps its stock quantity
-        Line stock = line("UL-3");
-        long stocked = secondLine(stock, 40);
-        jdbc.update("UPDATE sales.ticket_item SET qty_from_stock = 30 WHERE item_id = :i", Map.of("i", stocked));
-        receive(stock, 100, 100);
-        unlink(irItemOf(stocked));
-        assertThat(ticketService.warehouseRemaining(stock.ticket, owner).get(stocked)).isEqualByComparingTo("30");
 
         // no lots at all: nothing is capped
         Line legacy = line("UL-4");
