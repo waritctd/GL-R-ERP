@@ -87,7 +87,7 @@ class SalesRouteWalkIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(paymentStatusOf(ticketId)).isEqualTo(PaymentTrack.CUSTOMER_CONFIRMED);
 
         tickets.updatePaymentStatusUnchecked(ticketId, PaymentTrack.DEPOSIT_NOTICE_ISSUED);
-        ticketService.confirmDepositPaid(ticketId, accountActor);
+        ticketService.confirmDepositPaid(ticketId, accountActor, false, new BigDecimal("100.00")); // no notice: the amount is typed
         assertThat(stageOf(ticketId)).isEqualTo(DealStage.DEPOSIT_RECEIVED);
         assertThat(paymentStatusOf(ticketId)).isEqualTo(PaymentTrack.DEPOSIT_PAID);
 
@@ -128,7 +128,7 @@ class SalesRouteWalkIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(stageOf(ticketId)).isEqualTo(DealStage.ORDER_RECEIVED);
 
         tickets.updatePaymentStatusUnchecked(ticketId, PaymentTrack.DEPOSIT_NOTICE_ISSUED);
-        ticketService.confirmDepositPaid(ticketId, accountActor);
+        ticketService.confirmDepositPaid(ticketId, accountActor, false, new BigDecimal("100.00")); // no notice: the amount is typed
         assertThat(stageOf(ticketId)).isEqualTo(DealStage.DEPOSIT_RECEIVED);
 
         // Full coverage on the deal's only line: jumps straight over PROCUREMENT.

@@ -855,9 +855,6 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             rounds.forward(rid[i], warehouse);
             invoice(rid[i], "IV2611-9" + i, "1000", issuer);
         }
-        // Only the first order's goods are in the warehouse.
-        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticket[0]));
-        new TicketRepository(jdbc).addEvent(ticket[0], salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
 
         assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(rid[0], rid[1], rid[2]);
         assertThat(trips.home(manager).waiting().get(0).requestedDate()).as("requested dates sort first").isEqualTo(TODAY.plusDays(3));
@@ -896,6 +893,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).as("เลื่อนส่ง reaches the sales owner").hasSize(6);
         assertThat(rounds.detail(rid[2], manager).events()).extracting(e -> e.kind()).contains("TRIP_DELAYED");
         assertThat(eventKinds(ticket[2])).as("and the job's history").contains("DELIVERY_TRIP_CHANGED");
+        // Goods no longer gate a stop; what still leaves one behind is an order whose invoice was cancelled after planning.
+        jdbc.update("UPDATE sales.delivery_request SET status = 'FORWARDED' WHERE delivery_request_id = :id", Map.of("id", rid[1]));
         var pressed = trips.deliver(trip.id(), manager);
         assertThat(pressed.results()).extracting(r -> r.roundId(), r -> r.delivered())
             .containsExactly(org.assertj.core.groups.Tuple.tuple(rid[0], true), org.assertj.core.groups.Tuple.tuple(rid[1], false));
