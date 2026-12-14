@@ -20773,7 +20773,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const accountUsers = db.users.filter((u) => u.role === 'account' && u.active);
       const accountCustomerName = doc.customerName?.trim() ? doc.customerName.trim() : 'ไม่ระบุลูกค้า';
       accountUsers.forEach((acc) => addNotification(acc.id, ticket.id, ticket.code, 'DEPOSIT_NOTICE_ISSUED',
-        `ออกใบแจ้งรับมัดจำ ${doc.docNumber} แล้ว ดีล ${ticket.code} ลูกค้า ${accountCustomerName} `
+        `ออกใบแจ้งรับมัดจำ ${doc.docNumber} แล้ว งาน ${ticket.code} ลูกค้า ${accountCustomerName}`
           + `ยอดมัดจำ ${mockThaiMoney(doc.depositAmount)} บาท (ยอดชำระรวม VAT ${mockThaiMoney(doc.totalPayable)} บาท)`));
 
       // Mirrors DepositNoticeService.issue's renderAfterCommit (the PDF/XLSX render runs in an

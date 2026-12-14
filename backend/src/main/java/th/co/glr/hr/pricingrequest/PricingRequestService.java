@@ -1036,7 +1036,7 @@ public class PricingRequestService {
                     // superseded parent was already told "รอบแก้ไขใหม่", a quotation-issued one is finished.
                     if (IMPORT_LIVE_STATUSES.contains(summary.status()) && !importToldByDealNotice) {
                         notifyAssignedImport(summary, actor, PricingRequestEventKind.PRICING_REQUEST_CANCELLED,
-                            (orderConfirmed ? reason : cause == DeadDealCause.LOST ? "ดีลถูกบันทึกว่าเสียงาน" : "ดีลถูกยกเลิก")
+                            (orderConfirmed ? reason : cause == DeadDealCause.LOST ? "งานถูกบันทึกว่าเสียงาน" : "งานถูกยกเลิก")
                                 + " — คำขอราคา " + summary.requestCode() + " จึงถูกยกเลิกอัตโนมัติ",
                             STOP_REQUEST_LINE);
                     }

@@ -3437,7 +3437,7 @@ public class DealQuotationService {
             TicketRepository.OWNER_CHANGED_MESSAGE_PREFIX + oldOwner + " → " + newOwner + " (ตามพนักงานขายในใบเสนอราคา)");
         if (salesRepId != actor.id()) {
             notifications.notifyEmployeeAtLink(salesRepId, th.co.glr.hr.ticket.TicketEventKind.DEAL_OWNER_CHANGED,
-                "คุณได้รับดีล " + ticket.code() + " เป็นเจ้าของงาน", "/tickets/" + ticket.id());
+                "คุณได้เป็นเจ้าของงาน " + ticket.code(), "/tickets/" + ticket.id());
         }
     }
 

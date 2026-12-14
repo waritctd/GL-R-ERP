@@ -965,10 +965,10 @@ public class TicketService {
             "ฝ่ายบัญชียืนยันพร้อมปิดงาน — รอ CEO ตรวจสอบ");
         // Hand-off: the CEO's verification is the next (and last) step.
         notifications.notifyByRoleAtLink("ceo", TicketEventKind.CLOSE_READY_FOR_CEO,
-            "ฝ่ายบัญชี (" + actor.name() + ") ยืนยันว่าดีลนี้รับเงินครบและพร้อมปิดแล้ว\n"
+            "ฝ่ายบัญชี (" + actor.name() + ") ยืนยันว่างานนี้รับเงินครบและพร้อมปิดแล้ว\n"
                 + DealNoticeText.dealLabel(s.code(), s.customerName())
                 + (s.amountPayable() == null ? "" : " · ยอดรวม " + ThaiText.money(s.amountPayable()) + " บาท")
-                + "\nสิ่งที่ต้องทำต่อ: ตรวจสอบและยืนยันปิดดีล",
+                + "\nสิ่งที่ต้องทำต่อ: ตรวจสอบและยืนยันปิดงาน",
             "/tickets/" + ticketId);
         return requireTicket(ticketId);
     }
@@ -1004,13 +1004,13 @@ public class TicketService {
         String label = DealNoticeText.dealLabel(s.code(), s.customerName());
         if ("ceo".equals(actor.role())) {
             notifications.notifyByRoleAtLink("account", TicketEventKind.CLOSE_CONFIRMATION_REVOKED,
-                "CEO (" + actor.name() + ") ถอนการยืนยันพร้อมปิดดีลแล้ว" + suffix + "\n" + label
-                    + "\nสิ่งที่ต้องทำต่อ: ตรวจสอบเหตุผล แล้วยืนยันพร้อมปิดดีลใหม่เมื่อพร้อม",
+                "CEO (" + actor.name() + ") ถอนการยืนยันพร้อมปิดงานแล้ว" + suffix + "\n" + label
+                    + "\nสิ่งที่ต้องทำต่อ: ตรวจสอบเหตุผล แล้วยืนยันพร้อมปิดงานใหม่เมื่อพร้อม",
                 "/finance/deals/" + ticketId, actor.id());
         } else {
             notifications.notifyByRoleAtLink("ceo", TicketEventKind.CLOSE_CONFIRMATION_REVOKED,
-                "ฝ่ายบัญชี (" + actor.name() + ") ถอนการยืนยันพร้อมปิดดีลแล้ว" + suffix + "\n" + label
-                    + "\nแจ้งเพื่อทราบ ยังไม่ต้องตรวจสอบปิดดีล — รอฝ่ายบัญชียืนยันใหม่",
+                "ฝ่ายบัญชี (" + actor.name() + ") ถอนการยืนยันพร้อมปิดงานแล้ว" + suffix + "\n" + label
+                    + "\nแจ้งเพื่อทราบ ยังไม่ต้องตรวจสอบปิดงาน — รอฝ่ายบัญชียืนยันใหม่",
                 "/tickets/" + ticketId, actor.id());
         }
         return requireTicket(ticketId);
@@ -1037,7 +1037,7 @@ public class TicketService {
         tickets.updateLifecycle(ticketId, DealLifecycle.COMPLETED);
         // FYI to the rep and account that the CEO closed it. (Commission is keyed to the CLOSED_PAID
         // stage, not to this close, so the message makes no commission claim.)
-        String closed = "CEO (" + actor.name() + ") ตรวจสอบและปิดดีลเรียบร้อยแล้ว\n"
+        String closed = "CEO (" + actor.name() + ") ตรวจสอบและปิดงานเรียบร้อยแล้ว\n"
             + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\n" + DealNoticeText.FYI;
         if (s.createdById() != actor.id()) {
             notifications.notifyEmployeeAtLink(s.createdById(), TicketEventKind.DEAL_CLOSED, closed, "/tickets/" + ticketId);
@@ -1145,7 +1145,7 @@ public class TicketService {
             // Hand-off: no deposit notice will ever reach account for this order, so say so once.
             if (firstConfirmation) {
                 notifications.notifyByRoleAtLink("account", TicketEventKind.ORDER_CONFIRMED_NO_DEPOSIT,
-                    "ลูกค้ายืนยันคำสั่งซื้อแล้ว และดีลนี้ไม่เก็บเงินมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n"
+                    "ลูกค้ายืนยันคำสั่งซื้อแล้ว และงานนี้ไม่เก็บเงินมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n"
                         + DealNoticeText.dealLabel(confirmed.code(), confirmed.customerName())
                         + "\nแจ้งเพื่อทราบ ยอดเต็มจะเรียกเก็บด้วยใบแจ้งหนี้เมื่อสินค้าพร้อมส่ง",
                     "/finance/deals/" + ticketId);
@@ -2000,13 +2000,13 @@ public class TicketService {
         // enough — a deal already off the import axis skips that write, and autoAdvanceStage can still no-op on
         // lifecycle/stage, so the stage is not claimed.
         String coverage = leavesTheImportAxis
-            ? " (ครบทั้งดีล — ดีลนี้จะไม่ผ่านขั้นตอนนำเข้า)"
+            ? " (ครบทั้งงาน — งานนี้จะไม่ผ่านขั้นตอนนำเข้า)"
             : "";
         notifications.notifyByRole("sales_manager", s.id(), TicketEventKind.STOCK_RESERVED,
-            "ดีล " + s.code() + " (" + customer + "): " + actor.name()
-                + " ประกาศสินค้าจากสต็อกในดีลของตนเอง " + plainQty(declared) + "/" + plainQty(ordered)
+            "งาน " + s.code() + " (" + customer + "): " + actor.name()
+                + " ประกาศสินค้าจากสต็อกในงานของตนเอง " + plainQty(declared) + "/" + plainQty(ordered)
                 + " หน่วย" + coverage
-                + " — ตัวเลขนี้เป็นฐานคำนวณ STOCK_BONUS ของผู้ดูแลดีลเอง และยังไม่มีการตรวจสอบกับสต็อกจริง กรุณาตรวจทาน");
+                + " — ตัวเลขนี้เป็นฐานคำนวณ STOCK_BONUS ของผู้ดูแลงานเอง และยังไม่มีการตรวจสอบกับสต็อกจริง กรุณาตรวจทาน");
     }
 
     /** {@code 100.00 -> "100"}, so a quantity reads as a quantity in a human-facing message. */
@@ -2334,8 +2334,8 @@ public class TicketService {
                     + DealNoticeText.dealLabel(afterDelivery.code(), afterDelivery.customerName()) + " · "
                     + (owed ? "ยอดค้างชำระ " + ThaiText.money(outstanding) + " บาท" : "ลูกค้าชำระเงินครบแล้ว")
                     + "\nสิ่งที่ต้องทำต่อ: "
-                    + (owed ? "ติดตามรับชำระยอดที่เหลือ แล้วยืนยันพร้อมปิดดีล"
-                            : "ยืนยันพร้อมปิดดีลเพื่อส่งให้ CEO ตรวจสอบ"),
+                    + (owed ? "ติดตามรับชำระยอดที่เหลือ แล้วยืนยันพร้อมปิดงาน"
+                            : "ยืนยันพร้อมปิดงานเพื่อส่งให้ CEO ตรวจสอบ"),
                 "/finance/deals/" + s.id());
         } else {
             tickets.updateFulfillmentStatus(s.id(), FulfilmentStatus.PARTIALLY_DELIVERED);
@@ -3087,7 +3087,7 @@ public class TicketService {
             actor.name() + " บันทึกส่งสินค้าครบทุกรายการแล้ว" + noticeNote + "\n"
                 + DealNoticeText.dealLabel(after.code(), after.customerName()) + " · "
                 + (owed ? "ยอดค้างชำระ " + ThaiText.money(outstanding) + " บาท" : "ลูกค้าชำระเงินครบแล้ว")
-                + "\nสิ่งที่ต้องทำต่อ: " + (owed ? "ติดตามรับชำระยอดที่เหลือ แล้วยืนยันพร้อมปิดดีล" : "ยืนยันพร้อมปิดดีลเพื่อส่งให้ CEO ตรวจสอบ"),
+                + "\nสิ่งที่ต้องทำต่อ: " + (owed ? "ติดตามรับชำระยอดที่เหลือ แล้วยืนยันพร้อมปิดงาน" : "ยืนยันพร้อมปิดงานเพื่อส่งให้ CEO ตรวจสอบ"),
             "/finance/deals/" + ticketId);
         return requireTicket(ticketId);
     }
@@ -3845,7 +3845,7 @@ public class TicketService {
             TicketEventKind.MARKED_LOST, s.salesStage(), s.salesStage(),
             "เสียงาน (" + reason + ")" + noteSuffix(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_LOST,
-            actor.name() + " บันทึกว่าดีลเสียงาน (" + DealLostReason.label(reason) + ")" + noteSuffix(note),
+            actor.name() + " บันทึกว่างานเสียงาน (" + DealLostReason.label(reason) + ")" + noteSuffix(note),
             IMPORT_STOP, ACCOUNT_REFUND);
         // Terminal deal state: a lost deal can never receive Import's pricing, so any pricing request still open on it
         // (DRAFT/SUBMITTED/IMPORT_REVIEWING/ MORE_INFO_REQUIRED) is cancelled here too rather than stranded in a queue
@@ -3874,7 +3874,7 @@ public class TicketService {
         tickets.addEvent(ticketId, actor.id(), actor.name(),
             TicketEventKind.REOPENED, s.salesStage(), s.salesStage(), blankToNull(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_REOPENED,
-            actor.name() + " เปิดดีลที่เสียงานกลับมาอีกครั้ง" + noteSuffix(note), DealNoticeText.FYI, DealNoticeText.FYI);
+            actor.name() + " เปิดงานที่เสียงานกลับมาอีกครั้ง" + noteSuffix(note), DealNoticeText.FYI, DealNoticeText.FYI);
         return requireTicket(ticketId);
     }
 
@@ -4096,7 +4096,7 @@ public class TicketService {
         tickets.addEvent(ticketId, actor.id(), actor.name(),
             TicketEventKind.ON_HOLD, s.salesStage(), s.salesStage(), blankToNull(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_ON_HOLD,
-            actor.name() + " พักดีลไว้ชั่วคราว" + noteSuffix(note), IMPORT_PAUSE, ACCOUNT_WAIT);
+            actor.name() + " พักงานไว้ชั่วคราว" + noteSuffix(note), IMPORT_PAUSE, ACCOUNT_WAIT);
         // Deliberately does NOT call pricingRequests.cancelOpenForTicket, unlike markLost/cancel. Do not "fix" this
         // into symmetry with the terminal-state methods.
         return requireTicket(ticketId);
@@ -4127,7 +4127,7 @@ public class TicketService {
         tickets.addEvent(ticketId, actor.id(), actor.name(),
             TicketEventKind.DORMANT, s.salesStage(), s.salesStage(), blankToNull(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_DORMANT,
-            actor.name() + " พักดีลไว้ระยะยาว (dormant)" + noteSuffix(note), IMPORT_PAUSE, ACCOUNT_WAIT);
+            actor.name() + " พักงานไว้ระยะยาว (dormant)" + noteSuffix(note), IMPORT_PAUSE, ACCOUNT_WAIT);
         // Same deliberate asymmetry as placeOnHold: DORMANT is temporary (resume() returns it to ACTIVE), so no
         // pricingRequests.cancelOpenForTicket call here either. Do not "fix" this into symmetry with markLost/cancel.
         return requireTicket(ticketId);
@@ -4148,7 +4148,7 @@ public class TicketService {
         tickets.addEvent(ticketId, actor.id(), actor.name(),
             TicketEventKind.RESUMED, s.salesStage(), s.salesStage(), blankToNull(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_RESUMED,
-            actor.name() + " ให้ดีลกลับมาดำเนินการต่อ" + noteSuffix(note), DealNoticeText.FYI, DealNoticeText.FYI);
+            actor.name() + " ให้งานกลับมาดำเนินการต่อ" + noteSuffix(note), DealNoticeText.FYI, DealNoticeText.FYI);
         return requireTicket(ticketId);
     }
 
@@ -4302,7 +4302,7 @@ public class TicketService {
             outcome + "\n" + label + noteSuffix(note), "/tickets/" + ticketId);
         if (approve && PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus())) {
             notifications.notifyByRoleAtLink("account", TicketEventKind.ORDER_CONFIRMED_NO_DEPOSIT,
-                "ดีลนี้ได้รับอนุมัติไม่เก็บมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n" + label
+                "งานนี้ได้รับอนุมัติไม่เก็บมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n" + label
                     + "\nแจ้งเพื่อทราบ ยอดเต็มจะเรียกเก็บด้วยใบแจ้งหนี้เมื่อสินค้าพร้อมส่ง",
                 "/finance/deals/" + ticketId);
             routeAllStockDealToDelivery(ticketId, actor);
@@ -4543,9 +4543,9 @@ public class TicketService {
     private static final String ACCOUNT_REFUND =
         "สิ่งที่ต้องทำต่อ: ตรวจสอบเงินมัดจำที่รับไว้ และแจ้งผู้เกี่ยวข้องหากต้องคืนเงินลูกค้า";
     private static final String IMPORT_PAUSE =
-        "สิ่งที่ต้องทำต่อ: หากสั่งซื้อกับโรงงานไปแล้ว กรุณาแจ้งโรงงานว่าดีลถูกพักไว้";
+        "สิ่งที่ต้องทำต่อ: หากสั่งซื้อกับโรงงานไปแล้ว กรุณาแจ้งโรงงานว่างานถูกพักไว้";
     private static final String ACCOUNT_WAIT =
-        "สิ่งที่ต้องทำต่อ: ตรวจสอบเงินมัดจำที่รับไว้ แล้วรอจนกว่าดีลจะกลับมาดำเนินการ";
+        "สิ่งที่ต้องทำต่อ: ตรวจสอบเงินมัดจำที่รับไว้ แล้วรอจนกว่างานจะกลับมาดำเนินการ";
 
     private static String noteSuffix(String note) {
         return note == null || note.isBlank() ? "" : " — " + note.trim();
@@ -4674,7 +4674,7 @@ public class TicketService {
             TicketEventKind.CANCELLED, currentStatus, TicketStatus.CANCELLED, message);
         tickets.updateLifecycle(ticketId, DealLifecycle.CANCELLED);
         notifyDealLifecycle(ticket.summary(), actor, TicketEventKind.DEAL_CANCELLED,
-            actor.name() + " ยกเลิกดีล (" + DealCancelReason.label(reason) + ")" + noteSuffix(note),
+            actor.name() + " ยกเลิกงาน (" + DealCancelReason.label(reason) + ")" + noteSuffix(note),
             IMPORT_STOP, ACCOUNT_REFUND);
         // Terminal deal state: same cascade as markLost above — a cancelled deal can never receive Import's pricing,
         // so any pricing request still open on it is cancelled too.

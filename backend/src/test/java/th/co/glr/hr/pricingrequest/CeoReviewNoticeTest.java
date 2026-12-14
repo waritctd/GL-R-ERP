@@ -15,7 +15,7 @@ import th.co.glr.hr.pricingrequest.PricingRequestDtos.PricingRequestSummaryDto;
 class CeoReviewNoticeTest {
 
     private static final String HEADLINE = "ฝ่ายนำเข้า (สมชาย) ได้ราคาโรงงานครบทุกรายการแล้ว — รอ CEO ตั้งราคา";
-    private static final String HEAD = HEADLINE + "\nคำขอราคา PR-0001 · ดีล T-0001 · ลูกค้า ACME\n\n";
+    private static final String HEAD = HEADLINE + "\nคำขอราคา PR-0001 · งาน T-0001 · ลูกค้า ACME\n\n";
     private static final String TODO = "\n\nสิ่งที่ต้องทำต่อ: เปิดคำขอราคา ใส่กำไร % แล้วบันทึกราคาขาย";
 
     @Test
