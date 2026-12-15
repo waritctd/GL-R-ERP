@@ -54,6 +54,10 @@ describe('ShippingPage', () => {
     expect(screen.queryByTestId('leg-readonly-note')).toBeNull();
     // Request #140: one list, four views. The chips carry the counts; อยู่ในรอบรถ rows show their trip and a ดูรอบรถ button.
     expect(screen.getByRole('button', { name: 'อยู่ในรอบรถ 1' })).toBeTruthy();
+    // The day range cuts ส่งแล้ว only: no date inputs on ต้องทำ, they appear on ส่งแล้ว.
+    expect(screen.queryByLabelText('วันที่ส่ง ตั้งแต่')).toBeNull();
+    fireEvent.click(screen.getByTestId('out-card-DELIVERED'));
+    expect(await screen.findByLabelText('วันที่ส่ง ตั้งแต่')).toBeTruthy();
     fireEvent.click(screen.getByTestId('out-card-ON_TRIP'));
     expect(await screen.findByTestId('view-trip-6')).toBeTruthy();
     expect(screen.getByText(/รอบรถ 28 พ.ย. 2569 · เช้า · รถกระบะ \(บริษัท\)/)).toBeTruthy();
@@ -62,6 +66,14 @@ describe('ShippingPage', () => {
     expect((await screen.findByTestId('leg-readonly-note')).textContent).toContain('นำของเข้าดูได้อย่างเดียว');
     expect(screen.queryByTestId('plan-round')).toBeNull();
     expect(api.tickets.list).not.toHaveBeenCalled();
+  });
+
+  it('a cut list says so', async () => {
+    show({ id: 2, role: 'warehouse', canPlanDeliveries: true });
+    vi.mocked(api.deliveryTrips.outbound).mockImplementation(async ({ view }) => ({ ...outbound(view), truncated: true }));
+    await screen.findByTestId('status-menu-5');
+    fireEvent.click(screen.getByTestId('out-card-ON_TRIP')); // a new view fetches again, now cut
+    expect(await screen.findByTestId('out-truncated')).toBeTruthy();
   });
 
   it('other warehouse staff land on ส่งของออก read-only, with no นำของเข้า (the server lets only the manager read it)', async () => {

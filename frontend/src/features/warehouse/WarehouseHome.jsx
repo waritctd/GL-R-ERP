@@ -124,7 +124,8 @@ export function WarehouseHome({ readOnly = false, userId = null }) {
   const implicitRange = view === 'DELIVERED' && !from && !to; // the server's own last 30 days
   const shownFrom = from || (implicitRange ? query.data.from : '') || '';
   const shownTo = to || (implicitRange ? query.data.to : '') || '';
-  const filtered = Boolean(q || from || to);
+  const datesApply = view === 'DELIVERED' || view === 'ALL'; // the range cuts ส่งแล้ว only
+  const filtered = Boolean(q || (datesApply && (from || to)));
   const openOrder = (round) => navigate(`/tickets/${round.ticketId}?tab=ship`);
   const roundPage = (round) => `/shipping/rounds/${round.roundId}`;
   const pick = (round, status) => {
@@ -228,14 +229,17 @@ export function WarehouseHome({ readOnly = false, userId = null }) {
             className={cn(FIELD, 'min-w-48 flex-1 rounded-md border border-border-input bg-surface px-3 text-sm')} value={search} data-testid="out-search"
             onChange={(e) => setSearch(e.target.value)} />
           <PhoneChips label="มุมมองส่งของออก" value={view} onChange={(v) => setFilters({ view: v })} items={chipItems} scroll className="min-w-0 max-w-full" />
-          <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">
-            <span className="text-sm font-semibold mobile:col-span-3">วันที่ส่ง</span>
-            <ThaiDateInput aria-label="วันที่ส่ง ตั้งแต่" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={shownFrom} max={shownTo || undefined} onChange={(e) => setDay('from', e.target.value)} />
-            <span aria-hidden="true" className="text-text-muted mobile:hidden">ถึง</span>
-            <ThaiDateInput aria-label="วันที่ส่ง ถึง" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={shownTo} min={shownFrom || undefined} onChange={(e) => setDay('to', e.target.value)} />
-            <Button type="button" variant="text" className={BTN} data-testid="out-clear-dates" onClick={() => setFilters({ from: '', to: '' })}>ล้าง</Button>
-          </div>
+          {datesApply ? (
+            <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">
+              <span className="text-sm font-semibold mobile:col-span-3">วันที่ส่ง</span>
+              <ThaiDateInput aria-label="วันที่ส่ง ตั้งแต่" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={shownFrom} max={shownTo || undefined} onChange={(e) => setDay('from', e.target.value)} />
+              <span aria-hidden="true" className="text-text-muted mobile:hidden">ถึง</span>
+              <ThaiDateInput aria-label="วันที่ส่ง ถึง" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={shownTo} min={shownFrom || undefined} onChange={(e) => setDay('to', e.target.value)} />
+              <Button type="button" variant="text" className={BTN} data-testid="out-clear-dates" onClick={() => setFilters({ from: '', to: '' })}>ล้าง</Button>
+            </div>
+          ) : null}
         </div>
+        {view === 'ALL' && !from && !to ? <p className="m-0 text-xs text-text-muted" data-testid="out-default-range-all">ส่งแล้วแสดง 30 วันล่าสุด</p> : null}
       </div>
       {notice || setStatus.error ? (
         <p role={setStatus.error ? 'alert' : 'status'} className={cn('m-0 rounded-md border px-3 py-2 text-sm', setStatus.error ? 'border-danger bg-danger-bg text-danger' : 'border-border bg-surface-subtle text-text')} data-testid="out-notice">

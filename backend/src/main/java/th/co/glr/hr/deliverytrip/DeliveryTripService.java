@@ -109,16 +109,24 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
         boolean noDates = from == null && to == null;
         LocalDate dFrom = noDates ? today.minusDays(30) : from;
         LocalDate dTo = noDates ? today : to;
-        var n = trips.outboundCounts(q, from, to, dFrom, dTo, viewer);
+        var n = trips.outboundCounts(q, dFrom, dTo, viewer);
         int todo = n.getOrDefault("TODO", 0), onTrip = n.getOrDefault("ON_TRIP", 0), delivered = n.getOrDefault("DELIVERED", 0);
-        List<DeliveryTripDtos.OutboundItem> found = trips.outbound(groups, q, from, to, dFrom, dTo, DeliveryTripDtos.OUTBOUND_LIMIT + 1, viewer);
+        var found = trips.outbound(groups, q, dFrom, dTo, DeliveryTripDtos.OUTBOUND_LIMIT + 1, viewer);
         boolean cut = found.size() > DeliveryTripDtos.OUTBOUND_LIMIT;
         boolean onlyDelivered = groups.equals(List.of("DELIVERED"));
         return new DeliveryTripDtos.Outbound(today, new DeliveryTripDtos.Counts(todo, onTrip, delivered, todo + onTrip + delivered),
             onlyDelivered ? dFrom : from, onlyDelivered ? dTo : to,
             (cut ? found.subList(0, DeliveryTripDtos.OUTBOUND_LIMIT) : found).stream()
-                .map(i -> new DeliveryTripDtos.OutboundItem(withBuyer(i.round()), i.group(), i.shipDay(), i.tripId(), i.tripDate(),
-                    i.tripSlot(), i.tripVehicleType())).toList(), cut);
+                .map(row -> {
+                    var i = row.item();
+                    // An INVOICED round's buyer is the invoice's own name (DeliveryRequestService#roundBuyer): no lookup. A delivered
+                    // row does not show laterQty, so it skips that query too.
+                    String name = DeliveryRequestDtos.INVOICED.equals(i.round().status()) ? row.invoiceCustomerName() : null;
+                    var round = withBuyer(i.round(), name != null ? name : deliveryRequests.buyerNameOfRound(i.round().roundId()),
+                        "DELIVERED".equals(i.group()) ? null : deliveryRequests.laterQty(i.round().ticketId()));
+                    return new DeliveryTripDtos.OutboundItem(round, i.group(), i.shipDay(), i.tripId(), i.tripDate(),
+                        i.tripSlot(), i.tripVehicleType());
+                }).toList(), cut);
     }
 
     /** The trips tab (spec 0023 p6): THIS_WEEK (default), NEXT_WEEK or ALL, optionally searched; bounded, newest first for ALL. */
@@ -449,9 +457,13 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
 
     // ponytail: one buyer lookup per listed round; batch it if the open-round list ever grows past a few dozen.
     private RoundItem withBuyer(RoundItem r) {
+        return withBuyer(r, deliveryRequests.buyerNameOfRound(r.roundId()), deliveryRequests.laterQty(r.ticketId()));
+    }
+
+    private static RoundItem withBuyer(RoundItem r, String buyer, java.math.BigDecimal laterQty) {
         return new RoundItem(r.roundId(), r.ticketId(), r.roundNo(), r.status(), r.displayCode(),
-            deliveryRequests.buyerNameOfRound(r.roundId()), r.projectName(), r.ownerName(), r.note(), r.sentAt(),
-            r.forwardedAt(), r.remaining(), r.delayed(), r.state(), r.requestedDate(), r.customerPickup(), deliveryRequests.laterQty(r.ticketId()),
+            buyer, r.projectName(), r.ownerName(), r.note(), r.sentAt(),
+            r.forwardedAt(), r.remaining(), r.delayed(), r.state(), r.requestedDate(), r.customerPickup(), laterQty,
             r.deliveryAddress(), r.deliveryMapUrl(), r.deliveryContacts(), r.invoiceNumber(), r.plannedShipDate(),
             r.shipStatus(), r.shipRemark(), r.otherDocs(), r.canOpen(), r.invoiceFileUnconfirmed());
     }
