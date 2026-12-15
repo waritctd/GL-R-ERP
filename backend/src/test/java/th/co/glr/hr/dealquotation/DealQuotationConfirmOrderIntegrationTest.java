@@ -163,7 +163,7 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
         long deal = pipelineTicket(salesActor);
         approvedDirectQuotation(deal, salesActor);
 
-        new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer).ensureOrderConfirmed(deal, salesActor);
+        new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer, ticketService).ensureOrderConfirmed(deal, salesActor);
 
         assertThat(summary(deal).paymentStatus()).isEqualTo("CUSTOMER_CONFIRMED");
         assertThat(itemCount(deal)).isPositive();
@@ -179,7 +179,7 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
             Map.of("id", quotationService.createReorder(first.id(), salesActor).id()));
         int events = eventCount(deal);
 
-        assertConflict(() -> new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer)
+        assertConflict(() -> new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer, ticketService)
             .ensureOrderConfirmed(deal, salesActor), "ยืนยันคำสั่งซื้อที่หน้างานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)");
 
         assertThat(summary(deal).paymentStatus()).isNull();
@@ -195,7 +195,7 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
         int events = eventCount(deal);
         int items = itemCount(deal);
 
-        new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer).ensureOrderConfirmed(deal, salesActor);
+        new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer, ticketService).ensureOrderConfirmed(deal, salesActor);
 
         assertThat(eventCount(deal)).isEqualTo(events);
         assertThat(itemCount(deal)).isEqualTo(items);
@@ -213,6 +213,15 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
         confirmer.confirmOrderFromDirectQuotation(approved.id(), salesActor);
 
         assertThat(summary(deal).paymentStatus()).isEqualTo("FULLY_PAID");
+
+        // The automatic confirm (caller-authorized) catches up the same way.
+        long auto = pipelineTicket(salesActor);
+        DealQuotationDto autoQuotation = approvedDirectQuotation(auto, salesActor);
+        tickets.updateSalesStage(auto, DealStage.ORDER_RECEIVED);
+        ticketService.recordPayment(auto, new th.co.glr.hr.ticket.RecordPaymentRequest("BALANCE", autoQuotation.grandTotal(),
+            null, "รับเงินก่อนยืนยันคำสั่งซื้อ", null, null, true), accountActor);
+        new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer, ticketService).ensureOrderConfirmed(auto, salesActor);
+        assertThat(summary(auto).paymentStatus()).isEqualTo("FULLY_PAID");
     }
 
     private int quotationRows(long ticketId) {

@@ -4852,7 +4852,7 @@ function mockConfirmAndMark(ticket, quotationId, deposit, receivedOn, user) {
 const mockHasAcceptedPricingQuotation = (ticketId) => mockDealQuotations.some((q) => q.ticketId === ticketId
   && q.origin === 'PRICING_REQUEST' && q.docStatus === 'ACCEPTED');
 // An old deal is read from the facts, never the stage (spec 0024 R11): no payment status and no promotion event.
-const mockIsOldDeal = (ticket) => ticket.paymentStatus == null && !ticket.events.some((e) => e.kind === 'DEAL_PROMOTED_FROM_QUOTATION');
+const mockIsOldDeal = (ticket) => ticket.paymentStatus == null && !(ticket.events ?? []).some((e) => e.kind === 'DEAL_PROMOTED_FROM_QUOTATION');
 function mockRoundUnconfirmed(ticket) {
   const old = ticket.prePortal || mockIsOldDeal(ticket);
   return Boolean(old && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !(mockHasAcceptedPricingQuotation(ticket.id) && mockIsOrderStage(ticket.id))

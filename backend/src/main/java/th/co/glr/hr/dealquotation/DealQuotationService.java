@@ -2137,6 +2137,11 @@ public class DealQuotationService {
         tickets.coverSourcedFromStockLines(ticketId);
         int depositPercent = DealQuotationRenderAdapter.effectiveDepositPercent(fresh.depositPercent());
         ticketService.confirmCustomerForPromotedQuotation(ticketId, fresh.number(), depositPercent, actor, keepStatus);
+        // Money recorded before the confirm catches up now that the rep's confirm is final. The caller-authorized path
+        // (OrderAutoConfirm, PrePortal) catches up itself, after its own last step.
+        if (checkEditAccess && locked.paymentStatus() == null) {
+            ticketService.catchUpPayments(ticketId, actor);
+        }
         ticketService.notifySalesManagerOfStockCoverOnConfirm(ticketId, actor);
         // FYI to the CEO (the pricing-request path keeps its own notice in OrderConfirmationService).
         notifications.notifyByRoleAtLink("ceo", PricingRequestEventKind.ORDER_CONFIRMED,

@@ -1070,7 +1070,8 @@ public class TicketService {
     /**
      * Money recorded before the order was confirmed leaves {@code payment_status} null, so the status walks to what the
      * receipts on file already cover as the last step of a first confirmation (after the deposit policy has settled).
-     * Public for {@code PrePortal}, whose confirm switches the policy after the entry point has returned.
+     * Public for the callers of {@link #confirmCustomerForPromotedQuotation}: the rep's confirm, {@code OrderAutoConfirm}
+     * and {@code PrePortal} (whose confirm switches the policy after the entry point has returned).
      */
     @Transactional
     public TicketDto catchUpPayments(long ticketId, UserPrincipal actor) {
@@ -1115,10 +1116,8 @@ public class TicketService {
         TicketSummaryDto s = anyOpenStatus ? requireTicket(ticketId).summary()
             : loadAndVerifyStatus(ticketId, TicketStatus.QUOTATION_ISSUED);
         requireActive(s);
-        TicketDto confirmed = applyCustomerConfirmation(ticketId, s, quotationNumber, quotationDepositPercent, actor);
-        // An old deal's confirm switches the deposit policy afterwards: PrePortal catches the payments up then.
-        return s.paymentStatus() == null && !anyOpenStatus && !tickets.isPrePortal(ticketId)
-            ? catchUpPayments(ticketId, actor) : confirmed;
+        // No payment catch up here: the callers run it once the confirm is final (an old deal's policy is switched after).
+        return applyCustomerConfirmation(ticketId, s, quotationNumber, quotationDepositPercent, actor);
     }
 
     /**

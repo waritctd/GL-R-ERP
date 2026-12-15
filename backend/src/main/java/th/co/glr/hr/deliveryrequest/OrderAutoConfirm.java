@@ -8,6 +8,7 @@ import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.dealquotation.DealQuotationService;
 import th.co.glr.hr.ticket.TicketRepository;
+import th.co.glr.hr.ticket.TicketService;
 
 /**
  * The steps that work on deal lines (import request drafts, stock declaration, procurement source, deposit notice draft)
@@ -26,10 +27,12 @@ public class OrderAutoConfirm {
 
     private final TicketRepository tickets;
     private final DealQuotationService quotations;
+    private final TicketService ticketService;
 
-    public OrderAutoConfirm(TicketRepository tickets, DealQuotationService quotations) {
+    public OrderAutoConfirm(TicketRepository tickets, DealQuotationService quotations, TicketService ticketService) {
         this.tickets = tickets;
         this.quotations = quotations;
+        this.ticketService = ticketService;
     }
 
     @Transactional
@@ -46,5 +49,6 @@ public class OrderAutoConfirm {
             throw new ApiException(HttpStatus.CONFLICT, CONFIRM_FIRST_PICK);
         }
         quotations.confirmOrderAuthorizedByCaller(approved.get(0), actor);
+        ticketService.catchUpPayments(ticketId, actor); // money paid before the confirm, now that it is final
     }
 }
