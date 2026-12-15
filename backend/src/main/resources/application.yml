@@ -21,6 +21,9 @@ spring:
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
     password: ${SPRING_DATASOURCE_PASSWORD:postgres}
     hikari:
+      # PostgreSQL JIT compiled the ส่งของออก count query for ~3.6 s on every call while the query itself runs in
+      # ~0.1 s. The data is small, so JIT only costs time.
+      connection-init-sql: SET jit = off
       maximum-pool-size: ${DB_POOL_SIZE:10}
       minimum-idle: ${DB_MIN_IDLE:1}
       data-source-properties:
