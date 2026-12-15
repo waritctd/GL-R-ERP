@@ -12788,11 +12788,16 @@ export const api = {
       const floor = FLOOR[ticket.salesStage] ?? 1;
       const live = !['CLOSED_LOST', 'CANCELLED'].includes(ticket.lifecycle);
       const defs = MOCK_JOB_PATH;
-      const doneUpTo = Math.min(floor, defs.length);
-      const current = live && doneUpTo < defs.length ? doneUpTo + 1 : 0;
+      // Spec 0024: the stage no longer proves the deposit steps while the payment track says the deposit is not in.
+      const depositNotIn = ['CUSTOMER_CONFIRMED', 'DEPOSIT_NOTICE_ISSUED'].includes(ticket.paymentStatus)
+        && !['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy);
+      const isDone = (no) => no <= floor && !(depositNotIn && no >= 5 && no <= 8);
+      const doneUpTo = defs.filter((_, i) => isDone(i + 1)).length;
+      const currentIdx = defs.findIndex((_, i) => !isDone(i + 1));
+      const current = live && currentIdx >= 0 ? currentIdx + 1 : 0;
       let steps = defs.map((d, i) => {
         const no = i + 1;
-        const state = no <= doneUpTo ? 'DONE' : no === current ? 'CURRENT' : 'WAITING';
+        const state = isDone(no) ? 'DONE' : no === current ? 'CURRENT' : 'WAITING';
         // Mirrors JobPathBuilder: step 9 current with no goods source chosen is the rep's move (request #133).
         const pickSource = d.key === 'sourcing' && state === 'CURRENT' && ticket.fulfillmentStatus == null && ticket.procurementDecidedAt == null && !ticket.prePortal
           && !['ON_HOLD', 'DORMANT'].includes(ticket.lifecycle);

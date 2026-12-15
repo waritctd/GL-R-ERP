@@ -311,7 +311,7 @@ After this change the stage is a label that people and helpers set. It is not pr
 | Sales board | active and not `CLOSED_PAID` | **No code change.** A fully paid deal stays on the board until its stage becomes `CLOSED_PAID`. Account can now set that by hand. |
 | Quiet deals (`QuietRule`) | early stage means selling | **No code change.** A paid deal left at an early stage can be flagged quiet. |
 | Sales analytics (`salesanalytics/SalesErpRepository.java`, `dim_stage` in V223), dashboard forecast, manager "won" count | stage decides open, won, pipeline weight | **No code change.** "Won" and "open pipeline" follow the stage. The orders by month figure is already event based and stays right. |
-| Job path steps on the deal page (`JobPathBuilder`) | stage ticks steps as done | **No code change.** A hand set stage can tick steps with no document behind them. |
+| Job path steps on the deal page (`JobPathBuilder`) | stage ticks steps as done | The stage still ticks the steps before its floor, except the four deposit steps when the payment status says the deposit is not in (walk finding, 2026-12-15). Those need their own document. |
 
 The stage based screens are left as they are in this spec. They stay right as long as stages are kept roughly true, and the helpers still do most of that. Moving them to facts is a separate piece of work (follow up F2).
 
