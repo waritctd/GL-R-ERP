@@ -19219,7 +19219,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       };
       const receipts = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
         // RECEIPT_SELECT: DEPOSIT takes the deal's ISSUED notice, BALANCE the paid round's IV and that round's ISSUED remaining invoice.
-        const round = r.kind === 'BALANCE' ? mockDeliveryRequests.find((d) => d.invoice?.receiptId === r.receiptId) : null;
+        const round = r.kind === 'BALANCE' ? mockDeliveryRequests.find((d) => d.invoice?.receiptId === r.receiptId
+          || mockSlips.some((s) => s.receiptId === r.receiptId && s.status === 'CONFIRMED' && s.ticketId === d.ticketId && s.sourceInvoiceNumber === d.invoice?.number)) : null;
         const notice = r.kind === 'DEPOSIT'
           ? [...mockDepositNotices].filter((d) => d.ticketId === r.ticketId && d.status === 'ISSUED')
             .sort((a, b) => (b.id === r.depositNoticeId) - (a.id === r.depositNoticeId) || (b.version ?? 0) - (a.version ?? 0) || b.id - a.id)[0]
