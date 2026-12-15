@@ -12788,7 +12788,8 @@ export const api = {
       const defs = MOCK_JOB_PATH;
       // Spec 0024: the stage no longer proves the deposit steps while the payment track says the deposit is not in.
       const depositNotIn = ['CUSTOMER_CONFIRMED', 'DEPOSIT_NOTICE_ISSUED'].includes(ticket.paymentStatus)
-        && !['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy);
+        && !['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy)
+        && !(db.paymentReceipts ?? []).some((r) => r.ticketId === ticket.id && r.kind === 'DEPOSIT');
       const isDone = (no) => no <= floor && !(depositNotIn && no >= 5 && no <= 8);
       const doneUpTo = defs.filter((_, i) => isDone(i + 1)).length;
       const currentIdx = defs.findIndex((_, i) => !isDone(i + 1));

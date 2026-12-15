@@ -94,6 +94,10 @@ class JobPathBuilderTest {
         for (int no = 6; no <= 8; no++) {
             assertThat(at(unpaid, no).state()).isNotEqualTo("DONE");
         }
+        List<Step> received = JobPathBuilder.build(9, facts("PROCUREMENT", "ACTIVE", "REQUIRED", "CUSTOMER_CONFIRMED", true, true, T, T, T, null));
+        for (int no = 5; no <= 8; no++) {
+            assertThat(at(received, no).state()).isEqualTo("DONE");
+        }
         for (String payment : new String[] {"DEPOSIT_PAID", null}) {
             List<Step> s = JobPathBuilder.build(9, facts("PROCUREMENT", "ACTIVE", "REQUIRED", payment, true, true, T, T, null, null));
             for (int no = 5; no <= 8; no++) {
