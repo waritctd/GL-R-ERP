@@ -19174,10 +19174,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       requireSession();
       return delay({ receipts: [] });
     },
-    async submit({ ticketId, file, amount, transferDate, note }) {
+    async submit({ ticketId, file, amount, transferDate, note, invoiceNumber }) {
       const user = requireSession();
       const ticket = findTicketRaw(Number(ticketId));
-      const slip = mockPushSlip(ticket, user, { amount: Number(amount), transferDate, note, fileName: file?.name ?? 'slip.jpg', mimeType: file?.type ?? 'image/jpeg' });
+      const invoice = (invoiceNumber ?? '').trim();
+      // PaymentSlipService#submit: an invoice number must be a live invoice of this deal
+      if (invoice && !mockDeliveryRequests.some((r) => r.ticketId === ticket.id && r.invoice?.number === invoice)) fail('ไม่พบใบกำกับภาษีนี้ในงาน', 400);
+      const slip = mockPushSlip(ticket, user, { amount: Number(amount), transferDate, note, fileName: file?.name ?? 'slip.jpg', mimeType: file?.type ?? 'image/jpeg', sourceInvoiceNumber: invoice || null });
       return delay({ slip: mockSlipDto(slip) });
     },
     fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,

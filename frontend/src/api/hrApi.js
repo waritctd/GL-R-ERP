@@ -1045,13 +1045,14 @@ export const api = {
     },
     openDeals: (q) => apiRequest(q ? `${API_ROUTES.paymentSlips.openDeals}?q=${encodeURIComponent(q)}` : API_ROUTES.paymentSlips.openDeals),
     missing: () => apiRequest(API_ROUTES.paymentSlips.missing),
-    submit: async ({ ticketId, file, amount, transferDate, note }) => {
+    submit: async ({ ticketId, file, amount, transferDate, note, invoiceNumber }) => {
       const formData = new FormData();
       formData.append('ticketId', String(ticketId));
       formData.append('file', file);
       formData.append('amount', String(amount));
       formData.append('transferDate', transferDate);
       if (note) formData.append('note', note);
+      if (invoiceNumber) formData.append('invoiceNumber', invoiceNumber);
       const res = await apiFetch(API_ROUTES.paymentSlips.list, {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });

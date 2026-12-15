@@ -43,8 +43,12 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
     }
 
     private PaymentSlipDto send(long ticketId, String amount, UserPrincipal actor) {
+        return send(ticketId, amount, null, actor);
+    }
+
+    private PaymentSlipDto send(long ticketId, String amount, String invoiceNumber, UserPrincipal actor) {
         return slips.submit(ticketId, new MockMultipartFile("file", "slip.jpg", "image/jpeg", new byte[] {1}),
-            new BigDecimal(amount), LocalDate.of(2026, 1, 5), null, actor);
+            new BigDecimal(amount), LocalDate.of(2026, 1, 5), null, invoiceNumber, actor);
     }
 
     private static RecordPaymentRequest payment(String kind, String amount, Long slipId) {
@@ -125,6 +129,16 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         long again = send(dealB, "1000", salesRep).id();
         service.recordPayment(dealB, payment("BALANCE", "1000", again), accountUser, false, again);
         assertThat(ivMoneyState("IVT-B")).isEqualTo("PAID");
+
+        // (c) attached from the invoice block (carries the number), sent back, re-attached plain, confirmed
+        long dealC = createS15Deal("DEPOSIT_PAID");
+        roundWithInvoice(dealC, "IVT-C");
+        assertStatus(400, () -> send(dealC, "1000", "IVT-NOPE", salesRep));
+        long fromIv = send(dealC, "1000", "IVT-C", salesRep).id();
+        slips.sendBack(fromIv, "ไม่ชัด", supportRecorder);
+        long plain = send(dealC, "1000", salesRep).id();
+        service.recordPayment(dealC, payment("BALANCE", "1000", plain), accountUser, false, plain);
+        assertThat(ivMoneyState("IVT-C")).isEqualTo("PAID");
     }
 
     @Test
