@@ -4851,16 +4851,17 @@ function mockConfirmAndMark(ticket, quotationId, deposit, receivedOn, user) {
 // DeliveryRequestService#unconfirmed: an old or pre-portal deal whose first send confirms the order (its lines, if any, are preliminary and the confirm replaces them).
 const mockHasAcceptedPricingQuotation = (ticketId) => mockDealQuotations.some((q) => q.ticketId === ticketId
   && q.origin === 'PRICING_REQUEST' && q.docStatus === 'ACCEPTED');
+// An old deal is read from the facts, never the stage (spec 0024 R11): no payment status and no promotion event.
+const mockIsOldDeal = (ticket) => ticket.paymentStatus == null && !ticket.events.some((e) => e.kind === 'DEAL_PROMOTED_FROM_QUOTATION');
 function mockRoundUnconfirmed(ticket) {
-  const old = ticket.prePortal || dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+  const old = ticket.prePortal || mockIsOldDeal(ticket);
   return Boolean(old && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !(mockHasAcceptedPricingQuotation(ticket.id) && mockIsOrderStage(ticket.id))
     && !ticket.events.some((e) => e.kind === 'DEAL_PROMOTED_FROM_QUOTATION'));
 }
 
 // DeliveryRequestService#asksPreDeposit: the ONE rule for "this send asks for the deposit paid before the portal".
 function mockAsksPreDeposit(ticket) {
-  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !ticket.prePortal
-    && dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !ticket.prePortal && mockIsOldDeal(ticket);
 }
 
 // DeliveryRequestService#withPreDepositMax: while the send asks for the deposit, each quotation carries the most it may be.
@@ -19762,10 +19763,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const wantedCode = mockLenientCustomerCode(body?.customerCode);
       if (!MOCK_ROUND_EDITABLE.includes(round.status)) fail('เรื่องนี้ส่งไปแล้ว', 409);
       if (round.invoiceCustomerId == null) fail('เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง', 409);
-      // DeliveryRequestService#send: a deal not confirmed in the portal (stage before ORDER_RECEIVED) is an old one: mark it,
+      // DeliveryRequestService#send: a deal with no payment status and no promotion event is an old one: mark it,
       // confirm its order from the chosen quotation and move it to delivery. A pre_portal deal made at the import stage
       // only gets the confirm.
-      const notConfirmed = dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+      const notConfirmed = mockIsOldDeal(ticket);
       if (notConfirmed && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE') {
         const chosen = round.quotationId != null ? mockRoundResolveQuotation(ticket.id, round.quotationId)
           : mockRoundResolveQuotation(ticket.id, null);
@@ -19776,6 +19777,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         ticket.salesStage = 'DELIVERY_SCHEDULING';
         pushEvent(ticket, user, 'STAGE_CHANGED', from, 'DELIVERY_SCHEDULING', MOCK_PRE_PORTAL_SEND_NOTE);
       } else {
+        if ((ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE') mockAutoConfirmOrder(ticket, user);
         mockEnsureOrderConfirmed(ticket, round.quotationId, user);
       }
       if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE' || (ticket.items ?? []).length === 0) {
