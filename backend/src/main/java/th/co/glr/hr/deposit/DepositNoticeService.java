@@ -74,6 +74,13 @@ public class DepositNoticeService {
         this.prePortal = prePortal;
     }
 
+    private th.co.glr.hr.deliveryrequest.OrderAutoConfirm orderAutoConfirm;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void wireOrderAutoConfirm(th.co.glr.hr.deliveryrequest.OrderAutoConfirm orderAutoConfirm) {
+        this.orderAutoConfirm = orderAutoConfirm;
+    }
+
     /** An old (pre_portal) deal's order is confirmed by its first deposit notice or remaining invoice. */
     void ensureOrderConfirmed(long ticketId, UserPrincipal actor) {
         if (prePortal != null) {
@@ -156,6 +163,9 @@ public class DepositNoticeService {
         requireRole(actor, SALES_ROLES);
         requireTicketOwner(ticketId, actor);
         ensureOrderConfirmed(ticketId, actor); // before the row lock: the confirm takes advisory then row
+        if (orderAutoConfirm != null) {
+            orderAutoConfirm.ensureOrderConfirmed(ticketId, actor);
+        }
         // The ticket row lock BEFORE any state check, as DealQuotationService#undoOrderConfirmation holds it while it
         // deletes the deal's draft notices: without it a draft created concurrently survives the undo. Row lock only (the
         // undo takes the advisory lock first, then this one), so no lock order is reversed.

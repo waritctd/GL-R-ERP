@@ -127,6 +127,13 @@ public class ImportRequestService {
         this.prePortal = prePortal;
     }
 
+    private th.co.glr.hr.deliveryrequest.OrderAutoConfirm orderAutoConfirm;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void wireOrderAutoConfirm(th.co.glr.hr.deliveryrequest.OrderAutoConfirm orderAutoConfirm) {
+        this.orderAutoConfirm = orderAutoConfirm;
+    }
+
     public ImportRequestService(ImportRequestQueryRepository repository,
                                 ImportRequestRenderer renderer,
                                 ImportRequestRepository stored,
@@ -325,6 +332,9 @@ public class ImportRequestService {
         requireFullWrite(ticketId, actor);
         if (prePortal != null) {
             prePortal.ensureOrderConfirmed(ticketId, null, actor); // an old deal's order is confirmed by its first IR; before the row lock
+        }
+        if (orderAutoConfirm != null) {
+            orderAutoConfirm.ensureOrderConfirmed(ticketId, actor); // a deal never confirmed by hand: its one approved quotation is the order
         }
         // Row lock, then re-read the deal: an undo of the order confirmation (DealQuotationService#undoOrderConfirmation)
         // holds this lock, so a create that checked the state without it could survive the undo. Row lock only.

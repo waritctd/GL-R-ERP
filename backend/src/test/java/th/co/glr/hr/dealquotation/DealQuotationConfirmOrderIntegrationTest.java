@@ -156,6 +156,65 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
         mailer.assertBellRecipients("DEAL_QUOTATION_CANCELLED", salesManagerActor.id(), ceoActor.id());
     }
 
+    // Automatic confirm for the steps that need lines (spec 0024, AC-5) and the catch-up of money paid earlier (AC-14).
+
+    @Test
+    void autoConfirm_oneApprovedDirectQuotation_confirmsTheOrder_forTheActingUser() {
+        long deal = pipelineTicket(salesActor);
+        approvedDirectQuotation(deal, salesActor);
+
+        new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer).ensureOrderConfirmed(deal, salesActor);
+
+        assertThat(summary(deal).paymentStatus()).isEqualTo("CUSTOMER_CONFIRMED");
+        assertThat(itemCount(deal)).isPositive();
+        assertThat(jdbc.queryForObject("SELECT actor_id FROM sales.ticket_event WHERE ticket_id = :id AND kind = :k",
+            Map.of("id", deal, "k", TicketEventKind.CUSTOMER_CONFIRMED), Long.class)).isEqualTo(salesActor.id());
+    }
+
+    @Test
+    void autoConfirm_twoApprovedQuotations_refusesWithTheMessage_andWritesNothing() {
+        long deal = pipelineTicket(salesActor);
+        DealQuotationDto first = approvedDirectQuotation(deal, salesActor);
+        jdbc.update("UPDATE sales.quotation SET doc_status = 'APPROVED' WHERE quotation_id = :id",
+            Map.of("id", quotationService.createReorder(first.id(), salesActor).id()));
+        int events = eventCount(deal);
+
+        assertConflict(() -> new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer)
+            .ensureOrderConfirmed(deal, salesActor), "ยืนยันคำสั่งซื้อที่หน้างานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)");
+
+        assertThat(summary(deal).paymentStatus()).isNull();
+        assertThat(itemCount(deal)).isZero();
+        assertThat(eventCount(deal)).isEqualTo(events);
+    }
+
+    @Test
+    void autoConfirm_onAConfirmedDeal_leavesItsLinesAlone() {
+        long deal = pipelineTicket(salesActor);
+        DealQuotationDto approved = approvedDirectQuotation(deal, salesActor);
+        confirmer.confirmOrderFromDirectQuotation(approved.id(), salesActor);
+        int events = eventCount(deal);
+        int items = itemCount(deal);
+
+        new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer).ensureOrderConfirmed(deal, salesActor);
+
+        assertThat(eventCount(deal)).isEqualTo(events);
+        assertThat(itemCount(deal)).isEqualTo(items);
+    }
+
+    @Test
+    void paymentRecordedBeforeTheOrderIsConfirmed_endsFullyPaidOnConfirmation() {
+        long deal = pipelineTicket(salesActor);
+        DealQuotationDto approved = approvedDirectQuotation(deal, salesActor);
+        tickets.updateSalesStage(deal, DealStage.ORDER_RECEIVED); // account sees the deal from here
+        ticketService.recordPayment(deal, new th.co.glr.hr.ticket.RecordPaymentRequest("BALANCE", approved.grandTotal(),
+            null, "รับเงินก่อนยืนยันคำสั่งซื้อ", null, null, true), accountActor);
+        assertThat(summary(deal).paymentStatus()).isNull();
+
+        confirmer.confirmOrderFromDirectQuotation(approved.id(), salesActor);
+
+        assertThat(summary(deal).paymentStatus()).isEqualTo("FULLY_PAID");
+    }
+
     private int quotationRows(long ticketId) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM sales.quotation WHERE ticket_id = :id",
             Map.of("id", ticketId), Integer.class);

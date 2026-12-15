@@ -3490,6 +3490,25 @@ public class TicketRepository {
         return Boolean.TRUE.equals(v);
     }
 
+    /** Does the deal already hold lines (copied from the quotation when the order was confirmed)? */
+    public boolean hasItems(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.ticket_item WHERE ticket_id = :id)", Map.of("id", ticketId), Boolean.class));
+    }
+
+    /** The deal's direct quotations in status APPROVED, oldest first (the candidates for the automatic order confirm). */
+    public List<Long> approvedDirectQuotationIds(long ticketId) {
+        return jdbc.queryForList("SELECT quotation_id FROM sales.quotation WHERE ticket_id = :id AND origin = 'DEAL_DIRECT'"
+            + " AND doc_status = 'APPROVED' ORDER BY quotation_id", Map.of("id", ticketId), Long.class);
+    }
+
+    /** The customer accepted a pricing-request quotation (either writer) of this deal. */
+    public boolean hasAcceptedPricingQuotation(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM sales.quotation WHERE ticket_id = :id"
+            + " AND doc_status = 'ACCEPTED' AND (origin = 'PRICING_REQUEST' OR (origin IS NULL AND pricing_request_id IS NOT NULL)))",
+            Map.of("id", ticketId), Boolean.class));
+    }
+
     /** The deposit entered as pre-portal receipts (source PRE_PORTAL), for the cap against the quotation total. */
     public BigDecimal sumPrePortalReceipts(long ticketId) {
         return jdbc.queryForObject("SELECT COALESCE(SUM(amount), 0) FROM sales.payment_receipt WHERE ticket_id = :id AND source = 'PRE_PORTAL'",

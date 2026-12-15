@@ -1063,7 +1063,19 @@ public class TicketService {
         TicketSummaryDto s = loadAndVerifyStatus(ticketId, TicketStatus.QUOTATION_ISSUED);
         requireActive(s);
         requireOwner(s, actor);
-        return applyCustomerConfirmation(ticketId, s, quotationNumber, quotationDepositPercent, actor);
+        TicketDto confirmed = applyCustomerConfirmation(ticketId, s, quotationNumber, quotationDepositPercent, actor);
+        return s.paymentStatus() == null ? catchUpPayments(ticketId, actor) : confirmed;
+    }
+
+    /**
+     * Money recorded before the order was confirmed leaves {@code payment_status} null, so the status walks to what the
+     * receipts on file already cover as the last step of a first confirmation (after the deposit policy has settled).
+     * Public for {@code PrePortal}, whose confirm switches the policy after the entry point has returned.
+     */
+    @Transactional
+    public TicketDto catchUpPayments(long ticketId, UserPrincipal actor) {
+        reconcilePaymentStatus(ticketId, actor, true);
+        return requireTicket(ticketId);
     }
 
     /**
@@ -1103,7 +1115,10 @@ public class TicketService {
         TicketSummaryDto s = anyOpenStatus ? requireTicket(ticketId).summary()
             : loadAndVerifyStatus(ticketId, TicketStatus.QUOTATION_ISSUED);
         requireActive(s);
-        return applyCustomerConfirmation(ticketId, s, quotationNumber, quotationDepositPercent, actor);
+        TicketDto confirmed = applyCustomerConfirmation(ticketId, s, quotationNumber, quotationDepositPercent, actor);
+        // An old deal's confirm switches the deposit policy afterwards: PrePortal catches the payments up then.
+        return s.paymentStatus() == null && !anyOpenStatus && !tickets.isPrePortal(ticketId)
+            ? catchUpPayments(ticketId, actor) : confirmed;
     }
 
     /**
@@ -1834,6 +1849,23 @@ public class TicketService {
             s.status(), s.status(), "เลือกที่มาสินค้า: นำเข้า " + (wanted.size() - stock) + " รายการ · จากสต็อก "
                 + stock + " รายการ");
         return requireTicket(ticketId);
+    }
+
+    /**
+     * The access checks {@link #reserveStock} ({@code ceoOnly}) and {@link #decideProcurementSource} start with, for the
+     * controller to run before it asks {@code OrderAutoConfirm} to confirm the order: nobody unauthorized may write first.
+     */
+    public void requireCanDeclareStock(long ticketId, UserPrincipal actor, boolean ceoOnly) {
+        if (ceoOnly) {
+            if (!CEO_ROLES.contains(actor.role())) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "ระบุสินค้าจากสต็อกผ่านปุ่ม \"จัดซื้อสินค้า\" เท่านั้น");
+            }
+            return;
+        }
+        requireRole(actor, STOCK_DECLARATION_ROLES);
+        if (!canDeclareStockCoverage(requireTicket(ticketId).summary(), actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
     }
 
     /** True while a legacy deal still waits for the rep's import/stock decision. */

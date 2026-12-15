@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import th.co.glr.hr.auth.SessionContext;
 import th.co.glr.hr.auth.UserPrincipal;
+import th.co.glr.hr.deliveryrequest.OrderAutoConfirm;
 import th.co.glr.hr.common.Page;
 import th.co.glr.hr.common.PageRequest;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -31,10 +32,23 @@ import th.co.glr.hr.ticket.TicketResponses.TicketActionsResponse;
 public class TicketController {
     private final TicketService ticketService;
     private final SessionContext sessions;
+    private OrderAutoConfirm orderAutoConfirm;
+
+    /** Setter-injected so hand-wired tests are unaffected. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void wireOrderAutoConfirm(OrderAutoConfirm orderAutoConfirm) {
+        this.orderAutoConfirm = orderAutoConfirm;
+    }
 
     public TicketController(TicketService ticketService, SessionContext sessions) {
         this.ticketService = ticketService;
         this.sessions      = sessions;
+    }
+
+    private void autoConfirmOrder(long id, UserPrincipal user) {
+        if (orderAutoConfirm != null) {
+            orderAutoConfirm.ensureOrderConfirmed(id, user);
+        }
     }
 
     /**
@@ -115,6 +129,8 @@ public class TicketController {
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
+        ticketService.requireCanDeclareStock(id, user, true);
+        autoConfirmOrder(id, user);
         return detail(user, ticketService.reserveStock(id, request, user));
     }
 
@@ -131,6 +147,8 @@ public class TicketController {
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
+        ticketService.requireCanDeclareStock(id, user, false);
+        autoConfirmOrder(id, user);
         return detail(user, ticketService.decideProcurementSource(id, request, user));
     }
 
