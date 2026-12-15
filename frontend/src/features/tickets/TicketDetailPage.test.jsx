@@ -408,7 +408,7 @@ describe('TicketDetailPage', () => {
     expect(api.tickets.revokeCloseConfirmation).not.toHaveBeenCalled();
   });
 
-  // Final payment is account-only (PAYMENT_RECORD_ROLES has no CEO fallback), but
+  // The ticket page's final payment button is account's (the CEO is never a money recorder), but
   // renderTicketDetailPage()'s default actor is ceoUser: render as accountUser so this test reaches
   // the button.
   it('UX-34: Final Payment opens a confirm dialog with the real outstanding amount instead of firing the mutation on click', async () => {

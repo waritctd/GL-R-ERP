@@ -99,7 +99,7 @@ function ResendSlip({ slip }) {
 }
 
 function slipSub(slip) {
-  return slip.status === 'RETURNED' && slip.returnReason ? `${slip.ticketCode} · ฝ่ายบัญชี: ${slip.returnReason}` : slip.ticketCode;
+  return slip.status === 'RETURNED' && slip.returnReason ? `${slip.ticketCode} · ส่งกลับ: ${slip.returnReason}` : slip.ticketCode;
 }
 
 // The finance deal page opens the leading money action with this slip chosen (FinanceDealPage reads ?slip=).

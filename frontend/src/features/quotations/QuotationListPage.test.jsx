@@ -327,7 +327,7 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.getByTestId('location-search').textContent).toBe('?view=finance');
     await waitFor(() => expect(screen.getByTestId('fin-slips').textContent).toBe('สลิปรอยืนยัน2'));
     expect(screen.getByTestId('fin-delivery').getAttribute('href')).toMatch(/\?leg=out$/); // Sales Support also reads ส่งของออก
-    expect(screen.getByText('PR-2026-9001 · ฝ่ายบัญชี: ยอดในสลิปไม่ตรง')).not.toBeNull();
+    expect(screen.getByText('PR-2026-9001 · ส่งกลับ: ยอดในสลิปไม่ตรง')).not.toBeNull();
     expect(screen.getAllByRole('button', { name: 'แนบสลิปใหม่' })).toHaveLength(1); // only the sent-back row
     expect(screen.queryByTestId('record-money')).toBeNull(); // Sales Support records money only with the invoice grant
     await waitFor(() => expect(screen.getByTestId('fin-invoices').textContent).toBe('ใบกำกับภาษี2'));

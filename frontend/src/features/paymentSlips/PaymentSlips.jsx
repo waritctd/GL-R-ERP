@@ -7,6 +7,7 @@ import { Button } from '../../components/common/Button.jsx';
 import { FileUploadField } from '../../components/common/FileUploadField.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { canRecordMoney } from '../../app/permissions.js';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
@@ -182,7 +183,7 @@ export function SlipRow({ slip, user, receipts, showDeal = false }) {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <a className={LINK} href={api.paymentSlips.fileUrl(slip.id, true)} target="_blank" rel="noreferrer">ดูสลิป</a>
         <a className={LINK} href={api.paymentSlips.fileUrl(slip.id)} download>ดาวน์โหลด</a>
-        {pending && user?.role === 'account' ? (
+        {pending && canRecordMoney(user) ? (
           <>
             <Button type="button" variant="text" className="min-h-11" onClick={() => setModal('return')}>ส่งสลิปกลับ</Button>
             {receipts?.length ? <Button type="button" variant="text" className="min-h-11" onClick={() => setModal('link')}>ผูกกับเงินที่บันทึกแล้ว</Button> : null}
@@ -200,7 +201,7 @@ export function SlipRow({ slip, user, receipts, showDeal = false }) {
 }
 
 /** U4 (spec 0015): what the viewer may do with one slip, on its row of the job page's เงิน card. `slip` may be null (nothing sent
- * yet) or the newest slip of that row. Same gates as SlipRow: the server still decides. `receipts`: account's link choices. */
+ * yet) or the newest slip of that row. Same gates as SlipRow: the server still decides. `receipts`: a money recorder's link choices. */
 export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, receipts = [], variant = null }) {
   const [modal, setModal] = useState(null);
   const [error, setError] = useState('');
@@ -221,14 +222,14 @@ export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, rece
     <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 mobile:justify-end">
       {slip ? <a className={LINK} href={api.paymentSlips.fileUrl(slip.id, true)} target="_blank" rel="noreferrer">ดูสลิป</a> : null}
       {pending && own ? <Button type="button" variant="text" className="mobile:min-h-11" loading={withdraw.isPending} onClick={() => withdraw.mutate()}>ถอน</Button> : null}
-      {pending && role === 'account' ? (
+      {pending && canRecordMoney(user) ? (
         <>
           <Button type="button" variant="secondary" className="mobile:min-h-11" onClick={() => setModal('return')}>ส่งสลิปกลับ</Button>
           {linkable.length ? <Button type="button" variant="text" className="mobile:min-h-11" onClick={() => setModal('link')}>ผูกกับเงินที่บันทึกแล้ว</Button> : null}
         </>
       ) : null}
-      {pending && ['account', 'ceo'].includes(role) ? (
-        <Link to={`/finance/deals/${ticketId}`} className="inline-flex items-center rounded-md bg-info px-4 py-2 mobile:min-h-11 text-sm font-bold text-surface no-underline">ยืนยันรับเงิน</Link>
+      {pending && (canRecordMoney(user) || role === 'ceo') ? (
+        <Link to={canRecordMoney(user) && slip?.id != null ? `/finance/deals/${ticketId}?slip=${slip.id}` : `/finance/deals/${ticketId}`} className="inline-flex items-center rounded-md bg-info px-4 py-2 mobile:min-h-11 text-sm font-bold text-surface no-underline">ยืนยันรับเงิน</Link>
       ) : null}
       {sender && (!slip || returned) ? (
         <Button type="button" variant={variant ?? (role === 'account' ? 'secondary' : 'primary')} className="mobile:min-h-11" onClick={() => setModal('attach')}>{attachLabel}</Button>
@@ -241,13 +242,13 @@ export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, rece
   );
 }
 
-/** The board's ใครทำอะไรกับสลิป table. Mirrors PaymentSlipService (ceo reads and confirms on the finance page; only account sends back). */
+/** The board's ใครทำอะไรกับสลิป table. Mirrors PaymentSlipService (ceo reads and confirms on the finance page; account and Sales Support send back and confirm). */
 export function SlipWhoTable() {
   const rows = [
     ['แนบสลิป', 'ครั้งแรก', 'เซลล์ · Sales Support'],
     ['สลิปรอยืนยัน', 'รอฝ่ายบัญชี', 'ดูอย่างเดียว'],
-    ['ยืนยันรับเงิน', null, 'ฝ่ายบัญชี · CEO'],
-    ['ส่งสลิปกลับ', 'ต้องใส่เหตุผล', 'ฝ่ายบัญชี'],
+    ['ยืนยันรับเงิน', null, 'ฝ่ายบัญชี · Sales Support · CEO'],
+    ['ส่งสลิปกลับ', 'ต้องใส่เหตุผล', 'ฝ่ายบัญชี · Sales Support'],
     ['แนบสลิปใหม่', 'หลังถูกส่งกลับ', 'เซลล์ · Sales Support'],
   ];
   return (
@@ -286,7 +287,7 @@ export function TicketSlips({ ticketId, ticketCode, user, amountDue, receipts })
   });
   const prefill = amountDue ?? due.data?.find((d) => d.ticketId === Number(ticketId))?.amountDue;
   const noSlip = (missing.data ?? []).filter((r) => r.ticketId === Number(ticketId));
-  const linkable = account ? (receipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind)) : [];
+  const linkable = canRecordMoney(user) ? (receipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind)) : [];
   const label = 'แนบสลิป';
   if (!reader) return null;
   return (
