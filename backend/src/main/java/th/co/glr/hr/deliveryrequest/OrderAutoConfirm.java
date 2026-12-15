@@ -43,8 +43,7 @@ public class OrderAutoConfirm {
      */
     @Transactional
     public Map<Long, Long> ensureOrderConfirmed(long ticketId, UserPrincipal actor) {
-        if (tickets.findSummaryById(ticketId).orElseThrow().paymentStatus() != null
-            || tickets.hasItems(ticketId) || tickets.isPrePortal(ticketId)) {
+        if (!needsConfirm(ticketId)) {
             return Map.of();
         }
         if (tickets.hasAcceptedPricingQuotation(ticketId)) {
@@ -57,6 +56,17 @@ public class OrderAutoConfirm {
         quotations.confirmOrderAuthorizedByCaller(approved.get(0), actor);
         ticketService.catchUpPayments(ticketId, actor); // money paid before the confirm, now that it is final
         return tickets.itemIdByQuotationItem(ticketId);
+    }
+
+    private boolean needsConfirm(long ticketId) {
+        return tickets.findSummaryById(ticketId).orElseThrow().paymentStatus() == null
+            && !tickets.hasItems(ticketId) && !tickets.isPrePortal(ticketId);
+    }
+
+    /** True when {@link #ensureOrderConfirmed} would confirm the order now. Read only, never throws for the refusal cases. */
+    public boolean wouldConfirm(long ticketId) {
+        return needsConfirm(ticketId) && !tickets.hasAcceptedPricingQuotation(ticketId)
+            && tickets.approvedDirectQuotationIds(ticketId).size() == 1;
     }
 
     /** The new line id for a stand-in quotation line id; any other id stays as it is. */
