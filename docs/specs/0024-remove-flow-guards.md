@@ -123,12 +123,12 @@ Paths are under `backend/src/main/java/th/co/glr/hr/`. `TS` means `ticket/Ticket
 - [x] **R5** `TS.goodsWithoutOrderAllowed` (TS:4509): drop the deposit test and the stage window. Keep "the order is confirmed" (`payment_status` is not null, so the deal has lines), "no fulfilment status yet" and "no live import request or purchase order".
 
 **Slice 2, confirmed order**
-- [ ] **R6** `ImportRequestService.createDrafts` (335), "สร้างใบขอซื้อได้หลังจากยืนยันคำสั่งซื้อแล้ว (ORDER_RECEIVED) เท่านั้น", and `setRequiredByNote` (1534). Delete `ImportRequestQueryRepository.stageAtLeastOrderReceived`.
-- [ ] **R7** `ImportRequestService.createDrafts` (340), "กด "จัดซื้อสินค้า" เพื่อเลือกที่มาสินค้าก่อน…". The existing `recordProcurementSourceImplied` call already records the choice, so raising the import request is the choice.
-- [ ] **R8** `TS.reserveStock` (1783) and `TS.decideProcurementSource` (1845), both through `stockCoverageStageReached` (5186). Delete the helper. Its two other readers, `decisionStageOpen` (1900) and the `RESERVE_STOCK` action (4977), offer the action on any active deal. The automatic confirm below supplies the lines.
-- [ ] **R9** `ProcurementService` (84): a factory purchase order needs the stage to be exactly `PROCUREMENT`. Delete the stage test.
-- [ ] **R10** `DeliveryRequestRepository.PRICING_ORDER` (805): "an order exists" is read from the stage. Read it from `payment_status IS NOT NULL`.
-- [ ] **R11** `DeliveryRequestService.send` (1824) and `startBlockedReason` (2036): the automatic confirm for old deals becomes the rule for every deal (see "Order not confirmed yet").
+- [x] **R6** `ImportRequestService.createDrafts` (335), "สร้างใบขอซื้อได้หลังจากยืนยันคำสั่งซื้อแล้ว (ORDER_RECEIVED) เท่านั้น", and `setRequiredByNote` (1534). Delete `ImportRequestQueryRepository.stageAtLeastOrderReceived`.
+- [x] **R7** `ImportRequestService.createDrafts` (340), "กด "จัดซื้อสินค้า" เพื่อเลือกที่มาสินค้าก่อน…". The existing `recordProcurementSourceImplied` call already records the choice, so raising the import request is the choice.
+- [x] **R8** `TS.reserveStock` (1783) and `TS.decideProcurementSource` (1845), both through `stockCoverageStageReached` (5186). Delete the helper. Its two other readers, `decisionStageOpen` (1900) and the `RESERVE_STOCK` action (4977), offer the action on any active deal. The automatic confirm below supplies the lines.
+- [x] **R9** `ProcurementService` (84): a factory purchase order needs the stage to be exactly `PROCUREMENT`. Delete the stage test.
+- [x] **R10** `DeliveryRequestRepository.PRICING_ORDER` (805): "an order exists" is read from the stage. Read it from `payment_status IS NOT NULL`.
+- [x] **R11** `DeliveryRequestService.send` (1824) and `startBlockedReason` (2036): the automatic confirm for old deals becomes the rule for every deal (see "Order not confirmed yet").
 
 **Slice 3, import marks and final payment**
 - [ ] **R12** `TS.markIrSent` (1608), `markShipping` (1635), `markGoodsReceived` (1659): drop "the previous mark must be set". A mark writes only when it is ahead of the current status by `FulfilmentStatus.importRank`. On a deal that is from stock, partly delivered or further, it changes nothing and returns the deal as it is.
@@ -430,7 +430,14 @@ For the deployer: backend changes in every slice, no migration, a minor version 
 | R2, R22 | `3f22a457b` (tests follow in `6941a9e71`) | |
 | R3 | `1d03faab1` (review fixes in `838c1fdc7`) | |
 | R4 | `c37f91a07` (money tab in `60b4a3a34`) | |
-| R6 … R24 | (filled at build) | (filled at release) |
+| Automatic order confirm (AC-5, AC-14) | `7bb7ae975` (catch up moved in `7ce1078b6`, line ids mapped in `92246c403`, panel refresh in `9e90fcb48`) | |
+| R6, R7 | `6fe0039d3` (test fix `d695b8013`) | |
+| R8 | `cd9ca2593` | |
+| R9 | `aa338c9f1` | |
+| R10 | `4facd7f62` | |
+| R11 | `9855ab89d` | |
+| List scopes | `20a602ad5` | |
+| R12 … R24 | (filled at build) | (filled at release) |
 
 **Risks**: after a guard is restored, deals that used the freedom sit in a state the guard forbids again and would be refused at that step. They would need the waiver or correction requests (0008, 0009), which is why those two features are not retired in this spec.
 
