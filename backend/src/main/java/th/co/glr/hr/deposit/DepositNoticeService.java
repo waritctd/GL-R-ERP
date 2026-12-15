@@ -1114,6 +1114,7 @@ public class DepositNoticeService {
      * What a pre-portal deal's remaining invoice deducts: the money received so far (the deposit entered at the start,
      * PRE_PORTAL, and any other receipt), taken back to its pre-VAT part at the invoice's own VAT rate, never above the
      * quotation. A deal paid with no deposit notice (#112) deducts the same way. Any other bills the whole quotation.
+     * On an outside-deposit job, money paid against a round tax invoice counts too, however it was recorded (16 Dec).
      */
     private BigDecimal receivedBeforeInvoice(long ticketId, DepositNoticeRepository.AnsweredQuotation answered,
                                              boolean paidWithoutNotice, boolean fullyPaid) {
@@ -1125,12 +1126,15 @@ public class DepositNoticeService {
     }
 
     /**
-     * The advance a notice-less invoice deducts, pre-VAT. Money received counts until an invoice is issued; from then on
+     * The advance a notice-less invoice deducts, pre-VAT. Money received counts (round tax invoice receipts only on an
+     * outside-deposit job, else they are billed inside the balance) until an invoice is issued; from then on
      * later money pays invoices, so every revision and later round carries the issued deduction (a reversal can only
      * lower it). A fully paid deal that was never issued carries its draft's, so the final payment is not deducted.
      */
     private BigDecimal advanceDeduction(long ticketId, BigDecimal vatMultiplier, BigDecimal itemsTotal, boolean fullyPaid) {
-        BigDecimal received = tickets.sumPaidOutsideRoundInvoices(ticketId)
+        BigDecimal paid = tickets.depositTakenOutsidePortal(ticketId)
+            ? tickets.sumPaid(ticketId) : tickets.sumPaidOutsideRoundInvoices(ticketId);
+        BigDecimal received = paid
             .divide(vatMultiplier, 2, RoundingMode.HALF_UP).max(BigDecimal.ZERO).min(itemsTotal);
         List<RemainingInvoiceDocumentDto> mine = remainingInvoices.findByTicket(ticketId).stream()
             .filter(d -> d.depositNoticeId() == null && d.depositDeduction() != null)

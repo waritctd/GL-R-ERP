@@ -1166,7 +1166,7 @@ public class TicketService {
      * {@code DealQuotationService#undoOrderConfirmation}, reverses a system flip and the next confirmation re-applies it).
      *
      * <p>A policy a person chose ({@link #waiveDeposit}: WAIVED, CREDIT_CUSTOMER, or a typed
-     * NOT_REQUIRED) is never touched, and nothing moves once a deposit notice is out. Both are
+     * NOT_REQUIRED) is never touched, nor is a policy saying the deposit was taken outside the portal, and nothing moves once a deposit notice is out. All are
      * enforced by the repository's compare-and-set ({@link TicketRepository
      * #syncDepositPolicyFromQuotation}), which also loses cleanly to a waiver that commits first:
      * 0 rows, no event. A null percent (a legacy quotation) changes nothing.

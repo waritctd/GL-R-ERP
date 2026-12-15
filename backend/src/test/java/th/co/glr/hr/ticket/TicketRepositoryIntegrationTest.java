@@ -251,6 +251,20 @@ class TicketRepositoryIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(((Number) row.get("deposit_policy_set_by")).longValue()).isEqualTo(actorId);
     }
 
+    /** A hand data move's outside-deposit policy (system-owned row, no pre_portal mark) is never overwritten. */
+    @Test
+    void syncDepositPolicyFromQuotation_writesNothing_onAnOutsideDepositPolicy() {
+        long ticketId = confirmedTicket();
+        jdbc.update("UPDATE sales.ticket SET deposit_policy = 'NOT_REQUIRED', deposit_policy_reason = :r,"
+            + " deposit_policy_set_by = NULL, pre_portal = false WHERE ticket_id = :id",
+            Map.of("r", TicketRepository.PRE_PORTAL_POLICY_REASON, "id", ticketId));
+
+        assertThat(tickets.syncDepositPolicyFromQuotation(ticketId, DepositPolicy.NOT_REQUIRED,
+            DepositPolicy.REQUIRED, "ใบเสนอราคา QT-4 ระบุมัดจำ 50%")).isZero();
+        assertThat(depositPolicyRow(ticketId)).containsEntry("deposit_policy", DepositPolicy.NOT_REQUIRED)
+            .containsEntry("deposit_policy_reason", TicketRepository.PRE_PORTAL_POLICY_REASON);
+    }
+
     @Test
     void paymentStage_noDeposit_forEveryBypassPolicy_onceTheCustomerConfirmedAndNothingIsPaid() {
         for (String policy : List.of(DepositPolicy.NOT_REQUIRED, DepositPolicy.WAIVED, DepositPolicy.CREDIT_CUSTOMER)) {

@@ -1924,7 +1924,8 @@ public class TicketRepository {
      * {@code policy} only while no person has set the policy ({@code deposit_policy_set_by IS NULL};
      * {@link #updateDepositPolicy} always records one) and the payment track is still at
      * CUSTOMER_CONFIRMED. It leaves {@code deposit_policy_set_by} NULL, so the row stays the
-     * system's. Returns the rowcount; 0 means leave the policy alone, e.g. a waiver committed first.
+     * system's. A policy that says the deposit was taken outside the portal ({@link #outsideDepositSql}) is never
+     * followed. Returns the rowcount; 0 means leave the policy alone, e.g. a waiver committed first.
      */
     public int syncDepositPolicyFromQuotation(long ticketId, String expected, String policy, String reason) {
         // Dropping to NOT_REQUIRED is refused once a deposit notice is ISSUED: money was asked for.
@@ -1940,7 +1941,7 @@ public class TicketRepository {
                AND deposit_policy = :expected
                AND deposit_policy_set_by IS NULL
                AND payment_status = 'CUSTOMER_CONFIRMED'
-            """ + noIssuedNotice,
+               AND NOT """ + outsideDepositSql("sales.ticket") + noIssuedNotice,
             new MapSqlParameterSource()
                 .addValue("policy", policy)
                 .addValue("reason", reason)
@@ -3500,10 +3501,16 @@ public class TicketRepository {
      * with the pre-portal reason), which may lack the mark. A real ไม่รับมัดจำ job carries a quotation reason: false.
      */
     public boolean depositTakenOutsidePortal(long ticketId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT pre_portal OR (deposit_policy = 'NOT_REQUIRED' AND starts_with(deposit_policy_reason, :reason))
-              FROM sales.ticket WHERE ticket_id = :id
-            """, Map.of("id", ticketId, "reason", PRE_PORTAL_POLICY_REASON), Boolean.class));
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT " + outsideDepositSql("t") + " FROM sales.ticket t WHERE t.ticket_id = :id",
+            Map.of("id", ticketId), Boolean.class));
+    }
+
+    /** The one SQL test for {@link #depositTakenOutsidePortal}, for a ticket table or alias (never NULL). */
+    public static String outsideDepositSql(String alias) {
+        // The constant holds no quote characters.
+        return "(" + alias + ".pre_portal OR (" + alias + ".deposit_policy = 'NOT_REQUIRED' AND starts_with(COALESCE("
+            + alias + ".deposit_policy_reason, ''), '" + PRE_PORTAL_POLICY_REASON + "')))";
     }
 
     /** Does the deal already hold lines (copied from the quotation when the order was confirmed)? */

@@ -5295,7 +5295,7 @@ function followQuotationDepositPolicy(ticket, quotation, user) {
   const percent = quotation.depositPercent ?? MOCK_DEFAULT_DEPOSIT_PERCENT; // blank new-engine % = 30
   const noDeposit = percent === 0;
   const expected = noDeposit ? 'REQUIRED' : 'NOT_REQUIRED';
-  if (ticket.paymentStatus !== 'CUSTOMER_CONFIRMED' || ticket.depositPolicySetBy != null
+  if (ticket.paymentStatus !== 'CUSTOMER_CONFIRMED' || ticket.depositPolicySetBy != null || mockDepositTakenOutside(ticket)
     || (ticket.depositPolicy ?? 'REQUIRED') !== expected) return;
   const policy = noDeposit ? 'NOT_REQUIRED' : 'REQUIRED';
   const reason = followedPolicyReason(quotation.number, percent);
@@ -25188,7 +25188,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (events.some((e) => e.id > promotion.id && e.kind === 'POLICY_CHANGED' && isFollowedPolicyNote(e.message, row.number))) {
         const nowNotRequired = ticket.depositPolicy === 'NOT_REQUIRED';
         if ((ticket.depositPolicy ?? 'REQUIRED') === (nowNotRequired ? 'NOT_REQUIRED' : 'REQUIRED')
-          && ticket.depositPolicySetBy == null && ticket.paymentStatus === 'CUSTOMER_CONFIRMED') {
+          && ticket.depositPolicySetBy == null && ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !mockDepositTakenOutside(ticket)) {
           ticket.depositPolicy = nowNotRequired ? 'REQUIRED' : 'NOT_REQUIRED';
           ticket.depositPolicyReason = null;
         }

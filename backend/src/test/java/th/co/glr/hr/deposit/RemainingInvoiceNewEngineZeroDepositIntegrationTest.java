@@ -151,6 +151,25 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         assertThat(plain.outsideDepositMissing()).isFalse();
     }
 
+    // Owner ruling 16 Dec: on an outside-deposit job, money paid against a round tax invoice is deducted too, however recorded.
+    @Test
+    void outsideDepositJob_deductsARoundTaxInvoiceReceiptAlongsideTheDeposit() {
+        long ticket = deal("NOT_REQUIRED");
+        jdbc.update("UPDATE sales.ticket SET deposit_policy_reason = :r WHERE ticket_id = :t",
+            Map.of("t", ticket, "r", TicketRepository.PRE_PORTAL_POLICY_REASON));
+        long q = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "100000.00");
+        line(q, 1, "กระเบื้อง A", "10", "10000.00");
+        jdbc.update("INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, 'DEPOSIT', 30000.00, :by)",
+            Map.of("t", ticket, "by", employeeId));
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by, source, receipt_ref)
+            VALUES (:t, 'BALANCE', 7000.00, :by, 'TAX_INVOICE', :ref)""",
+            Map.of("t", ticket, "by", employeeId, "ref", "IV-DEMO-" + ticket));
+
+        assertThat(depositNotices.getRemainingInvoiceOptions(ticket, owner).depositAmount())
+            .as("(30,000 + 7,000) / 1.07").isEqualByComparingTo("34579.44");
+    }
+
     // An EN quotation carries no VAT (payable reads it as 0%): the invoice must not add 7%, before or after issue
     // (once issued, payable follows the document - a wrong 7% here would bill the customer extra).
     @Test
