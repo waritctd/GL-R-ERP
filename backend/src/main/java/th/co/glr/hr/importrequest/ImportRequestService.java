@@ -334,7 +334,13 @@ public class ImportRequestService {
             prePortal.ensureOrderConfirmed(ticketId, null, actor); // an old deal's order is confirmed by its first IR; before the row lock
         }
         if (orderAutoConfirm != null) {
-            orderAutoConfirm.ensureOrderConfirmed(ticketId, actor); // a deal never confirmed by hand: its one approved quotation is the order
+            // a deal never confirmed by hand: its one approved quotation is the order; the request names the stand-in quotation lines
+            Map<Long, Long> remap = orderAutoConfirm.ensureOrderConfirmed(ticketId, actor);
+            if (!remap.isEmpty() && request != null && request.itemFactories() != null) {
+                request = new CreateImportRequestsRequest(request.clientRequestId(), request.newFactoryCountries(),
+                    request.itemFactories().stream().map(f -> new ImportRequestRequests.ItemFactoryInput(
+                        th.co.glr.hr.deliveryrequest.OrderAutoConfirm.remap(remap, f.ticketItemId()), f.factoryId())).toList(), request.leadTimes());
+            }
         }
         // Row lock, then re-read the deal: an undo of the order confirmation (DealQuotationService#undoOrderConfirmation)
         // holds this lock, so a create that checked the state without it could survive the undo. Row lock only.

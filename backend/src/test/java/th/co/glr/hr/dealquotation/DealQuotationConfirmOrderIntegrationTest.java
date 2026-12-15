@@ -171,6 +171,35 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
             Map.of("id", deal, "k", TicketEventKind.CUSTOMER_CONFIRMED), Long.class)).isEqualTo(salesActor.id());
     }
 
+    /** The UI sends the stand-in quotation line ids it saw before the confirm; the step maps them to the new lines. */
+    @Test
+    void autoConfirm_procurementSourceWithQuotationLineIds_succeedsThroughTheController() throws Exception {
+        long deal = pipelineTicket(salesActor);
+        DealQuotationDto approved = approvedDirectQuotation(deal, salesActor);
+        java.util.List<Long> quotationLineIds = jdbc.queryForList(
+            "SELECT quotation_item_id FROM sales.quotation_item WHERE quotation_id = :q AND line_type IS DISTINCT FROM 'ADJUSTMENT' AND qty > 0 ORDER BY seq",
+            Map.of("q", approved.id()), Long.class);
+        assertThat(quotationLineIds).isNotEmpty();
+        var controller = new th.co.glr.hr.ticket.TicketController(ticketService, new th.co.glr.hr.auth.SessionContext());
+        controller.wireOrderAutoConfirm(new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer, ticketService));
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+            .setControllerAdvice(new th.co.glr.hr.common.ApiExceptionHandler()).build();
+        var session = new org.springframework.mock.web.MockHttpSession();
+        session.setAttribute(th.co.glr.hr.auth.SessionContext.SESSION_USER_KEY, salesActor);
+        String lines = quotationLineIds.stream().map(id -> "{\"itemId\":" + id + ",\"fromStock\":false}")
+            .collect(java.util.stream.Collectors.joining(","));
+
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .post("/api/tickets/" + deal + "/procurement-source").session(session)
+                .contentType("application/json").content("{\"lines\":[" + lines + "]}"))
+            .andReturn().getResponse();
+
+        assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(200);
+        assertThat(summary(deal).paymentStatus()).isEqualTo("CUSTOMER_CONFIRMED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.ticket_item WHERE ticket_id = :t AND NOT sourced_from_stock",
+            Map.of("t", deal), Integer.class)).isEqualTo(itemCount(deal));
+    }
+
     @Test
     void autoConfirm_twoApprovedQuotations_refusesWithTheMessage_andWritesNothing() {
         long deal = pipelineTicket(salesActor);

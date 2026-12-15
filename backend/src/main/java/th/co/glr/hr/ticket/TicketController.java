@@ -36,7 +36,7 @@ public class TicketController {
 
     /** Setter-injected so hand-wired tests are unaffected. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void wireOrderAutoConfirm(OrderAutoConfirm orderAutoConfirm) {
+    public void wireOrderAutoConfirm(OrderAutoConfirm orderAutoConfirm) {
         this.orderAutoConfirm = orderAutoConfirm;
     }
 
@@ -45,10 +45,8 @@ public class TicketController {
         this.sessions      = sessions;
     }
 
-    private void autoConfirmOrder(long id, UserPrincipal user) {
-        if (orderAutoConfirm != null) {
-            orderAutoConfirm.ensureOrderConfirmed(id, user);
-        }
+    private Map<Long, Long> autoConfirmOrder(long id, UserPrincipal user) {
+        return orderAutoConfirm == null ? Map.of() : orderAutoConfirm.ensureOrderConfirmed(id, user);
     }
 
     /**
@@ -130,7 +128,11 @@ public class TicketController {
     ) {
         UserPrincipal user = sessions.requireUser(session);
         ticketService.requireCanDeclareStock(id, user, true);
-        autoConfirmOrder(id, user);
+        Map<Long, Long> remap = autoConfirmOrder(id, user);
+        if (!remap.isEmpty()) {
+            request = new StockReservationRequest(request.lines().stream().map(l -> new StockReservationRequest.Line(
+                OrderAutoConfirm.remap(remap, l.itemId()), l.qtyFromStock(), l.note())).toList());
+        }
         return detail(user, ticketService.reserveStock(id, request, user));
     }
 
@@ -148,7 +150,11 @@ public class TicketController {
     ) {
         UserPrincipal user = sessions.requireUser(session);
         ticketService.requireCanDeclareStock(id, user, false);
-        autoConfirmOrder(id, user);
+        Map<Long, Long> remap = autoConfirmOrder(id, user);
+        if (!remap.isEmpty()) {
+            request = new ProcurementSourceRequest(request.lines().stream().map(l -> new ProcurementSourceRequest.Line(
+                OrderAutoConfirm.remap(remap, l.itemId()), l.fromStock())).toList());
+        }
         return detail(user, ticketService.decideProcurementSource(id, request, user));
     }
 

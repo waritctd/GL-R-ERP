@@ -3497,6 +3497,15 @@ public class TicketRepository {
             "SELECT EXISTS (SELECT 1 FROM sales.ticket_item WHERE ticket_id = :id)", Map.of("id", ticketId), Boolean.class));
     }
 
+    /** New deal line id by the quotation line it was copied from. */
+    public Map<Long, Long> itemIdByQuotationItem(long ticketId) {
+        Map<Long, Long> out = new java.util.HashMap<>();
+        jdbc.query("SELECT source_quotation_item_id, item_id FROM sales.ticket_item"
+            + " WHERE ticket_id = :t AND source_quotation_item_id IS NOT NULL", Map.of("t", ticketId),
+            rs -> { out.put(rs.getLong(1), rs.getLong(2)); });
+        return out;
+    }
+
     /** The deal's direct quotations in status APPROVED, oldest first (the candidates for the automatic order confirm). */
     public List<Long> approvedDirectQuotationIds(long ticketId) {
         return jdbc.queryForList("SELECT quotation_id FROM sales.quotation WHERE ticket_id = :id AND origin = 'DEAL_DIRECT'"

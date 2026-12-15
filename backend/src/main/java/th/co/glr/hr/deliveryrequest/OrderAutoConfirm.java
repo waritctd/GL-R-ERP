@@ -1,6 +1,7 @@
 package th.co.glr.hr.deliveryrequest;
 
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,11 +36,16 @@ public class OrderAutoConfirm {
         this.ticketService = ticketService;
     }
 
+    /**
+     * Returns the new deal line id by quotation line id for the lines this call created (empty when it did nothing):
+     * before the confirm the ticket shows quotation lines as stand-ins, and the request that triggered the confirm
+     * still carries those ids ({@link #remap}).
+     */
     @Transactional
-    public void ensureOrderConfirmed(long ticketId, UserPrincipal actor) {
+    public Map<Long, Long> ensureOrderConfirmed(long ticketId, UserPrincipal actor) {
         if (tickets.findSummaryById(ticketId).orElseThrow().paymentStatus() != null
             || tickets.hasItems(ticketId) || tickets.isPrePortal(ticketId)) {
-            return;
+            return Map.of();
         }
         if (tickets.hasAcceptedPricingQuotation(ticketId)) {
             throw new ApiException(HttpStatus.CONFLICT, CONFIRM_FIRST);
@@ -50,5 +56,11 @@ public class OrderAutoConfirm {
         }
         quotations.confirmOrderAuthorizedByCaller(approved.get(0), actor);
         ticketService.catchUpPayments(ticketId, actor); // money paid before the confirm, now that it is final
+        return tickets.itemIdByQuotationItem(ticketId);
+    }
+
+    /** The new line id for a stand-in quotation line id; any other id stays as it is. */
+    public static Long remap(Map<Long, Long> byQuotationItem, Long itemId) {
+        return byQuotationItem.getOrDefault(itemId, itemId);
     }
 }
