@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
+import java.io.ByteArrayInputStream;
 import java.time.LocalDate;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -44,7 +46,7 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
     }
 
     @Test
-    void moneyReceiptsAreOneRowPerIncomingReceipt_completeWithANumberOrTheTick() {
+    void moneyReceiptsAreOneRowPerIncomingReceipt_completeWithANumberOrTheTick() throws Exception {
         long deal = createTicket("PROCUREMENT");
         insertPayment(deal, "DEPOSIT", new BigDecimal("500.00"));
         insertPayment(deal, "ADJUSTMENT", new BigDecimal("100.00"));
@@ -86,6 +88,16 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(numbered.get(0).docNumber()).isEqualTo("AI2699777");
         assertThat(numbered.get(0).status()).isEqualTo("COMPLETE");
         assertThat(numbered.get(0).expressDoneAt()).isNull();
+        // the export: header row, one line per listed row, a numbered COMPLETE receipt is marked done in Express
+        try (var wb = new XSSFWorkbook(new ByteArrayInputStream(docs.moneyExport(null, null, "AI2699777", null, null, accountUser)))) {
+            var sheet = wb.getSheetAt(0);
+            var head = sheet.getRow(0);
+            assertThat(head.getPhysicalNumberOfCells()).isEqualTo(8);
+            assertThat(head.getCell(0).getStringCellValue()).isEqualTo("วันที่รับเงิน/ครบกำหนด");
+            assertThat(head.getCell(7).getStringCellValue()).isEqualTo("ทำใน Express แล้ว");
+            assertThat(sheet.getLastRowNum()).isEqualTo(numbered.size());
+            assertThat(sheet.getRow(1).getCell(7).getStringCellValue()).isEqualTo("ใช่");
+        }
         assertThat(docs.money(null, null, "ลูกค้าทดสอบ", null, null, accountUser).rows()).hasSize(1);
         assertThat(docs.money(null, null, "ไม่มีชื่อนี้", null, null, accountUser).rows()).isEmpty();
         assertThat(docs.money(LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).plusDays(1), null, null, null, null, accountUser).rows()).isEmpty();

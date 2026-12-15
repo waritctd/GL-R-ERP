@@ -19278,7 +19278,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const be = (iso) => (iso ? `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}/${Number(iso.slice(0, 4)) + 543}` : '');
       const head = ['วันที่รับเงิน/ครบกำหนด', 'ลูกค้า', 'เลขที่งาน', 'เอกสารต้นทาง', 'เลขที่ IR', 'สถานะ', 'ยอดรวม VAT', 'ทำใน Express แล้ว'];
       const body = rows.map((r) => [be(r.dueDate ?? r.date), r.customerName ?? '', r.ticketCode, `${r.docType} ${r.docNumber ?? ''}`.trim(), r.irNumber ?? '', r.status,
-        Number(r.amount).toFixed(2), r.expressDoneAt ? 'ใช่' : '']);
+        Number(r.amount).toFixed(2), r.status === 'COMPLETE' ? 'ใช่' : '']);
       return { blob: new Blob([[head, ...body].map((row) => row.join('\t')).join('\n')], { type: 'text/plain' }) };
     },
   },

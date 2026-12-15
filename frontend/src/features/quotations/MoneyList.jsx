@@ -23,7 +23,7 @@ import { NoticeAiDialog, canActOnAi } from '../tickets/NoticeAi.jsx';
 // The portal never issues an AI or IV (Express does), so the wording is "บันทึกเลข".
 
 const FIELD = 'min-h-11 rounded border border-border bg-surface px-3 text-sm';
-const GRID = 'grid-cols-[minmax(8rem,.9fr)_minmax(0,1.3fr)_minmax(9rem,1fr)_minmax(5.5rem,.6fr)_minmax(11rem,1.1fr)_minmax(6.5rem,.7fr)_minmax(12rem,1fr)]';
+const GRID = 'grid-cols-[minmax(8rem,.9fr)_minmax(0,1.3fr)_minmax(9rem,1fr)_minmax(5.5rem,.6fr)_minmax(11rem,1.1fr)_minmax(6.5rem,.7fr)_minmax(15rem,1.1fr)]';
 const DAY_MS = 86400000;
 
 const baht = (v) => formatMoney(v).replace('฿', '');
@@ -237,7 +237,7 @@ export function MoneyList({ user, showToast }) {
     { key: 'amount', header: 'ยอดรวม VAT', align: 'right', render: (r) => <span className="tabular-nums text-sm font-bold">{baht(r.amount)}</span> },
     { key: 'actions', header: '', align: 'right', render: action },
   ];
-  const rowKey = (r) => (r.receiptId != null ? `r${r.receiptId}` : `${r.docType}-${r.docNumber}`);
+  const rowKey = (r) => (r.receiptId != null ? `r${r.receiptId}` : `${r.ticketId}-${r.docType}-${r.docNumber}`);
   const card = (r) => {
     const s = statusInfo(r);
     const d = dueInfo(r);
@@ -278,7 +278,7 @@ export function MoneyList({ user, showToast }) {
           </span>
         </div>
       )}
-      <select aria-label="วันที่" className={cn(FIELD, phone && 'min-w-0 flex-1')} value={dateMode} onChange={(e) => setDateMode(e.target.value)}>
+      <select aria-label="วันที่" className={cn(FIELD, phone ? 'min-w-0 flex-1' : 'w-auto')} value={dateMode} onChange={(e) => setDateMode(e.target.value)}>
         {DATES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
       {dateMode === 'custom' ? (

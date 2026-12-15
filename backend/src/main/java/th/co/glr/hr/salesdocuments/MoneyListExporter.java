@@ -46,7 +46,7 @@ final class MoneyListExporter {
                 Row line = sheet.createRow(r++);
                 String[] text = {date(row.dueDate() != null ? row.dueDate() : row.date()), row.customerName(), row.ticketCode(),
                     ((row.docType() == null ? "" : row.docType() + " ") + (row.docNumber() == null ? "" : row.docNumber())).trim(),
-                    row.irNumber(), statusLabel(row), null, row.expressDoneAt() != null ? "ใช่" : null};
+                    row.irNumber(), statusLabel(row), null, "COMPLETE".equals(row.status()) ? "ใช่" : null};
                 for (int i = 0; i < text.length; i++) {
                     if (text[i] != null && !text[i].isBlank()) {
                         line.createCell(i).setCellValue(text[i]);
