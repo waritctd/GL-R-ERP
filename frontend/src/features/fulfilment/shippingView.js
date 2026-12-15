@@ -1,4 +1,4 @@
-import { canAccessPath } from '../../app/permissions.js';
+import { canAccessPath, canReadOutbound, canViewSalesFinance } from '../../app/permissions.js';
 import { holdsAllSalesDocumentsGrant } from '../tickets/dealOwnership.js';
 
 // การขนส่ง remembers which of its two addresses a person used last: 'rounds' (/fulfilment) or 'sales' (/my-orders).
@@ -26,4 +26,12 @@ export function shippingHomePath(user) {
   }
   const fallback = holdsAllSalesDocumentsGrant(user) ? 'sales' : 'rounds';
   return PATHS[allowed.includes(stored) ? stored : fallback] ?? PATHS.rounds;
+}
+
+/** The ส่งของออก queue count (same sum the การขนส่ง tab shows); undefined until the home loads. */
+export const outboundCount = (home) => (home ? home.toCheck.length + home.waiting.length + home.pickups.length : undefined);
+
+/** เอกสารขาย's งานจัดส่ง shortcut: การขนส่ง › ส่งของออก, only for someone who reads both pages. */
+export function deliveryShortcutPath(user) {
+  return canViewSalesFinance(user) && canReadOutbound(user) ? `${shippingHomePath(user)}?leg=out` : null;
 }

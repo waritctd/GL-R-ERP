@@ -17,15 +17,13 @@ import { ExpressDocuments } from '../finance/ExpressDocuments.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { NoticeAiDialog, canActOnAi } from '../tickets/NoticeAi.jsx';
 import { SlipFields, unresolvedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { DeliveryShortcutTab } from './DeliveryShortcut.jsx';
+import { FIN_TABS } from './finTabs.js';
 
 // เอกสารขาย › การเงิน (spec 0015 S8, board RV4): three read only lists under one second level. The server decides who
 // may read them (SalesDocumentsService, PaymentSlipService); canViewSalesFinance only hides the toggle.
 
-export const FIN_TABS = [
-  { key: 'slips', label: 'สลิปรอยืนยัน' },
-  { key: 'invoices', label: 'ใบกำกับภาษี' },
-  { key: 'received', label: 'รับเงินแล้ว' },
-];
+export { FIN_TABS };
 
 const GRID_SLIPS = 'grid-cols-[minmax(0,2fr)_minmax(8rem,.8fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(9rem,.9fr)]';
 const GRID_INVOICES = 'grid-cols-[minmax(0,2fr)_minmax(11rem,1fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(10rem,1fr)]';
@@ -345,12 +343,15 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
       {isMobile ? (
         <>
           {toggle}
-          <div className="flex gap-2 overflow-x-auto px-1">{tabs}</div>
+          <div className="flex gap-2 overflow-x-auto px-1">{tabs}<DeliveryShortcutTab user={user} /></div>
         </>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
           {toggle}
-          <div role="tablist" aria-label="รายการการเงิน" className="flex gap-1">{tabs}</div>
+          <div className="flex gap-1">
+            <div role="tablist" aria-label="รายการการเงิน" className="flex gap-1">{tabs}</div>
+            <DeliveryShortcutTab user={user} />
+          </div>
         </div>
       )}
       {searchBox}

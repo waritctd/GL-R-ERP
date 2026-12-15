@@ -19,7 +19,8 @@ import { WarehouseHome } from '../warehouse/WarehouseHome.jsx';
 import { dowLong, NAME_MODES, setNameMode, useNameMode } from '../warehouse/tripText.jsx';
 import { ImportFulfilmentPage } from './ImportFulfilmentPage.jsx';
 import { ShippingReport } from './ShippingReport.jsx';
-import { writeShippingView } from './shippingView.js';
+import { SalesDocsRow } from '../quotations/DeliveryShortcut.jsx';
+import { outboundCount, writeShippingView } from './shippingView.js';
 
 const READ_ONLY_NOTE = {
   in: 'นำของเข้าดูได้อย่างเดียว ฝ่ายนำเข้าเป็นผู้จัดรอบนำเข้าและเลื่อนขั้นตอน',
@@ -69,7 +70,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
   const bothViews = canAccessPath('/fulfilment', user) && canAccessPath('/my-orders', user);
   const inCount = sales ? incoming.data?.rows.length : rounds.data?.rounds.length;
   const hd = home.data;
-  const outCount = hd ? hd.toCheck.length + hd.waiting.length + hd.pickups.length : undefined;
+  const outCount = outboundCount(hd);
   const openTrips = hd ? hd.trips.filter((t) => t.status === 'OPEN').length : undefined;
   const tabs = [
     ...(inbound ? [{ id: 'in', label: 'นำของเข้า', ...(bothViews ? {} : { badge: inCount ?? (incoming.isError || rounds.isError ? '—' : '…') }) }] : []),
@@ -96,6 +97,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
 
   return (
     <PageStack>
+      {!phone && leg === 'out' ? <SalesDocsRow user={user} count={outCount} /> : null}
       {phone ? (
         <>
           <PhoneHeader title="การขนส่ง" back={warehouse && !sales ? undefined : { to: '/menu', label: 'เมนู' }} action={(
@@ -106,6 +108,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
           )} />
           <PhoneSegmented label="ขาของการขนส่ง" idPrefix="shipping" value={leg} onChange={setLeg}
             items={tabs.map((t) => ({ id: t.id, label: t.id === 'out' ? `${t.label} ${t.badge}` : t.id === 'report' ? 'รายงาน' : t.label }))} />
+          {leg === 'out' ? <SalesDocsRow user={user} count={outCount} /> : null}
         </>
       ) : (
         <section className="rounded-md border border-border bg-surface">

@@ -20,6 +20,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       depositNotices: { listAll: vi.fn(), counts: vi.fn() },
       storedRemainingInvoices: { listAll: vi.fn(), counts: vi.fn() },
       paymentSlips: { list: vi.fn() },
+      deliveryTrips: { home: vi.fn(async () => ({ toCheck: [], waiting: [], pickups: [] })) },
       salesDocuments: { taxInvoices: vi.fn(), received: vi.fn() },
       attachments: { fileUrl: (id) => `/api/attachments/${id}/file` },
     },
@@ -325,6 +326,7 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     fireEvent.click(await screen.findByTestId('view-finance'));
     expect(screen.getByTestId('location-search').textContent).toBe('?view=finance');
     await waitFor(() => expect(screen.getByTestId('fin-slips').textContent).toBe('สลิปรอยืนยัน2'));
+    expect(screen.getByTestId('fin-delivery').getAttribute('href')).toMatch(/\?leg=out$/); // Sales Support also reads ส่งของออก
     expect(screen.getByText('PR-2026-9001 · ฝ่ายบัญชี: ยอดในสลิปไม่ตรง')).not.toBeNull();
     expect(screen.getAllByRole('button', { name: 'แนบสลิปใหม่' })).toHaveLength(1); // only the sent-back row
     await waitFor(() => expect(screen.getByTestId('fin-invoices').textContent).toBe('ใบกำกับภาษี2'));

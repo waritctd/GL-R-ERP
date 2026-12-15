@@ -16,13 +16,13 @@ vi.mock('../../api/index.js', async (importOriginal) => ({
 const waitingRound = { roundId: 5, ticketId: 9, roundNo: 1, status: 'INVOICED', displayCode: 'PR-TEST-0009', customerName: 'ลูกค้า ทดสอบ', remaining: 10, state: null };
 const home = { today: '2026-11-27', toCheck: [], toInvoice: [], waiting: [waitingRound], pickups: [], trips: [], routes: [] };
 
-function show(user, sales = false) {
+function show(user, sales = false, url = '/') {
   vi.clearAllMocks();
   vi.mocked(api.shipmentRounds.list).mockResolvedValue({ rounds: [], waiting: [] });
   vi.mocked(api.tickets.list).mockResolvedValue({ tickets: [] });
   vi.mocked(api.deliveryTrips.home).mockResolvedValue(home);
   vi.mocked(api.myIncoming.get).mockResolvedValue({ rows: [] });
-  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><ShippingPage user={user} showToast={() => {}} sales={sales} /></MemoryRouter></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[url]}><ShippingPage user={user} showToast={() => {}} sales={sales} /></MemoryRouter></QueryClientProvider>);
 }
 
 describe('ShippingPage', () => {
@@ -56,6 +56,14 @@ describe('ShippingPage', () => {
     expect(screen.queryByTestId('status-menu-5')).toBeNull();
     expect(screen.queryByRole('tab', { name: /นำของเข้า/ })).toBeNull();
     expect(api.shipmentRounds.list).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('sales-docs-row')).toBeNull();
+  });
+
+  it('Sales Support reading ส่งของออก gets a row back to เอกสารขาย and its finance lists', async () => {
+    show({ id: 6, role: 'sales', canManageAllSalesDocuments: true }, true, '/my-orders?leg=out');
+    const row = await screen.findByTestId('sales-docs-row');
+    expect([...row.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toContain('/quotations?view=finance&fin=slips');
+    expect(row.querySelector('[aria-current="page"]').textContent).toContain('งานจัดส่ง');
   });
 
   it('a sales rep lands on their own นำของเข้า list and reads ส่งของออก without any action', async () => {
