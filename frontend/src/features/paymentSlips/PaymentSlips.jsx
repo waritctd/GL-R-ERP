@@ -55,7 +55,7 @@ function ErrorLine({ error }) {
 }
 
 /** The file, amount and transfer date. `amountDue` only prefills; the sender types what the slip says. */
-export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสลิป', defaultNote = '', onSent }) {
+export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสลิป', defaultNote = '', invoiceNumber, onSent }) {
   const [file, setFile] = useState(null);
   const [typed, setTyped] = useState(null);
   const [date, setDate] = useState(() => bangkokTodayIso());
@@ -65,7 +65,7 @@ export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสล
   const sending = useRef(false);
   const amount = typed ?? (amountDue != null && amountDue > 0 ? Number(amountDue).toFixed(2) : '');
   const send = useMutation({
-    mutationFn: () => api.paymentSlips.submit({ ticketId, file, amount, transferDate: date, note: note.trim() }),
+    mutationFn: () => api.paymentSlips.submit({ ticketId, file, amount, transferDate: date, note: note.trim(), invoiceNumber }),
     onSuccess: (r) => { invalidate(); onSent?.(r.slip); },
     onError: (e) => setError(e.message || 'แนบสลิปไม่สำเร็จ'),
     onSettled: () => { sending.current = false; },
@@ -101,10 +101,10 @@ export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสล
   );
 }
 
-export function SlipModal({ title, ticketId, amountDue, submitLabel, defaultNote, onClose }) {
+export function SlipModal({ title, ticketId, amountDue, submitLabel, defaultNote, invoiceNumber, onClose }) {
   return (
     <Modal title={title} onClose={onClose}>
-      <SlipFields ticketId={ticketId} amountDue={amountDue} submitLabel={submitLabel} defaultNote={defaultNote} onSent={onClose} />
+      <SlipFields ticketId={ticketId} amountDue={amountDue} submitLabel={submitLabel} defaultNote={defaultNote} invoiceNumber={invoiceNumber} onSent={onClose} />
     </Modal>
   );
 }
@@ -202,7 +202,7 @@ export function SlipRow({ slip, user, receipts, showDeal = false }) {
 
 /** U4 (spec 0015): what the viewer may do with one slip, on its row of the job page's เงิน card. `slip` may be null (nothing sent
  * yet) or the newest slip of that row. Same gates as SlipRow: the server still decides. `receipts`: a money recorder's link choices. */
-export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, receipts = [], variant = null }) {
+export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, invoiceNumber, receipts = [], variant = null }) {
   const [modal, setModal] = useState(null);
   const [error, setError] = useState('');
   const invalidate = useInvalidateSlips();
@@ -235,7 +235,7 @@ export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, rece
         <Button type="button" variant={variant ?? (role === 'account' ? 'secondary' : 'primary')} className="mobile:min-h-11" onClick={() => setModal('attach')}>{attachLabel}</Button>
       ) : null}
       <ErrorLine error={error} />
-      {modal === 'attach' ? <SlipModal title={attachLabel} ticketId={Number(ticketId)} amountDue={amountDue} defaultNote={defaultNote} onClose={() => setModal(null)} /> : null}
+      {modal === 'attach' ? <SlipModal title={attachLabel} ticketId={Number(ticketId)} amountDue={amountDue} defaultNote={defaultNote} invoiceNumber={invoiceNumber} onClose={() => setModal(null)} /> : null}
       {modal === 'return' ? <ReturnModal slip={slip} onClose={() => setModal(null)} /> : null}
       {modal === 'link' ? <LinkModal slip={slip} receipts={linkable} onClose={() => setModal(null)} /> : null}
     </div>

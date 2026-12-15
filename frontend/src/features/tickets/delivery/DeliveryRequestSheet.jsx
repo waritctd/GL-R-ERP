@@ -497,6 +497,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
         <RemainingInvoiceDialog
           ticketId={ticketId}
           canWrite
+          user={user}
           showToast={showToast}
           onClose={() => { setInvoiceOpen(false); queryClient.invalidateQueries({ queryKey: queryKeys.documentChain(ticketId) }); }}
         />

@@ -61,8 +61,9 @@ public class PaymentSlipController {
     Map<String, PaymentSlipDto> submit(@RequestParam long ticketId, @RequestParam("file") MultipartFile file,
                                        @RequestParam BigDecimal amount,
                                        @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate transferDate,
-                                       @RequestParam(required = false) String note, HttpSession session) {
-        return Map.of("slip", service.submit(ticketId, file, amount, transferDate, note, sessions.requireUser(session)));
+                                       @RequestParam(required = false) String note,
+                                       @RequestParam(required = false) String invoiceNumber, HttpSession session) {
+        return Map.of("slip", service.submit(ticketId, file, amount, transferDate, note, invoiceNumber, sessions.requireUser(session)));
     }
 
     /** {@code inline} to look at it on screen; the default downloads it, for the Express document set. */

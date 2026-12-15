@@ -817,6 +817,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
         <RemainingInvoiceDialog
           ticketId={ticketId}
           canWrite
+          user={user}
           showToast={showToast}
           deliveryRequestId={billing.id}
           roundNo={billing.roundNo}

@@ -21,6 +21,7 @@ import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { paymentTermsLine } from '../finance/paymentDueText.js';
+import { canRecordMoney } from '../../app/permissions.js';
 
 const STATUS_LABEL = { DRAFT: 'ร่าง', ISSUED: 'ออกแล้ว', SUPERSEDED: 'ถูกแทนที่แล้ว' };
 const STATUS_TONE = { DRAFT: 'neutral', ISSUED: 'success', SUPERSEDED: 'neutral' };
@@ -255,7 +256,7 @@ function DialogFooterRow({ children }) {
  * This is UI convenience only (hides buttons that would otherwise just 403), never the actual
  * security boundary — that is, and stays, the backend gate above.
  */
-export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onDownloaded, showToast, initialQuotationId = null, quotationId = null, scopeQuotationId, initialAction, deliveryRequestId = null, roundNo = null }) {
+export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onDownloaded, showToast, initialQuotationId = null, quotationId = null, scopeQuotationId, initialAction, deliveryRequestId = null, roundNo = null, user = null }) {
   const queryClient = useQueryClient();
   // initialAction: 'choice' opens the แก้ไข choice sheet (board Q05) on an issued invoice, 'edit' goes straight to แก้ไขฉบับปัจจุบัน.
   const [choosing, setChoosing] = useState(initialAction === 'choice');
@@ -377,7 +378,7 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
               งานนี้เรียกเก็บแยกตามคำขอส่งของแล้ว ออกหรือแก้ไขได้จากคำขอส่งของแต่ละครั้ง
             </p>
           ) : canWrite ? (
-            <CreateForm ticketId={ticketId} onCreated={invalidateList} initialQuotationId={initialQuotationId} deliveryRequestId={deliveryRequestId} />
+            <CreateForm ticketId={ticketId} onCreated={invalidateList} onClose={onClose} user={user} initialQuotationId={initialQuotationId} deliveryRequestId={deliveryRequestId} />
           ) : (
             <WaitingForSalesState />
           )}
@@ -813,12 +814,30 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
   );
 }
 
+/** A job whose deposit was taken before the portal, with no receipt recorded yet: the invoice would bill in full. A warning, never a stop. */
+function OutsideDepositWarning({ ticketId, recorder, onClose }) {
+  const to = recorder ? `/finance/deals/${ticketId}` : `/tickets/${ticketId}?tab=money`;
+  const label = recorder ? 'บันทึกรับเงินมัดจำ' : 'แนบสลิปมัดจำ';
+  const inRouter = useInRouterContext();
+  const cls = 'font-bold text-warning-dark underline';
+  return (
+    <div className="flex flex-col gap-1 rounded-md border border-warning-border bg-warning-bg-soft px-3 py-2 text-sm text-warning-dark"
+      role="status" data-testid="remaining-invoice-outside-deposit">
+      <strong>ยังไม่ได้บันทึกมัดจำที่รับนอกระบบ</strong>
+      <span>งานนี้รับมัดจำก่อนใช้ระบบ แต่ยังไม่มีรายการรับเงินในระบบ ใบแจ้งหนี้นี้จึงยังไม่หักมัดจำ และจะเรียกเก็บเต็มจำนวน</span>
+      {inRouter
+        ? <Link to={to} className={cls} onClick={onClose} data-testid="remaining-invoice-outside-deposit-link">{label}</Link>
+        : <a href={to} className={cls} onClick={onClose} data-testid="remaining-invoice-outside-deposit-link">{label}</a>}
+    </div>
+  );
+}
+
 /**
  * No live document yet — the stateless prefill preview (`api.tickets.remainingInvoiceOptions`),
  * whose terminal action creates a STORED DRAFT (`api.storedRemainingInvoices.createDraft`) instead
  * of downloading a one-shot file.
  */
-function CreateForm({ ticketId, onCreated, initialQuotationId = null, deliveryRequestId = null }) {
+function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotationId = null, deliveryRequestId = null }) {
   const [selectedQuotationId, setSelectedQuotationId] = useState(initialQuotationId);
 
   const optionsQuery = useQuery({
@@ -877,6 +896,7 @@ function CreateForm({ ticketId, onCreated, initialQuotationId = null, deliveryRe
   }
 
   const canCreate = initialized && !blockingReason && !creating;
+  const outsideDepositMissing = options?.outsideDepositMissing === true;
 
   return (
     <div className="flex flex-col gap-4">
@@ -898,6 +918,8 @@ function CreateForm({ ticketId, onCreated, initialQuotationId = null, deliveryRe
           ) : !blockingReason ? (
             <RemainingSummaryLine net={options.netAmount} itemsTotal={options.itemsTotal} deposit={options.depositAmount} payable={options.totalPayable} />
           ) : null}
+
+          {outsideDepositMissing ? <OutsideDepositWarning ticketId={ticketId} recorder={canRecordMoney(user)} onClose={onClose} /> : null}
 
           {blockingReason ? (
             <p className="m-0 rounded-md border border-danger bg-danger-bg p-3 text-sm font-bold text-danger" role="alert"
@@ -987,7 +1009,7 @@ function CreateForm({ ticketId, onCreated, initialQuotationId = null, deliveryRe
           <DialogFooterRow>
             <Button type="button" variant="primary" className="ml-auto mobile:ml-0" disabled={!canCreate} onClick={handleCreateDraft}
               data-testid="remaining-invoice-create-draft">
-              {creating ? 'กำลังบันทึกร่าง…' : 'บันทึกร่าง'}
+              {creating ? 'กำลังบันทึกร่าง…' : outsideDepositMissing ? 'สร้างร่างโดยไม่หักมัดจำ' : 'บันทึกร่าง'}
             </Button>
           </DialogFooterRow>
         </>

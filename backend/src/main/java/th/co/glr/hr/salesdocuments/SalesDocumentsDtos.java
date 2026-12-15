@@ -38,11 +38,12 @@ public final class SalesDocumentsDtos {
                            String moneyState, Long receiptId, String docCode, Instant expressDoneAt,
                            String expressDoneByName, Long fileId, LocalDate docDate, String noticeKind, Long noticeId,
                            String aiNumber, LocalDate aiDate, Long aiAttachmentId,
-                           /** The answered quotation behind a QT receipt row, else null. */ Long quotationId) {
+                           /** The answered quotation behind a QT receipt row, else null. */ Long quotationId,
+                           /** A deposit receipt on a job whose deposit was taken outside the portal: no AI to number. */ boolean outsidePortal) {
         MoneyRow due(LocalDate dueDate, boolean overdue) {
             return new MoneyRow(rowType, status, docType, docNumber, receiptKind, ticketId, ticketCode, customerName, irNumber, irCount,
                 amount, date, receivedAt, dueDate, overdue, moneyState, receiptId, docCode, expressDoneAt, expressDoneByName, fileId,
-                docDate, noticeKind, noticeId, aiNumber, aiDate, aiAttachmentId, quotationId);
+                docDate, noticeKind, noticeId, aiNumber, aiDate, aiAttachmentId, quotationId, outsidePortal);
         }
     }
 

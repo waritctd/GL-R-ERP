@@ -542,6 +542,22 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThat(draft.depositDeduction()).isEqualByComparingTo("100.00");
     }
 
+    /** Same legacy path, but the deposit was taken outside the portal (NOT_REQUIRED + pre-portal reason, no mark). */
+    @Test
+    void createDraft_outsideDepositByPolicyReason_deductsTheRecordedReceipt() {
+        UserPrincipal owner = actor(salesRepId, "sales");
+        DealFixture deal = buildDealWithIssuedNotice(owner, "OUTSIDE");
+        jdbc.update("UPDATE sales.deposit_notice SET status = 'CANCELLED' WHERE ticket_id = :t", Map.of("t", deal.ticketId()));
+        jdbc.update("UPDATE sales.ticket SET deposit_policy = 'NOT_REQUIRED', deposit_policy_reason = :r WHERE ticket_id = :t",
+            Map.of("t", deal.ticketId(), "r", TicketRepository.PRE_PORTAL_POLICY_REASON));
+        jdbc.update("INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, 'DEPOSIT', 107.00, :by)",
+            Map.of("t", deal.ticketId(), "by", salesRepId));
+
+        var draft = remainingInvoiceService.createDraft(deal.ticketId(), null, owner);
+
+        assertThat(draft.depositDeduction()).isEqualByComparingTo("100.00");
+    }
+
     @Test
     void createDraft_negativeNetAfterDeduction_isRefusedWithConflict() {
         DealFixture fixture = buildAcceptedDeal(salesActor, "Negative1");

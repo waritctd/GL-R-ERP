@@ -882,7 +882,9 @@ public class DepositNoticeService {
             totalPayable,
             resolved.quotationOptions(),
             resolved.defaultQuotationId(),
-            blockingReason
+            blockingReason,
+            blockingReason == null && tickets.depositTakenOutsidePortal(ticketId)
+                && isNoneOrZero(tickets.sumPaidOutsideRoundInvoices(ticketId))
         );
     }
 
@@ -896,6 +898,10 @@ public class DepositNoticeService {
     // 409. getRemainingInvoiceOptions above is the live preview this
     // class's callers (and RemainingInvoiceService's own resolveRemainingInvoiceSnapshot)
     // route through.
+
+    private static boolean isNoneOrZero(BigDecimal v) {
+        return v == null || v.signum() <= 0;
+    }
 
     /** One resolved snapshot bundle, package-private, reused verbatim by RemainingInvoiceService's
      * createDraft/updateDraft/issue to freeze a STORED remaining
@@ -1111,7 +1117,7 @@ public class DepositNoticeService {
      */
     private BigDecimal receivedBeforeInvoice(long ticketId, DepositNoticeRepository.AnsweredQuotation answered,
                                              boolean paidWithoutNotice, boolean fullyPaid) {
-        if (!(paidWithoutNotice || tickets.isPrePortal(ticketId)) || answered.totalAmount() == null) {
+        if (!(paidWithoutNotice || tickets.depositTakenOutsidePortal(ticketId)) || answered.totalAmount() == null) {
             return BigDecimal.ZERO;
         }
         BigDecimal vat = BigDecimal.ONE.add(th.co.glr.hr.dealquotation.WastageCalculator.vatRateFor(answered.documentLanguage()));
@@ -1188,7 +1194,7 @@ public class DepositNoticeService {
             items = itemsFromQuotationForRemainingInvoice(q.items());
         }
         BigDecimal itemsTotal = sumAmounts(items);
-        if (paidWithoutNotice) {
+        if (paidWithoutNotice || (matched == null && tickets.depositTakenOutsidePortal(ticketId))) {
             depositAmount = advanceDeduction(ticketId, BigDecimal.ONE.add(VAT_RATE), itemsTotal,
                 PaymentTrack.FULLY_PAID.equals(s.paymentStatus()));
         }
