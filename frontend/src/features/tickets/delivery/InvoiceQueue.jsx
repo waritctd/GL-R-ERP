@@ -105,6 +105,7 @@ function QueueCells({ item, tone, readOnly }) {
         {item.plannedShipDate ? <small className={cn(deskTable.small, 'font-bold')} data-testid="queue-ship-date">คิวส่ง {formatThaiDate(item.plannedShipDate)}</small> : null}
         {wanted ? <small className={cn(deskTable.small, wanted.late && 'font-bold text-warning-dark')} data-testid="queue-wanted-date">{wanted.text}</small> : null}
         <small className={cn(deskTable.small, 'hidden nav-drawer:block')}>ฝ่ายขาย {item.ownerName ?? '-'} · ส่งต่อมา {thaiDateTime(item.forwardedAt)}</small>
+        {item.invoiceFileUnconfirmed ? <span className="mt-1 inline-flex"><DeskTag tone="warn"><span data-testid="queue-unconfirmed">แนบไฟล์แล้ว ยังไม่ยืนยัน</span></DeskTag></span> : null}
         {qty ? <span className="mt-1 inline-flex"><DeskTag tone="warn">ส่งบางส่วน · เหลือคำขอถัดไป {qty}</DeskTag></span> : null}
       </td>
       <td className={cn(deskTable.td, 'align-middle nav-drawer:hidden')}>{item.ownerName ?? '-'}</td>
@@ -165,6 +166,7 @@ function QueueRow({ item, tone, readOnly, trailing }) {
         {item.plannedShipDate ? <small className="text-sm font-bold text-text-muted" data-testid="queue-ship-date">คิวส่ง {formatThaiDate(item.plannedShipDate)}</small> : null}
         {wanted ? <small className={cn('text-sm text-text-muted', wanted.late && 'font-bold text-warning-dark')} data-testid="queue-wanted-date">{wanted.text}</small> : null}
         {item.ownerName ? <small className="text-sm text-text-muted">ฝ่ายขาย {item.ownerName}</small> : null}
+        {item.invoiceFileUnconfirmed ? <span><PhonePill tone="warn"><span data-testid="queue-unconfirmed">แนบไฟล์แล้ว ยังไม่ยืนยัน</span></PhonePill></span> : null}
         {qty ? <span><PhonePill tone="warn">ส่งบางส่วน · เหลือคำขอถัดไป {qty}</PhonePill></span> : null}
       </span>
       {trailing ?? <Icon name="chevronRight" size={18} className="flex-none text-text-muted" />}

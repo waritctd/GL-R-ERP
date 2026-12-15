@@ -4379,6 +4379,8 @@ function mockRoundAllowedMime(file) {
 // The import role stays price-free: the grant gives it nothing (DeliveryRequestService#holdsGrant, NOT_IMPORT_DIVISION).
 const MOCK_IMPORT_CANNOT_ISSUE = 'บทบาทนำเข้าไม่สามารถออกใบกำกับได้';
 const mockIsIssuer = (user) => Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import';
+const mockInvoiceFileUnconfirmed = (round) => round.status === 'FORWARDED'
+  && mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE');
 const mockHasForwardedRound = (ticketId) => mockDeliveryRequests.some((r) => r.ticketId === ticketId && ['FORWARDED', 'INVOICED'].includes(r.status));
 
 // DeliveryRequestService#listFor: the deal-read rule (account only inside its list scope); refused that, a grant holder
@@ -4698,7 +4700,7 @@ function mockTripRoundItem(round, state = null, otherDocs = null) {
     delayed: state == null && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'DELAYED')), state,
     deliveryAddress: round.deliveryAddress ?? null, deliveryMapUrl: round.deliveryMapUrl ?? null, deliveryContacts: round.deliveryContacts ?? [],
     invoiceNumber: round.invoice?.number ?? null, shipStatus: round.shipStatus ?? null, shipRemark: round.shipRemark ?? null, otherDocs,
-    canOpen: mockCanOpenRound(round),
+    canOpen: mockCanOpenRound(round), invoiceFileUnconfirmed: mockInvoiceFileUnconfirmed(round),
   };
 }
 
@@ -19491,6 +19493,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           buyerName: mockRoundBuyerName(round, ticket), projectName: ticket.projectName ?? null, ownerName: ticket.createdByName ?? null,
           forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null, plannedShipDate: round.plannedShipDate ?? null,
           laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
+          invoiceFileUnconfirmed: mockInvoiceFileUnconfirmed(round),
         }))
         // DeliveryRequestRepository#awaitingInvoice: the effective ship day (planned, else requested; none last), then longest waiting.
         .sort((a, b) => (a.plannedShipDate ?? a.requestedDate ?? '9999').localeCompare(b.plannedShipDate ?? b.requestedDate ?? '9999')

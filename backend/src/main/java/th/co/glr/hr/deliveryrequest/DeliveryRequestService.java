@@ -1611,7 +1611,7 @@ public class DeliveryRequestService {
             TicketSummaryDto s = summary(r.ticketId());
             return new DeliveryRequestDtos.InvoiceQueueItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
                 buyerName(r, s), s.projectName(), s.createdByName(), r.forwardedAt(), r.requestedDate(),
-                laterQty(r.ticketId()), r.plannedShipDate());
+                laterQty(r.ticketId()), r.plannedShipDate(), rounds.invoiceFileIdSinceForward(r.id()).isPresent());
         }).toList();
     }
 

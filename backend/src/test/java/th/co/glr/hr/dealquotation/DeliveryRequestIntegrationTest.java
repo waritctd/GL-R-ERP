@@ -313,6 +313,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> {
             assertThat(q.roundId()).isEqualTo(rid);
             assertThat(q.plannedShipDate()).as("forwarded with no date").isNull();
+            assertThat(q.invoiceFileUnconfirmed()).as("no file saved yet").isFalse();
         });
         refusal(() -> rounds.invoiceQueue(warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.invoiceQueue(salesActor), HttpStatus.FORBIDDEN);
@@ -344,6 +345,11 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(up.read().invoiceNumber()).isEqualTo("IV2611-0042");
         assertThat(up.read().total()).isEqualByComparingTo("85065.00");
         assertThat(tickets.hasInvoiceAttachment(ticketId)).as("an unconfirmed file is not an invoice on file").isFalse();
+        assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> assertThat(q.invoiceFileUnconfirmed()).isTrue());
+        var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+        assertThat(trips.home(warehouse).toInvoice()).filteredOn(r -> r.roundId() == rid).singleElement()
+            .satisfies(r -> assertThat(r.invoiceFileUnconfirmed()).as("saved but not confirmed (#135)").isTrue());
         refusal(() -> rounds.confirmInvoice(rid, confirm, salesActor), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.confirmInvoice(rid, new DeliveryRequestDtos.ConfirmInvoiceRequest(" ", confirm.invoiceDate(),
             confirm.total()), issuer), HttpStatus.BAD_REQUEST);
