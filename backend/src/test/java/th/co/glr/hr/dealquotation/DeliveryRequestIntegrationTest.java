@@ -869,12 +869,15 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(trips.home(salesActor).waiting()).as("the sales team reads the outbound leg").extracting(r -> r.roundId()).contains(rid[0]);
         UserPrincipal importUser = actor(manager.id(), "import"); // import never sees the outbound leg (Ploy 11-27)
         refusal(() -> trips.home(importUser), HttpStatus.FORBIDDEN);
+        UserPrincipal accountUser = actor(manager.id(), "account"); // account reads the outbound leg, read only (Ploy 2026-12-15)
+        assertThat(trips.home(accountUser).waiting()).extracting(r -> r.roundId()).contains(rid[0]);
         var all = List.of(rid[0], rid[1], rid[2]);
         refusal(() -> trips.create(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.minusDays(1), "สายบางนา", null, null, null, all, null, null), manager),
             HttpStatus.BAD_REQUEST);
         var request = new th.co.glr.hr.deliverytrip.DeliveryTripDtos.TripRequest(TODAY.plusDays(1), "สายบางนา", "เช้า", null, null, all, null, null);
         refusal(() -> trips.create(request, importUser), HttpStatus.FORBIDDEN);
         refusal(() -> trips.create(request, salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> trips.create(request, accountUser), HttpStatus.FORBIDDEN);
         var trip = trips.create(request, manager);
         assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).doesNotContain(rid[0], rid[1], rid[2]);
         refusal(() -> trips.create(request, manager), HttpStatus.CONFLICT);
@@ -1105,6 +1108,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(trips.outbound("DELIVERED", q, TODAY.minusDays(60), null, manager).items()).hasSize(1);
 
         assertThat(trips.outbound("ALL", q, null, null, salesActor).counts()).as("the sales team reads it").isNotNull();
+        assertThat(trips.outbound("ALL", q, null, null, actor(manager.id(), "account")).counts()).as("account reads it too").isNotNull();
         UserPrincipal importUser = actor(manager.id(), "import");
         refusal(() -> trips.outbound("TODO", null, null, null, importUser), HttpStatus.FORBIDDEN);
         refusal(() -> trips.outbound("NOPE", null, null, null, manager), HttpStatus.BAD_REQUEST);

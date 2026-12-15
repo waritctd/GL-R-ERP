@@ -4591,6 +4591,13 @@ function mockWarehouse() {
   return user;
 }
 
+// Mirrors auth/OutboundReader (DeliveryTripService#requireOutboundReader): ceo, sales, account (read only) and oversight readers read the
+// outbound leg, never import; every warehouse person too (spec 0023). Writes keep their own checks.
+function mockRequireOutboundReader() {
+  const reader = requireSession();
+  if (!['ceo', 'sales', 'account'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
+}
+
 // DeliveryTripDtos.SLOTS / VEHICLE_TYPES (V282).
 const MOCK_TRIP_SLOTS = ['เช้า', 'บ่าย'];
 const MOCK_VEHICLE_TYPES = ['รถมอไซค์', 'รถกระบะ (บริษัท)', 'รถกระบะ (รถจ้าง)', 'รถ 6 ล้อ (ธรรมดา)', 'รถ 6 ล้อเฮี๊ยบ', 'รถ 10 ล้อ (ธรรมดา)', 'รถ 10 ล้อเฮี๊ยบ'];
@@ -19280,9 +19287,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // Mirrors DeliveryTripController + DeliveryTripService (deliverytrip/). No bells or email in the mock.
   deliveryTrips: {
     async home() {
-      // Mirrors auth/OutboundReader: the CEO and the sales team (never import) read the outbound leg, and every warehouse person (spec 0023).
-      const reader = requireSession();
-      if (!['ceo', 'sales'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
+      mockRequireOutboundReader();
       const today = bangkokTodayIso();
       const planned = new Set(mockTrips.flatMap((t) => t.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId)));
       mockTrips.forEach((t) => t.rows.filter((r) => r.state === 'DELIVERED').forEach((r) => planned.add(r.roundId)));
@@ -19301,8 +19306,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     // DeliveryTripService#outbound (request #140): one list in four groups (TODO, ON_TRIP, DELIVERED, ALL), searched and cut by day.
     // DELIVERED with no dates is the last 30 days. Counts follow q and the dates, whatever view is shown.
     async outbound(params = {}) {
-      const reader = requireSession();
-      if (!['ceo', 'sales'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
+      mockRequireOutboundReader();
       const view = params.view || 'TODO';
       if (!['TODO', 'ON_TRIP', 'DELIVERED', 'ALL'].includes(view)) fail('เลือกมุมมองของรายการส่งของออก');
       const today = bangkokTodayIso();
@@ -19339,8 +19343,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     },
     // DeliveryTripService#list: this week (every open trip and this week's finished ones), next week, or all (newest first); searched, 300 at most.
     async list(params = {}) {
-      const reader = requireSession();
-      if (!['ceo', 'sales'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
+      mockRequireOutboundReader();
       const today = bangkokTodayIso();
       const day = new Date(`${today}T00:00:00Z`);
       const monday = new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);

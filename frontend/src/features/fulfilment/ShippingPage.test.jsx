@@ -74,6 +74,14 @@ describe('ShippingPage', () => {
     expect(screen.queryByTestId('sales-docs-row')).toBeNull();
   });
 
+  it('account reads ส่งของออก only: no นำของเข้า, the queue to read, a way back to เอกสารขาย', async () => {
+    show({ id: 7, role: 'account' }, false, '/fulfilment');
+    expect(await screen.findByTestId('round-link-5')).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: /นำของเข้า/ })).toBeNull();
+    expect(screen.getByTestId('sales-docs-row')).toBeTruthy();
+    expect(api.shipmentRounds.list).not.toHaveBeenCalled();
+  });
+
   it('Sales Support reading ส่งของออก gets a row back to เอกสารขาย and its finance lists', async () => {
     show({ id: 6, role: 'sales', canManageAllSalesDocuments: true }, true, '/my-orders?leg=out');
     const row = await screen.findByTestId('sales-docs-row');

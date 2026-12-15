@@ -213,7 +213,7 @@ const PATH_GUARDS = [
   // TicketService.FULFILMENT_ROLES {import, ceo}.
   // ของที่ฉันสั่ง: MyIncomingService serves sales, sales_manager, ceo and read-all holders (OversightReader).
   { test: (p) => p === '/my-orders', can: (u) => hasPermission(u.role, 'canViewMyOrders') || isOversightReader(u) || Boolean(u.canCreateQuotation) || Boolean(u.canSeeShowroomOrders) },
-  { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => hasPermission(u.role, 'canActOnFulfilment') || isOversightReader(u) || isSalesSupport(u) || Boolean(u.canPlanDeliveries) || isWarehouseStaff(u) },
+  { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u, p) => hasPermission(u.role, 'canActOnFulfilment') || isOversightReader(u) || isSalesSupport(u) || Boolean(u.canPlanDeliveries) || isWarehouseStaff(u) || (u.role === 'account' && p === '/fulfilment') },
   // การเงินนำเข้า (spec 0016): import edits, ceo and account read. Mirrors ImportTreasuryPolicy#canRead.
   { test: (p) => p === '/import-treasury', can: (u) => hasPermission(u.role, 'canViewImportTreasury') },
   // One delivery round (spec 0015 S4): who reads the report tab. The backend's detail rule (same as the report's) decides the rest.
@@ -254,11 +254,11 @@ const SELF_SERVICE_EXEMPT_ROLES = ['hr', 'ceo', 'sales', 'sales_manager'];
 // drill-down (dealRedirectFor), not a wider surface.
 const RELEASED_PATHS_BY_ROLE = {
   import: ['/fulfilment', '/pricing-requests', '/import/deals', '/import-treasury'],
-  account: ['/finance', '/import-treasury'],
+  account: ['/finance', '/import-treasury', '/shipping/rounds'], // /shipping/rounds: the round page a ส่งของออก row opens (account reads it)
 };
 
 // Exact pages only (no sub paths): account reads เอกสารขาย for its การเงิน level (spec 0015 S8), not the editors under it.
-const RELEASED_EXACT_BY_ROLE = { account: ['/quotations'] };
+const RELEASED_EXACT_BY_ROLE = { account: ['/quotations', '/fulfilment'] }; // /fulfilment: account reads ส่งของออก only, not import's rounds under it
 
 export function isReleasedPath(path, user) {
   const pathname = path.split(/[?#]/)[0];
@@ -389,10 +389,10 @@ export function isWarehouseStaff(user) {
   return user?.role === 'warehouse';
 }
 
-// Reads the outbound leg of การขนส่ง (the warehouse queue and trips). Mirrors auth/OutboundReader plus DeliveryTripService#home's
+// Reads the outbound leg of การขนส่ง (the warehouse queue and trips; account reads it too, read only, Ploy 2026-12-15). Mirrors auth/OutboundReader plus DeliveryTripService#home's
 // warehouse read (spec 0023: every warehouse person opens the trips and delays a stop); the planner writes the rest.
 export function canReadOutbound(user) {
-  return ['ceo', 'sales'].includes(user?.role) || isOversightReader(user) || Boolean(user?.canPlanDeliveries) || isWarehouseStaff(user);
+  return ['ceo', 'sales', 'account'].includes(user?.role) || isOversightReader(user) || Boolean(user?.canPlanDeliveries) || isWarehouseStaff(user);
 }
 
 // /my-orders for a plain employee holding the no-project-order or showroom grant, which the page's own guard admits.
