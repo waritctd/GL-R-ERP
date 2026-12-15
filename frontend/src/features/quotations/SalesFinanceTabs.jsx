@@ -126,7 +126,7 @@ function RecordMoneyModal({ slips, onClose }) {
             <label key={s.id} className={cn('grid min-h-11 cursor-pointer grid-cols-[auto_1fr] items-start gap-x-2 rounded border border-solid p-2 text-sm',
               pick === s.id ? 'border-primary bg-primary-subtle' : 'border-border')}>
               <input type="radio" name="record-slip" checked={pick === s.id} onChange={() => setPick(s.id)} className="row-span-2 mt-1" />
-              <b className="tabular-nums">{formatMoney(s.amount)} บาท</b>
+              <b className="tabular-nums">{formatMoney(s.amount)}</b>
               <span className="text-xs text-text-muted [overflow-wrap:anywhere]">
                 {`${s.customerName ?? '-'} · ${s.ticketCode} · โอน ${formatThaiDate(s.transferDate)}`}
               </span>
