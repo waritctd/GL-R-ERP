@@ -440,22 +440,6 @@ class TicketServiceTest {
         assertForbidden(() -> service.waiveDeposit(10L, DepositPolicy.WAIVED, "sales อื่นขอเอง", otherSales));
         assertBadRequest(() -> service.waiveDeposit(10L, DepositPolicy.WAIVED, " ", salesActor));
 
-        // Rule 5 (payment-track state machine): null does not qualify as "deposit bypassed" on
-        // its own — a bypass-policy deal must have actually reached CUSTOMER_CONFIRMED first (via
-        // confirmCustomer). Straight from null it is refused, and the
-        // CUSTOMER_CONFIRMED case below is what still proves the issuable gate (shared with the
-        // per-factory issue) lets a WAIVED/NOT_REQUIRED/CREDIT_CUSTOMER deal bypass the notice.
-        TicketDto nullWaived = stubDeal(11L, 1L, TicketStatus.QUOTATION_ISSUED, List.of(), null, null,
-            DealStage.ORDER_RECEIVED, null, DealLifecycle.ACTIVE, DepositPolicy.WAIVED);
-        assertConflict(() -> service.requireImportRequestIssuable(nullWaived.summary()));
-
-        TicketDto confirmedWaived = stubDeal(13L, 1L, TicketStatus.QUOTATION_ISSUED, List.of(), "CUSTOMER_CONFIRMED", null,
-            DealStage.ORDER_RECEIVED, null, DealLifecycle.ACTIVE, DepositPolicy.WAIVED);
-        service.requireImportRequestIssuable(confirmedWaived.summary());
-
-        TicketDto nullRequired = stubDeal(12L, 1L, TicketStatus.QUOTATION_ISSUED, List.of(), null, null,
-            DealStage.ORDER_RECEIVED, null, DealLifecycle.ACTIVE, DepositPolicy.REQUIRED);
-        assertConflict(() -> service.requireImportRequestIssuable(nullRequired.summary()));
     }
 
     // H1 lockdown: account gets its action list from financeActions (same gates, no ticket view-access check).

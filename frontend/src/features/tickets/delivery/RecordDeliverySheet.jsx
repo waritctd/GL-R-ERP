@@ -87,7 +87,7 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
     : noInvoice && !noteText.trim() ? 'ระบุหมายเหตุหรือเลขอ้างอิงก่อนบันทึก'
     : noInvoice && noteText.trim().length > 500 ? 'หมายเหตุยาวเกิน 500 ตัวอักษร' : total <= 0 ? 'ระบุจำนวนที่ส่งอย่างน้อย 1 รายการ'
     : overLine ? (capOf(overLine) < remainingOf(overLine)
-      ? `${overLine.description}: เกินจำนวนที่ถึงโกดังแล้ว (ส่งได้ไม่เกิน ${num(capOf(overLine))})`
+      ? `${overLine.description}: เกินจำนวนที่สั่ง (ส่งได้ไม่เกิน ${num(capOf(overLine))})`
       : `${overLine.description}: เกิน${noInvoice ? 'จำนวนที่สั่ง' : 'ที่ใบกำกับครอบคลุม'} (เหลือ ${num(remainingOf(overLine))})`) : null;
 
   const set = (line, value) => setTyped((prev) => ({ ...prev, [line.itemId]: value }));

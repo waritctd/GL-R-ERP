@@ -1,7 +1,6 @@
 package th.co.glr.hr.importrequest;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -9,12 +8,10 @@ import java.time.LocalDate;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import th.co.glr.hr.attachment.FileStorageService;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.UserPrincipal;
-import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.customer.ContactRepository;
 import th.co.glr.hr.customer.CustomerRepository;
 import th.co.glr.hr.factory.FactoryConfigRepository;
@@ -28,9 +25,8 @@ import th.co.glr.hr.ticket.QuotationRenderer;
 import th.co.glr.hr.ticket.TicketRepository;
 import th.co.glr.hr.ticket.TicketService;
 
-/** REVIEW ROUND 2, S-C. A deal with NO deposit at all must still be refused, on both paths — this is a WIDENING
- * of what counts as "ready", never a bypass of the floor itself. */
-class ImportRequestPaymentGateIntegrationTest extends AbstractPostgresIntegrationTest {
+/** The import request is not gated on the deposit (spec 0024 R1). */
+class ImportRequestNoDepositIntegrationTest extends AbstractPostgresIntegrationTest {
 
     private ImportRequestService service;
     private TicketService ticketService;
@@ -48,7 +44,7 @@ class ImportRequestPaymentGateIntegrationTest extends AbstractPostgresIntegratio
         NotificationRepository notifications = new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP);
         CustomerRepository customers = new CustomerRepository(jdbc);
         ObjectMapper objectMapper = new ObjectMapper();
-        FileStorageService fileStorage = new FileStorageService("/tmp/glr-ir-payment-gate-test-uploads");
+        FileStorageService fileStorage = new FileStorageService("/tmp/glr-ir-no-deposit-test-uploads");
         PricingRequestService pricingRequestService = new PricingRequestService(
             new PricingRequestRepository(jdbc), tickets, notifications, objectMapper,
             new ContactRepository(jdbc), fileStorage, factoryQuoteCarryForward());
@@ -64,49 +60,18 @@ class ImportRequestPaymentGateIntegrationTest extends AbstractPostgresIntegratio
         owner = principal(ownerId, "sales");
     }
 
-    /** The floor itself is UNCHANGED — S-C widens what counts as "ready", it never removes the requirement that the
-     * deal has SOME deposit-or-later payment state at all. */
+    /** Spec 0024 R1 / AC-1: no deposit notice, no deposit and no waiver is no reason to hold an import request back. */
     @Test
-    void issue_isStillRefused_onADealWithNoDepositAtAll() {
-        insertFactory("Pay Gate No Deposit Factory");
-        long ticketId = insertTicket("GATE-NODEPOSIT", null);
-        insertItem(ticketId, "Pay Gate No Deposit Factory", "Line", "60x60", "10", "pcs", 0);
-        long id = DraftSeed.seed(jdbc, ticketId, owner).get(0).id();
+    void createDraftsAndIssue_areAllowed_onADealWithNoDepositAtAll() {
+        insertFactory("No Deposit Factory");
+        long ticketId = insertTicket("NODEP-CREATE", null);
+        insertItem(ticketId, "No Deposit Factory", "Line", "60x60", "10", "pcs", 0);
 
-        assertThatThrownBy(() -> service.issue(id, null, owner))
-            .isInstanceOfSatisfying(ApiException.class,
-                e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        service.createDrafts(ticketId, null, owner);
+
+        assertThat(service.list(ticketId, owner)).isNotEmpty()
+            .allSatisfy(ir -> assertThat(ir.status()).isEqualTo(ImportRequestStatus.ISSUED));
     }
-
-    /** 10-29: the payment gate now applies at CREATE (create issues). Nothing is written when refused. */
-    @Test
-    void createDrafts_isRefused409_andWritesNothing_onADealWithNoDepositYet() {
-        insertFactory("Pay Gate Create Factory");
-        long ticketId = insertTicket("GATE-CREATE-NODEP", null);
-        insertItem(ticketId, "Pay Gate Create Factory", "Line", "60x60", "10", "pcs", 0);
-
-        assertThatThrownBy(() -> service.createDrafts(ticketId, null, owner))
-            .isInstanceOfSatisfying(ApiException.class,
-                e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
-
-        assertThat(service.list(ticketId, owner)).isEmpty();
-        assertThat(new TicketRepository(jdbc).findById(ticketId).orElseThrow().summary()
-            .fulfillmentStatus()).isNull();
-    }
-
-    /** The gate is "deposit received", NOT "quotation issued": a deal whose ticket never left draft (the redesigned
-     * pricing chain does not always advance it) can still issue once the deposit condition holds. */
-    @Test
-    void issue_isAllowed_onADraftTicket_whenTheDepositIsPaid() {
-        insertFactory("Pay Gate Draft Factory");
-        long ticketId = insertTicket("GATE-DRAFT-PAID", "DEPOSIT_PAID");
-        setTicketStatus(ticketId, "draft");
-        insertItem(ticketId, "Pay Gate Draft Factory", "Line", "60x60", "10", "pcs", 0);
-        long id = DraftSeed.seed(jdbc, ticketId, owner).get(0).id();
-
-        assertThat(service.issue(id, null, owner).status()).isEqualTo(ImportRequestStatus.ISSUED);
-    }
-
 
     @Test
     void createDrafts_asksPrePortalToConfirmTheOrderBeforeAnythingElse() {
@@ -121,10 +86,6 @@ class ImportRequestPaymentGateIntegrationTest extends AbstractPostgresIntegratio
         org.mockito.Mockito.verify(prePortal).ensureOrderConfirmed(ticketId, null, owner);
     }
     // ── fixtures ──────────────────────────────────────────────────────────────────────────────
-
-    private void setTicketStatus(long ticketId, String status) {
-        jdbc.update("UPDATE sales.ticket SET status = :s WHERE ticket_id = :id", Map.of("s", status, "id", ticketId));
-    }
 
     private static UserPrincipal principal(long employeeId, String role) {
         return new UserPrincipal(employeeId, role + "-paygate@glr.co.th", role, role, employeeId, true,

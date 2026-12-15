@@ -393,7 +393,7 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
     }
 
     /** Already at quotation_issued + DEPOSIT_PAID + sales_stage=ORDER_RECEIVED — the readiness floor
-     * TicketService#requireImportRequestIssuable/stageAtLeastOrderReceived both need — so every test can go
+     * TicketService#stageAtLeastOrderReceived needs — so every test can go
      * straight to exercising the IR lifecycle without re-deriving that setup per test. */
     private long insertTicket(String code, String customerName) {
         return jdbc.queryForObject("""

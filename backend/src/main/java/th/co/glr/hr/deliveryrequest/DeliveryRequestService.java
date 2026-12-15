@@ -2092,12 +2092,9 @@ public class DeliveryRequestService {
         return declared;
     }
 
-    /** Per-list answers that do not change between the rounds of one ticket (the buyer by quotation number, the
-     * record-block reason), so a list costs one lookup each, not one per round. */
+    /** Per-list answers that do not change between the rounds of one ticket (the buyer by quotation number), so a list costs one lookup each, not one per round. */
     private static final class Memo {
         final Map<String, DepositNoticeService.QuotationBuyer> buyers = new java.util.HashMap<>();
-        boolean blockRead;
-        String block;
         Integer invoiceIssuance;
         boolean planner;
         boolean statusWriter;
@@ -2123,15 +2120,9 @@ public class DeliveryRequestService {
         boolean canIssue = issuerFlag && DeliveryRequestDtos.FORWARDED.equals(r.status());
         boolean invoiced = DeliveryRequestDtos.INVOICED.equals(r.status());
         String voidBlock = invoiced ? vctx.blocked(r) : null;
-        // May record only when the goods can leave (the record path's own source rules): never a button that always 409s.
         boolean recordable = invoiced && (canWrite || warehouse) && DealLifecycle.ACTIVE.equals(s.lifecycle())
             && lines.stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
-        if (recordable && !memo.blockRead) {
-            memo.block = ticketService.deliveryBlockedReason(r.ticketId(), warehouse);
-            memo.blockRead = true;
-        }
-        String recordBlock = recordable ? memo.block : null;
-        boolean canRecord = recordable && recordBlock == null;
+        boolean canRecord = recordable;
         if (memo.invoiceIssuance == null) {
             memo.invoiceIssuance = rounds.invoiceVoids(r.ticketId());
         }
@@ -2143,7 +2134,7 @@ public class DeliveryRequestService {
             r.untickedDocs(),
             new ViewerDto(editable, editable, warehouse && DeliveryRequestDtos.SENT.equals(r.status()), canIssue,
                 canRecord, invoiced && vctx.scope() && voidBlock == null, invoiced && vctx.scope() ? voidBlock : null,
-                recordBlock),
+                null),
             buyer.name(), warehouse ? null : buyer.taxId(), warehouse ? null : buyer.branch(), buyer.fromDeal(), rounds.tripPlan(r.id()),
             r.requestedDate(), r.customerPickup(), handover(r, invoiced), memo.invoiceIssuance,
             draft || editable ? laterAfter(r, s, lines) : laterQty(r.ticketId()),

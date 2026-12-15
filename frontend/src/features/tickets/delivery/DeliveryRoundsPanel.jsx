@@ -830,7 +830,6 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
           user={user}
           order={order}
           approvedQuotations={approvedQuotations}
-          summary={ticketQuery.data?.summary}
           rounds={rounds}
           onCreateIr={createIr}
           showToast={showToast}

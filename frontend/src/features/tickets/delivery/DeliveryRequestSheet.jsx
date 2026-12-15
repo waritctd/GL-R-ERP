@@ -60,10 +60,10 @@ function QuotationChoice({ quotations, value, onChange }) {
 }
 
 /**
- * `order`: the response's order ref; `approvedQuotations`: its approved quotations; `summary`: the deal's summary.
+ * `order`: the response's order ref; `approvedQuotations`: its approved quotations.
  * `rounds`: the job's rounds (เหมือนคำขอส่งของ ครั้งที่ N). `onCreateIr`: opens the IR generator (the host closes the sheet first and brings the rep back). Closing keeps the draft.
  */
-export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations, summary, rounds = [], onCreateIr, showToast, onClose }) {
+export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations, rounds = [], onCreateIr, showToast, onClose }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   // Unticked document keys: kept on the server draft, so a trip to a generator and back does not tick them again.
@@ -152,7 +152,7 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
     { code: round?.customerCode, name: round?.customerCodeName }, { code: codeOptions.data?.suggested },
   ].filter((c) => c.code).map((c) => [c.code, c])).values()];
   const quotation = approvedQuotations.find((q) => q.id === round?.quotationId) ?? null;
-  const docs = useRoundDocuments({ ticketId, quotation, approvedQuotations, summary, canCreateIr: Boolean(onCreateIr), roundId: round?.id ?? null });
+  const docs = useRoundDocuments({ ticketId, quotation, approvedQuotations, canCreateIr: Boolean(onCreateIr), roundId: round?.id ?? null });
   const selected = new Set(docs.rows.filter((r) => r.present && !r.other && !(unticked ?? new Set()).has(r.key)).map((r) => r.key));
   const toggleDoc = (key) => {
     const next = new Set(unticked ?? []);

@@ -342,9 +342,6 @@ public class ImportRequestService {
                 "กด \"จัดซื้อสินค้า\" เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)");
         }
 
-        // The payment gate applies at create now (widened gate, same as issue()) and refuses FIRST, so a
-        // deal with no paid deposit is never walked through the country / lead-time prompts.
-        ticketService.requireImportRequestIssuable(summary, true);
         ticketService.recordProcurementSourceImplied(summary, actor.id());
 
         // 400 before anything is written (the picker and auto-create below both write).
@@ -646,16 +643,6 @@ public class ImportRequestService {
             throw new ApiException(HttpStatus.CONFLICT,
                 "กรุณาระบุระยะเวลานำเข้า (วัน) ของโรงงาน " + draft.factoryName());
         }
-
-        TicketSummaryDto ticketSummary = requireTicketSummary(draft.ticketId());
-        // The STORED per-factory path uses the WIDENED gate (any payment status
-        // at or after deposit-ready, including AWAITING_FINAL_PAYMENT/FULLY_PAID) — a deal's second,
-        // third, ... factory's first issue, or ANY factory's revision issue, must not be blocked just
-        // because the customer finished paying in the meantime. The legacy one-shot
-        // TicketService#issueImportRequest keeps the narrower gate
-        // for the deal's very-first-IR semantics — see TicketService#requireImportRequestIssuable's
-        // own Javadoc for why the two share one predicate with a widening flag rather than diverging.
-        ticketService.requireImportRequestIssuable(ticketSummary, true);
 
         String override = request == null || request.docNumber() == null
             || request.docNumber().isBlank() ? null : request.docNumber().strip();

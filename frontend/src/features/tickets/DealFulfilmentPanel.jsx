@@ -14,7 +14,6 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
 import { downloadBlob } from '../../utils/download.js';
 import { bangkokTodayIso, formatThaiDate, fulfilmentStatusLabel } from '../../utils/format.js';
-import { depositReadyForIr } from './dealMoneyStatus.js';
 import { ImportStatusStrip } from '../importProgress/ImportStatusStrip.jsx';
 import { importStepIndex, importStepMeta } from '../importProgress/importSteps.js';
 import { formatQty } from '../fulfilment/shipmentRounds.js';
@@ -454,20 +453,14 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
   // must any external caller (the imperative handle's createIrDrafts() => requestCreateIrDrafts()).
   // Returns false (and says why) while a factory-less line has no factory, so the picker can't be
   // bypassed.
-  const depositReady = depositReadyForIr(summary);
   // A deal whose lines' source has not yet been decided (the จัดซื้อสินค้า button): no IR before it.
   const sourcePending = Boolean(procurementSource?.pending);
-  const DEPOSIT_HINT = 'ออกใบขอซื้อ (IR) ได้หลังรับชำระมัดจำแล้ว';
   // ออกใบขอซื้อ (IR) numbers and issues one IR per factory and cannot be undone, so it asks first.
   // The country / lead-time popup retries continue this confirmed create and call the mutation
   // directly.
   const [confirmingCreate, setConfirmingCreate] = useState(false);
   const [pendingStock, setPendingStock] = useState(null); // { item, qtyFromStock } | null
   function requestCreateIrDrafts() {
-    if (!depositReady) {
-      showToast?.('error', DEPOSIT_HINT);
-      return false;
-    }
     if (!allLinesPicked) {
       showToast?.('error', 'เลือกโรงงานให้ครบทุกรายการก่อนออกใบขอซื้อ (IR)');
       document.querySelector('[data-testid="deal-fulfilment-stored-ir"]')?.scrollIntoView?.({ block: 'start' });
@@ -855,14 +848,14 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {/* Pending alone: on a new deal the dialog is read-only and only records ยืนยัน, so whoever sees the hint below gets the button it names. */}
-                {canReadStoredIr && canDeclareStock && depositReady && sourcePending && onChooseProcurementSource ? (
+                {canReadStoredIr && canDeclareStock && sourcePending && onChooseProcurementSource ? (
                   <Button type="button" size="sm" variant="primary" className="whitespace-nowrap"
                     onClick={onChooseProcurementSource} data-testid="deal-fulfilment-choose-source">
                     จัดซื้อสินค้า
                   </Button>
                 ) : null}
                 {canReadStoredIr && canFullWriteStoredIr && !allFactoriesCovered && !allLinesFromStock ? (
-                  <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" disabled={createDraftsMutation.isPending || !allLinesPicked || !depositReady || sourcePending}
+                  <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" disabled={createDraftsMutation.isPending || !allLinesPicked || sourcePending}
                     onClick={requestCreateIrDrafts} data-testid="deal-fulfilment-create-ir-drafts">
                     {/* Once the deal has rows, "ออกใบขอซื้อ (IR)" would read as creating a fresh set
                         for every factory; createDrafts SKIPS factories already covered, so the label
@@ -924,13 +917,10 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
         ) : null}
         {canReadStoredIr ? (
           <div className="flex flex-col gap-3" id="deal-fulfilment-stored-ir" data-testid="deal-fulfilment-stored-ir">
-            {canFullWriteStoredIr && !allFactoriesCovered && !allLinesFromStock && !depositReady ? (
-              <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-deposit-hint">{DEPOSIT_HINT}</p>
-            ) : null}
-            {canDeclareStock && !allFactoriesCovered && !allLinesFromStock && depositReady && sourcePending ? (
+            {canDeclareStock && !allFactoriesCovered && !allLinesFromStock && sourcePending ? (
               <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-hint">ต้องกด “จัดซื้อสินค้า” เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)</p>
             ) : null}
-            {!canDeclareStock && !allFactoriesCovered && !allLinesFromStock && depositReady && sourcePending ? (
+            {!canDeclareStock && !allFactoriesCovered && !allLinesFromStock && sourcePending ? (
               <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-wait-hint">ต้องให้ CEO หรือฝ่ายขายเจ้าของงานกด “จัดซื้อสินค้า” ก่อนออกใบขอซื้อ (IR)</p>
             ) : null}
             {allFactoriesCovered ? (

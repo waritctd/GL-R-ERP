@@ -13,7 +13,6 @@ import { cn } from '../../../utils/cn.js';
 import { formatMoney, formatThaiDate } from '../../../utils/format.js';
 import { blockedText, depositHint, remainingHint } from '../../documentChain/documentChainText.js';
 import { useDocumentChain } from '../../documentChain/documentChain.js';
-import { depositReadyForIr } from '../dealMoneyStatus.js';
 import { DOC_AMBIGUOUS_TEXT, docBelongsToRound, openBlobInTab } from './deliveryRound.js';
 import { depositNoticesQueryOptions } from '../../deposits/createDepositNoticeDraft.js';
 
@@ -30,12 +29,12 @@ const ROW = 'flex min-h-14 items-center gap-3 rounded-md border-[1.5px] px-3 py-
 
 /**
  * The rows of the section and the documents they stand for. `quotation`: the round's chosen quotation (always a row);
- * `approvedQuotations`: the order's, to tell whose a document is. `summary`: the deal's summary (the IR's deposit gate).
+ * `approvedQuotations`: the order's, to tell whose a document is.
  * `canCreateIr`: the host can open the IR generator. Returns `{ rows, loading, failed, retry }`; a row is
  * `{ key, kind, id, title, sub, present }`; a present row of another quotation has `other: true` (shown, never
  * attached to this round); a missing one has `{ create: 'deposit' | 'invoice' | 'ir' | null, blocked }`.
  */
-export function useRoundDocuments({ ticketId, quotation, approvedQuotations = [], summary, canCreateIr, roundId = null }) {
+export function useRoundDocuments({ ticketId, quotation, approvedQuotations = [], canCreateIr, roundId = null }) {
   const chainQuery = useDocumentChain(ticketId);
   const noticesQuery = useQuery({ ...depositNoticesQueryOptions(ticketId), enabled: Boolean(ticketId), retry: false });
   const invoicesQuery = useQuery({
@@ -121,7 +120,7 @@ export function useRoundDocuments({ ticketId, quotation, approvedQuotations = []
   }
 
   // IRs: one row per issued stored IR (the owner's rule: existing IRs of the order are shown and attached). The
-  // generator's own gates (deposit ready, factories picked) answer at press time; only the deposit gate is known here.
+  // generator's own gates (factories picked) answer at press time.
   if (irQuery.isSuccess) {
     const issued = irQuery.data.filter((r) => r.status === 'ISSUED');
     issued.forEach((r) => rows.push({
@@ -129,8 +128,7 @@ export function useRoundDocuments({ ticketId, quotation, approvedQuotations = []
       title: `ใบขอซื้อ ${r.docNumber ?? ''}`.trim(), sub: `ออกแล้ว${r.factoryName ? ` · ${r.factoryName}` : ''}`,
     }));
     if (issued.length === 0 && canCreateIr) {
-      const blocked = depositReadyForIr(summary) ? null : 'ออกใบขอซื้อ (IR) ได้หลังรับชำระมัดจำแล้ว';
-      rows.push({ key: 'IMPORT_REQUEST', kind: 'IMPORT_REQUEST', present: false, title: 'ใบขอซื้อ', sub: 'ยังไม่มี', create: blocked ? null : 'ir', blocked });
+      rows.push({ key: 'IMPORT_REQUEST', kind: 'IMPORT_REQUEST', present: false, title: 'ใบขอซื้อ', sub: 'ยังไม่มี', create: 'ir', blocked: null });
     }
   }
   return { rows, loading, failed, retry };

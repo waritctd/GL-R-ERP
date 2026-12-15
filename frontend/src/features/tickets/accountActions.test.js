@@ -31,6 +31,10 @@ describe('nextAccountAction', () => {
     expect(action.urgent).toBe(false);
   });
 
+  it('a confirmed order with no deposit notice yet is also offered ยืนยันรับมัดจำ', () => {
+    expect(nextAccountAction(ticket({ paymentStatus: 'CUSTOMER_CONFIRMED' })).key).toBe('confirmDeposit');
+  });
+
   it('awaiting-final-payment -> รับชำระส่วนที่เหลือ', () => {
     const t = ticket({ paymentStatus: 'AWAITING_FINAL_PAYMENT', salesStage: 'DELIVERY_SCHEDULING' });
     const action = nextAccountAction(t);

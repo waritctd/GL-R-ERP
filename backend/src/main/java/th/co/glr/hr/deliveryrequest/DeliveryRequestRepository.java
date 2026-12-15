@@ -838,7 +838,7 @@ public class DeliveryRequestRepository {
     /** The order's quotations ({@link #ORDER_QUOTATION}), oldest first. */
     public List<ApprovedQuotationDto> approvedQuotations(long ticketId) {
         return jdbc.query("""
-            SELECT quotation_id, number, doc_status, total_amount, document_language, deposit_percent, origin IS NULL AS legacy
+            SELECT quotation_id, number, doc_status, total_amount, document_language, origin IS NULL AS legacy
               FROM sales.quotation
              WHERE ticket_id = :t AND %s
              ORDER BY quotation_id
@@ -846,11 +846,8 @@ public class DeliveryRequestRepository {
                 BigDecimal sub = rs.getBigDecimal("total_amount") == null ? BigDecimal.ZERO : rs.getBigDecimal("total_amount");
                 BigDecimal total = WastageCalculator.grandTotal(sub, WastageCalculator.vat(sub, rs.getString("document_language")));
                 String status = rs.getString("doc_status");
-                Integer depositPercent = (Integer) rs.getObject("deposit_percent");
                 String blocked = !DepositNoticeRepository.DEAL_DIRECT_DEPOSIT_SOURCE_STATUSES.contains(status)
-                    ? "ใบเสนอราคานี้ส่งลูกค้าแล้ว ใช้ออกใบแจ้งยอดเงินรับมัดจำไม่ได้"
-                    : depositPercent != null && depositPercent == 0
-                        ? "ใบเสนอราคานี้ระบุไม่มีมัดจำ (ชำระเต็มจำนวน) จึงออกใบแจ้งยอดเงินรับมัดจำไม่ได้" : null;
+                    ? "ใบเสนอราคานี้ส่งลูกค้าแล้ว ใช้ออกใบแจ้งยอดเงินรับมัดจำไม่ได้" : null;
                 return new ApprovedQuotationDto(rs.getLong("quotation_id"), rs.getString("number"), total, status, blocked, null, rs.getBoolean("legacy"));
             });
     }

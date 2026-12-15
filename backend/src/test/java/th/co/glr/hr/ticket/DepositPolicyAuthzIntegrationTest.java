@@ -137,8 +137,6 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
             assertForbidden(() -> ticketService.requestDepositWaiver(ticketId, "ลูกค้าต่อรอง", stranger));
             assertForbidden(() -> ticketService.receiveGoodsWithoutOrder(ticketId, "ของมาแล้ว", stranger));
         }
-        // Nothing to receive while a deposit is still owed.
-        assertConflict(() -> ticketService.receiveGoodsWithoutOrder(ticketId, "ของมาแล้ว", owner));
 
         // A quotation still waiting for approval is not out yet.
         long unconfirmed = createPricedDeal();
