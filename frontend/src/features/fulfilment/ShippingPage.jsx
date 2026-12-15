@@ -53,10 +53,10 @@ export function ShippingPage({ user, showToast, sales = false }) {
   const planner = Boolean(user.canPlanDeliveries);
   const warehouse = isWarehouseStaff(user);
   const twoLegs = canReadOutbound(user);
-  const inbound = !warehouse || planner;
+  const inbound = user.role !== 'account' && (!warehouse || planner);
   const legs = [...(inbound ? ['in'] : []), 'out', 'trips', 'report'];
   const requested = params.get('leg');
-  const leg = twoLegs && legs.includes(requested) ? requested : (warehouse && !sales ? 'out' : 'in');
+  const leg = twoLegs && legs.includes(requested) ? requested : (!inbound || (warehouse && !sales) ? 'out' : 'in');
 
   // The same keys the legs use, so the rail's counts and the leg below share one request each.
   const inKey = sales ? queryKeys.myIncoming() : queryKeys.shipmentRounds();

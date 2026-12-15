@@ -20,7 +20,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       depositNotices: { listAll: vi.fn(), counts: vi.fn() },
       storedRemainingInvoices: { listAll: vi.fn(), counts: vi.fn() },
       paymentSlips: { list: vi.fn() },
-      deliveryTrips: { home: vi.fn(async () => ({ toCheck: [], waiting: [], pickups: [] })) },
+      deliveryTrips: { home: vi.fn(async () => ({ toCheck: [], toInvoice: [], waiting: [], pickups: [] })) },
       salesDocuments: { taxInvoices: vi.fn(), received: vi.fn() },
       attachments: { fileUrl: (id) => `/api/attachments/${id}/file` },
     },

@@ -13,6 +13,7 @@ import java.util.Optional;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import th.co.glr.hr.deliverytrip.DeliveryTripDtos.OutboundItem;
 import th.co.glr.hr.deliverytrip.DeliveryTripDtos.RoundItem;
 import th.co.glr.hr.deliverytrip.DeliveryTripDtos.Trip;
 
@@ -65,22 +66,105 @@ public class DeliveryTripRepository {
         LEFT JOIN customers.project p ON p.project_id = t.project_id
         LEFT JOIN hr.employee e ON e.employee_id = t.created_by""";
 
-    /** Every SENT, FORWARDED and INVOICED round of a live deal that is on no open trip, by requested date. */
-    public List<RoundItem> unplanned(Viewer viewer) {
-        return jdbc.query("SELECT " + ITEM_COLUMNS + """
-            , EXISTS (SELECT 1 FROM sales.delivery_trip_round x
-                       WHERE x.delivery_request_id = r.delivery_request_id AND x.state = 'DELAYED') AS delayed,
-              CAST(NULL AS text) AS state, CAST(NULL AS text) AS other_docs
-            """ + ITEM_FROM + """
-             WHERE r.status IN ('SENT','FORWARDED','INVOICED') AND t.lifecycle = 'ACTIVE'
+    /** The to-do rows (spec 0023): every SENT, FORWARDED and INVOICED round of a live deal that is on no open trip and, once
+     * invoiced, still has goods to deliver. {@link #unplanned} and the TODO group of {@link #outbound} both read it. */
+    private static final String UNPLANNED_WHERE = """
+        r.status IN ('SENT','FORWARDED','INVOICED') AND t.lifecycle = 'ACTIVE'
                AND NOT EXISTS (SELECT 1 FROM sales.delivery_trip_round x
                                 WHERE x.delivery_request_id = r.delivery_request_id AND x.state = 'PLANNED'
                                   AND r.status = 'INVOICED')
                AND (r.status <> 'INVOICED' OR
-            """ + REMAINING + """
-             > 0)
+        """ + REMAINING + " > 0)";
+
+    private static final String DELAYED = """
+        EXISTS (SELECT 1 FROM sales.delivery_trip_round x
+                 WHERE x.delivery_request_id = r.delivery_request_id AND x.state = 'DELAYED') AS delayed""";
+
+    /** Every SENT, FORWARDED and INVOICED round of a live deal that is on no open trip, by requested date. */
+    public List<RoundItem> unplanned(Viewer viewer) {
+        return jdbc.query("SELECT " + ITEM_COLUMNS + ", " + DELAYED + """
+            , CAST(NULL AS text) AS state, CAST(NULL AS text) AS other_docs
+            """ + ITEM_FROM + " WHERE " + UNPLANNED_WHERE + """
+
              ORDER BY r.requested_date NULLS LAST, r.sent_at NULLS LAST, r.delivery_request_id
             """, viewerParams(viewer), (rs, n) -> item(rs));
+    }
+
+    /** The one list behind ส่งของออก (request #140): every request of a live deal in one of four groups, none overlapping.
+     * TODO is {@code unplanned()}; ON_TRIP an invoiced round with goods left that sits PLANNED on a trip; DELIVERED an invoiced
+     * round with nothing left (also on a COMPLETED deal: the CEO's close, not the delivery, ends a deal's ACTIVE life).
+     * {@code shipDay}: TODO planned ship (else requested) date, ON_TRIP the trip's date, DELIVERED the last delivery's Bangkok
+     * day. The date filter and {@code q} apply to every group; {@code dFrom}/{@code dTo} are DELIVERED's own bounds (its
+     * default is the last 30 days). Count and list share this one CTE. */
+    private static final String OUTBOUND = "WITH b AS (SELECT " + ITEM_COLUMNS + ", " + DELAYED + """
+        , CAST(NULL AS text) AS state, CAST(NULL AS text) AS other_docs, r.invoice_customer_name AS inv_cust,
+               t.lifecycle,
+               CASE WHEN (""" + UNPLANNED_WHERE + """
+        ) THEN 'TODO'
+                    WHEN r.status = 'INVOICED' AND
+        """ + REMAINING + """
+         <= 0 THEN 'DELIVERED'
+                    WHEN r.status = 'INVOICED' AND t.lifecycle = 'ACTIVE' THEN 'ON_TRIP' END AS grp
+        """ + ITEM_FROM + """
+
+         WHERE r.status IN ('SENT','FORWARDED','INVOICED') AND t.lifecycle IN ('ACTIVE','COMPLETED')),
+        g AS (SELECT b.*, pt.trip_id, pt.trip_date, pt.trip_slot, pt.trip_vehicle_type,
+                     CASE b.grp
+                       WHEN 'DELIVERED' THEN COALESCE(
+                            (SELECT MAX((dr.delivered_at AT TIME ZONE 'Asia/Bangkok')::date) FROM sales.delivery_record dr
+                              WHERE dr.delivery_request_id = b.delivery_request_id),
+                            (SELECT MAX(d.delivery_date) FROM sales.delivery_trip_round x JOIN sales.delivery_trip d ON d.delivery_trip_id = x.delivery_trip_id
+                              WHERE x.delivery_request_id = b.delivery_request_id AND x.state = 'DELIVERED'),
+                            b.planned_ship_date)
+                       WHEN 'ON_TRIP' THEN pt.trip_date
+                       ELSE COALESCE(b.planned_ship_date, b.requested_date) END AS ship_day
+                FROM b LEFT JOIN LATERAL (
+                       SELECT d.delivery_trip_id AS trip_id, d.delivery_date AS trip_date, d.time_slot AS trip_slot, d.vehicle_type AS trip_vehicle_type
+                         FROM sales.delivery_trip_round x JOIN sales.delivery_trip d ON d.delivery_trip_id = x.delivery_trip_id
+                        WHERE b.grp = 'ON_TRIP' AND x.delivery_request_id = b.delivery_request_id AND x.state = 'PLANNED'
+                        ORDER BY d.delivery_date, d.delivery_trip_id LIMIT 1) pt ON TRUE
+               WHERE b.grp IS NOT NULL),
+        f AS (SELECT * FROM g
+               WHERE (CAST(:ql AS text) IS NULL OR customer_name ILIKE :ql OR inv_cust ILIKE :ql OR invoice_number ILIKE :ql
+                      OR display_code ILIKE :ql OR project_name ILIKE :ql OR note ILIKE :ql)
+                 AND CASE WHEN grp = 'DELIVERED'
+                          THEN (CAST(:dFrom AS date) IS NULL AND CAST(:dTo AS date) IS NULL)
+                            OR (ship_day IS NOT NULL AND (CAST(:dFrom AS date) IS NULL OR ship_day >= CAST(:dFrom AS date))
+                                AND (CAST(:dTo AS date) IS NULL OR ship_day <= CAST(:dTo AS date)))
+                          ELSE (CAST(:from AS date) IS NULL AND CAST(:to AS date) IS NULL)
+                            OR (ship_day IS NOT NULL AND (CAST(:from AS date) IS NULL OR ship_day >= CAST(:from AS date))
+                                AND (CAST(:to AS date) IS NULL OR ship_day <= CAST(:to AS date))) END)
+        """;
+
+    /** The rows of {@code groups} (see {@link #OUTBOUND}), TODO first, then ON_TRIP by trip date, then DELIVERED newest first. */
+    public List<OutboundItem> outbound(List<String> groups, String q, LocalDate from, LocalDate to, LocalDate dFrom, LocalDate dTo,
+                                       int limit, Viewer viewer) {
+        return jdbc.query(OUTBOUND + """
+            SELECT * FROM f WHERE grp IN (:groups)
+             ORDER BY CASE grp WHEN 'TODO' THEN 0 WHEN 'ON_TRIP' THEN 1 ELSE 2 END,
+                      CASE WHEN grp = 'TODO' THEN requested_date END NULLS LAST, CASE WHEN grp = 'TODO' THEN sent_at END NULLS LAST,
+                      CASE WHEN grp = 'ON_TRIP' THEN ship_day END, CASE WHEN grp = 'DELIVERED' THEN ship_day END DESC,
+                      CASE WHEN grp = 'DELIVERED' THEN delivery_request_id END DESC, delivery_request_id
+             LIMIT :lim
+            """, outboundParams(q, from, to, dFrom, dTo, viewer).addValue("groups", groups).addValue("lim", limit),
+            (rs, n) -> new OutboundItem(item(rs), rs.getString("grp"), rs.getObject("ship_day", LocalDate.class),
+                rs.getObject("trip_id", Long.class), rs.getObject("trip_date", LocalDate.class), rs.getString("trip_slot"),
+                rs.getString("trip_vehicle_type")));
+    }
+
+    /** How many rows each group holds under the same {@code q} and dates; a group with none is absent. */
+    public Map<String, Integer> outboundCounts(String q, LocalDate from, LocalDate to, LocalDate dFrom, LocalDate dTo, Viewer viewer) {
+        Map<String, Integer> counts = new java.util.HashMap<>();
+        jdbc.query(OUTBOUND + "SELECT grp, COUNT(*) AS n FROM f GROUP BY grp", outboundParams(q, from, to, dFrom, dTo, viewer),
+            rs -> { counts.put(rs.getString("grp"), rs.getInt("n")); });
+        return counts;
+    }
+
+    private static MapSqlParameterSource outboundParams(String q, LocalDate from, LocalDate to, LocalDate dFrom, LocalDate dTo,
+                                                        Viewer viewer) {
+        String like = q == null || q.isBlank() ? null : "%" + q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        return viewerParams(viewer).addValue("ql", like).addValue("from", from).addValue("to", to)
+            .addValue("dFrom", dFrom).addValue("dTo", dTo);
     }
 
     /** Every open trip, plus the closed (not cancelled) ones dated inside {@code from}..{@code to}. */

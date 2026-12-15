@@ -50,9 +50,9 @@ export function whereText(round) {
 }
 
 /** `handover`: say a delivered round goes to the customer (the check list); a pickup says so on the pin line below. */
-/** `compact`: the dense list row, a name with an optional `chip`, then one muted line ending in the ship date (planned, else requested).
+/** `dateText` replaces the ship-date part (null drops it) and `line2` adds a last line (ส่งของออก's รอบรถ and ส่งเมื่อ rows). `compact`: the dense list row, a name with an optional `chip`, then one muted line ending in the ship date (planned, else requested).
  * `nameTo`: the name becomes a link there (spec 0023 p2: the request's own page), carrying `nameState` for its back link. */
-export function RoundText({ round, extra = null, handover = false, compact = false, chip = null, nameTo = null, nameState = null }) {
+export function RoundText({ round, extra = null, handover = false, compact = false, chip = null, nameTo = null, nameState = null, dateText, line2 = null }) {
   const mode = useNameMode();
   const project = round.projectName ? `โครงการ ${round.projectName}` : 'ไม่มีชื่อโครงการ';
   const byProject = mode === 'project' && round.projectName;
@@ -61,7 +61,7 @@ export function RoundText({ round, extra = null, handover = false, compact = fal
   const second = byProject ? round.customerName : round.customerName ? project : null;
   if (compact) {
     const short = (d) => formatThaiDate(d).replace(/ \d{4}$/, '');
-    const date = round.plannedShipDate ? `คิวส่ง ${short(round.plannedShipDate)}`
+    const date = dateText !== undefined ? dateText : round.plannedShipDate ? `คิวส่ง ${short(round.plannedShipDate)}`
       : round.requestedDate ? `${round.customerPickup ? 'ลูกค้าจะมารับ' : 'ต้องการให้ส่ง'} ${short(round.requestedDate)}` : 'คิวส่งยังไม่ระบุ';
     // Two grid items (the row places them): the name line, then one muted meta line.
     return (
@@ -74,6 +74,7 @@ export function RoundText({ round, extra = null, handover = false, compact = fal
         </span>
         <span className="col-start-1 min-w-0 text-xs text-text-muted mobile:text-sm [overflow-wrap:anywhere]">
           {[round.invoiceNumber, `คำขอส่งของ ครั้งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, extra, date].filter(Boolean).join(' · ')}
+          {line2 ? <span className="block">{line2}</span> : null}
         </span>
       </>
     );

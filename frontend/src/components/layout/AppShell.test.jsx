@@ -94,7 +94,9 @@ describe('AppShell navigation (role-scoped views)', () => {
     for (const role of ['account', 'hr', 'employee']) {
       const { unmount } = renderShell({ role, employeeId: 4, name: 'ทดสอบ', email: `${role}@test.local` });
       await screen.findByText('เนื้อหา');
-      expect(screen.queryByText('การขนส่ง'), `${role} must not see การขนส่ง`).toBeNull();
+      // account reads ส่งของออก (Ploy 2026-12-15), so its entry opens /fulfilment; hr and employee have none.
+      if (role === 'account') expect(hrefOf()).toBe('/fulfilment');
+      else expect(screen.queryByText('การขนส่ง'), `${role} must not see การขนส่ง`).toBeNull();
       unmount();
     }
 

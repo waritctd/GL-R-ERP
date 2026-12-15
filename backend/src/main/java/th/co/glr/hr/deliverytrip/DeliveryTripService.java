@@ -93,6 +93,34 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
             trips.trips(monday, monday.plusDays(6), viewer).stream().map(this::withBuyers).toList(), trips.recentRoutes());
     }
 
+    /** ส่งของออก as one list (request #140): view TODO (default), ON_TRIP, DELIVERED or ALL, searched by {@code q}, cut by the
+     * day filter. With no dates given DELIVERED shows only the last 30 days. */
+    public DeliveryTripDtos.Outbound outbound(String view, String q, LocalDate from, LocalDate to, UserPrincipal actor) {
+        requireOutboundReader(actor);
+        List<String> groups = switch (view == null || view.isBlank() ? "TODO" : view) {
+            case "TODO" -> List.of("TODO");
+            case "ON_TRIP" -> List.of("ON_TRIP");
+            case "DELIVERED" -> List.of("DELIVERED");
+            case "ALL" -> List.of("TODO", "ON_TRIP", "DELIVERED");
+            default -> throw new ApiException(HttpStatus.BAD_REQUEST, "เลือกมุมมองของรายการส่งของออก");
+        };
+        var viewer = viewerOf(actor);
+        LocalDate today = LocalDate.now(BANGKOK);
+        boolean noDates = from == null && to == null;
+        LocalDate dFrom = noDates ? today.minusDays(30) : from;
+        LocalDate dTo = noDates ? today : to;
+        var n = trips.outboundCounts(q, from, to, dFrom, dTo, viewer);
+        int todo = n.getOrDefault("TODO", 0), onTrip = n.getOrDefault("ON_TRIP", 0), delivered = n.getOrDefault("DELIVERED", 0);
+        List<DeliveryTripDtos.OutboundItem> found = trips.outbound(groups, q, from, to, dFrom, dTo, DeliveryTripDtos.OUTBOUND_LIMIT + 1, viewer);
+        boolean cut = found.size() > DeliveryTripDtos.OUTBOUND_LIMIT;
+        boolean onlyDelivered = groups.equals(List.of("DELIVERED"));
+        return new DeliveryTripDtos.Outbound(today, new DeliveryTripDtos.Counts(todo, onTrip, delivered, todo + onTrip + delivered),
+            onlyDelivered ? dFrom : from, onlyDelivered ? dTo : to,
+            (cut ? found.subList(0, DeliveryTripDtos.OUTBOUND_LIMIT) : found).stream()
+                .map(i -> new DeliveryTripDtos.OutboundItem(withBuyer(i.round()), i.group(), i.shipDay(), i.tripId(), i.tripDate(),
+                    i.tripSlot(), i.tripVehicleType())).toList(), cut);
+    }
+
     /** The trips tab (spec 0023 p6): THIS_WEEK (default), NEXT_WEEK or ALL, optionally searched; bounded, newest first for ALL. */
     public DeliveryTripDtos.Schedule list(String range, String q, UserPrincipal actor) {
         requireOutboundReader(actor);
