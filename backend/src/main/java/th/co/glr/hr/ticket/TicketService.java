@@ -1709,10 +1709,8 @@ public class TicketService {
      * because the method name is on the API contract ({@link TicketController}) and mirrored in
      * {@code frontend/src/api/mockApi.js} under a contract test.
      *
-     * <p><strong>Stage floor.</strong> Because nothing corroborates the claim, and
-     * because full coverage reroutes the deal (below: {@code FROM_STOCK} plus a jump to {@code
-     * DELIVERY_SCHEDULING}, which in turn blocks {@link #issueImportRequest}), a declaration is
-     * refused below {@link DealStage#ORDER_RECEIVED} — see {@link #stockCoverageStageReached}.
+     * <p>No stage floor (spec 0024): the declaration works on any active deal. A deal not confirmed yet has its order
+     * confirmed first by the controller ({@code OrderAutoConfirm}), because the lines come from the quotation.
      *
      * <p><strong>Authorisation: CEO only.</strong> The owning rep declares through the stage-10
      * "จัดซื้อสินค้า" dialog ({@link #decideProcurementSource}) or a direct quotation's จากสต็อก tick;
@@ -1740,10 +1738,6 @@ public class TicketService {
         TicketDto ticket = requireTicketLocked(ticketId);
         TicketSummaryDto s = ticket.summary();
         requireActive(s);
-        if (!stockCoverageStageReached(s)) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "ประกาศสินค้าจากสต็อกได้หลังจากยืนยันคำสั่งซื้อของลูกค้าแล้วเท่านั้น (ตั้งแต่ขั้นตอน ORDER_RECEIVED)");
-        }
         List<StockReservationRequest.Line> lines = request == null ? List.of() : request.lines();
         if (lines == null || lines.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุรายการสินค้า");
@@ -1802,10 +1796,6 @@ public class TicketService {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
         requireActive(s);
-        if (!stockCoverageStageReached(s)) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "เลือกที่มาสินค้าได้หลังจากยืนยันคำสั่งซื้อของลูกค้าแล้วเท่านั้น (ตั้งแต่ขั้นตอน ORDER_RECEIVED)");
-        }
         if (s.fulfillmentStatus() != null) {
             throw new ApiException(HttpStatus.CONFLICT, "เลือกที่มาสินค้าของงานนี้แล้ว แก้ไขไม่ได้");
         }
@@ -1868,9 +1858,9 @@ public class TicketService {
         }
     }
 
-    /** ACTIVE, at/after ORDER_RECEIVED, and not yet on the import/stock axis: the window where a decision can still be made. */
+    /** ACTIVE and not yet on the import/stock axis: the window where a decision can still be made, at any stage. */
     private static boolean decisionStageOpen(TicketSummaryDto s) {
-        return DealLifecycle.ACTIVE.equals(s.lifecycle()) && stockCoverageStageReached(s) && s.fulfillmentStatus() == null;
+        return DealLifecycle.ACTIVE.equals(s.lifecycle()) && s.fulfillmentStatus() == null;
     }
 
     /** A line the rep leaves as import keeps the CEO's partial coverage; a fully covered line goes back to 0. */
@@ -4833,7 +4823,7 @@ public class TicketService {
         if (canEditItems(s, actor)) actions.add(new TicketActionDto("EDIT_ITEMS", "operational", "แก้ไขรายการ"));
         // reserveStock's own gate, advertised only before the deal is on the import axis (or already FROM_STOCK).
         // Lifecycle is already ACTIVE here: buildActions only calls this method for an ACTIVE deal.
-        if (CEO_ROLES.contains(actor.role()) && stockCoverageStageReached(s) && s.fulfillmentStatus() == null) {
+        if (CEO_ROLES.contains(actor.role()) && s.fulfillmentStatus() == null) {
             actions.add(new TicketActionDto("RESERVE_STOCK", "operational", "ระบุสินค้าจากสต็อก"));
         }
     }
@@ -5014,35 +5004,6 @@ public class TicketService {
         if (!canWriteDelivery(s, actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
-    }
-
-    /**
-     * The stage floor a stock-coverage declaration must clear: {@link #reserveStock}'s 409 reads it.
-     * ({@code RESERVE_STOCK} is advertised in {@link #actions} to the CEO from ORDER_RECEIVED while fulfilment is null.)
-     *
-     * <p><strong>Why ORDER_RECEIVED (S10), and why a floor is needed at all.</strong> The
-     * declaration is uncorroborated (see {@link #reserveStock}), yet a full-coverage one reroutes
-     * the deal: {@code fulfillment_status} becomes {@code FROM_STOCK} and {@link #autoAdvanceStage}
-     * — which checks only lifecycle and stage index — jumps it to {@code DELIVERY_SCHEDULING} from
-     * wherever it was, {@code LEAD_APPROACH} included. That also blocks {@link
-     * #issueImportRequest}, whose own guard requires {@code fulfillmentStatus == null}. So on one
-     * rep's word an untouched lead could skip the entire import journey.
-     *
-     * <p>S10 is not an invented threshold: it is where the owner's own flows put the declaration.
-     * The all-from-stock route runs {@code S8 -> S9 -> S10 PO verified -> (deposit?) -> declare
-     * stock -> S18}, and the mixed route runs {@code S10 PO verified -> stock check -> declare or
-     * IR}. Both declare only after the order is verified, which is the substantive reason as well
-     * as the procedural one — before S10 the quantities are not final, so a coverage declaration
-     * is meaningless.
-     *
-     * <p>Nothing above the floor changes: a full-coverage declaration still sets {@code FROM_STOCK}
-     * and still advances to {@code DELIVERY_SCHEDULING}, whoever declares.
-     *
-     * <p>Fails closed on an unknown or null stage ({@link DealStage#indexOf} returns -1), which
-     * {@code sales_stage NOT NULL} since V50 should already make unreachable.
-     */
-    private static boolean stockCoverageStageReached(TicketSummaryDto s) {
-        return DealStage.indexOf(s.salesStage()) >= DealStage.indexOf(DealStage.ORDER_RECEIVED);
     }
 
     private boolean canRecordDelivery(TicketDto ticket, UserPrincipal actor) {

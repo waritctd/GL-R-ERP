@@ -2552,8 +2552,7 @@ function isLegacyStockSource(ticket) {
   return ticket.legacyStockSource === true && !(ticket.items ?? []).some((i) => i.sourcedFromStock);
 }
 function procurementDecisionOpen(ticket) {
-  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null
-    && dealStageIndex(ticket.salesStage) >= dealStageIndex('ORDER_RECEIVED');
+  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null;
 }
 
 // v2.3.0 read-all grant (hr.employee.can_read_all_sales): the holder reads every deal and its tabs, never writes. Mirrors
@@ -4829,6 +4828,7 @@ function mockEnsureOrderConfirmed(ticket, quotationId, user) {
   mockRequireDepositWithinTotal(ticket, quotationId);
   mockConfirmIfNeeded(ticket, quotationId, user);
 }
+
 // OrderAutoConfirm#ensureOrderConfirmed: a step that works on deal lines confirms the order from the deal's one approved
 // direct quotation. Nothing for a confirmed or pre-portal deal; 409 when there is no single quotation to take.
 function mockAutoConfirmOrder(ticket, user) {
@@ -4838,7 +4838,6 @@ function mockAutoConfirmOrder(ticket, user) {
   if (approved.length !== 1) fail('ยืนยันคำสั่งซื้อที่หน้างานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)', 409);
   applyMockOrderConfirmation(ticket, approved[0], user, ticket.status);
 }
-
 
 // PrePortal#confirmAndMark: an old deal's first request confirms its order, then marks it pre-portal with the deposit.
 function mockConfirmAndMark(ticket, quotationId, deposit, receivedOn, user) {
@@ -10690,8 +10689,7 @@ function buildTicketActions(user, ticket) {
     if (owner && ['draft', 'submitted', 'in_review', 'price_proposed'].includes(ticket.status)) add('EDIT_ITEMS', 'operational', 'แก้ไขรายการ');
     // TicketService.actions: reserveStock's own gate, offered only before the deal is on the import axis.
     // CEO-only (production): the owning rep now goes through the "จัดซื้อสินค้า" dialog instead.
-    if (user.role === 'ceo' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null
-      && dealStageIndex(ticket.salesStage) >= dealStageIndex('ORDER_RECEIVED')) {
+    if (user.role === 'ceo' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null) {
       add('RESERVE_STOCK', 'operational', 'ระบุสินค้าจากสต็อก');
     }
     // Mirrors TicketService.addStageActions: derived from the decisions, so the mock can never
@@ -12776,6 +12774,7 @@ export const api = {
       if (user.role !== 'ceo') fail('ระบุสินค้าจากสต็อกผ่านปุ่ม "จัดซื้อสินค้า" เท่านั้น', 403);
       const ticket = findTicketRaw(Number(id));
       requireActive(ticket);
+      mockAutoConfirmOrder(ticket, user);
       reserveStockForTicket(ticket, user, payload ?? {});
       return delay({ ticket: buildTicketDetail(ticket) });
     },
@@ -12804,9 +12803,7 @@ export const api = {
       const user = requireSession();
       if (user.role !== 'ceo' && !isSalesOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       requireActive(ticket);
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('เลือกที่มาสินค้าได้หลังจากยืนยันคำสั่งซื้อของลูกค้าแล้วเท่านั้น (ตั้งแต่ขั้นตอน ORDER_RECEIVED)', 409);
-      }
+      mockAutoConfirmOrder(ticket, user);
       if (ticket.fulfillmentStatus != null) fail('เลือกที่มาสินค้าของงานนี้แล้ว แก้ไขไม่ได้', 409);
       const lines = payload?.lines ?? [];
       const ids = lines.map((l) => Number(l.itemId));
