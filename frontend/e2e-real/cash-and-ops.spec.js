@@ -73,6 +73,16 @@ const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangko
 /** An even whole-baht amount no other row on the database is likely to share (the matcher and the duplicate check both key on it); even so its half is still a valid 2 dp amount. */
 const uniqueSatang = () => 2 * (500 + (Date.now() % 3000));
 
+// บันทึกรับชำระ is the main button, or sits in the ⋯ menu when ยืนยันรับมัดจำ is the main one.
+async function openRecordPayment(page) {
+  const button = page.getByRole('button', { name: 'บันทึกรับชำระ' }).first();
+  const menu = page.locator('main [aria-haspopup="menu"]').first();
+  await expect(button.or(menu).first()).toBeVisible();
+  if (await button.isVisible()) return button.click();
+  await menu.click();
+  await page.getByRole('menuitem', { name: 'บันทึกรับชำระ' }).click();
+}
+
 async function financeDeal(session, ticketId) {
   const response = await session.get(`/api/finance/deals/${ticketId}`, { failOnStatusCode: false });
   expect(response.status(), `GET /api/finance/deals/${ticketId}`).toBe(200);
@@ -195,8 +205,7 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
 
     await loginAs(page, 'account');
     await page.goto(`/finance/deals/${cashDeal.id}`);
-    await page.locator('main [aria-haspopup="menu"]').first().click();
-    await page.getByRole('menuitem', { name: 'บันทึกรับชำระ' }).click();
+    await openRecordPayment(page);
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await dialog.getByRole('radio').check();
@@ -296,7 +305,7 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
     // UI: the same amount typed in the modal is held; the dialog names the twin; บันทึกต่อ records it.
     await loginAs(page, 'account');
     await page.goto(`/finance/deals/${cashDeal.id}`);
-    await page.getByRole('button', { name: 'บันทึกรับชำระ' }).first().click();
+    await openRecordPayment(page);
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('ประเภท').selectOption('BALANCE');
     await dialog.getByLabel('จำนวนเงิน').fill(String(amount));
