@@ -19255,7 +19255,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         const outsidePortal = r.kind === 'DEPOSIT' && !notice && mockDepositTakenOutside(ticketOf(r.ticketId));
         return line(r.ticketId, {
           rowType: 'RECEIPT', outsidePortal, status: number || r.expressDoneAt || outsidePortal ? 'COMPLETE' : 'AWAITING_NUMBER', docType: iv ? 'IV' : ai ? 'AI' : 'QT',
-          docNumber: number ?? governing?.quotation.number ?? null, quotationId: governing && !governing.legacy ? governing.quotation.id : null,
+          docNumber: number ?? governing?.quotation.number ?? null, quotationId: governing?.quotation.id ?? null, quotationLegacy: governing ? governing.legacy : null,
           fileId: iv?.attachmentId ?? null, receiptKind: r.kind, amount: r.amount,
           date: String(r.receivedAt).slice(0, 10), receivedAt: r.receivedAt, receiptId: r.receiptId, docCode: r.receiptRef ?? null,
           expressDoneAt: r.expressDoneAt ?? null, expressDoneByName: r.expressDoneByName ?? null,

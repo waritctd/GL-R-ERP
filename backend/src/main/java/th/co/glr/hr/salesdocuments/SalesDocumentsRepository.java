@@ -147,12 +147,12 @@ public class SalesDocumentsRepository {
     private static final String MONEY_RECEIPTS = """
         SELECT * FROM (
           SELECT r.*, COALESCE(r.doc_kind, 'QT') AS doc_type,
-                 COALESCE(r.doc_number, qt.number) AS shown_number, qt.quotation_id,
+                 COALESCE(r.doc_number, qt.number) AS shown_number, qt.quotation_id, qt.legacy,
                  CASE WHEN r.doc_number IS NOT NULL OR r.express_done_at IS NOT NULL OR r.outside_deposit THEN 'COMPLETE' ELSE 'AWAITING_NUMBER' END AS status,
                  r.receipt_ref AS doc_code,
                  IR_COLUMNS
             FROM (SELECT_RECEIPTS) r
-            LEFT JOIN LATERAL (SELECT q.number, q.quotation_id FROM sales.quotation q
+            LEFT JOIN LATERAL (SELECT q.number, q.quotation_id, (q.origin IS NULL) AS legacy FROM sales.quotation q
                                 WHERE r.doc_number IS NULL AND q.ticket_id = r.ticket_id AND ANSWERED
                                 ORDER BY CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,
                                          CASE q.recipient_type WHEN 'BUYER' THEN 0 WHEN 'OWNER' THEN 1 ELSE 2 END,
@@ -228,7 +228,7 @@ public class SalesDocumentsRepository {
                 rs.getString("doc_code"), done == null ? null : done.toInstant(), rs.getString("express_done_by_name"), (Long) rs.getObject("iv_file_id"),
                 localDate(rs.getDate("doc_date_of")), rs.getString("notice_kind"), (Long) rs.getObject("notice_id"),
                 rs.getString("ai_number"), localDate(rs.getDate("ai_date")), (Long) rs.getObject("ai_attachment_id"),
-                (Long) rs.getObject("quotation_id"), rs.getBoolean("outside_deposit"));
+                (Long) rs.getObject("quotation_id"), rs.getBoolean("outside_deposit"), (Boolean) rs.getObject("legacy"));
         });
     }
 
@@ -240,7 +240,7 @@ public class SalesDocumentsRepository {
             rs.getString("doc_type"), rs.getString("doc_number"), null, rs.getLong("ticket_id"), rs.getString("code"),
             rs.getString("customer_name"), rs.getString("ir_number"), rs.getInt("ir_count"), rs.getBigDecimal("amount"),
             localDate(rs.getDate("doc_date")), null, null, false, rs.getString("money_state"), null, null, null, null,
-            (Long) rs.getObject("file_id"), null, noticeKind(rs.getString("src")), null, null, null, null, null, false), rs.getString("src")));
+            (Long) rs.getObject("file_id"), null, noticeKind(rs.getString("src")), null, null, null, null, null, false, null), rs.getString("src")));
     }
 
     /** A DOCUMENT row's noticeKind, from where its number came from; a delivery IV has none. */

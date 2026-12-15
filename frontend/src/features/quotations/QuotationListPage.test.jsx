@@ -22,6 +22,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       storedRemainingInvoices: { listAll: vi.fn(), counts: vi.fn() },
       paymentSlips: { list: vi.fn() },
       deliveryTrips: { home: vi.fn(async () => ({ toCheck: [], toInvoice: [], waiting: [], pickups: [] })) },
+      pricingRequests: { downloadCustomerQuotationPdf: vi.fn() },
       salesDocuments: { taxInvoices: vi.fn(), money: vi.fn() },
       attachments: { fileUrl: (id) => `/api/attachments/${id}/file` },
     },
@@ -306,9 +307,9 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
       { kind: 'IV', number: 'IV2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: 1, date: '2026-12-06', amount: 48150, moneyState: 'SLIP_SENT', fileId: 501 },
     ] });
     const line = (extra) => ({ rowType: 'RECEIPT', status: 'COMPLETE', docType: 'QT', docNumber: null, receiptKind: 'DEPOSIT', irNumber: null, irCount: 0, dueDate: null, overdue: false, moneyState: null,
-      docCode: null, expressDoneAt: null, expressDoneByName: null, docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null, fileId: null, quotationId: null, ...extra });
+      docCode: null, expressDoneAt: null, expressDoneByName: null, docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null, fileId: null, quotationId: null, quotationLegacy: null, ...extra });
     const moneyRows = [
-      line({ status: 'AWAITING_NUMBER', docNumber: 'QD69-0001', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', docCode: 'GLRD69901', amount: 66250, date: '2026-12-02', receivedAt: '2026-12-02T03:00:00Z', receiptId: 1, noticeKind: 'deposit', noticeId: 501, quotationId: 7001 }),
+      line({ status: 'AWAITING_NUMBER', docNumber: 'QD69-0001', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', docCode: 'GLRD69901', amount: 66250, date: '2026-12-02', receivedAt: '2026-12-02T03:00:00Z', receiptId: 1, noticeKind: 'deposit', noticeId: 501, quotationId: 7001, quotationLegacy: false }),
       line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'AI', docNumber: 'AI2699901', receiptKind: null, ticketId: 95, ticketCode: 'PR-2026-9005', customerName: 'ห้างตัวอย่าง', amount: 12500, date: '2026-12-08', moneyState: 'AI_WAITING', irNumber: 'IR26905', irCount: 1, noticeKind: 'deposit' }),
       line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'AI', docNumber: 'AI2699902', receiptKind: null, ticketId: 97, ticketCode: 'PR-2026-9007', customerName: 'คลังตัวอย่าง', amount: 20000, date: '2026-12-09', moneyState: 'AI_WAITING', noticeKind: 'remaining' }),
       line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'IV', docNumber: 'IV2699901', receiptKind: null, ticketId: 96, ticketCode: 'PR-2026-9006', customerName: 'โรงงานตัวอย่าง', amount: 48150, date: '2026-11-20', dueDate: '2026-12-01', overdue: true, moneyState: 'BILLING', fileId: 601 }),
@@ -389,6 +390,12 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     fireEvent.click(screen.getByRole('button', { name: 'เปิดดู QD69-0001' }));
     await waitFor(() => expect(api.dealQuotations.downloadPdf).toHaveBeenCalledWith(7001));
     await waitFor(() => expect(tab.location.href).toBe('blob:x'));
+    // a quotation from the pricing request flow opens through its own endpoint
+    api.pricingRequests.downloadCustomerQuotationPdf.mockResolvedValue(new Blob(['x'], { type: 'application/pdf' }));
+    api.salesDocuments.money.mockResolvedValue({ rows: [line({ status: 'AWAITING_NUMBER', docNumber: 'QT69-0009', ticketId: 98, ticketCode: 'PR-2026-9008', customerName: 'บริษัท เก่าตัวอย่าง จำกัด', docCode: 'GLRD69902', amount: 5000, date: '2026-12-03', receivedAt: '2026-12-03T03:00:00Z', receiptId: 4, quotationId: 7002, quotationLegacy: true })], counts });
+    fireEvent.click(screen.getByTestId('money-chip-COMPLETE'));
+    fireEvent.click(await screen.findByRole('button', { name: 'เปิดดู QT69-0009' }));
+    await waitFor(() => expect(api.pricingRequests.downloadCustomerQuotationPdf).toHaveBeenCalledWith(7002));
     // a chip asks the server for that status
     fireEvent.click(screen.getByTestId('money-chip-AWAITING_NUMBER'));
     await waitFor(() => expect(api.salesDocuments.money).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'AWAITING_NUMBER' })));

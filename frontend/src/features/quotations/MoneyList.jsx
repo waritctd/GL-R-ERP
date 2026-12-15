@@ -139,7 +139,10 @@ function useDebounced(value, ms = 300) {
 
 // What the source number opens: the IV / AI file, or the quotation PDF. No id, no link.
 const docBlob = (r) => {
-  if (r.docType === 'QT') return r.quotationId != null ? () => api.dealQuotations.downloadPdf(r.quotationId) : null;
+  if (r.docType === 'QT') {
+    if (r.quotationId == null) return null;
+    return r.quotationLegacy ? () => api.pricingRequests.downloadCustomerQuotationPdf(r.quotationId) : () => api.dealQuotations.downloadPdf(r.quotationId);
+  }
   const id = r.docType === 'AI' ? (r.fileId ?? r.aiAttachmentId) : r.fileId;
   return id != null ? () => fetchDocumentBlob(api.attachments.fileUrl(id)) : null;
 };

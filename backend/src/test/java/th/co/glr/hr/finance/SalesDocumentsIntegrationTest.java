@@ -102,6 +102,19 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(docs.money(null, null, "ลูกค้าทดสอบ", null, null, accountUser).rows()).hasSize(1);
         assertThat(docs.money(null, null, "ไม่มีชื่อนี้", null, null, accountUser).rows()).isEmpty();
         assertThat(docs.money(LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).plusDays(1), null, null, null, null, accountUser).rows()).isEmpty();
+        // a QT row names its quotation, id and number from one row, and says which flow made it (request #136)
+        long legacyDeal = createTicket("PROCUREMENT");
+        long legacyQt = insertAcceptedQuotation(legacyDeal, "QD69-L001", new BigDecimal("1000.00"));
+        long directDeal = createTicket("PROCUREMENT");
+        long directQt = insertAcceptedQuotation(directDeal, "QD69-D001", new BigDecimal("1000.00"));
+        jdbc.update("UPDATE sales.quotation SET origin = 'DEAL_DIRECT' WHERE quotation_id = :q", new MapSqlParameterSource("q", directQt));
+        insertPayment(legacyDeal, "DEPOSIT", new BigDecimal("100.00"));
+        insertPayment(directDeal, "DEPOSIT", new BigDecimal("100.00"));
+        var byDeal = docs.money(null, null, null, null, null, accountUser).rows().stream()
+            .collect(java.util.stream.Collectors.toMap(r -> r.ticketId(), r -> r));
+        assertThat(byDeal.get(legacyDeal)).extracting("quotationId", "quotationLegacy", "docNumber").containsExactly(legacyQt, true, "QD69-L001");
+        assertThat(byDeal.get(directDeal)).extracting("quotationId", "quotationLegacy", "docNumber").containsExactly(directQt, false, "QD69-D001");
+        assertThat(byDeal.get(deal).quotationLegacy()).isNull();
     }
 
     @Test
