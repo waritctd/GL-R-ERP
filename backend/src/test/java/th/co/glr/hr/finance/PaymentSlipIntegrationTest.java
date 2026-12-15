@@ -85,6 +85,48 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         assertThat(receiptCount(deal)).isEqualTo(2);
     }
 
+    /** The money list's IV state of a confirmed round, as a slip standing for the invoice drives it. */
+    private void roundWithInvoice(long deal, String invoiceNumber) {
+        jdbc.update("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, invoice_number, invoice_total)
+            VALUES (:t, 1, 'INVOICED', :n, 1000)
+            """, new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("t", deal).addValue("n", invoiceNumber));
+    }
+
+    private String ivMoneyState(String invoiceNumber) {
+        return new th.co.glr.hr.salesdocuments.SalesDocumentsRepository(jdbc, tickets,
+            new th.co.glr.hr.ticket.QuietRule(jdbc, 14)).taxInvoices(null, null, invoiceNumber).stream()
+            .filter(r -> "IV".equals(r.kind()) && invoiceNumber.equals(r.number())).findFirst().orElseThrow().moneyState();
+    }
+
+    private long invoiceSlip(long deal, String invoiceNumber) {
+        long id = send(deal, "1000", salesRep).id();
+        jdbc.update("UPDATE sales.payment_slip SET source_invoice_number = :n WHERE slip_id = :id",
+            new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("n", invoiceNumber).addValue("id", id));
+        return id;
+    }
+
+    @Test
+    void confirmingASlipThatStandsForAnInvoiceMarksTheInvoicePaid() {
+        // (a) the invoice slip confirmed straight from the finance page
+        long dealA = createS15Deal("DEPOSIT_PAID");
+        roundWithInvoice(dealA, "IVT-A");
+        long slipA = invoiceSlip(dealA, "IVT-A");
+        assertThat(ivMoneyState("IVT-A")).isEqualTo("SLIP_WAITING");
+        service.recordPayment(dealA, payment("BALANCE", "1000", slipA), supportRecorder, false, slipA);
+        assertThat(ivMoneyState("IVT-A")).isEqualTo("PAID");
+
+        // (b) sent back, the rep attaches a new slip, account confirms that one
+        long dealB = createS15Deal("DEPOSIT_PAID");
+        roundWithInvoice(dealB, "IVT-B");
+        long slipB = invoiceSlip(dealB, "IVT-B");
+        slips.sendBack(slipB, "ไม่ชัด", supportRecorder);
+        assertThat(ivMoneyState("IVT-B")).isEqualTo("SLIP_SENT");
+        long again = send(dealB, "1000", salesRep).id();
+        service.recordPayment(dealB, payment("BALANCE", "1000", again), accountUser, false, again);
+        assertThat(ivMoneyState("IVT-B")).isEqualTo("PAID");
+    }
+
     @Test
     void finalPaymentRefusesASlipShortOfWhatIsOwed() {
         long deal = createS15Deal("AWAITING_FINAL_PAYMENT");

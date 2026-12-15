@@ -96,6 +96,18 @@ public class PaymentSlipRepository {
             new MapSqlParameterSource().addValue("t", ticketId).addValue("n", invoiceNumber), Boolean.class));
     }
 
+    /** The invoice a sent-back slip stood for, when no newer live slip has replaced it: the next slip takes its place. */
+    public String returnedInvoiceNumber(long ticketId) {
+        return jdbc.query("""
+            SELECT source_invoice_number FROM sales.payment_slip r
+             WHERE r.ticket_id = :t AND r.status = 'RETURNED' AND r.source_invoice_number IS NOT NULL
+               AND EXISTS (SELECT 1 FROM sales.delivery_request d WHERE d.ticket_id = :t AND d.invoice_number = r.source_invoice_number)
+               AND NOT EXISTS (SELECT 1 FROM sales.payment_slip n WHERE n.ticket_id = :t AND n.slip_id > r.slip_id
+                                  AND n.status NOT IN ('WITHDRAWN', 'RETURNED'))
+             ORDER BY r.slip_id DESC LIMIT 1
+            """, new MapSqlParameterSource("t", ticketId), rs -> rs.next() ? rs.getString(1) : null);
+    }
+
     /** Withdraws the deal's waiting slips made from this invoice, decided by the actor like {@link #decide}. */
     public int withdrawPendingForInvoice(long ticketId, String invoiceNumber, long actorId) {
         return jdbc.update("""

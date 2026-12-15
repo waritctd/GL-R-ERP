@@ -113,7 +113,8 @@ public class PaymentSlipService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "หมายเหตุยาวเกิน 500 ตัวอักษร");
         }
         FileStorageService.StoredFile stored = files.store("payment-slips", ticketId, file, FILE_TYPES);
-        return create(s, stored, value, transferDate, note, actor, !account, null);
+        // A slip that replaces a sent-back invoice slip stands for that invoice too, so confirming it marks the invoice paid.
+        return create(s, stored, value, transferDate, note, actor, !account, slips.returnedInvoiceNumber(ticketId));
     }
 
     /** The display note of a slip made from a tax invoice confirm (the slip is matched by source_invoice_number, not this). */
