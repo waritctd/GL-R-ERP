@@ -89,7 +89,7 @@ function statusInfo(r) {
 
 function sourceLabel(r) {
   if (r.docType === 'QT') return `${DOC_LABEL.QT}${r.receiptKind === 'BALANCE' ? ' · ส่วนที่เหลือ' : ''}`;
-  return r.docType === 'AI' && r.receiptKind === 'BALANCE' ? 'ส่วนที่เหลือ' : DOC_LABEL[r.docType];
+  return r.docType === 'AI' && (r.noticeKind === 'remaining' || r.receiptKind === 'BALANCE') ? 'ส่วนที่เหลือ' : DOC_LABEL[r.docType];
 }
 
 function irText(r) {

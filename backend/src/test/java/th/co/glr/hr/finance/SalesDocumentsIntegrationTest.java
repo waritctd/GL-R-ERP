@@ -182,6 +182,8 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(ai.overdue()).isFalse();
         assertThat(ai.irNumber()).isEqualTo("IR2699001");
         assertThat(ai.irCount()).isEqualTo(1);
+        assertThat(ai.noticeKind()).isEqualTo("deposit");
+        assertThat(money.rows().stream().filter(r -> "IV".equals(r.docType())).findFirst().orElseThrow().noticeKind()).isNull();
         // q finds the job by its IR number; the status filter narrows rows but not counts
         assertThat(docs.money(null, null, "ir2699001", null, null, accountUser).rows()).hasSize(2);
         var onlyIv = docs.money(null, null, null, "IV", "AWAITING_MONEY", accountUser);

@@ -29,7 +29,7 @@ public final class SalesDocumentsDtos {
      * received date of a receipt, the AI/IV date of a document. {@code dueDate} / {@code overdue} come from
      * TicketRepository#paymentDueStates and are never set on a deposit AI. A RECEIPT's {@code docType} is IV or AI when it holds
      * that number, else QT (the job's quotation number); {@code docCode}: the Express receipt number. {@code docDate}, {@code noticeKind}
-     * ("deposit" | "remaining"), {@code noticeId} (the ISSUED notice a number can be typed on, null when none) and {@code aiNumber},
+     * ("deposit" | "remaining"; a DOCUMENT AI row carries it too, with no noticeId), {@code noticeId} (the ISSUED notice a number can be typed on, null when none) and {@code aiNumber},
      * {@code aiDate}, {@code aiAttachmentId} (that notice's own AI fields, kept even when an IV wins) are the receipt's number cells.
      */
     public record MoneyRow(String rowType, String status, String docType, String docNumber, String receiptKind,

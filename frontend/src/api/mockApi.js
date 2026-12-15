@@ -10886,7 +10886,7 @@ const MOCK_MONEY_UNPAID_DEMO = [
   { docType: 'IV', docNumber: 'IV2699090', ticketId: 12, dateDays: -9, dueIn: -3, amount: 107000, irNumber: 'IR26895', irCount: 1 },
   { docType: 'IV', docNumber: 'IV2699094', ticketId: 13, dateDays: -4, dueIn: 5, amount: 54200, irNumber: 'IR26903', irCount: 2 },
   { docType: 'IV', docNumber: 'IV2699096', ticketId: 14, dateDays: -1, dueIn: null, amount: 18190, irNumber: null, irCount: 0 },
-  { docType: 'AI', docNumber: 'AI2699016', ticketId: 21, dateDays: -5, dueIn: null, amount: 12500, irNumber: 'IR26905', irCount: 1 },
+  { docType: 'AI', docNumber: 'AI2699016', ticketId: 21, dateDays: -5, dueIn: null, amount: 12500, irNumber: 'IR26905', irCount: 1, noticeKind: 'deposit' },
 ];
 
 function mockSalesDocumentRows(rows, { from, to, q }, dateKey, numberKey) {
@@ -19243,13 +19243,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         return line(r.ticketId, {
           rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: r.kind, docNumber: r.number, amount: r.amount, date: r.date, moneyState: r.moneyState, fileId: r.fileId,
           dueDate: due?.paymentDueDate ?? null, overdue: Boolean(due?.overdue),
+          noticeKind: r.kind === 'AI' ? (deposit ? 'deposit' : 'remaining') : null,
         });
       });
       const demo = MOCK_MONEY_UNPAID_DEMO.map((d) => {
         const dueDate = d.dueIn == null ? null : mockAddDaysIso(today, d.dueIn);
         return line(d.ticketId, {
           rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: d.docType, docNumber: d.docNumber, amount: d.amount, date: mockAddDaysIso(today, d.dateDays),
-          dueDate, overdue: dueDate != null && today > dueDate, irNumber: d.irNumber, irCount: d.irCount,
+          dueDate, overdue: dueDate != null && today > dueDate, irNumber: d.irNumber, irCount: d.irCount, noticeKind: d.noticeKind ?? null,
         });
       });
       const needle = (q ?? '').trim().toLowerCase();

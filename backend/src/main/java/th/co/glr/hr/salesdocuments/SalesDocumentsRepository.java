@@ -231,7 +231,16 @@ public class SalesDocumentsRepository {
             rs.getString("doc_type"), rs.getString("doc_number"), null, rs.getLong("ticket_id"), rs.getString("code"),
             rs.getString("customer_name"), rs.getString("ir_number"), rs.getInt("ir_count"), rs.getBigDecimal("amount"),
             localDate(rs.getDate("doc_date")), null, null, false, rs.getString("money_state"), null, null, null, null,
-            (Long) rs.getObject("file_id"), null, null, null, null, null, null), rs.getString("src")));
+            (Long) rs.getObject("file_id"), null, noticeKind(rs.getString("src")), null, null, null, null), rs.getString("src")));
+    }
+
+    /** A DOCUMENT row's noticeKind, from where its number came from; a delivery IV has none. */
+    private static String noticeKind(String src) {
+        return switch (src) {
+            case "DEPOSIT" -> "deposit";
+            case "REMAINING" -> "remaining";
+            default -> null;
+        };
     }
 
     private static void moneyFilters(StringBuilder sql, MapSqlParameterSource params, LocalDate from, LocalDate to, String q,
