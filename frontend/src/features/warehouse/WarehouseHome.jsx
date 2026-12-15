@@ -131,15 +131,18 @@ export function WarehouseHome({ readOnly = false, userId = null }) {
     );
   };
 
+  const unconfirmed = toInvoice.filter((r) => r.invoiceFileUnconfirmed).length;
   const invoiceRow = (r) => {
     const row = <RoundText compact round={r} extra={r.forwardedAt ? `ส่งต่อแล้ว ${shortDate(r.forwardedAt)}` : null} nameTo={readOnly ? roundPage(r) : null} nameState={BACK} />;
+    const hint = r.invoiceFileUnconfirmed
+      ? <span className="col-span-2 w-fit rounded-full bg-warning-bg px-2 py-0.5 text-xs font-bold text-warning-dark" data-testid={`unconfirmed-${r.roundId}`}>แนบไฟล์แล้ว ยังไม่ยืนยัน</span> : null;
     const grid = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2';
     return (
       <li key={r.roundId}>
-        {readOnly ? <div className={grid}>{row}</div> : (
+        {readOnly ? <div className={grid}>{row}{hint}</div> : (
           // Feedback #120: open to see the items early. While the invoice is pending the round view reads and attaches files; it has no status action.
           <button type="button" className={`${grid} min-h-11 w-full cursor-pointer border-0 bg-transparent text-left font-[inherit] text-text`} data-testid={`to-invoice-open-${r.roundId}`} onClick={() => openOrder(r)}>
-            {row}<Icon name="chevronRight" size={16} className="col-start-2 row-span-2 row-start-1 text-text-muted" />
+            {row}<Icon name="chevronRight" size={16} className="col-start-2 row-span-2 row-start-1 text-text-muted" />{hint}
           </button>
         )}
       </li>
@@ -158,7 +161,7 @@ export function WarehouseHome({ readOnly = false, userId = null }) {
         {toInvoice.length ? (
           <details className="border-0 border-t border-solid border-border-subtle" data-testid="to-invoice">
             <summary className="flex min-h-9 cursor-pointer list-none items-center justify-between px-4 py-1.5 text-md font-semibold mobile:min-h-11">
-              รอใบกำกับ {toInvoice.length} รายการ<Icon name="chevronRight" size={16} className="text-text-muted" />
+              รอใบกำกับ {toInvoice.length} รายการ{unconfirmed ? ` · แนบไฟล์แล้วยังไม่ยืนยัน ${unconfirmed}` : ''}<Icon name="chevronRight" size={16} className="text-text-muted" />
             </summary>
             <ul className={`${LIST} border-0 border-t border-solid border-border-subtle`}>{toInvoice.map(invoiceRow)}</ul>
           </details>

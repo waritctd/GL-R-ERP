@@ -425,7 +425,7 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
             deliveryRequests.buyerNameOfRound(r.roundId()), r.projectName(), r.ownerName(), r.note(), r.sentAt(),
             r.forwardedAt(), r.remaining(), r.delayed(), r.state(), r.requestedDate(), r.customerPickup(), deliveryRequests.laterQty(r.ticketId()),
             r.deliveryAddress(), r.deliveryMapUrl(), r.deliveryContacts(), r.invoiceNumber(), r.plannedShipDate(),
-            r.shipStatus(), r.shipRemark(), r.otherDocs(), r.canOpen());
+            r.shipStatus(), r.shipRemark(), r.otherDocs(), r.canOpen(), r.invoiceFileUnconfirmed());
     }
 
     private Trip withBuyers(Trip t) {

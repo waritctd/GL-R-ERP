@@ -457,12 +457,12 @@ export function FinanceDealPage({ user }) {
           // Design m-deposit-confirm: a matched Express receipt confirms the deposit by itself.
           text: `ยืนยันว่าได้รับเงิน${fullPay ? 'เต็มจำนวน' : 'มัดจำ'}ของงาน ${deal.code} แล้ว? ${expressUploadEnabled ? 'จะยืนยันเองเมื่อจับคู่รายการจาก Express ได้ ใช้ปุ่มนี้เฉพาะเมื่อรับเงินนอก Express — ' : ''}แก้ยอดภายหลังได้จนกว่าจะออกใบแจ้งหนี้ส่วนที่เหลือ`,
           call: (options) => {
-            // Always sent when there is a notice, so a notice changed since this page loaded is refused, not
-            // confirmed at a total nobody saw.
-            const body = { slipId: slip?.id, ...(noticeTotal != null ? { amount: received } : {}) };
+            // Always sent: with a notice, one changed since this page loaded is refused, not confirmed at a total
+            // nobody saw; with no notice the amount typed here is the deposit.
+            const body = { slipId: slip?.id, amount: received };
             return api.finance.confirmDepositPaid(deal.id, options ?? {}, body);
           },
-          field: noticeTotal != null ? receivedField(`ยอดในใบแจ้ง ${money(noticeTotal)} แก้ได้ถ้าลูกค้าโอนไม่ตรงยอด`) : null,
+          field: receivedField(noticeTotal != null ? `ยอดในใบแจ้ง ${money(noticeTotal)} แก้ได้ถ้าลูกค้าโอนไม่ตรงยอด` : undefined),
         };
       case 'EDIT_DEPOSIT_AMOUNT':
         return {

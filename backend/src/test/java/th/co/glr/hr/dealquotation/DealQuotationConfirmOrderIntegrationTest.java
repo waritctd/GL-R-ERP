@@ -67,12 +67,14 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
         assertThat(after.depositPolicyReason()).contains(approved.number()).contains("ไม่รับมัดจำ");
         assertThat(eventCount(deal, TicketEventKind.POLICY_CHANGED)).isEqualTo(1);
         assertThat(after.paymentStatus()).isEqualTo("CUSTOMER_CONFIRMED");
-        assertConflict(() -> depositNoticeService.createDraft(deal,
-            new DepositNoticeDraftRequest(null, null, null, null, null, null, null, null), salesActor), "ไม่ต้องเก็บมัดจำ");
-        // The whole 0% walk (0% skips the deposit path automatically).
+        // A notice is still a document the rep may draft on a no-deposit deal.
+        var draft = depositNoticeService.createDraft(deal,
+            new DepositNoticeDraftRequest(null, null, null, null, null, null, null, null), salesActor);
+        assertThat(draft.status()).isEqualTo("DRAFT");
+        // ...but a 0 baht notice still cannot be issued.
+        assertConflict(() -> depositNoticeService.issue(draft.id(), salesActor), "เปอร์เซ็นต์มัดจำ 0%");
         assertThat(ticketService.actions(deal, salesActor).availableActions())
-            .extracting(TicketResponses.TicketActionDto::action).doesNotContain("ISSUE_DEPOSIT_NOTICE");
-        ticketService.requireImportRequestIssuable(after); // a REQUIRED deal 409s here with no deposit
+            .extracting(TicketResponses.TicketActionDto::action).contains("ISSUE_DEPOSIT_NOTICE");
         // The 0% walk never touches DEPOSIT_RECEIVED: check BEFORE the stage bump below (stage still
         // ORDER_RECEIVED, no events), so these assertions are not vacuous.
         assertThat(summary(deal).salesStage()).isNotEqualTo(DealStage.DEPOSIT_RECEIVED);

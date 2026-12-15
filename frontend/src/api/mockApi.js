@@ -1424,10 +1424,6 @@ function mockDepositNoticeItemsFromDealQuotation(row) {
   });
 }
 
-// Mirrors DepositNoticeService.zeroDepositRefusal: both deposit routes refuse a 0% quotation.
-const mockZeroDepositRefusal = (number) =>
-  `ใบเสนอราคา ${number} ระบุไม่มีมัดจำ (ชำระเต็มจำนวน) จึงออกใบแจ้งยอดเงินรับมัดจำไม่ได้`;
-
 // Mirrors DepositNoticeRepository#findGoverningQuotation: the quotation a ticket-level deposit
 // notice bills (lines, percent, reference), across both engines. The latest one the customer
 // answered (ACCEPTED, or a DEAL_DIRECT one APPROVED) wins, else the latest ISSUED one. "Latest"
@@ -4383,6 +4379,9 @@ function mockRoundAllowedMime(file) {
 // The import role stays price-free: the grant gives it nothing (DeliveryRequestService#holdsGrant, NOT_IMPORT_DIVISION).
 const MOCK_IMPORT_CANNOT_ISSUE = 'บทบาทนำเข้าไม่สามารถออกใบกำกับได้';
 const mockIsIssuer = (user) => Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import';
+const mockInvoiceFileUnconfirmed = (round) => round.status === 'FORWARDED'
+  && mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE'
+    && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt));
 const mockHasForwardedRound = (ticketId) => mockDeliveryRequests.some((r) => r.ticketId === ticketId && ['FORWARDED', 'INVOICED'].includes(r.status));
 
 // DeliveryRequestService#listFor: the deal-read rule (account only inside its list scope); refused that, a grant holder
@@ -4451,10 +4450,9 @@ function mockApprovedQuotationsOf(ticketId) {
     .map((q) => ({
       id: q.id, number: q.number, total: q.grandTotal ?? 0, docStatus: q.docStatus, legacy: false,
       // DepositNoticeRepository#findGoverningQuotation: a DEAL_DIRECT quotation sources a notice when ACCEPTED, ISSUED or
-      // APPROVED (not SENT); a 0% one is refused by the service.
+      // APPROVED (not SENT).
       depositBlockedReason: !['ACCEPTED', 'ISSUED', 'APPROVED'].includes(q.docStatus)
-        ? 'ใบเสนอราคานี้ส่งลูกค้าแล้ว ใช้ออกใบแจ้งยอดเงินรับมัดจำไม่ได้'
-        : q.depositPercent === 0 ? 'ใบเสนอราคานี้ระบุไม่มีมัดจำ (ชำระเต็มจำนวน) จึงออกใบแจ้งยอดเงินรับมัดจำไม่ได้' : null,
+        ? 'ใบเสนอราคานี้ส่งลูกค้าแล้ว ใช้ออกใบแจ้งยอดเงินรับมัดจำไม่ได้' : null,
     }));
 }
 
@@ -4703,7 +4701,7 @@ function mockTripRoundItem(round, state = null, otherDocs = null) {
     delayed: state == null && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'DELAYED')), state,
     deliveryAddress: round.deliveryAddress ?? null, deliveryMapUrl: round.deliveryMapUrl ?? null, deliveryContacts: round.deliveryContacts ?? [],
     invoiceNumber: round.invoice?.number ?? null, shipStatus: round.shipStatus ?? null, shipRemark: round.shipRemark ?? null, otherDocs,
-    canOpen: mockCanOpenRound(round),
+    canOpen: mockCanOpenRound(round), invoiceFileUnconfirmed: mockInvoiceFileUnconfirmed(round),
   };
 }
 
@@ -5146,25 +5144,16 @@ function mockRoundDto(round, ticket, user) {
       uploadedAt: a.uploadedAt,
     })),
     viewer: { canEdit: editable, canSend: editable, canReview: user.role === 'warehouse' && round.status === 'SENT', canIssue: mockIsIssuer(user) && round.status === 'FORWARDED',
-      canRecordDelivery: mockRoundRecordable(round, ticket, user) && mockDeliveryBlockedReason(ticket, user.role === 'warehouse') == null,
-      recordBlockedReason: mockRoundRecordable(round, ticket, user) ? mockDeliveryBlockedReason(ticket, user.role === 'warehouse') : null,
+      canRecordDelivery: mockRoundRecordable(round, ticket, user),
+      recordBlockedReason: null,
       canVoid: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
       voidBlockedReason: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) ? mockVoidBlock(round) : null },
   };
 }
 
-// DeliveryRequestService#toDto: an INVOICED round with quantity left that the viewer may record against (before the goods test).
+// DeliveryRequestService#toDto: an INVOICED round with quantity left that the viewer may record against.
 const mockRoundRecordable = (round, ticket, user) => round.status === 'INVOICED' && (user.role === 'warehouse' || mockRoundsCanWrite(ticket, user))
   && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockRoundHasRemaining(round);
-
-// TicketService#deliveryBlockedReason: whether goods can leave under the record path's source rules. `sourceFixed` (the
-// warehouse, which cannot pick): FROM_STOCK means STOCK (deposit settled), else WAREHOUSE (goods received); otherwise any.
-function mockDeliveryBlockedReason(ticket, sourceFixed) {
-  const fromStock = ticket.fulfillmentStatus === 'FROM_STOCK';
-  const ok = sourceFixed ? (fromStock ? depositSettled(ticket) : warehouseAvailableFor(ticket)) : deliveryAvailable(ticket);
-  if (ok) return null;
-  return sourceFixed && fromStock ? 'ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว' : 'ต้องรับสินค้าเข้าโกดังก่อนจึงจะบันทึกการส่งได้';
-}
 
 // DeliveryRequestService.VoidCtx: an issuer-grant holder, or account inside its list scope.
 const mockMayVoidHere = (user, ticket) => mockIsIssuer(user) || (user.role === 'account' && accountListScopeIncludes(ticket));
@@ -5262,13 +5251,6 @@ function requireActive(ticket) {
 
 function depositBypassesNotice(ticket) {
   return ['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy);
-}
-
-// Mirrors DepositNoticeService.createDraftFromQuotation's policy refusal, shared by both draft routes.
-function requireDepositNoticePath(ticket) {
-  if (depositBypassesNotice(ticket)) {
-    fail(`งานนี้ไม่ต้องเก็บมัดจำ (นโยบายมัดจำ ${ticket.depositPolicy}) จึงสร้างใบแจ้งรับมัดจำไม่ได้`, 409);
-  }
 }
 
 // Mirrors TicketService.followQuotationDepositPolicy and TicketRepository
@@ -5595,20 +5577,10 @@ function hasRemainingDelivery(ticket) {
   return (ticket.items ?? []).some((item) => Number(item.qtyDelivered ?? 0) < Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0));
 }
 
-// Goods reaching the warehouse is a permanent fact (the GOODS_RECEIVED event), not the mutable
-// fulfillmentStatus — so a stock-first partial delivery can't lock out the warehouse remainder
-// (mirrors TicketService.warehouseDeliveryAvailable).
+// Goods reaching the warehouse is a permanent fact (the GOODS_RECEIVED event), not the mutable fulfillmentStatus.
 function hasReceivedGoods(ticketId) {
   const ticket = db.tickets.find((t) => t.id === Number(ticketId));
   return (ticket?.events ?? []).some((ev) => ev.kind === 'GOODS_RECEIVED');
-}
-
-// TicketRepository#hasReceivedLot: a lot of an ISSUED IR on a RECEIVED round with something received.
-function mockHasReceivedLot(ticketId) {
-  mockEnsureMigratedRounds();
-  const irIds = new Set(mockImportRequests.filter((r) => r.ticketId === ticketId && r.status === 'ISSUED').map((r) => r.id));
-  return mockShipmentRounds.some((r) => r.importStep === 'RECEIVED'
-    && r.lots.some((l) => irIds.has(l.importRequestId) && (l.receivedQty ?? l.qty) > 0));
 }
 
 // TicketRepository#unlinkedGoods: ISSUED IR lines on no deal line
@@ -5618,43 +5590,6 @@ function mockUnlinkedIrGoods(ticketId) {
       importRequestId: ir.id, itemId: i.id, docNumber: ir.docNumber, product: [i.brand, i.model].filter(Boolean).join(' ') || i.code,
       unit: (i.unit ?? '').trim() || null, qty: Number(i.qty),
     })));
-}
-
-function mockIsGoodsLine(item) { // TicketService#isGoodsLine
-  return item.catalogPriceId != null || item.qtySqm != null || Boolean(item.model?.trim()) || Boolean(item.size?.trim());
-}
-
-// TicketRepository#lotReceipts + TicketService#warehouseAllowance: the one per-line cap the record check and the button share.
-function mockWarehouseAllowance(ticket, item) {
-  mockEnsureMigratedRounds();
-  const irs = mockImportRequests.filter((r) => r.ticketId === ticket.id && r.status === 'ISSUED');
-  const qty = Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0); // deliverable
-  const anyReturned = irs.some((ir) => ir.items.some((it) => (ticket.items ?? []).find((ti) => ti.id === it.ticketItemId)?.hadReturnedLot));
-  const dealHasLots = anyReturned || irs.some((ir) => ir.items.some((it) => mockShipmentRounds.some((r) => r.lots.some((l) => l.itemId === it.id))));
-  if (!dealHasLots) return qty;
-  const mine = irs.flatMap((ir) => ir.items.filter((it) => it.ticketItemId === item.id));
-  const irQty = mockSumQty(mine.map((it) => it.qty));
-  const receivedLotsOf = mine.flatMap((it) => mockShipmentRounds.filter((r) => r.importStep === 'RECEIVED')
-    .flatMap((r) => r.lots.filter((l) => l.itemId === it.id)));
-  const onRounds = mockSumQty(receivedLotsOf.filter((l) => (l.receivedQty ?? l.qty) > 0).map((l) => l.qty)); // a lot that got 0 holds nothing
-  // the GOODS_RECEIVED bypass is for a line with no lot on a RECEIVED round (a RECEIVED lot that got 0 is capped)
-  const heldBack = mine.length === 0 && mockUnlinkedIrGoods(ticket.id).length > 0 && mockIsGoodsLine(item);
-  if (hasReceivedGoods(ticket.id) && !heldBack && receivedLotsOf.length === 0 && !item.hadReturnedLot) return qty;
-  const declared = Number(item.qtyFromStock ?? 0);
-  const stock = depositSettled(ticket) ? declared : 0;
-  if (mine.length === 0) return Math.round(Math.min(stock, qty) * 100) / 100;
-  // the share is of the whole line (the IR still holds the marked part); the mark only lowers the ceiling
-  const importQty = Math.max(Number(item.qty ?? 0) - declared, 0);
-  const unitKey = (u) => String(u ?? '').trim().toLowerCase().replace(/^(pcs?|pieces?)$/, 'แผ่น');
-  // TicketRepository#lotReceipts: raw_unit is a price basis, so only the line's own quantity unit is compared
-  const lineUnit = unitKey(item.unit) || 'แผ่น';
-  const sameUnit = mine.every((it) => unitKey(it.unit) === '' || ((item.unitBasis ?? 'PIECE') === 'PIECE' && unitKey(it.unit) === lineUnit));
-  const arrived = mockSumQty(receivedLotsOf.map((l) => l.receivedQty ?? l.qty));
-  const wanted = mockSumQty(mine.map(mockWantedQty));
-  const imported = sameUnit
-    ? (onRounds < wanted ? Math.min(importQty, arrived) : importQty) // only what arrived, until all that is wanted is in
-    : importQty * (irQty <= 0 ? 1 : Math.min(1, onRounds / irQty));
-  return Math.round(Math.min(qty, stock + imported) * 100) / 100;
 }
 
 // TicketService#notDeliveredAllowed: what has not arrived and is not on its way (the mark replaces an earlier mark).
@@ -5690,28 +5625,11 @@ function mockCompleteDeliveryIfDone(ticket, user) {
   maybeAdvanceClosedPaid(ticket, user);
 }
 
-function warehouseAvailableFor(ticket) {
-  return ticket.fulfillmentStatus === 'GOODS_RECEIVED' || hasReceivedGoods(ticket.id) || mockHasReceivedLot(ticket.id)
-    || (ticket.prePortal === true && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status === 'ISSUED'));
-}
-
 // Mirrors TicketService.depositWaiverRequestable's fact: the order is confirmed, or a quotation has left draft.
 function mockWaiverQuotationOut(ticket) {
   return ticket.paymentStatus === 'CUSTOMER_CONFIRMED'
     || [...mockDealQuotations, ...mockCustomerQuotations].some((q) => q.ticketId === ticket.id
       && !['DRAFT', 'CANCELLED', 'PENDING_APPROVAL', 'READY_TO_ISSUE'].includes(q.docStatus));
-}
-
-// Mirrors TicketService.depositSettled: paid (or later), or a no-deposit policy at CUSTOMER_CONFIRMED. Stock goods
-// are delivered only after this (a deposit NOTICE alone is not money).
-function depositSettled(ticket) {
-  return ['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)
-    || (depositBypassesNotice(ticket) && ticket.paymentStatus === 'CUSTOMER_CONFIRMED');
-}
-
-function deliveryAvailable(ticket) {
-  const stockAvailable = (ticket.items ?? []).some((item) => Number(item.qtyFromStock ?? 0) > Number(item.qtyDelivered ?? 0));
-  return ((ticket.fulfillmentStatus === 'FROM_STOCK' || stockAvailable) && depositSettled(ticket)) || warehouseAvailableFor(ticket);
 }
 
 function reserveStockForTicket(ticket, user, payload = {}) {
@@ -5862,9 +5780,6 @@ function recordDeliveryForTicket(ticket, user, payload = {}, completing = false)
   const noInvoiceNote = round ? null : mockRequireNoInvoiceNote(payload.noInvoiceNote);
   const source = String(payload.source ?? '').trim().toUpperCase();
   if (!['WAREHOUSE', 'STOCK'].includes(source)) fail('source ต้องเป็น WAREHOUSE หรือ STOCK', 400);
-  if (source === 'STOCK' && !depositSettled(ticket)) {
-    fail('ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น', 409);
-  }
   const combined = new Map();
   for (const line of lines) {
     const item = ticket.items.find((it) => it.id === Number(line.itemId));
@@ -5883,18 +5798,6 @@ function recordDeliveryForTicket(ticket, user, payload = {}, completing = false)
     if (newDelivered > Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0)) fail('จำนวนส่งมอบเกินจำนวนที่สั่ง', 409);
     if (source === 'STOCK' && newDelivered > Number(item.qtyFromStock ?? 0)) {
       fail('ส่งจากสต็อกได้ไม่เกินจำนวนที่ประกาศว่าพร้อมจากสต็อก', 409);
-    }
-  }
-  if (source === 'WAREHOUSE' && !warehouseAvailableFor(ticket)) {
-    fail('ต้องรับสินค้าเข้าโกดังก่อนส่งจากคลังสินค้า', 409);
-  }
-  if (source === 'WAREHOUSE') {
-    for (const [itemId, qty] of combined.entries()) {
-      const item = ticket.items.find((it) => it.id === itemId);
-      const allowed = mockWarehouseAllowance(ticket, item);
-      if (moneyValue(Number(item.qtyDelivered ?? 0) + qty) > allowed) {
-        fail(`ส่งจากคลังสินค้าได้ไม่เกินจำนวนที่ถึงโกดังแล้ว: ${[item.brand, item.model, item.size].filter(Boolean).join(' ') || `รายการ ${item.id}`} (ส่งได้ไม่เกิน ${allowed})`, 409, { code: 'LOT_QTY_EXCEEDED' });
-      }
     }
   }
   const finishes = ticket.items.every((item) => Number(item.qtyDelivered ?? 0) + (combined.get(item.id) ?? 0) >= Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0));
@@ -10563,18 +10466,21 @@ async function mockConfirmDepositPaid(id, options = {}, receivedAmount = null) {
   const ticket = findTicketRaw(Number(id));
   requireMockAccountScope(user, ticket);
   requireActive(ticket);
-  if (ticket.paymentStatus !== 'DEPOSIT_NOTICE_ISSUED') fail('ต้องออกใบแจ้งรับมัดจำก่อนจึงจะยืนยันรับชำระมัดจำได้', 409);
+  if (['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)) fail('ยืนยันรับมัดจำไปแล้ว', 409);
+  // A no-notice confirm on a null-status deal stores the receipt but leaves the status null (TicketRepository#hasDepositConfirmReceipt).
+  if (ticket.paymentStatus == null && (db.paymentReceipts ?? []).some((r) => r.ticketId === ticket.id && r.kind === 'DEPOSIT'
+    && r.source === 'MANUAL' && (r.note ?? '').startsWith('ยืนยันรับมัดจำ'))) fail('ยืนยันรับมัดจำไปแล้ว', 409);
   const notice = latestIssuedDepositNotice(ticket.id);
-  let amount = notice?.totalPayable ?? moneyValue(payableAmount(ticket) * 0.5); // VAT-inclusive
-  if (amount <= 0) fail('ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ', 409);
+  let amount = notice?.totalPayable ?? null; // VAT-inclusive
   let note = 'ยืนยันรับมัดจำ';
-  // TicketService#confirmDepositPaid: any received amount above 0 (Ploy 12-01)
+  // TicketService#confirmDepositPaid: any received amount above 0 (Ploy 12-01); with no notice it must be typed
   if (receivedAmount != null) {
     const received = round2(Number(receivedAmount));
-    if (!notice || !(received > 0)) fail('ยอดที่รับจริงต้องมากกว่า 0', 400);
+    if (!(received > 0)) fail('ยอดที่รับจริงต้องมากกว่า 0', 400);
     note = mockDepositConfirmNote(received, amount);
     amount = received;
-  }
+  } else if (amount == null) fail('ต้องระบุยอดที่รับจริง', 400);
+  if (amount <= 0) fail('ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ', 409);
   recordPaymentForTicket(ticket, user, {
     kind: 'DEPOSIT',
     amount,
@@ -10595,7 +10501,7 @@ function mockDepositConfirmNote(received, noticeTotal) {
 function mockEditableDepositReceipt(ticketId) {
   if (mockRemainingInvoices.some((r) => r.ticketId === ticketId && r.status !== 'DRAFT')) return null;
   return (db.paymentReceipts ?? [])
-    .filter((r) => r.ticketId === ticketId && r.kind === 'DEPOSIT' && r.source === 'MANUAL' && r.depositNoticeId != null && (r.note ?? '').startsWith('ยืนยันรับมัดจำ'))
+    .filter((r) => r.ticketId === ticketId && r.kind === 'DEPOSIT' && r.source === 'MANUAL' && (r.note ?? '').startsWith('ยืนยันรับมัดจำ'))
     .sort((a, b) => b.receiptId - a.receiptId)[0] ?? null;
 }
 
@@ -10714,12 +10620,12 @@ function buildTicketActions(user, ticket) {
     // never advertised, so the UI never shows a button that would 404 on click. Pricing/quotation
     // runs through the PricingRequest chain instead (api.pricingRequests.*).
     if (owner && ticket.status === 'quotation_issued' && (ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED')) add('CONFIRM_CUSTOMER', 'payment', 'ลูกค้ายืนยัน');
-    if (owner && ticket.status === 'quotation_issued' && ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassesNotice(ticket)) add('ISSUE_DEPOSIT_NOTICE', 'doc', 'ออกใบแจ้งมัดจำ');
+    if (owner && ticket.status === 'quotation_issued' && ticket.paymentStatus != null) add('ISSUE_DEPOSIT_NOTICE', 'doc', 'ออกใบแจ้งมัดจำ');
     // account only -- no CEO fallback for DEPOSIT_PAID (DEPOSIT_CONFIRM_ROLES) or
     // RECORD_PAYMENT/FINAL_PAYMENT (PAYMENT_RECORD_ROLES): recording ANY payment is account-only.
     // SET_BILLING below is the one payment-adjacent action that keeps the CEO fallback
     // (['account','ceo']) -- it sets billing/due dates, it never records money.
-    if (user.role === 'account' && ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED') add('DEPOSIT_PAID', 'payment', 'รับมัดจำ');
+    if (user.role === 'account' && (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED' || (ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassesNotice(ticket)))) add('DEPOSIT_PAID', 'payment', 'รับมัดจำ');
     const paymentFields = derivePaymentFields(ticket);
     if (user.role === 'account' && paymentFields.amountPayable > 0 && paymentFields.paymentStage !== 'FULLY_PAID') {
       add('RECORD_PAYMENT', 'payment', 'บันทึกรับชำระเงิน', { requiredFields: ['kind', 'amount'] });
@@ -10749,7 +10655,7 @@ function buildTicketActions(user, ticket) {
     // as requireOwningRepOrCeo (backing recordDelivery/completeDelivery's mutation gate) already
     // reflects; keeping it here would make the mock MORE permissive than the real
     // TicketService#canWriteDelivery, the one direction CLAUDE.md calls dangerous.
-    if ((user.role === 'ceo' || owner) && hasRemainingDelivery(ticket) && deliveryAvailable(ticket)) {
+    if ((user.role === 'ceo' || owner) && hasRemainingDelivery(ticket)) {
       add('RECORD_PARTIAL_DELIVERY', 'fulfillment', 'บันทึกการส่งสินค้า', { requiredFields: ['source', 'lines'] });
       add('COMPLETE_DELIVERY', 'fulfillment', 'ส่งมอบครบ');
     }
@@ -10829,9 +10735,8 @@ function buildTicketActions(user, ticket) {
     if (['sales_manager', 'ceo'].includes(user.role) && mockRevertibleCorrection(ticket)) {
       add('REVERT_STAGE_CORRECTION', 'policy', 'ย้อนการปรับสถานะ', { requiredFields: ['reason'] });
     }
-    if (dealOwner && depositSettled(ticket) && !ticket.fulfillmentStatus
-      && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')
-      && ['ORDER_RECEIVED', 'DEPOSIT_RECEIVED', 'PROCUREMENT', 'DELIVERY_SCHEDULING'].includes(ticket.salesStage)) {
+    if (dealOwner && ticket.paymentStatus != null && !ticket.fulfillmentStatus
+      && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')) {
       add('GOODS_WITHOUT_ORDER', 'operational', 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ', { requiredFields: ['reason'] });
     }
   } else if (['ON_HOLD', 'DORMANT'].includes(ticket.lifecycle) && dealOwner) {
@@ -12821,10 +12726,13 @@ export const api = {
       let steps = defs.map((d, i) => {
         const no = i + 1;
         const state = no <= doneUpTo ? 'DONE' : no === current ? 'CURRENT' : 'WAITING';
+        // Mirrors JobPathBuilder: step 9 current with no goods source chosen is the rep's move (request #133).
+        const pickSource = d.key === 'sourcing' && state === 'CURRENT' && ticket.fulfillmentStatus == null && ticket.procurementDecidedAt == null && !ticket.prePortal
+          && !['ON_HOLD', 'DORMANT'].includes(ticket.lifecycle);
         return {
-          key: d.key, no, phase: d.phase, phaseLabel: `เฟส ${d.phase} ${MOCK_JOB_PHASES[d.phase]}`, label: d.label, lane: d.lane, state,
+          key: d.key, no, phase: d.phase, phaseLabel: `เฟส ${d.phase} ${MOCK_JOB_PHASES[d.phase]}`, label: d.label, lane: pickSource ? 'sales' : d.lane, state,
           doneAt: state === 'DONE' ? ticket.createdAt : null, doneByName: state === 'DONE' ? 'เซลล์ ตัวอย่าง' : null,
-          blockedBy: state === 'CURRENT' ? d.blocked : null,
+          blockedBy: pickSource ? 'ยังไม่ได้เลือกที่มาสินค้า กด "จัดซื้อสินค้า"' : state === 'CURRENT' ? d.blocked : null,
           link: laneRole === 'import' ? `/import/deals/${id}` : laneRole === 'account' ? `/finance/deals/${id}` : laneRole ? '/fulfilment' : `/tickets/${id}${d.tab === 'overview' ? '' : `?tab=${d.tab}`}`,
         };
       });
@@ -12969,12 +12877,12 @@ export const api = {
       mockRederiveTicketIrs(ticket, user);
       return delay({ ticket: buildTicketDetail(ticket) });
     },
-    // Mirrors TicketService#warehouseRemaining: per line, what the warehouse may still deliver (the shared allowance less delivered).
+    // Mirrors TicketService#warehouseRemaining: per line, what may still be delivered (deliverable less delivered).
     async deliveryAllowance(id) {
       requireSession();
       const ticket = findTicketRaw(Number(id));
       return delay({ lines: (ticket.items ?? []).map((item) => ({
-        itemId: item.id, remaining: Math.max(0, Math.round((mockWarehouseAllowance(ticket, item) - Number(item.qtyDelivered ?? 0)) * 100) / 100),
+        itemId: item.id, remaining: Math.max(0, moneyValue(Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0) - Number(item.qtyDelivered ?? 0))),
       })) });
     },
 
@@ -13696,9 +13604,8 @@ export const api = {
       requireActive(ticket);
       if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
       if (mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')) fail('ข้ามไปรอส่งไม่ได้: งานนี้มีคำขอซื้อ (นำเข้า) แล้ว', 409);
-      if (ticket.fulfillmentStatus || !depositSettled(ticket)
-        || !['ORDER_RECEIVED', 'DEPOSIT_RECEIVED', 'PROCUREMENT', 'DELIVERY_SCHEDULING'].includes(ticket.salesStage)) {
-        fail('ข้ามไปรอส่งไม่ได้: ต้องรับมัดจำแล้ว (หรือได้ยกเว้น) และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้', 409);
+      if (ticket.fulfillmentStatus || ticket.paymentStatus == null) {
+        fail('ข้ามไปรอส่งไม่ได้: ต้องยืนยันคำสั่งซื้อแล้ว และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้', 409);
       }
       ticket.noOrderReceipt = true;
       ticket.fulfillmentStatus = 'GOODS_RECEIVED';
@@ -17774,11 +17681,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (ticket.legacyStockSource === true && !ticket.procurementDecidedAt && procurementDecisionOpen(ticket)) {
         fail('กด "จัดซื้อสินค้า" เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)', 409);
       }
-      // Payment gate FIRST (same predicate as issue() below), before any prompt-producing check.
-      if (!(['DEPOSIT_NOTICE_ISSUED', 'DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)
-        || (depositBypassesNotice(ticket) && ticket.paymentStatus === 'CUSTOMER_CONFIRMED'))) {
-        fail('ออกใบขอซื้อ (IR) ได้เฉพาะเมื่อรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น', 409);
-      }
       // Supplied per-factory lead times: 400 on a bad value, before anything is written.
       const suppliedLeadTimes = new Map();
       for (const lt of request?.leadTimes ?? []) {
@@ -17942,22 +17844,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       if (row.leadTimeMinDays == null || row.leadTimeMaxDays == null) {
         fail(`กรุณาระบุระยะเวลานำเข้า (วัน) ของโรงงาน ${row.factoryName}`, 409);
-      }
-      // Widened payment gate: the stored per-factory path accepts ANY status at or after
-      // deposit-ready, so a later factory or a revision is not blocked once the customer has paid
-      // further. A deal with no deposit at all is still refused.
-      //
-      // The bypass branch must NOT accept paymentStatus == null: that is MORE PERMISSIVE than the
-      // real gate — TicketService#requireImportRequestIssuable's comment is explicit that "null is
-      // no longer treated as 'deposit bypassed' here — null may only ever advance to
-      // CUSTOMER_CONFIRMED, so a bypass-policy deal must have actually reached CUSTOMER_CONFIRMED
-      // (via confirmCustomer) before an IR can issue." A mock more permissive than production is
-      // the dangerous direction (CLAUDE.md).
-      const depositReadyOrLater = ['DEPOSIT_NOTICE_ISSUED', 'DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)
-        || (depositBypassesNotice(ticket) && ticket.paymentStatus === 'CUSTOMER_CONFIRMED');
-      // Gated on the deposit ALONE (mirrors TicketService#requireImportRequestIssuable).
-      if (!depositReadyOrLater) {
-        fail('ออกใบขอซื้อ (IR) ได้เฉพาะเมื่อรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น', 409);
       }
       const override = request?.docNumber?.trim() || null;
       if (override && mockImportRequests.some((r) => r.docNumber === override)) {
@@ -19608,6 +19494,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           buyerName: mockRoundBuyerName(round, ticket), projectName: ticket.projectName ?? null, ownerName: ticket.createdByName ?? null,
           forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null, plannedShipDate: round.plannedShipDate ?? null,
           laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
+          invoiceFileUnconfirmed: mockInvoiceFileUnconfirmed(round),
         }))
         // DeliveryRequestRepository#awaitingInvoice: the effective ship day (planned, else requested; none last), then longest waiting.
         .sort((a, b) => (a.plannedShipDate ?? a.requestedDate ?? '9999').localeCompare(b.plannedShipDate ?? b.requestedDate ?? '9999')
@@ -20556,7 +20443,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockEnsureOrderConfirmed(ticket, null, user);
       requireNoIssuedDepositNotice(ticket.id);
       if (!['approved', 'quotation_issued', 'document_issued'].includes(ticket.status)) fail('งานต้องได้รับการอนุมัติก่อน', 409);
-      requireDepositNoticePath(ticket);
       // The delivery request's chosen quotation (M10): it must be one of this deal's approved ones.
       if (quotationId != null && mockApprovedQuotationsOf(Number(ticketId)).find((q) => q.id === Number(quotationId))?.depositBlockedReason !== null) {
         fail('ใบเสนอราคานี้ใช้ออกใบแจ้งรับมัดจำไม่ได้', 409);
@@ -20575,9 +20461,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // the percent, and the lines and reference unless the payload or approved prices supply the
       // lines (DepositNoticeService.createDraftFromQuotation).
       const governing = mockGoverningQuotationForDepositNotice(Number(ticketId));
-      if (!governing?.legacy && governing?.quotation.depositPercent === 0) {
-        fail(mockZeroDepositRefusal(governing.quotation.number), 409);
-      }
       let items = payload.items?.length ? mockEchoOnlyDepositItems(payload.items) : legacyItems;
       const linesFromGoverning = !items.length && governing != null;
       if (linesFromGoverning) {
@@ -20750,7 +20633,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // Mirrors DepositNoticeService.issue: the document IS the payment-track step. Requires a customer-confirmed
       // quotation; advances paymentStatus and leaves the main status at quotation_issued (no more document_issued
       // flip).
-      if (ticket.status !== 'quotation_issued' || ticket.paymentStatus !== 'CUSTOMER_CONFIRMED') {
+      if (ticket.status !== 'quotation_issued' || ticket.paymentStatus == null) {
         fail('ออกใบแจ้งรับมัดจำได้เฉพาะเมื่อออกใบเสนอราคาแล้วและลูกค้ายืนยันคำสั่งซื้อแล้วเท่านั้น', 409);
       }
       // Mirrors DepositNoticeService.issue's amount guard: a 0-baht notice takes no number.
@@ -20769,7 +20652,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       doc.issuedByName = user.name;
       doc.updatedAt = new Date().toISOString();
 
-      ticket.paymentStatus = 'DEPOSIT_NOTICE_ISSUED';
+      // The payment track moves only for a REQUIRED deal waiting at CUSTOMER_CONFIRMED; otherwise a document only.
+      if (ticket.depositPolicy === 'REQUIRED' && ticket.paymentStatus === 'CUSTOMER_CONFIRMED') ticket.paymentStatus = 'DEPOSIT_NOTICE_ISSUED';
       ticket.updatedAt = doc.updatedAt;
       pushEvent(ticket, user, 'DEPOSIT_NOTICE_ISSUED', ticket.status, ticket.status, `เอกสาร ${doc.docNumber} ออกแล้ว`);
 
@@ -23778,8 +23662,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const newEngine = accepted ? null : mockDealQuotations.find(
         (q) => q.pricingRequestId === pr.id && q.origin === 'PRICING_REQUEST' && q.docStatus === 'ACCEPTED');
       if (!accepted && !newEngine) fail('ยังไม่มีใบเสนอราคาที่ลูกค้ายอมรับสำหรับคำขอราคานี้', 409);
-      // Mirrors the zero-deposit refusal: a 0% ("ไม่รับมัดจำ") quotation has nothing to bill.
-      if (newEngine?.depositPercent === 0) fail(mockZeroDepositRefusal(newEngine.number), 409);
       requireNoIssuedDepositNotice(ticket.id);
       const reference = (accepted ?? newEngine).number;
       const items = accepted
@@ -23793,7 +23675,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!['approved', 'quotation_issued', 'document_issued'].includes(ticket.status)) {
         fail('สร้างใบแจ้งรับมัดจำได้เฉพาะงานที่อนุมัติแล้วเท่านั้น', 409);
       }
-      requireDepositNoticePath(ticket);
 
       // Header autofill: this entry point never receives an explicit customer/project from its
       // caller, so the header must be sourced the way DepositNoticeService.createDraft (which this

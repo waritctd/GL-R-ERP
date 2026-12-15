@@ -310,9 +310,6 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
     });
   });
 
-  // The create button mirrors TicketService#requireImportRequestIssuable(summary, true)
-  // (DEPOSIT_NOTICE_ISSUED / DEPOSIT_PAID / AWAITING_FINAL_PAYMENT / FULLY_PAID, or a not-required
-  // deposit policy that has reached CUSTOMER_CONFIRMED) instead of offering a click that can only 409.
   describe('stage-10 source gate on the create button', () => {
     const paid = { ...summary, paymentStatus: 'DEPOSIT_PAID' };
     it('an old deal whose source is not decided: disabled with a hint pointing at จัดซื้อสินค้า', async () => {
@@ -338,24 +335,13 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       renderPanelWithChoose(holder, vi.fn(), { legacy: true, pending: true, editable: true, decidedAt: null });
       expect(await screen.findByTestId('deal-fulfilment-choose-source')).toBeTruthy();
     });
-    it('before the deposit is settled there is no จัดซื้อสินค้า button either (same gate as the IR button)', async () => {
-      const onChoose = vi.fn();
-      renderPanelWithChoose(OWNER, onChoose, { legacy: true, pending: true, editable: true, decidedAt: null },
-        { ...summary, paymentStatus: 'CUSTOMER_CONFIRMED' });
-      await screen.findByTestId('deal-fulfilment-stored-ir');
-      expect(screen.queryByTestId('deal-fulfilment-choose-source')).toBeNull();
-    });
   });
 
-  describe('deposit-ready gate on the create button', () => {
-    const dealAt = (paymentStatus, depositPolicy = 'REQUIRED') => ({ ...summary, paymentStatus, depositPolicy });
-
-    it.each([['DEPOSIT_NOTICE_ISSUED'], ['DEPOSIT_PAID'], ['AWAITING_FINAL_PAYMENT'], ['FULLY_PAID']])(
-      'is enabled, no hint, at paymentStatus %s (same set as the server gate)', async (paymentStatus) => {
-        renderPanel(OWNER, [], { summary: dealAt(paymentStatus) });
-        const button = await screen.findByTestId('deal-fulfilment-create-ir-drafts');
-        expect(button.disabled).toBe(false);
-        expect(screen.queryByTestId('ir-deposit-hint')).toBeNull();
+  describe('the create button does not wait for the deposit', () => {
+    it.each([[null], ['CUSTOMER_CONFIRMED'], ['DEPOSIT_NOTICE_ISSUED'], ['DEPOSIT_PAID'], ['FULLY_PAID']])(
+      'is enabled at paymentStatus %s', async (paymentStatus) => {
+        renderPanel(OWNER, [], { summary: { ...summary, paymentStatus, depositPolicy: 'REQUIRED' } });
+        expect((await screen.findByTestId('deal-fulfilment-create-ir-drafts')).disabled).toBe(false);
       });
   });
 

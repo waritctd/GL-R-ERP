@@ -71,16 +71,9 @@ class DepositNoticeServiceTest {
     }
 
     @Test
-    void issue_requiresCustomerConfirmedOrDepositNoticeIssuedPayment() {
+    void issue_requiresAConfirmedOrder() {
         stubDraft(99L, 10L);
         stubTicket(10L, TicketStatus.QUOTATION_ISSUED, null);
-        assertConflict(() -> service.issue(99L, owner));
-        verify(docs, never()).issue(anyLong(), anyLong(), anyString());
-
-        // A payment status genuinely past the deposit-notice step (already paid) is also refused — only
-        // CUSTOMER_CONFIRMED (first issue) or DEPOSIT_NOTICE_ISSUED (a revision —
-        // PaymentTrack's one legal self-loop) are legal here.
-        stubTicket(10L, TicketStatus.QUOTATION_ISSUED, "DEPOSIT_PAID");
         assertConflict(() -> service.issue(99L, owner));
         verify(docs, never()).issue(anyLong(), anyLong(), anyString());
     }

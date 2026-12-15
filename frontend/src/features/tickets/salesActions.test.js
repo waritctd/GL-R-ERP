@@ -300,7 +300,7 @@ describe('nextSalesAction — ออกใบขอซื้อ (IR) at ขั�
   // The stage-10 "จัดซื้อสินค้า" decision comes first; the cases below run with it already made.
   const DECIDED = { procurementSource: { decidedAt: '2026-11-10T00:00:00Z' } };
 
-  it('IR action returns once decided', () => {
-    expect(nextSalesAction(paidDeal(), [orderConfirmedPr()], { ...DECIDED, importRequests: [] })).toEqual(CREATE_IR);
+  it.each(['DEPOSIT_PAID', 'DEPOSIT_NOTICE_ISSUED'])('IR action returns once decided, deposit or not (%s)', (paymentStatus) => {
+    expect(nextSalesAction(paidDeal({ paymentStatus }), [orderConfirmedPr()], { ...DECIDED, importRequests: [] })).toEqual(CREATE_IR);
   });
 });

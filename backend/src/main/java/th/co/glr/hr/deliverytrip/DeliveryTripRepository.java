@@ -54,7 +54,10 @@ public class DeliveryTripRepository {
         p.name AS project_name, NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS owner_name,
         r.note, r.sent_at, r.forwarded_at, r.requested_date, r.customer_pickup, %s AS remaining,
         r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts, r.invoice_number, r.planned_ship_date, r.ship_status, r.ship_remark,
-        (CAST(:wide AS boolean) OR t.created_by = :viewer OR t.keyed_by = :viewer) AS can_open""".formatted(DISPLAY_CODE, REMAINING);
+        (CAST(:wide AS boolean) OR t.created_by = :viewer OR t.keyed_by = :viewer) AS can_open,
+        (r.status = 'FORWARDED' AND EXISTS (SELECT 1 FROM sales.attachment a
+                                             WHERE a.delivery_request_id = r.delivery_request_id AND a.attach_type = 'INVOICE'
+                                               AND (r.forwarded_at IS NULL OR a.uploaded_at >= r.forwarded_at))) AS invoice_file_unconfirmed""".formatted(DISPLAY_CODE, REMAINING);
 
     private static final String ITEM_FROM = """
         FROM sales.delivery_request r
@@ -326,7 +329,8 @@ public class DeliveryTripRepository {
             instant(rs.getTimestamp("forwarded_at")), remaining, rs.getBoolean("delayed"), rs.getString("state"),
             rs.getObject("requested_date", LocalDate.class), rs.getBoolean("customer_pickup"), null, rs.getString("delivery_address"), rs.getString("delivery_map_url"),
             th.co.glr.hr.deliveryrequest.DeliveryContactsJson.read(rs.getString("delivery_contacts")), rs.getString("invoice_number"),
-            rs.getObject("planned_ship_date", LocalDate.class), rs.getString("ship_status"), rs.getString("ship_remark"), rs.getString("other_docs"), rs.getBoolean("can_open"));
+            rs.getObject("planned_ship_date", LocalDate.class), rs.getString("ship_status"), rs.getString("ship_remark"), rs.getString("other_docs"), rs.getBoolean("can_open"),
+            rs.getBoolean("invoice_file_unconfirmed"));
     }
 
     private static Instant instant(Timestamp ts) {

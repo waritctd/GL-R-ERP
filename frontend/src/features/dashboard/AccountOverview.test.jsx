@@ -67,7 +67,8 @@ const held = (id, extra) => ({
 });
 const HOLD_A = held(601, { paymentStatus: 'DEPOSIT_PAID', salesStage: 'PROCUREMENT', amountPayable: 200000, amountOutstanding: 80000 });
 const HOLD_B = held(602, { depositPolicy: 'WAIVED', paymentStatus: 'CUSTOMER_CONFIRMED', salesStage: 'PROCUREMENT', amountPayable: 25000, amountOutstanding: 25000 });
-// Not account's yet at all, and a held-by-gate deal that IS overdue (belongs to chaseOverdue, not the hold panel).
+// A confirmed order with no deposit notice: account can confirm the deposit (a worklist row), but it is no ค้างรับ owed step.
+// HELD_OVERDUE: a held-by-gate deal that IS overdue (belongs to chaseOverdue, not the hold panel).
 const NO_ACTION = held(701, { paymentStatus: 'CUSTOMER_CONFIRMED', salesStage: 'ORDER_RECEIVED', amountOutstanding: 10000 });
 const HELD_OVERDUE = held(702, { paymentStatus: 'DEPOSIT_PAID', salesStage: 'PROCUREMENT', overdue: true, dueDate: '2026-05-01', amountOutstanding: 7000 });
 
@@ -149,7 +150,7 @@ describe('AccountOverview', () => {
       await findGroup('recordInvoiceCommission');
       expect(group('chaseOverdue').textContent).toContain('ติดตามชำระ');
       expect(group('chaseOverdue').textContent).toContain('4 งาน · ค้าง ฿200,000.00');
-      expect(group('confirmDeposit').textContent).toContain('2 งาน · มัดจำ ฿95,418.10');
+      expect(group('confirmDeposit').textContent).toContain('3 งาน · มัดจำ ฿95,418.10');
       expect(group('confirmFinalPayment').textContent).toContain('1 งาน · ค้าง ฿40,000.00');
       expect(group('confirmCloseReady').textContent).toContain('1 งาน · มูลค่างาน ฿648,000.00');
       expect(group('recordInvoiceCommission').textContent).toContain('1 งาน · มูลค่างาน ฿792,000.00');

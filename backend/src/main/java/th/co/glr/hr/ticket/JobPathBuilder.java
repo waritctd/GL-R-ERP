@@ -116,8 +116,14 @@ public final class JobPathBuilder {
                     || ("remaining-invoice".equals(d.key()) && f.remainingAiAwaiting()))) {
                 blocked = AI_AWAITING;
             }
+            // Past the deposit with no goods source chosen, the next move is the rep's "จัดซื้อสินค้า", not the import team's (request #133).
+            boolean pickSource = "sourcing".equals(d.key()) && "CURRENT".equals(state) && !held && f.sourceUndecided()
+                && !f.hasImportRequest() && f.goodsReceivedAt() == null;
+            if (pickSource) {
+                blocked = "ยังไม่ได้เลือกที่มาสินค้า กด \"จัดซื้อสินค้า\"";
+            }
             String link = "/tickets/" + ticketId + ("overview".equals(d.tab()) ? "" : "?tab=" + d.tab());
-            out.add(new Step(d.key(), i + 1, d.phase(), "เฟส " + d.phase() + " " + PHASES[d.phase()], d.label(), d.lane(),
+            out.add(new Step(d.key(), i + 1, d.phase(), "เฟส " + d.phase() + " " + PHASES[d.phase()], d.label(), pickSource ? "sales" : d.lane(),
                 state, "DONE".equals(state) ? at[i] : null, "DONE".equals(state) ? by[i] : null, blocked, link));
         }
         return out;

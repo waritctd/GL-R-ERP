@@ -204,11 +204,12 @@ public final class DeliveryRequestDtos {
 
     public record RoundResponse(RoundDto round) {}
 
-    /** One round waiting for its tax invoice. No money: the row only says which one and how urgent. */
+    /** One round waiting for its tax invoice. No money: the row only says which one and how urgent.
+     * {@code invoiceFileUnconfirmed}: the tax invoice file is saved since the latest forward but the invoice is not confirmed yet (request #135). */
     public record InvoiceQueueItem(long roundId, long ticketId, int roundNo, String displayCode, String buyerName,
                                    String projectName, String ownerName, Instant forwardedAt,
                                    java.time.LocalDate requestedDate, BigDecimal laterQty,
-                                   java.time.LocalDate plannedShipDate) {}
+                                   java.time.LocalDate plannedShipDate, boolean invoiceFileUnconfirmed) {}
 
     public record InvoiceQueueResponse(List<InvoiceQueueItem> items) {}
 

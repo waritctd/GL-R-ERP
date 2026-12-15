@@ -68,3 +68,18 @@ Import can add a missed line to a factory it already contacted, or move a line t
   - [ ] Mock API, API digests and revised tests (AC-1, AC-5, AC-10)
 - [ ] Verify it: `/check verify import adds or moves a line on a contacted factory`
 - [ ] Test it: `/test import adds or moves a line on a contacted factory`
+
+## Slice 5: No order of work guards
+
+### 39. Remove the order of work guards from the sales flow · in-progress
+Owner ruling, 2026-12-14: no step waits for another step. Each role can always do its own step, the stage and statuses only record what people say happened, and a fully paid deal counts for sales commission. Rules that protect the data stay (quantities, duplicates, issued documents, permissions, locked deals), and so do the document rules for the tax invoice request, the remaining invoice and the slip to account. Spec: [0024](../specs/0024-remove-flow-guards.md)
+**Done when:** import, warehouse, account, sales and the CEO can each finish their step on any active deal with no refusal that names another step, a commission can be recorded for any fully paid deal, every kept guard still refuses, and `docs/sales-workflow.md` describes the new rules.
+- [x] Design it (spec): `/architect remove the order of work guards from the sales flow`
+- [ ] Build it: `/develop remove the order of work guards from the sales flow`
+  - [x] Deposit guards and delivery caps (AC-1, AC-2, AC-3, AC-4, AC-6, AC-13, AC-15)
+  - [ ] Confirmed order guards and the automatic order confirm (AC-5, AC-13, AC-14)
+  - [ ] Import marks, final payment and hand stage moves (AC-6, AC-7, AC-8, AC-9, AC-15)
+  - [ ] Close with a warning (AC-10)
+  - [ ] Commission on fully paid, then the workflow doc (AC-11, AC-12, AC-16)
+- [ ] Verify it: `/check verify remove the order of work guards from the sales flow`
+- [ ] Test it: `/test remove the order of work guards from the sales flow`

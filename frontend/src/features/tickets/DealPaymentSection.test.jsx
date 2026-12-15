@@ -86,7 +86,7 @@ function renderSection({
       <QueryClientProvider client={queryClient}>
         <DealPaymentSection
           ticketId={19} user={user} summary={summary} events={[]} paymentReceipts={[]}
-          pricingRequests={pricingRequests} dealQuotations={[]} availableActions={availableActions}
+          pricingRequests={pricingRequests} availableActions={availableActions}
           showToast={showToast} {...props}
         />
       </QueryClientProvider>
@@ -184,6 +184,32 @@ describe('DealPaymentSection — step 1 ใบแจ้งยอดเงิน�
     await settled();
     fireEvent.click(deposit().getByRole('button', { name: 'สร้างใบแจ้งยอดเงินรับมัดจำ' }));
     expect(onCreateDepositNotice).toHaveBeenCalledTimes(1);
+  });
+
+  // Spec 0024 R4: a notice is optional, not locked, on a no-deposit or already-paid deal (the hint stays).
+  it('no-deposit deal (NOT_REQUIRED) with the ISSUE_DEPOSIT_NOTICE action: one optional create button, through the page handler', async () => {
+    const onCreateDepositNotice = vi.fn();
+    renderSection({
+      summary: summaryOf({ depositPolicy: 'NOT_REQUIRED', paymentStatus: 'CUSTOMER_CONFIRMED' }), pricingRequests: [acceptedPr],
+      availableActions: [{ action: 'ISSUE_DEPOSIT_NOTICE' }], onCreateDepositNotice,
+    });
+    await settled();
+    expect(deposit().getByText(/ข้ามขั้นตอนนี้/)).toBeTruthy();
+    fireEvent.click(deposit().getByRole('button', { name: 'สร้างใบแจ้งยอดเงินรับมัดจำ' }));
+    expect(onCreateDepositNotice).toHaveBeenCalledTimes(1);
+  });
+
+  it('no-deposit deal with a draft notice: the draft row (preview, edit, issue) shows, no paid claim, no second create', async () => {
+    renderSection({
+      summary: summaryOf({ depositPolicy: 'NOT_REQUIRED', paymentStatus: 'CUSTOMER_CONFIRMED' }), depositNotices: [draftNotice],
+      availableActions: [{ action: 'ISSUE_DEPOSIT_NOTICE' }],
+    });
+    await settled();
+    ['ตัวอย่าง', 'แก้ไขรายการ', 'ออกเอกสาร'].forEach((name) => {
+      expect(deposit().queryByRole('button', { name }) || deposit().queryByRole('link', { name })).toBeTruthy();
+    });
+    expect(deposit().queryByRole('button', { name: 'สร้างใบแจ้งยอดเงินรับมัดจำ' })).toBeNull();
+    expect(deposit().queryByText('ชำระแล้ว')).toBeNull();
   });
 
   it('draft: ออกเอกสาร asks first, shows the amounts, and only the dialog confirm issues it', async () => {

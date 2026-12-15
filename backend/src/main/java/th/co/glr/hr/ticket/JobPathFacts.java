@@ -22,5 +22,5 @@ public record JobPathFacts(
     Instant balanceReceivedAt, String balanceReceivedByName,
     Instant balanceExpressAt, String balanceExpressByName,
     Instant closedAt, String closedByName,
-    boolean depositAiAwaiting, boolean remainingAiAwaiting) {
+    boolean depositAiAwaiting, boolean remainingAiAwaiting, boolean sourceUndecided) {
 }

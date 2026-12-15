@@ -57,7 +57,7 @@ const closedPaidTicket = {
 
 const idleTicket = {
   id: 204, code: 'PR-2026-0204', title: 'โครงการไอเดิล', customerName: 'บริษัท ไอเดิล จำกัด',
-  status: 'quotation_issued', paymentStatus: 'CUSTOMER_CONFIRMED', fulfillmentStatus: null,
+  status: 'quotation_issued', paymentStatus: 'AWAITING_FINAL_PAYMENT', fulfillmentStatus: null,
   lifecycle: 'ACTIVE', salesStage: 'PROCUREMENT', depositPolicy: 'REQUIRED',
   closeConfirmedAt: null, invoiceOnFile: false,
   amountPayable: 52000, amountPaid: 2000, amountOutstanding: 50000,

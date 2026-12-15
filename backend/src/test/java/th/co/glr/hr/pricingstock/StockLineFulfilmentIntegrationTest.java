@@ -2,6 +2,7 @@ package th.co.glr.hr.pricingstock;
 
 import th.co.glr.hr.ticket.DeliveryRoundFixture;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -112,14 +113,16 @@ class StockLineFulfilmentIntegrationTest extends AbstractStockLineIntegrationTes
     // ── B6: STOCK delivery without any reserve ───────────────────────────────────────────
 
     @Test
-    void b6_stockOnlyDeal_atStep13_aStockDeliveryOfTheFullQty_succeedsWithoutReserveStock() {
+    void b6_stockOnlyDeal_noDepositYet_aStockDeliveryOfTheFullQty_succeedsAndOneOverIsRefused() {
         long pcr = acceptedPcr(Set.of(), stockLine("Stock A", IN_THAILAND, 10));
         acceptQuotation(pcr, 30);
         orderConfirmation.confirmOrder(pcr, confirmRequest(), salesActor);
-        recordDeposit();
         long itemId = ticketItemId("Stock A");
 
         DeliveryRoundFixture.ensureInvoicedRound(jdbc, ticketId);
+        assertThatThrownBy(() -> ticketService.recordPartialDelivery(ticketId, new RecordDeliveryRequest("STOCK", null,
+            List.of(new RecordDeliveryRequest.Line(itemId, new BigDecimal("11"))), null), salesActor))
+            .hasMessageContaining("เกิน"); // the round covers 10: one over is refused
         var after = ticketService.recordPartialDelivery(ticketId, new RecordDeliveryRequest("STOCK", null,
             List.of(new RecordDeliveryRequest.Line(itemId, new BigDecimal("10"))), null), salesActor);
 

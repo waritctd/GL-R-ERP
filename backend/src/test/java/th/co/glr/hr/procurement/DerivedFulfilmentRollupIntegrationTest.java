@@ -206,8 +206,7 @@ class DerivedFulfilmentRollupIntegrationTest extends AbstractPostgresIntegration
         // driveToProcurement always reaches DEPOSIT_PAID before issueImportRequest, so applyGoodsReceived's
         // payment-track branch is exercised too, not just the fulfillment write.
         assertThat(after.paymentStatus()).isEqualTo("AWAITING_FINAL_PAYMENT");
-        // A permanent event, not just the current status column — this is what
-        // TicketService#warehouseDeliveryAvailable keys on to unlock WAREHOUSE-source delivery.
+        // A permanent event, not just the current status column.
         assertThat(tickets.hasReceivedGoods(deal.ticketId)).isTrue();
     }
 

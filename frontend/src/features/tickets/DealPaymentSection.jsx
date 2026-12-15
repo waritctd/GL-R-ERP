@@ -20,7 +20,6 @@ import {
 } from '../deposits/createDepositNoticeDraft.js';
 import { DepositIssueSummary } from '../deposits/DepositNoticePage.jsx';
 import { canCreateDepositNoticeFromQuotation } from '../pricingRequests/pricingRequestMeta.js';
-import { newestQuotationByRequest } from '../quotations/quotationMeta.js';
 import { invalidateDealDocuments, useDocumentChain } from '../documentChain/documentChain.js';
 import { depositBadge, depositHint, remainingBadge, remainingHint } from '../documentChain/documentChainText.js';
 import { EVENT_KIND_LABEL, PAYMENT_TRACK_KINDS } from './DealHistoryPanel.jsx';
@@ -97,7 +96,7 @@ function ListError({ onRetry }) {
  */
 export function DealPaymentSection({
   ticketId, user, summary, events = [], paymentReceipts = [], paymentsLoading = false,
-  pricingRequests = [], dealQuotations = [], availableActions = [],
+  pricingRequests = [], availableActions = [],
   canReadDepositNotices = true, canManageRemainingInvoice = false, onManageRemainingInvoice,
   mainButtonCreatesNotice = false, onCreateDepositNotice,
   actionLoading = false, showToast,
@@ -188,20 +187,25 @@ export function DealPaymentSection({
     () => pricingRequests.filter((pr) => pr.status === 'QUOTATION_ACCEPTED').sort((a, b) => b.id - a.id)[0] ?? null,
     [pricingRequests],
   );
-  const canCreateNotice = acceptedPr != null && canCreateDepositNoticeFromQuotation(
-    user, acceptedPr, newestQuotationByRequest(dealQuotations).get(acceptedPr.id) ?? null, depositQuery.data,
-  );
+  const canCreateNotice = acceptedPr != null && canCreateDepositNoticeFromQuotation(user, acceptedPr, depositQuery.data);
   // Legacy dual-track deal (no pricing-request chain): the notice page creates it, as the old card linked.
   const legacyCreate = !doc && !canCreateNotice && isOwnerSales && hasAction('ISSUE_DEPOSIT_NOTICE')
-    && summary.status === 'quotation_issued' && ps === 'CUSTOMER_CONFIRMED';
+    && summary.status === 'quotation_issued' && ps != null;
 
   const dep = DEPOSIT_STEP[chain?.deposit?.state] ?? 'notyet';
   // A direct-quotation deal has neither an accepted pricing request nor (on the Java service) an
   // ISSUE_DEPOSIT_NOTICE action, so neither button above exists for it: when the page's main button does not create
   // the notice either (e.g. it is บันทึกผลประมูล for a deal still holding another bidder), the step offers the same
   // create — the page's own handler, the server's TO_CREATE state and its write flag (2026-11-17).
-  const chainCreate = !doc && !canCreateNotice && !legacyCreate && dep === 'create'
+  // Spec 0024 R4: on a no-deposit or already-paid deal the notice is optional, so the same create is offered there
+  // (the server still allows it on any confirmed order); `optionalCreate` only widens the buttons, never the hint.
+  const optionalCreate = (dep === 'skipped' || dep === 'paid') && ps != null && summary.status === 'quotation_issued';
+  const chainCreate = !doc && !canCreateNotice && !legacyCreate && (dep === 'create' || optionalCreate)
     && Boolean(chain?.viewer?.mayWriteDepositNotice) && !chain?.deposit?.blockedReason;
+  const showCreate = dep === 'create' ? !mainButtonCreatesNotice : optionalCreate;
+  const createVariant = dep === 'create' ? 'primary' : 'secondary';
+  // A notice drafted or issued on a no-deposit / paid deal shows as such, by its own status.
+  const noticeStep = doc && (dep === 'skipped' || dep === 'paid') ? (doc.status === 'DRAFT' ? 'draft' : 'issued') : dep;
 
   const chainLoading = chainQuery.isLoading;
   const chainError = chainQuery.isError;
@@ -313,17 +317,17 @@ export function DealPaymentSection({
       >
         {depositLoading ? null : depositError ? <ListError onRetry={() => { depositQuery.refetch(); chainQuery.refetch(); }} /> : (
           <>
-            {dep === 'create' && !mainButtonCreatesNotice && (canCreateNotice || chainCreate) ? (
-              <Button type="button" variant="primary" disabled={actionLoading} onClick={() => onCreateDepositNotice?.()}>
+            {showCreate && !doc && (canCreateNotice || chainCreate) ? (
+              <Button type="button" variant={createVariant} disabled={actionLoading} onClick={() => onCreateDepositNotice?.()}>
                 สร้างใบแจ้งยอดเงินรับมัดจำ
               </Button>
             ) : null}
-            {dep === 'create' && !mainButtonCreatesNotice && legacyCreate ? (
-              <Link to={`/tickets/${ticketId}/deposit`} className={buttonVariants({ variant: 'primary' })}>
+            {showCreate && legacyCreate ? (
+              <Link to={`/tickets/${ticketId}/deposit`} className={buttonVariants({ variant: createVariant })}>
                 สร้างใบแจ้งยอดเงินรับมัดจำ
               </Link>
             ) : null}
-            {dep === 'draft' ? (
+            {noticeStep === 'draft' ? (
               <>
                 <Button type="button" variant="secondary" disabled={previewMutation.isPending}
                   onClick={() => previewMutation.mutate()}>
@@ -340,7 +344,7 @@ export function DealPaymentSection({
                 ) : null}
               </>
             ) : null}
-            {(dep === 'issued' || dep === 'paid') && doc?.status === 'ISSUED' ? (
+            {noticeStep === 'issued' && doc?.status === 'ISSUED' ? (
               <>
                 {downloadButton('dep-pdf', 'PDF', () => api.depositNotices.downloadPdf(doc.id), depositNoticeFileName(doc, ticketId), 'pdf')}
                 {downloadButton('dep-xlsx', 'Excel', () => api.depositNotices.downloadXlsx(doc.id), depositNoticeFileName(doc, ticketId), 'xlsx')}

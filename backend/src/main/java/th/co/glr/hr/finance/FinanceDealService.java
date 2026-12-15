@@ -107,9 +107,8 @@ public class FinanceDealService {
         requireFinanceAccess(ticketId, actor);
         PaymentSlipDto slip = claimSlip(ticketId, actor, slipId, true);
         ticketService.confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate,
-            // Left blank, the amount is what the slip says (only a notice takes a typed amount).
-            receivedAmount != null || slip == null || tickets.latestIssuedDepositNotice(ticketId).isEmpty()
-                ? receivedAmount : slip.amount(), slipDate(slip));
+            // Left blank, the amount is what the slip says.
+            receivedAmount != null || slip == null ? receivedAmount : slip.amount(), slipDate(slip));
         settleSlip(slip, actor);
         return build(ticketId, actor);
     }

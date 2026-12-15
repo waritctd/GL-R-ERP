@@ -14,7 +14,9 @@ public final class DeliveryTripDtos {
      * it is issued (feedback #120). {@code shipStatus}/{@code shipRemark}: the round's delivery status and its remark, the
      * same values the report and the round page show (spec 0023 p11). {@code otherDocs}: เอกสารอื่น ๆ of the job on this
      * trip, null outside a trip. {@code canOpen}: the viewer may open the request's own page (the page answers a plain
-     * rep who neither owns nor keyed the job with a 403, so the list shows such a name as plain text). */
+     * rep who neither owns nor keyed the job with a 403, so the list shows such a name as plain text).
+     * {@code invoiceFileUnconfirmed}: a FORWARDED round whose tax invoice file is saved since its latest forward but
+     * the invoice is not confirmed yet (request #135). */
     public record RoundItem(long roundId, long ticketId, int roundNo, String status, String displayCode, String customerName,
                             String projectName, String ownerName, String note, Instant sentAt, Instant forwardedAt,
                             java.math.BigDecimal remaining, boolean delayed, String state, LocalDate requestedDate,
@@ -22,7 +24,7 @@ public final class DeliveryTripDtos {
                             String deliveryAddress, String deliveryMapUrl,
                             List<th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.DeliveryContact> deliveryContacts,
                             String invoiceNumber, java.time.LocalDate plannedShipDate, String shipStatus, String shipRemark,
-                            String otherDocs, boolean canOpen) {}
+                            String otherDocs, boolean canOpen, boolean invoiceFileUnconfirmed) {}
 
     /** {@code vehicleType} and {@code driver} (V282, spec 0023) are null on the trips made before them; {@code route} may be
      * null on the trips made from the delivery form. */

@@ -16,7 +16,6 @@ const T = {
   recordInvoiceCommission: { ...base, id: 5, paymentStatus: 'FULLY_PAID', fulfillmentStatus: 'FULLY_DELIVERED', invoiceOnFile: true, salesStage: 'CLOSED_PAID', closeConfirmedAt: '2026-07-01T00:00:00Z', amountPayable: 90000, amountPaid: 90000, amountOutstanding: 0 },
 };
 const NONE = {
-  idleProcurement: { ...base, id: 11, paymentStatus: 'CUSTOMER_CONFIRMED', salesStage: 'PROCUREMENT', amountPayable: 50000, amountPaid: 0, amountOutstanding: 50000 },
   finalPaymentBeforeDelivery: { ...base, id: 12, paymentStatus: 'AWAITING_FINAL_PAYMENT', salesStage: 'PROCUREMENT', amountPayable: 100000, amountPaid: 50000, amountOutstanding: 50000 },
   closeAlreadyConfirmed: { ...T.confirmCloseReady, id: 13, closeConfirmedAt: '2026-07-02T00:00:00Z' },
   commissionAlreadyRecorded: { ...T.recordInvoiceCommission, id: 14, commissionRecorded: true },
