@@ -1633,13 +1633,13 @@ public class TicketRepository {
     public static String hasRecordedCommission(String ticketIdRef) {
         return """
             EXISTS(
-                SELECT 1 FROM sales.commission_record cr
-                 WHERE cr.source_ticket_id = %s
-                   AND cr.kind = 'SALE'
-                   AND cr.status NOT IN ('VOID', 'REJECTED')
+                SELECT 1 FROM sales.commission_record recorded_cr
+                 WHERE recorded_cr.source_ticket_id = %s
+                   AND recorded_cr.kind = 'SALE'
+                   AND recorded_cr.status NOT IN ('VOID', 'REJECTED')
                    AND NOT %s
             )
-        """.formatted(ticketIdRef, th.co.glr.hr.commission.CommissionRepository.isPreErpLine("cr.invoice_id"));
+        """.formatted(ticketIdRef, th.co.glr.hr.commission.CommissionRepository.isPreErpLine("recorded_cr.invoice_id"));
     }
 
     private record CommissionAndLiveQuotation(boolean commissionRecorded,
