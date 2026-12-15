@@ -254,7 +254,7 @@ function ReceivedList({ rows, loading, error, user, showToast, express }) {
         ? { key: 'untick', label: 'ยกเลิกติ๊ก ทำใน Express', onSelect: () => tick.mutate(r) }
         : { key: 'tick', label: 'ติ๊ก ทำใน Express แล้ว', onSelect: () => tick.mutate(r) });
     }
-    return <OverflowMenu items={items} sheetTitle={[r.customerName, `${formatMoney(r.amount)} บาท`].filter(Boolean).join(' · ')} triggerProps={{ 'data-testid': 'received-menu', className: 'min-h-11 min-w-11' }} />;
+    return <OverflowMenu items={items} sheetTitle={[r.customerName, formatMoney(r.amount)].filter(Boolean).join(' · ')} triggerProps={{ 'data-testid': 'received-menu', className: 'min-h-11 min-w-11' }} />;
   };
   const actions = (r) => <div className="flex items-center justify-end gap-2">{primary(r)}{menu(r)}</div>;
   const columns = [
@@ -273,7 +273,7 @@ function ReceivedList({ rows, loading, error, user, showToast, express }) {
           <div className="grid gap-2" data-testid="fin-received-card">
             <div className="flex items-start justify-between gap-2"><b className="text-sm [overflow-wrap:anywhere]">{r.customerName ?? '-'}</b>{status(r)}</div>
             <span className="text-xs text-text-muted">{`${sub(r)} · รับ ${formatThaiDate(r.receivedDate)}`}</span>
-            <div className="flex items-baseline gap-2 text-xs text-text-muted"><b className="text-sm text-text">{formatMoney(r.amount)} บาท</b>{docCell(r)}</div>
+            <div className="flex items-baseline gap-2 text-xs text-text-muted"><b className="text-sm text-text">{formatMoney(r.amount)}</b>{docCell(r)}</div>
             {actions(r)}
           </div>
         )}
