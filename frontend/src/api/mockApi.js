@@ -4834,9 +4834,9 @@ function mockEnsureOrderConfirmed(ticket, quotationId, user) {
 // direct quotation. Nothing for a confirmed or pre-portal deal; 409 when there is no single quotation to take.
 function mockAutoConfirmOrder(ticket, user) {
   if (ticket.paymentStatus != null || (ticket.items ?? []).length > 0 || ticket.prePortal) return;
-  if (mockHasAcceptedPricingQuotation(ticket.id)) fail('ยืนยันคำสั่งซื้อที่หน้างานก่อน', 409);
+  if (mockHasAcceptedPricingQuotation(ticket.id)) fail('ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน', 409);
   const approved = mockDealQuotations.filter((q) => q.ticketId === ticket.id && isDealDirectOrigin(q) && q.docStatus === 'APPROVED');
-  if (approved.length !== 1) fail('ยืนยันคำสั่งซื้อที่หน้างานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)', 409);
+  if (approved.length !== 1) fail('ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)', 409);
   applyMockOrderConfirmation(ticket, approved[0], user, ticket.status);
 }
 

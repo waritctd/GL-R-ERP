@@ -183,8 +183,8 @@ The steps in slice 2 work on deal lines, and lines are copied from the quotation
 | `payment_status` is not null, or the deal already has lines | Nothing. |
 | The deal is marked `pre_portal` | Nothing. The existing `PrePortal` calls keep handling these. |
 | Exactly one direct quotation (`DEAL_DIRECT`) in status `APPROVED` | Confirms the order from it with the existing `DealQuotationService.confirmOrderAuthorizedByCaller`. The usual `CUSTOMER_CONFIRMED` event carries the acting user. |
-| An accepted pricing request quotation and no confirmed order | 409 "ยืนยันคำสั่งซื้อที่หน้างานก่อน" (confirm the order on the deal page first). The pricing route has its own confirm with its own inputs. |
-| No approved direct quotation, or more than one | 409 "ยืนยันคำสั่งซื้อที่หน้างานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)". Nothing is written. |
+| An accepted pricing request quotation and no confirmed order | 409 "ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน" (confirm the order on the deal page first). The pricing route has its own confirm with its own inputs. |
+| No approved direct quotation, or more than one | 409 "ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)". Nothing is written. |
 
 The last two rows refuse because a fact is missing, not because of order of work: a deal can hold sample and add on quotations (there is no sample flag in the data), and the system must not guess which one is the order. A wrong automatic confirm cannot happen with exactly one quotation, so this design does not lean on the undo.
 
@@ -284,7 +284,7 @@ No endpoint is added or removed, and no response field changes.
 |---|---|---|
 | `GET /api/tickets` | new optional query parameter `commissionEligible` (boolean) | none |
 | `POST /api/tickets/{id}/stage`, finance stage endpoint | fewer refusals | 403 role, 409 locked deal, 400 missing reason |
-| Import request create and issue, stock declaration, procurement source, delivery request send | fewer refusals, may confirm the order | 409 "ยืนยันคำสั่งซื้อที่หน้างานก่อน" |
+| Import request create and issue, stock declaration, procurement source, delivery request send | fewer refusals, may confirm the order | 409 "ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน" |
 | Deposit confirm | `receivedAmount` required when no notice is issued | 400 missing amount, 409 already confirmed |
 | Final payment, close confirm, close | fewer refusals | kept guards only, 409 ticket status on close |
 | `POST /api/commissions/from-deal` | new eligibility | 422 not fully paid |

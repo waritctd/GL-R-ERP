@@ -23,7 +23,7 @@ import th.co.glr.hr.ticket.TicketService;
  */
 @Component
 public class OrderAutoConfirm {
-    static final String CONFIRM_FIRST = "ยืนยันคำสั่งซื้อที่หน้างานก่อน";
+    static final String CONFIRM_FIRST = "ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน";
     static final String CONFIRM_FIRST_PICK = CONFIRM_FIRST + " (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)";
 
     private final TicketRepository tickets;

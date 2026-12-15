@@ -209,7 +209,7 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
         int events = eventCount(deal);
 
         assertConflict(() -> new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer, ticketService)
-            .ensureOrderConfirmed(deal, salesActor), "ยืนยันคำสั่งซื้อที่หน้างานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)");
+            .ensureOrderConfirmed(deal, salesActor), "ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)");
 
         assertThat(summary(deal).paymentStatus()).isNull();
         assertThat(itemCount(deal)).isZero();
