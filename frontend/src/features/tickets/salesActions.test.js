@@ -297,10 +297,7 @@ describe('nextSalesAction — ออกใบขอซื้อ (IR) at ขั�
   const paidDeal = (overrides = {}) => baseDeal({ status: 'quotation_issued', paymentStatus: 'DEPOSIT_PAID', fulfillmentStatus: null, ...overrides });
   const CREATE_IR = { key: 'create_import_request', label: 'ออกใบขอซื้อ (IR)' };
 
-  // The stage-10 "จัดซื้อสินค้า" decision comes first; the cases below run with it already made.
-  const DECIDED = { procurementSource: { decidedAt: '2026-11-10T00:00:00Z' } };
-
-  it.each(['DEPOSIT_PAID', 'DEPOSIT_NOTICE_ISSUED'])('IR action returns once decided, deposit or not (%s)', (paymentStatus) => {
-    expect(nextSalesAction(paidDeal({ paymentStatus }), [orderConfirmedPr()], { ...DECIDED, importRequests: [] })).toEqual(CREATE_IR);
+  it.each(['DEPOSIT_PAID', 'DEPOSIT_NOTICE_ISSUED'])('IR action is offered, deposit or not, whether or not the source is decided (%s)', (paymentStatus) => {
+    expect(nextSalesAction(paidDeal({ paymentStatus }), [orderConfirmedPr()], { procurementSource: { pending: true }, importRequests: [] })).toEqual(CREATE_IR);
   });
 });

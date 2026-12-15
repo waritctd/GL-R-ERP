@@ -1868,12 +1868,6 @@ public class TicketService {
         }
     }
 
-    /** True while a legacy deal still waits for the rep's import/stock decision. */
-    public boolean procurementSourceAwaitingRep(TicketSummaryDto s) {
-        return decisionStageOpen(s) && tickets.findProcurementSourceDecidedAt(s.id()).isEmpty()
-            && tickets.isLegacyStockSourceDeal(s.id());
-    }
-
     /** ACTIVE, at/after ORDER_RECEIVED, and not yet on the import/stock axis: the window where a decision can still be made. */
     private static boolean decisionStageOpen(TicketSummaryDto s) {
         return DealLifecycle.ACTIVE.equals(s.lifecycle()) && stockCoverageStageReached(s) && s.fulfillmentStatus() == null;

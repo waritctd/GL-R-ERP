@@ -342,17 +342,8 @@ public class ImportRequestService {
         TicketSnapshot snapshot = requireTicket(ticketId);
         requireDealActive(snapshot);
         requireSomethingToOrder(ticketId);
-        if (!repository.stageAtLeastOrderReceived(ticketId)) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "สร้างใบขอซื้อได้หลังจากยืนยันคำสั่งซื้อแล้ว (ORDER_RECEIVED) เท่านั้น");
-        }
-        TicketSummaryDto summary = requireTicketSummary(ticketId);
-        if (ticketService.procurementSourceAwaitingRep(summary)) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "กด \"จัดซื้อสินค้า\" เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)");
-        }
-
-        ticketService.recordProcurementSourceImplied(summary, actor.id());
+        // Raising the import request is itself the import decision.
+        ticketService.recordProcurementSourceImplied(requireTicketSummary(ticketId), actor.id());
 
         // 400 before anything is written (the picker and auto-create below both write).
         Map<String, ImportRequestRequests.NewFactoryLeadTimeInput> suppliedLeadTimes =
@@ -1514,9 +1505,7 @@ public class ImportRequestService {
      * "กำหนดวันที่ต้องการของ" on the DEAL — SALES's field, which is why this is the
      * one method here not gated on the stored-aggregate roles above.
      *
-     * <p>Gated on {@link #REQUIRED_BY_ROLES} AND deal ownership AND a stage floor of
-     * {@code ORDER_RECEIVED}: sales fills this in "when the order is
-     * already confirmed". Free text, and nullable so it can be cleared.
+     * <p>Gated on {@link #REQUIRED_BY_ROLES} AND deal ownership. Free text, and nullable so it can be cleared.
      */
     @Transactional
     public void setRequiredByNote(long ticketId, SetRequiredByNoteRequest request, UserPrincipal actor) {
@@ -1528,10 +1517,6 @@ public class ImportRequestService {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
         requireDealActive(snapshot);
-        if (!repository.stageAtLeastOrderReceived(ticketId)) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "ระบุกำหนดวันที่ต้องการของได้หลังจากยืนยันคำสั่งซื้อแล้ว");
-        }
         String note = request == null || request.requiredByNote() == null
             || request.requiredByNote().isBlank() ? null : request.requiredByNote().strip();
         stored.setRequiredByNote(ticketId, note);

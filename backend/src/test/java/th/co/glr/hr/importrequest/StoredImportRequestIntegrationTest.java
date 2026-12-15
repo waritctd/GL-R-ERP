@@ -112,6 +112,17 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
         assertThat(service.list(ticketId, owner)).hasSize(2);
     }
 
+    /** Spec 0024 R6 and R7: no stage floor and no "choose source first"; raising the request is itself the source choice. */
+    @Test
+    void createDrafts_andTheNeededByDate_workAtAnEarlyStage_withoutChoosingTheSourceFirst() {
+        tickets.updateSalesStage(ticketId, DealStage.LEAD_APPROACH);
+
+        service.setRequiredByNote(ticketId, new ImportRequestRequests.SetRequiredByNoteRequest("ก่อนสิ้นเดือน"), owner);
+        assertThat(service.createDrafts(ticketId, null, owner)).hasSize(2);
+
+        assertThat(tickets.findProcurementSourceDecidedAt(ticketId)).isPresent();
+    }
+
     @Test
     void createDrafts_isAllOrNothing_whenOneNewFactoryHasNoLeadTime() {
         // country PL has no LeadTimeDefaults entry -> null lead time -> cannot be issued.
@@ -392,8 +403,7 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
             """, Map.of("name", name), Long.class);
     }
 
-    /** Already at quotation_issued + DEPOSIT_PAID + sales_stage=ORDER_RECEIVED — the readiness floor
-     * TicketService#stageAtLeastOrderReceived needs — so every test can go
+    /** Already at quotation_issued + DEPOSIT_PAID + sales_stage=ORDER_RECEIVED, like a confirmed order, so every test can go
      * straight to exercising the IR lifecycle without re-deriving that setup per test. */
     private long insertTicket(String code, String customerName) {
         return jdbc.queryForObject("""

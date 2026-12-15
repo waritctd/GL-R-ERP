@@ -4829,6 +4829,16 @@ function mockEnsureOrderConfirmed(ticket, quotationId, user) {
   mockRequireDepositWithinTotal(ticket, quotationId);
   mockConfirmIfNeeded(ticket, quotationId, user);
 }
+// OrderAutoConfirm#ensureOrderConfirmed: a step that works on deal lines confirms the order from the deal's one approved
+// direct quotation. Nothing for a confirmed or pre-portal deal; 409 when there is no single quotation to take.
+function mockAutoConfirmOrder(ticket, user) {
+  if (ticket.paymentStatus != null || (ticket.items ?? []).length > 0 || ticket.prePortal) return;
+  if (mockHasAcceptedPricingQuotation(ticket.id)) fail('ยืนยันคำสั่งซื้อที่หน้างานก่อน', 409);
+  const approved = mockDealQuotations.filter((q) => q.ticketId === ticket.id && isDealDirectOrigin(q) && q.docStatus === 'APPROVED');
+  if (approved.length !== 1) fail('ยืนยันคำสั่งซื้อที่หน้างานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)', 409);
+  applyMockOrderConfirmation(ticket, approved[0], user, ticket.status);
+}
+
 
 // PrePortal#confirmAndMark: an old deal's first request confirms its order, then marks it pre-portal with the deposit.
 function mockConfirmAndMark(ticket, quotationId, deposit, receivedOn, user) {
@@ -17674,13 +17684,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireOwningRepOrCeo(ticket);
       requireActive(ticket);
       mockEnsureOrderConfirmed(ticket, null, user); // an old deal's order is confirmed by its first IR
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('สร้างใบขอซื้อได้หลังจากยืนยันคำสั่งซื้อแล้ว (ORDER_RECEIVED) เท่านั้น', 409);
-      }
-      // ImportRequestService.procurementSourceAwaitingRep: an old deal must press จัดซื้อสินค้า first.
-      if (ticket.legacyStockSource === true && !ticket.procurementDecidedAt && procurementDecisionOpen(ticket)) {
-        fail('กด "จัดซื้อสินค้า" เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)', 409);
-      }
+      mockAutoConfirmOrder(ticket, user);
       // Supplied per-factory lead times: 400 on a bad value, before anything is written.
       const suppliedLeadTimes = new Map();
       for (const lt of request?.leadTimes ?? []) {
@@ -18106,15 +18110,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       void copy;
       fail('สร้างไฟล์ใบขอซื้อไม่รองรับในโหมดทดสอบ (mock) — ต้องใช้เซิร์ฟเวอร์จริง', 501);
     },
-    // "กำหนดวันที่ต้องการของ" on the DEAL — sales(owner)/ceo, stage >= ORDER_RECEIVED.
+    // "กำหนดวันที่ต้องการของ" on the DEAL — sales(owner)/ceo, any stage.
     async setRequiredByNote(ticketId, request) {
       const ticket = findTicketRaw(Number(ticketId));
       const user = requireSession();
       if (user.role !== 'ceo' && !(user.role === 'sales' && isSalesOwner(ticket, user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403); // REQUIRED_BY_ROLES = {sales, ceo}
       requireActive(ticket);
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('ระบุกำหนดวันที่ต้องการของได้หลังจากยืนยันคำสั่งซื้อแล้ว', 409);
-      }
       ticket.requiredByNote = request?.requiredByNote?.trim() || null;
       return delay({ status: 'saved' });
     },
