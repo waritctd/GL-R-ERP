@@ -89,22 +89,25 @@ Owner ruling, 2026-12-14: no step waits for another step. Each role can always d
 ### 40. Money and delivery work lists (requests #136 and #140) · needs a decision
 Two requests from the same team, drawn as one design family, so they are one redesign in two parts. Neither part adds a new screen. Each one turns a screen that exists into a single list with three count cards, chips, search, a date filter and an Excel export.
 1. Money (request #136). The รับเงินแล้ว tab in เอกสารขาย › การเงิน becomes การรับเงิน: one row for each amount received and for each AI or IV that still waits for money. It shows the source document, the IR number, one combined status, the due date and one next action. The four Sales Support people and accounting see the same list, as they do today.
-2. Delivery (request #140). การขนส่ง › ส่งของออก, the single list from spec 0023, gains the count cards, chips, search, date filter, export, a note column and a status you change in the row. It keeps the nine delivery statuses and the rule on who may change them.
+2. Delivery (request #140). การขนส่ง › ส่งของออก, the single list from spec 0023, holds every delivery request but still opens on the work to do. Chips with counts open the rest: ต้องทำ (the default), อยู่ในรอบรถ, ส่งแล้ว and ทั้งหมด. The three count cards are those counts. It also gains search, a date filter, the export, a note column and a status you change in the row. It keeps the nine delivery statuses and the rule on who may change them.
 
-Most of what the two mockups ask for is already there under another name. The new parts are the combined money rows with their counts, a due date for a deposit AI, the IR number on a money row, the two exports, and delivered work staying in the delivery list.
-**Done when:** Sales Support and accounting can answer three questions from การรับเงิน without opening a job (what came in today, which money has no AI or IV number yet, which AI or IV is unpaid or overdue), the warehouse and its readers can see every delivery request with its status in ส่งของออก and filter it by the three cards, and both lists export the rows on screen.
+Most of what the two mockups ask for is already there under another name. The new parts are the combined money rows with their counts, the IR number on a money row, Sales Support recording money, the two exports, and the on trip and delivered views of the delivery list.
+
+Owner rulings, 2026-12-15:
+- One delivery list, default view ต้องทำ as today. ส่งแล้ว starts on a recent date range so the list stays short.
+- A deposit AI is never overdue. An unpaid AI sits under รอตามเงิน with no due date and no red. Red shows only where a real due date exists, as today.
+- Sales Support may record money received from the list, the same as accounting, and only with the slip the rep attached as proof. The backend permission must change for this.
+- Typing the AI or IV number is what marks a row done in Express. The ทำใน Express แล้ว tick stays only in the row menu for rows with no number to type (receipts). No tick already saved is lost.
+- One screen, not two. เอกสารขาย shows a งานจัดส่ง tab that opens ส่งของออก, and Sales Support sees the same tab row there.
+
+**Done when:** Sales Support and accounting can answer three questions from การรับเงิน without opening a job (what came in today, which money has no AI or IV number yet, which AI or IV is unpaid or overdue) and can record money against a slip from the same list, the warehouse opens ส่งของออก on its work to do and can reach on trip and delivered requests with one tap, Sales Support reaches that list from เอกสารขาย, and both lists export the rows on screen.
 - [ ] Design it (spec): `/architect money and delivery work lists`
 
-Design boards SD01 to SD04 are on the Portal Prototype canvas (pages เอกสารขาย and การขนส่ง · ขาออก), waiting for the owner to review. Questions for the owner that belong in the spec:
-- Should a delivery request that is on a truck trip or already delivered stay in ส่งของออก? Spec 0023 takes it off the list today.
-- A deposit AI has no due date. Is it overdue after a set number of days, or never?
-- May Sales Support record money received from the list? The ruling of 2026-12-08 says yes, the backend still lets only accounting do it.
-- Does the ทำใน Express แล้ว tick stay, or does the AI or IV number replace it?
-- Does เอกสารขาย get its own delivery tab, or a shortcut to ส่งของออก?
+Design boards SD01 to SD04 are on the Portal Prototype canvas (pages เอกสารขาย and การขนส่ง · ขาออก), updated with the rulings above.
 
 ### 41. Goods issue, loan and return documents (request #140) · needs a decision
-The delivery mockup filters by four document types. Only the tax invoice exists today. ใบจ่ายสินค้า, ใบยืมสินค้า and ใบคืนสินค้า are new: no table, no number and no screen. This is the largest part of the request, so it is its own feature and waits for an owner ruling on whether to build it at all.
-**Done when:** the owner has ruled on each of the three documents, and for each one kept, the warehouse can record it against a delivery, see it as a row in ส่งของออก, filter by its type and open its file.
+Parked by the owner on 2026-12-15, to come after feature 40. The delivery mockup filters by four document types and only the tax invoice exists today. ใบจ่ายสินค้า, ใบยืมสินค้า and ใบคืนสินค้า are new: no table, no number and no screen. The owner reads the request as a document generator that lives in the delivery screen. Feature 40 leaves room for these types in its document type filter and designs nothing more for them.
+**Done when:** the warehouse can make each of the three documents from the delivery screen, see it as a row in ส่งของออก, filter by its type and open its file.
 - [ ] Design it (spec): `/architect goods issue, loan and return documents`
 
-Board SD05 shows how it could look. Questions for the owner: are these issued in Express and only logged here, like the tax invoice, or numbered and printed by the portal? Must a loan or a return belong to a job? Do they move stock? How does a return relate to the credit note?
+Board SD05 keeps the first sketch for reference. Questions to answer when this is picked up: must a loan or a return belong to a job, do these documents move stock, and how does a return relate to the credit note?
