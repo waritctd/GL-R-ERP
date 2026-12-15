@@ -4438,7 +4438,8 @@ function mockRoundsWrite(ticket) {
   return user;
 }
 
-const mockIsOrderStage = (ticketId) => dealStageIndex(findTicketRaw(ticketId)?.salesStage) >= dealStageIndex('ORDER_RECEIVED');
+// DeliveryRequestRepository#PRICING_ORDER: an order exists once its payment status is set (spec 0024 R10).
+const mockIsOrderStage = (ticketId) => findTicketRaw(ticketId)?.paymentStatus != null;
 function mockApprovedQuotationsOf(ticketId) {
   return mockDealQuotations
     // DeliveryRequestRepository#ORDER_QUOTATION: a direct one from APPROVED on, or the pricing-request one the customer accepted
