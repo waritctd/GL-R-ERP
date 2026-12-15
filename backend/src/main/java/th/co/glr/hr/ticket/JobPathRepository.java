@@ -42,7 +42,7 @@ public class JobPathRepository {
     // ponytail: about twenty small queries per read, one job at a time; fold into one statement if this read gets hot.
     public Optional<JobPathFacts> load(long id) {
         List<Map<String, Object>> t = jdbc.queryForList(
-            "SELECT t.sales_stage, t.lifecycle, t.deposit_policy, t.created_at, t.close_confirmed_at, t.close_confirmed_by, t.created_by, t.fulfillment_status, t.procurement_source_decided_at, t.pre_portal,"
+            "SELECT t.sales_stage, t.lifecycle, t.deposit_policy, t.payment_status, t.created_at, t.close_confirmed_at, t.close_confirmed_by, t.created_by, t.fulfillment_status, t.procurement_source_decided_at, t.pre_portal,"
                 + " NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS creator"
                 + " FROM sales.ticket t LEFT JOIN hr.employee e ON e.employee_id = t.created_by WHERE t.ticket_id = :id",
             new MapSqlParameterSource("id", id));
@@ -93,7 +93,7 @@ public class JobPathRepository {
         boolean hasIr = exists("SELECT 1 FROM sales.import_request ir WHERE ir.ticket_id = :id AND ir.status = 'ISSUED'", id);
         Instant created = ((java.sql.Timestamp) r.get("created_at")).toInstant();
         return Optional.of(new JobPathFacts((String) r.get("sales_stage"), (String) r.get("lifecycle"),
-            (String) r.get("deposit_policy"), created, (String) r.get("creator"),
+            (String) r.get("deposit_policy"), (String) r.get("payment_status"), created, (String) r.get("creator"),
             hasPricing, pricing.at(), pricing.who(), quote.at(), quote.who(), order.at(), order.who(),
             dn.at(), dn.who(), slip.at(), slip.who(), dx.at(), dx.who(), dr.at(), dr.who(),
             hasIr, gr.at(), gr.who(), ri.at(), ri.who(), rq.at(), rq.who(), rc.at(), rc.who(), ti.at(), ti.who(),

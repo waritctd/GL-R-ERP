@@ -73,7 +73,7 @@ export function RoundText({ round, extra = null, handover = false, compact = fal
           {chip}
         </span>
         <span className="col-start-1 min-w-0 text-xs text-text-muted mobile:text-sm [overflow-wrap:anywhere]">
-          {[round.invoiceNumber, `คำขอส่งของ ครั้งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, extra, date].filter(Boolean).join(' · ')}
+          {[round.invoiceNumber, lead === round.displayCode ? null : round.displayCode, `คำขอส่งของ ครั้งที่ ${round.roundNo}`, Number(round.remaining) > 0 ? `${num(round.remaining)} แผ่น` : null, round.ownerName ? `ฝ่ายขาย ${round.ownerName}` : null, extra, date].filter(Boolean).join(' · ')}
           {line2 ? <span className="block">{line2}</span> : null}
         </span>
       </>

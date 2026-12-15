@@ -13,7 +13,12 @@ class JobPathBuilderTest {
     /** Facts of a job at the stage, with the evidence given; everything else empty. */
     private static JobPathFacts facts(String stage, String lifecycle, String deposit, boolean pricing, boolean ir,
                                       Instant quote, Instant order, Instant depositReceived, Instant remaining) {
-        return new JobPathFacts(stage, lifecycle, deposit, T, "เซลล์",
+        return facts(stage, lifecycle, deposit, null, pricing, ir, quote, order, depositReceived, remaining);
+    }
+
+    private static JobPathFacts facts(String stage, String lifecycle, String deposit, String payment, boolean pricing,
+                                      boolean ir, Instant quote, Instant order, Instant depositReceived, Instant remaining) {
+        return new JobPathFacts(stage, lifecycle, deposit, payment, T, "เซลล์",
             pricing, null, null, quote, "เซลล์", order, null, null, null, null, null, null, null, depositReceived, "บัญชี",
             ir, null, null, remaining, "เซลล์",
             null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
@@ -40,7 +45,7 @@ class JobPathBuilderTest {
         assertThat(undecided.blockedBy()).isEqualTo("ยังไม่ได้เลือกที่มาสินค้า กด \"จัดซื้อสินค้า\"");
         assertThat(at(s, 9).lane()).isEqualTo("import");
         // an all-import choice is made but the import request is not issued yet: the button is gone, import's turn
-        Step decided = at(JobPathBuilder.build(7, new JobPathFacts("PROCUREMENT", "ACTIVE", "REQUIRED", T, "เซลล์",
+        Step decided = at(JobPathBuilder.build(7, new JobPathFacts("PROCUREMENT", "ACTIVE", "REQUIRED", null, T, "เซลล์",
             true, null, null, T, "เซลล์", T, null, null, null, null, null, null, null, T, "บัญชี",
             false, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
             null, null, false, false, false)), 9);
@@ -50,14 +55,14 @@ class JobPathBuilderTest {
 
     @Test
     void anAiNumberAwaitingMoneyIsSaidOnItsStepEvenWhenDone() {
-        List<Step> s = JobPathBuilder.build(7, new JobPathFacts("ORDER_RECEIVED", "ACTIVE", "REQUIRED", T, "เซลล์",
+        List<Step> s = JobPathBuilder.build(7, new JobPathFacts("ORDER_RECEIVED", "ACTIVE", "REQUIRED", null, T, "เซลล์",
             true, T, "เซลล์", T, "เซลล์", T, "เซลล์", T, "เซลล์", null, null, T, "บัญชี", null, null,
             false, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
             null, null, true, false, false));
         assertThat(at(s, 7).state()).isEqualTo("DONE");
         assertThat(at(s, 7).blockedBy()).isEqualTo("ออก AI แล้ว รอรับเงิน");
         // a dead job expects no money
-        assertThat(at(JobPathBuilder.build(7, new JobPathFacts("ORDER_RECEIVED", "CANCELLED", "REQUIRED", T, "เซลล์",
+        assertThat(at(JobPathBuilder.build(7, new JobPathFacts("ORDER_RECEIVED", "CANCELLED", "REQUIRED", null, T, "เซลล์",
             true, T, "เซลล์", T, "เซลล์", T, "เซลล์", T, "เซลล์", null, null, T, "บัญชี", null, null,
             false, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
             null, null, true, false, false)), 7).blockedBy()).isNull();
@@ -77,5 +82,27 @@ class JobPathBuilderTest {
         List<Step> waiting = JobPathBuilder.build(8, facts("QUOTE_OWNER", "ACTIVE", "REQUIRED", true, false, T, null, null, null));
         assertThat(at(waiting, 2).state()).isEqualTo("SKIPPED");
         assertThat(at(waiting, 4).state()).isEqualTo("CURRENT");
+    }
+
+    @Test
+    void stageDoesNotTickDepositStepsWhenThePaymentTrackSaysTheDepositIsNotIn() {
+        List<Step> unpaid = JobPathBuilder.build(9, facts("PROCUREMENT", "ACTIVE", "REQUIRED", "CUSTOMER_CONFIRMED", true, true, T, T, null, null));
+        for (int no = 1; no <= 4; no++) {
+            assertThat(at(unpaid, no).state()).isEqualTo("DONE");
+        }
+        assertThat(at(unpaid, 5).state()).isEqualTo("CURRENT");
+        for (int no = 6; no <= 8; no++) {
+            assertThat(at(unpaid, no).state()).isNotEqualTo("DONE");
+        }
+        List<Step> received = JobPathBuilder.build(9, facts("PROCUREMENT", "ACTIVE", "REQUIRED", "CUSTOMER_CONFIRMED", true, true, T, T, T, null));
+        for (int no = 5; no <= 8; no++) {
+            assertThat(at(received, no).state()).isEqualTo("DONE");
+        }
+        for (String payment : new String[] {"DEPOSIT_PAID", null}) {
+            List<Step> s = JobPathBuilder.build(9, facts("PROCUREMENT", "ACTIVE", "REQUIRED", payment, true, true, T, T, null, null));
+            for (int no = 5; no <= 8; no++) {
+                assertThat(at(s, no).state()).isEqualTo("DONE");
+            }
+        }
     }
 }

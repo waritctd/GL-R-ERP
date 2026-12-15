@@ -76,8 +76,11 @@ public final class JobPathBuilder {
 
         // The stage proves the steps before its floor done, even when this job never recorded them (older jobs).
         int floor = floorOf(f.salesStage());
+        // Since spec 0024 the stage no longer proves the deposit, so the payment track decides when it says not in.
+        boolean depositNotIn = (PaymentTrack.CUSTOMER_CONFIRMED.equals(f.paymentStatus())
+            || PaymentTrack.DEPOSIT_NOTICE_ISSUED.equals(f.paymentStatus())) && f.depositReceivedAt() == null;
         for (int i = 0; i < n; i++) {
-            if (i < floor) {
+            if (i < floor && !(depositNotIn && i >= 4 && i <= 7)) {
                 done[i] = true;
             }
         }

@@ -104,7 +104,7 @@ public class SalesDocumentsRepository {
         """;
 
     /** One row per incoming receipt (deposit or balance, THB) on any source, with the number it is filed under: a BALANCE receipt
-     * takes the delivery round it paid (its IV number) and that round's ISSUED remaining invoice; a DEPOSIT receipt takes the job's
+     * takes the delivery round it paid (its IV number; linked by the round's receipt_id or by the confirmed slip that carried it) and that round's ISSUED remaining invoice; a DEPOSIT receipt takes the job's
      * ISSUED deposit notice (its AI number). {@code express_done_at} is the "ทำใน Express แล้ว" tick. */
     private static final String RECEIPT_SELECT = """
               SELECT pr.receipt_id, pr.ticket_id, t.code, t.customer_name, pr.kind, pr.receipt_ref, pr.amount, pr.received_at,
@@ -121,7 +121,10 @@ public class SalesDocumentsRepository {
                 LEFT JOIN hr.employee xe ON xe.employee_id = pr.express_done_by
                 LEFT JOIN LATERAL (SELECT d.invoice_number, d.invoice_date, d.delivery_request_id
                                      FROM sales.delivery_request d
-                                    WHERE pr.kind = 'BALANCE' AND d.receipt_id = pr.receipt_id
+                                    WHERE pr.kind = 'BALANCE' AND d.ticket_id = pr.ticket_id AND (d.receipt_id = pr.receipt_id
+                                       OR EXISTS (SELECT 1 FROM sales.payment_slip s
+                                                   WHERE s.receipt_id = pr.receipt_id AND s.status = 'CONFIRMED'
+                                                     AND s.ticket_id = d.ticket_id AND s.source_invoice_number = d.invoice_number))
                                     ORDER BY d.delivery_request_id LIMIT 1) dr ON TRUE
                 LEFT JOIN LATERAL (SELECT d.deposit_notice_id AS id, d.ai_number, d.ai_date, d.ai_attachment_id
                                      FROM sales.deposit_notice d
@@ -231,7 +234,16 @@ public class SalesDocumentsRepository {
             rs.getString("doc_type"), rs.getString("doc_number"), null, rs.getLong("ticket_id"), rs.getString("code"),
             rs.getString("customer_name"), rs.getString("ir_number"), rs.getInt("ir_count"), rs.getBigDecimal("amount"),
             localDate(rs.getDate("doc_date")), null, null, false, rs.getString("money_state"), null, null, null, null,
-            (Long) rs.getObject("file_id"), null, null, null, null, null, null), rs.getString("src")));
+            (Long) rs.getObject("file_id"), null, noticeKind(rs.getString("src")), null, null, null, null), rs.getString("src")));
+    }
+
+    /** A DOCUMENT row's noticeKind, from where its number came from; a delivery IV has none. */
+    private static String noticeKind(String src) {
+        return switch (src) {
+            case "DEPOSIT" -> "deposit";
+            case "REMAINING" -> "remaining";
+            default -> null;
+        };
     }
 
     private static void moneyFilters(StringBuilder sql, MapSqlParameterSource params, LocalDate from, LocalDate to, String q,

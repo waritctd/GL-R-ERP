@@ -182,6 +182,8 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(ai.overdue()).isFalse();
         assertThat(ai.irNumber()).isEqualTo("IR2699001");
         assertThat(ai.irCount()).isEqualTo(1);
+        assertThat(ai.noticeKind()).isEqualTo("deposit");
+        assertThat(money.rows().stream().filter(r -> "IV".equals(r.docType())).findFirst().orElseThrow().noticeKind()).isNull();
         // q finds the job by its IR number; the status filter narrows rows but not counts
         assertThat(docs.money(null, null, "ir2699001", null, null, accountUser).rows()).hasSize(2);
         var onlyIv = docs.money(null, null, null, "IV", "AWAITING_MONEY", accountUser);
@@ -208,6 +210,20 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(after.counts().awaitingMoney()).isEqualTo(2);
         assertThat(docs.taxInvoices(null, null, "iv26991", accountUser).rows()).extracting(r -> r.number())
             .containsExactlyInAnyOrder("IV2699101", "IV2699102");
+        // a BALANCE receipt that reached the job only through a CONFIRMED slip of the round's invoice shows that IV number and is COMPLETE
+        long viaSlip = createTicket("PROCUREMENT");
+        invoice(viaSlip, 1, "IV2699201", "PAID");
+        slipFor(viaSlip, "IV2699201", "CONFIRMED");
+        insertPayment(viaSlip, "BALANCE", new BigDecimal("48150.00"));
+        jdbc.update("""
+            UPDATE sales.payment_slip SET receipt_id = (SELECT receipt_id FROM sales.payment_receipt WHERE ticket_id = :t AND kind = 'BALANCE')
+             WHERE ticket_id = :t
+            """, new MapSqlParameterSource("t", viaSlip));
+        var slipRow = docs.money(null, null, "IV2699201", null, null, accountUser).rows().stream()
+            .filter(r -> "RECEIPT".equals(r.rowType())).findFirst().orElseThrow();
+        assertThat(slipRow.docType()).isEqualTo("IV");
+        assertThat(slipRow.docNumber()).isEqualTo("IV2699201");
+        assertThat(slipRow.status()).isEqualTo("COMPLETE");
         assertThatThrownBy(() -> docs.money(null, null, null, "XX", null, accountUser))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(400));
         assertThat(docs.moneyExport(null, null, null, null, null, accountUser)).isNotEmpty();

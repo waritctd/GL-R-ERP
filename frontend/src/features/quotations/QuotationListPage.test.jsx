@@ -308,12 +308,13 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
       docCode: null, expressDoneAt: null, expressDoneByName: null, docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null, ...extra });
     const moneyRows = [
       line({ status: 'AWAITING_NUMBER', docNumber: 'QD69-0001', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', docCode: 'GLRD69901', amount: 66250, date: '2026-12-02', receivedAt: '2026-12-02T03:00:00Z', receiptId: 1, noticeKind: 'deposit', noticeId: 501 }),
-      line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'AI', docNumber: 'AI2699901', receiptKind: null, ticketId: 95, ticketCode: 'PR-2026-9005', customerName: 'ห้างตัวอย่าง', amount: 12500, date: '2026-12-08', moneyState: 'AI_WAITING', irNumber: 'IR26905', irCount: 1 }),
+      line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'AI', docNumber: 'AI2699901', receiptKind: null, ticketId: 95, ticketCode: 'PR-2026-9005', customerName: 'ห้างตัวอย่าง', amount: 12500, date: '2026-12-08', moneyState: 'AI_WAITING', irNumber: 'IR26905', irCount: 1, noticeKind: 'deposit' }),
+      line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'AI', docNumber: 'AI2699902', receiptKind: null, ticketId: 97, ticketCode: 'PR-2026-9007', customerName: 'คลังตัวอย่าง', amount: 20000, date: '2026-12-09', moneyState: 'AI_WAITING', noticeKind: 'remaining' }),
       line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'IV', docNumber: 'IV2699901', receiptKind: null, ticketId: 96, ticketCode: 'PR-2026-9006', customerName: 'โรงงานตัวอย่าง', amount: 48150, date: '2026-11-20', dueDate: '2026-12-01', overdue: true, moneyState: 'BILLING' }),
       line({ docType: 'AI', docNumber: 'AI2699015', receiptKind: 'BALANCE', ticketId: 93, ticketCode: 'PR-2026-9003', customerName: 'ร้านตัวอย่าง', docCode: 'GLRD69903', amount: 24075, date: '2026-12-08', receivedAt: '2026-12-08T03:00:00Z', receiptId: 2, docDate: '2026-12-08', noticeKind: 'remaining', noticeId: 502, aiNumber: 'AI2699015', aiDate: '2026-12-08' }),
       line({ docNumber: 'QD69-0004', receiptKind: 'BALANCE', ticketId: 94, ticketCode: 'PR-2026-9004', customerName: 'คุณตัวอย่าง', amount: 4200, date: '2026-12-07', receivedAt: '2026-12-07T03:00:00Z', receiptId: 3, expressDoneAt: '2026-12-08T07:05:00Z', expressDoneByName: 'Sales Support' }),
     ];
-    const counts = { all: 5, awaitingNumber: 1, awaitingMoney: 2, complete: 2, overdue: 1, notDue: 0, noDueDate: 1, todayCount: 0, todayTotal: 0 };
+    const counts = { all: 6, awaitingNumber: 1, awaitingMoney: 3, complete: 2, overdue: 1, notDue: 0, noDueDate: 2, todayCount: 0, todayTotal: 0 };
     api.salesDocuments.money.mockImplementation(async ({ status } = {}) => ({ rows: moneyRows.filter((r) => !status || r.status === status), counts }));
 
     renderListPage(salesUser);
@@ -348,11 +349,11 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     fireEvent.keyDown(screen.getByText('IV2699901').closest('tr'), { key: 'Enter' });
     await waitFor(() => expect(fetched).toHaveBeenCalledWith(expect.stringContaining('/api/attachments/501/file'), expect.anything()));
     vi.unstubAllGlobals();
-    await waitFor(() => expect(screen.getByTestId('fin-received').textContent).toBe('การรับเงิน5'));
+    await waitFor(() => expect(screen.getByTestId('fin-received').textContent).toBe('การรับเงิน6'));
     fireEvent.click(screen.getByTestId('fin-received'));
     expect(await screen.findByText('PR-2026-9001')).not.toBeNull();
     expect(screen.getByTestId('money-chip-AWAITING_NUMBER').textContent).toBe('รอออก AI / IV1');
-    expect(screen.getByTestId('money-chip-AWAITING_MONEY').textContent).toBe('AI / IV รอตามเงิน2');
+    expect(screen.getByTestId('money-chip-AWAITING_MONEY').textContent).toBe('AI / IV รอตามเงิน3');
     expect(screen.getByTestId('money-chip-COMPLETE').textContent).toBe('รับเงินและออกเอกสารครบแล้ว2');
     // a deposit AI is never overdue: no due date, no red; a real due date past today is overdue
     const depositAi = screen.getByText('AI2699901').closest('tr');
@@ -360,6 +361,11 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(within(depositAi).queryByText(/เกินกำหนด/)).toBeNull();
     expect(within(depositAi).getByText('ออก AI แล้ว · ยังไม่จ่าย')).not.toBeNull();
     expect(within(screen.getByText('IV2699901').closest('tr')).getByText(/เกินกำหนด/)).not.toBeNull();
+    // an unpaid remaining invoice AI reads ส่วนที่เหลือ, a deposit AI reads มัดจำ (request #136)
+    const remainingAi = screen.getByText('AI2699902').closest('tr');
+    expect(within(remainingAi).getByText('ส่วนที่เหลือ')).not.toBeNull();
+    expect(within(remainingAi).queryByText('มัดจำ')).toBeNull();
+    expect(within(depositAi).getByText('มัดจำ')).not.toBeNull();
     // Q4: a number (or the old tick) marks a receipt done, and the main button records it
     expect(screen.getByText('รับเงินแล้ว · รอออก AI/IV')).not.toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();

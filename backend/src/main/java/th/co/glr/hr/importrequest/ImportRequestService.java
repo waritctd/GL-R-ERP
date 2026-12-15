@@ -234,7 +234,8 @@ public class ImportRequestService {
 
     /**
      * Read-only twin of {@link #createDrafts}'s coverage check, for the coverage route: is there a factory
-     * on this deal that still needs an IR, and which ones? Uses the same {@link ImportRequestQueryRepository
+     * on this deal that still needs an IR, and which ones? A job whose order is not confirmed
+     * has no lines yet, so it reads as uncovered with no names; the create confirms it or says why it cannot. Uses the same {@link ImportRequestQueryRepository
      * #factoryResolutionCandidates} cascade, but creates no factory. A typed name that matches no
      * factory (or a line with no factory at all) counts as uncovered; only a LIVE (DRAFT / ISSUED) row
      * covers a factory — a SUPERSEDED one does not. A deal with nothing left to order is not uncovered.
@@ -264,7 +265,11 @@ public class ImportRequestService {
         // Keyed the way createDrafts groups: a resolved factory by id, an unresolved name by its normalized form
         // (so "Rex" and "rex " are ONE new factory), keeping the first display name.
         Map<String, String> names = new LinkedHashMap<>();
-        for (LineFactoryCandidate c : repository.factoryResolutionCandidates(ticketId)) {
+        List<LineFactoryCandidate> candidates = repository.factoryResolutionCandidates(ticketId);
+        if (candidates.isEmpty() && orderAutoConfirm != null && orderAutoConfirm.awaitsConfirm(ticketId)) {
+            return new ImportRequestCoverageResponse(true, List.of(), null);
+        }
+        for (LineFactoryCandidate c : candidates) {
             Long factoryId = c.directFactoryId() != null ? c.directFactoryId()
                 : c.candidateFactoryName() != null ? idByNormalizedName.get(normalizeFactoryName(c.candidateFactoryName()))
                 : null;

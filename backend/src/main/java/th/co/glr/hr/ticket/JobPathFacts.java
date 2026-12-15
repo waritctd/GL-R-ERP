@@ -4,7 +4,7 @@ import java.time.Instant;
 
 /** What the database says about one job, as far as the path needs. A null time means "not yet". No amounts. */
 public record JobPathFacts(
-    String salesStage, String lifecycle, String depositPolicy, Instant createdAt, String createdByName,
+    String salesStage, String lifecycle, String depositPolicy, String paymentStatus, Instant createdAt, String createdByName,
     boolean hasPricingRequest, Instant pricingDoneAt, String pricingDoneByName,
     Instant quoteDoneAt, String quoteDoneByName,
     Instant orderConfirmedAt, String orderConfirmedByName,

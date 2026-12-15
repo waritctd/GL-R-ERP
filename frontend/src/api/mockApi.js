@@ -4852,6 +4852,11 @@ function mockAutoConfirmOrder(ticket, user) {
   applyMockOrderConfirmation(ticket, approved[0], user, ticket.status);
 }
 
+// OrderAutoConfirm#awaitsConfirm: not confirmed, no lines, not pre-portal.
+function mockAwaitsConfirm(ticket) {
+  return ticket.paymentStatus == null && (ticket.items ?? []).length === 0 && !ticket.prePortal;
+}
+
 // PrePortal#confirmAndMark: an old deal's first request confirms its order, then marks it pre-portal with the deposit.
 function mockConfirmAndMark(ticket, quotationId, deposit, receivedOn, user) {
   const amount = mockRequirePreDeposit(deposit, receivedOn);
@@ -10886,7 +10891,7 @@ const MOCK_MONEY_UNPAID_DEMO = [
   { docType: 'IV', docNumber: 'IV2699090', ticketId: 12, dateDays: -9, dueIn: -3, amount: 107000, irNumber: 'IR26895', irCount: 1 },
   { docType: 'IV', docNumber: 'IV2699094', ticketId: 13, dateDays: -4, dueIn: 5, amount: 54200, irNumber: 'IR26903', irCount: 2 },
   { docType: 'IV', docNumber: 'IV2699096', ticketId: 14, dateDays: -1, dueIn: null, amount: 18190, irNumber: null, irCount: 0 },
-  { docType: 'AI', docNumber: 'AI2699016', ticketId: 21, dateDays: -5, dueIn: null, amount: 12500, irNumber: 'IR26905', irCount: 1 },
+  { docType: 'AI', docNumber: 'AI2699016', ticketId: 21, dateDays: -5, dueIn: null, amount: 12500, irNumber: 'IR26905', irCount: 1, noticeKind: 'deposit' },
 ];
 
 function mockSalesDocumentRows(rows, { from, to, q }, dateKey, numberKey) {
@@ -12781,11 +12786,17 @@ export const api = {
       const floor = FLOOR[ticket.salesStage] ?? 1;
       const live = !['CLOSED_LOST', 'CANCELLED'].includes(ticket.lifecycle);
       const defs = MOCK_JOB_PATH;
-      const doneUpTo = Math.min(floor, defs.length);
-      const current = live && doneUpTo < defs.length ? doneUpTo + 1 : 0;
+      // Spec 0024: the stage no longer proves the deposit steps while the payment track says the deposit is not in.
+      const depositNotIn = ['CUSTOMER_CONFIRMED', 'DEPOSIT_NOTICE_ISSUED'].includes(ticket.paymentStatus)
+        && !['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy)
+        && !(db.paymentReceipts ?? []).some((r) => r.ticketId === ticket.id && r.kind === 'DEPOSIT');
+      const isDone = (no) => no <= floor && !(depositNotIn && no >= 5 && no <= 8);
+      const doneUpTo = defs.filter((_, i) => isDone(i + 1)).length;
+      const currentIdx = defs.findIndex((_, i) => !isDone(i + 1));
+      const current = live && currentIdx >= 0 ? currentIdx + 1 : 0;
       let steps = defs.map((d, i) => {
         const no = i + 1;
-        const state = no <= doneUpTo ? 'DONE' : no === current ? 'CURRENT' : 'WAITING';
+        const state = isDone(no) ? 'DONE' : no === current ? 'CURRENT' : 'WAITING';
         // Mirrors JobPathBuilder: step 9 current with no goods source chosen is the rep's move (request #133).
         const pickSource = d.key === 'sourcing' && state === 'CURRENT' && ticket.fulfillmentStatus == null && ticket.procurementDecidedAt == null && !ticket.prePortal
           && !['ON_HOLD', 'DORMANT'].includes(ticket.lifecycle);
@@ -17806,6 +17817,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticket = findTicketRaw(Number(ticketId));
       const user = requireSession();
       requireStoredIrRead(ticket, user);
+      // The create confirms the order first and makes the lines, so there is nothing to name yet.
+      if (mockAwaitsConfirm(ticket)) return delay({ hasUncoveredFactories: true, uncoveredFactoryNames: [], splitPreview: null });
       // Mirrors ImportRequestService#coverage: read-only; an unresolved/unknown factory
       // (the resolver refuses without a country for a new name) counts as uncovered; only a live row covers.
       let hasUncoveredFactories = true;
@@ -19219,7 +19232,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       };
       const receipts = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
         // RECEIPT_SELECT: DEPOSIT takes the deal's ISSUED notice, BALANCE the paid round's IV and that round's ISSUED remaining invoice.
-        const round = r.kind === 'BALANCE' ? mockDeliveryRequests.find((d) => d.invoice?.receiptId === r.receiptId) : null;
+        const round = r.kind === 'BALANCE' ? mockDeliveryRequests.find((d) => d.invoice?.receiptId === r.receiptId
+          || mockSlips.some((s) => s.receiptId === r.receiptId && s.status === 'CONFIRMED' && s.ticketId === d.ticketId && s.sourceInvoiceNumber === d.invoice?.number)) : null;
         const notice = r.kind === 'DEPOSIT'
           ? [...mockDepositNotices].filter((d) => d.ticketId === r.ticketId && d.status === 'ISSUED')
             .sort((a, b) => (b.id === r.depositNoticeId) - (a.id === r.depositNoticeId) || (b.version ?? 0) - (a.version ?? 0) || b.id - a.id)[0]
@@ -19243,13 +19257,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         return line(r.ticketId, {
           rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: r.kind, docNumber: r.number, amount: r.amount, date: r.date, moneyState: r.moneyState, fileId: r.fileId,
           dueDate: due?.paymentDueDate ?? null, overdue: Boolean(due?.overdue),
+          noticeKind: r.kind === 'AI' ? (deposit ? 'deposit' : 'remaining') : null,
         });
       });
       const demo = MOCK_MONEY_UNPAID_DEMO.map((d) => {
         const dueDate = d.dueIn == null ? null : mockAddDaysIso(today, d.dueIn);
         return line(d.ticketId, {
           rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: d.docType, docNumber: d.docNumber, amount: d.amount, date: mockAddDaysIso(today, d.dateDays),
-          dueDate, overdue: dueDate != null && today > dueDate, irNumber: d.irNumber, irCount: d.irCount,
+          dueDate, overdue: dueDate != null && today > dueDate, irNumber: d.irNumber, irCount: d.irCount, noticeKind: d.noticeKind ?? null,
         });
       });
       const needle = (q ?? '').trim().toLowerCase();
