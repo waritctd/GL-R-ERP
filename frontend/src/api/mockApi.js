@@ -19368,7 +19368,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       });
     },
     // DeliveryTripService#outbound (request #140): one list in four groups (TODO, ON_TRIP, DELIVERED, ALL), searched and cut by day.
-    // DELIVERED with no dates is the last 30 days. Counts follow q and the dates, whatever view is shown.
+    // The dates cut DELIVERED only (no dates: the last 30 days). Counts follow q, and the dates for DELIVERED, whatever view is shown.
     async outbound(params = {}) {
       mockRequireOutboundReader();
       const view = params.view || 'TODO';
@@ -19391,9 +19391,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         return { round: item, group, shipDay, tripId: trip?.id ?? null, tripDate: trip?.deliveryDate ?? null, tripSlot: trip?.timeSlot ?? null, tripVehicleType: trip?.vehicleType ?? null };
       }).filter((i) => !q || [i.round.customerName, i.round.invoiceNumber, i.round.displayCode, i.round.projectName, i.round.note]
         .some((v) => String(v ?? '').toLowerCase().includes(q)));
-      const lo = (g) => (g === 'DELIVERED' && noDates ? minusDays(today, 30) : from);
-      const hi = (g) => (g === 'DELIVERED' && noDates ? today : to);
-      const kept = rows.filter((i) => (!lo(i.group) && !hi(i.group)) || (i.shipDay && (!lo(i.group) || i.shipDay >= lo(i.group)) && (!hi(i.group) || i.shipDay <= hi(i.group))));
+      // The range cuts ส่งแล้ว only (default: the last 30 days); ต้องทำ and อยู่ในรอบรถ never depend on dates.
+      const lo = noDates ? minusDays(today, 30) : from;
+      const hi = noDates ? today : to;
+      const kept = rows.filter((i) => i.group !== 'DELIVERED' || (!lo && !hi) || (i.shipDay && (!lo || i.shipDay >= lo) && (!hi || i.shipDay <= hi)));
       const count = (g) => kept.filter((i) => i.group === g).length;
       const order = { TODO: 0, ON_TRIP: 1, DELIVERED: 2 };
       const shown = kept.filter((i) => view === 'ALL' || i.group === view).sort((a, b) => order[a.group] - order[b.group]

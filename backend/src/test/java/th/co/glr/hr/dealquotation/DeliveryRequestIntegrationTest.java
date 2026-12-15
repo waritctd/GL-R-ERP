@@ -1075,6 +1075,11 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         });
         assertThat(todo.counts()).isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(1, 0, 0, 1));
         assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(rid);
+        String buyer = todo.items().get(0).round().customerName();
+        // A range that excludes today cuts ส่งแล้ว only: the to-do row and count never depend on dates.
+        var later = trips.outbound("TODO", q, TODAY.plusDays(5), TODAY.plusDays(9), manager);
+        assertThat(later.items()).extracting(i -> i.round().roundId()).containsExactly(rid);
+        assertThat(later.counts().todo()).isEqualTo(1);
 
         var trip = trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid, TODAY.plusDays(1), "เช้า", "รถกระบะ (บริษัท)", null), manager);
         var onTrip = view.apply("ON_TRIP", q);
@@ -1087,6 +1092,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             assertThat(i.shipDay()).isEqualTo(TODAY.plusDays(1));
         });
         assertThat(onTrip.counts()).isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(0, 1, 0, 1));
+        var onTripLater = trips.outbound("ON_TRIP", q, TODAY.plusDays(5), TODAY.plusDays(9), manager);
+        assertThat(onTripLater.items()).extracting(i -> i.round().roundId()).containsExactly(rid);
+        assertThat(onTripLater.counts().onTrip()).isEqualTo(1);
         assertThat(view.apply("TODO", q).items()).isEmpty();
         assertThat(view.apply("ALL", "ไม่มีใครชื่อนี้").counts().all()).isZero();
 
@@ -1095,7 +1103,10 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(delivered.items()).singleElement().satisfies(i -> {
             assertThat(i.group()).isEqualTo("DELIVERED");
             assertThat(i.shipDay()).isEqualTo(TODAY);
+            assertThat(i.round().customerName()).as("the invoice's name, read without a lookup, is the buyer the to-do row showed").isEqualTo(buyer);
         });
+        assertThat(trips.outbound("ALL", q, TODAY.plusDays(5), TODAY.plusDays(9), manager).counts())
+            .as("the range moves ส่งแล้ว only").isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(0, 0, 0, 0));
         assertThat(delivered.counts()).isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(0, 0, 1, 1));
         assertThat(delivered.from()).as("DELIVERED echoes its default 30 days").isEqualTo(TODAY.minusDays(30));
         assertThat(delivered.to()).isEqualTo(TODAY);
