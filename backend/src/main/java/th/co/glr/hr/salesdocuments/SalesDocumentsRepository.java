@@ -82,33 +82,57 @@ public class SalesDocumentsRepository {
             rs.getString("money_state"), (Long) rs.getObject("file_id")));
     }
 
-    /** One row per incoming receipt (deposit or balance, THB) on any source. {@code express}: "done" or "pending" filters on
-     * the S9 "ทำใน Express แล้ว" tick, anything else (null) keeps all. */
+    /** One row per incoming receipt (deposit or balance, THB) on any source. The row's document: a DEPOSIT receipt takes the
+     * deal's ISSUED deposit notice (its AI number); a BALANCE receipt takes the delivery round it paid (its IV number) and
+     * that round's ISSUED remaining invoice (its AI number). {@code express}: "done" (a number or the S9 "ทำใน Express แล้ว"
+     * tick) or "pending" (neither); anything else (null) keeps all. */
     public List<ReceivedRow> received(LocalDate from, LocalDate to, String q, String express) {
         StringBuilder sql = new StringBuilder("""
             SELECT * FROM (
               SELECT pr.receipt_id, pr.ticket_id, t.code, t.customer_name, pr.kind, pr.receipt_ref, pr.amount,
                      (pr.received_at AT TIME ZONE 'Asia/Bangkok')::date AS doc_date,
-                     pr.express_done_at, NULLIF(TRIM(CONCAT_WS(' ', xe.first_name_th, xe.last_name_th)), '') AS express_done_by_name
+                     pr.express_done_at, NULLIF(TRIM(CONCAT_WS(' ', xe.first_name_th, xe.last_name_th)), '') AS express_done_by_name,
+                     CASE WHEN dr.invoice_number IS NOT NULL THEN 'IV' WHEN COALESCE(dn.ai_number, rn.ai_number) IS NOT NULL THEN 'AI' END AS doc_kind,
+                     COALESCE(dr.invoice_number, dn.ai_number, rn.ai_number) AS doc_number,
+                     CASE WHEN dr.invoice_number IS NOT NULL THEN dr.invoice_date ELSE COALESCE(dn.ai_date, rn.ai_date) END AS doc_date_of,
+                     CASE WHEN dn.id IS NOT NULL THEN 'deposit' WHEN rn.id IS NOT NULL THEN 'remaining' END AS notice_kind,
+                     COALESCE(dn.id, rn.id) AS notice_id, COALESCE(dn.ai_number, rn.ai_number) AS ai_number,
+                     COALESCE(dn.ai_date, rn.ai_date) AS ai_date, COALESCE(dn.ai_attachment_id, rn.ai_attachment_id) AS ai_attachment_id
                 FROM sales.payment_receipt pr
                 JOIN sales.ticket t ON t.ticket_id = pr.ticket_id
                 LEFT JOIN hr.employee xe ON xe.employee_id = pr.express_done_by
+                LEFT JOIN LATERAL (SELECT d.invoice_number, d.invoice_date, d.delivery_request_id
+                                     FROM sales.delivery_request d
+                                    WHERE pr.kind = 'BALANCE' AND d.receipt_id = pr.receipt_id
+                                    ORDER BY d.delivery_request_id LIMIT 1) dr ON TRUE
+                LEFT JOIN LATERAL (SELECT d.deposit_notice_id AS id, d.ai_number, d.ai_date, d.ai_attachment_id
+                                     FROM sales.deposit_notice d
+                                    WHERE pr.kind = 'DEPOSIT' AND d.ticket_id = pr.ticket_id AND d.status = 'ISSUED'
+                                    ORDER BY (d.deposit_notice_id = pr.deposit_notice_id) DESC, d.version DESC, d.deposit_notice_id DESC
+                                    LIMIT 1) dn ON TRUE
+                LEFT JOIN LATERAL (SELECT r.id, r.ai_number, r.ai_date, r.ai_attachment_id
+                                     FROM sales.remaining_invoice r
+                                    WHERE pr.kind = 'BALANCE' AND r.ticket_id = pr.ticket_id AND r.status = 'ISSUED'
+                                      AND r.delivery_request_id IS NOT DISTINCT FROM dr.delivery_request_id
+                                    ORDER BY r.id DESC LIMIT 1) rn ON TRUE
                WHERE pr.kind IN ('DEPOSIT', 'BALANCE') AND pr.currency = 'THB'
             ) x WHERE TRUE
             """);
         MapSqlParameterSource params = new MapSqlParameterSource();
         if ("done".equals(express)) {
-            sql.append(" AND x.express_done_at IS NOT NULL");
+            sql.append(" AND (x.express_done_at IS NOT NULL OR x.doc_number IS NOT NULL)");
         } else if ("pending".equals(express)) {
-            sql.append(" AND x.express_done_at IS NULL");
+            sql.append(" AND x.express_done_at IS NULL AND x.doc_number IS NULL");
         }
-        filters(sql, params, from, to, q, "x.doc_date", "x.customer_name", "x.code", "x.receipt_ref");
+        filters(sql, params, from, to, q, "x.doc_date", "x.customer_name", "x.code", "x.receipt_ref", "x.doc_number");
         sql.append(" ORDER BY x.doc_date DESC, x.receipt_id DESC LIMIT ").append(LIMIT);
         return jdbc.query(sql.toString(), params, (rs, i) -> new ReceivedRow(rs.getLong("receipt_id"),
             rs.getLong("ticket_id"), rs.getString("code"), rs.getString("customer_name"), rs.getString("kind"),
             rs.getString("receipt_ref"), rs.getBigDecimal("amount"), localDate(rs.getDate("doc_date")),
             rs.getTimestamp("express_done_at") == null ? null : rs.getTimestamp("express_done_at").toInstant(),
-            rs.getString("express_done_by_name")));
+            rs.getString("express_done_by_name"), rs.getString("doc_kind"), rs.getString("doc_number"),
+            localDate(rs.getDate("doc_date_of")), rs.getString("notice_kind"), (Long) rs.getObject("notice_id"),
+            rs.getString("ai_number"), localDate(rs.getDate("ai_date")), (Long) rs.getObject("ai_attachment_id")));
     }
 
     /** strpos, not LIKE: a typed % _ or backslash is plain text. */

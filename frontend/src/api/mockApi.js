@@ -176,7 +176,7 @@ for (const t of db.tickets) {
 db.paymentReceipts = db.paymentReceipts || [
   { receiptId: 1, ticketId: 12, kind: 'DEPOSIT', amount: 65000, currency: 'THB', receivedAt: '2026-06-18T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำจากใบแจ้งยอด', depositNoticeId: null, receiptRef: 'MOCK-12-DEP', createdAt: '2026-06-18T08:00:00Z', source: 'MANUAL', customerName: null },
   { receiptId: 2, ticketId: 13, kind: 'DEPOSIT', amount: 66250, currency: 'THB', receivedAt: '2026-06-02T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ', depositNoticeId: null, receiptRef: 'MOCK-13-DEP', createdAt: '2026-06-02T08:00:00Z' },
-  { receiptId: 3, ticketId: 14, kind: 'DEPOSIT', amount: 312000, currency: 'THB', receivedAt: '2026-05-20T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ', depositNoticeId: null, receiptRef: 'MOCK-14-DEP', createdAt: '2026-05-20T08:00:00Z' },
+  { receiptId: 3, ticketId: 14, kind: 'DEPOSIT', amount: 312000, currency: 'THB', receivedAt: '2026-05-20T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ', depositNoticeId: null, receiptRef: 'MOCK-14-DEP', createdAt: '2026-05-20T08:00:00Z', expressDoneAt: '2026-05-21T08:00:00Z', expressDoneByName: 'คุณบัญชี การเงิน' },
   { receiptId: 4, ticketId: 14, kind: 'BALANCE', amount: 312000, currency: 'THB', receivedAt: '2026-07-05T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับชำระส่วนที่เหลือ', depositNoticeId: null, receiptRef: 'MOCK-14-BAL', createdAt: '2026-07-05T08:00:00Z' },
   // Tickets 19-25 (ฝ่ายบัญชี money-cycle deals, demoSales.js). These rows are what put each deal in its intended
   // bucket: derivePaymentFields derives amountOutstanding as payable - sum(receipts), and both `overdue` and
@@ -1171,6 +1171,11 @@ let mockDiscountApprovalSeq = 1;
   mockDealActivities.push(...salesSeed.dealActivities);
   mockDealActivitySeq = salesSeed.nextSeq.dealActivity;
   mockDepositNotices.push(...salesSeed.depositNotices);
+  // รับเงินแล้ว tab states (request #136): an issued notice still waiting for its Express number, and one holding an AI number.
+  mockDepositNotices.push(
+    { id: 9001, ticketId: 12, status: 'ISSUED', version: 1, docNumber: 'GLRD26901', aiNumber: null, aiDate: null, aiAttachmentId: null },
+    { id: 9002, ticketId: 21, status: 'ISSUED', version: 1, docNumber: 'GLRD26902', aiNumber: 'AI2699015', aiDate: '2026-06-30', aiAttachmentId: null },
+  );
   mockDocSeq = salesSeed.nextSeq.doc;
   mockDocNumberSeq = salesSeed.nextSeq.docNumber;
   mockPricingRequests.push(...salesSeed.pricingRequests);
@@ -10845,7 +10850,7 @@ function mockSalesDocumentRows(rows, { from, to, q }, dateKey, numberKey) {
   const needle = (q ?? '').trim().toLowerCase();
   return rows
     .filter((r) => (!from || (r[dateKey] ?? '') >= from) && (!to || (r[dateKey] ?? '') <= to))
-    .filter((r) => !needle || [r.customerName, r.ticketCode, r[numberKey]].some((v) => String(v ?? '').toLowerCase().includes(needle)))
+    .filter((r) => !needle || [r.customerName, r.ticketCode, r[numberKey], r.docNumber].some((v) => String(v ?? '').toLowerCase().includes(needle)))
     .sort((a, b) => String(b[dateKey] ?? '').localeCompare(String(a[dateKey] ?? '')))
     .slice(0, 500);
 }
@@ -19156,12 +19161,23 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       requireMockSalesDocuments();
       const rows = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
         const ticket = db.tickets.find((t) => t.id === r.ticketId);
+        // SalesDocumentsRepository#received: DEPOSIT takes the deal's ISSUED notice, BALANCE the paid round's IV and that round's ISSUED remaining invoice.
+        const round = r.kind === 'BALANCE' ? mockDeliveryRequests.find((d) => d.invoice?.receiptId === r.receiptId) : null;
+        const notice = r.kind === 'DEPOSIT'
+          ? [...mockDepositNotices].filter((d) => d.ticketId === r.ticketId && d.status === 'ISSUED')
+            .sort((a, b) => (b.id === r.depositNoticeId) - (a.id === r.depositNoticeId) || (b.version ?? 0) - (a.version ?? 0) || b.id - a.id)[0]
+          : [...mockRemainingInvoices].reverse().find((d) => d.ticketId === r.ticketId && d.status === 'ISSUED' && (d.deliveryRequestId ?? null) === (round?.id ?? null));
+        const iv = round?.invoice?.number ? round.invoice : null;
+        const ai = notice?.aiNumber ?? null;
         return {
           receiptId: r.receiptId, ticketId: r.ticketId, ticketCode: ticket?.code ?? '', customerName: ticket?.customerName ?? null, kind: r.kind,
           docCode: r.receiptRef ?? null, amount: r.amount, receivedDate: String(r.receivedAt).slice(0, 10),
           expressDoneAt: r.expressDoneAt ?? null, expressDoneByName: r.expressDoneByName ?? null,
+          docKind: iv ? 'IV' : ai ? 'AI' : null, docNumber: iv ? iv.number : ai, docDate: iv ? (iv.date ?? null) : (ai ? (notice.aiDate ?? null) : null),
+          noticeKind: notice ? (r.kind === 'DEPOSIT' ? 'deposit' : 'remaining') : null, noticeId: notice?.id ?? null,
+          aiNumber: ai, aiDate: notice?.aiDate ?? null, aiAttachmentId: notice?.aiAttachmentId ?? null,
         };
-      }).filter((r) => express === 'done' ? r.expressDoneAt : express === 'pending' ? !r.expressDoneAt : true);
+      }).filter((r) => express === 'done' ? (r.expressDoneAt || r.docNumber) : express === 'pending' ? !(r.expressDoneAt || r.docNumber) : true);
       return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'receivedDate', 'docCode') });
     },
   },

@@ -304,11 +304,12 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
       { kind: 'IV', number: 'IV2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: 1, date: '2026-12-06', amount: 48150, moneyState: 'SLIP_SENT', fileId: 501 },
     ] });
     const receipts = [
-      { receiptId: 1, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', kind: 'DEPOSIT', docCode: 'GLRD69901', amount: 66250, receivedDate: '2026-12-02', expressDoneAt: null, expressDoneByName: null },
-      { receiptId: 2, ticketId: 93, ticketCode: 'PR-2026-9003', customerName: 'ร้านตัวอย่าง', kind: 'BALANCE', docCode: 'GLRD69903', amount: 24075, receivedDate: '2026-12-08', expressDoneAt: '2026-12-08T07:05:00Z', expressDoneByName: 'Sales Support' },
+      { receiptId: 1, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', kind: 'DEPOSIT', docCode: 'GLRD69901', amount: 66250, receivedDate: '2026-12-02', expressDoneAt: null, expressDoneByName: null, docKind: null, docNumber: null, docDate: null, noticeKind: 'deposit', noticeId: 501, aiNumber: null, aiDate: null, aiAttachmentId: null },
+      { receiptId: 2, ticketId: 93, ticketCode: 'PR-2026-9003', customerName: 'ร้านตัวอย่าง', kind: 'BALANCE', docCode: 'GLRD69903', amount: 24075, receivedDate: '2026-12-08', expressDoneAt: null, expressDoneByName: null, docKind: 'AI', docNumber: 'AI2699015', docDate: '2026-12-08', noticeKind: 'remaining', noticeId: 502, aiNumber: 'AI2699015', aiDate: '2026-12-08', aiAttachmentId: null },
+      { receiptId: 3, ticketId: 94, ticketCode: 'PR-2026-9004', customerName: 'คุณตัวอย่าง', kind: 'BALANCE', docCode: null, amount: 4200, receivedDate: '2026-12-07', expressDoneAt: '2026-12-08T07:05:00Z', expressDoneByName: 'Sales Support', docKind: null, docNumber: null, docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null },
     ];
     api.salesDocuments.received.mockImplementation(async ({ express } = {}) => ({
-      rows: receipts.filter((r) => (express === 'done' ? r.expressDoneAt : express === 'pending' ? !r.expressDoneAt : true)),
+      rows: receipts.filter((r) => (express === 'done' ? (r.docNumber || r.expressDoneAt) : express === 'pending' ? !(r.docNumber || r.expressDoneAt) : true)),
     }));
 
     renderListPage(salesUser);
@@ -342,16 +343,30 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     await waitFor(() => expect(fetched).toHaveBeenCalledWith(expect.stringContaining('/api/attachments/501/file'), expect.anything()));
     vi.unstubAllGlobals();
     fireEvent.click(screen.getByTestId('fin-received'));
-    // default chip = ยังไม่ทำใน Express, counts from the unfiltered list; the tick control shows to Sales Support
+    // default chip = รอออก AI / IV; the number (or the old tick) marks a row done, and the main button records it
     expect(await screen.findByText('PR-2026-9001 · GLRD69901 · ใบแจ้งมัดจำ')).not.toBeNull();
     expect(screen.queryByText('PR-2026-9003 · GLRD69903 · ใบแจ้งหนี้ส่วนที่เหลือ')).toBeNull();
-    expect(screen.getByTestId('express-chip-pending').textContent).toBe('ยังไม่ทำใน Express1');
-    expect(screen.getByTestId('express-chip-done').textContent).toBe('ทำใน Express แล้ว1');
-    expect(screen.getByRole('checkbox', { name: 'ทำใน Express แล้ว' }).checked).toBe(false);
+    expect(screen.getByTestId('express-chip-pending').textContent).toBe('รอออก AI / IV1');
+    expect(screen.getByTestId('express-chip-done').textContent).toBe('ออกเอกสารแล้ว2');
+    expect(screen.getByText('รับเงินแล้ว · รอออก AI/IV')).not.toBeNull();
+    expect(screen.getByText('ยังไม่มีเลข')).not.toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByRole('button', { name: 'บันทึกเลข AI / IV' })).not.toBeNull();
+    fireEvent.click(screen.getByTestId('received-menu'));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['บันทึกเลข AI / IV', 'เอกสารสำหรับ Express', 'เปิดหน้างาน', 'ติ๊ก ทำใน Express แล้ว']);
+    fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(screen.getByTestId('express-chip-done'));
     expect(await screen.findByText('PR-2026-9003 · GLRD69903 · ใบแจ้งหนี้ส่วนที่เหลือ')).not.toBeNull();
-    expect(screen.getByText(/โดย Sales Support/)).not.toBeNull();
-    expect(screen.getByRole('checkbox', { name: 'ทำใน Express แล้ว' }).checked).toBe(true);
+    expect(screen.getAllByText('รับเงินแล้ว · ออกเอกสารแล้ว')).toHaveLength(2);
+    expect(screen.getByText('AI2699015')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'บันทึกเลข AI / IV' })).toBeNull();
+    fireEvent.click(screen.getAllByTestId('received-menu')[0]);
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['แก้เลข AI / IV', 'เอกสารสำหรับ Express', 'เปิดหน้างาน']);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    // the old tick still marks a row done, and only such a row (no number) offers the untick
+    expect(screen.getByText('ติ๊ก ทำใน Express แล้ว')).not.toBeNull();
+    fireEvent.click(screen.getAllByTestId('received-menu')[1]);
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['เอกสารสำหรับ Express', 'เปิดหน้างาน', 'ยกเลิกติ๊ก ทำใน Express']);
   });
 
   it('a quotation row lists the documents made from it; an invoice opens the dialog on that quotation', async () => {

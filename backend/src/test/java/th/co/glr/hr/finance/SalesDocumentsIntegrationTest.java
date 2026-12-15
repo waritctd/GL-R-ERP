@@ -64,6 +64,28 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(done).hasSize(1);
         assertThat(done.get(0).expressDoneAt()).isNotNull();
         assertThat(done.get(0).expressDoneByName()).isNotBlank();
+        // The number replaces the tick: untick, issue a notice, then pending until it holds an AI number, no tick needed
+        jdbc.update("UPDATE sales.payment_receipt SET express_done_at = NULL, express_done_by = NULL WHERE receipt_id = :r",
+            new MapSqlParameterSource("r", rows.get(0).receiptId()));
+        long noticeId = jdbc.queryForObject("""
+            INSERT INTO sales.deposit_notice (ticket_id, version, status, customer_name, deposit_percent, subtotal, deposit_amount,
+                vat_percent, vat_amount, total_payable)
+            VALUES (:t, 1, 'ISSUED', 'บริษัท ตัวอย่าง จำกัด', 0.3, 1000.00, 300.00, 0.07, 21.00, 321.00)
+            RETURNING deposit_notice_id
+            """, new MapSqlParameterSource("t", deal), Long.class);
+        var waiting = docs.received(null, null, null, "pending", accountUser).rows();
+        assertThat(waiting).hasSize(1);
+        assertThat(waiting.get(0).noticeKind()).isEqualTo("deposit");
+        assertThat(waiting.get(0).noticeId()).isEqualTo(noticeId);
+        assertThat(waiting.get(0).docNumber()).isNull();
+        jdbc.update("UPDATE sales.deposit_notice SET ai_number = 'AI2699777', ai_date = DATE '2026-12-08' WHERE deposit_notice_id = :n",
+            new MapSqlParameterSource("n", noticeId));
+        assertThat(docs.received(null, null, null, "pending", accountUser).rows()).isEmpty();
+        var numbered = docs.received(null, null, "AI2699777", "done", accountUser).rows();
+        assertThat(numbered).hasSize(1);
+        assertThat(numbered.get(0).docKind()).isEqualTo("AI");
+        assertThat(numbered.get(0).docNumber()).isEqualTo("AI2699777");
+        assertThat(numbered.get(0).expressDoneAt()).isNull();
         assertThat(docs.received(null, null, "ลูกค้าทดสอบ", null, accountUser).rows()).hasSize(1);
         assertThat(docs.received(null, null, "ไม่มีชื่อนี้", null, accountUser).rows()).isEmpty();
         assertThat(docs.received(LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).plusDays(1), null, null, null, accountUser).rows()).isEmpty();

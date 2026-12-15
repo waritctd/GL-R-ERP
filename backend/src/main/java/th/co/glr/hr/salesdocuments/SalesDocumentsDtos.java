@@ -22,10 +22,14 @@ public final class SalesDocumentsDtos {
 
     /** One receipt. {@code kind} DEPOSIT (ใบแจ้งมัดจำ) or BALANCE (ใบแจ้งหนี้ส่วนที่เหลือ); {@code docCode} is the Express
      * document number when the receipt has one. {@code expressDoneAt} / {@code expressDoneByName}: the S9 "ทำใน Express แล้ว"
-     * tick, null while not ticked. */
+     * tick, null while not ticked. {@code docKind}/{@code docNumber}/{@code docDate}: the row's own document, IV (the paid delivery
+     * round's tax invoice) when it has one, else AI (the issued notice's Express number), else null. {@code noticeKind}
+     * ("deposit" | "remaining") and {@code noticeId}: the ISSUED notice a number can be typed on, null when none;
+     * {@code aiNumber}/{@code aiDate}/{@code aiAttachmentId}: that notice's own AI fields (kept even when an IV wins). */
     public record ReceivedRow(long receiptId, long ticketId, String ticketCode, String customerName, String kind,
                               String docCode, BigDecimal amount, LocalDate receivedDate, Instant expressDoneAt,
-                              String expressDoneByName) {
+                              String expressDoneByName, String docKind, String docNumber, LocalDate docDate,
+                              String noticeKind, Long noticeId, String aiNumber, LocalDate aiDate, Long aiAttachmentId) {
     }
 
     public record TaxInvoices(List<TaxInvoiceRow> rows) {

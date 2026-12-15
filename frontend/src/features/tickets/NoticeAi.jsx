@@ -55,7 +55,8 @@ export function NoticeAiLine({ kind, notice, ticketId, user, showToast }) {
   );
 }
 
-function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose }) {
+/** The record sheet. {@code title}/{@code fieldLabel} default to the deal page's wording; {@code onSaved} lets a list outside the deal page refresh. */
+export function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose, onSaved, title = 'เลข AI จาก Express', fieldLabel = 'เลข AI' }) {
   const queryClient = useQueryClient();
   const [aiNumber, setAiNumber] = useState(notice.aiNumber ?? '');
   const [aiDate, setAiDate] = useState(notice.aiDate ?? bangkokTodayIso());
@@ -75,6 +76,7 @@ function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose }) {
     },
     onSuccess: (res, body) => {
       invalidateDealDocuments(queryClient, ticketId);
+      onSaved?.();
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) });
       const others = res.otherJobs ?? [];
@@ -91,7 +93,7 @@ function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose }) {
   const submit = (clear) => save.mutate({ aiNumber: clear ? '' : aiNumber.trim(), aiDate: aiDate || bangkokTodayIso(), attachmentId: clear ? null : keptId });
   return (
     <Modal
-      title="เลข AI จาก Express" size="sm" onClose={onClose} testId="notice-ai-dialog"
+      title={title} size="sm" onClose={onClose} testId="notice-ai-dialog"
       footer={otherJobs.length ? <Button type="button" variant="primary" onClick={onClose}>ปิด</Button> : (
         <>
           {notice.aiNumber ? <Button type="button" variant="secondary" disabled={save.isPending} onClick={() => submit(true)}>ล้างเลข AI</Button> : null}
@@ -107,7 +109,7 @@ function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose }) {
       ) : (
         <div className="flex flex-col gap-3">
           <label className="flex flex-col gap-1 text-sm font-bold text-text">
-            เลข AI
+            {fieldLabel}
             <input type="text" maxLength={60} value={aiNumber} onChange={(e) => setAiNumber(e.target.value)} />
           </label>
           <label className="flex flex-col gap-1 text-sm font-bold text-text">

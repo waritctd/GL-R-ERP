@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
@@ -14,7 +14,8 @@ import { downloadBlob, fetchDocumentBlob } from '../../utils/download.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
 import { canViewTaxInvoices } from '../../app/permissions.js';
 import { ExpressDocuments } from '../finance/ExpressDocuments.jsx';
-import { ExpressDoneTick } from '../tickets/NoticeAi.jsx';
+import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
+import { NoticeAiDialog, canActOnAi } from '../tickets/NoticeAi.jsx';
 import { SlipFields, unresolvedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
 
 // เอกสารขาย › การเงิน (spec 0015 S8, board RV4): three read only lists under one second level. The server decides who
@@ -28,8 +29,8 @@ export const FIN_TABS = [
 
 const GRID_SLIPS = 'grid-cols-[minmax(0,2fr)_minmax(8rem,.8fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(9rem,.9fr)]';
 const GRID_INVOICES = 'grid-cols-[minmax(0,2fr)_minmax(11rem,1fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(10rem,1fr)]';
-const GRID_RECEIVED = 'grid-cols-[minmax(0,2fr)_minmax(8rem,.8fr)_minmax(7rem,.8fr)_minmax(12rem,1.2fr)_minmax(7rem,.6fr)]';
-const EXPRESS_CHIPS = [['pending', 'ยังไม่ทำใน Express'], ['done', 'ทำใน Express แล้ว'], ['all', 'ทั้งหมด']];
+const GRID_RECEIVED = 'grid-cols-[minmax(0,1.6fr)_minmax(7rem,.6fr)_minmax(7rem,.6fr)_minmax(13rem,1fr)_minmax(9rem,.8fr)_minmax(13rem,1fr)]';
+const EXPRESS_CHIPS = [['pending', 'รอออก AI / IV'], ['done', 'ออกเอกสารแล้ว'], ['all', 'ทั้งหมด']];
 
 const MONEY_STATE = {
   PAID: { label: 'รับเงินแล้ว', tone: 'success' },
@@ -200,20 +201,69 @@ function ExpressDocsModal({ row, onClose }) {
 
 function ReceivedList({ rows, loading, error, user, showToast, express }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(null);
-  const tick = (r) => (
-    <ExpressDoneTick receipt={r} user={user} showToast={showToast} onChanged={() => queryClient.invalidateQueries({ queryKey: ['sales-documents', 'received'] })} />
-  );
-  const docs = (r) => (
-    <Button type="button" variant="secondary" className="min-h-11" onClick={() => setOpen(r)}><Icon name="fileText" size={16} />เอกสาร</Button>
-  );
+  const [recording, setRecording] = useState(null);
+  const canAct = canActOnAi(user);
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['sales-documents', 'received'] });
+    queryClient.invalidateQueries({ queryKey: ['sales-documents', 'tax-invoices'] });
+  };
+  const tick = useMutation({
+    mutationFn: (r) => (r.expressDoneAt ? api.tickets.clearReceiptExpressDone(r.receiptId) : api.tickets.setReceiptExpressDone(r.receiptId)),
+    onSuccess: refresh,
+    onError: (err) => showToast?.('error', err.message || 'บันทึกไม่สำเร็จ'),
+  });
+  // Done = a number or the old "ทำใน Express แล้ว" tick. The number is the main signal; the tick is the fallback.
+  const done = (r) => Boolean(r.docNumber || r.expressDoneAt);
+  const status = (r) => (done(r)
+    ? <StatusBadge tone="success">รับเงินแล้ว · ออกเอกสารแล้ว</StatusBadge>
+    : <StatusBadge tone="warning">รับเงินแล้ว · รอออก AI/IV</StatusBadge>);
   const sub = (r) => [r.ticketCode, r.docCode, PURPOSE[r.kind] ?? r.kind].filter(Boolean).join(' · ');
+  const docCell = (r) => {
+    if (r.docNumber) {
+      return (
+        <div className="grid gap-0.5" data-testid="received-doc">
+          <span className="inline-flex items-baseline gap-1.5"><span className="text-2xs text-text-muted">{r.docKind}</span><b className="font-mono text-sm">{r.docNumber}</b></span>
+          {r.docDate ? <small className="text-xs text-text-muted">{formatThaiDate(r.docDate)}</small> : null}
+        </div>
+      );
+    }
+    if (r.expressDoneAt) {
+      return (
+        <div className="grid gap-0.5 text-xs text-text-muted" data-testid="received-doc">
+          <span>ติ๊ก ทำใน Express แล้ว</span>
+          <span>{r.expressDoneByName || '-'} · {formatThaiDate(r.expressDoneAt)}</span>
+        </div>
+      );
+    }
+    return <span className="text-sm text-text-muted" data-testid="received-doc">{r.noticeId != null ? 'ยังไม่มีเลข' : 'ไม่มีเอกสารให้ใส่เลข'}</span>;
+  };
+  const canRecord = (r) => canAct && r.noticeId != null && !r.docNumber;
+  const primary = (r) => (canRecord(r)
+    ? <Button type="button" variant="primary" className="min-h-11" onClick={() => setRecording(r)}>บันทึกเลข AI / IV</Button> : null);
+  const menu = (r) => {
+    const items = [];
+    if (canAct && r.noticeId != null && r.docKind !== 'IV') {
+      items.push({ key: 'record', label: r.aiNumber ? 'แก้เลข AI / IV' : 'บันทึกเลข AI / IV', onSelect: () => setRecording(r) });
+    }
+    items.push({ key: 'docs', label: 'เอกสารสำหรับ Express', onSelect: () => setOpen(r) });
+    items.push({ key: 'deal', label: 'เปิดหน้างาน', onSelect: () => navigate(`/tickets/${r.ticketId}`) });
+    if (canAct && !r.docNumber) {
+      items.push(r.expressDoneAt
+        ? { key: 'untick', label: 'ยกเลิกติ๊ก ทำใน Express', onSelect: () => tick.mutate(r) }
+        : { key: 'tick', label: 'ติ๊ก ทำใน Express แล้ว', onSelect: () => tick.mutate(r) });
+    }
+    return <OverflowMenu items={items} sheetTitle={[r.customerName, `${formatMoney(r.amount)} บาท`].filter(Boolean).join(' · ')} triggerProps={{ 'data-testid': 'received-menu', className: 'min-h-11 min-w-11' }} />;
+  };
+  const actions = (r) => <div className="flex items-center justify-end gap-2">{primary(r)}{menu(r)}</div>;
   const columns = [
     { key: 'customer', header: 'ลูกค้า / เอกสาร', render: (r) => <CustomerCell name={r.customerName} sub={sub(r)} /> },
     { key: 'amount', header: 'ยอดรับ', align: 'right', render: (r) => money(r.amount) },
     { key: 'date', header: 'วันที่รับ', render: (r) => <span className="text-sm">{formatThaiDate(r.receivedDate)}</span> },
-    { key: 'express', header: 'Express', render: tick },
-    { key: 'actions', header: '', align: 'right', render: docs },
+    { key: 'status', header: 'สถานะ', render: status },
+    { key: 'doc', header: 'เลข AI / IV', render: docCell },
+    { key: 'actions', header: '', align: 'right', render: actions },
   ];
   return (
     <>
@@ -221,14 +271,19 @@ function ReceivedList({ rows, loading, error, user, showToast, express }) {
         hideSinglePage
         mobileCard={(r) => (
           <div className="grid gap-2" data-testid="fin-received-card">
-            <div className="flex items-start justify-between gap-2"><b className="text-sm [overflow-wrap:anywhere]">{r.customerName ?? '-'}</b>{money(r.amount)}</div>
+            <div className="flex items-start justify-between gap-2"><b className="text-sm [overflow-wrap:anywhere]">{r.customerName ?? '-'}</b>{status(r)}</div>
             <span className="text-xs text-text-muted">{`${sub(r)} · รับ ${formatThaiDate(r.receivedDate)}`}</span>
-            {tick(r)}
-            {docs(r)}
+            <div className="flex items-baseline gap-2 text-xs text-text-muted"><b className="text-sm text-text">{formatMoney(r.amount)} บาท</b>{docCell(r)}</div>
+            {actions(r)}
           </div>
         )}
-        emptyState={{ icon: 'fileText', title: express === 'pending' ? 'ทำใน Express ครบแล้ว' : 'ยังไม่มีรายการรับเงิน' }} />
+        emptyState={{ icon: 'fileText', title: express === 'pending' ? 'ออกเอกสารครบแล้ว' : 'ยังไม่มีรายการรับเงิน' }} />
       {open ? <ExpressDocsModal row={open} onClose={() => setOpen(null)} /> : null}
+      {recording ? (
+        <NoticeAiDialog kind={recording.noticeKind} ticketId={recording.ticketId} showToast={showToast} onClose={() => setRecording(null)} onSaved={refresh}
+          title="บันทึกเลข AI / IV" fieldLabel="เลขที่เอกสารจาก Express"
+          notice={{ id: recording.noticeId, aiNumber: recording.aiNumber, aiDate: recording.aiDate, aiAttachmentId: recording.aiAttachmentId }} />
+      ) : null}
     </>
   );
 }
