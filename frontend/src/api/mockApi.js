@@ -4232,7 +4232,7 @@ function importListScopeIncludes(ticket) {
   if (isDealClosedOrLost(ticket)) return false;
   const hasActivePricingRequest = mockPricingRequests.some((pr) => pr.ticketId === ticket.id
     && !PRICING_REQUEST_TERMINAL_STATUSES.includes(pr.status));
-  return hasActivePricingRequest || dealStageIndex(ticket.salesStage) >= IMPORT_STAGE_SCOPE_START;
+  return hasActivePricingRequest || dealStageIndex(ticket.salesStage) >= IMPORT_STAGE_SCOPE_START || ticket.paymentStatus != null;
 }
 
 // account -- mirrors TicketRepository#appendRoleScope's account branch: every LIVE order from
@@ -4244,7 +4244,7 @@ function importListScopeIncludes(ticket) {
 const ACCOUNT_ORDER_STAGE_SCOPE_START = dealStageIndex('ORDER_RECEIVED');
 function accountListScopeIncludes(ticket) {
   const live = !['CLOSED_LOST', 'CANCELLED'].includes(ticket.lifecycle) && ticket.status !== 'cancelled';
-  if (live && dealStageIndex(ticket.salesStage) >= ACCOUNT_ORDER_STAGE_SCOPE_START) return true;
+  if (live && (dealStageIndex(ticket.salesStage) >= ACCOUNT_ORDER_STAGE_SCOPE_START || ticket.paymentStatus != null)) return true;
   if (ACCOUNT_PENDING_PAYMENT_STATUSES.includes(ticket.paymentStatus)) return true;
   return Boolean(derivePaymentFields(ticket).overdue);
 }

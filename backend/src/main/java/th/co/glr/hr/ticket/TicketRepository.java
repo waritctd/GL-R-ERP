@@ -319,6 +319,7 @@ public class TicketRepository {
                           AND pr.status NOT IN (:prTerminalStatuses)
                      )
                      OR t.sales_stage IN (:importStages)
+                     OR t.payment_status IS NOT NULL
                    )
                 """);
             params.addValue("prTerminalStatuses", PRICING_REQUEST_TERMINAL_STATUSES);
@@ -338,7 +339,7 @@ public class TicketRepository {
             (
               (t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED')
                AND t.status <> 'cancelled'
-               AND t.sales_stage IN (:accountOrderStages))
+               AND (t.sales_stage IN (:accountOrderStages) OR t.payment_status IS NOT NULL))
               OR t.payment_status IN (:accountPendingStatuses)
               OR EXISTS (SELECT 1 FROM sales.payment_slip ps WHERE ps.ticket_id = t.ticket_id AND ps.status = 'PENDING')
               OR (""" + paymentOverduePredicate("t.ticket_id") + "))\n";
