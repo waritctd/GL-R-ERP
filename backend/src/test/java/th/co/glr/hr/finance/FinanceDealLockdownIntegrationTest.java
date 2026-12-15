@@ -65,7 +65,7 @@ class FinanceDealLockdownIntegrationTest extends FinanceDealTestBase {
     void depositPaid_accountOnS15_recordsTheReceiptAndAdvancesPayment() throws Exception {
         long id = createS15Deal("DEPOSIT_NOTICE_ISSUED");
 
-        long slip = waitingSlip(id, "200000.00");
+        long slip = waitingSlip(id, "50000.00");
 
         JsonNode deal = okDeal(financeMvc.perform(json(post("/api/finance/deals/{id}/deposit-paid", id)
             .session(session(accountUser)), "{\"slipId\":" + slip + "}")));

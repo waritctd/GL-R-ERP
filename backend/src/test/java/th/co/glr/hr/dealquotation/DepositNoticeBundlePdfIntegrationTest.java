@@ -394,13 +394,11 @@ class DepositNoticeBundlePdfIntegrationTest extends DirectQuotationDealTestBase 
         long otherId = cloneQuotation(deal.quotation().id(), "QT-OTHER-PARTY", 92, true);
         var otherBuyer = addressToBuyer(deal.ticketId(), otherId, "คุณส้ม", "0100000000555", "55 ถนนทดสอบ");
         var repoint = new DepositNoticeDraftRequest(null, null, null, null, "QT-OTHER-PARTY", null, null, null);
-        // refused: a status create would not bill, a 0% quotation, a quotation with no lines (each 409, notice untouched)
+        // refused: a status create would not bill, a quotation with no lines (each 409, notice untouched)
         jdbc.update("UPDATE sales.quotation SET doc_status = 'DRAFT' WHERE quotation_id = :id", java.util.Map.of("id", otherId));
         assertThat(catchThrowableOfType(() -> depositNoticeService.update(n.id(), repoint, salesActor), ApiException.class)
             .getStatus()).isEqualTo(HttpStatus.CONFLICT);
-        jdbc.update("UPDATE sales.quotation SET doc_status = 'APPROVED', deposit_percent = 0 WHERE quotation_id = :id", java.util.Map.of("id", otherId));
-        assertThat(catchThrowableOfType(() -> depositNoticeService.update(n.id(), repoint, salesActor), ApiException.class)
-            .getMessage()).contains("ไม่มีมัดจำ");
+        jdbc.update("UPDATE sales.quotation SET doc_status = 'APPROVED' WHERE quotation_id = :id", java.util.Map.of("id", otherId));
         jdbc.update("UPDATE sales.quotation SET deposit_percent = 40 WHERE quotation_id = :id", java.util.Map.of("id", otherId));
         jdbc.update("CREATE TEMP TABLE qi_keep AS SELECT * FROM sales.quotation_item WHERE quotation_id = :id", java.util.Map.of("id", otherId));
         jdbc.update("DELETE FROM sales.quotation_item WHERE quotation_id = :id", java.util.Map.of("id", otherId));

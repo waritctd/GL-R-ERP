@@ -195,7 +195,8 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
 
     await loginAs(page, 'account');
     await page.goto(`/finance/deals/${cashDeal.id}`);
-    await page.getByRole('button', { name: 'บันทึกรับชำระ' }).first().click();
+    await page.locator('main [aria-haspopup="menu"]').first().click();
+    await page.getByRole('menuitem', { name: 'บันทึกรับชำระ' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await dialog.getByRole('radio').check();
