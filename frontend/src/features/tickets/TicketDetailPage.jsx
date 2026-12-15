@@ -2522,6 +2522,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             // Decided now: flip the cached read first so the CTA never offers จัดซื้อสินค้า again during the refetch.
             queryClient.setQueryData(queryKeys.procurementSource(ticketId), (old) => (old ? { ...old, decidedAt: new Date().toISOString(), editable: false, pending: false } : old));
             queryClient.invalidateQueries({ queryKey: queryKeys.procurementSource(ticketId) });
+            // The choice may have confirmed the order first (spec 0024 AC-5), which creates the deal lines the IR reads.
+            queryClient.invalidateQueries({ queryKey: queryKeys.storedImportRequests(ticketId) });
             // The IR itself is made from the main button that follows, never from here.
             if (anyImport) setActiveTab('ship');
           }}
