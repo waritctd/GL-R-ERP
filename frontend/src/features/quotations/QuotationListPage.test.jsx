@@ -16,6 +16,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       dealQuotations: {
         list: vi.fn(),
         counts: vi.fn(),
+        downloadPdf: vi.fn(),
       },
       depositNotices: { listAll: vi.fn(), counts: vi.fn() },
       storedRemainingInvoices: { listAll: vi.fn(), counts: vi.fn() },
@@ -305,12 +306,12 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
       { kind: 'IV', number: 'IV2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: 1, date: '2026-12-06', amount: 48150, moneyState: 'SLIP_SENT', fileId: 501 },
     ] });
     const line = (extra) => ({ rowType: 'RECEIPT', status: 'COMPLETE', docType: 'QT', docNumber: null, receiptKind: 'DEPOSIT', irNumber: null, irCount: 0, dueDate: null, overdue: false, moneyState: null,
-      docCode: null, expressDoneAt: null, expressDoneByName: null, docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null, ...extra });
+      docCode: null, expressDoneAt: null, expressDoneByName: null, docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null, fileId: null, quotationId: null, ...extra });
     const moneyRows = [
-      line({ status: 'AWAITING_NUMBER', docNumber: 'QD69-0001', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', docCode: 'GLRD69901', amount: 66250, date: '2026-12-02', receivedAt: '2026-12-02T03:00:00Z', receiptId: 1, noticeKind: 'deposit', noticeId: 501 }),
+      line({ status: 'AWAITING_NUMBER', docNumber: 'QD69-0001', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', docCode: 'GLRD69901', amount: 66250, date: '2026-12-02', receivedAt: '2026-12-02T03:00:00Z', receiptId: 1, noticeKind: 'deposit', noticeId: 501, quotationId: 7001 }),
       line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'AI', docNumber: 'AI2699901', receiptKind: null, ticketId: 95, ticketCode: 'PR-2026-9005', customerName: 'ห้างตัวอย่าง', amount: 12500, date: '2026-12-08', moneyState: 'AI_WAITING', irNumber: 'IR26905', irCount: 1, noticeKind: 'deposit' }),
       line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'AI', docNumber: 'AI2699902', receiptKind: null, ticketId: 97, ticketCode: 'PR-2026-9007', customerName: 'คลังตัวอย่าง', amount: 20000, date: '2026-12-09', moneyState: 'AI_WAITING', noticeKind: 'remaining' }),
-      line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'IV', docNumber: 'IV2699901', receiptKind: null, ticketId: 96, ticketCode: 'PR-2026-9006', customerName: 'โรงงานตัวอย่าง', amount: 48150, date: '2026-11-20', dueDate: '2026-12-01', overdue: true, moneyState: 'BILLING' }),
+      line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'IV', docNumber: 'IV2699901', receiptKind: null, ticketId: 96, ticketCode: 'PR-2026-9006', customerName: 'โรงงานตัวอย่าง', amount: 48150, date: '2026-11-20', dueDate: '2026-12-01', overdue: true, moneyState: 'BILLING', fileId: 601 }),
       line({ docType: 'AI', docNumber: 'AI2699015', receiptKind: 'BALANCE', ticketId: 93, ticketCode: 'PR-2026-9003', customerName: 'ร้านตัวอย่าง', docCode: 'GLRD69903', amount: 24075, date: '2026-12-08', receivedAt: '2026-12-08T03:00:00Z', receiptId: 2, docDate: '2026-12-08', noticeKind: 'remaining', noticeId: 502, aiNumber: 'AI2699015', aiDate: '2026-12-08' }),
       line({ docNumber: 'QD69-0004', receiptKind: 'BALANCE', ticketId: 94, ticketCode: 'PR-2026-9004', customerName: 'คุณตัวอย่าง', amount: 4200, date: '2026-12-07', receivedAt: '2026-12-07T03:00:00Z', receiptId: 3, expressDoneAt: '2026-12-08T07:05:00Z', expressDoneByName: 'Sales Support' }),
     ];
@@ -378,6 +379,16 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     // the old tick still marks a row done, and only such a row (no number) offers the untick
     expect(screen.getByText(/ติ๊ก ทำใน Express แล้ว · Sales Support/)).not.toBeNull();
     expect(menuOf(2)).toEqual(['เอกสารสำหรับ Express', 'เปิดหน้างาน', 'ยกเลิกติ๊ก ทำใน Express']);
+    // the source number opens its document only when the row holds one (QT quotation, IV file); a bare number stays text
+    expect(screen.getAllByTestId('money-doc-link').map((b) => b.getAttribute('aria-label'))).toEqual(['เปิดดู QD69-0001', 'เปิดดู IV2699901']);
+    expect(within(screen.getByText('QD69-0004').closest('tr')).queryByTestId('money-doc-link')).toBeNull();
+    const tab = { location: {}, close: vi.fn() };
+    vi.spyOn(window, 'open').mockReturnValue(tab);
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    api.dealQuotations.downloadPdf.mockResolvedValue(new Blob(['x'], { type: 'application/pdf' }));
+    fireEvent.click(screen.getByRole('button', { name: 'เปิดดู QD69-0001' }));
+    await waitFor(() => expect(api.dealQuotations.downloadPdf).toHaveBeenCalledWith(7001));
+    await waitFor(() => expect(tab.location.href).toBe('blob:x'));
     // a chip asks the server for that status
     fireEvent.click(screen.getByTestId('money-chip-AWAITING_NUMBER'));
     await waitFor(() => expect(api.salesDocuments.money).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'AWAITING_NUMBER' })));

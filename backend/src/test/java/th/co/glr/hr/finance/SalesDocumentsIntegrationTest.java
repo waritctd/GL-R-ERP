@@ -58,6 +58,7 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(row.docCode()).isEqualTo("FIN-" + deal + "-DEPOSIT");
         assertThat(row.status()).isEqualTo("AWAITING_NUMBER");
         assertThat(row.docType()).isEqualTo("QT");
+        assertThat(row.quotationId()).isNull(); // no answered quotation on this job, so nothing to open
         // the tick completes it, with who and when
         jdbc.update("UPDATE sales.payment_receipt SET express_done_at = now(), express_done_by = :e WHERE receipt_id = :r",
             new MapSqlParameterSource().addValue("e", accountUser.id()).addValue("r", row.receiptId()));

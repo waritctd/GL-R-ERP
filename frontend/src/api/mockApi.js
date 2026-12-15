@@ -10888,10 +10888,10 @@ function requireMockSalesDocuments() {
 // Demo-only unpaid AI / IV lines for mock mode (made up): an overdue IV, a not yet due IV, an IV on a job with no payment term and an
 // unpaid deposit AI (never due). dateDays: the AI / IV date from today; dueIn: days to the due date, null = none.
 const MOCK_MONEY_UNPAID_DEMO = [
-  { docType: 'IV', docNumber: 'IV2699090', ticketId: 12, dateDays: -9, dueIn: -3, amount: 107000, irNumber: 'IR26895', irCount: 1 },
+  { docType: 'IV', docNumber: 'IV2699090', ticketId: 12, dateDays: -9, dueIn: -3, amount: 107000, irNumber: 'IR26895', irCount: 1, fileId: 990001 },
   { docType: 'IV', docNumber: 'IV2699094', ticketId: 13, dateDays: -4, dueIn: 5, amount: 54200, irNumber: 'IR26903', irCount: 2 },
   { docType: 'IV', docNumber: 'IV2699096', ticketId: 14, dateDays: -1, dueIn: null, amount: 18190, irNumber: null, irCount: 0 },
-  { docType: 'AI', docNumber: 'AI2699016', ticketId: 21, dateDays: -5, dueIn: null, amount: 12500, irNumber: 'IR26905', irCount: 1, noticeKind: 'deposit' },
+  { docType: 'AI', docNumber: 'AI2699016', ticketId: 21, dateDays: -5, dueIn: null, amount: 12500, irNumber: 'IR26905', irCount: 1, noticeKind: 'deposit', fileId: 990002 },
 ];
 
 function mockSalesDocumentRows(rows, { from, to, q }, dateKey, numberKey) {
@@ -19225,7 +19225,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticketOf = (id) => db.tickets.find((t) => t.id === id);
       const irOf = (id) => mockImportRequests.filter((r) => r.ticketId === id && r.status === 'ISSUED' && r.docNumber).map((r) => r.docNumber);
       const base = { receiptKind: null, receivedAt: null, dueDate: null, overdue: false, moneyState: null, receiptId: null, docCode: null, expressDoneAt: null, expressDoneByName: null, fileId: null,
-        docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null };
+        docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null, quotationId: null };
       const line = (ticketId, extra) => {
         const ir = irOf(ticketId);
         return { ...base, ticketId, ticketCode: ticketOf(ticketId)?.code ?? '', customerName: ticketOf(ticketId)?.customerName ?? null, irNumber: ir[0] ?? null, irCount: ir.length, ...extra };
@@ -19241,9 +19241,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         const iv = round?.invoice?.number ? round.invoice : null;
         const ai = notice?.aiNumber ?? null;
         const number = iv ? iv.number : ai;
+        const governing = number ? null : mockGoverningQuotationForDepositNotice(r.ticketId);
         return line(r.ticketId, {
           rowType: 'RECEIPT', status: number || r.expressDoneAt ? 'COMPLETE' : 'AWAITING_NUMBER', docType: iv ? 'IV' : ai ? 'AI' : 'QT',
-          docNumber: number ?? mockGoverningQuotationForDepositNotice(r.ticketId)?.quotation.number ?? null, receiptKind: r.kind, amount: r.amount,
+          docNumber: number ?? governing?.quotation.number ?? null, quotationId: governing && !governing.legacy ? governing.quotation.id : null,
+          fileId: iv?.attachmentId ?? null, receiptKind: r.kind, amount: r.amount,
           date: String(r.receivedAt).slice(0, 10), receivedAt: r.receivedAt, receiptId: r.receiptId, docCode: r.receiptRef ?? null,
           expressDoneAt: r.expressDoneAt ?? null, expressDoneByName: r.expressDoneByName ?? null,
           docDate: iv ? (iv.date ?? null) : (ai ? (notice.aiDate ?? null) : null),
@@ -19264,7 +19266,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         const dueDate = d.dueIn == null ? null : mockAddDaysIso(today, d.dueIn);
         return line(d.ticketId, {
           rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: d.docType, docNumber: d.docNumber, amount: d.amount, date: mockAddDaysIso(today, d.dateDays),
-          dueDate, overdue: dueDate != null && today > dueDate, irNumber: d.irNumber, irCount: d.irCount, noticeKind: d.noticeKind ?? null,
+          dueDate, overdue: dueDate != null && today > dueDate, irNumber: d.irNumber, irCount: d.irCount, noticeKind: d.noticeKind ?? null, fileId: d.fileId ?? null,
         });
       });
       const needle = (q ?? '').trim().toLowerCase();
