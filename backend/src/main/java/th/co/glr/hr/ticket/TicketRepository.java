@@ -3495,6 +3495,17 @@ public class TicketRepository {
         return Boolean.TRUE.equals(v);
     }
 
+    /**
+     * Was the deposit taken outside the portal? The pre_portal mark, or the policy a hand data move set (NOT_REQUIRED
+     * with the pre-portal reason), which may lack the mark. A real ไม่รับมัดจำ job carries a quotation reason: false.
+     */
+    public boolean depositTakenOutsidePortal(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT pre_portal OR (deposit_policy = 'NOT_REQUIRED' AND starts_with(deposit_policy_reason, :reason))
+              FROM sales.ticket WHERE ticket_id = :id
+            """, Map.of("id", ticketId, "reason", PRE_PORTAL_POLICY_REASON), Boolean.class));
+    }
+
     /** Does the deal already hold lines (copied from the quotation when the order was confirmed)? */
     public boolean hasItems(long ticketId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(

@@ -1,6 +1,7 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemainingInvoiceDialog } from './RemainingInvoiceDialog.jsx';
 import { api } from '../../api/index.js';
@@ -85,7 +86,7 @@ function renderDialog(props = {}) {
   const onClose = vi.fn();
   render(
     <QueryClientProvider client={queryClient}>
-      <RemainingInvoiceDialog ticketId={701} onClose={onClose} {...props} />
+      <MemoryRouter><RemainingInvoiceDialog ticketId={701} onClose={onClose} {...props} /></MemoryRouter>
     </QueryClientProvider>,
   );
   return { onClose };
@@ -120,6 +121,33 @@ describe('RemainingInvoiceDialog — no live stored document (create flow)', () 
       docDate: '2026-09-01',
       notes: ['หมายเหตุ 1'],
     });
+  });
+
+  it('warns before creating when the deposit taken outside the portal is not recorded, and still lets the draft be made', async () => {
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ depositAmount: 0, outsideDepositMissing: true }) });
+    const { onClose } = renderDialog({ user: { role: 'account' } });
+
+    const warning = await screen.findByTestId('remaining-invoice-outside-deposit');
+    expect(warning.textContent).toContain('ยังไม่ได้บันทึกมัดจำที่รับนอกระบบ');
+    const link = screen.getByTestId('remaining-invoice-outside-deposit-link');
+    expect(link.textContent).toBe('บันทึกรับเงินมัดจำ');
+    expect(link.getAttribute('href')).toBe('/finance/deals/701');
+    const create = screen.getByTestId('remaining-invoice-create-draft');
+    expect(create.textContent).toBe('สร้างร่างโดยไม่หักมัดจำ');
+    expect(create.disabled).toBe(false);
+    fireEvent.click(link);
+    expect(onClose).toHaveBeenCalled();
+    cleanup();
+
+    renderDialog({ user: { role: 'sales' } });
+    expect((await screen.findByTestId('remaining-invoice-outside-deposit-link')).getAttribute('href')).toBe('/tickets/701?tab=money');
+    cleanup();
+
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ outsideDepositMissing: false }) });
+    renderDialog({ user: { role: 'sales' } });
+    await screen.findByTestId('remaining-invoice-create-draft');
+    expect(screen.queryByTestId('remaining-invoice-outside-deposit')).toBeNull();
+    expect(screen.getByTestId('remaining-invoice-create-draft').textContent).toBe('บันทึกร่าง');
   });
 
   it('a non-null blockingReason disables the create-draft button and shows the reason', async () => {

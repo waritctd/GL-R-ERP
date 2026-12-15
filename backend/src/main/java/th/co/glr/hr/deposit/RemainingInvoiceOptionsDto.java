@@ -46,7 +46,9 @@ public record RemainingInvoiceOptionsDto(
     BigDecimal totalPayable,
     List<QuotationOption> quotationOptions,
     Long       defaultQuotationId,
-    String     blockingReason
+    String     blockingReason,
+    /** Deposit taken outside the portal and no receipt recorded yet: the invoice would bill in full. A warning only. */
+    boolean    outsideDepositMissing
 ) {
     /** One selectable reference/deposit-reference suggestion: value is what the caller would send back as the query
      * param, label is what the dialog displays (identical today, kept separate so a future richer label — e.g.

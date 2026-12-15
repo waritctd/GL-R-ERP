@@ -83,6 +83,7 @@ function dueInfo(r) {
 /** The status badge: warning while a received sum waits for its number, success when filed, red only for a real overdue. */
 function statusInfo(r) {
   if (r.status === 'AWAITING_NUMBER') return { tone: 'warning', label: 'รับเงินแล้ว · รอออก AI/IV', short: 'รอออก AI/IV' };
+  if (r.status === 'COMPLETE' && r.outsidePortal) return { tone: 'success', label: 'รับเงินแล้ว · มัดจำรับนอกระบบ', short: 'มัดจำรับนอกระบบ' };
   if (r.status === 'COMPLETE') return { tone: 'success', label: 'รับเงินแล้ว · ออกเอกสารแล้ว', short: 'ออกเอกสารแล้ว' };
   if (r.moneyState === 'SLIP_WAITING') return { tone: 'warning', label: 'ออก IV แล้ว · สลิปรอยืนยัน', short: 'สลิปรอยืนยัน' };
   return { tone: r.overdue ? 'danger' : 'neutral', label: `ออก ${r.docType} แล้ว · ยังไม่จ่าย`, short: dueInfo(r).short };

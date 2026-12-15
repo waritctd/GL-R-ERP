@@ -116,7 +116,9 @@ public class SalesDocumentsRepository {
                      CASE WHEN dn.id IS NOT NULL THEN 'deposit' WHEN rn.id IS NOT NULL THEN 'remaining' END AS notice_kind,
                      COALESCE(dn.id, rn.id) AS notice_id, COALESCE(dn.ai_number, rn.ai_number) AS ai_number,
                      COALESCE(dn.ai_date, rn.ai_date) AS ai_date, COALESCE(dn.ai_attachment_id, rn.ai_attachment_id) AS ai_attachment_id,
-                     CASE WHEN dr.invoice_number IS NOT NULL THEN dr.invoice_attachment_id END AS iv_file_id
+                     CASE WHEN dr.invoice_number IS NOT NULL THEN dr.invoice_attachment_id END AS iv_file_id,
+                     (pr.kind = 'DEPOSIT' AND dn.id IS NULL AND (t.pre_portal
+                        OR (t.deposit_policy = 'NOT_REQUIRED' AND starts_with(t.deposit_policy_reason, 'PRE_PORTAL_REASON')))) AS outside_deposit
                 FROM sales.payment_receipt pr
                 JOIN sales.ticket t ON t.ticket_id = pr.ticket_id
                 LEFT JOIN hr.employee xe ON xe.employee_id = pr.express_done_by
@@ -138,7 +140,7 @@ public class SalesDocumentsRepository {
                                       AND r.delivery_request_id IS NOT DISTINCT FROM dr.delivery_request_id
                                     ORDER BY r.id DESC LIMIT 1) rn ON TRUE
                WHERE pr.kind IN ('DEPOSIT', 'BALANCE') AND pr.currency = 'THB'
-        """;
+        """.replace("PRE_PORTAL_REASON", TicketRepository.PRE_PORTAL_POLICY_REASON); // a constant with no quote characters
 
     /** The receipts of {@link #RECEIPT_SELECT} plus the IR columns and the job's answered quotation number (the source document
      * of a receipt that holds no AI / IV). COMPLETE = a number or the tick, else AWAITING_NUMBER. */
@@ -146,7 +148,7 @@ public class SalesDocumentsRepository {
         SELECT * FROM (
           SELECT r.*, COALESCE(r.doc_kind, 'QT') AS doc_type,
                  COALESCE(r.doc_number, qt.number) AS shown_number, qt.quotation_id,
-                 CASE WHEN r.doc_number IS NOT NULL OR r.express_done_at IS NOT NULL THEN 'COMPLETE' ELSE 'AWAITING_NUMBER' END AS status,
+                 CASE WHEN r.doc_number IS NOT NULL OR r.express_done_at IS NOT NULL OR r.outside_deposit THEN 'COMPLETE' ELSE 'AWAITING_NUMBER' END AS status,
                  r.receipt_ref AS doc_code,
                  IR_COLUMNS
             FROM (SELECT_RECEIPTS) r
@@ -226,7 +228,7 @@ public class SalesDocumentsRepository {
                 rs.getString("doc_code"), done == null ? null : done.toInstant(), rs.getString("express_done_by_name"), (Long) rs.getObject("iv_file_id"),
                 localDate(rs.getDate("doc_date_of")), rs.getString("notice_kind"), (Long) rs.getObject("notice_id"),
                 rs.getString("ai_number"), localDate(rs.getDate("ai_date")), (Long) rs.getObject("ai_attachment_id"),
-                (Long) rs.getObject("quotation_id"));
+                (Long) rs.getObject("quotation_id"), rs.getBoolean("outside_deposit"));
         });
     }
 
@@ -238,7 +240,7 @@ public class SalesDocumentsRepository {
             rs.getString("doc_type"), rs.getString("doc_number"), null, rs.getLong("ticket_id"), rs.getString("code"),
             rs.getString("customer_name"), rs.getString("ir_number"), rs.getInt("ir_count"), rs.getBigDecimal("amount"),
             localDate(rs.getDate("doc_date")), null, null, false, rs.getString("money_state"), null, null, null, null,
-            (Long) rs.getObject("file_id"), null, noticeKind(rs.getString("src")), null, null, null, null, null), rs.getString("src")));
+            (Long) rs.getObject("file_id"), null, noticeKind(rs.getString("src")), null, null, null, null, null, false), rs.getString("src")));
     }
 
     /** A DOCUMENT row's noticeKind, from where its number came from; a delivery IV has none. */

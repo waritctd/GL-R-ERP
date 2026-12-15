@@ -104,6 +104,7 @@ function RefRow({ to, onClick, ...body }) {
 /** An invoice row's open-in-place dialog, shared by the quotation rows and the invoice list. */
 function InvoiceDialog({ ticketId, quotationId, scopeQuotationId, canWrite, showToast, mode, onClose }) {
   const queryClient = useQueryClient();
+  const { user } = useContext(DocViewerContext);
   return (
     // The dialog is a portal, but React still bubbles its clicks to the row's own handler: stop them here.
     <span onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} role="presentation">
@@ -113,6 +114,7 @@ function InvoiceDialog({ ticketId, quotationId, scopeQuotationId, canWrite, show
         initialQuotationId={quotationId}
         scopeQuotationId={scopeQuotationId}
         canWrite={canWrite}
+        user={user}
         showToast={showToast}
         initialAction={mode}
         onClose={() => { invalidateDealDocuments(queryClient, ticketId); onClose(); }}

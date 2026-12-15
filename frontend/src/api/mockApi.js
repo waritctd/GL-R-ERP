@@ -4790,7 +4790,11 @@ function mockBecomePrePortal(ticket, deposit, receivedOn, user) {
   });
 }
 
-const MOCK_PRE_PORTAL_POLICY_NOTE = 'deposit_policy → NOT_REQUIRED — งานที่เดินมาก่อนใช้ระบบ: มัดจำรับแล้วนอกระบบ · เดิม ';
+const MOCK_PRE_PORTAL_POLICY_REASON = 'งานที่เดินมาก่อนใช้ระบบ: มัดจำรับแล้วนอกระบบ';
+const MOCK_PRE_PORTAL_POLICY_NOTE = `deposit_policy → NOT_REQUIRED — ${MOCK_PRE_PORTAL_POLICY_REASON} · เดิม `;
+// TicketRepository#depositTakenOutsidePortal: the pre_portal mark, or NOT_REQUIRED with the pre-portal reason.
+const mockDepositTakenOutside = (t) => t?.prePortal === true
+  || (t?.depositPolicy === 'NOT_REQUIRED' && String(t.depositPolicyReason ?? '').startsWith(MOCK_PRE_PORTAL_POLICY_REASON));
 
 // PrePortal#confirmIfNeeded: confirms from the chosen quotation (else the newest APPROVED) by the ordinary confirm. The
 // caller is already authorised for its own action, so no edit-access check here (the CEO may create the first IR). The stage
@@ -13338,6 +13342,8 @@ export const api = {
           quotationOptions: [],
           defaultQuotationId: null,
           blockingReason: null,
+          // DepositNoticeService: the deposit was taken before the portal and no receipt is recorded yet.
+          outsideDepositMissing: mockDepositTakenOutside(ticket) && !(sumPaid(id) > 0),
         },
       });
     },
@@ -19228,7 +19234,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticketOf = (id) => db.tickets.find((t) => t.id === id);
       const irOf = (id) => mockImportRequests.filter((r) => r.ticketId === id && r.status === 'ISSUED' && r.docNumber).map((r) => r.docNumber);
       const base = { receiptKind: null, receivedAt: null, dueDate: null, overdue: false, moneyState: null, receiptId: null, docCode: null, expressDoneAt: null, expressDoneByName: null, fileId: null,
-        docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null, quotationId: null };
+        docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null, quotationId: null, outsidePortal: false };
       const line = (ticketId, extra) => {
         const ir = irOf(ticketId);
         return { ...base, ticketId, ticketCode: ticketOf(ticketId)?.code ?? '', customerName: ticketOf(ticketId)?.customerName ?? null, irNumber: ir[0] ?? null, irCount: ir.length, ...extra };
@@ -19245,8 +19251,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         const ai = notice?.aiNumber ?? null;
         const number = iv ? iv.number : ai;
         const governing = number ? null : mockGoverningQuotationForDepositNotice(r.ticketId);
+        // RECEIPT_SELECT outside_deposit: a deposit with no notice on a job whose deposit was taken before the portal.
+        const outsidePortal = r.kind === 'DEPOSIT' && !notice && mockDepositTakenOutside(ticketOf(r.ticketId));
         return line(r.ticketId, {
-          rowType: 'RECEIPT', status: number || r.expressDoneAt ? 'COMPLETE' : 'AWAITING_NUMBER', docType: iv ? 'IV' : ai ? 'AI' : 'QT',
+          rowType: 'RECEIPT', outsidePortal, status: number || r.expressDoneAt || outsidePortal ? 'COMPLETE' : 'AWAITING_NUMBER', docType: iv ? 'IV' : ai ? 'AI' : 'QT',
           docNumber: number ?? governing?.quotation.number ?? null, quotationId: governing && !governing.legacy ? governing.quotation.id : null,
           fileId: iv?.attachmentId ?? null, receiptKind: r.kind, amount: r.amount,
           date: String(r.receivedAt).slice(0, 10), receivedAt: r.receivedAt, receiptId: r.receiptId, docCode: r.receiptRef ?? null,
