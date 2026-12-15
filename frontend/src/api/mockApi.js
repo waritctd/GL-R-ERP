@@ -181,7 +181,7 @@ db.paymentReceipts = db.paymentReceipts || [
   // Tickets 19-25 (ฝ่ายบัญชี money-cycle deals, demoSales.js). These rows are what put each deal in its intended
   // bucket: derivePaymentFields derives amountOutstanding as payable - sum(receipts), and both `overdue` and
   // closeReady() gate on that number, not on paymentStatus.
-  { receiptId: 5, ticketId: 21, kind: 'DEPOSIT', amount: 445000, currency: 'THB', receivedAt: '2026-06-30T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50% ตามใบแจ้งยอด', depositNoticeId: null, receiptRef: 'MOCK-21-DEP', createdAt: '2026-06-30T08:00:00Z' },
+  { receiptId: 5, ticketId: 21, kind: 'DEPOSIT', amount: 445000, currency: 'THB', receivedAt: '2026-06-30T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50% ตามใบแจ้งยอด', depositNoticeId: null, receiptRef: 'MOCK-21-DEP', createdAt: '2026-06-30T08:00:00Z', expressDoneAt: '2026-06-30T09:00:00Z', expressDoneByName: 'คุณบัญชี การเงิน' },
   { receiptId: 6, ticketId: 23, kind: 'DEPOSIT', amount: 780000, currency: 'THB', receivedAt: '2026-06-09T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50%', depositNoticeId: null, receiptRef: 'MOCK-23-DEP', createdAt: '2026-06-09T08:00:00Z' },
   { receiptId: 7, ticketId: 24, kind: 'DEPOSIT', amount: 324000, currency: 'THB', receivedAt: '2026-06-01T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50%', depositNoticeId: null, receiptRef: 'MOCK-24-DEP', createdAt: '2026-06-01T08:00:00Z' },
   { receiptId: 8, ticketId: 24, kind: 'BALANCE', amount: 324000, currency: 'THB', receivedAt: '2026-08-08T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับชำระส่วนที่เหลือ โอนผ่านธนาคารกสิกรไทย', depositNoticeId: null, receiptRef: 'MOCK-24-BAL', createdAt: '2026-08-08T08:00:00Z' },
@@ -10880,6 +10880,15 @@ function requireMockSalesDocuments() {
 }
 
 // Date range + contains-match over customer, job code and document number, newest first, capped at 500 (the backend's LIMIT).
+// Demo-only unpaid AI / IV lines for mock mode (made up): an overdue IV, a not yet due IV, an IV on a job with no payment term and an
+// unpaid deposit AI (never due). dateDays: the AI / IV date from today; dueIn: days to the due date, null = none.
+const MOCK_MONEY_UNPAID_DEMO = [
+  { docType: 'IV', docNumber: 'IV2699090', ticketId: 12, dateDays: -9, dueIn: -3, amount: 107000, irNumber: 'IR26895', irCount: 1 },
+  { docType: 'IV', docNumber: 'IV2699094', ticketId: 13, dateDays: -4, dueIn: 5, amount: 54200, irNumber: 'IR26903', irCount: 2 },
+  { docType: 'IV', docNumber: 'IV2699096', ticketId: 14, dateDays: -1, dueIn: null, amount: 18190, irNumber: null, irCount: 0 },
+  { docType: 'AI', docNumber: 'AI2699016', ticketId: 21, dateDays: -5, dueIn: null, amount: 12500, irNumber: 'IR26905', irCount: 1 },
+];
+
 function mockSalesDocumentRows(rows, { from, to, q }, dateKey, numberKey) {
   const needle = (q ?? '').trim().toLowerCase();
   return rows
@@ -19194,11 +19203,22 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         });
       return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'date', 'number') });
     },
-    async received({ from, to, q, express } = {}) {
+    // Mirrors SalesDocumentsRepository#money (request #136; the receipt rows are its RECEIPT_SELECT): every receipt plus every AI / IV recorded but not paid, with the same
+    // status, count and order rules. The due date is derivePaymentFields (this mock's stand-in for TicketRepository#paymentDueStates);
+    // a deposit AI never has one. MOCK_MONEY_UNPAID_DEMO adds the unpaid kinds the seed alone lacks.
+    async money({ from, to, q, docType, status } = {}) {
       requireMockSalesDocuments();
-      const rows = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
-        const ticket = db.tickets.find((t) => t.id === r.ticketId);
-        // SalesDocumentsRepository#received: DEPOSIT takes the deal's ISSUED notice, BALANCE the paid round's IV and that round's ISSUED remaining invoice.
+      const today = mockTodayIso();
+      const ticketOf = (id) => db.tickets.find((t) => t.id === id);
+      const irOf = (id) => mockImportRequests.filter((r) => r.ticketId === id && r.status === 'ISSUED' && r.docNumber).map((r) => r.docNumber);
+      const base = { receiptKind: null, receivedAt: null, dueDate: null, overdue: false, moneyState: null, receiptId: null, docCode: null, expressDoneAt: null, expressDoneByName: null, fileId: null,
+        docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null };
+      const line = (ticketId, extra) => {
+        const ir = irOf(ticketId);
+        return { ...base, ticketId, ticketCode: ticketOf(ticketId)?.code ?? '', customerName: ticketOf(ticketId)?.customerName ?? null, irNumber: ir[0] ?? null, irCount: ir.length, ...extra };
+      };
+      const receipts = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
+        // RECEIPT_SELECT: DEPOSIT takes the deal's ISSUED notice, BALANCE the paid round's IV and that round's ISSUED remaining invoice.
         const round = r.kind === 'BALANCE' ? mockDeliveryRequests.find((d) => d.invoice?.receiptId === r.receiptId) : null;
         const notice = r.kind === 'DEPOSIT'
           ? [...mockDepositNotices].filter((d) => d.ticketId === r.ticketId && d.status === 'ISSUED')
@@ -19206,16 +19226,60 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           : [...mockRemainingInvoices].reverse().find((d) => d.ticketId === r.ticketId && d.status === 'ISSUED' && (d.deliveryRequestId ?? null) === (round?.id ?? null));
         const iv = round?.invoice?.number ? round.invoice : null;
         const ai = notice?.aiNumber ?? null;
-        return {
-          receiptId: r.receiptId, ticketId: r.ticketId, ticketCode: ticket?.code ?? '', customerName: ticket?.customerName ?? null, kind: r.kind,
-          docCode: r.receiptRef ?? null, amount: r.amount, receivedDate: String(r.receivedAt).slice(0, 10),
+        const number = iv ? iv.number : ai;
+        return line(r.ticketId, {
+          rowType: 'RECEIPT', status: number || r.expressDoneAt ? 'COMPLETE' : 'AWAITING_NUMBER', docType: iv ? 'IV' : ai ? 'AI' : 'QT',
+          docNumber: number ?? mockGoverningQuotationForDepositNotice(r.ticketId)?.quotation.number ?? null, receiptKind: r.kind, amount: r.amount,
+          date: String(r.receivedAt).slice(0, 10), receivedAt: r.receivedAt, receiptId: r.receiptId, docCode: r.receiptRef ?? null,
           expressDoneAt: r.expressDoneAt ?? null, expressDoneByName: r.expressDoneByName ?? null,
-          docKind: iv ? 'IV' : ai ? 'AI' : null, docNumber: iv ? iv.number : ai, docDate: iv ? (iv.date ?? null) : (ai ? (notice.aiDate ?? null) : null),
+          docDate: iv ? (iv.date ?? null) : (ai ? (notice.aiDate ?? null) : null),
           noticeKind: notice ? (r.kind === 'DEPOSIT' ? 'deposit' : 'remaining') : null, noticeId: notice?.id ?? null,
           aiNumber: ai, aiDate: notice?.aiDate ?? null, aiAttachmentId: notice?.aiAttachmentId ?? null,
-        };
-      }).filter((r) => express === 'done' ? (r.expressDoneAt || r.docNumber) : express === 'pending' ? !(r.expressDoneAt || r.docNumber) : true);
-      return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'receivedDate', 'docCode') });
+        });
+      });
+      const unpaid = (await api.salesDocuments.taxInvoices({})).rows.filter((r) => r.moneyState !== 'PAID').map((r) => {
+        const deposit = r.kind === 'AI' && mockDepositNotices.some((d) => d.aiNumber === r.number);
+        const due = deposit ? null : derivePaymentFields(ticketOf(r.ticketId));
+        return line(r.ticketId, {
+          rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: r.kind, docNumber: r.number, amount: r.amount, date: r.date, moneyState: r.moneyState, fileId: r.fileId,
+          dueDate: due?.paymentDueDate ?? null, overdue: Boolean(due?.overdue),
+        });
+      });
+      const demo = MOCK_MONEY_UNPAID_DEMO.map((d) => {
+        const dueDate = d.dueIn == null ? null : mockAddDaysIso(today, d.dueIn);
+        return line(d.ticketId, {
+          rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: d.docType, docNumber: d.docNumber, amount: d.amount, date: mockAddDaysIso(today, d.dateDays),
+          dueDate, overdue: dueDate != null && today > dueDate, irNumber: d.irNumber, irCount: d.irCount,
+        });
+      });
+      const needle = (q ?? '').trim().toLowerCase();
+      const rows = [...receipts, ...unpaid, ...demo]
+        .filter((r) => (!from || (r.date ?? '') >= from) && (!to || (r.date ?? '') <= to) && (!docType || r.docType === docType))
+        .filter((r) => !needle || [r.customerName, r.ticketCode, r.docNumber, r.docCode, ...irOf(r.ticketId), r.irNumber].some((v) => String(v ?? '').toLowerCase().includes(needle)));
+      const waiting = rows.filter((r) => r.status === 'AWAITING_MONEY');
+      const todays = receipts.filter((r) => r.date === today);
+      const counts = {
+        all: rows.length, awaitingNumber: rows.filter((r) => r.status === 'AWAITING_NUMBER').length, awaitingMoney: waiting.length,
+        complete: rows.filter((r) => r.status === 'COMPLETE').length, overdue: waiting.filter((r) => r.overdue).length,
+        notDue: waiting.filter((r) => r.dueDate && !r.overdue).length, noDueDate: waiting.filter((r) => !r.dueDate).length,
+        todayCount: todays.length, todayTotal: todays.reduce((sum, r) => sum + Number(r.amount), 0),
+      };
+      const order = ['AWAITING_NUMBER', 'AWAITING_MONEY', 'COMPLETE'];
+      const group = (r) => (r.status !== 'AWAITING_MONEY' ? 0 : r.overdue ? 0 : r.dueDate ? 1 : 2);
+      const sorted = rows.filter((r) => !status || r.status === status).sort((a, b) => (order.indexOf(a.status) - order.indexOf(b.status))
+        || (group(a) - group(b))
+        || (a.status === 'AWAITING_MONEY' && a.dueDate && b.dueDate ? a.dueDate.localeCompare(b.dueDate) : 0)
+        || String(b.date ?? '').localeCompare(String(a.date ?? '')));
+      return delay({ rows: sorted.slice(0, 500), counts });
+    },
+    // SalesDocumentsService#moneyExport: the same filters, every row. A tab-separated stand-in (downloads as .txt) with the real header row.
+    async exportMoney(params = {}) {
+      const { rows } = await api.salesDocuments.money(params);
+      const be = (iso) => (iso ? `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}/${Number(iso.slice(0, 4)) + 543}` : '');
+      const head = ['วันที่รับเงิน/ครบกำหนด', 'ลูกค้า', 'เลขที่งาน', 'เอกสารต้นทาง', 'เลขที่ IR', 'สถานะ', 'ยอดรวม VAT', 'ทำใน Express แล้ว'];
+      const body = rows.map((r) => [be(r.dueDate ?? r.date), r.customerName ?? '', r.ticketCode, `${r.docType} ${r.docNumber ?? ''}`.trim(), r.irNumber ?? '', r.status,
+        Number(r.amount).toFixed(2), r.expressDoneAt ? 'ใช่' : '']);
+      return { blob: new Blob([[head, ...body].map((row) => row.join('\t')).join('\n')], { type: 'text/plain' }) };
     },
   },
   finance: {

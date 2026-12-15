@@ -1066,7 +1066,16 @@ export const api = {
   // เอกสารขาย › การเงิน lists (spec 0015 S8), mirrors SalesDocumentsController. Read only: account, ceo, MANAGE_ALL holders.
   salesDocuments: {
     taxInvoices: (filters = {}) => apiRequest(withQuery(API_ROUTES.salesDocuments.taxInvoices, filters)),
-    received: (filters = {}) => apiRequest(withQuery(API_ROUTES.salesDocuments.received, filters)),
+    // การรับเงิน (request #136): receipts plus AI / IV not yet paid. filters { from, to, q, docType: QT|AI|IV, status: AWAITING_NUMBER|AWAITING_MONEY|COMPLETE }
+    // -> { rows: [{ rowType: RECEIPT|DOCUMENT, status, docType, docNumber, receiptKind, ticketId, ticketCode, customerName, irNumber, irCount, amount, date, receivedAt,
+    // dueDate, overdue, moneyState, receiptId, docCode, expressDoneAt, expressDoneByName, fileId }], counts: { all, awaitingNumber, awaitingMoney, complete, overdue, notDue, noDueDate, todayCount, todayTotal } }
+    money: (filters = {}) => apiRequest(withQuery(API_ROUTES.salesDocuments.money, filters)),
+    // The same filters as money, every row, as an xlsx -> { blob }.
+    exportMoney: async (filters = {}) => {
+      const res = await apiFetch(withQuery(API_ROUTES.salesDocuments.moneyExport, filters), { credentials: 'include' });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'ดาวน์โหลดไม่สำเร็จ'); }
+      return { blob: await res.blob() };
+    },
   },
   creditNotes: {
     list: (ticketId) => apiRequest(API_ROUTES.creditNotes.list(ticketId)),

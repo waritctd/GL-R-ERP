@@ -504,7 +504,8 @@ export const API_ROUTES = {
   },
   salesDocuments: {
     taxInvoices: '/api/sales-documents/tax-invoices',
-    received: '/api/sales-documents/received',
+    money: '/api/sales-documents/money',
+    moneyExport: '/api/sales-documents/money/export',
   },
   creditNotes: {
     list: (ticketId) => `/api/tickets/${ticketId}/credit-notes`,

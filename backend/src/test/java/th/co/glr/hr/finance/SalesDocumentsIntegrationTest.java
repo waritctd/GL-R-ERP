@@ -19,20 +19,18 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
 
     @BeforeEach
     void wireDocs() {
-        docs = new SalesDocumentsService(new SalesDocumentsRepository(jdbc), new EmployeeAuthRepository(jdbc));
+        docs = new SalesDocumentsService(new SalesDocumentsRepository(jdbc, tickets, new th.co.glr.hr.ticket.QuietRule(jdbc, th.co.glr.hr.ticket.QuietRule.DEFAULT_QUIET_DAYS)), new EmployeeAuthRepository(jdbc));
     }
 
     @Test
     void onlyAccountCeoAndManageAllHoldersRead() {
         for (var denied : new th.co.glr.hr.auth.UserPrincipal[] {salesRep, importUser, employeeUser, hrUser}) {
-            assertThatThrownBy(() -> docs.received(null, null, null, null, denied))
+            assertThatThrownBy(() -> docs.money(null, null, null, null, null, denied))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
             assertThatThrownBy(() -> docs.taxInvoices(null, null, null, denied))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
         }
-        docs.received(null, null, null, null, accountUser);
-        assertThatThrownBy(() -> docs.received(null, null, null, "Done", accountUser))
-            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(400));
+        docs.money(null, null, null, null, null, accountUser);
         // the grant works for a sales person (Sales Support), never for another role
         jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             new MapSqlParameterSource("id", salesRep.id()));
@@ -41,54 +39,56 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(service.get(createTicket("PROCUREMENT"), salesRep)).isNotNull();
         jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             new MapSqlParameterSource("id", importUser.id()));
-        assertThatThrownBy(() -> docs.received(null, null, null, null, importUser))
+        assertThatThrownBy(() -> docs.money(null, null, null, null, null, importUser))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
     }
 
     @Test
-    void receivedIsOneRowPerIncomingReceipt_filteredByTextAndDate() {
+    void moneyReceiptsAreOneRowPerIncomingReceipt_completeWithANumberOrTheTick() {
         long deal = createTicket("PROCUREMENT");
         insertPayment(deal, "DEPOSIT", new BigDecimal("500.00"));
         insertPayment(deal, "ADJUSTMENT", new BigDecimal("100.00"));
-        var rows = docs.received(null, null, null, null, accountUser).rows();
+        var rows = docs.money(null, null, null, null, null, accountUser).rows();
         assertThat(rows).hasSize(1);
-        assertThat(rows.get(0).kind()).isEqualTo("DEPOSIT");
-        assertThat(rows.get(0).amount()).isEqualByComparingTo("500.00");
-        assertThat(rows.get(0).docCode()).isEqualTo("FIN-" + deal + "-DEPOSIT");
-        assertThat(rows.get(0).expressDoneAt()).isNull();
-        // S9 tick: "done" lists it with who and when, "pending" no longer does
+        var row = rows.get(0);
+        assertThat(row.receiptKind()).isEqualTo("DEPOSIT");
+        assertThat(row.amount()).isEqualByComparingTo("500.00");
+        assertThat(row.docCode()).isEqualTo("FIN-" + deal + "-DEPOSIT");
+        assertThat(row.status()).isEqualTo("AWAITING_NUMBER");
+        assertThat(row.docType()).isEqualTo("QT");
+        // the tick completes it, with who and when
         jdbc.update("UPDATE sales.payment_receipt SET express_done_at = now(), express_done_by = :e WHERE receipt_id = :r",
-            new MapSqlParameterSource().addValue("e", accountUser.id()).addValue("r", rows.get(0).receiptId()));
-        assertThat(docs.received(null, null, null, "pending", accountUser).rows()).isEmpty();
-        var done = docs.received(null, null, null, "done", accountUser).rows();
-        assertThat(done).hasSize(1);
-        assertThat(done.get(0).expressDoneAt()).isNotNull();
-        assertThat(done.get(0).expressDoneByName()).isNotBlank();
-        // The number replaces the tick: untick, issue a notice, then pending until it holds an AI number, no tick needed
+            new MapSqlParameterSource().addValue("e", accountUser.id()).addValue("r", row.receiptId()));
+        var ticked = docs.money(null, null, null, null, null, accountUser);
+        assertThat(ticked.rows().get(0).status()).isEqualTo("COMPLETE");
+        assertThat(ticked.rows().get(0).expressDoneByName()).isNotBlank();
+        assertThat(ticked.counts().complete()).isEqualTo(1);
+        // untick, issue a notice: still waiting, and the row carries the notice a number can be typed on
         jdbc.update("UPDATE sales.payment_receipt SET express_done_at = NULL, express_done_by = NULL WHERE receipt_id = :r",
-            new MapSqlParameterSource("r", rows.get(0).receiptId()));
+            new MapSqlParameterSource("r", row.receiptId()));
         long noticeId = jdbc.queryForObject("""
             INSERT INTO sales.deposit_notice (ticket_id, version, status, customer_name, deposit_percent, subtotal, deposit_amount,
                 vat_percent, vat_amount, total_payable)
             VALUES (:t, 1, 'ISSUED', 'บริษัท ตัวอย่าง จำกัด', 0.3, 1000.00, 300.00, 0.07, 21.00, 321.00)
             RETURNING deposit_notice_id
             """, new MapSqlParameterSource("t", deal), Long.class);
-        var waiting = docs.received(null, null, null, "pending", accountUser).rows();
+        var waiting = docs.money(null, null, null, null, "AWAITING_NUMBER", accountUser).rows();
         assertThat(waiting).hasSize(1);
         assertThat(waiting.get(0).noticeKind()).isEqualTo("deposit");
         assertThat(waiting.get(0).noticeId()).isEqualTo(noticeId);
-        assertThat(waiting.get(0).docNumber()).isNull();
         jdbc.update("UPDATE sales.deposit_notice SET ai_number = 'AI2699777', ai_date = DATE '2026-12-08' WHERE deposit_notice_id = :n",
             new MapSqlParameterSource("n", noticeId));
-        assertThat(docs.received(null, null, null, "pending", accountUser).rows()).isEmpty();
-        var numbered = docs.received(null, null, "AI2699777", "done", accountUser).rows();
+        assertThat(docs.money(null, null, null, null, "AWAITING_NUMBER", accountUser).rows()).isEmpty();
+        // an issued AI whose money is already in is not an "unpaid" line: the receipt row alone carries it
+        var numbered = docs.money(null, null, "AI2699777", null, null, accountUser).rows();
         assertThat(numbered).hasSize(1);
-        assertThat(numbered.get(0).docKind()).isEqualTo("AI");
+        assertThat(numbered.get(0).docType()).isEqualTo("AI");
         assertThat(numbered.get(0).docNumber()).isEqualTo("AI2699777");
+        assertThat(numbered.get(0).status()).isEqualTo("COMPLETE");
         assertThat(numbered.get(0).expressDoneAt()).isNull();
-        assertThat(docs.received(null, null, "ลูกค้าทดสอบ", null, accountUser).rows()).hasSize(1);
-        assertThat(docs.received(null, null, "ไม่มีชื่อนี้", null, accountUser).rows()).isEmpty();
-        assertThat(docs.received(LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).plusDays(1), null, null, null, accountUser).rows()).isEmpty();
+        assertThat(docs.money(null, null, "ลูกค้าทดสอบ", null, null, accountUser).rows()).hasSize(1);
+        assertThat(docs.money(null, null, "ไม่มีชื่อนี้", null, null, accountUser).rows()).isEmpty();
+        assertThat(docs.money(LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).plusDays(1), null, null, null, null, accountUser).rows()).isEmpty();
     }
 
     @Test
@@ -133,6 +133,60 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(rows).hasSize(2); // the IV beside it
         insertPayment(deal, "DEPOSIT", new BigDecimal("321.00"));
         assertThat(docs.taxInvoices(null, null, "AI2699901", accountUser).rows().get(0).moneyState()).isEqualTo("PAID");
+    }
+
+    @Test
+    void moneyListJoinsReceiptsAndUnpaidDocuments_depositAiNeverHasADueDate() {
+        long a = createTicket("PROCUREMENT"); // deposit received, no AI yet
+        insertPayment(a, "DEPOSIT", new BigDecimal("500.00"));
+        long b = createTicket("PROCUREMENT"); // deposit AI recorded, money not in; an IV with no payment term; an IR
+        jdbc.update("""
+            INSERT INTO sales.deposit_notice (ticket_id, version, status, customer_name, deposit_percent, subtotal, deposit_amount,
+                vat_percent, vat_amount, total_payable, ai_number, ai_date)
+            VALUES (:t, 1, 'ISSUED', 'บริษัท ตัวอย่าง จำกัด', 0.3, 1000.00, 300.00, 0.07, 21.00, 321.00, 'AI2699901', DATE '2026-12-08')
+            """, new MapSqlParameterSource("t", b));
+        invoice(b, 1, "IV2699001", "BILLING");
+        long factory = jdbc.queryForObject("INSERT INTO price_catalog.factories (name, country, default_currency) VALUES ('F' || :t, 'IT', 'EUR') RETURNING factory_id",
+            new MapSqlParameterSource("t", b), Long.class);
+        jdbc.update("""
+            INSERT INTO sales.import_request (ticket_id, factory_id, brand, factory_name, version, status, doc_number, issue_date, first_issued_date, import_step)
+            VALUES (:t, :f, 'B', 'F', 1, 'ISSUED', 'IR2699001', CURRENT_DATE, CURRENT_DATE, 'CONTACTED')
+            """, new MapSqlParameterSource().addValue("t", b).addValue("f", factory));
+
+        var money = docs.money(null, null, null, null, null, accountUser);
+        assertThat(money.counts().all()).isEqualTo(3);
+        assertThat(money.counts().awaitingNumber()).isEqualTo(1);
+        assertThat(money.counts().awaitingMoney()).isEqualTo(2);
+        assertThat(money.counts().noDueDate()).isEqualTo(2);
+        assertThat(money.counts().overdue()).isZero();
+        assertThat(money.counts().todayCount()).isEqualTo(1);
+        assertThat(money.counts().todayTotal()).isEqualByComparingTo("500.00");
+        assertThat(money.rows().get(0).rowType()).isEqualTo("RECEIPT"); // awaiting a number comes first
+        assertThat(money.rows().get(0).status()).isEqualTo("AWAITING_NUMBER");
+        var ai = money.rows().stream().filter(r -> "AI".equals(r.docType())).findFirst().orElseThrow();
+        assertThat(ai.status()).isEqualTo("AWAITING_MONEY");
+        assertThat(ai.dueDate()).isNull();
+        assertThat(ai.overdue()).isFalse();
+        assertThat(ai.irNumber()).isEqualTo("IR2699001");
+        assertThat(ai.irCount()).isEqualTo(1);
+        // q finds the job by its IR number; the status filter narrows rows but not counts
+        assertThat(docs.money(null, null, "ir2699001", null, null, accountUser).rows()).hasSize(2);
+        var onlyIv = docs.money(null, null, null, "IV", "AWAITING_MONEY", accountUser);
+        assertThat(onlyIv.rows()).extracting(r -> r.docNumber()).containsExactly("IV2699001");
+        assertThat(onlyIv.counts().all()).isEqualTo(1);
+        // a number on the receipt's deposit AI completes it
+        jdbc.update("""
+            INSERT INTO sales.deposit_notice (ticket_id, version, status, customer_name, deposit_percent, subtotal, deposit_amount,
+                vat_percent, vat_amount, total_payable, ai_number, ai_date)
+            VALUES (:t, 1, 'ISSUED', 'บริษัท ตัวอย่าง จำกัด', 0.3, 1000.00, 300.00, 0.07, 21.00, 321.00, 'AI2699902', DATE '2026-12-09')
+            """, new MapSqlParameterSource("t", a));
+        var done = docs.money(null, null, "AI2699902", null, null, accountUser).rows().stream()
+            .filter(r -> "RECEIPT".equals(r.rowType())).findFirst().orElseThrow();
+        assertThat(done.status()).isEqualTo("COMPLETE");
+        assertThat(done.docNumber()).isEqualTo("AI2699902");
+        assertThatThrownBy(() -> docs.money(null, null, null, "XX", null, accountUser))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(400));
+        assertThat(docs.moneyExport(null, null, null, null, null, accountUser)).isNotEmpty();
     }
 
     private void invoice(long ticketId, int round, String number, String paymentState) {

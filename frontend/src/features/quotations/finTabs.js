@@ -2,5 +2,5 @@
 export const FIN_TABS = [
   { key: 'slips', label: 'สลิปรอยืนยัน' },
   { key: 'invoices', label: 'ใบกำกับภาษี' },
-  { key: 'received', label: 'รับเงินแล้ว' },
+  { key: 'received', label: 'การรับเงิน' },
 ];

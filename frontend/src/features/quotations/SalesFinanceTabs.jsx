@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -13,12 +13,10 @@ import { cn } from '../../utils/cn.js';
 import { downloadBlob, fetchDocumentBlob } from '../../utils/download.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
 import { canRecordMoney, canViewTaxInvoices } from '../../app/permissions.js';
-import { ExpressDocuments } from '../finance/ExpressDocuments.jsx';
-import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
-import { NoticeAiDialog, canActOnAi } from '../tickets/NoticeAi.jsx';
 import { SlipFields, unresolvedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { DeliveryShortcutTab } from './DeliveryShortcut.jsx';
 import { FIN_TABS } from './finTabs.js';
+import { MoneyList } from './MoneyList.jsx';
 
 // เอกสารขาย › การเงิน (spec 0015 S8, board RV4): three read only lists under one second level. The server decides who
 // may read them (SalesDocumentsService, PaymentSlipService); canViewSalesFinance only hides the toggle.
@@ -27,8 +25,6 @@ export { FIN_TABS };
 
 const GRID_SLIPS = 'grid-cols-[minmax(0,2fr)_minmax(8rem,.8fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(9rem,.9fr)]';
 const GRID_INVOICES = 'grid-cols-[minmax(0,2fr)_minmax(11rem,1fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(10rem,1fr)]';
-const GRID_RECEIVED = 'grid-cols-[minmax(0,1.6fr)_minmax(7rem,.6fr)_minmax(7rem,.6fr)_minmax(13rem,1fr)_minmax(9rem,.8fr)_minmax(13rem,1fr)]';
-const EXPRESS_CHIPS = [['pending', 'รอออก AI / IV'], ['done', 'ออกเอกสารแล้ว'], ['all', 'ทั้งหมด']];
 
 const MONEY_STATE = {
   PAID: { label: 'รับเงินแล้ว', tone: 'success' },
@@ -38,7 +34,6 @@ const MONEY_STATE = {
   BILLING: { label: 'วางบิล', tone: 'neutral' },
   AI_WAITING: { label: 'ออก AI แล้ว รอรับเงิน', tone: 'warning' },
 };
-const PURPOSE = { DEPOSIT: 'ใบแจ้งมัดจำ', BALANCE: 'ใบแจ้งหนี้ส่วนที่เหลือ' };
 
 /** The เอกสาร / การเงิน switch. Desktop: a segmented control. Phone: a two segment tab bar (board RV4). */
 export function FinanceToggle({ view, onChange }) {
@@ -236,114 +231,10 @@ function InvoicesList({ rows, loading, error, showToast }) {
   );
 }
 
-/** The job's Express document set. The finance deal read supplies `documents` (account, ceo and read-all holders may read it). */
-function ExpressDocsModal({ row, onClose }) {
-  const [error, setError] = useState('');
-  const deal = useQuery({ queryKey: queryKeys.financeDeal(row.ticketId), queryFn: () => api.finance.getDeal(row.ticketId), retry: false });
-  return (
-    <Modal title="เอกสารสำหรับ Express" subtitle={`${row.ticketCode} · ${row.customerName ?? ''}`} onClose={onClose} size="md">
-      {deal.isLoading ? <p role="status" className="m-0 text-sm text-text-muted">กำลังโหลด…</p> : null}
-      {deal.isError ? <p role="alert" className="m-0 text-sm text-danger">{deal.error?.message || 'โหลดเอกสารไม่สำเร็จ'}</p> : null}
-      {deal.data?.deal ? <ExpressDocuments deal={deal.data.deal} onError={setError} /> : null}
-      {error ? <p role="alert" className="mt-2 text-sm text-danger">{error}</p> : null}
-    </Modal>
-  );
-}
-
-function ReceivedList({ rows, loading, error, user, showToast, express }) {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const [open, setOpen] = useState(null);
-  const [recording, setRecording] = useState(null);
-  const canAct = canActOnAi(user);
-  const refresh = () => {
-    queryClient.invalidateQueries({ queryKey: ['sales-documents', 'received'] });
-    queryClient.invalidateQueries({ queryKey: ['sales-documents', 'tax-invoices'] });
-  };
-  const tick = useMutation({
-    mutationFn: (r) => (r.expressDoneAt ? api.tickets.clearReceiptExpressDone(r.receiptId) : api.tickets.setReceiptExpressDone(r.receiptId)),
-    onSuccess: refresh,
-    onError: (err) => showToast?.('error', err.message || 'บันทึกไม่สำเร็จ'),
-  });
-  // Done = a number or the old "ทำใน Express แล้ว" tick. The number is the main signal; the tick is the fallback.
-  const done = (r) => Boolean(r.docNumber || r.expressDoneAt);
-  const status = (r) => (done(r)
-    ? <StatusBadge tone="success">รับเงินแล้ว · ออกเอกสารแล้ว</StatusBadge>
-    : <StatusBadge tone="warning">รับเงินแล้ว · รอออก AI/IV</StatusBadge>);
-  const sub = (r) => [r.ticketCode, r.docCode, PURPOSE[r.kind] ?? r.kind].filter(Boolean).join(' · ');
-  const docCell = (r) => {
-    if (r.docNumber) {
-      return (
-        <div className="grid gap-0.5" data-testid="received-doc">
-          <span className="inline-flex items-baseline gap-1.5"><span className="text-2xs text-text-muted">{r.docKind}</span><b className="font-mono text-sm">{r.docNumber}</b></span>
-          {r.docDate ? <small className="text-xs text-text-muted">{formatThaiDate(r.docDate)}</small> : null}
-        </div>
-      );
-    }
-    if (r.expressDoneAt) {
-      return (
-        <div className="grid gap-0.5 text-xs text-text-muted" data-testid="received-doc">
-          <span>ติ๊ก ทำใน Express แล้ว</span>
-          <span>{r.expressDoneByName || '-'} · {formatThaiDate(r.expressDoneAt)}</span>
-        </div>
-      );
-    }
-    return <span className="text-sm text-text-muted" data-testid="received-doc">{r.noticeId != null ? 'ยังไม่มีเลข' : 'ไม่มีเอกสารให้ใส่เลข'}</span>;
-  };
-  const canRecord = (r) => canAct && r.noticeId != null && !r.docNumber;
-  const primary = (r) => (canRecord(r)
-    ? <Button type="button" variant="primary" className="min-h-11" onClick={() => setRecording(r)}>บันทึกเลข AI / IV</Button> : null);
-  const menu = (r) => {
-    const items = [];
-    if (canAct && r.noticeId != null && r.docKind !== 'IV') {
-      items.push({ key: 'record', label: r.aiNumber ? 'แก้เลข AI / IV' : 'บันทึกเลข AI / IV', onSelect: () => setRecording(r) });
-    }
-    items.push({ key: 'docs', label: 'เอกสารสำหรับ Express', onSelect: () => setOpen(r) });
-    items.push({ key: 'deal', label: 'เปิดหน้างาน', onSelect: () => navigate(`/tickets/${r.ticketId}`) });
-    if (canAct && !r.docNumber) {
-      items.push(r.expressDoneAt
-        ? { key: 'untick', label: 'ยกเลิกติ๊ก ทำใน Express', onSelect: () => tick.mutate(r) }
-        : { key: 'tick', label: 'ติ๊ก ทำใน Express แล้ว', onSelect: () => tick.mutate(r) });
-    }
-    return <OverflowMenu items={items} sheetTitle={[r.customerName, formatMoney(r.amount)].filter(Boolean).join(' · ')} triggerProps={{ 'data-testid': 'received-menu', className: 'min-h-11 min-w-11' }} />;
-  };
-  const actions = (r) => <div className="flex items-center justify-end gap-2">{primary(r)}{menu(r)}</div>;
-  const columns = [
-    { key: 'customer', header: 'ลูกค้า / เอกสาร', render: (r) => <CustomerCell name={r.customerName} sub={sub(r)} /> },
-    { key: 'amount', header: 'ยอดรับ', align: 'right', render: (r) => money(r.amount) },
-    { key: 'date', header: 'วันที่รับ', render: (r) => <span className="text-sm">{formatThaiDate(r.receivedDate)}</span> },
-    { key: 'status', header: 'สถานะ', render: status },
-    { key: 'doc', header: 'เลข AI / IV', render: docCell },
-    { key: 'actions', header: '', align: 'right', render: actions },
-  ];
-  return (
-    <>
-      <DataTable columns={columns} rows={rows} getRowKey={(r) => r.receiptId} gridClassName={GRID_RECEIVED} loading={loading} error={error}
-        hideSinglePage
-        mobileCard={(r) => (
-          <div className="grid gap-2" data-testid="fin-received-card">
-            <div className="flex items-start justify-between gap-2"><b className="text-sm [overflow-wrap:anywhere]">{r.customerName ?? '-'}</b>{status(r)}</div>
-            <span className="text-xs text-text-muted">{`${sub(r)} · รับ ${formatThaiDate(r.receivedDate)}`}</span>
-            <div className="flex items-baseline gap-2 text-xs text-text-muted"><b className="text-sm text-text">{formatMoney(r.amount)}</b>{docCell(r)}</div>
-            {actions(r)}
-          </div>
-        )}
-        emptyState={{ icon: 'fileText', title: express === 'pending' ? 'ออกเอกสารครบแล้ว' : 'ยังไม่มีรายการรับเงิน' }} />
-      {open ? <ExpressDocsModal row={open} onClose={() => setOpen(null)} /> : null}
-      {recording ? (
-        <NoticeAiDialog kind={recording.noticeKind} ticketId={recording.ticketId} showToast={showToast} onClose={() => setRecording(null)} onSaved={refresh}
-          title="บันทึกเลข AI / IV" fieldLabel="เลขที่เอกสารจาก Express"
-          notice={{ id: recording.noticeId, aiNumber: recording.aiNumber, aiDate: recording.aiDate, aiAttachmentId: recording.aiAttachmentId }} />
-      ) : null}
-    </>
-  );
-}
-
 /** The การเงิน level: the เอกสาร / การเงิน switch, the three list tabs with counts, and the active list. */
 export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
   const isMobile = useIsMobile();
   const [text, setText] = useState('');
-  const [expressPick, setExpress] = useState(null);
   const debounced = useDebounced(text.trim());
   const q = text.trim() === '' ? '' : debounced; // clearing the box (a tab change) must not wait out the debounce
   const sales = ['sales', 'sales_manager'].includes(user?.role);
@@ -352,22 +243,13 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
   const slipRows = [...(slips.data ?? []).filter((s) => s.status === 'PENDING'), ...unresolvedReturns(slips.data ?? [])];
   // Counts come from the unfiltered lists (same cache entry as the list itself while the search box is empty).
   const invAll = useQuery({ queryKey: queryKeys.salesDocumentsTaxInvoices({}), queryFn: () => api.salesDocuments.taxInvoices({}).then((r) => r.rows ?? []), retry: false });
-  const recAll = useQuery({ queryKey: queryKeys.salesDocumentsReceived({}), queryFn: () => api.salesDocuments.received({}).then((r) => r.rows ?? []), retry: false });
+  const recAll = useQuery({ queryKey: queryKeys.salesDocumentsMoney({}), queryFn: () => api.salesDocuments.money({}), retry: false });
   const inv = useQuery({ queryKey: queryKeys.salesDocumentsTaxInvoices({ q }), queryFn: () => api.salesDocuments.taxInvoices({ q }).then((r) => r.rows ?? []), enabled: fin === 'invoices' && q !== '', retry: false });
   const searching = q !== '';
-  // Counted by the server per filter: the unfiltered list is capped, so an old unticked row can be missing from it.
-  const countOf = (express) => ({ queryKey: queryKeys.salesDocumentsReceived({ q: '', express }), queryFn: () => api.salesDocuments.received({ q: '', express }).then((r) => r.rows ?? []), retry: false });
-  const pendingCount = useQuery(countOf('pending')).data?.length;
-  const expressCounts = { pending: pendingCount, done: useQuery(countOf('done')).data?.length };
-  // Zero count chips are hidden, so with nothing pending the list opens on ทั้งหมด.
-  const express = expressPick ?? (pendingCount === 0 ? 'all' : 'pending');
-  // The list follows the Express chip on the server (`express`); with no text and 'ทั้งหมด' it is the unfiltered list above.
-  const expressParam = express === 'all' ? '' : express;
-  const rec = useQuery({ queryKey: queryKeys.salesDocumentsReceived({ q, express: expressParam }), queryFn: () => api.salesDocuments.received({ q, express: expressParam }).then((r) => r.rows ?? []), enabled: fin === 'received', retry: false });
-  const counts = { slips: slipRows.length, invoices: invAll.data?.length, received: recAll.data?.length };
-  const searchBox = fin !== 'slips' ? (
+  const counts = { slips: slipRows.length, invoices: invAll.data?.length, received: recAll.data?.counts?.all };
+  const searchBox = fin === 'invoices' ? (
     <input type="search" value={text} onChange={(e) => setText(e.target.value)} aria-label="ค้นหา"
-      placeholder={fin === 'invoices' ? 'ค้นหาเลขที่ / ลูกค้า' : 'ค้นหาลูกค้า / เลขที่เอกสาร'}
+      placeholder="ค้นหาเลขที่ / ลูกค้า"
       className="min-h-11 w-full rounded border border-border bg-surface px-3 text-sm max-w-sm" />
   ) : null;
 
@@ -422,20 +304,7 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
           <InvoicesList showToast={showToast} rows={(searching ? inv : invAll).data ?? []} loading={(searching ? inv : invAll).isLoading} error={(searching ? inv : invAll).isError} />
         </>
       ) : null}
-      {fin === 'received' ? (
-        <>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="กรอง Express">
-            {EXPRESS_CHIPS.filter(([key]) => key === 'all' || key === express || expressCounts[key] > 0).map(([key, label]) => (
-              <button key={key} type="button" aria-pressed={express === key} data-testid={`express-chip-${key}`} onClick={() => setExpress(key)}
-                className={cn('inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full border border-solid px-3 text-sm',
-                  express === key ? 'border-primary bg-primary-subtle font-bold text-primary' : 'border-border bg-surface text-text')}>
-                {label}{key !== 'all' && expressCounts[key] != null ? <span className="tabular-nums">{expressCounts[key]}</span> : null}
-              </button>
-            ))}
-          </div>
-          <ReceivedList rows={rec.data ?? []} loading={rec.isLoading} error={rec.isError} user={user} showToast={showToast} express={express} />
-        </>
-      ) : null}
+      {fin === 'received' ? <MoneyList user={user} showToast={showToast} /> : null}
     </div>
   );
 }
