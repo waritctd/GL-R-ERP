@@ -49,8 +49,6 @@ export const SALES_ACTION = {
   // The deal page's main button makes the ขั้น 10 deposit notice and the ขั้น 13 invoice.
   CREATE_DEPOSIT_NOTICE: 'create_deposit_notice',
   CREATE_REMAINING_INVOICE: 'create_remaining_invoice',
-  // Deposit paid, before the IR: the owning rep confirms each line's source (stock vs import).
-  CHOOSE_PROCUREMENT_SOURCE: 'choose_procurement_source',
   // ขั้น 11, deposit paid: the owning rep creates the import request (IR).
   CREATE_IMPORT_REQUEST: 'create_import_request',
   RECORD_QUOTATION_OUTCOME: 'record_quotation_outcome',
@@ -72,7 +70,6 @@ const ACTION_LABEL = {
   [SALES_ACTION.CONFIRM_ORDER]: 'ยืนยันคำสั่งซื้อ',
   [SALES_ACTION.CREATE_DEPOSIT_NOTICE]: 'สร้างใบแจ้งยอดเงินรับมัดจำ',
   [SALES_ACTION.CREATE_REMAINING_INVOICE]: 'สร้างใบแจ้งหนี้',
-  [SALES_ACTION.CHOOSE_PROCUREMENT_SOURCE]: 'จัดซื้อสินค้า',
   [SALES_ACTION.CREATE_IMPORT_REQUEST]: 'ออกใบขอซื้อ (IR)',
   // "Record the quotation outcome".
   [SALES_ACTION.RECORD_QUOTATION_OUTCOME]: 'บันทึกผลใบเสนอราคา',
@@ -99,7 +96,6 @@ const ACTION_RANK = {
   [SALES_ACTION.CONFIRM_ORDER_DIRECT]: 1,
   [SALES_ACTION.CREATE_DEPOSIT_NOTICE]: 1,
   [SALES_ACTION.CREATE_REMAINING_INVOICE]: 1,
-  [SALES_ACTION.CHOOSE_PROCUREMENT_SOURCE]: 1,
   [SALES_ACTION.CREATE_IMPORT_REQUEST]: 1,
   [SALES_ACTION.ISSUE_QUOTATION]: 2,
   [SALES_ACTION.SUBMIT_DIRECT_QUOTATION]: 2,

@@ -19,7 +19,7 @@ import { newestQuotationByRequest } from '../quotations/quotationMeta.js';
 import { isOwnerOrKeyer } from '../tickets/dealOwnership.js';
 import { defaultRange } from '../tickets/movementRange.js';
 import { nextSalesAction, sortWorklist } from '../tickets/salesActions.js';
-import { offRoutePartiesFor, stageIndexIn, useStageCatalog } from '../tickets/stageCatalog.js';
+import { offRoutePartiesFor, useStageCatalog } from '../tickets/stageCatalog.js';
 import { Figure, failed } from './dashboardParts.jsx';
 import { InsightLanding } from './InsightSwitch.jsx';
 import { buildTodayRows, buildWaitingRows } from './repToday.js';
@@ -119,21 +119,7 @@ function SalesToday({ user, switcher, panelProps, ctx }) {
     combine: dataOfQueries,
   });
 
-  // Old deals still waiting on the import/stock decision read จัดซื้อสินค้า, not ออกใบขอซื้อ (IR).
-  const orderReceivedIdx = stageIndexIn(stageCatalog, 'ORDER_RECEIVED');
-  const sourceDealIds = useMemo(() => orderReceivedIdx < 0 ? [] : activeDeals
-    .filter((deal) => deal.fulfillmentStatus == null && stageIndexIn(stageCatalog, deal.salesStage) >= orderReceivedIdx)
-    .map((deal) => Number(deal.id)), [activeDeals, stageCatalog, orderReceivedIdx]);
-  const sourceRows = useQueries({
-    queries: sourceDealIds.map((id) => ({
-      queryKey: queryKeys.procurementSource(id),
-      queryFn: () => api.tickets.getProcurementSource(id),
-    })),
-    combine: dataOfQueries,
-  });
-
   const worklist = useMemo(() => {
-    const sourceByDeal = new Map(sourceDealIds.map((id, index) => [id, sourceRows[index]]));
     const rowsByDeal = new Map(quotedDealIds.map((id, index) => [id, quotationRows[index]]));
     const items = activeDeals
       .map((deal) => {
@@ -143,13 +129,12 @@ function SalesToday({ user, switcher, panelProps, ctx }) {
           action: nextSalesAction(deal, pricingRequests, {
             offRouteParties: rows ? offRoutePartiesFor(stageCatalog, deal.entryChannel) : null,
             quotationByRequest: rows ? newestQuotationByRequest(rows) : undefined,
-            procurementSource: sourceByDeal.get(Number(deal.id)),
           }),
         };
       })
       .filter((item) => item.action != null);
     return sortWorklist(items);
-  }, [activeDeals, pricingRequests, stageCatalog, quotedDealIds, quotationRows, sourceDealIds, sourceRows]);
+  }, [activeDeals, pricingRequests, stageCatalog, quotedDealIds, quotationRows]);
 
   const report = reportQuery.data;
   const rep = report?.reps?.[0] ?? null;
