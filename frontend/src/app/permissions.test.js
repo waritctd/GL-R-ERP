@@ -36,7 +36,8 @@ describe('canAccessPath role matrix', () => {
     ['/payroll', ['hr', 'ceo'], ['employee', 'sales', 'import', 'account']],
     ['/payroll/deduction-shortfalls', ['hr', 'ceo'], ['employee', 'sales', 'import', 'account']],
     ['/settings/leave-policy', ['hr', 'ceo'], ['employee', 'sales', 'import', 'account']],
-    ['/fulfilment', ['import', 'ceo', 'sales_manager'], ['employee', 'sales', 'hr', 'account']],
+    ['/fulfilment', ['import', 'ceo', 'sales_manager', 'account'], ['employee', 'sales', 'hr']],
+    ['/fulfilment/rounds/1', ['import', 'ceo', 'sales_manager'], ['employee', 'sales', 'hr', 'account']],
     ['/import/deals/12', ['import', 'ceo', 'sales_manager'], ['sales', 'account', 'hr', 'employee', 'warehouse', 'qc']],
     ['/tickets', ['sales', 'sales_manager', 'ceo'], ['employee', 'account', 'import']],
     ['/tickets/12', ['sales', 'sales_manager', 'ceo', 'account'], ['import', 'employee']],
@@ -291,6 +292,16 @@ describe('canAccessPath under the release lockdown', () => {
       expect(guard('/tax-invoices', { role, employeeId: 7 }), `${role} no grant`).toBe(role === 'account');
       expect(guard('/tax-invoices/', { role, employeeId: 7 }), `${role} trailing slash`).toBe(role === 'account');
     }
+
+    // Sales Support (grant holder) opens one deal's finance page to record money, never the worklist; ceo and import never.
+    for (const role of ['sales', 'sales_manager', 'employee']) {
+      const holder = { role, employeeId: 7, canIssueTaxInvoice: true };
+      expect(guard('/finance/deals/501?slip=3', holder), `${role} deal page`).toBe(true);
+      expect(guard('/finance', holder), `${role} worklist`).toBe(role === 'sales_manager');
+      expect(guard('/finance/receipts-import', holder), `${role} receipts import`).toBe(false);
+      expect(guard('/finance/deals/501', { role, employeeId: 7 }), `${role} no grant`).toBe(role === 'sales_manager');
+    }
+    expect(guard('/finance/deals/501', { role: 'import', employeeId: 7, canIssueTaxInvoice: true })).toBe(false);
   });
 
   // The sales stack opens for the sales roles; import gets ONLY งานนำเข้า and คิวขอราคา (plus its
@@ -357,10 +368,10 @@ describe('canAccessPath under the release lockdown', () => {
 
   it('releases account only การเงิน', async () => {
     const { canAccessPath: guard } = await locked();
-    for (const path of ['/finance', '/finance/billing-notes', '/leave', '/quotations']) {
+    for (const path of ['/finance', '/finance/billing-notes', '/leave', '/quotations', '/fulfilment', '/shipping/rounds/4']) {
       expect(guard(path, account), `account -> ${path}`).toBe(true);
     }
-    for (const path of ['/tickets', '/tickets/7', '/tickets/7/deposit', '/fulfilment', '/pricing-requests', '/quotations/new', '/quotations/7', '/commissions', '/catalog', '/payroll', '/some-feature-added-later']) {
+    for (const path of ['/tickets', '/tickets/7', '/tickets/7/deposit', '/fulfilment/rounds/1', '/pricing-requests', '/quotations/new', '/quotations/7', '/commissions', '/catalog', '/payroll', '/some-feature-added-later']) {
       expect(guard(path, account), `account -> ${path}`).toBe(false);
     }
   });

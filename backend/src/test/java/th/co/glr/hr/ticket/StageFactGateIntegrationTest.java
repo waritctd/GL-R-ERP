@@ -307,40 +307,6 @@ class StageFactGateIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     /**
-     * Wrong-way-round, and the reason the floor exists: {@code qty_from_stock} is a sales
-     * declaration with nothing behind it (no stock ledger, no availability check), and full
-     * coverage sets {@code FROM_STOCK} + jumps the deal to {@code DELIVERY_SCHEDULING}, which then
-     * blocks {@code ISSUE_IMPORT_REQUEST}. Below {@code ORDER_RECEIVED} that would reroute an
-     * untouched deal around the entire import journey on one person's word.
-     *
-     * <p>The one role the declaration is open to (the CEO) is driven, at every stage below the floor, and every
-     * axis the call could have touched is re-read afterwards.
-     */
-    @Test
-    void aStockDeclarationBelowOrderReceived_isRefused_andNothingMoves() {
-        for (String stage : DealStage.ORDER.subList(0, DealStage.indexOf(DealStage.ORDER_RECEIVED))) {
-            long ticketId = createDealWithOneItem();
-            long itemId = onlyItemId(ticketId);
-            tickets.updateSalesStage(ticketId, stage);
-
-            // Only the CEO reaches the stage floor's 409; the owning rep and import are refused with a
-            // 403 before the floor — see StockDeclarationAuthzIntegrationTest.
-            for (UserPrincipal actor : List.of(ceo)) {
-                assertThatThrownBy(() -> ticketService.reserveStock(ticketId, declare(itemId, "100.00"), actor))
-                    .describedAs("%s must not declare stock coverage at %s", actor.role(), stage)
-                    .isInstanceOfSatisfying(ApiException.class,
-                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
-            }
-
-            assertThat(qtyFromStock(itemId)).isEqualByComparingTo("0.00");
-            assertThat(stockNote(itemId)).isNull();
-            assertThat(fulfilmentOf(ticketId)).isNull();
-            assertThat(stageOf(ticketId)).isEqualTo(stage);
-            assertThat(stockReservedEvents(ticketId)).isZero();
-        }
-    }
-
-    /**
      * A deal parked at {@code stage} with the tracking fields the forward-advance gate demands
      * (a next follow-up date and one activity logged after the last stage change), so that a test
      * asserting the FACT gate fails on the fact gate and nothing else.
@@ -367,17 +333,6 @@ class StageFactGateIntegrationTest extends AbstractPostgresIntegrationTest {
         return tickets.create(request, tickets.nextTicketCode(), ownerRepId, "เจ้าของดีล ทดสอบ");
     }
 
-    private static StockReservationRequest declare(long itemId, String qtyFromStock) {
-        return new StockReservationRequest(List.of(
-            new StockReservationRequest.Line(itemId, new BigDecimal(qtyFromStock), "มีของในสต็อก")));
-    }
-
-    private long onlyItemId(long ticketId) {
-        List<TicketItemDto> items = tickets.findById(ticketId).orElseThrow().items();
-        assertThat(items).hasSize(1);
-        return items.get(0).id();
-    }
-
     private String stageOf(long ticketId) {
         return jdbc.queryForObject("SELECT sales_stage FROM sales.ticket WHERE ticket_id = :id",
             Map.of("id", ticketId), String.class);
@@ -393,30 +348,12 @@ class StageFactGateIntegrationTest extends AbstractPostgresIntegrationTest {
             Map.of("id", ticketId), String.class);
     }
 
-    private BigDecimal qtyFromStock(long itemId) {
-        return jdbc.queryForObject("SELECT qty_from_stock FROM sales.ticket_item WHERE item_id = :id",
-            Map.of("id", itemId), BigDecimal.class);
-    }
-
-    private String stockNote(long itemId) {
-        return jdbc.queryForObject("SELECT stock_note FROM sales.ticket_item WHERE item_id = :id",
-            Map.of("id", itemId), String.class);
-    }
-
     private int stageChangedEvents(long ticketId) {
         return jdbc.queryForObject("""
             SELECT COUNT(*) FROM sales.ticket_event
              WHERE ticket_id = :ticketId AND kind = :kind
             """,
             Map.of("ticketId", ticketId, "kind", TicketEventKind.STAGE_CHANGED), Integer.class);
-    }
-
-    private int stockReservedEvents(long ticketId) {
-        return jdbc.queryForObject("""
-            SELECT COUNT(*) FROM sales.ticket_event
-             WHERE ticket_id = :ticketId AND kind = :kind
-            """,
-            Map.of("ticketId", ticketId, "kind", TicketEventKind.STOCK_RESERVED), Integer.class);
     }
 
     private long createEmployee(EmployeeRepository employees, String name, String email) {

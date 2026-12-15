@@ -37,7 +37,7 @@ export const queryKeys = {
   paymentSlipsMissing: () => ['payment-slips', 'missing'],
   // เอกสารขาย › การเงิน (spec 0015 S8). The slips tab reuses paymentSlips().
   salesDocumentsTaxInvoices: (filters = {}) => ['sales-documents', 'tax-invoices', filters.from ?? '', filters.to ?? '', filters.q ?? ''],
-  salesDocumentsReceived: (filters = {}) => ['sales-documents', 'received', filters.from ?? '', filters.to ?? '', filters.q ?? '', filters.express ?? ''],
+  salesDocumentsMoney: (filters = {}) => ['sales-documents', 'money', filters.from ?? '', filters.to ?? '', filters.q ?? '', filters.docType ?? '', filters.status ?? ''],
   paymentSlipsOpenDeals: (q) => ['payment-slips', 'open-deals', q ?? ''],
   feedbackMine: () => ['feedback', 'mine'],
   feedbackAll: () => ['feedback', 'all'],
@@ -129,6 +129,8 @@ export const queryKeys = {
   deliveryTripsHome: () => ['delivery-trips', 'home'],
   // Under the home key, so every write that refreshes the home list refreshes the trips tab too.
   deliveryTripsList: (range, q) => ['delivery-trips', 'home', 'list', range, q],
+  // Under the home key too: one invalidate of deliveryTripsHome() refreshes ส่งของออก for every view and filter.
+  deliveryTripsOutbound: (params) => ['delivery-trips', 'home', 'outbound', params],
   deliveryDriverMatch: (name) => ['delivery-trips', 'driver-match', name],
   roundDetail: (rid) => ['delivery-rounds', 'detail', Number(rid)],
   shippingReport: (params) => ['delivery-rounds', 'report', params],

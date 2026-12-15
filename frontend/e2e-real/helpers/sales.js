@@ -735,7 +735,7 @@ export async function waiveDeposit(sessions, ticketId, { policy = 'NOT_REQUIRED'
  * POST /api/tickets/{id}/import-requests — ImportRequestController.createDrafts: one ใบขอซื้อ,
  * created AND ISSUED in the same call, per FACTORY. This is how every deal starts its import: the
  * one-click legacy `POST /api/tickets/{id}/import-request` (issueImportRequest) answers 409 for
- * every deal. Needs the deal's OWNING sales rep (or ceo) and DealStage >= ORDER_RECEIVED;
+ * every deal. Needs the deal's OWNING sales rep (or ceo); an unconfirmed deal is confirmed first (spec 0024);
  * each line must resolve to a factory (PCR item factory, catalogue link or typed name), else 409
  * "รายการนี้ยังไม่ได้ระบุโรงงาน". A deal whose lines are all covered from stock answers 409
  * "ดีลนี้ไม่มีรายการที่ต้องออกใบขอซื้อ".

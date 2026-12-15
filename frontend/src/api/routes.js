@@ -504,7 +504,8 @@ export const API_ROUTES = {
   },
   salesDocuments: {
     taxInvoices: '/api/sales-documents/tax-invoices',
-    received: '/api/sales-documents/received',
+    money: '/api/sales-documents/money',
+    moneyExport: '/api/sales-documents/money/export',
   },
   creditNotes: {
     list: (ticketId) => `/api/tickets/${ticketId}/credit-notes`,
@@ -520,6 +521,7 @@ export const API_ROUTES = {
   deliveryTrips: {
     home: '/api/delivery-trips/home',
     list: '/api/delivery-trips/list',
+    outbound: '/api/delivery-trips/outbound',
     driverMatch: '/api/delivery-trips/driver-match',
     create: '/api/delivery-trips',
     schedule: '/api/delivery-trips/schedule',

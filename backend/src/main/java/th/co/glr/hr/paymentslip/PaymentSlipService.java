@@ -15,6 +15,7 @@ import th.co.glr.hr.attachment.AttachmentRepository;
 import th.co.glr.hr.attachment.FileStorageService;
 import th.co.glr.hr.audit.AuditService;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
+import th.co.glr.hr.auth.MoneyRecorder;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.common.ThaiText;
@@ -179,7 +180,7 @@ public class PaymentSlipService {
     }
 
     public List<PaymentSlipDto> list(Long ticketId, String status, UserPrincipal actor) {
-        require(actor, READERS);
+        requireReader(actor);
         return slips.list(ticketId, status, ownOnly(actor));
     }
 
@@ -190,7 +191,7 @@ public class PaymentSlipService {
 
     /** The slip behind a file download: refused as if absent when the caller cannot see it. */
     public PaymentSlipDto requireReadable(long id, UserPrincipal actor) {
-        require(actor, READERS);
+        requireReader(actor);
         PaymentSlipDto slip = requireSlip(id);
         Long ownOnly = ownOnly(actor);
         if (ownOnly != null && slip.submittedById() != ownOnly
@@ -202,7 +203,8 @@ public class PaymentSlipService {
 
     /** Null = the caller sees every slip asked for; else only their own reach. */
     private Long ownOnly(UserPrincipal actor) {
-        if (!"sales".equals(actor.role()) || employees.canManageAllSalesDocuments(actor)) {
+        if (!"sales".equals(actor.role()) || employees.canManageAllSalesDocuments(actor)
+            || MoneyRecorder.is(actor, tickets::holdsTaxInvoiceGrant)) {
             return null;
         }
         return actor.id();
@@ -214,7 +216,7 @@ public class PaymentSlipService {
 
     @Transactional
     public PaymentSlipDto sendBack(long id, String reason, UserPrincipal actor) {
-        require(actor, Set.of("account"));
+        requireMoneyRecorder(actor);
         String why = reason == null ? "" : reason.trim();
         if (why.isEmpty() || why.length() > 500) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลที่ส่งกลับ (ไม่เกิน 500 ตัวอักษร)");
@@ -222,7 +224,7 @@ public class PaymentSlipService {
         PaymentSlipDto slip = requireSlip(id);
         decide(slip, "RETURNED", actor, why, null);
         TicketSummaryDto s = requireTicket(slip.ticketId());
-        String message = "ฝ่ายบัญชีส่งสลิป " + ThaiText.money(slip.amount()) + " บาท กลับ: " + why + "\n"
+        String message = ("account".equals(actor.role()) ? "ฝ่ายบัญชี" : actor.name() + " ") + "ส่งสลิป " + ThaiText.money(slip.amount()) + " บาท กลับ: " + why + "\n"
             + s.code() + " · " + s.customerName() + "\nสิ่งที่ต้องทำต่อ: ส่งสลิปใหม่";
         java.util.Set<Long> to = new java.util.LinkedHashSet<>(List.of(slip.submittedById(), s.createdById()));
         to.remove(actor.id());
@@ -245,7 +247,7 @@ public class PaymentSlipService {
     /** The money is already on the deal (Express, tax invoice, before this rule): attach the slip, record nothing. */
     @Transactional
     public PaymentSlipDto link(long id, Long receiptId, UserPrincipal actor) {
-        require(actor, Set.of("account"));
+        requireMoneyRecorder(actor);
         PaymentSlipDto slip = requireSlip(id);
         if (receiptId == null || !slips.isIncomingReceipt(slip.ticketId(), receiptId)) {
             throw new ApiException(HttpStatus.CONFLICT, "ไม่พบรายการรับเงินนี้ในงาน");
@@ -271,6 +273,18 @@ public class PaymentSlipService {
     private TicketSummaryDto requireTicket(long ticketId) {
         return tickets.findSummaryById(ticketId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"));
+    }
+
+    private void requireMoneyRecorder(UserPrincipal actor) {
+        if (!MoneyRecorder.is(actor, tickets::holdsTaxInvoiceGrant)) {
+            throw forbidden();
+        }
+    }
+
+    private void requireReader(UserPrincipal actor) {
+        if (actor == null || !READERS.contains(actor.role()) && !MoneyRecorder.is(actor, tickets::holdsTaxInvoiceGrant)) {
+            throw forbidden();
+        }
     }
 
     private static void require(UserPrincipal actor, Set<String> roles) {

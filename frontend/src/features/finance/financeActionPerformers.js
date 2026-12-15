@@ -2,13 +2,12 @@
 // whether a row's button may carry the action's name (a verb the viewer can act on) or must read "เปิด" — never to
 // grant anything: the deal finance page shows only the actions FinanceDealDto.availableActions lists.
 //
-// Read from the Java (backend/src/main/java/th/co/glr/hr/...):
-//   confirmDeposit          -> DEPOSIT_PAID   ticket/TicketService.java:82  DEPOSIT_CONFIRM_ROLES = {account}, offered at :3476
-//   confirmFinalPayment     -> FINAL_PAYMENT  ticket/TicketService.java:91  PAYMENT_RECORD_ROLES  = {account}, offered at :3515
-//   confirmCloseReady       -> CONFIRM_CLOSE  ticket/TicketService.java:99  CLOSE_CONFIRM_ROLES   = {account}, canConfirmClose :3742
-//   recordInvoiceCommission -> RECORD_INVOICE finance/FinanceDealService.java:220-224, added only when role is "account"
-//   chaseOverdue            -> no server action (following up a late payment writes nothing), so nobody "performs" it
-// The CEO reaches /finance (canConfirmPayments) but is on none of these lists. Keep this table in step with those lines.
+// Read from the Java (backend/src/main/java/th/co/glr/hr/...): the money steps (DEPOSIT_PAID, FINAL_PAYMENT) are offered by
+// ticket/TicketService to auth/MoneyRecorder (account, or a Sales Support grant holder); CONFIRM_CLOSE (CLOSE_CONFIRM_ROLES) and
+// RECORD_INVOICE (finance/FinanceDealService, role account) stay account only. This table is for the /finance WORKLIST, which only
+// account and the CEO open, so the grant holder (who works from เอกสารขาย › การเงิน) is not listed.
+//   chaseOverdue -> no server action (following up a late payment writes nothing), so nobody "performs" it
+// The CEO reaches /finance (canConfirmPayments) but is on none of these lists. Keep this table in step with those rules.
 const PERFORMERS = Object.freeze({
   confirmDeposit: Object.freeze(['account']),
   confirmFinalPayment: Object.freeze(['account']),

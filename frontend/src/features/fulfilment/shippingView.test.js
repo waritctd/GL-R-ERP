@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { shippingHomePath, writeShippingView } from './shippingView.js';
+import { outboundCount, shippingHomePath, writeShippingView } from './shippingView.js';
 
 const ceo = { id: 1, role: 'ceo' };
 const support = { id: 2, role: 'sales', canManageAllSalesDocuments: true };
@@ -21,5 +21,12 @@ describe('shippingHomePath', () => {
     writeShippingView(3, 'rounds');
     expect(shippingHomePath({ id: 3, role: 'sales' })).toBe('/my-orders');
     expect(shippingHomePath({ id: 4, role: 'import' })).toBe('/fulfilment');
+  });
+});
+
+describe('outboundCount', () => {
+  it('counts every to-do request, the ones waiting for an invoice included, as the ต้องทำ chip does', () => {
+    expect(outboundCount({ toCheck: [1], toInvoice: [1], waiting: [1, 2], pickups: [1] })).toBe(5);
+    expect(outboundCount(undefined)).toBeUndefined();
   });
 });

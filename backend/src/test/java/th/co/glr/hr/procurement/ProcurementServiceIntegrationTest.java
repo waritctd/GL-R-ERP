@@ -184,8 +184,7 @@ class ProcurementServiceIntegrationTest extends AbstractPostgresIntegrationTest 
     private void insertFactory(String name) {
     }
 
-    // Gate: reachable only from QUOTATION_ACCEPTED + DealStage.PROCUREMENT (as strict as issueImportRequest's own
-    // precondition, not weaker).
+    // Gate: reachable only from QUOTATION_ACCEPTED. The deal stage is not tested (spec 0024 R9).
 
     @Test
     void createPurchaseOrders_beforeQuotationAccepted_isRejected() {

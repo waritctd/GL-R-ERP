@@ -65,6 +65,8 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
     UserPrincipal accountUser;
     /** read-all grant holder (role qc-like 'employee'): reads finance, never writes it. */
     UserPrincipal readAllHolder;
+    /** Sales Support: role sales plus the ISSUE_TAX_INVOICE grant, so a money recorder (MoneyRecorder). */
+    UserPrincipal supportRecorder;
 
     @BeforeEach
     void wire() {
@@ -100,6 +102,9 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
         readAllHolder = principal(createEmployee(employees, "ผู้ดูทั้งหมด ทดสอบ", "fin-reader@glr.co.th"), "employee");
         jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             new MapSqlParameterSource("id", readAllHolder.id()));
+        supportRecorder = principal(createEmployee(employees, "ฝ่ายขายสนับสนุน ทดสอบ", "fin-recorder@glr.co.th"), "sales");
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
+            new MapSqlParameterSource("id", supportRecorder.id()));
     }
 
     // ── JSON helpers ────────────────────────────────────────────────────────────────────────

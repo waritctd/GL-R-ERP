@@ -176,12 +176,12 @@ for (const t of db.tickets) {
 db.paymentReceipts = db.paymentReceipts || [
   { receiptId: 1, ticketId: 12, kind: 'DEPOSIT', amount: 65000, currency: 'THB', receivedAt: '2026-06-18T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำจากใบแจ้งยอด', depositNoticeId: null, receiptRef: 'MOCK-12-DEP', createdAt: '2026-06-18T08:00:00Z', source: 'MANUAL', customerName: null },
   { receiptId: 2, ticketId: 13, kind: 'DEPOSIT', amount: 66250, currency: 'THB', receivedAt: '2026-06-02T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ', depositNoticeId: null, receiptRef: 'MOCK-13-DEP', createdAt: '2026-06-02T08:00:00Z' },
-  { receiptId: 3, ticketId: 14, kind: 'DEPOSIT', amount: 312000, currency: 'THB', receivedAt: '2026-05-20T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ', depositNoticeId: null, receiptRef: 'MOCK-14-DEP', createdAt: '2026-05-20T08:00:00Z' },
+  { receiptId: 3, ticketId: 14, kind: 'DEPOSIT', amount: 312000, currency: 'THB', receivedAt: '2026-05-20T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ', depositNoticeId: null, receiptRef: 'MOCK-14-DEP', createdAt: '2026-05-20T08:00:00Z', expressDoneAt: '2026-05-21T08:00:00Z', expressDoneByName: 'คุณบัญชี การเงิน' },
   { receiptId: 4, ticketId: 14, kind: 'BALANCE', amount: 312000, currency: 'THB', receivedAt: '2026-07-05T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับชำระส่วนที่เหลือ', depositNoticeId: null, receiptRef: 'MOCK-14-BAL', createdAt: '2026-07-05T08:00:00Z' },
   // Tickets 19-25 (ฝ่ายบัญชี money-cycle deals, demoSales.js). These rows are what put each deal in its intended
   // bucket: derivePaymentFields derives amountOutstanding as payable - sum(receipts), and both `overdue` and
   // closeReady() gate on that number, not on paymentStatus.
-  { receiptId: 5, ticketId: 21, kind: 'DEPOSIT', amount: 445000, currency: 'THB', receivedAt: '2026-06-30T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50% ตามใบแจ้งยอด', depositNoticeId: null, receiptRef: 'MOCK-21-DEP', createdAt: '2026-06-30T08:00:00Z' },
+  { receiptId: 5, ticketId: 21, kind: 'DEPOSIT', amount: 445000, currency: 'THB', receivedAt: '2026-06-30T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50% ตามใบแจ้งยอด', depositNoticeId: null, receiptRef: 'MOCK-21-DEP', createdAt: '2026-06-30T08:00:00Z', expressDoneAt: '2026-06-30T09:00:00Z', expressDoneByName: 'คุณบัญชี การเงิน' },
   { receiptId: 6, ticketId: 23, kind: 'DEPOSIT', amount: 780000, currency: 'THB', receivedAt: '2026-06-09T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50%', depositNoticeId: null, receiptRef: 'MOCK-23-DEP', createdAt: '2026-06-09T08:00:00Z' },
   { receiptId: 7, ticketId: 24, kind: 'DEPOSIT', amount: 324000, currency: 'THB', receivedAt: '2026-06-01T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50%', depositNoticeId: null, receiptRef: 'MOCK-24-DEP', createdAt: '2026-06-01T08:00:00Z' },
   { receiptId: 8, ticketId: 24, kind: 'BALANCE', amount: 324000, currency: 'THB', receivedAt: '2026-08-08T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับชำระส่วนที่เหลือ โอนผ่านธนาคารกสิกรไทย', depositNoticeId: null, receiptRef: 'MOCK-24-BAL', createdAt: '2026-08-08T08:00:00Z' },
@@ -1171,6 +1171,11 @@ let mockDiscountApprovalSeq = 1;
   mockDealActivities.push(...salesSeed.dealActivities);
   mockDealActivitySeq = salesSeed.nextSeq.dealActivity;
   mockDepositNotices.push(...salesSeed.depositNotices);
+  // รับเงินแล้ว tab states (request #136): an issued notice still waiting for its Express number, and one holding an AI number.
+  mockDepositNotices.push(
+    { id: 9001, ticketId: 12, status: 'ISSUED', version: 1, docNumber: 'GLRD26901', aiNumber: null, aiDate: null, aiAttachmentId: null },
+    { id: 9002, ticketId: 21, status: 'ISSUED', version: 1, docNumber: 'GLRD26902', aiNumber: 'AI2699015', aiDate: '2026-06-30', aiAttachmentId: null },
+  );
   mockDocSeq = salesSeed.nextSeq.doc;
   mockDocNumberSeq = salesSeed.nextSeq.docNumber;
   mockPricingRequests.push(...salesSeed.pricingRequests);
@@ -2552,8 +2557,7 @@ function isLegacyStockSource(ticket) {
   return ticket.legacyStockSource === true && !(ticket.items ?? []).some((i) => i.sourcedFromStock);
 }
 function procurementDecisionOpen(ticket) {
-  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null
-    && dealStageIndex(ticket.salesStage) >= dealStageIndex('ORDER_RECEIVED');
+  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null;
 }
 
 // v2.3.0 read-all grant (hr.employee.can_read_all_sales): the holder reads every deal and its tabs, never writes. Mirrors
@@ -4233,7 +4237,7 @@ function importListScopeIncludes(ticket) {
   if (isDealClosedOrLost(ticket)) return false;
   const hasActivePricingRequest = mockPricingRequests.some((pr) => pr.ticketId === ticket.id
     && !PRICING_REQUEST_TERMINAL_STATUSES.includes(pr.status));
-  return hasActivePricingRequest || dealStageIndex(ticket.salesStage) >= IMPORT_STAGE_SCOPE_START;
+  return hasActivePricingRequest || dealStageIndex(ticket.salesStage) >= IMPORT_STAGE_SCOPE_START || ticket.paymentStatus != null;
 }
 
 // account -- mirrors TicketRepository#appendRoleScope's account branch: every LIVE order from
@@ -4245,7 +4249,7 @@ function importListScopeIncludes(ticket) {
 const ACCOUNT_ORDER_STAGE_SCOPE_START = dealStageIndex('ORDER_RECEIVED');
 function accountListScopeIncludes(ticket) {
   const live = !['CLOSED_LOST', 'CANCELLED'].includes(ticket.lifecycle) && ticket.status !== 'cancelled';
-  if (live && dealStageIndex(ticket.salesStage) >= ACCOUNT_ORDER_STAGE_SCOPE_START) return true;
+  if (live && (dealStageIndex(ticket.salesStage) >= ACCOUNT_ORDER_STAGE_SCOPE_START || ticket.paymentStatus != null)) return true;
   if (ACCOUNT_PENDING_PAYMENT_STATUSES.includes(ticket.paymentStatus)) return true;
   return Boolean(derivePaymentFields(ticket).overdue);
 }
@@ -4439,7 +4443,8 @@ function mockRoundsWrite(ticket) {
   return user;
 }
 
-const mockIsOrderStage = (ticketId) => dealStageIndex(findTicketRaw(ticketId)?.salesStage) >= dealStageIndex('ORDER_RECEIVED');
+// DeliveryRequestRepository#PRICING_ORDER: an order exists once its payment status is set (spec 0024 R10).
+const mockIsOrderStage = (ticketId) => findTicketRaw(ticketId)?.paymentStatus != null;
 function mockApprovedQuotationsOf(ticketId) {
   return mockDealQuotations
     // DeliveryRequestRepository#ORDER_QUOTATION: a direct one from APPROVED on, or the pricing-request one the customer accepted
@@ -4584,6 +4589,13 @@ function mockWarehouse() {
   const user = requireSession();
   if (user.role !== 'warehouse') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   return user;
+}
+
+// Mirrors auth/OutboundReader (DeliveryTripService#requireOutboundReader): ceo, sales, account (read only) and oversight readers read the
+// outbound leg, never import; every warehouse person too (spec 0023). Writes keep their own checks.
+function mockRequireOutboundReader() {
+  const reader = requireSession();
+  if (!['ceo', 'sales', 'account'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
 }
 
 // DeliveryTripDtos.SLOTS / VEHICLE_TYPES (V282).
@@ -4830,6 +4842,16 @@ function mockEnsureOrderConfirmed(ticket, quotationId, user) {
   mockConfirmIfNeeded(ticket, quotationId, user);
 }
 
+// OrderAutoConfirm#ensureOrderConfirmed: a step that works on deal lines confirms the order from the deal's one approved
+// direct quotation. Nothing for a confirmed or pre-portal deal; 409 when there is no single quotation to take.
+function mockAutoConfirmOrder(ticket, user) {
+  if (ticket.paymentStatus != null || (ticket.items ?? []).length > 0 || ticket.prePortal) return;
+  if (mockHasAcceptedPricingQuotation(ticket.id)) fail('ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน', 409);
+  const approved = mockDealQuotations.filter((q) => q.ticketId === ticket.id && isDealDirectOrigin(q) && q.docStatus === 'APPROVED');
+  if (approved.length !== 1) fail('ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)', 409);
+  applyMockOrderConfirmation(ticket, approved[0], user, ticket.status);
+}
+
 // PrePortal#confirmAndMark: an old deal's first request confirms its order, then marks it pre-portal with the deposit.
 function mockConfirmAndMark(ticket, quotationId, deposit, receivedOn, user) {
   const amount = mockRequirePreDeposit(deposit, receivedOn);
@@ -4841,16 +4863,17 @@ function mockConfirmAndMark(ticket, quotationId, deposit, receivedOn, user) {
 // DeliveryRequestService#unconfirmed: an old or pre-portal deal whose first send confirms the order (its lines, if any, are preliminary and the confirm replaces them).
 const mockHasAcceptedPricingQuotation = (ticketId) => mockDealQuotations.some((q) => q.ticketId === ticketId
   && q.origin === 'PRICING_REQUEST' && q.docStatus === 'ACCEPTED');
+// An old deal is read from the facts, never the stage (spec 0024 R11): no payment status and no promotion event.
+const mockIsOldDeal = (ticket) => ticket.paymentStatus == null && !(ticket.events ?? []).some((e) => e.kind === 'DEAL_PROMOTED_FROM_QUOTATION');
 function mockRoundUnconfirmed(ticket) {
-  const old = ticket.prePortal || dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+  const old = ticket.prePortal || mockIsOldDeal(ticket);
   return Boolean(old && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !(mockHasAcceptedPricingQuotation(ticket.id) && mockIsOrderStage(ticket.id))
     && !ticket.events.some((e) => e.kind === 'DEAL_PROMOTED_FROM_QUOTATION'));
 }
 
 // DeliveryRequestService#asksPreDeposit: the ONE rule for "this send asks for the deposit paid before the portal".
 function mockAsksPreDeposit(ticket) {
-  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !ticket.prePortal
-    && dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !ticket.prePortal && mockIsOldDeal(ticket);
 }
 
 // DeliveryRequestService#withPreDepositMax: while the send asks for the deposit, each quotation carries the most it may be.
@@ -10397,15 +10420,41 @@ function requireMockAccountScope(user, ticket) {
   }
 }
 
+// Mirrors auth/MoneyRecorder: account, or a Sales Support grant holder (ISSUE_TAX_INVOICE; never ceo, never import).
+const isMockMoneyRecorder = (user) => user?.role === 'account' || (mockIsIssuer(user) && user?.role !== 'ceo');
+const isMockSupportRecorder = (user) => isMockMoneyRecorder(user) && user.role !== 'account';
+
+function hasMoneyRecorder() {
+  const user = requireSession();
+  if (!isMockMoneyRecorder(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+// A grant holder gets account's list scope on the money paths too (TicketService#requireMoneyRecorder).
+function requireMockMoneyScope(user, ticket) {
+  if (isMockSupportRecorder(user) && (ticket.quotationOnly === true || !accountListScopeIncludes(ticket))) {
+    fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  }
+  requireMockAccountScope(user, ticket);
+}
+
+// FinanceDealService#claimSlip: every money recorder records incoming money from a waiting slip of this deal.
+function requireMockSlip(user, ticketId, slipId) {
+  if (!isMockSupportRecorder(user)) return;
+  if (slipId == null) fail('ต้องเลือกสลิปการชำระเงินก่อนยืนยันรับเงิน', 400);
+  if (!mockSlips.some((s) => s.id === Number(slipId) && s.ticketId === Number(ticketId) && s.status === 'PENDING')) {
+    fail('สลิปนี้ใช้ไม่ได้แล้ว กรุณาโหลดใหม่', 409);
+  }
+}
+
 // The shared money-action bodies (payment / close / billing / stage). Each is the ONE implementation behind
 // both its /api/tickets entrypoint and its finance entrypoint (api.finance.*), like the Java TicketService
 // methods.
 async function mockRecordPayment(id, payload) {
-  // account only — no CEO fallback. Mirrors TicketService's PAYMENT_RECORD_ROLES, for every receipt
-  // kind (deposit, balance, ...) alike.
-  const user = hasRole('account');
+  // A money recorder (auth/MoneyRecorder), no CEO fallback, for every receipt kind alike.
+  const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
-  requireMockAccountScope(user, ticket);
+  requireMockMoneyScope(user, ticket);
   requireActive(ticket);
   recordPaymentForTicket(ticket, user, payload ?? {});
   return delay({ ticket: buildTicketDetail(ticket) });
@@ -10459,12 +10508,10 @@ async function mockRevokeCloseConfirmation(id, payload = {}, viaFinance = false)
 }
 
 async function mockConfirmDepositPaid(id, options = {}, receivedAmount = null) {
-  // account only — no CEO fallback. Mirrors TicketService's DEPOSIT_CONFIRM_ROLES.
-  // RECORD_PAYMENT/FINAL_PAYMENT are account-only too (PAYMENT_RECORD_ROLES); ACCOUNT_ROLES
-  // (['account','ceo']) only covers SET_BILLING and similar non-payment actions.
-  const user = hasRole('account');
+  // A money recorder (auth/MoneyRecorder), no CEO fallback; ACCOUNT_ROLES (['account','ceo']) only covers SET_BILLING and the like.
+  const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
-  requireMockAccountScope(user, ticket);
+  requireMockMoneyScope(user, ticket);
   requireActive(ticket);
   if (['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)) fail('ยืนยันรับมัดจำไปแล้ว', 409);
   // A no-notice confirm on a null-status deal stores the receipt but leaves the status null (TicketRepository#hasDepositConfirmReceipt).
@@ -10508,9 +10555,9 @@ function mockEditableDepositReceipt(ticketId) {
 // TicketService#editDepositAmount: account only, any amount above 0, until a remaining invoice is issued; the stage and
 // payment status never move back. (Expected-payment rows are not re-balanced here.)
 function mockEditDepositAmount(id, newAmount) {
-  const user = hasRole('account');
+  const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
-  requireMockAccountScope(user, ticket);
+  requireMockMoneyScope(user, ticket);
   requireActive(ticket);
   const amount = round2(Number(newAmount));
   if (!(amount > 0)) fail('ยอดที่รับจริงต้องมากกว่า 0', 400);
@@ -10541,12 +10588,10 @@ function mockPastProcurement(ticket) {
 }
 
 async function mockConfirmFinalPayment(id, options = {}) {
-  // account only — no CEO fallback. Mirrors TicketService's PAYMENT_RECORD_ROLES
-  // (confirmFinalPayment is a payment-recording entry point too, whether or not it ends up calling
-  // recordPaymentInternal).
-  const user = hasRole('account');
+  // A money recorder (auth/MoneyRecorder), no CEO fallback.
+  const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
-  requireMockAccountScope(user, ticket);
+  requireMockMoneyScope(user, ticket);
   requireActive(ticket);
   const allowed = (['AWAITING_FINAL_PAYMENT', 'DEPOSIT_PAID'].includes(ticket.paymentStatus)
     || (depositBypassesNotice(ticket) && (ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED')))
@@ -10621,13 +10666,12 @@ function buildTicketActions(user, ticket) {
     // runs through the PricingRequest chain instead (api.pricingRequests.*).
     if (owner && ticket.status === 'quotation_issued' && (ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED')) add('CONFIRM_CUSTOMER', 'payment', 'ลูกค้ายืนยัน');
     if (owner && ticket.status === 'quotation_issued' && ticket.paymentStatus != null) add('ISSUE_DEPOSIT_NOTICE', 'doc', 'ออกใบแจ้งมัดจำ');
-    // account only -- no CEO fallback for DEPOSIT_PAID (DEPOSIT_CONFIRM_ROLES) or
-    // RECORD_PAYMENT/FINAL_PAYMENT (PAYMENT_RECORD_ROLES): recording ANY payment is account-only.
+    // Money recorders only (account or Sales Support, never the CEO): DEPOSIT_PAID, RECORD_PAYMENT, FINAL_PAYMENT.
     // SET_BILLING below is the one payment-adjacent action that keeps the CEO fallback
     // (['account','ceo']) -- it sets billing/due dates, it never records money.
-    if (user.role === 'account' && (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED' || (ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassesNotice(ticket)))) add('DEPOSIT_PAID', 'payment', 'รับมัดจำ');
+    if (isMockMoneyRecorder(user) && (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED' || (ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassesNotice(ticket)))) add('DEPOSIT_PAID', 'payment', 'รับมัดจำ');
     const paymentFields = derivePaymentFields(ticket);
-    if (user.role === 'account' && paymentFields.amountPayable > 0 && paymentFields.paymentStage !== 'FULLY_PAID') {
+    if (isMockMoneyRecorder(user) && paymentFields.amountPayable > 0 && paymentFields.paymentStage !== 'FULLY_PAID') {
       add('RECORD_PAYMENT', 'payment', 'บันทึกรับชำระเงิน', { requiredFields: ['kind', 'amount'] });
     }
     if (['account', 'ceo'].includes(user.role)) add('SET_BILLING', 'payment', 'ตั้งค่าการวางบิล', { requiredFields: ['dueDate'] });
@@ -10662,8 +10706,7 @@ function buildTicketActions(user, ticket) {
     const finalPaymentAllowed = (['AWAITING_FINAL_PAYMENT', 'DEPOSIT_PAID'].includes(ticket.paymentStatus)
       || (depositBypassesNotice(ticket) && (ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED')))
       && mockPastProcurement(ticket);
-    // account only -- see the PAYMENT_RECORD_ROLES comment above RECORD_PAYMENT.
-    if (user.role === 'account' && finalPaymentAllowed) add('FINAL_PAYMENT', 'payment', 'รับเงินครบ');
+    if (isMockMoneyRecorder(user) && finalPaymentAllowed) add('FINAL_PAYMENT', 'payment', 'รับเงินครบ');
     // Three-party close: account confirms, CEO verifies. Sales is not involved.
     let closeReady = true;
     try { requireClosePrerequisites(ticket); } catch { closeReady = false; }
@@ -10680,8 +10723,7 @@ function buildTicketActions(user, ticket) {
     if (owner && ['draft', 'submitted', 'in_review', 'price_proposed'].includes(ticket.status)) add('EDIT_ITEMS', 'operational', 'แก้ไขรายการ');
     // TicketService.actions: reserveStock's own gate, offered only before the deal is on the import axis.
     // CEO-only (production): the owning rep now goes through the "จัดซื้อสินค้า" dialog instead.
-    if (user.role === 'ceo' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null
-      && dealStageIndex(ticket.salesStage) >= dealStageIndex('ORDER_RECEIVED')) {
+    if (user.role === 'ceo' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null) {
       add('RESERVE_STOCK', 'operational', 'ระบุสินค้าจากสต็อก');
     }
     // Mirrors TicketService.addStageActions: derived from the decisions, so the mock can never
@@ -10763,6 +10805,13 @@ function buildTicketActions(user, ticket) {
 // two money stages. Mirrors FinanceDealService#availableActions.
 function mockFinanceAvailableActions(user, ticket) {
   const all = buildTicketActions(user, ticket).availableActions;
+  if (isMockSupportRecorder(user)) {
+    // Sales Support works the money only: no close, stage move or invoice.
+    return all.filter((a) => ['DEPOSIT_PAID', 'RECORD_PAYMENT', 'FINAL_PAYMENT'].includes(a.action))
+      .map((a) => ({ action: a.action, label: a.label, targetStage: null, requiredFields: a.requiredFields ?? [] }))
+      .concat((ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockEditableDepositReceipt(ticket.id)
+        ? [{ action: 'EDIT_DEPOSIT_AMOUNT', label: 'แก้ยอดรับมัดจำ', targetStage: null, requiredFields: [] }] : []);
+  }
   const MONEY = ['DEPOSIT_PAID', 'RECORD_PAYMENT', 'FINAL_PAYMENT', 'CONFIRM_CLOSE', 'REVOKE_CLOSE_CONFIRM'];
   // Mirrors FinanceDealService.availableActions: only money stages AHEAD of the deal.
   const moneyStage = (a) => a.action === 'ADVANCE_STAGE' && ['DEPOSIT_RECEIVED', 'CLOSED_PAID'].includes(a.targetStage)
@@ -10831,11 +10880,20 @@ function requireMockSalesDocuments() {
 }
 
 // Date range + contains-match over customer, job code and document number, newest first, capped at 500 (the backend's LIMIT).
+// Demo-only unpaid AI / IV lines for mock mode (made up): an overdue IV, a not yet due IV, an IV on a job with no payment term and an
+// unpaid deposit AI (never due). dateDays: the AI / IV date from today; dueIn: days to the due date, null = none.
+const MOCK_MONEY_UNPAID_DEMO = [
+  { docType: 'IV', docNumber: 'IV2699090', ticketId: 12, dateDays: -9, dueIn: -3, amount: 107000, irNumber: 'IR26895', irCount: 1 },
+  { docType: 'IV', docNumber: 'IV2699094', ticketId: 13, dateDays: -4, dueIn: 5, amount: 54200, irNumber: 'IR26903', irCount: 2 },
+  { docType: 'IV', docNumber: 'IV2699096', ticketId: 14, dateDays: -1, dueIn: null, amount: 18190, irNumber: null, irCount: 0 },
+  { docType: 'AI', docNumber: 'AI2699016', ticketId: 21, dateDays: -5, dueIn: null, amount: 12500, irNumber: 'IR26905', irCount: 1 },
+];
+
 function mockSalesDocumentRows(rows, { from, to, q }, dateKey, numberKey) {
   const needle = (q ?? '').trim().toLowerCase();
   return rows
     .filter((r) => (!from || (r[dateKey] ?? '') >= from) && (!to || (r[dateKey] ?? '') <= to))
-    .filter((r) => !needle || [r.customerName, r.ticketCode, r[numberKey]].some((v) => String(v ?? '').toLowerCase().includes(needle)))
+    .filter((r) => !needle || [r.customerName, r.ticketCode, r[numberKey], r.docNumber].some((v) => String(v ?? '').toLowerCase().includes(needle)))
     .sort((a, b) => String(b[dateKey] ?? '').localeCompare(String(a[dateKey] ?? '')))
     .slice(0, 500);
 }
@@ -10867,12 +10925,12 @@ function mockSetSlip(id, status, returnReason = null) {
   return delay({ slip: mockSlipDto(slip) });
 }
 
-function requireMockFinanceAccess(id) {
+function requireMockFinanceAccess(id, money = false) {
   const user = requireSession();
-  if (!['account', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  if (!['account', 'ceo'].includes(user.role) && !(money && isMockSupportRecorder(user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   const raw = db.tickets.find((t) => t.id === Number(id));
   if (!raw) fail('ไม่พบงานนี้', 404);
-  requireMockAccountScope(user, raw);
+  requireMockMoneyScope(user, raw);
   return { user, raw };
 }
 
@@ -10880,7 +10938,9 @@ function requireMockFinanceAccess(id) {
 // EMPTY action list and no commission invoice. Every POST keeps requireMockFinanceAccess, so a reader is refused them all.
 function requireMockFinanceRead(id) {
   const user = requireSession();
-  if (['account', 'ceo'].includes(user.role) || !isMockOversightReader(user)) return { ...requireMockFinanceAccess(id), readOnly: false };
+  if (['account', 'ceo'].includes(user.role) || isMockSupportRecorder(user) || !isMockOversightReader(user)) {
+    return { ...requireMockFinanceAccess(id, true), readOnly: false };
+  }
   const raw = db.tickets.find((t) => t.id === Number(id));
   if (!raw) fail('ไม่พบงานนี้', 404);
   return { user, raw, readOnly: true };
@@ -11019,7 +11079,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
       .filter((e) => e.kind === 'COMMENTED')
       .map((e) => ({ id: e.id, authorName: e.actorName, createdAt: e.createdAt, message: e.message })),
   availableActions: readOnly ? [] : mockFinanceAvailableActions(user, ticket),
-  commissionInvoice: readOnly ? null : mockFinanceCommissionInvoice(ticket),
+  commissionInvoice: readOnly || isMockSupportRecorder(user) ? null : mockFinanceCommissionInvoice(ticket),
   // A direct quotation lives in mockDealQuotations, not ticket.quotations: fall back to the one
   // FinanceDealRepository.findPayableQuotation picks (PR #1473 review).
   documentNames: mockFinanceDocumentNames(ticket, quotation ?? mockPayableQuotationOf(ticket.id)),
@@ -12766,6 +12826,7 @@ export const api = {
       if (user.role !== 'ceo') fail('ระบุสินค้าจากสต็อกผ่านปุ่ม "จัดซื้อสินค้า" เท่านั้น', 403);
       const ticket = findTicketRaw(Number(id));
       requireActive(ticket);
+      mockAutoConfirmOrder(ticket, user);
       reserveStockForTicket(ticket, user, payload ?? {});
       return delay({ ticket: buildTicketDetail(ticket) });
     },
@@ -12794,9 +12855,7 @@ export const api = {
       const user = requireSession();
       if (user.role !== 'ceo' && !isSalesOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       requireActive(ticket);
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('เลือกที่มาสินค้าได้หลังจากยืนยันคำสั่งซื้อของลูกค้าแล้วเท่านั้น (ตั้งแต่ขั้นตอน ORDER_RECEIVED)', 409);
-      }
+      mockAutoConfirmOrder(ticket, user);
       if (ticket.fulfillmentStatus != null) fail('เลือกที่มาสินค้าของงานนี้แล้ว แก้ไขไม่ได้', 409);
       const lines = payload?.lines ?? [];
       const ids = lines.map((l) => Number(l.itemId));
@@ -17674,13 +17733,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireOwningRepOrCeo(ticket);
       requireActive(ticket);
       mockEnsureOrderConfirmed(ticket, null, user); // an old deal's order is confirmed by its first IR
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('สร้างใบขอซื้อได้หลังจากยืนยันคำสั่งซื้อแล้ว (ORDER_RECEIVED) เท่านั้น', 409);
-      }
-      // ImportRequestService.procurementSourceAwaitingRep: an old deal must press จัดซื้อสินค้า first.
-      if (ticket.legacyStockSource === true && !ticket.procurementDecidedAt && procurementDecisionOpen(ticket)) {
-        fail('กด "จัดซื้อสินค้า" เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)', 409);
-      }
+      mockAutoConfirmOrder(ticket, user);
       // Supplied per-factory lead times: 400 on a bad value, before anything is written.
       const suppliedLeadTimes = new Map();
       for (const lt of request?.leadTimes ?? []) {
@@ -18106,15 +18159,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       void copy;
       fail('สร้างไฟล์ใบขอซื้อไม่รองรับในโหมดทดสอบ (mock) — ต้องใช้เซิร์ฟเวอร์จริง', 501);
     },
-    // "กำหนดวันที่ต้องการของ" on the DEAL — sales(owner)/ceo, stage >= ORDER_RECEIVED.
+    // "กำหนดวันที่ต้องการของ" on the DEAL — sales(owner)/ceo, any stage.
     async setRequiredByNote(ticketId, request) {
       const ticket = findTicketRaw(Number(ticketId));
       const user = requireSession();
       if (user.role !== 'ceo' && !(user.role === 'sales' && isSalesOwner(ticket, user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403); // REQUIRED_BY_ROLES = {sales, ceo}
       requireActive(ticket);
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('ระบุกำหนดวันที่ต้องการของได้หลังจากยืนยันคำสั่งซื้อแล้ว', 409);
-      }
       ticket.requiredByNote = request?.requiredByNote?.trim() || null;
       return delay({ status: 'saved' });
     },
@@ -19118,9 +19168,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ slip: mockSlipDto(slip) });
     },
     fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,
-    async sendBack(id, reason) { return mockSetSlip(id, 'RETURNED', reason); },
+    async sendBack(id, reason) { hasMoneyRecorder(); return mockSetSlip(id, 'RETURNED', reason); },
     async withdraw(id) { return mockSetSlip(id, 'WITHDRAWN'); },
     async link(id, receiptId) {
+      hasMoneyRecorder();
       void receiptId;
       return mockSetSlip(id, 'CONFIRMED');
     },
@@ -19152,17 +19203,83 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         });
       return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'date', 'number') });
     },
-    async received({ from, to, q, express } = {}) {
+    // Mirrors SalesDocumentsRepository#money (request #136; the receipt rows are its RECEIPT_SELECT): every receipt plus every AI / IV recorded but not paid, with the same
+    // status, count and order rules. The due date is derivePaymentFields (this mock's stand-in for TicketRepository#paymentDueStates);
+    // a deposit AI never has one. MOCK_MONEY_UNPAID_DEMO adds the unpaid kinds the seed alone lacks.
+    async money({ from, to, q, docType, status } = {}) {
       requireMockSalesDocuments();
-      const rows = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
-        const ticket = db.tickets.find((t) => t.id === r.ticketId);
-        return {
-          receiptId: r.receiptId, ticketId: r.ticketId, ticketCode: ticket?.code ?? '', customerName: ticket?.customerName ?? null, kind: r.kind,
-          docCode: r.receiptRef ?? null, amount: r.amount, receivedDate: String(r.receivedAt).slice(0, 10),
+      const today = mockTodayIso();
+      const ticketOf = (id) => db.tickets.find((t) => t.id === id);
+      const irOf = (id) => mockImportRequests.filter((r) => r.ticketId === id && r.status === 'ISSUED' && r.docNumber).map((r) => r.docNumber);
+      const base = { receiptKind: null, receivedAt: null, dueDate: null, overdue: false, moneyState: null, receiptId: null, docCode: null, expressDoneAt: null, expressDoneByName: null, fileId: null,
+        docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null };
+      const line = (ticketId, extra) => {
+        const ir = irOf(ticketId);
+        return { ...base, ticketId, ticketCode: ticketOf(ticketId)?.code ?? '', customerName: ticketOf(ticketId)?.customerName ?? null, irNumber: ir[0] ?? null, irCount: ir.length, ...extra };
+      };
+      const receipts = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
+        // RECEIPT_SELECT: DEPOSIT takes the deal's ISSUED notice, BALANCE the paid round's IV and that round's ISSUED remaining invoice.
+        const round = r.kind === 'BALANCE' ? mockDeliveryRequests.find((d) => d.invoice?.receiptId === r.receiptId) : null;
+        const notice = r.kind === 'DEPOSIT'
+          ? [...mockDepositNotices].filter((d) => d.ticketId === r.ticketId && d.status === 'ISSUED')
+            .sort((a, b) => (b.id === r.depositNoticeId) - (a.id === r.depositNoticeId) || (b.version ?? 0) - (a.version ?? 0) || b.id - a.id)[0]
+          : [...mockRemainingInvoices].reverse().find((d) => d.ticketId === r.ticketId && d.status === 'ISSUED' && (d.deliveryRequestId ?? null) === (round?.id ?? null));
+        const iv = round?.invoice?.number ? round.invoice : null;
+        const ai = notice?.aiNumber ?? null;
+        const number = iv ? iv.number : ai;
+        return line(r.ticketId, {
+          rowType: 'RECEIPT', status: number || r.expressDoneAt ? 'COMPLETE' : 'AWAITING_NUMBER', docType: iv ? 'IV' : ai ? 'AI' : 'QT',
+          docNumber: number ?? mockGoverningQuotationForDepositNotice(r.ticketId)?.quotation.number ?? null, receiptKind: r.kind, amount: r.amount,
+          date: String(r.receivedAt).slice(0, 10), receivedAt: r.receivedAt, receiptId: r.receiptId, docCode: r.receiptRef ?? null,
           expressDoneAt: r.expressDoneAt ?? null, expressDoneByName: r.expressDoneByName ?? null,
-        };
-      }).filter((r) => express === 'done' ? r.expressDoneAt : express === 'pending' ? !r.expressDoneAt : true);
-      return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'receivedDate', 'docCode') });
+          docDate: iv ? (iv.date ?? null) : (ai ? (notice.aiDate ?? null) : null),
+          noticeKind: notice ? (r.kind === 'DEPOSIT' ? 'deposit' : 'remaining') : null, noticeId: notice?.id ?? null,
+          aiNumber: ai, aiDate: notice?.aiDate ?? null, aiAttachmentId: notice?.aiAttachmentId ?? null,
+        });
+      });
+      const unpaid = (await api.salesDocuments.taxInvoices({})).rows.filter((r) => r.moneyState !== 'PAID').map((r) => {
+        const deposit = r.kind === 'AI' && mockDepositNotices.some((d) => d.aiNumber === r.number);
+        const due = deposit ? null : derivePaymentFields(ticketOf(r.ticketId));
+        return line(r.ticketId, {
+          rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: r.kind, docNumber: r.number, amount: r.amount, date: r.date, moneyState: r.moneyState, fileId: r.fileId,
+          dueDate: due?.paymentDueDate ?? null, overdue: Boolean(due?.overdue),
+        });
+      });
+      const demo = MOCK_MONEY_UNPAID_DEMO.map((d) => {
+        const dueDate = d.dueIn == null ? null : mockAddDaysIso(today, d.dueIn);
+        return line(d.ticketId, {
+          rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: d.docType, docNumber: d.docNumber, amount: d.amount, date: mockAddDaysIso(today, d.dateDays),
+          dueDate, overdue: dueDate != null && today > dueDate, irNumber: d.irNumber, irCount: d.irCount,
+        });
+      });
+      const needle = (q ?? '').trim().toLowerCase();
+      const rows = [...receipts, ...unpaid, ...demo]
+        .filter((r) => (!from || (r.date ?? '') >= from) && (!to || (r.date ?? '') <= to) && (!docType || r.docType === docType))
+        .filter((r) => !needle || [r.customerName, r.ticketCode, r.docNumber, r.docCode, ...irOf(r.ticketId), r.irNumber].some((v) => String(v ?? '').toLowerCase().includes(needle)));
+      const waiting = rows.filter((r) => r.status === 'AWAITING_MONEY');
+      const todays = receipts.filter((r) => r.date === today);
+      const counts = {
+        all: rows.length, awaitingNumber: rows.filter((r) => r.status === 'AWAITING_NUMBER').length, awaitingMoney: waiting.length,
+        complete: rows.filter((r) => r.status === 'COMPLETE').length, overdue: waiting.filter((r) => r.overdue).length,
+        notDue: waiting.filter((r) => r.dueDate && !r.overdue).length, noDueDate: waiting.filter((r) => !r.dueDate).length,
+        todayCount: todays.length, todayTotal: todays.reduce((sum, r) => sum + Number(r.amount), 0),
+      };
+      const order = ['AWAITING_NUMBER', 'AWAITING_MONEY', 'COMPLETE'];
+      const group = (r) => (r.status !== 'AWAITING_MONEY' ? 0 : r.overdue ? 0 : r.dueDate ? 1 : 2);
+      const sorted = rows.filter((r) => !status || r.status === status).sort((a, b) => (order.indexOf(a.status) - order.indexOf(b.status))
+        || (group(a) - group(b))
+        || (a.status === 'AWAITING_MONEY' && a.dueDate && b.dueDate ? a.dueDate.localeCompare(b.dueDate) : 0)
+        || String(b.date ?? '').localeCompare(String(a.date ?? '')));
+      return delay({ rows: sorted.slice(0, 500), counts });
+    },
+    // SalesDocumentsService#moneyExport: the same filters, every row. A tab-separated stand-in (downloads as .txt) with the real header row.
+    async exportMoney(params = {}) {
+      const { rows } = await api.salesDocuments.money(params);
+      const be = (iso) => (iso ? `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}/${Number(iso.slice(0, 4)) + 543}` : '');
+      const head = ['วันที่รับเงิน/ครบกำหนด', 'ลูกค้า', 'เลขที่งาน', 'เอกสารต้นทาง', 'เลขที่ IR', 'สถานะ', 'ยอดรวม VAT', 'ทำใน Express แล้ว'];
+      const body = rows.map((r) => [be(r.dueDate ?? r.date), r.customerName ?? '', r.ticketCode, `${r.docType} ${r.docNumber ?? ''}`.trim(), r.irNumber ?? '', r.status,
+        Number(r.amount).toFixed(2), r.status === 'COMPLETE' ? 'ใช่' : '']);
+      return { blob: new Blob([[head, ...body].map((row) => row.join('\t')).join('\n')], { type: 'text/plain' }) };
     },
   },
   finance: {
@@ -19178,27 +19295,30 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     },
 
     async confirmDepositPaid(id, options = {}, body) {
-      const { user, raw } = requireMockFinanceAccess(id);
+      const { user, raw } = requireMockFinanceAccess(id, true);
+      requireMockSlip(user, id, body?.slipId);
       await mockConfirmDepositPaid(id, options, body?.amount);
       mockUseSlip(body?.slipId);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
     async editDepositAmount(id, body) {
-      const { user, raw } = requireMockFinanceAccess(id);
+      const { user, raw } = requireMockFinanceAccess(id, true);
       mockEditDepositAmount(id, body?.amount);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
     async confirmFinalPayment(id, options = {}, body) {
-      const { user, raw } = requireMockFinanceAccess(id);
+      const { user, raw } = requireMockFinanceAccess(id, true);
+      requireMockSlip(user, id, body?.slipId);
       await mockConfirmFinalPayment(id, options);
       mockUseSlip(body?.slipId);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
     async recordPayment(id, payload) {
-      const { user, raw } = requireMockFinanceAccess(id);
+      const { user, raw } = requireMockFinanceAccess(id, true);
+      if (String(payload?.kind ?? '').toUpperCase() !== 'ADJUSTMENT') requireMockSlip(user, id, payload?.slipId);
       await mockRecordPayment(id, payload);
       mockUseSlip(payload?.slipId);
       return delay({ deal: buildFinanceDeal(raw, user) });
@@ -19231,9 +19351,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // Mirrors DeliveryTripController + DeliveryTripService (deliverytrip/). No bells or email in the mock.
   deliveryTrips: {
     async home() {
-      // Mirrors auth/OutboundReader: the CEO and the sales team (never import) read the outbound leg, and every warehouse person (spec 0023).
-      const reader = requireSession();
-      if (!['ceo', 'sales'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
+      mockRequireOutboundReader();
       const today = bangkokTodayIso();
       const planned = new Set(mockTrips.flatMap((t) => t.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId)));
       mockTrips.forEach((t) => t.rows.filter((r) => r.state === 'DELIVERED').forEach((r) => planned.add(r.roundId)));
@@ -19249,10 +19367,47 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         routes: [...new Set(mockTrips.map((t) => t.route).filter(Boolean).reverse())].slice(0, 6),
       });
     },
+    // DeliveryTripService#outbound (request #140): one list in four groups (TODO, ON_TRIP, DELIVERED, ALL), searched and cut by day.
+    // DELIVERED with no dates is the last 30 days. Counts follow q and the dates, whatever view is shown.
+    async outbound(params = {}) {
+      mockRequireOutboundReader();
+      const view = params.view || 'TODO';
+      if (!['TODO', 'ON_TRIP', 'DELIVERED', 'ALL'].includes(view)) fail('เลือกมุมมองของรายการส่งของออก');
+      const today = bangkokTodayIso();
+      const minusDays = (iso, n) => new Date(new Date(`${iso}T00:00:00Z`).getTime() - n * 86400000).toISOString().slice(0, 10);
+      const from = params.from || null;
+      const to = params.to || null;
+      const noDates = !from && !to;
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const rows = mockDeliveryRequests.filter((r) => ['SENT', 'FORWARDED', 'INVOICED'].includes(r.status)).map((r) => {
+        const item = mockTripRoundItem(r);
+        const own = mockTrips.filter((t) => t.status !== 'CANCELLED').flatMap((t) => t.rows.filter((x) => x.roundId === r.id).map((x) => ({ t, x })));
+        const planned = own.find(({ x }) => x.state === 'PLANNED');
+        const deliveredRow = own.find(({ x }) => x.state === 'DELIVERED');
+        const group = r.status !== 'INVOICED' ? 'TODO' : item.remaining <= 0 ? 'DELIVERED' : planned ? 'ON_TRIP' : 'TODO';
+        const shipDay = group === 'DELIVERED' ? deliveredRow?.t.deliveryDate ?? item.plannedShipDate ?? today
+          : group === 'ON_TRIP' ? planned.t.deliveryDate : item.plannedShipDate ?? item.requestedDate ?? null;
+        const trip = group === 'ON_TRIP' ? planned.t : null;
+        return { round: item, group, shipDay, tripId: trip?.id ?? null, tripDate: trip?.deliveryDate ?? null, tripSlot: trip?.timeSlot ?? null, tripVehicleType: trip?.vehicleType ?? null };
+      }).filter((i) => !q || [i.round.customerName, i.round.invoiceNumber, i.round.displayCode, i.round.projectName, i.round.note]
+        .some((v) => String(v ?? '').toLowerCase().includes(q)));
+      const lo = (g) => (g === 'DELIVERED' && noDates ? minusDays(today, 30) : from);
+      const hi = (g) => (g === 'DELIVERED' && noDates ? today : to);
+      const kept = rows.filter((i) => (!lo(i.group) && !hi(i.group)) || (i.shipDay && (!lo(i.group) || i.shipDay >= lo(i.group)) && (!hi(i.group) || i.shipDay <= hi(i.group))));
+      const count = (g) => kept.filter((i) => i.group === g).length;
+      const order = { TODO: 0, ON_TRIP: 1, DELIVERED: 2 };
+      const shown = kept.filter((i) => view === 'ALL' || i.group === view).sort((a, b) => order[a.group] - order[b.group]
+        || (a.group === 'DELIVERED' ? (b.shipDay ?? '').localeCompare(a.shipDay ?? '') || b.round.roundId - a.round.roundId
+          : (a.group === 'ON_TRIP' ? (a.shipDay ?? '').localeCompare(b.shipDay ?? '') : (a.round.requestedDate ?? '9999').localeCompare(b.round.requestedDate ?? '9999')) || a.round.roundId - b.round.roundId));
+      const only = view === 'DELIVERED';
+      return delay({
+        today, counts: { todo: count('TODO'), onTrip: count('ON_TRIP'), delivered: count('DELIVERED'), all: kept.length },
+        from: only && noDates ? minusDays(today, 30) : from, to: only && noDates ? today : to, items: shown.slice(0, 300), truncated: shown.length > 300,
+      });
+    },
     // DeliveryTripService#list: this week (every open trip and this week's finished ones), next week, or all (newest first); searched, 300 at most.
     async list(params = {}) {
-      const reader = requireSession();
-      if (!['ceo', 'sales'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
+      mockRequireOutboundReader();
       const today = bangkokTodayIso();
       const day = new Date(`${today}T00:00:00Z`);
       const monday = new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
@@ -19763,10 +19918,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const wantedCode = mockLenientCustomerCode(body?.customerCode);
       if (!MOCK_ROUND_EDITABLE.includes(round.status)) fail('เรื่องนี้ส่งไปแล้ว', 409);
       if (round.invoiceCustomerId == null) fail('เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง', 409);
-      // DeliveryRequestService#send: a deal not confirmed in the portal (stage before ORDER_RECEIVED) is an old one: mark it,
+      // DeliveryRequestService#send: a deal with no payment status and no promotion event is an old one: mark it,
       // confirm its order from the chosen quotation and move it to delivery. A pre_portal deal made at the import stage
       // only gets the confirm.
-      const notConfirmed = dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+      const notConfirmed = mockIsOldDeal(ticket);
       if (notConfirmed && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE') {
         const chosen = round.quotationId != null ? mockRoundResolveQuotation(ticket.id, round.quotationId)
           : mockRoundResolveQuotation(ticket.id, null);
@@ -19777,6 +19932,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         ticket.salesStage = 'DELIVERY_SCHEDULING';
         pushEvent(ticket, user, 'STAGE_CHANGED', from, 'DELIVERY_SCHEDULING', MOCK_PRE_PORTAL_SEND_NOTE);
       } else {
+        if ((ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE') mockAutoConfirmOrder(ticket, user);
         mockEnsureOrderConfirmed(ticket, round.quotationId, user);
       }
       if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE' || (ticket.items ?? []).length === 0) {

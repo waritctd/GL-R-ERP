@@ -7,7 +7,7 @@ import org.springframework.stereotype.Service;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
-import th.co.glr.hr.salesdocuments.SalesDocumentsDtos.Received;
+import th.co.glr.hr.salesdocuments.SalesDocumentsDtos.Money;
 import th.co.glr.hr.salesdocuments.SalesDocumentsDtos.TaxInvoices;
 
 /** The การเงิน lists inside เอกสารขาย (spec 0015 S8): read only, for account, the CEO and holders of
@@ -29,12 +29,28 @@ public class SalesDocumentsService {
         return new TaxInvoices(repository.taxInvoices(from, to, q));
     }
 
-    public Received received(LocalDate from, LocalDate to, String q, String express, UserPrincipal actor) {
+    /** การรับเงิน (request #136). {@code docType} QT|AI|IV and {@code status} AWAITING_NUMBER|AWAITING_MONEY|COMPLETE, blank = all. */
+    public Money money(LocalDate from, LocalDate to, String q, String docType, String status, UserPrincipal actor) {
         require(actor);
-        if (express != null && !express.isBlank() && !Set.of("done", "pending").contains(express)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "ตัวกรอง Express ไม่ถูกต้อง");
+        return repository.money(from, to, q, oneOf(docType, "QT", "AI", "IV"), oneOf(status, "AWAITING_NUMBER", "AWAITING_MONEY", "COMPLETE"),
+            SalesDocumentsRepository.LIMIT);
+    }
+
+    /** The same filters as {@link #money}, every row, as an .xlsx. */
+    public byte[] moneyExport(LocalDate from, LocalDate to, String q, String docType, String status, UserPrincipal actor) {
+        require(actor);
+        return MoneyListExporter.write(repository.money(from, to, q, oneOf(docType, "QT", "AI", "IV"),
+            oneOf(status, "AWAITING_NUMBER", "AWAITING_MONEY", "COMPLETE"), null).rows());
+    }
+
+    private static String oneOf(String value, String... allowed) {
+        if (value == null || value.isBlank()) {
+            return null;
         }
-        return new Received(repository.received(from, to, q, express));
+        if (!Set.of(allowed).contains(value)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ตัวกรองไม่ถูกต้อง");
+        }
+        return value;
     }
 
     private void require(UserPrincipal actor) {

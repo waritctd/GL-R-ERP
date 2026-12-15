@@ -20,17 +20,37 @@ public final class SalesDocumentsDtos {
                                 Integer roundNo, LocalDate date, BigDecimal amount, String moneyState, Long fileId) {
     }
 
-    /** One receipt. {@code kind} DEPOSIT (ใบแจ้งมัดจำ) or BALANCE (ใบแจ้งหนี้ส่วนที่เหลือ); {@code docCode} is the Express
-     * document number when the receipt has one. {@code expressDoneAt} / {@code expressDoneByName}: the S9 "ทำใน Express แล้ว"
-     * tick, null while not ticked. */
-    public record ReceivedRow(long receiptId, long ticketId, String ticketCode, String customerName, String kind,
-                              String docCode, BigDecimal amount, LocalDate receivedDate, Instant expressDoneAt,
-                              String expressDoneByName) {
-    }
-
     public record TaxInvoices(List<TaxInvoiceRow> rows) {
     }
 
-    public record Received(List<ReceivedRow> rows) {
+    /**
+     * One line of การรับเงิน (request #136): a RECEIPT (money in) or a DOCUMENT (an AI/IV recorded but not yet paid).
+     * {@code status}: AWAITING_NUMBER, AWAITING_MONEY or COMPLETE. {@code docType}: QT, AI or IV. {@code date}: the Bangkok
+     * received date of a receipt, the AI/IV date of a document. {@code dueDate} / {@code overdue} come from
+     * TicketRepository#paymentDueStates and are never set on a deposit AI. A RECEIPT's {@code docType} is IV or AI when it holds
+     * that number, else QT (the job's quotation number); {@code docCode}: the Express receipt number. {@code docDate}, {@code noticeKind}
+     * ("deposit" | "remaining"), {@code noticeId} (the ISSUED notice a number can be typed on, null when none) and {@code aiNumber},
+     * {@code aiDate}, {@code aiAttachmentId} (that notice's own AI fields, kept even when an IV wins) are the receipt's number cells.
+     */
+    public record MoneyRow(String rowType, String status, String docType, String docNumber, String receiptKind,
+                           long ticketId, String ticketCode, String customerName, String irNumber, int irCount,
+                           BigDecimal amount, LocalDate date, Instant receivedAt, LocalDate dueDate, boolean overdue,
+                           String moneyState, Long receiptId, String docCode, Instant expressDoneAt,
+                           String expressDoneByName, Long fileId, LocalDate docDate, String noticeKind, Long noticeId,
+                           String aiNumber, LocalDate aiDate, Long aiAttachmentId) {
+        MoneyRow due(LocalDate dueDate, boolean overdue) {
+            return new MoneyRow(rowType, status, docType, docNumber, receiptKind, ticketId, ticketCode, customerName, irNumber, irCount,
+                amount, date, receivedAt, dueDate, overdue, moneyState, receiptId, docCode, expressDoneAt, expressDoneByName, fileId,
+                docDate, noticeKind, noticeId, aiNumber, aiDate, aiAttachmentId);
+        }
+    }
+
+    /** Status counts follow q/from/to/docType but not status, and not the row cap. {@code todayCount/todayTotal}: receipts
+     * of the Bangkok today, ignoring every filter. */
+    public record MoneyCounts(int all, int awaitingNumber, int awaitingMoney, int complete, int overdue, int notDue,
+                              int noDueDate, int todayCount, BigDecimal todayTotal) {
+    }
+
+    public record Money(List<MoneyRow> rows, MoneyCounts counts) {
     }
 }

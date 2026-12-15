@@ -997,9 +997,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // A sales-role reader (read-all grant) who does not own the deal gets no sales-side control. An all-sales-documents
   // grant holder (a sales_manager too) acts as the sales owner, as on the server (DepositNoticeService#mayWriteDealDocuments).
   const isSales   = (ROLE_PERMISSIONS.canCreateTickets.includes(role) || holdsAllSalesDocumentsGrant(user)) && !(reader && !isOwner);
-  // Recording ANY payment (confirmFinalPayment/recordPayment alike) is account ONLY, no CEO
-  // fallback; mirrors TicketService's PAYMENT_RECORD_ROLES. canConfirmPayments still includes ceo
-  // and backs /finance visibility, so it is deliberately NOT used for the flags below.
+  // This page's money button is account's. A Sales Support grant holder also records money (auth/MoneyRecorder) but only
+  // from the finance deal page, so they get no button here. canConfirmPayments still includes ceo and backs /finance
+  // visibility, so it is deliberately NOT used for the flags below.
   const isMoneyRecorder = role === 'account';
   // The close gate is the server's three-party sequence, surfaced via availableActions.
   // DealStagePanel has no "ส่งมอบ x/y" badge: it would duplicate DealFulfilmentPanel's aggregate +
@@ -1202,7 +1202,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // treated like an unknown route (no route choice; ⋯ still offers its outcome).
   // (Read once is enough: a failed refetch keeps the rows it read.)
   const offRouteParties = dealQuotationsQuery.data !== undefined ? offRoutePartiesFor(stageCatalog, summary.entryChannel) : null;
-  const workState = resolveWorkState(user, summary, pricingRequests, { reviseTarget, offRouteParties, quotationByRequest, depositNotice, remainingInvoice, chain: documentChain, importRequests, items, procurementSource });
+  const workState = resolveWorkState(user, summary, pricingRequests, { reviseTarget, offRouteParties, quotationByRequest, depositNotice, remainingInvoice, chain: documentChain, importRequests, items });
   // At the owner/buyer quote stages revise is an ADDITIONAL action (header "⋯" menu), never a
   // replacement for the primary บันทึกผลใบเสนอราคา: the client may simply accept the original.
   // The summary serves only the newest live direct quotation; an APPROVED one beside a newer owner/buyer
@@ -1212,14 +1212,14 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       .reduce((newest, q) => (newest == null || q.id > newest.id ? q : newest), null)
     : null;
   const secondaryActions = secondaryWorkActions(user, summary, pricingRequests, {
-    reviseTarget, offRouteParties, quotationByRequest, depositNotice, remainingInvoice, chain: documentChain, importRequests, items, procurementSource,
+    reviseTarget, offRouteParties, quotationByRequest, depositNotice, remainingInvoice, chain: documentChain, importRequests, items,
     approvedDirect: approvedDirect && { id: approvedDirect.id, number: approvedDirect.number }, primary: workState.action,
   });
   const outcomeSecondary = secondaryActions.find((action) => action.key === 'record_quotation_outcome') ?? null;
   const reviseSecondary = secondaryActions.find((action) => action.key === 'revise_quotation') ?? null;
   const confirmDirectSecondary = secondaryActions.find((action) => action.key === 'confirm_order_direct') ?? null;
   // The backend refuses a non-owner for both documents: no main button for them.
-  const OWNER_ONLY_ACTIONS = ['create_deposit_notice', 'create_remaining_invoice', 'choose_procurement_source', 'create_import_request'];
+  const OWNER_ONLY_ACTIONS = ['create_deposit_notice', 'create_remaining_invoice', 'create_import_request'];
   // Like the quotation list above: with the deal's request list unread, a DRAFT may be hiding, so no create_pcr.
   const requestListUnread = canViewPricingRequests && pricingRequestsQuery.data === undefined;
   const workStateAction = (OWNER_ONLY_ACTIONS.includes(workState.action?.key) && !isOwner)
@@ -1413,14 +1413,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       stickyPrimaryAction = (
         <Button type="button" variant="primary" data-testid="ticket-primary-action" data-action={actionKey}
           onClick={() => setRemainingInvoiceDialogOpen(true)}>
-          {workStateAction.label}
-        </Button>
-      );
-      stickyPrimaryLabel = workStateAction.label;
-    } else if (actionKey === 'choose_procurement_source') {
-      stickyPrimaryAction = (
-        <Button type="button" variant="primary" data-testid="ticket-primary-action" data-action={actionKey}
-          onClick={() => setProcurementDialogOpen(true)}>
           {workStateAction.label}
         </Button>
       );
@@ -2530,6 +2522,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
             // Decided now: flip the cached read first so the CTA never offers จัดซื้อสินค้า again during the refetch.
             queryClient.setQueryData(queryKeys.procurementSource(ticketId), (old) => (old ? { ...old, decidedAt: new Date().toISOString(), editable: false, pending: false } : old));
             queryClient.invalidateQueries({ queryKey: queryKeys.procurementSource(ticketId) });
+            // The choice may have confirmed the order first (spec 0024 AC-5), which creates the deal lines the IR reads.
+            queryClient.invalidateQueries({ queryKey: queryKeys.storedImportRequests(ticketId) });
             // The IR itself is made from the main button that follows, never from here.
             if (anyImport) setActiveTab('ship');
           }}

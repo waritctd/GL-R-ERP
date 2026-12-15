@@ -1066,7 +1066,16 @@ export const api = {
   // เอกสารขาย › การเงิน lists (spec 0015 S8), mirrors SalesDocumentsController. Read only: account, ceo, MANAGE_ALL holders.
   salesDocuments: {
     taxInvoices: (filters = {}) => apiRequest(withQuery(API_ROUTES.salesDocuments.taxInvoices, filters)),
-    received: (filters = {}) => apiRequest(withQuery(API_ROUTES.salesDocuments.received, filters)),
+    // การรับเงิน (request #136): receipts plus AI / IV not yet paid. filters { from, to, q, docType: QT|AI|IV, status: AWAITING_NUMBER|AWAITING_MONEY|COMPLETE }
+    // -> { rows: [{ rowType: RECEIPT|DOCUMENT, status, docType, docNumber, receiptKind, ticketId, ticketCode, customerName, irNumber, irCount, amount, date, receivedAt,
+    // dueDate, overdue, moneyState, receiptId, docCode, expressDoneAt, expressDoneByName, fileId }], counts: { all, awaitingNumber, awaitingMoney, complete, overdue, notDue, noDueDate, todayCount, todayTotal } }
+    money: (filters = {}) => apiRequest(withQuery(API_ROUTES.salesDocuments.money, filters)),
+    // The same filters as money, every row, as an xlsx -> { blob }.
+    exportMoney: async (filters = {}) => {
+      const res = await apiFetch(withQuery(API_ROUTES.salesDocuments.moneyExport, filters), { credentials: 'include' });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'ดาวน์โหลดไม่สำเร็จ'); }
+      return { blob: await res.blob() };
+    },
   },
   creditNotes: {
     list: (ticketId) => apiRequest(API_ROUTES.creditNotes.list(ticketId)),
@@ -1097,6 +1106,10 @@ export const api = {
   // return { round }. A file is removed with attachments.delete (the uploader may) and opened with attachments.fileUrl.
   deliveryTrips: {
     home: () => apiRequest(API_ROUTES.deliveryTrips.home),
+    // ส่งของออก as one list (request #140): view TODO (default) | ON_TRIP | DELIVERED | ALL, q searches the buyer, invoice number, job code, project
+    // and note, from/to (ISO, inclusive) cut by the day each row counts under; DELIVERED with no dates is the last 30 days
+    // -> { today, counts: { todo, onTrip, delivered, all }, from, to, items: [{ round (as in home), group, shipDay, tripId, tripDate, tripSlot, tripVehicleType }], truncated } (300 rows at most).
+    outbound: (params) => apiRequest(withQuery(API_ROUTES.deliveryTrips.outbound, params)),
     // The trips tab (spec 0023 p6): range THIS_WEEK (every open trip and this week's finished ones) | NEXT_WEEK | ALL (newest first),
     // q searches an invoice number, a customer or project, a job code, เอกสารอื่น ๆ or the driver -> { today, trips, truncated } (at most 300 trips).
     list: (params) => apiRequest(withQuery(API_ROUTES.deliveryTrips.list, params)),

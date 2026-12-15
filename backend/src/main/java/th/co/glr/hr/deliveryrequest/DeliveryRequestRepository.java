@@ -799,15 +799,12 @@ public class DeliveryRequestRepository {
             });
     }
 
-    /** Recording ACCEPTED moves only the pricing request: the deal itself is an order from ORDER_RECEIVED on. */
+    /** Recording ACCEPTED moves only the pricing request: the deal itself is an order once its payment status is set. */
     private static final String ACCEPTED_PRICING = "((origin = 'PRICING_REQUEST' OR (origin IS NULL AND pricing_request_id IS NOT NULL))"
         + " AND doc_status = 'ACCEPTED')"; // both writers of a pricing-request quotation; a NULL origin is CustomerQuotationService's
 
     private static final String PRICING_ORDER = "(" + ACCEPTED_PRICING + " AND ticket_id IN"
-        + " (SELECT ticket_id FROM sales.ticket WHERE sales_stage IN ('"
-        + String.join("','", th.co.glr.hr.ticket.DealStage.ORDER.subList(
-            th.co.glr.hr.ticket.DealStage.indexOf(th.co.glr.hr.ticket.DealStage.ORDER_RECEIVED), th.co.glr.hr.ticket.DealStage.ORDER.size()))
-        + "')))";
+        + " (SELECT ticket_id FROM sales.ticket WHERE payment_status IS NOT NULL))";
 
     /** A quotation an order can be delivered against: a direct one from APPROVED on, or the accepted pricing-request one of a confirmed order. */
     private static final String ORDER_QUOTATION = "((origin = 'DEAL_DIRECT' AND doc_status IN ('APPROVED','ISSUED','SENT','ACCEPTED'))"

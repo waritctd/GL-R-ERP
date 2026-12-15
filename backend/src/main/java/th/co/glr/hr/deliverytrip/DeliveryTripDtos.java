@@ -62,6 +62,20 @@ public final class DeliveryTripDtos {
 
     public static final int SCHEDULE_LIMIT = 300;
 
+    /** One row of ส่งของออก (request #140): the round plus the group it sits in (TODO, ON_TRIP or DELIVERED), the day it counts
+     * under for the date filter, and, ON_TRIP only, the trip it is planned on. */
+    public record OutboundItem(RoundItem round, String group, LocalDate shipDay, Long tripId, LocalDate tripDate, String tripSlot,
+                               String tripVehicleType) {}
+
+    /** The four chip counts under the same search and dates, whatever view is shown ({@code all} = the other three). */
+    public record Counts(int todo, int onTrip, int delivered, int all) {}
+
+    /** ส่งของออก as one list: the rows of one view (TODO, ON_TRIP, DELIVERED or ALL), at most {@link #OUTBOUND_LIMIT}
+     * ({@code truncated} says more exist). {@code from}/{@code to} echo the range asked, or DELIVERED's default 30 days. */
+    public record Outbound(LocalDate today, Counts counts, LocalDate from, LocalDate to, List<OutboundItem> items, boolean truncated) {}
+
+    public static final int OUTBOUND_LIMIT = 300;
+
     /** Who the typed คนขับ counts as: {@code name} is the employee who will be told, null for an outsourced driver. */
     public record DriverMatch(String name) {}
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
@@ -12,24 +12,19 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { downloadBlob, fetchDocumentBlob } from '../../utils/download.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
-import { canViewTaxInvoices } from '../../app/permissions.js';
-import { ExpressDocuments } from '../finance/ExpressDocuments.jsx';
-import { ExpressDoneTick } from '../tickets/NoticeAi.jsx';
+import { canRecordMoney, canViewTaxInvoices } from '../../app/permissions.js';
 import { SlipFields, unresolvedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { DeliveryShortcutTab } from './DeliveryShortcut.jsx';
+import { FIN_TABS } from './finTabs.js';
+import { MoneyList } from './MoneyList.jsx';
 
 // เอกสารขาย › การเงิน (spec 0015 S8, board RV4): three read only lists under one second level. The server decides who
 // may read them (SalesDocumentsService, PaymentSlipService); canViewSalesFinance only hides the toggle.
 
-export const FIN_TABS = [
-  { key: 'slips', label: 'สลิปรอยืนยัน' },
-  { key: 'invoices', label: 'ใบกำกับภาษี' },
-  { key: 'received', label: 'รับเงินแล้ว' },
-];
+export { FIN_TABS };
 
 const GRID_SLIPS = 'grid-cols-[minmax(0,2fr)_minmax(8rem,.8fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(9rem,.9fr)]';
 const GRID_INVOICES = 'grid-cols-[minmax(0,2fr)_minmax(11rem,1fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(10rem,1fr)]';
-const GRID_RECEIVED = 'grid-cols-[minmax(0,2fr)_minmax(8rem,.8fr)_minmax(7rem,.8fr)_minmax(12rem,1.2fr)_minmax(7rem,.6fr)]';
-const EXPRESS_CHIPS = [['pending', 'ยังไม่ทำใน Express'], ['done', 'ทำใน Express แล้ว'], ['all', 'ทั้งหมด']];
 
 const MONEY_STATE = {
   PAID: { label: 'รับเงินแล้ว', tone: 'success' },
@@ -39,7 +34,6 @@ const MONEY_STATE = {
   BILLING: { label: 'วางบิล', tone: 'neutral' },
   AI_WAITING: { label: 'ออก AI แล้ว รอรับเงิน', tone: 'warning' },
 };
-const PURPOSE = { DEPOSIT: 'ใบแจ้งมัดจำ', BALANCE: 'ใบแจ้งหนี้ส่วนที่เหลือ' };
 
 /** The เอกสาร / การเงิน switch. Desktop: a segmented control. Phone: a two segment tab bar (board RV4). */
 export function FinanceToggle({ view, onChange }) {
@@ -100,13 +94,66 @@ function ResendSlip({ slip }) {
 }
 
 function slipSub(slip) {
-  return slip.status === 'RETURNED' && slip.returnReason ? `${slip.ticketCode} · ฝ่ายบัญชี: ${slip.returnReason}` : slip.ticketCode;
+  return slip.status === 'RETURNED' && slip.returnReason ? `${slip.ticketCode} · ส่งกลับ: ${slip.returnReason}` : slip.ticketCode;
 }
 
-function SlipsList({ rows, loading, error, canResend }) {
+// The finance deal page opens the leading money action with this slip chosen (FinanceDealPage reads ?slip=).
+const recordHref = (slip) => `/finance/deals/${slip.ticketId}?slip=${slip.id}`;
+
+/** บันทึกการรับเงิน from the header: pick one waiting slip, then confirm on the job's finance page. The slip is the proof. */
+function RecordMoneyModal({ slips, onClose }) {
+  const navigate = useNavigate();
+  const [pick, setPick] = useState(slips[0]?.id ?? null);
+  const chosen = slips.find((s) => s.id === pick);
+  return (
+    <Modal title="บันทึกการรับเงิน" subtitle="เลือกสลิปที่รอยืนยัน" onClose={onClose} size="sm"
+      footer={(
+        <>
+          <Button type="button" variant="secondary" onClick={onClose}>ยกเลิก</Button>
+          {chosen ? <Button type="button" onClick={() => navigate(recordHref(chosen))}>ไปยืนยันรับเงิน</Button> : null}
+        </>
+      )}>
+      {slips.length === 0 ? (
+        <p className="m-0 text-sm text-text-muted">ยังไม่มีสลิปที่รอยืนยัน ต้องให้ฝ่ายขายแนบสลิปก่อน</p>
+      ) : (
+        <div role="radiogroup" aria-label="สลิปที่รอยืนยัน" className="grid gap-2">
+          {slips.map((s) => (
+            <label key={s.id} className={cn('grid min-h-11 cursor-pointer grid-cols-[auto_1fr] items-start gap-x-2 rounded border border-solid p-2 text-sm',
+              pick === s.id ? 'border-primary bg-primary-subtle' : 'border-border')}>
+              <input type="radio" name="record-slip" checked={pick === s.id} onChange={() => setPick(s.id)} className="row-span-2 mt-1" />
+              <b className="tabular-nums">{formatMoney(s.amount)}</b>
+              <span className="text-xs text-text-muted [overflow-wrap:anywhere]">
+                {`${s.customerName ?? '-'} · ${s.ticketCode} · โอน ${formatThaiDate(s.transferDate)}`}
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function RecordMoneyButton({ slips, isMobile }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button type="button" data-testid="record-money" className={cn(isMobile && 'min-h-11 w-full')} onClick={() => setOpen(true)}>
+        <Icon name="plus" size={16} />บันทึกการรับเงิน
+      </Button>
+      {open ? <RecordMoneyModal slips={slips} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+function SlipsList({ rows, loading, error, canResend, canRecord }) {
   const status = (s) => (s.status === 'RETURNED'
     ? <StatusBadge tone="danger">ส่งสลิปกลับ</StatusBadge> : <StatusBadge tone="warning">สลิปรอยืนยัน</StatusBadge>);
-  const action = (s) => (s.status === 'RETURNED' && canResend ? <ResendSlip slip={s} /> : null);
+  const action = (s) => {
+    if (s.status === 'RETURNED') return canResend ? <ResendSlip slip={s} /> : null;
+    return canRecord ? (
+      <Link to={recordHref(s)} className={cn(buttonVariants({ variant: 'primary' }), 'min-h-11')}>บันทึกการรับเงิน</Link>
+    ) : null;
+  };
   const columns = [
     { key: 'customer', header: 'ลูกค้า / งาน', render: (s) => <CustomerCell name={s.customerName} sub={slipSub(s)} subTone={s.status === 'RETURNED' ? 'danger' : undefined} /> },
     { key: 'amount', header: 'ยอด', align: 'right', render: (s) => money(s.amount) },
@@ -184,85 +231,30 @@ function InvoicesList({ rows, loading, error, showToast }) {
   );
 }
 
-/** The job's Express document set. The finance deal read supplies `documents` (account, ceo and read-all holders may read it). */
-function ExpressDocsModal({ row, onClose }) {
-  const [error, setError] = useState('');
-  const deal = useQuery({ queryKey: queryKeys.financeDeal(row.ticketId), queryFn: () => api.finance.getDeal(row.ticketId), retry: false });
-  return (
-    <Modal title="เอกสารสำหรับ Express" subtitle={`${row.ticketCode} · ${row.customerName ?? ''}`} onClose={onClose} size="md">
-      {deal.isLoading ? <p role="status" className="m-0 text-sm text-text-muted">กำลังโหลด…</p> : null}
-      {deal.isError ? <p role="alert" className="m-0 text-sm text-danger">{deal.error?.message || 'โหลดเอกสารไม่สำเร็จ'}</p> : null}
-      {deal.data?.deal ? <ExpressDocuments deal={deal.data.deal} onError={setError} /> : null}
-      {error ? <p role="alert" className="mt-2 text-sm text-danger">{error}</p> : null}
-    </Modal>
-  );
-}
-
-function ReceivedList({ rows, loading, error, user, showToast, express }) {
-  const queryClient = useQueryClient();
-  const [open, setOpen] = useState(null);
-  const tick = (r) => (
-    <ExpressDoneTick receipt={r} user={user} showToast={showToast} onChanged={() => queryClient.invalidateQueries({ queryKey: ['sales-documents', 'received'] })} />
-  );
-  const docs = (r) => (
-    <Button type="button" variant="secondary" className="min-h-11" onClick={() => setOpen(r)}><Icon name="fileText" size={16} />เอกสาร</Button>
-  );
-  const sub = (r) => [r.ticketCode, r.docCode, PURPOSE[r.kind] ?? r.kind].filter(Boolean).join(' · ');
-  const columns = [
-    { key: 'customer', header: 'ลูกค้า / เอกสาร', render: (r) => <CustomerCell name={r.customerName} sub={sub(r)} /> },
-    { key: 'amount', header: 'ยอดรับ', align: 'right', render: (r) => money(r.amount) },
-    { key: 'date', header: 'วันที่รับ', render: (r) => <span className="text-sm">{formatThaiDate(r.receivedDate)}</span> },
-    { key: 'express', header: 'Express', render: tick },
-    { key: 'actions', header: '', align: 'right', render: docs },
-  ];
-  return (
-    <>
-      <DataTable columns={columns} rows={rows} getRowKey={(r) => r.receiptId} gridClassName={GRID_RECEIVED} loading={loading} error={error}
-        hideSinglePage
-        mobileCard={(r) => (
-          <div className="grid gap-2" data-testid="fin-received-card">
-            <div className="flex items-start justify-between gap-2"><b className="text-sm [overflow-wrap:anywhere]">{r.customerName ?? '-'}</b>{money(r.amount)}</div>
-            <span className="text-xs text-text-muted">{`${sub(r)} · รับ ${formatThaiDate(r.receivedDate)}`}</span>
-            {tick(r)}
-            {docs(r)}
-          </div>
-        )}
-        emptyState={{ icon: 'fileText', title: express === 'pending' ? 'ทำใน Express ครบแล้ว' : 'ยังไม่มีรายการรับเงิน' }} />
-      {open ? <ExpressDocsModal row={open} onClose={() => setOpen(null)} /> : null}
-    </>
-  );
-}
-
 /** The การเงิน level: the เอกสาร / การเงิน switch, the three list tabs with counts, and the active list. */
 export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
   const isMobile = useIsMobile();
   const [text, setText] = useState('');
-  const [expressPick, setExpress] = useState(null);
   const debounced = useDebounced(text.trim());
   const q = text.trim() === '' ? '' : debounced; // clearing the box (a tab change) must not wait out the debounce
   const sales = ['sales', 'sales_manager'].includes(user?.role);
+  const canRecord = canRecordMoney(user);
   const slips = useSlips({});
   const slipRows = [...(slips.data ?? []).filter((s) => s.status === 'PENDING'), ...unresolvedReturns(slips.data ?? [])];
   // Counts come from the unfiltered lists (same cache entry as the list itself while the search box is empty).
   const invAll = useQuery({ queryKey: queryKeys.salesDocumentsTaxInvoices({}), queryFn: () => api.salesDocuments.taxInvoices({}).then((r) => r.rows ?? []), retry: false });
-  const recAll = useQuery({ queryKey: queryKeys.salesDocumentsReceived({}), queryFn: () => api.salesDocuments.received({}).then((r) => r.rows ?? []), retry: false });
+  const recAll = useQuery({ queryKey: queryKeys.salesDocumentsMoney({}), queryFn: () => api.salesDocuments.money({}), retry: false });
   const inv = useQuery({ queryKey: queryKeys.salesDocumentsTaxInvoices({ q }), queryFn: () => api.salesDocuments.taxInvoices({ q }).then((r) => r.rows ?? []), enabled: fin === 'invoices' && q !== '', retry: false });
   const searching = q !== '';
-  // Counted by the server per filter: the unfiltered list is capped, so an old unticked row can be missing from it.
-  const countOf = (express) => ({ queryKey: queryKeys.salesDocumentsReceived({ q: '', express }), queryFn: () => api.salesDocuments.received({ q: '', express }).then((r) => r.rows ?? []), retry: false });
-  const pendingCount = useQuery(countOf('pending')).data?.length;
-  const expressCounts = { pending: pendingCount, done: useQuery(countOf('done')).data?.length };
-  // Zero count chips are hidden, so with nothing pending the list opens on ทั้งหมด.
-  const express = expressPick ?? (pendingCount === 0 ? 'all' : 'pending');
-  // The list follows the Express chip on the server (`express`); with no text and 'ทั้งหมด' it is the unfiltered list above.
-  const expressParam = express === 'all' ? '' : express;
-  const rec = useQuery({ queryKey: queryKeys.salesDocumentsReceived({ q, express: expressParam }), queryFn: () => api.salesDocuments.received({ q, express: expressParam }).then((r) => r.rows ?? []), enabled: fin === 'received', retry: false });
-  const counts = { slips: slipRows.length, invoices: invAll.data?.length, received: recAll.data?.length };
-  const searchBox = fin !== 'slips' ? (
+  const counts = { slips: slipRows.length, invoices: invAll.data?.length, received: recAll.data?.counts?.all };
+  const searchBox = fin === 'invoices' ? (
     <input type="search" value={text} onChange={(e) => setText(e.target.value)} aria-label="ค้นหา"
-      placeholder={fin === 'invoices' ? 'ค้นหาเลขที่ / ลูกค้า' : 'ค้นหาลูกค้า / เลขที่เอกสาร'}
+      placeholder="ค้นหาเลขที่ / ลูกค้า"
       className="min-h-11 w-full rounded border border-border bg-surface px-3 text-sm max-w-sm" />
   ) : null;
+
+  const pendingSlips = slipRows.filter((s) => s.status === 'PENDING');
+  const recordButton = canRecord ? <RecordMoneyButton slips={pendingSlips} isMobile={isMobile} /> : null;
 
   const tabs = FIN_TABS.map((tab) => {
     const active = fin === tab.key;
@@ -290,16 +282,20 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
       {isMobile ? (
         <>
           {toggle}
-          <div className="flex gap-2 overflow-x-auto px-1">{tabs}</div>
+          {recordButton}
+          <div className="flex gap-2 overflow-x-auto px-1">{tabs}<DeliveryShortcutTab user={user} /></div>
         </>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
-          {toggle}
-          <div role="tablist" aria-label="รายการการเงิน" className="flex gap-1">{tabs}</div>
+          <div className="flex flex-wrap items-center gap-3">{toggle}{recordButton}</div>
+          <div className="flex gap-1">
+            <div role="tablist" aria-label="รายการการเงิน" className="flex gap-1">{tabs}</div>
+            <DeliveryShortcutTab user={user} />
+          </div>
         </div>
       )}
       {searchBox}
-      {fin === 'slips' ? <SlipsList rows={slipRows} loading={slips.isLoading} error={slips.isError} canResend={sales} /> : null}
+      {fin === 'slips' ? <SlipsList rows={slipRows} loading={slips.isLoading} error={slips.isError} canResend={sales} canRecord={canRecord} /> : null}
       {fin === 'invoices' ? (
         <>
           {canViewTaxInvoices(user) ? (
@@ -308,20 +304,7 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
           <InvoicesList showToast={showToast} rows={(searching ? inv : invAll).data ?? []} loading={(searching ? inv : invAll).isLoading} error={(searching ? inv : invAll).isError} />
         </>
       ) : null}
-      {fin === 'received' ? (
-        <>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="กรอง Express">
-            {EXPRESS_CHIPS.filter(([key]) => key === 'all' || key === express || expressCounts[key] > 0).map(([key, label]) => (
-              <button key={key} type="button" aria-pressed={express === key} data-testid={`express-chip-${key}`} onClick={() => setExpress(key)}
-                className={cn('inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full border border-solid px-3 text-sm',
-                  express === key ? 'border-primary bg-primary-subtle font-bold text-primary' : 'border-border bg-surface text-text')}>
-                {label}{key !== 'all' && expressCounts[key] != null ? <span className="tabular-nums">{expressCounts[key]}</span> : null}
-              </button>
-            ))}
-          </div>
-          <ReceivedList rows={rec.data ?? []} loading={rec.isLoading} error={rec.isError} user={user} showToast={showToast} express={express} />
-        </>
-      ) : null}
+      {fin === 'received' ? <MoneyList user={user} showToast={showToast} /> : null}
     </div>
   );
 }

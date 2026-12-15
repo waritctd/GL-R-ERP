@@ -24,7 +24,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
     ...actual,
     api: {
       tickets: {
-        list: vi.fn(), getProcurementSource: vi.fn(), addActivity: vi.fn(), markLost: vi.fn(), create: vi.fn(),
+        list: vi.fn(), addActivity: vi.fn(), markLost: vi.fn(), create: vi.fn(),
       },
       // MyWork's read (visits this week, paused deals coming back) and the weekly report block.
       salesBoard: { myWork: vi.fn(), weeklyReport: vi.fn() },
@@ -327,29 +327,5 @@ describe('SalesOverview — the next party after a designer quotation is sent fo
       expect(buttonOf(812)).toBe('เสนอราคาผู้ซื้อ/ผู้รับเหมา');
       expect(buttonOf(813)).toBe('เสนอใบราคาผู้ออกแบบ');
     });
-  });
-});
-
-// Stage-10 "จัดซื้อสินค้า": undecided deals read จัดซื้อสินค้า, decided ones ออกใบขอซื้อ (IR); the page asks the server per deal.
-describe('SalesOverview — the procurement-source decision shows in the worklist', () => {
-  const at = '2026-07-01T00:00:00.000Z';
-  const base = { lifecycle: 'ACTIVE', salesStage: 'ORDER_RECEIVED', paymentStatus: 'DEPOSIT_PAID', fulfillmentStatus: null, amountPayable: 0, stale: false, nextFollowUpAt: null, stageUpdatedAt: at };
-  const procDeals = [
-    { ...base, id: 821, code: 'DL-2026-0821', customerName: 'บริษัท ยังไม่เลือก จำกัด', title: 'ยังไม่เลือก' },
-    { ...base, id: 822, code: 'DL-2026-0822', customerName: 'บริษัท เลือกแล้ว จำกัด', title: 'เลือกแล้ว' },
-    { ...base, id: 823, code: 'DL-2026-0823', customerName: 'บริษัท ก่อนยืนยัน จำกัด', title: 'ก่อนยืนยัน', salesStage: 'QUOTE_OWNER' },
-  ];
-
-  it('undecided -> จัดซื้อสินค้า; decided -> ออกใบขอซื้อ (IR); a deal before ORDER_RECEIVED is never asked', async () => {
-    setUp({ deals: procDeals, pricingRequests: [] });
-    api.tickets.getProcurementSource.mockImplementation((id) => Promise.resolve({ pending: Number(id) === 821 }));
-    renderOverview();
-    await screen.findByTestId('today-row-deal-821');
-    await waitFor(() => {
-      expect(buttonOf(821)).toBe('จัดซื้อสินค้า');
-      expect(buttonOf(822)).toBe('ออกใบขอซื้อ (IR)');
-    });
-    expect(api.tickets.getProcurementSource).toHaveBeenCalledTimes(2);
-    expect(api.tickets.getProcurementSource).not.toHaveBeenCalledWith(823);
   });
 });
