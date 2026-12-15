@@ -520,6 +520,7 @@ export const API_ROUTES = {
   deliveryTrips: {
     home: '/api/delivery-trips/home',
     list: '/api/delivery-trips/list',
+    outbound: '/api/delivery-trips/outbound',
     driverMatch: '/api/delivery-trips/driver-match',
     create: '/api/delivery-trips',
     schedule: '/api/delivery-trips/schedule',

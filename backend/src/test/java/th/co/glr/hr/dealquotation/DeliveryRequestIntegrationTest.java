@@ -1046,6 +1046,71 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     @Test
+    void outbound_movesARequestFromTodoToOnTripToDelivered_followsSearchAndDates_andIsReadByTheOutboundReadersOnly() throws Exception {
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง ส่งออก", "wh-mgr-outbound@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        UserPrincipal issuer = issuer("issuer-outbound@glr.co.th");
+        var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+        long ticket = confirmedDeal();
+        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticket));
+        new TicketRepository(jdbc).addEvent(ticket, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+        long rid = rounds.createDraft(ticket, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        invoice(rid, "IV2612-OB1", "1000", issuer);
+        String q = "IV2612-OB1";
+        var view = (java.util.function.BiFunction<String, String, th.co.glr.hr.deliverytrip.DeliveryTripDtos.Outbound>)
+            (v, search) -> trips.outbound(v, search, null, null, manager);
+
+        var todo = view.apply("TODO", q);
+        assertThat(todo.items()).singleElement().satisfies(i -> {
+            assertThat(i.round().roundId()).isEqualTo(rid);
+            assertThat(i.group()).isEqualTo("TODO");
+            assertThat(i.tripId()).isNull();
+        });
+        assertThat(todo.counts()).isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(1, 0, 0, 1));
+        assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(rid);
+
+        var trip = trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid, TODAY.plusDays(1), "เช้า", "รถกระบะ (บริษัท)", null), manager);
+        var onTrip = view.apply("ON_TRIP", q);
+        assertThat(onTrip.items()).singleElement().satisfies(i -> {
+            assertThat(i.group()).isEqualTo("ON_TRIP");
+            assertThat(i.tripId()).isEqualTo(trip.id());
+            assertThat(i.tripDate()).isEqualTo(TODAY.plusDays(1));
+            assertThat(i.tripSlot()).isEqualTo("เช้า");
+            assertThat(i.tripVehicleType()).isEqualTo("รถกระบะ (บริษัท)");
+            assertThat(i.shipDay()).isEqualTo(TODAY.plusDays(1));
+        });
+        assertThat(onTrip.counts()).isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(0, 1, 0, 1));
+        assertThat(view.apply("TODO", q).items()).isEmpty();
+        assertThat(view.apply("ALL", "ไม่มีใครชื่อนี้").counts().all()).isZero();
+
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null), warehouse);
+        var delivered = view.apply("DELIVERED", q);
+        assertThat(delivered.items()).singleElement().satisfies(i -> {
+            assertThat(i.group()).isEqualTo("DELIVERED");
+            assertThat(i.shipDay()).isEqualTo(TODAY);
+        });
+        assertThat(delivered.counts()).isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(0, 0, 1, 1));
+        assertThat(delivered.from()).as("DELIVERED echoes its default 30 days").isEqualTo(TODAY.minusDays(30));
+        assertThat(delivered.to()).isEqualTo(TODAY);
+        assertThat(view.apply("ALL", q).items()).extracting(i -> i.group()).containsExactly("DELIVERED");
+
+        // Older than 30 days: gone from the default range, back when the dates reach it.
+        jdbc.update("UPDATE sales.delivery_record SET delivered_at = now() - interval '40 days' WHERE delivery_request_id = :r", Map.of("r", rid));
+        assertThat(view.apply("DELIVERED", q).items()).isEmpty();
+        assertThat(view.apply("ALL", q).counts().delivered()).isZero();
+        assertThat(trips.outbound("DELIVERED", q, TODAY.minusDays(60), null, manager).items()).hasSize(1);
+
+        assertThat(trips.outbound("ALL", q, null, null, salesActor).counts()).as("the sales team reads it").isNotNull();
+        UserPrincipal importUser = actor(manager.id(), "import");
+        refusal(() -> trips.outbound("TODO", null, null, null, importUser), HttpStatus.FORBIDDEN);
+        refusal(() -> trips.outbound("NOPE", null, null, null, manager), HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
     void aNicknameOnlyMatchesSalesSupport_aFullNameMatchesAnyone_andTheSalesCardShowsVehicleAndDriver() throws Exception {
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));

@@ -1,6 +1,8 @@
 package th.co.glr.hr.deliverytrip;
 
 import jakarta.servlet.http.HttpSession;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -30,6 +32,15 @@ public class DeliveryTripController {
     @GetMapping("/home")
     Home home(HttpSession session) {
         return service.home(sessions.requireUser(session));
+    }
+
+    /** ส่งของออก as one list (request #140): view TODO, ON_TRIP, DELIVERED or ALL, searched, cut by day. */
+    @GetMapping("/outbound")
+    DeliveryTripDtos.Outbound outbound(@RequestParam(required = false) String view, @RequestParam(required = false) String q,
+                                       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+                                       HttpSession session) {
+        return service.outbound(view, q, from, to, sessions.requireUser(session));
     }
 
     /** The trips tab (spec 0023 p6): THIS_WEEK, NEXT_WEEK or ALL, optionally searched, cut at a few hundred trips. */

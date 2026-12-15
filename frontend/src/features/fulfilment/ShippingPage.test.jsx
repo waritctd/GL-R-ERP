@@ -10,10 +10,18 @@ globalThis.React = React;
 
 vi.mock('../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
-  api: { tickets: { list: vi.fn() }, shipmentRounds: { list: vi.fn() }, deliveryTrips: { home: vi.fn() }, myIncoming: { get: vi.fn() } },
+  api: { tickets: { list: vi.fn() }, shipmentRounds: { list: vi.fn() }, deliveryTrips: { home: vi.fn(), outbound: vi.fn() }, myIncoming: { get: vi.fn() } },
 }));
 
 const waitingRound = { roundId: 5, ticketId: 9, roundNo: 1, status: 'INVOICED', displayCode: 'PR-TEST-0009', customerName: 'ลูกค้า ทดสอบ', remaining: 10, state: null };
+const tripRound = { roundId: 6, ticketId: 10, roundNo: 1, status: 'INVOICED', displayCode: 'PR-TEST-0010', customerName: 'ลูกค้า บนรถ', remaining: 4, state: null };
+const outbound = (view) => ({
+  today: '2026-11-27', counts: { todo: 1, onTrip: 1, delivered: 0, all: 2 }, from: null, to: null, truncated: false,
+  items: [
+    ...(['TODO', 'ALL'].includes(view) ? [{ round: waitingRound, group: 'TODO', shipDay: null, tripId: null }] : []),
+    ...(['ON_TRIP', 'ALL'].includes(view) ? [{ round: tripRound, group: 'ON_TRIP', shipDay: '2026-11-28', tripId: 3, tripDate: '2026-11-28', tripSlot: 'เช้า', tripVehicleType: 'รถกระบะ (บริษัท)' }] : []),
+  ],
+});
 const home = { today: '2026-11-27', toCheck: [], toInvoice: [], waiting: [waitingRound], pickups: [], trips: [], routes: [] };
 
 function show(user, sales = false, url = '/') {
@@ -21,6 +29,7 @@ function show(user, sales = false, url = '/') {
   vi.mocked(api.shipmentRounds.list).mockResolvedValue({ rounds: [], waiting: [] });
   vi.mocked(api.tickets.list).mockResolvedValue({ tickets: [] });
   vi.mocked(api.deliveryTrips.home).mockResolvedValue(home);
+  vi.mocked(api.deliveryTrips.outbound).mockImplementation(async ({ view }) => outbound(view));
   vi.mocked(api.myIncoming.get).mockResolvedValue({ rows: [] });
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[url]}><ShippingPage user={user} showToast={() => {}} sales={sales} /></MemoryRouter></QueryClientProvider>);
 }
@@ -43,6 +52,12 @@ describe('ShippingPage', () => {
     expect(screen.getByRole('tab', { name: /ส่งของออก/ }).textContent).toContain('1');
     expect(screen.getByRole('tab', { name: /รอบการจัดส่ง/ })).toBeTruthy();
     expect(screen.queryByTestId('leg-readonly-note')).toBeNull();
+    // Request #140: one list, four views. The chips carry the counts; อยู่ในรอบรถ rows show their trip and a ดูรอบรถ button.
+    expect(screen.getByRole('button', { name: 'อยู่ในรอบรถ 1' })).toBeTruthy();
+    fireEvent.click(screen.getByTestId('out-card-ON_TRIP'));
+    expect(await screen.findByTestId('view-trip-6')).toBeTruthy();
+    expect(screen.getByText(/รอบรถ 28 พ.ย. 2569 · เช้า · รถกระบะ \(บริษัท\)/)).toBeTruthy();
+    expect(screen.getByTestId('out-card-ON_TRIP').getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('tab', { name: /นำของเข้า/ }));
     expect((await screen.findByTestId('leg-readonly-note')).textContent).toContain('นำของเข้าดูได้อย่างเดียว');
     expect(screen.queryByTestId('plan-round')).toBeNull();

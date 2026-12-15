@@ -61,6 +61,7 @@ New endpoints:
 |---|---|---|
 | `POST /api/delivery-trips/schedule` `{ roundId, deliveryDate, timeSlot, vehicleType, driver?, contactName?, contactPhone?, deliveryAddress?, deliveryMapUrl? }` | Planner | Trip |
 | `GET /api/delivery-trips/list?range=THIS_WEEK\|NEXT_WEEK\|ALL&q=` | Readers of `home` | `{ today, trips, truncated }`, at most 300 trips |
+| `GET /api/delivery-trips/outbound?view=TODO\|ON_TRIP\|DELIVERED\|ALL&q=&from=&to=` | Readers of `home` | `{ today, counts, from, to, items, truncated }`, see "ส่งของออก views" |
 | `GET /api/delivery-trips/driver-match?name=` | Planner | `{ name }`: whom the typed driver would notify, null when outsourced |
 | `PATCH /api/delivery-trips/{id}/tickets/{ticketId}/other-docs` `{ otherDocs }` | Any warehouse person | Trip |
 | `GET /api/delivery-requests/report/export?from&to&status&q` | The report's readers | xlsx |
@@ -130,7 +131,18 @@ Changed:
 13. **Access.**
     - Every warehouse person now lands on การขนส่ง and passes the self-service lock for `/fulfilment`, `/shipping/rounds/*` and `/warehouse`. Before, only the planner did.
     - A warehouse person who is not the manager gets no นำของเข้า tab, because the server lets only the planner read it.
-14. **ส่งของออก after scheduling.** A request on an open trip leaves the to-do list, as before, and is followed on รอบการจัดส่ง. A delayed one comes back to the list.
+14. **ส่งของออก after scheduling.** A request on an open trip leaves the to-do list (ต้องทำ), as before, and shows under อยู่ในรอบรถ in the same list (see "ส่งของออก views"). A delayed one comes back to the to-do list.
+
+## ส่งของออก views (request #140, 2026-12-15)
+
+ส่งของออก is one list of every delivery request, in four views picked by three count cards (ต้องทำ, อยู่ในรอบรถ, ส่งแล้ว) or by chips (those three and ทั้งหมด). The default is ต้องทำ, the to-do list above.
+
+- **Groups, none overlapping**, over the requests of live deals. ต้องทำ is exactly what `home` lists as toCheck, toInvoice, waiting and pickups (one shared SQL predicate). อยู่ในรอบรถ is an invoiced request with goods left that is PLANNED on a trip. ส่งแล้ว is an invoiced request with nothing left; it also counts when its deal is COMPLETED, since delivering a request does not end the deal's ACTIVE life, only the CEO's close does.
+- **Day filter** วันที่ส่ง (ตั้งแต่ / ถึง) cuts on each row's day: the trip date, the last delivery's Bangkok day, or the planned (else requested) ship date. With no dates, ส่งแล้ว shows only the last 30 days and the screen says so; choosing dates reaches further back.
+- **Search** matches the buyer and customer name, invoice number, job code, project name and the request's note. Counts on the chips and cards follow the search and dates, whatever view is shown.
+- **Rows** keep their style. อยู่ในรอบรถ rows show the trip's date, slot and vehicle type and a ดูรอบรถ button (the trips tab with that trip open); ส่งแล้ว rows show ส่งเมื่อ; in ทั้งหมด each row carries its group. The status menu stays the planner's on every row.
+- **API**: `GET /api/delivery-trips/outbound?view=&q=&from=&to=`, same access as `home`, no money, at most 300 rows (`truncated`). The view, search and dates live in the address (`?view= ?q= ?from= ?to=`).
+- **Parked**: a filter by document type (ใบกำกับ, ใบส่งของ and so on) and an Excel export of the list. Neither is built or shown.
 
 ## Gaps
 
@@ -147,6 +159,7 @@ Changed:
   - Delivery form: grouping by slot and vehicle; a matched driver is notified with a link they can open; a duplicated name notifies nobody; a non-manager gets 403 and a bad vehicle 400; เอกสารอื่น ๆ.
   - A trip closes when its last stop is delivered on the job page; a delayed stop rescheduled leaves no open trip; an edit cannot empty a trip.
   - A nickname outside Sales Support notifies nobody; the sales card carries vehicle type and driver.
+  - ส่งของออก views: one request moves TODO, ON_TRIP, DELIVERED with the counts, the 30 day default and search following; sales reads, import gets 403.
   - Report: proof replace and remove, and the export's cells per reader.
 - `ShippingReportExporterTest`: header order, Buddhist-era dates, HALF_UP amount, blank cells.
 - Frontend:

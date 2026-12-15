@@ -19298,6 +19298,45 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         routes: [...new Set(mockTrips.map((t) => t.route).filter(Boolean).reverse())].slice(0, 6),
       });
     },
+    // DeliveryTripService#outbound (request #140): one list in four groups (TODO, ON_TRIP, DELIVERED, ALL), searched and cut by day.
+    // DELIVERED with no dates is the last 30 days. Counts follow q and the dates, whatever view is shown.
+    async outbound(params = {}) {
+      const reader = requireSession();
+      if (!['ceo', 'sales'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
+      const view = params.view || 'TODO';
+      if (!['TODO', 'ON_TRIP', 'DELIVERED', 'ALL'].includes(view)) fail('เลือกมุมมองของรายการส่งของออก');
+      const today = bangkokTodayIso();
+      const minusDays = (iso, n) => new Date(new Date(`${iso}T00:00:00Z`).getTime() - n * 86400000).toISOString().slice(0, 10);
+      const from = params.from || null;
+      const to = params.to || null;
+      const noDates = !from && !to;
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const rows = mockDeliveryRequests.filter((r) => ['SENT', 'FORWARDED', 'INVOICED'].includes(r.status)).map((r) => {
+        const item = mockTripRoundItem(r);
+        const own = mockTrips.filter((t) => t.status !== 'CANCELLED').flatMap((t) => t.rows.filter((x) => x.roundId === r.id).map((x) => ({ t, x })));
+        const planned = own.find(({ x }) => x.state === 'PLANNED');
+        const deliveredRow = own.find(({ x }) => x.state === 'DELIVERED');
+        const group = r.status !== 'INVOICED' ? 'TODO' : item.remaining <= 0 ? 'DELIVERED' : planned ? 'ON_TRIP' : 'TODO';
+        const shipDay = group === 'DELIVERED' ? deliveredRow?.t.deliveryDate ?? item.plannedShipDate ?? today
+          : group === 'ON_TRIP' ? planned.t.deliveryDate : item.plannedShipDate ?? item.requestedDate ?? null;
+        const trip = group === 'ON_TRIP' ? planned.t : null;
+        return { round: item, group, shipDay, tripId: trip?.id ?? null, tripDate: trip?.deliveryDate ?? null, tripSlot: trip?.timeSlot ?? null, tripVehicleType: trip?.vehicleType ?? null };
+      }).filter((i) => !q || [i.round.customerName, i.round.invoiceNumber, i.round.displayCode, i.round.projectName, i.round.note]
+        .some((v) => String(v ?? '').toLowerCase().includes(q)));
+      const lo = (g) => (g === 'DELIVERED' && noDates ? minusDays(today, 30) : from);
+      const hi = (g) => (g === 'DELIVERED' && noDates ? today : to);
+      const kept = rows.filter((i) => (!lo(i.group) && !hi(i.group)) || (i.shipDay && (!lo(i.group) || i.shipDay >= lo(i.group)) && (!hi(i.group) || i.shipDay <= hi(i.group))));
+      const count = (g) => kept.filter((i) => i.group === g).length;
+      const order = { TODO: 0, ON_TRIP: 1, DELIVERED: 2 };
+      const shown = kept.filter((i) => view === 'ALL' || i.group === view).sort((a, b) => order[a.group] - order[b.group]
+        || (a.group === 'DELIVERED' ? (b.shipDay ?? '').localeCompare(a.shipDay ?? '') || b.round.roundId - a.round.roundId
+          : (a.group === 'ON_TRIP' ? (a.shipDay ?? '').localeCompare(b.shipDay ?? '') : (a.round.requestedDate ?? '9999').localeCompare(b.round.requestedDate ?? '9999')) || a.round.roundId - b.round.roundId));
+      const only = view === 'DELIVERED';
+      return delay({
+        today, counts: { todo: count('TODO'), onTrip: count('ON_TRIP'), delivered: count('DELIVERED'), all: kept.length },
+        from: only && noDates ? minusDays(today, 30) : from, to: only && noDates ? today : to, items: shown.slice(0, 300), truncated: shown.length > 300,
+      });
+    },
     // DeliveryTripService#list: this week (every open trip and this week's finished ones), next week, or all (newest first); searched, 300 at most.
     async list(params = {}) {
       const reader = requireSession();
