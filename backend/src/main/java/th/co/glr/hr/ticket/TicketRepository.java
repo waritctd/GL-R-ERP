@@ -172,14 +172,17 @@ public class TicketRepository {
              WHERE ticket_id = :id AND created_by <> :rep
                AND lifecycle NOT IN ('CANCELLED', 'COMPLETED', 'CLOSED_LOST')
                AND status NOT IN ('closed', 'cancelled')
-               AND NOT EXISTS (SELECT 1 FROM sales.commission_record WHERE source_ticket_id = :id)
-            """, new MapSqlParameterSource().addValue("id", ticketId).addValue("rep", repId));
+               AND NOT EXISTS (SELECT 1 FROM sales.commission_record cr WHERE cr.source_ticket_id = :id
+                                  AND NOT %s)
+            """.formatted(th.co.glr.hr.commission.CommissionRepository.isPreErpLine("cr.invoice_id")), new MapSqlParameterSource().addValue("id", ticketId).addValue("rep", repId));
     }
 
-    /** Any status, VOID and REJECTED included: the same rows that stop {@link #moveOwnerToSalesRep}. */
+    /** Any status, VOID and REJECTED included: the same rows that stop {@link #moveOwnerToSalesRep}. A pre-ERP
+     * line linked to the job for display does not count. */
     public boolean hasAnyCommissionRecord(long ticketId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
-            "SELECT EXISTS(SELECT 1 FROM sales.commission_record WHERE source_ticket_id = :id)",
+            "SELECT EXISTS(SELECT 1 FROM sales.commission_record cr WHERE cr.source_ticket_id = :id AND NOT "
+                + th.co.glr.hr.commission.CommissionRepository.isPreErpLine("cr.invoice_id") + ")",
             Map.of("id", ticketId), Boolean.class));
     }
     /** Tests' convenience: the default {@value QuietRule#DEFAULT_QUIET_DAYS}-day quiet rule. */
@@ -1630,12 +1633,13 @@ public class TicketRepository {
     public static String hasRecordedCommission(String ticketIdRef) {
         return """
             EXISTS(
-                SELECT 1 FROM sales.commission_record
-                 WHERE source_ticket_id = %s
-                   AND kind = 'SALE'
-                   AND status NOT IN ('VOID', 'REJECTED')
+                SELECT 1 FROM sales.commission_record cr
+                 WHERE cr.source_ticket_id = %s
+                   AND cr.kind = 'SALE'
+                   AND cr.status NOT IN ('VOID', 'REJECTED')
+                   AND NOT %s
             )
-        """.formatted(ticketIdRef);
+        """.formatted(ticketIdRef, th.co.glr.hr.commission.CommissionRepository.isPreErpLine("cr.invoice_id"));
     }
 
     private record CommissionAndLiveQuotation(boolean commissionRecorded,
