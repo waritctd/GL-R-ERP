@@ -115,12 +115,12 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
     /** Spec 0024 R6 and R7: no stage floor and no "choose source first"; raising the request is itself the source choice. */
     @Test
     void createDrafts_andTheNeededByDate_workAtAnEarlyStage_withoutChoosingTheSourceFirst() {
-        tickets.updateSalesStage(ticketId, DealStage.LEAD_APPROACH);
+        new TicketRepository(jdbc).updateSalesStage(ticketId, DealStage.LEAD_APPROACH);
 
         service.setRequiredByNote(ticketId, new ImportRequestRequests.SetRequiredByNoteRequest("ก่อนสิ้นเดือน"), owner);
         assertThat(service.createDrafts(ticketId, null, owner)).hasSize(2);
 
-        assertThat(tickets.findProcurementSourceDecidedAt(ticketId)).isPresent();
+        assertThat(new TicketRepository(jdbc).findProcurementSourceDecidedAt(ticketId)).isPresent();
     }
 
     @Test
