@@ -4380,7 +4380,8 @@ function mockRoundAllowedMime(file) {
 const MOCK_IMPORT_CANNOT_ISSUE = 'บทบาทนำเข้าไม่สามารถออกใบกำกับได้';
 const mockIsIssuer = (user) => Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import';
 const mockInvoiceFileUnconfirmed = (round) => round.status === 'FORWARDED'
-  && mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE');
+  && mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE'
+    && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt));
 const mockHasForwardedRound = (ticketId) => mockDeliveryRequests.some((r) => r.ticketId === ticketId && ['FORWARDED', 'INVOICED'].includes(r.status));
 
 // DeliveryRequestService#listFor: the deal-read rule (account only inside its list scope); refused that, a grant holder

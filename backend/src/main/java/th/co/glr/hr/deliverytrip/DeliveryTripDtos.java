@@ -16,7 +16,7 @@ public final class DeliveryTripDtos {
      * trip, null outside a trip. {@code canOpen}: the viewer may open the request's own page (the page answers a plain
      * rep who neither owns nor keyed the job with a 403, so the list shows such a name as plain text).
      * {@code invoiceFileUnconfirmed}: a FORWARDED round whose tax invoice file is saved since its latest forward but
-     * not yet confirmed (the confirm was refused), request #135. */
+     * the invoice is not confirmed yet (request #135). */
     public record RoundItem(long roundId, long ticketId, int roundNo, String status, String displayCode, String customerName,
                             String projectName, String ownerName, String note, Instant sentAt, Instant forwardedAt,
                             java.math.BigDecimal remaining, boolean delayed, String state, LocalDate requestedDate,
