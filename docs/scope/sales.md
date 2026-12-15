@@ -86,7 +86,7 @@ Owner ruling, 2026-12-14: no step waits for another step. Each role can always d
 
 ## Slice 6: Money and delivery work lists
 
-### 40. Money and delivery work lists (requests #136 and #140) · needs a decision
+### 40. Money and delivery work lists (requests #136 and #140) · in-progress
 Two requests from the same team, drawn as one design family, so they are one redesign in two parts. Neither part adds a new screen. Each one turns a screen that exists into a single list with three count cards, chips, search, a date filter and an Excel export.
 1. Money (request #136). The รับเงินแล้ว tab in เอกสารขาย › การเงิน becomes การรับเงิน: one row for each amount received and for each AI or IV that still waits for money. It shows the source document, the IR number, one combined status, the due date and one next action. The four Sales Support people and accounting see the same list, as they do today.
 2. Delivery (request #140). การขนส่ง › ส่งของออก, the single list from spec 0023, holds every delivery request but still opens on the work to do. Chips with counts open the rest: ต้องทำ (the default), อยู่ในรอบรถ, ส่งแล้ว and ทั้งหมด. The three count cards are those counts. It also gains search, a date filter, the export, a note column and a status you change in the row. It keeps the nine delivery statuses and the rule on who may change them.
@@ -101,9 +101,21 @@ Owner rulings, 2026-12-15:
 - One screen, not two. เอกสารขาย shows a งานจัดส่ง tab that opens ส่งของออก, and Sales Support sees the same tab row there.
 
 **Done when:** Sales Support and accounting can answer three questions from การรับเงิน without opening a job (what came in today, which money has no AI or IV number yet, which AI or IV is unpaid or overdue) and can record money against a slip from the same list, the warehouse opens ส่งของออก on its work to do and can reach on trip and delivered requests with one tap, Sales Support reaches that list from เอกสารขาย, and both lists export the rows on screen.
-- [ ] Design it (spec): `/architect money and delivery work lists`
+- [ ] Design it (spec): `/architect money and delivery work lists` (skipped: built from the boards and the rulings above, no spec was written)
 
 Design boards SD01 to SD04 are on the Portal Prototype canvas (pages เอกสารขาย and การขนส่ง · ขาออก), updated with the rulings above.
+
+Shipped without a spec, v2.55.0 to v2.56.0 (2026-12-15 and 16), each part walked on the test site before production:
+- การรับเงิน: the combined rows, counts, chips, search, type filter, IR number, due dates and the Excel export. Sales Support records money against a slip. The AI or IV number marks a row done.
+- ส่งของออก: the four chips with counts, search, the date range on ส่งแล้ว, the job code on every row. เอกสารขาย has the งานจัดส่ง tab, and accounting can read the list.
+
+Not confirmed as built, check before calling this done: the export, the note column and the status change in the row on ส่งของออก.
+Code in `hr/salesdocuments`, `hr/deliveryrequest`, `features/quotations` (`MoneyList.jsx`), `features/fulfilment`, `features/warehouse`
+
+### 42. การรับเงิน opens the source document (request #136) · done
+Asked by the owner on 2026-12-15, after the list shipped. The number in the เอกสารต้นทาง column opens that document in a new tab: the quotation PDF, the tax invoice file or the AI file. A number with no file stays plain text. No access rule changed.
+**Done when:** anyone who sees a row on การรับเงิน can open its source document with one tap, and a row with no file shows no dead link.
+Live in v2.56.0. No spec, built from boards SD21 and SD22. Code in `hr/salesdocuments`, `features/quotations` (`MoneyList.jsx`)
 
 ### 41. Goods issue, loan and return documents (request #140) · needs a decision
 Parked by the owner on 2026-12-15, to come after feature 40. The delivery mockup filters by four document types and only the tax invoice exists today. ใบจ่ายสินค้า, ใบยืมสินค้า and ใบคืนสินค้า are new: no table, no number and no screen. The owner reads the request as a document generator that lives in the delivery screen. Feature 40 leaves room for these types in its document type filter and designs nothing more for them.
@@ -111,3 +123,10 @@ Parked by the owner on 2026-12-15, to come after feature 40. The delivery mockup
 - [ ] Design it (spec): `/architect goods issue, loan and return documents`
 
 Board SD05 keeps the first sketch for reference. Questions to answer when this is picked up: must a loan or a return belong to a job, do these documents move stock, and how does a return relate to the credit note?
+
+## Slice 7: Deposit taken outside the portal
+
+### 43. The remaining invoice deducts a deposit taken outside the portal · done
+Owner ruling, 2026-12-16. Jobs that began before the portal took their deposit outside it, so the portal holds no deposit notice for them and the remaining invoice billed the full amount. The deposit is recorded the normal way (the rep attaches the slip, accounting or Sales Support records it) and the remaining invoice deducts all money received before it, money paid on a tax invoice included. With nothing recorded the form warns and still lets the user go on. Confirming the order keeps the job's outside deposit mark.
+**Done when:** a remaining invoice on such a job bills only what the customer still owes, the user is warned when no deposit is recorded and is never stuck, and normal jobs and ไม่รับมัดจำ jobs behave as before.
+Live in v2.56.0 and v2.56.1. No spec, built from boards OD1 and OD2. Code in `hr/ticket` (`TicketRepository.outsideDepositSql`), `hr/deposit`, `features/tickets` (`RemainingInvoiceDialog.jsx`)
