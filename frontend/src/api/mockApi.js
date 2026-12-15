@@ -4852,11 +4852,9 @@ function mockAutoConfirmOrder(ticket, user) {
   applyMockOrderConfirmation(ticket, approved[0], user, ticket.status);
 }
 
-// OrderAutoConfirm#wouldConfirm: the read-only test of the same case.
-function mockWouldAutoConfirm(ticket) {
-  return ticket.paymentStatus == null && (ticket.items ?? []).length === 0 && !ticket.prePortal
-    && !mockHasAcceptedPricingQuotation(ticket.id)
-    && mockDealQuotations.filter((q) => q.ticketId === ticket.id && isDealDirectOrigin(q) && q.docStatus === 'APPROVED').length === 1;
+// OrderAutoConfirm#awaitsConfirm: not confirmed, no lines, not pre-portal.
+function mockAwaitsConfirm(ticket) {
+  return ticket.paymentStatus == null && (ticket.items ?? []).length === 0 && !ticket.prePortal;
 }
 
 // PrePortal#confirmAndMark: an old deal's first request confirms its order, then marks it pre-portal with the deposit.
@@ -17819,7 +17817,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireSession();
       requireStoredIrRead(ticket, user);
       // The create confirms the order first and makes the lines, so there is nothing to name yet.
-      if (mockWouldAutoConfirm(ticket)) return delay({ hasUncoveredFactories: true, uncoveredFactoryNames: [], splitPreview: null });
+      if (mockAwaitsConfirm(ticket)) return delay({ hasUncoveredFactories: true, uncoveredFactoryNames: [], splitPreview: null });
       // Mirrors ImportRequestService#coverage: read-only; an unresolved/unknown factory
       // (the resolver refuses without a country for a new name) counts as uncovered; only a live row covers.
       let hasUncoveredFactories = true;

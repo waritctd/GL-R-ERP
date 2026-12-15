@@ -43,7 +43,7 @@ public class OrderAutoConfirm {
      */
     @Transactional
     public Map<Long, Long> ensureOrderConfirmed(long ticketId, UserPrincipal actor) {
-        if (!needsConfirm(ticketId)) {
+        if (!awaitsConfirm(ticketId)) {
             return Map.of();
         }
         if (tickets.hasAcceptedPricingQuotation(ticketId)) {
@@ -58,15 +58,10 @@ public class OrderAutoConfirm {
         return tickets.itemIdByQuotationItem(ticketId);
     }
 
-    private boolean needsConfirm(long ticketId) {
+    /** The order is not confirmed, the job has no lines and is not pre-portal: a line step would confirm it first or refuse with the confirm-first message. */
+    public boolean awaitsConfirm(long ticketId) {
         return tickets.findSummaryById(ticketId).orElseThrow().paymentStatus() == null
             && !tickets.hasItems(ticketId) && !tickets.isPrePortal(ticketId);
-    }
-
-    /** True when {@link #ensureOrderConfirmed} would confirm the order now. Read only, never throws for the refusal cases. */
-    public boolean wouldConfirm(long ticketId) {
-        return needsConfirm(ticketId) && !tickets.hasAcceptedPricingQuotation(ticketId)
-            && tickets.approvedDirectQuotationIds(ticketId).size() == 1;
     }
 
     /** The new line id for a stand-in quotation line id; any other id stays as it is. */

@@ -163,11 +163,11 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
         long deal = pipelineTicket(salesActor);
         approvedDirectQuotation(deal, salesActor);
         var auto = new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer, ticketService);
-        assertThat(auto.wouldConfirm(deal)).isTrue();
+        assertThat(auto.awaitsConfirm(deal)).isTrue();
 
         auto.ensureOrderConfirmed(deal, salesActor);
 
-        assertThat(auto.wouldConfirm(deal)).isFalse();
+        assertThat(auto.awaitsConfirm(deal)).isFalse();
         assertThat(summary(deal).paymentStatus()).isEqualTo("CUSTOMER_CONFIRMED");
         assertThat(itemCount(deal)).isPositive();
         assertThat(jdbc.queryForObject("SELECT actor_id FROM sales.ticket_event WHERE ticket_id = :id AND kind = :k",
@@ -210,7 +210,7 @@ class DealQuotationConfirmOrderIntegrationTest extends DirectQuotationDealTestBa
         jdbc.update("UPDATE sales.quotation SET doc_status = 'APPROVED' WHERE quotation_id = :id",
             Map.of("id", quotationService.createReorder(first.id(), salesActor).id()));
         int events = eventCount(deal);
-        assertThat(new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer, ticketService).wouldConfirm(deal)).isFalse();
+        assertThat(new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer, ticketService).awaitsConfirm(deal)).isTrue();
 
         assertConflict(() -> new th.co.glr.hr.deliveryrequest.OrderAutoConfirm(tickets, confirmer, ticketService)
             .ensureOrderConfirmed(deal, salesActor), "ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)");
