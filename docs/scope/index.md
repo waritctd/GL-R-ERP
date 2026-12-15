@@ -52,13 +52,15 @@ Code pointers are short. `hr/<package>` means `backend/src/main/java/th/co/glr/h
 | 37 | Import treasury (การเงินนำเข้า) | Import and fulfilment | in-progress |
 | 38 | การขนส่ง tidy up: one switch, clear round names, lighter deal tab | Import and fulfilment | in-progress |
 | 39 | Remove the order of work guards from the sales flow | Slice 5 | in-progress |
+| 40 | Money and delivery work lists (requests #136 and #140) | Slice 6 | planned |
+| 41 | Goods issue, loan and return documents (request #140) | Slice 6 | planned |
 
 ## Epics
 
 - [Platform](platform.md): features 1 to 9, all existing.
 - [HR](hr.md): features 10 to 15, all existing.
 - [Payroll](payroll.md): features 16 to 19, all existing.
-- [Sales](sales.md): features 20 to 26 existing, 33 to 35 planned, 36 and 39 in progress.
+- [Sales](sales.md): features 20 to 26 existing, 33 to 35 and 40 to 41 planned, 36 and 39 in progress.
 - [Import and fulfilment](import-fulfilment.md): features 27 to 29 existing, 30, 37 and 38 in progress.
 - [Finance](finance.md): features 31 and 32, both existing.
 
