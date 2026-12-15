@@ -109,7 +109,12 @@ Shipped without a spec, v2.55.0 to v2.56.0 (2026-12-15 and 16), each part walked
 - การรับเงิน: the combined rows, counts, chips, search, type filter, IR number, due dates and the Excel export. Sales Support records money against a slip. The AI or IV number marks a row done.
 - ส่งของออก: the four chips with counts, search, the date range on ส่งแล้ว, the job code on every row. เอกสารขาย has the งานจัดส่ง tab, and accounting can read the list.
 
-Not confirmed as built, check before calling this done: the export, the note column and the status change in the row on ส่งของออก.
+Checked in the code on 2026-12-16, for the three parts of ส่งของออก that were in doubt:
+- The status change in the row is built (the เปลี่ยนสถานะ menu on each row).
+- The export is built on the รายงานขนส่ง tab of the same page, not on the ส่งของออก list. It downloads the filtered rows as Excel.
+- The note can be searched on ส่งของออก but does not show on the row. It shows on รายงานขนส่ง and in the status sheet.
+
+Left to decide before this is done: whether the export and the note must also sit on the ส่งของออก list itself.
 Code in `hr/salesdocuments`, `hr/deliveryrequest`, `features/quotations` (`MoneyList.jsx`), `features/fulfilment`, `features/warehouse`
 
 ### 42. การรับเงิน opens the source document (request #136) · done
