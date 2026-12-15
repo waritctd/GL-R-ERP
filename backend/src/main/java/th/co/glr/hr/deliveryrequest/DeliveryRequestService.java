@@ -112,6 +112,14 @@ public class DeliveryRequestService {
         this.prePortal = prePortal;
     }
 
+    private OrderAutoConfirm orderAutoConfirm;
+
+    /** Setter-injected so hand-wired tests are unaffected. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void wireOrderAutoConfirm(OrderAutoConfirm orderAutoConfirm) {
+        this.orderAutoConfirm = orderAutoConfirm;
+    }
+
     private th.co.glr.hr.customerquotation.CustomerQuotationService customerQuotations;
     private RoundValueRepository values;
     private TripStops tripStops;
@@ -1818,10 +1826,10 @@ public class DeliveryRequestService {
         requireWrite(s, actor);
         // Before the row lock: the confirm takes the advisory lock, then the row (and so does PrePortal's flag write).
         requireEditable(round);
-        // A deal not confirmed in the portal (stage before ORDER_RECEIVED) is an old one: confirm its order from the chosen
-        // quotation, mark it pre-portal with the deposit already paid, and move it to delivery. A pre_portal deal made at the
-        // import stage only gets the confirm.
-        boolean notConfirmed = DealStage.indexOf(s.salesStage()) < DealStage.indexOf(DealStage.ORDER_RECEIVED);
+        // A deal with no payment status and no promotion event is an old one from before the portal: confirm its order from
+        // the chosen quotation, mark it pre-portal with the deposit already paid, and move it to delivery. A pre_portal deal
+        // made at the import stage only gets the confirm.
+        boolean notConfirmed = isOldDeal(s);
         Long chosen = round.quotationId() != null ? validQuotation(ticketId, round.quotationId())
             : resolveQuotation(ticketId, null);
         if (notConfirmed && DealLifecycle.ACTIVE.equals(s.lifecycle())) {
@@ -1838,6 +1846,9 @@ public class DeliveryRequestService {
                 DealStage.DELIVERY_SCHEDULING, TicketRepository.PRE_PORTAL_SEND_STAGE_NOTE);
             s = summary(ticketId);
         } else {
+            if (orderAutoConfirm != null && DealLifecycle.ACTIVE.equals(s.lifecycle())) {
+                orderAutoConfirm.ensureOrderConfirmed(ticketId, actor); // a deal never confirmed by hand: its one approved quotation is the order
+            }
             prePortal.ensureOrderConfirmed(ticketId, round.quotationId(), actor);
         }
         // The PDFs are rendered BEFORE the row lock (a render can be slow); the lock only stores them, after re-checking
@@ -2435,14 +2446,19 @@ public class DeliveryRequestService {
      * replaces them), so the sheet asks for the deposit exactly when {@code send} requires it.
      */
     /** The ONE rule for "this send asks for the deposit paid before the portal": a live deal not yet confirmed in the
-     * portal (before ORDER_RECEIVED) that is not already pre-portal. {@code send} and the order block both read it. */
+     * portal (see {@link #isOldDeal}) that is not already pre-portal. {@code send} and the order block both read it. */
     private boolean asksPreDeposit(TicketSummaryDto s) {
         return DealLifecycle.ACTIVE.equals(s.lifecycle())
-            && DealStage.indexOf(s.salesStage()) < DealStage.indexOf(DealStage.ORDER_RECEIVED) && !tickets.isPrePortal(s.id());
+            && isOldDeal(s) && !tickets.isPrePortal(s.id());
+    }
+
+    /** An old deal from before the portal, read from the facts and never the stage: no payment status and no promotion event. */
+    private boolean isOldDeal(TicketSummaryDto s) {
+        return s.paymentStatus() == null && !tickets.hasPromotionFromQuotationEvent(s.id());
     }
 
     private boolean unconfirmed(TicketSummaryDto s) {
-        boolean old = tickets.isPrePortal(s.id()) || DealStage.indexOf(s.salesStage()) < DealStage.indexOf(DealStage.ORDER_RECEIVED);
+        boolean old = tickets.isPrePortal(s.id()) || isOldDeal(s);
         return old && DealLifecycle.ACTIVE.equals(s.lifecycle()) && !tickets.hasPromotionFromQuotationEvent(s.id())
             && !rounds.isConfirmedPricingOrder(s.id());
     }

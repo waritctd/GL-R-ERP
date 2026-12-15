@@ -319,6 +319,7 @@ public class TicketRepository {
                           AND pr.status NOT IN (:prTerminalStatuses)
                      )
                      OR t.sales_stage IN (:importStages)
+                     OR t.payment_status IS NOT NULL
                    )
                 """);
             params.addValue("prTerminalStatuses", PRICING_REQUEST_TERMINAL_STATUSES);
@@ -338,7 +339,7 @@ public class TicketRepository {
             (
               (t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED')
                AND t.status <> 'cancelled'
-               AND t.sales_stage IN (:accountOrderStages))
+               AND (t.sales_stage IN (:accountOrderStages) OR t.payment_status IS NOT NULL))
               OR t.payment_status IN (:accountPendingStatuses)
               OR EXISTS (SELECT 1 FROM sales.payment_slip ps WHERE ps.ticket_id = t.ticket_id AND ps.status = 'PENDING')
               OR (""" + paymentOverduePredicate("t.ticket_id") + "))\n";
@@ -3488,6 +3489,34 @@ public class TicketRepository {
         Boolean v = jdbc.queryForObject("SELECT pre_portal FROM sales.ticket WHERE ticket_id = :id",
             Map.of("id", ticketId), Boolean.class);
         return Boolean.TRUE.equals(v);
+    }
+
+    /** Does the deal already hold lines (copied from the quotation when the order was confirmed)? */
+    public boolean hasItems(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.ticket_item WHERE ticket_id = :id)", Map.of("id", ticketId), Boolean.class));
+    }
+
+    /** New deal line id by the quotation line it was copied from. */
+    public Map<Long, Long> itemIdByQuotationItem(long ticketId) {
+        Map<Long, Long> out = new java.util.HashMap<>();
+        jdbc.query("SELECT source_quotation_item_id, item_id FROM sales.ticket_item"
+            + " WHERE ticket_id = :t AND source_quotation_item_id IS NOT NULL", Map.of("t", ticketId),
+            rs -> { out.put(rs.getLong(1), rs.getLong(2)); });
+        return out;
+    }
+
+    /** The deal's direct quotations in status APPROVED, oldest first (the candidates for the automatic order confirm). */
+    public List<Long> approvedDirectQuotationIds(long ticketId) {
+        return jdbc.queryForList("SELECT quotation_id FROM sales.quotation WHERE ticket_id = :id AND origin = 'DEAL_DIRECT'"
+            + " AND doc_status = 'APPROVED' ORDER BY quotation_id", Map.of("id", ticketId), Long.class);
+    }
+
+    /** The customer accepted a pricing-request quotation (either writer) of this deal. */
+    public boolean hasAcceptedPricingQuotation(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM sales.quotation WHERE ticket_id = :id"
+            + " AND doc_status = 'ACCEPTED' AND (origin = 'PRICING_REQUEST' OR (origin IS NULL AND pricing_request_id IS NOT NULL)))",
+            Map.of("id", ticketId), Boolean.class));
     }
 
     /** The deposit entered as pre-portal receipts (source PRE_PORTAL), for the cap against the quotation total. */

@@ -133,6 +133,16 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         assertThat(attachments.findByTicketId(deal)).isEmpty();
     }
 
+    @Test
+    void aConfirmedOrderStaysInAccountAndImportSightAtAnyStage() {
+        long deal = createTicket("PRESENTATION");
+        assertThat(tickets.isInAccountScope(deal)).isFalse();
+        assertThat(tickets.isInImportScope(deal)).isFalse();
+        tickets.updatePaymentStatusUnchecked(deal, "CUSTOMER_CONFIRMED");
+        assertThat(tickets.isInAccountScope(deal)).isTrue();
+        assertThat(tickets.isInImportScope(deal)).isTrue();
+    }
+
     private static void assertStatus(int status, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class,
             e -> assertThat(e.getStatus().value()).isEqualTo(status));

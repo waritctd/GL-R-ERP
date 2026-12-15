@@ -194,7 +194,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
   it('asks the pre-portal deposit on an old deal and writes exactly one PRE_PORTAL receipt', async () => {
     await login('sales@glr.co.th');
     const { ticket } = await api.tickets.get(18);
-    patchTicketForTests(18, { status: 'draft', salesStage: 'QUOTATION_ISSUED', prePortal: false, events: ticket.events.filter((e) => e.kind !== 'DEAL_PROMOTED_FROM_QUOTATION') });
+    patchTicketForTests(18, { status: 'draft', salesStage: 'QUOTATION_ISSUED', prePortal: false, paymentStatus: null, events: ticket.events.filter((e) => e.kind !== 'DEAL_PROMOTED_FROM_QUOTATION') });
     const before = await api.deliveryRequests.list(18);
     expect(before.order.asksPreDeposit).toBe(true);
     const { round } = await api.deliveryRequests.createDraft(18, { quotationId: before.approvedQuotations[0].id });

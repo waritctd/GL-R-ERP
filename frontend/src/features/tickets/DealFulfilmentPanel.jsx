@@ -453,7 +453,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
   // must any external caller (the imperative handle's createIrDrafts() => requestCreateIrDrafts()).
   // Returns false (and says why) while a factory-less line has no factory, so the picker can't be
   // bypassed.
-  // A deal whose lines' source has not yet been decided (the จัดซื้อสินค้า button): no IR before it.
+  // A deal whose lines' source has not yet been decided (the จัดซื้อสินค้า button): a hint only, the IR create is the decision.
   const sourcePending = Boolean(procurementSource?.pending);
   // ออกใบขอซื้อ (IR) numbers and issues one IR per factory and cannot be undone, so it asks first.
   // The country / lead-time popup retries continue this confirmed create and call the mutation
@@ -855,7 +855,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
                   </Button>
                 ) : null}
                 {canReadStoredIr && canFullWriteStoredIr && !allFactoriesCovered && !allLinesFromStock ? (
-                  <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" disabled={createDraftsMutation.isPending || !allLinesPicked || sourcePending}
+                  <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" disabled={createDraftsMutation.isPending || !allLinesPicked}
                     onClick={requestCreateIrDrafts} data-testid="deal-fulfilment-create-ir-drafts">
                     {/* Once the deal has rows, "ออกใบขอซื้อ (IR)" would read as creating a fresh set
                         for every factory; createDrafts SKIPS factories already covered, so the label
@@ -918,10 +918,10 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
         {canReadStoredIr ? (
           <div className="flex flex-col gap-3" id="deal-fulfilment-stored-ir" data-testid="deal-fulfilment-stored-ir">
             {canDeclareStock && !allFactoriesCovered && !allLinesFromStock && sourcePending ? (
-              <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-hint">ต้องกด “จัดซื้อสินค้า” เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)</p>
+              <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-hint">โดยปกติกด “จัดซื้อสินค้า” เพื่อเลือกที่มาสินค้าก่อน หรือออกใบขอซื้อ (IR) ได้เลย ระบบถือว่าสั่งนำเข้า</p>
             ) : null}
             {!canDeclareStock && !allFactoriesCovered && !allLinesFromStock && sourcePending ? (
-              <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-wait-hint">ต้องให้ CEO หรือฝ่ายขายเจ้าของงานกด “จัดซื้อสินค้า” ก่อนออกใบขอซื้อ (IR)</p>
+              <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-wait-hint">โดยปกติ CEO หรือฝ่ายขายเจ้าของงานกด “จัดซื้อสินค้า” ก่อนออกใบขอซื้อ (IR)</p>
             ) : null}
             {allFactoriesCovered ? (
               <p className="m-0 text-xs font-bold text-text-secondary" data-testid="deal-fulfilment-all-covered">

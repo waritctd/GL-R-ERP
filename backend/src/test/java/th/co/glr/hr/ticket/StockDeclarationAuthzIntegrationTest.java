@@ -118,13 +118,9 @@ class StockDeclarationAuthzIntegrationTest extends AbstractPostgresIntegrationTe
      * The routing half of the rule: a full-coverage declaration (CEO only now) routes the deal
      * to FROM_STOCK / DELIVERY_SCHEDULING.
      *
-     * <p>The deal starts at {@code ORDER_RECEIVED}, not {@code LEAD_APPROACH}: {@code autoAdvanceStage}
-     * has no stage precondition, so a full-coverage declaration would jump the deal straight to
-     * {@code DELIVERY_SCHEDULING} from wherever it was — including an untouched lead — which also
-     * blocked {@code ISSUE_IMPORT_REQUEST}. That risk is closed by {@code reserveStock}'s stage
-     * floor (see {@code TicketService.stockCoverageStageReached} and
-     * {@code StageFactGateIntegrationTest}); the ROUTING above the floor is deliberately unchanged,
-     * which is what this test still pins.
+     * <p>The deal is built at {@code ORDER_RECEIVED} to look like a confirmed order. {@code reserveStock} has no stage
+     * floor any more (spec 0024): a deal with no lines is confirmed first by {@code OrderAutoConfirm}, which
+     * {@code DealQuotationConfirmOrderIntegrationTest} pins. The routing is unchanged, which is what this test pins.
      */
     @Test
     void ceoFullCoverage_routesTheDealToDeliveryScheduling() {
@@ -152,9 +148,7 @@ class StockDeclarationAuthzIntegrationTest extends AbstractPostgresIntegrationTe
             new StockReservationRequest.Line(itemId, new BigDecimal(qtyFromStock), "มีของในสต็อก")));
     }
 
-    /** A deal parked at DealStage#ORDER_RECEIVED — the stage floor a stock declaration must clear since the
-     * stage-fact-gate branch (below it every call 409s regardless of role, which would make every case in this
-     * class pass for the wrong reason). */
+    /** A deal parked at DealStage#ORDER_RECEIVED, like a confirmed order. */
     private long createTicketWithOneItem() {
         CreateTicketRequest request = new CreateTicketRequest(
             "ดีลทดสอบสต็อก", "NORMAL", "ลูกค้าทดสอบ", null, null, null, null, null,

@@ -205,17 +205,6 @@ public class ImportRequestQueryRepository {
         return Boolean.TRUE.equals(owns);
     }
 
-    /** Has the deal reached ORDER_RECEIVED — the floor the owner set for Sales supplying "กำหนดวันที่ต้องการของ"
-     * ("when the order is already confirmed")? Fails closed on an unknown stage: indexOf returns -1, which is
-     * below the floor. */
-    public boolean stageAtLeastOrderReceived(long ticketId) {
-        String stage = jdbc.queryForObject(
-            "SELECT sales_stage FROM sales.ticket WHERE ticket_id = :id",
-            Map.of("id", ticketId), String.class);
-        return th.co.glr.hr.ticket.DealStage.indexOf(stage)
-            >= th.co.glr.hr.ticket.DealStage.indexOf(th.co.glr.hr.ticket.DealStage.ORDER_RECEIVED);
-    }
-
     /** The deal's lines grouped by brand, in printed order — one entry per form to raise. sales.ticket_item.brand
      * has been NOT NULL since V8, so a null can never arrive — the null branch below is belt-and-braces against a
      * future schema change, not a live case. */

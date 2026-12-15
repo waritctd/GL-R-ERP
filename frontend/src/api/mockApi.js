@@ -2552,8 +2552,7 @@ function isLegacyStockSource(ticket) {
   return ticket.legacyStockSource === true && !(ticket.items ?? []).some((i) => i.sourcedFromStock);
 }
 function procurementDecisionOpen(ticket) {
-  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null
-    && dealStageIndex(ticket.salesStage) >= dealStageIndex('ORDER_RECEIVED');
+  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null;
 }
 
 // v2.3.0 read-all grant (hr.employee.can_read_all_sales): the holder reads every deal and its tabs, never writes. Mirrors
@@ -4233,7 +4232,7 @@ function importListScopeIncludes(ticket) {
   if (isDealClosedOrLost(ticket)) return false;
   const hasActivePricingRequest = mockPricingRequests.some((pr) => pr.ticketId === ticket.id
     && !PRICING_REQUEST_TERMINAL_STATUSES.includes(pr.status));
-  return hasActivePricingRequest || dealStageIndex(ticket.salesStage) >= IMPORT_STAGE_SCOPE_START;
+  return hasActivePricingRequest || dealStageIndex(ticket.salesStage) >= IMPORT_STAGE_SCOPE_START || ticket.paymentStatus != null;
 }
 
 // account -- mirrors TicketRepository#appendRoleScope's account branch: every LIVE order from
@@ -4245,7 +4244,7 @@ function importListScopeIncludes(ticket) {
 const ACCOUNT_ORDER_STAGE_SCOPE_START = dealStageIndex('ORDER_RECEIVED');
 function accountListScopeIncludes(ticket) {
   const live = !['CLOSED_LOST', 'CANCELLED'].includes(ticket.lifecycle) && ticket.status !== 'cancelled';
-  if (live && dealStageIndex(ticket.salesStage) >= ACCOUNT_ORDER_STAGE_SCOPE_START) return true;
+  if (live && (dealStageIndex(ticket.salesStage) >= ACCOUNT_ORDER_STAGE_SCOPE_START || ticket.paymentStatus != null)) return true;
   if (ACCOUNT_PENDING_PAYMENT_STATUSES.includes(ticket.paymentStatus)) return true;
   return Boolean(derivePaymentFields(ticket).overdue);
 }
@@ -4439,7 +4438,8 @@ function mockRoundsWrite(ticket) {
   return user;
 }
 
-const mockIsOrderStage = (ticketId) => dealStageIndex(findTicketRaw(ticketId)?.salesStage) >= dealStageIndex('ORDER_RECEIVED');
+// DeliveryRequestRepository#PRICING_ORDER: an order exists once its payment status is set (spec 0024 R10).
+const mockIsOrderStage = (ticketId) => findTicketRaw(ticketId)?.paymentStatus != null;
 function mockApprovedQuotationsOf(ticketId) {
   return mockDealQuotations
     // DeliveryRequestRepository#ORDER_QUOTATION: a direct one from APPROVED on, or the pricing-request one the customer accepted
@@ -4830,6 +4830,16 @@ function mockEnsureOrderConfirmed(ticket, quotationId, user) {
   mockConfirmIfNeeded(ticket, quotationId, user);
 }
 
+// OrderAutoConfirm#ensureOrderConfirmed: a step that works on deal lines confirms the order from the deal's one approved
+// direct quotation. Nothing for a confirmed or pre-portal deal; 409 when there is no single quotation to take.
+function mockAutoConfirmOrder(ticket, user) {
+  if (ticket.paymentStatus != null || (ticket.items ?? []).length > 0 || ticket.prePortal) return;
+  if (mockHasAcceptedPricingQuotation(ticket.id)) fail('ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน', 409);
+  const approved = mockDealQuotations.filter((q) => q.ticketId === ticket.id && isDealDirectOrigin(q) && q.docStatus === 'APPROVED');
+  if (approved.length !== 1) fail('ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)', 409);
+  applyMockOrderConfirmation(ticket, approved[0], user, ticket.status);
+}
+
 // PrePortal#confirmAndMark: an old deal's first request confirms its order, then marks it pre-portal with the deposit.
 function mockConfirmAndMark(ticket, quotationId, deposit, receivedOn, user) {
   const amount = mockRequirePreDeposit(deposit, receivedOn);
@@ -4841,16 +4851,17 @@ function mockConfirmAndMark(ticket, quotationId, deposit, receivedOn, user) {
 // DeliveryRequestService#unconfirmed: an old or pre-portal deal whose first send confirms the order (its lines, if any, are preliminary and the confirm replaces them).
 const mockHasAcceptedPricingQuotation = (ticketId) => mockDealQuotations.some((q) => q.ticketId === ticketId
   && q.origin === 'PRICING_REQUEST' && q.docStatus === 'ACCEPTED');
+// An old deal is read from the facts, never the stage (spec 0024 R11): no payment status and no promotion event.
+const mockIsOldDeal = (ticket) => ticket.paymentStatus == null && !(ticket.events ?? []).some((e) => e.kind === 'DEAL_PROMOTED_FROM_QUOTATION');
 function mockRoundUnconfirmed(ticket) {
-  const old = ticket.prePortal || dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+  const old = ticket.prePortal || mockIsOldDeal(ticket);
   return Boolean(old && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !(mockHasAcceptedPricingQuotation(ticket.id) && mockIsOrderStage(ticket.id))
     && !ticket.events.some((e) => e.kind === 'DEAL_PROMOTED_FROM_QUOTATION'));
 }
 
 // DeliveryRequestService#asksPreDeposit: the ONE rule for "this send asks for the deposit paid before the portal".
 function mockAsksPreDeposit(ticket) {
-  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !ticket.prePortal
-    && dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !ticket.prePortal && mockIsOldDeal(ticket);
 }
 
 // DeliveryRequestService#withPreDepositMax: while the send asks for the deposit, each quotation carries the most it may be.
@@ -10680,8 +10691,7 @@ function buildTicketActions(user, ticket) {
     if (owner && ['draft', 'submitted', 'in_review', 'price_proposed'].includes(ticket.status)) add('EDIT_ITEMS', 'operational', 'แก้ไขรายการ');
     // TicketService.actions: reserveStock's own gate, offered only before the deal is on the import axis.
     // CEO-only (production): the owning rep now goes through the "จัดซื้อสินค้า" dialog instead.
-    if (user.role === 'ceo' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null
-      && dealStageIndex(ticket.salesStage) >= dealStageIndex('ORDER_RECEIVED')) {
+    if (user.role === 'ceo' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null) {
       add('RESERVE_STOCK', 'operational', 'ระบุสินค้าจากสต็อก');
     }
     // Mirrors TicketService.addStageActions: derived from the decisions, so the mock can never
@@ -12766,6 +12776,7 @@ export const api = {
       if (user.role !== 'ceo') fail('ระบุสินค้าจากสต็อกผ่านปุ่ม "จัดซื้อสินค้า" เท่านั้น', 403);
       const ticket = findTicketRaw(Number(id));
       requireActive(ticket);
+      mockAutoConfirmOrder(ticket, user);
       reserveStockForTicket(ticket, user, payload ?? {});
       return delay({ ticket: buildTicketDetail(ticket) });
     },
@@ -12794,9 +12805,7 @@ export const api = {
       const user = requireSession();
       if (user.role !== 'ceo' && !isSalesOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       requireActive(ticket);
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('เลือกที่มาสินค้าได้หลังจากยืนยันคำสั่งซื้อของลูกค้าแล้วเท่านั้น (ตั้งแต่ขั้นตอน ORDER_RECEIVED)', 409);
-      }
+      mockAutoConfirmOrder(ticket, user);
       if (ticket.fulfillmentStatus != null) fail('เลือกที่มาสินค้าของงานนี้แล้ว แก้ไขไม่ได้', 409);
       const lines = payload?.lines ?? [];
       const ids = lines.map((l) => Number(l.itemId));
@@ -17674,13 +17683,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireOwningRepOrCeo(ticket);
       requireActive(ticket);
       mockEnsureOrderConfirmed(ticket, null, user); // an old deal's order is confirmed by its first IR
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('สร้างใบขอซื้อได้หลังจากยืนยันคำสั่งซื้อแล้ว (ORDER_RECEIVED) เท่านั้น', 409);
-      }
-      // ImportRequestService.procurementSourceAwaitingRep: an old deal must press จัดซื้อสินค้า first.
-      if (ticket.legacyStockSource === true && !ticket.procurementDecidedAt && procurementDecisionOpen(ticket)) {
-        fail('กด "จัดซื้อสินค้า" เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)', 409);
-      }
+      mockAutoConfirmOrder(ticket, user);
       // Supplied per-factory lead times: 400 on a bad value, before anything is written.
       const suppliedLeadTimes = new Map();
       for (const lt of request?.leadTimes ?? []) {
@@ -18106,15 +18109,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       void copy;
       fail('สร้างไฟล์ใบขอซื้อไม่รองรับในโหมดทดสอบ (mock) — ต้องใช้เซิร์ฟเวอร์จริง', 501);
     },
-    // "กำหนดวันที่ต้องการของ" on the DEAL — sales(owner)/ceo, stage >= ORDER_RECEIVED.
+    // "กำหนดวันที่ต้องการของ" on the DEAL — sales(owner)/ceo, any stage.
     async setRequiredByNote(ticketId, request) {
       const ticket = findTicketRaw(Number(ticketId));
       const user = requireSession();
       if (user.role !== 'ceo' && !(user.role === 'sales' && isSalesOwner(ticket, user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403); // REQUIRED_BY_ROLES = {sales, ceo}
       requireActive(ticket);
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('ระบุกำหนดวันที่ต้องการของได้หลังจากยืนยันคำสั่งซื้อแล้ว', 409);
-      }
       ticket.requiredByNote = request?.requiredByNote?.trim() || null;
       return delay({ status: 'saved' });
     },
@@ -19763,10 +19763,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const wantedCode = mockLenientCustomerCode(body?.customerCode);
       if (!MOCK_ROUND_EDITABLE.includes(round.status)) fail('เรื่องนี้ส่งไปแล้ว', 409);
       if (round.invoiceCustomerId == null) fail('เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง', 409);
-      // DeliveryRequestService#send: a deal not confirmed in the portal (stage before ORDER_RECEIVED) is an old one: mark it,
+      // DeliveryRequestService#send: a deal with no payment status and no promotion event is an old one: mark it,
       // confirm its order from the chosen quotation and move it to delivery. A pre_portal deal made at the import stage
       // only gets the confirm.
-      const notConfirmed = dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+      const notConfirmed = mockIsOldDeal(ticket);
       if (notConfirmed && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE') {
         const chosen = round.quotationId != null ? mockRoundResolveQuotation(ticket.id, round.quotationId)
           : mockRoundResolveQuotation(ticket.id, null);
@@ -19777,6 +19777,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         ticket.salesStage = 'DELIVERY_SCHEDULING';
         pushEvent(ticket, user, 'STAGE_CHANGED', from, 'DELIVERY_SCHEDULING', MOCK_PRE_PORTAL_SEND_NOTE);
       } else {
+        if ((ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE') mockAutoConfirmOrder(ticket, user);
         mockEnsureOrderConfirmed(ticket, round.quotationId, user);
       }
       if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE' || (ticket.items ?? []).length === 0) {

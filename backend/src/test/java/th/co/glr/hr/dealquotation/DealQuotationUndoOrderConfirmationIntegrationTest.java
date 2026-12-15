@@ -217,22 +217,20 @@ class DealQuotationUndoOrderConfirmationIntegrationTest extends DirectQuotationD
         assertThat(tickets.isPrePortal(deal)).isFalse();
     }
 
-    /** A deal created as สั่งซื้อแล้ว (marked before the confirm): the undo only takes the confirm back. */
+    /** A deal created as สั่งซื้อแล้ว (marked before the confirm) already holds its deposit receipt: the confirm catches the
+     * payment status up (spec 0024, AC-14), so money has moved and the undo is refused. */
     @Test
-    void prePortal_createdAsOrdered_undoKeepsFlagDepositAndPolicy_andStageGoesBack() {
+    void prePortal_createdAsOrdered_confirmCatchesTheDepositUp_soTheUndoIsRefused() {
         long deal = pipelineTicket(salesActor);
         ticketService.becomePrePortal(deal, new java.math.BigDecimal("1000.00"),
             java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).minusDays(2), salesActor);
         DealQuotationDto approved = approvedDirectQuotation(deal, salesActor);
-        Map<String, Object> before = ticketRow(deal);
         sendWrites(new Confirmed(deal, approved), false);
 
-        confirmer.undoOrderConfirmation(approved.id(), null, null, salesActor);
-
-        assertThat(ticketRow(deal)).containsEntry("sales_stage", before.get("sales_stage"))
-            .containsEntry("pre_portal", true).containsEntry("deposit_policy", DepositPolicy.NOT_REQUIRED);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.payment_receipt WHERE ticket_id = :t AND source = 'PRE_PORTAL'",
-            Map.of("t", deal), Long.class)).isEqualTo(1);
+        assertThat(ticketService.get(deal, salesActor).summary().paymentStatus()).isNotEqualTo("CUSTOMER_CONFIRMED");
+        assertThatThrownBy(() -> confirmer.undoOrderConfirmation(approved.id(), null, null, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(ticketRow(deal)).containsEntry("pre_portal", true).containsEntry("deposit_policy", DepositPolicy.NOT_REQUIRED);
     }
 
     @Test

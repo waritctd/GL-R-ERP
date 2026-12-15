@@ -310,11 +310,11 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
     });
   });
 
-  describe('stage-10 source gate on the create button', () => {
+  describe('stage-10 source hint on the create button', () => {
     const paid = { ...summary, paymentStatus: 'DEPOSIT_PAID' };
-    it('an old deal whose source is not decided: disabled with a hint pointing at จัดซื้อสินค้า', async () => {
+    it('an old deal whose source is not decided: create stays enabled, a hint points at จัดซื้อสินค้า', async () => {
       renderPanel(OWNER, [], { summary: paid, procurementSource: { legacy: true, pending: true, decidedAt: null } });
-      expect((await screen.findByTestId('deal-fulfilment-create-ir-drafts')).disabled).toBe(true);
+      expect((await screen.findByTestId('deal-fulfilment-create-ir-drafts')).disabled).toBe(false);
       expect(screen.getByTestId('ir-source-hint').textContent).toContain('จัดซื้อสินค้า');
     });
     it.each([['CEO', CEO], ['owning rep', OWNER]])('%s: จัดซื้อสินค้า button when pending && editable and a handler is given; click calls it', async (_n, user) => {
