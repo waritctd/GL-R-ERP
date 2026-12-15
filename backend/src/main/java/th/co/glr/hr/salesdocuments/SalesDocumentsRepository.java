@@ -117,8 +117,7 @@ public class SalesDocumentsRepository {
                      COALESCE(dn.id, rn.id) AS notice_id, COALESCE(dn.ai_number, rn.ai_number) AS ai_number,
                      COALESCE(dn.ai_date, rn.ai_date) AS ai_date, COALESCE(dn.ai_attachment_id, rn.ai_attachment_id) AS ai_attachment_id,
                      CASE WHEN dr.invoice_number IS NOT NULL THEN dr.invoice_attachment_id END AS iv_file_id,
-                     (pr.kind = 'DEPOSIT' AND dn.id IS NULL AND (t.pre_portal
-                        OR (t.deposit_policy = 'NOT_REQUIRED' AND starts_with(t.deposit_policy_reason, 'PRE_PORTAL_REASON')))) AS outside_deposit
+                     (pr.kind = 'DEPOSIT' AND dn.id IS NULL AND OUTSIDE_DEPOSIT) AS outside_deposit
                 FROM sales.payment_receipt pr
                 JOIN sales.ticket t ON t.ticket_id = pr.ticket_id
                 LEFT JOIN hr.employee xe ON xe.employee_id = pr.express_done_by
@@ -140,7 +139,7 @@ public class SalesDocumentsRepository {
                                       AND r.delivery_request_id IS NOT DISTINCT FROM dr.delivery_request_id
                                     ORDER BY r.id DESC LIMIT 1) rn ON TRUE
                WHERE pr.kind IN ('DEPOSIT', 'BALANCE') AND pr.currency = 'THB'
-        """.replace("PRE_PORTAL_REASON", TicketRepository.PRE_PORTAL_POLICY_REASON); // a constant with no quote characters
+        """.replace("OUTSIDE_DEPOSIT", TicketRepository.outsideDepositSql("t"));
 
     /** The receipts of {@link #RECEIPT_SELECT} plus the IR columns and the job's answered quotation number (the source document
      * of a receipt that holds no AI / IV). COMPLETE = a number or the tick, else AWAITING_NUMBER. */
