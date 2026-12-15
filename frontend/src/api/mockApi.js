@@ -10413,15 +10413,41 @@ function requireMockAccountScope(user, ticket) {
   }
 }
 
+// Mirrors auth/MoneyRecorder: account, or a Sales Support grant holder (ISSUE_TAX_INVOICE; never ceo, never import).
+const isMockMoneyRecorder = (user) => user?.role === 'account' || (mockIsIssuer(user) && user?.role !== 'ceo');
+const isMockSupportRecorder = (user) => isMockMoneyRecorder(user) && user.role !== 'account';
+
+function hasMoneyRecorder() {
+  const user = requireSession();
+  if (!isMockMoneyRecorder(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+// A grant holder gets account's list scope on the money paths too (TicketService#requireMoneyRecorder).
+function requireMockMoneyScope(user, ticket) {
+  if (isMockSupportRecorder(user) && (ticket.quotationOnly === true || !accountListScopeIncludes(ticket))) {
+    fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  }
+  requireMockAccountScope(user, ticket);
+}
+
+// FinanceDealService#claimSlip: every money recorder records incoming money from a waiting slip of this deal.
+function requireMockSlip(user, ticketId, slipId) {
+  if (!isMockSupportRecorder(user)) return;
+  if (slipId == null) fail('ต้องเลือกสลิปการชำระเงินก่อนยืนยันรับเงิน', 400);
+  if (!mockSlips.some((s) => s.id === Number(slipId) && s.ticketId === Number(ticketId) && s.status === 'PENDING')) {
+    fail('สลิปนี้ใช้ไม่ได้แล้ว กรุณาโหลดใหม่', 409);
+  }
+}
+
 // The shared money-action bodies (payment / close / billing / stage). Each is the ONE implementation behind
 // both its /api/tickets entrypoint and its finance entrypoint (api.finance.*), like the Java TicketService
 // methods.
 async function mockRecordPayment(id, payload) {
-  // account only — no CEO fallback. Mirrors TicketService's PAYMENT_RECORD_ROLES, for every receipt
-  // kind (deposit, balance, ...) alike.
-  const user = hasRole('account');
+  // A money recorder (auth/MoneyRecorder), no CEO fallback, for every receipt kind alike.
+  const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
-  requireMockAccountScope(user, ticket);
+  requireMockMoneyScope(user, ticket);
   requireActive(ticket);
   recordPaymentForTicket(ticket, user, payload ?? {});
   return delay({ ticket: buildTicketDetail(ticket) });
@@ -10475,12 +10501,10 @@ async function mockRevokeCloseConfirmation(id, payload = {}, viaFinance = false)
 }
 
 async function mockConfirmDepositPaid(id, options = {}, receivedAmount = null) {
-  // account only — no CEO fallback. Mirrors TicketService's DEPOSIT_CONFIRM_ROLES.
-  // RECORD_PAYMENT/FINAL_PAYMENT are account-only too (PAYMENT_RECORD_ROLES); ACCOUNT_ROLES
-  // (['account','ceo']) only covers SET_BILLING and similar non-payment actions.
-  const user = hasRole('account');
+  // A money recorder (auth/MoneyRecorder), no CEO fallback; ACCOUNT_ROLES (['account','ceo']) only covers SET_BILLING and the like.
+  const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
-  requireMockAccountScope(user, ticket);
+  requireMockMoneyScope(user, ticket);
   requireActive(ticket);
   if (['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)) fail('ยืนยันรับมัดจำไปแล้ว', 409);
   // A no-notice confirm on a null-status deal stores the receipt but leaves the status null (TicketRepository#hasDepositConfirmReceipt).
@@ -10524,9 +10548,9 @@ function mockEditableDepositReceipt(ticketId) {
 // TicketService#editDepositAmount: account only, any amount above 0, until a remaining invoice is issued; the stage and
 // payment status never move back. (Expected-payment rows are not re-balanced here.)
 function mockEditDepositAmount(id, newAmount) {
-  const user = hasRole('account');
+  const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
-  requireMockAccountScope(user, ticket);
+  requireMockMoneyScope(user, ticket);
   requireActive(ticket);
   const amount = round2(Number(newAmount));
   if (!(amount > 0)) fail('ยอดที่รับจริงต้องมากกว่า 0', 400);
@@ -10557,12 +10581,10 @@ function mockPastProcurement(ticket) {
 }
 
 async function mockConfirmFinalPayment(id, options = {}) {
-  // account only — no CEO fallback. Mirrors TicketService's PAYMENT_RECORD_ROLES
-  // (confirmFinalPayment is a payment-recording entry point too, whether or not it ends up calling
-  // recordPaymentInternal).
-  const user = hasRole('account');
+  // A money recorder (auth/MoneyRecorder), no CEO fallback.
+  const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
-  requireMockAccountScope(user, ticket);
+  requireMockMoneyScope(user, ticket);
   requireActive(ticket);
   const allowed = (['AWAITING_FINAL_PAYMENT', 'DEPOSIT_PAID'].includes(ticket.paymentStatus)
     || (depositBypassesNotice(ticket) && (ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED')))
@@ -10637,13 +10659,12 @@ function buildTicketActions(user, ticket) {
     // runs through the PricingRequest chain instead (api.pricingRequests.*).
     if (owner && ticket.status === 'quotation_issued' && (ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED')) add('CONFIRM_CUSTOMER', 'payment', 'ลูกค้ายืนยัน');
     if (owner && ticket.status === 'quotation_issued' && ticket.paymentStatus != null) add('ISSUE_DEPOSIT_NOTICE', 'doc', 'ออกใบแจ้งมัดจำ');
-    // account only -- no CEO fallback for DEPOSIT_PAID (DEPOSIT_CONFIRM_ROLES) or
-    // RECORD_PAYMENT/FINAL_PAYMENT (PAYMENT_RECORD_ROLES): recording ANY payment is account-only.
+    // Money recorders only (account or Sales Support, never the CEO): DEPOSIT_PAID, RECORD_PAYMENT, FINAL_PAYMENT.
     // SET_BILLING below is the one payment-adjacent action that keeps the CEO fallback
     // (['account','ceo']) -- it sets billing/due dates, it never records money.
-    if (user.role === 'account' && (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED' || (ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassesNotice(ticket)))) add('DEPOSIT_PAID', 'payment', 'รับมัดจำ');
+    if (isMockMoneyRecorder(user) && (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED' || (ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassesNotice(ticket)))) add('DEPOSIT_PAID', 'payment', 'รับมัดจำ');
     const paymentFields = derivePaymentFields(ticket);
-    if (user.role === 'account' && paymentFields.amountPayable > 0 && paymentFields.paymentStage !== 'FULLY_PAID') {
+    if (isMockMoneyRecorder(user) && paymentFields.amountPayable > 0 && paymentFields.paymentStage !== 'FULLY_PAID') {
       add('RECORD_PAYMENT', 'payment', 'บันทึกรับชำระเงิน', { requiredFields: ['kind', 'amount'] });
     }
     if (['account', 'ceo'].includes(user.role)) add('SET_BILLING', 'payment', 'ตั้งค่าการวางบิล', { requiredFields: ['dueDate'] });
@@ -10678,8 +10699,7 @@ function buildTicketActions(user, ticket) {
     const finalPaymentAllowed = (['AWAITING_FINAL_PAYMENT', 'DEPOSIT_PAID'].includes(ticket.paymentStatus)
       || (depositBypassesNotice(ticket) && (ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED')))
       && mockPastProcurement(ticket);
-    // account only -- see the PAYMENT_RECORD_ROLES comment above RECORD_PAYMENT.
-    if (user.role === 'account' && finalPaymentAllowed) add('FINAL_PAYMENT', 'payment', 'รับเงินครบ');
+    if (isMockMoneyRecorder(user) && finalPaymentAllowed) add('FINAL_PAYMENT', 'payment', 'รับเงินครบ');
     // Three-party close: account confirms, CEO verifies. Sales is not involved.
     let closeReady = true;
     try { requireClosePrerequisites(ticket); } catch { closeReady = false; }
@@ -10778,6 +10798,13 @@ function buildTicketActions(user, ticket) {
 // two money stages. Mirrors FinanceDealService#availableActions.
 function mockFinanceAvailableActions(user, ticket) {
   const all = buildTicketActions(user, ticket).availableActions;
+  if (isMockSupportRecorder(user)) {
+    // Sales Support works the money only: no close, stage move or invoice.
+    return all.filter((a) => ['DEPOSIT_PAID', 'RECORD_PAYMENT', 'FINAL_PAYMENT'].includes(a.action))
+      .map((a) => ({ action: a.action, label: a.label, targetStage: null, requiredFields: a.requiredFields ?? [] }))
+      .concat((ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockEditableDepositReceipt(ticket.id)
+        ? [{ action: 'EDIT_DEPOSIT_AMOUNT', label: 'แก้ยอดรับมัดจำ', targetStage: null, requiredFields: [] }] : []);
+  }
   const MONEY = ['DEPOSIT_PAID', 'RECORD_PAYMENT', 'FINAL_PAYMENT', 'CONFIRM_CLOSE', 'REVOKE_CLOSE_CONFIRM'];
   // Mirrors FinanceDealService.availableActions: only money stages AHEAD of the deal.
   const moneyStage = (a) => a.action === 'ADVANCE_STAGE' && ['DEPOSIT_RECEIVED', 'CLOSED_PAID'].includes(a.targetStage)
@@ -10882,12 +10909,12 @@ function mockSetSlip(id, status, returnReason = null) {
   return delay({ slip: mockSlipDto(slip) });
 }
 
-function requireMockFinanceAccess(id) {
+function requireMockFinanceAccess(id, money = false) {
   const user = requireSession();
-  if (!['account', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  if (!['account', 'ceo'].includes(user.role) && !(money && isMockSupportRecorder(user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   const raw = db.tickets.find((t) => t.id === Number(id));
   if (!raw) fail('ไม่พบงานนี้', 404);
-  requireMockAccountScope(user, raw);
+  requireMockMoneyScope(user, raw);
   return { user, raw };
 }
 
@@ -10895,7 +10922,9 @@ function requireMockFinanceAccess(id) {
 // EMPTY action list and no commission invoice. Every POST keeps requireMockFinanceAccess, so a reader is refused them all.
 function requireMockFinanceRead(id) {
   const user = requireSession();
-  if (['account', 'ceo'].includes(user.role) || !isMockOversightReader(user)) return { ...requireMockFinanceAccess(id), readOnly: false };
+  if (['account', 'ceo'].includes(user.role) || isMockSupportRecorder(user) || !isMockOversightReader(user)) {
+    return { ...requireMockFinanceAccess(id, true), readOnly: false };
+  }
   const raw = db.tickets.find((t) => t.id === Number(id));
   if (!raw) fail('ไม่พบงานนี้', 404);
   return { user, raw, readOnly: true };
@@ -11034,7 +11063,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
       .filter((e) => e.kind === 'COMMENTED')
       .map((e) => ({ id: e.id, authorName: e.actorName, createdAt: e.createdAt, message: e.message })),
   availableActions: readOnly ? [] : mockFinanceAvailableActions(user, ticket),
-  commissionInvoice: readOnly ? null : mockFinanceCommissionInvoice(ticket),
+  commissionInvoice: readOnly || isMockSupportRecorder(user) ? null : mockFinanceCommissionInvoice(ticket),
   // A direct quotation lives in mockDealQuotations, not ticket.quotations: fall back to the one
   // FinanceDealRepository.findPayableQuotation picks (PR #1473 review).
   documentNames: mockFinanceDocumentNames(ticket, quotation ?? mockPayableQuotationOf(ticket.id)),
@@ -19123,9 +19152,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ slip: mockSlipDto(slip) });
     },
     fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,
-    async sendBack(id, reason) { return mockSetSlip(id, 'RETURNED', reason); },
+    async sendBack(id, reason) { hasMoneyRecorder(); return mockSetSlip(id, 'RETURNED', reason); },
     async withdraw(id) { return mockSetSlip(id, 'WITHDRAWN'); },
     async link(id, receiptId) {
+      hasMoneyRecorder();
       void receiptId;
       return mockSetSlip(id, 'CONFIRMED');
     },
@@ -19194,27 +19224,30 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     },
 
     async confirmDepositPaid(id, options = {}, body) {
-      const { user, raw } = requireMockFinanceAccess(id);
+      const { user, raw } = requireMockFinanceAccess(id, true);
+      requireMockSlip(user, id, body?.slipId);
       await mockConfirmDepositPaid(id, options, body?.amount);
       mockUseSlip(body?.slipId);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
     async editDepositAmount(id, body) {
-      const { user, raw } = requireMockFinanceAccess(id);
+      const { user, raw } = requireMockFinanceAccess(id, true);
       mockEditDepositAmount(id, body?.amount);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
     async confirmFinalPayment(id, options = {}, body) {
-      const { user, raw } = requireMockFinanceAccess(id);
+      const { user, raw } = requireMockFinanceAccess(id, true);
+      requireMockSlip(user, id, body?.slipId);
       await mockConfirmFinalPayment(id, options);
       mockUseSlip(body?.slipId);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
     async recordPayment(id, payload) {
-      const { user, raw } = requireMockFinanceAccess(id);
+      const { user, raw } = requireMockFinanceAccess(id, true);
+      if (String(payload?.kind ?? '').toUpperCase() !== 'ADJUSTMENT') requireMockSlip(user, id, payload?.slipId);
       await mockRecordPayment(id, payload);
       mockUseSlip(payload?.slipId);
       return delay({ deal: buildFinanceDeal(raw, user) });

@@ -67,6 +67,18 @@ export function canViewTaxInvoices(user) {
   return user?.role === 'account' || (Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import');
 }
 
+/** May record and confirm money received, always from a waiting slip: account, or a Sales Support grant holder (not ceo,
+ * not import). Mirrors the Java policy auth/MoneyRecorder. */
+export function canRecordMoney(user) {
+  return user?.role === 'account'
+    || (Boolean(user?.canIssueTaxInvoice) && user?.role !== 'ceo' && user?.role !== 'import');
+}
+
+// One deal's finance page, the only /finance path a money recorder who is not account opens (not the worklist).
+function isFinanceDealPath(path) {
+  return /^\/finance\/deals\/\d+\/?$/.test(path.split(/[?#]/)[0]);
+}
+
 /** Sales Support of role `sales` only: a sales person holding the sales-operations grant (spec 0015, AC-18). Used for the
  * support nav and for hiding commissions (CommissionService refuses the same people). The sales_manager Sales Support (ผึ้ง)
  * is not matched here and keeps commissions by owner ruling; she still runs IR steps via runsImportSteps. */
@@ -150,7 +162,7 @@ const PATH_GUARDS = [
   { test: (p) => p.split(/[?#]/)[0] === '/finance/receipts-import', can: (u) => u.role === 'account' },
   // Sending a customer's payment slip (spec 0006): the sales side, mirrors PaymentSlipService.SALES.
   { test: (p) => p.split(/[?#]/)[0] === '/payment-slips', can: (u) => ['sales', 'sales_manager'].includes(u.role) },
-  { test: (p) => p === '/finance' || p.startsWith('/finance/'), can: (u) => hasPermission(u.role, 'canConfirmPayments') || isOversightReader(u) },
+  { test: (p) => p === '/finance' || p.startsWith('/finance/'), can: (u, p) => hasPermission(u.role, 'canConfirmPayments') || isOversightReader(u) || (canRecordMoney(u) && isFinanceDealPath(p)) },
   // Mirrors PayrollController exactly: every GET plus the non-persisting POST /preview and
   // /preview/export/{kind} are hasAnyRole('HR','CEO'); every write stays hr-only and is gated
   // inside PayrollPage.jsx (canManagePayroll), not at the route level.
@@ -394,6 +406,8 @@ const LOCK_EXEMPTIONS = [
   { test: isActivityLogPath, can: (u) => Boolean(u.admin) },
   { test: isRightsPath, can: (u) => Boolean(u.admin) },
   { test: (p) => p === '/tax-invoices', can: canOpenTaxInvoices },
+  // Sales Support records money from the deal's finance page (opened from เอกสารขาย › การเงิน).
+  { test: isFinanceDealPath, can: canRecordMoney },
   { test: isQuotationPath, can: isQuotationReleaseUser },
   // The warehouse and the invoice issuer stay locked to self-service except for the one page their bell notices open.
   { test: (p) => p.startsWith('/tickets/'), can: (u, p) => isRoundWorkPath(p, u) },

@@ -12,7 +12,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { downloadBlob, fetchDocumentBlob } from '../../utils/download.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
-import { canViewTaxInvoices } from '../../app/permissions.js';
+import { canRecordMoney, canViewTaxInvoices } from '../../app/permissions.js';
 import { ExpressDocuments } from '../finance/ExpressDocuments.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { NoticeAiDialog, canActOnAi } from '../tickets/NoticeAi.jsx';
@@ -102,10 +102,63 @@ function slipSub(slip) {
   return slip.status === 'RETURNED' && slip.returnReason ? `${slip.ticketCode} · ฝ่ายบัญชี: ${slip.returnReason}` : slip.ticketCode;
 }
 
-function SlipsList({ rows, loading, error, canResend }) {
+// The finance deal page opens the leading money action with this slip chosen (FinanceDealPage reads ?slip=).
+const recordHref = (slip) => `/finance/deals/${slip.ticketId}?slip=${slip.id}`;
+
+/** บันทึกการรับเงิน from the header: pick one waiting slip, then confirm on the job's finance page. The slip is the proof. */
+function RecordMoneyModal({ slips, onClose }) {
+  const navigate = useNavigate();
+  const [pick, setPick] = useState(slips[0]?.id ?? null);
+  const chosen = slips.find((s) => s.id === pick);
+  return (
+    <Modal title="บันทึกการรับเงิน" subtitle="เลือกสลิปที่รอยืนยัน" onClose={onClose} size="sm"
+      footer={(
+        <>
+          <Button type="button" variant="secondary" onClick={onClose}>ยกเลิก</Button>
+          {chosen ? <Button type="button" onClick={() => navigate(recordHref(chosen))}>ไปยืนยันรับเงิน</Button> : null}
+        </>
+      )}>
+      {slips.length === 0 ? (
+        <p className="m-0 text-sm text-text-muted">ยังไม่มีสลิปที่รอยืนยัน ต้องให้ฝ่ายขายแนบสลิปก่อน</p>
+      ) : (
+        <div role="radiogroup" aria-label="สลิปที่รอยืนยัน" className="grid gap-2">
+          {slips.map((s) => (
+            <label key={s.id} className={cn('grid min-h-11 cursor-pointer grid-cols-[auto_1fr] items-start gap-x-2 rounded border border-solid p-2 text-sm',
+              pick === s.id ? 'border-primary bg-primary-subtle' : 'border-border')}>
+              <input type="radio" name="record-slip" checked={pick === s.id} onChange={() => setPick(s.id)} className="row-span-2 mt-1" />
+              <b className="tabular-nums">{formatMoney(s.amount)} บาท</b>
+              <span className="text-xs text-text-muted [overflow-wrap:anywhere]">
+                {`${s.customerName ?? '-'} · ${s.ticketCode} · โอน ${formatThaiDate(s.transferDate)}`}
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function RecordMoneyButton({ slips, isMobile }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button type="button" data-testid="record-money" className={cn(isMobile && 'min-h-11 w-full')} onClick={() => setOpen(true)}>
+        <Icon name="plus" size={16} />บันทึกการรับเงิน
+      </Button>
+      {open ? <RecordMoneyModal slips={slips} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+function SlipsList({ rows, loading, error, canResend, canRecord }) {
   const status = (s) => (s.status === 'RETURNED'
     ? <StatusBadge tone="danger">ส่งสลิปกลับ</StatusBadge> : <StatusBadge tone="warning">สลิปรอยืนยัน</StatusBadge>);
-  const action = (s) => (s.status === 'RETURNED' && canResend ? <ResendSlip slip={s} /> : null);
+  const action = (s) => {
+    if (s.status === 'RETURNED') return canResend ? <ResendSlip slip={s} /> : null;
+    return canRecord ? (
+      <Link to={recordHref(s)} className={cn(buttonVariants({ variant: 'primary' }), 'min-h-11')}>บันทึกการรับเงิน</Link>
+    ) : null;
+  };
   const columns = [
     { key: 'customer', header: 'ลูกค้า / งาน', render: (s) => <CustomerCell name={s.customerName} sub={slipSub(s)} subTone={s.status === 'RETURNED' ? 'danger' : undefined} /> },
     { key: 'amount', header: 'ยอด', align: 'right', render: (s) => money(s.amount) },
@@ -294,6 +347,7 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
   const debounced = useDebounced(text.trim());
   const q = text.trim() === '' ? '' : debounced; // clearing the box (a tab change) must not wait out the debounce
   const sales = ['sales', 'sales_manager'].includes(user?.role);
+  const canRecord = canRecordMoney(user);
   const slips = useSlips({});
   const slipRows = [...(slips.data ?? []).filter((s) => s.status === 'PENDING'), ...unresolvedReturns(slips.data ?? [])];
   // Counts come from the unfiltered lists (same cache entry as the list itself while the search box is empty).
@@ -316,6 +370,9 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
       placeholder={fin === 'invoices' ? 'ค้นหาเลขที่ / ลูกค้า' : 'ค้นหาลูกค้า / เลขที่เอกสาร'}
       className="min-h-11 w-full rounded border border-border bg-surface px-3 text-sm max-w-sm" />
   ) : null;
+
+  const pendingSlips = slipRows.filter((s) => s.status === 'PENDING');
+  const recordButton = canRecord ? <RecordMoneyButton slips={pendingSlips} isMobile={isMobile} /> : null;
 
   const tabs = FIN_TABS.map((tab) => {
     const active = fin === tab.key;
@@ -343,11 +400,12 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
       {isMobile ? (
         <>
           {toggle}
+          {recordButton}
           <div className="flex gap-2 overflow-x-auto px-1">{tabs}<DeliveryShortcutTab user={user} /></div>
         </>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
-          {toggle}
+          <div className="flex flex-wrap items-center gap-3">{toggle}{recordButton}</div>
           <div className="flex gap-1">
             <div role="tablist" aria-label="รายการการเงิน" className="flex gap-1">{tabs}</div>
             <DeliveryShortcutTab user={user} />
@@ -355,7 +413,7 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
         </div>
       )}
       {searchBox}
-      {fin === 'slips' ? <SlipsList rows={slipRows} loading={slips.isLoading} error={slips.isError} canResend={sales} /> : null}
+      {fin === 'slips' ? <SlipsList rows={slipRows} loading={slips.isLoading} error={slips.isError} canResend={sales} canRecord={canRecord} /> : null}
       {fin === 'invoices' ? (
         <>
           {canViewTaxInvoices(user) ? (

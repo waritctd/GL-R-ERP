@@ -1,8 +1,8 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Feature Stack · tone: utilitarian · theme: project system (Sarabun + indigo, owner-locked) · redesign */
 /* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 (rendered at 375/1280 and scroll-width checked at 320/375/414/768; Feature Stack's sticky pane collapses to one column at <=1040px with money first) */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -31,7 +31,8 @@ import { PhoneDealHero, PhoneMoneyBand, PhonePayments, PhoneSteps } from './Fina
 import { paymentPrefill } from './paymentPrefill.js';
 import { paymentDueBasisText } from './paymentDueText.js';
 import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
-import { SlipPicker, TicketSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { SlipPicker, TicketSlips, useSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { canRecordMoney } from '../../app/permissions.js';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 
 const ACTION_LABEL = {
@@ -82,22 +83,44 @@ function PageSkeleton() {
   );
 }
 
-function BackLink({ children = 'งานการเงิน' }) {
+// Sales Support (a money recorder who is not account) comes from เอกสารขาย › การเงิน and has no งานการเงิน worklist.
+const BACK_TO_SALES_FINANCE = { to: '/quotations?view=finance', label: 'เอกสารขาย' };
+const BACK_TO_WORKLIST = { to: '/finance', label: 'งานการเงิน' };
+const backFor = (user) => (canRecordMoney(user) && user.role !== 'account' ? BACK_TO_SALES_FINANCE : BACK_TO_WORKLIST);
+
+function BackLink({ children, to = '/finance' }) {
   return (
-    <Link to="/finance" className="inline-flex min-h-11 items-center gap-1 self-start whitespace-nowrap text-sm font-bold text-link hover:underline">
+    <Link to={to} className="inline-flex min-h-11 items-center gap-1 self-start whitespace-nowrap text-sm font-bold text-link hover:underline">
       <Icon name="chevronLeft" size={16} />
-      {children}
+      {children ?? 'งานการเงิน'}
     </Link>
   );
 }
 
-function BlockedState({ title, description, icon }) {
+// ?slip=<id> from เอกสารขาย › การเงิน: choose that waiting slip and open the leading incoming money action, once, then
+// drop the param so a reload does not reopen it.
+function OpenSlipOnce({ ticketId, slipId, actions, onOpen }) {
+  const [, setSearch] = useSearchParams();
+  const slips = useSlips({ ticketId, status: 'PENDING' });
+  const done = useRef(false);
+  useEffect(() => {
+    if (done.current || slips.isLoading) return;
+    done.current = true;
+    const slip = (slips.data ?? []).find((s) => String(s.id) === slipId);
+    const action = ['DEPOSIT_PAID', 'FINAL_PAYMENT', 'RECORD_PAYMENT'].map((k) => actions.find((a) => a.action === k)).find(Boolean);
+    if (slip && action) onOpen(slip, action);
+    setSearch((prev) => { const next = new URLSearchParams(prev); next.delete('slip'); return next; }, { replace: true });
+  });
+  return null;
+}
+
+function BlockedState({ title, description, icon, back = BACK_TO_WORKLIST }) {
   return (
     <div className="grid max-w-[520px] gap-3 py-8">
       <Icon name={icon} size={30} className="text-text-muted" />
       <h1 className="m-0 text-xl font-extrabold text-text">{title}</h1>
       <p className="m-0 text-sm text-text-muted">{description}</p>
-      <BackLink>กลับไปงานการเงิน</BackLink>
+      <BackLink to={back.to}>{`กลับไป${back.label}`}</BackLink>
     </div>
   );
 }
@@ -258,6 +281,8 @@ function CommentsSection({ deal, onPosted, canPost }) {
 /** /finance/deals/:id — one deal as finance sees it. Presentation only — the server enforces every gate. */
 export function FinanceDealPage({ user }) {
   const { id } = useParams();
+  const [search] = useSearchParams();
+  const slipParam = search.get('slip');
   const queryClient = useQueryClient();
   const { catalog } = useStageCatalog();
   const isMobile = useIsMobile();
@@ -354,10 +379,10 @@ export function FinanceDealPage({ user }) {
   if (dealQuery.error) {
     const status = dealQuery.error.status;
     if (status === 403) {
-      return <BlockedState icon="lock" title="ไม่มีสิทธิ์เข้าถึงงานนี้" description="งานนี้อยู่นอกขอบเขตของฝ่ายบัญชี" />;
+      return <BlockedState icon="lock" title="ไม่มีสิทธิ์เข้าถึงงานนี้" description="งานนี้อยู่นอกขอบเขตของฝ่ายบัญชี" back={backFor(user)} />;
     }
     if (status === 404) {
-      return <BlockedState icon="search" title="ไม่พบงานนี้" description="งานอาจถูกลบไป หรือเลขที่ในลิงก์ไม่ถูกต้อง" />;
+      return <BlockedState icon="search" title="ไม่พบงานนี้" description="งานอาจถูกลบไป หรือเลขที่ในลิงก์ไม่ถูกต้อง" back={backFor(user)} />;
     }
     return (
       <div className="grid max-w-[520px] gap-3 py-8">
@@ -366,7 +391,7 @@ export function FinanceDealPage({ user }) {
           <span>{dealQuery.error.message || 'โหลดงานไม่สำเร็จ'}</span>
         </p>
         <Button type="button" variant="secondary" className="justify-self-start whitespace-nowrap" onClick={() => dealQuery.refetch()}>ลองอีกครั้ง</Button>
-        <BackLink />
+        <BackLink to={backFor(user).to}>{backFor(user).label}</BackLink>
       </div>
     );
   }
@@ -499,8 +524,15 @@ export function FinanceDealPage({ user }) {
   // Design m-payment: the open notice/invoice's outstanding amount and kind (paymentPrefill's header has the rule).
   const recordPaymentPrefill = paymentPrefill(deal);
 
+  const openWithSlip = (picked, action) => {
+    startAction(action);
+    setSlip(picked);
+    if (action.action === 'DEPOSIT_PAID') setReceivedAmount(Number(picked.amount).toFixed(2));
+  };
+
   const modals = (
     <>
+      {slipParam ? <OpenSlipOnce ticketId={deal.id} slipId={slipParam} actions={offered} onOpen={openWithSlip} /> : null}
       {confirm ? (
         <ConfirmDialog
           open
@@ -634,7 +666,7 @@ export function FinanceDealPage({ user }) {
       <PhoneStack>
         <PhoneHeader
           title={<span className="font-mono">{deal.code}</span>}
-          back={{ to: '/finance', label: 'งานการเงิน' }}
+          back={backFor(user)}
           action={overflowItems.length ? <OverflowMenu items={overflowItems} label="เมนูอื่น ๆ" sheetTitle="เมนูอื่น ๆ" triggerClassName="border-0 bg-transparent text-primary" /> : null}
         />
         <PhoneDealHero deal={deal} />
@@ -677,7 +709,7 @@ export function FinanceDealPage({ user }) {
        * scroll past. Below the nav-drawer breakpoint it is an ordinary first block. */}
       <aside className="grid min-w-0 gap-4 self-start rounded-md border border-border bg-surface p-5 sticky top-4 nav-drawer:static mobile:p-4">
         <header className="grid gap-2">
-          <BackLink />
+          <BackLink to={backFor(user).to}>{backFor(user).label}</BackLink>
           <div className="grid min-w-0 gap-1.5">
             <h1 className="m-0 min-w-0 text-xl font-extrabold leading-snug text-text [overflow-wrap:anywhere]">
               <span className="tabular-nums">{deal.code}</span>{' '}<span className="font-bold">{deal.title}</span>

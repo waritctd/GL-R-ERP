@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import th.co.glr.hr.auth.DivisionAccessPolicy;
 import th.co.glr.hr.auth.DealEntryAccess;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
+import th.co.glr.hr.auth.MoneyRecorder;
 import th.co.glr.hr.auth.OversightReader;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.auth.WarehouseStaff;
@@ -77,26 +78,10 @@ public class TicketService {
     private static final Set<String> ITEM_WEIGHT_ROLES = Set.of("sales_manager", "ceo");
     // Money-receipt confirmations belong to ฝ่ายบัญชี (accounting), with CEO as fallback.
     private static final Set<String> ACCOUNT_ROLES = Set.of("account", "ceo");
-    // ยืนยันรับมัดจำ (confirmDepositPaid) is account ONLY —
-    // the CEO fallback ACCOUNT_ROLES still grants SET_BILLING (and read access generally) but is
-    // deliberately NOT extended here. Its own constant rather than reusing ACCOUNT_ROLES, so a
-    // future widening of ACCOUNT_ROLES cannot silently re-grant this one back to the CEO. Also NOT
-    // the same literal object as CLOSE_CONFIRM_ROLES or PAYMENT_RECORD_ROLES below even though all
-    // three happen to read Set.of("account") today — each constant exists for an unrelated reason
-    // (see each one's own Javadoc) and all must be free to diverge independently.
-    private static final Set<String> DEPOSIT_CONFIRM_ROLES = Set.of("account");
-    // Recording ANY payment — RECORD_PAYMENT (deposit
-    // or balance receipts alike, see recordPaymentInternal's PAYMENT_RECEIPT_KINDS) and
-    // FINAL_PAYMENT (confirmFinalPayment, which either calls recordPaymentInternal directly or
-    // advances payment_status straight to FULLY_PAID when nothing is outstanding) — is account
-    // ONLY. The CEO fallback ACCOUNT_ROLES is deliberately NOT extended here, same reasoning as
-    // DEPOSIT_CONFIRM_ROLES: a future widening of ACCOUNT_ROLES must not silently re-grant payment
-    // recording to the CEO. Every other role (sales/sales_manager/import, including the owning
-    // rep) is refused too — recording money received was never a sales-side action.
-    private static final Set<String> PAYMENT_RECORD_ROLES = Set.of("account");
+    // Recording money received (deposit, payments, final payment, deposit edit): account or a Sales Support grant holder, never the CEO.
     // Placing ONE row of account's uploaded Express receipts file on a deal (spec 2026-11-15 §7.8): ACCOUNT ONLY
     // (review H2/H3 — the CEO, who approves and closes deals, does not also put cash on them; no sales role attaches
-    // money). A separate constant from PAYMENT_RECORD_ROLES because the two may diverge (they hold the same set today).
+    // money).
     private static final Set<String> EXPRESS_RECEIPT_ROLES = Set.of("account");
     // Step 1 of the three-party close. Do not "fix" this by reusing ACCOUNT_ROLES. Deliberately EXCLUDES ceo,
     // unlike ACCOUNT_ROLES: the CEO signs the second half (verifyClose), so letting them sign the first half too
@@ -1314,9 +1299,7 @@ public class TicketService {
     @Transactional
     public TicketDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
                                         BigDecimal receivedAmount, Instant receivedAt) {
-        // Account only — see DEPOSIT_CONFIRM_ROLES's own Javadoc for why this is not
-        // ACCOUNT_ROLES (which would still let the CEO through).
-        requireRole(actor, DEPOSIT_CONFIRM_ROLES);
+        requireMoneyRecorder(ticketId, actor);
         requireAccountScope(ticketId, actor);
         // Lock before the already-confirmed check: two concurrent confirms must not both pass it and record two receipts.
         tickets.lockTicketForUpdate(ticketId);
@@ -1385,7 +1368,7 @@ public class TicketService {
      */
     @Transactional
     public DepositAmountEdit editDepositAmount(long ticketId, UserPrincipal actor, BigDecimal newAmount) {
-        requireRole(actor, DEPOSIT_CONFIRM_ROLES);
+        requireMoneyRecorder(ticketId, actor);
         requireAccountScope(ticketId, actor);
         tickets.lockTicketForUpdate(ticketId);
         TicketDto ticket = requireTicket(ticketId);
@@ -2353,9 +2336,7 @@ public class TicketService {
     @Transactional
     public TicketDto confirmFinalPayment(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
                                          Instant receivedAt) {
-        // Account only — see PAYMENT_RECORD_ROLES's own Javadoc. ACCOUNT_ROLES would let the CEO
-        // through.
-        requireRole(actor, PAYMENT_RECORD_ROLES);
+        requireMoneyRecorder(ticketId, actor);
         requireAccountScope(ticketId, actor);
         TicketDto ticket = requireTicket(ticketId);
         TicketSummaryDto s = ticket.summary();
@@ -2397,9 +2378,7 @@ public class TicketService {
     @Transactional
     public TicketDto recordPayment(long ticketId, RecordPaymentRequest request, UserPrincipal actor,
                                    boolean confirmPossibleDuplicate) {
-        // Account only — see PAYMENT_RECORD_ROLES's own Javadoc. ACCOUNT_ROLES would let the CEO
-        // through.
-        requireRole(actor, PAYMENT_RECORD_ROLES);
+        requireMoneyRecorder(ticketId, actor);
         requireAccountScope(ticketId, actor);
         return recordPaymentInternal(ticketId, request, actor, confirmPossibleDuplicate);
     }
@@ -2547,10 +2526,10 @@ public class TicketService {
 
     private TicketDto recordPaymentInternal(long ticketId, RecordPaymentRequest request, UserPrincipal actor,
                                             boolean confirmPossibleDuplicate) {
-        // Account only, re-checked here even though
-        // every caller (recordPayment, confirmFinalPayment, confirmDepositPaid) already checks its
-        // own role — see PAYMENT_RECORD_ROLES's own Javadoc.
-        requireRole(actor, PAYMENT_RECORD_ROLES);
+        // Re-checked here though every caller already checks (list scope stays the caller's).
+        if (!isMoneyRecorder(actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
         if (request == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุข้อมูลรับชำระเงิน");
         }
@@ -4713,7 +4692,9 @@ public class TicketService {
     /** #financeActions minus the account row-scope re-check, for a caller that has ALREADY authorised and scoped
      * the request (FinanceDealService). Role is still enforced. */
     public TicketActionsResponse financeActionsAlreadyScoped(long ticketId, UserPrincipal actor) {
-        requireRole(actor, ACCOUNT_ROLES);
+        if (!isMoneyRecorder(actor)) {
+            requireRole(actor, ACCOUNT_ROLES);
+        }
         return buildActions(requireTicket(ticketId), actor);
     }
 
@@ -4751,6 +4732,7 @@ public class TicketService {
 
     private void addOperationalActions(List<TicketActionDto> actions, TicketDto ticket, UserPrincipal actor) {
         TicketSummaryDto s = ticket.summary();
+        boolean recorder = isMoneyRecorder(actor); // one grant read per build
         // PICKUP/PROPOSE_PRICE/APPROVE/REJECT/CALCULATE_PRICES/
         // OVERRIDE_ITEM_PRICE/GENERATE_QUOTATION are not advertised here — every one of them
         // points at a route TicketController no longer exposes (see the corresponding
@@ -4762,13 +4744,12 @@ public class TicketService {
         // surfaced these anyway.
         if (canConfirmCustomer(s, actor)) actions.add(new TicketActionDto("CONFIRM_CUSTOMER", "payment", "ลูกค้ายืนยัน"));
         if (canCreateDepositNotice(s, actor)) actions.add(new TicketActionDto("ISSUE_DEPOSIT_NOTICE", "doc", "ออกใบแจ้งมัดจำ"));
-        // Account only — see DEPOSIT_CONFIRM_ROLES's own Javadoc.
-        if (DEPOSIT_CONFIRM_ROLES.contains(actor.role())
+        if (recorder
                 && ("DEPOSIT_NOTICE_ISSUED".equals(s.paymentStatus())
                     || ("CUSTOMER_CONFIRMED".equals(s.paymentStatus()) && !DepositPolicy.bypassesDepositNotice(s.depositPolicy())))) {
             actions.add(new TicketActionDto("DEPOSIT_PAID", "payment", "รับมัดจำ"));
         }
-        if (canRecordPayment(s, actor)) {
+        if (canRecordPayment(s, recorder)) {
             actions.add(new TicketActionDto("RECORD_PAYMENT", "payment", "บันทึกรับชำระเงิน",
                 List.of("kind", "amount")));
         }
@@ -4804,9 +4785,7 @@ public class TicketService {
                 actions.add(new TicketActionDto("COMPLETE_DELIVERY", "fulfillment", "ส่งมอบครบ"));
             }
         }
-        // Account only — see PAYMENT_RECORD_ROLES's own Javadoc. ACCOUNT_ROLES would let the CEO
-        // through.
-        if (PAYMENT_RECORD_ROLES.contains(actor.role()) && canConfirmFinalPaymentNow(s)) {
+        if (recorder && canConfirmFinalPaymentNow(s)) {
             actions.add(new TicketActionDto("FINAL_PAYMENT", "payment", "รับเงินครบ"));
         }
         if (canConfirmClose(s, actor)) {
@@ -4927,10 +4906,8 @@ public class TicketService {
             && s.paymentStatus() != null;
     }
 
-    private boolean canRecordPayment(TicketSummaryDto s, UserPrincipal actor) {
-        // Account only — see PAYMENT_RECORD_ROLES's own Javadoc. ACCOUNT_ROLES would let the CEO
-        // through.
-        return PAYMENT_RECORD_ROLES.contains(actor.role())
+    private boolean canRecordPayment(TicketSummaryDto s, boolean recorder) {
+        return recorder
             && s.amountPayable() != null
             && s.amountPayable().signum() > 0
             && !PaymentStage.FULLY_PAID.equals(s.paymentStage());
@@ -5172,6 +5149,17 @@ public class TicketService {
 
     private void requireOwner(TicketSummaryDto summary, UserPrincipal actor) {
         if (!ownsDealOrHolder(summary, actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+    }
+
+    private boolean isMoneyRecorder(UserPrincipal actor) {
+        return MoneyRecorder.is(actor, tickets::holdsTaxInvoiceGrant);
+    }
+
+    /** Role gate for the money paths; a grant holder gets account's list scope too (account's own is requireAccountScope). */
+    private void requireMoneyRecorder(long ticketId, UserPrincipal actor) {
+        if (!isMoneyRecorder(actor) || !"account".equals(actor.role()) && !tickets.isInAccountScope(ticketId)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
     }

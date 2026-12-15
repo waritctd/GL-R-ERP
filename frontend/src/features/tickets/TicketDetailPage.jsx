@@ -997,9 +997,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // A sales-role reader (read-all grant) who does not own the deal gets no sales-side control. An all-sales-documents
   // grant holder (a sales_manager too) acts as the sales owner, as on the server (DepositNoticeService#mayWriteDealDocuments).
   const isSales   = (ROLE_PERMISSIONS.canCreateTickets.includes(role) || holdsAllSalesDocumentsGrant(user)) && !(reader && !isOwner);
-  // Recording ANY payment (confirmFinalPayment/recordPayment alike) is account ONLY, no CEO
-  // fallback; mirrors TicketService's PAYMENT_RECORD_ROLES. canConfirmPayments still includes ceo
-  // and backs /finance visibility, so it is deliberately NOT used for the flags below.
+  // This page's money button is account's. A Sales Support grant holder also records money (auth/MoneyRecorder) but only
+  // from the finance deal page, so they get no button here. canConfirmPayments still includes ceo and backs /finance
+  // visibility, so it is deliberately NOT used for the flags below.
   const isMoneyRecorder = role === 'account';
   // The close gate is the server's three-party sequence, surfaced via availableActions.
   // DealStagePanel has no "ส่งมอบ x/y" badge: it would duplicate DealFulfilmentPanel's aggregate +

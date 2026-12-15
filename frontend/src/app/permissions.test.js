@@ -291,6 +291,16 @@ describe('canAccessPath under the release lockdown', () => {
       expect(guard('/tax-invoices', { role, employeeId: 7 }), `${role} no grant`).toBe(role === 'account');
       expect(guard('/tax-invoices/', { role, employeeId: 7 }), `${role} trailing slash`).toBe(role === 'account');
     }
+
+    // Sales Support (grant holder) opens one deal's finance page to record money, never the worklist; ceo and import never.
+    for (const role of ['sales', 'sales_manager', 'employee']) {
+      const holder = { role, employeeId: 7, canIssueTaxInvoice: true };
+      expect(guard('/finance/deals/501?slip=3', holder), `${role} deal page`).toBe(true);
+      expect(guard('/finance', holder), `${role} worklist`).toBe(role === 'sales_manager');
+      expect(guard('/finance/receipts-import', holder), `${role} receipts import`).toBe(false);
+      expect(guard('/finance/deals/501', { role, employeeId: 7 }), `${role} no grant`).toBe(role === 'sales_manager');
+    }
+    expect(guard('/finance/deals/501', { role: 'import', employeeId: 7, canIssueTaxInvoice: true })).toBe(false);
   });
 
   // The sales stack opens for the sales roles; import gets ONLY งานนำเข้า and คิวขอราคา (plus its

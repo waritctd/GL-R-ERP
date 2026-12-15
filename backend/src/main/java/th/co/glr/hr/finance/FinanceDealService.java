@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import th.co.glr.hr.attachment.AttachmentDto;
 import th.co.glr.hr.attachment.AttachmentRepository;
 import th.co.glr.hr.audit.AuditService;
+import th.co.glr.hr.auth.MoneyRecorder;
 import th.co.glr.hr.auth.OversightReader;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
@@ -32,9 +33,9 @@ import th.co.glr.hr.ticket.TicketResponses.TicketActionDto;
 import th.co.glr.hr.ticket.TicketService;
 import th.co.glr.hr.ticket.TicketSummaryDto;
 
-/** Finance-only deal read and money actions (H1, owner decisions A2 + part 2). Roles: account and ceo only --
- * NOT TicketAccessPolicy.VIEWER_ROLES, so a deal's own sales rep, sales_manager, import, hr and employee are
- * all refused. */
+/** Finance deal read and money actions (H1, owner decisions A2 + part 2). Roles: account and ceo, plus Sales Support
+ * (MoneyRecorder) for the money actions only -- NOT TicketAccessPolicy.VIEWER_ROLES, so a deal's own sales rep,
+ * sales_manager, import, hr and employee are refused. */
 @Service
 public class FinanceDealService {
     private static final Set<String> ALLOWED_ROLES = Set.of("account", "ceo");
@@ -71,7 +72,8 @@ public class FinanceDealService {
     // ── read ────────────────────────────────────────────────────────────────────────────────
 
     public FinanceDealDto get(long ticketId, UserPrincipal actor) {
-        if (isReadOnlyViewer(actor)) {
+        // Sales Support works the deal inside account's scope; outside it they keep the read only view they had before.
+        if (isReadOnlyViewer(actor) && !(isSupportRecorder(actor) && tickets.isInAccountScope(ticketId))) {
             // D6/D7: sales_manager by role, flag holders by grant. Read gate only: no money action uses it, the view
             // offers no actions and no commission-invoice data (D11).
             tickets.findSummaryById(ticketId)
@@ -80,6 +82,11 @@ public class FinanceDealService {
         }
         boolean deadDealOnly = requireFinanceAccess(ticketId, actor, true);
         return build(ticketId, actor, deadDealOnly);
+    }
+
+    /** A money recorder who is not account/ceo (Sales Support): works the deal like account, money actions only. */
+    private boolean isSupportRecorder(UserPrincipal actor) {
+        return !ALLOWED_ROLES.contains(actor.role()) && MoneyRecorder.holder(actor, tickets::holdsTaxInvoiceGrant);
     }
 
     /** Oversight readers (sales_manager role or read-all holder) that are NOT finance roles themselves. */
@@ -93,6 +100,7 @@ public class FinanceDealService {
     // ── money actions (each delegates, then returns the finance view) ───────────────────────
 
     public FinanceDealDto addComment(long ticketId, CommentRequest request, UserPrincipal actor) {
+        requireAccountOrCeo(actor);
         requireFinanceAccess(ticketId, actor);
         ticketService.financeComment(ticketId, request, actor);
         return build(ticketId, actor);
@@ -159,7 +167,8 @@ public class FinanceDealService {
 
     /** The waiting slip this money is recorded from; null when none is needed (or the caller will be refused anyway). */
     private PaymentSlipDto claimSlip(long ticketId, UserPrincipal actor, Long slipId, boolean needed) {
-        if (!needed || !"account".equals(actor.role())) {
+        // Every money recorder needs the slip; a caller who is none is refused by TicketService after this.
+        if (!needed || !MoneyRecorder.is(actor, tickets::holdsTaxInvoiceGrant)) {
             return null;
         }
         if (slipId == null) {
@@ -198,24 +207,34 @@ public class FinanceDealService {
     }
 
     public FinanceDealDto confirmCloseReady(long ticketId, UserPrincipal actor) {
+        requireAccountOrCeo(actor);
         requireFinanceAccess(ticketId, actor);
         ticketService.confirmCloseReady(ticketId, actor);
         return build(ticketId, actor);
     }
 
     public FinanceDealDto revokeCloseConfirmation(long ticketId, String note, UserPrincipal actor) {
+        requireAccountOrCeo(actor);
         requireFinanceAccess(ticketId, actor);
         ticketService.financeRevokeCloseConfirmation(ticketId, note, actor);
         return build(ticketId, actor);
     }
 
     public FinanceDealDto updateStage(long ticketId, String stage, String note, UserPrincipal actor) {
+        requireAccountOrCeo(actor);
         requireFinanceAccess(ticketId, actor);
         ticketService.financeUpdateStage(ticketId, stage, note, actor);
         return build(ticketId, actor);
     }
 
     // ── access + assembly ───────────────────────────────────────────────────────────────────
+
+    /** The close and comment paths stay account/ceo: Sales Support only records money. */
+    private static void requireAccountOrCeo(UserPrincipal actor) {
+        if (actor == null || !ALLOWED_ROLES.contains(actor.role())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+    }
 
     /** Writes: role (403), existence (404), then account's strict list scope (403) -- in that order. */
     private void requireFinanceAccess(long ticketId, UserPrincipal actor) {
@@ -233,12 +252,12 @@ public class FinanceDealService {
      * @return true when account was admitted ONLY through that dead-deal branch (outside its list scope)
      */
     private boolean requireFinanceAccess(long ticketId, UserPrincipal actor, boolean readOnly) {
-        if (actor == null || !ALLOWED_ROLES.contains(actor.role())) {
+        if (actor == null || !ALLOWED_ROLES.contains(actor.role()) && !isSupportRecorder(actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
         tickets.findSummaryById(ticketId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"));
-        if ("account".equals(actor.role()) && !tickets.isInAccountScope(ticketId)) {
+        if (!"ceo".equals(actor.role()) && !tickets.isInAccountScope(ticketId)) {
             if (readOnly && tickets.isDeadDealWithIssuedDepositNotice(ticketId)) {
                 return true;
             }
@@ -258,6 +277,8 @@ public class FinanceDealService {
     private FinanceDealDto build(long ticketId, UserPrincipal actor, boolean deadDealOnly, boolean readOnlyViewer) {
         TicketSummaryDto s = tickets.findSummaryById(ticketId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"));
+        // Sales Support works the money but, like the read only viewer, sees no commission data and no draft round files.
+        boolean support = isSupportRecorder(actor);
 
         var current = MoneyMilestone.of(s.salesStage());
         List<FinanceDealDto.Milestone> track = MoneyMilestone.TRACK.stream()
@@ -283,7 +304,7 @@ public class FinanceDealService {
         var notices = depositNotices.findByTicket(ticketId);
         var invoices = remainingInvoices.findByTicket(ticketId);
 
-        List<AttachmentDto> files = attachments.findByTicketId(ticketId, true, !readOnlyViewer || "sales_manager".equals(actor.role()));
+        List<AttachmentDto> files = attachments.findByTicketId(ticketId, true, !(readOnlyViewer || support) || "sales_manager".equals(actor.role()));
         var documents = new FinanceDealDto.Documents(
             quotation.map(q -> new FinanceDealDto.QuotationDoc(q.id(), q.number(), q.status(), q.totalAmount(),
                 FinanceDealDto.EXCLUDING_VAT, q.currency(), q.issuedAt(), q.acceptedAt(),
@@ -306,7 +327,7 @@ public class FinanceDealService {
         return new FinanceDealDto(s.id(), s.code(), s.title(), s.salesStage(), s.lifecycle(), s.status(),
             currentMilestone, track, s.customerName(), s.customerId(), s.projectName(), s.contactName(),
             items, money, documents, finance.findComments(ticketId), readOnlyViewer ? List.of() : availableActions(ticketId, actor, s),
-            readOnlyViewer ? null : finance.findCommissionInvoice(ticketId).orElse(null),
+            readOnlyViewer || support ? null : finance.findCommissionInvoice(ticketId).orElse(null),
             documentNames(s, quotation.orElse(null), notices, invoices));
     }
 
@@ -362,6 +383,15 @@ public class FinanceDealService {
     private List<FinanceDealDto.Action> availableActions(long ticketId, UserPrincipal actor, TicketSummaryDto s) {
         // Scope was enforced up front (requireFinanceAccess); an authorised action may have moved the deal out of it.
         var all = ticketService.financeActionsAlreadyScoped(ticketId, actor).availableActions();
+        if (isSupportRecorder(actor)) {
+            List<FinanceDealDto.Action> mine = new java.util.ArrayList<>(all.stream()
+                .filter(a -> Set.of("DEPOSIT_PAID", "RECORD_PAYMENT", "FINAL_PAYMENT").contains(a.action()))
+                .map(FinanceDealService::toAction).toList());
+            if (ticketService.depositAmountEditable(ticketId, s)) {
+                mine.add(new FinanceDealDto.Action("EDIT_DEPOSIT_AMOUNT", "แก้ยอดรับมัดจำ", null, List.of()));
+            }
+            return mine;
+        }
         // QA-19: a manual money-stage move only ever goes FORWARD (a closed deal is not offered "move to S11").
         int current = DealStage.indexOf(s.salesStage());
         boolean anyMoneyStage = all.stream().anyMatch(a -> "ADVANCE_STAGE".equals(a.action())

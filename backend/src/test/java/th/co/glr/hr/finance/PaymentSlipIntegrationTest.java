@@ -72,6 +72,14 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         assertStatus(409, () -> service.recordPayment(deal, payment("BALANCE", "1000", slip), accountUser, false, slip));
         assertThat(receiptCount(deal)).isEqualTo(1);
 
+        // Sales Support records the same way, and only from a slip
+        long supportDeal = createS15Deal("DEPOSIT_PAID");
+        assertStatus(400, () -> service.recordPayment(supportDeal, payment("BALANCE", "1000", null), supportRecorder, false, null));
+        long supportSlip = send(supportDeal, "1000", salesRep).id();
+        service.recordPayment(supportDeal, payment("BALANCE", "1000", supportSlip), supportRecorder, false, supportSlip);
+        assertThat(receiptCount(supportDeal)).isEqualTo(1);
+        assertThat(repository.find(supportSlip).orElseThrow().status()).isEqualTo("CONFIRMED");
+
         // an adjustment takes money out: no customer slip exists for it
         service.recordPayment(deal, payment("ADJUSTMENT", "100", null), accountUser, false, null);
         assertThat(receiptCount(deal)).isEqualTo(2);
@@ -98,7 +106,7 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
 
         assertStatus(403, () -> slips.sendBack(returned, "ไม่ชัด", salesRep));
         assertStatus(400, () -> slips.sendBack(returned, " ", accountUser));
-        assertThat(slips.sendBack(returned, "ไม่ชัด", accountUser).status()).isEqualTo("RETURNED");
+        assertThat(slips.sendBack(returned, "ไม่ชัด", supportRecorder).status()).isEqualTo("RETURNED");
         assertStatus(409, () -> slips.withdraw(returned, salesRep));
 
         long mine = send(deal, "500", salesRep).id();

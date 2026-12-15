@@ -297,7 +297,7 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
 
   it('S8: the การเงิน toggle shows only to account, ceo and Sales Support; its three lists carry counts and the AI kind renders', async () => {
     api.paymentSlips.list.mockResolvedValue({ slips: [
-      { id: 1, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', amount: 10000, status: 'PENDING', submittedAt: '2026-12-08T03:00:00Z' },
+      { id: 1, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', amount: 10000, transferDate: '2026-12-08', status: 'PENDING', submittedAt: '2026-12-08T03:00:00Z' },
       { id: 2, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', amount: 48150, status: 'RETURNED', returnReason: 'ยอดในสลิปไม่ตรง', submittedAt: '2026-12-05T03:00:00Z' },
     ] });
     api.salesDocuments.taxInvoices.mockResolvedValue({ rows: [
@@ -329,6 +329,7 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.getByTestId('fin-delivery').getAttribute('href')).toMatch(/\?leg=out$/); // Sales Support also reads ส่งของออก
     expect(screen.getByText('PR-2026-9001 · ฝ่ายบัญชี: ยอดในสลิปไม่ตรง')).not.toBeNull();
     expect(screen.getAllByRole('button', { name: 'แนบสลิปใหม่' })).toHaveLength(1); // only the sent-back row
+    expect(screen.queryByTestId('record-money')).toBeNull(); // Sales Support records money only with the invoice grant
     await waitFor(() => expect(screen.getByTestId('fin-invoices').textContent).toBe('ใบกำกับภาษี2'));
     fireEvent.click(screen.getByTestId('fin-invoices'));
     expect(await screen.findByText('AI2699901')).not.toBeNull();
@@ -369,6 +370,14 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.getByText('ติ๊ก ทำใน Express แล้ว')).not.toBeNull();
     fireEvent.click(screen.getAllByTestId('received-menu')[1]);
     expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['เอกสารสำหรับ Express', 'เปิดหน้างาน', 'ยกเลิกติ๊ก ทำใน Express']);
+    cleanup();
+
+    // A grant holder who may record money: a button on each waiting slip and one in the header, both to the finance page
+    renderListPage({ ...salesUser, canManageAllSalesDocuments: true, canIssueTaxInvoice: true }, '/quotations?view=finance');
+    expect((await screen.findByRole('link', { name: 'บันทึกการรับเงิน' })).getAttribute('href')).toBe('/finance/deals/91?slip=1');
+    fireEvent.click(screen.getByTestId('record-money'));
+    expect(await screen.findByRole('radio')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'ไปยืนยันรับเงิน' })).not.toBeNull();
   });
 
   it('a quotation row lists the documents made from it; an invoice opens the dialog on that quotation', async () => {
