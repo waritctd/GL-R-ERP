@@ -156,6 +156,7 @@ export function MoneyList({ user, showToast }) {
   const list = useQuery({ queryKey: queryKeys.salesDocumentsMoney(filters), queryFn: () => api.salesDocuments.money(filters), placeholderData: (prev) => prev, retry: false });
   const counts = list.data?.counts;
   const rows = list.data?.rows ?? [];
+  const total = counts?.[CHIPS.find(([key]) => key === status)[2]] ?? 0; // the server caps rows; counts hold the true total
 
   const exportFile = async () => {
     if (exportBusy.current) return;
@@ -321,6 +322,11 @@ export function MoneyList({ user, showToast }) {
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-2">{controls}</div>
+      {rows.length < total ? (
+        <p data-testid="money-capped" className="m-0 text-sm text-text-muted">
+          แสดง {rows.length.toLocaleString('th-TH')} รายการแรก จากทั้งหมด {total.toLocaleString('th-TH')} รายการ ใช้ตัวกรองหรือค้นหาเพื่อดูรายการที่เหลือ
+        </p>
+      ) : null}
       <DataTable columns={columns} rows={rows} getRowKey={rowKey} gridClassName={GRID} loading={list.isLoading} error={list.isError}
         hideSinglePage rowClassName={(r) => (r.status === 'AWAITING_NUMBER' ? 'bg-warning-bg-soft' : '')} mobileCard={card}
         emptyState={{ icon: 'fileText', title: EMPTY[status] }} />

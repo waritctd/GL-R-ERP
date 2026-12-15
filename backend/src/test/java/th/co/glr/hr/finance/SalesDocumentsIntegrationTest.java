@@ -158,6 +158,7 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
             VALUES (:t, 1, 'ISSUED', 'บริษัท ตัวอย่าง จำกัด', 0.3, 1000.00, 300.00, 0.07, 21.00, 321.00, 'AI2699901', DATE '2026-12-08')
             """, new MapSqlParameterSource("t", b));
         invoice(b, 1, "IV2699001", "BILLING");
+        jdbc.update("UPDATE sales.ticket SET status = 'submitted' WHERE ticket_id = :t", new MapSqlParameterSource("t", b)); // fixtures start as draft, which the money list leaves out
         long factory = jdbc.queryForObject("INSERT INTO price_catalog.factories (name, country, default_currency) VALUES ('F' || :t, 'IT', 'EUR') RETURNING factory_id",
             new MapSqlParameterSource("t", b), Long.class);
         jdbc.update("""
@@ -196,6 +197,17 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
             .filter(r -> "RECEIPT".equals(r.rowType())).findFirst().orElseThrow();
         assertThat(done.status()).isEqualTo("COMPLETE");
         assertThat(done.docNumber()).isEqualTo("AI2699902");
+        // an unpaid IV on a draft job, or on a fully paid job, has no money to chase: off the money list, still on the ใบกำกับภาษี tab
+        long draft = createTicket("PROCUREMENT");
+        invoice(draft, 1, "IV2699101", "BILLING");
+        long paid = createTicket("PROCUREMENT");
+        invoice(paid, 1, "IV2699102", "BILLING");
+        jdbc.update("UPDATE sales.ticket SET status = 'submitted', payment_status = 'FULLY_PAID' WHERE ticket_id = :t", new MapSqlParameterSource("t", paid));
+        var after = docs.money(null, null, null, null, null, accountUser);
+        assertThat(after.rows()).extracting(r -> r.docNumber()).doesNotContain("IV2699101", "IV2699102");
+        assertThat(after.counts().awaitingMoney()).isEqualTo(2);
+        assertThat(docs.taxInvoices(null, null, "iv26991", accountUser).rows()).extracting(r -> r.number())
+            .containsExactlyInAnyOrder("IV2699101", "IV2699102");
         assertThatThrownBy(() -> docs.money(null, null, null, "XX", null, accountUser))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(400));
         assertThat(docs.moneyExport(null, null, null, null, null, accountUser)).isNotEmpty();

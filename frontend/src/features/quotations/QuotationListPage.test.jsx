@@ -375,6 +375,10 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     // a chip asks the server for that status
     fireEvent.click(screen.getByTestId('money-chip-AWAITING_NUMBER'));
     await waitFor(() => expect(api.salesDocuments.money).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'AWAITING_NUMBER' })));
+    expect(screen.queryByTestId('money-capped')).toBeNull(); // every row of the chip is shown
+    api.salesDocuments.money.mockResolvedValue({ rows: moneyRows.slice(0, 2), counts: { ...counts, all: 700 } });
+    fireEvent.click(screen.getByTestId('money-chip-all'));
+    await waitFor(() => expect(screen.getByTestId('money-capped').textContent).toContain('700'));
     cleanup();
 
     // A grant holder who may record money: a button on each waiting slip and one in the header, both to the finance page

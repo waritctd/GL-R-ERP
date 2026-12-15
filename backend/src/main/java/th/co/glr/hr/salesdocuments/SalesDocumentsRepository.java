@@ -152,14 +152,16 @@ public class SalesDocumentsRepository {
         """.replace("ANSWERED", TicketRepository.ANSWERED_QUOTATION_SQL).replace("IR_COLUMNS", IR_COLUMNS.formatted("r.ticket_id"))
            .replace("SELECT_RECEIPTS", RECEIPT_SELECT);
 
-    /** The AI / IV numbers whose money is not confirmed yet: the {@link #TAX_INVOICE_UNION} rows that are not PAID. */
+    /** The AI / IV numbers whose money is not confirmed yet: the {@link #TAX_INVOICE_UNION} rows that are not PAID, minus jobs that are draft or fully paid. */
     private static final String MONEY_DOCUMENTS = """
         SELECT * FROM (
           SELECT u.kind AS doc_type, u.number AS doc_number, u.ticket_id, u.code, u.customer_name, u.doc_date, u.amount,
                  u.money_state, u.file_id, u.src, u.number AS shown_number, NULL::text AS doc_code,
                  IR_COLUMNS
             FROM (UNION) u
-           WHERE u.money_state IS DISTINCT FROM 'PAID') x WHERE TRUE
+           WHERE u.money_state IS DISTINCT FROM 'PAID'
+             AND NOT EXISTS (SELECT 1 FROM sales.ticket mt WHERE mt.ticket_id = u.ticket_id
+                             AND (mt.status = 'draft' OR mt.payment_status = 'FULLY_PAID' OR mt.sales_stage = 'CLOSED_PAID'))) x WHERE TRUE
         """.replace("UNION", TAX_INVOICE_UNION).replace("IR_COLUMNS", IR_COLUMNS.formatted("u.ticket_id"));
 
     /** A DOCUMENT row with the source it came from, so a deposit AI can be kept out of the due-date rule. */
@@ -168,7 +170,7 @@ public class SalesDocumentsRepository {
 
     /**
      * การรับเงิน: every receipt plus every AI / IV that is recorded but not paid. The counts follow q, from, to and docType
-     * (never status, never the cap). Overdue is {@link TicketRepository#paymentDueStates} only; a deposit AI has no due date.
+     * (never status, never the cap). A draft or fully paid job has no money to chase, so its documents are not listed. Overdue is {@link TicketRepository#paymentDueStates} only; a deposit AI has no due date.
      * {@code cap} null = every row (the Excel export).
      */
     public Money money(LocalDate from, LocalDate to, String q, String docType, String status, Integer cap) {
