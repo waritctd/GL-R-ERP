@@ -372,7 +372,7 @@ export function DealPaymentSection({
             ]}
             extra={receipt ? <ExpressDoneTick receipt={receipt} ticketId={ticketId} user={user} showToast={showToast} /> : null}
           >
-            {slipRoles ? slipActions(slip, { defaultNote: roundNote(r), amountDue: r.invoice.total }) : null}
+            {slipRoles ? slipActions(slip, { defaultNote: roundNote(r), invoiceNumber: r.invoice.number, amountDue: r.invoice.total }) : null}
           </MoneyRow>
         );
       })}

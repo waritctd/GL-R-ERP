@@ -12,9 +12,10 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
-import { downloadBlob } from '../../utils/download.js';
+import { downloadBlob, fetchDocumentBlob } from '../../utils/download.js';
 import { bangkokMonthStartIso, bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
 import { dealHref } from '../finance/dealHref.js';
+import { openBlobInTab } from '../tickets/delivery/deliveryRound.js';
 import { ExpressDocuments } from '../finance/ExpressDocuments.jsx';
 import { NoticeAiDialog, canActOnAi } from '../tickets/NoticeAi.jsx';
 
@@ -82,6 +83,7 @@ function dueInfo(r) {
 /** The status badge: warning while a received sum waits for its number, success when filed, red only for a real overdue. */
 function statusInfo(r) {
   if (r.status === 'AWAITING_NUMBER') return { tone: 'warning', label: 'รับเงินแล้ว · รอออก AI/IV', short: 'รอออก AI/IV' };
+  if (r.status === 'COMPLETE' && r.outsidePortal) return { tone: 'success', label: 'รับเงินแล้ว · มัดจำรับนอกระบบ', short: 'มัดจำรับนอกระบบ' };
   if (r.status === 'COMPLETE') return { tone: 'success', label: 'รับเงินแล้ว · ออกเอกสารแล้ว', short: 'ออกเอกสารแล้ว' };
   if (r.moneyState === 'SLIP_WAITING') return { tone: 'warning', label: 'ออก IV แล้ว · สลิปรอยืนยัน', short: 'สลิปรอยืนยัน' };
   return { tone: r.overdue ? 'danger' : 'neutral', label: `ออก ${r.docType} แล้ว · ยังไม่จ่าย`, short: dueInfo(r).short };
@@ -135,6 +137,16 @@ function useDebounced(value, ms = 300) {
   return out;
 }
 
+// What the source number opens: the IV / AI file, or the quotation PDF. No id, no link.
+const docBlob = (r) => {
+  if (r.docType === 'QT') {
+    if (r.quotationId == null) return null;
+    return r.quotationLegacy ? () => api.pricingRequests.downloadCustomerQuotationPdf(r.quotationId) : () => api.dealQuotations.downloadPdf(r.quotationId);
+  }
+  const id = r.docType === 'AI' ? (r.fileId ?? r.aiAttachmentId) : r.fileId;
+  return id != null ? () => fetchDocumentBlob(api.attachments.fileUrl(id)) : null;
+};
+
 export function MoneyList({ user, showToast }) {
   const phone = useIsMobile();
   const queryClient = useQueryClient();
@@ -147,6 +159,22 @@ export function MoneyList({ user, showToast }) {
   const [recording, setRecording] = useState(null);
   const navigate = useNavigate();
   const canAct = canActOnAi(user);
+  const opening = useRef(false); // a second tap while the document is still coming must not open it twice
+  const openDoc = async (r) => {
+    if (opening.current) return;
+    opening.current = true;
+    try {
+      if ((await openBlobInTab(docBlob(r))) !== 'ok') showToast?.('error', 'เปิดเอกสารไม่สำเร็จ');
+    } finally {
+      opening.current = false;
+    }
+  };
+  const docLink = (r, className) => (
+    <button type="button" data-testid="money-doc-link" aria-label={`เปิดดู ${r.docNumber}`} onClick={() => openDoc(r)}
+      className={cn('inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left font-mono text-sm font-bold text-primary underline [overflow-wrap:anywhere]', className)}>
+      <Icon name="fileText" size={16} className="shrink-0" />{r.docNumber}
+    </button>
+  );
   const [exporting, setExporting] = useState(false);
   const exportBusy = useRef(false); // a second tap while the file is still coming must not save it twice
   const debounced = useDebounced(text.trim());
@@ -206,7 +234,7 @@ export function MoneyList({ user, showToast }) {
     <div className="grid gap-0.5" data-testid={r.rowType === 'RECEIPT' ? 'received-doc' : undefined}>
       <span className="inline-flex items-baseline gap-1.5">
         {hasNumber(r) ? <span className="text-2xs text-text-muted">{r.docType}</span> : null}
-        <b className="font-mono text-sm [overflow-wrap:anywhere]">{r.docNumber ?? '—'}</b>
+        {r.docNumber && docBlob(r) ? docLink(r) : <b className="font-mono text-sm [overflow-wrap:anywhere]">{r.docNumber ?? '—'}</b>}
       </span>
       {tickedOnly(r)
         ? <small className="text-xs text-text-muted">ติ๊ก ทำใน Express แล้ว · {r.expressDoneByName || '-'} · {formatThaiDate(r.expressDoneAt)}</small>
@@ -248,7 +276,8 @@ export function MoneyList({ user, showToast }) {
           <b className="text-sm [overflow-wrap:anywhere]">{r.customerName ?? '-'}</b>
           <StatusBadge tone={s.tone}>{r.rowType === 'RECEIPT' ? s.short : d.short}</StatusBadge>
         </div>
-        <span className="text-xs text-text-muted">{[r.docNumber, sourceLabel(r), irText(r), r.ticketCode].filter(Boolean).join(' · ')}</span>
+        {r.docNumber && docBlob(r) ? docLink(r, 'min-h-11 justify-self-start') : null}
+        <span className="text-xs text-text-muted">{[r.docNumber && docBlob(r) ? null : r.docNumber, sourceLabel(r), irText(r), r.ticketCode].filter(Boolean).join(' · ')}</span>
         {tickedOnly(r) ? <span className="text-xs text-text-muted">ติ๊ก ทำใน Express แล้ว · {r.expressDoneByName || '-'} · {formatThaiDate(r.expressDoneAt)}</span> : null}
         <span className={cn('text-xs', d.danger ? 'text-danger' : 'text-text-muted')}>
           {r.rowType === 'RECEIPT' ? d.short : d.plain}{` · `}<b className="text-text">{baht(r.amount)} บาท</b>

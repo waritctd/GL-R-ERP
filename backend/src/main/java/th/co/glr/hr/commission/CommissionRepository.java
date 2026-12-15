@@ -300,11 +300,11 @@ public class CommissionRepository {
                          CASE WHEN SUM(qty) = 0 THEN 0 ELSE SUM(qty_from_stock) / SUM(qty) END AS stock_share
                     FROM sales.ticket_item
                    GROUP BY ticket_id
-              ) share ON share.ticket_id = cr.source_ticket_id
+              ) share ON share.ticket_id = cr.source_ticket_id AND NOT %s
              WHERE cr.sales_rep_id = :salesRepId
                AND cr.payroll_month = :payrollMonth
                AND cr.status = 'APPROVED'
-            """,
+            """.formatted(isPreErpLine("cr.invoice_id")),
             new MapSqlParameterSource()
                 .addValue("salesRepId", salesRepId)
                 .addValue("payrollMonth", payrollMonth),
@@ -840,15 +840,30 @@ public class CommissionRepository {
                 rs.getBigDecimal("qty_from_stock"), rs.getInt("weight_multiplier")));
     }
 
+    /**
+     * SQL predicate: the commission line came from the hand-filled sheets before the ERP (V102's
+     * {@code PRE_ERP_PAPER_APPROVAL} invoice provenance). Such a line may carry its job in
+     * {@code source_ticket_id} so the job can be shown, but the link is for display only: it is never the
+     * job's one live line, never feeds a stock share, and never stands for the job's commission invoice.
+     * {@code invoiceIdRef} is the commission row's {@code invoice_id} column reference.
+     */
+    public static String isPreErpLine(String invoiceIdRef) {
+        return """
+            EXISTS(SELECT 1 FROM sales.invoice_details pre_erp
+                    WHERE pre_erp.invoice_id = %s
+                      AND pre_erp.evidence_provenance = 'PRE_ERP_PAPER_APPROVAL')""".formatted(invoiceIdRef);
+    }
+
     public boolean hasActiveCommissionForTicket(long ticketId) {
         Boolean value = jdbc.queryForObject("""
             SELECT EXISTS(
-                SELECT 1 FROM sales.commission_record
-                 WHERE source_ticket_id = :ticketId
-                   AND kind = 'SALE'
-                   AND status NOT IN ('VOID', 'REJECTED')
+                SELECT 1 FROM sales.commission_record cr
+                 WHERE cr.source_ticket_id = :ticketId
+                   AND cr.kind = 'SALE'
+                   AND cr.status NOT IN ('VOID', 'REJECTED')
+                   AND NOT %s
             )
-            """, Map.of("ticketId", ticketId), Boolean.class);
+            """.formatted(isPreErpLine("cr.invoice_id")), Map.of("ticketId", ticketId), Boolean.class);
         return Boolean.TRUE.equals(value);
     }
 

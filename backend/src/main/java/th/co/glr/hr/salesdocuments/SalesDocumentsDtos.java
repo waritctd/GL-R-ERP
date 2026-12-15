@@ -37,11 +37,14 @@ public final class SalesDocumentsDtos {
                            BigDecimal amount, LocalDate date, Instant receivedAt, LocalDate dueDate, boolean overdue,
                            String moneyState, Long receiptId, String docCode, Instant expressDoneAt,
                            String expressDoneByName, Long fileId, LocalDate docDate, String noticeKind, Long noticeId,
-                           String aiNumber, LocalDate aiDate, Long aiAttachmentId) {
+                           String aiNumber, LocalDate aiDate, Long aiAttachmentId,
+                           /** The answered quotation behind a QT receipt row, else null. */ Long quotationId,
+                           /** A deposit receipt on a job whose deposit was taken outside the portal: no AI to number. */ boolean outsidePortal,
+                           /** True when that quotation came from the pricing request flow (no origin); null with no quotationId. */ Boolean quotationLegacy) {
         MoneyRow due(LocalDate dueDate, boolean overdue) {
             return new MoneyRow(rowType, status, docType, docNumber, receiptKind, ticketId, ticketCode, customerName, irNumber, irCount,
                 amount, date, receivedAt, dueDate, overdue, moneyState, receiptId, docCode, expressDoneAt, expressDoneByName, fileId,
-                docDate, noticeKind, noticeId, aiNumber, aiDate, aiAttachmentId);
+                docDate, noticeKind, noticeId, aiNumber, aiDate, aiAttachmentId, quotationId, outsidePortal, quotationLegacy);
         }
     }
 

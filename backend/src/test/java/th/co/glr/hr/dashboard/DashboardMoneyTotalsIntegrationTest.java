@@ -150,7 +150,7 @@ class DashboardMoneyTotalsIntegrationTest extends AbstractPostgresIntegrationTes
         if (c.get("commission").asBoolean()) {
             long invoice = jdbc.queryForObject("""
                 INSERT INTO sales.invoice_details (invoice_number, invoice_date, gross_amount, evidence_provenance)
-                VALUES (:n, CURRENT_DATE, 1000.00, 'PRE_ERP_PAPER_APPROVAL') RETURNING invoice_id""",
+                VALUES (:n, CURRENT_DATE, 1000.00, 'UAT_SEED') RETURNING invoice_id""",
                 Map.of("n", "MT-INV-" + id), Long.class);
             jdbc.update("""
                 INSERT INTO sales.commission_record

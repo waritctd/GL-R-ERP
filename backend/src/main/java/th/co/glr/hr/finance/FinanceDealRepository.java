@@ -137,6 +137,7 @@ public class FinanceDealRepository {
               JOIN sales.invoice_details inv ON inv.invoice_id = cr.invoice_id
               LEFT JOIN hr.file_attachment fa ON fa.attachment_id = inv.invoice_attachment_id
              WHERE cr.source_ticket_id = :id AND cr.kind = 'SALE' AND cr.status <> 'VOID'
+               AND inv.evidence_provenance IS DISTINCT FROM 'PRE_ERP_PAPER_APPROVAL'
              ORDER BY cr.commission_id DESC
              LIMIT 1
             """, Map.of("id", ticketId), (rs, n) -> {

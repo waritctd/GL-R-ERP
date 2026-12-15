@@ -121,6 +121,36 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         assertThat(draft.netAmount()).isEqualByComparingTo("700.00");
         assertThat(draft.grandTotal()).as("payable 1070 less the 321 received").isEqualByComparingTo("749.00");
     }
+    // Owner ruling 12-16: a hand data move marked jobs NOT_REQUIRED + the pre-portal reason without pre_portal. Their invoice
+    // deducts the deposit recorded as an ordinary receipt, and warns while none is recorded. A real ไม่รับมัดจำ job bills in full.
+    @Test
+    void outsideDepositByPolicyReason_deductsTheRecordedReceipt_andWarnsWhileNoneIsRecorded() {
+        long moved = deal("NOT_REQUIRED");
+        jdbc.update("UPDATE sales.ticket SET deposit_policy_reason = :r WHERE ticket_id = :t",
+            Map.of("t", moved, "r", TicketRepository.PRE_PORTAL_POLICY_REASON));
+        long q = quotation(moved, "PRICING_REQUEST", "ACCEPTED", "100000.00");
+        line(q, 1, "กระเบื้อง A", "10", "10000.00");
+
+        var none = depositNotices.getRemainingInvoiceOptions(moved, owner);
+        assertThat(none.depositAmount()).isEqualByComparingTo("0");
+        assertThat(none.outsideDepositMissing()).isTrue();
+
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, 'DEPOSIT', 30000.00, :by)""",
+            Map.of("t", moved, "by", employeeId));
+        var recorded = depositNotices.getRemainingInvoiceOptions(moved, owner);
+        assertThat(recorded.depositAmount()).as("30,000 / 1.07").isEqualByComparingTo("28037.38");
+        assertThat(recorded.outsideDepositMissing()).isFalse();
+
+        long real = deal("NOT_REQUIRED");
+        jdbc.update("UPDATE sales.ticket SET deposit_policy_reason = 'ใบเสนอราคา QT-X: ไม่รับมัดจำ' WHERE ticket_id = :t", Map.of("t", real));
+        long q2 = quotation(real, "PRICING_REQUEST", "ACCEPTED", "100000.00");
+        line(q2, 1, "กระเบื้อง A", "10", "10000.00");
+        var plain = depositNotices.getRemainingInvoiceOptions(real, owner);
+        assertThat(plain.depositAmount()).isEqualByComparingTo("0");
+        assertThat(plain.outsideDepositMissing()).isFalse();
+    }
+
     // An EN quotation carries no VAT (payable reads it as 0%): the invoice must not add 7%, before or after issue
     // (once issued, payable follows the document - a wrong 7% here would bill the customer extra).
     @Test

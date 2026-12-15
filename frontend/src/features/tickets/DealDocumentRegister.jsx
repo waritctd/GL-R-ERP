@@ -440,7 +440,7 @@ export function DealDocumentRegister({
           reference={pdfSheet.row.reference} canSave={canWriteRemainingInvoice} onClose={() => setPdfSheet(null)} onDownload={downloadFromSheet} />
       ) : null}
       {remainingInvoiceDialogOpen ? (
-        <RemainingInvoiceDialog ticketId={ticketId} canWrite={canWriteRemainingInvoice} showToast={showToast}
+        <RemainingInvoiceDialog ticketId={ticketId} canWrite={canWriteRemainingInvoice} user={user} showToast={showToast}
           onClose={() => setRemainingInvoiceDialogOpen(false)} />
       ) : null}
     </>

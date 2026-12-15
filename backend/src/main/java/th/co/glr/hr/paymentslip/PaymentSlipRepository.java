@@ -96,6 +96,13 @@ public class PaymentSlipRepository {
             new MapSqlParameterSource().addValue("t", ticketId).addValue("n", invoiceNumber), Boolean.class));
     }
 
+    /** Whether this ticket holds a live (not voided) invoice with this number. */
+    public boolean isLiveInvoice(long ticketId, String invoiceNumber) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.delivery_request WHERE ticket_id = :t AND invoice_number = :n)",
+            new MapSqlParameterSource("t", ticketId).addValue("n", invoiceNumber), Boolean.class));
+    }
+
     /** The invoice a sent-back slip stood for, when no newer live slip has replaced it: the next slip takes its place. */
     public String returnedInvoiceNumber(long ticketId) {
         return jdbc.query("""

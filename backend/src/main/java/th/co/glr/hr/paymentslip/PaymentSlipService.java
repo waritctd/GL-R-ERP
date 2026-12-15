@@ -89,7 +89,7 @@ public class PaymentSlipService {
 
     @Transactional
     public PaymentSlipDto submit(long ticketId, MultipartFile file, BigDecimal amount, LocalDate transferDate,
-                                 String note, UserPrincipal actor) {
+                                 String note, String invoiceNumber, UserPrincipal actor) {
         boolean account = "account".equals(actor.role());
         if (!account) {
             require(actor, SALES);
@@ -112,9 +112,15 @@ public class PaymentSlipService {
         if (note != null && note.length() > 500) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "หมายเหตุยาวเกิน 500 ตัวอักษร");
         }
+        String invoice = invoiceNumber == null ? "" : invoiceNumber.trim();
+        if (!invoice.isEmpty() && !slips.isLiveInvoice(ticketId, invoice)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบใบกำกับภาษีนี้ในงาน");
+        }
         FileStorageService.StoredFile stored = files.store("payment-slips", ticketId, file, FILE_TYPES);
-        // A slip that replaces a sent-back invoice slip stands for that invoice too, so confirming it marks the invoice paid.
-        return create(s, stored, value, transferDate, note, actor, !account, slips.returnedInvoiceNumber(ticketId));
+        // A slip attached from an invoice stands for it; one that replaces a sent-back invoice slip does too,
+        // so confirming it marks the invoice paid.
+        return create(s, stored, value, transferDate, note, actor, !account,
+            invoice.isEmpty() ? slips.returnedInvoiceNumber(ticketId) : invoice);
     }
 
     /** The display note of a slip made from a tax invoice confirm (the slip is matched by source_invoice_number, not this). */
