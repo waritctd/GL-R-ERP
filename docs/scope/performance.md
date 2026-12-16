@@ -15,7 +15,7 @@ No feature here changes who can see what. Every paged list, count and total keep
 ## Slice 8: Measure, then the quick wins
 
 ### 44. Speed measurements and a 10 times test database · in-progress
-Request times are recorded today, but nobody can see them per endpoint, and slow queries are not recorded at all, so a slow screen is only found when someone complains. This gives real numbers, and a local database with made up data at 10 times the size to test against. It also removes the request log, which the owner no longer needs. Spec: [0025](../specs/0025-speed-measurements.md)
+Request times are recorded today, but nobody can see them per endpoint, and slow queries are not recorded at all, so a slow screen is only found when someone complains. This gives real numbers, and a local database with made up data at 10 times the size to test against. It also removes the request log, which the owner no longer needs. Spec: [0025](../specs/0025-speed-measurements/index.md)
 **Done when:** you can see the slowest requests and queries on production without any customer data in the record, the 10 times database can be rebuilt with one command, and each screen named in this file has a before number.
 - [x] Design it (spec): `/architect speed measurements and a 10 times test database`
 - [ ] Build it: `/develop speed measurements and a 10 times test database`
@@ -23,7 +23,7 @@ Request times are recorded today, but nobody can see them per endpoint, and slow
   - [x] Slow queries in the report, with masking and reset (AC-4, AC-5, AC-6)
   - [ ] Request log and its two tabs removed, the table dropped one release later (AC-7). Removed, the table drop is still to come
   - [x] 10 times database and screen timing, first for the งาน list, then every screen (AC-8, AC-9, AC-10, AC-11)
-  - [ ] Before numbers written down for every screen (AC-12)
+  - [x] Before numbers written down for every screen (AC-12)
 - [ ] Verify it: `/check verify speed measurements and a 10 times test database`
 - [ ] Test it: `/test speed measurements and a 10 times test database`
 

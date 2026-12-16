@@ -88,6 +88,8 @@ export function speedBackendEnv(target, env = process.env) {
       origins: [PREVIEW_ORIGIN],
     }),
     APP_MAIL_PROVIDER: 'log',
+    // The demo password is public, so only this computer may reach the backend.
+    SERVER_ADDRESS: '127.0.0.1',
   };
 }
 
@@ -153,7 +155,7 @@ export function parseCounts(text) {
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
-    const match = /^([a-z_]+(?:\.[a-z_]+)?)\|(\d+)$/.exec(trimmed);
+    const match = /^([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)\|(\d+)$/.exec(trimmed);
     if (!match) throw new Error('The counts file has a line that is not "schema.table|count".');
     counts.set(match[1], Number(match[2]));
   }

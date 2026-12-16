@@ -27,6 +27,7 @@ describe('speed:db and speed:time only touch glr_speed on this computer', () => 
 
     expect(env.SPRING_DATASOURCE_URL).toBe('jdbc:postgresql://127.0.0.1:5432/glr_speed');
     expect(env.APP_MAIL_PROVIDER).toBe('log');
+    expect(env.SERVER_ADDRESS).toBe('127.0.0.1');
     expect(env.APP_CORS_ALLOWED_ORIGINS).toBe(PREVIEW_ORIGIN);
     expect(env.BOT_FX_API_TOKEN).toBeUndefined();
     expect(env.PATH).toBe('/bin');
@@ -36,6 +37,6 @@ describe('speed:db and speed:time only touch glr_speed on this computer', () => 
 
 describe('the counts file', () => {
   it('reads table and number, and skips notes', () => {
-    expect([...parseCounts('# made up\nsales.ticket|500\n\nhr.employee|50\n')]).toEqual([['sales.ticket', 500], ['hr.employee', 50]]);
+    expect([...parseCounts('# made up\nsales.ticket|500\n\nhr.backup_20260101_note|5\n')]).toEqual([['sales.ticket', 500], ['hr.backup_20260101_note', 5]]);
   });
 });
