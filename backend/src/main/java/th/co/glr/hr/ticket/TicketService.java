@@ -1244,7 +1244,7 @@ public class TicketService {
             + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\nแจ้งเพื่อทราบ ไม่ต้องดำเนินการ";
         java.util.Set<Long> direct = new java.util.LinkedHashSet<>();
         direct.addAll(WarehouseStaff.managerRecipientIds(employeeAuth));
-        direct.addAll(notifications.taxInvoiceIssuerIds());
+        direct.addAll(th.co.glr.hr.auth.TaxInvoiceIssuer.withPlanner(notifications.taxInvoiceIssuerIds(), employeeAuth));
         direct.remove(actor.id());
         direct.forEach(id -> notifications.notifyEmployeeAtLink(id, PRE_PORTAL_NOTICE, message, "/tickets/" + ticketId));
         long[] skip = java.util.stream.LongStream.concat(java.util.stream.LongStream.of(actor.id()),
@@ -2056,7 +2056,7 @@ public class TicketService {
     }
 
     private void requireRoundDeliveryAccess(TicketSummaryDto s, UserPrincipal actor) {
-        if (!canWriteDelivery(s, actor) && !WarehouseStaff.is(actor)) {
+        if (!canRecordGoods(actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
     }
@@ -4976,14 +4976,24 @@ public class TicketService {
         return canWriteDelivery(s, actor);
     }
 
+    /**
+     * Request #141 (owner ruling 2026-12-16): recording that goods left is the warehouse manager's act alone ({@link
+     * WarehouseStaff#isPlanner}); sales, the CEO and the other warehouse staff read the status and never record. The ONE
+     * predicate of every record path (the round route, the legacy ticket routes, the pickup handover, the actions and the
+     * viewer flag). {@link #canWriteDeliveryRounds} (sales creating and sending requests) is a different right and stays.
+     */
+    public boolean canRecordGoods(UserPrincipal actor) {
+        return WarehouseStaff.isPlanner(actor, employeeAuth);
+    }
+
     private void requireDeliveryAccess(TicketSummaryDto s, UserPrincipal actor) {
-        if (!canWriteDelivery(s, actor)) {
+        if (!canRecordGoods(actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
     }
 
     private boolean canRecordDelivery(TicketDto ticket, UserPrincipal actor) {
-        return canWriteDelivery(ticket.summary(), actor) && hasRemainingDelivery(ticket);
+        return canRecordGoods(actor) && hasRemainingDelivery(ticket);
     }
 
     /**

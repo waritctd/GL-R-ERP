@@ -37,6 +37,22 @@ public class DeliveryRequestController {
         this.sessions = sessions;
     }
 
+    @GetMapping("/delivery-requests/ship-statuses")
+    DeliveryRequestDtos.ShipStatusesResponse shipStatuses(HttpSession session) {
+        return new DeliveryRequestDtos.ShipStatusesResponse(service.shipStatusList(sessions.requireUser(session)));
+    }
+
+    @PostMapping("/delivery-requests/ship-statuses")
+    ShipStatusCatalog.Status addShipStatus(@RequestBody DeliveryRequestDtos.NewShipStatusRequest request, HttpSession session) {
+        return service.addShipStatus(request.label(), request.group(), sessions.requireUser(session));
+    }
+
+    @PatchMapping("/delivery-requests/ship-statuses/{code}")
+    ShipStatusCatalog.Status updateShipStatus(@PathVariable String code, @RequestBody DeliveryRequestDtos.ShipStatusUpdateRequest request,
+                                              HttpSession session) {
+        return service.updateShipStatus(code, request.label(), request.active(), request.group(), sessions.requireUser(session));
+    }
+
     @GetMapping("/delivery-requests/awaiting-invoice")
     DeliveryRequestDtos.InvoiceQueueResponse awaitingInvoice(HttpSession session) {
         return new DeliveryRequestDtos.InvoiceQueueResponse(service.invoiceQueue(sessions.requireUser(session)));

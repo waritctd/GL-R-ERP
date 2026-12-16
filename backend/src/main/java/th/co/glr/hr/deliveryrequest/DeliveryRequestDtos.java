@@ -165,6 +165,15 @@ public final class DeliveryRequestDtos {
      * {@code remark}: for the drivers, at most 500; null clears it. */
     public record ShipStatusRequest(String shipStatus, String reason, String remark) {}
 
+    /** POST /delivery-requests/ship-statuses: a status of her own. {@code group}: QUEUE or DELIVERED. */
+    public record NewShipStatusRequest(String label, String group) {}
+
+    /** PATCH /delivery-requests/ship-statuses/{code}: rename, stop or resume, or (while unused) move to the other group. */
+    public record ShipStatusUpdateRequest(String label, Boolean active, String group) {}
+
+    public record ShipStatusesResponse(List<ShipStatusCatalog.Status> statuses) {}
+
+    /** The eight built-in statuses (also what a hand-wired test sees); the live list is {@link ShipStatusCatalog}. */
     public static final java.util.Set<String> SHIP_STATUSES = java.util.Set.of("BY_ROUND", "PICKUP_WAREHOUSE",
         "PICKUP_SHOWROOM", "DELIVERED", "DAMAGED", "DOC_CORRECTED", "CANCELLED", "OTHER");
 
