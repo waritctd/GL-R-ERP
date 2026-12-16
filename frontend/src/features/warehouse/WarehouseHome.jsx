@@ -246,7 +246,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
       act.push(<Button key="pick" type="button" variant="secondary" className={BTN} data-testid={`pickup-done-${round.roundId}`} onClick={() => setPickupRound(round)}>ลูกค้ารับของแล้ว</Button>);
     }
     const name = round.canOpen !== false ? (
-      <a href={roundPage(round)} className="text-primary underline-offset-2 hover:underline" data-testid={`round-link-${round.roundId}`}
+      <a href={roundPage(round)} className="text-primary underline-offset-2 hover:underline mobile:inline-flex mobile:min-h-11 mobile:items-center" data-testid={`round-link-${round.roundId}`}
         onClick={(e) => { e.preventDefault(); navigate(roundPage(round), { state: BACK }); }}>{round.customerName || round.displayCode}</a>
     ) : (round.customerName || round.displayCode);
     return (
