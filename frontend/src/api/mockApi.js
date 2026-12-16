@@ -5293,6 +5293,23 @@ function mockLatestRound(ticketId) {
   return latest ? { roundNo: latest.roundNo, status: latest.status } : null;
 }
 
+function mockGoodsIssues() { return (db.goodsIssues ??= []); }
+function mockGoodsIssueIssuer(user) {
+  if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('เฉพาะผู้จัดการฝ่ายคลังเท่านั้นที่ออกหรือยกเลิกใบจ่ายสินค้า', 403);
+}
+function mockGoodsIssueUsable(round) {
+  if (['DRAFT', 'RETURNED'].includes(round.status)) fail('คำขอส่งของนี้ยังไม่ได้ส่งถึงฝ่ายคลัง ออกใบจ่ายไม่ได้', 409);
+  if (round.shipStatus === 'CANCELLED') fail('คำขอส่งของนี้ยกเลิกแล้ว ออกใบจ่ายไม่ได้', 409);
+}
+// GoodsIssueService#requireRead: warehouse reads all; a job's papers go to who can open the job; a paper with no job to warehouse and the all-readers.
+function mockGoodsIssueFor(id, user) {
+  const g = mockGoodsIssues().find((x) => x.id === Number(id));
+  if (!g) fail('ไม่พบใบจ่ายสินค้า', 404);
+  const wide = user.role === 'warehouse' || ['ceo', 'sales_manager', 'account'].includes(user.role);
+  if (user.role === 'import' || (!wide && (g.ticketId == null || findTicketRaw(g.ticketId)?.createdById !== user.id))) fail('ไม่มีสิทธิ์เข้าถึงใบจ่ายสินค้า', 403);
+  return g;
+}
+
 function mockRoundOf(rid) {
   const round = mockDeliveryRequests.find((r) => r.id === Number(rid));
   if (!round) fail('ไม่พบคำขอส่งของที่ขอ', 404);
@@ -19450,6 +19467,114 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   },
 
   // Mirrors DeliveryTripController + DeliveryTripService (deliverytrip/). No bells or email in the mock.
+  // GoodsIssueService (spec 0027): ใบจ่ายสินค้า, the warehouse manager's paper. A document only: it never touches goods, stage or the queue.
+  goodsIssues: {
+    async list(params = {}) {
+      const user = requireSession();
+      if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงใบจ่ายสินค้า', 403);
+      const all = user.role === 'warehouse' || ['ceo', 'sales_manager', 'account'].includes(user.role);
+      if (!all && user.role !== 'sales') fail('ไม่มีสิทธิ์เข้าถึงใบจ่ายสินค้า', 403);
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const items = mockGoodsIssues().filter((g) => (all || (g.ticketId != null && findTicketRaw(g.ticketId)?.createdById === user.id))
+        && (!params.status || g.status === params.status) && (!params.requestId || g.deliveryRequestId === Number(params.requestId))
+        && (!q || [g.docNumber, g.customerName, g.invoiceNumber, g.ticketCode].some((v) => String(v ?? '').toLowerCase().includes(q))))
+        .sort((a, b) => (a.docNumber < b.docNumber ? 1 : -1))
+        .map((g) => ({ id: g.id, docNumber: g.docNumber, status: g.status, issuedOn: g.issuedOn, customerName: g.customerName, ticketId: g.ticketId, ticketCode: g.ticketCode,
+          deliveryRequestId: g.deliveryRequestId, invoiceNumber: g.invoiceNumber, totalAmount: g.totalAmount, issuedByName: g.issuedByName }));
+      return delay({ items, total: items.length });
+    },
+    async get(id) {
+      const user = requireSession();
+      return delay({ goodsIssue: mockGoodsIssueFor(id, user) });
+    },
+    async prefill(rid) {
+      mockGoodsIssueIssuer(requireSession());
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      mockGoodsIssueUsable(round);
+      const buyer = mockRoundBuyer(round, ticket);
+      const contact = (round.deliveryContacts ?? [])[0];
+      return delay({
+        deliveryRequestId: rid, customerName: buyer.name, customerTaxId: round.invoiceCustomerTaxId ?? null, customerAddress: buyer.address,
+        contactName: contact ? [contact.name, contact.phone].filter(Boolean).join(' ') : null, projectRef: ticket.code, qtNumber: mockApprovedQuotationsOf(ticket.id).find((q) => q.id === round.quotationId)?.number ?? null,
+        salespersonName: ticket.createdByName ?? null, invoiceNumber: round.invoiceNumber ?? null, paymentTerms: 'UNSPECIFIED', creditDays: null, note: null,
+        lines: round.lines.map((l) => {
+          const item = (ticket.items ?? []).find((i) => i.id === l.itemId);
+          return { itemId: l.itemId, itemCode: item?.model ?? null, description: item ? mockItemDescription(item) : '', boxes: null, qtyOrdered: l.qty, qtyIssued: 0, unitPrice: item?.approvedPrice ?? null, packPrice: null, note: null };
+        }),
+      });
+    },
+    async issue(body) {
+      const user = requireSession();
+      mockGoodsIssueIssuer(user);
+      const round = body.deliveryRequestId != null ? mockRoundOf(body.deliveryRequestId) : null;
+      if (round) mockGoodsIssueUsable(round);
+      if (round && !String(body.customerName ?? '').trim()) fail('ใส่ชื่อลูกค้า');
+      const terms = body.paymentTerms ?? 'UNSPECIFIED';
+      if (terms === 'CREDIT' && !(Number(body.creditDays) >= 1 && Number(body.creditDays) <= 365)) fail('ใส่จำนวนวันเครดิต (1 ถึง 365 วัน)');
+      const lines = body.lines ?? [];
+      if (!lines.length) fail('ต้องมีสินค้าอย่างน้อย 1 รายการ');
+      const priced = lines.filter((l) => l.unitPrice != null && l.unitPrice !== '').length;
+      if (priced !== 0 && priced !== lines.length) fail('ใส่ราคา/หน่วยให้ครบทุกรายการ หรือเว้นว่างทั้งหมด');
+      let net = 0;
+      const clean = lines.map((l, i) => {
+        const where = `รายการที่ ${i + 1}: `;
+        if (!String(l.description ?? '').trim()) fail(`${where}ใส่รายละเอียดสินค้า`);
+        const ordered = Number(l.qtyOrdered);
+        if (!(ordered > 0)) fail(`${where}จำนวนสั่งต้องมากกว่า 0`);
+        const issued = Number(l.qtyIssued ?? 0);
+        if (issued < 0 || issued > ordered) fail(`${where}จำนวนจ่ายต้องไม่เกินจำนวนสั่ง`);
+        const price = l.unitPrice == null || l.unitPrice === '' ? null : Number(l.unitPrice);
+        if ([l.boxes, price, l.packPrice].some((v) => v != null && v !== '' && Number(v) < 0)) fail(`${where}ตัวเลขติดลบไม่ได้`);
+        const amount = price == null ? 0 : moneyValue(price * (issued > 0 ? issued : ordered));
+        net = moneyValue(net + amount);
+        return { lineNo: i + 1, itemId: l.itemId ?? null, itemCode: l.itemCode || null, description: String(l.description).trim(), boxes: l.boxes === '' ? null : l.boxes ?? null, qtyOrdered: ordered, qtyIssued: issued, unitPrice: price, packPrice: l.packPrice === '' ? null : l.packPrice ?? null, amount, note: l.note || null };
+      });
+      const vat = moneyValue(net * 0.07);
+      const ym = bangkokTodayIso().slice(2, 4) + bangkokTodayIso().slice(5, 7);
+      const counters = (db.goodsIssueCounters ??= {});
+      counters[ym] = (counters[ym] ?? 0) + 1;
+      const ticket = round ? findTicketRaw(round.ticketId) : null;
+      const g = {
+        id: (db.goodsIssues ?? []).length + 1, docNumber: `GI-${ym}-${String(counters[ym]).padStart(4, '0')}`, status: 'ISSUED',
+        deliveryRequestId: round?.id ?? null, ticketId: ticket?.id ?? null, ticketCode: ticket?.code ?? null, issuedOn: bangkokTodayIso(),
+        customerName: body.customerName || null, customerTaxId: body.customerTaxId || null, customerAddress: body.customerAddress || null, contactName: body.contactName || null,
+        projectRef: body.projectRef || null, qtNumber: body.qtNumber || null, salespersonName: body.salespersonName || null, invoiceNumber: body.invoiceNumber || null,
+        paymentTerms: terms, creditDays: terms === 'CREDIT' ? Number(body.creditDays) : null, note: body.note || null, lines: clean,
+        netAmount: net, vatAmount: vat, totalAmount: moneyValue(net + vat), issuedByName: user.name, issuedAt: new Date().toISOString(), cancelledByName: null, cancelledAt: null, cancelReason: null,
+      };
+      (db.goodsIssues ??= []).push(g);
+      return delay({ goodsIssue: g });
+    },
+    async cancel(id, reason) {
+      const user = requireSession();
+      mockGoodsIssueIssuer(user);
+      const g = mockGoodsIssues().find((x) => x.id === Number(id));
+      if (!g) fail('ไม่พบใบจ่ายสินค้า', 404);
+      if (String(reason ?? '').trim().length < 5) fail('ใส่เหตุผลที่ยกเลิก อย่างน้อย 5 ตัวอักษร');
+      if (g.status === 'CANCELLED') fail('ใบจ่ายนี้ยกเลิกไปแล้ว', 409);
+      Object.assign(g, { status: 'CANCELLED', cancelledByName: user.name, cancelledAt: new Date().toISOString(), cancelReason: String(reason).trim() });
+      return delay({ goodsIssue: g });
+    },
+    async nextNumber() {
+      mockGoodsIssueIssuer(requireSession());
+      const ym = bangkokTodayIso().slice(2, 4) + bangkokTodayIso().slice(5, 7);
+      return delay({ yearMonth: ym, next: (db.goodsIssueCounters?.[ym] ?? 0) + 1 });
+    },
+    async setNextNumber(next) {
+      mockGoodsIssueIssuer(requireSession());
+      const ym = bangkokTodayIso().slice(2, 4) + bangkokTodayIso().slice(5, 7);
+      if (!(next >= 1 && next <= 9999)) fail('เลขที่ต้องอยู่ระหว่าง 1 ถึง 9999');
+      if (next - 1 < (db.goodsIssueCounters?.[ym] ?? 0)) fail('เลขนี้ถูกใช้ไปแล้วในเดือนนี้ ตั้งได้เฉพาะเลขที่สูงกว่าเดิม', 409);
+      (db.goodsIssueCounters ??= {})[ym] = next - 1;
+      return delay({ yearMonth: ym, next });
+    },
+    // The real one is a PDF or an xlsx; the mock returns the paper as plain text.
+    async file(id, format = 'pdf') {
+      const g = mockGoodsIssueFor(id, requireSession());
+      return delay({ blob: new Blob([`${g.docNumber}\n${g.customerName ?? ''}\n${g.lines.map((l) => `${l.description}\t${l.qtyIssued}/${l.qtyOrdered}\t${l.amount}`).join('\n')}`], { type: format === 'xlsx' ? 'text/plain' : 'text/plain' }) });
+    },
+  },
   deliveryTrips: {
     async home() {
       mockRequireOutboundReader();

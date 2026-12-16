@@ -531,6 +531,13 @@ export const API_ROUTES = {
     deliver: (id) => `/api/delivery-trips/${id}/deliver`,
   },
   // Delivery rounds (V236): one request per round from sales to the warehouse; files ride on the round.
+  goodsIssues: {
+    list: '/api/goods-issues',
+    byId: (id) => `/api/goods-issues/${id}`,
+    file: (id) => `/api/goods-issues/${id}/file`,
+    cancel: (id) => `/api/goods-issues/${id}/cancel`,
+    nextNumber: '/api/goods-issues/next-number',
+  },
   deliveryRequests: {
     awaitingInvoice: '/api/delivery-requests/awaiting-invoice',
     report: '/api/delivery-requests/report',
@@ -556,6 +563,7 @@ export const API_ROUTES = {
     voidInvoice: (rid) => `/api/delivery-requests/${rid}/void-invoice`,
     recordDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries`,
     latestDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries/latest`,
+    goodsIssuePrefill: (rid) => `/api/delivery-requests/${rid}/goods-issue-prefill`,
     undoDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries/undo`,
     pickup: (rid) => `/api/delivery-requests/${rid}/pickup`,
     shipStatus: (rid) => `/api/delivery-requests/${rid}/ship-status`,

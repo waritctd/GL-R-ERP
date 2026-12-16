@@ -152,6 +152,7 @@ Changed:
 - The delivery form edits the request's first contact, its place and its map link on the request itself (source TYPED), with a history line (`TRIP_EDITED`); further contacts stay as sales entered them. หมายเหตุจากฝ่ายขาย stays read only.
 - A driver who is neither warehouse nor sales (for example account) gets the notice text with no link.
 - The warehouse sees the invoice total (จำนวนเงินรวม vat) and nothing else of money (owner ruling 2026-12-14, as in its own register sheet): in the Excel export, in a column of รายงานขนส่ง, and as `invoice.total` on the request page. `recordedAmount`, `receiptId`, `paymentState`, unit prices, quotation values and line amounts stay hidden from it. The value is `sales.delivery_request.invoice_total`, read as it is (no migration, never copied); it is blank when the round has none. The PDF's column is filled only for readers who may see money.
+> Reversed in part by spec 0027 (2026-12-16): the warehouse sees **selling prices** on the ใบจ่ายสินค้า endpoints only. Never cost, margin or commission; no other delivery screen gains prices.
 - Sales notices use the existing bell plus mail channel; the matched employee driver's is the bell plus mail too (`notifyEmployeeAtLinkTitled`), with its title as the message's first line because the notifications page shows the message alone (the mail repeats it as its subject). An outsourced driver, and the actor, get nothing. There is no LINE push.
 - The mock API's export is a tab-separated text stand-in, downloaded as .txt. The real API returns xlsx.
 

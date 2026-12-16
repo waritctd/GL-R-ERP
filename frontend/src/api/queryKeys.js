@@ -127,6 +127,9 @@ export const queryKeys = {
   // The project's orders (root + add-ons) for the order box / switcher; under 'tickets' so a stage or money change refreshes it.
   // A deal's delivery rounds; under 'tickets' so any deal refresh reloads it.
   deliveryTripsHome: () => ['delivery-trips', 'home'],
+  goodsIssues: (params) => ['goods-issues', params],
+  goodsIssue: (id) => ['goods-issues', 'one', id],
+  goodsIssuePrefill: (rid) => ['goods-issues', 'prefill', rid],
   // Under the home key, so every write that refreshes the home list refreshes the trips tab too.
   deliveryTripsList: (range, q) => ['delivery-trips', 'home', 'list', range, q],
   // Under the home key too: one invalidate of deliveryTripsHome() refreshes ส่งของออก for every view and filter.

@@ -24,6 +24,7 @@ round, with an amount the rep can edit as on the deposit notice.
 3. The issuer sees an **expected IV amount**. A different total **warns**, never blocks.
 4. Expected amount is **goods value less the deposit share** (job 100,000, deposit 50%, round goods 40,000: expect 20,000).
 5. Warehouse and issuer see **this round's items, plus how many pieces stay for later**. No prices for the warehouse.
+> Reversed in part by spec 0027 (2026-12-16): the warehouse sees **selling prices** on the ใบจ่ายสินค้า endpoints only. Never cost, margin or commission; no other delivery screen gains prices.
 6. Not requested goes to the next round. Requested but not shipped **stays on this round**.
 7. **One round at a time**, as today. A round sent back keeps the picks.
 8. **Sales only** edit, in DRAFT or RETURNED. Same people as today.

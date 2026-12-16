@@ -73,7 +73,7 @@ public final class GoodsIssueDocument {
                 .append("</td><td class=r>").append(money(l.amount())).append("</td><td>").append(esc(l.note())).append("</td></tr>");
         }
         // A short list still fills the sheet like the printed form; a long one runs over to the next page.
-        int fill = Math.max(0, 150 - 6 * g.lines().size());
+        int fill = Math.max(0, 118 - 10 * g.lines().size());
         rows.append("<tr class=fill><td style='height:").append(fill).append("mm'></td>").append("<td></td>".repeat(9)).append("</tr>");
         String cash = "CASH".equals(g.paymentTerms()) ? "&#9745;" : "&#9744;";
         String credit = "CREDIT".equals(g.paymentTerms()) ? "&#9745;" : "&#9744;";
