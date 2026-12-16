@@ -563,7 +563,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const procurementSourceQuery = useQuery({
     queryKey: queryKeys.procurementSource(ticketId),
     queryFn: () => api.tickets.getProcurementSource(ticketId),
-    enabled: (readsDocs || role === 'ceo') && !!ticketId && activeTab === 'ship'
+    enabled: (readsDocs || role === 'ceo') && !!ticketId && (activeTab === 'ship' || procurementDialogOpen)
       && ticket?.summary?.lifecycle === 'ACTIVE' && ticket?.summary?.fulfillmentStatus == null,
   });
   const procurementSource = procurementSourceQuery.data;
@@ -2356,6 +2356,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                   items={items}
                   availableActions={availableActions}
                   procurementSource={procurementSource}
+                  procurementSourceLoading={procurementSourceQuery.isLoading}
                   onChooseProcurementSource={() => setProcurementDialogOpen(true)}
                   showToast={showToast}
                 >
