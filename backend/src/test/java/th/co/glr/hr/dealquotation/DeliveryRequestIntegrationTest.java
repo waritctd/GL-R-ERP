@@ -1053,6 +1053,26 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(delivered.get()).isEqualByComparingTo("0");
         refusal(() -> rounds.undoLatestDelivery(rid, manager), HttpStatus.CONFLICT);
 
+        // Paid in full before delivery: recording the rest closes the deal by itself, and accounting has confirmed nothing, so the
+        // undo is allowed, puts the stage back, and recording again closes it again. Payments stay as they are.
+        String payment = jdbc.queryForObject("SELECT payment_status FROM sales.ticket WHERE ticket_id = :t", Map.of("t", t), String.class);
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'FULLY_PAID' WHERE ticket_id = :t", Map.of("t", t));
+        var wholeRest = new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณพรีเพด", null, null);
+        rounds.recordDelivery(rid, wholeRest, manager);
+        assertThat(stage.get()).isEqualTo("CLOSED_PAID");
+        rounds.undoLatestDelivery(rid, manager);
+        assertThat(stage.get()).as("back to the stage before the record, not DELIVERED").isEqualTo(stageBefore);
+        assertThat(fulfilment.get()).isEqualTo("GOODS_RECEIVED");
+        assertThat(jdbc.queryForObject("SELECT payment_status FROM sales.ticket WHERE ticket_id = :t", Map.of("t", t), String.class)).isEqualTo("FULLY_PAID");
+        rounds.recordDelivery(rid, wholeRest, manager);
+        assertThat(stage.get()).as("recording again reaches CLOSED_PAID again").isEqualTo("CLOSED_PAID");
+        // A CLOSED_PAID that the record did not cause (closed by hand afterwards) is refused with a true message.
+        new TicketRepository(jdbc).addEvent(t, salesActor.id(), "บัญชี", "STAGE_CHANGED", "CLOSED_PAID", "CLOSED_PAID", "ปิดงานเอง");
+        assertThat(refusal(() -> rounds.undoLatestDelivery(rid, manager), HttpStatus.CONFLICT).getMessage()).contains("ไม่ได้ปิดอัตโนมัติ");
+        jdbc.update("DELETE FROM sales.ticket_event WHERE ticket_id = :t AND message = 'ปิดงานเอง'", Map.of("t", t));
+        rounds.undoLatestDelivery(rid, manager);
+        jdbc.update("UPDATE sales.ticket SET payment_status = :p WHERE ticket_id = :t", Map.of("p", payment, "t", t));
+
         // Where money work is finished it refuses, naming who to ask: close confirmed by account, or a live commission.
         rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณสาม", null, null), manager);
         jdbc.update("UPDATE sales.ticket SET close_confirmed_at = now() WHERE ticket_id = :t", Map.of("t", t));
@@ -1298,7 +1318,10 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(view.apply("DELIVERED", "IV2612-OB6").items()).hasSize(1);
         assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).doesNotContain(ownBare);
         refusal(() -> trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(ownBare, TODAY, "เช้า", "รถกระบะ (บริษัท)", null), manager), HttpStatus.CONFLICT);
-        refusal(() -> rounds.setShipStatus(ownBare, new DeliveryRequestDtos.ShipStatusRequest("CANCELLED", "ลูกค้ายกเลิก", null), manager), HttpStatus.CONFLICT);
+        // A request with no lines can be cancelled by her even when delivered (nothing recorded), and moved back again.
+        rounds.setShipStatus(ownBare, new DeliveryRequestDtos.ShipStatusRequest("CANCELLED", "ลูกค้ายกเลิก", null), manager);
+        assertThat(view.apply("ALL", "IV2612-OB6").items()).singleElement().satisfies(i -> assertThat(i.group()).isEqualTo("CANCELLED"));
+        rounds.setShipStatus(ownBare, new DeliveryRequestDtos.ShipStatusRequest(herOwn.code(), null, null), manager);
         var everything = view.apply("ALL", null);
         assertThat(everything.counts().queue()).as("the badge count is the queue list").isEqualTo(view.apply("QUEUE", null).total());
 
@@ -1653,6 +1676,11 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(trips.outbound("QUEUE", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).hasSize(1);
         assertThat(stage.get()).as("stage untouched").isEqualTo("CLOSED_PAID");
         assertThat(commission.get()).as("commission untouched").isEqualTo("APPROVED");
+        // An imported request already delivered can be cancelled by her too (nothing was recorded); it leaves the queue.
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DELIVERED' WHERE delivery_request_id = :r", Map.of("r", paid[1]));
+        rounds.setShipStatus(paid[1], new DeliveryRequestDtos.ShipStatusRequest("CANCELLED", "ลูกค้ายกเลิกคำสั่งซื้อ", null), manager);
+        assertThat(trips.outbound("DELIVERED", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).isEmpty();
+        assertThat(trips.outbound("QUEUE", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).isEmpty();
     }
 
     @Test

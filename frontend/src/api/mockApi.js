@@ -20323,7 +20323,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       db.deliveryRecords = db.deliveryRecords.filter((r) => r !== rec);
       (db.deliveryRecordsUndone ??= []).push({ ...rec, undoneById: user.id, undoneAt: new Date().toISOString() });
       ticket.fulfillmentStatus = (db.deliveryRecords ?? []).some((r) => r.ticketId === ticket.id) ? 'PARTIALLY_DELIVERED' : 'GOODS_RECEIVED';
-      if (wasComplete && ticket.salesStage === 'DELIVERED') ticket.salesStage = 'DELIVERY_SCHEDULING';
+      if (wasComplete && ['DELIVERED', 'CLOSED_PAID'].includes(ticket.salesStage)) ticket.salesStage = 'DELIVERY_SCHEDULING';
       mockTrips.forEach((t) => t.rows.filter((x) => x.roundId === rid && x.state === 'DELIVERED').forEach((x) => { x.state = 'REMOVED'; }));
       if (mockShipDeliveredGroup(round.shipStatus)) round.shipStatus = null;
       round.collected = null; round.recordedById = null; round.recordedByName = null; round.recordedOn = null;
