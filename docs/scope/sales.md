@@ -86,7 +86,7 @@ Owner ruling, 2026-12-14: no step waits for another step. Each role can always d
 
 ## Slice 6: Money and delivery work lists
 
-### 40. Money and delivery work lists (requests #136 and #140) · in-progress
+### 40. Money and delivery work lists (requests #136 and #140) · done
 Two requests from the same team, drawn as one design family, so they are one redesign in two parts. Neither part adds a new screen. Each one turns a screen that exists into a single list with three count cards, chips, search, a date filter and an Excel export.
 1. Money (request #136). The รับเงินแล้ว tab in เอกสารขาย › การเงิน becomes การรับเงิน: one row for each amount received and for each AI or IV that still waits for money. It shows the source document, the IR number, one combined status, the due date and one next action. The four Sales Support people and accounting see the same list, as they do today.
 2. Delivery (request #140). การขนส่ง › ส่งของออก, the single list from spec 0023, holds every delivery request but still opens on the work to do. Chips with counts open the rest: ต้องทำ (the default), อยู่ในรอบรถ, ส่งแล้ว and ทั้งหมด. The three count cards are those counts. It also gains search, a date filter, the export, a note column and a status you change in the row. It keeps the nine delivery statuses and the rule on who may change them.
@@ -114,7 +114,7 @@ Checked in the code on 2026-12-16, for the three parts of ส่งของอ�
 - The export is built on the รายงานขนส่ง tab of the same page, not on the ส่งของออก list. It downloads the filtered rows as Excel.
 - The note can be searched on ส่งของออก but does not show on the row. It shows on รายงานขนส่ง and in the status sheet.
 
-Left to decide before this is done: whether the export and the note must also sit on the ส่งของออก list itself.
+Owner ruling, 2026-12-16: the export and the note on รายงานขนส่ง are enough, they are not added to the ส่งของออก list. This feature is done.
 Code in `hr/salesdocuments`, `hr/deliveryrequest`, `features/quotations` (`MoneyList.jsx`), `features/fulfilment`, `features/warehouse`
 
 ### 42. การรับเงิน opens the source document (request #136) · done
