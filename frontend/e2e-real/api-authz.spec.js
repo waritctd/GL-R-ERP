@@ -402,8 +402,8 @@ test.describe('stored IR coverage + split preview — ImportRequestService#cover
 //   ส่งตัวอย่าง: POST /api/tickets/{id}/activities with kind SAMPLE_SENT — the same TicketService#addActivity and
 //     requireDealOwnership as a call (the deal's owner/keyer with the sales role, sales_manager, ceo). What was sent
 //     (the note) is required: a blank one is 400 even for a writer (not pinned here).
-//   วันที่ส่ง: POST /api/tickets/{id}/deliveries with deliveredOn — the same rule as any delivery (the warehouse
-//     manager only, request #141), and the 7-day window is the SERVER's (not pinned here).
+//   วันที่ส่ง: POST /api/tickets/{id}/deliveries with deliveredOn — closed to every role since request #141 (the warehouse
+//     manager records through POST /api/delivery-requests/{rid}/deliveries), and the 7-day window is the SERVER's (not pinned here).
 // The allowed direction and "nothing written" are proven on real Postgres by DealActivitySampleSentIntegrationTest and
 // DeliveryBackDateIntegrationTest (mutation-checked).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -446,11 +446,11 @@ test.describe('slice 6d writes — refused before anything is written', () => {
     expect(await activityCountOf(deal.id), 'no activity was written').toBe(before);
   });
 
-  test('a back-dated delivery on another rep\'s deal is 403 for that rep and for every role but the warehouse manager', async () => {
+  test('a back-dated delivery on another rep\'s deal on the old deal route is 403 for every role', async () => {
     const [deal] = await foreignDeals();
     test.skip(!deal, 'every seeded deal belongs to the sales persona');
     const body = { source: 'WAREHOUSE', lines: [{ itemId: 1, qty: 1 }], deliveredOn: plusDays(bangkokToday(), -3) };
-    for (const role of except('warehouse')) {
+    for (const role of ALL) {
       const response = await apiWrite(sessions[role], 'post', `/api/tickets/${deal.id}/deliveries`, body);
       expect(response.status(), `${role} POST deliveries with deliveredOn on deal ${deal.id}`).toBe(403);
     }
