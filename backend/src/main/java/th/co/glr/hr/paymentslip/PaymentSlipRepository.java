@@ -19,7 +19,8 @@ public class PaymentSlipRepository {
         SELECT s.slip_id, s.ticket_id, t.code, t.customer_name, p.name AS project_name, s.amount, s.transfer_date,
                s.note, s.status, s.submitted_by,
                NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS submitted_by_name,
-               s.submitted_at, s.return_reason, s.receipt_id, s.attachment_id, a.file_name, a.mime_type
+               s.submitted_at, s.return_reason, s.receipt_id, s.attachment_id, a.file_name, a.mime_type,
+               s.source_invoice_number
           FROM sales.payment_slip s
           JOIN sales.ticket t ON t.ticket_id = s.ticket_id
           JOIN sales.attachment a ON a.attachment_id = s.attachment_id
@@ -174,6 +175,6 @@ public class PaymentSlipRepository {
             rs.getDate("transfer_date").toLocalDate(), rs.getString("note"), rs.getString("status"),
             rs.getLong("submitted_by"), rs.getString("submitted_by_name"), rs.getTimestamp("submitted_at").toInstant(),
             rs.getString("return_reason"), rs.getObject("receipt_id", Long.class), rs.getLong("attachment_id"),
-            rs.getString("file_name"), rs.getString("mime_type"));
+            rs.getString("file_name"), rs.getString("mime_type"), rs.getString("source_invoice_number"));
     }
 }
