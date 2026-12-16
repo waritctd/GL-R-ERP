@@ -420,6 +420,13 @@ public class DeliveryRequestRepository {
             rs.getString("reason"), rs.getLong("actor_id"), rs.getString("actor_name"), rs.getTimestamp("created_at").toInstant()));
     }
 
+    /** A stop of this request on a trip was delivered. */
+    public boolean hasDeliveredStop(long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.delivery_trip_round WHERE delivery_request_id = :id AND state = 'DELIVERED')
+            """, Map.of("id", id), Boolean.class));
+    }
+
     public boolean onOpenTrip(long id) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
             SELECT EXISTS (SELECT 1 FROM sales.delivery_trip_round WHERE delivery_request_id = :id AND state = 'PLANNED')

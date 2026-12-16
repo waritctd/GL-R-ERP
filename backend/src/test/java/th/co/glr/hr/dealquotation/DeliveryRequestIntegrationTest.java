@@ -1138,6 +1138,48 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(trips.outbound("DELIVERED", q, TODAY.minusDays(10), null, "date", "desc", null, null, manager).items()).isEmpty();
         assertThat(trips.outbound("DELIVERED", q, TODAY.minusDays(60), null, "date", "desc", null, null, manager).items()).hasSize(1);
 
+        // Request #141: an imported request with no item lines has no quantity to count. It is finished only by a DELIVERED
+        // status or a delivered stop, so a BY_ROUND one is still work, on a trip it is ON_TRIP, and an imported DELIVERED stays.
+        long[] bare = new long[3];
+        String[] numbers = {"IV2612-OB2", "IV2612-OB3", "IV2612-OB4"};
+        for (int i = 0; i < 3; i++) {
+            long t = confirmedDeal();
+            jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", t));
+            new TicketRepository(jdbc).addEvent(t, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+            bare[i] = rounds.createDraft(t, null, salesActor).id();
+            rounds.send(picked(bare[i]), null, salesActor);
+            rounds.forward(bare[i], manager);
+            invoice(bare[i], numbers[i], "1000", issuer);
+            jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", bare[i]));
+        }
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DELIVERED', invoice_date = CURRENT_DATE WHERE delivery_request_id = :r", Map.of("r", bare[1]));
+        assertThat(view.apply("DELIVERED", numbers[1]).items()).as("imported and delivered stays in ส่งแล้ว").hasSize(1);
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'BY_ROUND' WHERE delivery_request_id = :r", Map.of("r", bare[0]));
+        assertThat(view.apply("QUEUE", numbers[0]).items()).as("no lines, not delivered: still in the queue").extracting(i -> i.round().roundId()).containsExactly(bare[0]);
+        assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(bare[0]);
+        var bareTrip = trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(bare[0], TODAY, "เช้า", "รถกระบะ (บริษัท)", null), manager);
+        assertThat(view.apply("QUEUE", numbers[0]).items()).as("on a trip, still queued").extracting(i -> i.tripId() != null).containsExactly(true);
+        assertThat(trips.deliver(bareTrip.id(), manager).results()).allMatch(r -> r.delivered());
+        assertThat(view.apply("DELIVERED", numbers[0]).items()).as("ส่งของแล้ว on the trip finishes it with no quantities").hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT ship_status FROM sales.delivery_request WHERE delivery_request_id = :r",
+            Map.of("r", bare[0]), String.class)).isEqualTo("DELIVERED");
+        // ลูกค้ารับของแล้ว records no quantities for it, and does not fail for lack of lines.
+        jdbc.update("UPDATE sales.delivery_request SET invoice_date = CURRENT_DATE WHERE delivery_request_id = :r", Map.of("r", bare[2]));
+        refusal(() -> rounds.recordDelivery(bare[2], new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null), salesActor), HttpStatus.FORBIDDEN); // a rep may not finish a request with no lines
+        rounds.recordDelivery(bare[2], new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null), manager);
+        assertThat(view.apply("DELIVERED", numbers[2]).items()).hasSize(1);
+
+        // A request with no lines on a COMPLETED deal counts as delivered (the CEO's close ends the deal, and it was listed there before).
+        long doneDeal = confirmedDeal();
+        long doneBare = rounds.createDraft(doneDeal, null, salesActor).id();
+        rounds.send(picked(doneBare), null, salesActor);
+        rounds.forward(doneBare, manager);
+        invoice(doneBare, "IV2612-OB5", "1000", issuer);
+        jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", doneBare));
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'COMPLETED' WHERE ticket_id = :t", Map.of("t", doneDeal));
+        assertThat(view.apply("DELIVERED", "IV2612-OB5").items()).as("no lines on a COMPLETED deal: delivered, not lost").hasSize(1);
+        assertThat(view.apply("ALL", "IV2612-OB5").counts().all()).isEqualTo(1);
+
         assertThat(trips.outbound("ALL", q, null, null, "date", "desc", null, null, salesActor).counts()).as("the sales team reads it").isNotNull();
         assertThat(trips.outbound("ALL", q, null, null, "date", "desc", null, null, actor(manager.id(), "account")).counts()).as("account reads it too").isNotNull();
         UserPrincipal importUser = actor(manager.id(), "import");
