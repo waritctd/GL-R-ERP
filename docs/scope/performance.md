@@ -19,10 +19,10 @@ Request times are recorded today, but nobody can see them per endpoint, and slow
 **Done when:** you can see the slowest requests and queries on production without any customer data in the record, the 10 times database can be rebuilt with one command, and each screen named in this file has a before number.
 - [x] Design it (spec): `/architect speed measurements and a 10 times test database`
 - [ ] Build it: `/develop speed measurements and a 10 times test database`
-  - [ ] Request times recorded and printed by the report script (AC-1, AC-2, AC-3, AC-4)
-  - [ ] Slow queries in the report, with masking and reset (AC-4, AC-5, AC-6)
-  - [ ] Request log and its two tabs removed, the table dropped one release later (AC-7)
-  - [ ] 10 times database and screen timing, first for the งาน list, then every screen (AC-8, AC-9, AC-10, AC-11)
+  - [x] Request times recorded and printed by the report script (AC-1, AC-2, AC-3, AC-4)
+  - [x] Slow queries in the report, with masking and reset (AC-4, AC-5, AC-6)
+  - [ ] Request log and its two tabs removed, the table dropped one release later (AC-7). Removed, the table drop is still to come
+  - [x] 10 times database and screen timing, first for the งาน list, then every screen (AC-8, AC-9, AC-10, AC-11)
   - [ ] Before numbers written down for every screen (AC-12)
 - [ ] Verify it: `/check verify speed measurements and a 10 times test database`
 - [ ] Test it: `/test speed measurements and a 10 times test database`

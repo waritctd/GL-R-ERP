@@ -178,6 +178,8 @@ async function startPreview() {
   throw new Error('The preview server did not start.');
 }
 
+// One request per row would give the number of rows away, so a large number only reads "many".
+const times = (sent) => (sent === 1 ? '' : `  sent ${sent > 5 ? 'many' : sent} times`);
 const cell = (ms, target) => (ms === null ? `not ready in ${GIVE_UP_MS / 1000} s` : `${ms} ms, ${ms <= target ? 'met' : 'missed'}`);
 
 await run('speed:time', async () => {
@@ -216,15 +218,15 @@ await run('speed:time', async () => {
       for (const speed of SPEEDS) {
         const warmUp = await timeOnce(browser, session, opened, speed);
         asked.push(...(speed.name === 'wifi' ? warmUp.asked : warmUp.asked.filter((address) => !asked.includes(address))));
-        const times = [];
-        for (let i = 0; warmUp.ms !== null && i < RUNS; i += 1) times.push((await timeOnce(browser, session, opened, speed)).ms);
-        const ms = times.length === 0 || times.includes(null) ? null : middle(times);
+        const runs = [];
+        for (let i = 0; warmUp.ms !== null && i < RUNS; i += 1) runs.push((await timeOnce(browser, session, opened, speed)).ms);
+        const ms = runs.length === 0 || runs.includes(null) ? null : middle(runs);
         shown.push(`${speed.name} ${cell(ms, speed.target)}`);
       }
       say();
       say(`${screen.title} (${screen.role}) [${screen.name}]: ${shown.join(' | ')}`);
       for (const request of await serverTimes(browser, session, asked)) {
-        say(`    ${String(request.ms).padStart(6)} ms server  ${request.label}${request.sent > 1 ? `  sent ${request.sent} times` : ''}${request.status ? `  answered ${request.status}` : ''}`);
+        say(`    ${String(request.ms).padStart(6)} ms server  ${request.label}${times(request.sent)}${request.status ? `  answered ${request.status}` : ''}`);
       }
     }
   } finally {

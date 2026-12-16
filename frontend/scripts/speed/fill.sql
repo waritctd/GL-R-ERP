@@ -231,13 +231,17 @@ CROSS JOIN generate_series(1, pg_temp.need('sales.deal_party')) j
 JOIN job o ON o.rn = (j - 1) % total + 1
 WHERE j <= total * 3;
 
-INSERT INTO sales.ticket_event (ticket_id, actor_id, actor_name, kind, message, created_at)
-SELECT o.ticket_id, o.owner_id, o.owner_name,
-       CASE WHEN j <= (SELECT count(*) FROM job) THEN 'CREATED'
-            ELSE (ARRAY['STAGE_CHANGED', 'COMMENTED', 'EDITED', 'QUOTATION_SENT'])[1 + pg_temp.pick(j, 40, 4)] END,
-       'ข้อความทดสอบ ' || j, pg_temp.ago(o.days - pg_temp.pick(j, 41, 60), j)
+INSERT INTO sales.ticket_event (ticket_id, actor_id, actor_name, kind, from_status, to_status, message, created_at)
+SELECT o.ticket_id, o.owner_id, o.owner_name, k.kind, CASE WHEN k.kind = 'STAGE_CHANGED' THEN before.sales_stage END,
+       CASE WHEN k.kind = 'STAGE_CHANGED' THEN after.sales_stage END, 'ข้อความทดสอบ ' || j,
+       pg_temp.ago(o.days - pg_temp.pick(j, 41, 60), j)
 FROM generate_series(1, pg_temp.need('sales.ticket_event')) j
-JOIN job o ON o.rn = pg_temp.parent(j, (SELECT count(*) FROM job));
+JOIN job o ON o.rn = pg_temp.parent(j, (SELECT count(*) FROM job))
+CROSS JOIN LATERAL (SELECT CASE WHEN j <= (SELECT count(*) FROM job) THEN 'CREATED'
+                                ELSE (ARRAY['STAGE_CHANGED', 'COMMENTED', 'EDITED', 'QUOTATION_SENT'])[1 + pg_temp.pick(j, 40, 4)]
+                                END AS kind) k
+JOIN stage before ON before.step = 1 + pg_temp.pick(j, 42, greatest(o.step - 1, 1))
+JOIN stage after ON after.step = before.step + 1;
 
 INSERT INTO sales.quotation (ticket_id, number, issued_by, created_by, sales_rep_id, issued_at, total_amount, doc_status,
                              quotation_version, customer_name, customer_address, customer_tax_id, project_name,
