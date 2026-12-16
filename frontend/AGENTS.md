@@ -32,6 +32,8 @@ npx vitest run src/features/leave          # targeted unit tests
 npm test                                   # all unit tests
 npm run build
 npm run test:e2e                           # Playwright, needs the database and backend running
+npm run speed:db                           # local glr_speed database, made up data at 10 times the size (needs the backend jar)
+npm run speed:time                         # times every screen on it at wifi and phone speed, add `-- money` for one
 UI_REACHABLE_UPDATE=1 npx vitest run src/api/serverContract.test.js   # regenerate docs/api/ui-reachable.json
 ```
 

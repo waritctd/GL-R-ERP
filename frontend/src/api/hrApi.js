@@ -66,14 +66,12 @@ export const api = {
     grant: (employeeId, payload) => apiRequest(`${API_ROUTES.adminGrants.root}/${employeeId}`, { method: 'POST', body: payload }),
     revoke: (employeeId, capability) => apiRequest(`${API_ROUTES.adminGrants.root}/${employeeId}/${capability}`, { method: 'DELETE' }),
   },
-  // Admin-only cross-employee activity. Mirrors ActivityLogController; the gate is
+  // Admin-only: who did what, and system errors. Mirrors ActivityLogController; the gate is
   // ActivityLogService.requireAdmin, which re-reads hr.employee.is_admin per request — a client that fakes
   // `admin` on the session gains nothing.
   activityLog: {
-    list: (params) => apiRequest(withQuery(API_ROUTES.activityLog.list, params)),
     audit: (params) => apiRequest(withQuery(API_ROUTES.activityLog.audit, params)),
     events: (params) => apiRequest(withQuery(API_ROUTES.activityLog.events, params)),
-    summary: (params) => apiRequest(withQuery(API_ROUTES.activityLog.summary, params)),
   },
   // Admin-only test send of one weekly digest. Mirrors WeeklyDigestController; the gate is server-side.
   weeklyDigest: {

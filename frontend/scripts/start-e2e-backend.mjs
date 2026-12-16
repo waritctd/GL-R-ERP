@@ -1,29 +1,23 @@
 #!/usr/bin/env node
 // Starts the Spring Boot backend configured for the real-backend e2e suite. Run this in its own terminal (or
-// as a CI step) and let global-setup.js do the reachability check.
+// as a CI step) and let global-setup.js do the reachability check. scripts/speed/ imports the pieces instead.
 
 import { spawn } from 'node:child_process';
 import { connect } from 'node:net';
 import { readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const BACKEND_DIR = join(REPO_ROOT, 'backend');
 const TARGET_DIR = join(BACKEND_DIR, 'target');
-
-const FRONTEND_PORT = process.env.E2E_REAL_FRONTEND_PORT || '5251';
-const SERVER_PORT = process.env.SERVER_PORT || '8080';
-const PGHOST = process.env.PGHOST || '127.0.0.1';
-const PGPORT = process.env.PGPORT || '5432';
-const PGDATABASE = process.env.PGDATABASE || 'hris';
 
 function die(message) {
   console.error(`\n[e2e-backend] ${message}\n`);
   process.exit(1);
 }
 
-function findJar() {
+export function findJar() {
   let entries;
   try {
     entries = readdirSync(TARGET_DIR);
@@ -43,9 +37,9 @@ function findJar() {
   return join(TARGET_DIR, jars[0]);
 }
 
-function checkPostgres() {
+export function checkPostgres(host, port) {
   return new Promise((resolvePromise) => {
-    const socket = connect({ host: PGHOST, port: Number(PGPORT) });
+    const socket = connect({ host, port: Number(port) });
     const finish = (ok) => {
       socket.destroy();
       resolvePromise(ok);
@@ -57,49 +51,72 @@ function checkPostgres() {
   });
 }
 
-const jar = findJar();
-
-if (!(await checkPostgres())) {
-  die(
-    `Nothing listening on ${PGHOST}:${PGPORT} — the backend needs Postgres and will fail to start.\n` +
-      '  Run:  docker compose up -d db\n' +
-      '  ...or a local cluster:  pg_ctlcluster 16 main start && createdb hris'
-  );
+// Everything the backend needs to serve a local browser, on top of whatever environment the caller passes.
+export function backendEnv({ baseEnv, datasourceUrl, username, password, serverPort, origins }) {
+  return {
+    ...baseEnv,
+    // The seed that creates the e2e logins. Without it the app starts perfectly and has no demo accounts in it —
+    // see global-setup.js, which checks for exactly that.
+    SPRING_PROFILES_ACTIVE: 'demo',
+    SPRING_DATASOURCE_URL: datasourceUrl,
+    SPRING_DATASOURCE_USERNAME: username,
+    SPRING_DATASOURCE_PASSWORD: password,
+    SERVER_PORT: serverPort,
+    // The suite runs over plain http; a Secure cookie would never be stored and every request after login would
+    // arrive session-less.
+    SERVER_SESSION_COOKIE_SECURE: 'false',
+    // REQUIRED, and the least obvious thing in this file. The dev server proxies /api, but the browser still sends
+    // its own Origin (http://127.0.0.1:<frontend port>) and Spring's CORS filter rejects an unlisted one with a
+    // bare 403 "Invalid CORS request" — which looks exactly like a failed login.
+    APP_CORS_ALLOWED_ORIGINS: origins.join(','),
+    APP_UPLOADS_DIR: baseEnv.APP_UPLOADS_DIR || join(TARGET_DIR, 'e2e-uploads'),
+  };
 }
 
-const env = {
-  ...process.env,
-  // The seed that creates the e2e logins. Without it the app starts perfectly and has no demo accounts in it —
-  // see global-setup.js, which checks for exactly that.
-  SPRING_PROFILES_ACTIVE: 'demo',
-  SPRING_DATASOURCE_URL: process.env.SPRING_DATASOURCE_URL
-    || `jdbc:postgresql://${PGHOST}:${PGPORT}/${PGDATABASE}`,
-  SPRING_DATASOURCE_USERNAME: process.env.PGUSER || process.env.SPRING_DATASOURCE_USERNAME || 'postgres',
-  SPRING_DATASOURCE_PASSWORD: process.env.PGPASSWORD || process.env.SPRING_DATASOURCE_PASSWORD || 'postgres',
-  SERVER_PORT,
-  // The suite runs over plain http; a Secure cookie would never be stored and every request after login would
-  // arrive session-less.
-  SERVER_SESSION_COOKIE_SECURE: 'false',
-  // REQUIRED, and the least obvious thing in this file. The dev server proxies /api, but the browser still sends
-  // its own Origin (http://127.0.0.1:<frontend port>) and Spring's CORS filter rejects an unlisted one with a
-  // bare 403 "Invalid CORS request" — which looks exactly like a failed login.
-  APP_CORS_ALLOWED_ORIGINS: [
-    `http://127.0.0.1:${FRONTEND_PORT}`,
-    `http://localhost:${FRONTEND_PORT}`,
-    'http://127.0.0.1:5174',
-    'http://localhost:5174',
-  ].join(','),
-  APP_UPLOADS_DIR: process.env.APP_UPLOADS_DIR || join(TARGET_DIR, 'e2e-uploads'),
-};
+async function main() {
+  const FRONTEND_PORT = process.env.E2E_REAL_FRONTEND_PORT || '5251';
+  const SERVER_PORT = process.env.SERVER_PORT || '8080';
+  const PGHOST = process.env.PGHOST || '127.0.0.1';
+  const PGPORT = process.env.PGPORT || '5432';
+  const PGDATABASE = process.env.PGDATABASE || 'hris';
 
-console.log(`[e2e-backend] jar        ${jar}`);
-console.log(`[e2e-backend] datasource ${env.SPRING_DATASOURCE_URL}`);
-console.log(`[e2e-backend] port       ${SERVER_PORT}`);
-console.log(`[e2e-backend] cors       ${env.APP_CORS_ALLOWED_ORIGINS}`);
+  const jar = findJar();
 
-const child = spawn('java', ['-jar', jar], { env, stdio: 'inherit' });
+  if (!(await checkPostgres(PGHOST, PGPORT))) {
+    die(
+      `Nothing listening on ${PGHOST}:${PGPORT} — the backend needs Postgres and will fail to start.\n` +
+        '  Run:  docker compose up -d db\n' +
+        '  ...or a local cluster:  pg_ctlcluster 16 main start && createdb hris'
+    );
+  }
 
-child.on('exit', (code, signal) => process.exit(signal ? 1 : (code ?? 0)));
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => child.kill(signal));
+  const env = backendEnv({
+    baseEnv: process.env,
+    datasourceUrl: process.env.SPRING_DATASOURCE_URL || `jdbc:postgresql://${PGHOST}:${PGPORT}/${PGDATABASE}`,
+    username: process.env.PGUSER || process.env.SPRING_DATASOURCE_USERNAME || 'postgres',
+    password: process.env.PGPASSWORD || process.env.SPRING_DATASOURCE_PASSWORD || 'postgres',
+    serverPort: SERVER_PORT,
+    origins: [
+      `http://127.0.0.1:${FRONTEND_PORT}`,
+      `http://localhost:${FRONTEND_PORT}`,
+      'http://127.0.0.1:5174',
+      'http://localhost:5174',
+    ],
+  });
+
+  console.log(`[e2e-backend] jar        ${jar}`);
+  console.log(`[e2e-backend] datasource ${env.SPRING_DATASOURCE_URL}`);
+  console.log(`[e2e-backend] port       ${SERVER_PORT}`);
+  console.log(`[e2e-backend] cors       ${env.APP_CORS_ALLOWED_ORIGINS}`);
+
+  const child = spawn('java', ['-jar', jar], { env, stdio: 'inherit' });
+
+  child.on('exit', (code, signal) => process.exit(signal ? 1 : (code ?? 0)));
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.on(signal, () => child.kill(signal));
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
 }

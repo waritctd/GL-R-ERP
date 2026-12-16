@@ -9,8 +9,8 @@ import org.springframework.stereotype.Service;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
 
-/** Serves the cross-employee activity log to admins only. This reads every employee's movements through the
- * portal, so the gate is the whole point of the class. It is enforced here rather than in the controller so
+/** Serves who did what, and the system errors, to admins only. This reads every employee's actions, so the gate
+ * is the whole point of the class. It is enforced here rather than in the controller so
  * that no future caller can reach the repository without passing it. */
 @Service
 public class ActivityLogService {
@@ -27,17 +27,6 @@ public class ActivityLogService {
         this.repository = repository;
     }
 
-    public List<ActivityLogEntryDto> list(UserPrincipal actor, LocalDate from, LocalDate to,
-                                          Long employeeId, Integer limit) {
-        requireAdmin(actor);
-        return repository.findRecent(startOf(from), endOf(to), employeeId, clampLimit(limit));
-    }
-
-    public List<ActivityLogSummaryDto> summarize(UserPrincipal actor, LocalDate from, LocalDate to) {
-        requireAdmin(actor);
-        return repository.summarize(startOf(from), endOf(to));
-    }
-
     /** Semantic actions — the "who requested what, who approved what" view. Same gate. */
     public List<AuditEventDto> auditEvents(UserPrincipal actor, LocalDate from, LocalDate to,
                                            Long employeeId, Integer limit) {
@@ -45,8 +34,8 @@ public class ActivityLogService {
         return repository.findAuditEvents(startOf(from), endOf(to), employeeId, clampLimit(limit));
     }
 
-    /** WARN/ERROR events and scheduled-job runs — the half of the Render log a request log cannot see. Same gate as
-     * everything else here. */
+    /** WARN/ERROR events and scheduled-job runs — what the server log holds about trouble. Same gate as everything else
+     * here. */
     public List<AppEventDto> appEvents(UserPrincipal actor, LocalDate from, LocalDate to,
                                        String kind, Integer limit) {
         requireAdmin(actor);

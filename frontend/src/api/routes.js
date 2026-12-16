@@ -21,10 +21,8 @@ export const API_ROUTES = {
   },
   // Admin-only. Mirrors ActivityLogController.
   activityLog: {
-    list: '/api/activity-log',
     audit: '/api/activity-log/audit',
     events: '/api/activity-log/events',
-    summary: '/api/activity-log/summary',
   },
   // System admins only (is_admin). Mirrors GrantAdminController.
   adminGrants: {

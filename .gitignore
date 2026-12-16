@@ -97,6 +97,11 @@ frontend/e2e-real/.auth/
 # Uploads the e2e backend writes when APP_UPLOADS_DIR is left at its default.
 backend/target/e2e-uploads/
 
+# Speed runs (frontend/scripts/speed/): the real row counts from ops/onprem/counts.sql show how big the
+# business is, and the results belong to one computer. Neither goes into this PUBLIC repo.
+frontend/scripts/speed/counts.private.txt
+frontend/speed-results/
+
 # Untracked design-review tooling output (impeccable skill) — not source
 .impeccable/
 

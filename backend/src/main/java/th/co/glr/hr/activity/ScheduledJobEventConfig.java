@@ -7,8 +7,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.support.ScheduledMethodRunnable;
 
 /** Records one hr.app_event row per @Scheduled execution. Why a task decorator and not an aspect. The seven
- * background workers make no HTTP request, so ActivityLogFilter is structurally blind to them — "did the FX
- * fetch run last night?" is unanswerable from a request log. */
+ * background workers make no HTTP request, so nothing else records them — "did the FX fetch run last
+ * night?" is only answerable from these rows. */
 @Configuration
 public class ScheduledJobEventConfig {
 
