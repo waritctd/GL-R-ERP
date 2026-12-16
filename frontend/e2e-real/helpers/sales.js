@@ -708,8 +708,8 @@ export async function setEntryChannel(sessions, ticketId, value, { note = null }
  * {NOT_REQUIRED, WAIVED, CREDIT_CUSTOMER}).
  *
  * ⚠️ This is called as `sessions.sales`, not `sessions.account`, and that is not a workaround: every deal this file drives
- * is created via createDeal(sessions.sales, ...) (see the comment on completeDelivery below —
- * "sessions.sales is therefore always the deal's createdById"), so sessions.sales is also always
+ * is created via createDeal(sessions.sales, ...) so sessions.sales is always the
+ * deal's createdById, and sessions.sales is also always
  * the OWNING rep TicketService#canSetDepositPolicy requires.
  *
  * ⚠️ Needed BEFORE, not merely "at some point before", any deposit-gated step these journeys reach
@@ -833,19 +833,19 @@ export async function declareStockCoverage(sessions, role, ticketId, lines) {
  * fully paid before delivery finished (:1199-1203; never the case here, since
  * {@link confirmFinalPayment} always runs after this).
  */
-// Called as sessions.sales, not sessions.import. TicketService#canWriteDelivery is CEO, or the
-// deal's OWN owning sales rep -- import has no write access to ส่งมอบสินค้า, so calling this
-// as import 403s. Every deal this file drives is created via createTicket(sessions.sales, ...)
-// (sessions.sales is therefore always the deal's createdById), so sessions.sales is also always
-// the owning rep for every call site in this suite.
+// Called as sessions.warehouse: only the warehouse manager records a delivery (request #141, spec 0026;
+// TicketService#canRecordGoods), so the owning rep and the CEO get 403. The demo seed's one warehouse person
+// counts as the manager (WarehouseStaff#managerRecipientIds). The UAT seed has no warehouse persona, so
+// uat-sales-journeys.spec.js cannot pass this step until one is seeded there.
 export async function completeDelivery(sessions, ticketId, { note, recipientName } = {}) {
-  const response = await apiWrite(sessions.sales, 'post', `/api/tickets/${ticketId}/deliveries/complete`, {
+  expect(sessions.warehouse, 'completeDelivery needs a warehouse manager session').toBeTruthy();
+  const response = await apiWrite(sessions.warehouse, 'post', `/api/tickets/${ticketId}/deliveries/complete`, {
     note: note ?? null,
     recipientName: recipientName ?? null,
-    // Ploy ruling 2026-11-20: no confirmed tax invoice, so the sales side records with a note/reference (required).
+    // Ploy ruling 2026-11-20: no confirmed tax invoice, so the delivery is recorded with a note/reference (required).
     noInvoiceNote: 'e2e: ส่งก่อนออกใบกำกับ',
   });
-  expect(response.status(), `sales (owning rep) POST /api/tickets/${ticketId}/deliveries/complete`).toBe(200);
+  expect(response.status(), `warehouse manager POST /api/tickets/${ticketId}/deliveries/complete`).toBe(200);
   const { ticket } = await response.json();
   return ticket;
 }
