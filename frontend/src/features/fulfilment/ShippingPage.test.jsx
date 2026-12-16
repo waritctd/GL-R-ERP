@@ -57,7 +57,7 @@ describe('ShippingPage', () => {
     expect(screen.queryByTestId('leg-readonly-note')).toBeNull();
     // Request #141: one list on ทั้งหมด; the chips carry the counts, a no-invoice row says so, a delivered row says who recorded it.
     expect(screen.getByRole('button', { name: 'รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง 2' })).toBeTruthy();
-    expect(screen.getByTestId('no-invoice-5').textContent).toBe('รอออกเอกสาร - ใบกำกับภาษี');
+    expect(screen.getByTestId('row-status-5').textContent).toBe('รอออกเอกสาร - ใบกำกับภาษี');
     expect(screen.getByTestId('row-how-7').textContent).toContain('ผู้จัดการ ทดสอบ');
     expect(screen.getByTestId('out-card-ALL').getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByTestId('out-card-DELIVERED'));

@@ -14,7 +14,7 @@ import { bangkokTodayIso, formatThaiDate, thaiMonths } from '../../../utils/form
 import { ScheduleDeliverySheet } from '../../warehouse/ScheduleDeliverySheet.jsx';
 import { ShipDateSheet } from './ForwardSheet.jsx';
 import { roundQtyText } from './deliveryRound.js';
-import { shipStatusGroup, shipStatusLabel, UNSET_LABEL, useShipStatuses } from './shipStatusCatalog.js';
+import { roundShipLabel, shipStatusGroup, shipStatusLabel, UNSET_LABEL, useShipStatuses } from './shipStatusCatalog.js';
 
 export { shipStatusGroup, shipStatusLabel };
 
@@ -69,8 +69,8 @@ export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate =
     `คำขอส่งของ ครั้งที่ ${round.roundNo}`, roundQtyText(round), queue, round.shipRemark, isPhone ? corrections : null,
   ].filter(Boolean);
   const chip = (
-    <span className={cn('wrap-normal rounded-full px-2.5 py-0.5 text-xs font-bold', shipTone(round.shipStatus) ?? (round.shipStatus ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid="ship-status-chip">
-      {shipStatusLabel(round.shipStatus)}
+    <span className={cn('wrap-normal rounded-full px-2.5 py-0.5 text-xs font-bold', shipTone(round.shipStatus) ?? (round.shipStatus ? 'bg-info-bg text-info' : roundShipLabel(round) !== UNSET_LABEL ? 'bg-success-bg text-success-dark' : 'bg-surface-muted text-text-secondary'))} data-testid="ship-status-chip">
+      {roundShipLabel(round)}
     </span>
   );
   const actions = (

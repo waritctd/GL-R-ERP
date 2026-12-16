@@ -184,7 +184,7 @@ export const queryKeys = {
   // same route-param-is-a-string reason as ticketDetail above.
   financeDeal: (id) => ['finance', 'deal', id == null ? id : Number(id)],
   ticketPayments: (id) => ['tickets', 'payments', id == null ? id : Number(id)],
-  ticketDeliveries: (id) => ['tickets', 'deliveries', id],
+  ticketDeliveries: (id) => ['tickets', 'deliveries', id == null ? id : Number(id)],
   // ของที่ฉันสั่ง (GET /api/my-incoming).
   myIncoming: () => ['myIncoming'],
   // ของกำลังมา on the deal's ส่งของ tab (GET /api/tickets/{id}/incoming).

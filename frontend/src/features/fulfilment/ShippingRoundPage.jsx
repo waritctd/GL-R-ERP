@@ -20,7 +20,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { formatThaiDate, thaiMonths } from '../../utils/format.js';
 import { ShipStatusSheet } from '../tickets/delivery/ShipStatusSheet.jsx';
-import { shipStatusGroup, shipStatusLabel, useShipStatuses } from '../tickets/delivery/shipStatusCatalog.js';
+import { roundShipLabel, shipStatusGroup, shipStatusLabel, UNSET_LABEL, useShipStatuses } from '../tickets/delivery/shipStatusCatalog.js';
 import { fileSizeText, thaiDateTime, useFileOpener } from '../tickets/delivery/deliveryRound.js';
 import { useProofChange } from '../tickets/delivery/ProofChange.jsx';
 import { mapHref } from '../warehouse/tripText.jsx';
@@ -72,7 +72,8 @@ function StatusTags({ data, Tag }) {
   const status = round.shipStatus;
   return (
     <>
-      {status ? <Tag tone={status === 'CANCELLED' || status === 'DAMAGED' ? 'bad' : status === 'DOC_CORRECTED' ? 'warn' : shipStatusGroup(status) === 'DELIVERED' ? 'ok' : 'now'}>{shipStatusLabel(status)}</Tag> : null}
+      {status ? <Tag tone={status === 'CANCELLED' || status === 'DAMAGED' ? 'bad' : status === 'DOC_CORRECTED' ? 'warn' : shipStatusGroup(status) === 'DELIVERED' ? 'ok' : 'now'}>{shipStatusLabel(status)}</Tag>
+        : roundShipLabel(round) !== UNSET_LABEL ? <Tag tone="ok">{roundShipLabel(round)}</Tag> : null}
       {round.correctionCount > 0 ? <Tag tone="neutral">แก้ไข {round.correctionCount} ครั้ง</Tag> : null}
       {pay ? <Tag tone={pay[1]}>{pay[0]}</Tag> : null}
     </>
