@@ -1103,6 +1103,22 @@ export const api = {
   },
   // Delivery rounds (V236). list -> { order, rounds, approvedQuotations, canStart, startBlockedReason }; the writes
   // return { round }. A file is removed with attachments.delete (the uploader may) and opened with attachments.fileUrl.
+  // ใบจ่ายสินค้า (spec 0027, GoodsIssueController). The manager prefills, issues and cancels; readers list and open. file -> { blob }.
+  goodsIssues: {
+    list: (params = {}) => apiRequest(withQuery(API_ROUTES.goodsIssues.list, params)),
+    get: (id) => apiRequest(API_ROUTES.goodsIssues.byId(id)),
+    jobs: (q = '') => apiRequest(withQuery(API_ROUTES.goodsIssues.jobs, { q })),
+    prefill: (rid) => apiRequest(API_ROUTES.deliveryRequests.goodsIssuePrefill(rid)),
+    issue: (body) => apiRequest(API_ROUTES.goodsIssues.list, { method: 'POST', body }),
+    cancel: (id, reason) => apiRequest(API_ROUTES.goodsIssues.cancel(id), { method: 'POST', body: { reason } }),
+    nextNumber: () => apiRequest(API_ROUTES.goodsIssues.nextNumber),
+    setNextNumber: (next) => apiRequest(API_ROUTES.goodsIssues.nextNumber, { method: 'PUT', body: { next } }),
+    file: async (id, format = 'pdf') => {
+      const res = await apiFetch(withQuery(API_ROUTES.goodsIssues.file(id), { format }), { credentials: 'include' });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'ดาวน์โหลดไม่สำเร็จ'); }
+      return { blob: await res.blob() };
+    },
+  },
   deliveryTrips: {
     home: () => apiRequest(API_ROUTES.deliveryTrips.home),
     // ส่งของออก as one list (request #140): view TODO (default) | ON_TRIP | DELIVERED | ALL, q searches the buyer, invoice number, job code, project

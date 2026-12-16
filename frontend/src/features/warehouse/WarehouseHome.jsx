@@ -28,6 +28,7 @@ import { ScheduleDeliverySheet } from './ScheduleDeliverySheet.jsx';
 import { PickupSheet } from './PickupSheet.jsx';
 import { ShipStatusManager } from './ShipStatusManager.jsx';
 import { useNameModeOwner } from './tripText.jsx';
+import { GoodsIssueForm, GoodsIssueHistory, GoodsIssueView } from './GoodsIssue.jsx';
 
 const SIZE = 50;
 const BACK = { back: '/fulfilment?leg=out', backLabel: 'ส่งของออก' };
@@ -116,6 +117,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   const dir = params.get('dir') === 'asc' ? 'asc' : 'desc';
   const page = Math.max(0, Number(params.get('page')) || 0);
   const q = params.get('q') ?? '';
+  const docType = params.get('type') === 'GI' ? 'GI' : 'ALL'; // เอกสาร filter: ใบจ่ายสินค้า turns the table into the history of every ใบจ่าย
   const from = params.get('from') ?? '';
   const to = params.get('to') ?? '';
   const [search, setSearch] = useState(q);
@@ -129,9 +131,11 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   const [undo, setUndo] = useState(null); // the item whose newest delivery record the manager is taking back
   const [whole, setWhole] = useState(null); // { item, status }: a request with no item lines, recorded as delivered in full
   const [notice, setNotice] = useState(null);
+  const [giForm, setGiForm] = useState(null); // { requestId } the ใบจ่ายสินค้า form is open (requestId null = no งาน)
+  const [giView, setGiView] = useState(null); // the id of the ใบจ่ายสินค้า being read
   const setFilters = useCallback((patch) => setParams((cur) => {
     const next = new URLSearchParams(cur);
-    Object.entries(patch).forEach(([k, v]) => { if (v && !(k === 'view' && v === 'ALL') && !(k === 'sort' && v === 'date') && !(k === 'dir' && v === 'desc') && !(k === 'page' && !Number(v))) next.set(k, v); else next.delete(k); });
+    Object.entries(patch).forEach(([k, v]) => { if (v && !(k === 'type' && v === 'ALL') && !(k === 'view' && v === 'ALL') && !(k === 'sort' && v === 'date') && !(k === 'dir' && v === 'desc') && !(k === 'page' && !Number(v))) next.set(k, v); else next.delete(k); });
     return next;
   }, { replace: true }), [setParams]);
   // The box follows the address when it changes from outside (a bell link opened while already on this screen); what the box
@@ -249,6 +253,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
           ...(item.hasRecord ? [{ key: 'undo', label: item.group === 'DELIVERED' ? 'ย้ายกลับไปคิวรอส่ง' : 'ยกเลิกการบันทึกล่าสุด', tone: 'danger', disabled: undoMutation.isPending,
             onSelect: () => { setNotice(null); undoMutation.reset(); setUndo(item); } }]
             : item.group === 'DELIVERED' ? [{ key: 'back', label: 'ย้ายกลับไปคิวรอส่ง', tone: 'danger', onSelect: () => setBack({ item, status: 'UNSET' }) }] : []),
+          ...(!['DRAFT', 'RETURNED'].includes(round.status) && item.group !== 'CANCELLED' ? [{ key: 'gi', label: 'ออกใบจ่ายสินค้า', onSelect: () => { setNotice(null); setGiForm({ requestId: round.roundId }); } }] : []),
           { key: 'manage', label: 'จัดการสถานะ', icon: 'pencil', onSelect: () => setManage(true) },
         ]}
       />
@@ -304,24 +309,26 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
 
   return (
     <div className="grid min-w-0 gap-3" data-testid="warehouse-home">
-      <CountCards counts={counts} view={view} onPick={(v) => setFilters({ view: v, page: '' })} />
+      {docType === 'GI' ? null : <CountCards counts={counts} view={view} onPick={(v) => setFilters({ view: v, page: '' })} />}
       <div className="grid min-w-0 gap-2.5 rounded-md border border-border bg-surface p-3" data-testid="out-filters">
         <div className="flex flex-wrap items-center gap-2 mobile:grid">
           <input type="search" aria-label="ค้นหาส่งของออก" placeholder="ค้นหาลูกค้า / เลขที่ใบกำกับ / เลขที่เอกสาร / หมายเหตุ" maxLength={100}
             className={cn(FIELD, 'min-w-48 flex-1 rounded-md border border-border-input bg-surface px-3 text-sm')} value={search} data-testid="out-search"
             onChange={(e) => setSearch(e.target.value)} />
-          <PhoneChips label="มุมมองส่งของออก" value={view} onChange={(v) => setFilters({ view: v, page: '' })} items={chipItems} scroll className="min-w-0 max-w-full" />
+          {docType === 'GI' ? null : <PhoneChips label="มุมมองส่งของออก" value={view} onChange={(v) => setFilters({ view: v, type: '', page: '' })} items={chipItems} scroll className="min-w-0 max-w-full" />}
+          <PhoneChips label="ประเภทเอกสาร" value={docType} onChange={(v) => setFilters({ type: v, page: '' })} items={[{ id: 'ALL', label: 'ทุกเอกสาร' }, { id: 'GI', label: 'ใบจ่ายสินค้า' }]} scroll className="min-w-0 max-w-full" />
           <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">
-            <span className="text-sm font-semibold mobile:col-span-3">วันที่ส่ง</span>
-            <ThaiDateInput aria-label="วันที่ส่ง ตั้งแต่" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={from} max={to || undefined} onChange={(e) => setDay('from', e.target.value)} />
+            <span className="text-sm font-semibold mobile:col-span-3">{docType === 'GI' ? 'วันที่ออกใบ' : 'วันที่ส่ง'}</span>
+            <ThaiDateInput aria-label={docType === 'GI' ? 'วันที่ออกใบ ตั้งแต่' : 'วันที่ส่ง ตั้งแต่'} className={FIELD} wrapperClassName="w-40 mobile:w-full" value={from} max={to || undefined} onChange={(e) => setDay('from', e.target.value)} />
             <span aria-hidden="true" className="text-text-muted mobile:hidden">ถึง</span>
-            <ThaiDateInput aria-label="วันที่ส่ง ถึง" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={to} min={from || undefined} onChange={(e) => setDay('to', e.target.value)} />
+            <ThaiDateInput aria-label={docType === 'GI' ? 'วันที่ออกใบ ถึง' : 'วันที่ส่ง ถึง'} className={FIELD} wrapperClassName="w-40 mobile:w-full" value={to} min={from || undefined} onChange={(e) => setDay('to', e.target.value)} />
             <Button type="button" variant="text" className={BTN} data-testid="out-clear-dates" onClick={() => setFilters({ from: '', to: '', page: '' })}>ล้าง</Button>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2 mobile:ml-0 mobile:grid mobile:grid-cols-2">
-            <Button type="button" variant="secondary" className={BTN} disabled={exportFile.isPending} data-testid="out-export" onClick={() => exportFile.mutate()}>
+            {docType === 'GI' ? null : <Button type="button" variant="secondary" className={BTN} disabled={exportFile.isPending} data-testid="out-export" onClick={() => exportFile.mutate()}>
               <Icon name="download" size={16} />{exportFile.isPending ? 'กำลังสร้างไฟล์…' : 'ส่งออก Excel'}
-            </Button>
+            </Button>}
+            {readOnly ? null : <Button type="button" variant="secondary" className={BTN} data-testid="out-issue-gi" onClick={() => { setNotice(null); setGiForm({ requestId: null }); }}>+ ออกใบจ่าย</Button>}
             {readOnly ? null : <Button type="button" variant="primary" className={BTN} data-testid="out-record" onClick={() => setPicker(true)}>บันทึกการส่งสินค้า</Button>}
           </div>
         </div>
@@ -332,6 +339,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
           {(setStatus.error ?? opening.error ?? finishWhole.error ?? exportFile.error)?.message ?? notice}
         </p>
       ) : null}
+      {docType === 'GI' ? <GoodsIssueHistory q={q} from={from} to={to} page={page} onPage={(n) => setFilters({ page: String(n) })} onOpen={setGiView} canSetNumber={!readOnly} /> : (
       <section className="min-w-0 rounded-md border border-border bg-surface" data-testid="out-desk" aria-label="ส่งของออก">
         <div className={cn('grid items-center gap-x-3 border-0 border-b border-solid border-border-subtle px-4 py-2 text-xs font-bold text-text-secondary mobile:hidden', GRID)} role="row">
           {COLUMNS.map(([key, label]) => key ? (
@@ -358,7 +366,11 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
           ) : null}
         </div>
       </section>
+      )}
 
+      {giForm ? <GoodsIssueForm requestId={giForm.requestId} onClose={() => setGiForm(null)}
+        onIssued={(g) => { setGiForm(null); setNotice(`ออกใบจ่ายสินค้า ${g.docNumber} แล้ว`); setFilters({ type: 'GI', page: '' }); setGiView(g.id); }} /> : null}
+      {giView ? <GoodsIssueView id={giView} canCancel={!readOnly} onClose={() => setGiView(null)} /> : null}
       {picker ? <RecordPicker onClose={() => setPicker(false)} onPick={(item) => { setPicker(false); startRecord(item); }} /> : null}
       {manage ? <ShipStatusManager onClose={() => setManage(false)} /> : null}
       {pickupRound ? (

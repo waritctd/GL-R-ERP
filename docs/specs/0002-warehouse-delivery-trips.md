@@ -14,6 +14,7 @@ goods will arrive.
   plans trips, and records deliveries. Other warehouse staff keep today's behaviour; nothing new for them.
 - **Sales** (order owner, keyer, round requester): read the trip plan on their order and get told about it.
 - Today's rule stays: the warehouse never reads the deal or its prices.
+> Reversed in part by spec 0027 (2026-12-16): the warehouse sees **selling prices** on the ใบจ่ายสินค้า endpoints only. Never cost, margin or commission; no other delivery screen gains prices.
 
 ## What exists today (built, on main)
 
