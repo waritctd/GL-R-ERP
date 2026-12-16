@@ -73,9 +73,9 @@ const ACTION_LABEL = {
   [SALES_ACTION.CREATE_IMPORT_REQUEST]: 'ออกใบขอซื้อ (IR)',
   // "Record the quotation outcome".
   [SALES_ACTION.RECORD_QUOTATION_OUTCOME]: 'บันทึกผลใบเสนอราคา',
-  // Same wording IMPORT_ACTION_LABELS.recordDelivery (importActions.js) already uses for the identical
-  // real-world action.
-  [SALES_ACTION.RECORD_DELIVERY]: 'บันทึกส่งมอบ',
+  // Request #141: sales no longer records the delivery (the warehouse manager does); the goods are ready, so the next
+  // step for the rep is sending the delivery request to the warehouse.
+  [SALES_ACTION.RECORD_DELIVERY]: 'ขอส่งของให้คลัง',
   [SALES_ACTION.FOLLOW_UP]: 'ติดตามลูกค้า',
   [SALES_ACTION.LOG_ACTIVITY]: 'บันทึกกิจกรรม',
 };

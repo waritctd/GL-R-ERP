@@ -34,13 +34,33 @@ public class DeliveryTripController {
         return service.home(sessions.requireUser(session));
     }
 
-    /** ส่งของออก as one list (request #140): view TODO, ON_TRIP, DELIVERED or ALL, searched, cut by day. */
+    /** ส่งของออก as one list, a page at a time (request #141): view ALL, QUEUE or DELIVERED, searched, cut by day, sorted. */
     @GetMapping("/outbound")
     DeliveryTripDtos.Outbound outbound(@RequestParam(required = false) String view, @RequestParam(required = false) String q,
                                        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+                                       @RequestParam(required = false) String sort, @RequestParam(required = false) String dir,
+                                       @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
                                        HttpSession session) {
-        return service.outbound(view, q, from, to, sessions.requireUser(session));
+        return service.outbound(view, q, from, to, sort, dir, page, size, sessions.requireUser(session));
+    }
+
+    /** The filtered rows of ส่งของออก as the report's Excel workbook. */
+    @GetMapping("/outbound/export")
+    org.springframework.http.ResponseEntity<byte[]> exportOutbound(@RequestParam(required = false) String view,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to, HttpSession session) {
+        var file = service.exportOutbound(view, q, from, to, sessions.requireUser(session));
+        return org.springframework.http.ResponseEntity.ok()
+            .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                org.springframework.http.ContentDisposition.attachment().filename("outbound-delivery.xlsx").build().toString())
+            .header("X-Export-Rows", String.valueOf(file.rows()))
+            .header("X-Export-Truncated", String.valueOf(file.truncated()))
+            .header(org.springframework.http.HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, "X-Export-Rows, X-Export-Truncated")
+            .contentType(org.springframework.http.MediaType.parseMediaType(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+            .body(file.workbook());
     }
 
     /** The trips tab (spec 0023 p6): THIS_WEEK, NEXT_WEEK or ALL, optionally searched, cut at a few hundred trips. */

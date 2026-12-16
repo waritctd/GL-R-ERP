@@ -53,6 +53,15 @@ public class TicketController {
      * Every TicketDto response goes out through here: mutation responses are built from the raw deal (not through
      * requireViewAccess), so the activity facts are redacted for roles that cannot read activities on this one path.
      */
+    /** Request #141: only the warehouse manager records goods, and these legacy routes answer with the whole (priced) deal, which
+     * the warehouse never reads. The manager records through POST /delivery-requests/{rid}/deliveries, which is price free. */
+    private static void requireNotWarehouseBody(UserPrincipal user) {
+        if (th.co.glr.hr.auth.WarehouseStaff.is(user)) {
+            throw new th.co.glr.hr.common.ApiException(org.springframework.http.HttpStatus.FORBIDDEN,
+                "ผู้จัดการคลังบันทึกการส่งสินค้าที่หน้าส่งของออก");
+        }
+    }
+
     private TicketDetailResponse detail(UserPrincipal user, TicketDto ticket) {
         return new TicketDetailResponse(ticketService.withoutUnreadableActivity(ticket, user));
     }
@@ -178,6 +187,7 @@ public class TicketController {
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
+        requireNotWarehouseBody(user);
         return detail(user, ticketService.recordPartialDelivery(id, request, user));
     }
 
@@ -196,6 +206,7 @@ public class TicketController {
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
+        requireNotWarehouseBody(user);
         return detail(user, ticketService.completeDelivery(id, request, user));
     }
 

@@ -13,33 +13,36 @@ import { bangkokTodayIso, formatThaiDate, thaiMonths } from '../../../utils/form
 import { ScheduleDeliverySheet } from '../../warehouse/ScheduleDeliverySheet.jsx';
 import { ShipDateSheet } from './ForwardSheet.jsx';
 import { roundQtyText } from './deliveryRound.js';
+import { shipStatusGroup, shipStatusLabel, UNSET_LABEL, useShipStatuses } from './shipStatusCatalog.js';
 
-export const SHIP_STATUSES = [
-  { code: 'BY_ROUND', label: 'ตามรอบรถ', hint: 'คลังจัดรอบรถและส่งถึงลูกค้า' },
-  { code: 'PICKUP_WAREHOUSE', label: 'รับเองที่โกดัง', hint: 'ลูกค้ามารับที่คลัง' },
-  { code: 'PICKUP_SHOWROOM', label: 'รับเองที่โชว์รูม', hint: 'ลูกค้ามารับที่โชว์รูม' },
-  { code: 'DELIVERED', label: 'ส่งมอบสินค้าเรียบร้อย', hint: 'บันทึกจำนวนส่งแยกต่างหาก', phoneHint: 'จำนวนส่งบันทึกแยก' },
-  { code: 'DAMAGED', label: 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', hint: 'ระบุในหมายเหตุ', phoneHint: '' },
-  { code: 'DOC_CORRECTED', label: 'แก้ไขเอกสาร', hint: 'ต้องแก้ใบกำกับหรือไฟล์ของคำขอนี้', phoneHint: 'แก้ใบกำกับหรือไฟล์', reason: true },
-  { code: 'CANCELLED', label: 'ยกเลิก', hint: 'เฉพาะคลังสินค้า', phoneHint: 'เฉพาะคลัง', reason: true },
-  { code: 'OTHER', label: 'อื่น ๆ', hint: 'ระบุในหมายเหตุ' },
-];
+export { shipStatusGroup, shipStatusLabel };
+
+// The built-in choices' hints; a status the warehouse manager added has none.
+const HINTS = {
+  BY_ROUND: { hint: 'คลังจัดรอบรถและส่งถึงลูกค้า' },
+  PICKUP_WAREHOUSE: { hint: 'ลูกค้ามารับที่คลัง' },
+  PICKUP_SHOWROOM: { hint: 'ลูกค้ามารับที่โชว์รูม' },
+  DELIVERED: { hint: 'บันทึกจำนวนส่งแยกต่างหาก', phoneHint: 'จำนวนส่งบันทึกแยก' },
+  DAMAGED: { hint: 'ระบุในหมายเหตุ', phoneHint: '' },
+  DOC_CORRECTED: { hint: 'ต้องแก้ใบกำกับหรือไฟล์ของคำขอนี้', phoneHint: 'แก้ใบกำกับหรือไฟล์', reason: true },
+  CANCELLED: { hint: 'ยกเลิกคำขอส่งของนี้', phoneHint: '', reason: true },
+  OTHER: { hint: 'ระบุในหมายเหตุ' },
+};
 // Spec 0023 p3: the warehouse's status menu and this sheet both start with ยังไม่ระบุสถานะ, which clears the status (UNSET).
-export const UNSET_STATUS = { code: 'UNSET', label: 'ยังไม่ระบุสถานะ', hint: 'ล้างสถานะที่ตั้งไว้' };
-export const STATUS_CHOICES = [UNSET_STATUS, ...SHIP_STATUSES];
-const BY_CODE = Object.fromEntries(STATUS_CHOICES.map((s) => [s.code, s]));
-export const SHIP_TONE = { DELIVERED: 'bg-success-bg text-success-dark', DAMAGED: 'bg-danger-bg text-danger', CANCELLED: 'bg-danger-bg text-danger', DOC_CORRECTED: 'bg-warning-bg text-warning' };
+export const UNSET_STATUS = { code: 'UNSET', label: UNSET_LABEL, hint: 'ล้างสถานะที่ตั้งไว้' };
+/** The choices to show: ยังไม่ระบุสถานะ, then every active status (and the one the request has, even if it was stopped). */
+export const statusChoices = (statuses, current = null) => [UNSET_STATUS, ...statuses.filter((s) => s.active || s.code === current).map((s) => ({ ...s, ...HINTS[s.code] }))];
+// A status on the delivered side is green, whatever its name; the built-in problems keep their colours.
+export const shipTone = (code) => (shipStatusGroup(code) === 'DELIVERED' ? 'bg-success-bg text-success-dark' : SHIP_TONE[code]);
+export const SHIP_TONE = { DAMAGED: 'bg-danger-bg text-danger', CANCELLED: 'bg-danger-bg text-danger', DOC_CORRECTED: 'bg-warning-bg text-warning' };
 
 // "14 ธ.ค." for a phone line (the board drops the year there).
 const formatThaiDateShort = (iso) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(iso ?? ''); return m ? `${Number(m[2])} ${thaiMonths[Number(m[1]) - 1]}` : ''; };
 
-export function shipStatusLabel(code) {
-  return code ? BY_CODE[code]?.label ?? code : UNSET_STATUS.label;
-}
-
 /** The board's one row per round (RV2): place first, the invoice number as the second line, one chip, and the two actions. */
 /** `flat`: a row inside a card (no border of its own). `toggle` ({ open, onToggle, id }): the chevron that opens the round's details. */
 export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate = false, flat = false, toggle = null }) {
+  useShipStatuses();
   const [open, setOpen] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
   const [dateError, setDateError] = useState(null);
@@ -65,7 +68,7 @@ export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate =
     `คำขอส่งของ ครั้งที่ ${round.roundNo}`, roundQtyText(round), queue, round.shipRemark, isPhone ? corrections : null,
   ].filter(Boolean);
   const chip = (
-    <span className={cn('wrap-normal rounded-full px-2.5 py-0.5 text-xs font-bold', SHIP_TONE[round.shipStatus] ?? (round.shipStatus ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid="ship-status-chip">
+    <span className={cn('wrap-normal rounded-full px-2.5 py-0.5 text-xs font-bold', shipTone(round.shipStatus) ?? (round.shipStatus ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid="ship-status-chip">
       {shipStatusLabel(round.shipStatus)}
     </span>
   );
@@ -108,12 +111,13 @@ export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate =
 export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = null, onClose }) {
   const queryClient = useQueryClient();
   const isPhone = useIsMobile();
+  const choices = statusChoices(useShipStatuses(), round.shipStatus);
   const [status, setStatus] = useState(initialStatus ?? round.shipStatus ?? null);
   const [reason, setReason] = useState('');
   const [remark, setRemark] = useState(round.shipRemark ?? '');
   const [error, setError] = useState(null);
   const [form, setForm] = useState(false);
-  const needsReason = Boolean(status && BY_CODE[status]?.reason);
+  const needsReason = Boolean(status && HINTS[status]?.reason);
   // Spec 0023 p3-4: for the warehouse planner, ตามรอบรถ on an invoiced request is the delivery form, from every page that has this sheet.
   const toForm = status === 'BY_ROUND' && round.status === 'INVOICED' && Boolean(round.canCancelShip);
   const reasonOk = !needsReason || (reason.trim().length >= 5 && reason.trim().length <= 1000);
@@ -162,8 +166,8 @@ export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = n
     >
       <div className="-mx-2 flex flex-col md:-mx-3 md:-my-3">
         <div role="radiogroup" aria-label="สถานะการส่ง" className="flex flex-col">
-          {STATUS_CHOICES.filter((s) => s.code !== 'UNSET' || round.shipStatus).map((s) => {
-            const locked = s.code === 'CANCELLED' && !round.canCancelShip;
+          {choices.filter((s) => s.code !== 'UNSET' || round.shipStatus).map((s) => {
+            const locked = false;
             return (
               <label
                 key={s.code}

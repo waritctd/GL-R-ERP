@@ -15,10 +15,18 @@ public record RoundDeliveryRequest(
     @Size(max = 255) String recipientName,
     @Size(max = 2000) String note,
     String noInvoiceNote,
-    String source
+    String source,
+    /** Request #141: a status on the delivered side to save with the record, in the same transaction. Applied only when the
+     * record leaves nothing to deliver; a partial quantity keeps the job in the queue and leaves the status as it was. */
+    String shipStatus
 ) {
     public RoundDeliveryRequest(List<RecordDeliveryRequest.Line> lines, Boolean complete, LocalDate deliveredOn,
+                                String recipientName, String note, String noInvoiceNote, String source) {
+        this(lines, complete, deliveredOn, recipientName, note, noInvoiceNote, source, null);
+    }
+
+    public RoundDeliveryRequest(List<RecordDeliveryRequest.Line> lines, Boolean complete, LocalDate deliveredOn,
                                 String recipientName, String note, String noInvoiceNote) {
-        this(lines, complete, deliveredOn, recipientName, note, noInvoiceNote, null);
+        this(lines, complete, deliveredOn, recipientName, note, noInvoiceNote, null, null);
     }
 }

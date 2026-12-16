@@ -15,7 +15,7 @@ import { cn } from '../../utils/cn.js';
 import { TripFormSheet } from './TripFormSheet.jsx';
 import { TripSheet } from './TripSheet.jsx';
 import { dowShort, mapHref, useNameModeOwner } from './tripText.jsx';
-import { shipStatusLabel } from '../tickets/delivery/ShipStatusSheet.jsx';
+import { shipStatusGroup, shipStatusLabel, useShipStatuses } from '../tickets/delivery/shipStatusCatalog.js';
 
 const GRID = 'md:grid md:grid-cols-[9rem_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1.3fr)_5rem] md:items-start md:gap-3';
 const HEAD = ['วันที่ส่งสินค้า', 'ชื่อที่ออกใบกำกับ', 'เลขที่ใบกำกับ', 'เอกสารอื่น ๆ', 'สถานที่ส่ง', ''];
@@ -43,8 +43,8 @@ export function scheduleRows(trips) {
             .map((r) => [`${r.deliveryAddress ?? ''}|${r.deliveryMapUrl ?? ''}`, { address: r.deliveryAddress ?? null, map: mapHref(r) }])).values()],
           pickup: rounds.every((r) => r.customerPickup),
           // The delivery status shows on every row (p11): delivered by the trip or on the job's page, delayed, or the status the request carries.
-          state: rounds.every((r) => r.state === 'DELIVERED' || r.shipStatus === 'DELIVERED') ? 'ส่งแล้ว' : rounds.every((r) => r.state === 'DELAYED') ? 'เลื่อนส่ง'
-            : ['DAMAGED', 'DOC_CORRECTED', 'OTHER'].includes(first.shipStatus) ? shipStatusLabel(first.shipStatus) : null,
+          state: rounds.every((r) => r.state === 'DELIVERED' || shipStatusGroup(r.shipStatus) === 'DELIVERED') ? 'ส่งแล้ว' : rounds.every((r) => r.state === 'DELAYED') ? 'เลื่อนส่ง'
+            : (['DAMAGED', 'DOC_CORRECTED', 'OTHER'].includes(first.shipStatus) || String(first.shipStatus ?? '').startsWith('OWN_')) ? shipStatusLabel(first.shipStatus) : null,
         };
       });
     });
@@ -89,6 +89,7 @@ function OtherDocs({ row, editable }) {
 /** `planner`: the warehouse manager (create, edit, cancel, deliver). `warehouse`: any warehouse person (เลื่อนส่ง, เอกสารอื่น ๆ). */
 export function TripsSchedule({ planner = false, warehouse = false, userId = null, registerNewTrip = null }) {
   useNameModeOwner(userId);
+  useShipStatuses();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();

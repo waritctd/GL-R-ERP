@@ -445,7 +445,7 @@ function PastRound({ round, proof, onBill = null, ticketId }) {
  * order with no rounds, or when the rounds cannot be read.
  * Whoever holds the issuer grant gets the TaxInvoiceStep on a FORWARDED round (`round.viewer.canIssue`, the server's call).
  */
-export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, multiOrder = false, pinInvoiceToShell = false, canBillRound = false, canAddProof = false }) {
+export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, multiOrder = false, pinInvoiceToShell = false, canBillRound = false, canAddProof = false }) {
   const isPhone = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const [localOpen, setLocalOpen] = useState(false);
@@ -576,10 +576,8 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
   const percent = ordered > 0 ? Math.min(100, Math.round((delivered / ordered) * 100)) : 0;
   // The warehouse reads no deal: it may still record before the invoice through the oldest sent round it can see.
   const uninvoiced = isWarehouse ? [...rounds].filter((r) => ['SENT', 'FORWARDED'].includes(r.status)).sort((a, b) => a.roundNo - b.roundNo)[0] ?? null : null;
-  const missing = items.some((i) => Number(i.qty || 0) - Number(i.qtyNotDelivered || 0) - Number(i.qtyDelivered || 0) > 0);
   // The no-invoice path (a note is required) is always a SECONDARY way to record while goods are still to deliver.
-  const salesNoInvoice = canRecordNoInvoice && !readsNoDeal && missing;
-  const noInvoiceSheet = noInvoiceOpen || (recordNext && !recordRound && salesNoInvoice);
+  const noInvoiceSheet = noInvoiceOpen;
   const orderLabel = multiOrder || order.orderNo > 1 || order.parentCode ? `ออเดอร์ ${order.orderNo} · ` : '';
   const left = Math.max(0, ordered - delivered);
   // M10: nothing is open yet, so a phone shows the next round's four steps still to do.
@@ -752,10 +750,8 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
           บันทึกการส่งโดยยังไม่มีใบกำกับ
         </Button>
       ) : null}
-      {salesNoInvoice ? (
-        <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid="record-no-invoice-button" onClick={() => setNoInvoiceOpen(true)}>
-          บันทึกการส่งโดยยังไม่มีใบกำกับ
-        </Button>
+      {!isWarehouse && !dealless && invoicedRounds.length ? (
+        <p className="m-0 text-sm text-text-muted" data-testid="record-by-warehouse">ผู้จัดการคลังเป็นผู้บันทึกการส่งสินค้า</p>
       ) : null}
       {primaryRecord ? (
         <div
@@ -780,7 +776,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
         />
       ) : null}
       {recordRound ? (
-        <RecordDeliverySheet round={recordRound} order={order} ticketId={ticketId} events={ticketQuery.data?.events ?? null} items={ticketQuery.data?.items ?? []} fulfilmentStatus={ticketQuery.data?.summary?.fulfillmentStatus ?? null} onClose={closeRecord} onDone={recordDone} />
+        <RecordDeliverySheet round={recordRound.status === 'INVOICED' ? recordRound : null} uninvoicedRound={recordRound.status === 'INVOICED' ? null : recordRound} order={order} ticketId={ticketId} events={ticketQuery.data?.events ?? null} items={ticketQuery.data?.items ?? []} fulfilmentStatus={ticketQuery.data?.summary?.fulfillmentStatus ?? null} onClose={closeRecord} onDone={recordDone} />
       ) : null}
       {voiding ? <VoidInvoiceSheet round={voiding} ticketId={ticketId} onClose={() => setVoiding(null)} /> : null}
       {forwardFor ? (

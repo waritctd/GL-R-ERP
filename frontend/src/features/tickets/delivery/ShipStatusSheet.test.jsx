@@ -18,14 +18,14 @@ const mount = (r) => render(<QueryClientProvider client={new QueryClient()}><Shi
 describe('ShipStatusRow', () => {
   afterEach(cleanup);
 
-  it('shows the unset label, hides the button without the right, and keeps cancel disabled for a non-planner', () => {
+  it('shows the unset label and hides the button without the right', () => {
     mount(round({ canSetShipStatus: false }));
     expect(screen.getByTestId('ship-status-chip').textContent).toBe('ยังไม่ระบุสถานะ');
     expect(screen.queryByTestId('ship-status-edit')).toBeNull();
     cleanup();
     mount(round());
     fireEvent.click(screen.getByTestId('ship-status-edit'));
-    expect(screen.getByTestId('ship-status-option-CANCELLED').querySelector('input').disabled).toBe(true);
+    expect(screen.getByTestId('ship-status-option-CANCELLED').querySelector('input').disabled).toBe(false); // only the manager sees the button at all
   });
 
   it('saves สินค้าชำรุด with its remark and no reason', async () => {

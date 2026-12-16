@@ -49,7 +49,7 @@ export function TripFormSheet({ trip, today, routes = [], waiting, initialIds, p
 
   return (
     <Modal
-      title={trip ? 'แก้ไขรอบรถ' : 'สร้างรอบรถ'}
+      title={trip ? 'แก้ไขรอบรถ' : 'เปิดรอบรถ'}
       onClose={pending ? () => {} : onClose}
       testId="trip-form"
       footer={(

@@ -10,7 +10,7 @@ import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { cn } from '../../utils/cn.js';
 import { CopyButton } from '../tickets/delivery/RoundDeliveryCards.jsx';
-import { shipStatusLabel } from '../tickets/delivery/ShipStatusSheet.jsx';
+import { shipStatusLabel, useShipStatuses } from '../tickets/delivery/shipStatusCatalog.js';
 import { mapHref, RoundText, stopsText, telHref, tripDayLabel } from './tripText.jsx';
 
 const LINK_BTN = cn(buttonVariants({ variant: 'secondary' }), 'min-h-11 flex-1 gap-2');
@@ -39,6 +39,7 @@ function StopDetail({ round, children }) {
 }
 
 export function TripSheet({ canEdit = false, canDelay = canEdit, trip, today, onClose, onEdit, onChanged, onDelivered, onOpenOrder }) {
+  useShipStatuses();
   const [confirm, setConfirm] = useState(null); // 'deliver' | 'cancel'
   const [results, setResults] = useState([]);
   const delay = useMutation({

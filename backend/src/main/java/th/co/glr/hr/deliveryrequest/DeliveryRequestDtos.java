@@ -165,6 +165,15 @@ public final class DeliveryRequestDtos {
      * {@code remark}: for the drivers, at most 500; null clears it. */
     public record ShipStatusRequest(String shipStatus, String reason, String remark) {}
 
+    /** POST /delivery-requests/ship-statuses: a status of her own. {@code group}: QUEUE or DELIVERED. */
+    public record NewShipStatusRequest(String label, String group) {}
+
+    /** PATCH /delivery-requests/ship-statuses/{code}: rename, stop or resume, or (while unused) move to the other group. */
+    public record ShipStatusUpdateRequest(String label, Boolean active, String group) {}
+
+    public record ShipStatusesResponse(List<ShipStatusCatalog.Status> statuses) {}
+
+    /** The eight built-in statuses (also what a hand-wired test sees); the live list is {@link ShipStatusCatalog}. */
     public static final java.util.Set<String> SHIP_STATUSES = java.util.Set.of("BY_ROUND", "PICKUP_WAREHOUSE",
         "PICKUP_SHOWROOM", "DELIVERED", "DAMAGED", "DOC_CORRECTED", "CANCELLED", "OTHER");
 
@@ -191,6 +200,12 @@ public final class DeliveryRequestDtos {
     /** The last goods recorded against a round: the day, and for a customer pickup who collected them ({@code by} is null
      * for a delivery). */
     public record HandoverDto(java.time.LocalDate on, String by) {}
+
+    /** The delivery record an undo would take back (request #141): its day, pieces, who recorded it and who received it. */
+    public record LatestDeliveryDto(long deliveryId, java.time.LocalDate deliveredOn, java.math.BigDecimal qty, String recordedBy,
+                                    String recipientName, boolean onlyRecord, List<LatestDeliveryLineDto> lines) {}
+
+    public record LatestDeliveryLineDto(String model, java.math.BigDecimal qty) {}
 
     /** The warehouse's plan for this round (V248), null when it was never on a trip. {@code state}: PLANNED, DELAYED,
      * REMOVED or DELIVERED. */

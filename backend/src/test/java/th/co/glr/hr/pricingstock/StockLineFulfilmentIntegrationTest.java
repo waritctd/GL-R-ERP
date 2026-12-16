@@ -120,11 +120,19 @@ class StockLineFulfilmentIntegrationTest extends AbstractStockLineIntegrationTes
         long itemId = ticketItemId("Stock A");
 
         DeliveryRoundFixture.ensureInvoicedRound(jdbc, ticketId);
+        // Request #141: the warehouse manager records the delivery, not the rep.
+        long whId = new th.co.glr.hr.employee.EmployeeRepository(jdbc,
+            new th.co.glr.hr.employee.EmployeeReferenceRepository(jdbc), new th.co.glr.hr.employee.EmployeeCodeGenerator(jdbc))
+            .create(new th.co.glr.hr.employee.UpsertEmployeeRequest(null, null, "ผู้จัดการคลัง สต็อก", null, null, null, null, null, null, null,
+                "wh-mgr-stock@glr.co.th", null, "WH", "คลังสินค้า", "คลังสินค้า", "ผู้จัดการ", null, null, "ACT",
+                new BigDecimal("30000"), null, null, null, null, null, null, null));
+        var warehouse = new th.co.glr.hr.auth.UserPrincipal(whId, "wh-mgr-stock@glr.co.th", "warehouse", "warehouse", whId, true,
+            java.time.LocalDate.of(2020, 1, 1), false, null, false);
         assertThatThrownBy(() -> ticketService.recordPartialDelivery(ticketId, new RecordDeliveryRequest("STOCK", null,
-            List.of(new RecordDeliveryRequest.Line(itemId, new BigDecimal("11"))), null), salesActor))
+            List.of(new RecordDeliveryRequest.Line(itemId, new BigDecimal("11"))), null), warehouse))
             .hasMessageContaining("เกิน"); // the round covers 10: one over is refused
         var after = ticketService.recordPartialDelivery(ticketId, new RecordDeliveryRequest("STOCK", null,
-            List.of(new RecordDeliveryRequest.Line(itemId, new BigDecimal("10"))), null), salesActor);
+            List.of(new RecordDeliveryRequest.Line(itemId, new BigDecimal("10"))), null), warehouse);
 
         assertThat(after.items()).singleElement()
             .satisfies(i -> assertThat(i.qtyDelivered()).isEqualByComparingTo("10"));

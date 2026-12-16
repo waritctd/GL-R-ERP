@@ -23,6 +23,11 @@ public interface SalesNotificationMailer {
         managerIds.forEach(id -> emailForEmployee(id, title, message, link));
     }
 
+    /** A new job in the warehouse manager's queue: one mail to the post, the configured cc only when {@code withCc}. */
+    default void emailWarehouseAlert(List<Long> managerIds, String subject, String message, String link, boolean withCc) {
+        managerIds.forEach(id -> emailForEmployee(id, subject, message, link));
+    }
+
     /** In-app only — writes the notification row and sends nothing. Exists for the integration tests that assert on
      * hr.notification rows and have no interest in mail. */
     SalesNotificationMailer NO_OP = new SalesNotificationMailer() {

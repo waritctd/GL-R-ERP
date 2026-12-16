@@ -4428,8 +4428,16 @@ function mockRoundsCanWrite(ticket, user) {
   return user.role === 'ceo' || isSalesOwner(ticket, user);
 }
 
-const MOCK_SHIP_STATUSES = ['BY_ROUND', 'PICKUP_WAREHOUSE', 'PICKUP_SHOWROOM', 'DELIVERED', 'DAMAGED', 'DOC_CORRECTED', 'CANCELLED', 'OTHER'];
-const MOCK_SHIP_LABEL = { UNSET: 'ยังไม่ระบุสถานะ', BY_ROUND: 'ตามรอบรถ', PICKUP_WAREHOUSE: 'รับเองที่โกดัง', PICKUP_SHOWROOM: 'รับเองที่โชว์รูม', DELIVERED: 'ส่งมอบสินค้าเรียบร้อย', DAMAGED: 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', DOC_CORRECTED: 'แก้ไขเอกสาร', CANCELLED: 'ยกเลิก', OTHER: 'อื่น ๆ' };
+// ShipStatusCatalog (V286): the built-in eight (locked) and the warehouse manager's own.
+const mockShipStatuses = [
+  ['BY_ROUND', 'ตามรอบรถ', 'QUEUE'], ['PICKUP_WAREHOUSE', 'รับเองที่โกดัง', 'QUEUE'], ['PICKUP_SHOWROOM', 'รับเองที่โชว์รูม', 'QUEUE'],
+  ['DELIVERED', 'ส่งมอบสินค้าเรียบร้อย', 'DELIVERED'], ['DAMAGED', 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', 'QUEUE'], ['DOC_CORRECTED', 'แก้ไขเอกสาร', 'QUEUE'],
+  ['CANCELLED', 'ยกเลิก', 'QUEUE'], ['OTHER', 'อื่น ๆ', 'QUEUE'],
+].map(([code, label, group]) => ({ code, label, group, system: true, active: true }));
+const mockShipStatus = (code) => mockShipStatuses.find((x) => x.code === code);
+const mockShipLabel = (code) => (code ? mockShipStatus(code)?.label ?? code : 'ยังไม่ระบุสถานะ');
+const mockShipDeliveredGroup = (code) => mockShipStatus(code)?.group === 'DELIVERED';
+const mockShipUsed = (code) => mockDeliveryRequests.some((r) => r.shipStatus === code);
 
 // DeliveryRequestService#recordDocCorrection: a voided invoice or a replaced file is one history row and one DELIVERY_DOC_CORRECTED event.
 function mockDocCorrection(round, ticket, user, reason, what) {
@@ -4596,6 +4604,54 @@ function mockWarehouse() {
 function mockRequireOutboundReader() {
   const reader = requireSession();
   if (!['ceo', 'sales', 'account'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
+}
+
+// DeliveryTripRepository#desk (request #141): a request is DELIVERED when its status is on the delivered side, or it is invoiced with nothing left;
+// every other sent request is in the queue (ตามรอบรถ with no round, on an open round, a pickup not collected, partly delivered, postponed).
+function mockDeskItem(r) {
+  const item = mockTripRoundItem(r);
+  const own = mockTrips.filter((t) => t.status !== 'CANCELLED').flatMap((t) => t.rows.filter((x) => x.roundId === r.id).map((x) => ({ t, x })));
+  const planned = own.find(({ x }) => x.state === 'PLANNED');
+  const deliveredRow = own.find(({ x }) => x.state === 'DELIVERED');
+  const lines = (r.lines ?? []).length > 0;
+  const noWork = r.status === 'INVOICED' && (lines ? !mockRoundHasRemaining(r) : r.shipStatus === 'DELIVERED' || Boolean(deliveredRow));
+  const done = mockShipDeliveredGroup(r.shipStatus) || noWork;
+  const recorded = (db.deliveryRecords ?? []).some((x) => x.deliveryRequestId === r.id);
+  const day = done ? r.recordedOn ?? deliveredRow?.t.deliveryDate ?? r.plannedShipDate ?? r.requestedDate ?? null
+    : planned?.t.deliveryDate ?? r.plannedShipDate ?? r.requestedDate ?? null;
+  const trip = !done ? planned?.t : null;
+  return {
+    round: item, group: r.shipStatus === 'CANCELLED' ? 'CANCELLED' : done ? 'DELIVERED' : 'QUEUE', day, tripId: trip?.id ?? null, tripDate: trip?.deliveryDate ?? null, tripSlot: trip?.timeSlot ?? null,
+    tripVehicleType: trip?.vehicleType ?? null, statusGroup: mockShipStatus(r.shipStatus)?.group ?? 'QUEUE', statusLabel: mockShipLabel(r.shipStatus),
+    recordedSource: !done ? null : r.recordedByName || recorded || deliveredRow ? 'RECORDED' : lines ? 'STATUS' : 'IMPORTED',
+    recordedByName: done ? r.recordedByName ?? null : null, recordedOn: done ? r.recordedOn ?? null : null, hasRecord: recorded,
+  };
+}
+function mockDeskPage(params = {}, all = false) {
+  mockRequireOutboundReader();
+  if (requireSession().role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  const view = params.view || 'ALL';
+  if (!['ALL', 'QUEUE', 'DELIVERED'].includes(view)) fail('เลือกมุมมองของรายการส่งของออก');
+  const sort = params.sort || 'date';
+  if (!['date', 'customer', 'doc', 'status'].includes(sort)) fail('เลือกคอลัมน์ที่เรียง');
+  const desc = (params.dir || 'desc') !== 'asc';
+  const size = all ? 5000 : Math.min(Math.max(Number(params.size) || 50, 1), 100);
+  const page = Math.max(Number(params.page) || 0, 0);
+  const q = String(params.q ?? '').trim().toLowerCase();
+  const from = params.from || null;
+  const to = params.to || null;
+  const rows = mockDeliveryRequests.filter((r) => ['SENT', 'FORWARDED', 'INVOICED'].includes(r.status)).map(mockDeskItem)
+    .filter((i) => !q || [i.round.customerName, i.round.invoiceNumber, i.round.displayCode, i.round.projectName, i.round.note, i.round.otherDocs]
+      .some((v) => String(v ?? '').toLowerCase().includes(q)))
+    .filter((i) => (!from || (i.day && i.day >= from)) && (!to || (i.day && i.day <= to)));
+  const key = { date: (i) => i.day ?? '', customer: (i) => i.round.customerName ?? '', doc: (i) => i.round.invoiceNumber ?? '', status: (i) => i.statusLabel }[sort];
+  const shown = rows.filter((i) => view === 'ALL' || i.group === view)
+    .sort((a, b) => (desc ? -1 : 1) * String(key(a)).localeCompare(String(key(b))) || b.round.roundId - a.round.roundId);
+  const count = (g) => rows.filter((i) => i.group === g).length;
+  return {
+    today: bangkokTodayIso(), counts: { all: rows.length, queue: count('QUEUE'), delivered: count('DELIVERED') }, // all can be more than the two: a cancelled request is in neither
+    page, size, total: shown.length, items: shown.slice(page * size, page * size + size),
+  };
 }
 
 // DeliveryTripDtos.SLOTS / VEHICLE_TYPES (V282).
@@ -5161,7 +5217,7 @@ function mockRoundDto(round, ticket, user) {
     } : null,
     lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null, plannedShipDate: round.plannedShipDate ?? null,
     shipStatus: round.shipStatus ?? null, shipRemark: round.shipRemark ?? null, correctionCount: (round.events ?? []).filter((e) => e.kind === 'DOC_CORRECTION').length,
-    canSetShipStatus: round.status !== 'DRAFT' && (mockRoundsCanWrite(ticket, user) || (user.role === 'warehouse' && mockIsTripPlanner(user))),
+    canSetShipStatus: round.status !== 'DRAFT' && user.role === 'warehouse' && mockIsTripPlanner(user),
     canCancelShip: round.status !== 'DRAFT' && user.role === 'warehouse' && mockIsTripPlanner(user),
     customerCode: round.customerCode ?? null,
     customerCodeName: mockAccountingCodes.find((c) => c.code === round.customerCode)?.name ?? null,
@@ -5175,7 +5231,7 @@ function mockRoundDto(round, ticket, user) {
       uploaderSide: a.uploaderSide ?? 'SYSTEM', uploadedById: a.uploadedBy, uploadedByName: db.users.find((u) => u.id === a.uploadedBy)?.name ?? null,
       uploadedAt: a.uploadedAt,
     })),
-    viewer: { canEdit: editable, canSend: editable, canReview: user.role === 'warehouse' && round.status === 'SENT', canIssue: mockIsIssuer(user) && round.status === 'FORWARDED',
+    viewer: { canEdit: editable, canSend: editable, canReview: user.role === 'warehouse' && round.status === 'SENT', canIssue: (mockIsIssuer(user) && round.status === 'FORWARDED') || (user.role === 'warehouse' && mockIsTripPlanner(user) && ['SENT', 'FORWARDED'].includes(round.status)),
       canRecordDelivery: mockRoundRecordable(round, ticket, user),
       recordBlockedReason: null,
       canVoid: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
@@ -5184,7 +5240,7 @@ function mockRoundDto(round, ticket, user) {
 }
 
 // DeliveryRequestService#toDto: an INVOICED round with quantity left that the viewer may record against.
-const mockRoundRecordable = (round, ticket, user) => round.status === 'INVOICED' && (user.role === 'warehouse' || mockRoundsCanWrite(ticket, user))
+const mockRoundRecordable = (round, ticket, user) => !['DRAFT', 'RETURNED'].includes(round.status) && user.role === 'warehouse' && mockIsTripPlanner(user)
   && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockRoundHasRemaining(round);
 
 // DeliveryRequestService.VoidCtx: an issuer-grant holder, or account inside its list scope.
@@ -6451,10 +6507,32 @@ function mockReleaseNotifiedUserIds(releaseId) {
     .map((n) => n.userId));
 }
 
-function addNotification(userId, ticketId, ticketCode, type, message, link = null) {
+function addNotification(userId, ticketId, ticketCode, type, message, link = null, title = null) {
   const nextId = Math.max(...db.notifications.map((n) => n.id), 0) + 1;
-  db.notifications.unshift({ id: nextId, userId, ticketId, ticketCode, type, message, ...(link ? { link } : {}), read: false, createdAt: new Date().toISOString() });
+  db.notifications.unshift({ id: nextId, userId, ticketId, ticketCode, type, message, ...(title ? { title } : {}), ...(link ? { link } : {}), read: false, createdAt: new Date().toISOString() });
 }
+
+// DeliveryRequestService#alertBody / #managerAlertLink (request #141): the warehouse manager's alert for a new job in her queue.
+function mockManagerAlertBody(lead, ticket, round, todo) {
+  const pickup = round.customerPickup || String(round.shipStatus ?? '').startsWith('PICKUP_');
+  const contact = (round.deliveryContacts ?? [])[0];
+  const lines = round.lines ?? [];
+  const ref = mockRoundOrderRef(ticket).displayCode;
+  return [
+    lead, '', `ลูกค้า: ${round.invoiceCustomerName ?? ticket.customerName}`, `งาน: ${ref} คำขอส่งของ ครั้งที่ ${round.roundNo}`,
+    ...(round.requestedDate ? [`วันที่ต้องการ: ${mockThaiLongDate(round.requestedDate)}`] : []),
+    ...(pickup ? [`การรับสินค้า: ${round.shipStatus === 'PICKUP_SHOWROOM' ? 'รับเองที่โชว์รูม' : round.shipStatus === 'PICKUP_WAREHOUSE' ? 'รับเองที่โกดัง' : 'ลูกค้ามารับเอง'}`]
+      : round.deliveryAddress ? [`สถานที่ส่ง: ${String(round.deliveryAddress).replace(/\s+/g, ' ').trim()}`] : []),
+    ...(contact ? [`ผู้ติดต่อ: ${contact.name ?? ''}${contact.phone ? ` ${contact.phone}` : ''}`] : []),
+    `ฝ่ายขาย: คุณ${ticket.createdByName}`,
+    ...(lines.length ? ['', 'รายการสินค้า:', ...lines.slice(0, 10).map((l, i) => {
+      const item = ticket.items.find((it) => it.id === l.itemId);
+      return `${i + 1}. ${[item?.brand, item?.model, item?.size].filter(Boolean).join(' ') || l.itemId} · ${Number(l.qty)}`;
+    })] : []),
+    ...(todo ? ['', `สิ่งที่ต้องทำต่อ: ${todo}`] : []),
+  ].join('\n');
+}
+const mockManagerAlertLink = (filter) => `/fulfilment?leg=out&q=${encodeURIComponent(filter)}`;
 
 // Mirrors ThaiText.money (backend/src/main/java/th/co/glr/hr/common/ThaiText.java): "," grouping, no decimals
 // for a whole amount, ".2f" for anything else — not a bare toLocaleString(), which always shows either 0 or 2
@@ -19378,7 +19456,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const today = bangkokTodayIso();
       const planned = new Set(mockTrips.flatMap((t) => t.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId)));
       mockTrips.forEach((t) => t.rows.filter((r) => r.state === 'DELIVERED').forEach((r) => planned.add(r.roundId)));
-      const free = mockDeliveryRequests.filter((r) => !planned.has(r.id)).map((r) => mockTripRoundItem(r))
+      const free = mockDeliveryRequests.filter((r) => !planned.has(r.id) && r.shipStatus !== 'CANCELLED').map((r) => mockTripRoundItem(r))
         .sort((a, b) => (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999'));
       return delay({
         today,
@@ -19390,44 +19468,17 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         routes: [...new Set(mockTrips.map((t) => t.route).filter(Boolean).reverse())].slice(0, 6),
       });
     },
-    // DeliveryTripService#outbound (request #140): one list in four groups (TODO, ON_TRIP, DELIVERED, ALL), searched and cut by day.
-    // The dates cut DELIVERED only (no dates: the last 30 days). Counts follow q, and the dates for DELIVERED, whatever view is shown.
+    // DeliveryTripService#outbound (request #141): the delivery desk. view ALL (default) | QUEUE | DELIVERED, q, from/to cut every row by its day, sort
+    // date | customer | doc | status (+ dir, default desc), paged (page 0-based, size default 50, 100 at most). Counts follow q and the dates, whatever view is shown.
     async outbound(params = {}) {
-      mockRequireOutboundReader();
-      const view = params.view || 'TODO';
-      if (!['TODO', 'ON_TRIP', 'DELIVERED', 'ALL'].includes(view)) fail('เลือกมุมมองของรายการส่งของออก');
-      const today = bangkokTodayIso();
-      const minusDays = (iso, n) => new Date(new Date(`${iso}T00:00:00Z`).getTime() - n * 86400000).toISOString().slice(0, 10);
-      const from = params.from || null;
-      const to = params.to || null;
-      const noDates = !from && !to;
-      const q = String(params.q ?? '').trim().toLowerCase();
-      const rows = mockDeliveryRequests.filter((r) => ['SENT', 'FORWARDED', 'INVOICED'].includes(r.status)).map((r) => {
-        const item = mockTripRoundItem(r);
-        const own = mockTrips.filter((t) => t.status !== 'CANCELLED').flatMap((t) => t.rows.filter((x) => x.roundId === r.id).map((x) => ({ t, x })));
-        const planned = own.find(({ x }) => x.state === 'PLANNED');
-        const deliveredRow = own.find(({ x }) => x.state === 'DELIVERED');
-        const group = r.status !== 'INVOICED' ? 'TODO' : item.remaining <= 0 ? 'DELIVERED' : planned ? 'ON_TRIP' : 'TODO';
-        const shipDay = group === 'DELIVERED' ? deliveredRow?.t.deliveryDate ?? item.plannedShipDate ?? today
-          : group === 'ON_TRIP' ? planned.t.deliveryDate : item.plannedShipDate ?? item.requestedDate ?? null;
-        const trip = group === 'ON_TRIP' ? planned.t : null;
-        return { round: item, group, shipDay, tripId: trip?.id ?? null, tripDate: trip?.deliveryDate ?? null, tripSlot: trip?.timeSlot ?? null, tripVehicleType: trip?.vehicleType ?? null };
-      }).filter((i) => !q || [i.round.customerName, i.round.invoiceNumber, i.round.displayCode, i.round.projectName, i.round.note]
-        .some((v) => String(v ?? '').toLowerCase().includes(q)));
-      // The range cuts ส่งแล้ว only (default: the last 30 days); ต้องทำ and อยู่ในรอบรถ never depend on dates.
-      const lo = noDates ? minusDays(today, 30) : from;
-      const hi = noDates ? today : to;
-      const kept = rows.filter((i) => i.group !== 'DELIVERED' || (!lo && !hi) || (i.shipDay && (!lo || i.shipDay >= lo) && (!hi || i.shipDay <= hi)));
-      const count = (g) => kept.filter((i) => i.group === g).length;
-      const order = { TODO: 0, ON_TRIP: 1, DELIVERED: 2 };
-      const shown = kept.filter((i) => view === 'ALL' || i.group === view).sort((a, b) => order[a.group] - order[b.group]
-        || (a.group === 'DELIVERED' ? (b.shipDay ?? '').localeCompare(a.shipDay ?? '') || b.round.roundId - a.round.roundId
-          : (a.group === 'ON_TRIP' ? (a.shipDay ?? '').localeCompare(b.shipDay ?? '') : (a.round.requestedDate ?? '9999').localeCompare(b.round.requestedDate ?? '9999')) || a.round.roundId - b.round.roundId));
-      const only = view === 'DELIVERED';
-      return delay({
-        today, counts: { todo: count('TODO'), onTrip: count('ON_TRIP'), delivered: count('DELIVERED'), all: kept.length },
-        from: only && noDates ? minusDays(today, 30) : from, to: only && noDates ? today : to, items: shown.slice(0, 300), truncated: shown.length > 300,
-      });
+      return delay(mockDeskPage(params));
+    },
+    // DeliveryTripService#exportOutbound: the filtered rows of the desk. The mock returns a tab-separated stand-in; the real one is an xlsx.
+    async exportOutbound(params = {}) {
+      const { items } = mockDeskPage({ ...params, page: 0 }, true);
+      const head = ['วันที่ส่งสินค้า', 'ชื่อลูกค้าที่ออกใบกำกับภาษี', 'เลขที่ใบกำกับ / เอกสารอื่นๆ', 'สถานะของงาน', 'หมายเหตุ'];
+      const rows = items.map((i) => [i.day ?? '', i.round.customerName ?? '', i.round.invoiceNumber ?? 'รอออกเอกสาร - ใบกำกับภาษี', i.statusLabel, (i.round.note ?? '').replace(/\n/g, ' / ')]);
+      return { blob: new Blob([[head, ...rows].map((row) => row.join('\t')).join('\n')], { type: 'text/plain' }), rows: rows.length, truncated: false };
     },
     // DeliveryTripService#list: this week (every open trip and this week's finished ones), next week, or all (newest first); searched, 300 at most.
     async list(params = {}) {
@@ -19739,7 +19790,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticket = findTicketRaw(round.ticketId);
       if (!wide && ![ticket.createdById, ticket.keyedById].includes(user.id)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const canWrite = user.role !== 'warehouse' && mockRoundsCanWrite(ticket, user);
-      const dto = { ...mockRoundDto(round, ticket, user), canSetShipStatus: canWrite || (user.role === 'warehouse' && mockIsTripPlanner(user)) };
+      const dto = mockRoundDto(round, ticket, user);
       const events = (round.events ?? []).map((e) => ({ kind: e.kind, shipStatus: e.shipStatus ?? null, reason: e.reason ?? null, actorName: e.actorName, at: e.createdAt }));
       const proofRoom = mockAttachments.filter((a) => a.deliveryRequestId === round.id && !['SYSTEM_DOC', 'DELIVERY_PROOF_REMOVED'].includes(a.attachType)).length < 10;
       const canChangeProof = round.status === 'INVOICED' && (user.role === 'warehouse' || canWrite);
@@ -19986,10 +20037,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       });
       const display = mockRoundOrderRef(ticket).displayCode;
       pushEvent(ticket, user, 'DELIVERY_REQUEST_SENT', null, null, `ขอออกใบกำกับ คำขอส่งของ ครั้งที่ ${round.roundNo}`);
-      const message = `${display} คำขอส่งของ ครั้งที่ ${round.roundNo} · ฝ่ายขายขอออกใบกำกับ รอคลังตรวจเอกสาร`;
-      // The warehouse manager only (every warehouse person when nobody has the title).
-      db.users.filter((u) => u.id !== user.id && mockIsTripPlanner(u))
-        .forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_SENT', message, `/tickets/${ticket.id}?tab=ship`));
+      // The warehouse manager only (every warehouse person when nobody has the title), always, even when she sent it herself.
+      db.users.filter((u) => mockIsTripPlanner(u)).forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_SENT',
+        mockManagerAlertBody('ฝ่ายขายส่งคำขอส่งของใหม่ งานเข้าคิวรอส่งแล้ว', ticket, round, 'ตรวจเอกสาร แล้วออกใบกำกับภาษี หรือส่งต่อให้ Sales Support'),
+        mockManagerAlertLink(display), 'งานใหม่ในคิวรอส่ง · รอตรวจเอกสาร'));
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#lockedWarehouseRound: warehouse staff only (403), still SENT (409).
@@ -20164,7 +20215,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       ].filter((id) => id != null && id !== user.id));
       db.users.filter((u) => ['account', 'sales_manager'].includes(u.role) && u.active && u.id !== user.id)
         .forEach((u) => told.add(u.id));
+      // The warehouse manager hears once, with her own wording and link, and also when she issued it herself.
+      const managers = db.users.filter((u) => u.active && mockIsTripPlanner(u)).map((u) => u.id);
+      managers.forEach((id) => told.delete(id));
       told.forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_CONFIRMED', message, link));
+      const pickup = round.customerPickup || String(round.shipStatus ?? '').startsWith('PICKUP_');
+      const issuedTitle = pickup ? 'ส่งของได้ · รอลูกค้ามารับ' : 'ส่งของได้ · รอจัดรอบรถ';
+      managers.forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_CONFIRMED',
+        mockManagerAlertBody(`ออกใบกำกับภาษี ${number} แล้ว ส่งของได้`, ticket, round, pickup ? null : 'จัดรอบรถ'), mockManagerAlertLink(number), issuedTitle));
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#voidInvoice: an issuer-grant holder or account (in scope), only while INVOICED and no delivery
@@ -20225,12 +20283,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
-    // DeliveryRequestService#recordDelivery: sales (the delivery-write rule) or ANY warehouse staff, against one round.
+    // DeliveryRequestService#recordDelivery (request #141): the warehouse manager only, against one sent round. body.shipStatus (a delivered-side
+    // status) is saved with the record once nothing is left.
     async recordDelivery(rid, body = {}) {
       const user = requireSession();
       const round = mockRoundOf(rid);
       const ticket = findTicketRaw(round.ticketId);
-      if (user.role !== 'warehouse' && !mockRoundsCanWrite(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       // The warehouse acts only on a round it can read: never a draft, never a deal that was not sent to it.
       if (user.role === 'warehouse' && (round.status === 'DRAFT' || !mockDeliveryRequests.some((r) => r.ticketId === ticket.id && r.status !== 'DRAFT'))) {
         fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -20248,6 +20307,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         });
       }
       round.collected = { on: body?.deliveredOn || bangkokTodayIso(), by: collector };
+      round.recordedById = user.id; round.recordedByName = user.name; round.recordedOn = body?.deliveredOn || bangkokTodayIso();
+      if (body?.shipStatus && mockShipDeliveredGroup(body.shipStatus) && !mockRoundHasRemaining(round)) round.shipStatus = body.shipStatus;
       // DeliveryRequestService#recordDelivery (p11): a request fully delivered from the job page is DELIVERED on its open trip, which finishes when nothing is left.
       if (!mockRoundHasRemaining(round)) {
         mockTrips.filter((t) => t.status === 'OPEN').forEach((t) => {
@@ -20261,6 +20322,44 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           id, ticket.id, ticket.code, 'DELIVERY_TRIP', message, `/tickets/${ticket.id}?tab=ship`,
         ));
       }
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#latestDelivery / #undoLatestDelivery (request #141): the manager takes back the newest delivery record.
+    async latestDelivery(rid) {
+      const user = requireSession();
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      mockRoundOf(rid);
+      const records = (db.deliveryRecords ?? []).filter((r) => r.deliveryRequestId === rid);
+      const rec = records[records.length - 1];
+      if (!rec) fail('คำขอนี้ไม่มีการบันทึกการส่งสินค้า', 404);
+      const ticket = findTicketRaw(rec.ticketId);
+      const lines = rec.items.map((i) => ({ model: [ticket.items.find((it) => it.id === i.itemId)?.model].filter(Boolean).join(' '), qty: i.qty }));
+      return delay({ deliveryId: rec.deliveryId, deliveredOn: String(rec.deliveredAt).slice(0, 10), qty: rec.items.reduce((n, i) => n + Number(i.qty), 0),
+        recordedBy: rec.deliveredByName, recipientName: rec.recipientName, onlyRecord: records.length === 1, lines });
+    },
+    async undoDelivery(rid) {
+      const user = requireSession();
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      const records = (db.deliveryRecords ?? []).filter((r) => r.deliveryRequestId === rid);
+      const rec = records[records.length - 1];
+      if (!rec) fail('คำขอนี้ไม่มีการบันทึกการส่งสินค้าให้ยกเลิก', 409);
+      if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('ยกเลิกการบันทึกไม่ได้ เพราะงานนี้ไม่ได้อยู่ในสถานะดำเนินการแล้ว กรุณาติดต่อฝ่ายบัญชี', 409);
+      if (ticket.closeConfirmedAt) fail('ยกเลิกการบันทึกไม่ได้ เพราะฝ่ายบัญชียืนยันพร้อมปิดงานแล้ว กรุณาติดต่อฝ่ายบัญชี', 409);
+      const wasComplete = ticket.fulfillmentStatus === 'FULLY_DELIVERED';
+      rec.items.forEach((i) => { const it = ticket.items.find((x) => x.id === i.itemId); if (it) it.qtyDelivered = moneyValue(Number(it.qtyDelivered ?? 0) - Number(i.qty)); });
+      db.deliveryRecords = db.deliveryRecords.filter((r) => r !== rec);
+      (db.deliveryRecordsUndone ??= []).push({ ...rec, undoneById: user.id, undoneAt: new Date().toISOString() });
+      ticket.fulfillmentStatus = (db.deliveryRecords ?? []).some((r) => r.ticketId === ticket.id) ? 'PARTIALLY_DELIVERED' : 'GOODS_RECEIVED';
+      if (wasComplete && ['DELIVERED', 'CLOSED_PAID'].includes(ticket.salesStage)) ticket.salesStage = 'DELIVERY_SCHEDULING';
+      mockTrips.forEach((t) => t.rows.filter((x) => x.roundId === rid && x.state === 'DELIVERED').forEach((x) => { x.state = 'REMOVED'; }));
+      if (mockShipDeliveredGroup(round.shipStatus)) round.shipStatus = null;
+      round.collected = null; round.recordedById = null; round.recordedByName = null; round.recordedOn = null;
+      const total = rec.items.reduce((n, i) => n + Number(i.qty), 0);
+      const what = `ยกเลิกการบันทึกส่งสินค้า ${total} แผ่น วันที่ ${formatThaiDateMock(String(rec.deliveredAt).slice(0, 10))} (บันทึกโดย ${rec.deliveredByName ?? '-'})`;
+      (round.events ??= []).push({ kind: 'DELIVERY_UNDONE', shipStatus: null, reason: what, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+      pushEvent(ticket, user, 'DELIVERY_STATUS_CHANGED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · ${what}`);
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#setPlannedShipDate: warehouse staff, only a FORWARDED round, never a past day; null clears.
@@ -20279,28 +20378,67 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockRoundOf(rid);
       const ticket = findTicketRaw(round.ticketId);
       const planner = user.role === 'warehouse' && mockIsTripPlanner(user);
-      if (!planner && !mockRoundsCanWrite(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (!planner) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const status = body?.shipStatus;
-      if (!MOCK_SHIP_STATUSES.includes(status) && status !== 'UNSET') fail('เลือกสถานะการส่งของ', 400);
-      if (status === 'CANCELLED' && !planner) fail('เฉพาะผู้จัดรอบรถของคลังที่ยกเลิกคำขอส่งของได้', 403);
+      const known = mockShipStatus(status);
+      if (status !== 'UNSET' && !(known && (known.active || status === round.shipStatus))) fail('เลือกสถานะการส่งของ', 400);
+      const wasDone = round.status === 'INVOICED' && round.lines.length > 0 && !mockRoundHasRemaining(round);
+      if (known && known.group === 'DELIVERED' && round.lines.length > 0 && mockRoundHasRemaining(round)) fail('ยังมีสินค้าค้างส่ง กรุณาบันทึกการส่งสินค้าก่อน', 409);
+      if (wasDone && (!known || known.group !== 'DELIVERED') && (db.deliveryRecords ?? []).some((r) => r.deliveryRequestId === round.id)) {
+        fail('บันทึกการส่งสินค้าไว้แล้ว ให้ใช้ ย้ายกลับไปคิวรอส่ง (ยกเลิกการบันทึกล่าสุด) แทน', 409);
+      }
       const needsReason = status === 'CANCELLED' || status === 'DOC_CORRECTED';
       const reason = needsReason ? String(body?.reason ?? '').trim() : null;
       if (needsReason && (reason.length < 5 || reason.length > 1000)) fail('ระบุเหตุผล (5 ถึง 1,000 ตัวอักษร)', 400);
       const remark = String(body?.remark ?? '').trim() || null;
       if (remark && remark.length > 500) fail('หมายเหตุถึงคนขับต้องไม่เกิน 500 ตัวอักษร', 400);
       if (round.status === 'DRAFT') fail('คำขอนี้ยังไม่ได้ส่งขอออกใบกำกับ', 409);
-      if (round.shipStatus === 'CANCELLED' && !planner) fail('คำขอที่ยกเลิกแล้ว เฉพาะผู้จัดรอบรถของคลังที่เปลี่ยนสถานะได้', 403);
       Object.assign(round, { shipStatus: status === 'UNSET' ? null : status, shipRemark: remark });
       if (status.startsWith('PICKUP_')) { mockStopLeft(round, 'ลูกค้ามารับเอง ไม่ต้องส่งแล้ว', user); round.customerPickup = true; } else if (status === 'BY_ROUND') round.customerPickup = false; else if (status === 'CANCELLED') mockStopLeft(round, 'ยกเลิกคำขอส่งของ', user);
       const kind = status === 'CANCELLED' ? 'CANCEL' : status === 'DOC_CORRECTED' ? 'DOC_CORRECTION' : 'STATUS_SET';
       (round.events ??= []).push({ kind, shipStatus: status === 'UNSET' ? null : status, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
       const type = { CANCEL: 'DELIVERY_CANCELLED', DOC_CORRECTION: 'DELIVERY_DOC_CORRECTED', STATUS_SET: 'DELIVERY_STATUS_CHANGED' }[kind];
-      const text = `คำขอส่งของ ครั้งที่ ${round.roundNo} · สถานะการส่งของ: ${MOCK_SHIP_LABEL[status]}${reason ? ` · เหตุผล: ${reason}` : ''}${status === 'DAMAGED' && remark ? ` · หมายเหตุ: ${remark}` : ''}`;
+      const text = `คำขอส่งของ ครั้งที่ ${round.roundNo} · สถานะการส่งของ: ${mockShipLabel(status === 'UNSET' ? null : status)}${reason ? ` · เหตุผล: ${reason}` : ''}${status === 'DAMAGED' && remark ? ` · หมายเหตุ: ${remark}` : ''}`;
       pushEvent(ticket, user, type, null, null, text);
       new Set([round.requestedById, ticket.createdById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
         id, ticket.id, ticket.code, type, `${mockRoundOrderRef(ticket).displayCode} ${text}`, `/tickets/${ticket.id}?tab=ship`,
       ));
       return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // ShipStatusCatalog via DeliveryRequestController: everyone who reads the outbound leg lists; the warehouse manager adds, renames, stops and resumes.
+    async shipStatuses() {
+      requireSession();
+      return delay({ statuses: mockShipStatuses.map((x) => ({ ...x, used: mockShipUsed(x.code) })) });
+    },
+    async addShipStatus(body = {}) {
+      const user = requireSession();
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const label = String(body?.label ?? '').trim();
+      if (!label || label.length > 40) fail('ตั้งชื่อสถานะ (ไม่เกิน 40 ตัวอักษร)', 400);
+      if (!['QUEUE', 'DELIVERED'].includes(body?.group)) fail('เลือกว่าสถานะนี้นับเป็นคิวรอส่งหรือส่งสินค้าแล้ว', 400);
+      if (mockShipStatuses.some((x) => x.label.toLowerCase() === label.toLowerCase())) fail('มีสถานะชื่อนี้อยู่แล้ว', 409);
+      const row = { code: `OWN_${mockShipStatuses.length + 1}`, label, group: body.group, system: false, active: true };
+      mockShipStatuses.push(row);
+      return delay({ statuses: mockShipStatuses.map((x) => ({ ...x, used: mockShipUsed(x.code) })) });
+    },
+    async updateShipStatus(code, body = {}) {
+      const user = requireSession();
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const row = mockShipStatus(code);
+      if (!row) fail('ไม่พบสถานะนี้', 404);
+      if (row.system) fail('สถานะของระบบแก้ไขไม่ได้', 409);
+      if (body?.label != null) {
+        const label = String(body.label).trim();
+        if (!label || label.length > 40) fail('ตั้งชื่อสถานะ (ไม่เกิน 40 ตัวอักษร)', 400);
+        if (mockShipStatuses.some((x) => x.code !== code && x.label.toLowerCase() === label.toLowerCase())) fail('มีสถานะชื่อนี้อยู่แล้ว', 409);
+        row.label = label;
+      }
+      if (body?.group != null && body.group !== row.group) {
+        if (mockShipUsed(code)) fail('สถานะนี้ถูกใช้แล้ว เปลี่ยนกลุ่มไม่ได้', 409);
+        row.group = body.group;
+      }
+      if (body?.active != null) row.active = Boolean(body.active);
+      return delay({ statuses: mockShipStatuses.map((x) => ({ ...x, used: mockShipUsed(x.code) })) });
     },
     // DeliveryRequestService#setPickup: the warehouse manager only.
     // DeliveryRequestService#customerCodeOptions: codes this customer used on other rounds first, then register matches.
@@ -20371,7 +20509,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticket = findTicketRaw(round.ticketId);
       const pickup = customerPickup === true;
       if (Boolean(round.customerPickup) !== pickup) {
-        if (!mockRoundRecordable(round, ticket, user)) fail('เปลี่ยนวิธีรับของได้เฉพาะคำขอที่ออกใบกำกับแล้วและยังมีของเหลือ', 409);
+        if (round.status !== 'INVOICED' || !mockRoundRecordable(round, ticket, user)) fail('เปลี่ยนวิธีรับของได้เฉพาะคำขอที่ออกใบกำกับแล้วและยังมีของเหลือ', 409);
         if (pickup && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'PLANNED'))) fail('ออเดอร์นี้อยู่ในรอบรถ กรุณานำออกจากรอบรถก่อน', 409);
         round.customerPickup = pickup;
       }

@@ -63,7 +63,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         when(depositNotices.quotationPartyCustomerId(anyLong(), any())).thenAnswer(i -> realNotices.quotationPartyCustomerId(i.getArgument(0), i.getArgument(1)));
         when(depositNotices.quotationBuyerCustomerId(any(), any())).thenAnswer(i -> realNotices.quotationBuyerCustomerId(i.getArgument(0), i.getArgument(1)));
         FileStorageService storage = new FileStorageService(Files.createTempDirectory("glr-rounds").toString());
-        rounds = transactional(new DeliveryRequestService(new DeliveryRequestRepository(jdbc), tickets, ticketService,
+        var built = new DeliveryRequestService(new DeliveryRequestRepository(jdbc), tickets, ticketService,
             new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), new AttachmentRepository(jdbc), storage,
             new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), quotationService, depositNotices,
             mock(RemainingInvoiceService.class), mock(ImportRequestService.class),
@@ -71,7 +71,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             new th.co.glr.hr.paymentslip.PaymentSlipService(new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc), tickets,
                 new th.co.glr.hr.deposit.DepositNoticeRepository(jdbc), new AttachmentRepository(jdbc), storage,
                 new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc),
-                new th.co.glr.hr.audit.AuditService(new th.co.glr.hr.audit.AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()))));
+                new th.co.glr.hr.audit.AuditService(new th.co.glr.hr.audit.AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper())));
+        // The status list is setter-injected (package-private); wire the real catalog the way Spring does.
+        var wire = DeliveryRequestService.class.getDeclaredMethod("wireShipStatuses", th.co.glr.hr.deliveryrequest.ShipStatusCatalog.class);
+        wire.setAccessible(true);
+        wire.invoke(built, new th.co.glr.hr.deliveryrequest.ShipStatusCatalog(jdbc));
+        rounds = transactional(built);
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
         otherSales = actor(createEmployee(employees, "พนักงานขาย อีกคน", "sales-other-dr@glr.co.th", "SALES",
@@ -211,14 +216,13 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(detailOnly.returnReasonText()).isEqualTo("ขอเลขที่สั่งซื้อ");
         rounds.send(picked(draft.id()), null, salesActor);
 
-        // Forward: with no flag holder anywhere it is refused and the round stays SENT.
+        // Forward: the planner herself counts as an issuer, so it works even with no flag holder.
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
         // The import division holds the grant here, and still does not count: it is price-free, so nobody can issue.
         long importHolder = createEmployee(employees, "ฝ่ายนำเข้า ถือสิทธิ์", "imp-holder-dr@glr.co.th", "PCIM", "ฝ่ายนำเข้า", null);
         jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", importHolder));
-        refusal(() -> rounds.forward(draft.id(), warehouse), HttpStatus.CONFLICT);
-        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).status()).isEqualTo("SENT");
+        // Request #141: the warehouse manager issues too, so a forward is never refused for want of a holder (she is one herself).
         // Then only an active ISSUE_TAX_INVOICE holder is told (an account user without the flag is not); a second forward is a 409.
         long issuer = createEmployee(employees, "ผู้ออกใบกำกับ ทดสอบ", "issuer-dr@glr.co.th", "AC", "บัญชี", null);
         jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", issuer));
@@ -258,18 +262,19 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("UPDATE sales.delivery_request SET status = 'INVOICED' WHERE delivery_request_id = :id", Map.of("id", draft.id()));
         refusal(() -> rounds.setPlannedShipDate(draft.id(), today.plusDays(1), warehouse), HttpStatus.CONFLICT);
 
-        // Spec 0015 S2: delivery status. Sales picks it, only the planner (the one warehouse person here) cancels, a reason is needed.
+        // Spec 0015 S2 as changed by request #141: the status is the planner's alone (the one warehouse person here); sales,
+        // account and everyone else get 403 whatever they pick, a reason is needed for a cancel or a correction.
         long rid2 = secondRid;
         var ship = (java.util.function.BiFunction<String, String, DeliveryRequestDtos.ShipStatusRequest>)
             (st, why) -> new DeliveryRequestDtos.ShipStatusRequest(st, why, "โทรก่อนถึง");
         refusal(() -> rounds.setShipStatus(rid2, ship.apply("CANCELLED", "ลูกค้าเลื่อนนัด"), salesActor), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.setShipStatus(rid2, ship.apply("DOC_CORRECTED", "x"), salesActor), HttpStatus.BAD_REQUEST);
-        refusal(() -> rounds.setShipStatus(rid2, ship.apply("BOGUS", null), salesActor), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("PICKUP_WAREHOUSE", null), salesActor), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.setShipStatus(rid2, ship.apply("OTHER", null), actor(noFlag, "account")), HttpStatus.FORBIDDEN);
-        var picked = rounds.setShipStatus(rid2, ship.apply("PICKUP_WAREHOUSE", null), salesActor);
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("DOC_CORRECTED", null), warehouse), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("BOGUS", null), warehouse), HttpStatus.BAD_REQUEST);
+        var picked = rounds.setShipStatus(rid2, ship.apply("PICKUP_WAREHOUSE", null), warehouse);
         assertThat(picked.shipStatus()).isEqualTo("PICKUP_WAREHOUSE");
-        assertThat(picked.customerPickup()).as("only the planner flips the pickup flag").isFalse();
-        assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).as("no notice to the actor").isEmpty();
+        assertThat(picked.customerPickup()).as("the pickup flag only follows an INVOICED round with goods left").isFalse();
         var cancelled = rounds.setShipStatus(rid2, ship.apply("CANCELLED", "ลูกค้าเลื่อนนัด"), warehouse);
         assertThat(cancelled.shipStatus()).isEqualTo("CANCELLED");
         assertThat(cancelled.shipRemark()).isEqualTo("โทรก่อนถึง");
@@ -277,13 +282,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(notices(salesActor.id(), "DELIVERY_CANCELLED")).hasSize(1);
         refusal(() -> rounds.setShipStatus(rid2, ship.apply("BY_ROUND", null), salesActor), HttpStatus.FORBIDDEN);
         assertThat(rounds.setShipStatus(rid2, ship.apply("BY_ROUND", null), warehouse).customerPickup()).isFalse();
-        assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).hasSize(1);
         assertThat(jdbc.queryForList("SELECT kind FROM sales.delivery_request_event WHERE delivery_request_id = :r ORDER BY event_id",
             Map.of("r", rid2), String.class)).containsExactly("STATUS_SET", "CANCEL", "STATUS_SET");
-        // #124: the two warehouse statuses; damaged goods tell the sales owner.
-        assertThat(rounds.setShipStatus(rid2, ship.apply("DELIVERED", null), salesActor).shipStatus()).isEqualTo("DELIVERED");
+        // A delivered-side status with goods still to deliver is refused: the delivery is recorded first. #124: damaged goods tell the sales owner.
+        refusal(() -> rounds.setShipStatus(rid2, ship.apply("DELIVERED", null), warehouse), HttpStatus.CONFLICT);
         assertThat(rounds.setShipStatus(rid2, ship.apply("DAMAGED", null), warehouse).shipStatus()).isEqualTo("DAMAGED");
-        assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).hasSize(2)
+        assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED"))
             .anyMatch(n -> String.valueOf(n).contains("สินค้าชำรุด") && String.valueOf(n).contains("หมายเหตุ: โทรก่อนถึง"));
     }
 
@@ -328,7 +332,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         var pdf = new MockMultipartFile("file", "iv.pdf", "application/pdf", TaxInvoicePdfReaderTest.pdf(
             "Tax Invoice No. IV2611-0042", "Date 19/11/2569", "Grand Total 85,065.00"));
         refusal(() -> rounds.attachTaxInvoice(rid, pdf, salesActor), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.attachTaxInvoice(rid, pdf, warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.attachTaxInvoice(rid, pdf, actor(otherSales.id(), "account")), HttpStatus.FORBIDDEN); // the planner may (request #141), account without the grant may not
         refusal(() -> rounds.attachTaxInvoice(rid, new MockMultipartFile("file", "iv.pdf", "application/pdf", new byte[] {1, 2, 3}),
             issuer), HttpStatus.BAD_REQUEST);
         var confirm = new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0042", java.time.LocalDate.of(2026, 11, 19),
@@ -397,7 +401,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoice().total()).as("the warehouse reads the invoice total").isEqualByComparingTo("85065.00");
         assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoice().recordedAmount()).as("and no other money").isNull();
         assertThat(notices(warehouseEmployeeId, "TAX_INVOICE_CONFIRMED")).hasSize(1)
-            .allMatch(n -> String.valueOf(n).contains("รายการสินค้าในคำขอนี้:") && String.valueOf(n).contains("ฝ่ายขาย: คุณ"));
+            .allMatch(n -> String.valueOf(n).contains("ฝ่ายขาย: คุณ") && (String.valueOf(n).contains("รายการสินค้าในคำขอนี้:") || String.valueOf(n).contains("รายการสินค้า:")));
         assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).hasSize(1);
         assertThat(notices(issuerId, "TAX_INVOICE_CONFIRMED")).isEmpty();
 
@@ -746,8 +750,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // Before the invoice both need a note; nothing is written without one.
         assertThat(refusal(() -> rounds.recordDelivery(rid, all, warehouse), HttpStatus.CONFLICT).getDetails())
             .containsEntry("code", "NO_INVOICE_NOTE_REQUIRED");
-        assertThat(refusal(() -> rounds.recordDelivery(rid, all, salesActor), HttpStatus.CONFLICT).getDetails())
-            .containsEntry("code", "NO_INVOICE_NOTE_REQUIRED");
+        // Request #141: the deal's owner cannot record at all, with or without a note.
+        refusal(() -> rounds.recordDelivery(rid, all, salesActor), HttpStatus.FORBIDDEN);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE ticket_id = :t", Map.of("t", ticketId), Integer.class)).isZero();
 
         invoice(rid, "IV2611-0044", "1000", issuer);
@@ -767,14 +771,14 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // The invoice cannot be voided once goods are recorded against it, and each record is linked to the round.
         assertThat(rounds.list(ticketId, issuer).rounds().get(0).viewer().canVoid()).isFalse();
         refusal(() -> rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("พิมพ์ผิด"), issuer), HttpStatus.CONFLICT);
-        RoundDto done = rounds.recordDelivery(rid, all, salesActor);
+        RoundDto done = rounds.recordDelivery(rid, all, warehouse);
         assertThat(done.collected().on()).as("a delivered round says its day").isNotNull();
         assertThat(done.collected().by()).as("not its recipient").isNull();
         assertThat(done.viewer().canRecordDelivery()).isFalse();
         assertThat(jdbc.queryForList("SELECT delivery_request_id FROM sales.delivery_record WHERE ticket_id = :t", Map.of("t", ticketId), Long.class))
             .containsOnly(rid).hasSize(2);
-        assertThat(notices(salesActor.id(), "DELIVERY_RECORDED")).hasSize(1).allMatch(m -> m.startsWith("ส่งของแล้ว 1 แผ่น"));
-        refusal(() -> rounds.recordDelivery(rid, all, salesActor), HttpStatus.CONFLICT);
+        assertThat(notices(salesActor.id(), "DELIVERY_RECORDED")).hasSize(2).anyMatch(m -> m.startsWith("ส่งของแล้ว 1 แผ่น"));
+        refusal(() -> rounds.recordDelivery(rid, all, warehouse), HttpStatus.CONFLICT);
     }
 
     @Test
@@ -791,13 +795,14 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         rounds.send(picked(rid), null, salesActor);
         rounds.forward(rid, warehouse);
         invoice(rid, "IV2611-0055", "1000", issuer);
-        assertThat(rounds.list(ticketId, salesActor).rounds().get(0).viewer().canRecordDelivery()).isTrue();
+        assertThat(rounds.list(ticketId, salesActor).rounds().get(0).viewer().canRecordDelivery()).as("sales only reads").isFalse();
+        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).viewer().canRecordDelivery()).isTrue();
 
         // Everything goes out through the note path (no round named): the round must stop offering a record button.
         var lines = rounds.list(ticketId, salesActor).rounds().get(0).lines().stream()
             .map(l -> new th.co.glr.hr.ticket.RecordDeliveryRequest.Line(l.itemId(), l.coveredQty())).toList();
         ticketService.recordPartialDelivery(ticketId, new th.co.glr.hr.ticket.RecordDeliveryRequest(
-            "WAREHOUSE", null, lines, null, null, null, "PO-9"), salesActor);
+            "WAREHOUSE", null, lines, null, null, null, "PO-9"), warehouse);
         RoundDto round = rounds.list(ticketId, issuer).rounds().get(0);
         assertThat(round.lines()).allMatch(l -> l.deliveredQty().compareTo(l.coveredQty()) == 0);
         assertThat(round.viewer().canRecordDelivery()).isFalse();
@@ -816,13 +821,70 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // The round covers half of every line.
         jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", rid));
         var half = new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, null, null, "ส่งก่อน");
-        rounds.recordDelivery(rid, half, salesActor);
-        assertThat(refusal(() -> rounds.recordDelivery(rid, half, salesActor), HttpStatus.CONFLICT).getMessage()).isNotBlank();
+        rounds.recordDelivery(rid, half, warehouse);
+        assertThat(refusal(() -> rounds.recordDelivery(rid, half, warehouse), HttpStatus.CONFLICT).getMessage()).isNotBlank();
         BigDecimal delivered = jdbc.queryForObject("SELECT SUM(qty_delivered) FROM sales.ticket_item WHERE ticket_id = :t",
             Map.of("t", ticketId), BigDecimal.class);
         BigDecimal covered = jdbc.queryForObject("SELECT SUM(qty) FROM sales.delivery_request_line WHERE delivery_request_id = :id",
             Map.of("id", rid), BigDecimal.class);
         assertThat(delivered).isEqualByComparingTo(covered);
+    }
+
+    @Test
+    void theWarehouseManagerIsAlertedOnceAtSendAndAtInvoice_alsoWhenSheDidItHerself_andOthersHearAsBefore() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-alert-141@glr.co.th");
+        UserPrincipal supportIssuer = issuer("issuer-alert-141@glr.co.th");
+        java.util.function.BiFunction<Long, String, List<String>> titles = (id, type) -> jdbc.queryForList(
+            "SELECT title FROM hr.notification WHERE employee_id = :e AND type = :t", Map.of("e", id, "t", type), String.class);
+        java.util.function.Supplier<long[]> sent = () -> {
+            long t = confirmedDeal();
+            jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", t));
+            new TicketRepository(jdbc).addEvent(t, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+            long rid = rounds.createDraft(t, null, salesActor).id();
+            rounds.send(picked(rid), null, salesActor);
+            return new long[] {t, rid};
+        };
+
+        // The moment sales sends: a bell and a link to the job on her list.
+        long[] a = sent.get();
+        assertThat(titles.apply(manager.id(), "DELIVERY_REQUEST_SENT")).contains("งานใหม่ในคิวรอส่ง · รอตรวจเอกสาร");
+        int sentBefore = notices(manager.id(), "DELIVERY_REQUEST_SENT").size();
+        String body = notices(manager.id(), "DELIVERY_REQUEST_SENT").get(sentBefore - 1);
+        assertThat(body).contains("ฝ่ายขายส่งคำขอส่งของใหม่ งานเข้าคิวรอส่งแล้ว", "ลูกค้า:", "งาน:", "ฝ่ายขาย: คุณ", "รายการสินค้า:",
+            "สิ่งที่ต้องทำต่อ: ตรวจเอกสาร แล้วออกใบกำกับภาษี หรือส่งต่อให้ Sales Support");
+        assertThat(jdbc.queryForList("SELECT link FROM hr.notification WHERE employee_id = :e AND type = 'DELIVERY_REQUEST_SENT'",
+            Map.of("e", manager.id()), String.class)).allMatch(l -> l.startsWith("/fulfilment?leg=out&q="));
+
+        // Sales Support issues: she hears once, in her own words, and the general invoiced message is not added on top.
+        rounds.forward(a[1], manager);
+        invoice(a[1], "IV2612-AL1", "1000", supportIssuer);
+        assertThat(titles.apply(manager.id(), "TAX_INVOICE_CONFIRMED")).containsExactly("ส่งของได้ · รอจัดรอบรถ");
+        assertThat(notices(manager.id(), "TAX_INVOICE_CONFIRMED")).singleElement().asString()
+            .contains("ออกใบกำกับภาษี IV2612-AL1 แล้ว ส่งของได้", "สิ่งที่ต้องทำต่อ: จัดรอบรถ");
+        assertThat(jdbc.queryForObject("SELECT link FROM hr.notification WHERE employee_id = :e AND type = 'TAX_INVOICE_CONFIRMED'",
+            Map.of("e", manager.id()), String.class)).contains("IV2612-AL1");
+        // Everyone else keeps today's message and link.
+        assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).hasSize(1).allMatch(n -> n.contains("รายการสินค้าในคำขอนี้:"));
+        assertThat(jdbc.queryForObject("SELECT link FROM hr.notification WHERE employee_id = :e AND type = 'TAX_INVOICE_CONFIRMED'",
+            Map.of("e", salesActor.id()), String.class)).isEqualTo("/tickets/" + a[0] + "?tab=ship");
+        assertThat(notices(supportIssuer.id(), "TAX_INVOICE_CONFIRMED")).isEmpty();
+
+        // She issues one herself: still alerted, once.
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'ISSUE_TAX_INVOICE') ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
+            Map.of("id", manager.id()));
+        long[] b = sent.get();
+        rounds.forward(b[1], manager);
+        invoice(b[1], "IV2612-AL2", "1000", manager);
+        assertThat(notices(manager.id(), "TAX_INVOICE_CONFIRMED")).as("one per event, her own too").hasSize(2);
+
+        // Customer pickup: the title says so and nothing asks for a round.
+        long[] c = sent.get();
+        rounds.forward(c[1], manager);
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'PICKUP_WAREHOUSE' WHERE delivery_request_id = :r", Map.of("r", c[1]));
+        invoice(c[1], "IV2612-AL3", "1000", supportIssuer);
+        assertThat(titles.apply(manager.id(), "TAX_INVOICE_CONFIRMED")).contains("ส่งของได้ · รอลูกค้ามารับ");
+        assertThat(notices(manager.id(), "TAX_INVOICE_CONFIRMED").stream().filter(n -> n.contains("IV2612-AL3")).findFirst().orElseThrow())
+            .contains("การรับสินค้า: รับเองที่โกดัง").doesNotContain("จัดรอบรถ");
     }
 
     @Test
@@ -992,6 +1054,256 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     @Test
+    void undoingADelivery_takesBackTheNewestRecordOnly_restoresTheDealAndTheStop_andRefusesWhereMoneyIsFinished() throws Exception {
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง ยกเลิกส่ง", "wh-mgr-undo@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        UserPrincipal issuer = issuer("issuer-undo@glr.co.th");
+        var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+        long t = confirmedDeal();
+        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", t));
+        new TicketRepository(jdbc).addEvent(t, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+        long rid = rounds.createDraft(t, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        invoice(rid, "IV2612-U1", "1000", issuer);
+        var trip = trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid, TODAY.plusDays(1), "เช้า", "รถกระบะ (บริษัท)", null), manager);
+        java.util.function.Supplier<String> fulfilment = () -> jdbc.queryForObject("SELECT fulfillment_status FROM sales.ticket WHERE ticket_id = :t", Map.of("t", t), String.class);
+        java.util.function.Supplier<String> stage = () -> jdbc.queryForObject("SELECT sales_stage FROM sales.ticket WHERE ticket_id = :t", Map.of("t", t), String.class);
+        java.util.function.Supplier<BigDecimal> delivered = () -> jdbc.queryForObject("SELECT SUM(qty_delivered) FROM sales.ticket_item WHERE ticket_id = :t", Map.of("t", t), BigDecimal.class);
+        String stageBefore = stage.get();
+        var line = rounds.list(t, manager).rounds().get(0).lines().get(0);
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(
+            List.of(new th.co.glr.hr.ticket.RecordDeliveryRequest.Line(line.itemId(), BigDecimal.ONE)), null, null, "คุณหนึ่ง", null, null), manager);
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณสอง", null, null), manager);
+        assertThat(fulfilment.get()).isEqualTo("FULLY_DELIVERED");
+        assertThat(stage.get()).isEqualTo("DELIVERED");
+        assertThat(jdbc.queryForObject("SELECT state FROM sales.delivery_trip_round WHERE delivery_trip_id = :i AND delivery_request_id = :r",
+            Map.of("i", trip.id(), "r", rid), String.class)).isEqualTo("DELIVERED");
+
+        // Only the manager takes a record back; sales, the CEO and other warehouse people get 403 and nothing moves.
+        refusal(() -> rounds.undoLatestDelivery(rid, salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.undoLatestDelivery(rid, warehouse), HttpStatus.FORBIDDEN);
+        assertThat(rounds.latestDelivery(rid, manager).recipientName()).as("the newest record is the one an undo takes").isEqualTo("คุณสอง");
+
+        // The rest goes first: quantities, fulfilment, stage and the stop come back; the first record stays.
+        var undone = rounds.undoLatestDelivery(rid, manager);
+        assertThat(fulfilment.get()).isEqualTo("PARTIALLY_DELIVERED");
+        assertThat(stage.get()).isEqualTo(stageBefore);
+        assertThat(delivered.get()).isEqualByComparingTo("1");
+        assertThat(jdbc.queryForObject("SELECT state FROM sales.delivery_trip_round WHERE delivery_trip_id = :i AND delivery_request_id = :r",
+            Map.of("i", trip.id(), "r", rid), String.class)).as("the stop no longer counts as delivered").isEqualTo("REMOVED");
+        assertThat(undone.lines().get(0).deliveredQty()).isEqualByComparingTo("1");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE delivery_request_id = :r", Map.of("r", rid), Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record_undone WHERE delivery_request_id = :r AND undone_by = :u",
+            Map.of("r", rid, "u", manager.id()), Integer.class)).as("what was undone is kept").isEqualTo(1);
+        assertThat(rounds.detail(rid, manager).events()).anyMatch(e -> "DELIVERY_UNDONE".equals(e.kind()));
+        assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).isNotEmpty();
+        // Back in the queue, not scheduled; a finished trip is not reopened.
+        assertThat(trips.outbound("QUEUE", null, null, null, "date", "desc", null, null, manager).items())
+            .extracting(i -> i.round().roundId()).contains(rid);
+
+        // Then the first one: nothing delivered, the fulfilment before any record. A third undo has nothing to take back.
+        rounds.undoLatestDelivery(rid, manager);
+        assertThat(fulfilment.get()).isEqualTo("GOODS_RECEIVED");
+        assertThat(delivered.get()).isEqualByComparingTo("0");
+        refusal(() -> rounds.undoLatestDelivery(rid, manager), HttpStatus.CONFLICT);
+
+        // Paid in full before delivery: recording the rest closes the deal by itself, and accounting has confirmed nothing, so the
+        // undo is allowed, puts the stage back, and recording again closes it again. Payments stay as they are.
+        String payment = jdbc.queryForObject("SELECT payment_status FROM sales.ticket WHERE ticket_id = :t", Map.of("t", t), String.class);
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'FULLY_PAID' WHERE ticket_id = :t", Map.of("t", t));
+        var wholeRest = new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณพรีเพด", null, null);
+        rounds.recordDelivery(rid, wholeRest, manager);
+        assertThat(stage.get()).isEqualTo("CLOSED_PAID");
+        // The newest record is not always the one that completed the deal (another request may have): a stale snapshot on it must not
+        // win over the stage the automatic move to DELIVERED/CLOSED_PAID left.
+        jdbc.update("UPDATE sales.delivery_record SET prev_sales_stage = 'ORDER_RECEIVED' WHERE delivery_request_id = :r AND delivery_id = (SELECT MAX(delivery_id) FROM sales.delivery_record WHERE delivery_request_id = :r)", Map.of("r", rid));
+        rounds.undoLatestDelivery(rid, manager);
+        assertThat(stage.get()).as("back to the stage before the record, not DELIVERED").isEqualTo(stageBefore);
+        assertThat(fulfilment.get()).isEqualTo("GOODS_RECEIVED");
+        assertThat(jdbc.queryForObject("SELECT payment_status FROM sales.ticket WHERE ticket_id = :t", Map.of("t", t), String.class)).isEqualTo("FULLY_PAID");
+        rounds.recordDelivery(rid, wholeRest, manager);
+        assertThat(stage.get()).as("recording again reaches CLOSED_PAID again").isEqualTo("CLOSED_PAID");
+        rounds.undoLatestDelivery(rid, manager);
+        jdbc.update("UPDATE sales.ticket SET payment_status = :p WHERE ticket_id = :t", Map.of("p", payment, "t", t));
+
+        // Where money work is finished it refuses, naming who to ask: close confirmed by account, or a live commission.
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณสาม", null, null), manager);
+        jdbc.update("UPDATE sales.ticket SET close_confirmed_at = now() WHERE ticket_id = :t", Map.of("t", t));
+        assertThat(refusal(() -> rounds.undoLatestDelivery(rid, manager), HttpStatus.CONFLICT).getMessage()).contains("ฝ่ายบัญชี");
+        jdbc.update("UPDATE sales.ticket SET close_confirmed_at = NULL WHERE ticket_id = :t", Map.of("t", t));
+        long invoiceId = jdbc.queryForObject("INSERT INTO sales.invoice_details (invoice_number, invoice_date, gross_amount, evidence_provenance) VALUES ('UNDO-COMM-1', CURRENT_DATE, 1000.00, 'UAT_SEED') RETURNING invoice_id", Map.of(), Long.class);
+        jdbc.update("""
+            INSERT INTO sales.commission_record (invoice_id, source_ticket_id, sales_rep_id, submitted_by_id, kind, status, payroll_month, actual_received, commissionable_base)
+            VALUES (:i, :t, :s, :s, 'SALE', 'SUBMITTED', date_trunc('month', CURRENT_DATE)::date, 1000.00, 1000.00)""",
+            Map.of("i", invoiceId, "t", t, "s", salesActor.id()));
+        assertThat(refusal(() -> rounds.undoLatestDelivery(rid, manager), HttpStatus.CONFLICT).getMessage()).contains("คอมมิชชัน");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE delivery_request_id = :r", Map.of("r", rid), Integer.class)).as("a refusal changes nothing").isEqualTo(1);
+    }
+
+    /** One deal, two sent and invoiced requests each covering half of the line. Returns {ticket, rid1, rid2}. */
+    private long[] twoRequests(String tag) throws Exception {
+        UserPrincipal issuer = issuer("issuer-" + tag.toLowerCase() + "@glr.co.th");
+        long t = confirmedDeal();
+        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", t));
+        new TicketRepository(jdbc).addEvent(t, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+        long r1 = rounds.createDraft(t, null, salesActor).id();
+        rounds.send(picked(r1), null, salesActor);
+        jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", r1));
+        rounds.forward(r1, warehouse);
+        invoice(r1, "IV2612-" + tag + r1, "400", issuer);
+        long r2 = rounds.createDraft(t, null, salesActor).id();
+        rounds.send(picked(r2), null, salesActor);
+        rounds.forward(r2, warehouse);
+        invoice(r2, "IV2612-" + tag + r2, "400", issuer);
+        return new long[] {t, r1, r2};
+    }
+
+    @Test
+    void undo_followsTheCurrentCompletionOnly_onARealTwoRequestDeal() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-141u2@glr.co.th");
+        long[] d = twoRequests("U2");
+        long t = d[0], r1 = d[1], r2 = d[2];
+        java.util.function.Supplier<String> fulfilment = () -> jdbc.queryForObject("SELECT fulfillment_status FROM sales.ticket WHERE ticket_id = :t", Map.of("t", t), String.class);
+        java.util.function.Supplier<String> stage = () -> jdbc.queryForObject("SELECT sales_stage FROM sales.ticket WHERE ticket_id = :t", Map.of("t", t), String.class);
+        String stageBefore = stage.get();
+        var all = new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null);
+        rounds.recordDelivery(r1, all, manager);
+        assertThat(fulfilment.get()).isEqualTo("PARTIALLY_DELIVERED");
+        rounds.recordDelivery(r2, all, manager);
+        assertThat(fulfilment.get()).isEqualTo("FULLY_DELIVERED");
+        assertThat(stage.get()).isEqualTo("DELIVERED");
+
+        // Undo the completing record, then the first one: with no record left the deal is NOT partly delivered (item 3), and the
+        // stage is back where it was before the completion moved it.
+        rounds.undoLatestDelivery(r2, manager);
+        assertThat(fulfilment.get()).isEqualTo("PARTIALLY_DELIVERED");
+        assertThat(stage.get()).isEqualTo(stageBefore);
+        rounds.undoLatestDelivery(r1, manager);
+        assertThat(fulfilment.get()).as("no record left: derived from the facts, not replayed from a snapshot").isEqualTo("GOODS_RECEIVED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE ticket_id = :t", Map.of("t", t), Integer.class)).isZero();
+
+        // The stage was moved by hand to DELIVERED before the goods left: the new completion makes no automatic move, so an undo
+        // must leave it alone and not borrow the earlier (already undone) completion's event (item 5).
+        jdbc.update("UPDATE sales.ticket SET sales_stage = 'DELIVERED' WHERE ticket_id = :t", Map.of("t", t));
+        rounds.recordDelivery(r1, all, manager);
+        rounds.recordDelivery(r2, all, manager);
+        assertThat(fulfilment.get()).isEqualTo("FULLY_DELIVERED");
+        rounds.undoLatestDelivery(r2, manager);
+        assertThat(stage.get()).isEqualTo("DELIVERED");
+        assertThat(fulfilment.get()).isEqualTo("PARTIALLY_DELIVERED");
+    }
+
+    @Test
+    void undo_refusesADealThatAccountingClosedAfterTheDelivery_butUndoesOneClosedByTheDeliveryItself() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-141u3@glr.co.th");
+        long[] d = twoRequests("U3");
+        long t = d[0], r1 = d[1], r2 = d[2];
+        var all = new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null);
+        rounds.recordDelivery(r1, all, manager);
+        rounds.recordDelivery(r2, all, manager);
+        assertThat(jdbc.queryForObject("SELECT sales_stage FROM sales.ticket WHERE ticket_id = :t", Map.of("t", t), String.class)).isEqualTo("DELIVERED");
+        // Days later accounting records the last payment: that is its own move to CLOSED_PAID (same automatic note), not the delivery's.
+        var tickets = new TicketRepository(jdbc);
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'FULLY_PAID', sales_stage = 'CLOSED_PAID' WHERE ticket_id = :t", Map.of("t", t));
+        tickets.addEvent(t, salesActor.id(), "บัญชี", "PAYMENT_RECORDED", null, null, "รับชำระงวดสุดท้าย");
+        tickets.addEvent(t, salesActor.id(), "บัญชี", "STAGE_CHANGED", "DELIVERED", "CLOSED_PAID", TicketRepository.AUTO_STAGE_NOTE);
+        assertThat(refusal(() -> rounds.undoLatestDelivery(r2, manager), HttpStatus.CONFLICT).getMessage()).contains("ไม่ได้ปิดอัตโนมัติ");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE ticket_id = :t", Map.of("t", t), Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void aSentRequestWithNoStatusOnAnOpenTrip_isInTheQueueWithItsTrip() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-141tr@glr.co.th");
+        var trips = desk();
+        long[] t = sentRound("IV2612-TR1", false);
+        rounds.forward(t[1], warehouse);
+        long trip = jdbc.queryForObject("INSERT INTO sales.delivery_trip (delivery_date, time_slot, status, created_by) VALUES (:d, 'เช้า', 'OPEN', :u) RETURNING delivery_trip_id",
+            Map.of("d", TODAY.plusDays(2), "u", manager.id()), Long.class);
+        jdbc.update("INSERT INTO sales.delivery_trip_round (delivery_trip_id, delivery_request_id, state) VALUES (:t, :r, 'PLANNED')", Map.of("t", trip, "r", t[1]));
+        assertThat(jdbc.queryForObject("SELECT ship_status FROM sales.delivery_request WHERE delivery_request_id = :r", Map.of("r", t[1]), String.class)).isNull();
+        var item = trips.outbound("ALL", null, null, null, "date", "desc", null, null, manager).items().stream()
+            .filter(i -> i.round().roundId() == t[1]).findFirst().orElseThrow();
+        assertThat(item.group()).isEqualTo("QUEUE");
+        assertThat(item.tripId()).isEqualTo(trip);
+        assertThat(item.tripDate()).isEqualTo(TODAY.plusDays(2));
+    }
+
+    @Test
+    void theManagerWithoutTheGrant_readsTheWarehouseViewOfASendBack_andIsToldWhatToDoWithoutTheAmountLeft() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-141v@glr.co.th");
+        UserPrincipal issuer = issuer("issuer-141v@glr.co.th");
+        long[] t = sentRound("IV2612-V1", false);
+        long buyer = customerNamed("บริษัท ผู้ซื้อ ทดสอบ จำกัด", "0100000000999");
+        jdbc.update("UPDATE sales.delivery_request SET invoice_customer_id = :c, invoice_customer_source = 'DEAL' WHERE delivery_request_id = :r", Map.of("c", buyer, "r", t[1]));
+        rounds.forward(t[1], warehouse);
+        // Over the order: the issuer is told what is left, the manager is not (it is a money figure) but is told what to do.
+        rounds.attachTaxInvoice(t[1], new MockMultipartFile("file", "v1.pdf", "application/pdf", TaxInvoicePdfReaderTest.pdf("No. IV2612-V1", "Grand Total 99999999")), issuer);
+        var over = new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2612-V1", java.time.LocalDate.now(), new BigDecimal("99999999"));
+        String forIssuer = refusal(() -> rounds.confirmInvoice(t[1], over, issuer), HttpStatus.BAD_REQUEST).getMessage();
+        String forManager = refusal(() -> rounds.confirmInvoice(t[1], over, manager), HttpStatus.BAD_REQUEST).getMessage();
+        assertThat(forIssuer).contains("ไม่เกิน ฿");
+        assertThat(forManager).doesNotContain("฿").contains("กรุณาตรวจยอด");
+        // The send back answers each reader in their own view: the issuer's carries the buyer's tax id, the manager's does not.
+        assertThat(rounds.list(t[0], issuer).rounds().get(0).taxId()).isEqualTo("0100000000999");
+        RoundDto back = rounds.sendBackForwarded(t[1], new DeliveryRequestDtos.IssuerReturnRequest("ยอดไม่ตรง"), manager);
+        assertThat(back.status()).isEqualTo("RETURNED");
+        assertThat(back.taxId()).isNull();
+        assertThat(back.branch()).isNull();
+    }
+
+    @Test
+    void damagedGoodsAndADocumentCorrection_areNotesOnADeliveredRequest_notAReturnToTheQueue() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-141d@glr.co.th");
+        var trips = desk();
+        long[] t = sentRound("IV2612-D1", true);
+        rounds.recordDelivery(t[1], new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null), manager);
+        java.util.function.Supplier<th.co.glr.hr.deliverytrip.DeliveryTripDtos.OutboundItem> row = () -> trips.outbound("ALL", "IV2612-D1", null, null, "date", "desc", null, null, manager).items().get(0);
+        assertThat(row.get().group()).isEqualTo("DELIVERED");
+        assertThat(rounds.setShipStatus(t[1], new DeliveryRequestDtos.ShipStatusRequest("DAMAGED", null, "กล่องแตก"), manager).shipStatus()).isEqualTo("DAMAGED");
+        assertThat(row.get().group()).as("still ส่งแล้ว").isEqualTo("DELIVERED");
+        assertThat(row.get().hasRecord()).isTrue();
+        assertThat(rounds.setShipStatus(t[1], new DeliveryRequestDtos.ShipStatusRequest("DOC_CORRECTED", "แก้ที่อยู่ในใบกำกับ", null), manager).shipStatus()).isEqualTo("DOC_CORRECTED");
+        assertThat(row.get().group()).isEqualTo("DELIVERED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE delivery_request_id = :r", Map.of("r", t[1]), Integer.class)).isEqualTo(1);
+        // A real return to the queue still needs the undo.
+        refusal(() -> rounds.setShipStatus(t[1], new DeliveryRequestDtos.ShipStatusRequest("BY_ROUND", null, null), manager), HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void aCancelledRequest_isInNeitherGroup_andLeavesHomeAndTheBadge() throws Exception {
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง ยกเลิกงาน", "wh-mgr-cancel@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        UserPrincipal issuer = issuer("issuer-cancel@glr.co.th");
+        var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+        long t = confirmedDeal();
+        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", t));
+        new TicketRepository(jdbc).addEvent(t, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+        long rid = rounds.createDraft(t, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        invoice(rid, "IV2612-C1", "1000", issuer);
+        var before = trips.outbound("ALL", "IV2612-C1", null, null, "date", "desc", null, null, manager);
+        assertThat(before.counts().queue()).isEqualTo(1);
+        rounds.setShipStatus(rid, new DeliveryRequestDtos.ShipStatusRequest("CANCELLED", "ลูกค้ายกเลิกคำสั่งซื้อ", null), manager);
+        var after = trips.outbound("ALL", "IV2612-C1", null, null, "date", "desc", null, null, manager);
+        assertThat(after.counts()).as("only under ทั้งหมด").isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(1, 0, 0));
+        assertThat(after.items()).singleElement().matches(i -> "CANCELLED".equals(i.group()));
+        assertThat(trips.outbound("QUEUE", "IV2612-C1", null, null, "date", "desc", null, null, manager).items()).isEmpty();
+        assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).doesNotContain(rid);
+        var home = trips.home(manager);
+        assertThat(home.toCheck().size() + home.toInvoice().size() + home.waiting().size() + home.pickups().size())
+            .as("the badge counts the queue").isEqualTo(trips.outbound("QUEUE", null, null, null, "date", "desc", null, null, manager).total());
+        // She can still move it to another status, which puts it back in the queue.
+        rounds.setShipStatus(rid, new DeliveryRequestDtos.ShipStatusRequest("BY_ROUND", null, null), manager);
+        assertThat(trips.outbound("QUEUE", "IV2612-C1", null, null, "date", "desc", null, null, manager).items()).hasSize(1);
+    }
+
+    @Test
     void aTripClosesWhenItsLastStopIsDeliveredOnTheJobPage_andADelayedStopRescheduledLeavesNoOpenTrip() throws Exception {
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
@@ -1017,7 +1329,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
 
         // Recording the whole request on the job page marks its row on the trip and finishes a trip with nothing left (p11).
         var all = new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null);
-        rounds.recordDelivery(rid[0], all, warehouse);
+        rounds.recordDelivery(rid[0], all, manager);
         assertThat(status.apply(day1.id())).isEqualTo("DONE");
         assertThat(jdbc.queryForObject("SELECT state FROM sales.delivery_trip_round WHERE delivery_trip_id = :i AND delivery_request_id = :r",
             Map.of("i", day1.id(), "r", rid[0]), String.class)).isEqualTo("DELIVERED");
@@ -1049,13 +1361,20 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     @Test
-    void outbound_movesARequestFromTodoToOnTripToDelivered_followsSearchAndDates_andIsReadByTheOutboundReadersOnly() throws Exception {
+    void outbound_keepsEveryUndeliveredRequestInTheQueue_movesItToDeliveredOnlyWhenRecorded_followsSearchAndDates_andIsReadByTheOutboundReadersOnly() throws Exception {
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
         UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง ส่งออก", "wh-mgr-outbound@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
         UserPrincipal issuer = issuer("issuer-outbound@glr.co.th");
         var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
             rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+        // A waits for its invoice; B is invoiced, ตามรอบรถ and on no trip.
+        long ticketA = confirmedDeal();
+        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticketA));
+        new TicketRepository(jdbc).addEvent(ticketA, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+        long ridA = rounds.createDraft(ticketA, null, salesActor).id();
+        rounds.send(picked(ridA), null, salesActor);
+        rounds.forward(ridA, warehouse);
         long ticket = confirmedDeal();
         jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticket));
         new TicketRepository(jdbc).addEvent(ticket, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
@@ -1063,66 +1382,139 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         rounds.send(picked(rid), null, salesActor);
         rounds.forward(rid, warehouse);
         invoice(rid, "IV2612-OB1", "1000", issuer);
+        rounds.setShipStatus(rid, new DeliveryRequestDtos.ShipStatusRequest("BY_ROUND", null, null), manager);
         String q = "IV2612-OB1";
-        var view = (java.util.function.BiFunction<String, String, th.co.glr.hr.deliverytrip.DeliveryTripDtos.Outbound>)
-            (v, search) -> trips.outbound(v, search, null, null, manager);
+        java.util.function.BiFunction<String, String, th.co.glr.hr.deliverytrip.DeliveryTripDtos.Outbound> view =
+            (v, search) -> trips.outbound(v, search, null, null, "date", "desc", null, null, manager);
 
-        var todo = view.apply("TODO", q);
-        assertThat(todo.items()).singleElement().satisfies(i -> {
+        var all = view.apply("ALL", null);
+        assertThat(all.items()).extracting(i -> i.round().roundId()).containsExactlyInAnyOrder(ridA, rid);
+        assertThat(all.items()).extracting(i -> i.group()).containsOnly("QUEUE");
+        assertThat(all.counts()).isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(2, 2, 0));
+        assertThat(all.total()).isEqualTo(2);
+        var queue = view.apply("QUEUE", q);
+        assertThat(queue.items()).singleElement().satisfies(i -> {
             assertThat(i.round().roundId()).isEqualTo(rid);
-            assertThat(i.group()).isEqualTo("TODO");
+            assertThat(i.group()).isEqualTo("QUEUE");
             assertThat(i.tripId()).isNull();
+            assertThat(i.statusGroup()).isEqualTo("QUEUE");
         });
-        assertThat(todo.counts()).isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(1, 0, 0, 1));
-        assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(rid);
-        String buyer = todo.items().get(0).round().customerName();
-        // A range that excludes today cuts ส่งแล้ว only: the to-do row and count never depend on dates.
-        var later = trips.outbound("TODO", q, TODAY.plusDays(5), TODAY.plusDays(9), manager);
-        assertThat(later.items()).extracting(i -> i.round().roundId()).containsExactly(rid);
-        assertThat(later.counts().todo()).isEqualTo(1);
+        assertThat(queue.counts()).as("the counts follow the search").isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(1, 1, 0));
+        assertThat(view.apply("DELIVERED", q).items()).isEmpty();
+        // Paging: the total is the chosen view, the counts stay over the whole filtered set.
+        var firstPage = trips.outbound("ALL", null, null, null, "date", "desc", 0, 1, manager);
+        assertThat(firstPage.items()).hasSize(1);
+        assertThat(firstPage.total()).isEqualTo(2);
+        assertThat(firstPage.counts().all()).isEqualTo(2);
+        assertThat(trips.outbound("DELIVERED", null, null, null, "date", "desc", 0, 1, manager).total()).isZero();
+        String buyer = queue.items().get(0).round().customerName();
 
+        // A trip does not move it: still QUEUE, now with its trip date and slot; the date range reads the trip's day.
         var trip = trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid, TODAY.plusDays(1), "เช้า", "รถกระบะ (บริษัท)", null), manager);
-        var onTrip = view.apply("ON_TRIP", q);
+        var onTrip = view.apply("QUEUE", q);
         assertThat(onTrip.items()).singleElement().satisfies(i -> {
-            assertThat(i.group()).isEqualTo("ON_TRIP");
+            assertThat(i.group()).isEqualTo("QUEUE");
             assertThat(i.tripId()).isEqualTo(trip.id());
             assertThat(i.tripDate()).isEqualTo(TODAY.plusDays(1));
             assertThat(i.tripSlot()).isEqualTo("เช้า");
             assertThat(i.tripVehicleType()).isEqualTo("รถกระบะ (บริษัท)");
-            assertThat(i.shipDay()).isEqualTo(TODAY.plusDays(1));
+            assertThat(i.day()).isEqualTo(TODAY.plusDays(1));
         });
-        assertThat(onTrip.counts()).isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(0, 1, 0, 1));
-        var onTripLater = trips.outbound("ON_TRIP", q, TODAY.plusDays(5), TODAY.plusDays(9), manager);
-        assertThat(onTripLater.items()).extracting(i -> i.round().roundId()).containsExactly(rid);
-        assertThat(onTripLater.counts().onTrip()).isEqualTo(1);
-        assertThat(view.apply("TODO", q).items()).isEmpty();
+        assertThat(trips.outbound("ALL", q, TODAY.plusDays(5), TODAY.plusDays(9), "date", "desc", null, null, manager).counts())
+            .as("the range cuts the queue on its day too").isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(0, 0, 0));
+        assertThat(trips.outbound("QUEUE", q, TODAY, TODAY.plusDays(2), "date", "desc", null, null, manager).items()).hasSize(1);
         assertThat(view.apply("ALL", "ไม่มีใครชื่อนี้").counts().all()).isZero();
 
-        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null), warehouse);
+        // Only her record moves it: DELIVERED with who and when.
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null), manager);
         var delivered = view.apply("DELIVERED", q);
         assertThat(delivered.items()).singleElement().satisfies(i -> {
             assertThat(i.group()).isEqualTo("DELIVERED");
-            assertThat(i.shipDay()).isEqualTo(TODAY);
-            assertThat(i.round().customerName()).as("the invoice's name, read without a lookup, is the buyer the to-do row showed").isEqualTo(buyer);
+            assertThat(i.day()).isEqualTo(TODAY);
+            assertThat(i.recordedOn()).isEqualTo(TODAY);
+            assertThat(i.recordedSource()).isEqualTo("RECORDED");
+            assertThat(i.round().customerName()).as("the invoice's name, read without a lookup, is the buyer the queue row showed").isEqualTo(buyer);
         });
-        assertThat(trips.outbound("ALL", q, TODAY.plusDays(5), TODAY.plusDays(9), manager).counts())
-            .as("the range moves ส่งแล้ว only").isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(0, 0, 0, 0));
-        assertThat(delivered.counts()).isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(0, 0, 1, 1));
-        assertThat(delivered.from()).as("DELIVERED echoes its default 30 days").isEqualTo(TODAY.minusDays(30));
-        assertThat(delivered.to()).isEqualTo(TODAY);
-        assertThat(view.apply("ALL", q).items()).extracting(i -> i.group()).containsExactly("DELIVERED");
+        assertThat(delivered.counts()).isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(1, 0, 1));
+        assertThat(view.apply("QUEUE", null).items()).extracting(i -> i.round().roundId()).containsExactly(ridA);
+        assertThat(trips.outbound("ALL", q, TODAY.plusDays(5), TODAY.plusDays(9), "date", "desc", null, null, manager).counts())
+            .as("the range moves both groups").isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(0, 0, 0));
 
-        // Older than 30 days: gone from the default range, back when the dates reach it.
+        // Older delivery: gone from a recent range, back when the dates reach it.
         jdbc.update("UPDATE sales.delivery_record SET delivered_at = now() - interval '40 days' WHERE delivery_request_id = :r", Map.of("r", rid));
-        assertThat(view.apply("DELIVERED", q).items()).isEmpty();
-        assertThat(view.apply("ALL", q).counts().delivered()).isZero();
-        assertThat(trips.outbound("DELIVERED", q, TODAY.minusDays(60), null, manager).items()).hasSize(1);
+        assertThat(trips.outbound("DELIVERED", q, TODAY.minusDays(10), null, "date", "desc", null, null, manager).items()).isEmpty();
+        assertThat(trips.outbound("DELIVERED", q, TODAY.minusDays(60), null, "date", "desc", null, null, manager).items()).hasSize(1);
 
-        assertThat(trips.outbound("ALL", q, null, null, salesActor).counts()).as("the sales team reads it").isNotNull();
-        assertThat(trips.outbound("ALL", q, null, null, actor(manager.id(), "account")).counts()).as("account reads it too").isNotNull();
+        // Request #141: an imported request with no item lines has no quantity to count. It is finished only by a DELIVERED
+        // status or a delivered stop, so a BY_ROUND one is still work, on a trip it is ON_TRIP, and an imported DELIVERED stays.
+        long[] bare = new long[3];
+        String[] numbers = {"IV2612-OB2", "IV2612-OB3", "IV2612-OB4"};
+        for (int i = 0; i < 3; i++) {
+            long t = confirmedDeal();
+            jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", t));
+            new TicketRepository(jdbc).addEvent(t, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+            bare[i] = rounds.createDraft(t, null, salesActor).id();
+            rounds.send(picked(bare[i]), null, salesActor);
+            rounds.forward(bare[i], manager);
+            invoice(bare[i], numbers[i], "1000", issuer);
+            jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", bare[i]));
+        }
+        jdbc.update("UPDATE sales.delivery_request SET invoice_date = CURRENT_DATE WHERE delivery_request_id = :r", Map.of("r", bare[1]));
+        // The manager sets ส่งมอบสินค้าเรียบร้อย by hand on a request with no lines: nothing to record, so it is accepted and finishes it.
+        rounds.setShipStatus(bare[1], new DeliveryRequestDtos.ShipStatusRequest("DELIVERED", null, null), manager);
+        assertThat(view.apply("DELIVERED", numbers[1]).items()).as("imported and delivered stays in ส่งแล้ว").hasSize(1);
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'BY_ROUND' WHERE delivery_request_id = :r", Map.of("r", bare[0]));
+        assertThat(view.apply("QUEUE", numbers[0]).items()).as("no lines, not delivered: still in the queue").extracting(i -> i.round().roundId()).containsExactly(bare[0]);
+        assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(bare[0]);
+        var bareTrip = trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(bare[0], TODAY, "เช้า", "รถกระบะ (บริษัท)", null), manager);
+        assertThat(view.apply("QUEUE", numbers[0]).items()).as("on a trip, still queued").extracting(i -> i.tripId() != null).containsExactly(true);
+        assertThat(trips.deliver(bareTrip.id(), manager).results()).allMatch(r -> r.delivered());
+        assertThat(view.apply("DELIVERED", numbers[0]).items()).as("ส่งของแล้ว on the trip finishes it with no quantities").hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT ship_status FROM sales.delivery_request WHERE delivery_request_id = :r",
+            Map.of("r", bare[0]), String.class)).isEqualTo("DELIVERED");
+        // ลูกค้ารับของแล้ว records no quantities for it, and does not fail for lack of lines.
+        jdbc.update("UPDATE sales.delivery_request SET invoice_date = CURRENT_DATE WHERE delivery_request_id = :r", Map.of("r", bare[2]));
+        refusal(() -> rounds.recordDelivery(bare[2], new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null), salesActor), HttpStatus.FORBIDDEN); // a rep may not finish a request with no lines
+        rounds.recordDelivery(bare[2], new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null), manager);
+        assertThat(view.apply("DELIVERED", numbers[2]).items()).hasSize(1);
+
+        // A request with no lines on a COMPLETED deal counts as delivered (the CEO's close ends the deal, and it was listed there before).
+        long doneDeal = confirmedDeal();
+        long doneBare = rounds.createDraft(doneDeal, null, salesActor).id();
+        rounds.send(picked(doneBare), null, salesActor);
+        rounds.forward(doneBare, manager);
+        invoice(doneBare, "IV2612-OB5", "1000", issuer);
+        jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", doneBare));
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'COMPLETED' WHERE ticket_id = :t", Map.of("t", doneDeal));
+        assertThat(view.apply("DELIVERED", "IV2612-OB5").items()).as("no lines on a COMPLETED deal: delivered, not lost").hasSize(1);
+        assertThat(view.apply("ALL", "IV2612-OB5").counts().all()).isEqualTo(1);
+
+        // Her own delivered-side status on a request with no lines finishes it everywhere, not only on the list: it leaves home,
+        // cannot be filed on a trip, and the queue count agrees with the queue list.
+        var herOwn = rounds.addShipStatus("ส่งต่อตัวแทนลูกค้า", "DELIVERED", manager);
+        long ownDeal = confirmedDeal();
+        long ownBare = rounds.createDraft(ownDeal, null, salesActor).id();
+        rounds.send(picked(ownBare), null, salesActor);
+        rounds.forward(ownBare, manager);
+        invoice(ownBare, "IV2612-OB6", "1000", issuer);
+        jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", ownBare));
+        assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(ownBare);
+        rounds.setShipStatus(ownBare, new DeliveryRequestDtos.ShipStatusRequest(herOwn.code(), null, null), manager);
+        assertThat(view.apply("DELIVERED", "IV2612-OB6").items()).hasSize(1);
+        assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).doesNotContain(ownBare);
+        refusal(() -> trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(ownBare, TODAY, "เช้า", "รถกระบะ (บริษัท)", null), manager), HttpStatus.CONFLICT);
+        // A request with no lines can be cancelled by her even when delivered (nothing recorded), and moved back again.
+        rounds.setShipStatus(ownBare, new DeliveryRequestDtos.ShipStatusRequest("CANCELLED", "ลูกค้ายกเลิก", null), manager);
+        assertThat(view.apply("ALL", "IV2612-OB6").items()).singleElement().satisfies(i -> assertThat(i.group()).isEqualTo("CANCELLED"));
+        rounds.setShipStatus(ownBare, new DeliveryRequestDtos.ShipStatusRequest(herOwn.code(), null, null), manager);
+        var everything = view.apply("ALL", null);
+        assertThat(everything.counts().queue()).as("the badge count is the queue list").isEqualTo(view.apply("QUEUE", null).total());
+
+        assertThat(trips.outbound("ALL", q, null, null, "date", "desc", null, null, salesActor).counts()).as("the sales team reads it").isNotNull();
+        assertThat(trips.outbound("ALL", q, null, null, "date", "desc", null, null, actor(manager.id(), "account")).counts()).as("account reads it too").isNotNull();
         UserPrincipal importUser = actor(manager.id(), "import");
-        refusal(() -> trips.outbound("TODO", null, null, null, importUser), HttpStatus.FORBIDDEN);
-        refusal(() -> trips.outbound("NOPE", null, null, null, manager), HttpStatus.BAD_REQUEST);
+        refusal(() -> trips.outbound("QUEUE", null, null, null, "date", "desc", null, null, importUser), HttpStatus.FORBIDDEN);
+        refusal(() -> trips.outbound("NOPE", null, null, null, "date", "desc", null, null, manager), HttpStatus.BAD_REQUEST);
     }
 
     @Test
@@ -1183,7 +1575,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(pickedUp.canCancelShip()).as("the planner keeps the cancel right in every round response").isTrue();
 
         refusal(() -> rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "  ", null, null), manager), HttpStatus.BAD_REQUEST);
-        refusal(() -> ticketService.completeDelivery(ticket, new th.co.glr.hr.ticket.CompleteDeliveryRequest(null, null), salesActor),
+        refusal(() -> ticketService.completeDelivery(ticket, new th.co.glr.hr.ticket.CompleteDeliveryRequest(null, null), manager),
             HttpStatus.BAD_REQUEST); // the deal-level path reaches the same pickup round
         rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณสมชาย", null, null), manager);
         assertThat(notices(salesActor.id(), "DELIVERY_TRIP")).singleElement().satisfies(m -> assertThat(m).contains("คุณสมชาย"));
@@ -1270,6 +1662,227 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.send(picked(thirdRid), null, null, null, "NOPE-9", salesActor).customerCode()).isNull();
     }
 
+    // ── request #141: the warehouse manager's desk ─────────────────────────────────────────
+
+    private UserPrincipal plannerNamed(String email) {
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc), new EmployeeCodeGenerator(jdbc));
+        return actor(createEmployee(employees, "ผู้จัดการคลัง โต๊ะส่งของ", email, "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+    }
+
+    private th.co.glr.hr.deliverytrip.DeliveryTripService desk() {
+        return transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+    }
+
+    /** A deal with one sent round: forwarded to the issuer and invoiced when {@code invoiced}. Returns {ticket, round}. */
+    private long[] sentRound(String invoiceNumber, boolean invoiced) throws Exception {
+        long ticket = confirmedDeal();
+        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticket));
+        new TicketRepository(jdbc).addEvent(ticket, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+        long rid = rounds.createDraft(ticket, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        if (invoiced) {
+            rounds.forward(rid, warehouse);
+            invoice(rid, invoiceNumber, "1000", issuer("issuer-" + invoiceNumber.toLowerCase() + "@glr.co.th"));
+        }
+        return new long[] {ticket, rid};
+    }
+
+    @Test
+    void recording_isTheManagersAlone_onEveryPath_andTheDealOwnerTheCeoAndOtherWarehouseStaffGet403() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-141a@glr.co.th");
+        long[] t = sentRound("IV2612-141A", true);
+        long ticket = t[0], rid = t[1];
+        var line = rounds.list(ticket, warehouse).rounds().get(0).lines().get(0);
+        var all = new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null);
+        var oneLine = new th.co.glr.hr.ticket.RecordDeliveryRequest("WAREHOUSE", null,
+            List.of(new th.co.glr.hr.ticket.RecordDeliveryRequest.Line(line.itemId(), BigDecimal.ONE)), null);
+        var status = new DeliveryRequestDtos.ShipStatusRequest("OTHER", null, null);
+        // "warehouse" is a plain warehouse person now that a manager exists.
+        for (UserPrincipal who : List.of(salesActor, actor(salesActor.id(), "ceo"), warehouse, otherSales,
+                actor(manager.id(), "import"), actor(manager.id(), "account"))) {
+            refusal(() -> rounds.recordDelivery(rid, all, who), HttpStatus.FORBIDDEN);
+            refusal(() -> ticketService.recordRoundDelivery(ticket, rid, all, who), HttpStatus.FORBIDDEN);
+            refusal(() -> ticketService.recordPartialDelivery(ticket, oneLine, who), HttpStatus.FORBIDDEN);
+            refusal(() -> ticketService.completeDelivery(ticket, new th.co.glr.hr.ticket.CompleteDeliveryRequest(null, null), who), HttpStatus.FORBIDDEN);
+            refusal(() -> ticketService.warehouseRemaining(ticket, who), HttpStatus.FORBIDDEN);
+            refusal(() -> rounds.setShipStatus(rid, status, who), HttpStatus.FORBIDDEN);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE ticket_id = :t", Map.of("t", ticket), Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT ship_status FROM sales.delivery_request WHERE delivery_request_id = :r", Map.of("r", rid), String.class)).isNull();
+
+        assertThat(rounds.list(ticket, manager).rounds().get(0).viewer().canRecordDelivery()).isTrue();
+        assertThat(rounds.setShipStatus(rid, status, manager).shipStatus()).isEqualTo("OTHER");
+        ticketService.recordPartialDelivery(ticket, oneLine, manager);
+        rounds.recordDelivery(rid, all, manager);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE ticket_id = :t", Map.of("t", ticket), Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void sales_stillCreatesAndSendsARequest_theRightsOfTheDealsOwnerAreUnchanged() throws Exception {
+        plannerNamed("wh-mgr-141b@glr.co.th");
+        long ticket = confirmedDeal();
+        RoundDto draft = rounds.createDraft(ticket, null, salesActor);
+        assertThat(draft.status()).isEqualTo("DRAFT");
+        assertThat(rounds.send(picked(draft.id()), null, salesActor).status()).isEqualTo("SENT");
+        assertThat(ticketService.canWriteDeliveryRounds(new TicketRepository(jdbc).findSummaryById(ticket).orElseThrow(), salesActor)).isTrue();
+        assertThat(ticketService.canRecordGoods(salesActor)).isFalse();
+    }
+
+    @Test
+    void thePlanner_attachesAndConfirmsAnInvoiceOnASentRoundInOneStep_importAndOtherWarehouseStaffCannot_andSheReadsNoMoney() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-141c@glr.co.th");
+        long[] t = sentRound(null, false);
+        long rid = t[1];
+        var pdf = new MockMultipartFile("file", "IV2612-141C.pdf", "application/pdf",
+            TaxInvoicePdfReaderTest.pdf("No. IV2612-141C", "Grand Total 1000"));
+        var confirm = new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2612-141C", java.time.LocalDate.now(), new BigDecimal("1000"));
+        for (UserPrincipal who : List.of(warehouse, actor(manager.id(), "import"))) {
+            refusal(() -> rounds.attachTaxInvoice(rid, pdf, who), HttpStatus.FORBIDDEN);
+            refusal(() -> rounds.confirmInvoice(rid, confirm, who), HttpStatus.FORBIDDEN);
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM sales.delivery_request WHERE delivery_request_id = :r", Map.of("r", rid), String.class)).isEqualTo("SENT");
+
+        rounds.attachTaxInvoice(rid, pdf, manager);
+        RoundDto confirmed = rounds.confirmInvoice(rid, confirm, manager);
+        assertThat(confirmed.status()).isEqualTo("INVOICED");
+        assertThat(confirmed.invoice().number()).isEqualTo("IV2612-141C");
+        assertThat(confirmed.invoice().recordedAmount()).as("the warehouse view carries no money received").isNull();
+        assertThat(confirmed.invoice().receiptId()).isNull();
+        assertThat(eventKinds(t[0])).contains("DELIVERY_REQUEST_FORWARDED");
+    }
+
+    @Test
+    void aRequestStaysInTheQueueUntilItIsRecorded_whateverItsStatusOrTheJobsHandSetStage() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-141d@glr.co.th");
+        var trips = desk();
+        long[] t = sentRound("IV2612-141D", true);
+        long ticket = t[0], rid = t[1];
+        rounds.setShipStatus(rid, new DeliveryRequestDtos.ShipStatusRequest("BY_ROUND", null, null), manager);
+        var row = trips.outbound("ALL", "IV2612-141D", null, null, "date", "desc", null, null, manager).items();
+        assertThat(row).singleElement().satisfies(i -> {
+            assertThat(i.group()).isEqualTo("QUEUE");
+            assertThat(i.tripId()).isNull();
+            assertThat(i.statusLabel()).isEqualTo("ตามรอบรถ");
+        });
+        // A stage set by hand on the job is not a delivery.
+        new TicketRepository(jdbc).updateSalesStage(ticket, "DELIVERED");
+        assertThat(trips.outbound("ALL", "IV2612-141D", null, null, "date", "desc", null, null, manager).items())
+            .singleElement().satisfies(i -> assertThat(i.group()).isEqualTo("QUEUE"));
+        assertThat(trips.outbound("DELIVERED", "IV2612-141D", null, null, "date", "desc", null, null, manager).items()).isEmpty();
+    }
+
+    @Test
+    void herOwnStatuses_oneInEachGroup_theQueueOneKeepsTheRequestWaiting_theDeliveredOneMovesItOnlyOnceRecorded() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-141e@glr.co.th");
+        var trips = desk();
+        var waiting = rounds.addShipStatus("รอลูกค้านัดวัน", "QUEUE", manager);
+        var left = rounds.addShipStatus("ส่งต่อบริษัทขนส่ง", "DELIVERED", manager);
+        assertThat(waiting.system()).isFalse();
+        assertThat(rounds.shipStatusList(salesActor)).extracting(st -> st.code()).contains(waiting.code(), left.code(), "BY_ROUND", "DELIVERED");
+
+        refusal(() -> rounds.addShipStatus(" รอลูกค้านัดวัน ", "DELIVERED", manager), HttpStatus.CONFLICT);
+        refusal(() -> rounds.addShipStatus("ตามรอบรถ", "QUEUE", manager), HttpStatus.CONFLICT);
+        refusal(() -> rounds.addShipStatus("   ", "QUEUE", manager), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.addShipStatus("ชื่อใหม่", "SOMEWHERE", manager), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.addShipStatus("ชื่อใหม่", "QUEUE", warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.addShipStatus("ชื่อใหม่", "QUEUE", salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.updateShipStatus(waiting.code(), "แก้ชื่อ", null, null, warehouse), HttpStatus.FORBIDDEN);
+
+        long[] t = sentRound("IV2612-141E", true);
+        long rid = t[1];
+        java.util.function.Supplier<th.co.glr.hr.deliverytrip.DeliveryTripDtos.OutboundItem> only = () ->
+            trips.outbound("ALL", "IV2612-141E", null, null, "date", "desc", null, null, manager).items().get(0);
+        assertThat(rounds.setShipStatus(rid, new DeliveryRequestDtos.ShipStatusRequest(waiting.code(), null, null), manager).shipStatus()).isEqualTo(waiting.code());
+        assertThat(only.get().group()).isEqualTo("QUEUE");
+        assertThat(only.get().statusLabel()).isEqualTo("รอลูกค้านัดวัน");
+        // Goods still to deliver: the delivered-side status is refused, not saved.
+        refusal(() -> rounds.setShipStatus(rid, new DeliveryRequestDtos.ShipStatusRequest(left.code(), null, null), manager), HttpStatus.CONFLICT);
+        assertThat(only.get().group()).isEqualTo("QUEUE");
+        // Recorded in full with her status: delivered, and the status is the one printed.
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null, null, left.code()), manager);
+        assertThat(only.get().group()).isEqualTo("DELIVERED");
+        assertThat(only.get().statusLabel()).isEqualTo("ส่งต่อบริษัทขนส่ง");
+        assertThat(only.get().statusGroup()).isEqualTo("DELIVERED");
+
+        // Used, so the group is fixed; a system status is locked; a free one may still move.
+        refusal(() -> rounds.updateShipStatus(left.code(), null, null, "QUEUE", manager), HttpStatus.CONFLICT);
+        refusal(() -> rounds.updateShipStatus("BY_ROUND", "แก้", null, null, manager), HttpStatus.CONFLICT);
+        refusal(() -> rounds.updateShipStatus(waiting.code(), "ส่งต่อบริษัทขนส่ง", null, null, manager), HttpStatus.CONFLICT);
+        var fresh = rounds.addShipStatus("ยังไม่ได้ใช้", "QUEUE", manager);
+        assertThat(rounds.updateShipStatus(fresh.code(), "ยังไม่ได้ใช้เลย", false, "DELIVERED", manager))
+            .satisfies(st -> { assertThat(st.group()).isEqualTo("DELIVERED"); assertThat(st.active()).isFalse(); });
+    }
+
+    @Test
+    void backToTheQueue_isRefusedOnceADeliveryIsRecorded_andAllowedForAnImportedRequestThatOnlyHasAStatus() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-141f@glr.co.th");
+        var trips = desk();
+        long[] recorded = sentRound("IV2612-141F", true);
+        rounds.recordDelivery(recorded[1], new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null), manager);
+        refusal(() -> rounds.setShipStatus(recorded[1], new DeliveryRequestDtos.ShipStatusRequest("BY_ROUND", null, null), manager), HttpStatus.CONFLICT);
+
+        // Imported from the invoice register: no item lines, only a status that says delivered.
+        long[] imported = sentRound("IV2612-141G", true);
+        jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", imported[1]));
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DELIVERED' WHERE delivery_request_id = :r", Map.of("r", imported[1]));
+        assertThat(trips.outbound("DELIVERED", "IV2612-141G", null, null, "date", "desc", null, null, manager).items())
+            .singleElement().satisfies(i -> assertThat(i.recordedSource()).isEqualTo("IMPORTED"));
+        assertThat(rounds.setShipStatus(imported[1], new DeliveryRequestDtos.ShipStatusRequest("BY_ROUND", null, null), manager).shipStatus())
+            .isEqualTo("BY_ROUND");
+        assertThat(trips.outbound("QUEUE", "IV2612-141G", null, null, "date", "desc", null, null, manager).items()).hasSize(1);
+
+        // Owner ruling (2026-12-16): the status of an imported request is hers to change both ways, whatever the deal looks like. Here the
+        // deal is paid and closed and has a commission; the refusals of an undo do not apply, and stage and commission stay as they are.
+        long[] paid = sentRound("IV2612-141P", true);
+        jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", paid[1]));
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DELIVERED' WHERE delivery_request_id = :r", Map.of("r", paid[1]));
+        jdbc.update("UPDATE sales.ticket SET sales_stage = 'CLOSED_PAID' WHERE ticket_id = :t", Map.of("t", paid[0]));
+        long invoiceId = jdbc.queryForObject("INSERT INTO sales.invoice_details (invoice_number, invoice_date, gross_amount, evidence_provenance) VALUES ('IMP-COMM-1', CURRENT_DATE, 1000.00, 'UAT_SEED') RETURNING invoice_id", Map.of(), Long.class);
+        jdbc.update("""
+            INSERT INTO sales.commission_record (invoice_id, source_ticket_id, sales_rep_id, submitted_by_id, kind, status, payroll_month, actual_received, commissionable_base)
+            VALUES (:i, :t, :s, :s, 'SALE', 'APPROVED', date_trunc('month', CURRENT_DATE)::date, 1000.00, 1000.00)""",
+            Map.of("i", invoiceId, "t", paid[0], "s", salesActor.id()));
+        java.util.function.Supplier<String> stage = () -> jdbc.queryForObject("SELECT sales_stage FROM sales.ticket WHERE ticket_id = :t", Map.of("t", paid[0]), String.class);
+        java.util.function.Supplier<String> commission = () -> jdbc.queryForObject("SELECT status FROM sales.commission_record WHERE source_ticket_id = :t", Map.of("t", paid[0]), String.class);
+        java.util.function.Supplier<Integer> badge = () -> { var h = trips.home(manager); return h.toCheck().size() + h.toInvoice().size() + h.waiting().size() + h.pickups().size(); };
+        int badgeBefore = badge.get();
+        rounds.setShipStatus(paid[1], new DeliveryRequestDtos.ShipStatusRequest("BY_ROUND", null, null), manager);
+        assertThat(trips.outbound("QUEUE", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).hasSize(1);
+        assertThat(badge.get()).as("in home and the badge").isEqualTo(badgeBefore + 1);
+        trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(paid[1], TODAY.plusDays(1), "เช้า", "รถกระบะ (บริษัท)", null), manager);
+        assertThat(trips.outbound("QUEUE", "IV2612-141P", null, null, "date", "desc", null, null, manager).items())
+            .singleElement().satisfies(i -> assertThat(i.tripId()).as("plannable on a CLOSED_PAID deal").isNotNull());
+        var own = rounds.addShipStatus("ส่งต่อตัวแทนลูกค้า P", "DELIVERED", manager);
+        rounds.setShipStatus(paid[1], new DeliveryRequestDtos.ShipStatusRequest(own.code(), null, null), manager);
+        assertThat(trips.outbound("DELIVERED", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).hasSize(1);
+        assertThat(trips.outbound("QUEUE", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).isEmpty();
+        rounds.setShipStatus(paid[1], new DeliveryRequestDtos.ShipStatusRequest("UNSET", null, null), manager);
+        assertThat(trips.outbound("QUEUE", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).hasSize(1);
+        assertThat(stage.get()).as("stage untouched").isEqualTo("CLOSED_PAID");
+        assertThat(commission.get()).as("commission untouched").isEqualTo("APPROVED");
+        // An imported request already delivered can be cancelled by her too (nothing was recorded); it leaves the queue.
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DELIVERED' WHERE delivery_request_id = :r", Map.of("r", paid[1]));
+        rounds.setShipStatus(paid[1], new DeliveryRequestDtos.ShipStatusRequest("CANCELLED", "ลูกค้ายกเลิกคำสั่งซื้อ", null), manager);
+        assertThat(trips.outbound("DELIVERED", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).isEmpty();
+        assertThat(trips.outbound("QUEUE", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).isEmpty();
+    }
+
+    @Test
+    void everyOldShipStatusCodeStaysValidAfterTheStatusTable_andAnUnknownOneIsRefused() throws Exception {
+        long[] t = sentRound("IV2612-141H", true);
+        assertThat(jdbc.queryForList("SELECT code FROM sales.delivery_ship_status WHERE is_system ORDER BY sort_order", Map.of(), String.class))
+            .containsExactly("BY_ROUND", "PICKUP_WAREHOUSE", "PICKUP_SHOWROOM", "DELIVERED", "DAMAGED", "DOC_CORRECTED", "CANCELLED", "OTHER");
+        assertThat(jdbc.queryForList("SELECT code FROM sales.delivery_ship_status WHERE grp = 'DELIVERED'", Map.of(), String.class))
+            .containsExactly("DELIVERED");
+        for (String code : List.of("BY_ROUND", "PICKUP_WAREHOUSE", "PICKUP_SHOWROOM", "DELIVERED", "DAMAGED", "DOC_CORRECTED", "CANCELLED", "OTHER")) {
+            assertThat(jdbc.update("UPDATE sales.delivery_request SET ship_status = :c WHERE delivery_request_id = :r", Map.of("c", code, "r", t[1]))).isEqualTo(1);
+        }
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update(
+            "UPDATE sales.delivery_request SET ship_status = 'NOPE' WHERE delivery_request_id = :r", Map.of("r", t[1])))
+            .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
     private void invoice(long rid, String number, String total, UserPrincipal issuer) throws Exception {
         rounds.attachTaxInvoice(rid, new MockMultipartFile("file", number + ".pdf", "application/pdf",
             TaxInvoicePdfReaderTest.pdf("No. " + number, "Grand Total " + total)), issuer);
@@ -1354,7 +1967,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // Not plain warehouse staff, the invoice issuer, sales managers, account or the sender.
         assertThat(told).containsExactly(manager);
         assertThat(jdbc.queryForObject("SELECT link FROM hr.notification WHERE employee_id = :e AND type = 'DELIVERY_REQUEST_SENT'",
-            Map.of("e", manager), String.class)).isEqualTo("/tickets/" + ticketId + "?tab=ship");
+            Map.of("e", manager), String.class)).as("hers opens the job on the ส่งของออก list").startsWith("/fulfilment?leg=out&q=");
     }
 
     @Test
@@ -1748,8 +2361,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(seenByWarehouse.canAttachProof()).isTrue();
         var seenByOwner = rounds.detail(rid, salesActor);
         assertThat(seenByOwner.round().invoice().total()).isEqualByComparingTo("1234");
-        assertThat(seenByOwner.round().canSetShipStatus()).as("the owner may set the status, never cancel").isTrue();
+        assertThat(seenByOwner.round().canSetShipStatus()).as("request #141: the status is the planner's, the owner only reads it").isFalse();
         assertThat(seenByOwner.round().canCancelShip()).isFalse();
+        assertThat(seenByWarehouse.round().canSetShipStatus()).isTrue();
         refusal(() -> rounds.detail(rid, otherSales), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.detail(rid, actor(warehouse.id(), "import")), HttpStatus.FORBIDDEN);
 
@@ -2084,7 +2698,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง 119", "wh-mgr-119@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
         rounds.send(picked(rid), null, salesActor);
         assertThat(messages("DELIVERY_REQUEST_SENT")).singleElement().asString()
-            .contains("ส่งที่ 1 ถนนทดสอบ").contains("ติดต่อ คุณอรุณ ตัวอย่าง 089-765-4321");
+            .contains("สถานที่ส่ง: 1 ถนนทดสอบ").contains("ผู้ติดต่อ: คุณอรุณ ตัวอย่าง 089-765-4321");
         refusal(() -> rounds.update(rid, again, salesActor), HttpStatus.CONFLICT);
         rounds.sendBack(rid, new DeliveryRequestDtos.ReturnRequest(List.of("DELIVERY_DATE_PLACE"), null), warehouse);
         assertThat(rounds.update(rid, again, salesActor).deliveryAddress()).isEqualTo("ที่อยู่ใหม่ของรอบนี้");
@@ -2177,7 +2791,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         Object pick = pickRow(rid).get("invoice_customer_id");
 
         refusal(() -> rounds.sendBackForwarded(rid, why, salesActor), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.sendBackForwarded(rid, why, warehouse), HttpStatus.FORBIDDEN);
+        // Request #141: the planner issues too, so the warehouse (the only warehouse person here) may send it back; an account user without the grant may not.
+        refusal(() -> rounds.sendBackForwarded(rid, why, actor(otherSales.id(), "account")), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.sendBackForwarded(rid, why, actor(issuer.id(), "import")), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.sendBackForwarded(rid, new DeliveryRequestDtos.IssuerReturnRequest("  "), issuer), HttpStatus.BAD_REQUEST);
         refusal(() -> rounds.sendBackForwarded(rid, null, issuer), HttpStatus.BAD_REQUEST);

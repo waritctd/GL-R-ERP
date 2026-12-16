@@ -37,6 +37,22 @@ public class DeliveryRequestController {
         this.sessions = sessions;
     }
 
+    @GetMapping("/delivery-requests/ship-statuses")
+    DeliveryRequestDtos.ShipStatusesResponse shipStatuses(HttpSession session) {
+        return new DeliveryRequestDtos.ShipStatusesResponse(service.shipStatusList(sessions.requireUser(session)));
+    }
+
+    @PostMapping("/delivery-requests/ship-statuses")
+    ShipStatusCatalog.Status addShipStatus(@RequestBody DeliveryRequestDtos.NewShipStatusRequest request, HttpSession session) {
+        return service.addShipStatus(request.label(), request.group(), sessions.requireUser(session));
+    }
+
+    @PatchMapping("/delivery-requests/ship-statuses/{code}")
+    ShipStatusCatalog.Status updateShipStatus(@PathVariable String code, @RequestBody DeliveryRequestDtos.ShipStatusUpdateRequest request,
+                                              HttpSession session) {
+        return service.updateShipStatus(code, request.label(), request.active(), request.group(), sessions.requireUser(session));
+    }
+
     @GetMapping("/delivery-requests/awaiting-invoice")
     DeliveryRequestDtos.InvoiceQueueResponse awaitingInvoice(HttpSession session) {
         return new DeliveryRequestDtos.InvoiceQueueResponse(service.invoiceQueue(sessions.requireUser(session)));
@@ -182,6 +198,18 @@ public class DeliveryRequestController {
     RoundResponse recordDelivery(@PathVariable long rid, @jakarta.validation.Valid @RequestBody RoundDeliveryRequest request,
                                  HttpSession session) {
         return new RoundResponse(service.recordDelivery(rid, request, sessions.requireUser(session)));
+    }
+
+    /** What an undo would take back (the dialog reads it); the manager only. */
+    @GetMapping("/delivery-requests/{rid}/deliveries/latest")
+    DeliveryRequestDtos.LatestDeliveryDto latestDelivery(@PathVariable long rid, HttpSession session) {
+        return service.latestDelivery(rid, sessions.requireUser(session));
+    }
+
+    /** Undo the newest delivery record of the request; the manager only (request #141). */
+    @PostMapping("/delivery-requests/{rid}/deliveries/undo")
+    RoundResponse undoDelivery(@PathVariable long rid, HttpSession session) {
+        return new RoundResponse(service.undoLatestDelivery(rid, sessions.requireUser(session)));
     }
 
     @PatchMapping("/delivery-requests/{rid}/planned-ship-date")

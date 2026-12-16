@@ -192,7 +192,7 @@ describe('SalesOverview', () => {
     expect(buttonOf(603)).toBe('ยืนยันคำสั่งซื้อ'); // QUOTATION_ACCEPTED, not confirmed
     expect(buttonOf(604)).toBe('บันทึกการติดตาม'); // follow-up overdue
     expect(buttonOf(605)).toBe('บันทึกการติดตาม'); // follow-up due today
-    expect(buttonOf(609)).toBe('บันทึกส่งมอบ'); // GOODS_RECEIVED, priced outside the PCR chain
+    expect(buttonOf(609)).toBe('ขอส่งของให้คลัง'); // GOODS_RECEIVED, priced outside the PCR chain
     expect(buttonOf(610)).toBe('บันทึกผลใบเสนอราคา'); // QUOTATION_ISSUED, outcome not recorded yet
     [606, 607, 608].forEach((id) => expect(screen.queryByTestId(`today-row-deal-${id}`)).toBeNull());
     expect(rowOf(611)).toBeTruthy(); // everyone but the issuer keeps it

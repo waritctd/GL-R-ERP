@@ -1109,6 +1109,15 @@ export const api = {
     // and note, from/to (ISO, inclusive) cut by the day each row counts under; DELIVERED with no dates is the last 30 days
     // -> { today, counts: { todo, onTrip, delivered, all }, from, to, items: [{ round (as in home), group, shipDay, tripId, tripDate, tripSlot, tripVehicleType }], truncated } (300 rows at most).
     outbound: (params) => apiRequest(withQuery(API_ROUTES.deliveryTrips.outbound, params)),
+    // The delivery desk (request #141; spec 0026): params { view: ALL (default) | QUEUE | DELIVERED, q, from, to, sort: date | customer | doc | status, dir: asc | desc,
+    // page (0-based), size (50, 100 at most) } -> { today, counts: { all, queue, delivered }, page, size, total, items: [{ round (as in home), group: QUEUE | DELIVERED, day,
+    // tripId, tripDate, tripSlot, tripVehicleType, statusGroup, statusLabel, recordedSource: RECORDED | IMPORTED | STATUS | null, recordedByName, recordedOn }] }.
+    // exportOutbound: the same filters as an xlsx -> { blob, rows, truncated }.
+    exportOutbound: async (params) => {
+      const res = await apiFetch(withQuery(API_ROUTES.deliveryTrips.outboundExport, params), { credentials: 'include' });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'ดาวน์โหลดไม่สำเร็จ'); }
+      return { blob: await res.blob(), rows: Number(res.headers.get('X-Export-Rows')) || 0, truncated: res.headers.get('X-Export-Truncated') === 'true' };
+    },
     // The trips tab (spec 0023 p6): range THIS_WEEK (every open trip and this week's finished ones) | NEXT_WEEK | ALL (newest first),
     // q searches an invoice number, a customer or project, a job code, เอกสารอื่น ๆ or the driver -> { today, trips, truncated } (at most 300 trips).
     list: (params) => apiRequest(withQuery(API_ROUTES.deliveryTrips.list, params)),
@@ -1242,10 +1251,18 @@ export const api = {
     // The invoice issuer returns a FORWARDED round to sales; body { reason }.
     sendBackForwarded: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBackForwarded(rid), { method: 'POST', body }),
     recordDelivery: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.recordDelivery(rid), { method: 'POST', body }),
+    // Request #141: the newest delivery record of a request (the undo dialog reads it) and taking it back; the warehouse manager only.
+    latestDelivery: (rid) => apiRequest(API_ROUTES.deliveryRequests.latestDelivery(rid)),
+    undoDelivery: (rid) => apiRequest(API_ROUTES.deliveryRequests.undoDelivery(rid), { method: 'POST' }),
     // Delivery status of a round (spec 0015 S2). body { shipStatus: UNSET (clears it, spec 0023) | BY_ROUND | PICKUP_WAREHOUSE | PICKUP_SHOWROOM | DELIVERED | DAMAGED | DOC_CORRECTED | CANCELLED | OTHER,
     // reason? (5 to 1,000 characters; required for DOC_CORRECTED and CANCELLED), remark? (for the drivers, at most 500) } -> { round }.
-    // The job's delivery writers and the warehouse planner; CANCELLED is the planner only.
+    // The warehouse manager only (request #141); a delivered-side status needs nothing left to deliver.
     setShipStatus: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.shipStatus(rid), { method: 'PATCH', body }),
+    // The delivery statuses (V286): the built-in eight and the warehouse manager's own -> { statuses: [{ code, label, group: QUEUE | DELIVERED, system, active, used }] }.
+    // Only the warehouse manager adds (body { label, group }) or changes an own status (body { label?, active?, group? }; the group is fixed once used).
+    shipStatuses: () => apiRequest(API_ROUTES.deliveryRequests.shipStatuses),
+    addShipStatus: (body) => apiRequest(API_ROUTES.deliveryRequests.shipStatuses, { method: 'POST', body }),
+    updateShipStatus: (code, body) => apiRequest(API_ROUTES.deliveryRequests.shipStatusOne(code), { method: 'PATCH', body }),
     setPickup: (rid, customerPickup) => apiRequest(API_ROUTES.deliveryRequests.pickup(rid), { method: 'PATCH', body: { customerPickup } }),
     // รหัสลูกค้า (spec 0022), optional everywhere. Who may: DeliveryRequestService#codeEdit (the job's delivery writers in any
     // status, the warehouse manager, Sales Support; only the last two create). customerCodeOptions -> { suggested,
