@@ -17,6 +17,13 @@ let cache = BUILTIN_SHIP_STATUSES;
 const find = (code) => cache.find((s) => s.code === code);
 
 export const shipStatusLabel = (code) => (code ? find(code)?.label ?? code : UNSET_LABEL);
+/** The label a request shows: no status of its own but an invoiced request with every piece delivered reads as the desk says, ส่งมอบสินค้าเรียบร้อย (server: DeliveryTripService#outbound). */
+export const roundShipLabel = (round) => {
+  if (round?.shipStatus) return shipStatusLabel(round.shipStatus);
+  const lines = round?.lines ?? [];
+  const done = round?.status === 'INVOICED' && lines.length > 0 && lines.every((l) => Number(l.coveredQty || 0) - Number(l.deliveredQty || 0) <= 0);
+  return done ? find('DELIVERED')?.label ?? 'ส่งมอบสินค้าเรียบร้อย' : UNSET_LABEL;
+};
 /** QUEUE or DELIVERED; a status nobody knows (and no status at all) counts as the queue. */
 export const shipStatusGroup = (code) => find(code)?.group ?? 'QUEUE';
 

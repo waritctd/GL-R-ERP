@@ -39,7 +39,9 @@ const SORTS = ['date', 'customer', 'doc', 'status'];
 // The statuses that need a reason or a remark open the status sheet; the others are set at once.
 const NEEDS_SHEET = new Set(['DAMAGED', 'DOC_CORRECTED', 'CANCELLED', 'OTHER']);
 const COLUMNS = [['date', 'วันที่ส่งสินค้า'], ['customer', 'ชื่อลูกค้าที่ออกใบกำกับภาษี'], ['doc', 'เลขที่ใบกำกับ / เอกสารอื่นๆ'], ['status', 'สถานะของงาน'], [null, 'หมายเหตุ'], [null, 'การทำงานต่อ']];
-const GRID = 'grid-cols-[7.5rem_minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto]';
+// DD3's column widths (15 / 19 / 15 / 19 / 16 / 16), with หมายเหตุ (mostly "–") giving 4 points to the actions so two buttons sit side by side. Fixed shares, never `auto`: every row is its own grid, so an `auto` actions column
+// sized itself to each row's buttons and moved every column after it (rows with no button, imported rows).
+const GRID = 'grid-cols-[minmax(0,15fr)_minmax(0,19fr)_minmax(0,14fr)_minmax(0,19fr)_minmax(0,12fr)_minmax(0,21fr)]';
 const shortDate = (iso) => formatThaiDate(iso).replace(/ \d{4}$/, '');
 const NO_INVOICE = 'รอออกเอกสาร - ใบกำกับภาษี';
 
@@ -66,14 +68,21 @@ const staysDelivered = (item, status) => ['DAMAGED', 'DOC_CORRECTED'].includes(s
 
 /** The count cards: every request, the queue, delivered. Each picks its view. */
 function CountCards({ counts, view, onPick }) {
-  const cards = [['ALL', 'งานทั้งหมดที่ฝ่ายขายร้องขอ', counts.all], ['QUEUE', 'รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง', counts.queue], ['DELIVERED', 'ส่งสินค้าแล้ว', counts.delivered]];
+  // Label, tag (tone), count and the one-line sub text of DD1/DD3. The tag and sub text hide on a phone (DD2).
+  const cards = [
+    ['ALL', 'งานทั้งหมดที่ฝ่ายขายร้องขอ', 'ทั้งหมด', 'bg-surface-subtle text-text-secondary', counts.all, 'รวมคำขอจัดส่งและเอกสารทุกประเภทจากฝ่ายขาย'],
+    ['QUEUE', 'รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง', 'รอดำเนินการ', 'bg-warning-bg text-warning-dark', counts.queue, 'รอเอกสาร รอจัดรอบรถ หรือรอลูกค้ามารับ'],
+    ['DELIVERED', 'ส่งสินค้าแล้ว', 'จัดส่งเรียบร้อย', 'bg-success-bg text-success-dark', counts.delivered, 'ส่งสินค้าตามรอบ / ลูกค้ารับเอง / นำเข้าจากข้อมูลเดิม'],
+  ];
   return (
     <div className="grid grid-cols-3 gap-3 mobile:grid-cols-1 mobile:gap-2" data-testid="out-cards">
-      {cards.map(([code, label, n]) => (
+      {cards.map(([code, label, tag, tone, n, sub]) => (
         <button key={code} type="button" aria-pressed={view === code} data-testid={`out-card-${code}`} onClick={() => onPick(code)}
           className={cn('min-h-11 min-w-0 cursor-pointer rounded-md border-2 border-solid bg-surface p-3.5 text-left font-[inherit] text-text mobile:flex mobile:items-center mobile:justify-between mobile:p-2.5', view === code ? 'border-primary' : 'border-border')}>
-          <span className="block text-sm text-text-muted">{label}</span>
-          <b className="block text-xl-minus font-bold leading-tight">{n}</b>
+          <span className="flex items-start justify-between gap-2 text-sm font-semibold text-text-secondary">{label}
+            <span className={cn('inline-block whitespace-nowrap rounded-full px-2 py-px text-xs font-bold mobile:hidden', tone)}>{tag}</span></span>
+          <b className="block text-xl-minus font-bold leading-tight">{n} รายการ</b>
+          <small className="block text-xs text-text-muted mobile:hidden">{sub}</small>
         </button>
       ))}
     </div>
@@ -234,9 +243,10 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   const statusCell = (item) => {
     const { round } = item;
     const code = round.shipStatus;
+    const waits = !round.invoiceNumber && item.group === 'QUEUE' && !code; // waiting for its invoice with no status of its own: the chip says so (DD3)
     const chip = (
-      <span className={cn('inline-block rounded-full px-2.5 py-0.5 text-xs font-bold', shipTone(code) ?? (code ? 'bg-info-bg text-info' : item.group === 'DELIVERED' ? 'bg-success-bg text-success-dark' : 'bg-surface-muted text-text-secondary'))} data-testid={`row-status-${round.roundId}`}>
-        {item.statusLabel}
+      <span className={cn('inline-block min-w-0 rounded-full px-2.5 py-0.5 text-xs font-bold', waits ? 'bg-warning-bg text-warning-dark' : shipTone(code) ?? (code ? 'bg-info-bg text-info' : item.group === 'DELIVERED' ? 'bg-success-bg text-success-dark' : 'bg-surface-muted text-text-secondary'))} data-testid={`row-status-${round.roundId}`}>
+        {waits ? NO_INVOICE : item.statusLabel}
       </span>
     );
     const more = readOnly ? null : (
@@ -262,14 +272,15 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
         ]}
       />
     );
-    return <div className="flex min-w-0 flex-wrap items-center gap-1.5">{chip}{more}</div>;
+    return <div className="flex min-w-0 items-center gap-1.5">{chip}{more ? <span className="shrink-0">{more}</span> : null}</div>;
   };
 
   const row = (item) => {
     const { round } = item;
     const noInvoice = !round.invoiceNumber;
     const sub = daySub(item);
-    const how = recordedText(item);
+    const how = recordedText(item) ?? sub; // the small second line of the status cell: who recorded it, or where it waits
+    const late = sub && /ยังไม่ได้จัดรอบรถ|เลื่อนส่ง/.test(sub);
     const act = [];
     if (noInvoice && canIssue && ['SENT', 'FORWARDED'].includes(round.status)) {
       act.push(<Button key="issue" type="button" variant="primary" className={BTN} data-testid={`issue-${round.roundId}`} onClick={() => openOrder(round)}>ออกเอกสาร</Button>);
@@ -278,6 +289,9 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
     if (recorded(item)) act.push(<Button key="rec" type="button" variant="secondary" className={BTN} disabled={opening.isPending} data-testid={`record-${round.roundId}`} onClick={() => startRecord(item)}>บันทึกการส่ง</Button>);
     if (!readOnly && item.group === 'QUEUE' && round.customerPickup && round.status === 'INVOICED') {
       act.push(<Button key="pick" type="button" variant="secondary" className={BTN} data-testid={`pickup-done-${round.roundId}`} onClick={() => setPickupRound(round)}>ลูกค้ารับของแล้ว</Button>);
+    }
+    if (round.canOpen !== false && !noInvoice) {
+      act.push(<Button key="doc" type="button" variant="secondary" className={BTN} data-testid={`view-doc-${round.roundId}`} onClick={() => navigate(roundPage(round), { state: BACK })}>ดูเอกสาร</Button>);
     }
     const name = round.canOpen !== false ? (
       <a href={roundPage(round)} className="text-primary underline-offset-2 hover:underline mobile:inline-flex mobile:min-h-11 mobile:items-center" data-testid={`round-link-${round.roundId}`}
@@ -288,22 +302,23 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
         className={cn('grid min-h-12 items-start gap-x-3 gap-y-1 px-4 py-2.5 text-sm mobile:grid-cols-1 mobile:px-3.5 mobile:py-3', GRID, noInvoice && 'bg-warning-bg')}>
         <div className="min-w-0">
           <b className="block">{item.day ? shortDate(item.day) : '—'}</b>
-          {sub ? <small className="block text-text-muted" data-testid={`row-sub-${round.roundId}`}>{sub}</small> : null}
+          {item.tripSlot && item.group !== 'DELIVERED' ? <small className="block text-text-muted">{item.tripSlot}</small> : null}
         </div>
         <div className="min-w-0 [overflow-wrap:anywhere]">
           <b className="block font-semibold">{name}</b>
           {round.projectName ? <small className="block text-text-muted">โครงการ {round.projectName}</small> : null}
         </div>
-        <div className="min-w-0 [overflow-wrap:anywhere]">
-          {noInvoice ? <b className="block text-warning-dark" data-testid={`no-invoice-${round.roundId}`}>{NO_INVOICE}</b> : <b className="block font-mono font-semibold">{round.invoiceNumber}</b>}
+        <div className={cn('min-w-0 [overflow-wrap:anywhere]', noInvoice && 'mobile:hidden')}>
+          <b className="block font-mono font-semibold">{round.invoiceNumber || '–'}</b>
+          <small className="block text-text-muted">(ใบกำกับภาษี)</small>
           {round.otherDocs ? <small className="block text-text-muted">{round.otherDocs}</small> : null}
         </div>
         <div className="min-w-0">
           {statusCell(item)}
-          {how ? <small className="mt-0.5 block text-text-muted" data-testid={`row-how-${round.roundId}`}>{how}</small> : null}
+          {how ? <small className={cn('mt-0.5 block', late ? 'font-semibold text-warning-dark' : 'text-text-muted')} data-testid={`row-how-${round.roundId}`}>{how}</small> : null}
         </div>
         <div className="min-w-0 text-text-secondary [overflow-wrap:anywhere]">{[round.note, round.shipRemark, item.correctionReason ? `แก้ไขเอกสาร: ${item.correctionReason}` : null].filter(Boolean).join(' · ') || <span className="text-text-muted">—</span>}</div>
-        <div className="flex flex-wrap items-center gap-1.5 mobile:justify-end">{act}</div>
+        <div className="flex flex-wrap items-start justify-end gap-1.5">{act}</div>
       </li>
     );
   };
@@ -319,8 +334,11 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
           <input type="search" aria-label="ค้นหาส่งของออก" placeholder="ค้นหาลูกค้า / เลขที่ใบกำกับ / เลขที่เอกสาร / หมายเหตุ" maxLength={100}
             className={cn(FIELD, 'min-w-48 flex-1 rounded-md border border-border-input bg-surface px-3 text-sm')} value={search} data-testid="out-search"
             onChange={(e) => setSearch(e.target.value)} />
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 mobile:w-full">
+            <span className="text-sm font-semibold text-text-muted">ประเภทเอกสาร:</span>
+            <PhoneChips label="ประเภทเอกสาร" value={docType} onChange={(v) => setFilters({ type: v, page: '' })} items={[{ id: 'ALL', label: 'ทั้งหมด' }, { id: 'GI', label: 'ใบจ่ายสินค้า' }]} scroll className="min-w-0 max-w-full" />
+          </div>
           {docType === 'GI' ? null : <PhoneChips label="มุมมองส่งของออก" value={view} onChange={(v) => setFilters({ view: v, type: '', page: '' })} items={chipItems} scroll className="min-w-0 max-w-full" />}
-          <PhoneChips label="ประเภทเอกสาร" value={docType} onChange={(v) => setFilters({ type: v, page: '' })} items={[{ id: 'ALL', label: 'ทุกเอกสาร' }, { id: 'GI', label: 'ใบจ่ายสินค้า' }]} scroll className="min-w-0 max-w-full" />
           <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">
             <span className="text-sm font-semibold mobile:col-span-3">{docType === 'GI' ? 'วันที่ออกใบ' : 'วันที่ส่ง'}</span>
             <ThaiDateInput aria-label={docType === 'GI' ? 'วันที่ออกใบ ตั้งแต่' : 'วันที่ส่ง ตั้งแต่'} className={FIELD} wrapperClassName="w-40 mobile:w-full" value={from} max={to || undefined} onChange={(e) => setDay('from', e.target.value)} />
@@ -333,7 +351,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
               <Icon name="download" size={16} />{exportFile.isPending ? 'กำลังสร้างไฟล์…' : 'ส่งออก Excel'}
             </Button>}
             {readOnly ? null : <Button type="button" variant="secondary" className={BTN} data-testid="out-issue-gi" onClick={() => { setNotice(null); setGiForm({ requestId: null }); }}>+ ออกใบจ่าย</Button>}
-            {readOnly ? null : <Button type="button" variant="primary" className={BTN} data-testid="out-record" onClick={() => setPicker(true)}>บันทึกการส่งสินค้า</Button>}
+            {readOnly ? null : <Button type="button" variant="primary" className={cn(BTN, 'mobile:col-span-2')} data-testid="out-record" onClick={() => setPicker(true)}>บันทึกการส่งสินค้า</Button>}
           </div>
         </div>
       </div>
@@ -351,7 +369,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
               aria-label={`เรียงตาม ${label}`} aria-pressed={sort === key} onClick={() => sortBy(key)}>
               {label}{sort === key ? <Icon name={dir === 'asc' ? 'chevronUp' : 'chevronDown'} size={14} /> : null}
             </button>
-          ) : <span key={label}>{label}</span>)}
+          ) : <span key={label} className={label === 'การทำงานต่อ' ? 'text-right' : undefined}>{label}</span>)}
         </div>
         {items.length ? <ul className="m-0 list-none divide-y divide-border-subtle p-0">{items.map(row)}</ul> : (
           <div className="grid justify-items-center gap-2 px-4 py-4" data-testid="out-empty">
@@ -427,7 +445,10 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
         message={(
           <div className="grid gap-2 text-sm text-text-secondary" data-testid="undo-dialog-body">
             {latest.isLoading ? <p className="m-0">กำลังโหลดรายการที่บันทึกล่าสุด…</p> : null}
-            {latest.error ? <p className="m-0 text-danger" role="alert">{latest.error.message}</p> : null}
+            {latest.error ? (
+              <p className="m-0 flex flex-wrap items-center gap-2 text-danger" role="alert">{latest.error.message}
+                <Button type="button" variant="secondary" className={BTN} data-testid="undo-retry" onClick={() => latest.refetch()}>ลองอีกครั้ง</Button></p>
+            ) : null}
             {latest.data ? (
               <>
                 <p className="m-0">จะยกเลิกการบันทึกส่งสินค้าครั้งล่าสุดของงานนี้ สินค้าที่บันทึกไว้จะกลับมาเป็นของที่ยังไม่ได้ส่ง</p>
@@ -443,6 +464,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
         )}
         confirmLabel={undo?.group === 'DELIVERED' ? 'ย้ายกลับไปคิวรอส่ง' : 'ยกเลิกการบันทึกล่าสุด'}
         busy={undoMutation.isPending}
+        confirmDisabled={!latest.data}
         onConfirm={() => { if (latest.data) undoMutation.mutate(undo); }}
         onCancel={() => setUndo(null)}
       />
