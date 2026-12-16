@@ -81,7 +81,7 @@ public class DeliveryTripRepository {
     /** The to-do rows (spec 0023): every SENT, FORWARDED and INVOICED round of a live deal that is on no open trip and, once
      * invoiced, still has goods to deliver. {@link #unplanned} and the TODO group of {@link #outbound} both read it. */
     private static final String UNPLANNED_WHERE = """
-        r.status IN ('SENT','FORWARDED','INVOICED') AND t.lifecycle = 'ACTIVE' AND r.removed_at IS NULL
+        r.status IN ('SENT','FORWARDED','INVOICED') AND t.lifecycle = 'ACTIVE'
                AND r.ship_status IS DISTINCT FROM 'CANCELLED'
                AND NOT EXISTS (SELECT 1 FROM sales.delivery_trip_round x
                                 WHERE x.delivery_request_id = r.delivery_request_id AND x.state = 'PLANNED'
@@ -122,14 +122,14 @@ public class DeliveryTripRepository {
                    AND EXISTS (SELECT 1 FROM sales.delivery_request_line l3 WHERE l3.delivery_request_id = r.delivery_request_id) AND NOT
         """ + WORK_LEFT + """
 ), FALSE)
-               AS is_done, r.invoice_date AS inv_date, t.lifecycle, """ + th.co.glr.hr.deliveryrequest.DeliveryRequestRepository.REMOVABLE + " AS removable," + """
+               AS is_done, r.invoice_date AS inv_date, t.lifecycle,
                EXISTS (SELECT 1 FROM sales.delivery_record hr0 WHERE hr0.delivery_request_id = r.delivery_request_id) AS has_record,
                (SELECT ev.reason FROM sales.delivery_request_event ev WHERE ev.delivery_request_id = r.delivery_request_id
                    AND ev.kind = 'DOC_CORRECTION' AND r.ship_status = 'DOC_CORRECTED' ORDER BY ev.created_at DESC, ev.event_id DESC LIMIT 1) AS correction_reason
         """ + ITEM_FROM + """
 
           LEFT JOIN sales.delivery_ship_status sc ON sc.code = r.ship_status
-         WHERE r.status IN ('SENT','FORWARDED','INVOICED') AND t.lifecycle IN ('ACTIVE','COMPLETED') AND r.removed_at IS NULL),
+         WHERE r.status IN ('SENT','FORWARDED','INVOICED') AND t.lifecycle IN ('ACTIVE','COMPLETED')),
         g AS (SELECT b.*, CASE WHEN b.ship_status = 'CANCELLED' THEN 'CANCELLED' WHEN b.is_done THEN 'DELIVERED' WHEN b.lifecycle = 'ACTIVE' THEN 'QUEUE' END AS grp,
                      lr.done_on, lr.done_by_name, pt.trip_id, pt.trip_date, pt.trip_slot, pt.trip_vehicle_type,
                      CASE WHEN lr.done_on IS NOT NULL THEN 'RECORDED'
@@ -178,7 +178,7 @@ public class DeliveryTripRepository {
                 rs.getObject("trip_id", Long.class), rs.getObject("trip_date", LocalDate.class), rs.getString("trip_slot"),
                 rs.getString("trip_vehicle_type"), rs.getString("status_group"), rs.getString("status_label"),
                 "DELIVERED".equals(rs.getString("grp")) ? rs.getString("done_source") : null, rs.getString("done_by_name"),
-                rs.getObject("done_on", LocalDate.class), rs.getBoolean("has_record"), rs.getString("correction_reason"), rs.getBoolean("removable")), rs.getString("inv_cust")));
+                rs.getObject("done_on", LocalDate.class), rs.getBoolean("has_record"), rs.getString("correction_reason")), rs.getString("inv_cust")));
     }
 
     /** Every row's id under the same cut, for the Excel export (at most {@code limit}). */

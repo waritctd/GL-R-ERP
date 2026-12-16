@@ -78,7 +78,7 @@ public class JobPathRepository {
         When gr = first("sales.import_request x", "x.ticket_id = :id AND x.status = 'ISSUED' AND x.import_step = 'RECEIVED'",
             "COALESCE(x.import_step_at::timestamp " + DAY + ", x.step_advanced_at)", "x.import_step_by_id", id);
         When ri = first("sales.remaining_invoice x", "x.ticket_id = :id AND x.status = 'ISSUED'", "x.issued_at", "x.issued_by_id", id);
-        String live = "x.ticket_id = :id AND x.removed_at IS NULL AND x.ship_status IS DISTINCT FROM 'CANCELLED";
+        String live = "x.ticket_id = :id AND x.ship_status IS DISTINCT FROM 'CANCELLED'";
         When rq = first("sales.delivery_request x", live + " AND x.status <> 'DRAFT'", "x.sent_at", "x.requested_by", id);
         When rc = first("sales.delivery_request x",
             live + " AND (x.planned_ship_date IS NOT NULL OR x.status IN ('FORWARDED','INVOICED'))",
@@ -104,7 +104,7 @@ public class JobPathRepository {
 
     /** Does the job have a delivery request the warehouse has been given (sent, not cancelled)? */
     public boolean hasWarehouseRound(long id) {
-        return exists("SELECT 1 FROM sales.delivery_request x WHERE x.ticket_id = :id AND x.removed_at IS NULL AND x.status <> 'DRAFT'"
+        return exists("SELECT 1 FROM sales.delivery_request x WHERE x.ticket_id = :id AND x.status <> 'DRAFT'"
             + " AND x.ship_status IS DISTINCT FROM 'CANCELLED'", id);
     }
 }

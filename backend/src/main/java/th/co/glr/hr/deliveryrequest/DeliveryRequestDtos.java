@@ -183,11 +183,6 @@ public final class DeliveryRequestDtos {
     /** {@code plannedShipDate}: today (Asia/Bangkok) or later; null clears it. */
     public record PlannedShipDateRequest(java.time.LocalDate plannedShipDate) {}
 
-    /** ลบรายการ: why the manager removes a wrongly imported request (5 to 1000 characters). */
-    public record RemoveRequest(String reason) {}
-
-    public record RemovedDto(long roundId, boolean removed) {}
-
     /** Whom to call when the goods arrive (feedback #119). {@code contactId}: the customers.contact row it was picked from,
      * null when sales typed the person in. Stored on the round as a snapshot. */
     public record DeliveryContact(String name, String role, String phone, Long contactId) {}

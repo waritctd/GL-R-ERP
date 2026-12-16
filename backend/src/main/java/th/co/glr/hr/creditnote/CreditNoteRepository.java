@@ -72,7 +72,7 @@ public class CreditNoteRepository {
         return jdbc.query("""
             SELECT invoice_customer_name, invoice_customer_tax_id, invoice_customer_branch, invoice_customer_address
               FROM sales.delivery_request
-             WHERE ticket_id = :t AND removed_at IS NULL AND upper(btrim(invoice_number)) = upper(btrim(:n)) AND status = 'INVOICED'
+             WHERE ticket_id = :t AND upper(btrim(invoice_number)) = upper(btrim(:n)) AND status = 'INVOICED'
                AND invoice_customer_name IS NOT NULL
             """, Map.of("t", ticketId, "n", invoiceNumber), (rs, i) -> new Frozen(rs.getString(1), rs.getString(2),
                 rs.getString(3), rs.getString(4))).stream().findFirst();
@@ -137,7 +137,7 @@ public class CreditNoteRepository {
               FROM sales.remaining_invoice WHERE ticket_id = :t AND status = 'ISSUED'
             UNION ALL
             SELECT 'TAX_INVOICE', invoice_number, invoice_total, 1
-              FROM sales.delivery_request WHERE ticket_id = :t AND removed_at IS NULL AND status = 'INVOICED'
+              FROM sales.delivery_request WHERE ticket_id = :t AND status = 'INVOICED'
              ORDER BY ord, number
             """, Map.of("t", ticketId),
             (rs, n) -> new CreditNoteDto.CreditableInvoice(rs.getString("kind"), rs.getString("number"), rs.getBigDecimal("amount")));

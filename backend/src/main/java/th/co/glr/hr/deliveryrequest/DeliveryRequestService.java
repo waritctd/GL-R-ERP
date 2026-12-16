@@ -338,34 +338,6 @@ public class DeliveryRequestService {
         return toDto(rounds.findById(rid).orElseThrow(), summary(round.ticketId()), false, true, grant, voidCtx(round.ticketId(), grant), memoFor(actor));
     }
 
-    /**
-     * ลบรายการ (request #141, owner ruling 2026-12-16): the warehouse manager removes a wrongly imported request. Soft: the row stays with
-     * who, when and why, and the history keeps an event; every desk and job page read skips it. Only a request with no item line, no
-     * delivery record and no planned stop on an open trip (what the Excel import made) may go; anything sales sent with items is
-     * cancelled instead (ยกเลิก). A reason is required.
-     */
-    @Transactional
-    public DeliveryRequestDtos.RemovedDto removeRequest(long rid, String reason, UserPrincipal actor) {
-        if (!ticketService.canRecordGoods(actor)) {
-            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
-        }
-        String why = reason == null ? "" : reason.trim();
-        if (why.length() < 5 || why.length() > 1000) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลที่ลบรายการอย่างน้อย 5 ตัวอักษร");
-        }
-        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
-        tickets.lockTicketForUpdate(peek.ticketId());
-        if (!rounds.isRemovable(rid)) {
-            throw new ApiException(HttpStatus.CONFLICT, "ลบรายการนี้ไม่ได้ ลบได้เฉพาะรายการที่นำเข้าจากข้อมูลเดิม ไม่มีรายการสินค้า ไม่มีบันทึกการส่ง และไม่อยู่ในรอบรถที่รอส่ง "
-                + "ถ้าฝ่ายขายส่งคำขอมา ให้ใช้ ยกเลิก แทน");
-        }
-        if (!rounds.markRemoved(rid, why, actor.id())) {
-            throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ");
-        }
-        rounds.addEvent(rid, "REQUEST_REMOVED", null, why, actor.id(), actor.name());
-        return new DeliveryRequestDtos.RemovedDto(rid, true);
-    }
-
     /** What an undo would take back: the newest delivery record of the request (the undo dialog reads it). Manager only. */
     @Transactional(readOnly = true)
     public DeliveryRequestDtos.LatestDeliveryDto latestDelivery(long rid, UserPrincipal actor) {

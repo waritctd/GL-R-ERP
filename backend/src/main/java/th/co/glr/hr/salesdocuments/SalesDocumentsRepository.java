@@ -45,7 +45,7 @@ public class SalesDocumentsRepository {
                                     WHERE ticket_id = r.ticket_id AND source_invoice_number = r.invoice_number
                                       AND status <> 'WITHDRAWN'
                                     ORDER BY slip_id DESC LIMIT 1) s ON TRUE
-               WHERE r.invoice_number IS NOT NULL AND r.removed_at IS NULL
+               WHERE r.invoice_number IS NOT NULL
               UNION ALL
               SELECT 'AI', d.ai_number, d.ticket_id, t.code,
                      COALESCE(NULLIF(btrim(d.customer_name), ''), t.customer_name),
@@ -123,7 +123,7 @@ public class SalesDocumentsRepository {
                 LEFT JOIN hr.employee xe ON xe.employee_id = pr.express_done_by
                 LEFT JOIN LATERAL (SELECT d.invoice_number, d.invoice_date, d.delivery_request_id, d.invoice_attachment_id
                                      FROM sales.delivery_request d
-                                    WHERE pr.kind = 'BALANCE' AND d.removed_at IS NULL AND d.ticket_id = pr.ticket_id AND (d.receipt_id = pr.receipt_id
+                                    WHERE pr.kind = 'BALANCE' AND d.ticket_id = pr.ticket_id AND (d.receipt_id = pr.receipt_id
                                        OR EXISTS (SELECT 1 FROM sales.payment_slip s
                                                    WHERE s.receipt_id = pr.receipt_id AND s.status = 'CONFIRMED'
                                                      AND s.ticket_id = d.ticket_id AND s.source_invoice_number = d.invoice_number))

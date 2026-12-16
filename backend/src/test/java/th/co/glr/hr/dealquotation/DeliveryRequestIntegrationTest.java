@@ -2005,47 +2005,6 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             .satisfies(st -> { assertThat(st.group()).isEqualTo("DELIVERED"); assertThat(st.active()).isFalse(); });
     }
 
-    // Request #141, ลบรายการ: only the manager removes, only an import (no lines, no record, no planned stop), with a reason; soft, and gone from every read.
-    @Test
-    void removingAnImportedRequest_isTheManagersOnly_refusesRequestsWithItems_andHidesItEverywhere() throws Exception {
-        UserPrincipal manager = plannerNamed("wh-mgr-141r@glr.co.th");
-        var trips = desk();
-        long[] withItems = sentRound("IV2612-141R", true);
-        long[] imported = sentRound("IV2612-141S", true);
-        jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", imported[1]));
-        assertThat(trips.outbound("ALL", "IV2612-141S", null, null, "date", "desc", null, null, manager).items())
-            .singleElement().satisfies(i -> assertThat(i.removable()).as("an import is offered ลบรายการ").isTrue());
-        assertThat(trips.outbound("ALL", "IV2612-141R", null, null, "date", "desc", null, null, manager).items())
-            .singleElement().satisfies(i -> assertThat(i.removable()).as("a request with items is not").isFalse());
-        assertThat(trips.outbound("ALL", "IV2612-141S", null, null, "date", "desc", null, null, salesActor).items())
-            .singleElement().satisfies(i -> assertThat(i.removable()).as("sales are not offered it").isFalse());
-
-        refusal(() -> rounds.removeRequest(imported[1], "นำเข้าผิดรายการ", salesActor), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.removeRequest(imported[1], "นำเข้าผิดรายการ", warehouse), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.removeRequest(imported[1], "  ", manager), HttpStatus.BAD_REQUEST);
-        refusal(() -> rounds.removeRequest(withItems[1], "นำเข้าผิดรายการ", manager), HttpStatus.CONFLICT);
-        long draft = rounds.createDraft(confirmedDeal(), null, salesActor).id();
-        refusal(() -> rounds.removeRequest(draft, "นำเข้าผิดรายการ", manager), HttpStatus.CONFLICT); // sales' own draft is not an import
-        long[] stopped = sentRound("IV2612-141T", true);
-        jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", stopped[1]));
-        trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(stopped[1], TODAY, "เช้า", "รถกระบะ (บริษัท)", null), manager);
-        refusal(() -> rounds.removeRequest(stopped[1], "นำเข้าผิดรายการ", manager), HttpStatus.CONFLICT); // a stop on a trip holds it
-
-        assertThat(rounds.removeRequest(imported[1], "นำเข้าผิดรายการ", manager).removed()).isTrue();
-        assertThat(jdbc.queryForObject("SELECT removed_by FROM sales.delivery_request WHERE delivery_request_id = :r", Map.of("r", imported[1]), Long.class))
-            .as("soft: the row stays with who removed it").isEqualTo(manager.id());
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_request_event WHERE delivery_request_id = :r AND kind = 'REQUEST_REMOVED' AND reason = 'นำเข้าผิดรายการ'",
-            Map.of("r", imported[1]), Integer.class)).as("the history keeps it").isEqualTo(1);
-        for (String view : new String[] {"ALL", "QUEUE", "DELIVERED"}) {
-            assertThat(trips.outbound(view, "IV2612-141S", null, null, "date", "desc", null, null, manager).items()).as("gone from " + view).isEmpty();
-        }
-        assertThat(trips.outbound("ALL", "IV2612-141S", null, null, "date", "desc", null, null, manager).counts().all()).as("and from the counts").isZero();
-        assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).doesNotContain(imported[1]);
-        refusal(() -> rounds.list(imported[0], manager), HttpStatus.FORBIDDEN); // the job page: its only request is gone, so the warehouse has nothing there
-        assertThat(rounds.list(withItems[0], manager).rounds()).as("another job is untouched").extracting(r -> r.id()).contains(withItems[1]);
-        refusal(() -> rounds.removeRequest(imported[1], "นำเข้าผิดรายการ", manager), HttpStatus.NOT_FOUND);
-    }
-
     @Test
     void backToTheQueue_isRefusedOnceADeliveryIsRecorded_andAllowedForAnImportedRequestThatOnlyHasAStatus() throws Exception {
         UserPrincipal manager = plannerNamed("wh-mgr-141f@glr.co.th");

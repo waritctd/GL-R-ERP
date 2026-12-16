@@ -566,7 +566,6 @@ export const API_ROUTES = {
     latestDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries/latest`,
     goodsIssuePrefill: (rid) => `/api/delivery-requests/${rid}/goods-issue-prefill`,
     undoDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries/undo`,
-    removeRequest: (rid) => `/api/delivery-requests/${rid}/remove`,
     pickup: (rid) => `/api/delivery-requests/${rid}/pickup`,
     shipStatus: (rid) => `/api/delivery-requests/${rid}/ship-status`,
     shipStatuses: '/api/delivery-requests/ship-statuses',

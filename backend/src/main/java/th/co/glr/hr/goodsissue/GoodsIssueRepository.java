@@ -47,7 +47,7 @@ public class GoodsIssueRepository {
               LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
               LEFT JOIN customers.customer c ON c.customer_id = t.customer_id
               LEFT JOIN hr.employee e ON e.employee_id = t.created_by
-             WHERE r.delivery_request_id = :id AND r.removed_at IS NULL
+             WHERE r.delivery_request_id = :id
             """, Map.of("id", requestId), (rs, n) -> new JobRow(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4),
                 rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10),
                 rs.getString(11), rs.getString(12), rs.getString(13))).stream().findFirst();
@@ -186,7 +186,7 @@ public class GoodsIssueRepository {
               JOIN sales.ticket t ON t.ticket_id = r.ticket_id
               LEFT JOIN customers.customer c ON c.customer_id = t.customer_id
               LEFT JOIN customers.project p ON p.project_id = t.project_id
-             WHERE r.status IN ('SENT', 'FORWARDED', 'INVOICED') AND r.removed_at IS NULL AND COALESCE(r.ship_status, '') <> 'CANCELLED'
+             WHERE r.status IN ('SENT', 'FORWARDED', 'INVOICED') AND COALESCE(r.ship_status, '') <> 'CANCELLED'
             """ + filter + " ORDER BY r.delivery_request_id DESC LIMIT :limit", p,
             (rs, n) -> new GoodsIssueDtos.JobChoice(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4), rs.getString(5),
                 rs.getString(6), rs.getString(7), rs.getString(8)));

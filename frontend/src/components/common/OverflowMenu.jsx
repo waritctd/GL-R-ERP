@@ -18,18 +18,13 @@ const keepInside = (offset, menuWidth, viewportWidth) => Math.max(MENU_GUTTER,
 // Mirrors the old absolute-positioning classes (`top-full`/`mt-1`, `mobile:top-auto mobile:bottom-full
 // mobile:mb-1`, `right-0`/`left-0`) as viewport-relative fixed coordinates. `+ 4` reproduces the old `mt-1`/
 // `mb-1` (0.25rem) gap.
-function computeMenuPosition(triggerEl, { align, flipUp, menuWidth, menuHeight }) {
+function computeMenuPosition(triggerEl, { align, flipUp, menuWidth }) {
   const rect = triggerEl.getBoundingClientRect();
   const viewportWidth = document.documentElement.clientWidth;
   const viewportHeight = document.documentElement.clientHeight;
   const width = menuWidth || MENU_MIN_WIDTH;
-  // A long menu on a row near the bottom of the window: open upward when there is more room there, and never taller than the room
-  // it has (it scrolls), so the last item (a danger action, say) is always reachable.
-  const roomBelow = viewportHeight - rect.bottom - 4 - MENU_GUTTER;
-  const roomAbove = rect.top - 4 - MENU_GUTTER;
-  const up = flipUp || (Boolean(menuHeight) && menuHeight > roomBelow && roomAbove > roomBelow);
   return {
-    ...(up ? { bottom: viewportHeight - rect.top + 4, maxHeight: Math.max(roomAbove, 120) } : { top: rect.bottom + 4, ...(menuHeight && menuHeight > roomBelow ? { maxHeight: Math.max(roomBelow, 120) } : {}) }),
+    ...(flipUp ? { bottom: viewportHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
     ...(align === 'end'
       ? { right: keepInside(viewportWidth - rect.right, width, viewportWidth) }
       : { left: keepInside(rect.left, width, viewportWidth) }),
@@ -74,7 +69,7 @@ export function OverflowMenu({
     }
     function reposition() {
       if (!triggerRef.current) return;
-      setMenuPosition(computeMenuPosition(triggerRef.current, { align, flipUp, menuWidth: menuRef.current?.offsetWidth, menuHeight: menuRef.current?.scrollHeight }));
+      setMenuPosition(computeMenuPosition(triggerRef.current, { align, flipUp, menuWidth: menuRef.current?.offsetWidth }));
     }
     reposition();
     window.addEventListener('scroll', reposition, true);
@@ -92,7 +87,7 @@ export function OverflowMenu({
   // The first position used the minimum width: place it again now that the real panel can be measured.
   useLayoutEffect(() => {
     if (!menuMounted || !triggerRef.current) return;
-    setMenuPosition(computeMenuPosition(triggerRef.current, { align, flipUp, menuWidth: menuRef.current?.offsetWidth, menuHeight: menuRef.current?.scrollHeight }));
+    setMenuPosition(computeMenuPosition(triggerRef.current, { align, flipUp, menuWidth: menuRef.current?.offsetWidth }));
   }, [menuMounted, align, flipUp]);
   useLayoutEffect(() => {
     if (!menuMounted) return undefined;
@@ -220,7 +215,7 @@ export function OverflowMenu({
           // `max-w`: shrink-to-fit now resolves against the viewport instead of the old narrow `relative inline-block`
           // trigger wrapper, so an unlucky long label/disabledReason could otherwise balloon the panel toward full
           // viewport width instead of wrapping the way it already did under the 12rem floor.
-          className={`z-20 min-w-[12rem] max-w-[min(20rem,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-lg ${
+          className={`z-20 min-w-[12rem] max-w-[min(20rem,calc(100vw-2rem))] rounded-lg border border-border bg-surface py-1 shadow-lg ${
             mobilePlacement === 'up' ? 'mobile:max-h-[calc(100dvh-7rem)] mobile:overflow-y-auto' : ''
           }`}
         >

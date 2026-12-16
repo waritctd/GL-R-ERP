@@ -212,12 +212,6 @@ public class DeliveryRequestController {
         return new RoundResponse(service.undoLatestDelivery(rid, sessions.requireUser(session)));
     }
 
-    /** ลบรายการ: remove a wrongly imported request, with a reason; the manager only, imports only (request #141). */
-    @PostMapping("/delivery-requests/{rid}/remove")
-    DeliveryRequestDtos.RemovedDto removeRequest(@PathVariable long rid, @RequestBody DeliveryRequestDtos.RemoveRequest request, HttpSession session) {
-        return service.removeRequest(rid, request.reason(), sessions.requireUser(session));
-    }
-
     @PatchMapping("/delivery-requests/{rid}/planned-ship-date")
     RoundResponse setPlannedShipDate(@PathVariable long rid, @RequestBody DeliveryRequestDtos.PlannedShipDateRequest request,
                                      HttpSession session) {
