@@ -422,4 +422,23 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
     await waitFor(() => expect(row.textContent).toContain('ส่งโดย คุณขาย'));
     expect(screen.queryByText('โอนเพิ่ม')).toBeNull();
   });
+
+  it('a confirmed slip attached to an invoice shows its money once, on the invoice row', async () => {
+    api.deliveryRequests.list.mockResolvedValueOnce({
+      rounds: [{ id: 6, roundNo: 1, status: 'INVOICED', invoice: { number: 'IV2611-0042', total: 5000, recordedAmount: 0, receiptId: null } }],
+    });
+    api.paymentSlips.list.mockResolvedValue({ slips: [{
+      id: 5, ticketId: 19, status: 'CONFIRMED', amount: 5000, transferDate: '2026-11-19', submittedByName: 'คุณขาย', sourceInvoiceNumber: 'IV2611-0042', receiptId: 77,
+    }] });
+    renderSection({
+      summary: summaryOf(),
+      paymentReceipts: [{ receiptId: 77, kind: 'BALANCE', amount: 5000, source: 'TAX_INVOICE', receiptRef: 'IV2611-0042', receivedAt: '2026-11-19T05:00:00.000Z', recordedByName: 'คุณออกบิล' }],
+    });
+    await settled();
+    const row = await screen.findByTestId('round-invoiced-no-receipt');
+    await waitFor(() => expect(row.textContent).toContain('ส่งโดย คุณขาย'));
+    expect(row.textContent).toContain('โอน ฿5,000.00');
+    expect(row.textContent).toContain('ยืนยันรับเงินแล้ว');
+    expect(screen.queryAllByTestId('money-receipt')).toHaveLength(0);
+  });
 });

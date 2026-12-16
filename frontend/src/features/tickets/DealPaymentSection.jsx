@@ -247,7 +247,11 @@ export function DealPaymentSection({
   const slips = (slipsQuery.data ?? []).filter((x) => x.status !== 'WITHDRAWN');
   const newest = (match) => slips.filter(match).sort((x, y) => y.id - x.id)[0] ?? null;
   const slipForReceipt = (receipt) => (receipt ? newest((x) => x.receiptId === receipt.receiptId) : null);
-  const receiptOfRound = (r) => paymentReceipts.find((p) => p.receiptId === r.invoice?.receiptId) ?? null;
+  // A slip confirmed against the invoice records its receipt without setting the round's receiptId, so fall back to that slip's receipt.
+  const receiptOfRound = (r) => {
+    const id = r.invoice?.receiptId ?? newest((x) => x.status === 'CONFIRMED' && x.sourceInvoiceNumber === r.invoice?.number)?.receiptId;
+    return paymentReceipts.find((p) => p.receiptId === id) ?? null;
+  };
   const invoicedRounds = rounds.filter((r) => r.status === 'INVOICED' && r.invoice?.total != null).sort((x, y) => x.roundNo - y.roundNo);
   const roundNote = (r) => `จากใบกำกับภาษี ${r.invoice.number}`;
   const roundSlip = (r) => slipForReceipt(receiptOfRound(r)) ?? newest((x) => x.sourceInvoiceNumber === r.invoice.number)
@@ -367,7 +371,7 @@ export function DealPaymentSection({
             title={`คำขอส่งของ ครั้งที่ ${r.roundNo} · ${formatMoney(r.invoice.total)}`}
             badge={ROW_BADGE[state]}
             lines={[
-              [r.invoice.number, state === 'NONE' ? (r.invoice.slipSent ? 'ส่งสลิปให้ฝ่ายบัญชีแล้ว' : 'ยังไม่มีสลิป') : slipLine(slip, receipt)].filter(Boolean).join(' · '),
+              [r.invoice.number, state === 'NONE' ? (r.invoice.slipSent ? 'ส่งสลิปให้ฝ่ายบัญชีแล้ว' : 'ยังไม่มีสลิป') : slipLine(slip, receipt, true)].filter(Boolean).join(' · '),
               recorded ? invoiceFigures(r.invoice) : null,
               state === 'RETURNED' ? { bad: `เหตุผล: ${slip.returnReason}` } : null,
             ]}
@@ -490,8 +494,8 @@ const ROW_BADGE = {
   NONE: { label: 'ยังไม่แนบสลิป', tone: 'neutral' },
 };
 
-function slipLine(slip, receipt = null) {
-  if (slip) return `โอน ${formatThaiDate(slip.transferDate)} · ส่งโดย ${slip.submittedByName ?? '—'}`;
+function slipLine(slip, receipt = null, withAmount = false) {
+  if (slip) return `โอน ${withAmount ? `${formatMoney(slip.amount)} · ` : ''}${formatThaiDate(slip.transferDate)} · ส่งโดย ${slip.submittedByName ?? '—'}`;
   return receipt ? `${receipt.recordedByName || '-'} · ${formatThaiDate(receipt.receivedAt)}` : '';
 }
 
