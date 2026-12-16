@@ -88,6 +88,8 @@ export function speedBackendEnv(target, env = process.env) {
       origins: [PREVIEW_ORIGIN],
     }),
     APP_MAIL_PROVIDER: 'log',
+    // The demo password is public, so only this computer may reach the backend.
+    SERVER_ADDRESS: '127.0.0.1',
   };
 }
 

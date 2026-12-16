@@ -27,6 +27,7 @@ describe('speed:db and speed:time only touch glr_speed on this computer', () => 
 
     expect(env.SPRING_DATASOURCE_URL).toBe('jdbc:postgresql://127.0.0.1:5432/glr_speed');
     expect(env.APP_MAIL_PROVIDER).toBe('log');
+    expect(env.SERVER_ADDRESS).toBe('127.0.0.1');
     expect(env.APP_CORS_ALLOWED_ORIGINS).toBe(PREVIEW_ORIGIN);
     expect(env.BOT_FX_API_TOKEN).toBeUndefined();
     expect(env.PATH).toBe('/bin');
