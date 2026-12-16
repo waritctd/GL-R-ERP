@@ -250,7 +250,8 @@ export function DealPaymentSection({
   const receiptOfRound = (r) => paymentReceipts.find((p) => p.receiptId === r.invoice?.receiptId) ?? null;
   const invoicedRounds = rounds.filter((r) => r.status === 'INVOICED' && r.invoice?.total != null).sort((x, y) => x.roundNo - y.roundNo);
   const roundNote = (r) => `จากใบกำกับภาษี ${r.invoice.number}`;
-  const roundSlip = (r) => slipForReceipt(receiptOfRound(r)) ?? newest((x) => x.note === roundNote(r));
+  const roundSlip = (r) => slipForReceipt(receiptOfRound(r)) ?? newest((x) => x.sourceInvoiceNumber === r.invoice.number)
+    ?? newest((x) => x.note === roundNote(r));
   const usedReceiptIds = new Set([depositReceipt?.receiptId, ...invoicedRounds.map((r) => receiptOfRound(r)?.receiptId)].filter(Boolean));
   const otherReceipts = paymentReceipts.filter((r) => !usedReceiptIds.has(r.receiptId));
   const roundNotes = new Set(invoicedRounds.map(roundNote));

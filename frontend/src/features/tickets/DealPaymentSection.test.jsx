@@ -25,6 +25,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       documentChain: { get: vi.fn() },
       dealQuotations: { listForTicket: vi.fn() },
       deliveryRequests: { list: vi.fn() },
+      paymentSlips: { list: vi.fn(), fileUrl: vi.fn(() => '/slip') },
     },
   };
 });
@@ -104,7 +105,7 @@ const settled = async () => {
   await waitFor(() => expect(screen.queryByText('กำลังโหลด…')).toBeNull());
 };
 
-beforeEach(() => { vi.clearAllMocks(); });
+beforeEach(() => { vi.clearAllMocks(); api.paymentSlips.list.mockResolvedValue({ slips: [] }); });
 
 describe('DealPaymentSection — the three figures and progress bar (board RV3)', () => {
   const figure = (label) => within(screen.getByTestId('money-kpis')).getByText(label).nextSibling;
@@ -406,5 +407,19 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
     expect(row.textContent).toContain('IV2611-0099');
     expect(row.textContent).not.toContain('บันทึกรับ');
     expect(row.textContent).toContain('ยังไม่แนบสลิป');
+  });
+
+  it('a slip re-attached to an invoice sits on that invoice row by its invoice number, whatever its note says', async () => {
+    api.deliveryRequests.list.mockResolvedValueOnce({
+      rounds: [{ id: 6, roundNo: 1, status: 'INVOICED', invoice: { number: 'IV2611-0042', total: 5000, recordedAmount: 0, receiptId: null } }],
+    });
+    api.paymentSlips.list.mockResolvedValue({ slips: [{
+      id: 5, ticketId: 19, status: 'PENDING', amount: 5000, transferDate: '2026-11-19', note: 'โอนเพิ่ม', submittedByName: 'คุณขาย', sourceInvoiceNumber: 'IV2611-0042',
+    }] });
+    renderSection({ summary: summaryOf() });
+    await settled();
+    const row = await screen.findByTestId('round-invoiced-no-receipt');
+    await waitFor(() => expect(row.textContent).toContain('ส่งโดย คุณขาย'));
+    expect(screen.queryByText('โอนเพิ่ม')).toBeNull();
   });
 });

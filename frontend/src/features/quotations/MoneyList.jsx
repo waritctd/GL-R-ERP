@@ -24,7 +24,7 @@ import { NoticeAiDialog, canActOnAi } from '../tickets/NoticeAi.jsx';
 // The portal never issues an AI or IV (Express does), so the wording is "บันทึกเลข".
 
 const FIELD = 'min-h-11 rounded border border-border bg-surface px-3 text-sm';
-const GRID = 'grid-cols-[minmax(8rem,.9fr)_minmax(0,1.3fr)_minmax(9rem,1fr)_minmax(5.5rem,.6fr)_minmax(11rem,1.1fr)_minmax(6.5rem,.7fr)_minmax(15rem,1.1fr)]';
+const GRID = 'grid-cols-[minmax(8rem,.9fr)_minmax(0,1.3fr)_minmax(9rem,1fr)_minmax(5.5rem,.6fr)_minmax(11rem,1.1fr)_minmax(6.5rem,.7fr)_minmax(15rem,1.1fr)] tablet:grid-cols-[minmax(5.5rem,.8fr)_minmax(10rem,1.4fr)_minmax(6rem,1fr)_minmax(4rem,.5fr)_minmax(7rem,1fr)_minmax(4.5rem,.6fr)_minmax(max-content,1fr)]';
 const DAY_MS = 86400000;
 
 const baht = (v) => formatMoney(v).replace('฿', '');
@@ -329,7 +329,7 @@ export function MoneyList({ user, showToast }) {
   );
 
   return (
-    <div className="grid gap-3" data-testid="money-list">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3" data-testid="money-list">
       <div className="grid grid-cols-3 gap-3 mobile:gap-2">
         <CountCard testId="money-card-today" title="ยอดเงินเข้าวันนี้" active={todayOn} onClick={() => setDateMode(todayOn ? '' : 'today')}
           value={counts ? (phone ? counts.todayCount : `${counts.todayCount} ยอด · ${baht(counts.todayTotal)} บาท`) : '–'} sub="ยอดที่รับเงินแล้ววันนี้" tone="primary" />

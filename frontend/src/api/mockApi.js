@@ -10913,13 +10913,11 @@ function mockPushSlip(ticket, user, { amount, transferDate, note, fileName, mime
     projectName: ticket.projectName ?? null, amount, transferDate, note: note || null, status: 'PENDING',
     submittedById: user.employeeId ?? user.id, submittedByName: user.name ?? null, submittedAt: new Date().toISOString(),
     returnReason: null, receiptId: null, attachmentId: 0, fileName, mimeType,
-    sourceInvoiceNumber, // mock-only: the real PaymentSlipDto has no such field, so the list strips it
+    sourceInvoiceNumber,
   };
   mockSlips.push(slip);
   return slip;
 }
-
-const mockSlipDto = ({ sourceInvoiceNumber, ...slip }) => slip;
 
 function mockUseSlip(slipId) {
   const slip = mockSlips.find((s) => s.id === slipId);
@@ -10931,7 +10929,7 @@ function mockSetSlip(id, status, returnReason = null) {
   const slip = mockSlips.find((s) => s.id === Number(id));
   if (!slip) fail('ไม่พบสลิป', 404);
   Object.assign(slip, { status, returnReason });
-  return delay({ slip: mockSlipDto(slip) });
+  return delay({ slip });
 }
 
 function requireMockFinanceAccess(id, money = false) {
@@ -19165,8 +19163,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   paymentSlips: {
     async list({ ticketId, status } = {}) {
       requireSession();
-      return delay({ slips: mockSlips.filter((s) => (ticketId == null || s.ticketId === Number(ticketId)) && (!status || s.status === status))
-        .map(mockSlipDto) });
+      return delay({ slips: mockSlips.filter((s) => (ticketId == null || s.ticketId === Number(ticketId)) && (!status || s.status === status)) });
     },
     async openDeals(q = '') {
       requireSession();
@@ -19187,7 +19184,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // PaymentSlipService#submit: an invoice number must be a live invoice of this deal
       if (invoice && !mockDeliveryRequests.some((r) => r.ticketId === ticket.id && r.invoice?.number === invoice)) fail('ไม่พบใบกำกับภาษีนี้ในงาน', 400);
       const slip = mockPushSlip(ticket, user, { amount: Number(amount), transferDate, note, fileName: file?.name ?? 'slip.jpg', mimeType: file?.type ?? 'image/jpeg', sourceInvoiceNumber: invoice || null });
-      return delay({ slip: mockSlipDto(slip) });
+      return delay({ slip });
     },
     fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,
     async sendBack(id, reason) { hasMoneyRecorder(); return mockSetSlip(id, 'RETURNED', reason); },
