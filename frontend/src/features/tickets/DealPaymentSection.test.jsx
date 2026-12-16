@@ -437,6 +437,7 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
     await settled();
     const row = await screen.findByTestId('round-invoiced-no-receipt');
     await waitFor(() => expect(row.textContent).toContain('ส่งโดย คุณขาย'));
+    expect(row.textContent).toContain('โอน ฿5,000.00');
     expect(row.textContent).toContain('ยืนยันรับเงินแล้ว');
     expect(screen.queryAllByTestId('money-receipt')).toHaveLength(0);
   });

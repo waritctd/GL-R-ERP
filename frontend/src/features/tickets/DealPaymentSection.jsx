@@ -371,7 +371,7 @@ export function DealPaymentSection({
             title={`คำขอส่งของ ครั้งที่ ${r.roundNo} · ${formatMoney(r.invoice.total)}`}
             badge={ROW_BADGE[state]}
             lines={[
-              [r.invoice.number, state === 'NONE' ? (r.invoice.slipSent ? 'ส่งสลิปให้ฝ่ายบัญชีแล้ว' : 'ยังไม่มีสลิป') : slipLine(slip, receipt)].filter(Boolean).join(' · '),
+              [r.invoice.number, state === 'NONE' ? (r.invoice.slipSent ? 'ส่งสลิปให้ฝ่ายบัญชีแล้ว' : 'ยังไม่มีสลิป') : slipLine(slip, receipt, true)].filter(Boolean).join(' · '),
               recorded ? invoiceFigures(r.invoice) : null,
               state === 'RETURNED' ? { bad: `เหตุผล: ${slip.returnReason}` } : null,
             ]}
@@ -494,8 +494,8 @@ const ROW_BADGE = {
   NONE: { label: 'ยังไม่แนบสลิป', tone: 'neutral' },
 };
 
-function slipLine(slip, receipt = null) {
-  if (slip) return `โอน ${formatThaiDate(slip.transferDate)} · ส่งโดย ${slip.submittedByName ?? '—'}`;
+function slipLine(slip, receipt = null, withAmount = false) {
+  if (slip) return `โอน ${withAmount ? `${formatMoney(slip.amount)} · ` : ''}${formatThaiDate(slip.transferDate)} · ส่งโดย ${slip.submittedByName ?? '—'}`;
   return receipt ? `${receipt.recordedByName || '-'} · ${formatThaiDate(receipt.receivedAt)}` : '';
 }
 
