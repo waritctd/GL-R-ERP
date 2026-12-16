@@ -1107,6 +1107,7 @@ export const api = {
   goodsIssues: {
     list: (params = {}) => apiRequest(withQuery(API_ROUTES.goodsIssues.list, params)),
     get: (id) => apiRequest(API_ROUTES.goodsIssues.byId(id)),
+    jobs: (q = '') => apiRequest(withQuery(API_ROUTES.goodsIssues.jobs, { q })),
     prefill: (rid) => apiRequest(API_ROUTES.deliveryRequests.goodsIssuePrefill(rid)),
     issue: (body) => apiRequest(API_ROUTES.goodsIssues.list, { method: 'POST', body }),
     cancel: (id, reason) => apiRequest(API_ROUTES.goodsIssues.cancel(id), { method: 'POST', body: { reason } }),

@@ -44,3 +44,11 @@ Migration `V288__goods_issue.sql`: `sales.goods_issue`, `sales.goods_issue_line`
 ## Left out
 
 ใบยืมสินค้า (GB) and ใบรับคืนสินค้า (GT). An alert or email for a new ใบจ่าย. Any effect on stock.
+
+## Rulings after review (2026-12-16)
+
+- **The paper keeps the Gregorian year (dd/MM/yyyy).** On the printed ใบจ่าย, the PDF and the Excel file the date is written with the Gregorian year, because the paper follows the real sample the warehouse uses. This is deliberate; do not "fix" it to the Buddhist era. Dates on portal screens (the form, the history, the filters) stay Buddhist era as everywhere else. The number's YYMM is Gregorian too.
+- **The job picker has its own query** (`GET /api/goods-issues/jobs?q=`), independent of the desk's page, view, dates and search. It finds any sent request (SENT, FORWARDED, INVOICED) that is not cancelled, delivered ones included, by customer, job code, invoice number or project. DRAFT, RETURNED and cancelled requests are never offered, here or in the row menu (the same rule as the server's `usableJob`).
+- **Limits.** Quantities and boxes at most 99,999.99 with 2 decimals; unit price at most 999,999.9999 with 4 decimals; pack price 2 decimals; a paper's net total at most 900,000,000,000. A longer number is a Thai 400 (never a 500), and 0.004 is refused rather than stored as 0.00. The form and the mock check the same.
+- **History** (type=GI) is paged like the desk (50 a page, true total, no silent cut), the date range cuts on the issue date, the view chips, count cards, sort and Excel export are hidden there, and `%`, `_`, `\` in the search mean themselves.
+- **First number.** The month's counter starts at 0, so the first paper is `GI-YYMM-0001`. The manager can set the next number upward once (ตั้งเลขถัดไป, `PUT /api/goods-issues/next-number`), so papers already numbered by hand this month are not repeated; no code change is needed.

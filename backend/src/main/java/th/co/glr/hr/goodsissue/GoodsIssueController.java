@@ -30,8 +30,17 @@ public class GoodsIssueController {
 
     @GetMapping("/goods-issues")
     GoodsIssueDtos.Page list(@RequestParam(required = false) String q, @RequestParam(required = false) String status,
+                             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate from,
+                             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate to,
+                             @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
                              @RequestParam(required = false) Long requestId, HttpSession session) {
-        return service.list(q, status, requestId, sessions.requireUser(session));
+        return service.list(q, status, from, to, page, size, requestId, sessions.requireUser(session));
+    }
+
+    /** The picker behind ออกใบจ่าย: jobs to start a paper from, searched by customer, job code, invoice number or project. */
+    @GetMapping("/goods-issues/jobs")
+    java.util.Map<String, java.util.List<GoodsIssueDtos.JobChoice>> jobs(@RequestParam(required = false) String q, HttpSession session) {
+        return java.util.Map.of("jobs", service.jobs(q, sessions.requireUser(session)));
     }
 
     @GetMapping("/goods-issues/next-number")

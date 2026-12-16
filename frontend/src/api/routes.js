@@ -533,6 +533,7 @@ export const API_ROUTES = {
   // Delivery rounds (V236): one request per round from sales to the warehouse; files ride on the round.
   goodsIssues: {
     list: '/api/goods-issues',
+    jobs: '/api/goods-issues/jobs',
     byId: (id) => `/api/goods-issues/${id}`,
     file: (id) => `/api/goods-issues/${id}/file`,
     cancel: (id) => `/api/goods-issues/${id}/cancel`,

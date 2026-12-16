@@ -19475,13 +19475,31 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const all = user.role === 'warehouse' || ['ceo', 'sales_manager', 'account'].includes(user.role);
       if (!all && user.role !== 'sales') fail('ไม่มีสิทธิ์เข้าถึงใบจ่ายสินค้า', 403);
       const q = String(params.q ?? '').trim().toLowerCase();
-      const items = mockGoodsIssues().filter((g) => (all || (g.ticketId != null && findTicketRaw(g.ticketId)?.createdById === user.id))
+      const size = Math.min(Number(params.size) || 50, 100);
+      const page = Math.max(0, Number(params.page) || 0);
+      const matched = mockGoodsIssues().filter((g) => (all || (g.ticketId != null && findTicketRaw(g.ticketId)?.createdById === user.id))
         && (!params.status || g.status === params.status) && (!params.requestId || g.deliveryRequestId === Number(params.requestId))
+        && (!params.from || g.issuedOn >= params.from) && (!params.to || g.issuedOn <= params.to)
         && (!q || [g.docNumber, g.customerName, g.invoiceNumber, g.ticketCode].some((v) => String(v ?? '').toLowerCase().includes(q))))
-        .sort((a, b) => (a.docNumber < b.docNumber ? 1 : -1))
+        .sort((a, b) => (a.docNumber < b.docNumber ? 1 : -1));
+      const items = matched.slice(page * size, page * size + size)
         .map((g) => ({ id: g.id, docNumber: g.docNumber, status: g.status, issuedOn: g.issuedOn, customerName: g.customerName, ticketId: g.ticketId, ticketCode: g.ticketCode,
           deliveryRequestId: g.deliveryRequestId, invoiceNumber: g.invoiceNumber, totalAmount: g.totalAmount, issuedByName: g.issuedByName }));
-      return delay({ items, total: items.length });
+      return delay({ items, total: matched.length, page, size });
+    },
+    // GoodsIssueRepository#jobs: any sent request that is not cancelled (delivered ones too), found by customer, job code, invoice or project.
+    async jobs(q = '') {
+      mockGoodsIssueIssuer(requireSession());
+      const term = String(q ?? '').trim().toLowerCase();
+      const jobs = [...mockDeliveryRequests].filter((r) => ['SENT', 'FORWARDED', 'INVOICED'].includes(r.status) && r.shipStatus !== 'CANCELLED')
+        .sort((a, b) => b.id - a.id).map((r) => {
+          const ticket = findTicketRaw(r.ticketId);
+          return { requestId: r.id, ticketId: r.ticketId, ticketCode: ticket.code, roundNo: r.roundNo, customerName: mockRoundBuyer(r, ticket).name ?? ticket.customerName ?? null,
+            invoiceNumber: r.invoice?.number ?? null, projectName: ticket.projectName ?? null, status: r.status };
+        })
+        .filter((j) => !term || [j.customerName, j.ticketCode, `${j.ticketCode}-${j.roundNo}`, j.invoiceNumber, j.projectName].some((v) => String(v ?? '').toLowerCase().includes(term)))
+        .slice(0, 30);
+      return delay({ jobs });
     },
     async get(id) {
       const user = requireSession();
@@ -19526,6 +19544,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         if (issued < 0 || issued > ordered) fail(`${where}จำนวนจ่ายต้องไม่เกินจำนวนสั่ง`);
         const price = l.unitPrice == null || l.unitPrice === '' ? null : Number(l.unitPrice);
         if ([l.boxes, price, l.packPrice].some((v) => v != null && v !== '' && Number(v) < 0)) fail(`${where}ตัวเลขติดลบไม่ได้`);
+        // GoodsIssueService#checkNumber: what the columns hold, and the decimals the paper prints
+        [['จำนวนสั่ง', ordered, 99999.99, 2], ['จำนวนจ่าย', issued, 99999.99, 2], ['จำนวนกล่อง', l.boxes, 99999.99, 2], ['ราคา/หน่วย', price, 999999.9999, 4], ['ราคา/แพค', l.packPrice, 999999.9999, 2]]
+          .forEach(([label, v, max, dec]) => {
+            if (v == null || v === '') return;
+            if (Number(v) > max) fail(`${where}${label}ต้องไม่เกิน ${max}`);
+            if ((String(v).split('.')[1] ?? '').replace(/0+$/, '').length > dec) fail(`${where}${label}ใส่ทศนิยมได้ไม่เกิน ${dec} ตำแหน่ง`);
+          });
         const amount = price == null ? 0 : moneyValue(price * (issued > 0 ? issued : ordered));
         net = moneyValue(net + amount);
         return { lineNo: i + 1, itemId: l.itemId ?? null, itemCode: l.itemCode || null, description: String(l.description).trim(), boxes: l.boxes === '' ? null : l.boxes ?? null, qtyOrdered: ordered, qtyIssued: issued, unitPrice: price, packPrice: l.packPrice === '' ? null : l.packPrice ?? null, amount, note: l.note || null };

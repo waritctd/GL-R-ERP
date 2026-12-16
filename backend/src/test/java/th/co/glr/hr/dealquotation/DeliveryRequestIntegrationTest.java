@@ -1751,9 +1751,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> gi.get(alone.id(), salesActor), HttpStatus.FORBIDDEN);
         refusal(() -> gi.get(first.id(), importer), HttpStatus.FORBIDDEN);
         assertThat(gi.get(alone.id(), warehouse).docNumber()).isEqualTo(alone.docNumber());
-        assertThat(gi.list(null, null, null, salesActor).items()).extracting(r -> r.docNumber()).containsExactly(first.docNumber());
-        assertThat(gi.list(null, null, null, warehouse).items()).extracting(r -> r.docNumber()).containsExactly(alone.docNumber(), first.docNumber());
-        refusal(() -> gi.list(null, null, null, importer), HttpStatus.FORBIDDEN);
+        assertThat(gi.list(null, null, null, null, null, null, null, salesActor).items()).extracting(r -> r.docNumber()).containsExactly(first.docNumber());
+        assertThat(gi.list(null, null, null, null, null, null, null, warehouse).items()).extracting(r -> r.docNumber()).containsExactly(alone.docNumber(), first.docNumber());
+        refusal(() -> gi.list(null, null, null, null, null, null, null, importer), HttpStatus.FORBIDDEN);
 
         // Before or after the invoice: once it is issued the box fills, and a second paper of the same job is fine.
         assertThat(world.get()).as("papers moved neither goods, stage, records nor the queue").isEqualTo(before);
@@ -1778,8 +1778,42 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(cancelled.status()).isEqualTo("CANCELLED");
         assertThat(cancelled.docNumber()).isEqualTo(alone.docNumber());
         refusal(() -> gi.cancel(alone.id(), "ออกผิดใบ ทดสอบ", manager), HttpStatus.CONFLICT);
-        assertThat(gi.list(null, "CANCELLED", null, warehouse).items()).extracting(r -> r.docNumber()).containsExactly(alone.docNumber());
+        assertThat(gi.list(null, "CANCELLED", null, null, null, null, null, warehouse).items()).extracting(r -> r.docNumber()).containsExactly(alone.docNumber());
         assertThat(gi.issue(noPrice, manager).docNumber()).isEqualTo("GI-" + ym + "-9004");
+
+        // Numbers the columns cannot hold, or with more decimals than the paper prints, are a Thai 400 (never a 500 or a 0.00).
+        java.util.function.BiFunction<BigDecimal, BigDecimal, th.co.glr.hr.goodsissue.GoodsIssueDtos.GoodsIssueRequest> withNumbers = (qty, price) ->
+            new th.co.glr.hr.goodsissue.GoodsIssueDtos.GoodsIssueRequest(null, null, null, null, null, null, null, null, null, null, null, null,
+                List.of(new th.co.glr.hr.goodsissue.GoodsIssueDtos.LineInput(null, "A", "ตัวอย่าง", null, qty, BigDecimal.ZERO, price, null, null)));
+        assertThat(refusal(() -> gi.issue(withNumbers.apply(new BigDecimal("100000"), null), manager), HttpStatus.BAD_REQUEST).getMessage()).contains("ต้องไม่เกิน");
+        assertThat(refusal(() -> gi.issue(withNumbers.apply(new BigDecimal("0.004"), null), manager), HttpStatus.BAD_REQUEST).getMessage()).contains("ทศนิยม");
+        assertThat(refusal(() -> gi.issue(withNumbers.apply(BigDecimal.TEN, new BigDecimal("0.00001")), manager), HttpStatus.BAD_REQUEST).getMessage()).contains("ทศนิยม");
+        assertThat(refusal(() -> gi.issue(withNumbers.apply(BigDecimal.TEN, new BigDecimal("1000000")), manager), HttpStatus.BAD_REQUEST).getMessage()).contains("ต้องไม่เกิน");
+        assertThat(gi.issue(withNumbers.apply(new BigDecimal("99999.99"), new BigDecimal("999999.99")), manager).totalAmount()).isPositive();
+
+        // The history: a page at a time with the true total, the issue date range, and a % or _ typed in the search means itself.
+        var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok"));
+        var all = gi.list(null, null, null, null, null, null, null, warehouse);
+        var firstPage = gi.list(null, null, null, null, 0, 2, null, warehouse);
+        var secondPage = gi.list(null, null, null, null, 1, 2, null, warehouse);
+        assertThat(firstPage.items()).hasSize(2);
+        assertThat(firstPage.total()).isEqualTo(all.total()).isGreaterThan(2);
+        assertThat(secondPage.items()).extracting(r -> r.docNumber()).doesNotContainAnyElementsOf(firstPage.items().stream().map(r -> r.docNumber()).toList());
+        assertThat(gi.list(null, null, today, today, null, null, null, warehouse).total()).isEqualTo(all.total());
+        assertThat(gi.list(null, null, today.plusDays(1), null, null, null, null, warehouse).items()).isEmpty();
+        assertThat(gi.list(null, null, null, today.minusDays(1), null, null, null, warehouse).items()).isEmpty();
+        assertThat(gi.list("%", null, null, null, null, null, null, warehouse).items()).isEmpty();
+        assertThat(gi.list("GI_", null, null, null, null, null, null, warehouse).items()).isEmpty();
+        assertThat(gi.list("GI-" + ym, null, null, null, null, null, null, warehouse).total()).isEqualTo(all.total());
+
+        // The picker: any sent request that is not cancelled, delivered ones too; found by customer, job code, invoice or project; manager only.
+        String code = jdbc.queryForObject("SELECT code FROM sales.ticket WHERE ticket_id = :t", Map.of("t", job[0]), String.class);
+        assertThat(gi.jobs(null, manager)).extracting(j -> j.requestId()).contains(job[1]);
+        assertThat(gi.jobs(code, manager)).extracting(j -> j.requestId()).contains(job[1]);
+        assertThat(gi.jobs("IV2612-GI1", manager)).extracting(j -> j.requestId()).contains(job[1]);
+        assertThat(gi.jobs("%", manager)).isEmpty();
+        refusal(() -> gi.jobs(null, warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> gi.jobs(null, salesActor), HttpStatus.FORBIDDEN);
 
         // A cancelled request gets none; nothing above moved goods, stage, delivery records or the queue.
         assertThat(world.get().subList(0, 3)).isEqualTo(before.subList(0, 3));

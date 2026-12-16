@@ -35,7 +35,12 @@ public final class GoodsIssueDtos {
     public record Row(long id, String docNumber, String status, LocalDate issuedOn, String customerName, Long ticketId,
                       String ticketCode, Long deliveryRequestId, String invoiceNumber, BigDecimal totalAmount, String issuedByName) {}
 
-    public record Page(List<Row> items, int total) {}
+    /** One page of the history: {@code total} is every paper the filters match, {@code page} counts from 0. */
+    public record Page(List<Row> items, int total, int page, int size) {}
+
+    /** A job the form may be started from (the picker): any sent request that is not cancelled, delivered ones included. */
+    public record JobChoice(long requestId, long ticketId, String ticketCode, int roundNo, String customerName, String invoiceNumber,
+                            String projectName, String status) {}
 
     public record CancelRequest(String reason) {}
 

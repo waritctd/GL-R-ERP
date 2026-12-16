@@ -128,6 +128,7 @@ export const queryKeys = {
   // A deal's delivery rounds; under 'tickets' so any deal refresh reloads it.
   deliveryTripsHome: () => ['delivery-trips', 'home'],
   goodsIssues: (params) => ['goods-issues', params],
+  goodsIssueJobs: (q) => ['goods-issues', 'jobs', q],
   goodsIssue: (id) => ['goods-issues', 'one', id],
   goodsIssuePrefill: (rid) => ['goods-issues', 'prefill', rid],
   // Under the home key, so every write that refreshes the home list refreshes the trips tab too.

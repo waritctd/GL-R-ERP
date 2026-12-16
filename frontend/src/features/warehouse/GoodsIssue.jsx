@@ -1,7 +1,7 @@
 /* Tokens only. ใบจ่ายสินค้า (spec 0027): the warehouse manager's paper, on the same ส่งของออก screen. The type filter turns the table into
  * the history of every ใบจ่าย; a paper is made from a งาน (filled from it, every field editable) or with no งาน. It is only a document:
  * the server never lets it move goods, stage or the queue. Every amount shown on the form is a preview; the server computes the real ones. */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -21,6 +21,23 @@ const NONE = '';
 const num = (v) => (v === '' || v == null ? null : Number(v));
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 const blankLine = () => ({ itemId: null, itemCode: '', description: '', boxes: '', qtyOrdered: '', qtyIssued: '0', unitPrice: '', packPrice: '', note: '' });
+// The same limits as the server (GoodsIssueService): what the columns hold, and the decimals the paper prints.
+const MAX_QTY = 99999.99;
+const MAX_PRICE = 999999.9999;
+const decimalsOf = (v) => (String(v).includes('.') ? String(v).split('.')[1].replace(/0+$/, '').length : 0);
+/** The Thai reason a line's numbers cannot be saved, or null. */
+export function lineNumberProblem(l, n) {
+  const checks = [['จำนวนสั่ง', l.qtyOrdered, MAX_QTY, 2], ['จำนวนจ่าย', l.qtyIssued, MAX_QTY, 2], ['จำนวนกล่อง', l.boxes, MAX_QTY, 2],
+    ['ราคา/หน่วย', l.unitPrice, MAX_PRICE, 4], ['ราคา/แพค', l.packPrice, MAX_PRICE, 2]];
+  for (const [label, raw, max, dec] of checks) {
+    if (raw === '' || raw == null) continue;
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v < 0) return `รายการที่ ${n}: ${label}ต้องเป็นตัวเลขไม่ติดลบ`;
+    if (v > max) return `รายการที่ ${n}: ${label}ต้องไม่เกิน ${max}`;
+    if (decimalsOf(raw) > dec) return `รายการที่ ${n}: ${label}ใส่ทศนิยมได้ไม่เกิน ${dec} ตำแหน่ง`;
+  }
+  return null;
+}
 const TERMS = [['UNSPECIFIED', 'ไม่ระบุ'], ['CASH', 'เงินสด'], ['CREDIT', 'เครดิต']];
 
 function Field({ label, hint, children }) {
@@ -35,8 +52,34 @@ const previewTotals = (lines) => {
   return { net: r2(net), vat, total: r2(net + vat) };
 };
 
-/** The form. requestId null = no งาน. The prefill comes from the job; nothing is saved until ออกใบจ่าย. */
-export function GoodsIssueForm({ requestId = null, jobs = [], onClose, onIssued }) {
+/** The jobs the picker offers: its own search, whatever page or filter the desk behind it is on; delivered requests included. */
+function JobPicker({ value, onPick }) {
+  const [text, setText] = useState('');
+  const [term, setTerm] = useState('');
+  useEffect(() => { const t = setTimeout(() => setTerm(text.trim()), 300); return () => clearTimeout(t); }, [text]);
+  const jobs = useQuery({ queryKey: queryKeys.goodsIssueJobs(term), queryFn: () => api.goodsIssues.jobs(term), placeholderData: (p) => p });
+  const list = jobs.data?.jobs ?? [];
+  return (
+    <div className="mb-3 grid gap-1.5" data-testid="gi-picker">
+      <Field label="งาน" hint="ค้นหาจากลูกค้า รหัสงาน เลขที่ใบกำกับ หรือโครงการ">
+        <input type="search" className={FIELD} value={text} maxLength={100} placeholder="พิมพ์เพื่อค้นหางาน" data-testid="gi-job-search" onChange={(e) => setText(e.target.value)} />
+      </Field>
+      <select className={FIELD} aria-label="เลือกงาน" value={value ?? NONE} data-testid="gi-job" onChange={(e) => onPick(e.target.value ? Number(e.target.value) : null)}>
+        <option value={NONE}>ไม่มีงาน กรอกเอง</option>
+        {value != null && !list.some((j) => j.requestId === value) ? <option value={value}>งานที่เลือกไว้</option> : null}
+        {list.map((j) => (
+          <option key={j.requestId} value={j.requestId}>{[`${j.ticketCode}-${j.roundNo}`, j.customerName, j.invoiceNumber, j.projectName].filter(Boolean).join(' · ')}</option>
+        ))}
+      </select>
+      {jobs.isError ? <p role="alert" className="m-0 text-sm text-danger">{jobs.error.message}</p> : null}
+      {!jobs.isLoading && !list.length && !jobs.isError ? <p className="m-0 text-sm text-text-muted" data-testid="gi-job-none">ไม่พบงานที่ตรงกับคำค้น</p> : null}
+    </div>
+  );
+}
+
+/** The form. requestId null = no งาน (the picker may choose one). The prefill comes from the job; nothing is saved until ออกใบจ่าย. */
+export function GoodsIssueForm({ requestId = null, onClose, onIssued }) {
+  const fromRow = requestId != null; // opened from a job's own row: the job is fixed
   const [jobId, setJobId] = useState(requestId);
   const prefill = useQuery({
     queryKey: queryKeys.goodsIssuePrefill(jobId),
@@ -48,14 +91,7 @@ export function GoodsIssueForm({ requestId = null, jobs = [], onClose, onIssued 
   });
   return (
     <Modal title="ออกใบจ่ายสินค้า" subtitle="เอกสารประกอบการจ่ายสินค้า ไม่เปลี่ยนจำนวนที่ส่งหรือสถานะของงาน" size="lg" onClose={onClose} testId="gi-form">
-      <div className="mb-3 grid gap-1.5">
-        <Field label="งาน">
-          <select className={FIELD} value={jobId ?? NONE} data-testid="gi-job" onChange={(e) => setJobId(e.target.value ? Number(e.target.value) : null)}>
-            <option value={NONE}>ไม่มีงาน กรอกเอง</option>
-            {jobs.map((j) => <option key={j.round.roundId} value={j.round.roundId}>{[j.round.displayCode, j.round.customerName, j.round.invoiceNumber].filter(Boolean).join(' · ')}</option>)}
-          </select>
-        </Field>
-      </div>
+      {fromRow ? null : <JobPicker value={jobId} onPick={setJobId} />}
       {prefill.isLoading ? <Skeleton height={160} /> : null}
       {prefill.error ? <p role="alert" className="m-0 text-sm text-danger" data-testid="gi-prefill-error">{prefill.error.message}</p> : null}
       {jobId == null || prefill.data ? <GoodsIssueFields key={jobId ?? 'none'} jobId={jobId} start={prefill.data ?? null} onClose={onClose} onIssued={onIssued} /> : null}
@@ -80,6 +116,7 @@ function GoodsIssueFields({ jobId, start, onClose, onIssued }) {
     : d.lines.some((l) => !l.description.trim() || !(Number(l.qtyOrdered) > 0)) ? 'ทุกรายการต้องมีรายละเอียดและจำนวนสั่ง'
       : d.lines.some((l) => Number(l.qtyIssued || 0) > Number(l.qtyOrdered)) ? 'จ่ายจริงต้องไม่เกินจำนวนสั่ง'
         : priced !== 0 && priced !== d.lines.length ? 'ใส่ราคา/หน่วยให้ครบทุกรายการ หรือเว้นว่างทั้งหมด'
+          : d.lines.map((l, i) => lineNumberProblem(l, i + 1)).find(Boolean) ? d.lines.map((l, i) => lineNumberProblem(l, i + 1)).find(Boolean)
           : d.paymentTerms === 'CREDIT' && !(Number(d.creditDays) >= 1) ? 'ใส่จำนวนวันเครดิต' : null;
   const issue = useMutation({
     mutationFn: () => api.goodsIssues.issue({
@@ -212,12 +249,16 @@ export function GoodsIssueView({ id, canCancel = false, onClose }) {
   );
 }
 
-/** The history table: every ใบจ่าย the reader may open, cancelled ones included, with or without a งาน. */
-export function GoodsIssueHistory({ q = '', onOpen, canSetNumber = false }) {
-  const list = useQuery({ queryKey: queryKeys.goodsIssues({ q }), queryFn: () => api.goodsIssues.list({ q }), placeholderData: (p) => p });
+export const HISTORY_SIZE = 50;
+
+/** The history: every ใบจ่าย the reader may open, cancelled ones included, with or without a งาน. The dates cut on the issue date. */
+export function GoodsIssueHistory({ q = '', from = '', to = '', page = 0, onPage, onOpen, canSetNumber = false }) {
+  const params = { q, from, to, page, size: HISTORY_SIZE };
+  const list = useQuery({ queryKey: queryKeys.goodsIssues(params), queryFn: () => api.goodsIssues.list(params), placeholderData: (p) => p });
   if (list.isLoading) return <Skeleton height={160} />;
   if (list.isError) return <StatePanel title="โหลดใบจ่ายสินค้าไม่สำเร็จ" description={list.error.message} />;
-  const items = list.data.items;
+  const { items, total } = list.data;
+  const pages = Math.max(1, Math.ceil(total / HISTORY_SIZE));
   return (
     <section className="min-w-0 rounded-md border border-border bg-surface" data-testid="gi-history" aria-label="ใบจ่ายสินค้า">
       {canSetNumber ? <NextNumber /> : null}
@@ -234,8 +275,17 @@ export function GoodsIssueHistory({ q = '', onOpen, canSetNumber = false }) {
             </li>
           ))}
         </ul>
-      ) : <p className="m-0 px-4 py-4 text-sm text-text-muted" data-testid="gi-empty">{q ? 'ไม่พบใบจ่ายที่ตรงกับคำค้น' : 'ยังไม่มีใบจ่ายสินค้า'}</p>}
-      <div className="border-0 border-t border-solid border-border-subtle px-4 py-2 text-xs text-text-muted">แสดง {items.length} รายการ</div>
+      ) : <p className="m-0 px-4 py-4 text-sm text-text-muted" data-testid="gi-empty">{q || from || to ? 'ไม่พบใบจ่ายที่ตรงกับที่ค้นหา' : 'ยังไม่มีใบจ่ายสินค้า'}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-border-subtle px-4 py-2 text-xs text-text-muted">
+        <span data-testid="gi-total">แสดง {items.length} จาก {total} รายการ</span>
+        {pages > 1 ? (
+          <span className="flex items-center gap-1.5">
+            <Button type="button" variant="secondary" className={BTN} disabled={page <= 0} data-testid="gi-prev" onClick={() => onPage(page - 1)}>ก่อนหน้า</Button>
+            <span>หน้า {page + 1} / {pages}</span>
+            <Button type="button" variant="secondary" className={BTN} disabled={page + 1 >= pages} data-testid="gi-next-page" onClick={() => onPage(page + 1)}>ถัดไป</Button>
+          </span>
+        ) : null}
+      </div>
     </section>
   );
 }

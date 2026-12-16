@@ -32,7 +32,11 @@ public class GoodsIssueService {
     private static final ZoneId BANGKOK = ZoneId.of("Asia/Bangkok");
     private static final BigDecimal VAT_RATE = new BigDecimal("0.07");
     static final String FORBIDDEN = "ไม่มีสิทธิ์เข้าถึงใบจ่ายสินค้า";
-    static final int LIST_LIMIT = 300;
+    static final int PAGE_SIZE = 50;
+    /** The largest numbers the columns hold: a quantity or box count, a unit or pack price, and a paper's net total. */
+    static final BigDecimal MAX_QTY = new BigDecimal("99999.99");
+    static final BigDecimal MAX_PRICE = new BigDecimal("999999.9999");
+    static final BigDecimal MAX_NET = new BigDecimal("900000000000");
 
     private final GoodsIssueRepository repo;
     private final TicketService tickets;
@@ -142,10 +146,20 @@ public class GoodsIssueService {
                 || (l.packPrice() != null && l.packPrice().signum() < 0)) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, where + "ตัวเลขติดลบไม่ได้");
             }
+            // A number the columns cannot hold, or one with more decimals than the paper prints, is a clear refusal here (never a 500
+            // from the insert, and never a 0.004 that passes as more than 0 and is stored as 0.00).
+            checkNumber(where + "จำนวนสั่ง", ordered, MAX_QTY, 2);
+            checkNumber(where + "จำนวนจ่าย", issued, MAX_QTY, 2);
+            checkNumber(where + "จำนวนกล่อง", l.boxes(), MAX_QTY, 2);
+            checkNumber(where + "ราคา/หน่วย", l.unitPrice(), MAX_PRICE, 4);
+            checkNumber(where + "ราคา/แพค", l.packPrice(), MAX_PRICE, 2);
             BigDecimal paid = issued.signum() > 0 ? issued : ordered;
             BigDecimal amount = l.unitPrice() == null ? BigDecimal.ZERO.setScale(2)
                 : l.unitPrice().multiply(paid).setScale(2, RoundingMode.HALF_UP);
             net = net.add(amount);
+            if (net.compareTo(MAX_NET) > 0) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดรวมของใบจ่ายสูงเกินไป ตรวจจำนวนและราคาอีกครั้ง");
+            }
             amounts.add(amount);
             clean.add(new LineInput(l.itemId(), nz2(l.itemCode()), l.description().trim(), l.boxes(), ordered, issued,
                 l.unitPrice(), l.packPrice(), nz2(l.note())));
@@ -170,21 +184,28 @@ public class GoodsIssueService {
         return g;
     }
 
-    /** The history: every ใบจ่าย the reader may open, the cancelled ones included. */
+    /** The history: every ใบจ่าย the reader may open, the cancelled ones included, a page at a time (dates are the issue date). */
     @Transactional(readOnly = true)
-    public GoodsIssueDtos.Page list(String query, String status, Long requestId, UserPrincipal actor) {
+    public GoodsIssueDtos.Page list(String query, String status, LocalDate from, LocalDate to, Integer page, Integer size, Long requestId,
+                                    UserPrincipal actor) {
         if ("import".equals(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
-        List<GoodsIssueDtos.Row> rows;
+        int pageNo = page == null || page < 0 ? 0 : page;
+        int pageSize = size == null || size < 1 ? PAGE_SIZE : Math.min(size, 100);
         if (readsAll(actor)) {
-            rows = repo.list(query, status, true, true, null, requestId, LIST_LIMIT);
+            return repo.list(query, status, from, to, true, true, null, requestId, pageNo, pageSize);
         } else if ("sales".equals(actor.role())) {
-            rows = repo.list(query, status, true, false, actor.id(), requestId, LIST_LIMIT);
-        } else {
-            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+            return repo.list(query, status, from, to, true, false, actor.id(), requestId, pageNo, pageSize);
         }
-        return new GoodsIssueDtos.Page(rows, rows.size());
+        throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+    }
+
+    /** The picker's jobs (issuers only): searched by customer, job code, invoice number or project, delivered requests included. */
+    @Transactional(readOnly = true)
+    public List<GoodsIssueDtos.JobChoice> jobs(String query, UserPrincipal actor) {
+        requireIssuer(actor);
+        return repo.jobs(query, 30);
     }
 
     @Transactional
@@ -225,6 +246,18 @@ public class GoodsIssueService {
 
     static String yearMonth(LocalDate d) {
         return String.format("%02d%02d", d.getYear() % 100, d.getMonthValue());
+    }
+
+    private static void checkNumber(String label, BigDecimal v, BigDecimal max, int decimals) {
+        if (v == null) {
+            return;
+        }
+        if (v.compareTo(max) > 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, label + "ต้องไม่เกิน " + max.stripTrailingZeros().toPlainString());
+        }
+        if (v.stripTrailingZeros().scale() > decimals) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, label + "ใส่ทศนิยมได้ไม่เกิน " + decimals + " ตำแหน่ง");
+        }
     }
 
     private static boolean blank(String s) {

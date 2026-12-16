@@ -144,18 +144,57 @@ public class GoodsIssueRepository {
             g.totalAmount(), g.issuedByName(), g.issuedAt(), g.cancelledByName(), g.cancelledAt(), g.cancelReason()));
     }
 
-    /** {@code withJob}: ใบจ่าย tied to a job; {@code withoutJob}: the ones with none. Both false lists nothing. */
-    public List<Row> list(String query, String status, boolean withJob, boolean withoutJob, Long ownerId, Long requestId, int limit) {
+    /** A search word as a LIKE pattern: % _ and \\ typed by the user mean themselves. */
+    static String likePattern(String term) {
+        return "%" + term.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+    }
+
+    /** The jobs the picker offers: every sent request that is not cancelled, delivered ones too, newest first. */
+    public List<GoodsIssueDtos.JobChoice> jobs(String query, int limit) {
         var p = new MapSqlParameterSource().addValue("limit", limit);
+        String filter = "";
+        if (query != null && !query.isBlank()) {
+            filter = """
+                 AND (COALESCE(r.invoice_customer_name, c.name) ILIKE :q OR c.name ILIKE :q OR t.code ILIKE :q
+                      OR r.invoice_number ILIKE :q OR p.name ILIKE :q OR CONCAT(t.code, '-', r.round_no) ILIKE :q)
+                """;
+            p.addValue("q", likePattern(query));
+        }
+        return jdbc.query("""
+            SELECT r.delivery_request_id, r.ticket_id, t.code, r.round_no, COALESCE(r.invoice_customer_name, c.name), r.invoice_number,
+                   p.name, r.status
+              FROM sales.delivery_request r
+              JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+              LEFT JOIN customers.customer c ON c.customer_id = t.customer_id
+              LEFT JOIN customers.project p ON p.project_id = t.project_id
+             WHERE r.status IN ('SENT', 'FORWARDED', 'INVOICED') AND COALESCE(r.ship_status, '') <> 'CANCELLED'
+            """ + filter + " ORDER BY r.delivery_request_id DESC LIMIT :limit", p,
+            (rs, n) -> new GoodsIssueDtos.JobChoice(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4), rs.getString(5),
+                rs.getString(6), rs.getString(7), rs.getString(8)));
+    }
+
+    /** {@code withJob}: ใบจ่าย tied to a job; {@code withoutJob}: the ones with none. Both false lists nothing. {@code from}/{@code to}
+     * cut on the issue date; the page is {@code page} (from 0) of {@code size}; the total is over the same filters. */
+    public GoodsIssueDtos.Page list(String query, String status, LocalDate from, LocalDate to, boolean withJob, boolean withoutJob,
+                                    Long ownerId, Long requestId, int page, int size) {
+        var p = new MapSqlParameterSource().addValue("limit", size).addValue("offset", (long) page * size);
         List<String> where = new ArrayList<>();
         where.add("(" + (withJob ? "g.ticket_id IS NOT NULL" : "FALSE") + " OR " + (withoutJob ? "g.ticket_id IS NULL" : "FALSE") + ")");
         if (query != null && !query.isBlank()) {
             where.add("(g.doc_number ILIKE :q OR g.customer_name ILIKE :q OR g.invoice_number ILIKE :q OR t.code ILIKE :q)");
-            p.addValue("q", "%" + query.trim() + "%");
+            p.addValue("q", likePattern(query));
         }
         if (status != null && !status.isBlank()) {
             where.add("g.status = :status");
             p.addValue("status", status);
+        }
+        if (from != null) {
+            where.add("g.issued_on >= :from");
+            p.addValue("from", from);
+        }
+        if (to != null) {
+            where.add("g.issued_on <= :to");
+            p.addValue("to", to);
         }
         if (requestId != null) {
             where.add("g.delivery_request_id = :rid");
@@ -165,15 +204,19 @@ public class GoodsIssueRepository {
             where.add("t.created_by = :owner");
             p.addValue("owner", ownerId);
         }
-        return jdbc.query("""
+        String cond = String.join(" AND ", where);
+        int total = jdbc.queryForObject("SELECT COUNT(*) FROM sales.goods_issue g LEFT JOIN sales.ticket t ON t.ticket_id = g.ticket_id WHERE " + cond,
+            p, Integer.class);
+        List<Row> rows = jdbc.query("""
             SELECT g.goods_issue_id, g.doc_number, g.status, g.issued_on, g.customer_name, g.ticket_id, t.code, g.delivery_request_id,
                    g.invoice_number, g.total_amount, NULLIF(TRIM(CONCAT_WS(' ', ib.first_name_th, ib.last_name_th)), '')
               FROM sales.goods_issue g
               LEFT JOIN sales.ticket t ON t.ticket_id = g.ticket_id
               LEFT JOIN hr.employee ib ON ib.employee_id = g.issued_by
-             WHERE """ + String.join(" AND ", where) + " ORDER BY g.doc_number DESC LIMIT :limit", p,
+             WHERE """ + cond + " ORDER BY g.doc_number DESC LIMIT :limit OFFSET :offset", p,
             (rs, n) -> new Row(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getObject(4, LocalDate.class), rs.getString(5),
                 (Long) rs.getObject(6), rs.getString(7), (Long) rs.getObject(8), rs.getString(9), rs.getBigDecimal(10), rs.getString(11)));
+        return new GoodsIssueDtos.Page(rows, total, page, size);
     }
 
     public boolean cancel(long id, long by, String reason) {
