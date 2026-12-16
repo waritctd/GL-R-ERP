@@ -4629,8 +4629,8 @@ function mockDeskItem(r) {
     correctionReason: r.shipStatus === 'DOC_CORRECTED' ? [...(r.events ?? [])].reverse().find((e) => e.kind === 'DOC_CORRECTION')?.reason ?? null : null,
     recordedSource: !done ? null : r.recordedByName || recorded || deliveredRow ? 'RECORDED' : lines ? 'STATUS' : 'IMPORTED',
     recordedByName: done ? r.recordedByName ?? null : null, recordedOn: done ? r.recordedOn ?? null : null, hasRecord: recorded,
-    // DeliveryRequestRepository#REMOVABLE, offered to the manager only: an import (no lines), no record, no planned stop on an open round.
-    removable: !lines && !recorded && !planned && mockIsTripPlanner(requireSession()),
+    // DeliveryRequestRepository#REMOVABLE, offered to the manager only: an import (no lines), no record, no trip stop, no receipt linked.
+    removable: !lines && !recorded && own.length === 0 && !r.invoice?.receiptId && mockIsTripPlanner(requireSession()),
   };
 }
 function mockDeskPage(params = {}, all = false) {
@@ -20527,8 +20527,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const why = String(reason ?? '').trim();
       if (why.length < 5 || why.length > 1000) fail('ระบุเหตุผลที่ลบรายการอย่างน้อย 5 ตัวอักษร', 400);
       const round = mockRoundOf(rid);
-      const planned = mockTrips.some((t) => t.status === 'OPEN' && t.rows.some((x) => x.roundId === round.id && x.state === 'PLANNED'));
-      if ((round.lines ?? []).length > 0 || (db.deliveryRecords ?? []).some((x) => x.deliveryRequestId === round.id) || planned) {
+      const stopped = mockTrips.some((t) => t.rows.some((x) => x.roundId === round.id && x.state !== 'REMOVED'));
+      if (!['SENT', 'FORWARDED', 'INVOICED'].includes(round.status) || round.invoice?.receiptId || (round.lines ?? []).length > 0
+        || (db.deliveryRecords ?? []).some((x) => x.deliveryRequestId === round.id) || stopped) {
         fail('ลบรายการนี้ไม่ได้ ลบได้เฉพาะรายการที่นำเข้าจากข้อมูลเดิม ไม่มีรายการสินค้า ไม่มีบันทึกการส่ง และไม่อยู่ในรอบรถที่รอส่ง ถ้าฝ่ายขายส่งคำขอมา ให้ใช้ ยกเลิก แทน', 409);
       }
       round.removedAt = new Date().toISOString();

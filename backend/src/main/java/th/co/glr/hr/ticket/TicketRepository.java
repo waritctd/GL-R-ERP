@@ -3244,7 +3244,7 @@ public class TicketRepository {
     /** A delivery round already forwarded to the invoice issuer (or invoiced): an undo never touches one. */
     public boolean hasForwardedDeliveryRound(long ticketId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
-            "SELECT EXISTS(SELECT 1 FROM sales.delivery_request WHERE ticket_id = :t AND status IN ('FORWARDED','INVOICED'))",
+            "SELECT EXISTS(SELECT 1 FROM sales.delivery_request WHERE ticket_id = :t AND removed_at IS NULL AND status IN ('FORWARDED','INVOICED'))",
             Map.of("t", ticketId), Boolean.class));
     }
 

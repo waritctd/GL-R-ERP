@@ -2024,6 +2024,12 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> rounds.removeRequest(imported[1], "นำเข้าผิดรายการ", warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.removeRequest(imported[1], "  ", manager), HttpStatus.BAD_REQUEST);
         refusal(() -> rounds.removeRequest(withItems[1], "นำเข้าผิดรายการ", manager), HttpStatus.CONFLICT);
+        long draft = rounds.createDraft(confirmedDeal(), null, salesActor).id();
+        refusal(() -> rounds.removeRequest(draft, "นำเข้าผิดรายการ", manager), HttpStatus.CONFLICT); // sales' own draft is not an import
+        long[] stopped = sentRound("IV2612-141T", true);
+        jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", stopped[1]));
+        trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(stopped[1], TODAY, "เช้า", "รถกระบะ (บริษัท)", null), manager);
+        refusal(() -> rounds.removeRequest(stopped[1], "นำเข้าผิดรายการ", manager), HttpStatus.CONFLICT); // a stop on a trip holds it
 
         assertThat(rounds.removeRequest(imported[1], "นำเข้าผิดรายการ", manager).removed()).isTrue();
         assertThat(jdbc.queryForObject("SELECT removed_by FROM sales.delivery_request WHERE delivery_request_id = :r", Map.of("r", imported[1]), Long.class))
@@ -2035,7 +2041,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         }
         assertThat(trips.outbound("ALL", "IV2612-141S", null, null, "date", "desc", null, null, manager).counts().all()).as("and from the counts").isZero();
         assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).doesNotContain(imported[1]);
-        assertThat(rounds.list(imported[0], manager).rounds()).as("and from the job page").extracting(r -> r.id()).doesNotContain(imported[1]);
+        refusal(() -> rounds.list(imported[0], manager), HttpStatus.FORBIDDEN); // the job page: its only request is gone, so the warehouse has nothing there
+        assertThat(rounds.list(withItems[0], manager).rounds()).as("another job is untouched").extracting(r -> r.id()).contains(withItems[1]);
         refusal(() -> rounds.removeRequest(imported[1], "นำเข้าผิดรายการ", manager), HttpStatus.NOT_FOUND);
     }
 

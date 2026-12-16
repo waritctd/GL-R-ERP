@@ -51,13 +51,16 @@ public class DeliveryRequestRepository {
     /** One ticket_item's coverage facts for a new round (see {@link #coverage}). */
     public record Coverage(long itemId, String description, String unit, BigDecimal qty, BigDecimal remaining) {}
 
-    /** A request the manager may remove (an import): no item line, no delivery record, no planned stop on an open trip. Alias {@code r}. */
+    /**
+     * A request the manager may remove (an import): sent to the warehouse, no item line, no delivery record, no trip stop (any state but
+     * removed), and no receipt linked (money is not hidden from accounting). Alias {@code r}.
+     */
     public static final String REMOVABLE = """
-        (r.removed_at IS NULL
+        (r.removed_at IS NULL AND r.status IN ('SENT','FORWARDED','INVOICED') AND r.receipt_id IS NULL
          AND NOT EXISTS (SELECT 1 FROM sales.delivery_request_line lx WHERE lx.delivery_request_id = r.delivery_request_id)
          AND NOT EXISTS (SELECT 1 FROM sales.delivery_record rx WHERE rx.delivery_request_id = r.delivery_request_id)
-         AND NOT EXISTS (SELECT 1 FROM sales.delivery_trip_round tx JOIN sales.delivery_trip dtx ON dtx.delivery_trip_id = tx.delivery_trip_id
-                          WHERE tx.delivery_request_id = r.delivery_request_id AND tx.state = 'PLANNED' AND dtx.status = 'OPEN'))""";
+         AND NOT EXISTS (SELECT 1 FROM sales.delivery_trip_round tx
+                          WHERE tx.delivery_request_id = r.delivery_request_id AND tx.state <> 'REMOVED'))""";
 
     private static final String ROW_SELECT = """
         SELECT r.delivery_request_id, r.ticket_id, r.round_no, r.status, r.quotation_id, q.number AS quotation_number,
@@ -260,7 +263,7 @@ public class DeliveryRequestRepository {
     }
 
     public Optional<Row> findOpen(long ticketId) {
-        return jdbc.query(ROW_SELECT + " WHERE r.ticket_id = :t AND r.status IN ('DRAFT','SENT','RETURNED','FORWARDED')"
+        return jdbc.query(ROW_SELECT + " WHERE r.ticket_id = :t AND r.removed_at IS NULL AND r.status IN ('DRAFT','SENT','RETURNED','FORWARDED')"
             + " ORDER BY (r.status = 'FORWARDED'), r.round_no DESC LIMIT 1", // the sales-side round first
             Map.of("t", ticketId), (rs, n) -> map(rs)).stream().findFirst();
     }
@@ -729,10 +732,10 @@ public class DeliveryRequestRepository {
         return new java.util.HashSet<>(jdbc.queryForList("""
             SELECT DISTINCT d.delivery_request_id FROM sales.delivery_record d
               JOIN sales.delivery_request r ON r.delivery_request_id = d.delivery_request_id
-             WHERE r.ticket_id = :t
+             WHERE r.ticket_id = :t AND r.removed_at IS NULL
             UNION
             SELECT r.delivery_request_id FROM sales.delivery_request r
-             WHERE r.ticket_id = :t AND r.status = 'INVOICED'
+             WHERE r.ticket_id = :t AND r.removed_at IS NULL AND r.status = 'INVOICED'
                AND EXISTS (SELECT 1 FROM sales.delivery_request_line l WHERE l.delivery_request_id = r.delivery_request_id)
                AND NOT EXISTS (SELECT 1 FROM sales.delivery_request_line l JOIN sales.ticket_item ti ON ti.item_id = l.item_id
                                 WHERE l.delivery_request_id = r.delivery_request_id
@@ -841,14 +844,14 @@ public class DeliveryRequestRepository {
     /** FORWARDED or INVOICED: the part of an order an invoice issuer may see. */
     public boolean hasForwardedRound(long ticketId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
-            "SELECT EXISTS (SELECT 1 FROM sales.delivery_request WHERE ticket_id = :t AND status IN ('FORWARDED','INVOICED'))",
+            "SELECT EXISTS (SELECT 1 FROM sales.delivery_request WHERE ticket_id = :t AND removed_at IS NULL AND status IN ('FORWARDED','INVOICED'))",
             Map.of("t", ticketId), Boolean.class));
     }
 
     /** Has the sales side sent this order's request at all (any round past DRAFT)? The warehouse reads nothing before. */
     public boolean hasSentRound(long ticketId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
-            "SELECT EXISTS (SELECT 1 FROM sales.delivery_request WHERE ticket_id = :t AND status <> 'DRAFT')",
+            "SELECT EXISTS (SELECT 1 FROM sales.delivery_request WHERE ticket_id = :t AND removed_at IS NULL AND status <> 'DRAFT')",
             Map.of("t", ticketId), Boolean.class));
     }
 
@@ -1132,7 +1135,7 @@ public class DeliveryRequestRepository {
               JOIN sales.ticket t ON t.ticket_id = r.ticket_id
               JOIN customers.accounting_code a ON a.code = r.customer_code
               JOIN me ON me.customer_id = %1$s
-             WHERE r.delivery_request_id <> :rid
+             WHERE r.delivery_request_id <> :rid AND r.removed_at IS NULL
                AND (CAST(:like AS text) IS NULL OR a.code ILIKE :like OR a.name ILIKE :like OR a.tax_id ILIKE :like)
              GROUP BY a.code, a.name, a.tax_id
              ORDER BY last_used DESC NULLS LAST, uses DESC, a.code
@@ -1153,7 +1156,7 @@ public class DeliveryRequestRepository {
                   FROM sales.delivery_request r
                   JOIN sales.ticket t ON t.ticket_id = r.ticket_id
                   JOIN me ON me.customer_id = %1$s
-                 WHERE r.delivery_request_id <> :rid AND r.customer_code IS NOT NULL
+                 WHERE r.delivery_request_id <> :rid AND r.removed_at IS NULL AND r.customer_code IS NOT NULL
                 UNION ALL
                 SELECT c.customer_code, 1, NULL FROM customers.customer c JOIN me ON me.customer_id = c.customer_id
                  WHERE c.customer_code IS NOT NULL
