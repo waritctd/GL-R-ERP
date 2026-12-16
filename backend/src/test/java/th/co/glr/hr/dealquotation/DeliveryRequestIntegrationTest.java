@@ -1550,6 +1550,118 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     /** A deal with one sent round: forwarded to the issuer and invoiced when {@code invoiced}. Returns {ticket, round}. */
+    /** Spec 0027: ใบจ่ายสินค้า is the manager's paper; from a job or with none; never touches goods, stock, stage or queue. */
+    @Test
+    void goodsIssue_isTheManagersPaper_numberedPerMonth_priceRulesHold_andItNeverMovesGoodsStageOrQueue() throws Exception {
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง ใบจ่าย", "wh-mgr-gi@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        UserPrincipal importer = actor(createEmployee(employees, "พนักงานนำเข้า ใบจ่าย", "imp-gi@glr.co.th", "IMP", "นำเข้า", null), "import");
+        var gi = transactional(new th.co.glr.hr.goodsissue.GoodsIssueService(new th.co.glr.hr.goodsissue.GoodsIssueRepository(jdbc),
+            ticketService, rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc)));
+        var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+        long[] job = sentRound("IV2612-GI1", false);
+        jdbc.update("UPDATE sales.ticket_item SET approved_price = 350 WHERE ticket_id = :t", Map.of("t", job[0]));
+
+        // Only the manager fills and issues one.
+        refusal(() -> gi.prefill(job[1], warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> gi.prefill(job[1], salesActor), HttpStatus.FORBIDDEN);
+        var form = gi.prefill(job[1], manager);
+        assertThat(form.lines()).isNotEmpty();
+        assertThat(form.lines().get(0).unitPrice()).as("the price it was sold for").isEqualByComparingTo("350");
+        assertThat(form.lines().get(0).qtyIssued()).as("จ่ายจริง starts at 0").isEqualByComparingTo("0");
+        assertThat(form.invoiceNumber()).as("before the invoice the box is blank").isNull();
+        refusal(() -> gi.issue(form, warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> gi.issue(form, salesActor), HttpStatus.FORBIDDEN);
+
+        // Before the goods, stage and queue are read; the papers must leave all of them as they are.
+        java.util.function.Supplier<List<Object>> world = () -> List.of(
+            jdbc.queryForObject("SELECT COALESCE(SUM(qty_delivered), 0) FROM sales.ticket_item WHERE ticket_id = :t", Map.of("t", job[0]), BigDecimal.class).stripTrailingZeros(),
+            jdbc.queryForObject("SELECT sales_stage || '/' || fulfillment_status FROM sales.ticket WHERE ticket_id = :t", Map.of("t", job[0]), String.class),
+            jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE ticket_id = :t", Map.of("t", job[0]), Integer.class),
+            trips.home(manager).waiting().size());
+        List<Object> before = world.get();
+
+        // Numbers: set the start, then GI-YYMM-NNNN, never reused after a cancel.
+        String ym = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).format(java.time.format.DateTimeFormatter.ofPattern("yyMM"));
+        refusal(() -> gi.setNext(9001, warehouse), HttpStatus.FORBIDDEN);
+        gi.setNext(9001, manager);
+        var first = gi.issue(form, manager);
+        assertThat(first.docNumber()).isEqualTo("GI-" + ym + "-9001");
+        // 0 issued: the total uses what was ordered; prices are before VAT, 7% on the sum.
+        var oneLine = first.lines().get(0);
+        BigDecimal expectedNet = form.lines().stream().map(l -> l.unitPrice().multiply(l.qtyOrdered()).setScale(2, java.math.RoundingMode.HALF_UP))
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertThat(first.netAmount()).isEqualByComparingTo(expectedNet);
+        assertThat(first.vatAmount()).isEqualByComparingTo(expectedNet.multiply(new BigDecimal("0.07")).setScale(2, java.math.RoundingMode.HALF_UP));
+        assertThat(first.totalAmount()).isEqualByComparingTo(first.netAmount().add(first.vatAmount()));
+        assertThat(oneLine.qtyIssued()).isEqualByComparingTo("0");
+
+        // Rules of the form: issued may not exceed ordered; prices all or none; a number may not be set backwards.
+        var tooMany = new th.co.glr.hr.goodsissue.GoodsIssueDtos.GoodsIssueRequest(form.deliveryRequestId(), form.customerName(), null, null, null, null, null,
+            null, null, "UNSPECIFIED", null, null, List.of(new th.co.glr.hr.goodsissue.GoodsIssueDtos.LineInput(null, "TILE", "กระเบื้องตัวอย่าง", null,
+                BigDecimal.TEN, new BigDecimal("11"), null, null, null)));
+        assertThat(refusal(() -> gi.issue(tooMany, manager), HttpStatus.BAD_REQUEST).getMessage()).contains("ไม่เกินจำนวนสั่ง");
+        var halfPriced = new th.co.glr.hr.goodsissue.GoodsIssueDtos.GoodsIssueRequest(null, null, null, null, null, null, null, null, null, "UNSPECIFIED",
+            null, null, List.of(new th.co.glr.hr.goodsissue.GoodsIssueDtos.LineInput(null, "A", "ตัวอย่าง A", null, BigDecimal.TEN, BigDecimal.ONE,
+                BigDecimal.ONE, null, null), new th.co.glr.hr.goodsissue.GoodsIssueDtos.LineInput(null, "B", "ตัวอย่าง B <b>", null, BigDecimal.TEN,
+                    BigDecimal.ZERO, null, null, null)));
+        refusal(() -> gi.issue(halfPriced, manager), HttpStatus.BAD_REQUEST);
+        refusal(() -> gi.setNext(9001, manager), HttpStatus.CONFLICT);
+
+        // No job: only a history record; prices blank print 0.00; the customer is optional.
+        var noPrice = new th.co.glr.hr.goodsissue.GoodsIssueDtos.GoodsIssueRequest(null, null, null, null, null, null, null, null, null, "UNSPECIFIED",
+            null, "ตัวอย่างสำหรับงานแสดงสินค้า", List.of(new th.co.glr.hr.goodsissue.GoodsIssueDtos.LineInput(null, "A", "ตัวอย่าง A <b>", null, BigDecimal.TEN,
+                BigDecimal.ONE, null, null, null)));
+        var alone = gi.issue(noPrice, manager);
+        assertThat(alone.docNumber()).isEqualTo("GI-" + ym + "-9002");
+        assertThat(alone.ticketId()).isNull();
+        assertThat(alone.netAmount()).isEqualByComparingTo("0");
+        assertThat(alone.lines().get(0).unitPrice()).isNull();
+
+        // Reading: the owner reads the one of the job, not the other's, and not the one with no job; the warehouse reads both.
+        assertThat(gi.get(first.id(), salesActor).docNumber()).isEqualTo(first.docNumber());
+        refusal(() -> gi.get(first.id(), otherSales), HttpStatus.FORBIDDEN);
+        refusal(() -> gi.get(alone.id(), salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> gi.get(first.id(), importer), HttpStatus.FORBIDDEN);
+        assertThat(gi.get(alone.id(), warehouse).docNumber()).isEqualTo(alone.docNumber());
+        assertThat(gi.list(null, null, null, salesActor).items()).extracting(r -> r.docNumber()).containsExactly(first.docNumber());
+        assertThat(gi.list(null, null, null, warehouse).items()).extracting(r -> r.docNumber()).containsExactly(alone.docNumber(), first.docNumber());
+        refusal(() -> gi.list(null, null, null, importer), HttpStatus.FORBIDDEN);
+
+        // Before or after the invoice: once it is issued the box fills, and a second paper of the same job is fine.
+        assertThat(world.get()).as("papers moved neither goods, stage, records nor the queue").isEqualTo(before);
+        rounds.forward(job[1], warehouse);
+        invoice(job[1], "IV2612-GI1", "1000", issuer("issuer-gi1@glr.co.th"));
+        assertThat(gi.prefill(job[1], manager).invoiceNumber()).isEqualTo("IV2612-GI1");
+        var second = gi.issue(gi.prefill(job[1], manager), manager);
+        assertThat(second.invoiceNumber()).isEqualTo("IV2612-GI1");
+        assertThat(second.docNumber()).isEqualTo("GI-" + ym + "-9003");
+
+        // The paper itself: the Excel file reads back, the HTML escapes what was typed and names the form.
+        try (var wb = org.apache.poi.ss.usermodel.WorkbookFactory.create(new java.io.ByteArrayInputStream(
+            th.co.glr.hr.goodsissue.GoodsIssueDocument.xlsx(first)))) {
+            assertThat(wb.getSheetAt(0).getRow(4).getCell(8).getStringCellValue()).contains(first.docNumber());
+        }
+        assertThat(th.co.glr.hr.goodsissue.GoodsIssueDocument.html(alone)).contains("F-WH-012(1)").contains("ตัวอย่าง A &lt;b&gt;").doesNotContain("<b>ตัวอย่าง");
+
+        // Cancel: manager only, a reason of 5 or more, the paper stays, the number is not handed out again.
+        refusal(() -> gi.cancel(alone.id(), "ออกผิดใบ ทดสอบ", warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> gi.cancel(alone.id(), "สั้น", manager), HttpStatus.BAD_REQUEST);
+        var cancelled = gi.cancel(alone.id(), "ออกผิดใบ ทดสอบ", manager);
+        assertThat(cancelled.status()).isEqualTo("CANCELLED");
+        assertThat(cancelled.docNumber()).isEqualTo(alone.docNumber());
+        refusal(() -> gi.cancel(alone.id(), "ออกผิดใบ ทดสอบ", manager), HttpStatus.CONFLICT);
+        assertThat(gi.list(null, "CANCELLED", null, warehouse).items()).extracting(r -> r.docNumber()).containsExactly(alone.docNumber());
+        assertThat(gi.issue(noPrice, manager).docNumber()).isEqualTo("GI-" + ym + "-9004");
+
+        // A cancelled request gets none; nothing above moved goods, stage, delivery records or the queue.
+        assertThat(world.get().subList(0, 3)).isEqualTo(before.subList(0, 3));
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'CANCELLED' WHERE delivery_request_id = :r", Map.of("r", job[1]));
+        refusal(() -> gi.issue(form, manager), HttpStatus.CONFLICT);
+    }
+
     private long[] sentRound(String invoiceNumber, boolean invoiced) throws Exception {
         long ticket = confirmedDeal();
         jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticket));
