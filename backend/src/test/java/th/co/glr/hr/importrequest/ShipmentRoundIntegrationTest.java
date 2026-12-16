@@ -61,6 +61,8 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     private TicketService ticketService;
     private TicketRepository ticketRepo;
     private UserPrincipal owner;
+    /** Request #141: the warehouse manager is the only one who records a delivery or reads what is left to deliver. */
+    private UserPrincipal warehouse;
     private UserPrincipal importUser;
     private UserPrincipal ceoUser;
     private UserPrincipal salesManager;
@@ -102,6 +104,10 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         ceoUser = principal(employee("RND-CEO"), "ceo");
         salesManager = principal(employee("RND-SM"), "sales_manager");
         accountUser = principal(employee("RND-ACC"), "account");
+        warehouse = principal(new th.co.glr.hr.employee.EmployeeRepository(jdbc, new th.co.glr.hr.employee.EmployeeReferenceRepository(jdbc),
+            new th.co.glr.hr.employee.EmployeeCodeGenerator(jdbc)).create(new th.co.glr.hr.employee.UpsertEmployeeRequest(
+            null, null, "ผู้จัดการคลัง ส่งมอบ", null, null, null, null, null, null, null, "wh-mgr-deliver@glr.co.th", null, "WH", "คลังสินค้า", "คลังสินค้า",
+            "ผู้จัดการ", null, null, "ACT", new java.math.BigDecimal("30000"), null, null, null, null, null, null, null)), "warehouse");
 
         jdbc.update("INSERT INTO price_catalog.factories (name, country, default_currency) VALUES ('Round Factory', 'IT', 'EUR')",
             Map.of());
@@ -455,7 +461,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         lot(round("ORDERED"), irC, 40);
         long itemC = jdbc.queryForObject("SELECT item_id FROM sales.ticket_item WHERE ticket_id = :t", Map.of("t", ticketC), Long.class);
         assertThat(ticketRepo.hasReceivedGoods(ticketC)).isFalse();
-        assertThat(ticketService.warehouseRemaining(ticketC, owner).get(itemC)).isEqualByComparingTo("40");
+        assertThat(ticketService.warehouseRemaining(ticketC, warehouse).get(itemC)).isEqualByComparingTo("40");
         deliverFromWarehouse(ticketC, "40"); // recorded before any goods are marked received
     }
 
@@ -1028,7 +1034,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         long lr = round("RECEIVED");
         insertLot(lr, l.ir, l.irItem, 100);
         ticketRepo.addEvent(l.ticket, owner.id(), owner.name(), th.co.glr.hr.ticket.TicketEventKind.GOODS_RECEIVED, null, null, null);
-        assertThat(ticketService.warehouseRemaining(l.ticket, owner).get(legacy)).isEqualByComparingTo("100");
+        assertThat(ticketService.warehouseRemaining(l.ticket, warehouse).get(legacy)).isEqualByComparingTo("100");
         row(l, "100", true);
         deliverItemFromWarehouse(l.ticket, l.item, "100");
         deliverItemFromWarehouse(l.ticket, legacy, "100");
@@ -1036,7 +1042,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     private void allowance(Line l, String expected) {
-        BigDecimal remaining = ticketService.warehouseRemaining(l.ticket, owner).get(l.item);
+        BigDecimal remaining = ticketService.warehouseRemaining(l.ticket, warehouse).get(l.item);
         assertThat(remaining).isEqualByComparingTo(expected);
     }
 
@@ -1105,7 +1111,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     private void row(Line l, String allowance, boolean goodsIn) {
-        BigDecimal remaining = ticketService.warehouseRemaining(l.ticket, owner).get(l.item);
+        BigDecimal remaining = ticketService.warehouseRemaining(l.ticket, warehouse).get(l.item);
         assertThat(remaining).isEqualByComparingTo(allowance);
         assertThat(ticketRepo.hasReceivedGoods(l.ticket)).isEqualTo(goodsIn);
     }
@@ -1168,7 +1174,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         jdbc.update("UPDATE sales.ticket_item SET model = NULL, size = NULL, catalog_price_id = NULL, qty_sqm = NULL WHERE item_id = :i", Map.of("i", transport.item));
         allowance(transport, "100"); // not goods: stays recordable
         assertThatThrownBy(() -> ticketService.completeDelivery(transport.ticket,
-            new CompleteDeliveryRequest(null, null, null, null, "ทดสอบส่งก่อนมีใบกำกับ"), owner))
+            new CompleteDeliveryRequest(null, null, null, null, "ทดสอบส่งก่อนมีใบกำกับ"), warehouse))
             .isInstanceOf(ApiException.class).hasMessageContaining("ยังส่งมอบครบไม่ได้");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.delivery_record WHERE ticket_id = :t", Map.of("t", transport.ticket), Integer.class)).isZero();
         deliverItemFromWarehouse(transport.ticket, transport.item, "100");
@@ -1194,7 +1200,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         jdbc.update("DELETE FROM sales.ticket_item WHERE item_id = :i", Map.of("i", gone));
         jdbc.update("UPDATE sales.ticket_item SET qty_from_stock = 100 WHERE item_id = :i", Map.of("i", dropped.item));
         ticketService.recordPartialDelivery(dropped.ticket, new RecordDeliveryRequest("STOCK", null,
-            List.of(new RecordDeliveryRequest.Line(dropped.item, new BigDecimal("100"))), null, null, null, "ทดสอบส่งก่อนมีใบกำกับ"), owner);
+            List.of(new RecordDeliveryRequest.Line(dropped.item, new BigDecimal("100"))), null, null, null, "ทดสอบส่งก่อนมีใบกำกับ"), warehouse);
         assertThat(fulfilment(dropped.ticket)).isEqualTo("PARTIALLY_DELIVERED");
         jdbc.update("UPDATE sales.ticket_item SET qty_from_stock = 0 WHERE item_id = :i", Map.of("i", dropped.item)); // issue refuses a stock-covered line
         long revision = irService.revise(dropped.ir, owner).id();
@@ -1303,7 +1309,7 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
 
     private void deliverItemFromWarehouse(long ticket, long item, String qty) {
         ticketService.recordPartialDelivery(ticket, new RecordDeliveryRequest("WAREHOUSE", null,
-            List.of(new RecordDeliveryRequest.Line(item, new BigDecimal(qty))), null, null, null, "ทดสอบส่งก่อนมีใบกำกับ"), owner);
+            List.of(new RecordDeliveryRequest.Line(item, new BigDecimal(qty))), null, null, null, "ทดสอบส่งก่อนมีใบกำกับ"), warehouse);
     }
 
     private int bells(long ticket, String type) {

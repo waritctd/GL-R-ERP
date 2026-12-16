@@ -158,7 +158,7 @@ public class DeliveryTripRepository {
      * date, customer, doc, status (newest or A-Z first by {@code desc}); a tie falls back to the newest request. */
     public List<DeskRow> desk(String group, String q, LocalDate dFrom, LocalDate dTo, String sort, boolean desc, int limit, int offset,
                               Viewer viewer) {
-        String col = DESK_SORT.getOrDefault(sort, "day_key");
+        String col = sort == null ? "day_key" : DESK_SORT.getOrDefault(sort, "day_key");
         String dir = desc ? "DESC" : "ASC";
         return jdbc.query(DESK + "SELECT * FROM h WHERE (CAST(:grp AS text) IS NULL OR grp = :grp) ORDER BY " + col + " " + dir
                 + " NULLS LAST, delivery_request_id DESC LIMIT :lim OFFSET :off",

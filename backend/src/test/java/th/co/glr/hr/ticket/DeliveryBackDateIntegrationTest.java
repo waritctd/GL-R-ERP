@@ -70,6 +70,9 @@ class DeliveryBackDateIntegrationTest extends AbstractPostgresIntegrationTest {
     private UserPrincipal accountUser;
     private UserPrincipal hrUser;
     private UserPrincipal salesManagerUser;
+    /** Request #141: the warehouse manager is the only one who records a delivery, and so the only one who back-dates it. */
+    private UserPrincipal warehouse;
+    private UserPrincipal warehouseStaff;
 
     @BeforeEach
     void wireRealCollaborators() {
@@ -94,6 +97,8 @@ class DeliveryBackDateIntegrationTest extends AbstractPostgresIntegrationTest {
         hrUser = principal(createEmployee("ฝ่ายบุคคล ย้อนวัน", "bd-hr@glr.co.th", "HR", "HR-บุคคล"), "hr");
         salesManagerUser = principal(createEmployee("ผจก.ขาย ย้อนวัน", "bd-sm@glr.co.th", "SALES", "ฝ่ายขาย"),
             "sales_manager");
+        warehouse = principal(createEmployee("ผู้จัดการคลัง ย้อนวัน", "bd-wh-mgr@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        warehouseStaff = principal(createEmployee("พนักงานคลัง ย้อนวัน", "bd-wh@glr.co.th", "WH", "คลังสินค้า", null), "warehouse");
     }
 
     private static LocalDate today() {
@@ -104,7 +109,7 @@ class DeliveryBackDateIntegrationTest extends AbstractPostgresIntegrationTest {
     void aPastDayIsStoredAtNoonBangkok_onThatDay() {
         long deal = deliverableDeal(null);
 
-        ticketService.recordPartialDelivery(deal, deliver(deal, "4.00", today().minusDays(5)), owner);
+        ticketService.recordPartialDelivery(deal, deliver(deal, "4.00", today().minusDays(5)), warehouse);
 
         assertThat(deliveredAtsInBangkok(deal)).containsExactly(today().minusDays(5).atTime(12, 0));
         assertThat(qtyDelivered(deal)).isEqualByComparingTo("4.00");
@@ -115,7 +120,7 @@ class DeliveryBackDateIntegrationTest extends AbstractPostgresIntegrationTest {
         long deal = deliverableDeal(null);
 
         ApiException e = refusal(() -> ticketService.recordPartialDelivery(
-            deal, deliver(deal, "4.00", today().minusDays(8)), owner), HttpStatus.BAD_REQUEST);
+            deal, deliver(deal, "4.00", today().minusDays(8)), warehouse), HttpStatus.BAD_REQUEST);
 
         assertThat(e.getMessage()).contains("7 วัน");
         assertNothingDelivered(deal);
@@ -128,31 +133,31 @@ class DeliveryBackDateIntegrationTest extends AbstractPostgresIntegrationTest {
         LocalDate bangkokToday = LocalDate.of(2026, 11, 13);
 
         long earliest = deliverableDeal(null);
-        ticketService.recordPartialDelivery(earliest, deliver(earliest, "1.00", bangkokToday.minusDays(7)), owner);
+        ticketService.recordPartialDelivery(earliest, deliver(earliest, "1.00", bangkokToday.minusDays(7)), warehouse);
         assertThat(deliveredAtsInBangkok(earliest)).containsExactly(LocalDateTime.of(2026, 11, 6, 12, 0));
 
         // 5 Nov is 7 days back from UTC's 12 Nov, but 8 from Bangkok's 13 Nov.
         long tooEarly = deliverableDeal(null);
         refusal(() -> ticketService.recordPartialDelivery(
-            tooEarly, deliver(tooEarly, "1.00", LocalDate.of(2026, 11, 5)), owner), HttpStatus.BAD_REQUEST);
+            tooEarly, deliver(tooEarly, "1.00", LocalDate.of(2026, 11, 5)), warehouse), HttpStatus.BAD_REQUEST);
         assertNothingDelivered(tooEarly);
 
         // 13 Nov is "tomorrow" in UTC, but today in Bangkok.
         long bangkokTodayDeal = deliverableDeal(null);
-        ticketService.recordPartialDelivery(bangkokTodayDeal, deliver(bangkokTodayDeal, "1.00", bangkokToday), owner);
+        ticketService.recordPartialDelivery(bangkokTodayDeal, deliver(bangkokTodayDeal, "1.00", bangkokToday), warehouse);
         assertThat(qtyDelivered(bangkokTodayDeal)).isEqualByComparingTo("1.00");
 
         long future = deliverableDeal(null);
         refusal(() -> ticketService.recordPartialDelivery(
-            future, deliver(future, "1.00", bangkokToday.plusDays(1)), owner), HttpStatus.BAD_REQUEST);
+            future, deliver(future, "1.00", bangkokToday.plusDays(1)), warehouse), HttpStatus.BAD_REQUEST);
         assertNothingDelivered(future);
     }
 
     @Test
-    void anotherRepTheSalesManagerAccountImportHrAndAQuotationGrantHolder_are403_andNothingIsWritten() {
+    void theOwnerTheCeoAnotherRepTheSalesManagerAccountImportHrAGrantHolderAndOtherWarehouseStaff_are403_andNothingIsWritten() {
         long deal = deliverableDeal(null);
         List<UserPrincipal> outsiders = List.of(
-            otherSalesRep, salesManagerUser, accountUser, importUser, hrUser, grantHolder());
+            owner, ceoUser, otherSalesRep, salesManagerUser, accountUser, importUser, hrUser, grantHolder(), warehouseStaff);
 
         for (UserPrincipal outsider : outsiders) {
             refusal(() -> ticketService.recordPartialDelivery(
@@ -249,10 +254,14 @@ class DeliveryBackDateIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     private long createEmployee(String name, String email, String divisionCode, String divisionName) {
+        return createEmployee(name, email, divisionCode, divisionName, null);
+    }
+
+    private long createEmployee(String name, String email, String divisionCode, String divisionName, String position) {
         return employees.create(new UpsertEmployeeRequest(
             null, null, name, null, null, null, null, null, null, null,
             email, null, divisionCode, divisionName, divisionName,
-            null, null, null, "ACT", new BigDecimal("30000"), null, null, null, null, null, null, null));
+            position, null, null, "ACT", new BigDecimal("30000"), null, null, null, null, null, null, null));
     }
 
     private static UserPrincipal principal(long employeeId, String role) {

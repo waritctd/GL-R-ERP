@@ -40,9 +40,10 @@ class SalesRouteWalkIntegrationTest extends AbstractPostgresIntegrationTest {
     /** Per-line stock declaration is CEO-only; the from-stock jump below is driven by this actor. */
     private UserPrincipal ceo;
     /** V184: canWriteDelivery transferred stages 13-14 to {ceo, owning-rep} only, so every
-     * completeDelivery/recordPartialDelivery call below uses #ownerRep (every deal here is created with
-     * ownerRepId) rather than this actor — see DeliveryAuthzIntegrationTest for the dedicated authz pin. */
+     * completeDelivery/recordPartialDelivery call below uses #warehouseManager (request #141) rather than this actor — see DeliveryAuthzIntegrationTest for the dedicated authz pin. */
     private UserPrincipal importActor;
+    /** Request #141: recording a delivery is the warehouse manager's act, so every delivery call below is hers. */
+    private UserPrincipal warehouseManager;
 
     @BeforeEach
     void wireRealCollaborators() {
@@ -63,6 +64,10 @@ class SalesRouteWalkIntegrationTest extends AbstractPostgresIntegrationTest {
         ceo = principal(createEmployee(employees, "ซีอีโอ เส้นทางดีล", "routewalk-ceo@glr.co.th"), "ceo");
         accountActor = principal(createEmployee(employees, "ฝ่ายบัญชี เส้นทางดีล", "routewalk-account@glr.co.th"), "account");
         importActor = principal(createEmployee(employees, "ฝ่ายนำเข้า เส้นทางดีล", "routewalk-import@glr.co.th"), "import");
+        warehouseManager = principal(employees.create(new UpsertEmployeeRequest(
+            null, null, "ผู้จัดการคลัง เส้นทางดีล", null, null, null, null, null, null, null,
+            "routewalk-wh@glr.co.th", null, "WH", "คลังสินค้า", "คลังสินค้า",
+            "ผู้จัดการ", null, null, "ACT", new BigDecimal("30000"), null, null, null, null, null, null, null)), "warehouse");
     }
 
     /** > S2 -> S4 -> S3 -> S5 -> S6 -> S7 -> S8 -> S9 -> S10 -> S11 -> S12…S17 -> S18 -> S19 -> S20. Every stage in
@@ -95,7 +100,7 @@ class SalesRouteWalkIntegrationTest extends AbstractPostgresIntegrationTest {
 
         DeliveryRoundFixture.ensureInvoicedRound(jdbc, ticketId);
         ticketService.completeDelivery(ticketId,
-            new CompleteDeliveryRequest("ส่งครบตามสัญญา", "คุณเจ้าของโครงการ"), ownerRep);
+            new CompleteDeliveryRequest("ส่งครบตามสัญญา", "คุณเจ้าของโครงการ"), warehouseManager);
         assertThat(stageOf(ticketId)).isEqualTo(DealStage.DELIVERED);
         assertThat(fulfilmentOf(ticketId)).isEqualTo(FulfilmentStatus.FULLY_DELIVERED);
 
@@ -141,7 +146,7 @@ class SalesRouteWalkIntegrationTest extends AbstractPostgresIntegrationTest {
 
         DeliveryRoundFixture.ensureInvoicedRound(jdbc, ticketId);
         ticketService.completeDelivery(ticketId,
-            new CompleteDeliveryRequest("ส่งจากสต็อก", "ลูกค้า"), ownerRep);
+            new CompleteDeliveryRequest("ส่งจากสต็อก", "ลูกค้า"), warehouseManager);
         assertThat(stageOf(ticketId)).isEqualTo(DealStage.DELIVERED);
         assertThat(fulfilmentOf(ticketId)).isEqualTo(FulfilmentStatus.FULLY_DELIVERED);
 
