@@ -96,7 +96,7 @@ ORDER BY v.line, v.factory_quote_id LIMIT pg_temp.need('sales.factory_quote_item
 
 -- Only a request with factory prices can be costed. The half with the most lines is, some more than once.
 CREATE TEMP TABLE priced AS
-SELECT row_number() OVER (ORDER BY count(DISTINCT i.pricing_request_item_id) DESC, p.rn) AS rn, count(*) OVER () / 2 + 1 AS total,
+SELECT row_number() OVER (ORDER BY count(DISTINCT i.pricing_request_item_id) DESC, p.rn) AS rn, (count(*) OVER () + 1) / 2 AS total,
        p.pricing_request_id, p.created_at
 FROM pr p JOIN sales.factory_quote f USING (pricing_request_id) JOIN sales.factory_quote_item i USING (factory_quote_id)
 GROUP BY p.rn, p.pricing_request_id, p.created_at;
@@ -132,13 +132,16 @@ FROM (SELECT c.pricing_costing_id, c.calculated_at, i.*, f.factory_name_snapshot
       JOIN sales.factory_quote f ON f.factory_quote_id = i.factory_quote_id) v
 ORDER BY v.line, v.pricing_costing_id LIMIT pg_temp.need('sales.pricing_costing_item');
 
+-- The newest costing of a request holds its approved decision.
 INSERT INTO sales.pricing_decision (decision_code, pricing_request_id, pricing_costing_id, decision_version_no, status,
                                     default_margin_pct, created_by, created_at, approved_by, approved_at)
 SELECT 'SPDD-' || lpad(row_number() OVER (ORDER BY c.pricing_costing_id)::text, 7, '0'), c.pricing_request_id,
-       c.pricing_costing_id, c.version_no, CASE WHEN c.version_no = 1 THEN 'APPROVED' ELSE 'SUPERSEDED' END, 0.3, who.ceo,
-       c.created_at, who.ceo, c.created_at
-FROM sales.pricing_costing c CROSS JOIN who
-ORDER BY c.pricing_costing_id LIMIT pg_temp.need('sales.pricing_decision');
+       c.pricing_costing_id, c.version_no,
+       CASE WHEN c.version_no = max(c.version_no) OVER (PARTITION BY c.pricing_request_id) THEN 'APPROVED' ELSE 'SUPERSEDED' END,
+       0.3, who.ceo, c.created_at, who.ceo, c.created_at
+FROM (SELECT * FROM sales.pricing_costing ORDER BY pricing_costing_id LIMIT pg_temp.need('sales.pricing_decision')) c
+CROSS JOIN who
+ORDER BY c.pricing_costing_id;
 
 INSERT INTO sales.pricing_decision_item (pricing_decision_id, pricing_request_item_id, pricing_costing_item_id,
                                          requested_unit_basis, requested_quantity, normalized_quantity_pieces, currency,
@@ -308,12 +311,15 @@ FROM (SELECT x.*, CASE WHEN x.step >= 14 OR x.round_no < x.rounds THEN 'INVOICED
 CROSS JOIN who
 ORDER BY v.j;
 
--- When lines are few, half go to delivered rounds and half to waiting ones, and a round gets all of its lines.
+-- When lines are few, half go to delivered rounds, which get all of theirs. The other half go to waiting rounds, one
+-- each first and the invoiced ones before the rest, because an invoiced round without lines never shows as work to do.
 INSERT INTO sales.delivery_request_line (delivery_request_id, item_id, qty)
 SELECT v.delivery_request_id, v.item_id, v.qty
-FROM (SELECT r.delivery_request_id, i.item_id, i.qty,
-             row_number() OVER (PARTITION BY r.ship_status IS NULL ORDER BY r.delivery_request_id, i.item_id) AS rn
-      FROM sales.delivery_request r JOIN sales.ticket_item i USING (ticket_id)) v
+FROM (SELECT l.*, row_number() OVER (PARTITION BY l.waits ORDER BY CASE WHEN l.waits THEN l.line END, l.status <> 'INVOICED',
+                                     l.delivery_request_id, l.item_id) AS rn
+      FROM (SELECT r.delivery_request_id, r.status, r.ship_status IS NULL AS waits, i.item_id, i.qty,
+                   row_number() OVER (PARTITION BY r.delivery_request_id ORDER BY i.item_id) AS line
+            FROM sales.delivery_request r JOIN sales.ticket_item i USING (ticket_id)) l) v
 ORDER BY v.rn, v.delivery_request_id LIMIT pg_temp.need('sales.delivery_request_line');
 
 INSERT INTO sales.delivery_record (ticket_id, source, delivered_at, delivered_by, recipient_name, delivery_request_id)
@@ -346,7 +352,7 @@ FROM (SELECT r.delivery_request_id, r.ship_status IS NULL AS waits,
 JOIN (SELECT delivery_trip_id, status = 'OPEN' AS waits, row_number() OVER (PARTITION BY status ORDER BY delivery_trip_id) AS rn,
              count(*) OVER (PARTITION BY status) AS total FROM sales.delivery_trip) t
   ON t.waits = v.waits AND t.rn = (v.rn - 1) % t.total + 1
-ORDER BY v.waits DESC, v.rn LIMIT pg_temp.need('sales.delivery_trip_round');
+ORDER BY v.rn, v.waits DESC LIMIT pg_temp.need('sales.delivery_trip_round');
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- นำของเข้า: factories and price lists (1 times), import requests, and the shipment rounds that carry them

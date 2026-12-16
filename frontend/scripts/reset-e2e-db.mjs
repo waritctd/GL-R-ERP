@@ -35,9 +35,9 @@ if (probe.status !== 0) {
 
 // Fail early and clearly if the backend (or a psql session, or a GUI client) still holds the database open.
 // DROP DATABASE would otherwise fail with a message that does not say what to do.
-// Only real clients count: Postgres's own clean up worker shows here too, and DROP DATABASE stops that by itself.
+// Postgres's own clean up worker shows here too and does not count, because DROP DATABASE stops it by itself.
 const connections = psql(
-  `SELECT count(*) FROM pg_stat_activity WHERE datname = '${PGDATABASE}' AND pid <> pg_backend_pid() AND backend_type = 'client backend'`
+  `SELECT count(*) FROM pg_stat_activity WHERE datname = '${PGDATABASE}' AND pid <> pg_backend_pid() AND backend_type IS DISTINCT FROM 'autovacuum worker'`
 );
 const openConnections = Number((connections.stdout || '0').trim());
 if (openConnections > 0) {

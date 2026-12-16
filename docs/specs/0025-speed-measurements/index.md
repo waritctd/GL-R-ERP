@@ -42,7 +42,7 @@ Why this way, and what else was weighed: [rationale.md](rationale.md). How to ch
 
 ## Decision
 
-**Chosen option**: Option 1: Small pieces on what already runs
+**Chosen option**: Option 1: Small pieces on what already runs (the others are in [rationale.md](rationale.md#options-considered))
 
 Record nameless hourly request totals in Postgres, turn on `pg_stat_statements`, read both with one script on the server, and prove each change locally on a made up database at 10 times the size.
 
@@ -217,7 +217,7 @@ Built as a Tracer Bullet: one thin line from a real request to a printed number 
 
 **Risks**:
 - The runbook says a release should not remove an endpoint the old website uses. During the minutes between backend and website, the two old tabs fail for the few people with the admin flag. Nobody else is affected.
-- Old and new numbers do not compare exactly, because the new filter also counts sign in checks. Use the table in Context as a guide, and take a fresh baseline after release A.
+- Old and new numbers do not compare exactly, because the new filter also counts sign in checks. Use the table in [rationale.md](rationale.md#context) as a guide, and take a fresh baseline after release A.
 
 ## Consequences
 
