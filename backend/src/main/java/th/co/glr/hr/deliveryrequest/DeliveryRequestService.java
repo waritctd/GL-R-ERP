@@ -382,7 +382,7 @@ public class DeliveryRequestService {
         // A deal paid in full before delivery went to CLOSED_PAID by itself when this record completed it (maybeAdvanceClosedPaid):
         // nobody at accounting confirmed anything, so that case is undone too. A CLOSED_PAID the record did not cause is refused.
         boolean closedByThisRecord = DealStage.CLOSED_PAID.equals(s.salesStage()) && wasComplete
-            && !DealStage.CLOSED_PAID.equals(rec.prevSalesStage()) && rounds.autoClosedPaid(s.id());
+            && rounds.autoClosedPaid(s.id());
         if (DealStage.CLOSED_PAID.equals(s.salesStage()) && !closedByThisRecord) {
             throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะงานนี้ปิดงานแล้ว และไม่ได้ปิดอัตโนมัติจากการส่งสินค้าครั้งนี้ กรุณาติดต่อฝ่ายบัญชี");
         }
@@ -390,7 +390,8 @@ public class DeliveryRequestService {
         String stageBefore = null;
         if (wasComplete && (DealStage.DELIVERED.equals(s.salesStage()) || closedByThisRecord)) {
             String snap = rec.prevSalesStage();
-            stageBefore = snap != null && !DealStage.DELIVERED.equals(snap) ? snap : rounds.stageBeforeAutoDelivered(s.id()).orElse(null);
+            // The automatic move to DELIVERED (latest one) is the completion's own; this record's snapshot is only the fallback.
+            stageBefore = rounds.stageBeforeAutoDelivered(s.id()).orElse(snap != null && !DealStage.DELIVERED.equals(snap) ? snap : null);
             if (stageBefore != null && DealStage.DELIVERED.equals(stageBefore)) {
                 stageBefore = null;
             }

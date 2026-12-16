@@ -1060,6 +1060,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         var wholeRest = new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณพรีเพด", null, null);
         rounds.recordDelivery(rid, wholeRest, manager);
         assertThat(stage.get()).isEqualTo("CLOSED_PAID");
+        // The newest record is not always the one that completed the deal (another request may have): a stale snapshot on it must not
+        // win over the stage the automatic move to DELIVERED/CLOSED_PAID left.
+        jdbc.update("UPDATE sales.delivery_record SET prev_sales_stage = 'ORDER_RECEIVED' WHERE delivery_request_id = :r AND delivery_id = (SELECT MAX(delivery_id) FROM sales.delivery_record WHERE delivery_request_id = :r)", Map.of("r", rid));
         rounds.undoLatestDelivery(rid, manager);
         assertThat(stage.get()).as("back to the stage before the record, not DELIVERED").isEqualTo(stageBefore);
         assertThat(fulfilment.get()).isEqualTo("GOODS_RECEIVED");
