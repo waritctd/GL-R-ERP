@@ -276,7 +276,7 @@ function StepRoleTag({ owners, viewerRole }) {
  * predicates below are the same status+role checks that used to live in TicketDetailPage.
  */
 export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
-  user, ticketId, summary, items = [], availableActions = [], procurementSource, onChooseProcurementSource, showToast, prePortal = false, children = null,
+  user, ticketId, summary, items = [], availableActions = [], procurementSource, procurementSourceLoading = false, onChooseProcurementSource, showToast, prePortal = false, children = null,
 }, ref) {
   const queryClient = useQueryClient();
   const role = user?.role;
@@ -1133,8 +1133,9 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
                   const fromStock = Math.min(ordered, Number(item.qtyFromStock || 0));
                   // Not reserved from stock is นำเข้า only once the procurement source is decided; while it is
                   // pending (procurementSource.pending) nothing is known yet (fix round 1).
-                  const restLabel = sourcePending ? 'ยังไม่กำหนด' : 'นำเข้า';
-                  const restTone = sourcePending ? 'warning' : 'info';
+                  // The source is read when this tab opens: until it lands, claim neither.
+                  const restLabel = procurementSourceLoading ? '…' : sourcePending ? 'ยังไม่กำหนด' : 'นำเข้า';
+                  const restTone = procurementSourceLoading ? 'neutral' : sourcePending ? 'warning' : 'info';
                   const sourceChips = fromStock >= ordered && ordered > 0
                     ? [{ key: 'stock', label: 'คลัง', tone: 'neutral' }]
                     : fromStock > 0
