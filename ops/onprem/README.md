@@ -274,6 +274,41 @@ docker compose start backend
 `--single-transaction` means any error leaves the database empty rather than half-restored. A
 `schema … already exists` error means you restored into a database that was not empty.
 
+## Speed report
+
+Shows what is slow on production: the slowest requests, the slowest queries, and the tables that are
+read from start to end most. It holds no names, no record numbers and no values from a query.
+
+```bash
+./speed-report.sh              # requests of the last 14 days
+./speed-report.sh --days 3     # or of the last 3
+```
+
+It prints the report and saves the same text in `~/speed-reports/`. Keep those files on the server,
+never in git. The table part compares with the report before it, so run it now and then (monthly, and
+before and after a release that should make something faster).
+
+- **Requests** come from `hr.request_timing`, which the backend fills once a minute and keeps for 90
+  days. `(unmatched)` is a request refused at sign in, or an address that does not exist.
+- **p95** is a ceiling: "under 5 s" means 95% of the calls finished within 5 seconds.
+- **Queries** count from the date in the heading. A database crash also starts the count again.
+- `./speed-report.sh --reset` saves a report, asks you to type `reset`, then sets the query counters
+  back to zero. Do it right after a speed fix goes live, so old numbers do not hide the new ones.
+
+**Turning the query counters on (once).** The setting is already in `docker-compose.yml`, but the
+database container must be recreated to read it. That stops the portal for about a minute, so do it
+at a quiet hour:
+
+```bash
+./backup.sh                                          # fresh backup first, always
+docker compose up -d --wait db                       # recreates the database container, data stays
+docker compose exec -T db psql -U postgres -d hris -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements;'
+docker compose ps                                    # all four services up
+./speed-report.sh                                    # the query part now has rows
+```
+
+A database restored from a backup taken before this needs the `CREATE EXTENSION` line again.
+
 ## When something looks wrong
 
 | Symptom | Likely cause | Check / fix |

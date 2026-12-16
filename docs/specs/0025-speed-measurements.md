@@ -1,7 +1,7 @@
 # 0025. Speed measurements, a 10 times test database, and the end of the request log
 
 **Date**: 2026-12-16
-**Status**: Proposed
+**Status**: In Progress
 
 ## Summary
 
