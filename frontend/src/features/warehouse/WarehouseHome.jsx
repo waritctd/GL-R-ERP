@@ -39,9 +39,9 @@ const SORTS = ['date', 'customer', 'doc', 'status'];
 // The statuses that need a reason or a remark open the status sheet; the others are set at once.
 const NEEDS_SHEET = new Set(['DAMAGED', 'DOC_CORRECTED', 'CANCELLED', 'OTHER']);
 const COLUMNS = [['date', 'วันที่ส่งสินค้า'], ['customer', 'ชื่อลูกค้าที่ออกใบกำกับภาษี'], ['doc', 'เลขที่ใบกำกับ / เอกสารอื่นๆ'], ['status', 'สถานะของงาน'], [null, 'หมายเหตุ'], [null, 'การทำงานต่อ']];
-// DD3's column widths (15 / 19 / 15 / 19 / 16 / 16). Fixed shares, never `auto`: every row is its own grid, so an `auto` actions column
+// DD3's column widths (15 / 19 / 15 / 19 / 16 / 16), with หมายเหตุ (mostly "–") giving 4 points to the actions so two buttons sit side by side. Fixed shares, never `auto`: every row is its own grid, so an `auto` actions column
 // sized itself to each row's buttons and moved every column after it (rows with no button, imported rows).
-const GRID = 'grid-cols-[minmax(0,15fr)_minmax(0,19fr)_minmax(0,15fr)_minmax(0,19fr)_minmax(0,16fr)_minmax(0,16fr)]';
+const GRID = 'grid-cols-[minmax(0,15fr)_minmax(0,19fr)_minmax(0,14fr)_minmax(0,19fr)_minmax(0,12fr)_minmax(0,21fr)]';
 const shortDate = (iso) => formatThaiDate(iso).replace(/ \d{4}$/, '');
 const NO_INVOICE = 'รอออกเอกสาร - ใบกำกับภาษี';
 
@@ -245,7 +245,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
     const code = round.shipStatus;
     const waits = !round.invoiceNumber && item.group === 'QUEUE' && !code; // waiting for its invoice with no status of its own: the chip says so (DD3)
     const chip = (
-      <span className={cn('inline-block rounded-full px-2.5 py-0.5 text-xs font-bold', waits ? 'bg-warning-bg text-warning-dark' : shipTone(code) ?? (code ? 'bg-info-bg text-info' : item.group === 'DELIVERED' ? 'bg-success-bg text-success-dark' : 'bg-surface-muted text-text-secondary'))} data-testid={`row-status-${round.roundId}`}>
+      <span className={cn('inline-block min-w-0 rounded-full px-2.5 py-0.5 text-xs font-bold', waits ? 'bg-warning-bg text-warning-dark' : shipTone(code) ?? (code ? 'bg-info-bg text-info' : item.group === 'DELIVERED' ? 'bg-success-bg text-success-dark' : 'bg-surface-muted text-text-secondary'))} data-testid={`row-status-${round.roundId}`}>
         {waits ? NO_INVOICE : item.statusLabel}
       </span>
     );
@@ -272,7 +272,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
         ]}
       />
     );
-    return <div className="flex min-w-0 flex-wrap items-center gap-1.5">{chip}{more}</div>;
+    return <div className="flex min-w-0 items-center gap-1.5">{chip}{more ? <span className="shrink-0">{more}</span> : null}</div>;
   };
 
   const row = (item) => {
@@ -334,8 +334,11 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
           <input type="search" aria-label="ค้นหาส่งของออก" placeholder="ค้นหาลูกค้า / เลขที่ใบกำกับ / เลขที่เอกสาร / หมายเหตุ" maxLength={100}
             className={cn(FIELD, 'min-w-48 flex-1 rounded-md border border-border-input bg-surface px-3 text-sm')} value={search} data-testid="out-search"
             onChange={(e) => setSearch(e.target.value)} />
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 mobile:w-full">
+            <span className="text-sm font-semibold text-text-muted">ประเภทเอกสาร:</span>
+            <PhoneChips label="ประเภทเอกสาร" value={docType} onChange={(v) => setFilters({ type: v, page: '' })} items={[{ id: 'ALL', label: 'ทั้งหมด' }, { id: 'GI', label: 'ใบจ่ายสินค้า' }]} scroll className="min-w-0 max-w-full" />
+          </div>
           {docType === 'GI' ? null : <PhoneChips label="มุมมองส่งของออก" value={view} onChange={(v) => setFilters({ view: v, type: '', page: '' })} items={chipItems} scroll className="min-w-0 max-w-full" />}
-          <PhoneChips label="ประเภทเอกสาร" value={docType} onChange={(v) => setFilters({ type: v, page: '' })} items={[{ id: 'ALL', label: 'ทั้งหมด' }, { id: 'GI', label: 'ใบจ่ายสินค้า' }]} scroll className="min-w-0 max-w-full" />
           <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">
             <span className="text-sm font-semibold mobile:col-span-3">{docType === 'GI' ? 'วันที่ออกใบ' : 'วันที่ส่ง'}</span>
             <ThaiDateInput aria-label={docType === 'GI' ? 'วันที่ออกใบ ตั้งแต่' : 'วันที่ส่ง ตั้งแต่'} className={FIELD} wrapperClassName="w-40 mobile:w-full" value={from} max={to || undefined} onChange={(e) => setDay('from', e.target.value)} />
@@ -348,7 +351,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
               <Icon name="download" size={16} />{exportFile.isPending ? 'กำลังสร้างไฟล์…' : 'ส่งออก Excel'}
             </Button>}
             {readOnly ? null : <Button type="button" variant="secondary" className={BTN} data-testid="out-issue-gi" onClick={() => { setNotice(null); setGiForm({ requestId: null }); }}>+ ออกใบจ่าย</Button>}
-            {readOnly ? null : <Button type="button" variant="primary" className={BTN} data-testid="out-record" onClick={() => setPicker(true)}>บันทึกการส่งสินค้า</Button>}
+            {readOnly ? null : <Button type="button" variant="primary" className={cn(BTN, 'mobile:col-span-2')} data-testid="out-record" onClick={() => setPicker(true)}>บันทึกการส่งสินค้า</Button>}
           </div>
         </div>
       </div>
@@ -366,7 +369,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
               aria-label={`เรียงตาม ${label}`} aria-pressed={sort === key} onClick={() => sortBy(key)}>
               {label}{sort === key ? <Icon name={dir === 'asc' ? 'chevronUp' : 'chevronDown'} size={14} /> : null}
             </button>
-          ) : <span key={label}>{label}</span>)}
+          ) : <span key={label} className={label === 'การทำงานต่อ' ? 'text-right' : undefined}>{label}</span>)}
         </div>
         {items.length ? <ul className="m-0 list-none divide-y divide-border-subtle p-0">{items.map(row)}</ul> : (
           <div className="grid justify-items-center gap-2 px-4 py-4" data-testid="out-empty">
