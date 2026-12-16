@@ -101,7 +101,7 @@ function QueueCard({ entry, isCeo, stageWho, saving, onApprove, onReject, onOpen
           <small className="text-sm text-text-muted">
             {manual
               ? `${record.salesRepName || record.salesRepId} · กรอกเอง`
-              : [record.salesRepName || record.salesRepId, isCeo ? `ผู้จัดการ: ${record.managerApprovedByName || '-'}` : entry.ticketCode, record.managerApprovedAt && formatThaiDate(record.managerApprovedAt)].filter(Boolean).join(' · ')}
+              : [record.salesRepName || record.salesRepId, isCeo ? `ผู้จัดการ: ${record.managerApprovedByName || '-'}` : jobOf(record) ? [jobOf(record).customerName, jobOf(record).code].filter(Boolean).join(' · ') : entry.ticketCode, record.managerApprovedAt && formatThaiDate(record.managerApprovedAt)].filter(Boolean).join(' · ')}
           </small>
         </span>
         <span className="self-start">{manual ? <PhonePill tone="info">Manual</PhonePill> : pillOf(record)}</span>

@@ -18,7 +18,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { PhoneApproval, PhoneInvoiceDetail } from './ApprovalBoardPhone.jsx';
 import { CommissionStatement } from './CommissionStatement.jsx';
 import { InvoiceDetailPanel } from './InvoiceDetailPanel.jsx';
-import { MANUAL_KIND_LABELS, describeCommissionWeight, isManualKind, jobOf, jobSearchText, kindLabel, monthOf } from './commissionRecord.js';
+import { MANUAL_KIND_LABELS, describeCommissionWeight, isManualKind, jobOf, jobSearchText, jobSubline, kindLabel, monthOf } from './commissionRecord.js';
 import { JobCell } from './ReceiptLedger.jsx';
 
 // Whole literal (Tailwind JIT): expand, invoice, job, rep, base, status, actions. Who approved is in the detail panel.
@@ -184,7 +184,9 @@ function QueueRow({ entry, isCeo, open, onToggle, saving, onApprove, onReject, p
   const weight = Number(entry.effectiveWeight ?? 1);
   const sub = isCeo
     ? `ผู้จัดการอนุมัติ: ${record.managerApprovedByName || '-'} · ${formatThaiDate(record.managerApprovedAt)}`
-    : [entry.ticketCode, entry.customerName].filter(Boolean).join(' · ');
+    : jobOf(record)
+      ? [jobOf(record).customerName, jobSubline(jobOf(record))].filter(Boolean).join(' · ')
+      : [entry.ticketCode, entry.customerName].filter(Boolean).join(' · ');
   return (
     <>
       <div
