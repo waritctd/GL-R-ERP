@@ -520,6 +520,7 @@ export const API_ROUTES = {
     home: '/api/delivery-trips/home',
     list: '/api/delivery-trips/list',
     outbound: '/api/delivery-trips/outbound',
+    outboundExport: '/api/delivery-trips/outbound/export',
     driverMatch: '/api/delivery-trips/driver-match',
     create: '/api/delivery-trips',
     schedule: '/api/delivery-trips/schedule',
@@ -556,6 +557,8 @@ export const API_ROUTES = {
     recordDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries`,
     pickup: (rid) => `/api/delivery-requests/${rid}/pickup`,
     shipStatus: (rid) => `/api/delivery-requests/${rid}/ship-status`,
+    shipStatuses: '/api/delivery-requests/ship-statuses',
+    shipStatusOne: (code) => `/api/delivery-requests/ship-statuses/${encodeURIComponent(code)}`,
     // รหัสลูกค้า of a round (spec 0022)
     customerCodeOptions: (rid, q) => `/api/delivery-requests/${rid}/customer-code-options${q ? `?q=${encodeURIComponent(q)}` : ''}`,
     customerCode: (rid) => `/api/delivery-requests/${rid}/customer-code`,

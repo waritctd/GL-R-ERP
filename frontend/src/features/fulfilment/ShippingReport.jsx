@@ -17,30 +17,27 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { downloadBlob } from '../../utils/download.js';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
+import { shipStatusGroup, shipStatusLabel, useShipStatuses } from '../tickets/delivery/shipStatusCatalog.js';
 
 const SIZE = 50;
-const STATUS = {
-  UNSET: { label: 'ยังไม่ระบุสถานะ', tone: 'neutral' },
-  BY_ROUND: { label: 'ตามรอบรถ', tone: 'now' },
-  PICKUP_WAREHOUSE: { label: 'รับเองที่โกดัง', tone: 'now' },
-  PICKUP_SHOWROOM: { label: 'รับเองที่โชว์รูม', tone: 'now' },
-  DELIVERED: { label: 'ส่งมอบสินค้าเรียบร้อย', tone: 'ok' },
-  DAMAGED: { label: 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', tone: 'bad' },
-  DOC_CORRECTED: { label: 'แก้ไขเอกสาร', tone: 'warn' },
-  CANCELLED: { label: 'ยกเลิก', tone: 'bad' },
-  OTHER: { label: 'อื่น ๆ', tone: 'neutral' },
-};
+// The label comes from the status list (her own statuses too); the tone from what the status counts as and the built-in problems.
+const TONE = { BY_ROUND: 'now', PICKUP_WAREHOUSE: 'now', PICKUP_SHOWROOM: 'now', DAMAGED: 'bad', DOC_CORRECTED: 'warn', CANCELLED: 'bad' };
 const PILL = { ok: 'ok', neutral: 'neutral', now: 'info', warn: 'warn', bad: 'bad' };
-const statusOf = (row) => STATUS[row.cancelled ? 'CANCELLED' : row.shipStatus ?? 'UNSET'] ?? STATUS.OTHER;
+const statusOf = (row) => {
+  const code = row.cancelled ? 'CANCELLED' : row.shipStatus ?? null;
+  return { label: shipStatusLabel(code), tone: code ? TONE[code] ?? (shipStatusGroup(code) === 'DELIVERED' ? 'ok' : 'neutral') : 'neutral' };
+};
 const FIELD = 'min-h-9 min-w-0 mobile:min-h-12';
 
 function Filters({ value, onChange, exporting, onExport }) {
+  const statuses = useShipStatuses();
   const set = (patch) => onChange({ ...value, ...patch, page: 0 });
   return (
     <div className="flex flex-wrap items-center gap-2 px-4 py-3 mobile:grid mobile:grid-cols-2 mobile:px-0 mobile:pt-0" data-testid="report-filters">
       <select aria-label="สถานะ" className={cn(FIELD, 'w-52 mobile:col-span-2 mobile:w-full')} value={value.status} onChange={(e) => set({ status: e.target.value })}>
         <option value="">สถานะ: ทั้งหมด</option>
-        {Object.entries(STATUS).map(([code, s]) => <option key={code} value={code}>สถานะ: {s.label}</option>)}
+        <option value="UNSET">สถานะ: {shipStatusLabel(null)}</option>
+        {statuses.map((s) => <option key={s.code} value={s.code}>สถานะ: {s.label}</option>)}
       </select>
       <div className="flex items-center gap-1.5 mobile:col-span-2 mobile:grid mobile:grid-cols-2">
         <ThaiDateInput aria-label="วันที่ขอ ตั้งแต่" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={value.from} max={value.to || undefined} onChange={(e) => set({ from: e.target.value })} />
@@ -135,6 +132,7 @@ function PhoneList({ items }) {
 
 /** The report tab of การขนส่ง. Filters live in this component, not the address: it is a read-only list. */
 export function ShippingReport() {
+  useShipStatuses();
   const phone = useIsMobile();
   const [filters, setFilters] = useState({ status: '', from: '', to: '', q: '', page: 0 });
   const params = { status: filters.status, from: filters.from, to: filters.to, q: filters.q.trim(), page: filters.page, size: SIZE };

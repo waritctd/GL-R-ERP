@@ -24,9 +24,9 @@ import { outboundCount, writeShippingView } from './shippingView.js';
 
 const READ_ONLY_NOTE = {
   in: 'นำของเข้าดูได้อย่างเดียว ฝ่ายนำเข้าเป็นผู้จัดรอบนำเข้าและเลื่อนขั้นตอน',
-  out: 'ส่งของออกดูได้อย่างเดียว ฝ่ายคลังสินค้าเป็นผู้ตรวจเอกสารและจัดรอบรถ',
-  salesOut: 'ส่งของออกดูได้อย่างเดียว ขอส่งของได้ที่แท็บ ส่งของ ของงานนั้น',
-  staffOut: 'ผู้จัดการคลังเป็นผู้เปลี่ยนสถานะและจัดรอบรถ · เลื่อนส่งได้ที่แท็บ รอบการจัดส่ง',
+  out: 'ผู้จัดการคลังเป็นผู้จัดรอบรถและบันทึกการส่งสินค้า ฝ่ายขายติดตามสถานะได้ที่หน้านี้',
+  salesOut: 'ผู้จัดการคลังเป็นผู้จัดรอบรถและบันทึกการส่งสินค้า ฝ่ายขายติดตามสถานะได้ที่หน้านี้ · ขอส่งของได้ที่แท็บ ส่งของ ของงานนั้น',
+  staffOut: 'ผู้จัดการคลังเป็นผู้จัดรอบรถ บันทึกการส่งสินค้า และเปลี่ยนสถานะ · เลื่อนส่งได้ที่แท็บ รอบการจัดส่ง',
   trips: 'รอบการจัดส่งดูได้อย่างเดียว ฝ่ายคลังสินค้าเป็นผู้จัดรอบรถ',
 };
 
@@ -102,7 +102,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
         <>
           <PhoneHeader title="การขนส่ง" back={warehouse && !sales ? undefined : { to: '/menu', label: 'เมนู' }} action={(
             <div className="flex items-center">
-              {canPlan ? <Button type="button" variant="icon" className="border-0 bg-transparent" aria-label="สร้างรอบรถใหม่" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={22} /></Button> : null}
+              {canPlan ? <Button type="button" variant="icon" className="border-0 bg-transparent" aria-label="เปิดรอบรถ" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={22} /></Button> : null}
               {more}
             </div>
           )} />
@@ -118,7 +118,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
               <p className="m-0 mt-0.5 text-sm text-text-muted">{hd ? `ของเข้าโกดังและของออกถึงลูกค้า · ${dowLong(hd.today)} ${formatThaiDate(hd.today)}` : 'ของเข้าโกดังและของออกถึงลูกค้า'}</p>
             </div>
             <div className="flex items-center gap-2">
-              {canPlan ? <Button type="button" variant="primary" className="min-h-8" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={16} />สร้างรอบรถใหม่</Button> : null}
+              {canPlan ? <Button type="button" variant="primary" className="min-h-8" data-testid="new-trip" onClick={() => newTripRef.current?.()}><Icon name="plus" size={16} />เปิดรอบรถ</Button> : null}
               {more}
             </div>
           </div>
@@ -134,7 +134,7 @@ export function ShippingPage({ user, showToast, sales = false }) {
       ) : null}
       {viewControl}
       {leg === 'report' ? <ShippingReport />
-        : leg === 'out' ? <WarehouseHome readOnly={readOnly.out} userId={user.id} />
+        : leg === 'out' ? <WarehouseHome readOnly={readOnly.out} canIssue={planner || Boolean(user.canIssueTaxInvoice)} userId={user.id} />
         : leg === 'trips' ? <TripsSchedule planner={planner} warehouse={warehouse} userId={user.id} registerNewTrip={registerNewTrip} />
         : sales ? <MyOrdersPage user={user} showToast={showToast} embedded />
           // Only the warehouse gets the stripped rounds view; readers keep the page they had.

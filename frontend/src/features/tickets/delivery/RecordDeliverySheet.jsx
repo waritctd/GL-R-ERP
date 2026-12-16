@@ -40,7 +40,7 @@ const itemLines = (items) => items.map((i) => ({
  * No `round` = no confirmed tax invoice (Ploy ruling 2026-11-20): sales records from the deal's `items` through the deal route,
  * and the warehouse through `uninvoicedRound` (a sent round it can see; the delivery is linked to it). Either must give a
  * note/reference (required, max 500) that goes on the record, the history and the audit bells. */
-export function RecordDeliverySheet({ round = null, order, events = null, ticketId = null, items = [], fulfilmentStatus = null, uninvoicedRound = null, onClose, onDone }) {
+export function RecordDeliverySheet({ round = null, order, events = null, ticketId = null, items = [], fulfilmentStatus = null, uninvoicedRound = null, shipStatus = null, onClose, onDone }) {
   const pickerRef = useRef(null);
   const cameraRef = useRef(null);
   const noInvoice = round == null;
@@ -106,10 +106,10 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
     mutationFn: () => {
       const payload = deliveryPayload({ lines, qty, deliveredOn, recipient, source: canPickSource ? source : null });
       // The warehouse reads no deal: it records through a round it can see (one not yet invoiced), with the same note.
-      if (noInvoice && uninvoicedRound) return api.deliveryRequests.recordDelivery(uninvoicedRound.id, { ...payload, noInvoiceNote: noteText.trim() });
+      if (noInvoice && uninvoicedRound) return api.deliveryRequests.recordDelivery(uninvoicedRound.id, { ...payload, ...(shipStatus ? { shipStatus } : {}), noInvoiceNote: noteText.trim() });
       return noInvoice
         ? api.tickets.recordDelivery(ticketId, { ...payload, source: canPickSource ? source : fulfilmentStatus === 'FROM_STOCK' ? 'STOCK' : 'WAREHOUSE', noInvoiceNote: noteText.trim() })
-        : api.deliveryRequests.recordDelivery(round.id, payload);
+        : api.deliveryRequests.recordDelivery(round.id, shipStatus ? { ...payload, shipStatus } : payload);
     },
     onSuccess: async () => {
       if (proof) {

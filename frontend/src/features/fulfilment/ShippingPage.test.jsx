@@ -15,11 +15,14 @@ vi.mock('../../api/index.js', async (importOriginal) => ({
 
 const waitingRound = { roundId: 5, ticketId: 9, roundNo: 1, status: 'INVOICED', displayCode: 'PR-TEST-0009', customerName: 'ลูกค้า ทดสอบ', remaining: 10, state: null };
 const tripRound = { roundId: 6, ticketId: 10, roundNo: 1, status: 'INVOICED', displayCode: 'PR-TEST-0010', customerName: 'ลูกค้า บนรถ', remaining: 4, state: null };
+const doneRound = { roundId: 7, ticketId: 11, roundNo: 1, status: 'INVOICED', displayCode: 'PR-TEST-0011', customerName: 'ลูกค้า ส่งแล้ว', invoiceNumber: 'IV0000001', remaining: 0, state: null };
 const outbound = (view) => ({
-  today: '2026-11-27', counts: { todo: 1, onTrip: 1, delivered: 0, all: 2 }, from: null, to: null, truncated: false,
+  today: '2026-11-27', counts: { all: 3, queue: 2, delivered: 1 }, page: 0, size: 50, total: view === 'ALL' ? 3 : view === 'QUEUE' ? 2 : 1,
   items: [
-    ...(['TODO', 'ALL'].includes(view) ? [{ round: waitingRound, group: 'TODO', shipDay: null, tripId: null }] : []),
-    ...(['ON_TRIP', 'ALL'].includes(view) ? [{ round: tripRound, group: 'ON_TRIP', shipDay: '2026-11-28', tripId: 3, tripDate: '2026-11-28', tripSlot: 'เช้า', tripVehicleType: 'รถกระบะ (บริษัท)' }] : []),
+    ...(['QUEUE', 'ALL'].includes(view) ? [
+      { round: waitingRound, group: 'QUEUE', day: '2026-11-27', tripId: null, statusLabel: 'ยังไม่ระบุสถานะ', statusGroup: 'QUEUE' },
+      { round: tripRound, group: 'QUEUE', day: '2026-11-28', tripId: 3, tripDate: '2026-11-28', tripSlot: 'เช้า', tripVehicleType: 'รถกระบะ (บริษัท)', statusLabel: 'ตามรอบรถ', statusGroup: 'QUEUE' }] : []),
+    ...(['DELIVERED', 'ALL'].includes(view) ? [{ round: doneRound, group: 'DELIVERED', day: '2026-11-25', tripId: null, statusLabel: 'ส่งมอบสินค้าเรียบร้อย', statusGroup: 'DELIVERED', recordedSource: 'RECORDED', recordedByName: 'ผู้จัดการ ทดสอบ' }] : []),
   ],
 });
 const home = { today: '2026-11-27', toCheck: [], toInvoice: [], waiting: [waitingRound], pickups: [], trips: [], routes: [] };
@@ -52,28 +55,31 @@ describe('ShippingPage', () => {
     expect(screen.getByRole('tab', { name: /ส่งของออก/ }).textContent).toContain('1');
     expect(screen.getByRole('tab', { name: /รอบการจัดส่ง/ })).toBeTruthy();
     expect(screen.queryByTestId('leg-readonly-note')).toBeNull();
-    // Request #140: one list, four views. The chips carry the counts; อยู่ในรอบรถ rows show their trip and a ดูรอบรถ button.
-    expect(screen.getByRole('button', { name: 'อยู่ในรอบรถ 1' })).toBeTruthy();
-    // The day range cuts ส่งแล้ว only: no date inputs on ต้องทำ, they appear on ส่งแล้ว.
-    expect(screen.queryByLabelText('วันที่ส่ง ตั้งแต่')).toBeNull();
+    // Request #141: one list on ทั้งหมด; the chips carry the counts, a no-invoice row says so, a delivered row says who recorded it.
+    expect(screen.getByRole('button', { name: 'รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง 2' })).toBeTruthy();
+    expect(screen.getByTestId('no-invoice-5').textContent).toBe('รอออกเอกสาร - ใบกำกับภาษี');
+    expect(screen.getByTestId('row-how-7').textContent).toContain('ผู้จัดการ ทดสอบ');
+    expect(screen.getByTestId('out-card-ALL').getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByTestId('out-card-DELIVERED'));
-    expect(await screen.findByLabelText('วันที่ส่ง ตั้งแต่')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('out-card-ON_TRIP'));
+    expect(await screen.findByTestId('out-card-DELIVERED')).toBeTruthy();
+    await screen.findByTestId('desk-row-7');
+    expect(screen.queryByTestId('desk-row-5')).toBeNull();
+    fireEvent.click(screen.getByTestId('out-card-QUEUE'));
     expect(await screen.findByTestId('view-trip-6')).toBeTruthy();
-    expect(screen.getByText(/รอบรถ 28 พ.ย. 2569 · เช้า · รถกระบะ \(บริษัท\)/)).toBeTruthy();
-    expect(screen.getByTestId('out-card-ON_TRIP').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('รอบ 28 พ.ย. เช้า')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: /นำของเข้า/ }));
     expect((await screen.findByTestId('leg-readonly-note')).textContent).toContain('นำของเข้าดูได้อย่างเดียว');
     expect(screen.queryByTestId('plan-round')).toBeNull();
     expect(api.tickets.list).not.toHaveBeenCalled();
   });
 
-  it('a cut list says so', async () => {
+  it('the desk is paged and says how many it shows of the whole', async () => {
     show({ id: 2, role: 'warehouse', canPlanDeliveries: true });
-    vi.mocked(api.deliveryTrips.outbound).mockImplementation(async ({ view }) => ({ ...outbound(view), truncated: true }));
+    vi.mocked(api.deliveryTrips.outbound).mockImplementation(async ({ view }) => ({ ...outbound(view), total: 120 }));
     await screen.findByTestId('status-menu-5');
-    fireEvent.click(screen.getByTestId('out-card-ON_TRIP')); // a new view fetches again, now cut
-    expect(await screen.findByTestId('out-truncated')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('out-card-QUEUE')); // a new view fetches again
+    await vi.waitFor(() => expect(screen.getByTestId('out-total').textContent).toContain('120'));
+    expect(screen.getByTestId('out-next')).toBeTruthy();
   });
 
   it('other warehouse staff land on ส่งของออก read-only, with no นำของเข้า (the server lets only the manager read it)', async () => {

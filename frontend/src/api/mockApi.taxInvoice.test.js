@@ -64,7 +64,7 @@ describe('mockApi delivery rounds — tax invoice', () => {
     await api.deliveryRequests.send(round.id, { systemDocs: [] });
     await login('warehouse@glr.co.th');
     await api.deliveryRequests.forward(round.id);
-    expect((await api.deliveryRequests.list(18)).rounds[0].viewer.canIssue).toBe(false);
+    expect((await api.deliveryRequests.list(18)).rounds[0].viewer.canIssue).toBe(true); // the warehouse manager may issue too (request #141)
 
     await login('sales@glr.co.th');
     await expect(api.deliveryRequests.attachTaxInvoice(round.id, pdf('IV2611-0042.pdf'))).rejects.toThrow('ไม่มีสิทธิ์');

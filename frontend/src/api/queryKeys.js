@@ -131,6 +131,8 @@ export const queryKeys = {
   deliveryTripsList: (range, q) => ['delivery-trips', 'home', 'list', range, q],
   // Under the home key too: one invalidate of deliveryTripsHome() refreshes ส่งของออก for every view and filter.
   deliveryTripsOutbound: (params) => ['delivery-trips', 'home', 'outbound', params],
+  // The delivery statuses (the built-in eight and the warehouse manager's own), V286.
+  shipStatuses: () => ['delivery-statuses'],
   deliveryDriverMatch: (name) => ['delivery-trips', 'driver-match', name],
   roundDetail: (rid) => ['delivery-rounds', 'detail', Number(rid)],
   shippingReport: (params) => ['delivery-rounds', 'report', params],

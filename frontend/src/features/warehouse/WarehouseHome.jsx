@@ -1,281 +1,363 @@
-/* Tokens only. ส่งของออก (canvas WH1-WH5, spec 0023 p1-p3; request #140 boards Q1A/Q1B): one list of every delivery request, in
- * four views (ต้องทำ, อยู่ในรอบรถ, ส่งแล้ว, ทั้งหมด), the to-do list first. What waits on the warehouse and what waits to be
- * delivered, pickups included (told apart by their status). Each row's name opens the request's page; its ⋯ sets the
- * delivery status, and ตามรอบรถ opens the delivery form. The trips are the รอบการจัดส่ง tab (TripsSchedule). Every list and
- * action is the server's (DeliveryTripService, DeliveryRequestService); no money anywhere. The view, search and days live in
- * the address (?view= ?q= ?from= ?to=), so back and refresh keep them. */
+/* Tokens only. ส่งของออก, the delivery desk (request #141, spec 0026): one paged list of every request sales sent to the warehouse, in the
+ * warehouse manager's own words. Two groups: รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง (every request not yet delivered) and ส่งสินค้าแล้ว (what she
+ * recorded, or what was delivered before this list). Opens on ทั้งหมด, newest day first. The status menu sits in each row (hers too);
+ * a status on the delivered side opens the record dialog and saves both together. Only she records deliveries and sets statuses;
+ * everyone else reads. Every list and rule is the server's (DeliveryTripService#outbound, DeliveryRequestService); no money anywhere.
+ * The view, search, days, sort and page live in the address (?view= ?q= ?from= ?to= ?sort= ?dir= ?page=), so back and refresh keep them. */
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
+import { Modal } from '../../components/common/Modal.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { PhoneChips } from '../../components/common/phone.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
-import { formatThaiDate } from '../../utils/format.js';
+import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
+import { downloadBlob } from '../../utils/download.js';
 import { cn } from '../../utils/cn.js';
-import { SHIP_TONE, ShipStatusSheet, shipStatusLabel, STATUS_CHOICES } from '../tickets/delivery/ShipStatusSheet.jsx';
+import { RecordDeliverySheet } from '../tickets/delivery/RecordDeliverySheet.jsx';
+import { ShipStatusSheet, shipTone, UNSET_STATUS } from '../tickets/delivery/ShipStatusSheet.jsx';
+import { shipStatusLabel, useShipStatuses } from '../tickets/delivery/shipStatusCatalog.js';
 import { ScheduleDeliverySheet } from './ScheduleDeliverySheet.jsx';
 import { PickupSheet } from './PickupSheet.jsx';
-import { RoundText, useNameModeOwner } from './tripText.jsx';
+import { ShipStatusManager } from './ShipStatusManager.jsx';
+import { useNameModeOwner } from './tripText.jsx';
 
-const shortDate = (iso) => formatThaiDate(iso).replace(/ \d{4}$/, '');
-// The statuses that need a reason or a remark open the status sheet; the others are set at once.
-const NEEDS_SHEET = new Set(['DAMAGED', 'DOC_CORRECTED', 'CANCELLED', 'OTHER']);
+const SIZE = 50;
 const BACK = { back: '/fulfilment?leg=out', backLabel: 'ส่งของออก' };
-const shipBy = (r) => r.plannedShipDate ?? r.requestedDate ?? '9999';
 const BTN = 'min-h-8 mobile:min-h-11';
 const FIELD = 'min-h-9 min-w-0 mobile:min-h-12';
-const VIEWS = ['TODO', 'ON_TRIP', 'DELIVERED', 'ALL'];
-const GROUP_LABEL = { TODO: 'ต้องทำ', ON_TRIP: 'อยู่ในรอบรถ', DELIVERED: 'ส่งแล้ว' };
-// The sub line of each count card (board Q1A): what the group means.
-const CARD_SUB = { TODO: 'งานที่รอคลังดำเนินการ', ON_TRIP: 'จัดรอบรถแล้ว ติดตามต่อที่ รอบการจัดส่ง' };
+const VIEWS = ['ALL', 'QUEUE', 'DELIVERED'];
+const SORTS = ['date', 'customer', 'doc', 'status'];
+// The statuses that need a reason or a remark open the status sheet; the others are set at once.
+const NEEDS_SHEET = new Set(['DAMAGED', 'DOC_CORRECTED', 'CANCELLED', 'OTHER']);
+const COLUMNS = [['date', 'วันที่ส่งสินค้า'], ['customer', 'ชื่อลูกค้าที่ออกใบกำกับภาษี'], ['doc', 'เลขที่ใบกำกับ / เอกสารอื่นๆ'], ['status', 'สถานะของงาน'], [null, 'หมายเหตุ'], [null, 'การทำงานต่อ']];
+const GRID = 'grid-cols-[7.5rem_minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto]';
+const shortDate = (iso) => formatThaiDate(iso).replace(/ \d{4}$/, '');
+const NO_INVOICE = 'รอออกเอกสาร - ใบกำกับภาษี';
 
-/** Board RV5: a bordered card with a 40px title bar (title left, small hint right) over its rows. */
-function Card({ title, hint, testId, children }) {
-  return (
-    <section className="min-w-0 rounded-md border border-border bg-surface" data-testid={testId} aria-label={title}>
-      <div className="flex min-h-10 items-center justify-between gap-x-3 gap-y-1 border-0 border-b border-solid border-border-subtle px-4 py-1.5">
-        <h2 className="m-0 text-phone-md font-semibold">{title}</h2>
-        {hint ? <span className="text-xs text-text-muted">{hint}</span> : null}
-      </div>
-      {children}
-    </section>
-  );
+/** What a row says under its day: where the goods are in the queue, or how a delivery was recorded. */
+function daySub(item) {
+  if (item.group === 'DELIVERED') return null;
+  const r = item.round;
+  if (item.tripId) return `รอบ ${shortDate(item.tripDate)}${[item.tripSlot].filter(Boolean).map((v) => ` ${v}`).join('')}`;
+  if (r.delayed) return 'เลื่อนส่ง รอจัดรอบใหม่';
+  if (r.customerPickup) return 'ลูกค้ามารับเอง';
+  if (r.shipStatus === 'BY_ROUND') return 'ยังไม่ได้จัดรอบรถ';
+  return null;
 }
-const LIST = 'm-0 list-none divide-y divide-border-subtle p-0';
+function recordedText(item) {
+  if (item.group !== 'DELIVERED') return null;
+  if (item.recordedSource === 'RECORDED') return `บันทึกโดย ${item.recordedByName ?? 'ผู้จัดการคลัง'}`;
+  if (item.recordedSource === 'IMPORTED') return 'นำเข้าจากข้อมูลเดิม';
+  return item.recordedByName ? `ตั้งสถานะโดย ${item.recordedByName}` : 'ตั้งสถานะส่งสินค้าแล้ว';
+}
 
-/** The count cards (board Q1A/Q1B): ต้องทำ, อยู่ในรอบรถ, ส่งแล้ว, each a button that picks its view. */
-function CountCards({ counts, view, onPick, delivered }) {
-  const cards = [['TODO', 'ต้องทำ', counts.todo], ['ON_TRIP', 'อยู่ในรอบรถ', counts.onTrip], ['DELIVERED', 'ส่งแล้ว', counts.delivered]];
+/** The count cards: every request, the queue, delivered. Each picks its view. */
+function CountCards({ counts, view, onPick }) {
+  const cards = [['ALL', 'งานทั้งหมดที่ฝ่ายขายร้องขอ', counts.all], ['QUEUE', 'รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง', counts.queue], ['DELIVERED', 'ส่งสินค้าแล้ว', counts.delivered]];
   return (
-    <div className="grid grid-cols-3 gap-3 mobile:gap-2" data-testid="out-cards">
+    <div className="grid grid-cols-3 gap-3 mobile:grid-cols-1 mobile:gap-2" data-testid="out-cards">
       {cards.map(([code, label, n]) => (
         <button key={code} type="button" aria-pressed={view === code} data-testid={`out-card-${code}`} onClick={() => onPick(code)}
-          className={cn('min-w-0 cursor-pointer rounded-md border-2 border-solid bg-surface p-3.5 text-left font-[inherit] text-text mobile:p-2.5', view === code ? 'border-primary' : 'border-border')}>
+          className={cn('min-h-11 min-w-0 cursor-pointer rounded-md border-2 border-solid bg-surface p-3.5 text-left font-[inherit] text-text mobile:flex mobile:items-center mobile:justify-between mobile:p-2.5', view === code ? 'border-primary' : 'border-border')}>
           <span className="block text-sm text-text-muted">{label}</span>
-          <b className="block text-xl-minus font-bold leading-tight">{n} <span className="text-sm font-normal mobile:hidden">รายการ</span></b>
-          <span className="mt-0.5 block text-xs text-text-muted mobile:hidden">{code === 'DELIVERED' ? delivered : CARD_SUB[code]}</span>
+          <b className="block text-xl-minus font-bold leading-tight">{n}</b>
         </button>
       ))}
     </div>
   );
 }
 
-/** `readOnly`: readers of the outbound leg who may not set a status (CEO, sales, warehouse staff who are not the manager): no
- * status menu, check or pickup buttons; the names still open the request's page, and ดูรอบรถ is a plain link.
- * Lives inside the การขนส่ง page, which owns the title, the date and the counts.
- * `userId`: whose แสดงชื่อ choice the lists follow (kept per person in this browser). */
-export function WarehouseHome({ readOnly = false, userId = null }) {
+/** "บันทึกการส่งสินค้า": pick one waiting job to record against. */
+function RecordPicker({ onPick, onClose }) {
+  const [q, setQ] = useState('');
+  const query = useQuery({ queryKey: queryKeys.deliveryTripsOutbound({ view: 'QUEUE', q, size: 20, picker: true }), queryFn: () => api.deliveryTrips.outbound({ view: 'QUEUE', q, size: 20 }), placeholderData: (p) => p });
+  const items = query.data?.items ?? [];
+  return (
+    <Modal title="บันทึกการส่งสินค้า" subtitle="เลือกงานที่ส่งแล้ว" size="sm" onClose={onClose} testId="record-picker" closeLabel="ปิด">
+      <div className="grid gap-2">
+        <input type="search" aria-label="ค้นหางานที่จะบันทึก" placeholder="ค้นหาลูกค้า / เลขที่ใบกำกับ" maxLength={100} className={cn(FIELD, 'w-full rounded-md border border-border-input bg-surface px-3 text-sm')}
+          value={q} data-testid="record-picker-search" onChange={(e) => setQ(e.target.value)} />
+        {query.isLoading ? <Skeleton height={96} /> : items.length ? (
+          <ul className="m-0 list-none divide-y divide-border-subtle p-0">
+            {items.map((i) => (
+              <li key={i.round.roundId}>
+                <button type="button" className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 border-0 bg-transparent px-1 py-2 text-left font-[inherit] text-text" data-testid={`record-pick-${i.round.roundId}`} onClick={() => onPick(i)}>
+                  <span className="min-w-0"><b className="block text-sm [overflow-wrap:anywhere]">{i.round.customerName || i.round.displayCode}</b>
+                    <small className="text-text-muted">{i.round.invoiceNumber ?? NO_INVOICE}</small></span>
+                  <Icon name="chevronRight" size={16} className="shrink-0 text-text-muted" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="m-0 text-sm text-text-muted">ไม่พบงานที่รอส่ง</p>}
+      </div>
+    </Modal>
+  );
+}
+
+/** `readOnly`: readers who may not set a status (CEO, sales, warehouse staff who are not the manager). `canIssue`: who may issue the tax
+ * invoice (the grant holders and the manager): their no-invoice rows offer ออกเอกสาร. `userId`: whose แสดงชื่อ choice the lists follow. */
+export function WarehouseHome({ readOnly = false, canIssue = false, userId = null }) {
   useNameModeOwner(userId);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const statuses = useShipStatuses();
   const [params, setParams] = useSearchParams();
-  const view = VIEWS.includes(params.get('view')) ? params.get('view') : 'TODO';
+  const view = VIEWS.includes(params.get('view')) ? params.get('view') : 'ALL';
+  const sort = SORTS.includes(params.get('sort')) ? params.get('sort') : 'date';
+  const dir = params.get('dir') === 'asc' ? 'asc' : 'desc';
+  const page = Math.max(0, Number(params.get('page')) || 0);
   const q = params.get('q') ?? '';
   const from = params.get('from') ?? '';
   const to = params.get('to') ?? '';
   const [search, setSearch] = useState(q);
   const [pickupRound, setPickupRound] = useState(null);
-  const [sheet, setSheet] = useState(null); // { round, status } for the status sheet
+  const [sheet, setSheet] = useState(null); // { item, status } for the status sheet (a reason or a remark)
   const [deliveryRound, setDeliveryRound] = useState(null); // the round whose delivery form is open
+  const [record, setRecord] = useState(null); // { item, status, data } the record dialog
+  const [picker, setPicker] = useState(false);
+  const [manage, setManage] = useState(false);
+  const [back, setBack] = useState(null); // { item, status }: a delivered job asked to go back to the queue
+  const [whole, setWhole] = useState(null); // { item, status }: a request with no item lines, recorded as delivered in full
   const [notice, setNotice] = useState(null);
-  // One address, one list: ?leg= stays, the rest of the filters are replaced (back never walks through every keystroke).
   const setFilters = useCallback((patch) => setParams((cur) => {
     const next = new URLSearchParams(cur);
-    Object.entries(patch).forEach(([k, v]) => { if (v && !(k === 'view' && v === 'TODO')) next.set(k, v); else next.delete(k); });
+    Object.entries(patch).forEach(([k, v]) => { if (v && !(k === 'view' && v === 'ALL') && !(k === 'sort' && v === 'date') && !(k === 'dir' && v === 'desc') && !(k === 'page' && !Number(v))) next.set(k, v); else next.delete(k); });
     return next;
   }, { replace: true }), [setParams]);
   useEffect(() => {
-    const timer = setTimeout(() => { if (search.trim() !== q) setFilters({ q: search.trim() }); }, 300);
+    const timer = setTimeout(() => { if (search.trim() !== q) setFilters({ q: search.trim(), page: '' }); }, 300);
     return () => clearTimeout(timer);
   }, [search, q, setFilters]);
+  const filters = { view, q, from, to, sort, dir, page, size: SIZE };
   const query = useQuery({
-    queryKey: queryKeys.deliveryTripsOutbound({ view, q, from, to }),
-    queryFn: () => api.deliveryTrips.outbound({ view, q, from, to }),
+    queryKey: queryKeys.deliveryTripsOutbound(filters),
+    queryFn: () => api.deliveryTrips.outbound(filters),
     placeholderData: (prev) => prev, // no skeleton flash on each keystroke
   });
-  // The status shows on every page that shows it (spec 0023 p11): the job's tab, the round page and the report refetch too.
-  // The outbound list sits under the home key, so this one invalidate refreshes every view and filter.
+  // The outbound list sits under the home key, so this one invalidate refreshes every view and filter; the job's own pages refetch too.
   const refresh = (ticketId = null) => Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() }),
     queryClient.invalidateQueries({ queryKey: ['delivery-rounds'] }),
     ...(ticketId ? [queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) }), queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) })] : []),
   ]);
   const setStatus = useMutation({
-    mutationFn: ({ round, status }) => api.deliveryRequests.setShipStatus(round.roundId, {
+    mutationFn: ({ item, status }) => api.deliveryRequests.setShipStatus(item.round.roundId, {
       shipStatus: status,
       // A damage description or an "other" reason is not a driver note: it does not carry over to another status (as the server does).
-      remark: ['DAMAGED', 'OTHER'].includes(round.shipStatus) ? null : round.shipRemark ?? null,
+      remark: ['DAMAGED', 'OTHER'].includes(item.round.shipStatus) ? null : item.round.shipRemark ?? null,
     }),
-    onSuccess: (_res, { round, status }) => setNotice(`${round.customerName || round.displayCode}: ${shipStatusLabel(status === 'UNSET' ? null : status)}`),
-    onSettled: (_res, _err, { round }) => refresh(round.ticketId),
+    onSuccess: (_res, { item, status }) => setNotice(`${item.round.customerName || item.round.displayCode}: ${shipStatusLabel(status === 'UNSET' ? null : status)}`),
+    onSettled: (_res, _err, { item }) => refresh(item.round.ticketId),
+  });
+  const finishWhole = useMutation({
+    mutationFn: ({ item, status }) => api.deliveryRequests.recordDelivery(item.round.roundId, { complete: true, ...(status ? { shipStatus: status } : {}) }),
+    onSuccess: (_res, { item }) => { setNotice(`${item.round.customerName || item.round.displayCode}: บันทึกการส่งสินค้าแล้ว`); setWhole(null); },
+    onSettled: (_res, _err, { item }) => refresh(item.round.ticketId),
+  });
+  const exportFile = useMutation({
+    mutationFn: () => api.deliveryTrips.exportOutbound({ view, q, from, to, sort, dir }),
+    onSuccess: ({ blob }) => downloadBlob(blob, `ส่งของออก-${bangkokTodayIso()}`, 'xlsx'),
+  });
+  const opening = useMutation({
+    mutationFn: ({ item }) => queryClient.fetchQuery({ queryKey: queryKeys.roundDetail(item.round.roundId), queryFn: () => api.deliveryRequests.detail(item.round.roundId), staleTime: 0 }),
+    onSuccess: (data, { item, status }) => {
+      if (item.round.status === 'INVOICED' && !(data.round.lines ?? []).length) setWhole({ item, status });
+      else setRecord({ item, status, data });
+    },
   });
 
   if (query.isLoading) return <Skeleton height={256} />;
   if (query.isError) {
     return <StatePanel title="โหลดข้อมูลงานคลังไม่สำเร็จ" description={query.error.message} action={<Button type="button" variant="secondary" onClick={() => query.refetch()}>ลองอีกครั้ง</Button>} />;
   }
-  const { today, counts, items, truncated } = query.data;
-  const implicitRange = view === 'DELIVERED' && !from && !to; // the server's own last 30 days
-  const shownFrom = from || (implicitRange ? query.data.from : '') || '';
-  const shownTo = to || (implicitRange ? query.data.to : '') || '';
-  const datesApply = view === 'DELIVERED' || view === 'ALL'; // the range cuts ส่งแล้ว only
-  const filtered = Boolean(q || (datesApply && (from || to)));
+  const { today, counts, items, total } = query.data;
+  const filtered = Boolean(q || from || to);
+  const pages = Math.max(1, Math.ceil(total / SIZE));
   const openOrder = (round) => navigate(`/tickets/${round.ticketId}?tab=ship`);
   const roundPage = (round) => `/shipping/rounds/${round.roundId}`;
-  const pick = (round, status) => {
+  const startRecord = (item, status = null) => { setNotice(null); opening.reset(); opening.mutate({ item, status }); };
+  const proceed = (item, status) => {
+    if (status === 'BY_ROUND' && item.round.status === 'INVOICED') { setDeliveryRound(item.round); return; }
+    if (NEEDS_SHEET.has(status)) { setSheet({ item, status }); return; }
+    setStatus.mutate({ item, status });
+  };
+  const pick = (item, status) => {
     setNotice(null);
     setStatus.reset();
-    if (status === 'BY_ROUND' && round.status === 'INVOICED') { setDeliveryRound(round); return; }
-    if (NEEDS_SHEET.has(status)) { setSheet({ round, status }); return; }
-    setStatus.mutate({ round, status });
+    const deliveredSide = statuses.find((s) => s.code === status)?.group === 'DELIVERED';
+    if (deliveredSide) { if (item.group === 'DELIVERED') setStatus.mutate({ item, status }); else startRecord(item, status); return; }
+    if (item.group === 'DELIVERED' && status !== 'UNSET') { setBack({ item, status }); return; }
+    proceed(item, status);
   };
-  const clearFilters = () => { setSearch(''); setFilters({ q: '', from: '', to: '' }); };
-  // Changing one end of the shown 30 days keeps the other end, so the range does not collapse to a single open end.
-  const setDay = (key, value) => setFilters(implicitRange ? { from: shownFrom, to: shownTo, [key]: value } : { [key]: value });
+  const clearFilters = () => { setSearch(''); setFilters({ q: '', from: '', to: '', page: '' }); };
+  const sortBy = (key) => setFilters({ sort: key, dir: sort === key && dir === 'desc' ? 'asc' : 'desc', page: '' });
+  const recorded = (item) => !readOnly && item.group === 'QUEUE' && item.round.status !== 'DRAFT' && !item.round.customerPickup;
 
-  // Each row has the one action its request waits on. A TODO row's kind is its status: SENT is checked, FORWARDED waits for the
-  // invoice (the collapsed section), an invoiced pickup is handed over, the rest wait for a trip.
-  const kindOf = (item) => (item.group === 'ON_TRIP' ? 'trip' : item.group === 'DELIVERED' ? 'done' : item.round.status === 'SENT' ? 'check'
-    : item.round.status === 'FORWARDED' ? 'invoice' : item.round.customerPickup ? 'pickup' : 'plan');
-  const rows = items.map((item) => ({ ...item, kind: kindOf(item) }));
-  const invoiceRows = rows.filter((r) => r.kind === 'invoice');
-  // The to-do view: soonest ship day first (planned, else requested; undated last), the invoice waits folded below.
-  const listRows = view === 'TODO'
-    ? rows.filter((r) => r.kind !== 'invoice').sort((a, b) => shipBy(a.round).localeCompare(shipBy(b.round)) || a.round.roundId - b.round.roundId)
-    : rows;
-
-  const listRow = ({ kind, round, group, tripId, tripDate, tripSlot, tripVehicleType, shipDay }) => {
-    const groupChip = view === 'ALL' ? <span className="shrink-0 rounded-full border border-solid border-border px-2 py-0.5 text-xs text-text-secondary" data-testid={`row-group-${round.roundId}`}>{GROUP_LABEL[group]}</span> : null;
-    if (kind === 'invoice') return invoiceRow(round, groupChip);
+  const statusCell = (item) => {
+    const { round } = item;
+    const code = round.shipStatus;
     const chip = (
-      <>
-        <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs font-bold', SHIP_TONE[round.shipStatus] ?? (round.shipStatus ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid={`row-status-${round.roundId}`}>
-          {shipStatusLabel(round.shipStatus)}
-        </span>
-        {kind === 'plan' && round.delayed ? <span className="shrink-0 rounded-full bg-warning-bg px-2 py-0.5 text-xs font-bold text-warning-dark">เลื่อนส่ง</span> : null}
-        {groupChip}
-      </>
+      <span className={cn('inline-block rounded-full px-2.5 py-0.5 text-xs font-bold', shipTone(code) ?? (code ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid={`row-status-${round.roundId}`}>
+        {item.statusLabel}
+      </span>
     );
-    const extra = kind === 'check' && readOnly ? 'รอคลังตรวจ' : kind === 'check' && round.sentAt ? `ส่งเรื่อง ${shortDate(round.sentAt)}`
-      : kind === 'pickup' && !String(round.shipStatus ?? '').startsWith('PICKUP_') ? 'ลูกค้ามารับเอง' : null;
-    // ON_TRIP and DELIVERED say where and when instead of the queue date.
-    const line2 = kind === 'trip' ? `รอบรถ ${formatThaiDate(tripDate)}${[tripSlot, tripVehicleType].filter(Boolean).map((v) => ` · ${v}`).join('')}`
-      : kind === 'done' ? `ส่งเมื่อ ${shipDay ? formatThaiDate(shipDay) : '—'}` : null;
-    const primary = kind === 'trip'
-      ? <Button type="button" variant="secondary" className={BTN} data-testid={`view-trip-${round.roundId}`} onClick={() => navigate({ search: `?leg=trips&trip=${tripId}` })}>ดูรอบรถ</Button>
-      : readOnly || kind === 'done' || kind === 'plan' ? null
-        : kind === 'check' ? <Button type="button" variant="primary" className={BTN} data-testid={`check-${round.roundId}`} onClick={() => openOrder(round)}>ตรวจเอกสาร</Button>
-          : <Button type="button" variant="secondary" className={BTN} data-testid={`pickup-done-${round.roundId}`} onClick={() => setPickupRound(round)}>ลูกค้ารับของแล้ว</Button>;
-    // Spec 0023 p3: the ⋯ is the status picker. ตามรอบรถ on an invoiced request opens the delivery form.
     const more = readOnly ? null : (
       <OverflowMenu
         label="เปลี่ยนสถานะ"
         sheetTitle={`เปลี่ยนสถานะ · ${round.customerName || round.displayCode}`}
         mobilePlacement="down"
         triggerProps={{ 'data-testid': `status-menu-${round.roundId}` }}
-        items={STATUS_CHOICES.filter((s) => !(kind === 'done' && s.code === 'BY_ROUND')).map((s) => ({ // nothing left to put on a trip
-          key: s.code,
-          label: `${s.label}${(round.shipStatus ?? 'UNSET') === s.code ? ' ✓' : ''}`,
-          tone: s.code === 'CANCELLED' ? 'danger' : undefined,
-          disabled: setStatus.isPending,
-          onSelect: () => pick(round, s.code),
-        }))}
+        items={[
+          ...[UNSET_STATUS, ...statuses.filter((s) => s.active || s.code === code)].map((s) => ({
+            key: s.code,
+            label: `${s.label}${(code ?? 'UNSET') === s.code ? ' ✓' : ''}`,
+            tone: s.code === 'CANCELLED' ? 'danger' : undefined,
+            disabled: setStatus.isPending || opening.isPending,
+            onSelect: () => pick(item, s.code),
+          })),
+          { key: 'manage', label: 'จัดการสถานะ', icon: 'pencil', onSelect: () => setManage(true) },
+        ]}
       />
     );
+    return <div className="flex min-w-0 flex-wrap items-center gap-1.5">{chip}{more}</div>;
+  };
+
+  const row = (item) => {
+    const { round } = item;
+    const noInvoice = !round.invoiceNumber;
+    const sub = daySub(item);
+    const how = recordedText(item);
+    const act = [];
+    if (noInvoice && canIssue && ['SENT', 'FORWARDED'].includes(round.status)) {
+      act.push(<Button key="issue" type="button" variant="primary" className={BTN} data-testid={`issue-${round.roundId}`} onClick={() => openOrder(round)}>ออกเอกสาร</Button>);
+    }
+    if (item.tripId) act.push(<Button key="trip" type="button" variant="secondary" className={BTN} data-testid={`view-trip-${round.roundId}`} onClick={() => navigate({ search: `?leg=trips&trip=${item.tripId}` })}>ดูรอบรถ</Button>);
+    if (recorded(item)) act.push(<Button key="rec" type="button" variant="secondary" className={BTN} disabled={opening.isPending} data-testid={`record-${round.roundId}`} onClick={() => startRecord(item)}>บันทึกการส่ง</Button>);
+    if (!readOnly && item.group === 'QUEUE' && round.customerPickup && round.status === 'INVOICED') {
+      act.push(<Button key="pick" type="button" variant="secondary" className={BTN} data-testid={`pickup-done-${round.roundId}`} onClick={() => setPickupRound(round)}>ลูกค้ารับของแล้ว</Button>);
+    }
+    const name = round.canOpen !== false ? (
+      <a href={roundPage(round)} className="text-primary underline-offset-2 hover:underline" data-testid={`round-link-${round.roundId}`}
+        onClick={(e) => { e.preventDefault(); navigate(roundPage(round), { state: BACK }); }}>{round.customerName || round.displayCode}</a>
+    ) : (round.customerName || round.displayCode);
     return (
-      <li key={`${kind}-${round.roundId}`} className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2 mobile:px-3.5 mobile:py-3">
-        <RoundText compact round={round} chip={chip} extra={extra} nameTo={roundPage(round)} nameState={BACK} {...(line2 ? { dateText: null, line2 } : {})} />
-        <div className="col-start-2 row-span-2 row-start-1 flex items-center gap-1.5 mobile:col-span-2 mobile:col-start-1 mobile:row-span-1 mobile:row-start-3 mobile:mt-0.5 mobile:justify-end">{more}{primary}</div>
+      <li key={round.roundId} data-testid={`desk-row-${round.roundId}`} data-group={item.group}
+        className={cn('grid min-h-12 items-start gap-x-3 gap-y-1 px-4 py-2.5 text-sm mobile:grid-cols-1 mobile:px-3.5 mobile:py-3', GRID, noInvoice && 'bg-warning-bg')}>
+        <div className="min-w-0">
+          <b className="block">{item.day ? shortDate(item.day) : '—'}</b>
+          {sub ? <small className="block text-text-muted" data-testid={`row-sub-${round.roundId}`}>{sub}</small> : null}
+        </div>
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <b className="block font-semibold">{name}</b>
+          {round.projectName ? <small className="block text-text-muted">โครงการ {round.projectName}</small> : null}
+        </div>
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          {noInvoice ? <b className="block text-warning-dark" data-testid={`no-invoice-${round.roundId}`}>{NO_INVOICE}</b> : <b className="block font-mono font-semibold">{round.invoiceNumber}</b>}
+          {round.otherDocs ? <small className="block text-text-muted">{round.otherDocs}</small> : null}
+        </div>
+        <div className="min-w-0">
+          {statusCell(item)}
+          {how ? <small className="mt-0.5 block text-text-muted" data-testid={`row-how-${round.roundId}`}>{how}</small> : null}
+        </div>
+        <div className="min-w-0 text-text-secondary [overflow-wrap:anywhere]">{[round.note, round.shipRemark].filter(Boolean).join(' · ') || <span className="text-text-muted">—</span>}</div>
+        <div className="flex flex-wrap items-center gap-1.5 mobile:justify-end">{act}</div>
       </li>
     );
   };
 
-  const unconfirmed = invoiceRows.filter((r) => r.round.invoiceFileUnconfirmed).length;
-  function invoiceRow(r, groupChip = null) {
-    const row = <RoundText compact round={r} chip={groupChip} extra={r.forwardedAt ? `ส่งต่อแล้ว ${shortDate(r.forwardedAt)}` : null} nameTo={readOnly ? roundPage(r) : null} nameState={BACK} />;
-    const hint = r.invoiceFileUnconfirmed
-      ? <span className="col-span-2 w-fit rounded-full bg-warning-bg px-2 py-0.5 text-xs font-bold text-warning-dark" data-testid={`unconfirmed-${r.roundId}`}>แนบไฟล์แล้ว ยังไม่ยืนยัน</span> : null;
-    const grid = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2';
-    return (
-      <li key={r.roundId}>
-        {readOnly ? <div className={grid}>{row}{hint}</div> : (
-          // Feedback #120: open to see the items early. While the invoice is pending the round view reads and attaches files; it has no status action.
-          <button type="button" className={`${grid} min-h-11 w-full cursor-pointer border-0 bg-transparent text-left font-[inherit] text-text`} data-testid={`to-invoice-open-${r.roundId}`} onClick={() => openOrder(r)}>
-            {row}<Icon name="chevronRight" size={16} className="col-start-2 row-span-2 row-start-1 text-text-muted" />{hint}
-          </button>
-        )}
-      </li>
-    );
-  }
-
-  const TITLE = { TODO: 'ต้องทำก่อน', ON_TRIP: 'อยู่ในรอบรถ', DELIVERED: 'ส่งแล้ว', ALL: 'ทั้งหมด' };
-  const HINT = { TODO: `${listRows.length} รายการ · เรียงตามคิวส่ง`, ON_TRIP: `${items.length} รายการ · ติดตามต่อที่ รอบการจัดส่ง`,
-    DELIVERED: `${items.length} รายการ · ใหม่ก่อน`, ALL: `${items.length} รายการที่ตรงกับตัวกรอง` };
-  const chipItems = [['TODO', 'ต้องทำ', counts.todo], ['ON_TRIP', 'อยู่ในรอบรถ', counts.onTrip], ['DELIVERED', 'ส่งแล้ว', counts.delivered], ['ALL', 'ทั้งหมด', counts.all]]
-    .map(([id, label, n]) => ({ id, label: `${label} ${n}` }));
+  const chipItems = [['ALL', 'ทั้งหมด', counts.all], ['QUEUE', 'รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง', counts.queue], ['DELIVERED', 'ส่งสินค้าแล้ว', counts.delivered]].map(([id, label, n]) => ({ id, label: `${label} ${n}` }));
+  const setDay = (key, value) => setFilters({ [key]: value, page: '' });
 
   return (
     <div className="grid min-w-0 gap-3" data-testid="warehouse-home">
-      <CountCards counts={counts} view={view} onPick={(v) => setFilters({ view: v })} delivered={from || to ? 'ตามช่วงวันที่เลือก' : '30 วันล่าสุด'} />
+      <CountCards counts={counts} view={view} onPick={(v) => setFilters({ view: v, page: '' })} />
       <div className="grid min-w-0 gap-2.5 rounded-md border border-border bg-surface p-3" data-testid="out-filters">
         <div className="flex flex-wrap items-center gap-2 mobile:grid">
-          <input type="search" aria-label="ค้นหาส่งของออก" placeholder="ค้นหาลูกค้า เลขที่ใบกำกับ เลขงาน หมายเหตุ" maxLength={100}
+          <input type="search" aria-label="ค้นหาส่งของออก" placeholder="ค้นหาลูกค้า / เลขที่ใบกำกับ / เลขที่เอกสาร / หมายเหตุ" maxLength={100}
             className={cn(FIELD, 'min-w-48 flex-1 rounded-md border border-border-input bg-surface px-3 text-sm')} value={search} data-testid="out-search"
             onChange={(e) => setSearch(e.target.value)} />
-          <PhoneChips label="มุมมองส่งของออก" value={view} onChange={(v) => setFilters({ view: v })} items={chipItems} scroll className="min-w-0 max-w-full" />
-          {datesApply ? (
-            <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">
-              <span className="text-sm font-semibold mobile:col-span-3">วันที่ส่ง</span>
-              <ThaiDateInput aria-label="วันที่ส่ง ตั้งแต่" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={shownFrom} max={shownTo || undefined} onChange={(e) => setDay('from', e.target.value)} />
-              <span aria-hidden="true" className="text-text-muted mobile:hidden">ถึง</span>
-              <ThaiDateInput aria-label="วันที่ส่ง ถึง" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={shownTo} min={shownFrom || undefined} onChange={(e) => setDay('to', e.target.value)} />
-              <Button type="button" variant="text" className={BTN} data-testid="out-clear-dates" onClick={() => setFilters({ from: '', to: '' })}>ล้าง</Button>
-            </div>
-          ) : null}
+          <PhoneChips label="มุมมองส่งของออก" value={view} onChange={(v) => setFilters({ view: v, page: '' })} items={chipItems} scroll className="min-w-0 max-w-full" />
+          <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">
+            <span className="text-sm font-semibold mobile:col-span-3">วันที่ส่ง</span>
+            <ThaiDateInput aria-label="วันที่ส่ง ตั้งแต่" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={from} max={to || undefined} onChange={(e) => setDay('from', e.target.value)} />
+            <span aria-hidden="true" className="text-text-muted mobile:hidden">ถึง</span>
+            <ThaiDateInput aria-label="วันที่ส่ง ถึง" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={to} min={from || undefined} onChange={(e) => setDay('to', e.target.value)} />
+            <Button type="button" variant="text" className={BTN} data-testid="out-clear-dates" onClick={() => setFilters({ from: '', to: '', page: '' })}>ล้าง</Button>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-2 mobile:ml-0 mobile:grid mobile:grid-cols-2">
+            <Button type="button" variant="secondary" className={BTN} disabled={exportFile.isPending} data-testid="out-export" onClick={() => exportFile.mutate()}>
+              <Icon name="download" size={16} />{exportFile.isPending ? 'กำลังสร้างไฟล์…' : 'ส่งออก Excel'}
+            </Button>
+            {readOnly ? null : <Button type="button" variant="primary" className={BTN} data-testid="out-record" onClick={() => setPicker(true)}>บันทึกการส่งสินค้า</Button>}
+          </div>
         </div>
-        {view === 'ALL' && !from && !to ? <p className="m-0 text-xs text-text-muted" data-testid="out-default-range-all">ส่งแล้วแสดง 30 วันล่าสุด</p> : null}
       </div>
-      {notice || setStatus.error ? (
-        <p role={setStatus.error ? 'alert' : 'status'} className={cn('m-0 rounded-md border px-3 py-2 text-sm', setStatus.error ? 'border-danger bg-danger-bg text-danger' : 'border-border bg-surface-subtle text-text')} data-testid="out-notice">
-          {setStatus.error?.message ?? notice}
+      {notice || setStatus.error || opening.error || finishWhole.error || exportFile.error ? (
+        <p role={setStatus.error || opening.error || finishWhole.error || exportFile.error ? 'alert' : 'status'}
+          className={cn('m-0 rounded-md border px-3 py-2 text-sm', setStatus.error || opening.error || finishWhole.error || exportFile.error ? 'border-danger bg-danger-bg text-danger' : 'border-border bg-surface-subtle text-text')} data-testid="out-notice">
+          {(setStatus.error ?? opening.error ?? finishWhole.error ?? exportFile.error)?.message ?? notice}
         </p>
       ) : null}
-      <Card title={TITLE[view]} hint={HINT[view]} testId={view === 'TODO' ? 'todo' : `out-${view.toLowerCase()}`}>
-        {implicitRange ? <p className="m-0 px-4 pt-2 text-xs text-text-muted" data-testid="out-default-range">แสดง 30 วันล่าสุด · เปลี่ยนช่วงวันที่เพื่อดูย้อนหลัง</p> : null}
-        {listRows.length ? <ul className={LIST}>{listRows.map(listRow)}</ul> : (
+      <section className="min-w-0 rounded-md border border-border bg-surface" data-testid="out-desk" aria-label="ส่งของออก">
+        <div className={cn('grid items-center gap-x-3 border-0 border-b border-solid border-border-subtle px-4 py-2 text-xs font-bold text-text-secondary mobile:hidden', GRID)} role="row">
+          {COLUMNS.map(([key, label]) => key ? (
+            <button key={key} type="button" className="flex min-h-8 min-w-0 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-left font-[inherit] text-inherit" data-testid={`sort-${key}`}
+              aria-label={`เรียงตาม ${label}`} aria-pressed={sort === key} onClick={() => sortBy(key)}>
+              {label}{sort === key ? <Icon name={dir === 'asc' ? 'chevronUp' : 'chevronDown'} size={14} /> : null}
+            </button>
+          ) : <span key={label}>{label}</span>)}
+        </div>
+        {items.length ? <ul className="m-0 list-none divide-y divide-border-subtle p-0">{items.map(row)}</ul> : (
           <div className="grid justify-items-center gap-2 px-4 py-4" data-testid="out-empty">
-            <p className="m-0 text-sm text-text-muted">{filtered ? 'ไม่พบรายการที่ตรงกับตัวกรอง' : view === 'TODO' ? 'ไม่มีงานที่ต้องทำ' : 'ยังไม่มีรายการ'}</p>
+            <p className="m-0 text-sm text-text-muted">{filtered ? 'ไม่พบรายการที่ตรงกับตัวกรอง' : 'ยังไม่มีรายการ'}</p>
             {filtered ? <Button type="button" variant="secondary" className={BTN} data-testid="out-clear-filters" onClick={clearFilters}>ล้างตัวกรอง</Button> : null}
           </div>
         )}
-        {view === 'TODO' && invoiceRows.length ? (
-          <details className="border-0 border-t border-solid border-border-subtle" data-testid="to-invoice">
-            <summary className="flex min-h-9 cursor-pointer list-none items-center justify-between px-4 py-1.5 text-md font-semibold mobile:min-h-11">
-              รอใบกำกับ {invoiceRows.length} รายการ{unconfirmed ? ` · แนบไฟล์แล้วยังไม่ยืนยัน ${unconfirmed}` : ''}<Icon name="chevronRight" size={16} className="text-text-muted" />
-            </summary>
-            <ul className={`${LIST} border-0 border-t border-solid border-border-subtle`}>{invoiceRows.map((r) => invoiceRow(r.round))}</ul>
-          </details>
-        ) : null}
-        {truncated ? <p role="status" className="m-0 border-0 border-t border-solid border-border-subtle px-4 py-2 text-xs text-text-muted" data-testid="out-truncated">แสดงเฉพาะ 300 รายการแรก ใช้ตัวกรองให้แคบลงเพื่อดูรายการที่เหลือ</p> : null}
-      </Card>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-border-subtle px-4 py-2 text-xs text-text-muted">
+          <span data-testid="out-total">แสดง {items.length} จาก {total} รายการ</span>
+          {pages > 1 ? (
+            <span className="flex items-center gap-1.5">
+              <Button type="button" variant="secondary" className={BTN} disabled={page <= 0} data-testid="out-prev" onClick={() => setFilters({ page: String(page - 1) })}>ก่อนหน้า</Button>
+              <span>หน้า {page + 1} / {pages}</span>
+              <Button type="button" variant="secondary" className={BTN} disabled={page + 1 >= pages} data-testid="out-next" onClick={() => setFilters({ page: String(page + 1) })}>ถัดไป</Button>
+            </span>
+          ) : null}
+        </div>
+      </section>
 
+      {picker ? <RecordPicker onClose={() => setPicker(false)} onPick={(item) => { setPicker(false); startRecord(item); }} /> : null}
+      {manage ? <ShipStatusManager onClose={() => setManage(false)} /> : null}
       {pickupRound ? (
         <PickupSheet round={pickupRound} onClose={() => setPickupRound(null)} onDone={() => { setPickupRound(null); refresh(pickupRound.ticketId); }} />
+      ) : null}
+      {record ? (
+        <RecordDeliverySheet
+          round={record.item.round.status === 'INVOICED' ? record.data.round : null}
+          uninvoicedRound={record.item.round.status === 'INVOICED' ? null : record.data.round}
+          order={record.data.order}
+          ticketId={record.item.round.ticketId}
+          shipStatus={record.status}
+          onClose={() => setRecord(null)}
+          onDone={() => { const { item } = record; setRecord(null); setNotice(`${item.round.customerName || item.round.displayCode}: บันทึกการส่งสินค้าแล้ว`); refresh(item.round.ticketId); }}
+        />
       ) : null}
       {sheet ? (
         <ShipStatusSheet
           round={{
-            id: sheet.round.roundId, status: sheet.round.status, shipStatus: sheet.round.shipStatus, shipRemark: sheet.round.shipRemark,
-            invoice: { number: sheet.round.invoiceNumber }, canCancelShip: !readOnly, scheduleItem: sheet.round, today,
+            id: sheet.item.round.roundId, status: sheet.item.round.status, shipStatus: sheet.item.round.shipStatus, shipRemark: sheet.item.round.shipRemark,
+            invoice: { number: sheet.item.round.invoiceNumber }, canCancelShip: !readOnly, scheduleItem: sheet.item.round, today,
           }}
-          ticketId={sheet.round.ticketId}
-          place={sheet.round.customerName || sheet.round.displayCode}
+          ticketId={sheet.item.round.ticketId}
+          place={sheet.item.round.customerName || sheet.item.round.displayCode}
           initialStatus={sheet.status}
           onClose={() => setSheet(null)}
         />
@@ -287,6 +369,23 @@ export function WarehouseHome({ readOnly = false, userId = null }) {
             setDeliveryRound(null);
           }} />
       ) : null}
+      <ConfirmDialog
+        open={Boolean(back)}
+        title="ย้ายกลับไปคิวรอส่ง"
+        message="งานนี้อยู่ในส่งสินค้าแล้ว ต้องการย้ายกลับไปคิวรอส่งและเปลี่ยนสถานะใช่หรือไม่"
+        confirmLabel="ย้ายกลับไปคิวรอส่ง"
+        onConfirm={() => { const b = back; setBack(null); proceed(b.item, b.status); }}
+        onCancel={() => setBack(null)}
+      />
+      <ConfirmDialog
+        open={Boolean(whole)}
+        title="บันทึกการส่งสินค้า"
+        message="งานนี้ไม่มีรายการสินค้าในระบบ บันทึกเป็นส่งครบทั้งใบ"
+        confirmLabel="บันทึกส่งครบทั้งใบ"
+        busy={finishWhole.isPending}
+        onConfirm={() => finishWhole.mutate(whole)}
+        onCancel={() => setWhole(null)}
+      />
     </div>
   );
 }
