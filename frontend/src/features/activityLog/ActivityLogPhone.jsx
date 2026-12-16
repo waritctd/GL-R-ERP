@@ -12,8 +12,6 @@ const STEP = 25;
 
 // H32 "มุมมองอื่น": what the other tabs hold, so the person knows before switching.
 const OTHER_VIEWS = [
-  ['summary', 'สรุป', 'พนักงาน · จำนวนการใช้งาน · เข้าใช้ครั้งแรก · ล่าสุด'],
-  ['requests', 'คำขอทั้งหมด', 'เวลา · พนักงาน · วิธี · ปลายทาง · ผล'],
   ['system', 'ระบบและข้อผิดพลาด', 'เวลา · งานเบื้องหลัง/ข้อความระบบ · ระดับ · ที่มา · รายละเอียด · ใช้เวลา'],
 ];
 
@@ -25,13 +23,13 @@ export function ActivityLogPhone({ tabs, tab, onTab, from, to, onFrom, onTo, ite
     <PhoneStack>
       <PhoneHeader title="บันทึกการใช้งานระบบ" back={{ to: '/menu', label: 'เมนู' }} />
       <div className="grid gap-2">
-        <p className="m-0 text-sm text-text-muted">ดูว่าใครเข้าใช้ระบบ และใครยื่นหรืออนุมัติอะไรบ้าง</p>
+        <p className="m-0 text-sm text-text-muted">ดูว่าใครยื่นหรืออนุมัติอะไรบ้าง และระบบมีข้อผิดพลาดอะไร</p>
         <div className="flex gap-2">
           <label className="grid min-w-0 flex-1 gap-1.5 text-sm font-bold text-text-secondary">ตั้งแต่วันที่<ThaiDateInput value={from} max={to} onChange={(event) => onFrom(event.target.value)} /></label>
           <label className="grid min-w-0 flex-1 gap-1.5 text-sm font-bold text-text-secondary">ถึงวันที่<ThaiDateInput value={to} min={from} onChange={(event) => onTo(event.target.value)} /></label>
         </div>
       </div>
-      <PhoneChips label="มุมมองบันทึกการใช้งาน" items={tabs} value={tab} onChange={onTab} className="[&>*]:flex-[1_1_calc(50%-0.25rem)] [&>*]:justify-center" />
+      <PhoneChips label="มุมมองบันทึกการใช้งาน" items={tabs} value={tab} onChange={onTab} className="[&>*]:flex-auto [&>*]:justify-center" />
       <PhoneSection title={heading} meta={tab === 'actions' && items.length > visible.length ? `${visible.length} รายการล่าสุด` : `${items.length} รายการ`}>
         <PhoneCard>
           {loading ? <div className="px-4 py-3.5 text-sm text-text-muted">กำลังโหลด…</div> : null}

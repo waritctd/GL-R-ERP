@@ -15,7 +15,7 @@ The bell in the app plus email through a chosen provider, including release noti
 Uploads kept on disk under the uploads folder, with access checked against the record they belong to. code in `hr/attachment`
 
 ### 5. Activity log and audit · existing
-A log of who did what, app events, and the audit trail an admin can read. code in `hr/activity`, `hr/audit`, `features/activityLog`
+Who did what, and system errors, readable by an admin. code in `hr/activity`, `hr/audit`, `features/activityLog`
 
 ### 6. Feedback and What's New · existing
 Staff send feedback from the portal and get mail when it is accepted or released. Each release has a What's New page with screenshots. code in `hr/feedback`, `features/whatsNew`

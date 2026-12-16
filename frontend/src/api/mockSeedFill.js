@@ -486,17 +486,14 @@ export function seedMockFill(ctx) {
   };
 }
 
-/** Canned CEO activity log (summary / audit / requests / system events) for the chosen range: the same few rows on the
- * range's last day, so any date the page picks reads like a normal day. Row shapes follow the four /api/activity-log
- * endpoints (hr.audit_log, request log, background-job and error events). */
+/** Canned CEO activity log (audit / system events) for the chosen range: the same few rows on the
+ * range's last day, so any date the page picks reads like a normal day. Row shapes follow the two /api/activity-log
+ * endpoints (hr.audit_log, background-job and error events). */
 export function mockActivityLog(employees, { from, to } = {}) {
   const day = to || from || new Date().toISOString().slice(0, 10);
   const at = (time) => `${day}T${time}+07:00`;
   const people = [1, 2, 7, 13, 16, 20].map((i) => employees[i]).filter(Boolean);
   const who = (e) => ({ employeeId: e.id, name: e.nameTh, employeeCode: e.code });
-  const summary = people.map((e, i) => ({
-    ...who(e), requestCount: 142 - i * 19, firstSeen: at(`0${8 + (i % 2)}:${10 + i * 7}:00`), lastSeen: at(`1${5 + (i % 3)}:${20 + i * 5}:00`),
-  }));
   const actions = [
     ['LOGIN', null], ['SUBMIT_LEAVE_REQUEST', 'ใบลาพักร้อน'], ['APPROVE_LEAVE_REQUEST', 'ใบลาพักร้อน'], ['SUBMIT_OVERTIME_REQUEST', 'โอที 2 ชั่วโมง'],
     ['MANAGER_APPROVE_OVERTIME_REQUEST', 'โอที 2 ชั่วโมง'], ['SUBMIT_COMMISSION', 'ค่าคอมมิชชั่นเดือนนี้'], ['MANAGER_APPROVE_COMMISSION', 'ค่าคอมมิชชั่นเดือนนี้'],
@@ -505,13 +502,6 @@ export function mockActivityLog(employees, { from, to } = {}) {
   const clock = (i, step, minute) => `${String(9 + Math.floor(i / 2)).padStart(2, '0')}:${String(minute + i * step).padStart(2, '0')}:00`;
   const audit = actions.map(([action, subjectName], i) => ({
     id: i + 1, at: at(clock(i, 6, 5)), ...who(people[i % people.length]), action, subjectName, entity: 'request', entityId: 100 + i,
-  }));
-  const paths = [
-    ['GET', '/api/dashboard/summary', 200], ['GET', '/api/leave', 200], ['POST', '/api/leave', 201], ['GET', '/api/attendance/daily', 200],
-    ['GET', '/api/tickets', 200], ['PATCH', '/api/overtime/3/approve', 200], ['GET', '/api/payroll/periods', 403], ['GET', '/api/commissions', 200],
-  ];
-  const list = paths.map(([method, path, status], i) => ({
-    id: i + 1, at: at(clock(i, 4, 12)), ...who(people[i % people.length]), method, path, status,
   }));
   const events = [
     { id: 1, at: at('02:00:03'), kind: 'JOB', level: 'INFO', logger: 'th.co.glr.hr.attendance.AttendanceRollupJob', message: 'สรุปเวลาทำงานประจำวันเสร็จสิ้น 28 คน', durationMs: 1840 },
@@ -522,5 +512,5 @@ export function mockActivityLog(employees, { from, to } = {}) {
       exceptionType: 'MailSendException', exceptionMessage: 'เชื่อมต่อเซิร์ฟเวอร์อีเมลไม่ได้ (ตัวอย่าง)', firstFrame: 'at MailSender.send(MailSender.java:88)', durationMs: null,
     },
   ];
-  return { summary, audit, list, events };
+  return { audit, events };
 }

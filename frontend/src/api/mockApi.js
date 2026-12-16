@@ -12313,14 +12313,6 @@ export const api = {
     },
   },
   // Mirrors EmployeeController + EmployeeService (employee/).
-  // Mirrors ActivityLogController / ActivityLogService.
-  //
-  // NOT supported in mock mode, deliberately. The rows this serves are written by
-  // ActivityLogFilter in front of every real /api/ request, and there is no request
-  // pipeline here to produce them — a fabricated fixture would make the page look
-  // populated while proving nothing about the real query, the real ORDER BY, or the
-  // real admin gate. CLAUDE.md's "fixture supplies what production lacks" shape.
-  // The gate itself is authoritative only in the Java service; see ActivityLogAuthzIntegrationTest.
   // View-as is OFF here, like the backend's default config (no owner code): the gate refuses
   // everyone. stop has no gate server-side, so it just answers with the current user.
   viewAs: {
@@ -12403,10 +12395,6 @@ export const api = {
   // Mirrors ActivityLogController: bare row arrays, canned for the chosen range (see mockSeedFill.js). The gate is
   // ActivityLogService.requireAdmin: the per-person admin capability (`user.admin`), not a role.
   activityLog: {
-    async list(params = {}) {
-      requireAdmin();
-      return delay(mockActivityLog(db.employees, params).list);
-    },
     async audit(params = {}) {
       requireAdmin();
       return delay(mockActivityLog(db.employees, params).audit);
@@ -12414,10 +12402,6 @@ export const api = {
     async events(params = {}) {
       requireAdmin();
       return delay(mockActivityLog(db.employees, params).events);
-    },
-    async summary(params = {}) {
-      requireAdmin();
-      return delay(mockActivityLog(db.employees, params).summary);
     },
   },
   employees: {

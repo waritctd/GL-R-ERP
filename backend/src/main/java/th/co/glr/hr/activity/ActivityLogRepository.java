@@ -7,7 +7,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-/** Reads and writes {@code hr.activity_log}. Mirrors V157. */
+/** Reads {@code hr.audit_log}, reads and writes {@code hr.app_event}, and answers the live admin flag. */
 @Repository
 public class ActivityLogRepository {
 
@@ -15,89 +15,6 @@ public class ActivityLogRepository {
 
     public ActivityLogRepository(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
-    }
-
-    /** Inserts one batch. Called only from {@link ActivityLogRecorder}'s single writer thread. */
-    public void insertAll(List<ActivityLogEntry> entries) {
-        if (entries.isEmpty()) {
-            return;
-        }
-        MapSqlParameterSource[] batch = entries.stream()
-            .map(entry -> new MapSqlParameterSource()
-                .addValue("employeeId", entry.employeeId())
-                .addValue("actorEmail", entry.actorEmail())
-                .addValue("method", entry.method())
-                .addValue("path", entry.path())
-                .addValue("status", entry.status())
-                .addValue("durationMs", entry.durationMs())
-                .addValue("at", entry.at()))
-            .toArray(MapSqlParameterSource[]::new);
-        jdbc.batchUpdate("""
-            INSERT INTO hr.activity_log
-                (employee_id, actor_email, method, path, status, duration_ms, at)
-            VALUES
-                (:employeeId, :actorEmail, :method, :path, :status, :durationMs, :at)
-            """, batch);
-    }
-
-    /** Newest-first activity across every employee, optionally narrowed to one of them. Mirror both if this is ever
-     * mocked. */
-    public List<ActivityLogEntryDto> findRecent(OffsetDateTime from, OffsetDateTime to,
-                                                Long employeeId, int limit) {
-        Map<String, Object> params = Map.of(
-            "from", from, "to", to,
-            "employeeId", employeeId == null ? -1L : employeeId,
-            "filterByEmployee", employeeId != null,
-            "limit", limit);
-        return jdbc.query("""
-            SELECT a.id, a.employee_id, a.actor_email, a.method, a.path, a.status,
-                   a.duration_ms, a.at,
-                   e.employee_code,
-                   NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS name_th
-              FROM hr.activity_log a
-              LEFT JOIN hr.employee e ON e.employee_id = a.employee_id
-             WHERE a.at >= :from
-               AND a.at <  :to
-               AND (NOT :filterByEmployee OR a.employee_id = :employeeId)
-             ORDER BY a.at DESC, a.id DESC
-             LIMIT :limit
-            """, params, (rs, rowNum) -> new ActivityLogEntryDto(
-                rs.getLong("id"),
-                rs.getObject("employee_id", Long.class),
-                rs.getString("employee_code"),
-                rs.getString("name_th"),
-                rs.getString("actor_email"),
-                rs.getString("method"),
-                rs.getString("path"),
-                rs.getInt("status"),
-                rs.getObject("duration_ms", Integer.class),
-                rs.getObject("at", OffsetDateTime.class)));
-    }
-
-    /** One row per employee active in the window, for the summary the page opens on. */
-    public List<ActivityLogSummaryDto> summarize(OffsetDateTime from, OffsetDateTime to) {
-        return jdbc.query("""
-            SELECT a.employee_id, e.employee_code,
-                   NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS name_th,
-                   MIN(a.actor_email)  AS actor_email,
-                   COUNT(*)            AS request_count,
-                   MIN(a.at)           AS first_seen,
-                   MAX(a.at)           AS last_seen
-              FROM hr.activity_log a
-              LEFT JOIN hr.employee e ON e.employee_id = a.employee_id
-             WHERE a.at >= :from
-               AND a.at <  :to
-               AND a.employee_id IS NOT NULL
-             GROUP BY a.employee_id, e.employee_code, name_th
-             ORDER BY MAX(a.at) DESC
-            """, Map.of("from", from, "to", to), (rs, rowNum) -> new ActivityLogSummaryDto(
-                rs.getLong("employee_id"),
-                rs.getString("employee_code"),
-                rs.getString("name_th"),
-                rs.getString("actor_email"),
-                rs.getLong("request_count"),
-                rs.getObject("first_seen", OffsetDateTime.class),
-                rs.getObject("last_seen", OffsetDateTime.class)));
     }
 
     /** Semantic actions from hr.audit_log — who requested what, who approved what. Joins twice on purpose: actor is

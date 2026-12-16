@@ -10,17 +10,13 @@ import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { ActivityLogPhone } from './ActivityLogPhone.jsx';
 
-/** Admin-only view of what everyone has been doing in the portal. Three tabs, because there are genuinely three
- * different questions and one table cannot answer all of them: - **สรุป** — who was in the portal at all, and
- * when. */
+/** Admin-only view of who did what in the portal (การดำเนินการ), and of system errors and background jobs. */
 
 // Tabs.jsx's contract is `items: [{ id, label, ... }]`, not `value` — see PR for the incident this fixed.
 // Exported so ActivityLogPage.test.jsx can drive its tab-switch test off the real array instead of a hardcoded
 // label list.
 export const TABS = [
-  { id: 'summary', label: 'สรุป' },
   { id: 'actions', label: 'การดำเนินการ' },
-  { id: 'requests', label: 'คำขอทั้งหมด' },
   { id: 'system', label: 'ระบบและข้อผิดพลาด' },
 ];
 
@@ -44,19 +40,7 @@ function isValidDate(date) {
   return !Number.isNaN(date.getTime());
 }
 
-// Exported (only) so ActivityLogPage.test.jsx can unit-test the invalid-date guard directly, independent of
-// which tab renders it — formatTime backs summary's firstSeen/lastSeen, formatDateTime backs every other tab's
-// `at` column.
-export function formatTime(value) {
-  if (!value) return '-';
-  const date = new Date(value);
-  if (!isValidDate(date)) return '-';
-  return new Intl.DateTimeFormat('th-TH', {
-    timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', second: '2-digit',
-  }).format(date);
-}
-
-export function formatDateTime(value) {
+function formatDateTime(value) {
   if (!value) return '-';
   const date = new Date(value);
   if (!isValidDate(date)) return '-';
@@ -74,18 +58,11 @@ function personLabel(row) {
 
 export function ActivityLogPage() {
   const isMobile = useIsMobile();
-  // The phone board (H32) opens on the action list; the desktop page keeps opening on the summary.
-  const [tab, setTab] = useState(isMobile ? 'actions' : 'summary');
+  const [tab, setTab] = useState('actions');
   const [from, setFrom] = useState(todayInBangkok);
   const [to, setTo] = useState(todayInBangkok);
 
   const range = useMemo(() => ({ from, to }), [from, to]);
-
-  const summaryQuery = useQuery({
-    queryKey: ['activityLog', 'summary', range],
-    queryFn: () => api.activityLog.summary(range),
-    enabled: tab === 'summary',
-  });
 
   const auditQuery = useQuery({
     queryKey: ['activityLog', 'audit', range],
@@ -93,29 +70,11 @@ export function ActivityLogPage() {
     enabled: tab === 'actions',
   });
 
-  const requestsQuery = useQuery({
-    queryKey: ['activityLog', 'requests', range],
-    queryFn: () => api.activityLog.list(range),
-    enabled: tab === 'requests',
-  });
-
   const systemQuery = useQuery({
     queryKey: ['activityLog', 'system', range],
     queryFn: () => api.activityLog.events(range),
     enabled: tab === 'system',
   });
-
-  const summaryColumns = useMemo(() => [
-    { key: 'person', header: 'พนักงาน', render: (row) => personLabel(row) },
-    {
-      key: 'requestCount',
-      header: 'จำนวนการใช้งาน',
-      align: 'right',
-      render: (row) => row.requestCount?.toLocaleString('th-TH') ?? '-',
-    },
-    { key: 'firstSeen', header: 'เข้าใช้ครั้งแรก', render: (row) => formatTime(row.firstSeen) },
-    { key: 'lastSeen', header: 'ล่าสุด', render: (row) => formatTime(row.lastSeen) },
-  ], []);
 
   const auditColumns = useMemo(() => [
     { key: 'at', header: 'เวลา', render: (row) => formatDateTime(row.at) },
@@ -133,21 +92,6 @@ export function ActivityLogPage() {
       key: 'subject',
       header: 'เกี่ยวกับ',
       render: (row) => row.subjectName || (row.entityId ? `${row.entity} #${row.entityId}` : '-'),
-    },
-  ], []);
-
-  const requestColumns = useMemo(() => [
-    { key: 'at', header: 'เวลา', render: (row) => formatDateTime(row.at) },
-    { key: 'person', header: 'พนักงาน', render: (row) => personLabel(row) },
-    { key: 'method', header: 'วิธี', render: (row) => row.method },
-    { key: 'path', header: 'ปลายทาง', render: (row) => <code className="text-xs">{row.path}</code> },
-    {
-      key: 'status',
-      header: 'ผล',
-      align: 'right',
-      render: (row) => (
-        <span className={row.status >= 400 ? TONE_CLASS.negative : TONE_CLASS.muted}>{row.status}</span>
-      ),
     },
   ], []);
 
@@ -192,21 +136,15 @@ export function ActivityLogPage() {
     },
   ], []);
 
-  // Lookup rather than chained ternaries: at four tabs the ternary chain stopped being readable, and a missing
-  // branch would have silently rendered the wrong tab's columns.
-  const QUERIES = { summary: summaryQuery, actions: auditQuery, requests: requestsQuery, system: systemQuery };
-  const COLUMNS = { summary: summaryColumns, actions: auditColumns, requests: requestColumns, system: systemColumns };
+  const QUERIES = { actions: auditQuery, system: systemQuery };
+  const COLUMNS = { actions: auditColumns, system: systemColumns };
   // Whole literal strings so Tailwind's scanner sees them; one template per tab's column count.
   const GRID = {
-    summary: 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] nav-drawer:min-w-[640px] reflow-cards',
     actions: 'grid-cols-[minmax(0,1.1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,2fr)] nav-drawer:min-w-[720px] reflow-cards',
-    requests: 'grid-cols-[minmax(0,1.1fr)_minmax(0,1.3fr)_4.5rem_minmax(0,3fr)_4rem] nav-drawer:min-w-[760px] reflow-cards',
     system: 'grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_4.5rem_minmax(0,1.4fr)_minmax(0,3fr)_5.5rem] nav-drawer:min-w-[900px] reflow-cards',
   };
   const EMPTY = {
-    summary: 'ไม่มีการใช้งานในช่วงเวลานี้',
     actions: 'ไม่มีการดำเนินการในช่วงเวลานี้',
-    requests: 'ไม่มีการใช้งานในช่วงเวลานี้',
     system: 'ไม่มีข้อผิดพลาดหรืองานเบื้องหลังในช่วงเวลานี้',
   };
 
@@ -224,22 +162,11 @@ export function ActivityLogPage() {
       return /^(SUBMIT|CREATE_)/.test(action || '') ? { tone: 'info', label: 'ยื่นคำขอ' } : { tone: 'neutral', label: 'บันทึก' };
     };
     const toItem = {
-      summary: (row) => ({
-        key: row.id ?? `emp-${row.employeeId}`,
-        title: personLabel(row),
-        lines: [`ใช้งาน ${row.requestCount?.toLocaleString('th-TH') ?? '-'} ครั้ง`, `เข้าใช้ครั้งแรก ${formatTime(row.firstSeen)} · ล่าสุด ${formatTime(row.lastSeen)}`],
-      }),
       actions: (row) => ({
         key: row.id,
         title: actionLabel(row.action),
         lines: [`ผู้ดำเนินการ ${personLabel(row)} · เกี่ยวกับ ${row.subjectName || (row.entityId ? `${row.entity} #${row.entityId}` : '-')}`, formatDateTime(row.at)],
         pill: actionPill(row.action),
-      }),
-      requests: (row) => ({
-        key: row.id,
-        title: `${row.method} ${row.path}`,
-        lines: [personLabel(row), formatDateTime(row.at)],
-        pill: { tone: row.status >= 400 ? 'bad' : 'neutral', label: String(row.status) },
       }),
       system: (row) => ({
         key: row.id,
@@ -275,7 +202,7 @@ export function ActivityLogPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="บันทึกการใช้งานระบบ"
-        subtitle="ดูว่าใครเข้าใช้ระบบ และใครยื่นหรืออนุมัติอะไรบ้าง"
+        subtitle="ดูว่าใครยื่นหรืออนุมัติอะไรบ้าง และระบบมีข้อผิดพลาดอะไร"
       />
 
       <div className="flex flex-wrap items-end gap-3">
@@ -304,7 +231,7 @@ export function ActivityLogPage() {
       <DataTable
         columns={columns}
         rows={rows}
-        getRowKey={(row) => row.id ?? `emp-${row.employeeId}`}
+        getRowKey={(row) => row.id}
         gridClassName={GRID[tab]}
         loading={active.isLoading}
         error={active.isError}

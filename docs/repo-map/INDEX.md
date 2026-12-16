@@ -32,6 +32,6 @@ _Synced to `develop@fe5138dd`. Re-run `python3 docs/repo-map/_tools/generate.py`
 ## Platform
 - [[auth-session|Auth & Session]] — Login, session (JDBC-backed), CSRF, password reset, and the security filter chain.
 - [[notification-mail|Notification & Mail]] — In-app notifications and outbound email (quotations, resets, alerts).
-- [[activity-audit|Activity & Audit]] — The activity log (request filter + recorder) and the audit trail.
+- [[activity-audit|Activity & Audit]] — Who did what, system errors, the audit trail, and nameless request timings.
 - [[dashboard|Dashboard]] — Cross-domain rollups and the landing dashboards.
 - [[platform-common|Platform / Common]] — Shared infra: common utils, file attachments, and locations.

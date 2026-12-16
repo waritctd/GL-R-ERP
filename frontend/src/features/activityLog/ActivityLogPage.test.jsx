@@ -15,9 +15,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
     api: {
       ...actual.api,
       activityLog: {
-        summary: vi.fn().mockResolvedValue([]),
         audit: vi.fn().mockResolvedValue([]),
-        list: vi.fn().mockResolvedValue([]),
         events: vi.fn().mockResolvedValue([]),
       },
     },
@@ -46,34 +44,40 @@ describe('ActivityLogPage', () => {
   // complete one does.
   it('a partly typed from-date does not refetch; a complete one does', async () => {
     renderPage();
-    await waitFor(() => expect(api.activityLog.summary).toHaveBeenCalledTimes(1));
-    const initial = api.activityLog.summary.mock.calls[0][0];
+    await waitFor(() => expect(api.activityLog.audit).toHaveBeenCalledTimes(1));
+    const initial = api.activityLog.audit.mock.calls[0][0];
 
     fireEvent.change(screen.getByLabelText(/ตั้งแต่วันที่/), { target: { value: '01/0' } });
     fireEvent.blur(screen.getByLabelText(/ตั้งแต่วันที่/));
     await new Promise((resolve) => { setTimeout(resolve, 50); });
-    for (const [range] of api.activityLog.summary.mock.calls) {
+    for (const [range] of api.activityLog.audit.mock.calls) {
       expect(range.from).toBeTruthy();
       expect(range.to).toBeTruthy();
     }
 
     fireEvent.change(screen.getByLabelText(/ตั้งแต่วันที่/), { target: { value: '01/01/2569' } });
     fireEvent.blur(screen.getByLabelText(/ตั้งแต่วันที่/));
-    await waitFor(() => expect(api.activityLog.summary).toHaveBeenLastCalledWith({ from: '2026-01-01', to: initial.to }));
+    await waitFor(() => expect(api.activityLog.audit).toHaveBeenLastCalledWith({ from: '2026-01-01', to: initial.to }));
   });
 
-  // End-to-end proof that a malformed row from the real endpoint no longer crashes the page — the summary tab is
-  // the default tab, so no tab switching is needed to reach it.
-  it('renders "-" instead of crashing the page when a summary row has an unparseable firstSeen', async () => {
-    api.activityLog.summary.mockResolvedValue([
-      { employeeId: 1, name: 'ทดสอบ', employeeCode: 'EMP-1', requestCount: 1, firstSeen: 'not-a-real-date', lastSeen: null },
+  // A malformed row from the real endpoint must not crash the page.
+  it('renders "-" instead of crashing the page when an action has an unparseable time', async () => {
+    api.activityLog.audit.mockResolvedValue([
+      { id: 1, actorName: 'ทดสอบ', actorEmployeeCode: 'EMP-1', action: 'LOGIN', subjectName: 'ใบลา', at: 'not-a-real-date' },
     ]);
 
     renderPage();
 
     await waitFor(() => expect(screen.getByText('ทดสอบ (EMP-1)')).toBeTruthy());
-    // The malformed firstSeen and the null lastSeen both fall back to '-' — two cells, proving the page rendered
-    // past both instead of throwing on the first one.
-    expect(screen.getAllByText('-')).toHaveLength(2);
+    expect(screen.getAllByText('-')).toHaveLength(1);
+  });
+
+  it('opens on การดำเนินการ and offers only that tab and the system errors', async () => {
+    renderPage();
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['การดำเนินการ', 'ระบบและข้อผิดพลาด']);
+    await waitFor(() => expect(api.activityLog.audit).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('tab', { name: 'ระบบและข้อผิดพลาด' }));
+    await waitFor(() => expect(api.activityLog.events).toHaveBeenCalled());
   });
 });
