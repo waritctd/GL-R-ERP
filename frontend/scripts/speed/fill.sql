@@ -38,7 +38,7 @@ $$ SELECT ((hashint8extended(i, salt) & 2147483647) % size)::integer $$;
 -- Which parent (1 to parents) child number j belongs to. One child in five goes to the first 4% of the parents,
 -- so a few parents are much heavier than the rest, as in real work.
 CREATE FUNCTION pg_temp.parent(j bigint, parents bigint) RETURNS bigint LANGUAGE sql IMMUTABLE AS
-$$ SELECT CASE WHEN j % 5 = 0 THEN (j / 5) % greatest(parents / 25, 1) + 1 ELSE j % greatest(parents, 1) + 1 END $$;
+$$ SELECT CASE WHEN j % 5 = 0 THEN (j / 5) % greatest(parents / 25, 1) + 1 ELSE (j - j / 5 - 1) % greatest(parents, 1) + 1 END $$;
 
 -- 10:00 on the day that is `days` ago, plus a few hours by row. Never in the future.
 CREATE FUNCTION pg_temp.ago(days integer, i bigint) RETURNS timestamptz LANGUAGE sql STABLE AS
@@ -234,10 +234,12 @@ WHERE j <= total * 3;
 INSERT INTO sales.ticket_event (ticket_id, actor_id, actor_name, kind, from_status, to_status, message, created_at)
 SELECT o.ticket_id, o.owner_id, o.owner_name, k.kind, CASE WHEN k.kind = 'STAGE_CHANGED' THEN before.sales_stage END,
        CASE WHEN k.kind = 'STAGE_CHANGED' THEN after.sales_stage END, 'ข้อความทดสอบ ' || j,
-       pg_temp.ago(o.days - pg_temp.pick(j, 41, 60), j)
-FROM generate_series(1, pg_temp.need('sales.ticket_event')) j
-JOIN job o ON o.rn = pg_temp.parent(j, (SELECT count(*) FROM job))
-CROSS JOIN LATERAL (SELECT CASE WHEN j <= (SELECT count(*) FROM job) THEN 'CREATED'
+       pg_temp.ago(CASE WHEN k.kind = 'CREATED' THEN o.days ELSE o.days - pg_temp.pick(j, 41, 60) END, j)
+FROM (SELECT count(*) AS total FROM job) n
+CROSS JOIN generate_series(1, pg_temp.need('sales.ticket_event')) j
+-- Every งาน gets its CREATED event first, then the rest are spread.
+JOIN job o ON o.rn = CASE WHEN j <= n.total THEN j ELSE pg_temp.parent(j, n.total) END
+CROSS JOIN LATERAL (SELECT CASE WHEN j <= n.total THEN 'CREATED'
                                 ELSE (ARRAY['STAGE_CHANGED', 'COMMENTED', 'EDITED', 'QUOTATION_SENT'])[1 + pg_temp.pick(j, 40, 4)]
                                 END AS kind) k
 JOIN stage before ON before.step = 1 + pg_temp.pick(j, 42, greatest(o.step - 1, 1))

@@ -21,12 +21,14 @@ describe('speed:db and speed:time only touch glr_speed on this computer', () => 
       spring_flyway_url: 'jdbc:postgresql://203.0.113.9/hris',
       JAVA_TOOL_OPTIONS: '-Dspring.datasource.url=jdbc:postgresql://203.0.113.9/hris',
       APP_MAIL_PROVIDER: 'resend',
+      BOT_FX_API_TOKEN: 'a-token',
     };
     const env = speedBackendEnv(safeTarget(leftover), leftover);
 
     expect(env.SPRING_DATASOURCE_URL).toBe('jdbc:postgresql://127.0.0.1:5432/glr_speed');
     expect(env.APP_MAIL_PROVIDER).toBe('log');
     expect(env.APP_CORS_ALLOWED_ORIGINS).toBe(PREVIEW_ORIGIN);
+    expect(env.BOT_FX_API_TOKEN).toBeUndefined();
     expect(env.PATH).toBe('/bin');
     expect(JSON.stringify(env)).not.toContain('203.0.113.9');
   });

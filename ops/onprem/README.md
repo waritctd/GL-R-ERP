@@ -185,6 +185,10 @@ cd ops/onprem
 docker compose up -d                  # recreates only services whose config changed
 ```
 
+A change to the `db` service recreates the database container too, even from `up -d backend`, and stops the
+portal for about a minute. The first update that brings `pg_stat_statements` does this, so follow
+**Turning the query counters on** in [Speed report](#speed-report) instead of the last line above, at a quiet hour.
+
 For an nginx-only change you can reload instead of recreating:
 `docker compose exec web nginx -t && docker compose exec web nginx -s reload`.
 Don't hand-edit tracked files on the server. If you had to, `git checkout -- <file>` before the

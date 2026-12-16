@@ -54,6 +54,7 @@ async function slowDown(page, speed) {
 
 /** One timed run in a fresh, signed in window. Returns the browser time and the GET addresses the screen asked for. */
 async function timeOnce(browser, session, screen, speed) {
+  const asked = [];
   const context = await browser.newContext({
     storageState: session,
     viewport: speed.viewport,
@@ -76,7 +77,6 @@ async function timeOnce(browser, session, screen, speed) {
       await slowDown(page, speed);
     }
 
-    const asked = [];
     const listen = () =>
       page.on('request', (request) => {
         const url = new URL(request.url());
@@ -101,13 +101,14 @@ async function timeOnce(browser, session, screen, speed) {
     }
     const ready = await waitReady(page, sign);
     // Anything the screen still asks for right after it looks ready belongs to it too.
-    await page.waitForLoadState('networkidle');
+    // It may take longer than the wait allows, and the measured time still counts.
+    await page.waitForLoadState('networkidle').catch(() => {});
     return { ms: Math.round(ready - started), asked };
   } catch (error) {
     if (error.name !== 'TimeoutError') throw error;
     const page = context.pages().at(-1);
     await page?.screenshot({ path: join(RESULTS_DIR, `not-ready-${screen.name}-${speed.name}.png`) }).catch(() => {});
-    return { ms: null, asked: [] };
+    return { ms: null, asked };
   } finally {
     await context.close();
   }
@@ -130,10 +131,15 @@ async function serverTimes(browser, session, asked) {
       for (const address of group.addresses) {
         for (let i = 0; i < RUNS; i += 1) {
           const from = performance.now();
-          const response = await context.request.get(BACKEND_URL + address, { timeout: GIVE_UP_MS });
-          await response.body();
+          try {
+            const response = await context.request.get(BACKEND_URL + address, { timeout: GIVE_UP_MS });
+            await response.body();
+            if (!response.ok()) group.problem = `answered ${response.status()}`;
+          } catch {
+            group.problem = `no answer in ${GIVE_UP_MS / 1000} s, or the connection broke`;
+          }
           times.push(performance.now() - from);
-          if (!response.ok()) group.status = response.status();
+          if (group.problem) break;
         }
       }
       group.ms = Math.round(middle(times));
@@ -226,15 +232,18 @@ await run('speed:time', async () => {
       say();
       say(`${screen.title} (${screen.role}) [${screen.name}]: ${shown.join(' | ')}`);
       for (const request of await serverTimes(browser, session, asked)) {
-        say(`    ${String(request.ms).padStart(6)} ms server  ${request.label}${times(request.sent)}${request.status ? `  answered ${request.status}` : ''}`);
+        say(`    ${String(request.ms).padStart(6)} ms server  ${request.label}${times(request.sent)}${request.problem ? `  ${request.problem}` : ''}`);
       }
     }
   } finally {
     await browser?.close();
     stopPreview?.();
     await stopBackend?.();
+    // Saved here, so a run that stops halfway keeps the screens it finished.
+    if (lines.length > 0) {
+      const file = join(RESULTS_DIR, `${new Date().toISOString().slice(0, 16).replaceAll(':', '')}.txt`);
+      writeFileSync(file, `${lines.join('\n')}\n`);
+      console.log(`\n[speed:time] saved to ${file}`);
+    }
   }
-  const file = join(RESULTS_DIR, `${new Date().toISOString().slice(0, 16).replaceAll(':', '')}.txt`);
-  writeFileSync(file, `${lines.join('\n')}\n`);
-  console.log(`\n[speed:time] saved to ${file}`);
 });

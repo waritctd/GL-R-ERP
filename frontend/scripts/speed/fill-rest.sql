@@ -303,16 +303,19 @@ ORDER BY v.j;
 
 INSERT INTO sales.delivery_request_line (delivery_request_id, item_id, qty)
 SELECT v.delivery_request_id, v.item_id, v.qty
-FROM (SELECT r.delivery_request_id, i.item_id, i.qty,
+FROM (SELECT r.delivery_request_id, r.ship_status, i.item_id, i.qty,
              row_number() OVER (PARTITION BY r.delivery_request_id ORDER BY i.item_id) AS line
       FROM sales.delivery_request r JOIN sales.ticket_item i USING (ticket_id)) v
-ORDER BY v.line, v.delivery_request_id LIMIT pg_temp.need('sales.delivery_request_line');
+-- Delivered rounds first, so there are enough lines to deliver.
+ORDER BY v.line, v.ship_status IS NULL, v.delivery_request_id LIMIT pg_temp.need('sales.delivery_request_line');
 
 INSERT INTO sales.delivery_record (ticket_id, source, delivered_at, delivered_by, recipient_name, delivery_request_id)
 SELECT r.ticket_id, 'WAREHOUSE', r.invoiced_at, who.warehouse, 'ผู้รับทดสอบ', r.delivery_request_id
 FROM sales.delivery_request r CROSS JOIN who
 WHERE r.ship_status = 'DELIVERED'
-ORDER BY r.delivery_request_id DESC LIMIT pg_temp.need('sales.delivery_record');
+-- Rounds with several lines first, so the records have enough items.
+ORDER BY (SELECT count(*) FROM sales.delivery_request_line l WHERE l.delivery_request_id = r.delivery_request_id) < 2,
+         r.delivery_request_id DESC LIMIT pg_temp.need('sales.delivery_record');
 
 INSERT INTO sales.delivery_record_item (delivery_id, item_id, qty)
 SELECT v.delivery_id, v.item_id, v.qty

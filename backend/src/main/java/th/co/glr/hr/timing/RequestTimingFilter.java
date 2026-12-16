@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Set;
 import org.jspecify.annotations.NonNull;
@@ -22,6 +23,8 @@ import org.springframework.web.servlet.HandlerMapping;
 public class RequestTimingFilter extends OncePerRequestFilter {
 
     static final String UNMATCHED = "(unmatched)";
+
+    private static final ZoneId BANGKOK = ZoneId.of("Asia/Bangkok");
 
     /** This filter runs before the firewall that refuses made up methods, and a method is free text until then. */
     private static final Set<String> METHODS =
@@ -44,7 +47,7 @@ public class RequestTimingFilter extends OncePerRequestFilter {
         @NonNull HttpServletResponse response,
         @NonNull FilterChain filterChain
     ) throws ServletException, IOException {
-        OffsetDateTime hourAt = OffsetDateTime.now().truncatedTo(ChronoUnit.HOURS);
+        OffsetDateTime hourAt = OffsetDateTime.now(BANGKOK).truncatedTo(ChronoUnit.HOURS);
         long startedNanos = System.nanoTime();
         boolean finished = false;
         try {

@@ -44,7 +44,7 @@ export function safeTarget(env = process.env) {
  * JAVA_TOOL_OPTIONS beats every variable the backend is given. */
 export function cleanEnv(env = process.env) {
   return Object.fromEntries(
-    Object.entries(env).filter(([key]) => !/^(PG|SPRING_|APP_|SERVER_|MANAGEMENT_|DB_|_?JAVA_(TOOL_)?OPTIONS|JDK_JAVA_OPTIONS)/i.test(key))
+    Object.entries(env).filter(([key]) => !/^(PG|SPRING_|APP_|SERVER_|MANAGEMENT_|DB_|BOT_|GLR_|_?JAVA_(TOOL_)?OPTIONS|JDK_JAVA_OPTIONS)/i.test(key))
   );
 }
 
