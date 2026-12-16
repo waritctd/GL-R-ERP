@@ -142,6 +142,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   const [manage, setManage] = useState(false);
   const [back, setBack] = useState(null); // { item, status }: a delivered job asked to go back to the queue
   const [undo, setUndo] = useState(null); // the item whose newest delivery record the manager is taking back
+  const [remove, setRemove] = useState(null); // the imported item the manager is deleting (ลบรายการ)
   const [whole, setWhole] = useState(null); // { item, status }: a request with no item lines, recorded as delivered in full
   const [notice, setNotice] = useState(null);
   const [giForm, setGiForm] = useState(null); // { requestId } the ใบจ่ายสินค้า form is open (requestId null = no งาน)
@@ -200,6 +201,12 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
     mutationFn: (item) => api.deliveryRequests.undoDelivery(item.round.roundId),
     onSuccess: (_res, item) => { setNotice(`${item.round.customerName || item.round.displayCode}: ยกเลิกการบันทึกส่งสินค้าแล้ว กลับไปคิวรอส่ง`); setUndo(null); },
     onSettled: (_res, _err, item) => refresh(item.round.ticketId),
+  });
+  // Request #141: ลบรายการ, the manager removes a wrongly imported request (the server refuses anything with items or a delivery).
+  const removeMutation = useMutation({
+    mutationFn: ({ item, reason }) => api.deliveryRequests.removeRequest(item.round.roundId, reason),
+    onSuccess: () => { setNotice('ลบรายการแล้ว'); setRemove(null); },
+    onSettled: (_res, _err, { item }) => refresh(item.round.ticketId),
   });
   const exportFile = useMutation({
     mutationFn: () => api.deliveryTrips.exportOutbound({ view, q, from, to, sort, dir }),
@@ -269,6 +276,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
             : item.group === 'DELIVERED' ? [{ key: 'back', label: 'ย้ายกลับไปคิวรอส่ง', tone: 'danger', onSelect: () => setBack({ item, status: 'UNSET' }) }] : []),
           ...(!['DRAFT', 'RETURNED'].includes(round.status) && item.group !== 'CANCELLED' ? [{ key: 'gi', label: 'ออกใบจ่ายสินค้า', onSelect: () => { setNotice(null); setGiForm({ requestId: round.roundId }); } }] : []),
           { key: 'manage', label: 'จัดการสถานะ', icon: 'pencil', onSelect: () => setManage(true) },
+          ...(item.removable ? [{ key: 'remove', label: 'ลบรายการ', tone: 'danger', onSelect: () => { setNotice(null); removeMutation.reset(); setRemove(item); } }] : []),
         ]}
       />
     );
@@ -467,6 +475,28 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
         confirmDisabled={!latest.data}
         onConfirm={() => { if (latest.data) undoMutation.mutate(undo); }}
         onCancel={() => setUndo(null)}
+      />
+      <ConfirmDialog
+        open={Boolean(remove)}
+        title="ลบรายการ"
+        message={(
+          <div className="grid gap-2 text-sm text-text-secondary" data-testid="remove-dialog-body">
+            <p className="m-0">ลบรายการของ <b className="text-text-primary">{remove?.round.customerName || remove?.round.displayCode}</b>
+              {remove?.round.invoiceNumber ? <> ใบกำกับภาษี <b className="font-mono text-text-primary">{remove.round.invoiceNumber}</b></> : null} ออกจากส่งของออก
+              ใช้กับรายการที่นำเข้าผิดเท่านั้น ทำคืนจากหน้านี้ไม่ได้ ระบบเก็บประวัติและเหตุผลไว้</p>
+            {removeMutation.error ? <p className="m-0 text-danger" role="alert" data-testid="remove-error">{removeMutation.error.message}</p> : null}
+          </div>
+        )}
+        confirmLabel="ลบรายการ"
+        tone="danger"
+        requireReason
+        reasonLabel="เหตุผลที่ลบ"
+        reasonPlaceholder="เช่น นำเข้าจากไฟล์ Excel ผิดรายการ"
+        validateReason={(v) => v.trim().length >= 5}
+        reasonInvalidMessage="ระบุเหตุผลอย่างน้อย 5 ตัวอักษร"
+        busy={removeMutation.isPending}
+        onConfirm={(reason) => removeMutation.mutate({ item: remove, reason })}
+        onCancel={() => setRemove(null)}
       />
       <ConfirmDialog
         open={Boolean(whole)}

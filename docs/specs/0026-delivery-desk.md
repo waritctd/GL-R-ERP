@@ -64,6 +64,17 @@ Every new job in her queue alerts the warehouse manager (`WarehouseStaff.manager
 - **Link**: for her, the ส่งของออก list filtered to the job (`/fulfilment?leg=out&q=…`; the row still leads on to the ticket where documents are checked). Others keep `/tickets/{id}?tab=ship`.
 - Code: `NotificationRepository#notifyWarehouseAlert`, `SalesNotificationMailer#emailWarehouseAlert`, `DeliveryRequestService#alertBody`. The mock mirrors titles and links.
 
+## ลบรายการ: removing a wrongly imported request (owner, 2026-12-16)
+
+The warehouse manager can delete an imported request from the desk. Built in V289.
+
+- **Who**: only the warehouse manager (`WarehouseStaff.isPlanner`, via `TicketService#canRecordGoods`). Every other role gets 403, and the row never carries the item for anyone else (`removable` is false for them).
+- **What**: only an import: no `delivery_request_line`, no `delivery_record`, and no PLANNED stop on an open trip (`DeliveryRequestRepository.REMOVABLE`, one SQL expression shared by the desk flag and the service check). Anything else gets 409 with a Thai message that points to ยกเลิก. A request sales sent with items is only ever cancelled.
+- **How**: soft delete. `sales.delivery_request` gets `removed_at`, `removed_by`, `removed_reason` (all set together, reason 5 to 1000 characters). A `REQUEST_REMOVED` row goes into `delivery_request_event` (kind added to its check), so the history keeps who, when and why. Nothing is erased. `POST /api/delivery-requests/{rid}/remove` with `{ reason }`, under the ticket lock like the undo.
+- **Gone from**: the desk (ทั้งหมด, รอส่ง, ส่งแล้ว), its counts, the Excel export, the trip candidates and the manager's waiting list (all through `DESK` and `ITEM_FROM`), the job page's delivery list, the delivery report, the awaiting-invoice and issued lists, and the invoiced total and invoice-number holder. Other readers of the table are listed in the PR notes.
+- **UI**: ลบรายการ in the row's ⋯ menu (danger tone) on rows that qualify. A confirm sheet names the customer and invoice number, takes the required reason, and says it can not be undone from the screen. Afterwards the notice reads ลบรายการแล้ว.
+- **Not offered yet**: ใบยืมสินค้า, ใบคืนสินค้า, ใบรับคืน.
+
 ## Left out
 
 - Undoing more than the newest record in one step (done one at a time).

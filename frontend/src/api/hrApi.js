@@ -1270,6 +1270,8 @@ export const api = {
     // Request #141: the newest delivery record of a request (the undo dialog reads it) and taking it back; the warehouse manager only.
     latestDelivery: (rid) => apiRequest(API_ROUTES.deliveryRequests.latestDelivery(rid)),
     undoDelivery: (rid) => apiRequest(API_ROUTES.deliveryRequests.undoDelivery(rid), { method: 'POST' }),
+    // ลบรายการ (request #141): the manager removes a wrongly imported request, with a reason. Soft; imports only.
+    removeRequest: (rid, reason) => apiRequest(API_ROUTES.deliveryRequests.removeRequest(rid), { method: 'POST', body: JSON.stringify({ reason }) }),
     // Delivery status of a round (spec 0015 S2). body { shipStatus: UNSET (clears it, spec 0023) | BY_ROUND | PICKUP_WAREHOUSE | PICKUP_SHOWROOM | DELIVERED | DAMAGED | DOC_CORRECTED | CANCELLED | OTHER,
     // reason? (5 to 1,000 characters; required for DOC_CORRECTED and CANCELLED), remark? (for the drivers, at most 500) } -> { round }.
     // The warehouse manager only (request #141); a delivered-side status needs nothing left to deliver.

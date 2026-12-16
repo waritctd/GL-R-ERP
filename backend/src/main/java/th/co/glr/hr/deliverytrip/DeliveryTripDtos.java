@@ -69,7 +69,8 @@ public final class DeliveryTripDtos {
      * {@code correctionReason}: why the documents need correcting, on a request whose status is แก้ไขเอกสาร (else null). */
     public record OutboundItem(RoundItem round, String group, LocalDate day, Long tripId, LocalDate tripDate, String tripSlot,
                                String tripVehicleType, String statusGroup, String statusLabel, String recordedSource,
-                               String recordedByName, LocalDate recordedOn, boolean hasRecord, String correctionReason) {}
+                               String recordedByName, LocalDate recordedOn, boolean hasRecord, String correctionReason,
+                               boolean removable) {}
 
     /** The chip and card counts under the same search and dates, whatever view is shown. */
     public record Counts(int all, int queue, int delivered) {}

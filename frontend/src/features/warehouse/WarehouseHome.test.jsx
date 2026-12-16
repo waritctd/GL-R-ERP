@@ -12,7 +12,7 @@ vi.mock('../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
     deliveryTrips: { outbound: vi.fn() },
-    deliveryRequests: { shipStatuses: vi.fn().mockResolvedValue({ statuses: [] }), latestDelivery: vi.fn() },
+    deliveryRequests: { shipStatuses: vi.fn().mockResolvedValue({ statuses: [] }), latestDelivery: vi.fn(), removeRequest: vi.fn() },
   },
 }));
 
@@ -90,5 +90,38 @@ describe('WarehouseHome', () => {
     fireEvent.click(await screen.findByText('ย้ายกลับไปคิวรอส่ง'));
     expect((await screen.findByText('เซิร์ฟเวอร์ไม่ตอบสนอง'))).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'ย้ายกลับไปคิวรอส่ง' }).every((b) => b.disabled)).toBe(true);
+  });
+
+  // Request #141: ลบรายการ is offered only where the server says removable, needs a reason, and says so afterwards.
+  it('offers ลบรายการ on a removable row only, asks for a reason, and confirms the removal', async () => {
+    const round = (id, extra) => ({ roundId: id, ticketId: 5, status: 'INVOICED', invoiceNumber: `IV${id}`, customerName: `ลูกค้า ${id}`, displayCode: `DL-${id}`, shipStatus: null, canOpen: true, ...extra });
+    api.deliveryTrips.outbound.mockResolvedValue({
+      today: '2026-12-16', total: 2, counts: { all: 2, queue: 2, delivered: 0 },
+      items: [
+        { round: round(1), group: 'QUEUE', day: '2026-12-17', statusLabel: 'ยังไม่ระบุสถานะ', statusGroup: 'QUEUE', hasRecord: false, removable: true },
+        { round: round(2), group: 'QUEUE', day: '2026-12-17', statusLabel: 'ยังไม่ระบุสถานะ', statusGroup: 'QUEUE', hasRecord: false, removable: false },
+      ],
+    });
+    api.deliveryRequests.removeRequest.mockResolvedValue({ roundId: 1, removed: true });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/fulfilment?leg=out']}><WarehouseHome /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('desk-row-2');
+    fireEvent.click(screen.getByTestId('status-menu-2'));
+    expect(screen.queryByText('ลบรายการ')).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    fireEvent.click(screen.getByTestId('status-menu-1'));
+    fireEvent.click(await screen.findByText('ลบรายการ'));
+    const body = await screen.findByTestId('remove-dialog-body');
+    expect(body.textContent).toContain('ลูกค้า 1');
+    expect(body.textContent).toContain('IV1');
+    const confirm = screen.getAllByRole('button', { name: 'ลบรายการ' }).at(-1);
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByRole('textbox', { name: /เหตุผลที่ลบ/ }), { target: { value: 'นำเข้าผิดรายการ' } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(api.deliveryRequests.removeRequest).toHaveBeenCalledWith(1, 'นำเข้าผิดรายการ'));
+    expect(await screen.findByText('ลบรายการแล้ว')).toBeTruthy();
   });
 });

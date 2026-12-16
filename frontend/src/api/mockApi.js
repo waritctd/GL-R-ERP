@@ -4629,6 +4629,8 @@ function mockDeskItem(r) {
     correctionReason: r.shipStatus === 'DOC_CORRECTED' ? [...(r.events ?? [])].reverse().find((e) => e.kind === 'DOC_CORRECTION')?.reason ?? null : null,
     recordedSource: !done ? null : r.recordedByName || recorded || deliveredRow ? 'RECORDED' : lines ? 'STATUS' : 'IMPORTED',
     recordedByName: done ? r.recordedByName ?? null : null, recordedOn: done ? r.recordedOn ?? null : null, hasRecord: recorded,
+    // DeliveryRequestRepository#REMOVABLE, offered to the manager only: an import (no lines), no record, no planned stop on an open round.
+    removable: !lines && !recorded && !planned && mockIsTripPlanner(requireSession()),
   };
 }
 function mockDeskPage(params = {}, all = false) {
@@ -4644,7 +4646,7 @@ function mockDeskPage(params = {}, all = false) {
   const q = String(params.q ?? '').trim().toLowerCase();
   const from = params.from || null;
   const to = params.to || null;
-  const rows = mockDeliveryRequests.filter((r) => ['SENT', 'FORWARDED', 'INVOICED'].includes(r.status)).map(mockDeskItem)
+  const rows = mockDeliveryRequests.filter((r) => ['SENT', 'FORWARDED', 'INVOICED'].includes(r.status) && !r.removedAt).map(mockDeskItem)
     .filter((i) => !q || [i.round.customerName, i.round.invoiceNumber, i.round.displayCode, i.round.projectName, i.round.note, i.round.otherDocs]
       .some((v) => String(v ?? '').toLowerCase().includes(q)))
     .filter((i) => (!from || (i.day && i.day >= from)) && (!to || (i.day && i.day <= to)));
@@ -5315,7 +5317,7 @@ function mockGoodsIssueFor(id, user) {
 }
 
 function mockRoundOf(rid) {
-  const round = mockDeliveryRequests.find((r) => r.id === Number(rid));
+  const round = mockDeliveryRequests.find((r) => r.id === Number(rid) && !r.removedAt);
   if (!round) fail('ไม่พบคำขอส่งของที่ขอ', 404);
   return round;
 }
@@ -19610,7 +19612,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const today = bangkokTodayIso();
       const planned = new Set(mockTrips.flatMap((t) => t.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId)));
       mockTrips.forEach((t) => t.rows.filter((r) => r.state === 'DELIVERED').forEach((r) => planned.add(r.roundId)));
-      const free = mockDeliveryRequests.filter((r) => !planned.has(r.id) && r.shipStatus !== 'CANCELLED').map((r) => mockTripRoundItem(r))
+      const free = mockDeliveryRequests.filter((r) => !planned.has(r.id) && r.shipStatus !== 'CANCELLED' && !r.removedAt).map((r) => mockTripRoundItem(r))
         .sort((a, b) => (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999'));
       return delay({
         today,
@@ -20020,7 +20022,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const access = warehouse ? { user: requireSession(), issuerOnly: false } : mockRoundsRead(ticket);
       const { user } = access;
       const hide = warehouse || access.accountView || access.readerView;
-      const dtos = mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && (!hide || r.status !== 'DRAFT')
+      const dtos = mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && !r.removedAt && (!hide || r.status !== 'DRAFT')
         && (!access.issuerOnly || ['FORWARDED', 'INVOICED'].includes(r.status)))
         .sort((a, b) => b.roundNo - a.roundNo).map((r) => mockRoundDto(r, ticket, user));
       const rounds = user.role === 'import' ? dtos.map(mockPriceFree) : dtos;
@@ -20517,6 +20519,21 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       (round.events ??= []).push({ kind: 'DELIVERY_UNDONE', shipStatus: null, reason: what, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
       pushEvent(ticket, user, 'DELIVERY_STATUS_CHANGED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · ${what}`);
       return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#removeRequest (request #141): the manager only, an import only, with a reason; soft, and gone from every read.
+    async removeRequest(rid, reason) {
+      const user = requireSession();
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const why = String(reason ?? '').trim();
+      if (why.length < 5 || why.length > 1000) fail('ระบุเหตุผลที่ลบรายการอย่างน้อย 5 ตัวอักษร', 400);
+      const round = mockRoundOf(rid);
+      const planned = mockTrips.some((t) => t.status === 'OPEN' && t.rows.some((x) => x.roundId === round.id && x.state === 'PLANNED'));
+      if ((round.lines ?? []).length > 0 || (db.deliveryRecords ?? []).some((x) => x.deliveryRequestId === round.id) || planned) {
+        fail('ลบรายการนี้ไม่ได้ ลบได้เฉพาะรายการที่นำเข้าจากข้อมูลเดิม ไม่มีรายการสินค้า ไม่มีบันทึกการส่ง และไม่อยู่ในรอบรถที่รอส่ง ถ้าฝ่ายขายส่งคำขอมา ให้ใช้ ยกเลิก แทน', 409);
+      }
+      round.removedAt = new Date().toISOString();
+      (round.events ??= []).push({ kind: 'REQUEST_REMOVED', shipStatus: null, reason: why, actorId: user.id, actorName: user.name, createdAt: round.removedAt });
+      return delay({ roundId: round.id, removed: true });
     },
     // DeliveryRequestService#setPlannedShipDate: warehouse staff, only a FORWARDED round, never a past day; null clears.
     async setPlannedShipDate(rid, plannedShipDate) {

@@ -51,6 +51,14 @@ public class DeliveryRequestRepository {
     /** One ticket_item's coverage facts for a new round (see {@link #coverage}). */
     public record Coverage(long itemId, String description, String unit, BigDecimal qty, BigDecimal remaining) {}
 
+    /** A request the manager may remove (an import): no item line, no delivery record, no planned stop on an open trip. Alias {@code r}. */
+    public static final String REMOVABLE = """
+        (r.removed_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM sales.delivery_request_line lx WHERE lx.delivery_request_id = r.delivery_request_id)
+         AND NOT EXISTS (SELECT 1 FROM sales.delivery_record rx WHERE rx.delivery_request_id = r.delivery_request_id)
+         AND NOT EXISTS (SELECT 1 FROM sales.delivery_trip_round tx JOIN sales.delivery_trip dtx ON dtx.delivery_trip_id = tx.delivery_trip_id
+                          WHERE tx.delivery_request_id = r.delivery_request_id AND tx.state = 'PLANNED' AND dtx.status = 'OPEN'))""";
+
     private static final String ROW_SELECT = """
         SELECT r.delivery_request_id, r.ticket_id, r.round_no, r.status, r.quotation_id, q.number AS quotation_number,
                r.note, r.return_reason_codes, r.return_reason_text, %s AS requested_by_name, r.sent_at,
@@ -75,14 +83,14 @@ public class DeliveryRequestRepository {
             NAME.formatted("cb", "cb"));
 
     public List<Row> findByTicket(long ticketId) {
-        return jdbc.query(ROW_SELECT + " WHERE r.ticket_id = :t ORDER BY r.round_no DESC",
+        return jdbc.query(ROW_SELECT + " WHERE r.ticket_id = :t AND r.removed_at IS NULL ORDER BY r.round_no DESC",
             Map.of("t", ticketId), (rs, n) -> map(rs));
     }
 
     /** Every FORWARDED round of a deal not closed (a paused one can still be invoiced), the day it is meant to ship first (the planned ship date, else the requested date; none last), then longest waiting. */
     public List<Row> awaitingInvoice() {
         return jdbc.query(ROW_SELECT + """
-             WHERE r.status = 'FORWARDED'
+             WHERE r.status = 'FORWARDED' AND r.removed_at IS NULL
                AND EXISTS (SELECT 1 FROM sales.ticket t WHERE t.ticket_id = r.ticket_id AND t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED', 'COMPLETED'))
              ORDER BY COALESCE(r.planned_ship_date, r.requested_date) NULLS LAST, r.forwarded_at, r.delivery_request_id
             """, Map.of(), (rs, n) -> map(rs));
@@ -90,7 +98,7 @@ public class DeliveryRequestRepository {
 
     /** The newest 100 INVOICED rounds, newest first (the issuer's read-only list). */
     public List<Row> issued() {
-        return jdbc.query(ROW_SELECT + " WHERE r.status = 'INVOICED' ORDER BY r.invoiced_at DESC, r.delivery_request_id DESC LIMIT 100",
+        return jdbc.query(ROW_SELECT + " WHERE r.status = 'INVOICED' AND r.removed_at IS NULL ORDER BY r.invoiced_at DESC, r.delivery_request_id DESC LIMIT 100",
             Map.of(), (rs, n) -> map(rs));
     }
 
@@ -113,7 +121,7 @@ public class DeliveryRequestRepository {
                                    JOIN sales.delivery_trip dt ON dt.delivery_trip_id = x.delivery_trip_id
                                   WHERE x.delivery_request_id = r.delivery_request_id AND x.state IN ('PLANNED', 'DELIVERED')
                                   ORDER BY (x.state = 'PLANNED') DESC, dt.delivery_date DESC, x.delivery_trip_id DESC LIMIT 1) tr ON TRUE
-             WHERE r.status <> 'DRAFT'
+             WHERE r.status <> 'DRAFT' AND r.removed_at IS NULL
                AND (CAST(:from AS date) IS NULL OR %1$s >= CAST(:from AS date))
                AND (CAST(:to AS date) IS NULL OR %1$s <= CAST(:to AS date))
                AND (CAST(:status AS text) IS NULL OR COALESCE(r.ship_status, 'UNSET') = CAST(:status AS text))
@@ -233,8 +241,22 @@ public class DeliveryRequestRepository {
     }
 
     public Optional<Row> findById(long id) {
-        return jdbc.query(ROW_SELECT + " WHERE r.delivery_request_id = :id", Map.of("id", id), (rs, n) -> map(rs))
+        return jdbc.query(ROW_SELECT + " WHERE r.delivery_request_id = :id AND r.removed_at IS NULL", Map.of("id", id), (rs, n) -> map(rs))
             .stream().findFirst();
+    }
+
+    /** Whether the request is one the manager may remove now ({@link #REMOVABLE}). */
+    public boolean isRemovable(long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT " + REMOVABLE + " FROM sales.delivery_request r WHERE r.delivery_request_id = :id",
+            Map.of("id", id), Boolean.class));
+    }
+
+    /** Soft delete: the row stays with who, when and why. Returns false when it was already removed. */
+    public boolean markRemoved(long id, String reason, long actorId) {
+        return jdbc.update("""
+            UPDATE sales.delivery_request SET removed_at = now(), removed_by = :a, removed_reason = :r
+             WHERE delivery_request_id = :id AND removed_at IS NULL
+            """, new MapSqlParameterSource().addValue("id", id).addValue("a", actorId).addValue("r", reason)) == 1;
     }
 
     public Optional<Row> findOpen(long ticketId) {
@@ -676,7 +698,7 @@ public class DeliveryRequestRepository {
 
     /** The order's most recently CONFIRMED invoice (by invoiced_at, then id): the only one a void may touch. */
     public Optional<Row> latestConfirmed(long ticketId) {
-        return jdbc.query(ROW_SELECT + " WHERE r.ticket_id = :t AND r.status = 'INVOICED'"
+        return jdbc.query(ROW_SELECT + " WHERE r.ticket_id = :t AND r.status = 'INVOICED' AND r.removed_at IS NULL"
             + " ORDER BY r.invoiced_at DESC, r.delivery_request_id DESC LIMIT 1",
             Map.of("t", ticketId), (rs, n) -> map(rs)).stream().findFirst();
     }
@@ -731,7 +753,7 @@ public class DeliveryRequestRepository {
     public BigDecimal invoicedTotal(long ticketId) {
         return jdbc.queryForObject("""
             SELECT COALESCE(SUM(invoice_total), 0) FROM sales.delivery_request
-             WHERE ticket_id = :t AND status = 'INVOICED'
+             WHERE ticket_id = :t AND status = 'INVOICED' AND removed_at IS NULL
             """, Map.of("t", ticketId), BigDecimal.class);
     }
 
@@ -739,7 +761,7 @@ public class DeliveryRequestRepository {
     public Optional<String> invoiceNumberHolder(String number) {
         return jdbc.query("""
             SELECT %s FROM sales.delivery_request r JOIN sales.ticket t ON t.ticket_id = r.ticket_id
-             WHERE r.status = 'INVOICED' AND regexp_replace(upper(r.invoice_number), '[[:space:]-]', '', 'g') = regexp_replace(upper(:no), '[[:space:]-]', '', 'g')
+             WHERE r.status = 'INVOICED' AND r.removed_at IS NULL AND regexp_replace(upper(r.invoice_number), '[[:space:]-]', '', 'g') = regexp_replace(upper(:no), '[[:space:]-]', '', 'g')
              LIMIT 1
             """.formatted(DISPLAY_CODE_SQL), Map.of("no", number), (rs, n) -> rs.getString(1)).stream().findFirst();
     }

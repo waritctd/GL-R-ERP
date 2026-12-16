@@ -128,7 +128,8 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
                 return new DeliveryTripDtos.OutboundItem(round, i.group(), i.day(), i.tripId(), i.tripDate(), i.tripSlot(),
                     i.tripVehicleType(), i.statusGroup(),
                     // Recorded or delivered but never given a status: the row is in ส่งแล้ว, so it does not say ยังไม่ระบุสถานะ.
-                    "DELIVERED".equals(i.group()) && round.shipStatus() == null ? "ส่งมอบสินค้าเรียบร้อย" : i.statusLabel(), i.recordedSource(), i.recordedByName(), i.recordedOn(), i.hasRecord(), i.correctionReason());
+                    "DELIVERED".equals(i.group()) && round.shipStatus() == null ? "ส่งมอบสินค้าเรียบร้อย" : i.statusLabel(), i.recordedSource(), i.recordedByName(), i.recordedOn(), i.hasRecord(), i.correctionReason(),
+                    i.removable() && WarehouseStaff.isPlanner(actor, employees)); // only the manager is offered ลบรายการ
             }).toList());
     }
 
