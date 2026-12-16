@@ -243,7 +243,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   const statusCell = (item) => {
     const { round } = item;
     const code = round.shipStatus;
-    const waits = !round.invoiceNumber; // no invoice yet: the chip says so (DD3), in the warning tone, whatever the status is
+    const waits = !round.invoiceNumber && item.group === 'QUEUE' && !code; // waiting for its invoice with no status of its own: the chip says so (DD3)
     const chip = (
       <span className={cn('inline-block rounded-full px-2.5 py-0.5 text-xs font-bold', waits ? 'bg-warning-bg text-warning-dark' : shipTone(code) ?? (code ? 'bg-info-bg text-info' : item.group === 'DELIVERED' ? 'bg-success-bg text-success-dark' : 'bg-surface-muted text-text-secondary'))} data-testid={`row-status-${round.roundId}`}>
         {waits ? NO_INVOICE : item.statusLabel}
@@ -309,7 +309,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
           {round.projectName ? <small className="block text-text-muted">โครงการ {round.projectName}</small> : null}
         </div>
         <div className={cn('min-w-0 [overflow-wrap:anywhere]', noInvoice && 'mobile:hidden')}>
-          <b className="block font-mono font-semibold">{round.invoiceNumber ?? '–'}</b>
+          <b className="block font-mono font-semibold">{round.invoiceNumber || '–'}</b>
           <small className="block text-text-muted">(ใบกำกับภาษี)</small>
           {round.otherDocs ? <small className="block text-text-muted">{round.otherDocs}</small> : null}
         </div>
@@ -442,7 +442,10 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
         message={(
           <div className="grid gap-2 text-sm text-text-secondary" data-testid="undo-dialog-body">
             {latest.isLoading ? <p className="m-0">กำลังโหลดรายการที่บันทึกล่าสุด…</p> : null}
-            {latest.error ? <p className="m-0 text-danger" role="alert">{latest.error.message}</p> : null}
+            {latest.error ? (
+              <p className="m-0 flex flex-wrap items-center gap-2 text-danger" role="alert">{latest.error.message}
+                <Button type="button" variant="secondary" className={BTN} data-testid="undo-retry" onClick={() => latest.refetch()}>ลองอีกครั้ง</Button></p>
+            ) : null}
             {latest.data ? (
               <>
                 <p className="m-0">จะยกเลิกการบันทึกส่งสินค้าครั้งล่าสุดของงานนี้ สินค้าที่บันทึกไว้จะกลับมาเป็นของที่ยังไม่ได้ส่ง</p>
