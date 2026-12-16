@@ -115,6 +115,8 @@ Checked in the code on 2026-12-16, for the three parts of ส่งของอ�
 - The note can be searched on ส่งของออก but does not show on the row. It shows on รายงานขนส่ง and in the status sheet.
 
 Owner ruling, 2026-12-16: the export and the note on รายงานขนส่ง are enough, they are not added to the ส่งของออก list. This feature is done.
+
+Replaced the same day by request #141 (spec 0026): ส่งของออก opens on ทั้งหมด (not ต้องทำ), and the note and an Excel export are on the list. Only the warehouse manager records deliveries and sets statuses (she may add her own); sales sends the request and follows the status.
 Code in `hr/salesdocuments`, `hr/deliveryrequest`, `features/quotations` (`MoneyList.jsx`), `features/fulfilment`, `features/warehouse`
 
 ### 42. การรับเงิน opens the source document (request #136) · done

@@ -135,6 +135,8 @@ Changed:
 
 ## ส่งของออก views (request #140, 2026-12-15)
 
+> **Replaced by [spec 0026](0026-delivery-desk.md) (request #141, 2026-12-16):** the default view is now ทั้งหมด (not ต้องทำ); the four views become ทั้งหมด, รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง and ส่งสินค้าแล้ว; the list is paged and sortable; the Excel export is built; and only the warehouse manager records deliveries or sets statuses. The text below is kept as history.
+
 ส่งของออก is one list of every delivery request, in four views picked by three count cards (ต้องทำ, อยู่ในรอบรถ, ส่งแล้ว) or by chips (those three and ทั้งหมด). The default is ต้องทำ, the to-do list above.
 
 - **Groups, none overlapping**, over the requests of live deals. ต้องทำ is exactly what `home` lists as toCheck, toInvoice, waiting and pickups (one shared SQL predicate). อยู่ในรอบรถ is an invoiced request with goods left that is PLANNED on a trip. ส่งแล้ว is an invoiced request with nothing left; it also counts when its deal is COMPLETED, since delivering a request does not end the deal's ACTIVE life, only the CEO's close does.
@@ -142,7 +144,7 @@ Changed:
 - **Search** matches the buyer and customer name, invoice number, job code, project name and the request's note, in every group. Counts on the chips and cards follow the search, and the dates for ส่งแล้ว, whatever view is shown. With no search typed, ต้องทำ always equals the tab badge.
 - **Rows** keep their style. อยู่ในรอบรถ rows show the trip's date, slot and vehicle type and a ดูรอบรถ button (the trips tab with that trip open); ส่งแล้ว rows show ส่งเมื่อ; in ทั้งหมด each row carries its group. The status menu stays the planner's on every row.
 - **API**: `GET /api/delivery-trips/outbound?view=&q=&from=&to=`, same access as `home`, no money, at most 300 rows (`truncated`). The view, search and dates live in the address (`?view= ?q= ?from= ?to=`).
-- **Parked**: a filter by document type (ใบกำกับ, ใบส่งของ and so on) and an Excel export of the list. Neither is built or shown.
+- **Parked** (the Excel export of the list is built since spec 0026): a filter by document type (ใบกำกับ, ใบส่งของ and so on). Not built or shown.
 
 ## Gaps
 

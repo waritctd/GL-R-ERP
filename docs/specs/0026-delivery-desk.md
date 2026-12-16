@@ -1,0 +1,58 @@
+# 0026. ส่งของออก as the delivery desk, and the warehouse manager's own statuses
+
+**Date**: 2026-12-16
+**Status**: In Progress
+
+## Summary
+
+Problem request #141. The warehouse (delivery) manager found that jobs reach ส่งแล้ว without her touching them, that requests set to ตามรอบรถ with no round are not in her queue, and that she needs statuses of her own. She wants the list laid out as in #140. The owner approved an interactive prototype on 2026-12-16 and asked for these behaviours to be fixed too.
+
+This spec replaces three rulings of spec 0023 (marked there): the default view ต้องทำ, "Excel export parked", and who may record a delivery.
+
+## Owner rulings (2026-12-16)
+
+1. Sales must not record deliveries. Only the warehouse manager does (`WarehouseStaff.isPlanner`, never a fixed employee). She sees which orders need delivery and opens the rounds herself.
+2. She may add her own delivery statuses. Each counts as either the queue or delivered.
+3. Cards, chips and columns use her wording. The look stays the portal's own.
+4. A tax invoice may be issued by the people who hold the existing `ISSUE_TAX_INVOICE` grant and by the warehouse manager. Import never.
+5. ใบจ่ายสินค้า, ใบยืมสินค้า and ใบคืนสินค้า come later. Not built here.
+
+## Who may act (the backend decides)
+
+- **Record a delivery** (`POST /api/delivery-requests/{rid}/deliveries`, the legacy `/api/tickets/{id}/deliveries*`, the pickup handover, the `RECORD_PARTIAL_DELIVERY` and `COMPLETE_DELIVERY` actions, the viewer flag `canRecordDelivery`): the warehouse manager only. A rep, the CEO and other warehouse staff get 403. The legacy ticket routes refuse warehouse staff outright, because they answer with the whole priced deal; the manager records through the price-free round route.
+- **Set a status** (`PATCH .../ship-status`): the manager only. Sales reads the status.
+- **Sales still creates, edits and sends a request** and sets the customer code (`canWriteDeliveryRounds` is unchanged). A job with goods ready and no request points the rep to sending the request to the warehouse.
+- **Issue a tax invoice**: one rule, `auth/TaxInvoiceIssuer` (grant holders or the manager, never import), used wherever the grant means "who may issue". Money views stay grant only (`holdsGrant`), so the manager still sees no prices and no expected amount. For a SENT request she can check and issue in one step; returning it to sales with a reason stays. No grant is written to any data.
+- A hand-set job stage (such as DELIVERED) or an automatic stage change never delivers a request. Classification reads only delivery records and quantities.
+
+## Queue and delivered
+
+- **Queue** (รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง): every sent request not yet delivered: waiting for its invoice, ตามรอบรถ with no round (shown as ยังไม่ได้จัดรอบรถ), on an open round (date and slot), pickups not collected, partly delivered, postponed.
+- **Delivered** (ส่งสินค้าแล้ว): what the manager recorded, what already counted as delivered before (old records, imported rows marked ส่งมอบสินค้าเรียบร้อย), or a status on the delivered side.
+- Cancelled requests keep today's treatment: with goods left they stay in the queue, with nothing left they count as delivered.
+- Choosing a delivered-side status opens the record dialog and saves both together. A partial quantity keeps the job in the queue. A request with no item lines is recorded as delivered in full after a confirmation.
+- Delivered back to the queue is allowed only where no delivery was recorded against goods or stock (there is no undo for a recorded delivery); with a confirmation. A recorded one answers 409.
+
+## Her own statuses (V286)
+
+Table `sales.delivery_ship_status` (code, label, group QUEUE or DELIVERED, system, active, sort, created by and at). The built-in eight are seeded locked (DELIVERED is the only delivered-side one). The two CHECK constraints on `ship_status` are replaced by foreign keys, so old rows stay valid. A used status is stopped (เลิกใช้), never deleted; its group cannot change once used; duplicate or empty labels are refused. "จัดการสถานะ" is the last item of the status menu. Every screen, the report, the exports, notifications and the history print the label from the catalog.
+
+## The desk
+
+Cards: งานทั้งหมดที่ฝ่ายขายร้องขอ, รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง, ส่งสินค้าแล้ว. Chips: ทั้งหมด, รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง N, ส่งสินค้าแล้ว N. Opens on ทั้งหมด, newest day first. Columns, the first four sortable: วันที่ส่งสินค้า, ชื่อลูกค้าที่ออกใบกำกับภาษี, เลขที่ใบกำกับ / เอกสารอื่นๆ, สถานะของงาน (the menu is in the row), หมายเหตุ, การทำงานต่อ. A row with no invoice is tinted and reads "รอออกเอกสาร - ใบกำกับภาษี", with ออกเอกสาร for those who may issue. A delivered row says how and by whom it was recorded, or that it was imported. Search, a วันที่ส่ง range, Excel export of the filtered rows, and บันทึกการส่งสินค้า for the manager. The รอบการจัดส่ง tab's button reads "เปิดรอบรถ". No document type filter. On a phone (390 px) each row is a card, controls are 44 px.
+
+## API
+
+- `GET /api/delivery-trips/outbound?view=ALL|QUEUE|DELIVERED&q=&from=&to=&sort=date|customer|doc|status&dir=&page=&size=` → `{ today, counts: { all, queue, delivered }, page, size, total, items }`. Paged on the server (size 50, at most 100); counts cover the whole filtered set. Same access as `home` (import refused).
+- `GET /api/delivery-trips/outbound/export` (same filters, xlsx, 5,000 rows at most).
+- `GET|POST /api/delivery-requests/ship-statuses`, `PATCH /api/delivery-requests/ship-statuses/{code}` (writes: the manager).
+- `POST .../deliveries` takes an optional `shipStatus`.
+
+## Tests
+
+`DeliveryDeskIntegrationTest` (who may record, sales still sends, the manager issues and import does not, ตามรอบรถ without a round stays queued, a hand-set stage does not deliver, her status in each group, old rows after the migration), the revised outbound test, and the frontend desk and catalog tests.
+
+## Left out
+
+- Putting a recorded delivery back to the queue (there is no undo for the stock and goods it moved).
+- ใบจ่ายสินค้า, ใบยืมสินค้า, ใบคืนสินค้า (ruling 5).
