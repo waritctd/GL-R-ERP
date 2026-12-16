@@ -336,7 +336,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
             onChange={(e) => setSearch(e.target.value)} />
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 mobile:w-full">
             <span className="text-sm font-semibold text-text-muted">ประเภทเอกสาร:</span>
-            <PhoneChips label="ประเภทเอกสาร" value={docType} onChange={(v) => setFilters({ type: v, page: '' })} items={[{ id: 'ALL', label: 'ทั้งหมด' }, { id: 'GI', label: 'ใบจ่ายสินค้า' }]} scroll className="min-w-0 max-w-full" />
+            <PhoneChips label="ประเภทเอกสาร" value={docType} onChange={(v) => setFilters({ type: v, page: '' })} items={[{ id: 'ALL', label: 'ทุกประเภท' }, { id: 'GI', label: 'ใบจ่ายสินค้า' }]} scroll className="min-w-0 max-w-full" />
           </div>
           {docType === 'GI' ? null : <PhoneChips label="มุมมองส่งของออก" value={view} onChange={(v) => setFilters({ view: v, type: '', page: '' })} items={chipItems} scroll className="min-w-0 max-w-full" />}
           <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">

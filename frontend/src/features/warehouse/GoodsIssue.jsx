@@ -187,6 +187,11 @@ function GoodsIssueFields({ jobId, start, onClose, onIssued }) {
   );
 }
 
+// The history table: fixed shares like the main desk, so every row lines up. `tablet:` and `mobile:` are max-width variants, so the
+// columns are the default and the phone stacks them (the old `tablet:grid-cols-` put the columns on small screens only).
+const GI_GRID = 'grid-cols-[minmax(0,14fr)_minmax(0,26fr)_minmax(0,16fr)_minmax(0,14fr)_minmax(0,12fr)_minmax(0,18fr)] mobile:grid-cols-1';
+const GI_COLUMNS = ['เลขที่ใบจ่าย', 'ลูกค้า', 'เลขที่ใบกำกับ', 'ยอดรวม', 'สถานะ', 'การทำงานต่อ'];
+
 const statusChip = (g) => (g.status === 'CANCELLED'
   ? <span className="inline-block rounded-full bg-danger-bg px-2.5 py-0.5 text-xs font-bold text-danger">ยกเลิก</span>
   : <span className="inline-block rounded-full bg-success-bg px-2.5 py-0.5 text-xs font-bold text-success">ออกแล้ว</span>);
@@ -263,18 +268,23 @@ export function GoodsIssueHistory({ q = '', from = '', to = '', page = 0, onPage
     <section className="min-w-0 rounded-md border border-border bg-surface" data-testid="gi-history" aria-label="ใบจ่ายสินค้า">
       {canSetNumber ? <NextNumber /> : null}
       {items.length ? (
+        <>
+        <div className={cn('grid items-center gap-x-3 border-0 border-b border-solid border-border-subtle px-4 py-2 text-xs font-bold text-text-secondary mobile:hidden', GI_GRID)} aria-hidden="true">
+          {GI_COLUMNS.map((label) => <span key={label} className={label === 'การทำงานต่อ' ? 'text-right' : undefined}>{label}</span>)}
+        </div>
         <ul className="m-0 list-none divide-y divide-border-subtle p-0">
           {items.map((g) => (
-            <li key={g.id} className="grid min-h-12 items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm tablet:grid-cols-[8rem_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_6rem_auto]" data-testid={`gi-row-${g.id}`} data-status={g.status}>
+            <li key={g.id} className={cn('grid min-h-12 items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm', GI_GRID)} data-testid={`gi-row-${g.id}`} data-status={g.status}>
               <b className="font-mono">{g.docNumber}</b>
               <span className="min-w-0 [overflow-wrap:anywhere]">{g.customerName || '—'}<small className="block text-text-muted">{g.ticketCode ?? 'ไม่มีงาน'} · {formatThaiDate(g.issuedOn)}</small></span>
               <span className="font-mono">{g.invoiceNumber || <span className="text-text-muted">ยังไม่มีใบกำกับ</span>}</span>
               <span>{formatMoney(g.totalAmount)}</span>
               <span>{statusChip(g)}</span>
-              <Button type="button" variant="secondary" className={BTN} data-testid={`gi-open-${g.id}`} onClick={() => onOpen(g.id)}>ดูเอกสาร</Button>
+              <span className="flex justify-end"><Button type="button" variant="secondary" className={BTN} data-testid={`gi-open-${g.id}`} onClick={() => onOpen(g.id)}>ดูเอกสาร</Button></span>
             </li>
           ))}
         </ul>
+        </>
       ) : <p className="m-0 px-4 py-4 text-sm text-text-muted" data-testid="gi-empty">{q || from || to ? 'ไม่พบใบจ่ายที่ตรงกับที่ค้นหา' : 'ยังไม่มีใบจ่ายสินค้า'}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-border-subtle px-4 py-2 text-xs text-text-muted">
         <span data-testid="gi-total">แสดง {items.length} จาก {total} รายการ</span>
