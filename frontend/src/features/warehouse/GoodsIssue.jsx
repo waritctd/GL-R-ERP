@@ -269,7 +269,7 @@ export function GoodsIssueHistory({ q = '', from = '', to = '', page = 0, onPage
       {canSetNumber ? <NextNumber /> : null}
       {items.length ? (
         <>
-        <div className={cn('grid items-center gap-x-3 border-0 border-b border-solid border-border-subtle px-4 py-2 text-xs font-bold text-text-secondary mobile:hidden', GI_GRID)} role="row">
+        <div className={cn('grid items-center gap-x-3 border-0 border-b border-solid border-border-subtle px-4 py-2 text-xs font-bold text-text-secondary mobile:hidden', GI_GRID)} aria-hidden="true">
           {GI_COLUMNS.map((label) => <span key={label} className={label === 'การทำงานต่อ' ? 'text-right' : undefined}>{label}</span>)}
         </div>
         <ul className="m-0 list-none divide-y divide-border-subtle p-0">
