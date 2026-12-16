@@ -372,13 +372,35 @@ public class DeliveryRequestService {
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
             throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะงานนี้ไม่ได้อยู่ในสถานะดำเนินการแล้ว กรุณาติดต่อฝ่ายบัญชี");
         }
-        if (s.closeConfirmedAt() != null || DealStage.CLOSED_PAID.equals(s.salesStage())) {
+        if (s.closeConfirmedAt() != null) {
             throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะฝ่ายบัญชียืนยันพร้อมปิดงานแล้ว กรุณาติดต่อฝ่ายบัญชี");
         }
         if (rounds.hasActiveCommission(s.id())) {
             throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะงานนี้มีคอมมิชชันแล้ว กรุณาติดต่อฝ่ายบัญชี");
         }
         boolean wasComplete = FulfilmentStatus.FULLY_DELIVERED.equals(s.fulfillmentStatus());
+        // A deal paid in full before delivery went to CLOSED_PAID by itself when this record completed it (maybeAdvanceClosedPaid):
+        // nobody at accounting confirmed anything, so that case is undone too. A CLOSED_PAID the record did not cause is refused.
+        boolean closedByThisRecord = DealStage.CLOSED_PAID.equals(s.salesStage()) && wasComplete
+            && !DealStage.CLOSED_PAID.equals(rec.prevSalesStage()) && rounds.autoClosedPaid(s.id());
+        if (DealStage.CLOSED_PAID.equals(s.salesStage()) && !closedByThisRecord) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะงานนี้ปิดงานแล้ว และไม่ได้ปิดอัตโนมัติจากการส่งสินค้าครั้งนี้ กรุณาติดต่อฝ่ายบัญชี");
+        }
+        // The stage before this record advanced the deal, from its snapshot, else from the automatic stage events of the completion.
+        String stageBefore = null;
+        if (wasComplete && (DealStage.DELIVERED.equals(s.salesStage()) || closedByThisRecord)) {
+            String snap = rec.prevSalesStage();
+            stageBefore = snap != null && !DealStage.DELIVERED.equals(snap) ? snap : rounds.stageBeforeAutoDelivered(s.id()).orElse(null);
+            if (stageBefore != null && DealStage.DELIVERED.equals(stageBefore)) {
+                stageBefore = null;
+            }
+            if (closedByThisRecord && stageBefore == null) {
+                throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะย้อนขั้นของงานกลับไปก่อนส่งสินค้าไม่ได้ กรุณาติดต่อฝ่ายบัญชี");
+            }
+        }
+        // Every delivered stop of the request goes with the undo only when the request was finished: a stop is marked delivered
+        // only after nothing is left on it (recordDelivery and DeliveryTripService#deliver both record the rest first).
+        boolean requestFinished = rounds.lines(rid).stream().noneMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
         rounds.archiveRecord(rec.deliveryId(), actor.id());
         // The deal's fulfilment: what the record stored, else what the remaining facts support, never a guess.
         // Another record on the deal (this request's earlier one, or another request's) means goods are still delivered, so never
@@ -390,19 +412,16 @@ public class DeliveryRequestService {
                 : rounds.hasGoodsReceivedEvent(s.id()) ? FulfilmentStatus.GOODS_RECEIVED : null;
         }
         tickets.updateFulfillmentStatus(s.id(), fulfilment);
-        // The stage the record advanced (DELIVERED), put back only while the deal still stands on it.
-        String stageNow = s.salesStage();
-        if (wasComplete && DealStage.DELIVERED.equals(stageNow)) {
-            String before = rec.prevSalesStage() != null && !DealStage.DELIVERED.equals(rec.prevSalesStage()) ? rec.prevSalesStage()
-                : rounds.stageBeforeAutoDelivered(s.id()).orElse(null);
-            if (before != null && !DealStage.DELIVERED.equals(before)) {
-                tickets.updateSalesStage(s.id(), before);
-                tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.STAGE_CHANGED, DealStage.DELIVERED, before,
-                    "ย้อนขั้นตอนเพราะยกเลิกการบันทึกการส่งสินค้า");
-            }
+        // The stage the record advanced the deal to (DELIVERED, or CLOSED_PAID when paid in full before), put back to what it was.
+        if (stageBefore != null) {
+            tickets.updateSalesStage(s.id(), stageBefore);
+            tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.STAGE_CHANGED, s.salesStage(), stageBefore,
+                "ย้อนขั้นตอนเพราะยกเลิกการบันทึกการส่งสินค้า");
         }
         // The stop on a trip no longer counts as delivered, and the request goes back to no stated status: not yet scheduled, in the queue.
-        rounds.clearDeliveredStops(rid);
+        if (requestFinished) {
+            rounds.clearDeliveredStops(rid);
+        }
         if (round.shipStatus() != null && isDeliveredGroup(round.shipStatus())) {
             rounds.setShipStatus(rid, null, round.shipRemark());
         }
@@ -584,16 +603,16 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.FORBIDDEN, "คำขอที่ยกเลิกแล้ว เฉพาะผู้จัดรอบรถของคลังที่เปลี่ยนสถานะได้");
         }
         boolean goodsLeft = workLeft(rid, round);
-        if ("CANCELLED".equals(status) && !goodsLeft) {
+        if ("CANCELLED".equals(status) && !goodsLeft && !rounds.lines(rid).isEmpty()) {
             throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ส่งของครบแล้ว ยกเลิกไม่ได้");
         }
-        // Back to the queue only where nothing was recorded against goods or stock (an imported row with a status only). A delivery
-        // record has no undo, so a request that has one stays delivered.
+        // A request with a recorded delivery goes back to the queue only through the undo (one record at a time). A request with no item
+        // lines (an imported row with a status only) changes status freely, both ways: no delivery refusals apply to it.
         boolean wasDone = isDeliveredGroup(round.shipStatus()) || (DeliveryRequestDtos.INVOICED.equals(round.status()) && !goodsLeft);
         if (wasDone && !isDeliveredGroup(status) && !status.equals(round.shipStatus()) && !rounds.lines(rid).isEmpty() && rounds.hasDeliveryRecord(rid)) {
             throw new ApiException(HttpStatus.CONFLICT, "บันทึกการส่งสินค้าไว้แล้ว ให้ใช้ ย้ายกลับไปคิวรอส่ง (ยกเลิกการบันทึกล่าสุด) แทน");
         }
-        if (wasDone && !isDeliveredGroup(status) && !"CANCELLED".equals(status) && rounds.lines(rid).isEmpty()) {
+        if (wasDone && !isDeliveredGroup(status) && rounds.lines(rid).isEmpty()) {
             rounds.clearDeliveredStops(rid); // a request with no lines is finished through its stop too: back to the queue clears it
         }
         // A status on the delivered side says the goods left: with goods still to deliver the manager records the delivery first

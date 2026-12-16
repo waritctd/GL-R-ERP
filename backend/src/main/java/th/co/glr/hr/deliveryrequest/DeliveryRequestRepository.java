@@ -424,14 +424,19 @@ public class DeliveryRequestRepository {
             """, Map.of("id", id), Long.class);
     }
 
-    /** The request's newest delivered stop goes back to not scheduled (REMOVED); earlier delivered stops stay. A finished trip stays finished. */
+    /** Every delivered stop of the request goes back to not scheduled (REMOVED). A finished trip stays finished. */
     public int clearDeliveredStops(long id) {
-        return jdbc.update("""
-            UPDATE sales.delivery_trip_round SET state = 'REMOVED', updated_at = clock_timestamp()
-             WHERE delivery_request_id = :id AND state = 'DELIVERED'
-               AND delivery_trip_id = (SELECT x.delivery_trip_id FROM sales.delivery_trip_round x WHERE x.delivery_request_id = :id AND x.state = 'DELIVERED'
-                                        ORDER BY x.updated_at DESC, x.delivery_trip_id DESC LIMIT 1)
-            """, Map.of("id", id));
+        return jdbc.update("UPDATE sales.delivery_trip_round SET state = 'REMOVED', updated_at = clock_timestamp() WHERE delivery_request_id = :id AND state = 'DELIVERED'",
+            Map.of("id", id));
+    }
+
+    /** Whether the deal's current CLOSED_PAID came from the automatic advance (a deal paid in full before delivery): the latest stage change is that one. */
+    public boolean autoClosedPaid(long ticketId) {
+        return jdbc.queryForList("""
+            SELECT to_status = 'CLOSED_PAID' AND message = :note FROM sales.ticket_event
+             WHERE ticket_id = :t AND kind = 'STAGE_CHANGED' ORDER BY event_id DESC LIMIT 1
+            """, Map.of("t", ticketId, "note", th.co.glr.hr.ticket.TicketRepository.AUTO_STAGE_NOTE), Boolean.class)
+            .stream().findFirst().orElse(false);
     }
 
     /** What the deal was before delivery advanced it to DELIVERED on its own: the stage that event left, when there is one. */
@@ -466,7 +471,7 @@ public class DeliveryRequestRepository {
             Map.of("t", ticketId), Boolean.class));
     }
 
-    /** Goods were recorded against this request (a delivery record exists). Nothing undoes that, so it never goes back to the queue. */
+    /** Goods were recorded against this request (a delivery record exists). A status change cannot take it back; the manager's undo does, one record at a time. */
     public boolean hasDeliveryRecord(long id) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
             "SELECT EXISTS (SELECT 1 FROM sales.delivery_record WHERE delivery_request_id = :id)", Map.of("id", id), Boolean.class));
