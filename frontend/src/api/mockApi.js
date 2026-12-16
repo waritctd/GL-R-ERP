@@ -7180,7 +7180,21 @@ function buildCommissionRecord(record) {
       invoiceAttachmentFileName: null,
       ...record.invoiceDetails,
     },
+    job: mockCommissionJob(record.sourceTicketId),
   });
+}
+
+// Mirrors CommissionRepository#mapRecord's CommissionJob: the linked งาน's code, customer and project, read live
+// from the ticket (display only), null when the line has no งาน.
+function mockCommissionJob(ticketId) {
+  const ticket = ticketId == null ? null : db.tickets.find((t) => t.id === ticketId);
+  if (!ticket?.code) return null;
+  return {
+    ticketId: ticket.id,
+    code: ticket.code,
+    customerName: ticket.customerName ?? null,
+    projectName: ticket.projectId ? (mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null) : null,
+  };
 }
 
 function employeeForUser(user) {

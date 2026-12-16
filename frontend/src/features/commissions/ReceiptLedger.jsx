@@ -1,7 +1,5 @@
 import { Fragment, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../../api/index.js';
-import { queryKeys } from '../../api/queryKeys.js';
+import { Link } from 'react-router-dom';
 import { Button } from '../../components/common/Button.jsx';
 import { DeskPanel, DeskTag, deskTable } from '../../components/common/desk.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
@@ -17,6 +15,9 @@ import {
   countsTowardBase,
   formatWeight,
   isManualKind,
+  isUnlinkedReceipt,
+  jobOf,
+  jobSubline,
   kindLabel,
   recordWeight,
 } from './commissionRecord.js';
@@ -54,6 +55,22 @@ function Identity({ record }) {
       <span className="text-sm text-text-muted">{kindLabel(record.kind)}</span>
     </span>
   );
+}
+
+/** The งาน a line came from: customer (opens the งาน), then its code and project. A receipt line with no งาน yet
+ * says so; a manual entry has none and shows nothing. */
+export function JobCell({ record, small = 'block text-sm text-text-muted' }) {
+  const job = jobOf(record);
+  if (job) {
+    return (
+      <span className="grid min-w-0">
+        <Link to={`/tickets/${job.ticketId}`} className="font-bold text-link underline underline-offset-2 [overflow-wrap:anywhere]">{job.customerName || job.code}</Link>
+        <span className={cn(small, '[overflow-wrap:anywhere]')}>{jobSubline(job)}</span>
+      </span>
+    );
+  }
+  if (isUnlinkedReceipt(record)) return <span><StatusBadge tone="warning">ยังไม่ผูกงาน</StatusBadge></span>;
+  return <span className="text-text-muted">—</span>;
 }
 
 function WeightChip({ record }) {
@@ -99,7 +116,7 @@ export function ReceiptLedger({ records, loading }) {
             return (
               <li key={record.id} data-testid={`receipt-row-${record.id}`} className="grid min-w-0 gap-3 rounded-md border border-border bg-surface p-3">
                 <div className="flex min-w-0 items-start justify-between gap-3">
-                  <Identity record={record} />
+                  {manual ? <Identity record={record} /> : <JobCell record={record} />}
                   <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                 </div>
                 {manual ? (
@@ -110,6 +127,8 @@ export function ReceiptLedger({ records, loading }) {
                     <dd className="m-0 text-right font-bold tabular-nums [overflow-wrap:anywhere]">{formatMoney(record.commissionableBase)}</dd>
                     <dt className="text-text-muted">ที่เข้าฐาน</dt>
                     <dd className="m-0 text-right font-bold tabular-nums [overflow-wrap:anywhere]">{counts ? formatMoney(baseContribution(record)) : 'ไม่เข้าฐาน'}</dd>
+                    <dt className="text-text-muted">ใบกำกับ</dt>
+                    <dd className="m-0 text-right font-mono [overflow-wrap:anywhere]">{record.invoiceDetails?.invoiceNumber}</dd>
                     <dt className="text-text-muted">วันที่</dt>
                     <dd className="m-0 text-right">{dateOf(record)}</dd>
                   </dl>
@@ -125,11 +144,12 @@ export function ReceiptLedger({ records, loading }) {
         </ul>
       ) : (
         <div className="min-w-0 overflow-x-auto rounded-md border border-border bg-surface">
-          <table className="w-full min-w-[44rem] border-collapse text-left text-md">
+          <table className="w-full min-w-[52rem] border-collapse text-left text-md">
             <thead>
               <tr className="bg-surface-muted text-2xs font-extrabold uppercase tracking-[0.04em] text-text-muted">
                 <th scope="col" className="w-14 px-3 py-2.5"><span className="sr-only">ขยาย</span></th>
                 <th scope="col" className="px-3 py-2.5">วันที่</th>
+                <th scope="col" className="px-3 py-2.5">งาน</th>
                 <th scope="col" className="px-3 py-2.5">เลขที่</th>
                 <th scope="col" className="px-3 py-2.5">สถานะ</th>
                 <th scope="col" className="px-3 py-2.5 text-right">ยอดไม่รวม VAT</th>
@@ -147,6 +167,7 @@ export function ReceiptLedger({ records, loading }) {
                   <tr data-testid={`receipt-row-${record.id}`}>
                     <td className="px-3 py-2"><ExpandButton expanded={expanded} onToggle={() => toggle(record.id)} /></td>
                     <td className="whitespace-nowrap px-3 py-2 text-text-secondary">{dateOf(record)}</td>
+                    <td className="min-w-0 px-3 py-2"><JobCell record={record} /></td>
                     <td className="min-w-0 px-3 py-2"><Identity record={record} /></td>
                     <td className="px-3 py-2"><StatusBadge tone={status.tone}>{status.label}</StatusBadge></td>
                     <td className={cn('px-3 py-2 text-right tabular-nums', manual && 'text-text-muted')}>{manual ? '—' : formatMoney(record.commissionableBase)}</td>
@@ -157,7 +178,7 @@ export function ReceiptLedger({ records, loading }) {
                   </tr>
                   {expanded ? (
                     <tr>
-                      <td colSpan={7} className="px-3 pb-3"><ReceiptChain record={record} compact /></td>
+                      <td colSpan={8} className="px-3 pb-3"><ReceiptChain record={record} compact /></td>
                     </tr>
                   ) : null}
                 </tbody>
@@ -175,14 +196,9 @@ const EMPTY_TITLE = 'ยังไม่มีรายการค่าคอ�
 const EMPTY_DESCRIPTION = 'ค่าคอมจากใบกำกับที่บันทึกเดือนนี้จะอยู่ในรอบเดือนถัดไป — ลองกด “รอบถัดไป” หรือรอฝ่ายบัญชีบันทึกใบกำกับ';
 
 /** The rep's receipts on desktop. Footer money is the server's month summary, never a sum of the rows. The job
- * column comes from the rep's own deal list (a commission record carries only sourceTicketId). */
+ * column is the record's own `job` (server CommissionJob). */
 export function DeskReceiptLedger({ records, loading, summary }) {
   const [expandedId, setExpandedId] = useState(null);
-  const { data: tickets = [] } = useQuery({
-    queryKey: queryKeys.ticketList(''),
-    queryFn: () => api.tickets.list({}).then((response) => response?.tickets ?? []),
-    enabled: records.some((record) => record.sourceTicketId != null),
-  });
   const { th, td, num, foot, small } = deskTable;
 
   return (
@@ -200,7 +216,7 @@ export function DeskReceiptLedger({ records, loading, summary }) {
           <table className={deskTable.table}>
             <thead>
               <tr>
-                <th scope="col" className={cn(th, 'w-[20%]')}>งาน</th>
+                <th scope="col" className={cn(th, 'w-[26%]')}>งาน</th>
                 <th scope="col" className={th}>ใบกำกับ / ใบเสร็จ</th>
                 <th scope="col" className={cn(th, num)}>ยอดรับเงิน</th>
                 <th scope="col" className={cn(th, num)}>ที่เข้าฐานคิดค่าคอม</th>
@@ -214,19 +230,11 @@ export function DeskReceiptLedger({ records, loading, summary }) {
                 const manual = isManualKind(record.kind);
                 const counts = countsTowardBase(record);
                 const expanded = expandedId === record.id;
-                const ticket = tickets.find((item) => item.id === record.sourceTicketId);
                 const cell = cn(td, expanded && '!border-b-0');
                 return (
                   <Fragment key={record.id}>
                     <tr data-testid={`receipt-row-${record.id}`}>
-                      <td className={cell}>
-                        {ticket ? (
-                          <>
-                            {ticket.customerName || 'ไม่ระบุลูกค้า'}
-                            <span className={cn(small, 'whitespace-nowrap')}>{ticket.code}</span>
-                          </>
-                        ) : '—'}
-                      </td>
+                      <td className={cell}><JobCell record={record} small={small} /></td>
                       <td className={cn(cell, !manual && 'desktop-wide:whitespace-nowrap')}>
                         <Button
                           type="button"

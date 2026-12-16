@@ -14,8 +14,8 @@ import {
   formatThaiMonthYearFromMonthInputValue as shortMonth,
   formatThaiMonthYearLongFromMonthInputValue as longMonth,
 } from '../../utils/format.js';
-import { CHIPS, STAGES, baseOf, shiftMonth } from './approvalShared.js';
-import { MANUAL_KIND_LABELS, describeCommissionWeight, isManualKind, monthOf } from './commissionRecord.js';
+import { CHIPS, STAGES, baseOf, chipHidden, rowsForChip, shiftMonth } from './approvalShared.js';
+import { MANUAL_KIND_LABELS, describeCommissionWeight, isManualKind, jobOf, jobSearchText, jobSubline, monthOf } from './commissionRecord.js';
 
 // The commission approval board on a phone (boards H48, H49): expanded approval cards, one flat list of the round,
 // and a standalone invoice view. Desktop and tablet keep ApprovalBoard's own layout. Presentation only: every
@@ -141,10 +141,10 @@ export function PhoneApproval({ data, on }) {
   const [search, setSearch] = useState('');
   const [shown, setShown] = useState(20);
   const needle = search.trim().toLowerCase();
-  const base = filter === 'REJECTED' ? rejectedRows : counted.filter((r) => filter === 'all' || r.status === filter);
-  const rows = base.filter((r) => !needle || `${labelOf(r)} ${r.salesRepName ?? ''} ${r.manualReason ?? ''}`.toLowerCase().includes(needle));
-  const countOf = (key) => (key === 'all' ? counted.length : key === 'REJECTED' ? rejectedRows.length : counted.filter((r) => r.status === key).length);
-  const chipItems = CHIPS.filter((chip) => chip.key !== 'REJECTED' || rejectedRows.length > 0).map((chip) => ({ id: chip.key, label: `${chip.label} ${countOf(chip.key)}` }));
+  const base = rowsForChip(filter, counted, rejectedRows);
+  const rows = base.filter((r) => !needle || `${labelOf(r)} ${jobSearchText(r)} ${r.salesRepName ?? ''} ${r.manualReason ?? ''}`.toLowerCase().includes(needle));
+  const countOf = (key) => rowsForChip(key, counted, rejectedRows).length;
+  const chipItems = CHIPS.filter((chip) => !chipHidden(chip.key, countOf(chip.key))).map((chip) => ({ id: chip.key, label: `${chip.label} ${countOf(chip.key)}` }));
   const target = (items) => monthOf(items[0].commission);
   return (
     <>
@@ -223,8 +223,8 @@ export function PhoneApproval({ data, on }) {
       <PhoneSection title="รายการทั้งหมดในรอบนี้" meta={`${counted.length} รายการ`}>
         <label className="flex min-h-12 items-center gap-2 rounded-md border-[1.5px] border-solid border-border-input bg-surface px-3.5 text-text-muted">
           <Icon name="search" size={18} aria-hidden="true" />
-          <span className="sr-only">ค้นหาเลขที่ใบกำกับ / ชื่อ Sales</span>
-          <input type="search" placeholder="ค้นหาเลขที่ใบกำกับ / ชื่อ Sales" value={search} onChange={(e) => { setSearch(e.target.value); setShown(20); }} className="min-w-0 flex-1 border-0 bg-transparent py-2 text-lg text-text outline-none placeholder:text-text-muted" />
+          <span className="sr-only">ค้นหางาน / ลูกค้า / ใบกำกับ / ชื่อ Sales</span>
+          <input type="search" placeholder="ค้นหางาน / ลูกค้า / ใบกำกับ / Sales" value={search} onChange={(e) => { setSearch(e.target.value); setShown(20); }} className="min-w-0 flex-1 border-0 bg-transparent py-2 text-lg text-text outline-none placeholder:text-text-muted" />
         </label>
         <PhoneChips items={chipItems} value={filter} onChange={(v) => { setFilter(v); setShown(20); }} label="สถานะ" />
         {rows.length === 0 ? (
@@ -233,13 +233,20 @@ export function PhoneApproval({ data, on }) {
           <PhoneCard>
             {rows.slice(0, shown).map((record) => {
               const manual = isManualKind(record.kind);
+              const job = jobOf(record);
+              const who = [record.salesRepName || record.salesRepId, record.managerApprovedAt ? `ผู้จัดการ: ${formatThaiDate(record.managerApprovedAt)}` : null].filter(Boolean).join(' · ');
               return (
                 <PhoneRow
                   key={record.id}
                   data-testid={`all-row-${record.id}`}
                   onClick={() => on.open(record.id)}
-                  title={manual ? (MANUAL_KIND_LABELS[record.kind] || record.kind) : <Code>{record.invoiceDetails.invoiceNumber}</Code>}
-                  lines={[[record.salesRepName || record.salesRepId, record.managerApprovedAt ? `ผู้จัดการ: ${formatThaiDate(record.managerApprovedAt)}` : null].filter(Boolean).join(' · ')]}
+                  title={manual ? (MANUAL_KIND_LABELS[record.kind] || record.kind)
+                    : job ? (job.customerName || job.code)
+                      : <span className="text-warning-dark">ยังไม่ผูกงาน</span>}
+                  lines={manual ? [who] : [
+                    job ? jobSubline(job) : null,
+                    <span key="iv"><Code>{record.invoiceDetails.invoiceNumber}</Code>{` · ${who}`}</span>,
+                  ].filter(Boolean)}
                   trailing={(
                     <>
                       <span className={cn('whitespace-nowrap text-phone-md font-bold tabular-nums', manual && Number(record.manualAmount) < 0 && 'text-danger-dark')}>{formatMoney(manual ? record.manualAmount : baseOf(record))}</span>
@@ -260,7 +267,7 @@ export function PhoneApproval({ data, on }) {
 
 /** H49: one invoice on its own screen: hero, the shared detail panel (calculation, weights, approval, edit form) and
  * the approve / reject bar for whoever may review it. */
-export function PhoneInvoiceDetail({ record, entry, panel, canReview, canOpenInvoiceFile, stageWho, busy, onApprove, onReject, onClawback }) {
+export function PhoneInvoiceDetail({ record, panel, canReview, canOpenInvoiceFile, stageWho, busy, onApprove, onReject, onClawback }) {
   if (!record) {
     return (
       <>
@@ -282,9 +289,7 @@ export function PhoneInvoiceDetail({ record, entry, panel, canReview, canOpenInv
           {badge ? <PhonePill tone="info">{badge.label}</PhonePill> : null}
           {record.dealAmountMismatch ? <PhonePill tone="warn">ยอดต่างจากยอดที่เรียกเก็บ</PhonePill> : null}
         </div>
-        <p className="m-0 text-md text-text-muted">
-          {[entry?.ticketCode ? <span key="t">งาน <Code>{entry.ticketCode}</Code></span> : null, entry?.customerName, record.salesRepName || record.salesRepId].filter(Boolean).flatMap((part, i) => (i ? [' · ', part] : [part]))}
-        </p>
+        <p className="m-0 text-md text-text-muted">{record.salesRepName || record.salesRepId}</p>
         {invoice ? <p className="m-0 text-md text-text-muted">{[`ใบกำกับ ${invoice.invoiceNumber}`, formatThaiDate(invoice.invoiceDate), invoice.invoiceAttachmentFileName ? `ไฟล์ ${invoice.invoiceAttachmentFileName}` : null].filter(Boolean).join(' · ')}</p> : null}
         {record.managerApprovedAt || record.ceoApprovedAt ? (
           <p className="m-0 text-sm text-text-muted">{`ผู้จัดการ: ${who(record.managerApprovedByName, record.managerApprovedAt)} · CEO: ${who(record.ceoApprovedByName, record.ceoApprovedAt)}`}</p>
