@@ -27,6 +27,19 @@ export async function apiFetch(url, init) {
   }
 }
 
+const THAI = /[\u0E00-\u0E7F]/;
+
+/** What a failed answer says. The server's own Thai message wins. A page that is not the API's (a gateway's HTML, a bare
+ * text body) or an English or empty 5xx never reaches the user: it becomes one short Thai line. */
+function errorMessage(status, payload) {
+  const text = typeof payload === 'string' ? payload.trim() : payload?.message;
+  if (typeof payload === 'string' && (/^\s*</.test(payload) || !THAI.test(payload))) {
+    return status >= 500 ? 'ระบบขัดข้องชั่วคราว ลองอีกครั้งในอีกสักครู่' : 'คำขอไม่สำเร็จ';
+  }
+  if (status >= 500 && !(text && THAI.test(text))) return 'ระบบขัดข้องชั่วคราว ลองอีกครั้งในอีกสักครู่';
+  return text || 'คำขอไม่สำเร็จ';
+}
+
 export async function apiRequest(path, options = {}) {
   const { method = 'GET', body, headers, signal } = options;
   const response = await apiFetch(`${API_BASE_URL}${path}`, {
@@ -47,8 +60,7 @@ export async function apiRequest(path, options = {}) {
   const payload = contentType.includes('application/json') ? await response.json() : await response.text();
 
   if (!response.ok) {
-    const message = typeof payload === 'string' ? payload : payload?.message;
-    throw new ApiError(message || 'คำขอไม่สำเร็จ', response.status, payload);
+    throw new ApiError(errorMessage(response.status, payload), response.status, payload);
   }
 
   return payload;

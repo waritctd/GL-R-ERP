@@ -4614,15 +4614,19 @@ function mockDeskItem(r) {
   const planned = own.find(({ x }) => x.state === 'PLANNED');
   const deliveredRow = own.find(({ x }) => x.state === 'DELIVERED');
   const lines = (r.lines ?? []).length > 0;
-  const noWork = r.status === 'INVOICED' && (lines ? !mockRoundHasRemaining(r) : r.shipStatus === 'DELIVERED' || Boolean(deliveredRow));
-  const done = mockShipDeliveredGroup(r.shipStatus) || noWork;
   const recorded = (db.deliveryRecords ?? []).some((x) => x.deliveryRequestId === r.id);
+  const noWork = r.status === 'INVOICED' && (lines ? !mockRoundHasRemaining(r) : r.shipStatus === 'DELIVERED' || Boolean(deliveredRow));
+  // Recorded in full before its invoice: it left, so it shows as delivered while the invoice is awaited.
+  const doneBeforeInvoice = r.status !== 'INVOICED' && recorded && lines && !mockRoundHasRemaining(r);
+  const done = mockShipDeliveredGroup(r.shipStatus) || noWork || doneBeforeInvoice;
   const day = done ? r.recordedOn ?? deliveredRow?.t.deliveryDate ?? r.plannedShipDate ?? r.requestedDate ?? null
     : planned?.t.deliveryDate ?? r.plannedShipDate ?? r.requestedDate ?? null;
   const trip = !done ? planned?.t : null;
   return {
     round: item, group: r.shipStatus === 'CANCELLED' ? 'CANCELLED' : done ? 'DELIVERED' : 'QUEUE', day, tripId: trip?.id ?? null, tripDate: trip?.deliveryDate ?? null, tripSlot: trip?.timeSlot ?? null,
-    tripVehicleType: trip?.vehicleType ?? null, statusGroup: mockShipStatus(r.shipStatus)?.group ?? 'QUEUE', statusLabel: mockShipLabel(r.shipStatus),
+    tripVehicleType: trip?.vehicleType ?? null, statusGroup: mockShipStatus(r.shipStatus)?.group ?? 'QUEUE',
+    statusLabel: done && !r.shipStatus ? 'ส่งมอบสินค้าเรียบร้อย' : mockShipLabel(r.shipStatus),
+    correctionReason: r.shipStatus === 'DOC_CORRECTED' ? [...(r.events ?? [])].reverse().find((e) => e.kind === 'DOC_CORRECTION')?.reason ?? null : null,
     recordedSource: !done ? null : r.recordedByName || recorded || deliveredRow ? 'RECORDED' : lines ? 'STATUS' : 'IMPORTED',
     recordedByName: done ? r.recordedByName ?? null : null, recordedOn: done ? r.recordedOn ?? null : null, hasRecord: recorded,
   };
@@ -20370,9 +20374,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       managers.forEach((id) => told.delete(id));
       told.forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_CONFIRMED', message, link));
       const pickup = round.customerPickup || String(round.shipStatus ?? '').startsWith('PICKUP_');
-      const issuedTitle = pickup ? 'ส่งของได้ · รอลูกค้ามารับ' : 'ส่งของได้ · รอจัดรอบรถ';
+      // Recorded in full before the invoice: nothing is left to ship, so the alert only says the invoice is out.
+      const allDelivered = (round.lines ?? []).length > 0 && !mockRoundHasRemaining(round);
+      const issuedTitle = allDelivered ? 'ออกใบกำกับแล้ว · ส่งสินค้าครบแล้ว' : pickup ? 'ส่งของได้ · รอลูกค้ามารับ' : 'ส่งของได้ · รอจัดรอบรถ';
       managers.forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_CONFIRMED',
-        mockManagerAlertBody(`ออกใบกำกับภาษี ${number} แล้ว ส่งของได้`, ticket, round, pickup ? null : 'จัดรอบรถ'), mockManagerAlertLink(number), issuedTitle));
+        mockManagerAlertBody(`ออกใบกำกับภาษี ${number} ${allDelivered ? 'แล้ว ส่งสินค้าครบแล้ว' : 'แล้ว ส่งของได้'}`, ticket, round, allDelivered || pickup ? null : 'จัดรอบรถ'), mockManagerAlertLink(number), issuedTitle));
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#voidInvoice: an issuer-grant holder or account (in scope), only while INVOICED and no delivery
@@ -20532,7 +20538,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const status = body?.shipStatus;
       const known = mockShipStatus(status);
       if (status !== 'UNSET' && !(known && (known.active || status === round.shipStatus))) fail('เลือกสถานะการส่งของ', 400);
-      const wasDone = round.status === 'INVOICED' && round.lines.length > 0 && !mockRoundHasRemaining(round);
+      const wasDone = (round.status === 'INVOICED' || (db.deliveryRecords ?? []).some((x) => x.deliveryRequestId === round.id)) && round.lines.length > 0 && !mockRoundHasRemaining(round);
       if (known && known.group === 'DELIVERED' && round.lines.length > 0 && mockRoundHasRemaining(round)) fail('ยังมีสินค้าค้างส่ง กรุณาบันทึกการส่งสินค้าก่อน', 409);
       if (wasDone && (!known || known.group !== 'DELIVERED') && (db.deliveryRecords ?? []).some((r) => r.deliveryRequestId === round.id)) {
         fail('บันทึกการส่งสินค้าไว้แล้ว ให้ใช้ ย้ายกลับไปคิวรอส่ง (ยกเลิกการบันทึกล่าสุด) แทน', 409);

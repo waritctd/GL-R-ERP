@@ -614,11 +614,12 @@ public class DeliveryRequestService {
         }
         // A request with a recorded delivery goes back to the queue only through the undo (one record at a time). A request with no item
         // lines (an imported row with a status only) changes status freely, both ways: no delivery refusals apply to it.
-        boolean wasDone = isDeliveredGroup(round.shipStatus()) || (DeliveryRequestDtos.INVOICED.equals(round.status()) && !goodsLeft);
+        boolean wasDone = isDeliveredGroup(round.shipStatus())
+            || ((DeliveryRequestDtos.INVOICED.equals(round.status()) || rounds.hasDeliveryRecord(rid)) && !goodsLeft);
         // Damaged goods and a document correction come after a delivery as a rule: they are notes on a delivered request, not a return to
         // the queue. An invoiced request with nothing left stays in ส่งแล้ว with its record whatever the status says.
         boolean noteAfterDelivery = ("DAMAGED".equals(status) || "DOC_CORRECTED".equals(status))
-            && DeliveryRequestDtos.INVOICED.equals(round.status()) && !goodsLeft;
+            && (DeliveryRequestDtos.INVOICED.equals(round.status()) || rounds.hasDeliveryRecord(rid)) && !goodsLeft;
         if (wasDone && !noteAfterDelivery && !isDeliveredGroup(status) && !status.equals(round.shipStatus()) && !rounds.lines(rid).isEmpty() && rounds.hasDeliveryRecord(rid)) {
             throw new ApiException(HttpStatus.CONFLICT, "บันทึกการส่งสินค้าไว้แล้ว ให้ใช้ ย้ายกลับไปคิวรอส่ง (ยกเลิกการบันทึกล่าสุด) แทน");
         }
@@ -1762,10 +1763,14 @@ public class DeliveryRequestService {
         // The manager hears once, with her own wording and link, and also when she issued it herself.
         var issued = rounds.findById(round.id()).orElse(round);
         boolean pickup = isPickup(issued);
-        String issuedTitle = pickup ? "ส่งของได้ · รอลูกค้ามารับ" : "ส่งของได้ · รอจัดรอบรถ";
+        // Recorded in full before the invoice: nothing is left to ship, so the alert only says the invoice is out.
+        boolean allDelivered = !rounds.lines(issued.id()).isEmpty() && !workLeft(issued.id(), issued);
+        String issuedTitle = allDelivered ? "ออกใบกำกับแล้ว · ส่งสินค้าครบแล้ว"
+            : pickup ? "ส่งของได้ · รอลูกค้ามารับ" : "ส่งของได้ · รอจัดรอบรถ";
         notifications.notifyWarehouseAlert(WarehouseStaff.managerRecipientIds(employees), TicketEventKind.TAX_INVOICE_CONFIRMED,
             issuedTitle, issuedTitle + " · " + number,
-            alertBody("ออกใบกำกับภาษี " + number + " แล้ว ส่งของได้", s, issued, pickup ? null : "จัดรอบรถ"),
+            alertBody("ออกใบกำกับภาษี " + number + (allDelivered ? " แล้ว ส่งสินค้าครบแล้ว" : " แล้ว ส่งของได้"), s, issued,
+                allDelivered || pickup ? null : "จัดรอบรถ"),
             managerAlertLink(number), false);
         if (!holdsGrant(actor)) {
             // The warehouse manager issued it: she reads the round as the warehouse does, with no money views.

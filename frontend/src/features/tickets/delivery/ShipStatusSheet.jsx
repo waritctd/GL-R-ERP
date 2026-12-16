@@ -1,6 +1,7 @@
 /* Tokens only. Spec 0015 S2: one chip with the round's delivery status and one sheet to change it (board RV2). One-line
  * choices; a reason only for แก้ไขเอกสาร and ยกเลิก; cancel is shown to everyone but only the warehouse planner may pick it. */
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../api/index.js';
 import { queryKeys } from '../../../api/queryKeys.js';
@@ -110,6 +111,7 @@ export function ShipStatusRow({ round, ticketId, orderLabel = '', editableDate =
 
 export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = null, onClose }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const isPhone = useIsMobile();
   const choices = statusChoices(useShipStatuses(), round.shipStatus);
   const [status, setStatus] = useState(initialStatus ?? round.shipStatus ?? null);
@@ -117,9 +119,15 @@ export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = n
   const [remark, setRemark] = useState(round.shipRemark ?? '');
   const [error, setError] = useState(null);
   const [form, setForm] = useState(false);
+  const number = round.invoice?.number;
   const needsReason = Boolean(status && HINTS[status]?.reason);
   // Spec 0023 p3-4: for the warehouse planner, ตามรอบรถ on an invoiced request is the delivery form, from every page that has this sheet.
   const toForm = status === 'BY_ROUND' && round.status === 'INVOICED' && Boolean(round.canCancelShip);
+  // A delivered-side status says the goods left: the server refuses it while goods are still to deliver, so the manager is sent
+  // to the ส่งของออก desk (the one place a delivery is recorded) instead of meeting a 409.
+  const goodsLeft = (round.lines ?? []).some((l) => Number(l.coveredQty || 0) - Number(l.deliveredQty || 0) > 0);
+  const toDesk = Boolean(status) && shipStatusGroup(status) === 'DELIVERED' && round.status === 'INVOICED' && goodsLeft && Boolean(round.viewer?.canRecordDelivery);
+  const deskPath = `/fulfilment?leg=out${number ? `&q=${encodeURIComponent(number)}` : ''}`;
   const reasonOk = !needsReason || (reason.trim().length >= 5 && reason.trim().length <= 1000);
   const save = useMutation({
     mutationFn: () => api.deliveryRequests.setShipStatus(round.id, {
@@ -134,7 +142,6 @@ export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = n
     },
     onError: (e) => setError(e?.message || 'บันทึกไม่สำเร็จ'),
   });
-  const number = round.invoice?.number;
   if (form) {
     const item = round.scheduleItem ?? {
       roundId: round.id, ticketId, invoiceNumber: number ?? null, customerName: round.customerName ?? null, projectName: null, displayCode: number ?? '',
@@ -158,8 +165,8 @@ export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = n
           {error ? <p role="alert" className="m-0 text-center text-sm text-danger md:mr-auto md:self-center" data-testid="ship-status-error">{error}</p> : null}
           <Button type="button" variant="secondary" className="min-h-11" disabled={save.isPending} onClick={onClose}>ปิด</Button>
           <Button type="button" variant="primary" className="min-h-11" disabled={!status || !reasonOk || save.isPending} data-testid="ship-status-save"
-            onClick={() => { setError(null); if (toForm) setForm(true); else save.mutate(); }}>
-            {save.isPending ? 'กำลังบันทึก…' : toForm ? 'ถัดไป: ข้อมูลการจัดส่ง' : 'บันทึกสถานะ'}
+            onClick={() => { setError(null); if (toDesk) { onClose(); navigate(deskPath); } else if (toForm) setForm(true); else save.mutate(); }}>
+            {save.isPending ? 'กำลังบันทึก…' : toDesk ? 'ไปบันทึกที่ส่งของออก' : toForm ? 'ถัดไป: ข้อมูลการจัดส่ง' : 'บันทึกสถานะ'}
           </Button>
         </div>
       )}
@@ -186,6 +193,7 @@ export function ShipStatusSheet({ round, ticketId, place = '', initialStatus = n
             );
           })}
         </div>
+        {toDesk ? <p role="status" className="m-0 mt-2 px-2 text-sm text-text-secondary" data-testid="ship-status-to-desk">ยังมีสินค้าค้างส่ง ต้องบันทึกการส่งสินค้าที่หน้า ส่งของออกก่อน แล้วจึงตั้งสถานะนี้</p> : null}
         {needsReason ? (
           <label className="mt-2 flex flex-col gap-1 px-2 text-[0.8125rem] font-bold text-text-secondary">
             <span>เหตุผล <span className="font-normal text-text-muted">(จำเป็นสำหรับ แก้ไขเอกสาร และ ยกเลิก)</span></span>

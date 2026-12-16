@@ -1,7 +1,7 @@
 /* Tokens only. "ส่งของ": the delivery rounds of one order (phone designs M10 and M14). Self-contained: it takes the
  * deal's id and reads its own rounds, so the warehouse and issuer slices can mount it where they need it. The round's
  * four numbered steps, the request the rep sends (DeliveryRequestSheet), the warehouse's review actions, the invoice
- * issuer's TaxInvoiceStep, the delivery record (RecordDeliverySheet, M17/M18: sales or any warehouse staff, only against
+ * issuer's TaxInvoiceStep, the delivery record (RecordDeliverySheet, M17/M18: the warehouse manager, only against
  * an INVOICED round), and finished rounds folded away.
  */
 import { useRef, useState } from 'react';
@@ -76,7 +76,7 @@ function stepCaption(round, index, warehouse, phone) {
       // Only an invoice confirmed before 2026-12-05 recorded money itself.
       Number(round.invoice?.recordedAmount) > 0 ? 'บันทึกรับเงินแล้ว' : round.invoice?.slipSent ? 'ส่งสลิปให้ฝ่ายบัญชีแล้ว' : null].filter(Boolean).join(' · ');
   }
-  if (index === 3 && state === 'now') return 'ฝ่ายขายหรือเจ้าหน้าที่คลังบันทึกได้';
+  if (index === 3 && state === 'now') return 'ผู้จัดการคลังบันทึกที่หน้า ส่งของออก';
   // M16: the issuer's own step 3 leaves step 4 bare.
   if (phone && index === 3 && round.viewer?.canIssue) return null;
   return state === 'done' && index === 1 && round.forwardedByName
@@ -508,6 +508,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
     showToast?.('success', 'บันทึกการส่งสินค้าแล้ว');
     queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.ticketDeliveries(ticketId) }); // the job page's ประวัติส่งมอบ
     queryClient.invalidateQueries({ queryKey: ['notifications'] });
   };
 
