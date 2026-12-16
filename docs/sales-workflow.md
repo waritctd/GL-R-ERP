@@ -106,6 +106,18 @@ flowchart TD
   `CLOSED_PAID` auto-advances only after both `FULLY_PAID` and `FULLY_DELIVERED`.
 - `close` changes ticket status to `closed` only after both payment and delivery gates pass.
 
+## Outside Deposit
+
+A job that started before the portal (`pre_portal`, or deposit policy `NOT_REQUIRED` with the
+pre-portal reason; see `TicketRepository.outsideDepositSql`) took its deposit outside the portal.
+
+- The deposit is recorded the normal way: the rep attaches the slip, and accounting or Sales
+  Support records it.
+- The remaining invoice deducts all money received before it, including money paid on a tax
+  invoice.
+- With nothing recorded, the remaining invoice form warns and still lets the user continue.
+- Confirming the order keeps the outside deposit mark.
+
 ## State Vocabularies
 
 Lifecycle:
