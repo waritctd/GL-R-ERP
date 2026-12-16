@@ -2217,7 +2217,8 @@ public class TicketService {
             throw new ApiException(HttpStatus.CONFLICT, unlinkedGoodsMessage(unlinked), Map.of("code", "UNLINKED_IR_GOODS"));
         }
         long deliveryId = tickets.insertDeliveryRecord(
-            s.id(), source, actor.id(), request.note(), request.recipientName(), normalized, deliveredAt, target.linkId(), noInvoiceNote);
+            s.id(), source, actor.id(), request.note(), request.recipientName(), normalized, deliveredAt, target.linkId(), noInvoiceNote,
+            s.fulfillmentStatus(), s.salesStage()); // what the record changes on the deal, so an undo restores it
         TicketDto updated = requireTicket(s.id());
         TicketSummaryDto updatedSummary = updated.summary();
         boolean fullyDelivered = finishesDeal && unlinked.isEmpty();

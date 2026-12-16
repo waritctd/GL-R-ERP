@@ -41,6 +41,7 @@ import th.co.glr.hr.notification.NotificationRepository;
 import th.co.glr.hr.ticket.AttachType;
 import th.co.glr.hr.ticket.DealLifecycle;
 import th.co.glr.hr.ticket.DealStage;
+import th.co.glr.hr.ticket.FulfilmentStatus;
 import th.co.glr.hr.ticket.TicketEventKind;
 import th.co.glr.hr.ticket.RoundDeliveryRequest;
 import th.co.glr.hr.ticket.TicketRepository;
@@ -337,6 +338,91 @@ public class DeliveryRequestService {
         return toDto(rounds.findById(rid).orElseThrow(), summary(round.ticketId()), false, true, grant, voidCtx(round.ticketId(), grant), memoFor(actor));
     }
 
+    /** What an undo would take back: the newest delivery record of the request (the undo dialog reads it). Manager only. */
+    @Transactional(readOnly = true)
+    public DeliveryRequestDtos.LatestDeliveryDto latestDelivery(long rid, UserPrincipal actor) {
+        if (!ticketService.canRecordGoods(actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
+        var rec = rounds.latestRecord(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "คำขอนี้ไม่มีการบันทึกการส่งสินค้า"));
+        return new DeliveryRequestDtos.LatestDeliveryDto(rec.deliveryId(), rec.deliveredOn(), rec.total(), rec.deliveredByName(),
+            rec.recipientName(), rec.onlyOne(), rec.lines().stream().map(l -> new DeliveryRequestDtos.LatestDeliveryLineDto(l.description(), l.qty())).toList());
+    }
+
+    /**
+     * Take back the newest delivery record of a request (request #141, owner ruling 2026-12-16): the manager only, one record at a
+     * time. In one transaction, trip then deal as everywhere else, it reverses what the record did: the quantities on the lines,
+     * the deal's fulfilment and the stage the record advanced, the stop on a trip, and the request's own status. The record moves to
+     * an archive with who undid it and when; both histories get a new event; the sales owner hears of it, and account when the
+     * record had completed the delivery. Refused where it would rewrite finished money work. The tax invoice is never touched.
+     */
+    @Transactional
+    public RoundDto undoLatestDelivery(long rid, UserPrincipal actor) {
+        if (!ticketService.canRecordGoods(actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        var peek = rounds.findById(rid).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
+        requireWarehouseRead(peek);
+        rounds.lockDeliveredTripsOf(rid); // the trip before the deal
+        tickets.lockTicketForUpdate(peek.ticketId());
+        var round = rounds.findById(rid).orElseThrow();
+        var rec = rounds.latestRecord(rid).orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "คำขอนี้ไม่มีการบันทึกการส่งสินค้าให้ยกเลิก"));
+        TicketSummaryDto s = summary(round.ticketId());
+        if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะงานนี้ไม่ได้อยู่ในสถานะดำเนินการแล้ว กรุณาติดต่อฝ่ายบัญชี");
+        }
+        if (s.closeConfirmedAt() != null || DealStage.CLOSED_PAID.equals(s.salesStage())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะฝ่ายบัญชียืนยันพร้อมปิดงานแล้ว กรุณาติดต่อฝ่ายบัญชี");
+        }
+        if (rounds.hasActiveCommission(s.id())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะงานนี้มีคอมมิชชันแล้ว กรุณาติดต่อฝ่ายบัญชี");
+        }
+        boolean wasComplete = FulfilmentStatus.FULLY_DELIVERED.equals(s.fulfillmentStatus());
+        rounds.archiveRecord(rec.deliveryId(), actor.id());
+        // The deal's fulfilment: what the record stored, else what the remaining facts support, never a guess.
+        String fulfilment = rec.prevFulfillmentStatus();
+        if (fulfilment == null) {
+            fulfilment = rounds.recordCountOfTicket(s.id()) > 0 ? FulfilmentStatus.PARTIALLY_DELIVERED
+                : rounds.stockCoversAllLines(s.id()) ? FulfilmentStatus.FROM_STOCK
+                : rounds.hasGoodsReceivedEvent(s.id()) ? FulfilmentStatus.GOODS_RECEIVED : null;
+        }
+        tickets.updateFulfillmentStatus(s.id(), fulfilment);
+        // The stage the record advanced (DELIVERED), put back only while the deal still stands on it.
+        String stageNow = s.salesStage();
+        if (wasComplete && DealStage.DELIVERED.equals(stageNow)) {
+            String before = rec.prevSalesStage() != null && !DealStage.DELIVERED.equals(rec.prevSalesStage()) ? rec.prevSalesStage()
+                : rounds.stageBeforeAutoDelivered(s.id()).orElse(null);
+            if (before != null && !DealStage.DELIVERED.equals(before)) {
+                tickets.updateSalesStage(s.id(), before);
+                tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.STAGE_CHANGED, DealStage.DELIVERED, before,
+                    "ย้อนขั้นตอนเพราะยกเลิกการบันทึกการส่งสินค้า");
+            }
+        }
+        // The stop on a trip no longer counts as delivered, and the request goes back to no stated status: not yet scheduled, in the queue.
+        rounds.clearDeliveredStops(rid);
+        if (round.shipStatus() != null && isDeliveredGroup(round.shipStatus())) {
+            rounds.setShipStatus(rid, null, round.shipRemark());
+        }
+        String what = "ยกเลิกการบันทึกส่งสินค้า " + rec.total().stripTrailingZeros().toPlainString() + " แผ่น วันที่ "
+            + th.co.glr.hr.common.ThaiText.date(rec.deliveredOn()) + " (บันทึกโดย " + (rec.deliveredByName() == null ? "-" : rec.deliveredByName()) + ")";
+        rounds.addEvent(rid, "DELIVERY_UNDONE", null, what, actor.id(), actor.name());
+        String text = "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · " + what;
+        tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_STATUS_CHANGED, null, null, text);
+        String link = "/tickets/" + s.id() + "?tab=ship";
+        if (s.createdById() != actor.id()) {
+            notifications.notifyEmployeeAtLink(s.createdById(), TicketEventKind.DELIVERY_STATUS_CHANGED,
+                actor.name() + " " + what + "\n" + displayCode(s), link);
+        }
+        if (wasComplete) {
+            notifications.notifyByRoleAtLink("account", TicketEventKind.DELIVERY_STATUS_CHANGED,
+                actor.name() + " " + what + "\n" + displayCode(s) + "\nงานนี้ยังส่งสินค้าไม่ครบอีกครั้ง ยังไม่ต้องติดตามเก็บเงินส่วนที่เหลือจนกว่าจะส่งครบ",
+                "/finance/deals/" + s.id(), actor.id());
+        }
+        boolean grant = holdsGrant(actor);
+        return toDto(rounds.findById(rid).orElseThrow(), summary(round.ticketId()), false, true, grant, voidCtx(round.ticketId(), grant), memoFor(actor));
+    }
+
     /** The status chosen with a delivery (request #141): a delivered-side status, saved only when nothing is left to deliver. */
     private void applyStatusWithRecord(long rid, DeliveryRequestRepository.Row before, String code, UserPrincipal actor) {
         if (code == null || code.isBlank() || !isDeliveredGroup(code) || !usableStatus(code, before.shipStatus())) {
@@ -503,7 +589,10 @@ public class DeliveryRequestService {
         // record has no undo, so a request that has one stays delivered.
         boolean wasDone = isDeliveredGroup(round.shipStatus()) || (DeliveryRequestDtos.INVOICED.equals(round.status()) && !goodsLeft);
         if (wasDone && !isDeliveredGroup(status) && !status.equals(round.shipStatus()) && rounds.hasDeliveryRecord(rid)) {
-            throw new ApiException(HttpStatus.CONFLICT, "บันทึกการส่งสินค้าไว้แล้ว ย้ายกลับไปคิวรอส่งไม่ได้");
+            throw new ApiException(HttpStatus.CONFLICT, "บันทึกการส่งสินค้าไว้แล้ว ให้ใช้ ย้ายกลับไปคิวรอส่ง (ยกเลิกการบันทึกล่าสุด) แทน");
+        }
+        if (wasDone && !isDeliveredGroup(status) && !"CANCELLED".equals(status) && rounds.lines(rid).isEmpty()) {
+            rounds.clearDeliveredStops(rid); // a request with no lines is finished through its stop too: back to the queue clears it
         }
         // A status on the delivered side says the goods left: with goods still to deliver the manager records the delivery first
         // (the screen does both in one step). A request with no item lines has nothing to record.

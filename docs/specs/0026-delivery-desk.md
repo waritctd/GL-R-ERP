@@ -29,9 +29,9 @@ This spec replaces three rulings of spec 0023 (marked there): the default view �
 
 - **Queue** (รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง): every sent request not yet delivered: waiting for its invoice, ตามรอบรถ with no round (shown as ยังไม่ได้จัดรอบรถ), on an open round (date and slot), pickups not collected, partly delivered, postponed.
 - **Delivered** (ส่งสินค้าแล้ว): what the manager recorded, what already counted as delivered before (old records, imported rows marked ส่งมอบสินค้าเรียบร้อย), or a status on the delivered side.
-- Cancelled requests keep today's treatment: with goods left they stay in the queue, with nothing left they count as delivered.
+- **Ruling 6 (2026-12-16): cancelled requests leave the queue.** ship_status CANCELLED is neither queue nor delivered. It shows only under ทั้งหมด with the status ยกเลิก, and counts in all only (all can be more than queue + delivered), even if some goods were delivered before the cancel. Home, the tab badge, the เอกสารขาย shortcut and the record picker share one rule (`UNPLANNED_WHERE`), so the badge equals the queue count. She can still change a cancelled request to another status, which puts it back in the queue.
 - Choosing a delivered-side status opens the record dialog and saves both together. A partial quantity keeps the job in the queue. A request with no item lines is recorded as delivered in full after a confirmation.
-- Delivered back to the queue is allowed only where no delivery was recorded against goods or stock (there is no undo for a recorded delivery); with a confirmation. A recorded one answers 409.
+- **Ruling 7 (2026-12-16): the manager can undo a recorded delivery** (V287). Row menu: ย้ายกลับไปคิวรอส่ง on a delivered row, ยกเลิกการบันทึกล่าสุด on a partly delivered queue row, each with a confirmation naming the date, pieces and who recorded it (`GET /delivery-requests/{id}/deliveries/latest`, `POST .../deliveries/undo`). One undo takes the newest record only; records made by sales before this change can be undone too. Only `canRecordGoods` (everyone else 403). One transaction, trip then deal: it puts back each line's `qty_delivered`, the deal's fulfilment status, the sales stage if that recording advanced it, marks the trip stop no longer delivered (a finished trip is not reopened; the request is back in the queue, not scheduled), and clears the request's delivered-side status. New records store the previous fulfilment and stage; older ones derive them from what remains. The undone record moves to `sales.delivery_record_undone` (+ who and when) so no reader counts it; both histories get a new event. Refused with 409 and who to contact when the deal is not ACTIVE, account confirmed it ready to close, or an active commission exists. The tax invoice is never touched. Sales owner is told; account too when the undone record had completed the delivery. A request with no lines uses the same menu item to clear its delivered status and stop. No stock is moved at record time, so none is moved back.
 
 ## Her own statuses (V286)
 
@@ -54,5 +54,5 @@ Cards: งานทั้งหมดที่ฝ่ายขายร้อง�
 
 ## Left out
 
-- Putting a recorded delivery back to the queue (there is no undo for the stock and goods it moved).
+- Undoing more than the newest record in one step (done one at a time).
 - ใบจ่ายสินค้า, ใบยืมสินค้า, ใบคืนสินค้า (ruling 5).

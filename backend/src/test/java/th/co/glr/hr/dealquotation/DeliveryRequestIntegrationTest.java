@@ -997,6 +997,108 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     @Test
+    void undoingADelivery_takesBackTheNewestRecordOnly_restoresTheDealAndTheStop_andRefusesWhereMoneyIsFinished() throws Exception {
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง ยกเลิกส่ง", "wh-mgr-undo@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        UserPrincipal issuer = issuer("issuer-undo@glr.co.th");
+        var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+        long t = confirmedDeal();
+        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", t));
+        new TicketRepository(jdbc).addEvent(t, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+        long rid = rounds.createDraft(t, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        invoice(rid, "IV2612-U1", "1000", issuer);
+        var trip = trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(rid, TODAY.plusDays(1), "เช้า", "รถกระบะ (บริษัท)", null), manager);
+        java.util.function.Supplier<String> fulfilment = () -> jdbc.queryForObject("SELECT fulfillment_status FROM sales.ticket WHERE ticket_id = :t", Map.of("t", t), String.class);
+        java.util.function.Supplier<String> stage = () -> jdbc.queryForObject("SELECT sales_stage FROM sales.ticket WHERE ticket_id = :t", Map.of("t", t), String.class);
+        java.util.function.Supplier<BigDecimal> delivered = () -> jdbc.queryForObject("SELECT SUM(qty_delivered) FROM sales.ticket_item WHERE ticket_id = :t", Map.of("t", t), BigDecimal.class);
+        String stageBefore = stage.get();
+        var line = rounds.list(t, manager).rounds().get(0).lines().get(0);
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(
+            List.of(new th.co.glr.hr.ticket.RecordDeliveryRequest.Line(line.itemId(), BigDecimal.ONE)), null, null, "คุณหนึ่ง", null, null), manager);
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณสอง", null, null), manager);
+        assertThat(fulfilment.get()).isEqualTo("FULLY_DELIVERED");
+        assertThat(stage.get()).isEqualTo("DELIVERED");
+        assertThat(jdbc.queryForObject("SELECT state FROM sales.delivery_trip_round WHERE delivery_trip_id = :i AND delivery_request_id = :r",
+            Map.of("i", trip.id(), "r", rid), String.class)).isEqualTo("DELIVERED");
+
+        // Only the manager takes a record back; sales, the CEO and other warehouse people get 403 and nothing moves.
+        refusal(() -> rounds.undoLatestDelivery(rid, salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.undoLatestDelivery(rid, warehouse), HttpStatus.FORBIDDEN);
+        assertThat(rounds.latestDelivery(rid, manager).recipientName()).as("the newest record is the one an undo takes").isEqualTo("คุณสอง");
+
+        // The rest goes first: quantities, fulfilment, stage and the stop come back; the first record stays.
+        var undone = rounds.undoLatestDelivery(rid, manager);
+        assertThat(fulfilment.get()).isEqualTo("PARTIALLY_DELIVERED");
+        assertThat(stage.get()).isEqualTo(stageBefore);
+        assertThat(delivered.get()).isEqualByComparingTo("1");
+        assertThat(jdbc.queryForObject("SELECT state FROM sales.delivery_trip_round WHERE delivery_trip_id = :i AND delivery_request_id = :r",
+            Map.of("i", trip.id(), "r", rid), String.class)).as("the stop no longer counts as delivered").isEqualTo("REMOVED");
+        assertThat(undone.lines().get(0).deliveredQty()).isEqualByComparingTo("1");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE delivery_request_id = :r", Map.of("r", rid), Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record_undone WHERE delivery_request_id = :r AND undone_by = :u",
+            Map.of("r", rid, "u", manager.id()), Integer.class)).as("what was undone is kept").isEqualTo(1);
+        assertThat(rounds.detail(rid, manager).events()).anyMatch(e -> "DELIVERY_UNDONE".equals(e.kind()));
+        assertThat(notices(salesActor.id(), "DELIVERY_STATUS_CHANGED")).isNotEmpty();
+        // Back in the queue, not scheduled; a finished trip is not reopened.
+        assertThat(trips.outbound("QUEUE", null, null, null, "date", "desc", null, null, manager).items())
+            .extracting(i -> i.round().roundId()).contains(rid);
+
+        // Then the first one: nothing delivered, the fulfilment before any record. A third undo has nothing to take back.
+        rounds.undoLatestDelivery(rid, manager);
+        assertThat(fulfilment.get()).isEqualTo("GOODS_RECEIVED");
+        assertThat(delivered.get()).isEqualByComparingTo("0");
+        refusal(() -> rounds.undoLatestDelivery(rid, manager), HttpStatus.CONFLICT);
+
+        // Where money work is finished it refuses, naming who to ask: close confirmed by account, or a live commission.
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณสาม", null, null), manager);
+        jdbc.update("UPDATE sales.ticket SET close_confirmed_at = now() WHERE ticket_id = :t", Map.of("t", t));
+        assertThat(refusal(() -> rounds.undoLatestDelivery(rid, manager), HttpStatus.CONFLICT).getMessage()).contains("ฝ่ายบัญชี");
+        jdbc.update("UPDATE sales.ticket SET close_confirmed_at = NULL WHERE ticket_id = :t", Map.of("t", t));
+        long invoiceId = jdbc.queryForObject("INSERT INTO sales.invoice_details (invoice_number, invoice_date, gross_amount, evidence_provenance) VALUES ('UNDO-COMM-1', CURRENT_DATE, 1000.00, 'UAT_SEED') RETURNING invoice_id", Map.of(), Long.class);
+        jdbc.update("""
+            INSERT INTO sales.commission_record (invoice_id, source_ticket_id, sales_rep_id, submitted_by_id, kind, status, payroll_month, actual_received, commissionable_base)
+            VALUES (:i, :t, :s, :s, 'SALE', 'SUBMITTED', date_trunc('month', CURRENT_DATE)::date, 1000.00, 1000.00)""",
+            Map.of("i", invoiceId, "t", t, "s", salesActor.id()));
+        assertThat(refusal(() -> rounds.undoLatestDelivery(rid, manager), HttpStatus.CONFLICT).getMessage()).contains("คอมมิชชัน");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE delivery_request_id = :r", Map.of("r", rid), Integer.class)).as("a refusal changes nothing").isEqualTo(1);
+    }
+
+    @Test
+    void aCancelledRequest_isInNeitherGroup_andLeavesHomeAndTheBadge() throws Exception {
+        EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc));
+        UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง ยกเลิกงาน", "wh-mgr-cancel@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        UserPrincipal issuer = issuer("issuer-cancel@glr.co.th");
+        var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
+            rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
+        long t = confirmedDeal();
+        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", t));
+        new TicketRepository(jdbc).addEvent(t, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+        long rid = rounds.createDraft(t, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        invoice(rid, "IV2612-C1", "1000", issuer);
+        var before = trips.outbound("ALL", "IV2612-C1", null, null, "date", "desc", null, null, manager);
+        assertThat(before.counts().queue()).isEqualTo(1);
+        rounds.setShipStatus(rid, new DeliveryRequestDtos.ShipStatusRequest("CANCELLED", "ลูกค้ายกเลิกคำสั่งซื้อ", null), manager);
+        var after = trips.outbound("ALL", "IV2612-C1", null, null, "date", "desc", null, null, manager);
+        assertThat(after.counts()).as("only under ทั้งหมด").isEqualTo(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.Counts(1, 0, 0));
+        assertThat(after.items()).singleElement().matches(i -> "CANCELLED".equals(i.group()));
+        assertThat(trips.outbound("QUEUE", "IV2612-C1", null, null, "date", "desc", null, null, manager).items()).isEmpty();
+        assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).doesNotContain(rid);
+        var home = trips.home(manager);
+        assertThat(home.toCheck().size() + home.toInvoice().size() + home.waiting().size() + home.pickups().size())
+            .as("the badge counts the queue").isEqualTo(trips.outbound("QUEUE", null, null, null, "date", "desc", null, null, manager).total());
+        // She can still move it to another status, which puts it back in the queue.
+        rounds.setShipStatus(rid, new DeliveryRequestDtos.ShipStatusRequest("BY_ROUND", null, null), manager);
+        assertThat(trips.outbound("QUEUE", "IV2612-C1", null, null, "date", "desc", null, null, manager).items()).hasSize(1);
+    }
+
+    @Test
     void aTripClosesWhenItsLastStopIsDeliveredOnTheJobPage_andADelayedStopRescheduledLeavesNoOpenTrip() throws Exception {
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));

@@ -4621,10 +4621,10 @@ function mockDeskItem(r) {
     : planned?.t.deliveryDate ?? r.plannedShipDate ?? r.requestedDate ?? null;
   const trip = !done ? planned?.t : null;
   return {
-    round: item, group: done ? 'DELIVERED' : 'QUEUE', day, tripId: trip?.id ?? null, tripDate: trip?.deliveryDate ?? null, tripSlot: trip?.timeSlot ?? null,
+    round: item, group: r.shipStatus === 'CANCELLED' ? 'CANCELLED' : done ? 'DELIVERED' : 'QUEUE', day, tripId: trip?.id ?? null, tripDate: trip?.deliveryDate ?? null, tripSlot: trip?.timeSlot ?? null,
     tripVehicleType: trip?.vehicleType ?? null, statusGroup: mockShipStatus(r.shipStatus)?.group ?? 'QUEUE', statusLabel: mockShipLabel(r.shipStatus),
     recordedSource: !done ? null : r.recordedByName || recorded || deliveredRow ? 'RECORDED' : lines ? 'STATUS' : 'IMPORTED',
-    recordedByName: done ? r.recordedByName ?? null : null, recordedOn: done ? r.recordedOn ?? null : null,
+    recordedByName: done ? r.recordedByName ?? null : null, recordedOn: done ? r.recordedOn ?? null : null, hasRecord: recorded,
   };
 }
 function mockDeskPage(params = {}, all = false) {
@@ -4649,7 +4649,7 @@ function mockDeskPage(params = {}, all = false) {
     .sort((a, b) => (desc ? -1 : 1) * String(key(a)).localeCompare(String(key(b))) || b.round.roundId - a.round.roundId);
   const count = (g) => rows.filter((i) => i.group === g).length;
   return {
-    today: bangkokTodayIso(), counts: { all: rows.length, queue: count('QUEUE'), delivered: count('DELIVERED') },
+    today: bangkokTodayIso(), counts: { all: rows.length, queue: count('QUEUE'), delivered: count('DELIVERED') }, // all can be more than the two: a cancelled request is in neither
     page, size, total: shown.length, items: shown.slice(page * size, page * size + size),
   };
 }
@@ -19434,7 +19434,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const today = bangkokTodayIso();
       const planned = new Set(mockTrips.flatMap((t) => t.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId)));
       mockTrips.forEach((t) => t.rows.filter((r) => r.state === 'DELIVERED').forEach((r) => planned.add(r.roundId)));
-      const free = mockDeliveryRequests.filter((r) => !planned.has(r.id)).map((r) => mockTripRoundItem(r))
+      const free = mockDeliveryRequests.filter((r) => !planned.has(r.id) && r.shipStatus !== 'CANCELLED').map((r) => mockTripRoundItem(r))
         .sort((a, b) => (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999'));
       return delay({
         today,
@@ -20295,6 +20295,44 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
+    // DeliveryRequestService#latestDelivery / #undoLatestDelivery (request #141): the manager takes back the newest delivery record.
+    async latestDelivery(rid) {
+      const user = requireSession();
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      mockRoundOf(rid);
+      const records = (db.deliveryRecords ?? []).filter((r) => r.deliveryRequestId === rid);
+      const rec = records[records.length - 1];
+      if (!rec) fail('คำขอนี้ไม่มีการบันทึกการส่งสินค้า', 404);
+      const ticket = findTicketRaw(rec.ticketId);
+      const lines = rec.items.map((i) => ({ model: [ticket.items.find((it) => it.id === i.itemId)?.model].filter(Boolean).join(' '), qty: i.qty }));
+      return delay({ deliveryId: rec.deliveryId, deliveredOn: String(rec.deliveredAt).slice(0, 10), qty: rec.items.reduce((n, i) => n + Number(i.qty), 0),
+        recordedBy: rec.deliveredByName, recipientName: rec.recipientName, onlyRecord: records.length === 1, lines });
+    },
+    async undoDelivery(rid) {
+      const user = requireSession();
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      const records = (db.deliveryRecords ?? []).filter((r) => r.deliveryRequestId === rid);
+      const rec = records[records.length - 1];
+      if (!rec) fail('คำขอนี้ไม่มีการบันทึกการส่งสินค้าให้ยกเลิก', 409);
+      if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('ยกเลิกการบันทึกไม่ได้ เพราะงานนี้ไม่ได้อยู่ในสถานะดำเนินการแล้ว กรุณาติดต่อฝ่ายบัญชี', 409);
+      if (ticket.closeConfirmedAt) fail('ยกเลิกการบันทึกไม่ได้ เพราะฝ่ายบัญชียืนยันพร้อมปิดงานแล้ว กรุณาติดต่อฝ่ายบัญชี', 409);
+      const wasComplete = ticket.fulfillmentStatus === 'FULLY_DELIVERED';
+      rec.items.forEach((i) => { const it = ticket.items.find((x) => x.id === i.itemId); if (it) it.qtyDelivered = moneyValue(Number(it.qtyDelivered ?? 0) - Number(i.qty)); });
+      db.deliveryRecords = db.deliveryRecords.filter((r) => r !== rec);
+      (db.deliveryRecordsUndone ??= []).push({ ...rec, undoneById: user.id, undoneAt: new Date().toISOString() });
+      ticket.fulfillmentStatus = (db.deliveryRecords ?? []).some((r) => r.ticketId === ticket.id) ? 'PARTIALLY_DELIVERED' : 'GOODS_RECEIVED';
+      if (wasComplete && ticket.salesStage === 'DELIVERED') ticket.salesStage = 'DELIVERY_SCHEDULING';
+      mockTrips.forEach((t) => t.rows.filter((x) => x.roundId === rid && x.state === 'DELIVERED').forEach((x) => { x.state = 'REMOVED'; }));
+      if (mockShipDeliveredGroup(round.shipStatus)) round.shipStatus = null;
+      round.collected = null; round.recordedById = null; round.recordedByName = null; round.recordedOn = null;
+      const total = rec.items.reduce((n, i) => n + Number(i.qty), 0);
+      const what = `ยกเลิกการบันทึกส่งสินค้า ${total} แผ่น วันที่ ${formatThaiDateMock(String(rec.deliveredAt).slice(0, 10))} (บันทึกโดย ${rec.deliveredByName ?? '-'})`;
+      (round.events ??= []).push({ kind: 'DELIVERY_UNDONE', shipStatus: null, reason: what, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+      pushEvent(ticket, user, 'DELIVERY_STATUS_CHANGED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · ${what}`);
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
     // DeliveryRequestService#setPlannedShipDate: warehouse staff, only a FORWARDED round, never a past day; null clears.
     async setPlannedShipDate(rid, plannedShipDate) {
       const user = requireSession();
@@ -20318,7 +20356,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const wasDone = round.status === 'INVOICED' && round.lines.length > 0 && !mockRoundHasRemaining(round);
       if (known && known.group === 'DELIVERED' && round.lines.length > 0 && mockRoundHasRemaining(round)) fail('ยังมีสินค้าค้างส่ง กรุณาบันทึกการส่งสินค้าก่อน', 409);
       if (wasDone && (!known || known.group !== 'DELIVERED') && (db.deliveryRecords ?? []).some((r) => r.deliveryRequestId === round.id)) {
-        fail('บันทึกการส่งสินค้าไว้แล้ว ย้ายกลับไปคิวรอส่งไม่ได้', 409);
+        fail('บันทึกการส่งสินค้าไว้แล้ว ให้ใช้ ย้ายกลับไปคิวรอส่ง (ยกเลิกการบันทึกล่าสุด) แทน', 409);
       }
       const needsReason = status === 'CANCELLED' || status === 'DOC_CORRECTED';
       const reason = needsReason ? String(body?.reason ?? '').trim() : null;

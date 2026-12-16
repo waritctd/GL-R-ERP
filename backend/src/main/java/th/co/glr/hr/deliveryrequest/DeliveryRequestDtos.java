@@ -201,6 +201,12 @@ public final class DeliveryRequestDtos {
      * for a delivery). */
     public record HandoverDto(java.time.LocalDate on, String by) {}
 
+    /** The delivery record an undo would take back (request #141): its day, pieces, who recorded it and who received it. */
+    public record LatestDeliveryDto(long deliveryId, java.time.LocalDate deliveredOn, java.math.BigDecimal qty, String recordedBy,
+                                    String recipientName, boolean onlyRecord, List<LatestDeliveryLineDto> lines) {}
+
+    public record LatestDeliveryLineDto(String model, java.math.BigDecimal qty) {}
+
     /** The warehouse's plan for this round (V248), null when it was never on a trip. {@code state}: PLANNED, DELAYED,
      * REMOVED or DELIVERED. */
     public record TripPlanDto(String state, java.time.LocalDate deliveryDate, String route, String timeSlot,

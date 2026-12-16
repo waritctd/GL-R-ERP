@@ -356,6 +356,112 @@ public class DeliveryRequestRepository {
             new MapSqlParameterSource().addValue("id", id).addValue("p", pickup));
     }
 
+    /** The newest delivery record of a request, as the undo dialog and the undo itself read it (request #141). */
+    public record LatestRecord(long deliveryId, long ticketId, java.time.LocalDate deliveredOn, Instant deliveredAt, long deliveredBy,
+                               String deliveredByName, String recipientName, String noInvoiceNote, String prevFulfillmentStatus,
+                               String prevSalesStage, List<RecordLine> lines, boolean onlyOne) {
+        public BigDecimal total() {
+            return lines.stream().map(RecordLine::qty).reduce(BigDecimal.ZERO, BigDecimal::add);
+        }
+    }
+
+    public record RecordLine(long itemId, String description, BigDecimal qty) {}
+
+    public Optional<LatestRecord> latestRecord(long id) {
+        var found = jdbc.query("""
+            SELECT dr.delivery_id, dr.ticket_id, dr.delivered_at, dr.delivered_by, dr.recipient_name, dr.no_invoice_note,
+                   dr.prev_fulfillment_status, dr.prev_sales_stage,
+                   NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS by_name,
+                   (SELECT COUNT(*) FROM sales.delivery_record z WHERE z.delivery_request_id = dr.delivery_request_id) AS n
+              FROM sales.delivery_record dr LEFT JOIN hr.employee e ON e.employee_id = dr.delivered_by
+             WHERE dr.delivery_request_id = :id ORDER BY dr.delivered_at DESC, dr.delivery_id DESC LIMIT 1
+            """, Map.of("id", id), (rs, n) -> new Object[] {rs.getLong("delivery_id"), rs.getLong("ticket_id"),
+                rs.getTimestamp("delivered_at").toInstant(), rs.getLong("delivered_by"), rs.getString("by_name"),
+                rs.getString("recipient_name"), rs.getString("no_invoice_note"), rs.getString("prev_fulfillment_status"),
+                rs.getString("prev_sales_stage"), rs.getLong("n")});
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        Object[] r = found.get(0);
+        long did = (Long) r[0];
+        var lines = jdbc.query("""
+            SELECT i.item_id, COALESCE(ti.model, '') AS description, i.qty
+              FROM sales.delivery_record_item i JOIN sales.ticket_item ti ON ti.item_id = i.item_id
+             WHERE i.delivery_id = :d ORDER BY i.delivery_item_id
+            """, Map.of("d", did), (rs, n) -> new RecordLine(rs.getLong("item_id"), rs.getString("description"), rs.getBigDecimal("qty")));
+        Instant at = (Instant) r[2];
+        return Optional.of(new LatestRecord(did, (Long) r[1], java.time.LocalDate.ofInstant(at, java.time.ZoneId.of("Asia/Bangkok")), at,
+            (Long) r[3], (String) r[4], (String) r[5], (String) r[6], (String) r[7], (String) r[8], lines, (Long) r[9] == 1));
+    }
+
+    /** Move one delivery record out to the archive (its lines too) and take its quantities off the deal's lines. One transaction with the caller. */
+    public void archiveRecord(long deliveryId, long undoneBy) {
+        jdbc.update("""
+            UPDATE sales.ticket_item ti SET qty_delivered = ti.qty_delivered - i.qty
+              FROM sales.delivery_record_item i WHERE i.delivery_id = :d AND ti.item_id = i.item_id
+            """, Map.of("d", deliveryId));
+        jdbc.update("""
+            INSERT INTO sales.delivery_record_undone (delivery_id, ticket_id, source, delivered_at, delivered_by, note, created_at,
+                recipient_name, delivery_request_id, no_invoice_note, prev_fulfillment_status, prev_sales_stage, undone_by)
+            SELECT delivery_id, ticket_id, source, delivered_at, delivered_by, note, created_at, recipient_name, delivery_request_id,
+                   no_invoice_note, prev_fulfillment_status, prev_sales_stage, :by
+              FROM sales.delivery_record WHERE delivery_id = :d
+            """, new MapSqlParameterSource().addValue("d", deliveryId).addValue("by", undoneBy));
+        jdbc.update("""
+            INSERT INTO sales.delivery_record_item_undone (delivery_item_id, delivery_id, item_id, qty)
+            SELECT delivery_item_id, delivery_id, item_id, qty FROM sales.delivery_record_item WHERE delivery_id = :d
+            """, Map.of("d", deliveryId));
+        jdbc.update("DELETE FROM sales.delivery_record WHERE delivery_id = :d", Map.of("d", deliveryId)); // its lines go with it
+    }
+
+    /** The trips holding a delivered stop of this request, locked lowest first (before the deal, as everywhere else). */
+    public List<Long> lockDeliveredTripsOf(long id) {
+        return jdbc.queryForList("""
+            SELECT d.delivery_trip_id FROM sales.delivery_trip d
+             WHERE d.delivery_trip_id IN (SELECT x.delivery_trip_id FROM sales.delivery_trip_round x
+                                           WHERE x.delivery_request_id = :id AND x.state = 'DELIVERED')
+             ORDER BY d.delivery_trip_id FOR UPDATE
+            """, Map.of("id", id), Long.class);
+    }
+
+    /** Every delivered stop of the request goes back to not scheduled (REMOVED). A finished trip stays finished. */
+    public int clearDeliveredStops(long id) {
+        return jdbc.update("UPDATE sales.delivery_trip_round SET state = 'REMOVED', updated_at = clock_timestamp() WHERE delivery_request_id = :id AND state = 'DELIVERED'",
+            Map.of("id", id));
+    }
+
+    /** What the deal was before delivery advanced it to DELIVERED on its own: the stage that event left, when there is one. */
+    public Optional<String> stageBeforeAutoDelivered(long ticketId) {
+        return jdbc.queryForList("""
+            SELECT from_status FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'STAGE_CHANGED' AND to_status = 'DELIVERED'
+               AND message = :note ORDER BY event_id DESC LIMIT 1
+            """, Map.of("t", ticketId, "note", th.co.glr.hr.ticket.TicketRepository.AUTO_STAGE_NOTE), String.class).stream().findFirst();
+    }
+
+    public int recordCountOfTicket(long ticketId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE ticket_id = :t", Map.of("t", ticketId), Integer.class);
+    }
+
+    public boolean hasGoodsReceivedEvent(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'GOODS_RECEIVED')", Map.of("t", ticketId), Boolean.class));
+    }
+
+    /** Every line is covered from stock (declared ready from stock for all it still owes). */
+    public boolean stockCoversAllLines(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.ticket_item WHERE ticket_id = :t)
+               AND NOT EXISTS (SELECT 1 FROM sales.ticket_item WHERE ticket_id = :t AND COALESCE(qty_from_stock, 0) < qty - qty_not_delivered)
+            """, Map.of("t", ticketId), Boolean.class));
+    }
+
+    /** A live commission is real money already worked out for this deal. */
+    public boolean hasActiveCommission(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.commission_record WHERE source_ticket_id = :t AND status NOT IN ('VOID', 'REJECTED'))",
+            Map.of("t", ticketId), Boolean.class));
+    }
+
     /** Goods were recorded against this request (a delivery record exists). Nothing undoes that, so it never goes back to the queue. */
     public boolean hasDeliveryRecord(long id) {
         return Boolean.TRUE.equals(jdbc.queryForObject(

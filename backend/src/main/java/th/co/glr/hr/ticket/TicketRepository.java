@@ -2797,17 +2797,20 @@ public class TicketRepository {
     @Transactional
     public long insertDeliveryRecord(long ticketId, String source, long deliveredBy, String note,
                                      String recipientName, List<RecordDeliveryRequest.Line> lines,
-                                     java.time.Instant deliveredAt, Long deliveryRequestId, String noInvoiceNote) {
+                                     java.time.Instant deliveredAt, Long deliveryRequestId, String noInvoiceNote,
+                                     String prevFulfillmentStatus, String prevSalesStage) {
         GeneratedKeyHolder keyHolder = new GeneratedKeyHolder();
         jdbc.update("""
             INSERT INTO sales.delivery_record (ticket_id, source, delivered_by, note, recipient_name, delivered_at,
-                                               delivery_request_id, no_invoice_note)
+                                               delivery_request_id, no_invoice_note, prev_fulfillment_status, prev_sales_stage)
             VALUES (:ticketId, :source, :deliveredBy, :note, :recipientName,
-                    COALESCE(CAST(:deliveredAt AS timestamptz), now()), :roundId, :noInvoiceNote)
+                    COALESCE(CAST(:deliveredAt AS timestamptz), now()), :roundId, :noInvoiceNote, :prevFulfilment, :prevStage)
             """,
             new MapSqlParameterSource()
                 .addValue("roundId", deliveryRequestId)
                 .addValue("noInvoiceNote", noInvoiceNote)
+                .addValue("prevFulfilment", prevFulfillmentStatus)
+                .addValue("prevStage", prevSalesStage)
                 .addValue("ticketId", ticketId)
                 .addValue("source", source)
                 .addValue("deliveredBy", deliveredBy)

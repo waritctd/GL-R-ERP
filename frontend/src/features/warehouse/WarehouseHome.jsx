@@ -126,6 +126,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   const [picker, setPicker] = useState(false);
   const [manage, setManage] = useState(false);
   const [back, setBack] = useState(null); // { item, status }: a delivered job asked to go back to the queue
+  const [undo, setUndo] = useState(null); // the item whose newest delivery record the manager is taking back
   const [whole, setWhole] = useState(null); // { item, status }: a request with no item lines, recorded as delivered in full
   const [notice, setNotice] = useState(null);
   const setFilters = useCallback((patch) => setParams((cur) => {
@@ -162,6 +163,20 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
     mutationFn: ({ item, status }) => api.deliveryRequests.recordDelivery(item.round.roundId, { complete: true, ...(status ? { shipStatus: status } : {}) }),
     onSuccess: (_res, { item }) => { setNotice(`${item.round.customerName || item.round.displayCode}: บันทึกการส่งสินค้าแล้ว`); setWhole(null); },
     onSettled: (_res, _err, { item }) => refresh(item.round.ticketId),
+  });
+  // Request #141: the manager takes back the newest delivery record; the dialog says which one (day, pieces, who recorded it).
+  const latest = useQuery({
+    queryKey: ['delivery-requests', 'latest-delivery', undo?.round.roundId],
+    queryFn: () => api.deliveryRequests.latestDelivery(undo.round.roundId),
+    enabled: Boolean(undo),
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const undoMutation = useMutation({
+    mutationFn: (item) => api.deliveryRequests.undoDelivery(item.round.roundId),
+    onSuccess: (_res, item) => { setNotice(`${item.round.customerName || item.round.displayCode}: ยกเลิกการบันทึกส่งสินค้าแล้ว กลับไปคิวรอส่ง`); setUndo(null); },
+    onSettled: (_res, _err, item) => refresh(item.round.ticketId),
   });
   const exportFile = useMutation({
     mutationFn: () => api.deliveryTrips.exportOutbound({ view, q, from, to, sort, dir }),
@@ -224,6 +239,10 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
             disabled: setStatus.isPending || opening.isPending,
             onSelect: () => pick(item, s.code),
           })),
+          // A delivered row goes back to the queue; a partly delivered one takes back its newest record. Both undo the same newest record.
+          ...(item.hasRecord ? [{ key: 'undo', label: item.group === 'DELIVERED' ? 'ย้ายกลับไปคิวรอส่ง' : 'ยกเลิกการบันทึกล่าสุด', tone: 'danger', disabled: undoMutation.isPending,
+            onSelect: () => { setNotice(null); undoMutation.reset(); setUndo(item); } }]
+            : item.group === 'DELIVERED' ? [{ key: 'back', label: 'ย้ายกลับไปคิวรอส่ง', tone: 'danger', onSelect: () => setBack({ item, status: 'UNSET' }) }] : []),
           { key: 'manage', label: 'จัดการสถานะ', icon: 'pencil', onSelect: () => setManage(true) },
         ]}
       />
@@ -376,6 +395,31 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
         confirmLabel="ย้ายกลับไปคิวรอส่ง"
         onConfirm={() => { const b = back; setBack(null); proceed(b.item, b.status); }}
         onCancel={() => setBack(null)}
+      />
+      <ConfirmDialog
+        open={Boolean(undo)}
+        title={undo?.group === 'DELIVERED' ? 'ย้ายกลับไปคิวรอส่ง' : 'ยกเลิกการบันทึกล่าสุด'}
+        message={(
+          <div className="grid gap-2 text-sm text-text-secondary" data-testid="undo-dialog-body">
+            {latest.isLoading ? <p className="m-0">กำลังโหลดรายการที่บันทึกล่าสุด…</p> : null}
+            {latest.error ? <p className="m-0 text-danger" role="alert">{latest.error.message}</p> : null}
+            {latest.data ? (
+              <>
+                <p className="m-0">จะยกเลิกการบันทึกส่งสินค้าครั้งล่าสุดของงานนี้ สินค้าที่บันทึกไว้จะกลับมาเป็นของที่ยังไม่ได้ส่ง</p>
+                <p className="m-0 font-semibold text-text-primary">
+                  วันที่ {formatThaiDate(latest.data.deliveredOn)} · {Number(latest.data.qty).toLocaleString('en-US')} แผ่น · บันทึกโดย {latest.data.recordedBy ?? '-'}
+                  {latest.data.recipientName ? ` · ผู้รับ ${latest.data.recipientName}` : ''}
+                </p>
+                <p className="m-0">ใบกำกับภาษีไม่ถูกแก้ไข ฝ่ายขายเจ้าของงานจะได้รับแจ้ง{!latest.data.onlyRecord ? ' · ยกเลิกได้ทีละครั้ง ครั้งก่อนหน้ายังอยู่' : ''}</p>
+              </>
+            ) : null}
+            {undoMutation.error ? <p className="m-0 text-danger" role="alert" data-testid="undo-error">{undoMutation.error.message}</p> : null}
+          </div>
+        )}
+        confirmLabel={undo?.group === 'DELIVERED' ? 'ย้ายกลับไปคิวรอส่ง' : 'ยกเลิกการบันทึกล่าสุด'}
+        busy={undoMutation.isPending}
+        onConfirm={() => { if (latest.data) undoMutation.mutate(undo); }}
+        onCancel={() => setUndo(null)}
       />
       <ConfirmDialog
         open={Boolean(whole)}

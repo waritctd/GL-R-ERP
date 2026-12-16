@@ -115,17 +115,18 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
         int pageNo = page == null ? 0 : Math.max(0, page);
         boolean desc = !"asc".equalsIgnoreCase(dir);
         var n = trips.deskCounts(q, from, to, viewer);
-        int queue = n.getOrDefault("QUEUE", 0), delivered = n.getOrDefault("DELIVERED", 0);
-        int total = group == null ? queue + delivered : "QUEUE".equals(group) ? queue : delivered;
+        int queue = n.getOrDefault("QUEUE", 0), delivered = n.getOrDefault("DELIVERED", 0), cancelled = n.getOrDefault("CANCELLED", 0);
+        // A cancelled request is in neither group: it shows under ALL only, so all can be more than queue plus delivered.
+        int total = group == null ? queue + delivered + cancelled : "QUEUE".equals(group) ? queue : delivered;
         var found = trips.desk(group, q, from, to, sort, desc, pageSize, pageNo * pageSize, viewer);
-        return new DeliveryTripDtos.Outbound(LocalDate.now(BANGKOK), new DeliveryTripDtos.Counts(queue + delivered, queue, delivered),
+        return new DeliveryTripDtos.Outbound(LocalDate.now(BANGKOK), new DeliveryTripDtos.Counts(queue + delivered + cancelled, queue, delivered),
             pageNo, pageSize, total, found.stream().map(row -> {
                 var i = row.item();
                 // The buyer of an INVOICED round is the invoice's own name (the SQL has it); an earlier one is looked up.
                 String name = DeliveryRequestDtos.INVOICED.equals(i.round().status()) ? row.buyer() : null;
                 var round = withBuyer(i.round(), name != null ? name : deliveryRequests.buyerNameOfRound(i.round().roundId()), null);
                 return new DeliveryTripDtos.OutboundItem(round, i.group(), i.day(), i.tripId(), i.tripDate(), i.tripSlot(),
-                    i.tripVehicleType(), i.statusGroup(), i.statusLabel(), i.recordedSource(), i.recordedByName(), i.recordedOn());
+                    i.tripVehicleType(), i.statusGroup(), i.statusLabel(), i.recordedSource(), i.recordedByName(), i.recordedOn(), i.hasRecord());
             }).toList());
     }
 

@@ -200,6 +200,18 @@ public class DeliveryRequestController {
         return new RoundResponse(service.recordDelivery(rid, request, sessions.requireUser(session)));
     }
 
+    /** What an undo would take back (the dialog reads it); the manager only. */
+    @GetMapping("/delivery-requests/{rid}/deliveries/latest")
+    DeliveryRequestDtos.LatestDeliveryDto latestDelivery(@PathVariable long rid, HttpSession session) {
+        return service.latestDelivery(rid, sessions.requireUser(session));
+    }
+
+    /** Undo the newest delivery record of the request; the manager only (request #141). */
+    @PostMapping("/delivery-requests/{rid}/deliveries/undo")
+    RoundResponse undoDelivery(@PathVariable long rid, HttpSession session) {
+        return new RoundResponse(service.undoLatestDelivery(rid, sessions.requireUser(session)));
+    }
+
     @PatchMapping("/delivery-requests/{rid}/planned-ship-date")
     RoundResponse setPlannedShipDate(@PathVariable long rid, @RequestBody DeliveryRequestDtos.PlannedShipDateRequest request,
                                      HttpSession session) {

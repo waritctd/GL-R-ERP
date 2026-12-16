@@ -555,6 +555,8 @@ export const API_ROUTES = {
     confirmInvoice: (rid) => `/api/delivery-requests/${rid}/confirm-invoice`,
     voidInvoice: (rid) => `/api/delivery-requests/${rid}/void-invoice`,
     recordDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries`,
+    latestDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries/latest`,
+    undoDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries/undo`,
     pickup: (rid) => `/api/delivery-requests/${rid}/pickup`,
     shipStatus: (rid) => `/api/delivery-requests/${rid}/ship-status`,
     shipStatuses: '/api/delivery-requests/ship-statuses',

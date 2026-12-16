@@ -1251,6 +1251,9 @@ export const api = {
     // The invoice issuer returns a FORWARDED round to sales; body { reason }.
     sendBackForwarded: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBackForwarded(rid), { method: 'POST', body }),
     recordDelivery: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.recordDelivery(rid), { method: 'POST', body }),
+    // Request #141: the newest delivery record of a request (the undo dialog reads it) and taking it back; the warehouse manager only.
+    latestDelivery: (rid) => apiRequest(API_ROUTES.deliveryRequests.latestDelivery(rid)),
+    undoDelivery: (rid) => apiRequest(API_ROUTES.deliveryRequests.undoDelivery(rid), { method: 'POST' }),
     // Delivery status of a round (spec 0015 S2). body { shipStatus: UNSET (clears it, spec 0023) | BY_ROUND | PICKUP_WAREHOUSE | PICKUP_SHOWROOM | DELIVERED | DAMAGED | DOC_CORRECTED | CANCELLED | OTHER,
     // reason? (5 to 1,000 characters; required for DOC_CORRECTED and CANCELLED), remark? (for the drivers, at most 500) } -> { round }.
     // The warehouse manager only (request #141); a delivered-side status needs nothing left to deliver.
