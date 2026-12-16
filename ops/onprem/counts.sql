@@ -9,3 +9,8 @@ FROM information_schema.tables
 WHERE table_type = 'BASE TABLE'
   AND table_schema IN ('hr', 'hr_restricted', 'sales', 'customers', 'price_catalog', 'analytics')
 ORDER BY table_schema::text COLLATE "C", table_name::text COLLATE "C";
+
+-- How many งาน the busiest sales rep holds: a number, no name. The speed test database (npm run speed:db)
+-- gives its test rep 10 times this. The portal has one owner per งาน, its creator.
+SELECT 'busiest_rep_tickets|' || coalesce(max(held), 0)
+FROM (SELECT count(*) AS held FROM sales.ticket GROUP BY created_by) reps;
