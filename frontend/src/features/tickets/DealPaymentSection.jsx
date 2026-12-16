@@ -247,7 +247,11 @@ export function DealPaymentSection({
   const slips = (slipsQuery.data ?? []).filter((x) => x.status !== 'WITHDRAWN');
   const newest = (match) => slips.filter(match).sort((x, y) => y.id - x.id)[0] ?? null;
   const slipForReceipt = (receipt) => (receipt ? newest((x) => x.receiptId === receipt.receiptId) : null);
-  const receiptOfRound = (r) => paymentReceipts.find((p) => p.receiptId === r.invoice?.receiptId) ?? null;
+  // A slip confirmed against the invoice records its receipt without setting the round's receiptId, so fall back to that slip's receipt.
+  const receiptOfRound = (r) => {
+    const id = r.invoice?.receiptId ?? newest((x) => x.status === 'CONFIRMED' && x.sourceInvoiceNumber === r.invoice?.number)?.receiptId;
+    return paymentReceipts.find((p) => p.receiptId === id) ?? null;
+  };
   const invoicedRounds = rounds.filter((r) => r.status === 'INVOICED' && r.invoice?.total != null).sort((x, y) => x.roundNo - y.roundNo);
   const roundNote = (r) => `จากใบกำกับภาษี ${r.invoice.number}`;
   const roundSlip = (r) => slipForReceipt(receiptOfRound(r)) ?? newest((x) => x.sourceInvoiceNumber === r.invoice.number)
