@@ -558,10 +558,12 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   });
   const importRequests = storedIrQuery.data;
   // The stage-10 "จัดซื้อสินค้า" decision: read for the owning rep and the CEO; the server says whether it is pending/editable.
+  // Only the ส่งของ tab's DealFulfilmentPanel (and the dialog it opens) reads it, so it is fetched there and not on every
+  // open of every active deal: while another tab shows, a broad ['tickets'] invalidation only marks it stale.
   const procurementSourceQuery = useQuery({
     queryKey: queryKeys.procurementSource(ticketId),
     queryFn: () => api.tickets.getProcurementSource(ticketId),
-    enabled: (readsDocs || role === 'ceo') && !!ticketId
+    enabled: (readsDocs || role === 'ceo') && !!ticketId && (activeTab === 'ship' || procurementDialogOpen)
       && ticket?.summary?.lifecycle === 'ACTIVE' && ticket?.summary?.fulfillmentStatus == null,
   });
   const procurementSource = procurementSourceQuery.data;
@@ -2354,6 +2356,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                   items={items}
                   availableActions={availableActions}
                   procurementSource={procurementSource}
+                  procurementSourceLoading={procurementSourceQuery.isLoading}
                   onChooseProcurementSource={() => setProcurementDialogOpen(true)}
                   showToast={showToast}
                 >

@@ -1103,6 +1103,22 @@ describe('TicketDetailPage', () => {
       await waitFor(() => expect(scrolledToIrSection()).toBe(true));
     });
 
+    it('the procurement source is read once, when the ส่งของ tab opens, not on every open of the deal', async () => {
+      irStageDeal();
+      const ctx = renderTicketDetailPageAtRoute(['/tickets/701'], salesOwnerUser);
+      await stickyInputsSettled();
+      await screen.findByRole('heading', { level: 1 });
+      expect(api.tickets.getProcurementSource).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('tab', { name: /ส่งของ/ }));
+      await waitFor(() => expect(api.tickets.getProcurementSource).toHaveBeenCalledTimes(1));
+      expect(api.tickets.getProcurementSource).toHaveBeenCalledWith(701);
+      // A broad invalidation while another tab shows only marks it stale: no second read.
+      fireEvent.click(screen.getByRole('tab', { name: /ภาพรวม/ }));
+      await act(async () => { await ctx.queryClient.invalidateQueries({ queryKey: ['tickets'] }); });
+      expect(api.tickets.getProcurementSource).toHaveBeenCalledTimes(1);
+    });
+
     it('a sales rep who does NOT own the deal gets no create_import_request main button', async () => {
       irStageDeal();
       renderTicketDetailPageAtRoute(['/tickets/701'], nonOwnerSales);
