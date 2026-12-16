@@ -10919,7 +10919,6 @@ function mockPushSlip(ticket, user, { amount, transferDate, note, fileName, mime
   return slip;
 }
 
-
 function mockUseSlip(slipId) {
   const slip = mockSlips.find((s) => s.id === slipId);
   if (slip) slip.status = 'CONFIRMED';
