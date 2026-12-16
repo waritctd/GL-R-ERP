@@ -73,7 +73,15 @@ public final class GoodsIssueDocument {
                 .append("</td><td class=r>").append(money(l.amount())).append("</td><td>").append(esc(l.note())).append("</td></tr>");
         }
         // A short list still fills the sheet like the printed form; a long one runs over to the next page.
-        int fill = Math.max(0, 118 - 10 * g.lines().size());
+        // The filler is what is left of the sheet after the rows, each sized from the lines its text wraps to (about 24 characters
+        // of description, 8 of code and 7 of note fit a line, 5.2 mm a line), so a long description never pushes the totals to a
+        // second page when they would fit on the first.
+        double used = 0;
+        for (Line l : g.lines()) {
+            int lines = Math.max(1, Math.max(wrapLines(l.description(), 24), Math.max(wrapLines(l.itemCode(), 8), wrapLines(l.note(), 7))));
+            used += 2.2 + 5.2 * lines;
+        }
+        int fill = (int) Math.max(0, Math.floor(108 - used));
         rows.append("<tr class=fill><td style='height:").append(fill).append("mm'></td>").append("<td></td>".repeat(9)).append("</tr>");
         String cash = "CASH".equals(g.paymentTerms()) ? "&#9745;" : "&#9744;";
         String credit = "CREDIT".equals(g.paymentTerms()) ? "&#9745;" : "&#9744;";
@@ -87,13 +95,13 @@ public final class GoodsIssueDocument {
             + ".box b{font-weight:700}.k{display:inline-block;min-width:24mm;font-weight:700}"
             + "table{width:100%;border-collapse:collapse;margin-top:2mm;table-layout:fixed}"
             + "th,td{border:1px solid #000;padding:1mm 1.5mm;vertical-align:top;overflow-wrap:anywhere}"
-            + "th{text-align:center;font-weight:700;font-size:8pt}tbody td{border-top:0;border-bottom:0}"
+            + "th{text-align:center;font-weight:700;font-size:8pt;white-space:nowrap}tbody td{border-top:0;border-bottom:0}"
             + "thead{display:table-header-group}tr{page-break-inside:avoid}tbody tr:last-child td{border-bottom:1px solid #000}"
             + ".r{text-align:right}.c{text-align:center}.fill td{padding:0}"
             + ".foot{display:flex;border:1px solid #000;border-top:0;page-break-inside:avoid}.foot .n{flex:1;padding:1.5mm 2mm}"
             + ".foot .t{width:62mm;border-left:1px solid #000}.t div{display:flex;justify-content:space-between;padding:1mm 2mm}"
-            + ".sig{display:flex;gap:6mm;margin-top:4mm;page-break-inside:avoid}.sig div{flex:1;border:1px solid #000;height:24mm;"
-            + "text-align:center;padding-top:10mm;box-sizing:border-box;font-size:8pt;line-height:1.7}"
+            + ".end{page-break-inside:avoid}.sig{display:flex;gap:6mm;margin-top:4mm;page-break-inside:avoid}.sig div{flex:1;border:1px solid #000;height:30mm;"
+            + "text-align:center;padding-top:8mm;box-sizing:border-box;font-size:8pt;line-height:1.7}"
             + ".fn{font-size:7.5pt;margin-top:3mm}.void{position:fixed;top:105mm;left:0;right:0;text-align:center;font-size:90pt;"
             + "font-weight:700;color:rgba(200,0,0,.18);transform:rotate(-20deg);z-index:2}"
             + "</style></head><body>"
@@ -112,17 +120,29 @@ public final class GoodsIssueDocument {
             + "<div><span class=k style='min-width:38mm'>พนักงานขาย:</span> " + esc(g.salespersonName()) + "</div>"
             + "<div><span class=k style='min-width:38mm'>เงื่อนไขการชำระเงิน:</span> " + cash + " เงินสด &nbsp; " + credit
             + " เครดิต" + days + "วัน</div></div></div>"
-            + "<table><colgroup><col style='width:9mm'><col style='width:22mm'><col><col style='width:15mm'><col style='width:14mm'>"
-            + "<col style='width:14mm'><col style='width:20mm'><col style='width:17mm'><col style='width:21mm'><col style='width:20mm'></colgroup>"
+            + "<table><colgroup><col style='width:12mm'><col style='width:20mm'><col><col style='width:13mm'><col style='width:12mm'>"
+            + "<col style='width:12mm'><col style='width:18mm'><col style='width:15mm'><col style='width:19mm'><col style='width:18mm'></colgroup>"
             + "<thead><tr><th>ลำดับ</th><th>รหัสสินค้า</th><th>รายละเอียด</th><th>จำนวน<br>กล่อง</th><th>จำนวน<br>สั่ง</th>"
             + "<th>จำนวน<br>จ่าย</th><th>ราคา/หน่วย</th><th>ราคา/แพค</th><th>ราคารวม</th><th>หมายเหตุ</th></tr></thead><tbody>"
             + rows + "</tbody></table>"
-            + "<div class=foot><div class=n><b>หมายเหตุ:</b> " + esc(g.note()) + (cancelled
+            + "<div class=end><div class=foot><div class=n><b>หมายเหตุ:</b> " + esc(g.note()) + (cancelled
                 ? "<br><b>ยกเลิก:</b> " + esc(g.cancelReason()) : "") + "</div><div class=t><div><b>มูลค่ารวม</b><span>"
             + money(g.netAmount()) + "</span></div><div><b>ภาษีมูลค่าเพิ่ม</b><span>" + money(g.vatAmount())
             + "</span></div><div><b>สุทธิ</b><span>" + money(g.totalAmount()) + "</span></div></div></div>"
-            + "<div class=sig>" + sign("ผู้รับ") + sign("ผู้ส่ง") + sign("จนท.คลังสินค้า/ผจก.คลังสินค้า") + "</div>"
+            + "<div class=sig>" + sign("ผู้รับ") + sign("ผู้ส่ง") + sign("จนท.คลังสินค้า/ผจก.คลังสินค้า") + "</div></div>"
             + "<div class=fn>" + FORM_NO + "</div></body></html>";
+    }
+
+    /** How many lines a text takes at {@code perLine} characters a line; a line break starts a new one. */
+    private static int wrapLines(String text, int perLine) {
+        if (text == null || text.isBlank()) {
+            return 1;
+        }
+        int n = 0;
+        for (String part : text.split("\\R", -1)) {
+            n += Math.max(1, (part.length() + perLine - 1) / perLine);
+        }
+        return n;
     }
 
     private static String sign(String who) {
@@ -180,8 +200,10 @@ public final class GoodsIssueDocument {
                 Row x = sh.createRow(r++);
                 put(x, 0, row[0], label);
                 put(x, 2, row[1], null);
-                put(x, 6, row[2], label);
+                put(x, 5, row[2], label);
+                sh.addMergedRegion(new CellRangeAddress(x.getRowNum(), x.getRowNum(), 5, 7));
                 put(x, 8, row[3], null);
+                sh.addMergedRegion(new CellRangeAddress(x.getRowNum(), x.getRowNum(), 8, 9));
             }
             r++;
             String[] heads = {"ลำดับ", "รหัสสินค้า", "รายละเอียด", "จำนวนกล่อง", "จำนวนสั่ง", "จำนวนจ่าย", "ราคา/หน่วย", "ราคา/แพค",
@@ -221,7 +243,7 @@ public final class GoodsIssueDocument {
                 put(s2, c, "วันที่ ........../................/............", null);
             }
             put(sh, r + 1, 0, FORM_NO, null);
-            int[] widths = {7, 14, 40, 12, 11, 11, 14, 13, 15, 18};
+            int[] widths = {8, 16, 46, 13, 12, 12, 16, 15, 18, 22};
             for (int c = 0; c < widths.length; c++) {
                 sh.setColumnWidth(c, widths[c] * 256);
             }

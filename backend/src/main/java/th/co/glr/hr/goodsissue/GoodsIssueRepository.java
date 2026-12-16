@@ -31,8 +31,17 @@ public class GoodsIssueRepository {
         return jdbc.query("""
             SELECT r.delivery_request_id, r.ticket_id, t.code, r.round_no, r.status, r.ship_status,
                    q.number AS qt,
-                   r.invoice_number, COALESCE(r.invoice_customer_name, c.name) AS cname, r.invoice_customer_tax_id,
-                   r.invoice_customer_address, r.delivery_contacts::text AS contacts, NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS owner
+                   r.invoice_number, COALESCE(r.invoice_customer_name, c.name) AS cname,
+                   -- One source per paper: the request's invoice customer when it names another buyer; otherwise the request's
+                   -- fields, and the customer record for what the request does not have yet (before the invoice).
+                   CASE WHEN r.invoice_customer_name IS NULL OR r.invoice_customer_name = c.name
+                        THEN COALESCE(NULLIF(r.invoice_customer_tax_id, ''), NULLIF(c.tax_id, '')) ELSE r.invoice_customer_tax_id END,
+                   CASE WHEN r.invoice_customer_name IS NULL OR r.invoice_customer_name = c.name
+                        THEN COALESCE(NULLIF(r.invoice_customer_address, ''),
+                                      NULLIF(TRIM(CONCAT_WS(' ', c.address_line, c.subdistrict_name_th, c.district_name_th, c.province_name_th, c.postal_code)), ''),
+                                      NULLIF(c.legacy_address, ''), NULLIF(c.address, ''))
+                        ELSE r.invoice_customer_address END,
+                   r.delivery_contacts::text AS contacts, NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS owner
               FROM sales.delivery_request r
               JOIN sales.ticket t ON t.ticket_id = r.ticket_id
               LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
@@ -44,13 +53,23 @@ public class GoodsIssueRepository {
                 rs.getString(11), rs.getString(12), rs.getString(13))).stream().findFirst();
     }
 
-    /** The request's lines at the price they were sold for (approved price), in quotation order. */
+    /** The request's lines at the price they were sold for, in quotation order. The price is the quotation line's (amount over its
+     * quantity, so it is per the unit the request counts in and before VAT); the ticket item's approved price is only the legacy
+     * fallback when there is no quotation line. The code is a real product code (typed on the quotation line, or the catalogue's),
+     * else blank: never the model, which the description already prints. */
     public List<GoodsIssueDtos.LineInput> jobLines(long requestId) {
         return jdbc.query("""
-            SELECT l.item_id, COALESCE(NULLIF(ti.catalog_product_code, ''), ti.model) AS code,
-                   CONCAT_WS(' ', ti.brand, ti.model, ti.color, ti.texture, ti.size) AS descr, l.qty, ti.approved_price
+            SELECT l.item_id,
+                   COALESCE(NULLIF(TRIM(qi.product_code), ''), NULLIF(TRIM(pp.product_code), ''), NULLIF(TRIM(ti.catalog_product_code), '')) AS code,
+                   CONCAT_WS(' ', ti.brand, ti.model, ti.color, ti.texture, ti.size) AS descr, l.qty,
+                   CASE WHEN qi.quotation_item_id IS NOT NULL AND qi.qty > 0 AND qi.amount IS NOT NULL
+                        THEN ROUND(qi.amount / qi.qty, 4)
+                        ELSE COALESCE(qi.final_unit_price, qi.unit_price, ti.approved_price) END AS price
               FROM sales.delivery_request_line l
+              JOIN sales.delivery_request r ON r.delivery_request_id = l.delivery_request_id
               JOIN sales.ticket_item ti ON ti.item_id = l.item_id
+              LEFT JOIN sales.quotation_item qi ON qi.quotation_item_id = ti.source_quotation_item_id AND qi.quotation_id = r.quotation_id
+              LEFT JOIN price_catalog.product_prices pp ON pp.price_id = qi.catalog_price_id
              WHERE l.delivery_request_id = :id
              ORDER BY ti.sort_order, ti.item_id
             """, Map.of("id", requestId), (rs, n) -> new GoodsIssueDtos.LineInput(rs.getLong(1), rs.getString(2), rs.getString(3),

@@ -1687,14 +1687,30 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
             rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
         long[] job = sentRound("IV2612-GI1", false);
-        jdbc.update("UPDATE sales.ticket_item SET approved_price = 350 WHERE ticket_id = :t", Map.of("t", job[0]));
+        // A job made through the direct quotation carries its sold price on the quotation line, never on the ticket item.
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.ticket_item WHERE ticket_id = :t AND approved_price IS NOT NULL", Map.of("t", job[0]), Integer.class)).isZero();
 
         // Only the manager fills and issues one.
         refusal(() -> gi.prefill(job[1], warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> gi.prefill(job[1], salesActor), HttpStatus.FORBIDDEN);
         var form = gi.prefill(job[1], manager);
         assertThat(form.lines()).isNotEmpty();
-        assertThat(form.lines().get(0).unitPrice()).as("the price it was sold for").isEqualByComparingTo("350");
+        BigDecimal sold = jdbc.queryForObject("""
+            SELECT COALESCE(qi.final_unit_price, qi.unit_price) FROM sales.ticket_item ti
+              JOIN sales.quotation_item qi ON qi.quotation_item_id = ti.source_quotation_item_id
+             WHERE ti.item_id = :i""", Map.of("i", form.lines().get(0).itemId()), BigDecimal.class);
+        assertThat(sold).isPositive();
+        assertThat(form.lines().get(0).unitPrice()).as("the price it was sold for, from the quotation line").isEqualByComparingTo(sold);
+        assertThat(form.lines().get(0).itemCode()).as("never the model repeated as a code").isNotEqualTo(
+            jdbc.queryForObject("SELECT model FROM sales.ticket_item WHERE item_id = :i", Map.of("i", form.lines().get(0).itemId()), String.class));
+        // Tax ID and address come from the customer record when the request has none, as one source for the paper.
+        long cust = jdbc.queryForObject("SELECT customer_id FROM sales.ticket WHERE ticket_id = :t", Map.of("t", job[0]), Long.class);
+        jdbc.update("UPDATE customers.customer SET tax_id = '0105500000001', legacy_address = '99 ถนนตัวอย่าง' WHERE customer_id = :c", Map.of("c", cust));
+        assertThat(gi.prefill(job[1], manager).customerTaxId()).isEqualTo("0105500000001");
+        assertThat(gi.prefill(job[1], manager).customerAddress()).contains("ถนนตัวอย่าง");
+        jdbc.update("UPDATE sales.delivery_request SET invoice_customer_name = 'บริษัท ผู้ซื้ออีกราย จำกัด' WHERE delivery_request_id = :r", Map.of("r", job[1]));
+        assertThat(gi.prefill(job[1], manager).customerTaxId()).as("another buyer: never the job customer's tax ID").isNull();
+        jdbc.update("UPDATE sales.delivery_request SET invoice_customer_name = NULL WHERE delivery_request_id = :r", Map.of("r", job[1]));
         assertThat(form.lines().get(0).qtyIssued()).as("จ่ายจริง starts at 0").isEqualByComparingTo("0");
         assertThat(form.invoiceNumber()).as("before the invoice the box is blank").isNull();
         refusal(() -> gi.issue(form, warehouse), HttpStatus.FORBIDDEN);

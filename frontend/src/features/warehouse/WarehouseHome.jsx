@@ -319,9 +319,9 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
           <PhoneChips label="ประเภทเอกสาร" value={docType} onChange={(v) => setFilters({ type: v, page: '' })} items={[{ id: 'ALL', label: 'ทุกเอกสาร' }, { id: 'GI', label: 'ใบจ่ายสินค้า' }]} scroll className="min-w-0 max-w-full" />
           <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">
             <span className="text-sm font-semibold mobile:col-span-3">{docType === 'GI' ? 'วันที่ออกใบ' : 'วันที่ส่ง'}</span>
-            <ThaiDateInput aria-label="วันที่ส่ง ตั้งแต่" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={from} max={to || undefined} onChange={(e) => setDay('from', e.target.value)} />
+            <ThaiDateInput aria-label={docType === 'GI' ? 'วันที่ออกใบ ตั้งแต่' : 'วันที่ส่ง ตั้งแต่'} className={FIELD} wrapperClassName="w-40 mobile:w-full" value={from} max={to || undefined} onChange={(e) => setDay('from', e.target.value)} />
             <span aria-hidden="true" className="text-text-muted mobile:hidden">ถึง</span>
-            <ThaiDateInput aria-label="วันที่ส่ง ถึง" className={FIELD} wrapperClassName="w-40 mobile:w-full" value={to} min={from || undefined} onChange={(e) => setDay('to', e.target.value)} />
+            <ThaiDateInput aria-label={docType === 'GI' ? 'วันที่ออกใบ ถึง' : 'วันที่ส่ง ถึง'} className={FIELD} wrapperClassName="w-40 mobile:w-full" value={to} min={from || undefined} onChange={(e) => setDay('to', e.target.value)} />
             <Button type="button" variant="text" className={BTN} data-testid="out-clear-dates" onClick={() => setFilters({ from: '', to: '', page: '' })}>ล้าง</Button>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2 mobile:ml-0 mobile:grid mobile:grid-cols-2">
