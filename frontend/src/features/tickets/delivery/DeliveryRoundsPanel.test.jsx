@@ -659,6 +659,21 @@ describe('DeliveryRoundsPanel', () => {
     expect(api.tickets.recordDelivery).not.toHaveBeenCalled();
   });
 
+  it('a pickup round (ลูกค้ามารับเอง) marks the collector required and blocks saving until the name is filled, as the server does', async () => {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { customerPickup: true })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.deliveryRequests.recordDelivery.mockResolvedValue({ round: round('FORWARDED') });
+    renderPanel({ warehouseUserId: 77 });
+    fireEvent.click(await screen.findByTestId('record-no-invoice-button'));
+    const sheet = await screen.findByTestId('record-delivery-sheet');
+    expect(sheet.textContent).toContain('ชื่อผู้มารับของ');
+    expect(within(sheet).getByTestId('record-recipient').required).toBe(true);
+    fireEvent.change(within(sheet).getByTestId('record-no-invoice-note'), { target: { value: 'ใบส่งของ 5' } });
+    expect(within(sheet).getByTestId('record-delivery-blocked').textContent).toBe('ระบุชื่อผู้มารับของ');
+    expect(within(sheet).getByTestId('record-delivery-submit').disabled).toBe(true);
+    fireEvent.change(within(sheet).getByTestId('record-recipient'), { target: { value: 'คุณสมชาย' } });
+    expect(within(sheet).getByTestId('record-delivery-submit').disabled).toBe(false);
+  });
+
   it('the manager\'s record button on a SENT round (no invoice yet) opens the sheet WITH the note field and saves through that round', async () => {
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('SENT', { viewer: { ...viewer(false), canRecordDelivery: true } })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
     api.deliveryRequests.recordDelivery.mockResolvedValue({ round: round('SENT') });

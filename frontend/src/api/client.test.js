@@ -83,6 +83,17 @@ describe('apiRequest', () => {
     await expect(apiRequest('/api/ping')).resolves.toBe('pong');
   });
 
+  it('says a gateway error page, or an English 5xx, in one short Thai line', async () => {
+    fetch.mockResolvedValue(fakeResponse({ status: 502, text: '<!DOCTYPE html><html><body>Bad gateway cloudflare</body></html>', contentType: 'text/html' }));
+    await expect(apiRequest('/api/x')).rejects.toMatchObject({ status: 502, message: 'ระบบขัดข้องชั่วคราว ลองอีกครั้งในอีกสักครู่' });
+
+    fetch.mockResolvedValue(fakeResponse({ status: 500, json: { message: 'Internal Server Error' } }));
+    await expect(apiRequest('/api/x')).rejects.toMatchObject({ status: 500, message: 'ระบบขัดข้องชั่วคราว ลองอีกครั้งในอีกสักครู่' });
+
+    fetch.mockResolvedValue(fakeResponse({ status: 500, json: { message: 'บันทึกไม่ได้ ลองใหม่' } }));
+    await expect(apiRequest('/api/x')).rejects.toMatchObject({ message: 'บันทึกไม่ได้ ลองใหม่' });
+  });
+
   it('exposes ApiError as an Error subclass', () => {
     const error = new ApiError('boom', 500, { detail: true });
     expect(error).toBeInstanceOf(Error);

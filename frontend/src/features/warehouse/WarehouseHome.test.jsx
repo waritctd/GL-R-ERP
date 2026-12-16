@@ -40,4 +40,30 @@ describe('WarehouseHome', () => {
     expect(screen.getByRole('searchbox').value).toBe('IV2612-0001');
     expect(api.deliveryTrips.outbound).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'IV2612-0001' }));
   });
+
+  // Desk walk of v2.59.0: where the row really goes decides the words, the reason shows, a recorded row is not "ยังไม่ระบุสถานะ".
+  it('words the confirm by where a delivered row goes, shows the correction reason, and labels a recorded row delivered', async () => {
+    const round = (id, extra) => ({ roundId: id, ticketId: 5, status: 'INVOICED', invoiceNumber: `IV${id}`, customerName: `ลูกค้า ${id}`, displayCode: `DL-${id}`, shipStatus: null, canOpen: true, ...extra });
+    api.deliveryTrips.outbound.mockResolvedValue({
+      today: '2026-12-16', total: 2, counts: { all: 2, queue: 0, delivered: 2 },
+      items: [
+        { round: round(1), group: 'DELIVERED', day: '2026-12-16', statusLabel: 'ส่งมอบสินค้าเรียบร้อย', statusGroup: 'DELIVERED', recordedSource: 'RECORDED', hasRecord: false },
+        { round: round(2, { shipStatus: 'DOC_CORRECTED' }), group: 'DELIVERED', day: '2026-12-16', statusLabel: 'แก้ไขเอกสาร', statusGroup: 'QUEUE', recordedSource: 'RECORDED', hasRecord: true, correctionReason: 'ชื่อลูกค้าสะกดผิด' },
+      ],
+    });
+    api.deliveryRequests.shipStatuses.mockResolvedValue({ statuses: [
+      { code: 'PICKUP_WAREHOUSE', label: 'รับเองที่โกดัง', group: 'QUEUE', active: true, system: true },
+      { code: 'DOC_CORRECTED', label: 'แก้ไขเอกสาร', group: 'QUEUE', active: true, system: true },
+    ] });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/fulfilment?leg=out']}><WarehouseHome /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect((await screen.findByTestId('desk-row-2')).textContent).toContain('แก้ไขเอกสาร: ชื่อลูกค้าสะกดผิด');
+    // A queue status on a delivered row: the confirm names the status it goes to.
+    fireEvent.click(screen.getByTestId('status-menu-1'));
+    fireEvent.click(await screen.findByText('รับเองที่โกดัง'));
+    expect((await screen.findByRole('dialog')).textContent).toContain('ย้ายกลับไปคิวรอส่งและเปลี่ยนสถานะเป็น รับเองที่โกดัง');
+  });
 });

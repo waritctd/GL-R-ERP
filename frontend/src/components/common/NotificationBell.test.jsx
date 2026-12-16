@@ -66,4 +66,16 @@ describe('NotificationBell', () => {
     // with refetchInterval, and the key other pages' mutations invalidate to live-update the bell.
     await waitFor(() => expect(api.notifications.list).toHaveBeenCalledTimes(2));
   });
+
+  it('opens a bell link as it is, so the desk shows that one job and no earlier filter rides along', async () => {
+    api.notifications.list.mockResolvedValue({
+      notifications: [{ id: 3, message: 'ออกใบกำกับภาษี IV9903 แล้ว', read: true, createdAt: new Date().toISOString(), link: '/fulfilment?leg=out&q=IV9903' }],
+    });
+    const onNavigate = vi.fn();
+    window.history.pushState({}, '', '/fulfilment?leg=out&view=DELIVERED&from=2026-12-01&to=2026-12-02');
+    renderBell(onNavigate);
+    fireEvent.click(await screen.findByRole('button', { name: /การแจ้งเตือน/ }));
+    fireEvent.click(await screen.findByText('ออกใบกำกับภาษี IV9903 แล้ว'));
+    expect(onNavigate).toHaveBeenCalledWith('/fulfilment?leg=out&q=IV9903');
+  });
 });

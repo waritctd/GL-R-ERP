@@ -107,7 +107,7 @@ public class DeliveryTripRepository {
      * The one list behind ส่งของออก (request #141): every sent request of a live deal, in two groups that never overlap.
      * DELIVERED (ส่งสินค้าแล้ว) is a request whose status is on the delivered side (the manager's own choice, or the imported
      * ones marked ส่งมอบสินค้าเรียบร้อย), or an invoiced one with nothing left to deliver (what the manager, or sales before this
-     * change, recorded). QUEUE is every other one: waiting for its invoice, ตามรอบรถ with no trip yet, on an open trip, a pickup
+     * change, recorded), or one recorded in full before its invoice. QUEUE is every other one: waiting for its invoice, ตามรอบรถ with no trip yet, on an open trip, a pickup
      * not collected, partly delivered, delayed. {@code day} is the date column: the last delivery's Bangkok day when delivered,
      * else the planned trip's date, else the planned ship date, else the requested date. {@code q} and the day range cut both
      * groups; the counts are over that same cut, whichever view is shown.
@@ -117,9 +117,15 @@ public class DeliveryTripRepository {
                COALESCE(sc.label_th, 'ยังไม่ระบุสถานะ') AS status_label, sc.grp AS status_group,
                COALESCE(sc.grp = 'DELIVERED' OR (r.status = 'INVOICED' AND (NOT
         """ + WORK_LEFT + """
-         OR (t.lifecycle <> 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM sales.delivery_request_line l2 WHERE l2.delivery_request_id = r.delivery_request_id)))), FALSE)
+         OR (t.lifecycle <> 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM sales.delivery_request_line l2 WHERE l2.delivery_request_id = r.delivery_request_id))))
+               OR (r.status <> 'INVOICED' AND EXISTS (SELECT 1 FROM sales.delivery_record hr1 WHERE hr1.delivery_request_id = r.delivery_request_id)
+                   AND EXISTS (SELECT 1 FROM sales.delivery_request_line l3 WHERE l3.delivery_request_id = r.delivery_request_id) AND NOT
+        """ + WORK_LEFT + """
+), FALSE)
                AS is_done, r.invoice_date AS inv_date, t.lifecycle,
-               EXISTS (SELECT 1 FROM sales.delivery_record hr0 WHERE hr0.delivery_request_id = r.delivery_request_id) AS has_record
+               EXISTS (SELECT 1 FROM sales.delivery_record hr0 WHERE hr0.delivery_request_id = r.delivery_request_id) AS has_record,
+               (SELECT ev.reason FROM sales.delivery_request_event ev WHERE ev.delivery_request_id = r.delivery_request_id
+                   AND ev.kind = 'DOC_CORRECTION' AND r.ship_status = 'DOC_CORRECTED' ORDER BY ev.created_at DESC, ev.event_id DESC LIMIT 1) AS correction_reason
         """ + ITEM_FROM + """
 
           LEFT JOIN sales.delivery_ship_status sc ON sc.code = r.ship_status
@@ -172,7 +178,7 @@ public class DeliveryTripRepository {
                 rs.getObject("trip_id", Long.class), rs.getObject("trip_date", LocalDate.class), rs.getString("trip_slot"),
                 rs.getString("trip_vehicle_type"), rs.getString("status_group"), rs.getString("status_label"),
                 "DELIVERED".equals(rs.getString("grp")) ? rs.getString("done_source") : null, rs.getString("done_by_name"),
-                rs.getObject("done_on", LocalDate.class), rs.getBoolean("has_record")), rs.getString("inv_cust")));
+                rs.getObject("done_on", LocalDate.class), rs.getBoolean("has_record"), rs.getString("correction_reason")), rs.getString("inv_cust")));
     }
 
     /** Every row's id under the same cut, for the Excel export (at most {@code limit}). */

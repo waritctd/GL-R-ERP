@@ -65,10 +65,11 @@ public final class DeliveryTripDtos {
     /** One row of ส่งของออก (request #141): the round plus its group (QUEUE, DELIVERED or CANCELLED), the date its row counts under, and, for a
      * queued request on an open trip, that trip. {@code statusGroup}/{@code statusLabel}: the round's status and which side it is on
      * (hers included). {@code recordedSource} (DELIVERED rows only): RECORDED (the manager's own record, with {@code recordedByName}
-     * and {@code recordedOn}), IMPORTED (an imported invoice row with no item lines) or STATUS (set by a status alone). */
+     * and {@code recordedOn}), IMPORTED (an imported invoice row with no item lines) or STATUS (set by a status alone).
+     * {@code correctionReason}: why the documents need correcting, on a request whose status is แก้ไขเอกสาร (else null). */
     public record OutboundItem(RoundItem round, String group, LocalDate day, Long tripId, LocalDate tripDate, String tripSlot,
                                String tripVehicleType, String statusGroup, String statusLabel, String recordedSource,
-                               String recordedByName, LocalDate recordedOn, boolean hasRecord) {}
+                               String recordedByName, LocalDate recordedOn, boolean hasRecord, String correctionReason) {}
 
     /** The chip and card counts under the same search and dates, whatever view is shown. */
     public record Counts(int all, int queue, int delivered) {}

@@ -44,6 +44,8 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
   const pickerRef = useRef(null);
   const cameraRef = useRef(null);
   const noInvoice = round == null;
+  // A customer-pickup round (ลูกค้ามารับเอง) records who collected: the server refuses a save without the name.
+  const pickup = Boolean((round ?? uninvoicedRound)?.customerPickup);
   const [noteText, setNoteText] = useState('');
   const lines = (round ? round.lines : uninvoicedRound ? uninvoicedRound.lines : itemLines(items)).filter((l) => remainingOf(l) > 0);
   // what the user typed; a line not typed in shows its cap (below), so the default follows the warehouse allowance once it loads
@@ -83,7 +85,8 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
   const overLine = lines.find((l) => Number(qty[l.itemId] || 0) > capOf(l));
   // The warehouse limit is not known yet (or could not be read): saving would only fail after submit, so it waits
   const allowanceWait = source === 'WAREHOUSE' && Boolean(ticketId) && !allowanceQuery.data;
-  const problem = allowanceWait ? (allowanceQuery.isError ? 'โหลดจำนวนที่ส่งได้ไม่สำเร็จ ลองอีกครั้ง' : 'กำลังโหลดจำนวนที่ส่งได้…')
+  const problem = pickup && !recipient.trim() ? 'ระบุชื่อผู้มารับของ'
+    : allowanceWait ? (allowanceQuery.isError ? 'โหลดจำนวนที่ส่งได้ไม่สำเร็จ ลองอีกครั้ง' : 'กำลังโหลดจำนวนที่ส่งได้…')
     : noInvoice && !noteText.trim() ? 'ระบุหมายเหตุหรือเลขอ้างอิงก่อนบันทึก'
     : noInvoice && noteText.trim().length > 500 ? 'หมายเหตุยาวเกิน 500 ตัวอักษร' : total <= 0 ? 'ระบุจำนวนที่ส่งอย่างน้อย 1 รายการ'
     : overLine ? (capOf(overLine) < remainingOf(overLine)
@@ -225,8 +228,8 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
           </p>
         </div>
         <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
-          <span>ผู้รับของ <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
-          <input type="text" maxLength={255} autoComplete="off" placeholder="ชื่อผู้รับหน้างาน" value={recipient} data-testid="record-recipient"
+          <span>{pickup ? 'ชื่อผู้มารับของ' : 'ผู้รับของ'} <span className="font-normal text-text-muted">{pickup ? 'บังคับ' : 'ไม่บังคับ'}</span></span>
+          <input type="text" maxLength={255} autoComplete="off" required={pickup} placeholder={pickup ? 'ชื่อผู้มารับของ' : 'ชื่อผู้รับหน้างาน'} value={recipient} data-testid="record-recipient"
             className="min-h-12 w-full rounded-md border border-border-input bg-surface px-3 text-base font-normal" onChange={(e) => setRecipient(e.target.value)} />
         </label>
         {noInvoice ? null : (

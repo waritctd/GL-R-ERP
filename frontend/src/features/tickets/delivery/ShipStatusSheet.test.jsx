@@ -1,6 +1,7 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../../api/index.js';
 import { ShipStatusRow } from './ShipStatusSheet.jsx';
@@ -13,7 +14,8 @@ vi.mock('../../../api/index.js', async (importOriginal) => ({
 }));
 
 const round = (extra = {}) => ({ id: 5, roundNo: 2, status: 'INVOICED', shipStatus: null, shipRemark: null, canSetShipStatus: true, canCancelShip: false, invoice: { number: 'IV2699907' }, ...extra });
-const mount = (r) => render(<QueryClientProvider client={new QueryClient()}><ShipStatusRow round={r} ticketId={9} /></QueryClientProvider>);
+function Where() { const l = useLocation(); return <output data-testid="where">{l.pathname + l.search}</output>; }
+const mount = (r) => render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/tickets/9']}><ShipStatusRow round={r} ticketId={9} /><Where /></MemoryRouter></QueryClientProvider>);
 
 describe('ShipStatusRow', () => {
   afterEach(cleanup);
@@ -65,5 +67,17 @@ describe('ShipStatusRow', () => {
     fireEvent.change(screen.getByTestId('ship-status-remark'), { target: { value: 'โทรก่อนถึง' } });
     fireEvent.click(screen.getByTestId('ship-status-save'));
     await waitFor(() => expect(api.deliveryRequests.setShipStatus).toHaveBeenCalledWith(5, { shipStatus: 'DOC_CORRECTED', reason: 'แก้ชื่อผู้ซื้อ', remark: 'โทรก่อนถึง' }));
+  });
+
+  it('with goods still to deliver, ส่งมอบสินค้าเรียบร้อย sends the manager to the ส่งของออก desk instead of a 409', () => {
+    api.deliveryRequests.setShipStatus.mockClear();
+    mount(round({ canCancelShip: true, viewer: { canRecordDelivery: true }, lines: [{ itemId: 1, coveredQty: 10, deliveredQty: 4 }] }));
+    fireEvent.click(screen.getByTestId('ship-status-edit'));
+    fireEvent.click(screen.getByTestId('ship-status-option-DELIVERED').querySelector('input'));
+    expect(screen.getByTestId('ship-status-to-desk')).toBeTruthy();
+    expect(screen.getByTestId('ship-status-save').textContent).toBe('ไปบันทึกที่ส่งของออก');
+    fireEvent.click(screen.getByTestId('ship-status-save'));
+    expect(screen.getByTestId('where').textContent).toBe('/fulfilment?leg=out&q=IV2699907');
+    expect(api.deliveryRequests.setShipStatus).not.toHaveBeenCalled();
   });
 });

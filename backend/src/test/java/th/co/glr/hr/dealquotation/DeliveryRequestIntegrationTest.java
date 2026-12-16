@@ -1231,6 +1231,35 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(item.tripDate()).isEqualTo(TODAY.plusDays(2));
     }
 
+    /** Desk walk of v2.59.0 (F6, F7, F3): recorded in full before its invoice it shows as delivered with its day and no "ยังไม่ระบุสถานะ";
+     * the issue alert then says nothing is left; a document correction shows its reason on the row. */
+    @Test
+    void recordedInFullBeforeItsInvoice_isDelivered_theIssueAlertSaysNothingLeft_andACorrectionShowsItsReason() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-141f6@glr.co.th");
+        UserPrincipal supportIssuer = issuer("issuer-141f6@glr.co.th");
+        var trips = desk();
+        long[] t = sentRound("IV2612-F6", false);
+        rounds.recordDelivery(t[1], new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, "ส่งก่อนออกใบกำกับ"), manager);
+        java.util.function.Supplier<th.co.glr.hr.deliverytrip.DeliveryTripDtos.OutboundItem> row = () -> trips.outbound("ALL", null, null, null, "date", "desc", null, null, manager)
+            .items().stream().filter(i -> i.round().roundId() == t[1]).findFirst().orElseThrow();
+        assertThat(row.get().group()).isEqualTo("DELIVERED");
+        assertThat(row.get().day()).isEqualTo(TODAY);
+        assertThat(row.get().statusLabel()).isEqualTo("ส่งมอบสินค้าเรียบร้อย");
+        assertThat(row.get().hasRecord()).isTrue();
+
+        rounds.forward(t[1], manager);
+        invoice(t[1], "IV2612-F6", "1000", supportIssuer);
+        assertThat(jdbc.queryForList("SELECT title FROM hr.notification WHERE employee_id = :e AND type = 'TAX_INVOICE_CONFIRMED'",
+            Map.of("e", manager.id()), String.class)).containsExactly("ออกใบกำกับแล้ว · ส่งสินค้าครบแล้ว");
+        assertThat(notices(manager.id(), "TAX_INVOICE_CONFIRMED")).singleElement().asString()
+            .contains("ส่งสินค้าครบแล้ว").doesNotContain("สิ่งที่ต้องทำต่อ").doesNotContain("จัดรอบรถ");
+
+        rounds.setShipStatus(t[1], new DeliveryRequestDtos.ShipStatusRequest("DOC_CORRECTED", "ใบกำกับสะกดชื่อลูกค้าผิด", null), manager);
+        var corrected = row.get();
+        assertThat(corrected.group()).as("a note after delivery keeps the row in ส่งแล้ว").isEqualTo("DELIVERED");
+        assertThat(corrected.correctionReason()).isEqualTo("ใบกำกับสะกดชื่อลูกค้าผิด");
+    }
+
     @Test
     void theManagerWithoutTheGrant_readsTheWarehouseViewOfASendBack_andIsToldWhatToDoWithoutTheAmountLeft() throws Exception {
         UserPrincipal manager = plannerNamed("wh-mgr-141v@glr.co.th");

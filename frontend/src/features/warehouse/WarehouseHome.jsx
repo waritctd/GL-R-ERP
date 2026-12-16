@@ -60,6 +60,10 @@ function recordedText(item) {
   return item.recordedByName ? `ตั้งสถานะโดย ${item.recordedByName}` : 'ตั้งสถานะส่งสินค้าแล้ว';
 }
 
+/** A note after delivery (damaged goods, a document correction) on an invoiced request with nothing left to deliver: the server
+ * keeps the row in ส่งแล้ว, so it is not a move back to the queue and asks no confirmation. Any other queue status moves it back. */
+const staysDelivered = (item, status) => ['DAMAGED', 'DOC_CORRECTED'].includes(status) && (item.round.status === 'INVOICED' || item.hasRecord);
+
 /** The count cards: every request, the queue, delivered. Each picks its view. */
 function CountCards({ counts, view, onPick }) {
   const cards = [['ALL', 'งานทั้งหมดที่ฝ่ายขายร้องขอ', counts.all], ['QUEUE', 'รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง', counts.queue], ['DELIVERED', 'ส่งสินค้าแล้ว', counts.delivered]];
@@ -158,7 +162,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   const refresh = (ticketId = null) => Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() }),
     queryClient.invalidateQueries({ queryKey: ['delivery-rounds'] }),
-    ...(ticketId ? [queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) }), queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) })] : []),
+    ...(ticketId ? [queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) }), queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) }), queryClient.invalidateQueries({ queryKey: queryKeys.ticketDeliveries(ticketId) })] : []),
   ]);
   const setStatus = useMutation({
     mutationFn: ({ item, status }) => api.deliveryRequests.setShipStatus(item.round.roundId, {
@@ -220,7 +224,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
     setStatus.reset();
     const deliveredSide = statuses.find((s) => s.code === status)?.group === 'DELIVERED';
     if (deliveredSide) { if (item.group === 'DELIVERED') setStatus.mutate({ item, status }); else startRecord(item, status); return; }
-    if (item.group === 'DELIVERED' && status !== 'UNSET') { setBack({ item, status }); return; }
+    if (item.group === 'DELIVERED' && status !== 'UNSET' && !staysDelivered(item, status)) { setBack({ item, status }); return; }
     proceed(item, status);
   };
   const clearFilters = () => { setSearch(''); setFilters({ q: '', from: '', to: '', page: '' }); };
@@ -231,7 +235,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
     const { round } = item;
     const code = round.shipStatus;
     const chip = (
-      <span className={cn('inline-block rounded-full px-2.5 py-0.5 text-xs font-bold', shipTone(code) ?? (code ? 'bg-info-bg text-info' : 'bg-surface-muted text-text-secondary'))} data-testid={`row-status-${round.roundId}`}>
+      <span className={cn('inline-block rounded-full px-2.5 py-0.5 text-xs font-bold', shipTone(code) ?? (code ? 'bg-info-bg text-info' : item.group === 'DELIVERED' ? 'bg-success-bg text-success-dark' : 'bg-surface-muted text-text-secondary'))} data-testid={`row-status-${round.roundId}`}>
         {item.statusLabel}
       </span>
     );
@@ -298,7 +302,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
           {statusCell(item)}
           {how ? <small className="mt-0.5 block text-text-muted" data-testid={`row-how-${round.roundId}`}>{how}</small> : null}
         </div>
-        <div className="min-w-0 text-text-secondary [overflow-wrap:anywhere]">{[round.note, round.shipRemark].filter(Boolean).join(' · ') || <span className="text-text-muted">—</span>}</div>
+        <div className="min-w-0 text-text-secondary [overflow-wrap:anywhere]">{[round.note, round.shipRemark, item.correctionReason ? `แก้ไขเอกสาร: ${item.correctionReason}` : null].filter(Boolean).join(' · ') || <span className="text-text-muted">—</span>}</div>
         <div className="flex flex-wrap items-center gap-1.5 mobile:justify-end">{act}</div>
       </li>
     );
@@ -406,12 +410,15 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
             setDeliveryRound(null);
           }} />
       ) : null}
+      {/* Where the row really goes: a recorded delivery is taken back first (the server refuses a status change over it). */}
       <ConfirmDialog
         open={Boolean(back)}
-        title="ย้ายกลับไปคิวรอส่ง"
-        message="งานนี้อยู่ในส่งสินค้าแล้ว ต้องการย้ายกลับไปคิวรอส่งและเปลี่ยนสถานะใช่หรือไม่"
-        confirmLabel="ย้ายกลับไปคิวรอส่ง"
-        onConfirm={() => { const b = back; setBack(null); proceed(b.item, b.status); }}
+        title={back?.item.hasRecord ? 'ยกเลิกการบันทึกส่งสินค้าก่อน' : 'ย้ายกลับไปคิวรอส่ง'}
+        message={back?.item.hasRecord
+          ? `งานนี้บันทึกการส่งสินค้าไว้แล้ว ต้องยกเลิกการบันทึกล่าสุดและย้ายกลับไปคิวรอส่งก่อน จึงเปลี่ยนเป็น ${shipStatusLabel(back?.status)} ได้`
+          : `งานนี้อยู่ในส่งสินค้าแล้ว ต้องการย้ายกลับไปคิวรอส่งและเปลี่ยนสถานะเป็น ${shipStatusLabel(back?.status === 'UNSET' ? null : back?.status)} ใช่หรือไม่`}
+        confirmLabel={back?.item.hasRecord ? 'ไปยกเลิกการบันทึก' : 'ย้ายกลับไปคิวรอส่ง'}
+        onConfirm={() => { const b = back; setBack(null); if (b.item.hasRecord) { setNotice(null); undoMutation.reset(); setUndo(b.item); } else proceed(b.item, b.status); }}
         onCancel={() => setBack(null)}
       />
       <ConfirmDialog
