@@ -261,6 +261,7 @@ class CommissionServiceTest {
             // V148 (per-item stock-commission weighting): NULL here -- this fixture predates the feature and
             // effectiveWeight() falls back to the plain weightMultiplier (1) above, matching this record's behavior before
             // V148 existed.
+            null,
             null
         );
     }

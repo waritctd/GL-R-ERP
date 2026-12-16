@@ -231,7 +231,7 @@ export function MoneyList({ user, showToast }) {
     <Link to={dealHref(user?.role, r.ticketId)} className={cn(buttonVariants({ variant: 'secondary' }), 'min-h-11')}>เปิดงาน</Link>
   ));
   const sourceCell = (r) => (
-    <div className="grid gap-0.5" data-testid={r.rowType === 'RECEIPT' ? 'received-doc' : undefined}>
+    <div className="grid gap-0.5 whitespace-normal" data-testid={r.rowType === 'RECEIPT' ? 'received-doc' : undefined}>
       <span className="inline-flex items-baseline gap-1.5">
         {hasNumber(r) ? <span className="text-2xs text-text-muted">{r.docType}</span> : null}
         {r.docNumber && docBlob(r) ? docLink(r) : <b className="font-mono text-sm [overflow-wrap:anywhere]">{r.docNumber ?? '—'}</b>}
@@ -246,14 +246,14 @@ export function MoneyList({ user, showToast }) {
     { key: 'date', header: 'วันที่รับเงิน / ครบกำหนด', render: (r) => {
       const d = dueInfo(r);
       return (
-        <div className="grid gap-0.5">
+        <div className="grid gap-0.5 whitespace-normal">
           <b className={cn('text-sm', d.danger && 'text-danger')}>{d.head}</b>
           <small className={cn('text-xs', d.danger ? 'text-danger' : 'text-text-muted')}>{d.sub}</small>
         </div>
       );
     } },
     { key: 'customer', header: 'ลูกค้า', render: (r) => (
-      <div className="grid min-w-0 gap-0.5">
+      <div className="grid min-w-0 whitespace-normal gap-0.5">
         <b className="text-sm [overflow-wrap:anywhere]">{r.customerName ?? '-'}</b>
         <small className="text-xs text-text-muted">{r.ticketCode}</small>
       </div>
