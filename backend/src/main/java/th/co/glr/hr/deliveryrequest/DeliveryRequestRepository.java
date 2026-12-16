@@ -374,7 +374,7 @@ public class DeliveryRequestRepository {
                    NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS by_name,
                    (SELECT COUNT(*) FROM sales.delivery_record z WHERE z.delivery_request_id = dr.delivery_request_id) AS n
               FROM sales.delivery_record dr LEFT JOIN hr.employee e ON e.employee_id = dr.delivered_by
-             WHERE dr.delivery_request_id = :id ORDER BY dr.delivered_at DESC, dr.delivery_id DESC LIMIT 1
+             WHERE dr.delivery_request_id = :id ORDER BY dr.delivery_id DESC LIMIT 1 -- the one entered last, even if it was back-dated
             """, Map.of("id", id), (rs, n) -> new Object[] {rs.getLong("delivery_id"), rs.getLong("ticket_id"),
                 rs.getTimestamp("delivered_at").toInstant(), rs.getLong("delivered_by"), rs.getString("by_name"),
                 rs.getString("recipient_name"), rs.getString("no_invoice_note"), rs.getString("prev_fulfillment_status"),
@@ -424,10 +424,14 @@ public class DeliveryRequestRepository {
             """, Map.of("id", id), Long.class);
     }
 
-    /** Every delivered stop of the request goes back to not scheduled (REMOVED). A finished trip stays finished. */
+    /** The request's newest delivered stop goes back to not scheduled (REMOVED); earlier delivered stops stay. A finished trip stays finished. */
     public int clearDeliveredStops(long id) {
-        return jdbc.update("UPDATE sales.delivery_trip_round SET state = 'REMOVED', updated_at = clock_timestamp() WHERE delivery_request_id = :id AND state = 'DELIVERED'",
-            Map.of("id", id));
+        return jdbc.update("""
+            UPDATE sales.delivery_trip_round SET state = 'REMOVED', updated_at = clock_timestamp()
+             WHERE delivery_request_id = :id AND state = 'DELIVERED'
+               AND delivery_trip_id = (SELECT x.delivery_trip_id FROM sales.delivery_trip_round x WHERE x.delivery_request_id = :id AND x.state = 'DELIVERED'
+                                        ORDER BY x.updated_at DESC, x.delivery_trip_id DESC LIMIT 1)
+            """, Map.of("id", id));
     }
 
     /** What the deal was before delivery advanced it to DELIVERED on its own: the stage that event left, when there is one. */

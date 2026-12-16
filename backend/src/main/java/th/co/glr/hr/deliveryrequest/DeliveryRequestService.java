@@ -381,7 +381,9 @@ public class DeliveryRequestService {
         boolean wasComplete = FulfilmentStatus.FULLY_DELIVERED.equals(s.fulfillmentStatus());
         rounds.archiveRecord(rec.deliveryId(), actor.id());
         // The deal's fulfilment: what the record stored, else what the remaining facts support, never a guess.
-        String fulfilment = rec.prevFulfillmentStatus();
+        // Another record on the deal (this request's earlier one, or another request's) means goods are still delivered, so never
+        // replay a snapshot taken before it: the deal is partly delivered. The snapshot applies only when this was the last record.
+        String fulfilment = rounds.recordCountOfTicket(s.id()) > 0 ? FulfilmentStatus.PARTIALLY_DELIVERED : rec.prevFulfillmentStatus();
         if (fulfilment == null) {
             fulfilment = rounds.recordCountOfTicket(s.id()) > 0 ? FulfilmentStatus.PARTIALLY_DELIVERED
                 : rounds.stockCoversAllLines(s.id()) ? FulfilmentStatus.FROM_STOCK
