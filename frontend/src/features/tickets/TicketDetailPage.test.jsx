@@ -1103,6 +1103,18 @@ describe('TicketDetailPage', () => {
       await waitFor(() => expect(scrolledToIrSection()).toBe(true));
     });
 
+    it('the procurement source is read once, when the ส่งของ tab opens, not on every open of the deal', async () => {
+      irStageDeal();
+      renderTicketDetailPageAtRoute(['/tickets/701'], salesOwnerUser);
+      await stickyInputsSettled();
+      await screen.findByRole('heading', { level: 1 });
+      expect(api.tickets.getProcurementSource).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('tab', { name: /ส่งของ/ }));
+      await waitFor(() => expect(api.tickets.getProcurementSource).toHaveBeenCalledTimes(1));
+      expect(api.tickets.getProcurementSource).toHaveBeenCalledWith(701);
+    });
+
     it('a sales rep who does NOT own the deal gets no create_import_request main button', async () => {
       irStageDeal();
       renderTicketDetailPageAtRoute(['/tickets/701'], nonOwnerSales);
