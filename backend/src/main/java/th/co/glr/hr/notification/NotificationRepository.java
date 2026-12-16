@@ -275,6 +275,19 @@ public class NotificationRepository {
         salesMailer.emailDocumentCheck(managerIds, ticketEventTitle(type), message, link);
     }
 
+    /**
+     * A new job in the warehouse manager's queue (request #141): one bell with {@code bellTitle} and one mail with {@code mailSubject}
+     * per manager, whoever caused it. The configured cc rides along only when {@code withCc} (the document check keeps it).
+     */
+    public void notifyWarehouseAlert(List<Long> managerIds, String type, String bellTitle, String mailSubject, String message,
+                                     String link, boolean withCc) {
+        if (managerIds.isEmpty()) {
+            return;
+        }
+        managerIds.forEach(id -> insertEmployeeNotification(id, type, bellTitle, message, link));
+        salesMailer.emailWarehouseAlert(managerIds, mailSubject, message, link, withCc);
+    }
+
     /** Every active employee holding the ISSUE_TAX_INVOICE grant (read live, any role but import). */
     public List<Long> taxInvoiceIssuerIds() {
         return jdbc.queryForList("SELECT e.employee_id FROM hr.employee e LEFT JOIN hr.division d ON d.division_id = e.division_id"

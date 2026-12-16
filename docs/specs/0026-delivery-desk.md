@@ -53,6 +53,17 @@ Cards: งานทั้งหมดที่ฝ่ายขายร้อง�
 
 `DeliveryDeskIntegrationTest` (who may record, sales still sends, the manager issues and import does not, ตามรอบรถ without a round stays queued, a hand-set stage does not deliver, her status in each group, old rows after the migration), the revised outbound test, and the frontend desk and catalog tests.
 
+## Alerts for the warehouse manager (owner, 2026-12-16)
+
+Every new job in her queue alerts the warehouse manager (`WarehouseStaff.managerRecipientIds`) by bell and by mail, at two moments. No daily summary and no scheduled job; the job's stage does not change at either.
+
+- **Sales sends the request** (`DELIVERY_REQUEST_SENT`): bell title งานใหม่ในคิวรอส่ง · รอตรวจเอกสาร; mail subject the same followed by the request (job code and round); lead ฝ่ายขายส่งคำขอส่งของใหม่ งานเข้าคิวรอส่งแล้ว; next step ตรวจเอกสาร แล้วออกใบกำกับภาษี หรือส่งต่อให้ Sales Support. The configured document-check cc stays on this mail. A request sent again after it was returned alerts again; her own undo or status change does not.
+- **Tax invoice issued** (`TAX_INVOICE_CONFIRMED`): bell title and subject ส่งของได้ · รอจัดรอบรถ, the subject followed by the IV number; lead ออกใบกำกับภาษี <IV> แล้ว ส่งของได้; next step จัดรอบรถ. For a customer pickup (รับเองที่โกดัง / ที่โชว์รูม) the title is ส่งของได้ · รอลูกค้ามารับ and there is no next-step line. No cc.
+- **Both mails**: เรียน ผู้จัดการฝ่ายคลัง, then ลูกค้า, งาน, วันที่ต้องการ (Buddhist era), the place or the pickup way, ผู้ติดต่อ, ฝ่ายขาย, the item lines (left out when there are none), สิ่งที่ต้องทำต่อ and the portal button. No prices. Sent after the commit; a mail failure never rolls the action back.
+- **Always**: she is alerted when she sent or issued it herself (the actor exclusion is lifted for the manager only). She gets one bell and one mail per event: the general invoiced message is not also sent to her. Everyone else's recipients, wording, links and exclusions are unchanged.
+- **Link**: for her, the ส่งของออก list filtered to the job (`/fulfilment?leg=out&q=…`; the row still leads on to the ticket where documents are checked). Others keep `/tickets/{id}?tab=ship`.
+- Code: `NotificationRepository#notifyWarehouseAlert`, `SalesNotificationMailer#emailWarehouseAlert`, `DeliveryRequestService#alertBody`. The mock mirrors titles and links.
+
 ## Left out
 
 - Undoing more than the newest record in one step (done one at a time).

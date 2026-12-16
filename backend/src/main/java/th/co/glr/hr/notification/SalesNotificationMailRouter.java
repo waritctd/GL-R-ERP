@@ -115,6 +115,11 @@ public class SalesNotificationMailRouter implements SalesNotificationMailer {
 
     @Override
     public void emailDocumentCheck(List<Long> managerIds, String title, String message, String link) {
+        emailWarehouseAlert(managerIds, title, message, link, true);
+    }
+
+    @Override
+    public void emailWarehouseAlert(List<Long> managerIds, String title, String message, String link, boolean withCc) {
         AfterCommit.run(() -> {
             // One mail, one To: the first manager with an address; any others join the cc.
             List<String> addresses = managerIds.stream()
@@ -123,7 +128,7 @@ public class SalesNotificationMailRouter implements SalesNotificationMailer {
                     .orElse(null))
                 .filter(Objects::nonNull)
                 .toList();
-            List<String> all = Stream.concat(addresses.stream(), documentCheckCc.stream()).distinct().toList();
+            List<String> all = Stream.concat(addresses.stream(), withCc ? documentCheckCc.stream() : Stream.<String>empty()).distinct().toList();
             if (all.isEmpty()) {
                 log.error("Document-check email DROPPED: no manager or cc address — link={}", link);
                 return;

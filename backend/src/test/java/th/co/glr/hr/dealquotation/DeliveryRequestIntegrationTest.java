@@ -401,7 +401,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoice().total()).as("the warehouse reads the invoice total").isEqualByComparingTo("85065.00");
         assertThat(rounds.list(ticketId, warehouse).rounds().get(0).invoice().recordedAmount()).as("and no other money").isNull();
         assertThat(notices(warehouseEmployeeId, "TAX_INVOICE_CONFIRMED")).hasSize(1)
-            .allMatch(n -> String.valueOf(n).contains("รายการสินค้าในคำขอนี้:") && String.valueOf(n).contains("ฝ่ายขาย: คุณ"));
+            .allMatch(n -> String.valueOf(n).contains("ฝ่ายขาย: คุณ") && (String.valueOf(n).contains("รายการสินค้าในคำขอนี้:") || String.valueOf(n).contains("รายการสินค้า:")));
         assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).hasSize(1);
         assertThat(notices(issuerId, "TAX_INVOICE_CONFIRMED")).isEmpty();
 
@@ -828,6 +828,63 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         BigDecimal covered = jdbc.queryForObject("SELECT SUM(qty) FROM sales.delivery_request_line WHERE delivery_request_id = :id",
             Map.of("id", rid), BigDecimal.class);
         assertThat(delivered).isEqualByComparingTo(covered);
+    }
+
+    @Test
+    void theWarehouseManagerIsAlertedOnceAtSendAndAtInvoice_alsoWhenSheDidItHerself_andOthersHearAsBefore() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-alert-141@glr.co.th");
+        UserPrincipal supportIssuer = issuer("issuer-alert-141@glr.co.th");
+        java.util.function.BiFunction<Long, String, List<String>> titles = (id, type) -> jdbc.queryForList(
+            "SELECT title FROM hr.notification WHERE employee_id = :e AND type = :t", Map.of("e", id, "t", type), String.class);
+        java.util.function.Supplier<long[]> sent = () -> {
+            long t = confirmedDeal();
+            jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", t));
+            new TicketRepository(jdbc).addEvent(t, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+            long rid = rounds.createDraft(t, null, salesActor).id();
+            rounds.send(picked(rid), null, salesActor);
+            return new long[] {t, rid};
+        };
+
+        // The moment sales sends: a bell and a link to the job on her list.
+        long[] a = sent.get();
+        assertThat(titles.apply(manager.id(), "DELIVERY_REQUEST_SENT")).contains("งานใหม่ในคิวรอส่ง · รอตรวจเอกสาร");
+        int sentBefore = notices(manager.id(), "DELIVERY_REQUEST_SENT").size();
+        String body = notices(manager.id(), "DELIVERY_REQUEST_SENT").get(sentBefore - 1);
+        assertThat(body).contains("ฝ่ายขายส่งคำขอส่งของใหม่ งานเข้าคิวรอส่งแล้ว", "ลูกค้า:", "งาน:", "ฝ่ายขาย: คุณ", "รายการสินค้า:",
+            "สิ่งที่ต้องทำต่อ: ตรวจเอกสาร แล้วออกใบกำกับภาษี หรือส่งต่อให้ Sales Support");
+        assertThat(jdbc.queryForList("SELECT link FROM hr.notification WHERE employee_id = :e AND type = 'DELIVERY_REQUEST_SENT'",
+            Map.of("e", manager.id()), String.class)).allMatch(l -> l.startsWith("/fulfilment?leg=out&q="));
+
+        // Sales Support issues: she hears once, in her own words, and the general invoiced message is not added on top.
+        rounds.forward(a[1], manager);
+        invoice(a[1], "IV2612-AL1", "1000", supportIssuer);
+        assertThat(titles.apply(manager.id(), "TAX_INVOICE_CONFIRMED")).containsExactly("ส่งของได้ · รอจัดรอบรถ");
+        assertThat(notices(manager.id(), "TAX_INVOICE_CONFIRMED")).singleElement().asString()
+            .contains("ออกใบกำกับภาษี IV2612-AL1 แล้ว ส่งของได้", "สิ่งที่ต้องทำต่อ: จัดรอบรถ");
+        assertThat(jdbc.queryForObject("SELECT link FROM hr.notification WHERE employee_id = :e AND type = 'TAX_INVOICE_CONFIRMED'",
+            Map.of("e", manager.id()), String.class)).contains("IV2612-AL1");
+        // Everyone else keeps today's message and link.
+        assertThat(notices(salesActor.id(), "TAX_INVOICE_CONFIRMED")).hasSize(1).allMatch(n -> n.contains("รายการสินค้าในคำขอนี้:"));
+        assertThat(jdbc.queryForObject("SELECT link FROM hr.notification WHERE employee_id = :e AND type = 'TAX_INVOICE_CONFIRMED'",
+            Map.of("e", salesActor.id()), String.class)).isEqualTo("/tickets/" + a[0] + "?tab=ship");
+        assertThat(notices(supportIssuer.id(), "TAX_INVOICE_CONFIRMED")).isEmpty();
+
+        // She issues one herself: still alerted, once.
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'ISSUE_TAX_INVOICE') ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
+            Map.of("id", manager.id()));
+        long[] b = sent.get();
+        rounds.forward(b[1], manager);
+        invoice(b[1], "IV2612-AL2", "1000", manager);
+        assertThat(notices(manager.id(), "TAX_INVOICE_CONFIRMED")).as("one per event, her own too").hasSize(2);
+
+        // Customer pickup: the title says so and nothing asks for a round.
+        long[] c = sent.get();
+        rounds.forward(c[1], manager);
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'PICKUP_WAREHOUSE' WHERE delivery_request_id = :r", Map.of("r", c[1]));
+        invoice(c[1], "IV2612-AL3", "1000", supportIssuer);
+        assertThat(titles.apply(manager.id(), "TAX_INVOICE_CONFIRMED")).contains("ส่งของได้ · รอลูกค้ามารับ");
+        assertThat(notices(manager.id(), "TAX_INVOICE_CONFIRMED").stream().filter(n -> n.contains("IV2612-AL3")).findFirst().orElseThrow())
+            .contains("การรับสินค้า: รับเองที่โกดัง").doesNotContain("จัดรอบรถ");
     }
 
     @Test
@@ -1754,7 +1811,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // Not plain warehouse staff, the invoice issuer, sales managers, account or the sender.
         assertThat(told).containsExactly(manager);
         assertThat(jdbc.queryForObject("SELECT link FROM hr.notification WHERE employee_id = :e AND type = 'DELIVERY_REQUEST_SENT'",
-            Map.of("e", manager), String.class)).isEqualTo("/tickets/" + ticketId + "?tab=ship");
+            Map.of("e", manager), String.class)).as("hers opens the job on the ส่งของออก list").startsWith("/fulfilment?leg=out&q=");
     }
 
     @Test
@@ -2485,7 +2542,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง 119", "wh-mgr-119@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
         rounds.send(picked(rid), null, salesActor);
         assertThat(messages("DELIVERY_REQUEST_SENT")).singleElement().asString()
-            .contains("ส่งที่ 1 ถนนทดสอบ").contains("ติดต่อ คุณอรุณ ตัวอย่าง 089-765-4321");
+            .contains("สถานที่ส่ง: 1 ถนนทดสอบ").contains("ผู้ติดต่อ: คุณอรุณ ตัวอย่าง 089-765-4321");
         refusal(() -> rounds.update(rid, again, salesActor), HttpStatus.CONFLICT);
         rounds.sendBack(rid, new DeliveryRequestDtos.ReturnRequest(List.of("DELIVERY_DATE_PLACE"), null), warehouse);
         assertThat(rounds.update(rid, again, salesActor).deliveryAddress()).isEqualTo("ที่อยู่ใหม่ของรอบนี้");

@@ -6507,10 +6507,32 @@ function mockReleaseNotifiedUserIds(releaseId) {
     .map((n) => n.userId));
 }
 
-function addNotification(userId, ticketId, ticketCode, type, message, link = null) {
+function addNotification(userId, ticketId, ticketCode, type, message, link = null, title = null) {
   const nextId = Math.max(...db.notifications.map((n) => n.id), 0) + 1;
-  db.notifications.unshift({ id: nextId, userId, ticketId, ticketCode, type, message, ...(link ? { link } : {}), read: false, createdAt: new Date().toISOString() });
+  db.notifications.unshift({ id: nextId, userId, ticketId, ticketCode, type, message, ...(title ? { title } : {}), ...(link ? { link } : {}), read: false, createdAt: new Date().toISOString() });
 }
+
+// DeliveryRequestService#alertBody / #managerAlertLink (request #141): the warehouse manager's alert for a new job in her queue.
+function mockManagerAlertBody(lead, ticket, round, todo) {
+  const pickup = round.customerPickup || String(round.shipStatus ?? '').startsWith('PICKUP_');
+  const contact = (round.deliveryContacts ?? [])[0];
+  const lines = round.lines ?? [];
+  const ref = mockRoundOrderRef(ticket).displayCode;
+  return [
+    lead, '', `ลูกค้า: ${round.invoiceCustomerName ?? ticket.customerName}`, `งาน: ${ref} คำขอส่งของ ครั้งที่ ${round.roundNo}`,
+    ...(round.requestedDate ? [`วันที่ต้องการ: ${mockThaiLongDate(round.requestedDate)}`] : []),
+    ...(pickup ? [`การรับสินค้า: ${round.shipStatus === 'PICKUP_SHOWROOM' ? 'รับเองที่โชว์รูม' : round.shipStatus === 'PICKUP_WAREHOUSE' ? 'รับเองที่โกดัง' : 'ลูกค้ามารับเอง'}`]
+      : round.deliveryAddress ? [`สถานที่ส่ง: ${String(round.deliveryAddress).replace(/\s+/g, ' ').trim()}`] : []),
+    ...(contact ? [`ผู้ติดต่อ: ${contact.name ?? ''}${contact.phone ? ` ${contact.phone}` : ''}`] : []),
+    `ฝ่ายขาย: คุณ${ticket.createdByName}`,
+    ...(lines.length ? ['', 'รายการสินค้า:', ...lines.slice(0, 10).map((l, i) => {
+      const item = ticket.items.find((it) => it.id === l.itemId);
+      return `${i + 1}. ${[item?.brand, item?.model, item?.size].filter(Boolean).join(' ') || l.itemId} · ${Number(l.qty)}`;
+    })] : []),
+    ...(todo ? ['', `สิ่งที่ต้องทำต่อ: ${todo}`] : []),
+  ].join('\n');
+}
+const mockManagerAlertLink = (filter) => `/fulfilment?leg=out&q=${encodeURIComponent(filter)}`;
 
 // Mirrors ThaiText.money (backend/src/main/java/th/co/glr/hr/common/ThaiText.java): "," grouping, no decimals
 // for a whole amount, ".2f" for anything else — not a bare toLocaleString(), which always shows either 0 or 2
@@ -20015,10 +20037,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       });
       const display = mockRoundOrderRef(ticket).displayCode;
       pushEvent(ticket, user, 'DELIVERY_REQUEST_SENT', null, null, `ขอออกใบกำกับ คำขอส่งของ ครั้งที่ ${round.roundNo}`);
-      const message = `${display} คำขอส่งของ ครั้งที่ ${round.roundNo} · ฝ่ายขายขอออกใบกำกับ รอคลังตรวจเอกสาร`;
-      // The warehouse manager only (every warehouse person when nobody has the title).
-      db.users.filter((u) => u.id !== user.id && mockIsTripPlanner(u))
-        .forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_SENT', message, `/tickets/${ticket.id}?tab=ship`));
+      // The warehouse manager only (every warehouse person when nobody has the title), always, even when she sent it herself.
+      db.users.filter((u) => mockIsTripPlanner(u)).forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_SENT',
+        mockManagerAlertBody('ฝ่ายขายส่งคำขอส่งของใหม่ งานเข้าคิวรอส่งแล้ว', ticket, round, 'ตรวจเอกสาร แล้วออกใบกำกับภาษี หรือส่งต่อให้ Sales Support'),
+        mockManagerAlertLink(display), 'งานใหม่ในคิวรอส่ง · รอตรวจเอกสาร'));
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#lockedWarehouseRound: warehouse staff only (403), still SENT (409).
@@ -20193,7 +20215,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       ].filter((id) => id != null && id !== user.id));
       db.users.filter((u) => ['account', 'sales_manager'].includes(u.role) && u.active && u.id !== user.id)
         .forEach((u) => told.add(u.id));
+      // The warehouse manager hears once, with her own wording and link, and also when she issued it herself.
+      const managers = db.users.filter((u) => u.active && mockIsTripPlanner(u)).map((u) => u.id);
+      managers.forEach((id) => told.delete(id));
       told.forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_CONFIRMED', message, link));
+      const pickup = round.customerPickup || String(round.shipStatus ?? '').startsWith('PICKUP_');
+      const issuedTitle = pickup ? 'ส่งของได้ · รอลูกค้ามารับ' : 'ส่งของได้ · รอจัดรอบรถ';
+      managers.forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_CONFIRMED',
+        mockManagerAlertBody(`ออกใบกำกับภาษี ${number} แล้ว ส่งของได้`, ticket, round, pickup ? null : 'จัดรอบรถ'), mockManagerAlertLink(number), issuedTitle));
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#voidInvoice: an issuer-grant holder or account (in scope), only while INVOICED and no delivery

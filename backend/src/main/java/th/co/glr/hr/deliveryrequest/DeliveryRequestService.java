@@ -1723,7 +1723,15 @@ public class DeliveryRequestService {
         // Feedback #125: the mail subject names the invoice, customer and sales owner, so notices do not look alike or
         // thread together in a mail app; the body lists what to ship.
         notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_CONFIRMED, invoicedTitle(s, number, copy.name()),
-            invoicedMessage(s, round, number, copy.name()), actor);
+            invoicedMessage(s, round, number, copy.name()), actor, WarehouseStaff.managerRecipientIds(employees));
+        // The manager hears once, with her own wording and link, and also when she issued it herself.
+        var issued = rounds.findById(round.id()).orElse(round);
+        boolean pickup = isPickup(issued);
+        String issuedTitle = pickup ? "ส่งของได้ · รอลูกค้ามารับ" : "ส่งของได้ · รอจัดรอบรถ";
+        notifications.notifyWarehouseAlert(WarehouseStaff.managerRecipientIds(employees), TicketEventKind.TAX_INVOICE_CONFIRMED,
+            issuedTitle, issuedTitle + " · " + number,
+            alertBody("ออกใบกำกับภาษี " + number + " แล้ว ส่งของได้", s, issued, pickup ? null : "จัดรอบรถ"),
+            managerAlertLink(number), false);
         if (!holdsGrant(actor)) {
             // The warehouse manager issued it: she reads the round as the warehouse does, with no money views.
             return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE, memoFor(actor));
@@ -1844,6 +1852,57 @@ public class DeliveryRequestService {
 
     private static final int NOTICE_ITEMS = 10;
 
+    private static final String NEW_JOB_CHECK_TITLE = "งานใหม่ในคิวรอส่ง · รอตรวจเอกสาร";
+
+    /** The warehouse manager's alert opens the job on the ส่งของออก list, filtered to it (the row leads on to the ticket). */
+    private static String managerAlertLink(String filter) {
+        return "/fulfilment?leg=out&q=" + java.net.URLEncoder.encode(filter, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static boolean isPickup(DeliveryRequestRepository.Row r) {
+        return r.customerPickup() || (r.shipStatus() != null && r.shipStatus().startsWith("PICKUP_"));
+    }
+
+    /**
+     * The manager's alert text (bell and mail): the lead, then customer, job, wanted date, the place or the pickup way, contact and
+     * sales owner, the item lines when there are any, and what to do next ({@code todo} null leaves it out). No prices.
+     */
+    private String alertBody(String lead, TicketSummaryDto s, DeliveryRequestRepository.Row round, String todo) {
+        StringBuilder text = new StringBuilder(lead).append("\n\nลูกค้า: ").append(buyerName(round, s))
+            .append("\nงาน: ").append(displayCode(s)).append(" คำขอส่งของ ครั้งที่ ").append(round.roundNo());
+        if (round.requestedDate() != null) {
+            text.append("\nวันที่ต้องการ: ").append(th.co.glr.hr.common.ThaiText.date(round.requestedDate()));
+        }
+        if (isPickup(round)) {
+            text.append("\nการรับสินค้า: ").append("PICKUP_WAREHOUSE".equals(round.shipStatus()) ? "รับเองที่โกดัง"
+                : "PICKUP_SHOWROOM".equals(round.shipStatus()) ? "รับเองที่โชว์รูม" : "ลูกค้ามารับเอง");
+        } else if (round.deliveryAddress() != null && !round.deliveryAddress().isBlank()) {
+            text.append("\nสถานที่ส่ง: ").append(round.deliveryAddress().replaceAll("\\s+", " ").trim());
+        }
+        if (!round.deliveryContacts().isEmpty()) {
+            var c = round.deliveryContacts().get(0);
+            text.append("\nผู้ติดต่อ: ").append(c.name() == null ? "" : c.name()).append(c.phone() == null ? "" : " " + c.phone());
+        }
+        text.append("\nฝ่ายขาย: คุณ").append(s.createdByName());
+        List<LineDto> lines = rounds.lines(round.id());
+        if (!lines.isEmpty()) {
+            text.append("\n\nรายการสินค้า:");
+            for (int i = 0; i < Math.min(lines.size(), NOTICE_ITEMS); i++) {
+                LineDto l = lines.get(i);
+                text.append('\n').append(i + 1).append(". ").append(l.description().replaceAll("\\s+", " ").trim())
+                    .append(" · ").append(l.coveredQty().stripTrailingZeros().toPlainString())
+                    .append(l.unit() == null ? "" : " " + l.unit());
+            }
+            if (lines.size() > NOTICE_ITEMS) {
+                text.append("\nและอีก ").append(lines.size() - NOTICE_ITEMS).append(" รายการ (ดูในระบบ)");
+            }
+        }
+        if (todo != null) {
+            text.append("\n\nสิ่งที่ต้องทำต่อ: ").append(todo);
+        }
+        return text.toString();
+    }
+
     /** Warehouse (can deliver now), the people who asked (owner, keyer, sender), then account and sales manager (view only). */
     private void notifyInvoiced(TicketSummaryDto s, DeliveryRequestRepository.Row round, String type, String message,
                                 UserPrincipal actor) {
@@ -1853,6 +1912,12 @@ public class DeliveryRequestService {
     /** {@code title}: null keeps the type's fixed title. The role fan-out (account, sales manager) always uses it. */
     private void notifyInvoiced(TicketSummaryDto s, DeliveryRequestRepository.Row round, String type, String title,
                                 String message, UserPrincipal actor) {
+        notifyInvoiced(s, round, type, title, message, actor, List.of());
+    }
+
+    /** {@code leaveOut}: people who get their own message for this event instead (the warehouse manager), so nobody hears twice. */
+    private void notifyInvoiced(TicketSummaryDto s, DeliveryRequestRepository.Row round, String type, String title,
+                                String message, UserPrincipal actor, java.util.Collection<Long> leaveOut) {
         String link = "/tickets/" + s.id() + "?tab=ship";
         java.util.Set<Long> direct = new java.util.LinkedHashSet<>(WarehouseStaff.recipientIds(employees));
         direct.add(s.createdById());
@@ -1863,6 +1928,7 @@ public class DeliveryRequestService {
             direct.add(round.requestedById());
         }
         direct.remove(actor.id());
+        direct.removeAll(leaveOut);
         direct.forEach(id -> {
             if (title == null) {
                 notifications.notifyEmployeeAtLink(id, type, message, link);
@@ -1871,7 +1937,7 @@ public class DeliveryRequestService {
             }
         });
         long[] skip = java.util.stream.LongStream.concat(java.util.stream.LongStream.of(actor.id()),
-            direct.stream().mapToLong(Long::longValue)).toArray();
+            java.util.stream.Stream.concat(direct.stream(), leaveOut.stream()).mapToLong(Long::longValue)).toArray();
         for (String role : List.of("account", "sales_manager")) {
             notifications.notifyByRoleAtLink(role, type, message, link, skip);
         }
@@ -2201,9 +2267,12 @@ public class DeliveryRequestService {
             "ขอออกใบกำกับ คำขอส่งของ ครั้งที่ " + round.roundNo());
         String link = "/tickets/" + ticketId + "?tab=ship";
         // Only the warehouse manager acts on it (the server-set cc is copied on the mail); the invoice issuer hears on forward.
-        notifications.notifyDocumentCheck(
-            WarehouseStaff.managerRecipientIds(employees).stream().filter(id -> id != actor.id()).toList(),
-            TicketEventKind.DELIVERY_REQUEST_SENT, message, link);
+        // Always, even when she sent it herself: every new job in her queue alerts her once, by bell and mail. The configured cc stays.
+        String ref = displayCode(s) + " ครั้งที่ " + round.roundNo();
+        notifications.notifyWarehouseAlert(WarehouseStaff.managerRecipientIds(employees), TicketEventKind.DELIVERY_REQUEST_SENT,
+            NEW_JOB_CHECK_TITLE, NEW_JOB_CHECK_TITLE + " · " + ref,
+            alertBody("ฝ่ายขายส่งคำขอส่งของใหม่ งานเข้าคิวรอส่งแล้ว", s, sentRow, "ตรวจเอกสาร แล้วออกใบกำกับภาษี หรือส่งต่อให้ Sales Support"),
+            managerAlertLink(displayCode(s)), true);
         return toDto(rounds.findById(rid).orElseThrow(), s, true, false, false, VoidCtx.NONE, writeMemo(actor));
     }
 
