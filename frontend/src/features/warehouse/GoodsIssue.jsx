@@ -61,7 +61,7 @@ function JobPicker({ value, onPick }) {
   const list = jobs.data?.jobs ?? [];
   return (
     <div className="mb-3 grid gap-1.5" data-testid="gi-picker">
-      <Field label="งาน" hint="ค้นหาจากลูกค้า รหัสงาน เลขที่ใบกำกับ หรือโครงการ">
+      <Field label="งาน" hint="ค้นหาจากลูกค้า เลขที่งาน เลขที่ใบกำกับ หรือโครงการ">
         <input type="search" className={FIELD} value={text} maxLength={100} placeholder="พิมพ์เพื่อค้นหางาน" data-testid="gi-job-search" onChange={(e) => setText(e.target.value)} />
       </Field>
       <select className={FIELD} aria-label="เลือกงาน" value={value ?? NONE} data-testid="gi-job" onChange={(e) => onPick(e.target.value ? Number(e.target.value) : null)}>
