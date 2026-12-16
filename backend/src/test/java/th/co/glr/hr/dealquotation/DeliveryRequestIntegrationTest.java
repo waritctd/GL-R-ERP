@@ -1152,7 +1152,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             invoice(bare[i], numbers[i], "1000", issuer);
             jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", bare[i]));
         }
-        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DELIVERED', invoice_date = CURRENT_DATE WHERE delivery_request_id = :r", Map.of("r", bare[1]));
+        jdbc.update("UPDATE sales.delivery_request SET invoice_date = CURRENT_DATE WHERE delivery_request_id = :r", Map.of("r", bare[1]));
+        // The manager sets ส่งมอบสินค้าเรียบร้อย by hand on a request with no lines: nothing to record, so it is accepted and finishes it.
+        rounds.setShipStatus(bare[1], new DeliveryRequestDtos.ShipStatusRequest("DELIVERED", null, null), manager);
         assertThat(view.apply("DELIVERED", numbers[1]).items()).as("imported and delivered stays in ส่งแล้ว").hasSize(1);
         jdbc.update("UPDATE sales.delivery_request SET ship_status = 'BY_ROUND' WHERE delivery_request_id = :r", Map.of("r", bare[0]));
         assertThat(view.apply("QUEUE", numbers[0]).items()).as("no lines, not delivered: still in the queue").extracting(i -> i.round().roundId()).containsExactly(bare[0]);

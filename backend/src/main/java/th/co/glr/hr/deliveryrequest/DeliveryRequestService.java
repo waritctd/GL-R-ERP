@@ -483,7 +483,7 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "หมายเหตุถึงคนขับต้องไม่เกิน 500 ตัวอักษร");
         }
         Long openTrip = null;
-        if (status.startsWith("PICKUP_") || "CANCELLED".equals(status) || "DELIVERED".equals(status)) {
+        if (status.startsWith("PICKUP_") || "CANCELLED".equals(status) || isDeliveredGroup(status)) {
             openTrip = rounds.lockOpenTripOf(rid).orElse(null); // the trip before the deal, as everywhere else
         }
         tickets.lockTicketForUpdate(peek.ticketId());
@@ -507,7 +507,7 @@ public class DeliveryRequestService {
         }
         // A status on the delivered side says the goods left: with goods still to deliver the manager records the delivery first
         // (the screen does both in one step). A request with no item lines has nothing to record.
-        if (isDeliveredGroup(status) && goodsLeft) {
+        if (isDeliveredGroup(status) && goodsLeft && !rounds.lines(rid).isEmpty()) {
             throw new ApiException(HttpStatus.CONFLICT, "ยังมีสินค้าค้างส่ง กรุณาบันทึกการส่งสินค้าก่อน");
         }
         // The pickup flag follows the status only where setPickup would allow it: an INVOICED round with goods left on a live deal.
@@ -523,7 +523,7 @@ public class DeliveryRequestService {
             if (pickupAllowed) {
                 rounds.setCustomerPickup(rid, false);
             }
-        } else if ("DELIVERED".equals(status) && openTrip != null && rounds.lines(rid).isEmpty()) {
+        } else if (isDeliveredGroup(status) && openTrip != null && rounds.lines(rid).isEmpty()) {
             // Nothing to count on a request with no lines: delivered by hand also finishes its stop on the open trip.
             rounds.markDeliveredOnTrip(openTrip, rid);
             rounds.settleTrip(openTrip);
@@ -563,7 +563,7 @@ public class DeliveryRequestService {
     // ── the status list (request #141): read by anyone signed in, written by the warehouse manager only ────────
 
     public List<ShipStatusCatalog.Status> shipStatusList(UserPrincipal actor) {
-        return shipStatuses.all();
+        return shipStatuses == null ? List.of() : shipStatuses.all();
     }
 
     private void requirePlannerForStatuses(UserPrincipal actor) {
