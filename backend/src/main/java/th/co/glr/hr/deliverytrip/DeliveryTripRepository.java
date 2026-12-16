@@ -115,9 +115,9 @@ public class DeliveryTripRepository {
     private static final String DESK = "WITH b AS (SELECT " + ITEM_COLUMNS + ", " + DELAYED + """
         , CAST(NULL AS text) AS state, CAST(NULL AS text) AS other_docs, COALESCE(r.invoice_customer_name, t.customer_name) AS inv_cust,
                COALESCE(sc.label_th, 'ยังไม่ระบุสถานะ') AS status_label, sc.grp AS status_group,
-               (sc.grp = 'DELIVERED' OR (r.status = 'INVOICED' AND (NOT
+               COALESCE(sc.grp = 'DELIVERED' OR (r.status = 'INVOICED' AND (NOT
         """ + WORK_LEFT + """
-         OR (t.lifecycle <> 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM sales.delivery_request_line l2 WHERE l2.delivery_request_id = r.delivery_request_id)))))
+         OR (t.lifecycle <> 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM sales.delivery_request_line l2 WHERE l2.delivery_request_id = r.delivery_request_id)))), FALSE)
                AS is_done, r.invoice_date AS inv_date, t.lifecycle,
                EXISTS (SELECT 1 FROM sales.delivery_record hr0 WHERE hr0.delivery_request_id = r.delivery_request_id) AS has_record
         """ + ITEM_FROM + """

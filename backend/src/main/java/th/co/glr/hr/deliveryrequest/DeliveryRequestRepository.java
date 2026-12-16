@@ -430,21 +430,33 @@ public class DeliveryRequestRepository {
             Map.of("id", id));
     }
 
-    /** Whether the deal's current CLOSED_PAID came from the automatic advance (a deal paid in full before delivery): the latest stage change is that one. */
-    public boolean autoClosedPaid(long ticketId) {
-        return jdbc.queryForList("""
-            SELECT to_status = 'CLOSED_PAID' AND message = :note FROM sales.ticket_event
-             WHERE ticket_id = :t AND kind = 'STAGE_CHANGED' ORDER BY event_id DESC LIMIT 1
-            """, Map.of("t", ticketId, "note", th.co.glr.hr.ticket.TicketRepository.AUTO_STAGE_NOTE), Boolean.class)
-            .stream().findFirst().orElse(false);
-    }
+    /** One automatic stage move written by a completion. */
+    public record StageMove(String from, String to) { }
 
-    /** What the deal was before delivery advanced it to DELIVERED on its own: the stage that event left, when there is one. */
-    public Optional<String> stageBeforeAutoDelivered(long ticketId) {
-        return jdbc.queryForList("""
-            SELECT from_status FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'STAGE_CHANGED' AND to_status = 'DELIVERED'
-               AND message = :note ORDER BY event_id DESC LIMIT 1
-            """, Map.of("t", ticketId, "note", th.co.glr.hr.ticket.TicketRepository.AUTO_STAGE_NOTE), String.class).stream().findFirst();
+    /**
+     * The automatic stage moves that belong to the deal's CURRENT completion: the unbroken run of automatic STAGE_CHANGED events
+     * written right after the latest DELIVERY_COMPLETED event (to DELIVERED, and to CLOSED_PAID when paid in full before). Anything
+     * after another kind of event (a payment, a note) is not part of it, and an older completion that was already undone is never
+     * reached, because a re-completion writes a newer DELIVERY_COMPLETED.
+     */
+    public List<StageMove> completionStageMoves(long ticketId) {
+        Long completed = jdbc.queryForList("SELECT MAX(event_id) FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'DELIVERY_COMPLETED'",
+            Map.of("t", ticketId), Long.class).stream().findFirst().orElse(null);
+        if (completed == null) {
+            return List.of();
+        }
+        List<StageMove> run = new java.util.ArrayList<>();
+        var rows = jdbc.queryForList("""
+            SELECT kind, from_status, to_status, message FROM sales.ticket_event
+             WHERE ticket_id = :t AND event_id > :c ORDER BY event_id LIMIT 6
+            """, Map.of("t", ticketId, "c", completed));
+        for (var r : rows) {
+            if (!"STAGE_CHANGED".equals(r.get("kind")) || !th.co.glr.hr.ticket.TicketRepository.AUTO_STAGE_NOTE.equals(r.get("message"))) {
+                break;
+            }
+            run.add(new StageMove((String) r.get("from_status"), (String) r.get("to_status")));
+        }
+        return run;
     }
 
     public int recordCountOfTicket(long ticketId) {
