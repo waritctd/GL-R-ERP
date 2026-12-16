@@ -36,6 +36,6 @@ describe('speed:db and speed:time only touch glr_speed on this computer', () => 
 
 describe('the counts file', () => {
   it('reads table and number, and skips notes', () => {
-    expect([...parseCounts('# made up\nsales.ticket|500\n\nhr.employee|50\n')]).toEqual([['sales.ticket', 500], ['hr.employee', 50]]);
+    expect([...parseCounts('# made up\nsales.ticket|500\n\nhr.backup_20260101_note|5\n')]).toEqual([['sales.ticket', 500], ['hr.backup_20260101_note', 5]]);
   });
 });

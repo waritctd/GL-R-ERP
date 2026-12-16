@@ -94,12 +94,19 @@ FROM (SELECT f.factory_quote_id, i.pricing_request_item_id, i.requested_qty,
       FROM sales.factory_quote f JOIN sales.pricing_request_item i USING (pricing_request_id)) v
 ORDER BY v.line, v.factory_quote_id LIMIT pg_temp.need('sales.factory_quote_item');
 
+-- Only a request with factory prices can be costed. The half with the most lines is, some more than once.
+CREATE TEMP TABLE priced AS
+SELECT row_number() OVER (ORDER BY count(DISTINCT i.pricing_request_item_id) DESC, p.rn) AS rn, count(*) OVER () / 2 + 1 AS total,
+       p.pricing_request_id, p.created_at
+FROM pr p JOIN sales.factory_quote f USING (pricing_request_id) JOIN sales.factory_quote_item i USING (factory_quote_id)
+GROUP BY p.rn, p.pricing_request_id, p.created_at;
+
 INSERT INTO sales.pricing_costing (costing_code, pricing_request_id, version_no, status, created_by, created_at, calculated_at,
                                    submitted_by, submitted_at, total_landed_cost_thb)
 SELECT 'SPDC-' || lpad(v.j::text, 7, '0'), v.pricing_request_id, row_number() OVER (PARTITION BY v.rn ORDER BY v.j), 'SUBMITTED',
        who.import, v.created_at, v.created_at, who.import, v.created_at, 20000 + pg_temp.pick(v.j, 72, 900) * 1000
 FROM (SELECT j, p.* FROM generate_series(1, pg_temp.need('sales.pricing_costing')) j
-      JOIN pr p ON p.rn = pg_temp.parent(j, (SELECT count(*) FROM pr))) v
+      JOIN priced p ON p.rn = (j - 1) % p.total + 1) v
 CROSS JOIN who
 ORDER BY v.j;
 
@@ -301,20 +308,20 @@ FROM (SELECT x.*, CASE WHEN x.step >= 14 OR x.round_no < x.rounds THEN 'INVOICED
 CROSS JOIN who
 ORDER BY v.j;
 
+-- When lines are few, half go to delivered rounds and half to waiting ones, and a round gets all of its lines.
 INSERT INTO sales.delivery_request_line (delivery_request_id, item_id, qty)
 SELECT v.delivery_request_id, v.item_id, v.qty
-FROM (SELECT r.delivery_request_id, r.ship_status, i.item_id, i.qty,
-             row_number() OVER (PARTITION BY r.delivery_request_id ORDER BY i.item_id) AS line
+FROM (SELECT r.delivery_request_id, i.item_id, i.qty,
+             row_number() OVER (PARTITION BY r.ship_status IS NULL ORDER BY r.delivery_request_id, i.item_id) AS rn
       FROM sales.delivery_request r JOIN sales.ticket_item i USING (ticket_id)) v
--- Delivered rounds first, so there are enough lines to deliver.
-ORDER BY v.line, v.ship_status IS NULL, v.delivery_request_id LIMIT pg_temp.need('sales.delivery_request_line');
+ORDER BY v.rn, v.delivery_request_id LIMIT pg_temp.need('sales.delivery_request_line');
 
 INSERT INTO sales.delivery_record (ticket_id, source, delivered_at, delivered_by, recipient_name, delivery_request_id)
 SELECT r.ticket_id, 'WAREHOUSE', r.invoiced_at, who.warehouse, 'ผู้รับทดสอบ', r.delivery_request_id
 FROM sales.delivery_request r CROSS JOIN who
 WHERE r.ship_status = 'DELIVERED'
--- Rounds with several lines first, so the records have enough items.
-ORDER BY (SELECT count(*) FROM sales.delivery_request_line l WHERE l.delivery_request_id = r.delivery_request_id) < 2,
+-- Rounds with the most lines first, so the records have enough items.
+ORDER BY (SELECT count(*) FROM sales.delivery_request_line l WHERE l.delivery_request_id = r.delivery_request_id) DESC,
          r.delivery_request_id DESC LIMIT pg_temp.need('sales.delivery_record');
 
 INSERT INTO sales.delivery_record_item (delivery_id, item_id, qty)
@@ -344,6 +351,10 @@ ORDER BY v.waits DESC, v.rn LIMIT pg_temp.need('sales.delivery_trip_round');
 -- ---------------------------------------------------------------------------------------------------------------
 -- นำของเข้า: factories and price lists (1 times), import requests, and the shipment rounds that carry them
 -- ---------------------------------------------------------------------------------------------------------------
+
+INSERT INTO sales.designer (code, name)
+SELECT 'SPD' || lpad(i::text, 5, '0'), 'ผู้ออกแบบทดสอบ ' || i FROM generate_series(1, pg_temp.need('sales.designer')) i
+ORDER BY i;
 
 INSERT INTO price_catalog.factories (name, country, default_currency)
 SELECT 'โรงงานทดสอบ ' || lpad(i::text, 4, '0'), 'IT', 'EUR' FROM generate_series(1, pg_temp.need('price_catalog.factories')) i
@@ -391,6 +402,14 @@ FROM (SELECT r.import_request_id, i.item_id, i.model, i.size, i.qty, i.unit,
              row_number() OVER (PARTITION BY r.import_request_id ORDER BY i.item_id) AS line
       FROM sales.import_request r JOIN sales.ticket_item i USING (ticket_id)) v
 ORDER BY v.line, v.import_request_id LIMIT pg_temp.need('sales.import_request_item');
+
+-- The rest are lines of their own, as on requests that were entered without products on the งาน.
+INSERT INTO sales.import_request_item (import_request_id, seq, code, size, qty, unit)
+SELECT r.import_request_id, 1000 + j, 'SPD-' || pg_temp.pick(j, 30, 900), '60x60', 20 + pg_temp.pick(j, 33, 500), 'แผ่น'
+FROM generate_series(1, pg_temp.need('sales.import_request_item')) j
+JOIN (SELECT row_number() OVER (ORDER BY import_request_id) AS rn, count(*) OVER () AS total, import_request_id
+      FROM sales.import_request) r ON r.rn = (j - 1) % r.total + 1
+ORDER BY j;
 
 -- A round carries goods that stand at the same step, so each round gets one step.
 INSERT INTO sales.shipment_round (factory_id, factory_name, label, source, import_step, transport_mode, contacted_on, ordered_on,
