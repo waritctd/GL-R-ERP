@@ -708,8 +708,8 @@ export async function setEntryChannel(sessions, ticketId, value, { note = null }
  * {NOT_REQUIRED, WAIVED, CREDIT_CUSTOMER}).
  *
  * ⚠️ This is called as `sessions.sales`, not `sessions.account`, and that is not a workaround: every deal this file drives
- * is created via createDeal(sessions.sales, ...) (see the comment on completeDelivery below —
- * "sessions.sales is therefore always the deal's createdById"), so sessions.sales is also always
+ * is created via createDeal(sessions.sales, ...) so sessions.sales is always the
+ * deal's createdById, and sessions.sales is also always
  * the OWNING rep TicketService#canSetDepositPolicy requires.
  *
  * ⚠️ Needed BEFORE, not merely "at some point before", any deposit-gated step these journeys reach
@@ -816,38 +816,40 @@ export async function declareStockCoverage(sessions, role, ticketId, lines) {
 }
 
 /**
- * POST /api/tickets/{id}/deliveries/complete — TicketController.completeDelivery (ticket/
- * TicketController.java:126-134); TicketService.completeDelivery (:1115-1141) computes the
- * remaining (qty - qtyDelivered) line for EVERY ticket item itself — no body lines needed — and
- * 409s ("ไม่มีจำนวนค้างส่ง") if nothing remains, so the ticket must already carry at least one item
- * with qty > 0. Confirmed present after confirmOrder's reconciliation — see
- * {@link declareStockCoverage}'s doc on where that item comes from.
+ * Delivers everything left on the deal, the way the app does it (request #141, spec 0026): the owning rep makes a delivery
+ * request, picks the tax invoice customer (the deal's own) and sends it; then the warehouse manager records the request as
+ * delivered in full. No tax invoice is confirmed here, so the record carries a note (required).
  *
- * Picks source STOCK when every remaining line is already covered by qtyFromStock, else WAREHOUSE
- * (recordDeliveryInternal, :1143-1208); WAREHOUSE additionally requires fulfillmentStatus
- * GOODS_RECEIVED (warehouseDeliveryAvailable, :1439-1447) — which is exactly why Case A's route
- * must call {@link markGoodsReceived} before this.
+ * The old POST /api/tickets/{id}/deliveries[/complete] routes answer 403 to everyone now: sales may no longer record goods
+ * (TicketService#canRecordGoods) and the warehouse never reads the priced deal they return (TicketController).
  *
- * Auto-advances to DealStage.DELIVERED once every item is fully delivered (:1198), and — same
- * call, same transaction — re-checks maybeAdvanceClosedPaid in case the deal was somehow already
- * fully paid before delivery finished (:1199-1203; never the case here, since
- * {@link confirmFinalPayment} always runs after this).
+ * The demo seed's one warehouse person counts as the manager (WarehouseStaff#managerRecipientIds). The UAT seed has no
+ * warehouse persona, so uat-sales-journeys.spec.js cannot pass this step until one is seeded there.
+ *
+ * The source is STOCK for a deal fulfilled from stock, else WAREHOUSE, which needs the goods received first: see
+ * {@link markGoodsReceived}. Recording the last goods moves the deal to DELIVERED. Returns the deal as the owning rep reads it.
  */
-// Called as sessions.sales, not sessions.import. TicketService#canWriteDelivery is CEO, or the
-// deal's OWN owning sales rep -- import has no write access to ส่งมอบสินค้า, so calling this
-// as import 403s. Every deal this file drives is created via createTicket(sessions.sales, ...)
-// (sessions.sales is therefore always the deal's createdById), so sessions.sales is also always
-// the owning rep for every call site in this suite.
 export async function completeDelivery(sessions, ticketId, { note, recipientName } = {}) {
-  const response = await apiWrite(sessions.sales, 'post', `/api/tickets/${ticketId}/deliveries/complete`, {
+  expect(sessions.warehouse, 'completeDelivery needs a warehouse manager session').toBeTruthy();
+  const step = async (role, method, path, data) => {
+    const response = await apiWrite(sessions[role], method, path, data);
+    expect(response.status(), `${role} ${method.toUpperCase()} ${path}: ${await response.text()}`).toBe(200);
+    return (await response.json()).round;
+  };
+  const deal = await readDeal(sessions, 'sales', ticketId);
+  const draft = await step('sales', 'post', `/api/tickets/${ticketId}/delivery-requests`, {});
+  await step('sales', 'patch', `/api/delivery-requests/${draft.id}`, {
+    invoiceCustomerId: deal.summary.customerId,
+    invoiceCustomerSource: 'DEAL',
+  });
+  await step('sales', 'post', `/api/delivery-requests/${draft.id}/send`, { systemDocs: [] });
+  await step('warehouse', 'post', `/api/delivery-requests/${draft.id}/deliveries`, {
+    complete: true,
     note: note ?? null,
     recipientName: recipientName ?? null,
-    // Ploy ruling 2026-11-20: no confirmed tax invoice, so the sales side records with a note/reference (required).
     noInvoiceNote: 'e2e: ส่งก่อนออกใบกำกับ',
   });
-  expect(response.status(), `sales (owning rep) POST /api/tickets/${ticketId}/deliveries/complete`).toBe(200);
-  const { ticket } = await response.json();
-  return ticket;
+  return readDeal(sessions, 'sales', ticketId);
 }
 
 /**
