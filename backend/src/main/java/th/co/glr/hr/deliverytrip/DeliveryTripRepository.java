@@ -90,76 +90,102 @@ public class DeliveryTripRepository {
             """, viewerParams(viewer), (rs, n) -> item(rs));
     }
 
-    /** The one list behind ส่งของออก (request #140): every request of a live deal in one of four groups, none overlapping.
-     * TODO is {@code unplanned()}; ON_TRIP an invoiced round with goods left that sits PLANNED on a trip; DELIVERED an invoiced
-     * round with nothing left (also on a COMPLETED deal: the CEO's close, not the delivery, ends a deal's ACTIVE life).
-     * {@code shipDay}: TODO planned ship (else requested) date, ON_TRIP the trip's date, DELIVERED the last delivery's Bangkok
-     * day. {@code q} applies to every group; the day filter {@code dFrom}/{@code dTo} cuts DELIVERED only (its
-     * default is the last 30 days), TODO and ON_TRIP never depend on dates. Count and list share this one CTE. */
-    private static final String OUTBOUND = "WITH b AS (SELECT " + ITEM_COLUMNS + ", " + DELAYED + """
-        , CAST(NULL AS text) AS state, CAST(NULL AS text) AS other_docs, r.invoice_customer_name AS inv_cust,
-               t.lifecycle,
-               CASE WHEN (""" + UNPLANNED_WHERE + """
-        ) THEN 'TODO'
-                    WHEN r.status = 'INVOICED' AND
-        """ + REMAINING + """
-         <= 0 THEN 'DELIVERED'
-                    WHEN r.status = 'INVOICED' AND t.lifecycle = 'ACTIVE' THEN 'ON_TRIP' END AS grp
+    /** Whether an INVOICED request still has goods to deliver. A request with no item lines (imported from the tax invoice
+     * register) has no quantity to count: it is finished only by its status or a delivered trip stop. The queue and delivered
+     * sides of the desk both read this one rule. */
+    private static final String DESK_WORK_LEFT = """
+        (CASE WHEN EXISTS (SELECT 1 FROM sales.delivery_request_line l0 WHERE l0.delivery_request_id = r.delivery_request_id)
+              THEN (""" + REMAINING + """
+) > 0
+              ELSE NOT EXISTS (SELECT 1 FROM sales.delivery_trip_round x0
+                                WHERE x0.delivery_request_id = r.delivery_request_id AND x0.state = 'DELIVERED') END)""";
+
+    /**
+     * The one list behind ส่งของออก (request #141): every sent request of a live deal, in two groups that never overlap.
+     * DELIVERED (ส่งสินค้าแล้ว) is a request whose status is on the delivered side (the manager's own choice, or the imported
+     * ones marked ส่งมอบสินค้าเรียบร้อย), or an invoiced one with nothing left to deliver (what the manager, or sales before this
+     * change, recorded). QUEUE is every other one: waiting for its invoice, ตามรอบรถ with no trip yet, on an open trip, a pickup
+     * not collected, partly delivered, delayed. {@code day} is the date column: the last delivery's Bangkok day when delivered,
+     * else the planned trip's date, else the planned ship date, else the requested date. {@code q} and the day range cut both
+     * groups; the counts are over that same cut, whichever view is shown.
+     */
+    private static final String DESK = "WITH b AS (SELECT " + ITEM_COLUMNS + ", " + DELAYED + """
+        , CAST(NULL AS text) AS state, CAST(NULL AS text) AS other_docs, COALESCE(r.invoice_customer_name, t.customer_name) AS inv_cust,
+               COALESCE(sc.label_th, 'ยังไม่ระบุสถานะ') AS status_label, sc.grp AS status_group,
+               (sc.grp = 'DELIVERED' OR (r.status = 'INVOICED' AND NOT
+        """ + DESK_WORK_LEFT + """
+        )) AS is_done, t.lifecycle
         """ + ITEM_FROM + """
 
+          LEFT JOIN sales.delivery_ship_status sc ON sc.code = r.ship_status
          WHERE r.status IN ('SENT','FORWARDED','INVOICED') AND t.lifecycle IN ('ACTIVE','COMPLETED')),
-        g AS (SELECT b.*, pt.trip_id, pt.trip_date, pt.trip_slot, pt.trip_vehicle_type,
-                     CASE b.grp
-                       WHEN 'DELIVERED' THEN COALESCE(
-                            (SELECT MAX((dr.delivered_at AT TIME ZONE 'Asia/Bangkok')::date) FROM sales.delivery_record dr
-                              WHERE dr.delivery_request_id = b.delivery_request_id),
-                            (SELECT MAX(d.delivery_date) FROM sales.delivery_trip_round x JOIN sales.delivery_trip d ON d.delivery_trip_id = x.delivery_trip_id
-                              WHERE x.delivery_request_id = b.delivery_request_id AND x.state = 'DELIVERED'),
-                            b.planned_ship_date)
-                       WHEN 'ON_TRIP' THEN pt.trip_date
-                       ELSE COALESCE(b.planned_ship_date, b.requested_date) END AS ship_day
-                FROM b LEFT JOIN LATERAL (
-                       SELECT d.delivery_trip_id AS trip_id, d.delivery_date AS trip_date, d.time_slot AS trip_slot, d.vehicle_type AS trip_vehicle_type
-                         FROM sales.delivery_trip_round x JOIN sales.delivery_trip d ON d.delivery_trip_id = x.delivery_trip_id
-                        WHERE b.grp = 'ON_TRIP' AND x.delivery_request_id = b.delivery_request_id AND x.state = 'PLANNED'
-                        ORDER BY d.delivery_date, d.delivery_trip_id LIMIT 1) pt ON TRUE
-               WHERE b.grp IS NOT NULL),
-        f AS (SELECT * FROM g
-               WHERE (CAST(:ql AS text) IS NULL OR customer_name ILIKE :ql OR inv_cust ILIKE :ql OR invoice_number ILIKE :ql
-                      OR display_code ILIKE :ql OR project_name ILIKE :ql OR note ILIKE :ql)
-                 AND (grp <> 'DELIVERED'
-                      OR (CAST(:dFrom AS date) IS NULL AND CAST(:dTo AS date) IS NULL)
-                      OR (ship_day IS NOT NULL AND (CAST(:dFrom AS date) IS NULL OR ship_day >= CAST(:dFrom AS date))
-                          AND (CAST(:dTo AS date) IS NULL OR ship_day <= CAST(:dTo AS date)))))
+        g AS (SELECT b.*, CASE WHEN b.is_done THEN 'DELIVERED' WHEN b.lifecycle = 'ACTIVE' THEN 'QUEUE' END AS grp,
+                     lr.done_on, lr.done_by_name, pt.trip_id, pt.trip_date, pt.trip_slot, pt.trip_vehicle_type,
+                     CASE WHEN lr.done_on IS NOT NULL THEN 'RECORDED'
+                          WHEN NOT EXISTS (SELECT 1 FROM sales.delivery_request_line l1 WHERE l1.delivery_request_id = b.delivery_request_id)
+                          THEN 'IMPORTED' ELSE 'STATUS' END AS done_source
+                FROM b
+                LEFT JOIN LATERAL (SELECT (dr.delivered_at AT TIME ZONE 'Asia/Bangkok')::date AS done_on,
+                                          NULLIF(TRIM(CONCAT_WS(' ', de.first_name_th, de.last_name_th)), '') AS done_by_name
+                                     FROM sales.delivery_record dr LEFT JOIN hr.employee de ON de.employee_id = dr.delivered_by
+                                    WHERE b.is_done AND dr.delivery_request_id = b.delivery_request_id
+                                    ORDER BY dr.delivered_at DESC, dr.delivery_id DESC LIMIT 1) lr ON TRUE
+                LEFT JOIN LATERAL (SELECT d.delivery_trip_id AS trip_id, d.delivery_date AS trip_date, d.time_slot AS trip_slot, d.vehicle_type AS trip_vehicle_type
+                                     FROM sales.delivery_trip_round x JOIN sales.delivery_trip d ON d.delivery_trip_id = x.delivery_trip_id
+                                    WHERE NOT b.is_done AND x.delivery_request_id = b.delivery_request_id AND x.state = 'PLANNED' AND d.status = 'OPEN'
+                                    ORDER BY d.delivery_date, d.delivery_trip_id LIMIT 1) pt ON TRUE
+               WHERE b.is_done OR b.lifecycle = 'ACTIVE'),
+        f AS (SELECT g.*, CASE WHEN g.grp = 'DELIVERED'
+                               THEN COALESCE(g.done_on,
+                                    (SELECT MAX(d2.delivery_date) FROM sales.delivery_trip_round x2 JOIN sales.delivery_trip d2 ON d2.delivery_trip_id = x2.delivery_trip_id
+                                      WHERE x2.delivery_request_id = g.delivery_request_id AND x2.state = 'DELIVERED'),
+                                    g.planned_ship_date, g.requested_date)
+                               ELSE COALESCE(g.trip_date, g.planned_ship_date, g.requested_date) END AS day_key
+                FROM g
+               WHERE (CAST(:ql AS text) IS NULL OR g.customer_name ILIKE :ql OR g.inv_cust ILIKE :ql OR g.invoice_number ILIKE :ql
+                      OR g.display_code ILIKE :ql OR g.project_name ILIKE :ql OR g.note ILIKE :ql OR g.ship_remark ILIKE :ql)),
+        h AS (SELECT * FROM f WHERE (CAST(:dFrom AS date) IS NULL OR day_key >= CAST(:dFrom AS date))
+                                AND (CAST(:dTo AS date) IS NULL OR day_key <= CAST(:dTo AS date)))
         """;
 
-    /** The rows of {@code groups} (see {@link #OUTBOUND}), TODO first, then ON_TRIP by trip date, then DELIVERED newest first. */
-    public List<OutboundRow> outbound(List<String> groups, String q, LocalDate dFrom, LocalDate dTo, int limit, Viewer viewer) {
-        return jdbc.query(OUTBOUND + """
-            SELECT * FROM f WHERE grp IN (:groups)
-             ORDER BY CASE grp WHEN 'TODO' THEN 0 WHEN 'ON_TRIP' THEN 1 ELSE 2 END,
-                      CASE WHEN grp = 'TODO' THEN requested_date END NULLS LAST, CASE WHEN grp = 'TODO' THEN sent_at END NULLS LAST,
-                      CASE WHEN grp = 'ON_TRIP' THEN ship_day END, CASE WHEN grp = 'DELIVERED' THEN ship_day END DESC,
-                      CASE WHEN grp = 'DELIVERED' THEN delivery_request_id END DESC, delivery_request_id
-             LIMIT :lim
-            """, outboundParams(q, dFrom, dTo, viewer).addValue("groups", groups).addValue("lim", limit),
-            (rs, n) -> new OutboundRow(new OutboundItem(item(rs), rs.getString("grp"), rs.getObject("ship_day", LocalDate.class),
+    private static final java.util.Map<String, String> DESK_SORT = java.util.Map.of(
+        "date", "day_key", "customer", "inv_cust", "doc", "invoice_number", "status", "status_label");
+
+    /** A row of the desk: the round, its group, and what the screen needs to say when, by whom and how it left. */
+    public record DeskRow(OutboundItem item, String buyer) {}
+
+    /** One page of the desk. {@code group} QUEUE or DELIVERED limits the rows (null = both); the sort is one of
+     * date, customer, doc, status (newest or A-Z first by {@code desc}); a tie falls back to the newest request. */
+    public List<DeskRow> desk(String group, String q, LocalDate dFrom, LocalDate dTo, String sort, boolean desc, int limit, int offset,
+                              Viewer viewer) {
+        String col = DESK_SORT.getOrDefault(sort, "day_key");
+        String dir = desc ? "DESC" : "ASC";
+        return jdbc.query(DESK + "SELECT * FROM h WHERE (CAST(:grp AS text) IS NULL OR grp = :grp) ORDER BY " + col + " " + dir
+                + " NULLS LAST, delivery_request_id DESC LIMIT :lim OFFSET :off",
+            deskParams(q, dFrom, dTo, viewer).addValue("grp", group).addValue("lim", limit).addValue("off", offset),
+            (rs, n) -> new DeskRow(new OutboundItem(item(rs), rs.getString("grp"), rs.getObject("day_key", LocalDate.class),
                 rs.getObject("trip_id", Long.class), rs.getObject("trip_date", LocalDate.class), rs.getString("trip_slot"),
-                rs.getString("trip_vehicle_type")), rs.getString("inv_cust")));
+                rs.getString("trip_vehicle_type"), rs.getString("status_group"), rs.getString("status_label"),
+                "DELIVERED".equals(rs.getString("grp")) ? rs.getString("done_source") : null, rs.getString("done_by_name"),
+                rs.getObject("done_on", LocalDate.class)), rs.getString("inv_cust")));
     }
 
-    /** An outbound row plus the invoice's customer name, which for an INVOICED round is its buyer (kept out of the JSON). */
-    public record OutboundRow(OutboundItem item, String invoiceCustomerName) {}
+    /** Every row's id under the same cut, for the Excel export (at most {@code limit}). */
+    public List<Long> deskIds(String group, String q, LocalDate dFrom, LocalDate dTo, int limit, Viewer viewer) {
+        return jdbc.queryForList(DESK + "SELECT delivery_request_id FROM h WHERE (CAST(:grp AS text) IS NULL OR grp = :grp)"
+                + " ORDER BY day_key DESC NULLS LAST, delivery_request_id DESC LIMIT :lim",
+            deskParams(q, dFrom, dTo, viewer).addValue("grp", group).addValue("lim", limit), Long.class);
+    }
 
-    /** How many rows each group holds under the same {@code q} and DELIVERED's dates; a group with none is absent. */
-    public Map<String, Integer> outboundCounts(String q, LocalDate dFrom, LocalDate dTo, Viewer viewer) {
+    /** How many rows each group holds under the same {@code q} and days; a group with none is absent. */
+    public Map<String, Integer> deskCounts(String q, LocalDate dFrom, LocalDate dTo, Viewer viewer) {
         Map<String, Integer> counts = new java.util.HashMap<>();
-        jdbc.query(OUTBOUND + "SELECT grp, COUNT(*) AS n FROM f GROUP BY grp", outboundParams(q, dFrom, dTo, viewer),
+        jdbc.query(DESK + "SELECT grp, COUNT(*) AS n FROM h GROUP BY grp", deskParams(q, dFrom, dTo, viewer),
             rs -> { counts.put(rs.getString("grp"), rs.getInt("n")); });
         return counts;
     }
 
-    private static MapSqlParameterSource outboundParams(String q, LocalDate dFrom, LocalDate dTo, Viewer viewer) {
+    private static MapSqlParameterSource deskParams(String q, LocalDate dFrom, LocalDate dTo, Viewer viewer) {
         String like = q == null || q.isBlank() ? null : "%" + q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
         return viewerParams(viewer).addValue("ql", like).addValue("dFrom", dFrom).addValue("dTo", dTo);
     }

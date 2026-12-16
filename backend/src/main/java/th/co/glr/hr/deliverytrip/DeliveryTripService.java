@@ -93,40 +93,48 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
             trips.trips(monday, monday.plusDays(6), viewer).stream().map(this::withBuyers).toList(), trips.recentRoutes());
     }
 
-    /** ส่งของออก as one list (request #140): view TODO (default), ON_TRIP, DELIVERED or ALL, searched by {@code q}, cut by the
-     * day filter. With no dates given DELIVERED shows only the last 30 days. */
-    public DeliveryTripDtos.Outbound outbound(String view, String q, LocalDate from, LocalDate to, UserPrincipal actor) {
+    /**
+     * ส่งของออก as one list (request #141): {@code view} ALL (default), QUEUE or DELIVERED, searched by {@code q}, cut by the day
+     * range {@code from}/{@code to}, sorted by {@code sort} (date, customer, doc, status; newest first by default) and paged. The
+     * counts are over the whole filtered set, not the page. No money anywhere.
+     */
+    public DeliveryTripDtos.Outbound outbound(String view, String q, LocalDate from, LocalDate to, String sort, String dir,
+                                              Integer page, Integer size, UserPrincipal actor) {
         requireOutboundReader(actor);
-        List<String> groups = switch (view == null || view.isBlank() ? "TODO" : view) {
-            case "TODO" -> List.of("TODO");
-            case "ON_TRIP" -> List.of("ON_TRIP");
-            case "DELIVERED" -> List.of("DELIVERED");
-            case "ALL" -> List.of("TODO", "ON_TRIP", "DELIVERED");
+        String group = switch (view == null || view.isBlank() ? "ALL" : view) {
+            case "ALL" -> null;
+            case "QUEUE" -> "QUEUE";
+            case "DELIVERED" -> "DELIVERED";
             default -> throw new ApiException(HttpStatus.BAD_REQUEST, "เลือกมุมมองของรายการส่งของออก");
         };
+        if (sort != null && !sort.isBlank() && !List.of("date", "customer", "doc", "status").contains(sort)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "เรียงตามคอลัมน์นี้ไม่ได้");
+        }
         var viewer = viewerOf(actor);
-        LocalDate today = LocalDate.now(BANGKOK);
-        boolean noDates = from == null && to == null;
-        LocalDate dFrom = noDates ? today.minusDays(30) : from;
-        LocalDate dTo = noDates ? today : to;
-        var n = trips.outboundCounts(q, dFrom, dTo, viewer);
-        int todo = n.getOrDefault("TODO", 0), onTrip = n.getOrDefault("ON_TRIP", 0), delivered = n.getOrDefault("DELIVERED", 0);
-        var found = trips.outbound(groups, q, dFrom, dTo, DeliveryTripDtos.OUTBOUND_LIMIT + 1, viewer);
-        boolean cut = found.size() > DeliveryTripDtos.OUTBOUND_LIMIT;
-        boolean onlyDelivered = groups.equals(List.of("DELIVERED"));
-        return new DeliveryTripDtos.Outbound(today, new DeliveryTripDtos.Counts(todo, onTrip, delivered, todo + onTrip + delivered),
-            onlyDelivered ? dFrom : from, onlyDelivered ? dTo : to,
-            (cut ? found.subList(0, DeliveryTripDtos.OUTBOUND_LIMIT) : found).stream()
-                .map(row -> {
-                    var i = row.item();
-                    // An INVOICED round's buyer is the invoice's own name (DeliveryRequestService#roundBuyer): no lookup. A delivered
-                    // row does not show laterQty, so it skips that query too.
-                    String name = DeliveryRequestDtos.INVOICED.equals(i.round().status()) ? row.invoiceCustomerName() : null;
-                    var round = withBuyer(i.round(), name != null ? name : deliveryRequests.buyerNameOfRound(i.round().roundId()),
-                        "DELIVERED".equals(i.group()) ? null : deliveryRequests.laterQty(i.round().ticketId()));
-                    return new DeliveryTripDtos.OutboundItem(round, i.group(), i.shipDay(), i.tripId(), i.tripDate(),
-                        i.tripSlot(), i.tripVehicleType());
-                }).toList(), cut);
+        int pageSize = size == null ? 50 : Math.max(1, Math.min(size, DeliveryTripDtos.OUTBOUND_MAX_SIZE));
+        int pageNo = page == null ? 0 : Math.max(0, page);
+        boolean desc = !"asc".equalsIgnoreCase(dir);
+        var n = trips.deskCounts(q, from, to, viewer);
+        int queue = n.getOrDefault("QUEUE", 0), delivered = n.getOrDefault("DELIVERED", 0);
+        int total = group == null ? queue + delivered : "QUEUE".equals(group) ? queue : delivered;
+        var found = trips.desk(group, q, from, to, sort, desc, pageSize, pageNo * pageSize, viewer);
+        return new DeliveryTripDtos.Outbound(LocalDate.now(BANGKOK), new DeliveryTripDtos.Counts(queue + delivered, queue, delivered),
+            pageNo, pageSize, total, found.stream().map(row -> {
+                var i = row.item();
+                // The buyer of an INVOICED round is the invoice's own name (the SQL has it); an earlier one is looked up.
+                String name = DeliveryRequestDtos.INVOICED.equals(i.round().status()) ? row.buyer() : null;
+                var round = withBuyer(i.round(), name != null ? name : deliveryRequests.buyerNameOfRound(i.round().roundId()), null);
+                return new DeliveryTripDtos.OutboundItem(round, i.group(), i.day(), i.tripId(), i.tripDate(), i.tripSlot(),
+                    i.tripVehicleType(), i.statusGroup(), i.statusLabel(), i.recordedSource(), i.recordedByName(), i.recordedOn());
+            }).toList());
+    }
+
+    /** The desk's filtered rows as the report's Excel workbook (same twelve columns), at most the report's cap. */
+    public DeliveryRequestService.ReportFile exportOutbound(String view, String q, LocalDate from, LocalDate to, UserPrincipal actor) {
+        requireOutboundReader(actor);
+        String group = "QUEUE".equals(view) || "DELIVERED".equals(view) ? view : null;
+        List<Long> ids = trips.deskIds(group, q, from, to, DeliveryRequestService.EXPORT_MAX_ROWS + 1, viewerOf(actor));
+        return deliveryRequests.exportRounds(ids, actor);
     }
 
     /** The trips tab (spec 0023 p6): THIS_WEEK (default), NEXT_WEEK or ALL, optionally searched; bounded, newest first for ALL. */

@@ -191,6 +191,15 @@ public class DeliveryRequestRepository {
             reportParams(from, to, status, q, ownerId).addValue("lim", limit), (rs, n) -> sheetRow(rs));
     }
 
+    /** The Excel rows of exactly these rounds, in the report's order (the desk's export). */
+    public List<DeliveryRequestDtos.ReportExportRow> reportExportByIds(java.util.Collection<Long> ids, Long ownerId) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.query("SELECT " + SHEET_COLUMNS + sheetFrom() + " AND r.delivery_request_id IN (:ids)" + REPORT_ORDER,
+            reportParams(null, null, null, null, ownerId).addValue("ids", ids), (rs, n) -> sheetRow(rs));
+    }
+
     /** The name of the round's live proof of delivery {@code attachmentId}, empty when it is not one (any more). */
     public Optional<String> proofFileName(long rid, long attachmentId) {
         return jdbc.queryForList("""
@@ -345,6 +354,12 @@ public class DeliveryRequestRepository {
     public void setCustomerPickup(long id, boolean pickup) {
         jdbc.update("UPDATE sales.delivery_request SET customer_pickup = :p WHERE delivery_request_id = :id",
             new MapSqlParameterSource().addValue("id", id).addValue("p", pickup));
+    }
+
+    /** Goods were recorded against this request (a delivery record exists). Nothing undoes that, so it never goes back to the queue. */
+    public boolean hasDeliveryRecord(long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.delivery_record WHERE delivery_request_id = :id)", Map.of("id", id), Boolean.class));
     }
 
     public void setShipStatus(long id, String status, String remark) {

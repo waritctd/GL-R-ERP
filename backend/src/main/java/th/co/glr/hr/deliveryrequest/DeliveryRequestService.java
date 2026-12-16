@@ -439,6 +439,12 @@ public class DeliveryRequestService {
         if ("CANCELLED".equals(status) && !goodsLeft) {
             throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ส่งของครบแล้ว ยกเลิกไม่ได้");
         }
+        // Back to the queue only where nothing was recorded against goods or stock (an imported row with a status only). A delivery
+        // record has no undo, so a request that has one stays delivered.
+        boolean wasDone = isDeliveredGroup(round.shipStatus()) || (DeliveryRequestDtos.INVOICED.equals(round.status()) && !goodsLeft);
+        if (wasDone && !isDeliveredGroup(status) && !status.equals(round.shipStatus()) && rounds.hasDeliveryRecord(rid)) {
+            throw new ApiException(HttpStatus.CONFLICT, "บันทึกการส่งสินค้าไว้แล้ว ย้ายกลับไปคิวรอส่งไม่ได้");
+        }
         // A status on the delivered side says the goods left: with goods still to deliver the manager records the delivery first
         // (the screen does both in one step). A request with no item lines has nothing to record.
         if (isDeliveredGroup(status) && goodsLeft) {
@@ -1749,6 +1755,15 @@ public class DeliveryRequestService {
             EXPORT_MAX_ROWS + 1);
         boolean cut = rows.size() > EXPORT_MAX_ROWS;
         return new ReportFile(ShippingReportExporter.write(cut ? rows.subList(0, EXPORT_MAX_ROWS) : rows), cut ? EXPORT_MAX_ROWS : rows.size(), cut);
+    }
+
+    /** The Excel workbook for these rounds (the desk's filtered rows): the report's own columns and readers; a rep gets only the
+     * deals they own or keyed. One id past {@link #EXPORT_MAX_ROWS} says the filter was wider than the file. */
+    public ReportFile exportRounds(List<Long> ids, UserPrincipal actor) {
+        boolean wide = reportReaderIsWide(actor);
+        boolean cut = ids.size() > EXPORT_MAX_ROWS;
+        var rows = rounds.reportExportByIds(cut ? ids.subList(0, EXPORT_MAX_ROWS) : ids, wide ? null : actor.id());
+        return new ReportFile(ShippingReportExporter.write(rows), rows.size(), cut);
     }
 
     /** The export's workbook, how many rows it holds, and whether the filter matched more than {@link #EXPORT_MAX_ROWS}. */

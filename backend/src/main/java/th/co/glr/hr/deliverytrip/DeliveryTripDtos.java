@@ -62,19 +62,21 @@ public final class DeliveryTripDtos {
 
     public static final int SCHEDULE_LIMIT = 300;
 
-    /** One row of ส่งของออก (request #140): the round plus the group it sits in (TODO, ON_TRIP or DELIVERED), the day it counts
-     * under for the date filter, and, ON_TRIP only, the trip it is planned on. */
-    public record OutboundItem(RoundItem round, String group, LocalDate shipDay, Long tripId, LocalDate tripDate, String tripSlot,
-                               String tripVehicleType) {}
+    /** One row of ส่งของออก (request #141): the round plus its group (QUEUE or DELIVERED), the date its row counts under, and, for a
+     * queued request on an open trip, that trip. {@code statusGroup}/{@code statusLabel}: the round's status and which side it is on
+     * (hers included). {@code recordedSource} (DELIVERED rows only): RECORDED (the manager's own record, with {@code recordedByName}
+     * and {@code recordedOn}), IMPORTED (an imported invoice row with no item lines) or STATUS (set by a status alone). */
+    public record OutboundItem(RoundItem round, String group, LocalDate day, Long tripId, LocalDate tripDate, String tripSlot,
+                               String tripVehicleType, String statusGroup, String statusLabel, String recordedSource,
+                               String recordedByName, LocalDate recordedOn) {}
 
-    /** The four chip counts under the same search and dates, whatever view is shown ({@code all} = the other three). */
-    public record Counts(int todo, int onTrip, int delivered, int all) {}
+    /** The chip and card counts under the same search and dates, whatever view is shown. */
+    public record Counts(int all, int queue, int delivered) {}
 
-    /** ส่งของออก as one list: the rows of one view (TODO, ON_TRIP, DELIVERED or ALL), at most {@link #OUTBOUND_LIMIT}
-     * ({@code truncated} says more exist). {@code from}/{@code to} echo the range asked, or DELIVERED's default 30 days. */
-    public record Outbound(LocalDate today, Counts counts, LocalDate from, LocalDate to, List<OutboundItem> items, boolean truncated) {}
+    /** ส่งของออก as one list, a page at a time: {@code total} rows in the chosen view, {@code counts} over the whole filtered set. */
+    public record Outbound(LocalDate today, Counts counts, int page, int size, int total, List<OutboundItem> items) {}
 
-    public static final int OUTBOUND_LIMIT = 300;
+    public static final int OUTBOUND_MAX_SIZE = 100;
 
     /** Who the typed คนขับ counts as: {@code name} is the employee who will be told, null for an outsourced driver. */
     public record DriverMatch(String name) {}
