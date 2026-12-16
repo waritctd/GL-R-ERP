@@ -1623,6 +1623,36 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.setShipStatus(imported[1], new DeliveryRequestDtos.ShipStatusRequest("BY_ROUND", null, null), manager).shipStatus())
             .isEqualTo("BY_ROUND");
         assertThat(trips.outbound("QUEUE", "IV2612-141G", null, null, "date", "desc", null, null, manager).items()).hasSize(1);
+
+        // Owner ruling (2026-12-16): the status of an imported request is hers to change both ways, whatever the deal looks like. Here the
+        // deal is paid and closed and has a commission; the refusals of an undo do not apply, and stage and commission stay as they are.
+        long[] paid = sentRound("IV2612-141P", true);
+        jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", paid[1]));
+        jdbc.update("UPDATE sales.delivery_request SET ship_status = 'DELIVERED' WHERE delivery_request_id = :r", Map.of("r", paid[1]));
+        jdbc.update("UPDATE sales.ticket SET sales_stage = 'CLOSED_PAID' WHERE ticket_id = :t", Map.of("t", paid[0]));
+        long invoiceId = jdbc.queryForObject("INSERT INTO sales.invoice_details (invoice_number, invoice_date, gross_amount, evidence_provenance) VALUES ('IMP-COMM-1', CURRENT_DATE, 1000.00, 'UAT_SEED') RETURNING invoice_id", Map.of(), Long.class);
+        jdbc.update("""
+            INSERT INTO sales.commission_record (invoice_id, source_ticket_id, sales_rep_id, submitted_by_id, kind, status, payroll_month, actual_received, commissionable_base)
+            VALUES (:i, :t, :s, :s, 'SALE', 'APPROVED', date_trunc('month', CURRENT_DATE)::date, 1000.00, 1000.00)""",
+            Map.of("i", invoiceId, "t", paid[0], "s", salesActor.id()));
+        java.util.function.Supplier<String> stage = () -> jdbc.queryForObject("SELECT sales_stage FROM sales.ticket WHERE ticket_id = :t", Map.of("t", paid[0]), String.class);
+        java.util.function.Supplier<String> commission = () -> jdbc.queryForObject("SELECT status FROM sales.commission_record WHERE source_ticket_id = :t", Map.of("t", paid[0]), String.class);
+        java.util.function.Supplier<Integer> badge = () -> { var h = trips.home(manager); return h.toCheck().size() + h.toInvoice().size() + h.waiting().size() + h.pickups().size(); };
+        int badgeBefore = badge.get();
+        rounds.setShipStatus(paid[1], new DeliveryRequestDtos.ShipStatusRequest("BY_ROUND", null, null), manager);
+        assertThat(trips.outbound("QUEUE", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).hasSize(1);
+        assertThat(badge.get()).as("in home and the badge").isEqualTo(badgeBefore + 1);
+        trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(paid[1], TODAY.plusDays(1), "เช้า", "รถกระบะ (บริษัท)", null), manager);
+        assertThat(trips.outbound("QUEUE", "IV2612-141P", null, null, "date", "desc", null, null, manager).items())
+            .singleElement().satisfies(i -> assertThat(i.tripId()).as("plannable on a CLOSED_PAID deal").isNotNull());
+        var own = rounds.addShipStatus("ส่งต่อตัวแทนลูกค้า P", "DELIVERED", manager);
+        rounds.setShipStatus(paid[1], new DeliveryRequestDtos.ShipStatusRequest(own.code(), null, null), manager);
+        assertThat(trips.outbound("DELIVERED", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).hasSize(1);
+        assertThat(trips.outbound("QUEUE", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).isEmpty();
+        rounds.setShipStatus(paid[1], new DeliveryRequestDtos.ShipStatusRequest("UNSET", null, null), manager);
+        assertThat(trips.outbound("QUEUE", "IV2612-141P", null, null, "date", "desc", null, null, manager).items()).hasSize(1);
+        assertThat(stage.get()).as("stage untouched").isEqualTo("CLOSED_PAID");
+        assertThat(commission.get()).as("commission untouched").isEqualTo("APPROVED");
     }
 
     @Test

@@ -590,7 +590,7 @@ public class DeliveryRequestService {
         // Back to the queue only where nothing was recorded against goods or stock (an imported row with a status only). A delivery
         // record has no undo, so a request that has one stays delivered.
         boolean wasDone = isDeliveredGroup(round.shipStatus()) || (DeliveryRequestDtos.INVOICED.equals(round.status()) && !goodsLeft);
-        if (wasDone && !isDeliveredGroup(status) && !status.equals(round.shipStatus()) && rounds.hasDeliveryRecord(rid)) {
+        if (wasDone && !isDeliveredGroup(status) && !status.equals(round.shipStatus()) && !rounds.lines(rid).isEmpty() && rounds.hasDeliveryRecord(rid)) {
             throw new ApiException(HttpStatus.CONFLICT, "บันทึกการส่งสินค้าไว้แล้ว ให้ใช้ ย้ายกลับไปคิวรอส่ง (ยกเลิกการบันทึกล่าสุด) แทน");
         }
         if (wasDone && !isDeliveredGroup(status) && !"CANCELLED".equals(status) && rounds.lines(rid).isEmpty()) {
