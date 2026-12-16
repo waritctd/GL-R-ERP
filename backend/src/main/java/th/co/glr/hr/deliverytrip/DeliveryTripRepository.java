@@ -52,12 +52,13 @@ public class DeliveryTripRepository {
 
     /** Whether an INVOICED request r still has work to do. One rule for every screen and check. With item lines it is goods
      * left ({@link #REMAINING}). A request with no lines (imported from the tax invoice register) has no quantity to
-     * count, so it is finished only when its ship status is DELIVERED or one of its trip stops was delivered. */
+     * count, so it is finished only when its ship status is on the delivered side of the catalog (DELIVERED or one of her own)
+     * or one of its trip stops was delivered. */
     static final String WORK_LEFT = """
         (CASE WHEN EXISTS (SELECT 1 FROM sales.delivery_request_line l0 WHERE l0.delivery_request_id = r.delivery_request_id)
               THEN\s(""" + REMAINING + """
 ) > 0
-              ELSE r.ship_status IS DISTINCT FROM 'DELIVERED'
+              ELSE NOT EXISTS (SELECT 1 FROM sales.delivery_ship_status s0 WHERE s0.code = r.ship_status AND s0.grp = 'DELIVERED')
                    AND NOT EXISTS (SELECT 1 FROM sales.delivery_trip_round x0
                                     WHERE x0.delivery_request_id = r.delivery_request_id AND x0.state = 'DELIVERED') END)""";
 

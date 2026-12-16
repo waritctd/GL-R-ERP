@@ -427,12 +427,12 @@ public class DeliveryRequestService {
     /**
      * Whether the request still has work to do. With item lines: goods covered and not yet delivered. A request with no
      * lines (imported from the tax invoice register) has no quantity to count, so it is finished only when its ship status
-     * is DELIVERED or a stop of it on a trip was delivered. Mirrors {@code DeliveryTripRepository.WORK_LEFT}.
+     * is on the delivered side of the catalog or a stop of it on a trip was delivered. Mirrors {@code DeliveryTripRepository.WORK_LEFT}.
      */
     private boolean workLeft(long rid, DeliveryRequestRepository.Row round) {
         var lines = rounds.lines(rid);
         if (lines.isEmpty()) {
-            return !"DELIVERED".equals(round.shipStatus()) && !rounds.hasDeliveredStop(rid);
+            return !isDeliveredGroup(round.shipStatus()) && !rounds.hasDeliveredStop(rid);
         }
         return lines.stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
     }
@@ -637,6 +637,9 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ยกเลิกแล้ว จัดรอบรถไม่ได้");
         }
         boolean goodsLeft = workLeft(rid, round);
+        if (!goodsLeft) { // finished (delivered, or her own delivered-side status): a trip must not reopen it as ตามรอบรถ
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ส่งของครบแล้ว จัดรอบรถไม่ได้");
+        }
         if (round.customerPickup() && DealLifecycle.ACTIVE.equals(s.lifecycle()) && goodsLeft) {
             rounds.setCustomerPickup(rid, false);
         }

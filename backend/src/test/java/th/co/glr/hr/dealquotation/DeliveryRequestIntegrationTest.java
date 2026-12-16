@@ -1182,6 +1182,24 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(view.apply("DELIVERED", "IV2612-OB5").items()).as("no lines on a COMPLETED deal: delivered, not lost").hasSize(1);
         assertThat(view.apply("ALL", "IV2612-OB5").counts().all()).isEqualTo(1);
 
+        // Her own delivered-side status on a request with no lines finishes it everywhere, not only on the list: it leaves home,
+        // cannot be filed on a trip, and the queue count agrees with the queue list.
+        var herOwn = rounds.addShipStatus("ส่งต่อตัวแทนลูกค้า", "DELIVERED", manager);
+        long ownDeal = confirmedDeal();
+        long ownBare = rounds.createDraft(ownDeal, null, salesActor).id();
+        rounds.send(picked(ownBare), null, salesActor);
+        rounds.forward(ownBare, manager);
+        invoice(ownBare, "IV2612-OB6", "1000", issuer);
+        jdbc.update("DELETE FROM sales.delivery_request_line WHERE delivery_request_id = :r", Map.of("r", ownBare));
+        assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).contains(ownBare);
+        rounds.setShipStatus(ownBare, new DeliveryRequestDtos.ShipStatusRequest(herOwn.code(), null, null), manager);
+        assertThat(view.apply("DELIVERED", "IV2612-OB6").items()).hasSize(1);
+        assertThat(trips.home(manager).waiting()).extracting(r -> r.roundId()).doesNotContain(ownBare);
+        refusal(() -> trips.schedule(new th.co.glr.hr.deliverytrip.DeliveryTripDtos.ScheduleRequest(ownBare, TODAY, "เช้า", "รถกระบะ (บริษัท)", null), manager), HttpStatus.CONFLICT);
+        refusal(() -> rounds.setShipStatus(ownBare, new DeliveryRequestDtos.ShipStatusRequest("CANCELLED", "ลูกค้ายกเลิก", null), manager), HttpStatus.CONFLICT);
+        var everything = view.apply("ALL", null);
+        assertThat(everything.counts().queue()).as("the badge count is the queue list").isEqualTo(view.apply("QUEUE", null).total());
+
         assertThat(trips.outbound("ALL", q, null, null, "date", "desc", null, null, salesActor).counts()).as("the sales team reads it").isNotNull();
         assertThat(trips.outbound("ALL", q, null, null, "date", "desc", null, null, actor(manager.id(), "account")).counts()).as("account reads it too").isNotNull();
         UserPrincipal importUser = actor(manager.id(), "import");
