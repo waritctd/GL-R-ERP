@@ -246,7 +246,7 @@ export function MoneyList({ user, showToast }) {
     { key: 'date', header: 'วันที่รับเงิน / ครบกำหนด', render: (r) => {
       const d = dueInfo(r);
       return (
-        <div className="grid gap-0.5">
+        <div className="grid gap-0.5 whitespace-normal">
           <b className={cn('text-sm', d.danger && 'text-danger')}>{d.head}</b>
           <small className={cn('text-xs', d.danger ? 'text-danger' : 'text-text-muted')}>{d.sub}</small>
         </div>
