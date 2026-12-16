@@ -659,6 +659,17 @@ describe('DeliveryRoundsPanel', () => {
     expect(api.tickets.recordDelivery).not.toHaveBeenCalled();
   });
 
+  it('the manager\'s record button on a SENT round (no invoice yet) opens the sheet WITH the note field and saves through that round', async () => {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('SENT', { viewer: { ...viewer(false), canRecordDelivery: true } })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.deliveryRequests.recordDelivery.mockResolvedValue({ round: round('SENT') });
+    renderPanel({ warehouseUserId: 77 });
+    fireEvent.click(await screen.findByTestId('record-delivery-button'));
+    const sheet = await screen.findByTestId('record-delivery-sheet');
+    fireEvent.change(within(sheet).getByTestId('record-no-invoice-note'), { target: { value: 'ใบส่งของ 6' } });
+    fireEvent.click(within(sheet).getByTestId('record-delivery-submit'));
+    await waitFor(() => expect(api.deliveryRequests.recordDelivery).toHaveBeenCalledWith(5, { lines: [{ itemId: 1, qty: 300 }], noInvoiceNote: 'ใบส่งของ 6' }));
+  });
+
   it('a round whose goods cannot leave yet shows the reason as text and no record button', async () => {
     const blocked = invoicedRound({ viewer: { ...viewer(false), canRecordDelivery: false, recordBlockedReason: 'ต้องรับสินค้าเข้าโกดังก่อนจึงจะบันทึกการส่งได้' } });
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [blocked], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });

@@ -4,7 +4,7 @@
  * a status on the delivered side opens the record dialog and saves both together. Only she records deliveries and sets statuses;
  * everyone else reads. Every list and rule is the server's (DeliveryTripService#outbound, DeliveryRequestService); no money anywhere.
  * The view, search, days, sort and page live in the address (?view= ?q= ?from= ?to= ?sort= ?dir= ?page=), so back and refresh keep them. */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
@@ -134,8 +134,14 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
     Object.entries(patch).forEach(([k, v]) => { if (v && !(k === 'view' && v === 'ALL') && !(k === 'sort' && v === 'date') && !(k === 'dir' && v === 'desc') && !(k === 'page' && !Number(v))) next.set(k, v); else next.delete(k); });
     return next;
   }, { replace: true }), [setParams]);
+  // The box follows the address when it changes from outside (a bell link opened while already on this screen); what the box
+  // itself pushed is not an outside change.
+  const pushedQ = useRef(q);
   useEffect(() => {
-    const timer = setTimeout(() => { if (search.trim() !== q) setFilters({ q: search.trim(), page: '' }); }, 300);
+    if (q !== pushedQ.current) { pushedQ.current = q; setSearch(q); }
+  }, [q]);
+  useEffect(() => {
+    const timer = setTimeout(() => { if (search.trim() !== q) { pushedQ.current = search.trim(); setFilters({ q: search.trim(), page: '' }); } }, 300);
     return () => clearTimeout(timer);
   }, [search, q, setFilters]);
   const filters = { view, q, from, to, sort, dir, page, size: SIZE };

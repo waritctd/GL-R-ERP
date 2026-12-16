@@ -5231,7 +5231,7 @@ function mockRoundDto(round, ticket, user) {
       uploaderSide: a.uploaderSide ?? 'SYSTEM', uploadedById: a.uploadedBy, uploadedByName: db.users.find((u) => u.id === a.uploadedBy)?.name ?? null,
       uploadedAt: a.uploadedAt,
     })),
-    viewer: { canEdit: editable, canSend: editable, canReview: user.role === 'warehouse' && round.status === 'SENT', canIssue: (mockIsIssuer(user) || (user.role === 'warehouse' && mockIsTripPlanner(user))) && ['SENT', 'FORWARDED'].includes(round.status),
+    viewer: { canEdit: editable, canSend: editable, canReview: user.role === 'warehouse' && round.status === 'SENT', canIssue: (mockIsIssuer(user) && round.status === 'FORWARDED') || (user.role === 'warehouse' && mockIsTripPlanner(user) && ['SENT', 'FORWARDED'].includes(round.status)),
       canRecordDelivery: mockRoundRecordable(round, ticket, user),
       recordBlockedReason: null,
       canVoid: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
@@ -5240,7 +5240,7 @@ function mockRoundDto(round, ticket, user) {
 }
 
 // DeliveryRequestService#toDto: an INVOICED round with quantity left that the viewer may record against.
-const mockRoundRecordable = (round, ticket, user) => round.status === 'INVOICED' && user.role === 'warehouse' && mockIsTripPlanner(user)
+const mockRoundRecordable = (round, ticket, user) => !['DRAFT', 'RETURNED'].includes(round.status) && user.role === 'warehouse' && mockIsTripPlanner(user)
   && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockRoundHasRemaining(round);
 
 // DeliveryRequestService.VoidCtx: an issuer-grant holder, or account inside its list scope.
@@ -20509,7 +20509,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticket = findTicketRaw(round.ticketId);
       const pickup = customerPickup === true;
       if (Boolean(round.customerPickup) !== pickup) {
-        if (!mockRoundRecordable(round, ticket, user)) fail('เปลี่ยนวิธีรับของได้เฉพาะคำขอที่ออกใบกำกับแล้วและยังมีของเหลือ', 409);
+        if (round.status !== 'INVOICED' || !mockRoundRecordable(round, ticket, user)) fail('เปลี่ยนวิธีรับของได้เฉพาะคำขอที่ออกใบกำกับแล้วและยังมีของเหลือ', 409);
         if (pickup && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'PLANNED'))) fail('ออเดอร์นี้อยู่ในรอบรถ กรุณานำออกจากรอบรถก่อน', 409);
         round.customerPickup = pickup;
       }

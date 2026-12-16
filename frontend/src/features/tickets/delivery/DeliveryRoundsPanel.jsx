@@ -776,7 +776,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
         />
       ) : null}
       {recordRound ? (
-        <RecordDeliverySheet round={recordRound} order={order} ticketId={ticketId} events={ticketQuery.data?.events ?? null} items={ticketQuery.data?.items ?? []} fulfilmentStatus={ticketQuery.data?.summary?.fulfillmentStatus ?? null} onClose={closeRecord} onDone={recordDone} />
+        <RecordDeliverySheet round={recordRound.status === 'INVOICED' ? recordRound : null} uninvoicedRound={recordRound.status === 'INVOICED' ? null : recordRound} order={order} ticketId={ticketId} events={ticketQuery.data?.events ?? null} items={ticketQuery.data?.items ?? []} fulfilmentStatus={ticketQuery.data?.summary?.fulfillmentStatus ?? null} onClose={closeRecord} onDone={recordDone} />
       ) : null}
       {voiding ? <VoidInvoiceSheet round={voiding} ticketId={ticketId} onClose={() => setVoiding(null)} /> : null}
       {forwardFor ? (

@@ -379,25 +379,25 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะงานนี้มีคอมมิชชันแล้ว กรุณาติดต่อฝ่ายบัญชี");
         }
         boolean wasComplete = FulfilmentStatus.FULLY_DELIVERED.equals(s.fulfillmentStatus());
-        // A deal paid in full before delivery went to CLOSED_PAID by itself when this record completed it (maybeAdvanceClosedPaid):
-        // nobody at accounting confirmed anything, so that case is undone too. A CLOSED_PAID the record did not cause is refused.
+        // The stage moves the CURRENT completion made on its own (unbroken run right after its DELIVERY_COMPLETED event). A deal
+        // paid in full before delivery went to CLOSED_PAID with it: nobody at accounting confirmed anything, so that is undone too.
+        // A CLOSED_PAID that came later (accounting recorded the last payment days after) is not part of the run and is refused.
+        var moves = wasComplete ? rounds.completionStageMoves(s.id()) : java.util.List.<DeliveryRequestRepository.StageMove>of();
         boolean closedByThisRecord = DealStage.CLOSED_PAID.equals(s.salesStage()) && wasComplete
-            && rounds.autoClosedPaid(s.id());
+            && moves.stream().anyMatch(m -> DealStage.CLOSED_PAID.equals(m.to()));
         if (DealStage.CLOSED_PAID.equals(s.salesStage()) && !closedByThisRecord) {
             throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะงานนี้ปิดงานแล้ว และไม่ได้ปิดอัตโนมัติจากการส่งสินค้าครั้งนี้ กรุณาติดต่อฝ่ายบัญชี");
         }
-        // The stage before this record advanced the deal, from its snapshot, else from the automatic stage events of the completion.
+        // The stage before the completion advanced the deal; no move of its own means the stage is left alone.
         String stageBefore = null;
-        if (wasComplete && (DealStage.DELIVERED.equals(s.salesStage()) || closedByThisRecord)) {
-            String snap = rec.prevSalesStage();
-            // The automatic move to DELIVERED (latest one) is the completion's own; this record's snapshot is only the fallback.
-            stageBefore = rounds.stageBeforeAutoDelivered(s.id()).orElse(snap != null && !DealStage.DELIVERED.equals(snap) ? snap : null);
-            if (stageBefore != null && DealStage.DELIVERED.equals(stageBefore)) {
+        if (wasComplete && (DealStage.DELIVERED.equals(s.salesStage()) || closedByThisRecord) && !moves.isEmpty()) {
+            stageBefore = moves.get(0).from();
+            if (stageBefore != null && (DealStage.DELIVERED.equals(stageBefore) || DealStage.CLOSED_PAID.equals(stageBefore))) {
                 stageBefore = null;
             }
-            if (closedByThisRecord && stageBefore == null) {
-                throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะย้อนขั้นของงานกลับไปก่อนส่งสินค้าไม่ได้ กรุณาติดต่อฝ่ายบัญชี");
-            }
+        }
+        if (closedByThisRecord && stageBefore == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกการบันทึกไม่ได้ เพราะย้อนขั้นของงานกลับไปก่อนส่งสินค้าไม่ได้ กรุณาติดต่อฝ่ายบัญชี");
         }
         // Every delivered stop of the request goes with the undo only when the request was finished: a stop is marked delivered
         // only after nothing is left on it (recordDelivery and DeliveryTripService#deliver both record the rest first).
@@ -406,7 +406,12 @@ public class DeliveryRequestService {
         // The deal's fulfilment: what the record stored, else what the remaining facts support, never a guess.
         // Another record on the deal (this request's earlier one, or another request's) means goods are still delivered, so never
         // replay a snapshot taken before it: the deal is partly delivered. The snapshot applies only when this was the last record.
-        String fulfilment = rounds.recordCountOfTicket(s.id()) > 0 ? FulfilmentStatus.PARTIALLY_DELIVERED : rec.prevFulfillmentStatus();
+        // With no record left, a snapshot that says (partly) delivered is stale (another undo already took those goods back): derive it.
+        String prev = rec.prevFulfillmentStatus();
+        if (prev != null && (FulfilmentStatus.PARTIALLY_DELIVERED.equals(prev) || FulfilmentStatus.FULLY_DELIVERED.equals(prev))) {
+            prev = null;
+        }
+        String fulfilment = rounds.recordCountOfTicket(s.id()) > 0 ? FulfilmentStatus.PARTIALLY_DELIVERED : prev;
         if (fulfilment == null) {
             fulfilment = rounds.recordCountOfTicket(s.id()) > 0 ? FulfilmentStatus.PARTIALLY_DELIVERED
                 : rounds.stockCoversAllLines(s.id()) ? FulfilmentStatus.FROM_STOCK
@@ -610,7 +615,11 @@ public class DeliveryRequestService {
         // A request with a recorded delivery goes back to the queue only through the undo (one record at a time). A request with no item
         // lines (an imported row with a status only) changes status freely, both ways: no delivery refusals apply to it.
         boolean wasDone = isDeliveredGroup(round.shipStatus()) || (DeliveryRequestDtos.INVOICED.equals(round.status()) && !goodsLeft);
-        if (wasDone && !isDeliveredGroup(status) && !status.equals(round.shipStatus()) && !rounds.lines(rid).isEmpty() && rounds.hasDeliveryRecord(rid)) {
+        // Damaged goods and a document correction come after a delivery as a rule: they are notes on a delivered request, not a return to
+        // the queue. An invoiced request with nothing left stays in ส่งแล้ว with its record whatever the status says.
+        boolean noteAfterDelivery = ("DAMAGED".equals(status) || "DOC_CORRECTED".equals(status))
+            && DeliveryRequestDtos.INVOICED.equals(round.status()) && !goodsLeft;
+        if (wasDone && !noteAfterDelivery && !isDeliveredGroup(status) && !status.equals(round.shipStatus()) && !rounds.lines(rid).isEmpty() && rounds.hasDeliveryRecord(rid)) {
             throw new ApiException(HttpStatus.CONFLICT, "บันทึกการส่งสินค้าไว้แล้ว ให้ใช้ ย้ายกลับไปคิวรอส่ง (ยกเลิกการบันทึกล่าสุด) แทน");
         }
         if (wasDone && !isDeliveredGroup(status) && rounds.lines(rid).isEmpty()) {
@@ -1453,6 +1462,10 @@ public class DeliveryRequestService {
                 displayCode(s) + " คำขอส่งของ ครั้งที่ " + round.roundNo() + " · ฝ่ายบัญชีส่งกลับ: " + reason,
                 "/tickets/" + s.id() + "?tab=ship");
         }
+        if (!holdsGrant(actor)) {
+            // The warehouse manager sends it back: she reads the round as the warehouse does (no buyer tax id, branch or proofs).
+            return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE, memoFor(actor));
+        }
         return toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, VoidCtx.NONE);
     }
 
@@ -1699,8 +1712,10 @@ public class DeliveryRequestService {
         // ฿1.00 over is allowed: Express rounds VAT per line, so an invoice can sit a satang or two above the quotation.
         BigDecimal ordered = tickets.payableBeforeCredits(s.id());
         if (ordered.signum() > 0 && invoicedSoFar.compareTo(ordered.add(INVOICE_ROUNDING_TOLERANCE)) > 0) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿"
-                + baht(invoiceable(s.id())));
+            // The amount left is a money figure: only the invoice issuers see it. The warehouse manager is told what to do instead.
+            throw new ApiException(HttpStatus.BAD_REQUEST, holdsGrant(actor)
+                ? "ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿" + baht(invoiceable(s.id()))
+                : "ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน กรุณาตรวจยอดกับใบกำกับ หรือติดต่อผู้ออกใบกำกับภาษี");
         }
         boolean marked;
         try {
