@@ -86,9 +86,9 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
         return new Home(today,
             open.stream().filter(r -> DeliveryRequestDtos.SENT.equals(r.status())).toList(),
             open.stream().filter(r -> DeliveryRequestDtos.FORWARDED.equals(r.status())).toList(),
-            open.stream().filter(r -> DeliveryRequestDtos.INVOICED.equals(r.status()) && r.remaining().signum() > 0
+            open.stream().filter(r -> DeliveryRequestDtos.INVOICED.equals(r.status())
                 && !r.customerPickup()).toList(),
-            open.stream().filter(r -> DeliveryRequestDtos.INVOICED.equals(r.status()) && r.remaining().signum() > 0
+            open.stream().filter(r -> DeliveryRequestDtos.INVOICED.equals(r.status())
                 && r.customerPickup()).toList(),
             trips.trips(monday, monday.plusDays(6), viewer).stream().map(this::withBuyers).toList(), trips.recentRoutes());
     }

@@ -302,6 +302,9 @@ public class DeliveryRequestService {
         }
         // The trip's lock comes before the deal's, as in DeliveryTripService#deliver, so the two never wait on each other.
         Long onTrip = rounds.lockOpenTripOf(rid).orElse(null);
+        if (request != null && Boolean.TRUE.equals(request.complete()) && rounds.lines(rid).isEmpty()) {
+            return finishWithoutLines(round, onTrip, request, actor);
+        }
         ticketService.recordRoundDelivery(round.ticketId(), rid, request, actor);
         if (onTrip != null && rounds.lines(rid).stream().noneMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0)) {
             // Spec 0023 p11: a delivery that finishes the request also finishes its stop, and the trip when no stop is left.
@@ -311,6 +314,46 @@ public class DeliveryRequestService {
         if (WarehouseStaff.is(actor)) {
             boolean grant = holdsGrant(actor);
             return toDto(rounds.findById(rid).orElseThrow(), summary(round.ticketId()), false, true, grant, voidCtx(round.ticketId(), grant), memoFor(actor));
+        }
+        return listFor(round.ticketId(), actor).rounds().stream().filter(d -> d.id() == rid).findFirst().orElseThrow();
+    }
+
+    /**
+     * ส่งมอบครบ for an INVOICED request with no item lines (request #141): there are no quantities to record, so the handover
+     * is the status itself. Same gates as a recorded delivery (a live deal, the delivery writers or the warehouse), the stop on
+     * an open trip finishes with it. Answers the round as {@link #recordDelivery} does.
+     */
+    private RoundDto finishWithoutLines(DeliveryRequestRepository.Row round, Long onTrip, RoundDeliveryRequest request, UserPrincipal actor) {
+        long rid = round.id();
+        TicketSummaryDto s = summary(round.ticketId());
+        if (!ticketService.canWriteDeliveryRounds(s, actor) && !WarehouseStaff.is(actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+        }
+        tickets.lockTicketForUpdate(round.ticketId());
+        round = rounds.findById(rid).orElseThrow();
+        if (!DeliveryRequestDtos.INVOICED.equals(round.status()) || !DealLifecycle.ACTIVE.equals(s.lifecycle())
+            || !rounds.lines(rid).isEmpty()) {
+            throw new ApiException(HttpStatus.CONFLICT, "บันทึกการส่งมอบได้เฉพาะคำขอที่ออกใบกำกับแล้วและงานยังดำเนินอยู่");
+        }
+        if ("CANCELLED".equals(round.shipStatus())) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ยกเลิกแล้ว บันทึกการส่งมอบไม่ได้");
+        }
+        if (!"DELIVERED".equals(round.shipStatus())) {
+            rounds.setShipStatus(rid, "DELIVERED", round.shipRemark());
+            rounds.addEvent(rid, "STATUS_SET", "DELIVERED", null, actor.id(), actor.name());
+            // No quantities are recorded, so the receiver and the day go into the history text.
+            String who = request.recipientName() == null || request.recipientName().isBlank() ? "" : " · ผู้รับ: " + request.recipientName().trim();
+            String day = request.deliveredOn() == null ? "" : " · วันที่ส่ง: " + request.deliveredOn();
+            tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.DELIVERY_STATUS_CHANGED, null, null,
+                "คำขอส่งของ ครั้งที่ " + round.roundNo() + " · สถานะการส่งของ: " + SHIP_LABEL.get("DELIVERED") + who + day);
+        }
+        if (onTrip != null) {
+            rounds.markDeliveredOnTrip(onTrip, rid);
+            rounds.settleTrip(onTrip);
+        }
+        if (WarehouseStaff.is(actor)) {
+            boolean grant = holdsGrant(actor);
+            return toDto(rounds.findById(rid).orElseThrow(), s, false, true, grant, voidCtx(round.ticketId(), grant), memoFor(actor));
         }
         return listFor(round.ticketId(), actor).rounds().stream().filter(d -> d.id() == rid).findFirst().orElseThrow();
     }
@@ -327,7 +370,7 @@ public class DeliveryRequestService {
         tickets.lockTicketForUpdate(round.ticketId());
         round = rounds.findById(rid).orElseThrow();
         if (round.customerPickup() != pickup) {
-            boolean goodsLeft = rounds.lines(rid).stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
+            boolean goodsLeft = workLeft(rid, round);
             if (!DeliveryRequestDtos.INVOICED.equals(round.status()) || !DealLifecycle.ACTIVE.equals(s.lifecycle()) || !goodsLeft) {
                 throw new ApiException(HttpStatus.CONFLICT, "เปลี่ยนวิธีรับของได้เฉพาะคำขอที่ออกใบกำกับแล้วและยังมีของเหลือ");
             }
@@ -338,6 +381,19 @@ public class DeliveryRequestService {
         }
         boolean grant = holdsGrant(actor);
         return toDto(rounds.findById(rid).orElseThrow(), s, false, true, grant, voidCtx(round.ticketId(), grant), plannerMemo());
+    }
+
+    /**
+     * Whether the request still has work to do. With item lines: goods covered and not yet delivered. A request with no
+     * lines (imported from the tax invoice register) has no quantity to count, so it is finished only when its ship status
+     * is DELIVERED or a stop of it on a trip was delivered. Mirrors {@code DeliveryTripRepository.WORK_LEFT}.
+     */
+    private boolean workLeft(long rid, DeliveryRequestRepository.Row round) {
+        var lines = rounds.lines(rid);
+        if (lines.isEmpty()) {
+            return !"DELIVERED".equals(round.shipStatus()) && !rounds.hasDeliveredStop(rid);
+        }
+        return lines.stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
     }
 
     /** ยังไม่ระบุสถานะ in the picker (spec 0023): clears the stated status; nothing else moves. */
@@ -383,8 +439,9 @@ public class DeliveryRequestService {
         if (remark != null && remark.length() > 500) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "หมายเหตุถึงคนขับต้องไม่เกิน 500 ตัวอักษร");
         }
-        if (status.startsWith("PICKUP_") || "CANCELLED".equals(status)) {
-            rounds.lockOpenTripOf(rid); // the trip before the deal, as everywhere else
+        Long openTrip = null;
+        if (status.startsWith("PICKUP_") || "CANCELLED".equals(status) || "DELIVERED".equals(status)) {
+            openTrip = rounds.lockOpenTripOf(rid).orElse(null); // the trip before the deal, as everywhere else
         }
         tickets.lockTicketForUpdate(peek.ticketId());
         var round = rounds.findById(rid).orElseThrow();
@@ -395,7 +452,7 @@ public class DeliveryRequestService {
         if ("CANCELLED".equals(round.shipStatus()) && !planner) {
             throw new ApiException(HttpStatus.FORBIDDEN, "คำขอที่ยกเลิกแล้ว เฉพาะผู้จัดรอบรถของคลังที่เปลี่ยนสถานะได้");
         }
-        boolean goodsLeft = rounds.lines(rid).stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
+        boolean goodsLeft = workLeft(rid, round);
         if ("CANCELLED".equals(status) && !goodsLeft) {
             throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ส่งของครบแล้ว ยกเลิกไม่ได้");
         }
@@ -412,6 +469,10 @@ public class DeliveryRequestService {
             if (pickupAllowed) {
                 rounds.setCustomerPickup(rid, false);
             }
+        } else if ("DELIVERED".equals(status) && openTrip != null && rounds.lines(rid).isEmpty()) {
+            // Nothing to count on a request with no lines: delivered by hand also finishes its stop on the open trip.
+            rounds.markDeliveredOnTrip(openTrip, rid);
+            rounds.settleTrip(openTrip);
         } else if ("CANCELLED".equals(status)) {
             stopLeft(rid, rounds.removeFromOpenTrip(rid), "ยกเลิกคำขอส่งของ", actor);
             if (round.customerPickup()) {
@@ -485,7 +546,7 @@ public class DeliveryRequestService {
         if ("CANCELLED".equals(round.shipStatus())) {
             throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ยกเลิกแล้ว จัดรอบรถไม่ได้");
         }
-        boolean goodsLeft = rounds.lines(rid).stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
+        boolean goodsLeft = workLeft(rid, round);
         if (round.customerPickup() && DealLifecycle.ACTIVE.equals(s.lifecycle()) && goodsLeft) {
             rounds.setCustomerPickup(rid, false);
         }
@@ -512,6 +573,7 @@ public class DeliveryRequestService {
         tickets.lockTicketForUpdate(peek.ticketId());
         var round = rounds.findById(rid).orElseThrow();
         boolean open = round.shipStatus() == null || "BY_ROUND".equals(round.shipStatus());
+        // Deliberately not workLeft: a request with no lines has nothing to count here, the stop's own delivery finishes it.
         boolean goodsLeft = rounds.lines(rid).stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
         if (!open || goodsLeft || !DeliveryRequestDtos.INVOICED.equals(round.status())) {
             return;

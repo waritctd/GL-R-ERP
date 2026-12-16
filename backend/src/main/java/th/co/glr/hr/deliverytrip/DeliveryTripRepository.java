@@ -50,6 +50,17 @@ public class DeliveryTripRepository {
                     FROM sales.delivery_request_line l JOIN sales.ticket_item ti ON ti.item_id = l.item_id
                    WHERE l.delivery_request_id = r.delivery_request_id), 0)""";
 
+    /** Whether an INVOICED request r still has work to do. One rule for every screen and check. With item lines it is goods
+     * left ({@link #REMAINING}). A request with no lines (imported from the tax invoice register) has no quantity to
+     * count, so it is finished only when its ship status is DELIVERED or one of its trip stops was delivered. */
+    static final String WORK_LEFT = """
+        (CASE WHEN EXISTS (SELECT 1 FROM sales.delivery_request_line l0 WHERE l0.delivery_request_id = r.delivery_request_id)
+              THEN\s(""" + REMAINING + """
+) > 0
+              ELSE r.ship_status IS DISTINCT FROM 'DELIVERED'
+                   AND NOT EXISTS (SELECT 1 FROM sales.delivery_trip_round x0
+                                    WHERE x0.delivery_request_id = r.delivery_request_id AND x0.state = 'DELIVERED') END)""";
+
     private static final String ITEM_COLUMNS = """
         r.delivery_request_id, r.ticket_id, r.round_no, r.status, %s AS display_code, t.customer_name,
         p.name AS project_name, NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS owner_name,
@@ -74,7 +85,7 @@ public class DeliveryTripRepository {
                                 WHERE x.delivery_request_id = r.delivery_request_id AND x.state = 'PLANNED'
                                   AND r.status = 'INVOICED')
                AND (r.status <> 'INVOICED' OR
-        """ + REMAINING + " > 0)";
+        """ + WORK_LEFT + ")";
 
     private static final String DELAYED = """
         EXISTS (SELECT 1 FROM sales.delivery_trip_round x
@@ -97,13 +108,13 @@ public class DeliveryTripRepository {
      * day. {@code q} applies to every group; the day filter {@code dFrom}/{@code dTo} cuts DELIVERED only (its
      * default is the last 30 days), TODO and ON_TRIP never depend on dates. Count and list share this one CTE. */
     private static final String OUTBOUND = "WITH b AS (SELECT " + ITEM_COLUMNS + ", " + DELAYED + """
-        , CAST(NULL AS text) AS state, CAST(NULL AS text) AS other_docs, r.invoice_customer_name AS inv_cust,
+        , CAST(NULL AS text) AS state, CAST(NULL AS text) AS other_docs, r.invoice_customer_name AS inv_cust, r.invoice_date AS inv_date,
                t.lifecycle,
                CASE WHEN (""" + UNPLANNED_WHERE + """
         ) THEN 'TODO'
-                    WHEN r.status = 'INVOICED' AND
-        """ + REMAINING + """
-         <= 0 THEN 'DELIVERED'
+                    WHEN r.status = 'INVOICED' AND NOT
+        """ + WORK_LEFT + """
+         THEN 'DELIVERED'
                     WHEN r.status = 'INVOICED' AND t.lifecycle = 'ACTIVE' THEN 'ON_TRIP' END AS grp
         """ + ITEM_FROM + """
 
@@ -113,9 +124,9 @@ public class DeliveryTripRepository {
                        WHEN 'DELIVERED' THEN COALESCE(
                             (SELECT MAX((dr.delivered_at AT TIME ZONE 'Asia/Bangkok')::date) FROM sales.delivery_record dr
                               WHERE dr.delivery_request_id = b.delivery_request_id),
-                            (SELECT MAX(d.delivery_date) FROM sales.delivery_trip_round x JOIN sales.delivery_trip d ON d.delivery_trip_id = x.delivery_trip_id
+                            (SELECT LEAST(MAX(d.delivery_date), (now() AT TIME ZONE 'Asia/Bangkok')::date) FROM sales.delivery_trip_round x JOIN sales.delivery_trip d ON d.delivery_trip_id = x.delivery_trip_id
                               WHERE x.delivery_request_id = b.delivery_request_id AND x.state = 'DELIVERED'),
-                            b.planned_ship_date)
+                            b.planned_ship_date, b.inv_date)
                        WHEN 'ON_TRIP' THEN pt.trip_date
                        ELSE COALESCE(b.planned_ship_date, b.requested_date) END AS ship_day
                 FROM b LEFT JOIN LATERAL (
@@ -238,8 +249,8 @@ public class DeliveryTripRepository {
     /** INVOICED, on a live deal, with goods left, not a customer pickup: the only rounds a trip may take. */
     public boolean plannable(long roundId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 " + ITEM_FROM
-            + " WHERE r.delivery_request_id = :id AND r.status = 'INVOICED' AND NOT r.customer_pickup AND r.ship_status IS DISTINCT FROM 'CANCELLED' AND t.lifecycle = 'ACTIVE' AND " + REMAINING
-            + " > 0)", Map.of("id", roundId), Boolean.class));
+            + " WHERE r.delivery_request_id = :id AND r.status = 'INVOICED' AND NOT r.customer_pickup AND r.ship_status IS DISTINCT FROM 'CANCELLED' AND t.lifecycle = 'ACTIVE' AND " + WORK_LEFT
+            + ")", Map.of("id", roundId), Boolean.class));
     }
 
     public long insertTrip(LocalDate date, String route, String slot, String vehicle, String note, String vehicleType,
