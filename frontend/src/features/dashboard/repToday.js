@@ -38,7 +38,7 @@ const REASON = {
   [A.CREATE_PCR]: 'ยังไม่ได้สร้างคำขอราคา',
   [A.SUBMIT_PRICING_REQUEST]: 'คำขอราคายังไม่ได้ส่งฝ่ายนำเข้า',
   [A.CREATE_IMPORT_REQUEST]: 'รับมัดจำแล้ว ต้องออกใบขอซื้อ (IR)',
-  [A.RECORD_DELIVERY]: 'พร้อมบันทึกส่งมอบ',
+  [A.RECORD_DELIVERY]: 'ของพร้อมส่ง ส่งคำขอให้คลัง',
 };
 
 const dealName = (d) => d.projectName || d.customerName || d.title || d.code;

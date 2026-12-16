@@ -1513,9 +1513,9 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       // switch there before scrolling.
       stickyPrimaryAction = (
         <Button type="button" variant="primary" data-testid="ticket-primary-action" data-action={actionKey} onClick={() => runOnTab(JUMP_TARGET_TAB[jumpId] ?? activeTab, () => (
-          // บันทึกส่งมอบ opens the record sheet itself (the round's, or the no-invoice one): the delivery panel has no button of its own.
+          // Request #141: only the warehouse manager records a delivery. A job with goods ready sends the request to the warehouse.
           actionKey === 'record_delivery' || actionKey === 'recordDelivery'
-            ? setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('record', 'next'); return next; })
+            ? setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('request', 'open'); return next; })
             : (jumpId === 'deal-timeline-panel' && flushSync(() => setTimelineOpen(true)), scrollToSection(jumpId))))}>
           {workStateAction.label}
           <Icon name="chevronRight" size={14} />
@@ -1627,21 +1627,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         onClick={() => setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('request', 'open'); return next; })}
       >
         {requestActionLabel(deliveryRoundsQuery.data)}
-      </Button>
-    );
-  }
-
-  if (deliveryRecordRound) {
-    cardTitle = 'บันทึกการส่งสินค้า';
-    cardAction = (
-      <Button
-        type="button"
-        variant="primary"
-        data-testid="ticket-primary-action"
-        data-action="record_delivery"
-        onClick={() => setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('record', String(deliveryRecordRound.id)); return next; })}
-      >
-        บันทึกการส่งสินค้า
       </Button>
     );
   }
@@ -2371,7 +2356,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                     hostHasPrimary={Boolean(shipPrimary)}
                     // D9: a warehouse-role reader keeps the round review buttons; what each round allows stays the server's (round.viewer).
                     warehouseUserId={role === 'warehouse' ? user.id : null}
-                    canRecordNoInvoice={actionNames.has('RECORD_PARTIAL_DELIVERY')}
                     showToast={showToast}
                     onCreateIr={() => fulfilmentPanelRef.current?.createIrDrafts()}
                   /> : null}

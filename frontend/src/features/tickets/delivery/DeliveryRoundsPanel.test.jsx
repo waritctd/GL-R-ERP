@@ -646,24 +646,6 @@ describe('DeliveryRoundsPanel', () => {
     expect(screen.queryByTestId('record-delivery-sheet')).toBeNull();
   });
 
-  it('with no invoice the sales side gets a secondary button; the sheet needs a note and sends it with the deal-route record', async () => {
-    api.tickets.get.mockResolvedValue({ ticket: { summary: { fulfillmentStatus: 'FROM_STOCK' }, items: [{ id: 1, brand: 'SCG', model: 'A1', size: '60x60', qty: 500, qtyDelivered: 200 }] } });
-    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('SENT')], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
-    api.tickets.recordDelivery.mockResolvedValue({});
-    renderPanel({ canRecordNoInvoice: true, hostHasPrimary: true });
-    fireEvent.click(await screen.findByTestId('record-no-invoice-button'));
-    const sheet = await screen.findByTestId('record-delivery-sheet');
-    expect(within(sheet).queryByTestId('record-proof-pick')).toBeNull();
-    expect(within(sheet).getByTestId('record-delivery-submit').disabled).toBe(true);
-    expect(within(sheet).getByTestId('record-delivery-blocked').textContent).toContain('หมายเหตุหรือเลขอ้างอิง');
-    fireEvent.change(within(sheet).getByTestId('record-qty-1'), { target: { value: '50' } });
-    fireEvent.change(within(sheet).getByTestId('record-no-invoice-note'), { target: { value: ' PO-77 ' } });
-    fireEvent.click(within(sheet).getByTestId('record-delivery-submit'));
-    await waitFor(() => expect(api.tickets.recordDelivery).toHaveBeenCalledWith(701, { lines: [{ itemId: 1, qty: 50 }], source: 'STOCK', noInvoiceNote: 'PO-77' }));
-    expect(api.deliveryRequests.recordDelivery).not.toHaveBeenCalled();
-    // Not offered to a viewer the server did not advertise it to, nor beside an invoiced round that can be delivered.
-  });
-
   it('the warehouse can also record before the invoice, through the sent round, with the same required note', async () => {
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED')], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
     api.deliveryRequests.recordDelivery.mockResolvedValue({ round: round('FORWARDED') });
@@ -677,22 +659,6 @@ describe('DeliveryRoundsPanel', () => {
     expect(api.tickets.recordDelivery).not.toHaveBeenCalled();
   });
 
-  it('the no-invoice record stays a secondary beside an invoiced round with quantity left; the source picker is back (starts from the deal) and is sent', async () => {
-    api.tickets.get.mockResolvedValue({ ticket: { summary: { fulfillmentStatus: 'FROM_STOCK' }, events: [], items: [{ id: 1, brand: 'SCG', model: 'A1', size: '60x60', qty: 500, qtyDelivered: 200 }] } });
-    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [invoicedRound()], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
-    api.tickets.recordDelivery.mockResolvedValue({});
-    renderPanel({ canRecordNoInvoice: true, hostHasPrimary: true });
-    fireEvent.click(await screen.findByTestId('record-no-invoice-button'));
-    const sheet = await screen.findByTestId('record-delivery-sheet');
-    expect(within(sheet).getByTestId('record-source').value).toBe('STOCK');
-    fireEvent.change(within(sheet).getByTestId('record-source'), { target: { value: 'WAREHOUSE' } });
-    fireEvent.change(within(sheet).getByTestId('record-qty-1'), { target: { value: '50' } });
-    fireEvent.change(within(sheet).getByTestId('record-no-invoice-note'), { target: { value: 'PO-9' } });
-    await waitFor(() => expect(within(sheet).getByTestId('record-delivery-submit').disabled).toBe(false)); // the warehouse limit has loaded
-    fireEvent.click(within(sheet).getByTestId('record-delivery-submit'));
-    await waitFor(() => expect(api.tickets.recordDelivery).toHaveBeenCalledWith(701, { lines: [{ itemId: 1, qty: 50 }], source: 'WAREHOUSE', noInvoiceNote: 'PO-9' }));
-  });
-
   it('a round whose goods cannot leave yet shows the reason as text and no record button', async () => {
     const blocked = invoicedRound({ viewer: { ...viewer(false), canRecordDelivery: false, recordBlockedReason: 'ต้องรับสินค้าเข้าโกดังก่อนจึงจะบันทึกการส่งได้' } });
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [blocked], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
@@ -700,16 +666,6 @@ describe('DeliveryRoundsPanel', () => {
     expect((await screen.findByTestId('record-blocked-reason')).textContent).toContain('ต้องรับสินค้าเข้าโกดังก่อน');
     expect(screen.queryByTestId('record-delivery-button')).toBeNull();
     expect(screen.queryByTestId('record-delivery-secondary-1')).toBeNull();
-  });
-
-  it('?record=next (the deal page\'s sticky บันทึกส่งมอบ) opens the oldest recordable round, or the no-invoice sheet when there is none', async () => {
-    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [invoicedRound()], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
-    const first = renderPanel({ canRecordNoInvoice: true, hostHasPrimary: true }, '/?record=next');
-    expect((await screen.findByTestId('record-delivery-ref')).textContent).toContain('IV2611-0042');
-    first.unmount();
-    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [], approvedQuotations: [], canStart: true, startBlockedReason: null });
-    renderPanel({ canRecordNoInvoice: true, hostHasPrimary: true }, '/?record=next');
-    expect((await screen.findByTestId('record-delivery-ref')).textContent).toContain('ยังไม่มีใบกำกับภาษี');
   });
 
   it('only a past delivery day is sent as deliveredOn; today leaves it to the server clock', () => {

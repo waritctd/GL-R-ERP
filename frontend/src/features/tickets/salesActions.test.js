@@ -21,7 +21,7 @@ describe('nextSalesAction — RECORD_DELIVERY (stages 13-14, owner ruling 2026-0
     const deal = baseDeal({ status: 'quotation_issued', fulfillmentStatus: 'GOODS_RECEIVED' });
     expect(nextSalesAction(deal, [orderConfirmedPr()])).toEqual({
       key: SALES_ACTION.RECORD_DELIVERY,
-      label: 'บันทึกส่งมอบ',
+      label: 'ขอส่งของให้คลัง',
     });
   });
 
