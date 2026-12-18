@@ -236,6 +236,9 @@ function InvoicesList({ rows, loading, error, showToast, hideMoney, filtered }) 
   );
 }
 
+// Mirrors SalesDocumentsRepository.LIMIT: the server returns at most this many invoices.
+const INVOICE_LIST_CAP = 500;
+
 /** The การเงิน level: the เอกสาร / การเงิน switch, the three list tabs with counts, and the active list. */
 export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
   const isMobile = useIsMobile();
@@ -276,6 +279,7 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
           </button>
         ))}
       </div>
+      {invRows.length >= INVOICE_LIST_CAP ? <small className="text-xs text-text-muted" data-testid="fin-invoice-cap">แสดง 500 ใบล่าสุด ค้นหาเพื่อดูใบที่เก่ากว่า</small> : null}
       {repOptions.length > 0 ? (
         <label className="flex flex-col gap-1">
           <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted">พนักงานขาย</span>
