@@ -350,6 +350,20 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(up.read().total()).isEqualByComparingTo("85065.00");
         assertThat(tickets.hasInvoiceAttachment(ticketId)).as("an unconfirmed file is not an invoice on file").isFalse();
         assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> assertThat(q.invoiceFileUnconfirmed()).isTrue());
+
+        // Spec 0028 slice 2: the issuer uses a PDF the rep already attached; a copy becomes the invoice, the rep's row stays.
+        long repFileId = rounds.addFile(rid, pdf, salesActor).files().stream().filter(f -> "OTHER".equals(f.kind())).findFirst().orElseThrow().attachmentId();
+        long strayId = jdbc.queryForObject("INSERT INTO sales.attachment (ticket_id, file_name, file_path, mime_type, file_size, attach_type, uploaded_by, uploaded_at) "
+            + "SELECT ticket_id, file_name, file_path, mime_type, file_size, 'OTHER', uploaded_by, uploaded_at FROM sales.attachment "
+            + "WHERE attachment_id = :id RETURNING attachment_id", Map.of("id", repFileId), Long.class); // on the ticket, not on this round
+        refusal(() -> rounds.prepareTaxInvoiceFromAttachment(rid, strayId, issuer), HttpStatus.NOT_FOUND);
+        refusal(() -> rounds.prepareTaxInvoiceFromAttachment(rid, up.attachmentId(), issuer), HttpStatus.NOT_FOUND); // the invoice file itself
+        refusal(() -> rounds.prepareTaxInvoiceFromAttachment(rid, repFileId, salesActor), HttpStatus.FORBIDDEN);
+        var picked = rounds.attachTaxInvoiceFromAttachment(rid, issuer, rounds.prepareTaxInvoiceFromAttachment(rid, repFileId, issuer));
+        assertThat(picked.read().invoiceNumber()).isEqualTo("IV2611-0042");
+        assertThat(picked.attachmentId()).isNotIn(up.attachmentId(), repFileId);
+        assertThat(rounds.list(ticketId, issuer).rounds().get(0).files()).extracting(f -> f.attachmentId())
+            .contains(repFileId, picked.attachmentId()).doesNotContain(up.attachmentId());
         var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
             rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
         assertThat(trips.home(warehouse).toInvoice()).filteredOn(r -> r.roundId() == rid).singleElement()

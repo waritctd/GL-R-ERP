@@ -20263,6 +20263,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         : { invoiceNumber: null, invoiceDate: null, total: null };
       return delay({ attachmentId: attachment.id, read, readOk: Boolean(named), totalWeak: Boolean(named && /weak/i.test(name)), buyerMismatch: mockBuyerMismatch(name, round, ticket) });
     },
+    // DeliveryRequestService#attachTaxInvoiceFromAttachment: a copy of a round's plain PDF attachment becomes the invoice file.
+    async attachTaxInvoiceFromAttachment(rid, attachmentId) {
+      mockRequireIssuer();
+      const round = mockRoundOf(rid);
+      const picked = mockAttachments.find((a) => a.id === attachmentId && a.deliveryRequestId === round.id && a.attachType === 'OTHER');
+      if (!picked) fail('ไม่พบไฟล์ที่แนบมากับคำขอนี้', 404);
+      if (picked.mimeType !== 'application/pdf') fail('ใบกำกับภาษีต้องเป็นไฟล์ PDF', 409);
+      return this.attachTaxInvoice(rid, { name: picked.fileName, size: picked.fileSize });
+    },
     async checkInvoiceFile(rid, file) {
       return delay(mockCheckInvoiceFile(rid, file).checked);
     },

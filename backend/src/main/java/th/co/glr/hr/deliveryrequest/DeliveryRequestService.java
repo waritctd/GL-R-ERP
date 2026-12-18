@@ -1527,6 +1527,41 @@ public class DeliveryRequestService {
      * they differ). Nothing is recorded until {@link #confirmInvoice}. */
     @Transactional
     public TaxInvoiceUpload attachTaxInvoice(long rid, MultipartFile file, UserPrincipal actor, PreparedInvoice prepared) {
+        return attachInvoice(rid, actor, prepared, (ticketId) -> fileStorage.store("tickets", ticketId, file, Set.of()));
+    }
+
+    /** A PDF Sales Support already attached to this round, read once before any transaction (spec 0028, slice 2). */
+    public record PreparedAttachment(PreparedInvoice prepared, String fileName, byte[] bytes) {}
+
+    /** Issuer-only checks, then the same PDF read as an upload, for a round file picked as the invoice. 404 when the file
+     * is not one of this round's plain attachments, 409 when it is not a PDF or its bytes are gone. */
+    public PreparedAttachment prepareTaxInvoiceFromAttachment(long rid, long attachmentId, UserPrincipal actor) {
+        requireIssuer(actor);
+        var file = attachments.findById(attachmentId).filter(a -> a.deliveryRequestId() != null && a.deliveryRequestId() == rid
+            && AttachType.OTHER.equals(a.attachType())).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์ที่แนบมากับคำขอนี้"));
+        byte[] bytes;
+        try {
+            bytes = fileStorage.readDiskBytes(attachments.findFilePathById(attachmentId));
+        } catch (java.io.IOException | RuntimeException e) {
+            throw new ApiException(HttpStatus.CONFLICT, "อ่านไฟล์ที่แนบมาไม่ได้ กรุณาแนบไฟล์ใหม่");
+        }
+        if (!"application/pdf".equalsIgnoreCase(file.mimeType()) || bytes.length < 5
+            || !"%PDF-".equals(new String(bytes, 0, 5, java.nio.charset.StandardCharsets.ISO_8859_1))) {
+            throw new ApiException(HttpStatus.CONFLICT, "ใบกำกับภาษีต้องเป็นไฟล์ PDF");
+        }
+        return new PreparedAttachment(new PreparedInvoice(TaxInvoicePdfReader.read(bytes), TaxInvoiceBuyerReader.read(bytes)),
+            file.fileName(), bytes);
+    }
+
+    /** Same as {@link #attachTaxInvoice}, with a COPY of the picked attachment as the invoice file: the rep's row stays. */
+    @Transactional
+    public TaxInvoiceUpload attachTaxInvoiceFromAttachment(long rid, UserPrincipal actor, PreparedAttachment picked) {
+        return attachInvoice(rid, actor, picked.prepared(), (ticketId) ->
+            fileStorage.storeBytes("tickets", ticketId, picked.fileName(), "application/pdf", picked.bytes()));
+    }
+
+    private TaxInvoiceUpload attachInvoice(long rid, UserPrincipal actor, PreparedInvoice prepared,
+                                           java.util.function.LongFunction<FileStorageService.StoredFile> store) {
         requireIssuer(actor);
         var round = lockedRound(rid);
         round = forwardForPlanner(round, actor);
@@ -1541,7 +1576,7 @@ public class DeliveryRequestService {
             }
         }
         rounds.deleteInvoiceFiles(rid).forEach(fileStorage::deleteOnCommit);
-        FileStorageService.StoredFile stored = fileStorage.store("tickets", round.ticketId(), file, Set.of());
+        FileStorageService.StoredFile stored = store.apply(round.ticketId());
         fileStorage.deleteOnRollback(stored);
         var saved = attachments.save(round.ticketId(), null, stored.fileName(), stored.filePath(), "application/pdf",
             stored.fileSize(), AttachType.INVOICE, actor.id(), rid, "ISSUER");

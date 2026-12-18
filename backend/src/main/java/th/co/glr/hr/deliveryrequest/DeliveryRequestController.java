@@ -157,6 +157,15 @@ public class DeliveryRequestController {
         return service.attachTaxInvoice(rid, file, actor, service.prepareTaxInvoice(file, actor));
     }
 
+    /** The issuer picks a PDF already attached to the round as the invoice file (spec 0028, slice 2). */
+    @PostMapping("/delivery-requests/{rid}/tax-invoice/from-attachment")
+    TaxInvoiceUpload attachTaxInvoiceFromAttachment(@PathVariable long rid, @RequestBody AttachmentPick request, HttpSession session) {
+        var actor = sessions.requireUser(session);
+        return service.attachTaxInvoiceFromAttachment(rid, actor, service.prepareTaxInvoiceFromAttachment(rid, request.attachmentId(), actor));
+    }
+
+    record AttachmentPick(long attachmentId) {}
+
     @PostMapping("/delivery-requests/{rid}/replace-invoice-file")
     DeliveryRequestDtos.ReplacedInvoiceFile replaceInvoiceFile(@PathVariable long rid, @RequestParam("file") MultipartFile file,
                                      @RequestParam("replaces") long replaces, @RequestParam(value = "reason", required = false) String reason,

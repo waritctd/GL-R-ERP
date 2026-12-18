@@ -14,7 +14,7 @@ globalThis.React = React;
 vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
-    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), sendBackForwarded: vi.fn(), attachTaxInvoice: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn(), replaceInvoiceFile: vi.fn(), customerCodeOptions: vi.fn(), setCustomerCode: vi.fn(), createCustomerCode: vi.fn() },
+    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), sendBackForwarded: vi.fn(), attachTaxInvoice: vi.fn(), attachTaxInvoiceFromAttachment: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn(), replaceInvoiceFile: vi.fn(), customerCodeOptions: vi.fn(), setCustomerCode: vi.fn(), createCustomerCode: vi.fn() },
     customers: { search: vi.fn(), create: vi.fn() },
     attachments: { fileUrl: (id) => `/f/${id}`, delete: vi.fn(), fileBlob: vi.fn() },
     tickets: { get: vi.fn(), recordDelivery: vi.fn(), deliveryAllowance: vi.fn().mockResolvedValue({ lines: [] }) },
@@ -369,6 +369,20 @@ describe('DeliveryRoundsPanel', () => {
     fireEvent.change(screen.getByTestId('invoice-file-input'), { target: { files: [new File(['%PDF-'], 'a.pdf', { type: 'application/pdf' })] } });
     await waitFor(() => expect(api.deliveryRequests.attachTaxInvoice).toHaveBeenCalled());
     expect(screen.getByRole('button', { name: 'ส่งกลับให้ฝ่ายขาย' }).disabled).toBe(true);
+  });
+
+  it('the issuer can use a PDF already attached to the round instead of uploading it again (spec 0028 slice 2)', async () => {
+    const attached = { attachmentId: 77, fileName: 'iv-from-support.pdf', mimeType: 'application/pdf', fileSize: 2048, kind: 'OTHER', uploaderSide: 'SALES', uploadedById: 5, uploadedByName: 'ผึ้ง' };
+    const photo = { attachmentId: 78, fileName: 'site.jpg', mimeType: 'image/jpeg', fileSize: 10, kind: 'OTHER', uploaderSide: 'SALES', uploadedById: 5 };
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true }, files: [attached, photo] })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.deliveryRequests.attachTaxInvoiceFromAttachment.mockResolvedValue({ attachmentId: 90, read: { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 85065 }, readOk: true });
+    renderPanel({ dealless: true });
+    const list = await screen.findByTestId('invoice-attached-list');
+    expect(within(list).queryByText('site.jpg')).toBeNull(); // only PDFs are offered
+    expect(screen.getByTestId('invoice-attach').textContent).toBe('หรือแนบไฟล์ใหม่ (PDF)');
+    fireEvent.click(screen.getByTestId('invoice-use-77'));
+    await waitFor(() => expect(api.deliveryRequests.attachTaxInvoiceFromAttachment).toHaveBeenCalledWith(expect.anything(), 77));
+    expect(api.deliveryRequests.attachTaxInvoice).not.toHaveBeenCalled();
   });
 
   it('a round the issuer returned says ฝ่ายบัญชี, not คลัง', async () => {

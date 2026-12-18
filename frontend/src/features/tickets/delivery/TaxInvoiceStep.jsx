@@ -236,6 +236,8 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
   const queryClient = useQueryClient();
   const pickerRef = useRef(null);
   const file = round.files.find((f) => f.kind === 'INVOICE') ?? null;
+  // PDFs the rep or Sales Support attached earlier: the issuer may use one instead of uploading it again.
+  const attachedPdfs = round.files.filter((f) => f.kind === 'OTHER' && f.mimeType === 'application/pdf');
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
   // null until a file was read in this visit; { readOk } after.
@@ -266,16 +268,21 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
     queryClient.invalidateQueries({ queryKey: queryKeys.issuedInvoices() });
   };
 
-  const upload = async (picked) => {
+  const upload = (picked) => {
     if (!picked) return;
-    setUploadError(null);
     if (picked.size > MAX_UPLOAD_BYTES) {
       setUploadError('ไฟล์มีขนาดใหญ่เกินไป (สูงสุด 10 MB)');
       return;
     }
+    attach(() => api.deliveryRequests.attachTaxInvoice(round.id, picked));
+  };
+
+  // Both a fresh upload and "use an attached file" end the same way: read what the system found, then refresh.
+  const attach = async (run) => {
+    setUploadError(null);
     setUploading(true);
     try {
-      const res = await api.deliveryRequests.attachTaxInvoice(round.id, picked);
+      const res = await run();
       setReadOk(Boolean(res.readOk));
       setTotalWeak(Boolean(res.totalWeak));
       setMismatch(res.buyerMismatch ?? null);
@@ -375,10 +382,28 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
           </Button>
         </div>
       ) : (
-        <Button type="button" variant="secondary" className="min-h-12 w-full gap-2 border-dashed" disabled={uploading} data-testid="invoice-attach" onClick={() => pickerRef.current?.click()}>
-          <Icon name="paperclip" size={18} />
-          {uploading ? 'กำลังอ่านไฟล์…' : 'แนบใบกำกับภาษี (PDF)'}
-        </Button>
+        <>
+          {attachedPdfs.length > 0 ? (
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-surface px-4 py-3" data-testid="invoice-attached-list">
+              <h4 className="m-0 text-[0.8125rem] font-bold text-text-secondary">ใช้ไฟล์ที่แนบมา</h4>
+              {attachedPdfs.map((f) => (
+                <div key={f.attachmentId} className="flex min-h-12 items-center gap-3">
+                  <Icon name="fileText" size={18} className="flex-none text-text-muted" />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <b className="truncate text-sm">{f.fileName}</b>
+                    <small className="text-xs text-text-muted">{[f.uploadedByName, fileSizeText(f.fileSize)].filter(Boolean).join(' · ')}</small>
+                  </span>
+                  <Button type="button" variant="secondary" className="min-h-12 shrink-0" disabled={uploading} data-testid={`invoice-use-${f.attachmentId}`}
+                    onClick={() => attach(() => api.deliveryRequests.attachTaxInvoiceFromAttachment(round.id, f.attachmentId))}>ใช้ไฟล์นี้</Button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <Button type="button" variant="secondary" className="min-h-12 w-full gap-2 border-dashed" disabled={uploading} data-testid="invoice-attach" onClick={() => pickerRef.current?.click()}>
+            <Icon name="paperclip" size={18} />
+            {uploading ? 'กำลังอ่านไฟล์…' : attachedPdfs.length > 0 ? 'หรือแนบไฟล์ใหม่ (PDF)' : 'แนบใบกำกับภาษี (PDF)'}
+          </Button>
+        </>
       )}
       <input
         ref={pickerRef}

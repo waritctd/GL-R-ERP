@@ -557,6 +557,7 @@ export const API_ROUTES = {
     sendBack: (rid) => `/api/delivery-requests/${rid}/return`,
     sendBackForwarded: (rid) => `/api/delivery-requests/${rid}/return-to-sales`,
     taxInvoice: (rid) => `/api/delivery-requests/${rid}/tax-invoice`,
+    taxInvoiceFromAttachment: (rid) => `/api/delivery-requests/${rid}/tax-invoice/from-attachment`,
     checkInvoiceFile: (rid) => `/api/delivery-requests/${rid}/check-invoice-file`,
     attachInvoiceFile: (rid) => `/api/delivery-requests/${rid}/attach-invoice-file`,
     replaceInvoiceFile: (rid) => `/api/delivery-requests/${rid}/replace-invoice-file`,
