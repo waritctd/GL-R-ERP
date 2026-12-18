@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
+import { queryKeys } from '../../api/queryKeys.js';
+import { canAccessPath, hasPermission, isOversightReader } from '../../app/permissions.js';
 import { PRODUCT_NAME } from '../../app/product.js';
 import { cn } from '../../utils/cn.js';
 import { Button } from '../common/Button.jsx';
@@ -102,13 +104,34 @@ function MoreMenu({ groups, pathname, open, onOpenChange }) {
   );
 }
 
-/** Page finder over the signed-in user's own menu items; never queries data. */
-function MenuSearch({ items, open, onOpenChange }) {
+/** Finder over the user's own menu items, plus the deals the server lets them list (code, title, customer or a document number). */
+function MenuSearch({ items, user, open, onOpenChange }) {
   const [query, setQuery] = useState('');
+  const [typed, setTyped] = useState('');
   const [active, setActive] = useState(0);
   const inputRef = useRef(null);
   const navigate = useNavigate();
-  const matches = items.filter((item) => item.label.toLowerCase().includes(query.trim().toLowerCase()));
+  const menuMatches = items.filter((item) => item.label.toLowerCase().includes(query.trim().toLowerCase()));
+  const canFindDeals = (hasPermission(user?.role, 'canViewWholeDeal') || isOversightReader(user)) && canAccessPath('/tickets/1', user);
+  const term = query.trim();
+
+  useEffect(() => {
+    const timer = setTimeout(() => setTyped(term), 250);
+    return () => clearTimeout(timer);
+  }, [term]);
+
+  const searching = open && canFindDeals && term.length >= 2 && typed === term;
+  const deals = useQuery({
+    queryKey: queryKeys.ticketSearch(typed),
+    queryFn: () => api.tickets.list({ q: typed, size: 6 }),
+    enabled: searching,
+  });
+  const dealMatches = searching ? (deals.data?.tickets ?? []).slice(0, 6).map((t) => ({
+    id: `deal-${t.id}`, path: `/tickets/${t.id}`, label: [t.code, t.title].filter(Boolean).join(' · '), sub: t.customerName && t.customerName !== t.title ? t.customerName : null,
+  })) : [];
+  const matches = [...menuMatches, ...dealMatches];
+  const waiting = canFindDeals && term.length >= 2 && (typed !== term || deals.isFetching);
+  const failed = searching && deals.isError;
 
   useEffect(() => {
     const onKeyDown = (event) => {
@@ -135,18 +158,18 @@ function MenuSearch({ items, open, onOpenChange }) {
 
   return (
     <div className="relative flex-none">
-      <div className="flex min-h-9 w-[170px] items-center gap-2 rounded-md border border-solid border-border-input bg-surface-subtle px-3 text-sm text-text-muted focus-within:shadow-[var(--shadow-focus-ring)]">
+      <div className="flex min-h-9 w-[260px] items-center gap-2 rounded-md border border-solid border-border-input bg-surface-subtle px-3 text-sm text-text-muted focus-within:shadow-[var(--shadow-focus-ring)]">
         <Icon name="search" size={16} className="flex-none" />
         <input
           ref={inputRef}
           type="text"
           role="combobox"
-          aria-label="ค้นหาเมนู"
+          aria-label="ค้นหาเมนู งาน หรือเลขที่เอกสาร"
           aria-expanded={open}
           aria-controls={open ? 'menu-search-results' : undefined}
           aria-activedescendant={open && matches[active] ? `menu-search-${matches[active].id}` : undefined}
           autoComplete="off"
-          placeholder="ค้นหาเมนู"
+          placeholder="ค้นหาเมนู งาน เลขที่เอกสาร"
           className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-sm shadow-none focus:shadow-none"
           value={query}
           onFocus={() => onOpenChange(true)}
@@ -166,10 +189,14 @@ function MenuSearch({ items, open, onOpenChange }) {
         <kbd className="flex-none whitespace-nowrap rounded-[4px] border border-solid border-border bg-surface px-1.5 py-px font-sans text-2xs">Ctrl K</kbd>
       </div>
       {open ? (
-        <ul id="menu-search-results" role="listbox" aria-label="เมนู" className={cn(PANEL, 'right-0 top-[calc(100%+8px)] m-0 grid max-h-[60dvh] w-[260px] list-none gap-0.5 overflow-y-auto p-2')}>
-          {matches.length === 0 ? <li role="presentation" className="px-2.5 py-2 text-sm text-text-muted">ไม่พบเมนู</li> : null}
+        <ul id="menu-search-results" role="listbox" aria-label="ผลการค้นหา" className={cn(PANEL, 'right-0 top-[calc(100%+8px)] m-0 grid max-h-[60dvh] w-[320px] list-none gap-0.5 overflow-y-auto p-2')}>
+          {waiting ? <li role="presentation" className="px-2.5 py-2 text-sm text-text-muted">กำลังค้นหา…</li> : null}
+          {failed ? <li role="presentation" className="px-2.5 py-2 text-sm text-text-muted">ค้นหางานไม่สำเร็จ</li> : null}
+          {!waiting && !failed && matches.length === 0 ? <li role="presentation" className="px-2.5 py-2 text-sm text-text-muted">ไม่พบเมนูหรืองานที่ตรงกับคำค้น</li> : null}
           {matches.map((item, index) => (
             <li key={item.id} role="presentation">
+              {index === menuMatches.length && menuMatches.length ? <div className={MENU_HEADING}>งาน</div> : null}
+              {index === 0 && !menuMatches.length ? <div className={MENU_HEADING}>งาน</div> : null}
               <button
                 type="button"
                 role="option"
@@ -181,8 +208,13 @@ function MenuSearch({ items, open, onOpenChange }) {
                 onMouseEnter={() => setActive(index)}
                 onClick={() => go(item)}
               >
-                <Icon name={item.deskIcon} size={16} />
-                {item.label}
+                {item.deskIcon ? <Icon name={item.deskIcon} size={16} /> : null}
+                {item.sub ? (
+                  <span className="grid min-w-0 text-left">
+                    <span className="truncate">{item.label}</span>
+                    <span className="truncate text-xs font-normal text-text-muted">{item.sub}</span>
+                  </span>
+                ) : <span className="min-w-0 truncate">{item.label}</span>}
               </button>
             </li>
           ))}
@@ -259,7 +291,7 @@ export function DesktopTopBar({
               งานใหม่
             </Button>
           ) : null}
-          <MenuSearch items={searchItems} open={popover === 'search'} onOpenChange={toggle('search')} />
+          <MenuSearch items={searchItems} user={user} open={popover === 'search'} onOpenChange={toggle('search')} />
           <NotificationBell compact open={popover === 'notifications'} onOpenChange={toggle('notifications')} onNavigate={(link) => navigate(link)} />
           <UserMenu
             desktop

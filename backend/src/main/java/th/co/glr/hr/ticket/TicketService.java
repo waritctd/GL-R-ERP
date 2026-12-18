@@ -235,6 +235,13 @@ public class TicketService {
      */
     public Page<TicketSummaryDto> listPage(String status, String salesStage, LocalDate movementFrom,
                                            LocalDate movementTo, String fold, UserPrincipal actor, PageRequest page) {
+        return listPage(status, salesStage, movementFrom, movementTo, fold, null, actor, page);
+    }
+
+    /** @param q optional text typed in the top-bar search; trimmed, capped at 100 characters, blank means none. */
+    public Page<TicketSummaryDto> listPage(String status, String salesStage, LocalDate movementFrom,
+                                           LocalDate movementTo, String fold, String q, UserPrincipal actor, PageRequest page) {
+        String search = q == null || q.isBlank() ? null : q.strip().substring(0, Math.min(q.strip().length(), 100));
         boolean reader = oversightReader(actor);
         if (!reader) {
             requireRole(actor, VIEWER_ROLES);
@@ -256,20 +263,20 @@ public class TicketService {
             // Capped at PageRequest.MAX_SIZE orders; `total` then carries the real count so the client can see the cut.
             List<TicketSummaryDto> all = forRole(
                 tickets.findSummaries(status, salesStage, createdByFilter, actor.role(),
-                    new PageRequest(0, PageRequest.MAX_SIZE), movementFrom, movementTo),
+                    new PageRequest(0, PageRequest.MAX_SIZE), movementFrom, movementTo, search),
                 actor.role(), reader);
             List<TicketSummaryDto> folded = foldProjects(all);
             int total = all.size() < PageRequest.MAX_SIZE ? folded.size()
-                : Math.max(folded.size(), tickets.countSummaries(status, salesStage, createdByFilter, actor.role()));
+                : Math.max(folded.size(), tickets.countSummaries(status, salesStage, createdByFilter, actor.role(), search));
             return new Page<>(folded, 0, Math.max(folded.size(), 1), total);
         }
         List<TicketSummaryDto> rows =
-            forRole(tickets.findSummaries(status, salesStage, createdByFilter, actor.role(), page, movementFrom, movementTo),
+            forRole(tickets.findSummaries(status, salesStage, createdByFilter, actor.role(), page, movementFrom, movementTo, search),
                 actor.role(), reader);
         // Skip the COUNT round-trip when the whole result set fits on page 0.
         int total = (page.page() == 0 && rows.size() < page.size())
             ? rows.size()
-            : tickets.countSummaries(status, salesStage, createdByFilter, actor.role());
+            : tickets.countSummaries(status, salesStage, createdByFilter, actor.role(), search);
         return new Page<>(rows, page.page(), page.size(), total);
     }
 

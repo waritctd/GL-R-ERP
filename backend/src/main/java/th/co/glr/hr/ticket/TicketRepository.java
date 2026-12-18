@@ -244,6 +244,13 @@ public class TicketRepository {
     public List<TicketSummaryDto> findSummaries(String status, String salesStage, Long createdByFilter,
                                                 String actorRole, PageRequest page,
                                                 LocalDate movementFrom, LocalDate movementTo) {
+        return findSummaries(status, salesStage, createdByFilter, actorRole, page, movementFrom, movementTo, null);
+    }
+
+    /** As above, plus the optional free-text {@code search} (see {@link #appendSearch}), applied after the role scope. */
+    public List<TicketSummaryDto> findSummaries(String status, String salesStage, Long createdByFilter,
+                                                String actorRole, PageRequest page,
+                                                LocalDate movementFrom, LocalDate movementTo, String search) {
         StringBuilder sql = new StringBuilder(SUMMARY_SELECT).append("""
              WHERE (:status::varchar IS NULL OR t.status = :status)
                AND (:salesStage::varchar IS NULL OR t.sales_stage = :salesStage)
@@ -256,6 +263,7 @@ public class TicketRepository {
             .addValue("movementFrom", movementFrom, Types.DATE)
             .addValue("movementTo", movementTo, Types.DATE);
         appendRoleScope(sql, params, actorRole);
+        appendSearch(sql, params, search);
         // The ticket_id tiebreaker is load-bearing, not decoration: created_at alone is not a
         // total order, and this query is paged with LIMIT/OFFSET below. Ties make each page a
         // separate arbitrary slice, so a row can appear on two pages while another never appears
@@ -282,6 +290,10 @@ public class TicketRepository {
     }
 
     public int countSummaries(String status, String salesStage, Long createdByFilter, String actorRole) {
+        return countSummaries(status, salesStage, createdByFilter, actorRole, null);
+    }
+
+    public int countSummaries(String status, String salesStage, Long createdByFilter, String actorRole, String search) {
         StringBuilder sql = new StringBuilder("""
             SELECT COUNT(*) FROM sales.ticket t
              WHERE (:status::varchar IS NULL OR t.status = :status)
@@ -293,6 +305,7 @@ public class TicketRepository {
             .addValue("salesStage", salesStage)
             .addValue("createdBy", createdByFilter);
         appendRoleScope(sql, params, actorRole);
+        appendSearch(sql, params, search);
         Integer total = jdbc.queryForObject(sql.toString(), params, Integer.class);
         return total == null ? 0 : total;
     }
@@ -307,6 +320,30 @@ public class TicketRepository {
         appendRoleScope(sql, params, "import");
         Integer n = jdbc.queryForObject(sql.toString(), params, Integer.class);
         return n != null && n > 0;
+    }
+
+    /** Additive WHERE fragment for the top-bar search: a case-insensitive contains match on the deal's code, title,
+     * customer or project name, or the number of any of its documents. AND-ed after {@link #appendRoleScope}, so it only
+     * ever narrows what the caller may already list. */
+    private void appendSearch(StringBuilder sql, MapSqlParameterSource params, String search) {
+        if (search == null) {
+            return;
+        }
+        params.addValue("search", "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
+        sql.append("""
+               AND (t.code ILIKE :search OR t.title ILIKE :search OR t.customer_name ILIKE :search
+                    OR t.imported_quotation_no ILIKE :search
+                    OR EXISTS (SELECT 1 FROM customers.project sp WHERE sp.project_id = t.project_id AND sp.name ILIKE :search)
+                    OR EXISTS (SELECT 1 FROM sales.quotation sq WHERE sq.ticket_id = t.ticket_id AND sq.number ILIKE :search)
+                    OR EXISTS (SELECT 1 FROM sales.deposit_notice sd WHERE sd.ticket_id = t.ticket_id
+                               AND (sd.doc_number ILIKE :search OR sd.ai_number ILIKE :search))
+                    OR EXISTS (SELECT 1 FROM sales.remaining_invoice sr WHERE sr.ticket_id = t.ticket_id
+                               AND (sr.doc_number ILIKE :search OR sr.ai_number ILIKE :search))
+                    OR EXISTS (SELECT 1 FROM sales.delivery_request sdr WHERE sdr.ticket_id = t.ticket_id
+                               AND sdr.invoice_number ILIKE :search)
+                    OR EXISTS (SELECT 1 FROM sales.payment_receipt spr WHERE spr.ticket_id = t.ticket_id
+                               AND spr.receipt_ref ILIKE :search))
+            """);
     }
 
     /** Additive WHERE fragment for import/account list-scoping — see the class-level comment. */

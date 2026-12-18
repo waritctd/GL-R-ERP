@@ -221,7 +221,7 @@ function InvoicesList({ rows, loading, error, showToast, hideMoney, filtered }) 
     { key: 'rep', header: 'พนักงานขาย', render: (r) => <span className="text-xs">{r.ownerName ?? '-'}</span> },
   ];
   return (
-    <DataTable columns={columns} rows={rows} getRowKey={(r) => `${r.kind}-${r.number}`} gridClassName={hideMoney ? GRID_INVOICES_PAID : GRID_INVOICES} loading={loading} error={error}
+    <DataTable columns={columns} rows={rows} getRowKey={(r) => `${r.kind}-${r.number}-${r.ticketId}-${r.roundNo ?? ''}`} gridClassName={hideMoney ? GRID_INVOICES_PAID : GRID_INVOICES} loading={loading} error={error}
       hideSinglePage
       onRowSelect={download}
       mobileCard={(r) => (
