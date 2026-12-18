@@ -1324,6 +1324,7 @@
     "OrderTotalsDto.valueExVat",
     "OutboundItem.correctionReason",
     "OutboundItem.hasRecord",
+    "OutboundItem.quotationNumber",
     "OutboundItem.recordedByName",
     "OutboundItem.recordedSource",
     "OutboundItem.statusLabel",

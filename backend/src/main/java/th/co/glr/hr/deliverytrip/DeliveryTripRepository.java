@@ -125,7 +125,8 @@ public class DeliveryTripRepository {
                AS is_done, r.invoice_date AS inv_date, t.lifecycle,
                EXISTS (SELECT 1 FROM sales.delivery_record hr0 WHERE hr0.delivery_request_id = r.delivery_request_id) AS has_record,
                (SELECT ev.reason FROM sales.delivery_request_event ev WHERE ev.delivery_request_id = r.delivery_request_id
-                   AND ev.kind = 'DOC_CORRECTION' AND r.ship_status = 'DOC_CORRECTED' ORDER BY ev.created_at DESC, ev.event_id DESC LIMIT 1) AS correction_reason
+                   AND ev.kind = 'DOC_CORRECTION' AND r.ship_status = 'DOC_CORRECTED' ORDER BY ev.created_at DESC, ev.event_id DESC LIMIT 1) AS correction_reason,
+               (SELECT q.number FROM sales.quotation q WHERE q.quotation_id = r.quotation_id) AS quotation_number
         """ + ITEM_FROM + """
 
           LEFT JOIN sales.delivery_ship_status sc ON sc.code = r.ship_status
@@ -178,7 +179,8 @@ public class DeliveryTripRepository {
                 rs.getObject("trip_id", Long.class), rs.getObject("trip_date", LocalDate.class), rs.getString("trip_slot"),
                 rs.getString("trip_vehicle_type"), rs.getString("status_group"), rs.getString("status_label"),
                 "DELIVERED".equals(rs.getString("grp")) ? rs.getString("done_source") : null, rs.getString("done_by_name"),
-                rs.getObject("done_on", LocalDate.class), rs.getBoolean("has_record"), rs.getString("correction_reason")), rs.getString("inv_cust")));
+                rs.getObject("done_on", LocalDate.class), rs.getBoolean("has_record"), rs.getString("correction_reason"),
+                rs.getString("quotation_number")), rs.getString("inv_cust")));
     }
 
     /** Every row's id under the same cut, for the Excel export (at most {@code limit}). */
