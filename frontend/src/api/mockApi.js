@@ -4857,6 +4857,7 @@ function mockTripRoundItem(round, state = null, otherDocs = null) {
     deliveryAddress: round.deliveryAddress ?? null, deliveryMapUrl: round.deliveryMapUrl ?? null, deliveryContacts: round.deliveryContacts ?? [],
     invoiceNumber: round.invoice?.number ?? null, shipStatus: round.shipStatus ?? null, shipRemark: round.shipRemark ?? null, otherDocs,
     canOpen: mockCanOpenRound(round), invoiceFileUnconfirmed: mockInvoiceFileUnconfirmed(round),
+    awaitingCheck: mockInvoicedUnchecked(round),
   };
 }
 
@@ -5311,6 +5312,7 @@ function mockRoundDto(round, ticket, user) {
     customerCodeSetByName: round.customerCodeSetByName ?? null, customerCodeSetAt: round.customerCodeSetAt ?? null,
     canEditCustomerCode: mockCodeRights(round, ticket, user).edit, canCreateCustomerCode: mockCodeRights(round, ticket, user).create,
     customerPickup: round.customerPickup ?? false,
+    invoicedOutside: round.invoicedOutside ?? false, warehouseCheckedAt: round.warehouseCheckedAt ?? null,
     collected: round.customerPickup ? round.collected ?? null
       : round.status === 'INVOICED' && round.collected ? { on: round.collected.on, by: null } : null,
     files: mockAttachments.filter((a) => a.deliveryRequestId === round.id && !(user.role === 'warehouse' && a.attachType === 'PAYMENT_PROOF')).map((a) => ({
@@ -5318,7 +5320,7 @@ function mockRoundDto(round, ticket, user) {
       uploaderSide: a.uploaderSide ?? 'SYSTEM', uploadedById: a.uploadedBy, uploadedByName: db.users.find((u) => u.id === a.uploadedBy)?.name ?? null,
       uploadedAt: a.uploadedAt,
     })),
-    viewer: { canEdit: editable, canSend: editable, canReview: user.role === 'warehouse' && round.status === 'SENT', canIssue: (mockIsIssuer(user) && round.status === 'FORWARDED') || (user.role === 'warehouse' && mockIsTripPlanner(user) && ['SENT', 'FORWARDED'].includes(round.status)),
+    viewer: { canEdit: editable, canSend: editable, canReview: user.role === 'warehouse' && (round.status === 'SENT' || mockInvoicedUnchecked(round)), canIssue: (mockIsIssuer(user) && round.status === 'FORWARDED') || (user.role === 'warehouse' && mockIsTripPlanner(user) && ['SENT', 'FORWARDED'].includes(round.status)),
       canRecordDelivery: mockRoundRecordable(round, ticket, user),
       recordBlockedReason: null,
       canVoid: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
@@ -5328,7 +5330,7 @@ function mockRoundDto(round, ticket, user) {
 
 // DeliveryRequestService#toDto: an INVOICED round with quantity left that the viewer may record against.
 const mockRoundRecordable = (round, ticket, user) => !['DRAFT', 'RETURNED'].includes(round.status) && user.role === 'warehouse' && mockIsTripPlanner(user)
-  && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockRoundHasRemaining(round);
+  && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockRoundHasRemaining(round) && !mockInvoicedUnchecked(round);
 
 // DeliveryRequestService.VoidCtx: an issuer-grant holder, or account inside its list scope.
 const mockMayVoidHere = (user, ticket) => mockIsIssuer(user) || (user.role === 'account' && accountListScopeIncludes(ticket));
@@ -5409,11 +5411,14 @@ const MOCK_ROUND_RETURN_REASONS = {
   DELIVERY_DATE_PLACE: 'วันและสถานที่ส่ง',
 };
 
+// Spec 0028: a round marked invoiced outside goes to the issuers at send (FORWARDED); the warehouse check is a separate step.
+const mockInvoicedUnchecked = (round) => Boolean(round.invoicedOutside) && ['FORWARDED', 'INVOICED'].includes(round.status) && !round.warehouseCheckedAt;
+
 function mockWarehouseRound(rid) {
   const user = requireSession();
   if (user.role !== 'warehouse') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   const round = mockRoundOf(rid);
-  if (round.status !== 'SENT') fail('เรื่องนี้ถูกดำเนินการแล้ว', 409);
+  if (round.status !== 'SENT' && !mockInvoicedUnchecked(round)) fail('เรื่องนี้ถูกดำเนินการแล้ว', 409);
   return { round, ticket: findTicketRaw(round.ticketId), user };
 }
 
@@ -5921,10 +5926,11 @@ function mockResolveDeliveryTarget(ticketId, wantedId, noInvoiceNote) {
     const named = mockDeliveryRequests.find((r) => r.id === Number(wantedId) && r.ticketId === ticketId);
     if (!named) fail('ไม่พบคำขอส่งของที่ขอ', 404);
     if (named.status === 'DRAFT') fail('คำขอนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้', 409);
+    if (named.invoicedOutside && !named.warehouseCheckedAt) fail('ตรวจเอกสารของคำขอนี้ก่อน จึงจะบันทึกการส่งของได้', 409);
     return { invoiced: named.status === 'INVOICED' ? named : null, linkId: named.id, cap: named };
   }
   if (String(noInvoiceNote ?? '').trim()) return { invoiced: null, linkId: null, cap: null };
-  const oldest = mockDeliveryRequests.filter((r) => r.ticketId === ticketId && r.status === 'INVOICED')
+  const oldest = mockDeliveryRequests.filter((r) => r.ticketId === ticketId && r.status === 'INVOICED' && !mockInvoicedUnchecked(r))
     .sort((a, b) => a.roundNo - b.roundNo).find(mockRoundHasRemaining) ?? null;
   return { invoiced: oldest, linkId: oldest?.id ?? null, cap: oldest };
 }
@@ -19721,10 +19727,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         .sort((a, b) => (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999'));
       return delay({
         today,
-        toCheck: free.filter((r) => r.status === 'SENT'),
-        toInvoice: free.filter((r) => r.status === 'FORWARDED'),
-        waiting: free.filter((r) => r.status === 'INVOICED' && r.remaining > 0 && !r.customerPickup),
-        pickups: free.filter((r) => r.status === 'INVOICED' && r.remaining > 0 && r.customerPickup),
+        toCheck: free.filter((r) => r.status === 'SENT' || r.awaitingCheck),
+        toInvoice: free.filter((r) => r.status === 'FORWARDED' && !r.awaitingCheck),
+        waiting: free.filter((r) => r.status === 'INVOICED' && !r.awaitingCheck && r.remaining > 0 && !r.customerPickup),
+        pickups: free.filter((r) => r.status === 'INVOICED' && !r.awaitingCheck && r.remaining > 0 && r.customerPickup),
         trips: mockTrips.filter((t) => t.status !== 'CANCELLED').map(mockTripDto),
         routes: [...new Set(mockTrips.map((t) => t.route).filter(Boolean).reverse())].slice(0, 6),
       });
@@ -19854,6 +19860,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!MOCK_VEHICLE_TYPES.includes(body.vehicleType)) fail('เลือกประเภทรถ');
       const driver = String(body.driver ?? '').trim() || null;
       if (round.status !== 'INVOICED') fail('จัดรอบรถได้เฉพาะคำขอที่ออกใบกำกับแล้ว', 409);
+      if (round.invoicedOutside && !round.warehouseCheckedAt) fail('ตรวจเอกสารของคำขอนี้ก่อน จึงจะบันทึกการส่งของได้', 409);
       if (round.shipStatus === 'CANCELLED') fail('คำขอนี้ยกเลิกแล้ว จัดรอบรถไม่ได้', 409);
       const ticket = findTicketRaw(round.ticketId);
       // DeliveryRequestService#markByRound: the remark of a damage or "other" status is not a driver note and goes.
@@ -20186,6 +20193,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       round.note = payload?.note && String(payload.note).trim() ? String(payload.note).trim() : null;
       if (wanted || payload?.clearRequestedDate) round.requestedDate = wanted;
       if (typeof payload?.customerPickup === 'boolean') round.customerPickup = payload.customerPickup;
+      if (typeof payload?.invoicedOutside === 'boolean') round.invoicedOutside = payload.invoicedOutside;
       if (Array.isArray(payload?.untickedDocs)) round.untickedDocs = mockRoundValidUnticked(ticket.id, payload.untickedDocs);
       if (Array.isArray(payload?.lines) && !mockRoundUnconfirmed(ticket)) {
         round.picks = payload.lines.length ? Object.fromEntries(payload.lines.map((l) => [l.itemId, Number(l.qty)])) : null;
@@ -20292,8 +20300,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }));
       if (wantedCode) mockApplyCustomerCode(round, ticket, wantedCode, user);
       Object.assign(round, {
-        quotationId, status: 'SENT', sentAt: new Date().toISOString(), requestedByName: user.name, requestedById: user.id,
-        returnReasonCodes: [], returnReasonText: null,
+        quotationId, status: round.invoicedOutside ? 'FORWARDED' : 'SENT', sentAt: new Date().toISOString(), requestedByName: user.name, requestedById: user.id,
+        ...(round.invoicedOutside ? { forwardedAt: new Date().toISOString(), forwardedByName: null } : {}),
+        returnReasonCodes: [], returnReasonText: null, warehouseCheckedAt: null,
         lines: lines.map((c) => ({ itemId: c.itemId, qty: c.coveredQty })),
       });
       const display = mockRoundOrderRef(ticket).displayCode;
@@ -20302,6 +20311,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       db.users.filter((u) => mockIsTripPlanner(u)).forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_SENT',
         mockManagerAlertBody('ฝ่ายขายส่งคำขอส่งของใหม่ งานเข้าคิวรอส่งแล้ว', ticket, round, 'ตรวจเอกสาร แล้วออกใบกำกับภาษี หรือส่งต่อให้ Sales Support'),
         mockManagerAlertLink(display), 'งานใหม่ในคิวรอส่ง · รอตรวจเอกสาร'));
+      // Spec 0028: invoiced outside, so the issuers hear at once (as forward tells them).
+      if (round.invoicedOutside) {
+        db.users.filter((u) => u.active && mockIsIssuer(u) && u.id !== user.id).forEach((u) => addNotification(
+          u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_FORWARDED',
+          `${display} คำขอส่งของ ครั้งที่ ${round.roundNo} · ฝ่ายขายออกใบกำกับนอกระบบแล้ว รอยืนยันใบกำกับในระบบ`, `/tickets/${ticket.id}?view=issue`));
+      }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#lockedWarehouseRound: warehouse staff only (403), still SENT (409).
@@ -20309,11 +20324,17 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const { round, ticket, user } = mockWarehouseRound(rid);
       const planned = body?.plannedShipDate ?? null;
       if (planned && planned < bangkokTodayIso()) fail('วันที่จะส่งต้องไม่เป็นวันย้อนหลัง', 400);
+      if (mockInvoicedUnchecked(round)) {
+        // The issuers have had the round since it was sent: the check records itself and the status stays.
+        Object.assign(round, { forwardedByName: user.name, warehouseCheckedAt: new Date().toISOString(), plannedShipDate: planned ?? round.plannedShipDate ?? null });
+        pushEvent(ticket, user, 'DELIVERY_REQUEST_FORWARDED', null, null, `คลังตรวจเอกสารแล้ว คำขอส่งของ ครั้งที่ ${round.roundNo}`);
+        return delay({ round: mockRoundDto(round, ticket, user) });
+      }
       // The refusal counts every holder (the actor included); only the bell leaves the actor out.
       const holders = db.users.filter((u) => u.active && mockIsIssuer(u));
       const issuers = holders.filter((u) => u.id !== user.id);
       if (holders.length === 0) fail('ยังไม่มีผู้ออกใบกำกับภาษีในระบบ กรุณาแจ้งผู้ดูแล', 409);
-      Object.assign(round, { status: 'FORWARDED', forwardedByName: user.name, forwardedAt: new Date().toISOString(), plannedShipDate: planned });
+      Object.assign(round, { status: 'FORWARDED', forwardedByName: user.name, forwardedAt: new Date().toISOString(), warehouseCheckedAt: new Date().toISOString(), plannedShipDate: planned });
       pushEvent(ticket, user, 'DELIVERY_REQUEST_FORWARDED', null, null, `ส่งต่อให้ออกใบกำกับ คำขอส่งของ ครั้งที่ ${round.roundNo}`);
       // The issuers are the people holding can_issue_tax_invoice: the mock marks them with canIssueTaxInvoice.
       issuers.forEach((u) => addNotification(
@@ -20421,7 +20442,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const raw = Number(body?.total);
       if (!(raw > 0) || Math.abs(raw * 100 - Math.round(raw * 100)) > 1e-6) fail('ยอดรวมใบกำกับต้องมากกว่า 0 และไม่เกิน 2 ตำแหน่งทศนิยม', 400);
       const total = moneyValue(raw);
-      const file = mockAttachments.find((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE');
+      const file = mockAttachments.find((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE'
+        && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt));
       if (!file) fail('แนบไฟล์ใบกำกับภาษีก่อนยืนยัน', 409);
       const paymentState = body?.paymentState ? String(body.paymentState) : null;
       if (paymentState && !['PAID', 'AFTER_DELIVERY', 'BILLING'].includes(paymentState)) fail('สถานะการชำระเงินไม่ถูกต้อง', 400);
@@ -20541,6 +20563,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = mockRequireIssuer();
       const round = mockRoundOf(rid);
       const ticket = findTicketRaw(round.ticketId);
+      if (round.status === 'INVOICED' && round.invoicedOutside) fail('คำขอนี้ออกใบกำกับแล้ว กรุณายกเลิกใบกำกับก่อนจึงจะส่งกลับฝ่ายขายได้', 409);
       if (round.status !== 'FORWARDED') fail('เรื่องนี้ถูกดำเนินการแล้ว', 409);
       const reason = String(body?.reason ?? '').trim();
       if (!reason || reason.length > 300) fail('ระบุเหตุผลที่ส่งกลับ (ไม่เกิน 300 ตัวอักษร)', 400);
@@ -20567,6 +20590,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       }
       requireActive(ticket);
+      if (round.invoicedOutside && !round.warehouseCheckedAt) fail('ตรวจเอกสารของคำขอนี้ก่อน จึงจะบันทึกการส่งของได้', 409);
       const collector = String(body?.recipientName ?? '').trim();
       if (round.customerPickup && !collector) fail('ระบุชื่อผู้มารับของ', 400);
       const source = body?.source || (ticket.fulfillmentStatus === 'FROM_STOCK' ? 'STOCK' : 'WAREHOUSE');
@@ -20789,6 +20813,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     },
     async sendBack(rid, body = {}) {
       const { round, ticket, user } = mockWarehouseRound(rid);
+      if (round.invoicedOutside && round.status === 'INVOICED') fail('คำขอนี้ออกใบกำกับแล้ว กรุณายกเลิกใบกำกับก่อนจึงจะส่งกลับฝ่ายขายได้', 409);
       const codes = [...new Set(body?.reasonCodes ?? [])];
       const detail = body?.detail && String(body.detail).trim() ? String(body.detail).trim() : null;
       if (!codes.every((c) => Object.hasOwn(MOCK_ROUND_RETURN_REASONS, c)) || (codes.length === 0 && !detail)) fail('ระบุเหตุผลที่ส่งกลับ', 400);

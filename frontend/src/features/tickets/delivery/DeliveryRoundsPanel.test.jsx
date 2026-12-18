@@ -71,12 +71,12 @@ beforeEach(() => {
 });
 
 describe('DeliveryRoundsPanel', () => {
-  it('sending the request moves the round to step 2 (คลังตรวจเอกสาร) and the sheet has both attach controls', async () => {
+  it('sending the request moves the round to step 2 (คลังตรวจเอกสาร; a round invoiced outside is forwarded but step 2 stays now) and the sheet has both attach controls', async () => {
     api.deliveryRequests.list
       .mockResolvedValueOnce({ order: ORDER, rounds: [], approvedQuotations: [QUOTATION], canStart: true, startBlockedReason: null })
-      .mockResolvedValue({ order: ORDER, rounds: [round('SENT', { note: 'ส่งหน้างาน' })], approvedQuotations: [QUOTATION], canStart: false, startBlockedReason: null });
+      .mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { note: 'ส่งหน้างาน', invoicedOutside: true, warehouseCheckedAt: null })], approvedQuotations: [QUOTATION], canStart: false, startBlockedReason: null });
     api.deliveryRequests.createDraft.mockResolvedValue({ round: round('DRAFT') });
-    api.deliveryRequests.update.mockResolvedValue({ round: round('DRAFT') });
+    api.deliveryRequests.update.mockResolvedValue({ round: round('DRAFT', { invoicedOutside: true }) });
     api.deliveryRequests.send.mockResolvedValue({ round: round('SENT') });
 
     renderPanel();
@@ -87,6 +87,9 @@ describe('DeliveryRoundsPanel', () => {
     // Phone: the camera input opens the camera; the picker takes several files.
     expect(within(sheet).getByTestId('camera-input').getAttribute('capture')).toBe('environment');
     expect(within(sheet).getByTestId('file-input').hasAttribute('multiple')).toBe(true);
+    // Spec 0028: the rep marks the invoice as already issued outside; it is saved through the round update.
+    fireEvent.click(within(sheet).getByTestId('round-invoiced-outside'));
+    await waitFor(() => expect(api.deliveryRequests.update).toHaveBeenCalledWith(5, expect.objectContaining({ invoicedOutside: true })));
     await waitFor(() => expect(within(sheet).getByTestId('send-to-warehouse').disabled).toBe(false));
     fireEvent.click(within(sheet).getByTestId('send-to-warehouse'));
 
@@ -95,8 +98,10 @@ describe('DeliveryRoundsPanel', () => {
     fireEvent.click(await screen.findByTestId('round-toggle-1'));
     await waitFor(() => expect(screen.getByTestId('round-step-2').getAttribute('data-state')).toBe('now'));
     expect(screen.getByTestId('round-step-1').getAttribute('data-state')).toBe('done');
+    expect(screen.getByTestId('round-step-4').getAttribute('data-state')).toBe('todo'); // spec 0028: not ready before the check
     expect(screen.getByText('ฝ่ายขายส่งเรื่อง')).toBeTruthy();
     expect(screen.queryByTestId('request-delivery-button')).toBeNull();
+    expect(screen.getByTestId('invoiced-outside-chip').textContent).toBe('ออกใบกำกับนอกระบบ');
   });
 
   it('an unconfirmed old deal: the draft has no lines yet, the sheet asks the deposit already received and sends it', async () => {

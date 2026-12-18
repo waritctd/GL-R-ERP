@@ -140,8 +140,8 @@ Tracer Bullet, one slice at a time, each shown working in the real app before th
 ## Questions only Ploy can answer
 
 - **Q1**: Ship slice 1 (the reporter sees "ขอออกใบกำกับ / ส่งของ" on เอกสารขาย) as a patch now? Recommended: yes.
-- **Q2**: For an IV issued outside, may the issuer use the PDF Sales Support attached instead of uploading it again (slice 2)? Recommended: yes.
-- **Q3**: For a round marked "ออกใบกำกับนอกระบบแล้ว", may step 13 be confirmed before the warehouse finishes step 12 (slice 3)? If the warehouse then sends it back, should the confirmed invoice stay (recommended), or be voided automatically?
+- **Q2** (decided 2026-12-19: yes, built in slice 2): For an IV issued outside, may the issuer use the PDF Sales Support attached instead of uploading it again (slice 2)? Recommended: yes.
+- **Q3** (decided 2026-12-19: yes, the invoice stays; built in slice 3 as: a ticked request goes straight to the issuer, the warehouse check is its own tick, shipping waits for it): For a round marked "ออกใบกำกับนอกระบบแล้ว", may step 13 be confirmed before the warehouse finishes step 12 (slice 3)? If the warehouse then sends it back, should the confirmed invoice stay (recommended), or be voided automatically?
 - **Q4**: ค่าตัด, ค่ารถ and "collections with no quotation": keep needing a quick quotation (recommended, keeps cap, money and commission right), or do you want a quotation free round (its own spec)?
 - **Q5**: Who should own a งาน that Sales Support opens this way? Today เจ้าของงาน defaults to whoever creates it, and the rep only becomes owner if Sales Support picks them under the details. Recommended: keep the default but show เจ้าของงาน open (not folded) when the start is สั่งซื้อแล้ว, so the rep who sold it gets the งาน and its commission link.
 

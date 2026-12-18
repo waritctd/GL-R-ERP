@@ -81,8 +81,9 @@ public class JobPathRepository {
         String live = "x.ticket_id = :id AND x.ship_status IS DISTINCT FROM 'CANCELLED'";
         When rq = first("sales.delivery_request x", live + " AND x.status <> 'DRAFT'", "x.sent_at", "x.requested_by", id);
         When rc = first("sales.delivery_request x",
-            live + " AND (x.planned_ship_date IS NOT NULL OR x.status IN ('FORWARDED','INVOICED'))",
-            "COALESCE(x.forwarded_at, x.sent_at)", "x.forwarded_by", id);
+            live + " AND (x.warehouse_checked_at IS NOT NULL OR (NOT x.invoiced_outside"
+                + " AND (x.planned_ship_date IS NOT NULL OR x.status IN ('FORWARDED','INVOICED'))))",
+            "COALESCE(x.warehouse_checked_at, x.forwarded_at, x.sent_at)", "x.forwarded_by", id);
         When ti = first("sales.delivery_request x", live + " AND x.status = 'INVOICED'", "x.invoiced_at", "x.invoiced_by", id);
         When dv = first("sales.delivery_record x", "x.ticket_id = :id", "x.delivered_at", "x.delivered_by", id);
         When pf = first("sales.delivery_record x", "x.ticket_id = :id AND x.recipient_name IS NOT NULL", "x.delivered_at", "x.delivered_by", id);

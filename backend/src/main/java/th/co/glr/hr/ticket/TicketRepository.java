@@ -2906,6 +2906,13 @@ public class TicketRepository {
         }
     }
 
+    /** Rounds of this order marked invoiced outside that the warehouse has not checked yet (spec 0028): no goods leave on them. */
+    public java.util.Set<Long> uncheckedOutsideRoundIds(long ticketId) {
+        return new java.util.HashSet<>(jdbc.queryForList(
+            "SELECT delivery_request_id FROM sales.delivery_request WHERE ticket_id = :t AND invoiced_outside AND warehouse_checked_at IS NULL",
+            Map.of("t", ticketId), Long.class));
+    }
+
     /** The status of delivery round {@code rid} when it belongs to this order, else empty. */
     public java.util.Optional<String> findRoundStatus(long ticketId, long rid) {
         return jdbc.query("SELECT status FROM sales.delivery_request WHERE delivery_request_id = :r AND ticket_id = :t",

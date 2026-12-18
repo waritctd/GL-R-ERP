@@ -1958,6 +1958,64 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     }
 
     @Test
+    void invoicedOutsideRound_goesStraightToTheIssuers_theWarehouseCheckIsRecordedOnItsOwn_andUnmarkedRoundsStillWait() throws Exception {
+        UserPrincipal manager = plannerNamed("wh-mgr-0028@glr.co.th");
+        UserPrincipal iss = issuer("issuer-0028@glr.co.th");
+        long[] plain = sentRound(null, false);
+        var confirm = new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2612-0028A", java.time.LocalDate.now(), new BigDecimal("1000"));
+        refusal(() -> rounds.confirmInvoice(plain[1], confirm, iss), HttpStatus.CONFLICT); // unmarked and SENT: the issuer cannot act
+
+        // A flagged send is FORWARDED at once: the issuer works it as any forwarded round.
+        long ticket = confirmedDeal();
+        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", ticket));
+        new TicketRepository(jdbc).addEvent(ticket, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+        long rid = rounds.createDraft(ticket, null, salesActor).id();
+        rounds.update(rid, new DeliveryRequestDtos.UpdateRequest(null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, true), salesActor);
+        RoundDto sent = rounds.send(picked(rid), null, salesActor);
+        assertThat(sent.status()).isEqualTo("FORWARDED");
+        assertThat(sent.warehouseCheckedAt()).isNull();
+        assertThat(rounds.invoiceQueue(iss)).extracting(DeliveryRequestDtos.InvoiceQueueItem::roundId).contains(rid);
+        assertThat(rounds.list(ticket, manager).rounds().get(0).viewer().canReview()).isTrue();
+        java.time.LocalDate planned = java.time.LocalDate.now().plusDays(3);
+        rounds.setPlannedShipDate(rid, planned, manager);
+
+        invoice(rid, "IV2612-0028B", "1000", iss);
+        RoundDto invoiced = rounds.list(ticket, manager).rounds().get(0);
+        assertThat(invoiced.status()).isEqualTo("INVOICED");
+        assertThat(invoiced.warehouseCheckedAt()).isNull();
+        assertThat(invoiced.viewer().canReview()).isTrue();
+        assertThat(refusal(() -> rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, null), manager),
+            HttpStatus.CONFLICT).getMessage()).contains("ตรวจเอกสาร");
+        refusal(() -> rounds.sendBack(rid, new DeliveryRequestDtos.ReturnRequest(List.of(), "ข้อมูลไม่ครบ"), manager), HttpStatus.CONFLICT);
+
+        // deal level: naming the round is refused; naming none skips it, so there is no invoiced round and a note is asked for
+        var line = invoiced.lines().get(0);
+        var one = List.of(new th.co.glr.hr.ticket.RecordDeliveryRequest.Line(line.itemId(), BigDecimal.ONE));
+        var named = new th.co.glr.hr.ticket.RecordDeliveryRequest("WAREHOUSE", null, one, null, null, rid, null);
+        var unnamed = new th.co.glr.hr.ticket.RecordDeliveryRequest("WAREHOUSE", null, one, null, null, null, null);
+        assertThat(refusal(() -> ticketService.recordPartialDelivery(ticket, named, manager), HttpStatus.CONFLICT).getMessage()).contains("ตรวจเอกสาร");
+        assertThat(refusal(() -> ticketService.recordPartialDelivery(ticket, unnamed, manager), HttpStatus.CONFLICT).getDetails())
+            .containsEntry("code", "NO_INVOICE_NOTE_REQUIRED");
+
+        RoundDto checked = rounds.forward(rid, manager);
+        assertThat(checked.status()).isEqualTo("INVOICED");
+        assertThat(checked.warehouseCheckedAt()).isNotNull();
+        assertThat(checked.plannedShipDate()).isEqualTo(planned);
+        assertThat(checked.viewer().canReview()).isFalse();
+
+        // The warehouse can send a flagged FORWARDED round it has not checked back to sales.
+        long t2 = confirmedDeal();
+        jdbc.update("UPDATE sales.ticket SET fulfillment_status = 'GOODS_RECEIVED' WHERE ticket_id = :t", Map.of("t", t2));
+        new TicketRepository(jdbc).addEvent(t2, salesActor.id(), "เจ้าของ", "GOODS_RECEIVED", null, null, null);
+        long r2 = rounds.createDraft(t2, null, salesActor).id();
+        rounds.update(r2, new DeliveryRequestDtos.UpdateRequest(null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, true), salesActor);
+        rounds.send(picked(r2), null, salesActor);
+        assertThat(rounds.sendBack(r2, new DeliveryRequestDtos.ReturnRequest(List.of(), "ข้อมูลไม่ครบ"), manager).status()).isEqualTo("RETURNED");
+    }
+
+    @Test
     void aRequestStaysInTheQueueUntilItIsRecorded_whateverItsStatusOrTheJobsHandSetStage() throws Exception {
         UserPrincipal manager = plannerNamed("wh-mgr-141d@glr.co.th");
         var trips = desk();

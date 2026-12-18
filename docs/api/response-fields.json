@@ -1977,6 +1977,7 @@
     "RoundDto.invoiceCustomerSource",
     "RoundDto.invoiceIssuance",
     "RoundDto.invoiceNameChoices",
+    "RoundDto.invoicedOutside",
     "RoundDto.laterQty",
     "RoundDto.plannedShipDate",
     "RoundDto.quotationId",

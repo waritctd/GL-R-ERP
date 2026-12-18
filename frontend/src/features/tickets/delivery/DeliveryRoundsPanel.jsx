@@ -61,9 +61,12 @@ function Step({ index, state, label, caption, pill, action = null }) {
   );
 }
 
+// Spec 0028: invoiced outside, the warehouse check still to do.
+const awaitingCheck = (round) => Boolean(round.invoicedOutside) && !round.warehouseCheckedAt && ['FORWARDED', 'INVOICED'].includes(round.status);
+
 // `phone` (M16, M17): a finished step shows its time only.
 function stepCaption(round, index, warehouse, phone) {
-  const state = stepState(round.status, index);
+  const state = stepState(round.status, index, awaitingCheck(round));
   const who = (name) => (phone ? null : name);
   if (index === 0) {
     if (state === 'done') return [who(round.requestedByName), thaiDateTime(round.sentAt)].filter(Boolean).join(' · ');
@@ -270,6 +273,9 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
     <section className="flex flex-col gap-2" data-testid="open-round">
       {issuing || bare ? null : <ShipStatusRow round={round} ticketId={ticketId} orderLabel={orderLabel} editableDate={Boolean(warehouse)} />}
       {issuing ? null : <CustomerCodeRow round={round} ticketId={ticketId} />}
+      {round.invoicedOutside ? (
+        <span className="w-fit rounded-full bg-info-bg px-2.5 py-0.5 text-xs font-bold text-info" data-testid="invoiced-outside-chip">ออกใบกำกับนอกระบบ</span>
+      ) : null}
       {round.customerPickup ? (
         <p role="status" className="m-0 rounded-md border border-border bg-surface px-3 py-2 text-sm" data-testid="pickup-plan">
           <b className="block text-base">{round.status === 'INVOICED' ? 'รอลูกค้ามารับ' : 'ลูกค้ามารับเอง'}</b>
@@ -319,8 +325,8 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
             <Step
               key={step.key}
               index={index}
-              state={stepState(round.status, index)}
-              label={index === 0 && stepState(round.status, 0) === 'done' ? 'ฝ่ายขายส่งเรื่อง' : step.label}
+              state={stepState(round.status, index, awaitingCheck(round))}
+              label={index === 0 && stepState(round.status, 0, awaitingCheck(round)) === 'done' ? 'ฝ่ายขายส่งเรื่อง' : step.label}
               caption={filesBehindStep && index === 1
                 ? [stepCaption(round, index, false, true), `${otherCount} ไฟล์`].filter(Boolean).join(' · ')
                 : stepCaption(round, index, Boolean(warehouse), isPhone && !warehouse)}
@@ -576,7 +582,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
   const delivered = items.reduce((sum, i) => sum + Number(i.qtyDelivered || 0), 0);
   const percent = ordered > 0 ? Math.min(100, Math.round((delivered / ordered) * 100)) : 0;
   // The warehouse reads no deal: it may still record before the invoice through the oldest sent round it can see.
-  const uninvoiced = isWarehouse ? [...rounds].filter((r) => ['SENT', 'FORWARDED'].includes(r.status)).sort((a, b) => a.roundNo - b.roundNo)[0] ?? null : null;
+  const uninvoiced = isWarehouse ? [...rounds].filter((r) => ['SENT', 'FORWARDED'].includes(r.status) && !awaitingCheck(r)).sort((a, b) => a.roundNo - b.roundNo)[0] ?? null : null;
   // The no-invoice path (a note is required) is always a SECONDARY way to record while goods are still to deliver.
   const noInvoiceSheet = noInvoiceOpen;
   const orderLabel = multiOrder || order.orderNo > 1 || order.parentCode ? `ออเดอร์ ${order.orderNo} · ` : '';
@@ -601,7 +607,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
         <div className="flex flex-col gap-1" data-testid={`review-actions-${round.roundNo}`}>
           <Button type="button" variant="secondary" className="w-full" data-testid={`forward-button-${round.roundNo}`}
             onClick={() => { setForwardError(null); setForwardSheetError(null); setForwardFor(round); }}>
-            ส่งต่อให้ออกใบกำกับ คำขอส่งของ ครั้งที่ {round.roundNo}
+            {round.invoicedOutside ? 'ตรวจเอกสารแล้ว' : 'ส่งต่อให้ออกใบกำกับ'} คำขอส่งของ ครั้งที่ {round.roundNo}
           </Button>
           <Button type="button" variant="text" className="min-h-12 w-full" onClick={() => setSendBackFor(round)}>
             ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
@@ -611,9 +617,9 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
     </div>
   );
   const renderInvoiced = (round, bare = false) => (
+    <div key={round.id} className="flex flex-col gap-4">
     <OpenRound
       ticketId={ticketId}
-      key={round.id}
       round={round}
       proof={proof}
       orderLabel={orderLabel}
@@ -623,6 +629,16 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
       onRecord={round.viewer?.canRecordDelivery && round.id !== hostRecordRoundId && (hostHasPrimary || round.id !== primaryId) ? setRecordFor : null}
       bare={bare}
     />
+    {/* Spec 0028: invoiced outside, the warehouse check is still to do (the invoice stays whatever the check says). */}
+    {isWarehouse && round.viewer?.canReview && round.id !== primaryId ? (
+      <div className="flex flex-col gap-1" data-testid={`review-actions-${round.roundNo}`}>
+        <Button type="button" variant="secondary" className="w-full" data-testid={`forward-button-${round.roundNo}`}
+          onClick={() => { setForwardError(null); setForwardSheetError(null); setForwardFor(round); }}>
+          ตรวจเอกสารแล้ว คำขอส่งของ ครั้งที่ {round.roundNo}
+        </Button>
+      </div>
+    ) : null}
+    </div>
   );
   const renderPast = (round, bare = false) => (bare
     ? <PastBody key={round.id} round={round} proof={proof} onBill={canBillRound ? setBilling : null} ticketId={ticketId} />
@@ -739,11 +755,13 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
             data-testid="forward-button"
             onClick={() => { setForwardError(null); setForwardSheetError(null); setForwardFor(actionable.find((r) => r.id === primaryId)); }}
           >
-            ส่งต่อให้ออกใบกำกับ
+            {actionable.find((r) => r.id === primaryId)?.invoicedOutside ? 'ตรวจเอกสารแล้ว' : 'ส่งต่อให้ออกใบกำกับ'}
           </Button>
-          <Button type="button" variant="text" className="min-h-12 w-full" data-testid="send-back-button" onClick={() => setSendBackFor(actionable.find((r) => r.id === primaryId))}>
-            ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
-          </Button>
+          {actionable.find((r) => r.id === primaryId)?.status === 'INVOICED' ? null : (
+            <Button type="button" variant="text" className="min-h-12 w-full" data-testid="send-back-button" onClick={() => setSendBackFor(actionable.find((r) => r.id === primaryId))}>
+              ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
+            </Button>
+          )}
         </PhoneActionBar>
       ) : null}
       {isWarehouse && uninvoiced ? (
@@ -783,6 +801,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
       {forwardFor ? (
         <ForwardSheet
           round={forwardFor}
+          mode={forwardFor.invoicedOutside ? 'check' : 'forward'}
           pending={forward.isPending}
           error={forwardSheetError}
           onConfirm={(plannedShipDate) => forward.mutate({ rid: forwardFor.id, plannedShipDate })}
