@@ -12680,6 +12680,16 @@ export const api = {
       if (user.role === 'import') list = list.filter(importListScopeIncludes);
       if (user.role === 'account') list = list.filter(accountListScopeIncludes);
       if (params.status) list = list.filter((t) => t.status === params.status);
+      // Mirrors TicketController's q (top-bar search): contains, case-insensitive, over the deal's code, title, customer, project
+      // and the numbers of its documents. Runs after the role scope above, so it only narrows what the caller may list.
+      const q = String(params.q ?? '').trim().slice(0, 100).toLowerCase();
+      if (q) {
+        const hit = (v) => typeof v === 'string' && v.toLowerCase().includes(q);
+        list = list.filter((t) => [t.code, t.title, t.customerName, t.importedQuotationNo, mockProjects.find((p) => p.id === t.projectId)?.name,
+          ...(t.quotations ?? []).map((x) => x.number),
+          ...mockDepositNotices.filter((n) => n.ticketId === t.id).flatMap((n) => [n.docNumber, n.aiNumber]),
+          ...db.paymentReceipts.filter((r) => r.ticketId === t.id).map((r) => r.receiptRef)].some(hit));
+      }
       // Step 9 addition: additive filter on the deal pipeline stage (e.g. CLOSED_PAID) — mirrors TicketController's
       // new `salesStage` query param, used by the commission "Linked Deal" picker.
       if (params.salesStage) list = list.filter((t) => t.salesStage === params.salesStage);

@@ -22,6 +22,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
         list: vi.fn().mockResolvedValue({ notifications: [] }),
         markRead: vi.fn(),
       },
+      tickets: { list: vi.fn() },
     },
   };
 });
@@ -453,7 +454,17 @@ describe('AppShell desktop top bar', () => {
     stubDesktop();
     renderShell(person({ role: 'sales' }), ['/'], { open: false });
     fireEvent.keyDown(document, { code: 'KeyK', ctrlKey: true });
-    const search = screen.getByRole('combobox', { name: 'ค้นหาเมนู' });
+    const search = screen.getByRole('combobox', { name: 'ค้นหาเมนู งาน หรือเลขที่เอกสาร' });
+    api.tickets.list.mockResolvedValue({ tickets: [{ id: 7, code: 'D69001', title: 'งานทดสอบ', customerName: 'ลูกค้าทดสอบ' }] });
+    fireEvent.change(search, { target: { value: 'QT69001' } });
+    expect(await screen.findByText('D69001 · งานทดสอบ')).toBeTruthy();
+    expect(api.tickets.list).toHaveBeenCalledWith({ q: 'QT69001', size: 6 });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect((await screen.findByTestId('pathname')).textContent).toBe('/tickets/7');
+    fireEvent.keyDown(document, { code: 'KeyK', ctrlKey: true });
+    api.tickets.list.mockResolvedValue({ tickets: [] });
+    fireEvent.change(search, { target: { value: 'ไม่มีจริง' } });
+    expect(await screen.findByText('ไม่พบเมนูหรืองานที่ตรงกับคำค้น')).toBeTruthy();
     fireEvent.change(search, { target: { value: 'คอมมิช' } });
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['ค่าคอมมิชชัน']);
     fireEvent.keyDown(search, { key: 'Enter' });

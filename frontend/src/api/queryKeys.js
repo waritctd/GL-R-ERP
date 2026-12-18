@@ -116,6 +116,8 @@ export const queryKeys = {
   ticketListByRange: (from, to, fold) => (fold ? ['tickets', 'list', 'range', from, to, fold] : ['tickets', 'list', 'range', from, to]),
   // Account role-scoped views: the CLOSED_PAID picker AccountOverview/ AccountFinancePage/CommissionPage's
   // createFromDeal flow all use — same `salesStage` query param, distinct key from the plain ticketList above.
+  // Top-bar search results (GET /api/tickets?q=); under 'tickets' so a deal change refreshes them.
+  ticketSearch: (q) => ['tickets', 'search', q],
   ticketListBySalesStage: (salesStage) => ['tickets', 'list', 'salesStage', salesStage ?? ''],
   // Coerced to Number: TicketDetailPage reaches this id via useParams() (a STRING), while
   // ImportFulfilmentPage/DealFulfilmentPanel pass the ticket's own numeric `id`/`ticketId`.
