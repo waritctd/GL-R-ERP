@@ -73,7 +73,7 @@ describe('WarehouseHome', () => {
     api.deliveryTrips.outbound.mockResolvedValue({
       today: '2026-12-16', total: 2, counts: { all: 2, queue: 1, delivered: 1 },
       items: [
-        { round: round(1, { invoiceNumber: null, status: 'SENT' }), group: 'QUEUE', day: '2026-12-17', statusLabel: 'ยังไม่ระบุสถานะ', statusGroup: 'QUEUE', hasRecord: false },
+        { round: round(1, { invoiceNumber: null, status: 'SENT' }), group: 'QUEUE', day: '2026-12-17', statusLabel: 'ยังไม่ระบุสถานะ', statusGroup: 'QUEUE', hasRecord: false, quotationNumber: 'QT-TEST-0001' },
         { round: round(2), group: 'DELIVERED', day: '2026-12-16', statusLabel: 'ส่งมอบสินค้าเรียบร้อย', statusGroup: 'DELIVERED', recordedSource: 'RECORDED', hasRecord: true },
       ],
     });
@@ -85,6 +85,7 @@ describe('WarehouseHome', () => {
     );
     expect((await screen.findByTestId('desk-row-1')).children).toHaveLength(6);
     expect(screen.getByTestId('desk-row-2').children).toHaveLength(6);
+    expect(screen.getByTestId('row-refs-1').textContent).toBe('QT-TEST-0001 · DL-1');
     expect(screen.getByTestId('row-status-1').textContent).toBe('รอออกเอกสาร - ใบกำกับภาษี');
     fireEvent.click(screen.getByTestId('status-menu-2'));
     fireEvent.click(await screen.findByText('ย้ายกลับไปคิวรอส่ง'));

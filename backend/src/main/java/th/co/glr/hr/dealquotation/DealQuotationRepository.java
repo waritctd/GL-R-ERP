@@ -2239,10 +2239,17 @@ public class DealQuotationRepository {
                    -- every overridden NET line read as "changed" the instant it was created, since
                    -- the quotation's own unit_price is the (correct) override value while
                    -- list_unit_price is the (superseded) auto formula price.
-                   COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) AS ceo_list_unit_price,
+                   -- The quotation is THB; NET/DIRECT_NET decision prices are in the decision currency
+                   -- (SPECIAL_SQM is already baht), so convert like buildItemInputFromDecisionItem does.
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM'
+                        THEN ROUND(COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) * pd.fx_rate_used, 2)
+                        ELSE COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) END AS ceo_list_unit_price,
                    pdi.discount_pct AS ceo_discount_pct,
-                   pdi.special_price_sqm AS ceo_special_price_sqm, pdi.direct_net_price AS ceo_direct_net_price,
-                   pdi.net_unit_price AS ceo_net_unit_price,
+                   pdi.special_price_sqm AS ceo_special_price_sqm,
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM' THEN ROUND(pdi.direct_net_price * pd.fx_rate_used, 2)
+                        ELSE pdi.direct_net_price END AS ceo_direct_net_price,
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM' THEN ROUND(pdi.net_unit_price * pd.fx_rate_used, 2)
+                        ELSE pdi.net_unit_price END AS ceo_net_unit_price,
                    -- Owner ruling 2026-09-13: the printed item lines follow the DOCUMENT's language
                    -- (and, for the English per-sqm quantity, its price mode), resolved at read time
                    -- so every existing English quotation picks them up.
@@ -2252,6 +2259,7 @@ public class DealQuotationRepository {
                      WHERE q.quotation_id = qi.quotation_id) AS price_mode
               FROM sales.quotation_item qi
               LEFT JOIN sales.pricing_decision_item pdi ON pdi.pricing_decision_item_id = qi.pricing_decision_item_id
+              LEFT JOIN sales.pricing_decision pd ON pd.pricing_decision_id = pdi.pricing_decision_id
              WHERE quotation_id = :id
              ORDER BY seq
             """, Map.of("id", quotationId), (rs, rowNum) -> mapItem(rs, basisByPriceId));
@@ -2284,10 +2292,17 @@ public class DealQuotationRepository {
                    -- every overridden NET line read as "changed" the instant it was created, since
                    -- the quotation's own unit_price is the (correct) override value while
                    -- list_unit_price is the (superseded) auto formula price.
-                   COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) AS ceo_list_unit_price,
+                   -- The quotation is THB; NET/DIRECT_NET decision prices are in the decision currency
+                   -- (SPECIAL_SQM is already baht), so convert like buildItemInputFromDecisionItem does.
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM'
+                        THEN ROUND(COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) * pd.fx_rate_used, 2)
+                        ELSE COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) END AS ceo_list_unit_price,
                    pdi.discount_pct AS ceo_discount_pct,
-                   pdi.special_price_sqm AS ceo_special_price_sqm, pdi.direct_net_price AS ceo_direct_net_price,
-                   pdi.net_unit_price AS ceo_net_unit_price,
+                   pdi.special_price_sqm AS ceo_special_price_sqm,
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM' THEN ROUND(pdi.direct_net_price * pd.fx_rate_used, 2)
+                        ELSE pdi.direct_net_price END AS ceo_direct_net_price,
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM' THEN ROUND(pdi.net_unit_price * pd.fx_rate_used, 2)
+                        ELSE pdi.net_unit_price END AS ceo_net_unit_price,
                    -- Owner ruling 2026-09-13: the printed item lines follow the DOCUMENT's language
                    -- (and, for the English per-sqm quantity, its price mode), resolved at read time
                    -- so every existing English quotation picks them up.
@@ -2297,6 +2312,7 @@ public class DealQuotationRepository {
                      WHERE q.quotation_id = qi.quotation_id) AS price_mode
               FROM sales.quotation_item qi
               LEFT JOIN sales.pricing_decision_item pdi ON pdi.pricing_decision_item_id = qi.pricing_decision_item_id
+              LEFT JOIN sales.pricing_decision pd ON pd.pricing_decision_id = pdi.pricing_decision_id
              WHERE quotation_id IN (:ids)
              ORDER BY quotation_id, seq
             """, Map.of("ids", ids), (ResultSet rs) -> {

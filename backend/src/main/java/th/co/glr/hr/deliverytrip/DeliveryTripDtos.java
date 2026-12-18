@@ -66,10 +66,12 @@ public final class DeliveryTripDtos {
      * queued request on an open trip, that trip. {@code statusGroup}/{@code statusLabel}: the round's status and which side it is on
      * (hers included). {@code recordedSource} (DELIVERED rows only): RECORDED (the manager's own record, with {@code recordedByName}
      * and {@code recordedOn}), IMPORTED (an imported invoice row with no item lines) or STATUS (set by a status alone).
-     * {@code correctionReason}: why the documents need correcting, on a request whose status is แก้ไขเอกสาร (else null). */
+     * {@code correctionReason}: why the documents need correcting, on a request whose status is แก้ไขเอกสาร (else null).
+     * {@code quotationNumber}: the number of the quotation the request was made from (request #142). */
     public record OutboundItem(RoundItem round, String group, LocalDate day, Long tripId, LocalDate tripDate, String tripSlot,
                                String tripVehicleType, String statusGroup, String statusLabel, String recordedSource,
-                               String recordedByName, LocalDate recordedOn, boolean hasRecord, String correctionReason) {}
+                               String recordedByName, LocalDate recordedOn, boolean hasRecord, String correctionReason,
+                               String quotationNumber) {}
 
     /** The chip and card counts under the same search and dates, whatever view is shown. */
     public record Counts(int all, int queue, int delivered) {}

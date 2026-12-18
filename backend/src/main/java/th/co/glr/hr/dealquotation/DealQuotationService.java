@@ -469,7 +469,7 @@ public class DealQuotationService {
                 // (PricingDecisionService), so this should be unreachable.
                 throw new ApiException(HttpStatus.CONFLICT, "ข้อมูลคำขอราคาไม่ครบถ้วน (รายการที่ผูกไว้หายไป)");
             }
-            ItemInput input = buildItemInputFromDecisionItem(pri, di, decision.priceMode());
+            ItemInput input = buildItemInputFromDecisionItem(pri, di, decision);
             NewItem built = buildItem(input, rowNumber, decision.priceMode(),
                 WastageCalculator.DOCUMENT_LANGUAGE_TH, BigDecimal.ZERO);
             items.add(withDecisionLink(built, pri.id(), di.id()));
@@ -551,11 +551,16 @@ public class DealQuotationService {
 
     /** One decision item's CEO-approved price, expressed as the {@link ItemInput} fields {@link #buildItem} expects
      * for the decision's {@code priceMode}. Mirrors {@code QuotationEditorPage.jsx}'s per-mode input mapping so
-     * {@link NewItem#netUnitPrice()} comes out EQUAL to {@code di.netUnitPrice()} (asserted in
-     * {@code PricingRequestQuotationIntegrationTest}). Every other field is the physical data Sales typed on the
+     * {@link NewItem#netUnitPrice()} comes out EQUAL to {@code di.netUnitPrice()} for a THB decision or SPECIAL_SQM
+     * (always baht), else about {@code di.netUnitPrice() x fxRateUsed}: NET / DIRECT_NET prices are in the decision's
+     * currency and the quotation is always THB, so they are converted here. Every other field is the physical data Sales typed on the
      * pricing request, see {@link PricingRequestItemDto}. */
     private ItemInput buildItemInputFromDecisionItem(PricingRequestItemDto pri, PricingDecisionItemDto di,
-                                                      String priceMode) {
+                                                      PricingDecisionDto decision) {
+        String priceMode = decision.priceMode();
+        // NET / DIRECT_NET figures are in the decision currency; SPECIAL_SQM is always baht (no FX). The document is THB.
+        boolean convert = !"THB".equals(decision.currency())
+            && !WastageCalculator.PRICE_MODE_SPECIAL_SQM.equals(priceMode);
         // unitPrice ("ราคา") is set for EVERY mode: WastageCalculator#requirePriceValidForType needs a positive unitPrice
         // on every non-perSqm TILE row, and buildTileItem only READS it for NET's math.
         // Under SPECIAL_SQM / DIRECT_NET the printed ราคา is the net (the CEO's figure), so the cost x margin list price
@@ -574,6 +579,10 @@ public class DealQuotationService {
         } else if (WastageCalculator.PRICE_MODE_DIRECT_NET.equals(priceMode)) {
             directNetPrice = di.directNetPrice();
         }
+        if (convert) {
+            unitPrice = toBaht(unitPrice, decision.fxRateUsed());
+            directNetPrice = toBaht(directNetPrice, decision.fxRateUsed());
+        }
         return new ItemInput(
             null, // locationLabel: not on the pricing request; rep fills in on the draft.
             pri.catalogPriceId(), pri.productCode(), pri.brand(), pri.model(), pri.color(), pri.texture(),
@@ -584,6 +593,10 @@ public class DealQuotationService {
             WastageCalculator.LINE_TYPE_TILE, null, null, null,
             specialPriceSqm, directNetPrice, null, null, null,
             null, pri.sqmPerBox(), pri.roundToFullBox());
+    }
+
+    private static BigDecimal toBaht(BigDecimal amount, BigDecimal fx) {
+        return amount == null ? null : amount.multiply(fx).setScale(2, RoundingMode.HALF_UP);
     }
 
     /** {@code item} carrying {@code prItemId}/{@code decItemId} as its {@link NewItem#pricingRequestItemId()}/
@@ -1115,8 +1128,8 @@ public class DealQuotationService {
                 "คืนรายการไม่ได้ — เอกสารนี้เปลี่ยนวิธีกรอกราคาไปจาก CEO แล้ว (CEO เลือก: " + decision.priceMode()
                     + ", ปัจจุบัน: " + existing.priceMode() + ") กรุณาเปลี่ยนวิธีกรอกราคากลับก่อนจึงจะคืนรายการได้");
         }
-        // The CEO's decision price is always THB (pricing_decision has no currency); an EN/USD document has no valid
-        // conversion. Like the TH<->EN switch rule (QuotationEditorPage#changeLanguage / quotationMeta#rowsWithPricesCleared),
+        // The line is built in baht (a USD decision's price is converted at its fx rate); an EN/USD document has no
+        // valid conversion for it. Like the TH<->EN switch rule (QuotationEditorPage#changeLanguage / quotationMeta#rowsWithPricesCleared),
         // a raw THB figure must not be injected into a USD row: REFUSED for the same reason as the price-mode case; the rep
         // switches the whole document back to TH first.
         if (!WastageCalculator.DOCUMENT_LANGUAGE_TH.equals(existing.documentLanguage())) {
@@ -1131,7 +1144,7 @@ public class DealQuotationService {
             .filter(pri -> pri.id() == decisionItem.pricingRequestItemId())
             .findFirst()
             .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "ข้อมูลคำขอราคาไม่ครบถ้วน (รายการที่ผูกไว้หายไป)"));
-        ItemInput input = buildItemInputFromDecisionItem(requestItem, decisionItem, existing.priceMode());
+        ItemInput input = buildItemInputFromDecisionItem(requestItem, decisionItem, decision);
         int nextSeq = existing.items().size() + 1;
         NewItem built = buildItem(input, nextSeq, existing.priceMode(), existing.documentLanguage(), BigDecimal.ZERO);
         NewItem linked = withDecisionLink(built, requestItem.id(), decisionItem.id());

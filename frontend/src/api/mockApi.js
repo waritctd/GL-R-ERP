@@ -4629,6 +4629,7 @@ function mockDeskItem(r) {
     correctionReason: r.shipStatus === 'DOC_CORRECTED' ? [...(r.events ?? [])].reverse().find((e) => e.kind === 'DOC_CORRECTION')?.reason ?? null : null,
     recordedSource: !done ? null : r.recordedByName || recorded || deliveredRow ? 'RECORDED' : lines ? 'STATUS' : 'IMPORTED',
     recordedByName: done ? r.recordedByName ?? null : null, recordedOn: done ? r.recordedOn ?? null : null, hasRecord: recorded,
+    quotationNumber: mockDealQuotations.find((q) => q.id === r.quotationId)?.number ?? null,
   };
 }
 function mockDeskPage(params = {}, all = false) {
@@ -23261,7 +23262,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         decision: {
           pricingRequestId: pr.id,
           pricingDecisionId: decision.id,
-          currency: decision.currency,
+          // Currency of the approved prices: SPECIAL_SQM is always baht (mirrors findApprovedSalesView).
+          currency: decision.priceMode === 'SPECIAL_SQM' ? 'THB' : decision.currency,
           approvedAt: decision.approvedAt,
           // Mirrors PricingDecisionSalesViewDto#newFormPricing (backend:
           // PricingDecisionRepository#findApprovedSalesView): a plain boolean rather than the CEO's
@@ -25069,7 +25071,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail(`คืนรายการไม่ได้ — เอกสารนี้เปลี่ยนวิธีกรอกราคาไปจาก CEO แล้ว (CEO เลือก: ${decision.priceMode}, `
           + `ปัจจุบัน: ${row.priceMode}) กรุณาเปลี่ยนวิธีกรอกราคากลับก่อนจึงจะคืนรายการได้`, 409);
       }
-      // The CEO's decision price is always THB; an EN/USD document has no valid conversion for it,
+      // The line is built in baht (backend converts a USD decision at its fx rate); an EN/USD document has no valid conversion for it,
       // mirroring this codebase's own TH<->EN switch rule (a language switch clears every typed
       // price rather than carrying one currency's number into the other).
       if ((row.documentLanguage || 'TH') !== 'TH') {

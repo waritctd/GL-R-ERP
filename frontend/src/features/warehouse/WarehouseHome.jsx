@@ -293,6 +293,8 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
     if (round.canOpen !== false && !noInvoice) {
       act.push(<Button key="doc" type="button" variant="secondary" className={BTN} data-testid={`view-doc-${round.roundId}`} onClick={() => navigate(roundPage(round), { state: BACK })}>ดูเอกสาร</Button>);
     }
+    // request #142: QT and DL under the buyer, so the warehouse can name the job to its owner (the DL is the link text when no buyer)
+    const refs = [item.quotationNumber, round.customerName && round.displayCode].filter(Boolean).join(' · ');
     const name = round.canOpen !== false ? (
       <a href={roundPage(round)} className="text-primary underline-offset-2 hover:underline mobile:inline-flex mobile:min-h-11 mobile:items-center" data-testid={`round-link-${round.roundId}`}
         onClick={(e) => { e.preventDefault(); navigate(roundPage(round), { state: BACK }); }}>{round.customerName || round.displayCode}</a>
@@ -306,6 +308,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
         </div>
         <div className="min-w-0 [overflow-wrap:anywhere]">
           <b className="block font-semibold">{name}</b>
+          {refs ? <small className="block font-mono text-text-muted" data-testid={`row-refs-${round.roundId}`}>{refs}</small> : null}
           {round.projectName ? <small className="block text-text-muted">โครงการ {round.projectName}</small> : null}
         </div>
         <div className={cn('min-w-0 [overflow-wrap:anywhere]', noInvoice && 'mobile:hidden')}>
