@@ -117,6 +117,31 @@ class ImportRequestFactoryResolutionIntegrationTest extends AbstractPostgresInte
         assertThat(fulfillmentStatus(ticketId)).isEqualTo(FulfilmentStatus.GOODS_RECEIVED);
     }
 
+    /** Line prefill: production ticket lines carry no ticket_item.unit and ti.qty counts pieces even on an SQM line, so
+     * the unit is แผ่น; with no catalogue link the code comes from the deal quotation line before the model name. */
+    @Test
+    void linePrefill_unitIsPieces_codeFromQuotationLineBeforeModel() {
+        long ticketId = insertTicket("RESOLV-PF");
+        long quotationId = jdbc.queryForObject("""
+            INSERT INTO sales.quotation (ticket_id, number, issued_by, origin, doc_status)
+            VALUES (:t, 'QT-PF-1', :by, 'DEAL_DIRECT', 'APPROVED') RETURNING quotation_id
+            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("by", ownerId), Long.class);
+        long quotationItemId = jdbc.queryForObject("""
+            INSERT INTO sales.quotation_item (quotation_id, seq, unit_price, amount, product_code)
+            VALUES (:q, 1, 1, 1, 'QT-CODE-1') RETURNING quotation_item_id
+            """, Map.of("q", quotationId), Long.class);
+        jdbc.update("""
+            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit_basis, sort_order, factory,
+                                           source_quotation_item_id)
+            VALUES (:t, 'Brand', 'Collection Name', '60x60', 10, 'SQM', 0, 'PF Factory', :qi)
+            """, Map.of("t", ticketId, "qi", quotationItemId));
+
+        var line = new ImportRequestQueryRepository(jdbc).factoryResolutionCandidates(ticketId).get(0);
+
+        assertThat(line.code()).isEqualTo("QT-CODE-1");
+        assertThat(line.unit()).isEqualTo("แผ่น");
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────────────────────
 
     private void receiveAllSteps(long importRequestId) {

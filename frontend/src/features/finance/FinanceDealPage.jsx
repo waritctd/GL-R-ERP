@@ -487,7 +487,11 @@ export function FinanceDealPage({ user }) {
             const body = { slipId: slip?.id, amount: received };
             return api.finance.confirmDepositPaid(deal.id, options ?? {}, body);
           },
-          field: receivedField(noticeTotal != null ? `ยอดในใบแจ้ง ${money(noticeTotal)} แก้ได้ถ้าลูกค้าโอนไม่ตรงยอด` : undefined),
+          // A slip that disagrees with the notice (a full-price slip on a 50% notice) must not be confirmed unseen.
+          field: receivedField(slip && noticeTotal != null
+            && Math.abs(Number(slip.amount) - Number(noticeTotal)) > 1
+            ? <span className="text-warning-dark font-bold">ยอดในสลิป {money(slip.amount)} ไม่ตรงกับยอดในใบแจ้ง {money(noticeTotal)} ตรวจยอดที่รับจริงก่อนยืนยัน</span>
+            : noticeTotal != null ? `ยอดในใบแจ้ง ${money(noticeTotal)} แก้ได้ถ้าลูกค้าโอนไม่ตรงยอด` : undefined),
         };
       case 'EDIT_DEPOSIT_AMOUNT':
         return {

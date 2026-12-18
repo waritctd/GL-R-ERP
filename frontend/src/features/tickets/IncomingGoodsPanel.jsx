@@ -29,8 +29,8 @@ export function LotSheet({ ticketId, ir, lot: initialLot = null, lots = null, wa
   const [message, setMessage] = useState('');
   const [writing, setWriting] = useState(false);
   const send = useMutation({
-    // The existing deal comment: import reads the deal's thread on its own deal page. No lot yet: the IR number alone heads it.
-    mutationFn: () => api.tickets.comment(ticketId, { message: `ถึงฝ่ายนำเข้า · ${ir.docNumber}${lot ? ` · ${lot.product} (${lotNote(lot)})` : ''}: ${message.trim()}` }),
+    // A deal comment that also rings import's bell (toImport, #147); import reads it on its own deal page. No lot yet: the IR number alone heads it.
+    mutationFn: () => api.tickets.comment(ticketId, { message: `ถึงฝ่ายนำเข้า · ${ir.docNumber}${lot ? ` · ${lot.product} (${lotNote(lot)})` : ''}: ${message.trim()}`, toImport: true }),
     onSuccess: () => { showToast?.('success', 'ส่งข้อความถึงฝ่ายนำเข้าแล้ว'); setWriting(false); setMessage(''); },
     onError: (e) => showToast?.('error', e?.message ?? 'ส่งข้อความไม่สำเร็จ'),
   });

@@ -4628,7 +4628,14 @@ public class TicketService {
         requireViewAccess(ticketId, actor, false);
         tickets.addEvent(ticketId, actor.id(), actor.name(),
             TicketEventKind.COMMENTED, null, null, request.message());
-        return projectForRole(requireTicket(ticketId), actor.role());
+        TicketDto ticket = requireTicket(ticketId);
+        if (Boolean.TRUE.equals(request.toImport()) && !IMPORT_ROLES.contains(actor.role()) && tickets.isInImportScope(ticketId)) {
+            TicketSummaryDto s = ticket.summary();
+            notifications.notifyByRoleAtLink("import", "IMPORT_MESSAGE",
+                actor.name() + " ส่งข้อความถึงฝ่ายนำเข้า\n" + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\n" + request.message().trim(),
+                "/import/deals/" + ticketId, actor.id());
+        }
+        return projectForRole(ticket, actor.role());
     }
 
     /** The finance entrypoint for a deal comment: account or ceo, account row-scoped. Writes the same COMMENTED

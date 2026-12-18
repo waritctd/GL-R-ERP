@@ -49,6 +49,7 @@ import {
   canSeeRawPricingDecision,
   canPickupPricingRequest,
   canSubmitPricingRequest,
+  canUpdatePricingRequest,
   canStartCeoReview,
   canViewCustomerQuotation,
   isCustomerQuotationEditable,
@@ -941,6 +942,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
   // The customer-change revision UI reuses PricingRequestCreateModal in mode="revision" (seeded
   // from the current request, full item editing).
   const [revisionModalOpen, setRevisionModalOpen] = useState(false);
+  const [editDraftOpen, setEditDraftOpen] = useState(false);
   // Import/CEO correcting the specs of existing lines (mode="lines" of the create modal).
   const [linesModalOpen, setLinesModalOpen] = useState(false);
   // Which factory group's "ร่างอีเมล" modal is open, by factory-quote id (not the quote object),
@@ -968,7 +970,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
   const partiesQuery = useQuery({
     queryKey: queryKeys.ticketParties(requestSummary?.ticketId),
     queryFn: () => api.tickets.parties(requestSummary.ticketId).then((r) => r.parties ?? []),
-    enabled: revisionModalOpen && requestSummary?.partyId != null,
+    enabled: (revisionModalOpen || editDraftOpen) && requestSummary?.partyId != null,
   });
   const requestParty = (partiesQuery.data ?? []).find((p) => p.id === requestSummary?.partyId) ?? null;
 
@@ -2758,6 +2760,11 @@ export function PricingRequestDetailPage({ user, showToast }) {
           ส่งให้ฝ่ายนำเข้า
         </Button>
       ) : null}
+      {canUpdatePricingRequest(user, summary) ? (
+        <Button type="button" variant="secondary" onClick={() => setEditDraftOpen(true)} data-testid="pcr-detail-edit-draft">
+          แก้ไขร่าง
+        </Button>
+      ) : null}
       <Button type="button" variant="secondary" data-back="" onClick={() => navigate(-1)}>
         <Icon name="chevronLeft" size={14} />
         กลับ
@@ -3377,6 +3384,12 @@ export function PricingRequestDetailPage({ user, showToast }) {
                 <Button type="button" variant="primary" className={DESK_BUTTON} disabled={submitRequest.isPending}
                   onClick={() => submitRequest.mutate()} data-testid="pcr-detail-submit">
                   ส่งให้ฝ่ายนำเข้า
+                </Button>
+              ) : null}
+              {canUpdatePricingRequest(user, summary) ? (
+                <Button type="button" variant="secondary" className={DESK_BUTTON} onClick={() => setEditDraftOpen(true)}
+                  data-testid="pcr-detail-edit-draft">
+                  แก้ไขร่าง
                 </Button>
               ) : null}
               {quotationLink}
@@ -4392,6 +4405,18 @@ export function PricingRequestDetailPage({ user, showToast }) {
             showToast?.('success', 'บันทึกการแก้ไขรายการแล้ว');
           }}
           updateFn={(id, payload) => api.pricingRequests.editItems(id, payload)}
+        />
+      ) : null}
+
+      {editDraftOpen ? (
+        <PricingRequestCreateModal
+          mode="edit"
+          initialValue={request}
+          party={requestParty}
+          showToast={showToast}
+          onClose={() => setEditDraftOpen(false)}
+          onCreated={() => { setEditDraftOpen(false); invalidate(); }}
+          updateFn={(id, payload) => api.pricingRequests.update(id, payload)}
         />
       ) : null}
 

@@ -242,6 +242,7 @@ describe('FinanceDealPage', () => {
   describe('money actions', () => {
     it('DEPOSIT_PAID asks for an explicit confirmation, then posts and updates the view from the returned deal', async () => {
       const before = makeFinanceDeal({ availableActions: [action('DEPOSIT_PAID', 'รับมัดจำ')] });
+      before.documents.depositNotices[0].totalPayable = 21400; // the slip (42800) disagrees with the notice
       const after = makeFinanceDeal({ availableActions: [] });
       after.money.amountPaid = 60000;
       after.money.amountOutstanding = 60000;
@@ -253,6 +254,7 @@ describe('FinanceDealPage', () => {
       expect(api.finance.confirmDepositPaid).not.toHaveBeenCalled();
       const dialog = await screen.findByRole('dialog');
       await pickSlip(dialog);
+      expect(within(dialog).getByText(/ไม่ตรงกับยอดในใบแจ้ง/)).not.toBeNull();
       fireEvent.click(within(dialog).getByRole('button', { name: 'ยืนยันรับมัดจำ' }));
       await waitFor(() => expect(api.finance.confirmDepositPaid).toHaveBeenCalledWith(501, {}, { slipId: 7, amount: 42800 }));
       const band = await screen.findByRole('group', { name: 'สรุปยอดเงิน' });

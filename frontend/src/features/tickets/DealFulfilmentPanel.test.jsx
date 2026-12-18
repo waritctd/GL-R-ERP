@@ -275,7 +275,7 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       fireEvent.click(await screen.findByTestId('incoming-message-open'));
       fireEvent.change(await screen.findByLabelText('ข้อความถึงฝ่ายนำเข้า'), { target: { value: 'ขอเร่ง' } });
       fireEvent.click(screen.getByTestId('incoming-message-send'));
-      await waitFor(() => expect(api.tickets.comment).toHaveBeenCalledWith(1, { message: 'ถึงฝ่ายนำเข้า · IR26001: ขอเร่ง' }));
+      await waitFor(() => expect(api.tickets.comment).toHaveBeenCalledWith(1, { message: 'ถึงฝ่ายนำเข้า · IR26001: ขอเร่ง', toImport: true }));
     });
 
     it('a reader without the stored IRs still sees one read-only status line per IR, with a short arrival, the not-received part and only the rest as shortfall', async () => {

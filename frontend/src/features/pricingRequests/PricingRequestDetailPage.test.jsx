@@ -1131,6 +1131,20 @@ describe('PricingRequestDetailPage CEO Selling Price Decision (Step 3, UI-level 
 // Step 4 (Customer Quotation Generation and Issuance). UI-LEVEL ONLY, same caveat as this file's own header:
 // proves this component's conditional rendering/wiring, not server-side enforcement.
 describe('PricingRequestDetailPage Step 4: Customer Quotation', () => {
+  it('lets the owning sales rep edit a DRAFT request from its own page, and hides the button from import', async () => {
+    const request = buildRequest({ summary: { status: 'DRAFT' } });
+    const { unmount } = renderDetailPage({ user: salesOwner, request });
+    await waitForLoaded(request);
+
+    fireEvent.click(await screen.findByTestId('pcr-detail-edit-draft'));
+    expect(await screen.findByRole('dialog', { name: 'แก้ไขร่างคำขอราคา' })).not.toBeNull();
+    unmount();
+
+    renderDetailPage({ user: importUser, request });
+    await waitForLoaded(request);
+    expect(screen.queryByTestId('pcr-detail-edit-draft')).toBeNull();
+  });
+
   it('offers "สร้างร่างใบเสนอราคาลูกค้า" to the owning sales rep only once APPROVED_FOR_QUOTATION, and creates on click', async () => {
     const request = buildRequest({ summary: { status: 'APPROVED_FOR_QUOTATION' } });
     renderDetailPage({ user: salesOwner, request });
