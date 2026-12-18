@@ -235,8 +235,8 @@ function NetCell({ row, model }) {
   const id = row.item.id;
   return (
     <div className="text-right" data-testid={`pcr-ceo-net-${id}`}>
-      {row.netPending ? <i className="text-xs text-text-muted">คำนวณเมื่อบันทึก</i> : <b>{model.fmt(row.net)}</b>}
-      {row.netPerSqm != null ? <small className="block text-text-muted">{`${model.fmt(row.netPerSqm)}/ตร.ม.`}</small> : null}
+      {row.netPending ? <i className="text-xs text-text-muted">คำนวณเมื่อบันทึก</i> : <b>{model.fmt(row.net, row.netCurrency)}</b>}
+      {row.netPerSqm != null ? <small className="block text-text-muted">{`${model.fmt(row.netPerSqm, row.netCurrency)}/ตร.ม.`}</small> : null}
     </div>
   );
 }
@@ -409,9 +409,9 @@ function Details({ row, model }) {
       </section>
       <section aria-label="ราคาที่ได้" className="grid content-start gap-1 text-sm">
         <h4 className="m-0 text-sm">ราคาที่ได้</h4>
-        <span>ราคาสุทธิ/แผ่น (ก่อน VAT): <b>{row.netPending ? 'คำนวณเมื่อบันทึก' : fmt(row.net)}</b></span>
-        <span>ต่อ ตร.ม. (ก่อน VAT): {row.netPerSqm != null ? fmt(row.netPerSqm) : '–'}</span>
-        <span>รวม {row.item.requestedQuantity} แผ่น: <b>{fmt(row.total)}</b></span>
+        <span>ราคาสุทธิ/แผ่น (ก่อน VAT): <b>{row.netPending ? 'คำนวณเมื่อบันทึก' : fmt(row.net, row.netCurrency)}</b></span>
+        <span>ต่อ ตร.ม. (ก่อน VAT): {row.netPerSqm != null ? fmt(row.netPerSqm, row.netCurrency) : '–'}</span>
+        <span>รวม {row.item.requestedQuantity} แผ่น: <b>{fmt(row.total, row.netCurrency)}</b></span>
         <span>กำไร: {row.profitTotal != null ? `${fmt(row.profitTotal, 'THB')}${row.profitPct != null ? ` (${row.profitPct.toFixed(1)}%)` : ''}` : '–'}</span>
       </section>
       {!row.isStock && !row.hasCostOverride ? <CostCalculation row={row} priceMode={model.priceMode} /> : null}
@@ -450,7 +450,7 @@ function CeoPricingPhone({ model }) {
           <div role="img" aria-label={`${summary.priced} จาก ${rows.length} รายการ`} className="h-1.5 overflow-hidden rounded-pill bg-surface-subtle">
             <i className="block h-full bg-success" style={{ width: `${rows.length ? (summary.priced / rows.length) * 100 : 0}%` }} />
           </div>
-          <PhoneKv label="ราคาขายรวม (ก่อน VAT)"><span data-testid="pcr-ceo-sum-total">{fmt(summary.sellTotal)}</span></PhoneKv>
+          <PhoneKv label="ราคาขายรวม (ก่อน VAT)"><span data-testid="pcr-ceo-sum-total">{fmt(summary.sellTotal, summary.sellCurrency)}</span></PhoneKv>
           <PhoneKv label="ต้นทุนรวม (รายการที่มีต้นทุน)"><span data-testid="pcr-ceo-sum-cost">{fmt(summary.costTotal, 'THB')}</span></PhoneKv>
           <PhoneKv label="กำไรรวม">
             <span data-testid="pcr-ceo-sum-profit" className={summary.profitTotal >= 0 ? 'text-success-dark' : 'text-danger-dark'}>
@@ -521,7 +521,7 @@ function CeoPricingPhone({ model }) {
             <div className="grid gap-1.5 border-0 border-t border-solid border-border-subtle pt-2.5">
               <b className="text-lg">3. ราคาที่ได้</b>
               <PhoneKv label="ราคาสุทธิ/แผ่น"><span className="[&>div]:text-right"><NetCell row={row} model={model} /></span></PhoneKv>
-              <PhoneKv label="รวม (ก่อน VAT)"><span data-testid={`pcr-ceo-total-${row.item.id}`}>{row.netPending ? '–' : fmt(row.total)}</span></PhoneKv>
+              <PhoneKv label="รวม (ก่อน VAT)"><span data-testid={`pcr-ceo-total-${row.item.id}`}>{row.netPending ? '–' : fmt(row.total, row.netCurrency)}</span></PhoneKv>
               <PhoneKv label="กำไร"><ProfitCell row={row} model={model} /></PhoneKv>
             </div>
             <details open={row.blocker != null} className="border-0 border-t border-solid border-border-subtle pt-2.5">
@@ -590,7 +590,7 @@ function CeoPricingTable({ model }) {
       >
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
           <div data-testid="pcr-ceo-sum-priced"><span className="block text-sm text-text-muted">ตั้งราคาแล้ว</span><b className="text-xl font-extrabold tabular-nums">{summary.priced}/{rows.length} <small className="text-sm font-semibold text-text-muted">รายการ</small></b></div>
-          <div data-testid="pcr-ceo-sum-total"><span className="block text-sm text-text-muted">ราคาขายรวม (ก่อน VAT)</span><b className="text-xl font-extrabold tabular-nums">{fmt(summary.sellTotal)}</b></div>
+          <div data-testid="pcr-ceo-sum-total"><span className="block text-sm text-text-muted">ราคาขายรวม (ก่อน VAT)</span><b className="text-xl font-extrabold tabular-nums">{fmt(summary.sellTotal, summary.sellCurrency)}</b></div>
           <div data-testid="pcr-ceo-sum-cost"><span className="block text-sm text-text-muted">ต้นทุนรวม (รายการที่มีต้นทุน)</span><b className="text-xl font-extrabold tabular-nums">{fmt(summary.costTotal, 'THB')}</b></div>
           <div data-testid="pcr-ceo-sum-profit">
             <span className="block text-sm text-text-muted">กำไรรวม</span>
@@ -718,7 +718,7 @@ function CeoPricingTable({ model }) {
                     <td className="px-2 py-2"><CostCell row={row} model={model} /></td>
                     {priceFields(row, model, false).map((cell, i) => <td key={i} className="min-w-[110px] px-2 py-2">{cell}</td>)}
                     <td className="px-2 py-2"><NetCell row={row} model={model} /></td>
-                    <td className="px-2 py-2 text-right" data-testid={`pcr-ceo-total-${id}`}><b>{row.netPending ? '–' : model.fmt(row.total)}</b></td>
+                    <td className="px-2 py-2 text-right" data-testid={`pcr-ceo-total-${id}`}><b>{row.netPending ? '–' : model.fmt(row.total, row.netCurrency)}</b></td>
                     <td className="px-2 py-2"><ProfitCell row={row} model={model} /></td>
                     <td className="px-2 py-2">
                       <Button type="button" variant="icon" size="sm" aria-label={`รายละเอียด ${row.name}`} aria-expanded={open} onClick={() => toggle(row)}>
@@ -780,7 +780,7 @@ function CeoPricingTable({ model }) {
                   </div>
                   <div className="col-span-2 flex items-baseline justify-between gap-2 border-t border-border-subtle pt-2">
                     <dt className="text-xs text-text-muted">รวม</dt>
-                    <dd className="m-0 font-bold" data-testid={`pcr-ceo-total-${id}`}>{row.netPending ? '–' : model.fmt(row.total)}</dd>
+                    <dd className="m-0 font-bold" data-testid={`pcr-ceo-total-${id}`}>{row.netPending ? '–' : model.fmt(row.total, row.netCurrency)}</dd>
                   </div>
                 </dl>
                 <Button type="button" variant="secondary" size="sm" className="justify-self-start" aria-expanded={open} onClick={() => toggle(row)}>

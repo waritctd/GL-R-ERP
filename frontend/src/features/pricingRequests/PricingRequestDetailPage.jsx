@@ -916,7 +916,7 @@ const fxNote = (decision) => `${FX_SOURCE_LABEL[decision.fxSource] ?? decision.f
 // "= ทุน/ตร.ม. × (1 + กำไร) × 1.07 (VAT)" under a SPECIAL_SQM ราคาพิเศษ — only while the box holds exactly
 // that formula figure, so a hand-typed price is never labelled as if the formula produced it.
 function specialFormulaNote(decision, item, cost, special, marginFraction, sellingBuffer) {
-  if (decision.priceMode !== 'SPECIAL_SQM' || decision.currency !== 'THB' || item.stockSource != null) return null;
+  if (decision.priceMode !== 'SPECIAL_SQM' || item.stockSource != null) return null;
   if (special === '' || special == null || cost == null || marginFraction == null || !(sellingBuffer > 0)) return null;
   const formula = specialPriceSqmFromFormula({ cost, marginFraction, sellingBuffer, sqmPerPiece: item.sqmPerPiece });
   if (formula == null || Number(special) !== formula) return null;
@@ -2147,7 +2147,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
     const rawDraft = ceoPriceDrafts[item.id] ?? {};
     const {
       currentList, marginDraftRaw, marginDrives, marginInvalid, impliedMarginFraction, impliedMarginPct, impliedNote, impliedInvalid, formulaFromMargin, formulaPerPiece, draft,
-      autoSpecialPending, listDraft, listInvalid, net, netPending, total, profit, qty, invalid, dirty,
+      autoSpecialPending, listDraft, listInvalid, net, netCurrency, netPending, total, profit, qty, invalid, dirty,
     } = ceoRowFigures({
       decision, item, rawDraft, cost, editable,
       // No guessed buffer: until the formula config loads, do NOT preview a margin-driven price.
@@ -2244,7 +2244,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       formulaPerSqm: formulaPerPiece != null && sqm > 0 ? round2(Number(formulaPerPiece) / sqm) : null,
       margin: {
         show: !isStockLine && cost != null && !hasPriceOverride
-          && (decision.priceMode === 'NET' || (decision.priceMode === 'SPECIAL_SQM' && decision.currency === 'THB')),
+          && (decision.priceMode === 'NET' || decision.priceMode === 'SPECIAL_SQM'),
         value: rawDraft.marginPct ?? impliedMarginPct ?? fractionToPct(item.proposedMarginPct),
         invalid: marginInvalid,
         derived: impliedMarginPct != null,
@@ -2278,6 +2278,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       specialMax: PRICE_INPUT_MAX_12_2,
       directMax: PRICE_INPUT_MAX_14_2,
       net,
+      netCurrency,
       netPending,
       netPerSqm: net != null && sqm > 0 ? round2(net / sqm) : null,
       total,
@@ -2815,6 +2816,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       summary: {
         priced: rows.filter((row) => !row.blocker && row.item.netUnitPrice != null).length,
         sellTotal: round2(sellTotal),
+        sellCurrency: decision.priceMode === 'SPECIAL_SQM' ? 'THB' : decision.currency,
         costTotal: round2(costTotal),
         profitTotal: round2(profitTotal),
         profitPct: costTotal > 0 ? (profitTotal / costTotal) * 100 : null,

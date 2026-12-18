@@ -56,6 +56,19 @@ describe('SPECIAL_SQM — กำไร % drives ราคาพิเศษ (own
     expect(f.profit.pct).toBeCloseTo(40, 0);
     expect(f.dirty).toBe(true);
   });
+
+  it('a USD decision works the same: typed กำไร % prefills the THB ราคาพิเศษ, net is THB, profit is net - cost (no fx)', () => {
+    const usd = { ...special, currency: 'USD', fxRateUsed: 35 };
+    const args = { item: { ...ownerItem, specialPriceSqm: 1000, netUnitPrice: 300 }, rawDraft: { marginPct: '40' } };
+    const f = ownerFigures({ decision: usd, ...args });
+    expect(f.draft.specialPriceSqm).toBe(ownerFigures(args).draft.specialPriceSqm);
+    expect(f.netCurrency).toBe('THB');
+    expect(f.profit.profitPerUnit).toBeCloseTo(f.net - 343.3416);
+  });
+
+  it('a USD decision with no saved ราคาพิเศษ prefills from the cost formula', () => {
+    expect(ownerFigures({ decision: { ...special, currency: 'USD', fxRateUsed: 35 } }).draft.specialPriceSqm).toBe(1326.63);
+  });
 });
 
 describe('SPECIAL_SQM — a typed ราคาพิเศษ implies กำไร % (exact inverse of specialPriceSqmFromFormula)', () => {
@@ -75,6 +88,10 @@ describe('SPECIAL_SQM — a typed ราคาพิเศษ implies กำไ�
     expect(specialPriceSqmFromFormula({
       cost: 14.1544, marginFraction: f.impliedMarginFraction, sellingBuffer: 1, sqmPerPiece: 0.014706,
     })).toBe(1400);
+  });
+
+  it('a USD decision implies the same margin as THB', () => {
+    expect(sp({ specialPriceSqm: '1400' }, { decision: { ...special, currency: 'USD', fxRateUsed: 35 } }).impliedMarginPct).toBe('35.94');
   });
 
   it('a special below cost is a loss: implied margin < 0 yet still valid (saving allowed)', () => {
