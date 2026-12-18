@@ -38,7 +38,7 @@ The path the other three use already does almost everything #144 asks for:
 - starting at สั่งซื้อแล้ว: `requireStageWriteAccess` (sales_manager passes);
 - writing delivery requests: `TicketService.canWriteDeliveryRounds` (owner, keyer, sales manager, the all sales documents grant).
 
-The frontend already has a helper that mirrors `DealEntryAccess` exactly: `canCreateDealQuotationStandalone(user)` in `quotationMeta.js`, and it is already imported in `QuotationListPage.jsx`. So **a one line access fix solves point 1 and point 2 of #144 for the reporter.**
+Every user who passes the step 11 write rule (role `sales`, or a sales or sales_manager holding MANAGE_ALL_SALES_DOCUMENTS, which the frontend already reads with `holdsAllSalesDocumentsGrant` in `dealOwnership.js`) also passes the create gate. So **a one line access fix solves point 1 and point 2 of #144 for the reporter**, as long as the button follows the step 11 rule, not the wider create rule.
 
 ### What the existing path does not cover
 
@@ -54,7 +54,7 @@ The frontend already has a helper that mirrors `DealEntryAccess` exactly: `canCr
 - As Sales Support, when the invoice was already issued outside, I want the issuer to get the work without waiting for the warehouse check, so that the invoice record is not held up by the shipping check.
 
 **Acceptance criteria**:
-- **AC-1**: A `sales_manager`, or anyone holding the CREATE_QUOTATION grant, sees "ขอออกใบกำกับ / ส่งของ" on เอกสารขาย (phone and desktop), the same as a `sales` user. A user who fails `DealEntryAccess` (account, import, warehouse, hr, ceo without the grant) does not see it.
+- **AC-1**: The button "ขอออกใบกำกับ / ส่งของ" on เอกสารขาย (phone and desktop) shows exactly to the people who can also send the step 11 sheet: role `sales`, or a `sales` / `sales_manager` holding MANAGE_ALL_SALES_DOCUMENTS (the step 11 write rule, `TicketService.canWriteDeliveryRounds`). A plain `sales_manager`, or another role holding only CREATE_QUOTATION, does not see it, so the button never leads to a 403 at step 11.
 - **AC-2**: From that button the reporter can create a new งาน at สั่งซื้อแล้ว (with deposit paid outside, if any), land on the step 11 sheet, attach files and send it to the warehouse. Prod behaviour for the other three is unchanged.
 - **AC-3** (slice 2, after ruling Q2): On a round the issuer may pick a PDF that is already attached to the round ("ใช้ไฟล์ที่แนบมา") as the invoice file. The same PDF read (`TaxInvoicePdfReader`) and the same checks run as for an upload. Confirm then works as today (number, date, total, duplicate number refused, cap ±฿1).
 - **AC-4** (slice 3, after ruling Q3): When Sales Support ticks "ออกใบกำกับนอกระบบแล้ว" on the step 11 sheet, sending the round notifies the issuers at once, and the issuer may confirm it while the warehouse check is still open. The warehouse check (date, send back) still happens and is recorded on its own. A round sent back by the warehouse after the invoice was confirmed keeps its invoice; the issuer voids it with the existing void flow if needed.
@@ -64,7 +64,7 @@ The frontend already has a helper that mirrors `DealEntryAccess` exactly: `canCr
 
 ### Option 1: Access fix only
 
-Change the button gate in `QuotationListPage.jsx` from `ROLE_PERMISSIONS.canCreateTickets.includes(user?.role)` to `canCreateDealQuotationStandalone(user)`. The reporter gets the exact path the other three use today.
+Change the button gate in `QuotationListPage.jsx` from `ROLE_PERMISSIONS.canCreateTickets.includes(user?.role)` to `user?.role === 'sales' || holdsAllSalesDocumentsGrant(user)` (the step 11 write rule; every such user also passes `DealEntryAccess`). The reporter gets the exact path the other three use today.
 
 **Pros**: one line, no backend change, no migration, ships today, easy to roll back. Gives her parity, which is what the request title asks for ("not available to me").
 **Cons**: the step 13 issuer still waits for step 12, and still uploads the IV file again.
@@ -99,7 +99,7 @@ A งาน with no quotation is left out on purpose. The invoice cap, deposit, 
 
 ## Feature design
 
-**Slice 1 (access fix)**: `frontend/src/features/quotations/QuotationListPage.jsx` line `const canRequestInvoice = ...` becomes `canCreateDealQuotationStandalone(user)`. Backend unchanged. `mockApi.js` unchanged (no endpoint change). `ROLE_PERMISSIONS.canCreateTickets` stays `['sales']` because other screens rely on it (the "+ สร้างงาน" on the งาน lists is out of scope).
+**Slice 1 (access fix)**: in `frontend/src/features/quotations/QuotationListPage.jsx`, `const canRequestInvoice = ...` becomes `user?.role === 'sales' || holdsAllSalesDocumentsGrant(user)`. A first draft used `canCreateDealQuotationStandalone(user)` (the create gate). The real app walk showed a plain `sales_manager` could then create a งาน and hit 403 at step 11, so the gate follows the narrower step 11 write rule. Backend unchanged, `mockApi.js` unchanged (no endpoint change). `ROLE_PERMISSIONS.canCreateTickets` stays `['sales']` (the "+ สร้างงาน" on the งาน lists is out of scope).
 
 **Slice 2 (reuse an attached file as the IV), sketch**:
 - `POST /api/delivery-requests/{rid}/invoice-file/from-attachment` with `{ attachmentId }`. Issuer only (`requireIssuer`), round FORWARDED (or SENT when slice 3 marks it), the attachment must belong to this round and be a PDF. It runs the same `checkInvoiceFile` read as an upload, then records it the way `attachInvoiceFile` does (a copy of the row, so the rep's file stays as it was).
@@ -116,7 +116,7 @@ A งาน with no quotation is left out on purpose. The invoice cap, deposit, 
 **Security model**: unchanged roles. Slice 1 widens only a screen gate up to what the backend already allows (`DealEntryAccess`, `canWriteDeliveryRounds`). Slice 2 is issuer only. Slice 3 adds no new actor.
 
 **Critical test scenarios**:
-- Slice 1: render `QuotationListPage` as `sales_manager` and as a CREATE_QUOTATION holder; the button shows. As `account` it does not. Verifies **AC-1**. Add the case to the existing `QuotationListPage` test file rather than a new file.
+- Slice 1: render `QuotationListPage`. The button shows for a `sales_manager` with MANAGE_ALL_SALES_DOCUMENTS, and is hidden for a plain `sales_manager`, for `account`, and for `account` with CREATE_QUOTATION. Verifies **AC-1**. Add the case to the existing `QuotationListPage` test file rather than a new file.
 - Slice 1 real app walk: sign in as a made up `sales_manager`, create a สั่งซื้อแล้ว งาน, send step 11 with a file. Verifies **AC-2**.
 - Slice 2: an attachment from another round is refused (404 or 409); a non PDF is refused. Verifies **AC-3**.
 - Slice 3: an unmarked round still refuses confirm while SENT. Verifies **AC-4**.
@@ -135,7 +135,7 @@ Tracer Bullet, one slice at a time, each shown working in the real app before th
 
 **Negative / tradeoffs**: until slice 3, an outside invoice still waits for the warehouse check. Quotation free collections stay out (AC-5).
 
-**Neutral**: slice 1 also shows the button to any future `sales_manager` and to CREATE_QUOTATION holders in other divisions, which matches the backend.
+**Neutral**: slice 1 shows the button to anyone holding MANAGE_ALL_SALES_DOCUMENTS on a sales role. A plain `sales_manager` still has no button, because the backend would refuse their step 11.
 
 ## Questions only Ploy can answer
 

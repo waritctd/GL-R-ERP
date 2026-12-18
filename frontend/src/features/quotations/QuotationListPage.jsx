@@ -1,7 +1,8 @@
 import { useContext, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, ROLE_PERMISSIONS } from '../../api/index.js';
+import { api } from '../../api/index.js';
+import { holdsAllSalesDocumentsGrant } from '../tickets/dealOwnership.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
@@ -958,7 +959,8 @@ export function QuotationListPage({ user, showToast }) {
   // ขอออกใบกำกับ / ส่งของ: pick a deal (a sheet), or make a new one for work ordered before the portal.
   const [picking, setPicking] = useState(false);
   const [creating, setCreating] = useState(false);
-  const canRequestInvoice = ROLE_PERMISSIONS.canCreateTickets.includes(user?.role);
+  // The step 11 write rule (TicketService.canWriteDeliveryRounds), so the button never leads to a 403.
+  const canRequestInvoice = user?.role === 'sales' || holdsAllSalesDocumentsGrant(user);
   const createDeal = useMutation({
     mutationFn: (payload) => api.tickets.create(payload),
     onSuccess: (response) => {
