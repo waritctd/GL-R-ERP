@@ -937,17 +937,54 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
     }
 
     private PricingDecisionDto approvedDecision(PricingRequestRequests.CreatePricingRequestRequest request) {
+        return approvedDecision(request, "THB", "NET");
+    }
+
+    private PricingDecisionDto approvedDecision(PricingRequestRequests.CreatePricingRequestRequest request,
+                                                String currency, String priceMode) {
         long pricingRequestId = twoItemSubmittedCosting(request);
         PricingDecisionDto started = decisionService.startReview(pricingRequestId,
-            new StartPricingDecisionRequest(new BigDecimal("0.20"), "THB", null, UUID.randomUUID().toString()),
+            new StartPricingDecisionRequest(new BigDecimal("0.20"), currency, null, UUID.randomUUID().toString()),
             ceoActor);
-        List<UpdatePricingDecisionItemRequest> updates = new java.util.ArrayList<>(List.of(
-            discountItem(started.items().get(0).id(), new BigDecimal("10")),
-            discountItem(started.items().get(1).id(), new BigDecimal("5"))));
+        boolean special = "SPECIAL_SQM".equals(priceMode);
+        List<UpdatePricingDecisionItemRequest> updates = new java.util.ArrayList<>();
+        for (int i = 0; i < started.items().size(); i++) {
+            long itemId = started.items().get(i).id();
+            updates.add(special
+                ? new UpdatePricingDecisionItemRequest(itemId, null, null, null, null, false,
+                    null, false, new BigDecimal("500"), false, null, false)
+                : discountItem(itemId, new BigDecimal(i == 0 ? "10" : "5")));
+        }
         PricingDecisionDto afterMode = decisionService.update(started.id(),
-            new UpdatePricingDecisionRequest(null, "NET", updates), ceoActor);
+            new UpdatePricingDecisionRequest(null, priceMode, updates), ceoActor);
         return decisionService.approve(afterMode.id(),
             new ApprovePricingDecisionRequest("อนุมัติ", UUID.randomUUID().toString()), ceoActor);
+    }
+
+    /** A USD decision's NET prices are in USD but the quotation is a THB document: each line's unitPrice is the
+     * decision's list price x fxRateUsed (2dp HALF_UP). SPECIAL_SQM is always baht already, so it is NOT converted, and
+     * the sales view labels it THB. */
+    @Test
+    void createFromPricingRequest_usdDecision_convertsNetToBaht_butNotSpecialSqm() {
+        PricingDecisionDto usdNet = approvedDecision(twoItemPricingRequest(), "USD", "NET");
+        BigDecimal fx = usdNet.fxRateUsed();
+        assertThat(fx).isGreaterThan(BigDecimal.ONE);
+        DealQuotationDto net = quotationService.createFromPricingRequest(usdNet.pricingRequestId(), salesActor);
+        for (int i = 0; i < net.items().size(); i++) {
+            var di = usdNet.items().get(i);
+            BigDecimal list = di.manualSellingPricePerRequestedUnit() != null
+                ? di.manualSellingPricePerRequestedUnit() : di.listUnitPrice();
+            assertThat(net.items().get(i).unitPrice())
+                .isEqualByComparingTo(list.multiply(fx).setScale(2, java.math.RoundingMode.HALF_UP));
+        }
+        assertThat(decisionService.salesView(usdNet.pricingRequestId(), salesActor).currency()).isEqualTo("USD");
+
+        PricingDecisionDto usdSpecial = approvedDecision(twoItemPricingRequest(), "USD", "SPECIAL_SQM");
+        DealQuotationDto special = quotationService.createFromPricingRequest(usdSpecial.pricingRequestId(), salesActor);
+        for (var item : special.items()) {
+            assertThat(item.specialPriceSqm()).isEqualByComparingTo("500");
+        }
+        assertThat(decisionService.salesView(usdSpecial.pricingRequestId(), salesActor).currency()).isEqualTo("THB");
     }
 
     /**

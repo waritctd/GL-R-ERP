@@ -492,7 +492,9 @@ public class PricingDecisionRepository {
             // accidentally forward, only the yes/no fact PricingDecisionSalesViewDto#newFormPricing
             // documents itself as being.
             PricingDecisionSalesViewDto header = jdbc.queryForObject("""
-                SELECT pricing_decision_id, currency, approved_at, price_mode IS NOT NULL AS new_form_pricing
+                -- currency = the currency of the approved prices; SPECIAL_SQM prices are always baht
+                SELECT pricing_decision_id, CASE WHEN price_mode = 'SPECIAL_SQM' THEN 'THB' ELSE currency END AS currency,
+                       approved_at, price_mode IS NOT NULL AS new_form_pricing
                   FROM sales.pricing_decision
                  WHERE pricing_request_id = :pricingRequestId AND status = 'APPROVED'
                 """, Map.of("pricingRequestId", pricingRequestId),
