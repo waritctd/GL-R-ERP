@@ -173,7 +173,8 @@ describe('RemainingInvoiceDialog — no live stored document (create flow)', () 
   });
 
   it('spec 0029: a partial draft keeps unsaved picks across the issue refetch, a bad pick still lets it be deleted, and an opened issued notice shows over another draft', async () => {
-    const lines = [{ seq: 1, description: 'กระเบื้อง A', unit: 'ตร.ม.', qty: 10, amount: 20000, billedQty: 0, leftQty: 10 }];
+    const lines = [{ seq: 1, description: 'กระเบื้อง A', unit: 'ตร.ม.', qty: 10, amount: 20000, billedQty: 0, leftQty: 10 },
+      { seq: 2, description: 'กระเบื้อง B', unit: 'ตร.ม.', qty: 100, amount: 5000, billedQty: 0, leftQty: 100 }];
     api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ lines }) });
     const draft = docRow({ partial: true, items: [{ seq: 1, description: 'กระเบื้อง A', qty: 4, unit: 'ตร.ม.', amount: 8000, sourceSeq: 1 }] });
     const issued = docRow({ id: 901, status: 'ISSUED', docNumber: 'GLRI69001', partial: true, baseNumber: 'GLRI69001', items: [] });
@@ -187,6 +188,7 @@ describe('RemainingInvoiceDialog — no live stored document (create flow)', () 
     renderDialog();
     await screen.findByTestId('remaining-invoice-draft-editor');
     await waitFor(() => expect(screen.getByTestId('partial-qty-1').value).toBe('4'));
+    expect(screen.getByTestId('partial-qty-2').value).toBe('0'); // no stored item = left out of the pick
     expect(api.tickets.remainingInvoiceOptions).toHaveBeenLastCalledWith(701, null, null, 900);
     fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '6' } });
     fireEvent.click(screen.getByTestId('remaining-invoice-issue')); // refetches the preview

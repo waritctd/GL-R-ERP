@@ -4,8 +4,8 @@ import { formatMoney } from '../../utils/format.js';
 const cents = (v) => Math.round(Number(v ?? 0) * 100);
 
 /** Picks start at everything left on each line (a string per seq, so a decimal can be typed). */
-export function startingPicks(lines, current = null) {
-  return Object.fromEntries((lines ?? []).map((l) => [l.seq, String(current?.[l.seq] ?? l.leftQty)]));
+export function startingPicks(lines, current = null, missing = null) {
+  return Object.fromEntries((lines ?? []).map((l) => [l.seq, String(current?.[l.seq] ?? missing ?? l.leftQty)]));
 }
 
 /** The picks as the request's `lines`; empty and 0 entries are left out. `lines` (the options' goods lines) adds the text

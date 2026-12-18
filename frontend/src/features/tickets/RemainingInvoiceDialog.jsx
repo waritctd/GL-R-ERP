@@ -584,7 +584,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
   // Seeded when the draft (or its stored lines) changes or its lines first arrive; a preview refetch (the issue button)
   // must not drop picks typed but not yet saved.
   const picksSeed = `${draft.id}|${pickLines.length > 0}|${(draft.items ?? []).map((it) => `${it.sourceSeq}:${it.qty}`).join(',')}`;
-  useEffect(() => { if (draft.partial) setPicks(startingPicks(pickLines, storedPicks)); }, [picksSeed]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (draft.partial) setPicks(startingPicks(pickLines, storedPicks, !picksStale && Object.keys(storedPicks).length > 0 ? '0' : null)); }, [picksSeed]); // eslint-disable-line react-hooks/exhaustive-deps
   const [reference, setReference] = useState(draft.reference ?? '');
   const [depositReference, setDepositReference] = useState(draft.depositReference ?? '');
   const [docDate, setDocDate] = useState(draft.docDate ?? '');
