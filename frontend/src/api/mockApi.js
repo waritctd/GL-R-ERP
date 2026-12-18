@@ -13360,6 +13360,10 @@ export const api = {
       }
       const { user, ticket } = requireTicketViewer(id, { allowReader: false });
       pushEvent(ticket, user, 'COMMENTED', null, null, payload.message);
+      if (payload.toImport && user.role !== 'import' && importListScopeIncludes(ticket)) {
+        db.users.filter((u) => u.role === 'import' && u.active && u.id !== user.id).forEach((u) => addNotification(u.id, ticket.id, ticket.code,
+          'IMPORT_MESSAGE', `${user.name} ส่งข้อความถึงฝ่ายนำเข้า\n${payload.message.trim()}`, `/import/deals/${ticket.id}`));
+      }
       return delay({ ticket: projectTicketDetailForRole(buildTicketDetail(ticket), user.role) });
     },
 

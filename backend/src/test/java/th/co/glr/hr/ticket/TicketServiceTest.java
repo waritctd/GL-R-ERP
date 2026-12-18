@@ -121,6 +121,22 @@ class TicketServiceTest {
     }
 
     @Test
+    void comment_toImport_ringsImportBellOnlyWhenFlagged() {
+        stubTicketWithTracks(10L, 1L, TicketStatus.QUOTATION_ISSUED, "AWAITING_FINAL_PAYMENT", "GOODS_RECEIVED");
+        when(ticketRepo.isInImportScope(10L)).thenReturn(false);
+        service.comment(10L, new CommentRequest("ขอเร่ง", true), salesActor);
+        verify(notifRepo, never()).notifyByRoleAtLink(eq("import"), eq("IMPORT_MESSAGE"), anyString(), anyString(), any(long[].class));
+        when(ticketRepo.isInImportScope(10L)).thenReturn(true);
+
+        service.comment(10L, new CommentRequest("ขอเร่ง"), salesActor);
+        verify(notifRepo, never()).notifyByRoleAtLink(eq("import"), eq("IMPORT_MESSAGE"), anyString(), anyString(), any(long[].class));
+
+        service.comment(10L, new CommentRequest("ขอเร่ง", true), salesActor);
+        verify(notifRepo).notifyByRoleAtLink(eq("import"), eq("IMPORT_MESSAGE"),
+            org.mockito.ArgumentMatchers.contains("ขอเร่ง"), eq("/import/deals/10"), eq(salesActor.id()));
+    }
+
+    @Test
     void getQuotationPdf_rendersFromSnapshotNotLiveEditedItems() throws Exception {
         TicketItemDto liveEditedItem = new TicketItemDto(1L, 10L, "EditedBrand", "EditedModel", null, null,
             null, null, new BigDecimal("9"), null, null, null, null, null,
