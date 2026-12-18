@@ -97,13 +97,17 @@ public class ImportRequestQueryRepository {
             SELECT ti.item_id, ti.brand, ti.model,
                    -- cm ruling 2026-10-30: the line's own catalogue row (ti.catalog_price_id) wins
                    COALESCE(pp.size_cm, ti.size)            AS size,
-                   ti.unit,
+                   -- the writers keep the line's unit in raw_unit (ti.unit stays empty); ti.qty is the piece
+                   -- count even on an SQM line, which has no raw_unit, so the fallback is แผ่น
+                   COALESCE(NULLIF(BTRIM(ti.raw_unit), ''), NULLIF(BTRIM(ti.unit), ''), 'แผ่น') AS unit,
                    ti.qty - COALESCE(ti.qty_from_stock, 0) AS remaining_qty,
                    pri.resolved_factory_id AS pri_factory_id,
                    NULLIF(BTRIM(pri.factory), '')          AS pri_factory_name,
                    pp.factory_id                            AS catalog_factory_id,
                    NULLIF(BTRIM(ti.factory), '')           AS ti_factory_name,
                    pp.product_code                          AS catalog_product_code,
+                   NULLIF(BTRIM(ti.catalog_product_code), '') AS ti_catalog_product_code,
+                   NULLIF(BTRIM(sqi.product_code), '')      AS quotation_product_code,
                    NULLIF(BTRIM(pri.catalog_product_code), '') AS pri_catalog_product_code,
                    NULLIF(BTRIM(ti.color), '')              AS ti_color,
                    NULLIF(BTRIM(ti.texture), '')            AS ti_texture,
@@ -123,6 +127,7 @@ public class ImportRequestQueryRepository {
                    LIMIT 1
               ) pri ON true
               LEFT JOIN price_catalog.product_prices pp ON pp.price_id = ti.catalog_price_id
+              LEFT JOIN sales.quotation_item sqi ON sqi.quotation_item_id = ti.source_quotation_item_id
              WHERE ti.ticket_id = :id
                AND ti.qty - COALESCE(ti.qty_from_stock, 0) > 0
              ORDER BY ti.sort_order, ti.item_id
@@ -148,11 +153,13 @@ public class ImportRequestQueryRepository {
                     candidateName = tiFactoryName; // null when truly nothing resolves
                 }
 
-                // Owner decision 09-18 #3 §A: code prefers the catalog link, then the order-confirmed pricing-request-item's
-                // own catalog code, then the hand-typed model — see ImportRequestLinePrefill's Javadoc for why this and the
+                // Owner decision 09-18 #3 §A: code prefers the catalog link, then the ticket line's own catalog code, then the
+                // order-confirmed pricing-request-item's catalog code, then the deal quotation line's product code, then the
+                // hand-typed model — see ImportRequestLinePrefill's Javadoc for why this and the
                 // color/texture cascade below share one helper.
                 String code = ImportRequestLinePrefill.firstNonBlank(
-                    rs.getString("catalog_product_code"), rs.getString("pri_catalog_product_code"),
+                    rs.getString("catalog_product_code"), rs.getString("ti_catalog_product_code"),
+                    rs.getString("pri_catalog_product_code"), rs.getString("quotation_product_code"),
                     rs.getString("model"));
                 String color = ImportRequestLinePrefill.firstNonBlank(
                     rs.getString("ti_color"), rs.getString("pri_color"));
