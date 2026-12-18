@@ -8,9 +8,12 @@ export function startingPicks(lines, current = null) {
   return Object.fromEntries((lines ?? []).map((l) => [l.seq, String(current?.[l.seq] ?? l.leftQty)]));
 }
 
-/** The picks as the request's `lines`; empty and 0 entries are left out. */
-export function picksToLines(picks) {
-  return Object.entries(picks).map(([seq, qty]) => ({ seq: Number(seq), qty: Number(qty) })).filter((l) => l.qty > 0);
+/** The picks as the request's `lines`; empty and 0 entries are left out. `lines` (the options' goods lines) adds the text
+ * each pick was chosen against, so the server can tell a changed quotation. */
+export function picksToLines(picks, lines = []) {
+  return Object.entries(picks).map(([seq, qty]) => ({
+    seq: Number(seq), qty: Number(qty), description: lines.find((l) => l.seq === Number(seq))?.description,
+  })).filter((l) => l.qty > 0);
 }
 
 /** Why the picks cannot be saved, or null. The server checks the same again. */

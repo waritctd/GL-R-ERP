@@ -369,6 +369,23 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThat(first.grandTotal().add(second.grandTotal())).isEqualByComparingTo(options.totalPayable());
         assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
         assertThat(remainingInvoiceService.getPdf(second.id(), salesActor)).isNotEmpty();
+
+        // slice 2: pooled balance money is shown against the oldest notice first (display only)
+        BigDecimal part = first.grandTotal().divide(new BigDecimal("2"), 2, java.math.RoundingMode.HALF_UP);
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
+            VALUES (:t, 'BALANCE', :a, 'THB', now(), :by)""", Map.of("t", ticketId, "a", part, "by", salesRepId));
+        var listed = remainingInvoiceService.list(ticketId, salesActor);
+        var l1 = listed.stream().filter(d -> d.id() == first.id()).findFirst().orElseThrow();
+        var l2 = listed.stream().filter(d -> d.id() == second.id()).findFirst().orElseThrow();
+        assertThat(l1.paidAmount()).isEqualByComparingTo(part);
+        assertThat(l1.outstanding()).isEqualByComparingTo(first.grandTotal().subtract(part));
+        assertThat(l2.paidAmount()).isEqualByComparingTo("0");
+
+        // a pick made against other line text than the quotation now has is refused: the quotation changed
+        var stale = after.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(), BigDecimal.ONE, "ไม่ใช่รายการนี้")).toList();
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, partialRequest(stale), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("รายการในใบเสนอราคาเปลี่ยนไป"));
     }
 
     private static RemainingInvoiceDraftRequest partialRequest(java.util.List<RemainingInvoiceDraftRequest.PartialPick> lines) {

@@ -352,6 +352,15 @@ public class RemainingInvoiceRepository {
             });
     }
 
+    /** The deal's pooled balance money: BALANCE receipts less ADJUSTMENTs (the same sum laterRoundHoldsMoney reads). */
+    public BigDecimal pooledBalanceMoney(long ticketId) {
+        BigDecimal v = jdbc.queryForObject("""
+            SELECT COALESCE(SUM(CASE WHEN kind = 'ADJUSTMENT' THEN -amount ELSE amount END), 0)
+              FROM sales.payment_receipt WHERE ticket_id = :t AND kind IN ('BALANCE', 'ADJUSTMENT')
+            """, Map.of("t", ticketId), BigDecimal.class);
+        return v == null ? BigDecimal.ZERO : v;
+    }
+
     /** True when received money is already counted on a round invoice numbered after {@code baseNumber}, so raising
      * this one from {@code total} would take it back (same order as BillingNoteRepository's allocation). */
     public boolean laterRoundHoldsMoney(long ticketId, String baseNumber, BigDecimal total) {

@@ -23,7 +23,7 @@ import { canCreateDepositNoticeFromQuotation } from '../pricingRequests/pricingR
 import { invalidateDealDocuments, useDocumentChain } from '../documentChain/documentChain.js';
 import { depositBadge, depositHint, remainingBadge, remainingHint } from '../documentChain/documentChainText.js';
 import { EVENT_KIND_LABEL, PAYMENT_TRACK_KINDS } from './DealHistoryPanel.jsx';
-import { pickRemainingInvoice } from './remainingInvoiceReadiness.js';
+import { issuedPartialNotices, pickRemainingInvoice, unbilledRemainder } from './remainingInvoiceReadiness.js';
 import { isSalesOwner } from './dealOwnership.js';
 import { ReceiptSourceChip } from '../finance/ReceiptSourceChip.jsx';
 import { deliveryRoundsQueryOptions } from './delivery/deliveryRoundsQuery.js';
@@ -125,7 +125,20 @@ export function DealPaymentSection({
     ...dealQuotationsWithConfirmedQueryOptions(ticketId),
     enabled: !!ticketId && isOwnerSales && doc?.status === 'DRAFT',
   });
-  const invoice = pickRemainingInvoice(remainingQuery.data ?? []);
+  const allRemaining = remainingQuery.data ?? [];
+  // Several partial notices stand side by side (spec 0029): they are listed one by one under the whole-balance row.
+  const partials = issuedPartialNotices(allRemaining);
+  const partialDraft = allRemaining.find((r) => r.partial && r.status === 'DRAFT') ?? null;
+  const invoice = pickRemainingInvoice(allRemaining.filter((r) => !r.partial));
+  // ค้างเรียกเก็บ: the whole remainder (the options' total) less what the issued notices ask. Read only once a partial notice exists.
+  const remainderQuery = useQuery({
+    queryKey: queryKeys.remainingInvoiceOptions(ticketId, null),
+    queryFn: () => api.tickets.remainingInvoiceOptions(ticketId, null).then((r) => r.options),
+    enabled: !!ticketId && partials.length > 0 && canManageRemainingInvoice,
+    retry: false,
+  });
+  const unbilled = remainderQuery.data && !remainderQuery.data.blockingReason
+    ? unbilledRemainder(remainderQuery.data.totalPayable, allRemaining) : null;
 
   // The order's delivery rounds: a confirmed tax invoice is a receipt here, and a round still waiting for its invoice is
   // announced (its money comes from the invoice). A role that may not read rounds simply sees neither.
@@ -267,7 +280,7 @@ export function DealPaymentSection({
   const slipActions = (slip, extra = {}) => (
     <SlipActions slip={slip} user={user} ticketId={ticketId} amountDue={outstanding} receipts={linkable} {...extra} />
   );
-  const noRows = !depositLoading && !roundsQuery.isLoading && !slipsQuery.isLoading && !doc && !invoice && !rounds.length && !paymentReceipts.length && !slips.length;
+  const noRows = !depositLoading && !roundsQuery.isLoading && !slipsQuery.isLoading && !doc && !invoice && !partials.length && !partialDraft && !rounds.length && !paymentReceipts.length && !slips.length;
 
   const stats = (
     <div data-testid="money-kpis" className="flex flex-wrap items-end gap-x-8 gap-y-3 px-4 py-3.5 mobile:flex-col mobile:items-stretch mobile:gap-2.5">
@@ -411,6 +424,39 @@ export function DealPaymentSection({
           </>
         )}
       </MoneyRow>
+
+      {partials.map((n, i) => {
+        const paid = Number(n.paidAmount ?? 0);
+        const badge = n.outstanding != null && Number(n.outstanding) <= 0 ? { label: 'ชำระแล้ว', tone: 'success' }
+          : paid > 0 ? { label: `ชำระแล้ว ${formatMoney(paid)}`, tone: 'warning' } : { label: 'ค้างชำระ', tone: 'neutral' };
+        return (
+          <MoneyRow key={`partial-${n.id}`} testId="partial-notice" title={`ใบแจ้งหนี้บางส่วน ครั้งที่ ${i + 1} · ${formatMoney(n.grandTotal)}`}
+            badge={badge}
+            lines={[
+              [n.docNumber, `${n.items?.length ?? 0} รายการ`, n.docDate ? formatThaiDate(n.docDate) : null].filter(Boolean).join(' · '),
+              n.outstanding != null && Number(n.outstanding) > 0 ? `ค้างชำระ ${formatMoney(n.outstanding)}` : null,
+            ]}
+            extra={<NoticeAiLine kind="remaining" notice={n} ticketId={ticketId} user={user} showToast={showToast} />}
+          >
+            {downloadButton(`rem-pdf-${n.id}`, 'PDF', () => api.storedRemainingInvoices.download(n.id), n.docNumber, 'pdf')}
+            {canManageRemainingInvoice ? (
+              <Button type="button" variant="secondary" onClick={() => onManageRemainingInvoice?.(n.id)}>เปิด / แก้ไข</Button>
+            ) : null}
+          </MoneyRow>
+        );
+      })}
+
+      {canManageRemainingInvoice && (partials.length > 0 || partialDraft) ? (
+        <MoneyRow testId="partial-unbilled" title={unbilled == null ? 'ใบแจ้งหนี้บางส่วน' : `ค้างเรียกเก็บ ${formatMoney(unbilled)}`}
+          badge={partialDraft ? { label: 'มีร่างอยู่', tone: 'warning' } : unbilled === 0 ? { label: 'เรียกเก็บครบแล้ว', tone: 'success' } : { label: 'ยังไม่ออกใบแจ้งหนี้', tone: 'neutral' }}
+          lines={[unbilled == null ? null : 'ส่วนที่ยังไม่มีใบแจ้งหนี้บางส่วนหรือใบแจ้งหนี้ตามรอบส่งของครอบคลุม']}>
+          {partialDraft || unbilled == null || unbilled > 0 ? (
+            <Button type="button" variant="primary" onClick={() => onManageRemainingInvoice?.(partialDraft?.id)}>
+              {partialDraft ? 'เปิดร่างใบแจ้งหนี้บางส่วน' : 'ออกใบแจ้งหนี้บางส่วนถัดไป'}
+            </Button>
+          ) : null}
+        </MoneyRow>
+      ) : null}
 
       {otherReceipts.map((rc) => (
         <MoneyRow key={`receipt-${rc.receiptId}`} testId="money-receipt" title={`${PAYMENT_KIND_LABEL[rc.kind] ?? rc.kind} · ${formatMoney(rc.amount)}`}

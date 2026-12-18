@@ -67,7 +67,23 @@ public class RemainingInvoiceService {
 
     public List<RemainingInvoiceDocumentDto> list(long ticketId, UserPrincipal actor) {
         depositNoticeService.requireTicketViewer(ticketId, actor);
-        return stored.findByTicket(ticketId);
+        return withPaid(ticketId, stored.findByTicket(ticketId));
+    }
+
+    /** Display only: the pooled balance money goes to ISSUED partial and round notices, lowest base_number first
+     * (the order BillingNoteRepository's outstanding uses). Nothing is stored. */
+    private List<RemainingInvoiceDocumentDto> withPaid(long ticketId, List<RemainingInvoiceDocumentDto> rows) {
+        java.util.Map<Long, BigDecimal> paidById = new java.util.HashMap<>();
+        BigDecimal pool = stored.pooledBalanceMoney(ticketId).max(BigDecimal.ZERO);
+        for (RemainingInvoiceDocumentDto d : rows.stream()
+                .filter(d -> "ISSUED".equals(d.status()) && isNonPayable(d) && d.baseNumber() != null)
+                .sorted(java.util.Comparator.comparing(RemainingInvoiceDocumentDto::baseNumber)).toList()) {
+            BigDecimal paid = pool.min(nz(d.grandTotal()));
+            paidById.put(d.id(), paid);
+            pool = pool.subtract(paid);
+        }
+        return rows.stream().map(d -> paidById.containsKey(d.id())
+            ? d.withPaid(paidById.get(d.id()), nz(d.grandTotal()).subtract(paidById.get(d.id()))) : d).toList();
     }
 
     public RemainingInvoiceDocumentDto get(long id, UserPrincipal actor) {
@@ -631,7 +647,7 @@ public class RemainingInvoiceService {
 
     private static List<RemainingInvoiceDraftRequest.PartialPick> storedPicks(RemainingInvoiceDocumentDto doc) {
         return doc.items().stream().filter(it -> it.sourceSeq() != null)
-            .map(it -> new RemainingInvoiceDraftRequest.PartialPick(it.sourceSeq(), it.qty())).toList();
+            .map(it -> new RemainingInvoiceDraftRequest.PartialPick(it.sourceSeq(), it.qty(), it.description())).toList();
     }
 
     /** Picked lines and quantities to stored items and money. Goods lines are the resolved items with qty above 0. */
@@ -645,8 +661,13 @@ public class RemainingInvoiceService {
             if (l.qty() == null || l.qty().signum() < 0 || l.qty().stripTrailingZeros().scale() > 2) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "จำนวนต้องไม่ติดลบ และมีทศนิยมไม่เกิน 2 ตำแหน่ง");
             }
-            if (goods.stream().noneMatch(g -> g.seq() == l.seq())) {
+            RemainingInvoiceItemDto line = goods.stream().filter(g -> g.seq() == l.seq()).findFirst().orElse(null);
+            if (line == null) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบรายการที่เลือกในใบเสนอราคา");
+            }
+            // a pick is keyed by the resolved seq: the same seq with other text means the quotation changed since it was picked
+            if (l.description() != null && !l.description().equals(line.description())) {
+                throw new ApiException(HttpStatus.CONFLICT, "รายการในใบเสนอราคาเปลี่ยนไป กรุณาเลือกรายการใหม่");
             }
             if (pick.put(l.seq(), l.qty()) != null) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "เลือกรายการเดิมซ้ำ");

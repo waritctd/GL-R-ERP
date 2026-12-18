@@ -117,7 +117,9 @@ public class DocumentChainService {
             draftNotice != null, DocumentChainRules.PAID.equals(depositState));
 
         // ── remaining invoice: the deal page's pick — the ISSUED, else the DRAFT ──
-        RemainingInvoiceDocumentDto invoice = invoices.stream().filter(r -> "ISSUED".equals(r.status())).findFirst()
+        // several partial notices may stand at once (spec 0029): a whole-balance one leads, else the first partial
+        RemainingInvoiceDocumentDto invoice = invoices.stream().filter(r -> "ISSUED".equals(r.status()) && !r.partial()).findFirst()
+            .or(() -> invoices.stream().filter(r -> "ISSUED".equals(r.status())).findFirst())
             .orElseGet(() -> invoices.stream().filter(r -> "DRAFT".equals(r.status())).findFirst().orElse(null));
         String remainingState = DocumentChainRules.remainingState(facts);
         String remainingReason = DocumentChainRules.remainingBlockedReason(facts);

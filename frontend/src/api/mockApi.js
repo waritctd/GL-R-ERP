@@ -21419,7 +21419,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({
         remainingInvoices: structuredClone(mockRemainingInvoices
           .filter((r) => r.ticketId === ticket.id)
-          .sort((a, b) => (a.baseNumber ?? '').localeCompare(b.baseNumber ?? '') || a.version - b.version)),
+          .sort((a, b) => (a.baseNumber ?? '').localeCompare(b.baseNumber ?? '') || a.version - b.version)
+          // spec 0029 slice 2: pooled balance money allocated oldest notice first, display only (RemainingInvoiceService#withPaid)
+          .map((r) => {
+            if (r.status !== 'ISSUED' || !(r.partial || r.deliveryRequestId != null)) return r;
+            const paid = mockBillingNoteSignedReceiptSum(db.paymentReceipts
+              .filter((x) => x.ticketId === r.ticketId && (x.kind === 'BALANCE' || x.kind === 'ADJUSTMENT')));
+            const paidAmount = mockCountedOn(r, Math.max(0, paid));
+            return { ...r, paidAmount: round2(paidAmount), outstanding: round2(Number(r.grandTotal) - paidAmount) };
+          })),
       });
     },
 

@@ -28,7 +28,10 @@ public record RemainingInvoiceDraftRequest(
     // the picks of a partial notice: resolved line seq and quantity; null on an update keeps the stored picks
     List<PartialPick> lines
 ) {
-    public record PartialPick(int seq, java.math.BigDecimal qty) {}
+    /** {@code description} (optional) is the line text the rep saw for this seq; a different resolved text means the quotation changed. */
+    public record PartialPick(int seq, java.math.BigDecimal qty, String description) {
+        public PartialPick(int seq, java.math.BigDecimal qty) { this(seq, qty, null); }
+    }
 
     public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference, LocalDate docDate,
                                         List<String> notes, Long preparerId, Long addresseeCustomerId, Boolean addresseeReset,
