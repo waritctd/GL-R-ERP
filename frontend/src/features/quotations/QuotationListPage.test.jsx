@@ -304,7 +304,7 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     ] });
     api.salesDocuments.taxInvoices.mockResolvedValue({ rows: [
       { kind: 'AI', number: 'AI2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: null, date: '2026-12-08', amount: null, moneyState: 'AI_WAITING' },
-      { kind: 'IV', number: 'IV2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: 1, date: '2026-12-06', amount: 48150, moneyState: 'SLIP_SENT', fileId: 501 },
+      { kind: 'IV', number: 'IV2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: 1, date: '2026-12-06', amount: 48150, moneyState: 'SLIP_SENT', fileId: 501, ownerId: 7, ownerName: 'พนักงาน ตัวอย่าง' },
     ] });
     const line = (extra) => ({ rowType: 'RECEIPT', status: 'COMPLETE', docType: 'QT', docNumber: null, receiptKind: 'DEPOSIT', irNumber: null, irCount: 0, dueDate: null, overdue: false, moneyState: null,
       docCode: null, expressDoneAt: null, expressDoneByName: null, docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null, fileId: null, quotationId: null, quotationLegacy: null, ...extra });
@@ -342,6 +342,15 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.getByText('ออก AI แล้ว รอรับเงิน')).not.toBeNull();
     expect(screen.getByText('สลิปถูกส่งกลับ')).not.toBeNull();
     expect(screen.queryByRole('link', { name: 'ไปหน้าใบกำกับภาษี' })).toBeNull(); // not an issuer
+    // chips and the rep picker narrow the list; the เงิน column goes on รับเงินแล้ว
+    expect(screen.getByTestId('fin-invoice-chip-WAITING').textContent).toBe('รอรับเงิน2');
+    fireEvent.change(screen.getByLabelText('กรองตามพนักงานขาย'), { target: { value: '7' } });
+    expect(screen.queryByText('AI2699901')).toBeNull();
+    expect(screen.getByText('IV2699901')).not.toBeNull();
+    fireEvent.change(screen.getByLabelText('กรองตามพนักงานขาย'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('fin-invoice-chip-PAID'));
+    expect((await screen.findAllByText('ไม่มีใบกำกับในเงื่อนไขนี้')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByTestId('fin-invoice-chip-all'));
     expect(screen.getByTestId('location-search').textContent).toBe('?view=finance&fin=invoices');
     // a focused row downloads its file on Enter; a row with nothing attached fetches nothing
     const fetched = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
