@@ -134,6 +134,7 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(rows).extracting(r -> r.number() + ":" + r.moneyState()).containsExactlyInAnyOrder(
             "IV2699001:PAY_AFTER_DELIVERY", "IV2699002:SLIP_SENT", "IV2699003:SLIP_WAITING");
         assertThat(rows).allMatch(r -> r.kind().equals("IV") && r.ticketId() == deal);
+        assertThat(rows).allMatch(r -> r.ownerId() != null && r.ownerId() == salesRepId); // the deal owner, for the rep picker
         assertThat(rows).extracting(r -> r.fileId()).containsExactlyInAnyOrder(ivFile, null, null);
 
         sql("UPDATE sales.payment_slip SET status = 'CONFIRMED' WHERE source_invoice_number = 'IV2699003' AND ticket_id = :id", deal);

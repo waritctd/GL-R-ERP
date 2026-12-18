@@ -17,7 +17,8 @@ public final class SalesDocumentsDtos {
      * which applies its own access rules), null when nothing is attached.
      */
     public record TaxInvoiceRow(String kind, String number, long ticketId, String ticketCode, String customerName,
-                                Integer roundNo, LocalDate date, BigDecimal amount, String moneyState, Long fileId) {
+                                Integer roundNo, LocalDate date, BigDecimal amount, String moneyState, Long fileId, Long ownerId,
+                                String ownerName) {
     }
 
     public record TaxInvoices(List<TaxInvoiceRow> rows) {

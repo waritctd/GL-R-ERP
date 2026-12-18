@@ -38,9 +38,11 @@ public class SalesDocumentsRepository {
                        WHEN r.payment_state = 'AFTER_DELIVERY' THEN 'PAY_AFTER_DELIVERY'
                        WHEN r.payment_state = 'BILLING' THEN 'BILLING'
                      END AS money_state,
-                     r.invoice_attachment_id AS file_id, 'DELIVERY' AS src
+                     r.invoice_attachment_id AS file_id, 'DELIVERY' AS src,
+                     t.created_by AS owner_id, {NAME} AS owner_name
                 FROM sales.delivery_request r
                 JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+                LEFT JOIN hr.employee e ON e.employee_id = t.created_by
                 LEFT JOIN LATERAL (SELECT status FROM sales.payment_slip
                                     WHERE ticket_id = r.ticket_id AND source_invoice_number = r.invoice_number
                                       AND status <> 'WITHDRAWN'
@@ -51,9 +53,10 @@ public class SalesDocumentsRepository {
                      COALESCE(NULLIF(btrim(d.customer_name), ''), t.customer_name),
                      NULL::int, d.ai_date, d.total_payable,
                      CASE WHEN %s THEN 'AI_WAITING' ELSE 'PAID' END,
-                     d.ai_attachment_id, 'DEPOSIT'
+                     d.ai_attachment_id, 'DEPOSIT', t.created_by, {NAME}
                 FROM sales.deposit_notice d
                 JOIN sales.ticket t ON t.ticket_id = d.ticket_id
+                LEFT JOIN hr.employee e ON e.employee_id = t.created_by
                WHERE d.ai_number IS NOT NULL AND d.status = 'ISSUED'
               UNION ALL
               SELECT 'AI', d.ai_number, d.ticket_id, t.code,
@@ -64,12 +67,14 @@ public class SalesDocumentsRepository {
                        ELSE (SELECT COALESCE(SUM(CASE WHEN p.kind = 'ADJUSTMENT' THEN -p.amount ELSE p.amount END), 0)
                        FROM sales.payment_receipt p WHERE p.ticket_id = d.ticket_id AND p.kind IN ('BALANCE', 'ADJUSTMENT')) <= 0 END)
                        THEN 'AI_WAITING' ELSE 'PAID' END,
-                     d.ai_attachment_id, 'REMAINING'
+                     d.ai_attachment_id, 'REMAINING', t.created_by, {NAME}
                 FROM sales.remaining_invoice d
                 JOIN sales.ticket t ON t.ticket_id = d.ticket_id
+                LEFT JOIN hr.employee e ON e.employee_id = t.created_by
                 LEFT JOIN sales.delivery_request dr ON dr.delivery_request_id = d.delivery_request_id
                WHERE d.ai_number IS NOT NULL AND d.status = 'ISSUED'
-        """.formatted(DepositNoticeRepository.AI_AWAITING_SQL);
+        """.formatted(DepositNoticeRepository.AI_AWAITING_SQL)
+        .replace("{NAME}", DepositNoticeRepository.PREPARER_NAME_SQL);
 
     public SalesDocumentsRepository(NamedParameterJdbcTemplate jdbc, TicketRepository tickets, QuietRule quietRule) {
         this.jdbc = jdbc;
@@ -92,7 +97,8 @@ public class SalesDocumentsRepository {
         return jdbc.query(sql.toString(), params, (rs, i) -> new TaxInvoiceRow(rs.getString("kind"),
             rs.getString("number"), rs.getLong("ticket_id"), rs.getString("code"), rs.getString("customer_name"),
             (Integer) rs.getObject("round_no"), localDate(rs.getDate("doc_date")), rs.getBigDecimal("amount"),
-            rs.getString("money_state"), (Long) rs.getObject("file_id")));
+            rs.getString("money_state"), (Long) rs.getObject("file_id"),
+            (Long) rs.getObject("owner_id"), rs.getString("owner_name")));
     }
 
     /** The issued import requests of a job (ticket id reference {@code %1$s}): the first number, how many, all numbers for search. */

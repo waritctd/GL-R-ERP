@@ -17,6 +17,7 @@ import { SlipFields, unresolvedReturns, useSlips } from '../paymentSlips/Payment
 import { DeliveryShortcutTab } from './DeliveryShortcut.jsx';
 import { FIN_TABS } from './finTabs.js';
 import { MoneyList } from './MoneyList.jsx';
+import { dealQuotationRepOptions } from './quotationMeta.js';
 
 // เอกสารขาย › การเงิน (spec 0015 S8, board RV4): three read only lists under one second level. The server decides who
 // may read them (SalesDocumentsService, PaymentSlipService); canViewSalesFinance only hides the toggle.
@@ -24,7 +25,10 @@ import { MoneyList } from './MoneyList.jsx';
 export { FIN_TABS };
 
 const GRID_SLIPS = 'grid-cols-[minmax(0,2fr)_minmax(8rem,.8fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(9rem,.9fr)]';
-const GRID_INVOICES = 'grid-cols-[minmax(0,2fr)_minmax(11rem,1fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(10rem,1fr)]';
+// With the เงิน column (6 columns) and without it, on the รับเงินแล้ว chip (every row would say the same).
+const GRID_INVOICES = 'grid-cols-[minmax(0,2fr)_minmax(11rem,1fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(10rem,1fr)_minmax(8rem,.8fr)]';
+const GRID_INVOICES_PAID = 'grid-cols-[minmax(0,2fr)_minmax(11rem,1fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(8rem,.8fr)]';
+const MONEY_CHIPS = [['', 'ทั้งหมด'], ['WAITING', 'รอรับเงิน'], ['PAID', 'รับเงินแล้ว']];
 
 const MONEY_STATE = {
   PAID: { label: 'รับเงินแล้ว', tone: 'success' },
@@ -177,7 +181,7 @@ function SlipsList({ rows, loading, error, canResend, canRecord }) {
   );
 }
 
-function InvoicesList({ rows, loading, error, showToast }) {
+function InvoicesList({ rows, loading, error, showToast, hideMoney, filtered }) {
   // A row click saves the file the issuer attached (IV) or the AI document; the attachment endpoint decides access.
   const inFlight = useRef(new Set()); // a second tap while the file is still coming must not save it twice
   const [busy, setBusy] = useState(null);
@@ -213,23 +217,27 @@ function InvoicesList({ rows, loading, error, showToast }) {
     { key: 'number', header: 'เลข', render: number },
     { key: 'date', header: 'วันที่', render: (r) => <span className="text-sm">{formatThaiDate(r.date)}</span> },
     { key: 'amount', header: 'ยอด', align: 'right', render: (r) => (r.amount == null ? <span className="text-sm text-text-muted">-</span> : money(r.amount)) },
-    { key: 'money', header: 'เงิน', render: state },
+    ...(hideMoney ? [] : [{ key: 'money', header: 'เงิน', render: state }]),
+    { key: 'rep', header: 'พนักงานขาย', render: (r) => <span className="text-xs">{r.ownerName ?? '-'}</span> },
   ];
   return (
-    <DataTable columns={columns} rows={rows} getRowKey={(r) => `${r.kind}-${r.number}`} gridClassName={GRID_INVOICES} loading={loading} error={error}
+    <DataTable columns={columns} rows={rows} getRowKey={(r) => `${r.kind}-${r.number}`} gridClassName={hideMoney ? GRID_INVOICES_PAID : GRID_INVOICES} loading={loading} error={error}
       hideSinglePage
       onRowSelect={download}
       mobileCard={(r) => (
         <button type="button" onClick={() => download(r)} data-testid="fin-invoice-card"
           className="grid min-h-11 w-full cursor-pointer gap-1.5 border-0 bg-transparent p-0 text-left text-text">
           <span className="flex items-start justify-between gap-2"><b className="text-sm [overflow-wrap:anywhere]">{r.customerName ?? '-'}</b>{state(r)}</span>
-          <span className="text-xs text-text-muted">{`${r.kind} ${r.number} · ${sub(r)} · ${formatThaiDate(r.date)}${r.amount == null ? '' : ` · ${formatMoney(r.amount)}`}`}</span>
+          <span className="text-xs text-text-muted">{`${r.kind} ${r.number} · ${sub(r)} · ${formatThaiDate(r.date)}${r.amount == null ? '' : ` · ${formatMoney(r.amount)}`}${r.ownerName ? ` · ${r.ownerName}` : ''}`}</span>
           {r.fileId == null ? null : <span className="inline-flex items-center gap-1 text-sm font-bold text-primary">{fileIcon(r)}{busy === r.fileId ? 'กำลังดาวน์โหลด…' : 'ดาวน์โหลด'}</span>}
         </button>
       )}
-      emptyState={{ icon: 'fileText', title: 'ยังไม่มีใบกำกับภาษี' }} />
+      emptyState={{ icon: 'fileText', title: filtered ? 'ไม่มีใบกำกับในเงื่อนไขนี้' : 'ยังไม่มีใบกำกับภาษี' }} />
   );
 }
+
+// Mirrors SalesDocumentsRepository.LIMIT: the server returns at most this many invoices.
+const INVOICE_LIST_CAP = 500;
 
 /** The การเงิน level: the เอกสาร / การเงิน switch, the three list tabs with counts, and the active list. */
 export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
@@ -246,11 +254,43 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
   const recAll = useQuery({ queryKey: queryKeys.salesDocumentsMoney({}), queryFn: () => api.salesDocuments.money({}), retry: false });
   const inv = useQuery({ queryKey: queryKeys.salesDocumentsTaxInvoices({ q }), queryFn: () => api.salesDocuments.taxInvoices({ q }).then((r) => r.rows ?? []), enabled: fin === 'invoices' && q !== '', retry: false });
   const searching = q !== '';
+  const [moneyChip, setMoneyChip] = useState('');
+  const [repFilter, setRepFilter] = useState('');
+  const invRows = (searching ? inv : invAll).data ?? [];
+  const repOptions = dealQuotationRepOptions(invRows.map((r) => ({ salesRepId: r.ownerId, salesRepName: r.ownerName })));
+  const effectiveRep = repOptions.some((o) => o.id === repFilter) ? repFilter : '';
+  const chipCount = (key) => invRows.filter((r) => (key === '' ? true : (r.moneyState === 'PAID') === (key === 'PAID'))).length;
+  const shownInv = invRows.filter((r) => (moneyChip === '' || (r.moneyState === 'PAID') === (moneyChip === 'PAID')) && (effectiveRep === '' || String(r.ownerId) === effectiveRep));
   const counts = { slips: slipRows.length, invoices: invAll.data?.length, received: recAll.data?.counts?.all };
   const searchBox = fin === 'invoices' ? (
     <input type="search" value={text} onChange={(e) => setText(e.target.value)} aria-label="ค้นหา"
       placeholder="ค้นหาเลขที่ / ลูกค้า"
       className="min-h-11 w-full rounded border border-border bg-surface px-3 text-sm max-w-sm" />
+  ) : null;
+  const invoiceFilters = fin === 'invoices' ? (
+    <div className="flex flex-wrap items-center gap-2 mobile:flex-col mobile:items-stretch">
+      {searchBox}
+      <div className="flex gap-2 overflow-x-auto" role="group" aria-label="กรองสถานะเงิน">
+        {MONEY_CHIPS.map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={moneyChip === key} data-testid={`fin-invoice-chip-${key || 'all'}`} onClick={() => setMoneyChip(key)}
+            className={cn('inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-solid px-3 text-sm',
+              moneyChip === key ? 'border-primary bg-primary-subtle font-bold text-primary' : 'border-border bg-surface text-text')}>
+            {label}<span className="tabular-nums">{chipCount(key)}</span>
+          </button>
+        ))}
+      </div>
+      {invRows.length >= INVOICE_LIST_CAP ? <small className="text-xs text-text-muted" data-testid="fin-invoice-cap">แสดง 500 ใบล่าสุด ค้นหาเพื่อดูใบที่เก่ากว่า</small> : null}
+      {repOptions.length > 0 ? (
+        <label className="flex flex-col gap-1">
+          <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted">พนักงานขาย</span>
+          <select value={effectiveRep} onChange={(e) => setRepFilter(e.target.value)} aria-label="กรองตามพนักงานขาย"
+            className="h-8 w-auto rounded border border-border bg-surface px-2 text-xs text-text mobile:min-h-[44px] mobile:w-full mobile:text-sm">
+            <option value="">ทั้งหมด</option>
+            {repOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        </label>
+      ) : null}
+    </div>
   ) : null;
 
   const pendingSlips = slipRows.filter((s) => s.status === 'PENDING');
@@ -294,14 +334,14 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
           </div>
         </div>
       )}
-      {searchBox}
+      {invoiceFilters}
       {fin === 'slips' ? <SlipsList rows={slipRows} loading={slips.isLoading} error={slips.isError} canResend={sales} canRecord={canRecord} /> : null}
       {fin === 'invoices' ? (
         <>
           {canViewTaxInvoices(user) ? (
             <Link to="/tax-invoices" className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'justify-self-start')}>ไปหน้าใบกำกับภาษี</Link>
           ) : null}
-          <InvoicesList showToast={showToast} rows={(searching ? inv : invAll).data ?? []} loading={(searching ? inv : invAll).isLoading} error={(searching ? inv : invAll).isError} />
+          <InvoicesList showToast={showToast} rows={shownInv} hideMoney={moneyChip === 'PAID'} filtered={invRows.length > 0} loading={(searching ? inv : invAll).isLoading} error={(searching ? inv : invAll).isError} />
         </>
       ) : null}
       {fin === 'received' ? <MoneyList user={user} showToast={showToast} /> : null}
