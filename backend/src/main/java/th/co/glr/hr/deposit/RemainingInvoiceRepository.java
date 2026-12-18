@@ -50,7 +50,7 @@ public class RemainingInvoiceRepository {
                r.created_by_id, r.created_by_name, r.preparer_id, r.preparer_name, r.created_at, r.updated_at,
                r.issued_by_id, r.issued_by_name, r.issued_at,
                r.addressee_customer_id, r.typed_total, r.delivery_request_id,
-               r.ai_number, r.ai_date, r.ai_attachment_id,
+               r.ai_number, r.ai_date, r.ai_attachment_id, r.partial,
                """ + AI_AWAITING_SQL + """
                AS ai_awaiting_money
           FROM sales.remaining_invoice r
@@ -88,7 +88,7 @@ public class RemainingInvoiceRepository {
         Map<Long, List<RemainingInvoiceDocumentItemDto>> byParent = new LinkedHashMap<>();
         jdbc.query("""
             SELECT id, remaining_invoice_id, seq, description, qty, unit, unit_price,
-                   discount_label, net_unit_price, amount
+                   discount_label, net_unit_price, amount, source_seq
               FROM sales.remaining_invoice_item
              WHERE remaining_invoice_id IN (:ids)
              ORDER BY remaining_invoice_id, seq
@@ -98,7 +98,8 @@ public class RemainingInvoiceRepository {
                         rs.getLong("id"), rs.getLong("remaining_invoice_id"), rs.getInt("seq"),
                         rs.getString("description"), rs.getBigDecimal("qty"), rs.getString("unit"),
                         rs.getBigDecimal("unit_price"), rs.getString("discount_label"),
-                        rs.getBigDecimal("net_unit_price"), rs.getBigDecimal("amount")));
+                        rs.getBigDecimal("net_unit_price"), rs.getBigDecimal("amount"),
+                        (Integer) rs.getObject("source_seq")));
             });
         return rows.stream().map(r -> withItems(r, byParent.getOrDefault(r.id(), List.of()))).toList();
     }
@@ -112,7 +113,7 @@ public class RemainingInvoiceRepository {
             r.itemsTotal(), r.depositDeduction(), r.netAmount(), r.vatAmount(), r.grandTotal(),
             r.createdById(), r.createdByName(), r.preparerId(), r.preparerName(), r.createdAt(), r.updatedAt(),
             r.issuedById(), r.issuedByName(), r.issuedAt(), r.addresseeCustomerId(), r.typedTotal(), r.deliveryRequestId(), items,
-            r.aiNumber(), r.aiDate(), r.aiAttachmentId(), r.aiAwaitingMoney());
+            r.aiNumber(), r.aiDate(), r.aiAttachmentId(), r.aiAwaitingMoney(), r.partial());
     }
 
     @SuppressWarnings("unchecked")
@@ -136,7 +137,8 @@ public class RemainingInvoiceRepository {
             offsetDateTime(rs, "created_at"), offsetDateTime(rs, "updated_at"),
             (Long) rs.getObject("issued_by_id"), rs.getString("issued_by_name"), offsetDateTime(rs, "issued_at"),
             (Long) rs.getObject("addressee_customer_id"), rs.getBigDecimal("typed_total"), (Long) rs.getObject("delivery_request_id"), List.of(),
-            rs.getString("ai_number"), localDate(rs, "ai_date"), (Long) rs.getObject("ai_attachment_id"), rs.getBoolean("ai_awaiting_money"));
+            rs.getString("ai_number"), localDate(rs, "ai_date"), (Long) rs.getObject("ai_attachment_id"), rs.getBoolean("ai_awaiting_money"),
+            rs.getBoolean("partial"));
     }
 
     private static LocalDate localDate(java.sql.ResultSet rs, String col) throws java.sql.SQLException {
@@ -204,6 +206,32 @@ public class RemainingInvoiceRepository {
             new MapSqlParameterSource().addValue("r", deliveryRequestId).addValue("id", id));
     }
 
+    /** Spec 0029: marks a DRAFT as a partial notice; {@code revisesId} is the ISSUED notice a revision replaces. */
+    public void setPartial(long id, boolean partial, Long revisesId) {
+        jdbc.update("UPDATE sales.remaining_invoice SET partial = :p, revises_id = :r WHERE id = :id",
+            new MapSqlParameterSource().addValue("p", partial).addValue("r", revisesId).addValue("id", id));
+    }
+
+    public Optional<Long> revisesId(long id) {
+        return jdbc.queryForList("SELECT revises_id FROM sales.remaining_invoice WHERE id = :id AND revises_id IS NOT NULL",
+            Map.of("id", id), Long.class).stream().findFirst();
+    }
+
+    /** Quantity already billed per resolved line seq by the ISSUED partial notices of this quotation, leaving out {@code excludeIds}. */
+    public Map<Integer, BigDecimal> billedBySeq(long ticketId, Long quotationId, java.util.Collection<Long> excludeIds) {
+        Map<Integer, BigDecimal> out = new java.util.HashMap<>();
+        jdbc.query("""
+            SELECT i.source_seq, SUM(i.qty) AS qty
+              FROM sales.remaining_invoice r JOIN sales.remaining_invoice_item i ON i.remaining_invoice_id = r.id
+             WHERE r.ticket_id = :t AND r.status = 'ISSUED' AND r.partial AND i.source_seq IS NOT NULL
+               AND r.customer_quotation_id IS NOT DISTINCT FROM :q AND r.id <> ALL(:ex)
+             GROUP BY i.source_seq
+            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("q", quotationId)
+                .addValue("ex", (excludeIds == null ? List.<Long>of() : List.copyOf(excludeIds)).toArray(new Long[0])),
+            rs -> { out.put(rs.getInt("source_seq"), rs.getBigDecimal("qty")); });
+        return out;
+    }
+
     /** The round number of a sent round of this deal; empty for a draft, a returned one or another deal's. */
     public Optional<Integer> sentRoundNo(long ticketId, long deliveryRequestId) {
         return jdbc.queryForList("""
@@ -228,9 +256,9 @@ public class RemainingInvoiceRepository {
             jdbc.update("""
                 INSERT INTO sales.remaining_invoice_item
                     (remaining_invoice_id, seq, description, qty, unit, unit_price, discount_label,
-                     net_unit_price, amount)
+                     net_unit_price, amount, source_seq)
                 VALUES (:parent, :seq, :description, :qty, :unit, :unitPrice, :discountLabel,
-                        :netUnitPrice, :amount)
+                        :netUnitPrice, :amount, :sourceSeq)
                 """,
                 new MapSqlParameterSource()
                     .addValue("parent", remainingInvoiceId)
@@ -238,7 +266,8 @@ public class RemainingInvoiceRepository {
                     .addValue("description", it.description())
                     .addValue("qty", it.qty()).addValue("unit", it.unit())
                     .addValue("unitPrice", it.unitPrice()).addValue("discountLabel", it.discountLabel())
-                    .addValue("netUnitPrice", it.netUnitPrice()).addValue("amount", it.amount()));
+                    .addValue("netUnitPrice", it.netUnitPrice()).addValue("amount", it.amount())
+                    .addValue("sourceSeq", it.sourceSeq()));
         }
     }
 
@@ -295,6 +324,18 @@ public class RemainingInvoiceRepository {
      * fresh base_number via #nextDocNumber instead. */
     public record PredecessorNumber(long id, String baseNumber, int version) {}
 
+    /** A partial notice is its own chain: its revision names the ISSUED row it replaces ({@code revises_id}); a first issue has none. */
+    public Optional<PredecessorNumber> lockIssuedPartialPredecessor(long draftId) {
+        return jdbc.query("""
+            SELECT p.id, p.base_number, p.version FROM sales.remaining_invoice p
+              JOIN sales.remaining_invoice d ON d.revises_id = p.id
+             WHERE d.id = :id AND p.status = 'ISSUED' AND p.partial FOR UPDATE OF p
+            """, Map.of("id", draftId), rs -> {
+                if (!rs.next()) return Optional.<PredecessorNumber>empty();
+                return Optional.of(new PredecessorNumber(rs.getLong("id"), rs.getString("base_number"), rs.getInt("version")));
+            });
+    }
+
     public Optional<PredecessorNumber> lockIssuedPredecessor(long ticketId, Long customerQuotationId, Long deliveryRequestId) {
         // A round is one chain whatever quotation it was billed from: a new number would move it behind later rounds
         // in the order received money is counted.
@@ -316,11 +357,11 @@ public class RemainingInvoiceRepository {
     public boolean laterRoundHoldsMoney(long ticketId, String baseNumber, BigDecimal total) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
             SELECT EXISTS (SELECT 1 FROM sales.remaining_invoice
-                            WHERE ticket_id = :t AND status = 'ISSUED' AND delivery_request_id IS NOT NULL AND base_number > :b)
+                            WHERE ticket_id = :t AND status = 'ISSUED' AND (delivery_request_id IS NOT NULL OR partial) AND base_number > :b)
                AND (SELECT COALESCE(SUM(CASE WHEN kind = 'ADJUSTMENT' THEN -amount ELSE amount END), 0)
                       FROM sales.payment_receipt WHERE ticket_id = :t AND kind IN ('BALANCE', 'ADJUSTMENT'))
                    > :total + (SELECT COALESCE(SUM(grand_total), 0) FROM sales.remaining_invoice
-                                WHERE ticket_id = :t AND status = 'ISSUED' AND delivery_request_id IS NOT NULL AND base_number < :b)
+                                WHERE ticket_id = :t AND status = 'ISSUED' AND (delivery_request_id IS NOT NULL OR partial) AND base_number < :b)
             """, new MapSqlParameterSource().addValue("t", ticketId).addValue("b", baseNumber).addValue("total", total),
             Boolean.class));
     }

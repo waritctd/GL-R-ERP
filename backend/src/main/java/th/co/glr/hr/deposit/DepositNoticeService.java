@@ -341,7 +341,7 @@ public class DepositNoticeService {
      * is refused: the rep lowers a round invoice first. Throwing rolls the notice edit back. */
     private void requireRoundInvoicesWithinRemainder(long ticketId, UserPrincipal actor) {
         List<RemainingInvoiceDocumentDto> rounds = remainingInvoices.findByTicket(ticketId).stream()
-            .filter(d -> "ISSUED".equals(d.status()) && d.deliveryRequestId() != null).toList();
+            .filter(d -> "ISSUED".equals(d.status()) && (d.deliveryRequestId() != null || d.partial())).toList();
         BigDecimal billed = rounds.stream().map(RemainingInvoiceDocumentDto::grandTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
         // rounds may be billed from different quotations: the total must fit under each one's remainder
         for (RemainingInvoiceDocumentDto round : rounds) {
@@ -423,6 +423,8 @@ public class DepositNoticeService {
         requireRoundInvoicesWithinRemainder(ticketId, actor);
         for (RemainingInvoiceDocumentDto inv : remainingInvoices.findByTicket(ticketId)) {
             if (!"DRAFT".equals(inv.status()) && !"ISSUED".equals(inv.status())) continue;
+            // a partial notice keeps its own picks: re-saving or issuing it recomputes its share of the deposit
+            if (inv.partial()) continue;
             String label = inv.docNumber() == null ? "ฉบับร่าง" : inv.docNumber();
             String skipReason = null;
             try {
@@ -836,6 +838,19 @@ public class DepositNoticeService {
         return new RemainingInvoiceMoney(netAmount, vatAmount, grandTotal);
     }
 
+    /** The goods lines a partial notice may pick from, with what other ISSUED partial notices of the same quotation took. */
+    List<RemainingInvoiceOptionsDto.PartialLine> partialLines(long ticketId, Long quotationId, ResolvedRemainingInvoice resolved) {
+        java.util.Map<Integer, BigDecimal> billed = remainingInvoices.billedBySeq(ticketId, quotationId, null);
+        List<RemainingInvoiceOptionsDto.PartialLine> out = new ArrayList<>();
+        for (RemainingInvoiceItemDto it : resolved.items()) {
+            if (it.qty() == null || it.qty().signum() <= 0) continue;
+            BigDecimal b = billed.getOrDefault(it.seq(), BigDecimal.ZERO);
+            out.add(new RemainingInvoiceOptionsDto.PartialLine(it.seq(), it.description(), it.unit(), it.qty(), it.amount(), b,
+                it.qty().subtract(b).max(BigDecimal.ZERO)));
+        }
+        return out;
+    }
+
     /** Prefill + preview for the download dialog. */
     public RemainingInvoiceOptionsDto getRemainingInvoiceOptions(long ticketId, UserPrincipal actor) {
         return getRemainingInvoiceOptions(ticketId, null, actor);
@@ -884,7 +899,8 @@ public class DepositNoticeService {
             resolved.defaultQuotationId(),
             blockingReason,
             blockingReason == null && tickets.depositTakenOutsidePortal(ticketId)
-                && isNoneOrZero(tickets.sumPaidOutsideRoundInvoices(ticketId))
+                && isNoneOrZero(tickets.sumPaidOutsideRoundInvoices(ticketId)),
+            blockingReason != null ? List.of() : partialLines(ticketId, quotationId != null ? quotationId : resolved.defaultQuotationId(), resolved)
         );
     }
 

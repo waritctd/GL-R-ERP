@@ -123,6 +123,31 @@ describe('RemainingInvoiceDialog — no live stored document (create flow)', () 
     });
   });
 
+  it('spec 0029: เรียกเก็บบางรายการ lists the lines, a line set to 0 is left out, and save sends the picks', async () => {
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ lines: [
+      { seq: 1, description: 'กระเบื้อง A', unit: 'ตร.ม.', qty: 10, amount: 20000, billedQty: 0, leftQty: 10 },
+      { seq: 2, description: 'กระเบื้อง B', unit: 'ตร.ม.', qty: 5, amount: 17114.18, billedQty: 0, leftQty: 5 },
+    ] }) });
+    api.storedRemainingInvoices.createDraft.mockResolvedValue({ remainingInvoice: docRow() });
+    renderDialog();
+
+    await screen.findByDisplayValue('QT-2026-0099');
+    expect(screen.queryByTestId('partial-lines')).toBeNull(); // off by default
+    fireEvent.click(screen.getByTestId('partial-switch'));
+    expect(screen.getByTestId('partial-qty-1').value).toBe('10');
+    fireEvent.click(screen.getByTestId('partial-zero-2'));
+    fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '4' } });
+    fireEvent.click(screen.getByTestId('remaining-invoice-create-draft'));
+
+    await waitFor(() => expect(api.storedRemainingInvoices.createDraft).toHaveBeenCalledTimes(1));
+    expect(api.storedRemainingInvoices.createDraft.mock.calls[0][1]).toMatchObject({ partial: true, lines: [{ seq: 1, qty: 4 }] });
+
+    // nothing picked: save is off and the reason shows
+    fireEvent.click(screen.getByTestId('partial-zero-1'));
+    expect(screen.getByTestId('remaining-invoice-create-draft').disabled).toBe(true);
+    expect(screen.getByTestId('partial-problem').textContent).toContain('อย่างน้อย 1 รายการ');
+  });
+
   it('warns before creating when the deposit taken outside the portal is not recorded, and still lets the draft be made', async () => {
     api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ depositAmount: 0, outsideDepositMissing: true }) });
     const { onClose } = renderDialog({ user: { role: 'account' } });

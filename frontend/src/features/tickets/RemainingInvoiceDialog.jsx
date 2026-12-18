@@ -16,6 +16,7 @@ import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { downloadBlob } from '../../utils/download.js';
 import { DocumentDownloadSheet } from './DocumentDownloadSheet.jsx';
+import { PartialPick, partialLiveMoney, picksToLines, pickProblem, startingPicks } from './PartialPick.jsx';
 import { warnIfBundleSkipped } from '../../utils/userMessages.js';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
@@ -296,7 +297,9 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
     return own.length ? own : all.filter((d) => d.customerQuotationId == null);
   }, [listQuery.data, scoped, scopeId, deliveryRequestId]);
   const draft = list.find((d) => d.status === 'DRAFT');
-  const issued = list.find((d) => d.status === 'ISSUED' && (d.deliveryRequestId ?? null) === deliveryRequestId);
+  // partial notices stand beside each other: none of them is "the" issued invoice of the deal
+  const issued = list.find((d) => d.status === 'ISSUED' && !d.partial && (d.deliveryRequestId ?? null) === deliveryRequestId);
+  const hasIssuedPartial = deliveryRequestId == null && list.some((d) => d.status === 'ISSUED' && d.partial);
   // Billed round by round: no new whole-balance invoice (the server refuses it).
   const billedByRound = deliveryRequestId == null && list.some((d) => d.status === 'ISSUED' && d.deliveryRequestId != null);
   const history = useMemo(
@@ -378,7 +381,7 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
               งานนี้เรียกเก็บแยกตามคำขอส่งของแล้ว ออกหรือแก้ไขได้จากคำขอส่งของแต่ละครั้ง
             </p>
           ) : canWrite ? (
-            <CreateForm ticketId={ticketId} onCreated={invalidateList} onClose={onClose} user={user} initialQuotationId={initialQuotationId} deliveryRequestId={deliveryRequestId} />
+            <CreateForm ticketId={ticketId} onCreated={invalidateList} onClose={onClose} user={user} initialQuotationId={initialQuotationId} deliveryRequestId={deliveryRequestId} forcePartial={hasIssuedPartial} />
           ) : (
             <WaitingForSalesState />
           )}
@@ -555,6 +558,10 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
   const previewFailed = !previewLoading && (depositReferenceOptionsQuery.isError || !freshPreview);
   const previewBlocking = !previewLoading && !previewFailed ? freshPreview.blockingReason : null;
 
+  const pickLines = freshPreview?.lines ?? [];
+  const draftPicks = () => startingPicks(pickLines, Object.fromEntries((draft.items ?? []).filter((it) => it.sourceSeq != null).map((it) => [it.sourceSeq, it.qty])));
+  const [picks, setPicks] = useState({});
+  useEffect(() => { if (draft.partial) setPicks(draftPicks()); }, [draft, freshPreview]); // eslint-disable-line react-hooks/exhaustive-deps
   const [reference, setReference] = useState(draft.reference ?? '');
   const [depositReference, setDepositReference] = useState(draft.depositReference ?? '');
   const [docDate, setDocDate] = useState(draft.docDate ?? '');
@@ -595,7 +602,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     setError(null);
     setSaving(true);
     try {
-      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...names });
+      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...(draft.partial ? { lines: picksToLines(picks) } : {}), ...names });
       await onSaved?.();
     } catch (err) {
       setError(err.message || 'บันทึกไม่สำเร็จ');
@@ -613,7 +620,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     setError(null);
     setIssuing(true);
     try {
-      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...names });
+      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...(draft.partial ? { lines: picksToLines(picks) } : {}), ...names });
       await api.storedRemainingInvoices.issue(draft.id);
       await onIssued?.();
     } catch (err) {
@@ -649,10 +656,11 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     }
   }
 
-  const busy = saving || issuing || deleting;
+  const busy = saving || issuing || deleting || (draft.partial && Boolean(pickProblem(pickLines, picks)));
   const live = liveRemainingMoney(draft, typedTotal);
   // the issue confirm: the same calculation on the server's fresh (untyped) preview, so its lines add up as the PDF's
-  const issueMoney = freshPreview ? liveRemainingMoney({ itemsTotal: freshPreview.itemsTotal,
+  const partialFigures = draft.partial && freshPreview ? partialLiveMoney(freshPreview, pickLines, picks) : null;
+  const issueMoney = partialFigures ? { adjustment: null, vat: partialFigures.vat, grand: partialFigures.grand } : freshPreview ? liveRemainingMoney({ itemsTotal: freshPreview.itemsTotal,
     depositDeduction: freshPreview.depositAmount, netAmount: freshPreview.netAmount, vatAmount: freshPreview.vatAmount,
     grandTotal: freshPreview.totalPayable, typedTotal: null }, typedTotal) : null;
 
@@ -710,7 +718,9 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
         </div>
       </Section>
 
-      {draft.items?.length ? <StoredItems items={draft.items} /> : null}
+      {draft.partial && pickLines.length > 0 ? (
+        <PartialPick options={freshPreview} lines={pickLines} picks={picks} setPicks={setPicks} enabled onToggle={() => {}} locked />
+      ) : draft.items?.length ? <StoredItems items={draft.items} /> : null}
 
       <Section title="เงื่อนไข">
         <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
@@ -788,8 +798,8 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
             {previewBlocking ? <p className="m-0 font-bold text-danger" role="alert">{previewBlocking}</p> : null}
             {!previewLoading && !previewFailed && !previewBlocking ? (
               <>
-                <div className="flex justify-between"><span className="text-text-muted">ยอดสินค้า</span><span>{formatMoney(freshPreview.itemsTotal)}</span></div>
-                <div className="flex justify-between"><span className="text-text-muted">หักมัดจำ</span><span>{formatMoney(freshPreview.depositAmount)}</span></div>
+                <div className="flex justify-between"><span className="text-text-muted">ยอดสินค้า</span><span>{formatMoney(partialFigures ? partialFigures.goods : freshPreview.itemsTotal)}</span></div>
+                <div className="flex justify-between"><span className="text-text-muted">หักมัดจำ</span><span>{formatMoney(partialFigures ? partialFigures.deposit : freshPreview.depositAmount)}</span></div>
                 {issueMoney.adjustment != null ? (
                   <div className="flex justify-between"><span className="text-text-muted">{adjustmentLabel(draft)}</span><span>{formatMoney(issueMoney.adjustment)}</span></div>
                 ) : null}
@@ -837,8 +847,10 @@ function OutsideDepositWarning({ ticketId, recorder, onClose }) {
  * whose terminal action creates a STORED DRAFT (`api.storedRemainingInvoices.createDraft`) instead
  * of downloading a one-shot file.
  */
-function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotationId = null, deliveryRequestId = null }) {
+function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotationId = null, deliveryRequestId = null, forcePartial = false }) {
   const [selectedQuotationId, setSelectedQuotationId] = useState(initialQuotationId);
+  const [partial, setPartial] = useState(forcePartial);
+  const [picks, setPicks] = useState({});
 
   const optionsQuery = useQuery({
     queryKey: queryKeys.remainingInvoiceOptions(ticketId, selectedQuotationId),
@@ -862,6 +874,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
     setDepositReference(options.defaultDepositReference ?? '');
     setIssueDate(options.defaultIssueDate ?? '');
     setSelectedNoteIds((options.noteTemplates ?? []).filter((t) => t.defaultSelected).map((t) => t.id));
+    setPicks(startingPicks(options.lines));
     setInitialized(true);
   }, [options]);
 
@@ -886,6 +899,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
         quotationId: selectedQuotationId ?? options?.defaultQuotationId ?? undefined,
         reference, depositReference, docDate: issueDate, notes: noteTexts,
         ...(deliveryRequestId != null ? { deliveryRequestId } : {}),
+        ...(partial ? { partial: true, lines: picksToLines(picks) } : {}),
       });
       await onCreated?.();
     } catch (err) {
@@ -895,7 +909,9 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
     }
   }
 
-  const canCreate = initialized && !blockingReason && !creating;
+  const pickLines = options?.lines ?? [];
+  const partialOn = partial && deliveryRequestId == null;
+  const canCreate = initialized && !blockingReason && !creating && !(partialOn && pickProblem(pickLines, picks));
   const outsideDepositMissing = options?.outsideDepositMissing === true;
 
   return (
@@ -926,6 +942,11 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
               data-testid="remaining-invoice-blocking-reason">
               {blockingReason} — สร้างร่างไม่ได้จนกว่าจะแก้ไข
             </p>
+          ) : null}
+
+          {deliveryRequestId == null && pickLines.length > 0 && !blockingReason ? (
+            <PartialPick options={options} lines={pickLines} picks={picks} setPicks={setPicks} enabled={partialOn}
+              onToggle={(on) => { setPartial(on); if (on) setPicks(startingPicks(pickLines)); }} locked={forcePartial} />
           ) : null}
 
           <Section title="ข้อมูลเอกสาร">
@@ -991,7 +1012,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
             </fieldset>
           </Section>
 
-          <Section title="ยอดรวม">
+          {partialOn ? null : <Section title="ยอดรวม">
             <TotalsBlock
               rows={[
                 { label: 'จำนวนรายการ', value: options.itemCount },
@@ -1001,7 +1022,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
                 { label: 'ภาษีมูลค่าเพิ่ม 7%', value: formatMoney(options.vatAmount) },
               ]}
               payable={{ label: 'ยอดชำระ', value: formatMoney(options.totalPayable) }} />
-          </Section>
+          </Section>}
 
           {createError ? <p className="m-0 text-sm font-bold text-danger" role="alert">{createError}</p> : null}
 

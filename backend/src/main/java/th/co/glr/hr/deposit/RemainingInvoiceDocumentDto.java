@@ -59,8 +59,29 @@ public record RemainingInvoiceDocumentDto(
     String            aiNumber,
     LocalDate         aiDate,
     Long              aiAttachmentId,
-    boolean           aiAwaitingMoney
+    boolean           aiAwaitingMoney,
+
+    // V289 (spec 0029): bills picked lines and quantities only; never defines what is owed
+    boolean           partial
 ) {
+    /** The pre-V289 shape (no partial flag). */
+    public RemainingInvoiceDocumentDto(long id, long ticketId, Long customerQuotationId, Long depositNoticeId,
+            String baseNumber, int version, String docNumber, String status, Long supersededById, String reference,
+            String depositReference, LocalDate docDate, List<String> notes, String customerName, String customerTaxId,
+            String customerBranch, String customerAddress, String projectName, BigDecimal itemsTotal,
+            BigDecimal depositDeduction, BigDecimal netAmount, BigDecimal vatAmount, BigDecimal grandTotal,
+            Long createdById, String createdByName, Long preparerId, String preparerName, OffsetDateTime createdAt,
+            OffsetDateTime updatedAt, Long issuedById, String issuedByName, OffsetDateTime issuedAt,
+            Long addresseeCustomerId, BigDecimal typedTotal, Long deliveryRequestId,
+            List<RemainingInvoiceDocumentItemDto> items, String aiNumber, LocalDate aiDate, Long aiAttachmentId,
+            boolean aiAwaitingMoney) {
+        this(id, ticketId, customerQuotationId, depositNoticeId, baseNumber, version, docNumber, status, supersededById,
+            reference, depositReference, docDate, notes, customerName, customerTaxId, customerBranch, customerAddress,
+            projectName, itemsTotal, depositDeduction, netAmount, vatAmount, grandTotal, createdById, createdByName,
+            preparerId, preparerName, createdAt, updatedAt, issuedById, issuedByName, issuedAt, addresseeCustomerId,
+            typedTotal, deliveryRequestId, items, aiNumber, aiDate, aiAttachmentId, aiAwaitingMoney, false);
+    }
+
     /** The pre-V272 shape (no AI number) -- kept so every existing construction site compiles unchanged. */
     public RemainingInvoiceDocumentDto(long id, long ticketId, Long customerQuotationId, Long depositNoticeId,
             String baseNumber, int version, String docNumber, String status, Long supersededById, String reference,
@@ -75,7 +96,7 @@ public record RemainingInvoiceDocumentDto(
             reference, depositReference, docDate, notes, customerName, customerTaxId, customerBranch, customerAddress,
             projectName, itemsTotal, depositDeduction, netAmount, vatAmount, grandTotal, createdById, createdByName,
             preparerId, preparerName, createdAt, updatedAt, issuedById, issuedByName, issuedAt, addresseeCustomerId,
-            typedTotal, deliveryRequestId, items, null, null, null, false);
+            typedTotal, deliveryRequestId, items, null, null, null, false, false);
     }
 
     public IssueNames names() {

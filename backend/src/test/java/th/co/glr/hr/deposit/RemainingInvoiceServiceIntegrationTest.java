@@ -330,6 +330,51 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("ใบแจ้งหนี้รายคำขอรวมกัน"));
     }
 
+    /** Spec 0029: a partial notice bills picked quantities with a pro rata deposit, never changes the payable, and the last one takes the exact remainder. */
+    @Test
+    void partialNotices_billPickedQuantities_leaveThePayableUnchanged_andTheLastTakesTheRemainder() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Partial");
+        long ticketId = fixture.ticketId();
+        ticketService.confirmDepositPaid(ticketId, accountActor);
+        BigDecimal payable = tickets.payableAmount(ticketId);
+        RemainingInvoiceOptionsDto options = depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor);
+        var lines = options.lines();
+        assertThat(lines).isNotEmpty();
+
+        // half of every line
+        var half = lines.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(),
+            l.qty().divide(new BigDecimal("2"), 2, java.math.RoundingMode.HALF_UP))).toList();
+        RemainingInvoiceDocumentDto first = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId,
+            partialRequest(half), salesActor).id(), salesActor);
+        assertThat(first.partial()).isTrue();
+        assertThat(first.items()).hasSameSizeAs(lines).allSatisfy(it -> assertThat(it.sourceSeq()).isNotNull());
+        assertThat(first.depositDeduction()).isPositive().isLessThan(options.depositAmount());
+        assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
+
+        // what is left shrinks, a pick over it is refused naming the line, and a plain notice is refused
+        var after = depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor).lines();
+        assertThat(after.get(0).billedQty()).isEqualByComparingTo(half.get(0).qty());
+        var over = lines.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(), l.qty())).toList();
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, partialRequest(over), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, null, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        // the rest: both stay ISSUED under their own numbers, together exactly the remainder
+        var rest = after.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(), l.leftQty())).toList();
+        RemainingInvoiceDocumentDto second = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId,
+            partialRequest(rest), salesActor).id(), salesActor);
+        assertThat(second.baseNumber()).isNotEqualTo(first.baseNumber());
+        assertThat(remainingInvoiceService.get(first.id(), salesActor).status()).isEqualTo("ISSUED");
+        assertThat(first.grandTotal().add(second.grandTotal())).isEqualByComparingTo(options.totalPayable());
+        assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
+        assertThat(remainingInvoiceService.getPdf(second.id(), salesActor)).isNotEmpty();
+    }
+
+    private static RemainingInvoiceDraftRequest partialRequest(java.util.List<RemainingInvoiceDraftRequest.PartialPick> lines) {
+        return new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null, null, null, true, lines);
+    }
+
     @Test
     void roundOfAPricingRequestOrder_hasAnExpectedAmount_throughItsAcceptedQuotationLines() {
         DealFixture fixture = buildDealWithIssuedNotice(salesActor, "RoundValue");

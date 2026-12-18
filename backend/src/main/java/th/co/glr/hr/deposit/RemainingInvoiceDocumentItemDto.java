@@ -13,5 +13,12 @@ public record RemainingInvoiceDocumentItemDto(
     BigDecimal unitPrice,
     String     discountLabel,
     BigDecimal netUnitPrice,
-    BigDecimal amount
-) {}
+    BigDecimal amount,
+    Integer    sourceSeq
+) {
+    public RemainingInvoiceDocumentItemDto(long id, long remainingInvoiceId, int seq, String description, BigDecimal qty,
+                                           String unit, BigDecimal unitPrice, String discountLabel,
+                                           BigDecimal netUnitPrice, BigDecimal amount) {
+        this(id, remainingInvoiceId, seq, description, qty, unit, unitPrice, discountLabel, netUnitPrice, amount, null);
+    }
+}

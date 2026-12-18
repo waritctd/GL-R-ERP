@@ -48,8 +48,13 @@ public record RemainingInvoiceOptionsDto(
     Long       defaultQuotationId,
     String     blockingReason,
     /** Deposit taken outside the portal and no receipt recorded yet: the invoice would bill in full. A warning only. */
-    boolean    outsideDepositMissing
+    boolean    outsideDepositMissing,
+    /** Spec 0029: the quotation's goods lines for the partial picker (qty above 0 only). */
+    List<PartialLine> lines
 ) {
+    /** One pickable goods line: {@code seq} is the resolved line's own seq; billedQty = on other ISSUED partial notices. */
+    public record PartialLine(int seq, String description, String unit, BigDecimal qty, BigDecimal amount, BigDecimal billedQty, BigDecimal leftQty) {}
+
     /** One selectable reference/deposit-reference suggestion: value is what the caller would send back as the query
      * param, label is what the dialog displays (identical today, kept separate so a future richer label — e.g.
      * amount alongside a receipt ref — does not require a shape change). */

@@ -2675,6 +2675,7 @@ const mockImportRequests = []; // ImportRequestDto-shaped rows, each carrying it
 // as the stateless remainingInvoiceOptions mock method, so a caller never sees two different
 // "preview" numbers under mock mode.
 let mockRemainingInvoiceSeq = 1;
+const MOCK_PARTIAL_BILLED = 'งานนี้มีใบแจ้งหนี้บางส่วนหรือเรียกเก็บตามคำขอส่งของแล้ว จึงออกใบแจ้งหนี้ทั้งจำนวนไม่ได้ กรุณาเปิดใบแจ้งหนี้ส่วนที่เหลือแล้วเปิด "เรียกเก็บบางรายการ" เพื่อเรียกเก็บส่วนที่เหลือ';
 const mockRemainingInvoices = []; // RemainingInvoiceDocumentDto-shaped rows, each with its own `items`.
 // GET /api/deal-quotations rows' `documents` (DealDocumentRows.QuotationDocuments): the deal's one notice and THIS quotation's
 // invoices, null when there are none. Read live, so a notice made through the mock shows up on the list.
@@ -2851,6 +2852,68 @@ function mockRemainingInvoiceSnapshot(ticket, typedTotal = null) {
   return { items, itemsTotal, depositDeduction, netAmount, vatAmount, grandTotal, typedTotal: null };
 }
 
+// Spec 0029 (shape level): the picks of a partial notice -> stored lines and money (RemainingInvoiceService#buildPartial).
+// excludeId = the row being edited (and the notice it revises), whose own quantities never count as already billed.
+function mockPartialBilled(ticketId, excludeIds = []) {
+  const billed = {};
+  for (const r of mockRemainingInvoices) {
+    if (r.ticketId !== ticketId || r.status !== 'ISSUED' || !r.partial || excludeIds.includes(r.id)) continue;
+    for (const it of r.items) if (it.sourceSeq != null) billed[it.sourceSeq] = (billed[it.sourceSeq] ?? 0) + Number(it.qty);
+  }
+  return billed;
+}
+function mockPartialLines(ticketId, snapItems, excludeIds = []) {
+  const billed = mockPartialBilled(ticketId, excludeIds);
+  return snapItems.filter((it) => it.qty > 0).map((it) => ({
+    seq: it.seq, description: it.description, unit: it.unit, qty: it.qty, amount: it.amount,
+    billedQty: billed[it.seq] ?? 0, leftQty: round2(it.qty - (billed[it.seq] ?? 0)),
+  }));
+}
+function mockApplyPartial(ticket, snap, lines, excludeIds, typedTotal) {
+  const goods = mockPartialLines(ticket.id, snap.items, excludeIds);
+  const pick = {};
+  for (const l of lines ?? []) {
+    const qty = Number(l.qty);
+    if (!(qty >= 0) || Math.round(qty * 100) / 100 !== qty) fail('จำนวนต้องไม่ติดลบ และมีทศนิยมไม่เกิน 2 ตำแหน่ง', 400);
+    if (!goods.some((g) => g.seq === l.seq)) fail('ไม่พบรายการที่เลือกในใบเสนอราคา', 400);
+    pick[l.seq] = qty;
+  }
+  if (!Object.values(pick).some((q) => q > 0)) fail('กรุณาเลือกรายการที่ต้องการเรียกเก็บอย่างน้อย 1 รายการ', 400);
+  const items = [];
+  let picked = 0;
+  let takesAll = true;
+  for (const g of goods) {
+    const p = pick[g.seq] ?? 0;
+    if (p > g.leftQty) fail(`รายการ "${g.description}" เรียกเก็บได้อีกไม่เกิน ${g.leftQty} ${g.unit ?? ''}`.trim(), 409);
+    if (p !== g.leftQty) takesAll = false;
+    if (p === 0) continue;
+    picked += (g.amount * p) / g.qty;
+    const src = snap.items.find((it) => it.seq === g.seq);
+    items.push({ ...src, seq: items.length + 1, qty: p, amount: round2(src.netUnitPrice * p), sourceSeq: g.seq });
+  }
+  const sumGoods = goods.reduce((s, g) => s + g.amount, 0);
+  const share = picked / sumGoods;
+  const vatRate = snap.itemsTotal > 0 ? round2(snap.vatAmount / Math.max(snap.netAmount, 0.01)) : 0.07;
+  const itemsTotal = round2(snap.itemsTotal * share);
+  const depositDeduction = round2(snap.depositDeduction * share);
+  const others = mockRemainingInvoices.filter((r) => r.ticketId === ticket.id && r.status === 'ISSUED'
+    && (r.partial || r.deliveryRequestId != null) && !excludeIds.includes(r.id)).reduce((s, r) => s + Number(r.grandTotal), 0);
+  const cap = round2(snap.grandTotal - others);
+  let grand;
+  if (typedTotal != null) {
+    grand = round2(Number(typedTotal));
+    if (!(grand > 0) || grand > cap) fail(`ยอดชำระต้องมากกว่า 0 และไม่เกินยอดคงเหลือ (฿${cap.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`, 400);
+  } else if (takesAll) {
+    grand = Math.max(0, cap);
+  } else {
+    const net = round2(itemsTotal - depositDeduction);
+    grand = round2(net + round2(net * vatRate));
+  }
+  const vatAmount = round2((grand * vatRate) / (1 + vatRate));
+  return { items, itemsTotal, depositDeduction, netAmount: round2(grand - vatAmount), vatAmount, grandTotal: grand,
+    typedTotal: typedTotal != null ? grand : null };
+}
+
 // ── The STORED ใบวางบิล aggregate ──
 // A CUSTOMER-level cover sheet (not ticket-level, unlike remaining invoices above) rolling several
 // already-ISSUED remaining invoices / deposit notices -- possibly across several of the customer's
@@ -2922,9 +2985,9 @@ function mockBillingNoteSignedReceiptSum(receipts) {
 
 // Round invoices share the deal's balance money, oldest number first (BillingNoteRepository); a lone invoice takes it all.
 function mockCountedOn(ri, paid) {
-  if (ri.deliveryRequestId == null) return paid;
+  if (ri.deliveryRequestId == null && !ri.partial) return paid;
   const earlier = mockRemainingInvoices
-    .filter((o) => o.ticketId === ri.ticketId && o.status === 'ISSUED' && o.deliveryRequestId != null && o.docNumber < ri.docNumber)
+    .filter((o) => o.ticketId === ri.ticketId && o.status === 'ISSUED' && (o.deliveryRequestId != null || o.partial) && o.docNumber < ri.docNumber)
     .reduce((sum, o) => sum + Number(o.grandTotal), 0);
   return Math.min(Number(ri.grandTotal), Math.max(0, paid - earlier));
 }
@@ -13454,6 +13517,7 @@ export const api = {
           blockingReason: null,
           // DepositNoticeService: the deposit was taken before the portal and no receipt is recorded yet.
           outsideDepositMissing: mockDepositTakenOutside(ticket) && !(sumPaid(id) > 0),
+          lines: mockPartialLines(ticket.id, mockRemainingInvoiceSnapshot(ticket).items),
         },
       });
     },
@@ -21300,7 +21364,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       mockRequireRemainingPrerequisites(ticket);
       const quotationId = payload.quotationId ?? null;
-      const alreadyLive = mockRemainingInvoices.some((r) => r.ticketId === ticket.id
+      const partial = payload.partial === true;
+      if (partial && payload.deliveryRequestId != null) fail('ใบแจ้งหนี้ตามคำขอส่งของเรียกเก็บบางรายการไม่ได้', 400);
+      if (partial && !(payload.lines ?? []).length) fail('กรุณาเลือกรายการที่ต้องการเรียกเก็บอย่างน้อย 1 รายการ', 400);
+      if (!partial && payload.deliveryRequestId == null && mockRemainingInvoices.some((r) => r.ticketId === ticket.id
+        && r.status === 'ISSUED' && (r.partial || r.deliveryRequestId != null))) fail(MOCK_PARTIAL_BILLED, 409);
+      const alreadyLive = !partial && mockRemainingInvoices.some((r) => r.ticketId === ticket.id
         && (r.status === 'DRAFT' || r.status === 'ISSUED')
         && (r.customerQuotationId ?? null) === quotationId
         && (r.deliveryRequestId ?? null) === (payload.deliveryRequestId ?? null));
@@ -21312,19 +21381,20 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // quotation chain also blocks a new draft, even though an ISSUED sibling of a different chain
       // is fine (that is the "new chain replaces the old one" flow issue() below implements).
       const anotherDraftLive = mockRemainingInvoices.some((r) => r.ticketId === ticket.id
-        && r.status === 'DRAFT' && !((r.customerQuotationId ?? null) === quotationId
-          && (r.deliveryRequestId ?? null) === (payload.deliveryRequestId ?? null)));
+        && r.status === 'DRAFT' && (partial || !((r.customerQuotationId ?? null) === quotationId
+          && (r.deliveryRequestId ?? null) === (payload.deliveryRequestId ?? null))));
       if (anotherDraftLive) {
         fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือคำขอส่งของอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
       }
-      const snap = mockRemainingInvoiceSnapshot(ticket, payload.typedTotal ?? null);
+      const snap = partial ? mockApplyPartial(ticket, mockRemainingInvoiceSnapshot(ticket), payload.lines, [], payload.typedTotal ?? null)
+        : mockRemainingInvoiceSnapshot(ticket, payload.typedTotal ?? null);
       const firstQ = (ticket.quotations ?? [])[0];
       const notes = payload.notes ?? mockNoteTemplates.filter((t) => t.defaultSelected).map((t) => t.text);
       const now = new Date().toISOString();
       const id = mockRemainingInvoiceSeq++;
       mockRemainingInvoices.push({
         id, ticketId: ticket.id, customerQuotationId: quotationId, depositNoticeId: null,
-        deliveryRequestId: payload.deliveryRequestId ?? null,
+        deliveryRequestId: payload.deliveryRequestId ?? null, partial, revisesId: null,
         baseNumber: null, version: 1, docNumber: null, status: 'DRAFT', supersededById: null,
         reference: payload.reference ?? (firstQ ? firstQ.number : null),
         depositReference: payload.depositReference ?? null,
@@ -21369,7 +21439,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (row.status !== 'DRAFT') fail('ใบแจ้งหนี้ส่วนที่เหลือนี้ไม่ได้อยู่ในสถานะร่าง (DRAFT)', 409);
       mockApplyIssueNames(row, payload, ticket);
       // the dialog sends its whole body, so an absent typedTotal clears it (RemainingInvoiceService#updateDraft)
-      const snap = mockRemainingInvoiceSnapshot(ticket, payload.typedTotal ?? null);
+      const snap = row.partial
+        ? mockApplyPartial(ticket, mockRemainingInvoiceSnapshot(ticket),
+          payload.lines ?? row.items.filter((it) => it.sourceSeq != null).map((it) => ({ seq: it.sourceSeq, qty: it.qty })),
+          [row.id, row.revisesId].filter((x) => x != null), payload.typedTotal ?? null)
+        : mockRemainingInvoiceSnapshot(ticket, payload.typedTotal ?? null);
       row.items = snap.items.map((it, i) => ({ id: `${row.id}-${i + 1}`, remainingInvoiceId: row.id, ...it }));
       row.itemsTotal = snap.itemsTotal; row.depositDeduction = snap.depositDeduction;
       row.netAmount = snap.netAmount; row.vatAmount = snap.vatAmount; row.grandTotal = snap.grandTotal;
@@ -21395,7 +21469,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockRequireRemainingPrerequisites(ticket);
       if (!row.items.length) fail('ใบแจ้งหนี้ส่วนที่เหลือยังไม่มีรายการสินค้า', 409);
 
-      const predecessor = mockRemainingInvoices.find((r) => r.ticketId === row.ticketId
+      if (!row.partial && row.deliveryRequestId == null && mockRemainingInvoices.some((r) => r.ticketId === row.ticketId
+        && r.status === 'ISSUED' && (r.partial || r.deliveryRequestId != null))) fail(MOCK_PARTIAL_BILLED, 409);
+      const predecessor = row.partial ? mockRemainingInvoices.find((r) => r.id === row.revisesId && r.status === 'ISSUED')
+        : mockRemainingInvoices.find((r) => r.ticketId === row.ticketId && !r.partial
         && (row.deliveryRequestId != null || (r.customerQuotationId ?? null) === (row.customerQuotationId ?? null)) && r.status === 'ISSUED'
         && (r.deliveryRequestId ?? null) === (row.deliveryRequestId ?? null));
       let baseNumber;
@@ -21416,7 +21493,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       for (const sibling of mockRemainingInvoices) {
         // another round's invoice stays; a plain one gives way to round billing
         if (sibling.id !== row.id && sibling.ticketId === row.ticketId && sibling.status === 'ISSUED'
-          && (sibling.deliveryRequestId == null || sibling.deliveryRequestId === row.deliveryRequestId)) {
+          && ((row.partial && sibling.id === row.revisesId) || (!sibling.partial
+            && (sibling.deliveryRequestId == null || sibling.deliveryRequestId === row.deliveryRequestId)))) {
           sibling.status = 'SUPERSEDED';
           sibling.supersededById = row.id;
         }
@@ -21463,6 +21541,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockRemainingInvoices.push({
         ...clone,
         id: newId, baseNumber: null, version: 1, docNumber: null, status: 'DRAFT', supersededById: null,
+        revisesId: issued.partial ? issued.id : null,
         createdById: user.id, createdByName: user.name,
         // ผู้จัดทำ defaults to the deal's owner
         preparerId: ticket.createdById ?? user.id, preparerName: ticket.createdByName ?? user.name,
