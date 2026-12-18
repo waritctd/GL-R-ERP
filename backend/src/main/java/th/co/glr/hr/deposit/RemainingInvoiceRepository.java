@@ -25,13 +25,23 @@ public class RemainingInvoiceRepository {
         this.jdbc = jdbc;
     }
 
-    /** Spec 0015 AC-13 (alias r): an AI number on an issued invoice whose money is not in. */
-    public static final String AI_AWAITING_SQL = """
-        (r.ai_number IS NOT NULL AND r.status = 'ISSUED' AND CASE WHEN r.delivery_request_id IS NOT NULL
-            THEN NOT EXISTS (SELECT 1 FROM sales.delivery_request dr WHERE dr.delivery_request_id = r.delivery_request_id AND dr.receipt_id IS NOT NULL)
+    /** Spec 0015 AC-13: an AI number on an issued invoice whose money is not in. A round invoice looks at its round's
+     * receipt; a partial notice at its OWN share of the pooled BALANCE money, oldest base_number first (the allocation of
+     * RemainingInvoiceService#withPaid and BillingNoteRepository); a whole notice at the whole pool. {@code alias} is the
+     * remaining_invoice alias of the caller's query. */
+    public static String aiAwaitingSql(String alias) {
+        return """
+        ({a}.ai_number IS NOT NULL AND {a}.status = 'ISSUED' AND CASE WHEN {a}.delivery_request_id IS NOT NULL
+            THEN NOT EXISTS (SELECT 1 FROM sales.delivery_request x2 WHERE x2.delivery_request_id = {a}.delivery_request_id AND x2.receipt_id IS NOT NULL)
             ELSE (SELECT COALESCE(SUM(CASE WHEN p.kind = 'ADJUSTMENT' THEN -p.amount ELSE p.amount END), 0)
-            FROM sales.payment_receipt p WHERE p.ticket_id = r.ticket_id AND p.kind IN ('BALANCE', 'ADJUSTMENT')) <= 0 END)
-        """;
+            FROM sales.payment_receipt p WHERE p.ticket_id = {a}.ticket_id AND p.kind IN ('BALANCE', 'ADJUSTMENT'))
+            - CASE WHEN {a}.partial THEN COALESCE((SELECT SUM(o.grand_total) FROM sales.remaining_invoice o
+                WHERE o.ticket_id = {a}.ticket_id AND o.status = 'ISSUED' AND (o.delivery_request_id IS NOT NULL OR o.partial)
+                  AND o.base_number < {a}.base_number), 0) ELSE 0 END <= 0 END)
+        """.replace("{a}", alias);
+    }
+
+    public static final String AI_AWAITING_SQL = aiAwaitingSql("r");
 
     /** The customer header is the QUOTATION's party customer whenever the reference names a new-engine quotation of this
      * deal that has a party (a deal can hold several BUYER parties, and the stored snapshot may name the headline one);
@@ -215,6 +225,14 @@ public class RemainingInvoiceRepository {
     public Optional<Long> revisesId(long id) {
         return jdbc.queryForList("SELECT revises_id FROM sales.remaining_invoice WHERE id = :id AND revises_id IS NOT NULL",
             Map.of("id", id), Long.class).stream().findFirst();
+    }
+
+    /** The row itself and the ISSUED notice it revises: neither counts as "already billed" or against the cap. */
+    public java.util.Set<Long> selfIds(long id) {
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        ids.add(id);
+        revisesId(id).ifPresent(ids::add);
+        return ids;
     }
 
     /** Quantity already billed per resolved line seq by the ISSUED partial notices of this quotation, leaving out {@code excludeIds}. */

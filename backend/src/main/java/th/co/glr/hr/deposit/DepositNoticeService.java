@@ -838,9 +838,17 @@ public class DepositNoticeService {
         return new RemainingInvoiceMoney(netAmount, vatAmount, grandTotal);
     }
 
-    /** The goods lines a partial notice may pick from, with what other ISSUED partial notices of the same quotation took. */
-    List<RemainingInvoiceOptionsDto.PartialLine> partialLines(long ticketId, Long quotationId, ResolvedRemainingInvoice resolved) {
-        java.util.Map<Integer, BigDecimal> billed = remainingInvoices.billedBySeq(ticketId, quotationId, null);
+    /** The quotation a stored remaining invoice belongs to: the caller's id, or the default (newest qualifying); null when
+     * no legacy quotation qualifies, whatever id was sent. One rule for the draft and for the options that preview it. */
+    static Long storedQuotationId(ResolvedRemainingInvoice resolved, Long requested) {
+        return resolved.defaultQuotationId() == null || requested == null ? resolved.defaultQuotationId() : requested;
+    }
+
+    /** The goods lines a partial notice may pick from, with what other ISSUED partial notices of the same quotation took
+     * (leaving out {@code excludeIds}: the draft being edited and the issued notice it revises). */
+    List<RemainingInvoiceOptionsDto.PartialLine> partialLines(long ticketId, Long quotationId, ResolvedRemainingInvoice resolved,
+                                                              java.util.Collection<Long> excludeIds) {
+        java.util.Map<Integer, BigDecimal> billed = remainingInvoices.billedBySeq(ticketId, quotationId, excludeIds);
         List<RemainingInvoiceOptionsDto.PartialLine> out = new ArrayList<>();
         for (RemainingInvoiceItemDto it : resolved.items()) {
             if (it.qty() == null || it.qty().signum() <= 0) continue;
@@ -864,7 +872,7 @@ public class DepositNoticeService {
             for (String text : java.util.Arrays.asList(rl.quotationDescription(), rl.description())) {
                 if (text == null || rest.compareTo(rl.qty()) < 0) continue; // the linked text wins; its own text only when that found nothing
                 for (RemainingInvoiceOptionsDto.PartialLine pl : lines) {
-                    if (rest.signum() <= 0 || !pl.description().trim().equals(text.trim())) continue;
+                    if (rest.signum() <= 0 || pl.description() == null || !pl.description().trim().equals(text.trim())) continue;
                     BigDecimal q = rest.min(pl.leftQty().subtract(take.getOrDefault(pl.seq(), BigDecimal.ZERO))).max(BigDecimal.ZERO);
                     if (q.signum() > 0) {
                         take.merge(pl.seq(), q, BigDecimal::add);
@@ -891,6 +899,11 @@ public class DepositNoticeService {
 
     /** deliveryRequestId: a sent round of this deal; its quantities come back as each line's roundQty (spec 0029 rule 7). */
     public RemainingInvoiceOptionsDto getRemainingInvoiceOptions(long ticketId, Long quotationId, Long deliveryRequestId, UserPrincipal actor) {
+        return getRemainingInvoiceOptions(ticketId, quotationId, deliveryRequestId, null, actor);
+    }
+
+    /** draftId: the partial notice being edited; it and the issued notice it revises do not count as already billed. */
+    public RemainingInvoiceOptionsDto getRemainingInvoiceOptions(long ticketId, Long quotationId, Long deliveryRequestId, Long draftId, UserPrincipal actor) {
         TicketDto ticket = requireTicketViewer(ticketId, actor);
         TicketSummaryDto s = ticket.summary();
         requireQuotationIssuedForRemainingInvoice(s);
@@ -911,7 +924,8 @@ public class DepositNoticeService {
 
         String blockingReason = resolved.blockingReason();
         List<RemainingInvoiceOptionsDto.PartialLine> partialLines = blockingReason != null ? List.of()
-            : partialLines(ticketId, quotationId != null ? quotationId : resolved.defaultQuotationId(), resolved);
+            : partialLines(ticketId, storedQuotationId(resolved, quotationId), resolved,
+                draftId == null ? java.util.Set.of() : remainingInvoices.selfIds(draftId));
         List<RemainingInvoiceOptionsDto.UnmatchedRoundLine> unmatched = List.of();
         if (deliveryRequestId != null && !partialLines.isEmpty()) {
             RoundPicks rp = roundPicks(ticketId, deliveryRequestId, partialLines);

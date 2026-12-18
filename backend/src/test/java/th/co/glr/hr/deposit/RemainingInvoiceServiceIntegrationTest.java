@@ -407,6 +407,12 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         var stale = after.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(), BigDecimal.ONE, "ไม่ใช่รายการนี้")).toList();
         assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, partialRequest(stale), salesActor))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("รายการในใบเสนอราคาเปลี่ยนไป"));
+
+        // revising an issued notice: its own quantities (and the draft's) are not "already billed" while it is edited
+        long revision = remainingInvoiceService.revise(first.id(), salesActor).id();
+        var editing = depositNoticeService.getRemainingInvoiceOptions(ticketId, null, null, revision, salesActor).lines();
+        assertThat(editing.get(0).leftQty()).isEqualByComparingTo(first.items().get(0).qty());
+        assertThat(depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor).lines().get(0).leftQty()).isZero();
     }
 
     private static RemainingInvoiceDraftRequest partialRequest(java.util.List<RemainingInvoiceDraftRequest.PartialPick> lines) {

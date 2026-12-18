@@ -261,8 +261,9 @@ export const API_ROUTES = {
     // RemainingInvoiceOptionsDto's quotationOptions/defaultQuotationId). There is no stateless
     // remaining-invoice file route; only an ISSUED/SUPERSEDED STORED remaining invoice is
     // downloadable, via `storedRemainingInvoices.file` below.
-    remainingInvoiceOptions: (ticketId, quotationId, deliveryRequestId) => {
-      const query = [quotationId != null ? `quotationId=${quotationId}` : null, deliveryRequestId != null ? `deliveryRequestId=${deliveryRequestId}` : null]
+    remainingInvoiceOptions: (ticketId, quotationId, deliveryRequestId, draftId) => {
+      const query = [quotationId != null ? `quotationId=${quotationId}` : null, deliveryRequestId != null ? `deliveryRequestId=${deliveryRequestId}` : null,
+        draftId != null ? `draftId=${draftId}` : null]
         .filter(Boolean).join('&');
       return `/api/tickets/${ticketId}/remaining-invoice/options${query ? `?${query}` : ''}`;
     },

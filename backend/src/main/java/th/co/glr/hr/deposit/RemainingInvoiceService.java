@@ -177,8 +177,7 @@ public class RemainingInvoiceService {
         // The quotation actually used: a caller-supplied id, or the default (newest qualifying). With no qualifying
         // legacy quotation there is none to store, whatever id the caller sent (the quotation page sends its direct
         // quotation's): the invoice joins the same NULL chain the deal page's does.
-        Long quotationId = resolved.defaultQuotationId() == null || req == null || req.quotationId() == null
-            ? resolved.defaultQuotationId() : req.quotationId();
+        Long quotationId = DepositNoticeService.storedQuotationId(resolved, req == null ? null : req.quotationId());
 
         List<RemainingInvoiceDocumentDto> existingForTicket = stored.findByTicket(ticketId);
         Long roundId = req == null ? null : req.deliveryRequestId();
@@ -193,7 +192,7 @@ public class RemainingInvoiceService {
         List<RemainingInvoiceDraftRequest.PartialPick> picks = req == null ? null : req.lines();
         if (roundId != null && (picks == null || picks.isEmpty())) {
             // no picks sent: start at the round's quantities (the dialog sends them itself, after showing what did not match)
-            picks = depositNoticeService.roundPicks(ticketId, roundId, depositNoticeService.partialLines(ticketId, quotationId, resolved))
+            picks = depositNoticeService.roundPicks(ticketId, roundId, depositNoticeService.partialLines(ticketId, quotationId, resolved, java.util.Set.of()))
                 .qty().entrySet().stream().map(e -> new RemainingInvoiceDraftRequest.PartialPick(e.getKey(), e.getValue())).toList();
         }
         if (partial && (picks == null || picks.isEmpty())) {
@@ -632,12 +631,8 @@ public class RemainingInvoiceService {
     private record PartialBuild(List<RemainingInvoiceItemDto> items, BigDecimal itemsTotal, BigDecimal deposit,
                                 DepositNoticeService.RemainingInvoiceMoney money) {}
 
-    /** The row itself and the ISSUED notice it revises: neither counts as "already billed" or against the cap. */
     private java.util.Set<Long> selfIds(long id) {
-        java.util.Set<Long> ids = new java.util.HashSet<>();
-        ids.add(id);
-        stored.revisesId(id).ifPresent(ids::add);
-        return ids;
+        return stored.selfIds(id);
     }
 
     private static List<RemainingInvoiceDraftRequest.PartialPick> storedPicks(RemainingInvoiceDocumentDto doc) {
@@ -718,6 +713,7 @@ public class RemainingInvoiceService {
             if (money.grandTotal().signum() < 0) {
                 throw new ApiException(HttpStatus.CONFLICT, "ยอดหลังหักมัดจำติดลบ กรุณาเพิ่มรายการที่เรียกเก็บ");
             }
+            requireWithin(cap, money.grandTotal());
         }
         return new PartialBuild(out, itemsTotal, deposit, money);
     }

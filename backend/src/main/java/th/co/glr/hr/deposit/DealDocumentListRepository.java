@@ -195,10 +195,8 @@ public class DealDocumentListRepository {
             SELECT d.id, d.ticket_id, d.status, d.doc_number, d.base_number, d.version, d.doc_date, d.updated_at,
                    d.customer_quotation_id, d.project_name, d.items_total, d.deposit_deduction, d.net_amount,
                    d.vat_amount, d.grand_total, d.ai_number,
-                   (d.ai_number IS NOT NULL AND d.status = 'ISSUED' AND CASE WHEN d.delivery_request_id IS NOT NULL
-                       THEN NOT EXISTS (SELECT 1 FROM sales.delivery_request dr WHERE dr.delivery_request_id = d.delivery_request_id AND dr.receipt_id IS NOT NULL)
-                       ELSE (SELECT COALESCE(SUM(CASE WHEN p.kind = 'ADJUSTMENT' THEN -p.amount ELSE p.amount END), 0)
-                       FROM sales.payment_receipt p WHERE p.ticket_id = d.ticket_id AND p.kind IN ('BALANCE', 'ADJUSTMENT')) <= 0 END) AS ai_awaiting_money,
+                   """ + RemainingInvoiceRepository.aiAwaitingSql("d") + """
+ AS ai_awaiting_money,
                    CASE WHEN qc.name IS NOT NULL THEN qc.name ELSE d.customer_name END AS customer_name
             """ + OWNER_COLS + quotationCols(v, params) + """
               FROM sales.remaining_invoice d

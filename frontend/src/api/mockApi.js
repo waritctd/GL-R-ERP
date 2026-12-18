@@ -13500,7 +13500,7 @@ export const api = {
     // those are real-service-only concerns (see DepositNoticeServiceTest).
     // `quotationId` is accepted (arity parity with hrApi.js) but not acted on — the mock has no
     // concept of multiple qualifying quotations.
-    async remainingInvoiceOptions(id, quotationId, deliveryRequestId = null) { // eslint-disable-line no-unused-vars
+    async remainingInvoiceOptions(id, quotationId, deliveryRequestId = null, draftId = null) { // eslint-disable-line no-unused-vars
       const { ticket } = requireDepositNoticeViewer(id);
       if (ticket.status !== 'quotation_issued') fail('ต้องออกใบเสนอราคาแล้วก่อนจึงจะดำเนินการขั้นตอนนี้ได้', 409);
       const today = new Date();
@@ -13537,7 +13537,9 @@ export const api = {
           // DepositNoticeService: the deposit was taken before the portal and no receipt is recorded yet.
           outsideDepositMissing: mockDepositTakenOutside(ticket) && !(sumPaid(id) > 0),
           ...(() => {
-            const lines = mockPartialLines(ticket.id, mockRemainingInvoiceSnapshot(ticket).items);
+            const own = mockRemainingInvoices.find((r) => r.id === draftId);
+            const lines = mockPartialLines(ticket.id, mockRemainingInvoiceSnapshot(ticket).items,
+              own ? [own.id, own.revisesId].filter((x) => x != null) : []);
             if (deliveryRequestId == null) return { lines };
             const rp = mockRoundPicks(ticket, lines, deliveryRequestId);
             return { lines: lines.map((l) => ({ ...l, roundQty: rp.qty[l.seq] ?? 0 })), unmatchedRoundLines: rp.unmatched };

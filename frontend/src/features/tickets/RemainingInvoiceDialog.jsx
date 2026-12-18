@@ -329,7 +329,7 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
 
   // The issued invoice's own sheet (board Q08): ดาวน์โหลด is its footer. The choice sheet (Q05) is titled with the number
   // and closes with ยกเลิก.
-  const issuedSheet = !listQuery.isLoading && !listQuery.isError && !(draft && canWrite) && Boolean(issued);
+  const issuedSheet = !listQuery.isLoading && !listQuery.isError && !(draft && canWrite && !opened) && Boolean(issued);
   const choiceSheet = issuedSheet && canWrite && choosing && !editingIssued && !issued.partial;
   const issuedSummaryFooter = issuedSheet && !editingIssued && !choiceSheet;
 
@@ -367,7 +367,7 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
               <span className="text-text [overflow-wrap:anywhere]">{termsLine}</span>
             </p>
           ) : null}
-          {draft && canWrite ? (
+          {draft && canWrite && !opened ? (
             <DraftEditor draft={draft} issuedOfSameQuotation={list.find((d) => d.status === 'ISSUED' && d.customerQuotationId === draft.customerQuotationId)} onSaved={invalidateList} onIssued={invalidateList}
               onDeleted={invalidateList} onDownloaded={onDownloaded} showToast={showToast} />
           ) : issued ? (
@@ -559,8 +559,8 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
   // the editor's own FIELD VALUES come only from the stored `draft` row (pinned by this file's test
   // "prefills the editor from the stored draft").
   const depositReferenceOptionsQuery = useQuery({
-    queryKey: queryKeys.remainingInvoiceOptions(draft.ticketId, draft.customerQuotationId),
-    queryFn: () => api.tickets.remainingInvoiceOptions(draft.ticketId, draft.customerQuotationId)
+    queryKey: queryKeys.remainingInvoiceOptions(draft.ticketId, draft.customerQuotationId, null, draft.id),
+    queryFn: () => api.tickets.remainingInvoiceOptions(draft.ticketId, draft.customerQuotationId, null, draft.id)
       .then((r) => r.options),
     enabled: Boolean(draft.ticketId),
   });
@@ -581,7 +581,10 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     && (draft.items ?? []).some((it) => it.sourceSeq != null && !pickLines.some((l) => l.seq === it.sourceSeq && l.description === it.description));
   const [picks, setPicks] = useState({});
   const [quotationChanged, setQuotationChanged] = useState(false);
-  useEffect(() => { if (draft.partial) setPicks(startingPicks(pickLines, storedPicks)); }, [draft, freshPreview]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Seeded when the draft (or its stored lines) changes or its lines first arrive; a preview refetch (the issue button)
+  // must not drop picks typed but not yet saved.
+  const picksSeed = `${draft.id}|${pickLines.length > 0}|${(draft.items ?? []).map((it) => `${it.sourceSeq}:${it.qty}`).join(',')}`;
+  useEffect(() => { if (draft.partial) setPicks(startingPicks(pickLines, storedPicks)); }, [picksSeed]); // eslint-disable-line react-hooks/exhaustive-deps
   const [reference, setReference] = useState(draft.reference ?? '');
   const [depositReference, setDepositReference] = useState(draft.depositReference ?? '');
   const [docDate, setDocDate] = useState(draft.docDate ?? '');
@@ -686,7 +689,9 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     }
   }
 
-  const busy = saving || issuing || deleting || (draft.partial && Boolean(pickProblem(pickLines, picks)));
+  const busy = saving || issuing || deleting;
+  // a bad pick stops save and issue only: the draft can still be deleted or left
+  const pickBlocked = busy || (draft.partial && Boolean(pickProblem(pickLines, picks)));
   // a partial draft's figures follow the picks, and a typed total replaces them as on a whole notice (#88)
   const partialFigures = draft.partial && freshPreview && pickLines.length ? partialLiveMoney(freshPreview, pickLines, picks) : null;
   const partialBase = partialFigures ? { ...draft, itemsTotal: partialFigures.goods, depositDeduction: partialFigures.deposit,
@@ -807,7 +812,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
       </div>
 
       <DialogFooterRow>
-        <Button type="button" variant="secondary" disabled={busy} onClick={handleSave}
+        <Button type="button" variant="secondary" disabled={pickBlocked} onClick={handleSave}
           data-testid="remaining-invoice-save-draft">
           {saving ? 'กำลังบันทึก…' : issuedMode ? 'บันทึก' : 'บันทึกร่าง'}
         </Button>
@@ -817,7 +822,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
             ยกเลิก
           </Button>
         ) : (
-          <Button type="button" variant="primary" disabled={busy} onClick={() => { depositReferenceOptionsQuery.refetch(); setConfirmingIssue(true); }}
+          <Button type="button" variant="primary" disabled={pickBlocked} onClick={() => { depositReferenceOptionsQuery.refetch(); setConfirmingIssue(true); }}
             data-testid="remaining-invoice-issue">
             {issuing ? 'กำลังออกเอกสาร…' : 'ออกใบแจ้งหนี้'}
           </Button>

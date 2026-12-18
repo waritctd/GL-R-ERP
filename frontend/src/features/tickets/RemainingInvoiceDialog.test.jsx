@@ -172,6 +172,32 @@ describe('RemainingInvoiceDialog — no live stored document (create flow)', () 
     expect(api.storedRemainingInvoices.createDraft.mock.calls[0][1]).toMatchObject({ deliveryRequestId: 55, partial: true, lines: [{ seq: 1, qty: 3 }] });
   });
 
+  it('spec 0029: a partial draft keeps unsaved picks across the issue refetch, a bad pick still lets it be deleted, and an opened issued notice shows over another draft', async () => {
+    const lines = [{ seq: 1, description: 'กระเบื้อง A', unit: 'ตร.ม.', qty: 10, amount: 20000, billedQty: 0, leftQty: 10 }];
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ lines }) });
+    const draft = docRow({ partial: true, items: [{ seq: 1, description: 'กระเบื้อง A', qty: 4, unit: 'ตร.ม.', amount: 8000, sourceSeq: 1 }] });
+    const issued = docRow({ id: 901, status: 'ISSUED', docNumber: 'GLRI69001', partial: true, baseNumber: 'GLRI69001', items: [] });
+    api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [draft, issued] });
+    renderDialog({ openId: 901 });
+    await screen.findByTestId('remaining-invoice-issued-summary');
+    expect(screen.queryByTestId('remaining-invoice-draft-editor')).toBeNull();
+    cleanup();
+
+    api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [draft] });
+    renderDialog();
+    await screen.findByTestId('remaining-invoice-draft-editor');
+    await waitFor(() => expect(screen.getByTestId('partial-qty-1').value).toBe('4'));
+    expect(api.tickets.remainingInvoiceOptions).toHaveBeenLastCalledWith(701, null, null, 900);
+    fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '6' } });
+    fireEvent.click(screen.getByTestId('remaining-invoice-issue')); // refetches the preview
+    await waitFor(() => expect(api.tickets.remainingInvoiceOptions.mock.calls.length).toBeGreaterThan(1));
+    expect(screen.getByTestId('partial-qty-1').value).toBe('6');
+
+    fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '0' } });
+    expect(screen.getByTestId('remaining-invoice-save-draft').disabled).toBe(true);
+    expect(screen.getByTestId('remaining-invoice-delete-draft').disabled).toBe(false);
+  });
+
   it('warns before creating when the deposit taken outside the portal is not recorded, and still lets the draft be made', async () => {
     api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ depositAmount: 0, outsideDepositMissing: true }) });
     const { onClose } = renderDialog({ user: { role: 'account' } });
