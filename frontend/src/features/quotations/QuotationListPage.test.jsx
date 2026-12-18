@@ -282,12 +282,24 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.queryByRole('button', { name: /ฉบับร่าง/ })).toBeNull();
     expect(screen.getByRole('button', { name: /ออกแล้ว/ })).not.toBeNull();
     expect(screen.getByRole('combobox', { name: 'กรองตามพนักงานขาย' })).not.toBeNull();
+    expect(screen.queryByTestId('request-invoice-button')).toBeNull();
   });
 
   it('sales sees the draft chip', async () => {
     renderListPage(salesUser, '/quotations?doc=deposit');
     await screen.findByText('GLRD69041');
     expect(screen.getByRole('button', { name: /ฉบับร่าง/ })).not.toBeNull();
+  });
+
+  it('ขอออกใบกำกับ follows the step 11 write rule: sales and grant holders only', async () => {
+    renderListPage({ ...salesManagerUser, canManageAllSalesDocuments: true });
+    expect(await screen.findByTestId('request-invoice-button')).not.toBeNull();
+    for (const u of [salesManagerUser, { ...accountUser, canCreateQuotation: true }]) {
+      cleanup();
+      renderListPage(u);
+      await screen.findByText('QD69-0001');
+      expect(screen.queryByTestId('request-invoice-button')).toBeNull();
+    }
   });
 
   it('import sees only the quotation tab, and ?doc= is ignored', async () => {
