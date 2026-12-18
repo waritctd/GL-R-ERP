@@ -133,7 +133,9 @@ describe('RemainingInvoiceDialog — no live stored document (create flow)', () 
 
     await screen.findByDisplayValue('QT-2026-0099');
     expect(screen.queryByTestId('partial-lines')).toBeNull(); // off by default
+    expect(screen.getByTestId('remaining-invoice-summary')).toBeTruthy(); // the whole-remainder line, switch off
     fireEvent.click(screen.getByTestId('partial-switch'));
+    expect(screen.queryByTestId('remaining-invoice-summary')).toBeNull(); // partial mode hides it
     expect(screen.getByTestId('partial-qty-1').value).toBe('10');
     fireEvent.click(screen.getByTestId('partial-zero-2'));
     fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '4' } });
@@ -184,9 +186,10 @@ describe('RemainingInvoiceDialog — no live stored document (create flow)', () 
     expect(screen.queryByTestId('remaining-invoice-draft-editor')).toBeNull();
     cleanup();
 
-    api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [draft] });
+    api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [draft, issued] });
     renderDialog();
     await screen.findByTestId('remaining-invoice-draft-editor');
+    expect(screen.queryByTestId('remaining-invoice-summary')).toBeNull();
     await waitFor(() => expect(screen.getByTestId('partial-qty-1').value).toBe('4'));
     expect(screen.getByTestId('partial-qty-2').value).toBe('0'); // no stored item = left out of the pick
     expect(api.tickets.remainingInvoiceOptions).toHaveBeenLastCalledWith(701, null, null, 900);
@@ -194,6 +197,8 @@ describe('RemainingInvoiceDialog — no live stored document (create flow)', () 
     fireEvent.click(screen.getByTestId('remaining-invoice-issue')); // refetches the preview
     await waitFor(() => expect(api.tickets.remainingInvoiceOptions.mock.calls.length).toBeGreaterThan(1));
     expect(screen.getByTestId('partial-qty-1').value).toBe('6');
+    // a second partial chain (no revisesId) predicts no number from the first notice
+    expect(screen.getByText('ระบบจะออกเลขที่เอกสารใหม่เมื่อยืนยัน')).toBeTruthy();
 
     fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '0' } });
     expect(screen.getByTestId('remaining-invoice-save-draft').disabled).toBe(true);

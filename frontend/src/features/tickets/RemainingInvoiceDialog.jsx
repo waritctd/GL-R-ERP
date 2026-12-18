@@ -368,7 +368,7 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
             </p>
           ) : null}
           {draft && canWrite && !opened ? (
-            <DraftEditor draft={draft} issuedOfSameQuotation={list.find((d) => d.status === 'ISSUED' && d.customerQuotationId === draft.customerQuotationId)} onSaved={invalidateList} onIssued={invalidateList}
+            <DraftEditor draft={draft} issuedOfSameQuotation={draft.partial ? list.find((d) => d.id === draft.revisesId && d.status === 'ISSUED') : list.find((d) => d.status === 'ISSUED' && !d.partial && d.customerQuotationId === draft.customerQuotationId)} onSaved={invalidateList} onIssued={invalidateList}
               onDeleted={invalidateList} onDownloaded={onDownloaded} showToast={showToast} />
           ) : issued ? (
             <IssuedSummary issued={issued} canWrite={canWrite} onRevised={invalidateList} onDownloaded={onDownloaded}
@@ -707,8 +707,11 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     <div className="flex flex-col gap-4" data-testid="remaining-invoice-draft-editor">
       {/* The draft's own stored figures, as the preview box below already shows them; the issue confirm still
           re-reads the server's fresh preview before anything is issued. */}
-      <RemainingSummaryLine net={live.net} itemsTotal={shownDraft.itemsTotal} deposit={shownDraft.depositDeduction} payable={live.grand}
-        adjustment={live.adjustment} doc={draft} />
+      {/* a partial notice shows no whole-remainder line: the total block below explains its own figures */}
+      {draft.partial ? null : (
+        <RemainingSummaryLine net={live.net} itemsTotal={shownDraft.itemsTotal} deposit={shownDraft.depositDeduction} payable={live.grand}
+          adjustment={live.adjustment} doc={draft} />
+      )}
       <Section title="ลูกค้า">
         <AddresseeSection idPrefix="remaining-invoice" showToast={showToast}
           addressee={{
@@ -976,7 +979,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
             <p className="m-0 text-sm text-text-secondary" data-testid="remaining-invoice-round-hint">
               เรียกเก็บเฉพาะของคำขอนี้ จำนวนเริ่มต้นตั้งตามของในคำขอ ปรับจำนวนแต่ละรายการได้
             </p>
-          ) : !blockingReason ? (
+          ) : !blockingReason && !partialOn ? (
             <RemainingSummaryLine net={options.netAmount} itemsTotal={options.itemsTotal} deposit={options.depositAmount} payable={options.totalPayable} />
           ) : null}
 
