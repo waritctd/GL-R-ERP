@@ -976,6 +976,9 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
                 ? di.manualSellingPricePerRequestedUnit() : di.listUnitPrice();
             assertThat(net.items().get(i).unitPrice())
                 .isEqualByComparingTo(list.multiply(fx).setScale(2, java.math.RoundingMode.HALF_UP));
+            // The CEO comparison is converted too, or every USD line reads as "changed".
+            assertThat(net.items().get(i).priceChangedFromCeo()).isFalse();
+            assertThat(net.items().get(i).ceoListUnitPrice()).isEqualByComparingTo(net.items().get(i).unitPrice());
         }
         assertThat(decisionService.salesView(usdNet.pricingRequestId(), salesActor).currency()).isEqualTo("USD");
 
