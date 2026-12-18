@@ -156,14 +156,6 @@ public class RemainingInvoiceService {
      * past the checks below still cannot leave two live rows; {@code insertDraft}'s own {@link
      * DataIntegrityViolationException} is caught and mapped to the same 409 {@link #revise} already
      * maps its own race to, rather than surfacing an unmapped 500. */
-    private th.co.glr.hr.deliveryrequest.RoundValueRepository values;
-
-    /** Setter-injected so hand-wired tests keep compiling; without it a round invoice starts with no amount. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void wireRoundValues(th.co.glr.hr.deliveryrequest.RoundValueRepository values) {
-        this.values = values;
-    }
-
     @Transactional
     public RemainingInvoiceDocumentDto createDraft(long ticketId, RemainingInvoiceDraftRequest req, UserPrincipal actor) {
         depositNoticeService.requireDepositNoticeIssueGate(ticketId, actor);
@@ -190,15 +182,23 @@ public class RemainingInvoiceService {
 
         List<RemainingInvoiceDocumentDto> existingForTicket = stored.findByTicket(ticketId);
         Long roundId = req == null ? null : req.deliveryRequestId();
-        boolean partial = req != null && Boolean.TRUE.equals(req.partial());
-        if (partial && roundId != null) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "ใบแจ้งหนี้ตามคำขอส่งของเรียกเก็บบางรายการไม่ได้");
-        }
-        if (partial && (req.lines() == null || req.lines().isEmpty())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาเลือกรายการที่ต้องการเรียกเก็บอย่างน้อย 1 รายการ");
-        }
+        // spec 0029 rule 7: a round invoice is a partial notice filled in from its round
+        boolean partial = roundId != null || (req != null && Boolean.TRUE.equals(req.partial()));
         Integer roundNo = roundId == null ? null : stored.sentRoundNo(ticketId, roundId).orElseThrow(
             () -> new ApiException(HttpStatus.CONFLICT, "ออกใบแจ้งหนี้ตามคำขอได้เฉพาะคำขอส่งของที่ส่งให้คลังแล้ว"));
+        if (roundId != null && existingForTicket.stream().anyMatch(d -> roundId.equals(d.deliveryRequestId())
+                && ("DRAFT".equals(d.status()) || "ISSUED".equals(d.status())))) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบส่งนี้มีใบแจ้งหนี้ (ร่างหรือออกแล้ว) อยู่แล้ว กรุณาเปิดใบเดิมแล้วแก้ไข");
+        }
+        List<RemainingInvoiceDraftRequest.PartialPick> picks = req == null ? null : req.lines();
+        if (roundId != null && (picks == null || picks.isEmpty())) {
+            // no picks sent: start at the round's quantities (the dialog sends them itself, after showing what did not match)
+            picks = depositNoticeService.roundPicks(ticketId, roundId, depositNoticeService.partialLines(ticketId, quotationId, resolved))
+                .qty().entrySet().stream().map(e -> new RemainingInvoiceDraftRequest.PartialPick(e.getKey(), e.getValue())).toList();
+        }
+        if (partial && (picks == null || picks.isEmpty())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาเลือกรายการที่ต้องการเรียกเก็บอย่างน้อย 1 รายการ");
+        }
         if (roundId == null && !partial && existingForTicket.stream().anyMatch(d -> "ISSUED".equals(d.status()) && isNonPayable(d))) {
             throw new ApiException(HttpStatus.CONFLICT, ROUND_BILLED);
         }
@@ -232,17 +232,12 @@ public class RemainingInvoiceService {
         BigDecimal typedTotal = req == null ? null : req.typedTotal();
         DepositNoticeService.RemainingInvoiceMoney partialMoney = null;
         if (partial) {
-            PartialBuild pb = buildPartial(ticketId, quotationId, java.util.Set.of(), resolved, req.lines(), typedTotal);
+            PartialBuild pb = buildPartial(ticketId, quotationId, java.util.Set.of(), resolved, picks, typedTotal);
             items = pb.items(); itemsTotal = pb.itemsTotal(); depositAmount = pb.deposit(); partialMoney = pb.money();
-        } else if (roundId != null) {
-            BigDecimal cap = roundCap(ticketId, roundId, resolved);
-            if (typedTotal == null && values != null) {
-                // the round's expected amount, editable like the deposit notice's
-                typedTotal = values.expected(ticketId, roundId).map(e -> e.amount().min(cap)).filter(a -> a.signum() > 0).orElse(null);
+            if (roundId != null) {
+                notes = new java.util.ArrayList<>(notes);
+                notes.add("เรียกเก็บตามการส่งของ รอบส่งที่ " + roundNo);
             }
-            requireWithin(cap, typedTotal);
-            notes = new java.util.ArrayList<>(notes);
-            notes.add("เรียกเก็บตามการส่งของ รอบส่งที่ " + roundNo);
         } else {
             depositNoticeService.requireTypedWithinRemainder(resolved, typedTotal);
         }
@@ -307,6 +302,11 @@ public class RemainingInvoiceService {
         // the dialog sends its whole body, so a null typedTotal clears it (computed again); no body keeps the stored one
         BigDecimal typedTotal = req == null ? existing.typedTotal() : req.typedTotal();
         DepositNoticeService.RemainingInvoiceMoney money;
+        if (existing.deliveryRequestId() != null && "ISSUED".equals(existing.status())
+                && stored.sentRoundNo(existing.ticketId(), existing.deliveryRequestId()).isEmpty()) {
+            // the warehouse sent the round back: its issued invoice holds still until the round is sent again
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ถูกส่งกลับ กรุณาส่งคำขออีกครั้งก่อนแก้ใบแจ้งหนี้");
+        }
         if (existing.partial()) {
             PartialBuild pb = buildPartial(existing.ticketId(), existing.customerQuotationId(), selfIds(id), resolved,
                 req != null && req.lines() != null ? req.lines() : storedPicks(existing), typedTotal);
@@ -422,7 +422,7 @@ public class RemainingInvoiceService {
         if (partialBuild != null) {
             items = partialBuild.items(); itemsTotal = partialBuild.itemsTotal(); depositAmount = partialBuild.deposit();
         }
-        if (draft.deliveryRequestId() != null && draft.typedTotal() == null) {
+        if (draft.deliveryRequestId() != null && !draft.partial() && draft.typedTotal() == null) {
             throw new ApiException(HttpStatus.CONFLICT, "กรอกยอดชำระของคำขอนี้ก่อนออกใบแจ้งหนี้");
         }
         if (draft.deliveryRequestId() == null && !draft.partial() && stored.findByTicket(draft.ticketId()).stream()
@@ -617,11 +617,6 @@ public class RemainingInvoiceService {
         if (existing.deliveryRequestId() != null && "ISSUED".equals(existing.status()) && typedTotal == null) {
             // blank would bill the whole remainder, past the other rounds' invoices
             throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาระบุยอดชำระของใบแจ้งหนี้คำขอส่งของ");
-        }
-        if (existing.deliveryRequestId() != null && "ISSUED".equals(existing.status())
-                && stored.sentRoundNo(existing.ticketId(), existing.deliveryRequestId()).isEmpty()) {
-            // the warehouse sent the round back: its issued invoice holds still until the round is sent again
-            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ถูกส่งกลับ กรุณาส่งคำขออีกครั้งก่อนแก้ใบแจ้งหนี้");
         }
         requireTyped(existing, resolved, typedTotal);
         return depositNoticeService.computeRemainingInvoiceMoney(resolved, typedTotal);

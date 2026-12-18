@@ -231,7 +231,7 @@ export const queryKeys = {
   remainingInvoiceCounts: () => ['remainingInvoices', 'counts'],
   depositNoteTemplates: () => ['depositNotices', 'templates'],
   documentPreparerOptions: (ticketId) => ['depositNotices', 'preparerOptions', ticketId],
-  remainingInvoiceOptions: (ticketId, quotationId) => ['remainingInvoice', 'options', ticketId, quotationId ?? null],
+  remainingInvoiceOptions: (ticketId, quotationId, deliveryRequestId) => ['remainingInvoice', 'options', ticketId, quotationId ?? null, deliveryRequestId ?? null],
   // The STORED remaining invoice aggregate: DRAFT/ISSUED/SUPERSEDED rows
   // for one deal. Separate from remainingInvoiceOptions above, which stays the stateless prefill
   // source a new draft snapshots from.

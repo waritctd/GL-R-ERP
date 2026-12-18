@@ -185,10 +185,11 @@ public class DepositNoticeController {
     Map<String, RemainingInvoiceOptionsDto> remainingInvoiceOptions(
         @PathVariable long ticketId,
         @RequestParam(required = false) Long quotationId,
+        @RequestParam(required = false) Long deliveryRequestId,
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
-        return Map.of("options", service.getRemainingInvoiceOptions(ticketId, quotationId, user));
+        return Map.of("options", service.getRemainingInvoiceOptions(ticketId, quotationId, deliveryRequestId, user));
     }
 
     // Remaining invoices download through RemainingInvoiceController from issued or superseded stored snapshots.

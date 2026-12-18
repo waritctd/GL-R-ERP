@@ -185,10 +185,10 @@ function liveRemainingMoney(draft, typedTotal) {
 }
 
 // A round invoice leaves the rest of the balance for later rounds, so it must not read as a discount (as in the PDF).
-const adjustmentLabel = (doc) => (doc?.deliveryRequestId != null ? 'หัก ส่วนที่ไม่ได้เรียกเก็บในรอบส่งนี้' : 'ส่วนลด / ปรับยอด');
+const adjustmentLabel = (doc) => (doc?.deliveryRequestId != null && !doc.partial ? 'หัก ส่วนที่ไม่ได้เรียกเก็บในรอบส่งนี้' : 'ส่วนลด / ปรับยอด');
 
 function RemainingSummaryLine({ net, itemsTotal, deposit, payable, adjustment = null, doc = null }) {
-  const adjustWord = doc?.deliveryRequestId != null ? 'ไม่เรียกเก็บในรอบนี้' : 'ปรับยอด';
+  const adjustWord = doc?.deliveryRequestId != null && !doc.partial ? 'ไม่เรียกเก็บในรอบนี้' : 'ปรับยอด';
   const phone = useIsMobile();
   const hasDeduction = deposit !== null && deposit !== undefined;
   if (phone && payable != null) {
@@ -300,10 +300,8 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
   // partial notices stand beside each other: none of them is "the" issued invoice of the deal
   // `openId` = a partial notice opened from the deal's เงิน tab: its own sheet (lines, download, แก้ไข)
   const opened = openId != null ? list.find((d) => d.id === openId && d.status === 'ISSUED' && d.partial) ?? null : null;
-  const issued = opened ?? list.find((d) => d.status === 'ISSUED' && !d.partial && (d.deliveryRequestId ?? null) === deliveryRequestId);
+  const issued = opened ?? list.find((d) => d.status === 'ISSUED' && (deliveryRequestId != null || !d.partial) && (d.deliveryRequestId ?? null) === deliveryRequestId);
   const hasIssuedPartial = deliveryRequestId == null && list.some((d) => d.status === 'ISSUED' && d.partial);
-  // Billed round by round: no new whole-balance invoice (the server refuses it).
-  const billedByRound = deliveryRequestId == null && list.some((d) => d.status === 'ISSUED' && d.deliveryRequestId != null);
   const history = useMemo(
     () => [...list].filter((d) => d.status !== 'DRAFT').sort((a, b) => b.version - a.version),
     [list],
@@ -378,10 +376,6 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
               onChoose={() => { setChoosing(false); setEditingIssued(true); }}
               reference={{ number: issued.reference, quotationId: quotationId ?? issued.customerQuotationId ?? null,
                 sub: [issued.customerName, dealQuery.data?.summary?.code ? `งาน ${dealQuery.data.summary.code}` : null].filter(Boolean).join(' · ') }} />
-          ) : billedByRound ? (
-            <p className="m-0 rounded-md border border-border-subtle bg-surface-muted p-3 text-sm text-text-secondary" data-testid="remaining-invoice-billed-by-round">
-              งานนี้เรียกเก็บแยกตามคำขอส่งของแล้ว ออกหรือแก้ไขได้จากคำขอส่งของแต่ละครั้ง
-            </p>
           ) : canWrite ? (
             <CreateForm ticketId={ticketId} onCreated={invalidateList} onClose={onClose} user={user} initialQuotationId={initialQuotationId} deliveryRequestId={deliveryRequestId} forcePartial={hasIssuedPartial} />
           ) : (
@@ -890,14 +884,17 @@ function OutsideDepositWarning({ ticketId, recorder, onClose }) {
  * whose terminal action creates a STORED DRAFT (`api.storedRemainingInvoices.createDraft`) instead
  * of downloading a one-shot file.
  */
+/** The round's quantity on each line, as the starting picks of a round invoice (0 where the round has none). */
+const roundPicksOf = (lines) => Object.fromEntries((lines ?? []).map((l) => [l.seq, l.roundQty ?? 0]));
+
 function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotationId = null, deliveryRequestId = null, forcePartial = false }) {
   const [selectedQuotationId, setSelectedQuotationId] = useState(initialQuotationId);
-  const [partial, setPartial] = useState(forcePartial);
+  const [partial, setPartial] = useState(forcePartial || deliveryRequestId != null);
   const [picks, setPicks] = useState({});
 
   const optionsQuery = useQuery({
-    queryKey: queryKeys.remainingInvoiceOptions(ticketId, selectedQuotationId),
-    queryFn: () => api.tickets.remainingInvoiceOptions(ticketId, selectedQuotationId).then((r) => r.options),
+    queryKey: queryKeys.remainingInvoiceOptions(ticketId, selectedQuotationId, deliveryRequestId),
+    queryFn: () => api.tickets.remainingInvoiceOptions(ticketId, selectedQuotationId, deliveryRequestId).then((r) => r.options),
     enabled: Boolean(ticketId),
   });
   const options = optionsQuery.data;
@@ -917,7 +914,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
     setDepositReference(options.defaultDepositReference ?? '');
     setIssueDate(options.defaultIssueDate ?? '');
     setSelectedNoteIds((options.noteTemplates ?? []).filter((t) => t.defaultSelected).map((t) => t.id));
-    setPicks(startingPicks(options.lines));
+    setPicks(startingPicks(options.lines, deliveryRequestId != null ? roundPicksOf(options.lines) : null));
     setInitialized(true);
   }, [options]);
 
@@ -953,7 +950,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
   }
 
   const pickLines = options?.lines ?? [];
-  const partialOn = partial && deliveryRequestId == null;
+  const partialOn = partial;
   const canCreate = initialized && !blockingReason && !creating && !(partialOn && pickProblem(pickLines, picks));
   const outsideDepositMissing = options?.outsideDepositMissing === true;
 
@@ -972,7 +969,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
           {/* A blocked preview is a document the server will not issue, so it gets no headline figures. */}
           {deliveryRequestId != null ? (
             <p className="m-0 text-sm text-text-secondary" data-testid="remaining-invoice-round-hint">
-              เรียกเก็บเฉพาะของคำขอนี้ ยอดเริ่มต้นตั้งตามของในคำขอ แก้ไขได้ในร่าง
+              เรียกเก็บเฉพาะของคำขอนี้ จำนวนเริ่มต้นตั้งตามของในคำขอ ปรับจำนวนแต่ละรายการได้
             </p>
           ) : !blockingReason ? (
             <RemainingSummaryLine net={options.netAmount} itemsTotal={options.itemsTotal} deposit={options.depositAmount} payable={options.totalPayable} />
@@ -987,9 +984,14 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
             </p>
           ) : null}
 
-          {deliveryRequestId == null && pickLines.length > 0 && !blockingReason ? (
+          {(options.unmatchedRoundLines ?? []).length > 0 ? (
+            <p className="m-0 rounded-md border border-warning-border bg-warning-bg p-3 text-sm font-bold text-warning-dark" role="alert" data-testid="round-unmatched">
+              รายการในคำขอที่หาในใบเสนอราคาไม่พบ หรือเกินส่วนที่เหลือ: {options.unmatchedRoundLines.map((u) => `${u.description} × ${Number(u.qty)}`).join(', ')} กรุณาเลือกจำนวนเอง
+            </p>
+          ) : null}
+          {pickLines.length > 0 && !blockingReason ? (
             <PartialPick options={options} lines={pickLines} picks={picks} setPicks={setPicks} enabled={partialOn}
-              onToggle={(on) => { setPartial(on); if (on) setPicks(startingPicks(pickLines)); }} locked={forcePartial} />
+              onToggle={(on) => { setPartial(on); if (on) setPicks(startingPicks(pickLines)); }} locked={forcePartial || deliveryRequestId != null} />
           ) : null}
 
           <Section title="ข้อมูลเอกสาร">

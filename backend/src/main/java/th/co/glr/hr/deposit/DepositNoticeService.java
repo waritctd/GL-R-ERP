@@ -846,9 +846,35 @@ public class DepositNoticeService {
             if (it.qty() == null || it.qty().signum() <= 0) continue;
             BigDecimal b = billed.getOrDefault(it.seq(), BigDecimal.ZERO);
             out.add(new RemainingInvoiceOptionsDto.PartialLine(it.seq(), it.description(), it.unit(), it.qty(), it.amount(), b,
-                it.qty().subtract(b).max(BigDecimal.ZERO)));
+                it.qty().subtract(b).max(BigDecimal.ZERO), null));
         }
         return out;
+    }
+
+    record RoundPicks(java.util.Map<Integer, BigDecimal> qty, List<RemainingInvoiceOptionsDto.UnmatchedRoundLine> unmatched) {}
+
+    /** Spec 0029 rule 7: a round's quantities laid onto the pickable lines. A round line goes to the quotation line it
+     * came from (its text, through ticket_item.source_quotation_item_id) when there is one, else to its own text;
+     * trimmed exact match, capped at what is left. Whatever matches nothing comes back as unmatched. */
+    RoundPicks roundPicks(long ticketId, long roundId, List<RemainingInvoiceOptionsDto.PartialLine> lines) {
+        java.util.Map<Integer, BigDecimal> take = new java.util.LinkedHashMap<>();
+        List<RemainingInvoiceOptionsDto.UnmatchedRoundLine> unmatched = new ArrayList<>();
+        for (RemainingInvoiceRepository.RoundLine rl : remainingInvoices.roundLines(ticketId, roundId)) {
+            BigDecimal rest = rl.qty();
+            for (String text : java.util.Arrays.asList(rl.quotationDescription(), rl.description())) {
+                if (text == null || rest.compareTo(rl.qty()) < 0) continue; // the linked text wins; its own text only when that found nothing
+                for (RemainingInvoiceOptionsDto.PartialLine pl : lines) {
+                    if (rest.signum() <= 0 || !pl.description().trim().equals(text.trim())) continue;
+                    BigDecimal q = rest.min(pl.leftQty().subtract(take.getOrDefault(pl.seq(), BigDecimal.ZERO))).max(BigDecimal.ZERO);
+                    if (q.signum() > 0) {
+                        take.merge(pl.seq(), q, BigDecimal::add);
+                        rest = rest.subtract(q);
+                    }
+                }
+            }
+            if (rest.signum() > 0) unmatched.add(new RemainingInvoiceOptionsDto.UnmatchedRoundLine(rl.description(), rest));
+        }
+        return new RoundPicks(take, unmatched);
     }
 
     /** Prefill + preview for the download dialog. */
@@ -860,6 +886,11 @@ public class DepositNoticeService {
      * specific one's preview (must be one of THIS ticket's qualifying quotations; null previews the newest
      * qualifying quotation, i.e. defaultQuotationId). */
     public RemainingInvoiceOptionsDto getRemainingInvoiceOptions(long ticketId, Long quotationId, UserPrincipal actor) {
+        return getRemainingInvoiceOptions(ticketId, quotationId, null, actor);
+    }
+
+    /** deliveryRequestId: a sent round of this deal; its quantities come back as each line's roundQty (spec 0029 rule 7). */
+    public RemainingInvoiceOptionsDto getRemainingInvoiceOptions(long ticketId, Long quotationId, Long deliveryRequestId, UserPrincipal actor) {
         TicketDto ticket = requireTicketViewer(ticketId, actor);
         TicketSummaryDto s = ticket.summary();
         requireQuotationIssuedForRemainingInvoice(s);
@@ -879,6 +910,15 @@ public class DepositNoticeService {
         BigDecimal totalPayable = money.grandTotal();
 
         String blockingReason = resolved.blockingReason();
+        List<RemainingInvoiceOptionsDto.PartialLine> partialLines = blockingReason != null ? List.of()
+            : partialLines(ticketId, quotationId != null ? quotationId : resolved.defaultQuotationId(), resolved);
+        List<RemainingInvoiceOptionsDto.UnmatchedRoundLine> unmatched = List.of();
+        if (deliveryRequestId != null && !partialLines.isEmpty()) {
+            RoundPicks rp = roundPicks(ticketId, deliveryRequestId, partialLines);
+            partialLines = partialLines.stream().map(l -> new RemainingInvoiceOptionsDto.PartialLine(l.seq(), l.description(),
+                l.unit(), l.qty(), l.amount(), l.billedQty(), l.leftQty(), rp.qty().getOrDefault(l.seq(), BigDecimal.ZERO))).toList();
+            unmatched = rp.unmatched();
+        }
 
         return new RemainingInvoiceOptionsDto(
             buildRemainingInvoiceDocNumber(ticketId),
@@ -900,7 +940,8 @@ public class DepositNoticeService {
             blockingReason,
             blockingReason == null && tickets.depositTakenOutsidePortal(ticketId)
                 && isNoneOrZero(tickets.sumPaidOutsideRoundInvoices(ticketId)),
-            blockingReason != null ? List.of() : partialLines(ticketId, quotationId != null ? quotationId : resolved.defaultQuotationId(), resolved)
+            partialLines,
+            unmatched
         );
     }
 

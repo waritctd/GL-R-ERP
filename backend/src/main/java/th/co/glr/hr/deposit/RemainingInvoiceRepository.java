@@ -232,6 +232,23 @@ public class RemainingInvoiceRepository {
         return out;
     }
 
+    /** One line of a round: what it says, the quotation line it came from (null when unlinked) and its quantity. */
+    public record RoundLine(String description, String quotationDescription, BigDecimal qty) {}
+
+    public List<RoundLine> roundLines(long ticketId, long deliveryRequestId) {
+        return jdbc.query("""
+            SELECT CONCAT_WS(' ', ti.brand, ti.model, ti.color, ti.texture, ti.size) AS description,
+                   qi.description AS quotation_description, l.qty
+              FROM sales.delivery_request_line l
+              JOIN sales.delivery_request r ON r.delivery_request_id = l.delivery_request_id
+              JOIN sales.ticket_item ti ON ti.item_id = l.item_id
+              LEFT JOIN sales.quotation_item qi ON qi.quotation_item_id = ti.source_quotation_item_id
+             WHERE l.delivery_request_id = :r AND r.ticket_id = :t AND l.qty > 0
+             ORDER BY ti.sort_order, ti.item_id
+            """, Map.of("r", deliveryRequestId, "t", ticketId),
+            (rs, n) -> new RoundLine(rs.getString("description"), rs.getString("quotation_description"), rs.getBigDecimal("qty")));
+    }
+
     /** The round number of a sent round of this deal; empty for a draft, a returned one or another deal's. */
     public Optional<Integer> sentRoundNo(long ticketId, long deliveryRequestId) {
         return jdbc.queryForList("""

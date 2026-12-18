@@ -2869,6 +2869,25 @@ function mockPartialLines(ticketId, snapItems, excludeIds = []) {
     billedQty: billed[it.seq] ?? 0, leftQty: round2(it.qty - (billed[it.seq] ?? 0)),
   }));
 }
+// Spec 0029 rule 7 (RemainingInvoiceService / DepositNoticeService#roundPicks): a round's quantities laid onto the goods
+// lines by trimmed text, capped at what is left; whatever matches nothing is reported back.
+function mockRoundPicks(ticket, goods, roundId) {
+  const round = mockRoundOf(roundId);
+  const qty = {};
+  const unmatched = [];
+  for (const l of round.lines ?? []) {
+    const item = (ticket.items ?? []).find((i) => i.id === l.itemId);
+    const text = item ? mockItemDescription(item).trim() : '';
+    let rest = Number(l.qty);
+    for (const g of goods) {
+      if (rest <= 0 || g.description.trim() !== text) continue;
+      const q = Math.max(0, Math.min(rest, round2(g.leftQty - (qty[g.seq] ?? 0))));
+      if (q > 0) { qty[g.seq] = round2((qty[g.seq] ?? 0) + q); rest = round2(rest - q); }
+    }
+    if (rest > 0) unmatched.push({ description: text || 'รายการในคำขอ', qty: rest });
+  }
+  return { qty, unmatched };
+}
 function mockApplyPartial(ticket, snap, lines, excludeIds, typedTotal) {
   const goods = mockPartialLines(ticket.id, snap.items, excludeIds);
   const pick = {};
@@ -13481,7 +13500,7 @@ export const api = {
     // those are real-service-only concerns (see DepositNoticeServiceTest).
     // `quotationId` is accepted (arity parity with hrApi.js) but not acted on — the mock has no
     // concept of multiple qualifying quotations.
-    async remainingInvoiceOptions(id, quotationId) { // eslint-disable-line no-unused-vars
+    async remainingInvoiceOptions(id, quotationId, deliveryRequestId = null) { // eslint-disable-line no-unused-vars
       const { ticket } = requireDepositNoticeViewer(id);
       if (ticket.status !== 'quotation_issued') fail('ต้องออกใบเสนอราคาแล้วก่อนจึงจะดำเนินการขั้นตอนนี้ได้', 409);
       const today = new Date();
@@ -13517,7 +13536,12 @@ export const api = {
           blockingReason: null,
           // DepositNoticeService: the deposit was taken before the portal and no receipt is recorded yet.
           outsideDepositMissing: mockDepositTakenOutside(ticket) && !(sumPaid(id) > 0),
-          lines: mockPartialLines(ticket.id, mockRemainingInvoiceSnapshot(ticket).items),
+          ...(() => {
+            const lines = mockPartialLines(ticket.id, mockRemainingInvoiceSnapshot(ticket).items);
+            if (deliveryRequestId == null) return { lines };
+            const rp = mockRoundPicks(ticket, lines, deliveryRequestId);
+            return { lines: lines.map((l) => ({ ...l, roundQty: rp.qty[l.seq] ?? 0 })), unmatchedRoundLines: rp.unmatched };
+          })(),
         },
       });
     },
@@ -21364,9 +21388,16 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       mockRequireRemainingPrerequisites(ticket);
       const quotationId = payload.quotationId ?? null;
-      const partial = payload.partial === true;
-      if (partial && payload.deliveryRequestId != null) fail('ใบแจ้งหนี้ตามคำขอส่งของเรียกเก็บบางรายการไม่ได้', 400);
-      if (partial && !(payload.lines ?? []).length) fail('กรุณาเลือกรายการที่ต้องการเรียกเก็บอย่างน้อย 1 รายการ', 400);
+      const roundId = payload.deliveryRequestId ?? null;
+      // spec 0029 rule 7: a round invoice is a partial notice filled in from its round
+      const partial = roundId != null || payload.partial === true;
+      if (roundId != null && mockRemainingInvoices.some((r) => r.deliveryRequestId === roundId && (r.status === 'DRAFT' || r.status === 'ISSUED'))) {
+        fail('รอบส่งนี้มีใบแจ้งหนี้ (ร่างหรือออกแล้ว) อยู่แล้ว กรุณาเปิดใบเดิมแล้วแก้ไข', 409);
+      }
+      const pickLines = (payload.lines ?? []).length || roundId == null ? payload.lines
+        : Object.entries(mockRoundPicks(ticket, mockPartialLines(ticket.id, mockRemainingInvoiceSnapshot(ticket).items), roundId).qty)
+          .map(([seq, qty]) => ({ seq: Number(seq), qty }));
+      if (partial && !(pickLines ?? []).length) fail('กรุณาเลือกรายการที่ต้องการเรียกเก็บอย่างน้อย 1 รายการ', 400);
       if (!partial && payload.deliveryRequestId == null && mockRemainingInvoices.some((r) => r.ticketId === ticket.id
         && r.status === 'ISSUED' && (r.partial || r.deliveryRequestId != null))) fail(MOCK_PARTIAL_BILLED, 409);
       const alreadyLive = !partial && mockRemainingInvoices.some((r) => r.ticketId === ticket.id
@@ -21386,10 +21417,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (anotherDraftLive) {
         fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือคำขอส่งของอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
       }
-      const snap = partial ? mockApplyPartial(ticket, mockRemainingInvoiceSnapshot(ticket), payload.lines, [], payload.typedTotal ?? null)
+      const snap = partial ? mockApplyPartial(ticket, mockRemainingInvoiceSnapshot(ticket), pickLines, [], payload.typedTotal ?? null)
         : mockRemainingInvoiceSnapshot(ticket, payload.typedTotal ?? null);
       const firstQ = (ticket.quotations ?? [])[0];
-      const notes = payload.notes ?? mockNoteTemplates.filter((t) => t.defaultSelected).map((t) => t.text);
+      const notes = [...(payload.notes ?? mockNoteTemplates.filter((t) => t.defaultSelected).map((t) => t.text)),
+        ...(roundId != null ? [`เรียกเก็บตามการส่งของ รอบส่งที่ ${mockRoundOf(roundId).roundNo}`] : [])];
       const now = new Date().toISOString();
       const id = mockRemainingInvoiceSeq++;
       mockRemainingInvoices.push({
