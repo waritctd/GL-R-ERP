@@ -62,10 +62,7 @@ public class SalesDocumentsRepository {
               SELECT 'AI', d.ai_number, d.ticket_id, t.code,
                      COALESCE(NULLIF(btrim(d.customer_name), ''), t.customer_name),
                      dr.round_no, d.ai_date, d.grand_total,
-                     CASE WHEN (d.ai_number IS NOT NULL AND d.status = 'ISSUED' AND CASE WHEN d.delivery_request_id IS NOT NULL
-                       THEN NOT EXISTS (SELECT 1 FROM sales.delivery_request x2 WHERE x2.delivery_request_id = d.delivery_request_id AND x2.receipt_id IS NOT NULL)
-                       ELSE (SELECT COALESCE(SUM(CASE WHEN p.kind = 'ADJUSTMENT' THEN -p.amount ELSE p.amount END), 0)
-                       FROM sales.payment_receipt p WHERE p.ticket_id = d.ticket_id AND p.kind IN ('BALANCE', 'ADJUSTMENT')) <= 0 END)
+                     CASE WHEN %s
                        THEN 'AI_WAITING' ELSE 'PAID' END,
                      d.ai_attachment_id, 'REMAINING', t.created_by, {NAME}
                 FROM sales.remaining_invoice d
@@ -73,7 +70,7 @@ public class SalesDocumentsRepository {
                 LEFT JOIN hr.employee e ON e.employee_id = t.created_by
                 LEFT JOIN sales.delivery_request dr ON dr.delivery_request_id = d.delivery_request_id
                WHERE d.ai_number IS NOT NULL AND d.status = 'ISSUED'
-        """.formatted(DepositNoticeRepository.AI_AWAITING_SQL)
+        """.formatted(DepositNoticeRepository.AI_AWAITING_SQL, th.co.glr.hr.deposit.RemainingInvoiceRepository.aiAwaitingSql("d"))
         .replace("{NAME}", DepositNoticeRepository.PREPARER_NAME_SQL);
 
     public SalesDocumentsRepository(NamedParameterJdbcTemplate jdbc, TicketRepository tickets, QuietRule quietRule) {

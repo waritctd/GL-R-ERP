@@ -14,7 +14,7 @@ globalThis.React = React;
 vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
-    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), sendBackForwarded: vi.fn(), attachTaxInvoice: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn(), replaceInvoiceFile: vi.fn(), customerCodeOptions: vi.fn(), setCustomerCode: vi.fn(), createCustomerCode: vi.fn() },
+    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), sendBackForwarded: vi.fn(), attachTaxInvoice: vi.fn(), attachTaxInvoiceFromAttachment: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn(), replaceInvoiceFile: vi.fn(), customerCodeOptions: vi.fn(), setCustomerCode: vi.fn(), createCustomerCode: vi.fn() },
     customers: { search: vi.fn(), create: vi.fn() },
     attachments: { fileUrl: (id) => `/f/${id}`, delete: vi.fn(), fileBlob: vi.fn() },
     tickets: { get: vi.fn(), recordDelivery: vi.fn(), deliveryAllowance: vi.fn().mockResolvedValue({ lines: [] }) },
@@ -71,12 +71,12 @@ beforeEach(() => {
 });
 
 describe('DeliveryRoundsPanel', () => {
-  it('sending the request moves the round to step 2 (คลังตรวจเอกสาร) and the sheet has both attach controls', async () => {
+  it('sending the request moves the round to step 2 (คลังตรวจเอกสาร; a round invoiced outside is forwarded but step 2 stays now) and the sheet has both attach controls', async () => {
     api.deliveryRequests.list
       .mockResolvedValueOnce({ order: ORDER, rounds: [], approvedQuotations: [QUOTATION], canStart: true, startBlockedReason: null })
-      .mockResolvedValue({ order: ORDER, rounds: [round('SENT', { note: 'ส่งหน้างาน' })], approvedQuotations: [QUOTATION], canStart: false, startBlockedReason: null });
+      .mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { note: 'ส่งหน้างาน', invoicedOutside: true, warehouseCheckedAt: null })], approvedQuotations: [QUOTATION], canStart: false, startBlockedReason: null });
     api.deliveryRequests.createDraft.mockResolvedValue({ round: round('DRAFT') });
-    api.deliveryRequests.update.mockResolvedValue({ round: round('DRAFT') });
+    api.deliveryRequests.update.mockResolvedValue({ round: round('DRAFT', { invoicedOutside: true }) });
     api.deliveryRequests.send.mockResolvedValue({ round: round('SENT') });
 
     renderPanel();
@@ -87,6 +87,9 @@ describe('DeliveryRoundsPanel', () => {
     // Phone: the camera input opens the camera; the picker takes several files.
     expect(within(sheet).getByTestId('camera-input').getAttribute('capture')).toBe('environment');
     expect(within(sheet).getByTestId('file-input').hasAttribute('multiple')).toBe(true);
+    // Spec 0028: the rep marks the invoice as already issued outside; it is saved through the round update.
+    fireEvent.click(within(sheet).getByTestId('round-invoiced-outside'));
+    await waitFor(() => expect(api.deliveryRequests.update).toHaveBeenCalledWith(5, expect.objectContaining({ invoicedOutside: true })));
     await waitFor(() => expect(within(sheet).getByTestId('send-to-warehouse').disabled).toBe(false));
     fireEvent.click(within(sheet).getByTestId('send-to-warehouse'));
 
@@ -95,8 +98,10 @@ describe('DeliveryRoundsPanel', () => {
     fireEvent.click(await screen.findByTestId('round-toggle-1'));
     await waitFor(() => expect(screen.getByTestId('round-step-2').getAttribute('data-state')).toBe('now'));
     expect(screen.getByTestId('round-step-1').getAttribute('data-state')).toBe('done');
+    expect(screen.getByTestId('round-step-4').getAttribute('data-state')).toBe('todo'); // spec 0028: not ready before the check
     expect(screen.getByText('ฝ่ายขายส่งเรื่อง')).toBeTruthy();
     expect(screen.queryByTestId('request-delivery-button')).toBeNull();
+    expect(screen.getByTestId('invoiced-outside-chip').textContent).toBe('ออกใบกำกับนอกระบบ');
   });
 
   it('an unconfirmed old deal: the draft has no lines yet, the sheet asks the deposit already received and sends it', async () => {
@@ -369,6 +374,20 @@ describe('DeliveryRoundsPanel', () => {
     fireEvent.change(screen.getByTestId('invoice-file-input'), { target: { files: [new File(['%PDF-'], 'a.pdf', { type: 'application/pdf' })] } });
     await waitFor(() => expect(api.deliveryRequests.attachTaxInvoice).toHaveBeenCalled());
     expect(screen.getByRole('button', { name: 'ส่งกลับให้ฝ่ายขาย' }).disabled).toBe(true);
+  });
+
+  it('the issuer can use a PDF already attached to the round instead of uploading it again (spec 0028 slice 2)', async () => {
+    const attached = { attachmentId: 77, fileName: 'iv-from-support.pdf', mimeType: 'application/pdf', fileSize: 2048, kind: 'OTHER', uploaderSide: 'SALES', uploadedById: 5, uploadedByName: 'ผึ้ง' };
+    const photo = { attachmentId: 78, fileName: 'site.jpg', mimeType: 'image/jpeg', fileSize: 10, kind: 'OTHER', uploaderSide: 'SALES', uploadedById: 5 };
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true }, files: [attached, photo] })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.deliveryRequests.attachTaxInvoiceFromAttachment.mockResolvedValue({ attachmentId: 90, read: { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 85065 }, readOk: true });
+    renderPanel({ dealless: true });
+    const list = await screen.findByTestId('invoice-attached-list');
+    expect(within(list).queryByText('site.jpg')).toBeNull(); // only PDFs are offered
+    expect(screen.getByTestId('invoice-attach').textContent).toBe('หรือแนบไฟล์ใหม่ (PDF)');
+    fireEvent.click(screen.getByTestId('invoice-use-77'));
+    await waitFor(() => expect(api.deliveryRequests.attachTaxInvoiceFromAttachment).toHaveBeenCalledWith(expect.anything(), 77));
+    expect(api.deliveryRequests.attachTaxInvoice).not.toHaveBeenCalled();
   });
 
   it('a round the issuer returned says ฝ่ายบัญชี, not คลัง', async () => {

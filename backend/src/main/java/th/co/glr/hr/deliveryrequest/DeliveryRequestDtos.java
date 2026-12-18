@@ -140,7 +140,9 @@ public final class DeliveryRequestDtos {
                            // name; set-by/at are null for a backfilled code. canEdit: pick, change or clear it;
                            // canCreate: also add a code to the register (warehouse manager, Sales Support).
                            String customerCode, String customerCodeName, String customerCodeSetByName,
-                           Instant customerCodeSetAt, boolean canEditCustomerCode, boolean canCreateCustomerCode) {}
+                           Instant customerCodeSetAt, boolean canEditCustomerCode, boolean canCreateCustomerCode,
+                           // V290 (spec 0028): the rep marked the tax invoice as already issued outside; the warehouse check is recorded on its own.
+                           boolean invoicedOutside, Instant warehouseCheckedAt) {}
 
     /** PATCH /delivery-requests/{rid}/customer-code: null or blank clears the code. */
     public record CustomerCodeRequest(String customerCode) {}
@@ -287,7 +289,19 @@ public final class DeliveryRequestDtos {
                                 Long invoiceCustomerId, String invoiceCustomerSource, Boolean clearInvoiceCustomer,
                                 // feedback #119: null keeps what is stored; a blank text clears it, an empty list clears the contacts
                                 String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
-                                List<DeliveryContact> deliveryContacts) {
+                                List<DeliveryContact> deliveryContacts,
+                                // spec 0028: null keeps what is stored
+                                Boolean invoicedOutside) {
+        public UpdateRequest(Long quotationId, String note, List<String> untickedDocs, java.time.LocalDate requestedDate,
+                             Boolean clearRequestedDate, Boolean customerPickup, List<PickLine> lines,
+                             Long invoiceCustomerId, String invoiceCustomerSource, Boolean clearInvoiceCustomer,
+                             String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
+                             List<DeliveryContact> deliveryContacts) {
+            this(quotationId, note, untickedDocs, requestedDate, clearRequestedDate, customerPickup, lines, invoiceCustomerId,
+                invoiceCustomerSource, clearInvoiceCustomer, deliveryAddressSource, deliveryAddress, deliveryMapUrl,
+                deliveryContacts, null);
+        }
+
         public UpdateRequest(Long quotationId, String note, List<String> untickedDocs, java.time.LocalDate requestedDate,
                              Boolean clearRequestedDate, Boolean customerPickup, List<PickLine> lines,
                              Long invoiceCustomerId, String invoiceCustomerSource, Boolean clearInvoiceCustomer) {

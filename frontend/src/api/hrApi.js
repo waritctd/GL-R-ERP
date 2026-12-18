@@ -458,8 +458,9 @@ export const api = {
     // Prefill + preview for the remaining-invoice download dialog. Mirrors
     // DepositNoticeService#getRemainingInvoiceOptions. `quotationId` (optional): live-preview a specific qualifying
     // quotation when several exist — see RemainingInvoiceOptionsDto's own quotationOptions/defaultQuotationId Javadoc.
-    remainingInvoiceOptions: (id, quotationId) =>
-      apiRequest(API_ROUTES.depositNotices.remainingInvoiceOptions(id, quotationId)),
+    // `deliveryRequestId` (optional): a sent round, whose quantities come back as each line's roundQty (spec 0029 rule 7).
+    remainingInvoiceOptions: (id, quotationId, deliveryRequestId, draftId) =>
+      apiRequest(API_ROUTES.depositNotices.remainingInvoiceOptions(id, quotationId, deliveryRequestId, draftId)),
     // There is no stateless remaining-invoice file download: RemainingInvoiceDialog downloads
     // through storedRemainingInvoices.file, an ISSUED/SUPERSEDED document's own frozen snapshot.
     confirmCustomer: (id) => apiRequest(API_ROUTES.tickets.action(id, 'confirm-customer'), { method: 'POST' }),
@@ -1229,6 +1230,8 @@ export const api = {
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
       return res.json();
     },
+    // Issuer picks a PDF already attached to the round (kind OTHER) as the invoice file: same response as attachTaxInvoice (spec 0028 slice 2).
+    attachTaxInvoiceFromAttachment: (rid, attachmentId) => apiRequest(API_ROUTES.deliveryRequests.taxInvoiceFromAttachment(rid), { method: 'POST', body: { attachmentId } }),
     confirmInvoice: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.confirmInvoice(rid), { method: 'POST', body }),
     // Reads a PDF for a confirmed invoice with no file and compares it; writes nothing -> { read, numberMismatch, dateMismatch, totalMismatch, buyerName, buyerMismatch }.
     checkInvoiceFile: async (rid, file) => {

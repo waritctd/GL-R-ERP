@@ -10,7 +10,21 @@ export function isRemainingInvoiceReady(summary, chain) {
     && (remaining?.canCreate === true || ['DRAFT', 'ISSUED', 'PAID'].includes(remaining?.state));
 }
 
-/** The ticket's ISSUED remaining invoice, else its DRAFT, else null. */
+/** The ticket's ISSUED remaining invoice (a whole-balance one before any partial notice), else its DRAFT, else null. */
 export function pickRemainingInvoice(rows = []) {
-  return rows.find((r) => r.status === 'ISSUED') ?? rows.find((r) => r.status === 'DRAFT') ?? null;
+  const issued = rows.filter((r) => r.status === 'ISSUED');
+  return issued.find((r) => !r.partial) ?? issued[0] ?? rows.find((r) => r.status === 'DRAFT') ?? null;
+}
+
+/** The deal's ISSUED partial notices (spec 0029), first issued first: each is 'ครั้งที่ n' by this order. */
+export function issuedPartialNotices(rows = []) {
+  return rows.filter((r) => r.status === 'ISSUED' && r.partial)
+    .sort((a, b) => String(a.baseNumber ?? '').localeCompare(String(b.baseNumber ?? '')));
+}
+
+/** ค้างเรียกเก็บ: the computed remainder less every ISSUED partial and round notice, never below 0. */
+export function unbilledRemainder(remainderTotal, rows = []) {
+  const billed = rows.filter((r) => r.status === 'ISSUED' && (r.partial || r.deliveryRequestId != null))
+    .reduce((s, r) => s + Number(r.grandTotal ?? 0), 0);
+  return Math.max(0, Math.round((Number(remainderTotal ?? 0) - billed) * 100) / 100);
 }

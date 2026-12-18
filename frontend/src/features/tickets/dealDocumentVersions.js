@@ -117,11 +117,12 @@ export function inForceFirst(versions, orderConfirmedQuotationId = null) {
  * joins only a group holding such an ISSUED row, as its newest (top) row. */
 export function groupRemainingInvoices(rows) {
   const numbered = rows.filter((r) => r.baseNumber);
-  const drafts = rows.filter((r) => !r.baseNumber);
+  // a partial notice's draft is its own row: it must not join another notice's chain (spec 0029)
+  const drafts = rows.filter((r) => !r.baseNumber && !r.partial);
   const groups = groupVersions(numbered, {
     keyOf: (r) => `remaining:${r.baseNumber}`, versionOf: (r) => r.version, dateOf: (r) => r.issuedAt ?? r.createdAt,
   });
-  const standalone = [];
+  const standalone = rows.filter((r) => !r.baseNumber && r.partial);
   for (const d of drafts) {
     const home = groups.find((g) => g.versions.some(
       (v) => v.status === 'ISSUED' && (v.customerQuotationId ?? null) === (d.customerQuotationId ?? null),

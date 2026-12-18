@@ -261,8 +261,12 @@ export const API_ROUTES = {
     // RemainingInvoiceOptionsDto's quotationOptions/defaultQuotationId). There is no stateless
     // remaining-invoice file route; only an ISSUED/SUPERSEDED STORED remaining invoice is
     // downloadable, via `storedRemainingInvoices.file` below.
-    remainingInvoiceOptions: (ticketId, quotationId) =>
-      `/api/tickets/${ticketId}/remaining-invoice/options${quotationId != null ? `?quotationId=${quotationId}` : ''}`,
+    remainingInvoiceOptions: (ticketId, quotationId, deliveryRequestId, draftId) => {
+      const query = [quotationId != null ? `quotationId=${quotationId}` : null, deliveryRequestId != null ? `deliveryRequestId=${deliveryRequestId}` : null,
+        draftId != null ? `draftId=${draftId}` : null]
+        .filter(Boolean).join('&');
+      return `/api/tickets/${ticketId}/remaining-invoice/options${query ? `?${query}` : ''}`;
+    },
   },
   // ใบขอซื้อ (F-SM-001): one form per BRAND on a deal, generated on demand. Read-only: there is no
   // POST because nothing is stored. `ref` and `requiredBy` are caller-supplied for the same reason
@@ -557,6 +561,7 @@ export const API_ROUTES = {
     sendBack: (rid) => `/api/delivery-requests/${rid}/return`,
     sendBackForwarded: (rid) => `/api/delivery-requests/${rid}/return-to-sales`,
     taxInvoice: (rid) => `/api/delivery-requests/${rid}/tax-invoice`,
+    taxInvoiceFromAttachment: (rid) => `/api/delivery-requests/${rid}/tax-invoice/from-attachment`,
     checkInvoiceFile: (rid) => `/api/delivery-requests/${rid}/check-invoice-file`,
     attachInvoiceFile: (rid) => `/api/delivery-requests/${rid}/attach-invoice-file`,
     replaceInvoiceFile: (rid) => `/api/delivery-requests/${rid}/replace-invoice-file`,

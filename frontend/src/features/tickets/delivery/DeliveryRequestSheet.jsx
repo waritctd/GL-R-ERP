@@ -479,6 +479,18 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
             <small id="round-customer-code-hint" className="text-xs text-text-muted">ไม่แน่ใจ เว้นว่างได้</small>
           </label>
         ) : null}
+        <label className="flex min-h-11 items-center gap-2 text-base" htmlFor="round-invoiced-outside">
+          <input
+            id="round-invoiced-outside"
+            type="checkbox"
+            className="size-5"
+            checked={Boolean(round?.invoicedOutside)}
+            disabled={!round || sending}
+            onChange={(e) => { const invoicedOutside = e.target.checked; setRound((r) => (r ? { ...r, invoicedOutside } : r)); savePatch.mutate({ invoicedOutside }); }}
+            data-testid="round-invoiced-outside"
+          />
+          ออกใบกำกับนอกระบบแล้ว
+        </label>
         <label className="flex flex-col gap-1.5">
           <span className={SECTION_LABEL}>หมายเหตุถึงคลัง <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
           <textarea

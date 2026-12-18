@@ -2118,6 +2118,9 @@ public class TicketService {
             if ("DRAFT".equals(status) || "RETURNED".equals(status)) {
                 throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้");
             }
+            if (tickets.uncheckedOutsideRoundIds(ticketId).contains(roundId)) {
+                throw new ApiException(HttpStatus.CONFLICT, "ตรวจเอกสารของคำขอนี้ก่อน จึงจะบันทึกการส่งของได้");
+            }
             TicketRepository.InvoicedRound invoiced = !"INVOICED".equals(status) ? null
                 : tickets.findInvoicedRounds(ticketId).stream().filter(r -> r.id() == roundId).findFirst().orElse(null);
             return new DeliveryTarget(invoiced, roundId, tickets.findRound(ticketId, roundId).orElse(null));
@@ -2125,8 +2128,9 @@ public class TicketService {
         if (noInvoiceNote != null && !noInvoiceNote.isBlank()) {
             return new DeliveryTarget(null, null, null);
         }
+        java.util.Set<Long> unchecked = tickets.uncheckedOutsideRoundIds(ticketId);
         TicketRepository.InvoicedRound oldest = tickets.findInvoicedRounds(ticketId).stream()
-            .filter(TicketRepository.InvoicedRound::hasRemaining).findFirst().orElse(null);
+            .filter(r -> !unchecked.contains(r.id())).filter(TicketRepository.InvoicedRound::hasRemaining).findFirst().orElse(null);
         return new DeliveryTarget(oldest, oldest == null ? null : oldest.id(), oldest);
     }
 
@@ -2983,8 +2987,13 @@ public class TicketService {
      * remaining lines when there is one, else every open line of the deal. */
     private boolean canCompleteWholeDelivery(TicketDto ticket) {
         TicketSummaryDto s = ticket.summary();
-        TicketRepository.InvoicedRound round = tickets.findInvoicedRounds(s.id()).stream()
-            .filter(TicketRepository.InvoicedRound::hasRemaining).findFirst().orElse(null);
+        java.util.Set<Long> unchecked = tickets.uncheckedOutsideRoundIds(s.id());
+        List<TicketRepository.InvoicedRound> open = tickets.findInvoicedRounds(s.id()).stream()
+            .filter(TicketRepository.InvoicedRound::hasRemaining).toList();
+        TicketRepository.InvoicedRound round = open.stream().filter(r -> !unchecked.contains(r.id())).findFirst().orElse(null);
+        if (round == null && !open.isEmpty()) {
+            return false; // only a flagged round the warehouse has not checked is left (spec 0028)
+        }
         Map<Long, TicketItemDto> itemsById = itemMap(ticket.items());
         // item -> the total delivered once completed
         Map<Long, BigDecimal> need = new LinkedHashMap<>();

@@ -376,6 +376,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // server-state mutations (no cache to invalidate), so left as local state.
   const [downloadingQuotationKey, setDownloadingQuotationKey] = useState(null); // `${quotationId}-${format}` | null
   const [remainingInvoiceDialogOpen, setRemainingInvoiceDialogOpen] = useState(false);
+  const [remainingInvoiceOpenId, setRemainingInvoiceOpenId] = useState(null); // a partial notice the เงิน tab asked to open
   const [procurementDialogOpen, setProcurementDialogOpen] = useState(false);
 
   const ticketQuery = useQuery({
@@ -2284,7 +2285,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
               availableActions={availableActions}
               canReadDepositNotices={sections.depositNotice}
               canManageRemainingInvoice={can.downloadRemainingInvoice}
-              onManageRemainingInvoice={() => setRemainingInvoiceDialogOpen(true)}
+              onManageRemainingInvoice={(id) => { setRemainingInvoiceOpenId(typeof id === 'number' ? id : null); setRemainingInvoiceDialogOpen(true); }}
               mainButtonCreatesNotice={stickyCreatesNotice}
               onCreateDepositNotice={() => createDepositNoticeMutation.mutate()}
               actionLoading={actionLoading || createDepositNoticeMutation.isPending}
@@ -2493,7 +2494,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         // mirrors RemainingInvoiceService's own write gate — sales role + this deal's own owner, see
         // DealDocumentRegister.jsx's identical predicate.
         <RemainingInvoiceDialog ticketId={ticketId} canWrite={isSalesOwner(summary, user)} user={user} showToast={showToast}
-          onClose={() => setRemainingInvoiceDialogOpen(false)} />
+          openId={remainingInvoiceOpenId} onClose={() => { setRemainingInvoiceDialogOpen(false); setRemainingInvoiceOpenId(null); }} />
       ) : null}
 
       {procurementDialogOpen ? (
