@@ -16,6 +16,7 @@ import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { downloadBlob } from '../../utils/download.js';
 import { DocumentDownloadSheet } from './DocumentDownloadSheet.jsx';
+import { PartialPick, partialLiveMoney, picksToLines, pickProblem, startingPicks } from './PartialPick.jsx';
 import { warnIfBundleSkipped } from '../../utils/userMessages.js';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
@@ -184,10 +185,10 @@ function liveRemainingMoney(draft, typedTotal) {
 }
 
 // A round invoice leaves the rest of the balance for later rounds, so it must not read as a discount (as in the PDF).
-const adjustmentLabel = (doc) => (doc?.deliveryRequestId != null ? 'หัก ส่วนที่ไม่ได้เรียกเก็บในรอบส่งนี้' : 'ส่วนลด / ปรับยอด');
+const adjustmentLabel = (doc) => (doc?.deliveryRequestId != null && !doc.partial ? 'หัก ส่วนที่ไม่ได้เรียกเก็บในรอบส่งนี้' : 'ส่วนลด / ปรับยอด');
 
 function RemainingSummaryLine({ net, itemsTotal, deposit, payable, adjustment = null, doc = null }) {
-  const adjustWord = doc?.deliveryRequestId != null ? 'ไม่เรียกเก็บในรอบนี้' : 'ปรับยอด';
+  const adjustWord = doc?.deliveryRequestId != null && !doc.partial ? 'ไม่เรียกเก็บในรอบนี้' : 'ปรับยอด';
   const phone = useIsMobile();
   const hasDeduction = deposit !== null && deposit !== undefined;
   if (phone && payable != null) {
@@ -256,7 +257,7 @@ function DialogFooterRow({ children }) {
  * This is UI convenience only (hides buttons that would otherwise just 403), never the actual
  * security boundary — that is, and stays, the backend gate above.
  */
-export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onDownloaded, showToast, initialQuotationId = null, quotationId = null, scopeQuotationId, initialAction, deliveryRequestId = null, roundNo = null, user = null }) {
+export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onDownloaded, showToast, initialQuotationId = null, quotationId = null, scopeQuotationId, initialAction, deliveryRequestId = null, roundNo = null, user = null, openId = null }) {
   const queryClient = useQueryClient();
   // initialAction: 'choice' opens the แก้ไข choice sheet (board Q05) on an issued invoice, 'edit' goes straight to แก้ไขฉบับปัจจุบัน.
   const [choosing, setChoosing] = useState(initialAction === 'choice');
@@ -296,9 +297,11 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
     return own.length ? own : all.filter((d) => d.customerQuotationId == null);
   }, [listQuery.data, scoped, scopeId, deliveryRequestId]);
   const draft = list.find((d) => d.status === 'DRAFT');
-  const issued = list.find((d) => d.status === 'ISSUED' && (d.deliveryRequestId ?? null) === deliveryRequestId);
-  // Billed round by round: no new whole-balance invoice (the server refuses it).
-  const billedByRound = deliveryRequestId == null && list.some((d) => d.status === 'ISSUED' && d.deliveryRequestId != null);
+  // partial notices stand beside each other: none of them is "the" issued invoice of the deal
+  // `openId` = a partial notice opened from the deal's เงิน tab: its own sheet (lines, download, แก้ไข)
+  const opened = openId != null ? list.find((d) => d.id === openId && d.status === 'ISSUED' && d.partial) ?? null : null;
+  const issued = opened ?? list.find((d) => d.status === 'ISSUED' && (deliveryRequestId != null || !d.partial) && (d.deliveryRequestId ?? null) === deliveryRequestId);
+  const hasIssuedPartial = deliveryRequestId == null && list.some((d) => d.status === 'ISSUED' && d.partial);
   const history = useMemo(
     () => [...list].filter((d) => d.status !== 'DRAFT').sort((a, b) => b.version - a.version),
     [list],
@@ -326,8 +329,8 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
 
   // The issued invoice's own sheet (board Q08): ดาวน์โหลด is its footer. The choice sheet (Q05) is titled with the number
   // and closes with ยกเลิก.
-  const issuedSheet = !listQuery.isLoading && !listQuery.isError && !(draft && canWrite) && Boolean(issued);
-  const choiceSheet = issuedSheet && canWrite && choosing && !editingIssued;
+  const issuedSheet = !listQuery.isLoading && !listQuery.isError && !(draft && canWrite && !opened) && Boolean(issued);
+  const choiceSheet = issuedSheet && canWrite && choosing && !editingIssued && !issued.partial;
   const issuedSummaryFooter = issuedSheet && !editingIssued && !choiceSheet;
 
   return (
@@ -364,8 +367,8 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
               <span className="text-text [overflow-wrap:anywhere]">{termsLine}</span>
             </p>
           ) : null}
-          {draft && canWrite ? (
-            <DraftEditor draft={draft} issuedOfSameQuotation={list.find((d) => d.status === 'ISSUED' && d.customerQuotationId === draft.customerQuotationId)} onSaved={invalidateList} onIssued={invalidateList}
+          {draft && canWrite && !opened ? (
+            <DraftEditor draft={draft} issuedOfSameQuotation={draft.partial ? list.find((d) => d.id === draft.revisesId && d.status === 'ISSUED') : list.find((d) => d.status === 'ISSUED' && !d.partial && d.customerQuotationId === draft.customerQuotationId)} onSaved={invalidateList} onIssued={invalidateList}
               onDeleted={invalidateList} onDownloaded={onDownloaded} showToast={showToast} />
           ) : issued ? (
             <IssuedSummary issued={issued} canWrite={canWrite} onRevised={invalidateList} onDownloaded={onDownloaded}
@@ -373,12 +376,8 @@ export function RemainingInvoiceDialog({ ticketId, canWrite = true, onClose, onD
               onChoose={() => { setChoosing(false); setEditingIssued(true); }}
               reference={{ number: issued.reference, quotationId: quotationId ?? issued.customerQuotationId ?? null,
                 sub: [issued.customerName, dealQuery.data?.summary?.code ? `งาน ${dealQuery.data.summary.code}` : null].filter(Boolean).join(' · ') }} />
-          ) : billedByRound ? (
-            <p className="m-0 rounded-md border border-border-subtle bg-surface-muted p-3 text-sm text-text-secondary" data-testid="remaining-invoice-billed-by-round">
-              งานนี้เรียกเก็บแยกตามคำขอส่งของแล้ว ออกหรือแก้ไขได้จากคำขอส่งของแต่ละครั้ง
-            </p>
           ) : canWrite ? (
-            <CreateForm ticketId={ticketId} onCreated={invalidateList} onClose={onClose} user={user} initialQuotationId={initialQuotationId} deliveryRequestId={deliveryRequestId} />
+            <CreateForm ticketId={ticketId} onCreated={invalidateList} onClose={onClose} user={user} initialQuotationId={initialQuotationId} deliveryRequestId={deliveryRequestId} forcePartial={hasIssuedPartial} />
           ) : (
             <WaitingForSalesState />
           )}
@@ -484,9 +483,16 @@ function IssuedSummary({ issued, canWrite, onRevised, onDownloaded, showToast, e
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap gap-1.5">
         <StatusBadge tone="success">ออกแล้ว</StatusBadge>
+        {issued.partial ? <StatusBadge tone="neutral">ใบแจ้งหนี้บางส่วน</StatusBadge> : null}
+        {issued.partial && issued.outstanding != null ? (
+          <StatusBadge tone={Number(issued.outstanding) <= 0 ? 'success' : 'warning'}>
+            {Number(issued.outstanding) <= 0 ? 'ชำระแล้ว' : `ค้างชำระ ${formatMoney(issued.outstanding)}`}
+          </StatusBadge>
+        ) : null}
         {issued.version > 1 ? <StatusBadge tone="neutral">{`ฉบับที่ ${issued.version}`}</StatusBadge> : null}
       </div>
       <ReferenceRow {...reference} />
+      {issued.partial && issued.items?.length ? <StoredItems items={issued.items} /> : null}
       <section className="flex flex-col gap-2">
         <h3 className="m-0 text-sm font-bold text-text">ฉบับปัจจุบัน</h3>
         <div className="flex flex-col gap-1 rounded-md border border-border-subtle bg-surface-muted p-3 text-sm" data-testid="remaining-invoice-issued-summary">
@@ -495,7 +501,7 @@ function IssuedSummary({ issued, canWrite, onRevised, onDownloaded, showToast, e
           <div className="flex justify-between"><span className="text-text-muted">ผู้จัดทำ</span><b>{issued.preparerName || issued.createdByName || '-'}</b></div>
           <div className="flex justify-between"><span className="text-text-muted">ยอดสินค้า</span><b className="tabular-nums">{formatMoney(issued.itemsTotal)}</b></div>
           <div className="flex justify-between"><span className="text-text-muted">หักมัดจำ</span><b className="tabular-nums">{formatMoney(issued.depositDeduction)}</b></div>
-          {issued.deliveryRequestId != null ? (
+          {issued.deliveryRequestId != null || (issued.partial && Math.abs(issued.netAmount - (issued.itemsTotal - issued.depositDeduction)) >= 0.005) ? (
             <div className="flex justify-between gap-3"><span className="text-text-muted">{adjustmentLabel(issued)}</span><b className="tabular-nums">{formatMoney(issued.netAmount - (issued.itemsTotal - issued.depositDeduction))}</b></div>
           ) : null}
           <div className="flex justify-between font-bold"><span>รวมเป็นเงิน</span><span className="tabular-nums">{formatMoney(issued.netAmount)}</span></div>
@@ -508,15 +514,26 @@ function IssuedSummary({ issued, canWrite, onRevised, onDownloaded, showToast, e
       {error ? <p className="m-0 text-sm font-bold text-danger" role="alert">{error}</p> : null}
       {canWrite ? (
         <section className="flex flex-col gap-2" data-testid="remaining-invoice-issued-actions">
-          <Button type="button" variant="secondary" onClick={() => setEditing(true)} data-testid="remaining-invoice-edit">
-            <Icon name="pencil" size={14} />แก้ไขฉบับปัจจุบัน
-          </Button>
-          <Button type="button" variant="secondary" disabled={revising} onClick={handleRevise} data-testid="remaining-invoice-revise">
-            <Icon name="copy" size={14} />{revising ? 'กำลังออกฉบับใหม่…' : 'ออกฉบับใหม่'}
-          </Button>
-          <p className="m-0 text-xs text-text-muted" data-testid="remaining-invoice-action-help">
-            <b className="text-text-secondary">แก้ไขฉบับปัจจุบัน</b> {editHint} · <b className="text-text-secondary">ออกฉบับใหม่</b> {reviseHint}
-          </p>
+          {issued.partial ? (
+            <>
+              <Button type="button" variant="secondary" disabled={revising} onClick={handleRevise} data-testid="remaining-invoice-revise">
+                <Icon name="pencil" size={14} />{revising ? 'กำลังเปิดร่าง…' : 'แก้ไข'}
+              </Button>
+              <p className="m-0 text-xs text-text-muted" data-testid="remaining-invoice-action-help">{reviseHint}</p>
+            </>
+          ) : (
+            <>
+              <Button type="button" variant="secondary" onClick={() => setEditing(true)} data-testid="remaining-invoice-edit">
+                <Icon name="pencil" size={14} />แก้ไขฉบับปัจจุบัน
+              </Button>
+              <Button type="button" variant="secondary" disabled={revising} onClick={handleRevise} data-testid="remaining-invoice-revise">
+                <Icon name="copy" size={14} />{revising ? 'กำลังออกฉบับใหม่…' : 'ออกฉบับใหม่'}
+              </Button>
+              <p className="m-0 text-xs text-text-muted" data-testid="remaining-invoice-action-help">
+                <b className="text-text-secondary">แก้ไขฉบับปัจจุบัน</b> {editHint} · <b className="text-text-secondary">ออกฉบับใหม่</b> {reviseHint}
+              </p>
+            </>
+          )}
         </section>
       ) : null}
     </div>
@@ -542,8 +559,8 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
   // the editor's own FIELD VALUES come only from the stored `draft` row (pinned by this file's test
   // "prefills the editor from the stored draft").
   const depositReferenceOptionsQuery = useQuery({
-    queryKey: queryKeys.remainingInvoiceOptions(draft.ticketId, draft.customerQuotationId),
-    queryFn: () => api.tickets.remainingInvoiceOptions(draft.ticketId, draft.customerQuotationId)
+    queryKey: queryKeys.remainingInvoiceOptions(draft.ticketId, draft.customerQuotationId, null, draft.id),
+    queryFn: () => api.tickets.remainingInvoiceOptions(draft.ticketId, draft.customerQuotationId, null, draft.id)
       .then((r) => r.options),
     enabled: Boolean(draft.ticketId),
   });
@@ -555,6 +572,19 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
   const previewFailed = !previewLoading && (depositReferenceOptionsQuery.isError || !freshPreview);
   const previewBlocking = !previewLoading && !previewFailed ? freshPreview.blockingReason : null;
 
+  const pickLines = freshPreview?.lines ?? [];
+  // A stored pick is keyed by the line seq: when the quotation changed and that seq now names another line, the pick is
+  // not carried over (full quantities start again) and the rep is told to choose again.
+  const storedPicks = Object.fromEntries((draft.items ?? []).filter((it) => it.sourceSeq != null
+    && pickLines.some((l) => l.seq === it.sourceSeq && l.description === it.description)).map((it) => [it.sourceSeq, it.qty]));
+  const picksStale = draft.partial && pickLines.length > 0
+    && (draft.items ?? []).some((it) => it.sourceSeq != null && !pickLines.some((l) => l.seq === it.sourceSeq && l.description === it.description));
+  const [picks, setPicks] = useState({});
+  const [quotationChanged, setQuotationChanged] = useState(false);
+  // Seeded when the draft (or its stored lines) changes or its lines first arrive; a preview refetch (the issue button)
+  // must not drop picks typed but not yet saved.
+  const picksSeed = `${draft.id}|${pickLines.length > 0}|${(draft.items ?? []).map((it) => `${it.sourceSeq}:${it.qty}`).join(',')}`;
+  useEffect(() => { if (draft.partial) setPicks(startingPicks(pickLines, storedPicks, !picksStale && Object.keys(storedPicks).length > 0 ? '0' : null)); }, [picksSeed]); // eslint-disable-line react-hooks/exhaustive-deps
   const [reference, setReference] = useState(draft.reference ?? '');
   const [depositReference, setDepositReference] = useState(draft.depositReference ?? '');
   const [docDate, setDocDate] = useState(draft.docDate ?? '');
@@ -591,13 +621,22 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     setNotes((current) => (current.includes(text) ? current.filter((n) => n !== text) : [...current, text]));
   }
 
+  // The server refuses a pick whose line changed (409): reload the lines and start the picks again.
+  async function reloadPicksIfChanged(err) {
+    if (!draft.partial || !/รายการในใบเสนอราคาเปลี่ยนไป/.test(err?.message ?? '')) return;
+    const fresh = await depositReferenceOptionsQuery.refetch();
+    setPicks(startingPicks(fresh.data?.lines ?? [], null));
+    setQuotationChanged(true);
+  }
+
   async function handleSave() {
     setError(null);
     setSaving(true);
     try {
-      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...names });
+      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...(draft.partial ? { lines: picksToLines(picks, pickLines) } : {}), ...names });
       await onSaved?.();
     } catch (err) {
+      await reloadPicksIfChanged(err);
       setError(err.message || 'บันทึกไม่สำเร็จ');
     } finally {
       setSaving(false);
@@ -613,10 +652,11 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     setError(null);
     setIssuing(true);
     try {
-      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...names });
+      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...(draft.partial ? { lines: picksToLines(picks, pickLines) } : {}), ...names });
       await api.storedRemainingInvoices.issue(draft.id);
       await onIssued?.();
     } catch (err) {
+      await reloadPicksIfChanged(err);
       setError(err.message || 'ออกใบแจ้งหนี้ไม่สำเร็จ');
     } finally {
       setIssuing(false);
@@ -650,9 +690,16 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
   }
 
   const busy = saving || issuing || deleting;
-  const live = liveRemainingMoney(draft, typedTotal);
+  // a bad pick stops save and issue only: the draft can still be deleted or left
+  const pickBlocked = busy || (draft.partial && Boolean(pickProblem(pickLines, picks)));
+  // a partial draft's figures follow the picks, and a typed total replaces them as on a whole notice (#88)
+  const partialFigures = draft.partial && freshPreview && pickLines.length ? partialLiveMoney(freshPreview, pickLines, picks) : null;
+  const partialBase = partialFigures ? { ...draft, itemsTotal: partialFigures.goods, depositDeduction: partialFigures.deposit,
+    netAmount: partialFigures.net, vatAmount: partialFigures.vat, grandTotal: partialFigures.grand } : null;
+  const shownDraft = partialBase ?? draft;
+  const live = liveRemainingMoney(partialBase ? { ...partialBase, typedTotal: null } : draft, typedTotal);
   // the issue confirm: the same calculation on the server's fresh (untyped) preview, so its lines add up as the PDF's
-  const issueMoney = freshPreview ? liveRemainingMoney({ itemsTotal: freshPreview.itemsTotal,
+  const issueMoney = partialBase ? liveRemainingMoney({ ...partialBase, typedTotal: null }, typedTotal) : freshPreview ? liveRemainingMoney({ itemsTotal: freshPreview.itemsTotal,
     depositDeduction: freshPreview.depositAmount, netAmount: freshPreview.netAmount, vatAmount: freshPreview.vatAmount,
     grandTotal: freshPreview.totalPayable, typedTotal: null }, typedTotal) : null;
 
@@ -660,8 +707,11 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     <div className="flex flex-col gap-4" data-testid="remaining-invoice-draft-editor">
       {/* The draft's own stored figures, as the preview box below already shows them; the issue confirm still
           re-reads the server's fresh preview before anything is issued. */}
-      <RemainingSummaryLine net={live.net} itemsTotal={draft.itemsTotal} deposit={draft.depositDeduction} payable={live.grand}
-        adjustment={live.adjustment} doc={draft} />
+      {/* a partial notice shows no whole-remainder line: the total block below explains its own figures */}
+      {draft.partial ? null : (
+        <RemainingSummaryLine net={live.net} itemsTotal={shownDraft.itemsTotal} deposit={shownDraft.depositDeduction} payable={live.grand}
+          adjustment={live.adjustment} doc={draft} />
+      )}
       <Section title="ลูกค้า">
         <AddresseeSection idPrefix="remaining-invoice" showToast={showToast}
           addressee={{
@@ -710,7 +760,12 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
         </div>
       </Section>
 
-      {draft.items?.length ? <StoredItems items={draft.items} /> : null}
+      {draft.partial && (picksStale || quotationChanged) ? (
+        <p className="m-0 text-sm font-bold text-danger" role="alert" data-testid="partial-stale">รายการในใบเสนอราคาเปลี่ยนไป กรุณาเลือกรายการใหม่</p>
+      ) : null}
+      {draft.partial && pickLines.length > 0 ? (
+        <PartialPick options={freshPreview} lines={pickLines} picks={picks} setPicks={setPicks} enabled onToggle={() => {}} locked />
+      ) : draft.items?.length ? <StoredItems items={draft.items} /> : null}
 
       <Section title="เงื่อนไข">
         <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
@@ -730,8 +785,8 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
       <Section title="ยอดรวม">
         <TotalsBlock
           rows={[
-            { label: 'ยอดสินค้า', value: formatMoney(draft.itemsTotal) },
-            { label: 'หักมัดจำ', value: formatMoney(draft.depositDeduction) },
+            { label: 'ยอดสินค้า', value: formatMoney(shownDraft.itemsTotal) },
+            { label: 'หักมัดจำ', value: formatMoney(shownDraft.depositDeduction) },
             ...(live.adjustment != null ? [{ label: adjustmentLabel(draft), value: formatMoney(live.adjustment) }] : []),
             { label: 'รวมเป็นเงิน', value: formatMoney(live.net), bold: true },
             { label: 'ภาษีมูลค่าเพิ่ม 7%', value: formatMoney(live.vat) },
@@ -760,7 +815,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
       </div>
 
       <DialogFooterRow>
-        <Button type="button" variant="secondary" disabled={busy} onClick={handleSave}
+        <Button type="button" variant="secondary" disabled={pickBlocked} onClick={handleSave}
           data-testid="remaining-invoice-save-draft">
           {saving ? 'กำลังบันทึก…' : issuedMode ? 'บันทึก' : 'บันทึกร่าง'}
         </Button>
@@ -770,7 +825,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
             ยกเลิก
           </Button>
         ) : (
-          <Button type="button" variant="primary" disabled={busy} onClick={() => { depositReferenceOptionsQuery.refetch(); setConfirmingIssue(true); }}
+          <Button type="button" variant="primary" disabled={pickBlocked} onClick={() => { depositReferenceOptionsQuery.refetch(); setConfirmingIssue(true); }}
             data-testid="remaining-invoice-issue">
             {issuing ? 'กำลังออกเอกสาร…' : 'ออกใบแจ้งหนี้'}
           </Button>
@@ -788,8 +843,8 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
             {previewBlocking ? <p className="m-0 font-bold text-danger" role="alert">{previewBlocking}</p> : null}
             {!previewLoading && !previewFailed && !previewBlocking ? (
               <>
-                <div className="flex justify-between"><span className="text-text-muted">ยอดสินค้า</span><span>{formatMoney(freshPreview.itemsTotal)}</span></div>
-                <div className="flex justify-between"><span className="text-text-muted">หักมัดจำ</span><span>{formatMoney(freshPreview.depositAmount)}</span></div>
+                <div className="flex justify-between"><span className="text-text-muted">ยอดสินค้า</span><span>{formatMoney(partialFigures ? partialFigures.goods : freshPreview.itemsTotal)}</span></div>
+                <div className="flex justify-between"><span className="text-text-muted">หักมัดจำ</span><span>{formatMoney(partialFigures ? partialFigures.deposit : freshPreview.depositAmount)}</span></div>
                 {issueMoney.adjustment != null ? (
                   <div className="flex justify-between"><span className="text-text-muted">{adjustmentLabel(draft)}</span><span>{formatMoney(issueMoney.adjustment)}</span></div>
                 ) : null}
@@ -837,12 +892,17 @@ function OutsideDepositWarning({ ticketId, recorder, onClose }) {
  * whose terminal action creates a STORED DRAFT (`api.storedRemainingInvoices.createDraft`) instead
  * of downloading a one-shot file.
  */
-function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotationId = null, deliveryRequestId = null }) {
+/** The round's quantity on each line, as the starting picks of a round invoice (0 where the round has none). */
+const roundPicksOf = (lines) => Object.fromEntries((lines ?? []).map((l) => [l.seq, l.roundQty ?? 0]));
+
+function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotationId = null, deliveryRequestId = null, forcePartial = false }) {
   const [selectedQuotationId, setSelectedQuotationId] = useState(initialQuotationId);
+  const [partial, setPartial] = useState(forcePartial || deliveryRequestId != null);
+  const [picks, setPicks] = useState({});
 
   const optionsQuery = useQuery({
-    queryKey: queryKeys.remainingInvoiceOptions(ticketId, selectedQuotationId),
-    queryFn: () => api.tickets.remainingInvoiceOptions(ticketId, selectedQuotationId).then((r) => r.options),
+    queryKey: queryKeys.remainingInvoiceOptions(ticketId, selectedQuotationId, deliveryRequestId),
+    queryFn: () => api.tickets.remainingInvoiceOptions(ticketId, selectedQuotationId, deliveryRequestId).then((r) => r.options),
     enabled: Boolean(ticketId),
   });
   const options = optionsQuery.data;
@@ -862,6 +922,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
     setDepositReference(options.defaultDepositReference ?? '');
     setIssueDate(options.defaultIssueDate ?? '');
     setSelectedNoteIds((options.noteTemplates ?? []).filter((t) => t.defaultSelected).map((t) => t.id));
+    setPicks(startingPicks(options.lines, deliveryRequestId != null ? roundPicksOf(options.lines) : null));
     setInitialized(true);
   }, [options]);
 
@@ -886,6 +947,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
         quotationId: selectedQuotationId ?? options?.defaultQuotationId ?? undefined,
         reference, depositReference, docDate: issueDate, notes: noteTexts,
         ...(deliveryRequestId != null ? { deliveryRequestId } : {}),
+        ...(partial ? { partial: true, lines: picksToLines(picks, options?.lines) } : {}),
       });
       await onCreated?.();
     } catch (err) {
@@ -895,7 +957,9 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
     }
   }
 
-  const canCreate = initialized && !blockingReason && !creating;
+  const pickLines = options?.lines ?? [];
+  const partialOn = partial;
+  const canCreate = initialized && !blockingReason && !creating && !(partialOn && pickProblem(pickLines, picks));
   const outsideDepositMissing = options?.outsideDepositMissing === true;
 
   return (
@@ -913,9 +977,9 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
           {/* A blocked preview is a document the server will not issue, so it gets no headline figures. */}
           {deliveryRequestId != null ? (
             <p className="m-0 text-sm text-text-secondary" data-testid="remaining-invoice-round-hint">
-              เรียกเก็บเฉพาะของคำขอนี้ ยอดเริ่มต้นตั้งตามของในคำขอ แก้ไขได้ในร่าง
+              เรียกเก็บเฉพาะของคำขอนี้ จำนวนเริ่มต้นตั้งตามของในคำขอ ปรับจำนวนแต่ละรายการได้
             </p>
-          ) : !blockingReason ? (
+          ) : !blockingReason && !partialOn ? (
             <RemainingSummaryLine net={options.netAmount} itemsTotal={options.itemsTotal} deposit={options.depositAmount} payable={options.totalPayable} />
           ) : null}
 
@@ -926,6 +990,16 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
               data-testid="remaining-invoice-blocking-reason">
               {blockingReason} — สร้างร่างไม่ได้จนกว่าจะแก้ไข
             </p>
+          ) : null}
+
+          {(options.unmatchedRoundLines ?? []).length > 0 ? (
+            <p className="m-0 rounded-md border border-warning-border bg-warning-bg p-3 text-sm font-bold text-warning-dark" role="alert" data-testid="round-unmatched">
+              รายการในคำขอที่หาในใบเสนอราคาไม่พบ หรือเกินส่วนที่เหลือ: {options.unmatchedRoundLines.map((u) => `${u.description} × ${Number(u.qty)}`).join(', ')} กรุณาเลือกจำนวนเอง
+            </p>
+          ) : null}
+          {pickLines.length > 0 && !blockingReason ? (
+            <PartialPick options={options} lines={pickLines} picks={picks} setPicks={setPicks} enabled={partialOn}
+              onToggle={(on) => { setPartial(on); if (on) setPicks(startingPicks(pickLines)); }} locked={forcePartial || deliveryRequestId != null} />
           ) : null}
 
           <Section title="ข้อมูลเอกสาร">
@@ -991,7 +1065,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
             </fieldset>
           </Section>
 
-          <Section title="ยอดรวม">
+          {partialOn ? null : <Section title="ยอดรวม">
             <TotalsBlock
               rows={[
                 { label: 'จำนวนรายการ', value: options.itemCount },
@@ -1001,7 +1075,7 @@ function CreateForm({ ticketId, onCreated, onClose, user = null, initialQuotatio
                 { label: 'ภาษีมูลค่าเพิ่ม 7%', value: formatMoney(options.vatAmount) },
               ]}
               payable={{ label: 'ยอดชำระ', value: formatMoney(options.totalPayable) }} />
-          </Section>
+          </Section>}
 
           {createError ? <p className="m-0 text-sm font-bold text-danger" role="alert">{createError}</p> : null}
 

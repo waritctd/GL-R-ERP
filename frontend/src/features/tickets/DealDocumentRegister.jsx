@@ -400,7 +400,7 @@ export function DealDocumentRegister({
     id: v.id,
     terms: aiLine(v),
     testId: `document-version-remaining-${v.id}`,
-    title: v.docNumber ?? 'ใบแจ้งหนี้ส่วนที่เหลือ (ยังไม่ออกเลข)',
+    title: v.docNumber ? `${v.docNumber}${v.partial ? ' (บางส่วน)' : ''}` : v.partial ? 'ใบแจ้งหนี้บางส่วน (ยังไม่ออกเลข)' : 'ใบแจ้งหนี้ส่วนที่เหลือ (ยังไม่ออกเลข)',
     status: depositNoticeStatusLabel(v.status),
     date: v.issuedAt ?? v.createdAt,
     amount: v.grandTotal,

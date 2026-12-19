@@ -70,7 +70,8 @@ public class DeliveryTripRepository {
         (CAST(:wide AS boolean) OR t.created_by = :viewer OR t.keyed_by = :viewer) AS can_open,
         (r.status = 'FORWARDED' AND EXISTS (SELECT 1 FROM sales.attachment a
                                              WHERE a.delivery_request_id = r.delivery_request_id AND a.attach_type = 'INVOICE'
-                                               AND (r.forwarded_at IS NULL OR a.uploaded_at >= r.forwarded_at))) AS invoice_file_unconfirmed""".formatted(DISPLAY_CODE, REMAINING);
+                                               AND (r.forwarded_at IS NULL OR a.uploaded_at >= r.forwarded_at))) AS invoice_file_unconfirmed,
+        (r.invoiced_outside AND r.warehouse_checked_at IS NULL AND r.status IN ('FORWARDED','INVOICED')) AS awaiting_check""".formatted(DISPLAY_CODE, REMAINING);
 
     private static final String ITEM_FROM = """
         FROM sales.delivery_request r
@@ -277,7 +278,7 @@ public class DeliveryTripRepository {
     /** INVOICED, on a live deal, with goods left, not a customer pickup: the only rounds a trip may take. */
     public boolean plannable(long roundId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 " + ITEM_FROM
-            + " WHERE r.delivery_request_id = :id AND r.status = 'INVOICED' AND NOT r.customer_pickup AND r.ship_status IS DISTINCT FROM 'CANCELLED' AND t.lifecycle = 'ACTIVE' AND " + WORK_LEFT
+            + " WHERE r.delivery_request_id = :id AND r.status = 'INVOICED' AND NOT r.customer_pickup AND r.ship_status IS DISTINCT FROM 'CANCELLED' AND t.lifecycle = 'ACTIVE' AND (NOT r.invoiced_outside OR r.warehouse_checked_at IS NOT NULL) AND " + WORK_LEFT
             + ")", Map.of("id", roundId), Boolean.class));
     }
 
@@ -450,7 +451,7 @@ public class DeliveryTripRepository {
             rs.getObject("requested_date", LocalDate.class), rs.getBoolean("customer_pickup"), null, rs.getString("delivery_address"), rs.getString("delivery_map_url"),
             th.co.glr.hr.deliveryrequest.DeliveryContactsJson.read(rs.getString("delivery_contacts")), rs.getString("invoice_number"),
             rs.getObject("planned_ship_date", LocalDate.class), rs.getString("ship_status"), rs.getString("ship_remark"), rs.getString("other_docs"), rs.getBoolean("can_open"),
-            rs.getBoolean("invoice_file_unconfirmed"));
+            rs.getBoolean("invoice_file_unconfirmed"), rs.getBoolean("awaiting_check"));
     }
 
     private static Instant instant(Timestamp ts) {

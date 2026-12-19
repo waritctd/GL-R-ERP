@@ -274,60 +274,149 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
      * invoice grand total, the deposit receipt is the notice total, the balance is exactly the invoice grand total
      * and the deal closes FULLY_PAID with nothing left (no satang overpaid/underpaid).
      */
-    /** #96: round invoices stand side by side and never change what the customer owes. */
+    /** A sent round carrying a quarter of every order line. */
+    private long quarterRound(long ticketId, int no) {
+        Long round = jdbc.queryForObject("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:t, :n, 'INVOICED')
+            RETURNING delivery_request_id""", Map.of("t", ticketId, "n", no), Long.class);
+        jdbc.update("""
+            INSERT INTO sales.delivery_request_line (delivery_request_id, item_id, qty)
+            SELECT :r, item_id, round(qty / 4, 2) FROM sales.ticket_item WHERE ticket_id = :t AND qty > 0""",
+            Map.of("r", round, "t", ticketId));
+        return round;
+    }
+
+    private RemainingInvoiceDocumentDto roundInvoice(long ticketId, long round) {
+        return remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+            null, null, null, null, null, null, null, null, null, round), salesActor).id(), salesActor);
+    }
+
+    /** #96 + spec 0029 rule 7: a round invoice is a partial notice that starts at its round's quantities. */
     @Test
-    void roundInvoices_areBothIssued_leaveThePayableUnchanged_andStopAPlainOne() {
+    void roundInvoices_arePartialNoticesAtTheRoundsQuantities_andLeaveThePayableUnchanged() {
         DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Rounds");
         long ticketId = fixture.ticketId();
         ticketService.confirmDepositPaid(ticketId, accountActor);
         BigDecimal payable = tickets.payableAmount(ticketId);
+        RemainingInvoiceOptionsDto options = depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor);
 
-        for (int no = 1; no <= 2; no++) {
-            Long round = jdbc.queryForObject("""
-                INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:t, :n, 'INVOICED')
-                RETURNING delivery_request_id""", Map.of("t", ticketId, "n", no), Long.class);
-            remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
-                null, null, null, null, null, null, null, null, new BigDecimal("100.00"), round), salesActor).id(), salesActor);
-        }
+        long round1 = quarterRound(ticketId, 1);
+        // the dialog's preview: every line carries the round's quantity, nothing is left unmatched
+        var preview = depositNoticeService.getRemainingInvoiceOptions(ticketId, null, round1, salesActor);
+        assertThat(preview.unmatchedRoundLines()).isEmpty();
+        assertThat(preview.lines().get(0).roundQty()).isEqualByComparingTo(options.lines().get(0).qty().divide(new BigDecimal("4"), 2, RoundingMode.HALF_UP));
 
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.remaining_invoice WHERE ticket_id = :t AND status = 'ISSUED'",
-            Map.of("t", ticketId), Integer.class)).isEqualTo(2);
+        RemainingInvoiceDocumentDto first = roundInvoice(ticketId, round1);
+        assertThat(first.partial()).isTrue();
+        assertThat(first.deliveryRequestId()).isEqualTo(round1);
+        assertThat(first.items()).hasSameSizeAs(options.lines());
+        assertThat(first.items().get(0).qty()).isEqualByComparingTo(preview.lines().get(0).roundQty());
+        assertThat(first.depositDeduction()).isPositive().isLessThan(options.depositAmount());
+        assertThat(first.notes()).contains("เรียกเก็บตามการส่งของ รอบส่งที่ 1");
+        // it counts against what a later partial notice may pick
+        assertThat(depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor).lines().get(0).billedQty())
+            .isEqualByComparingTo(first.items().get(0).qty());
+        // one live invoice per round
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+                null, null, null, null, null, null, null, null, null, round1), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        RemainingInvoiceDocumentDto second = roundInvoice(ticketId, quarterRound(ticketId, 2));
+        assertThat(remainingInvoiceService.get(first.id(), salesActor).status()).isEqualTo("ISSUED");
         assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
         assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, null, salesActor))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(remainingInvoiceService.getPdf(second.id(), salesActor)).isNotEmpty();
 
-        // 150 received: 100 counts on the first, 50 on the second, so the first cannot grow
+        // money received covers the first and half the second, so the first cannot grow
+        BigDecimal received = first.grandTotal().add(second.grandTotal().divide(new BigDecimal("2"), 2, RoundingMode.HALF_UP));
         jdbc.update("""
             INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
-            VALUES (:t, 'BALANCE', 150, 'THB', now(), :by)""", Map.of("t", ticketId, "by", salesRepId));
-        long first = jdbc.queryForObject("SELECT MIN(id) FROM sales.remaining_invoice WHERE ticket_id = :t",
-            Map.of("t", ticketId), Long.class);
-        assertThatThrownBy(() -> remainingInvoiceService.updateDraft(first, new RemainingInvoiceDraftRequest(
-                null, null, null, null, null, null, null, null, new BigDecimal("120.00"), null), salesActor))
+            VALUES (:t, 'BALANCE', :a, 'THB', now(), :by)""", Map.of("t", ticketId, "a", received, "by", salesRepId));
+        var raise = new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null,
+            first.grandTotal().add(new BigDecimal("10.00")), null);
+        assertThatThrownBy(() -> remainingInvoiceService.updateDraft(first.id(), raise, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        // a revision keeps the round's number, and cannot grow into money counted on the later round either
+        long revision = remainingInvoiceService.revise(first.id(), salesActor).id();
+        remainingInvoiceService.updateDraft(revision, raise, salesActor);
+        assertThatThrownBy(() -> remainingInvoiceService.issue(revision, salesActor))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
 
-        // a replacement billed from another quotation keeps the round's number, and with it the place for received money
-        var row = jdbc.queryForMap("SELECT base_number, delivery_request_id FROM sales.remaining_invoice WHERE id = :id",
-            Map.of("id", first));
-        jdbc.update("UPDATE sales.remaining_invoice SET customer_quotation_id = NULL WHERE id = :id", Map.of("id", first));
-        long replacement = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
-            null, null, null, null, null, null, null, null, new BigDecimal("100.00"),
-            ((Number) row.get("delivery_request_id")).longValue()), salesActor).id(), salesActor).id();
-        assertThat(jdbc.queryForMap("SELECT base_number, version FROM sales.remaining_invoice WHERE id = :id", Map.of("id", replacement)))
-            .containsEntry("base_number", row.get("base_number")).containsEntry("version", 2);
-        // ... and it still cannot grow into money counted on the later round
-        jdbc.update("UPDATE sales.remaining_invoice SET customer_quotation_id = NULL WHERE id = :id", Map.of("id", replacement));
-        long larger = remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
-            null, null, null, null, null, null, null, null, new BigDecimal("120.00"),
-            ((Number) row.get("delivery_request_id")).longValue()), salesActor).id();
-        assertThatThrownBy(() -> remainingInvoiceService.issue(larger, salesActor))
-            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
-
-        // 200 is billed on the rounds, so the deposit cannot rise to leave only 150 (last: no transaction rolls it back here)
+        // the rounds' invoices are billed, so the deposit cannot rise to leave less than they ask (last: no transaction rolls it back here)
         DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
+        BigDecimal billed = first.grandTotal().add(second.grandTotal());
         assertThatThrownBy(() -> depositNoticeService.update(fixture.depositNoticeId(),
-                noticeWithTotal(notice, payable.subtract(new BigDecimal("150.00"))), salesActor))
+                noticeWithTotal(notice, payable.subtract(billed).add(new BigDecimal("1.00"))), salesActor))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("ใบแจ้งหนี้รายคำขอรวมกัน"));
+    }
+
+    /** Spec 0029: a partial notice bills picked quantities with a pro rata deposit, never changes the payable, and the last one takes the exact remainder. */
+    @Test
+    void partialNotices_billPickedQuantities_leaveThePayableUnchanged_andTheLastTakesTheRemainder() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Partial");
+        long ticketId = fixture.ticketId();
+        ticketService.confirmDepositPaid(ticketId, accountActor);
+        BigDecimal payable = tickets.payableAmount(ticketId);
+        RemainingInvoiceOptionsDto options = depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor);
+        var lines = options.lines();
+        assertThat(lines).isNotEmpty();
+
+        // half of every line
+        var half = lines.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(),
+            l.qty().divide(new BigDecimal("2"), 2, java.math.RoundingMode.HALF_UP))).toList();
+        RemainingInvoiceDocumentDto first = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId,
+            partialRequest(half), salesActor).id(), salesActor);
+        assertThat(first.partial()).isTrue();
+        assertThat(first.items()).hasSameSizeAs(lines).allSatisfy(it -> assertThat(it.sourceSeq()).isNotNull());
+        assertThat(first.depositDeduction()).isPositive().isLessThan(options.depositAmount());
+        assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
+
+        // what is left shrinks, a pick over it is refused naming the line, and a plain notice is refused
+        var after = depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor).lines();
+        assertThat(after.get(0).billedQty()).isEqualByComparingTo(half.get(0).qty());
+        var over = lines.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(), l.qty())).toList();
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, partialRequest(over), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, null, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        // the rest: both stay ISSUED under their own numbers, together exactly the remainder
+        var rest = after.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(), l.leftQty())).toList();
+        RemainingInvoiceDocumentDto second = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId,
+            partialRequest(rest), salesActor).id(), salesActor);
+        assertThat(second.baseNumber()).isNotEqualTo(first.baseNumber());
+        assertThat(remainingInvoiceService.get(first.id(), salesActor).status()).isEqualTo("ISSUED");
+        assertThat(first.grandTotal().add(second.grandTotal())).isEqualByComparingTo(options.totalPayable());
+        assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
+        assertThat(remainingInvoiceService.getPdf(second.id(), salesActor)).isNotEmpty();
+
+        // slice 2: pooled balance money is shown against the oldest notice first (display only)
+        BigDecimal part = first.grandTotal().divide(new BigDecimal("2"), 2, java.math.RoundingMode.HALF_UP);
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
+            VALUES (:t, 'BALANCE', :a, 'THB', now(), :by)""", Map.of("t", ticketId, "a", part, "by", salesRepId));
+        var listed = remainingInvoiceService.list(ticketId, salesActor);
+        var l1 = listed.stream().filter(d -> d.id() == first.id()).findFirst().orElseThrow();
+        var l2 = listed.stream().filter(d -> d.id() == second.id()).findFirst().orElseThrow();
+        assertThat(l1.paidAmount()).isEqualByComparingTo(part);
+        assertThat(l1.outstanding()).isEqualByComparingTo(first.grandTotal().subtract(part));
+        assertThat(l2.paidAmount()).isEqualByComparingTo("0");
+
+        // a pick made against other line text than the quotation now has is refused: the quotation changed
+        var stale = after.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(), BigDecimal.ONE, "ไม่ใช่รายการนี้")).toList();
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, partialRequest(stale), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("รายการในใบเสนอราคาเปลี่ยนไป"));
+
+        // revising an issued notice: its own quantities (and the draft's) are not "already billed" while it is edited
+        long revision = remainingInvoiceService.revise(first.id(), salesActor).id();
+        var editing = depositNoticeService.getRemainingInvoiceOptions(ticketId, null, null, revision, salesActor).lines();
+        assertThat(editing.get(0).leftQty()).isEqualByComparingTo(first.items().get(0).qty());
+        assertThat(depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor).lines().get(0).leftQty()).isZero();
+    }
+
+    private static RemainingInvoiceDraftRequest partialRequest(java.util.List<RemainingInvoiceDraftRequest.PartialPick> lines) {
+        return new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null, null, null, true, lines);
     }
 
     @Test
@@ -354,11 +443,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         ticketService.confirmDepositPaid(ticketId, accountActor);
         long[] ids = new long[2];
         for (int no = 1; no <= 2; no++) {
-            Long round = jdbc.queryForObject("""
-                INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:t, :n, 'INVOICED')
-                RETURNING delivery_request_id""", Map.of("t", ticketId, "n", no), Long.class);
-            ids[no - 1] = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
-                null, null, null, null, null, null, null, null, new BigDecimal("100.00"), round), salesActor).id(), salesActor).id();
+            ids[no - 1] = roundInvoice(ticketId, quarterRound(ticketId, no)).id();
         }
         BigDecimal most = tickets.payableAmount(ticketId)
             .subtract(new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow().totalPayable())

@@ -24,7 +24,9 @@ public final class DeliveryTripDtos {
                             String deliveryAddress, String deliveryMapUrl,
                             List<th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.DeliveryContact> deliveryContacts,
                             String invoiceNumber, java.time.LocalDate plannedShipDate, String shipStatus, String shipRemark,
-                            String otherDocs, boolean canOpen, boolean invoiceFileUnconfirmed) {}
+                            String otherDocs, boolean canOpen, boolean invoiceFileUnconfirmed,
+                            // spec 0028: marked invoiced outside, the warehouse check still to do (it lists with the checks, never as plannable)
+                            boolean awaitingCheck) {}
 
     /** {@code vehicleType} and {@code driver} (V282, spec 0023) are null on the trips made before them; {@code route} may be
      * null on the trips made from the delivery form. */

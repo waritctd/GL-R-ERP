@@ -47,8 +47,10 @@ export const ROUND_STEPS = [
 // How many of the four steps are finished, per status. A DRAFT or RETURNED round is still step 1 (the rep's).
 const STEPS_DONE = { DRAFT: 0, RETURNED: 0, SENT: 1, FORWARDED: 2, INVOICED: 3 };
 
-/** 'done' | 'now' | 'todo' for step `index` (0-based) of a round with `status`. */
-export function stepState(status, index) {
+/** 'done' | 'now' | 'todo' for step `index` (0-based) of a round with `status`. `awaitingCheck` (spec 0028, invoiced
+ * outside and the warehouse has not checked yet): step 2 is the one now and step 4 is not ready, whatever the status. */
+export function stepState(status, index, awaitingCheck = false) {
+  if (awaitingCheck && index !== 2) return index === 0 ? 'done' : index === 1 ? 'now' : 'todo';
   const done = STEPS_DONE[status] ?? 0;
   if (index < done) return 'done';
   return index === done ? 'now' : 'todo';

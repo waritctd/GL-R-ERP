@@ -43,7 +43,8 @@ public class DeliveryRequestRepository {
                       String deliveryAddressSource, String deliveryAddress, String deliveryMapUrl,
                       List<DeliveryRequestDtos.DeliveryContact> deliveryContacts,
                       java.time.LocalDate plannedShipDate, String shipStatus, String shipRemark, int correctionCount,
-                      String customerCode, String customerCodeName, String customerCodeSetByName, Instant customerCodeSetAt) {}
+                      String customerCode, String customerCodeName, String customerCodeSetByName, Instant customerCodeSetAt,
+                      boolean invoicedOutside, Instant warehouseCheckedAt) {}
 
     /** One row of a round's delivery history (S2). */
     public record EventRow(String kind, String shipStatus, String reason, long actorId, String actorName, Instant createdAt) {}
@@ -62,6 +63,7 @@ public class DeliveryRequestRepository {
                r.delivery_address_source, r.delivery_address, r.delivery_map_url, r.delivery_contacts::text AS delivery_contacts, r.planned_ship_date,
                r.ship_status, r.ship_remark,
                r.customer_code, ac.name AS customer_code_name, %s AS customer_code_set_by_name, r.customer_code_set_at,
+               r.invoiced_outside, r.warehouse_checked_at,
                (SELECT count(*) FROM sales.delivery_request_event ev WHERE ev.delivery_request_id = r.delivery_request_id
                    AND ev.kind = 'DOC_CORRECTION') AS correction_count
           FROM sales.delivery_request r
@@ -562,8 +564,12 @@ public class DeliveryRequestRepository {
 
     public void markSent(long id, long by) {
         jdbc.update("""
-            UPDATE sales.delivery_request SET status = 'SENT', sent_at = now(), requested_by = :by,
-                   return_reason_codes = NULL, return_reason_text = NULL, returned_by = NULL, returned_at = NULL
+            UPDATE sales.delivery_request SET sent_at = now(), requested_by = :by,
+                   status = CASE WHEN invoiced_outside THEN 'FORWARDED' ELSE 'SENT' END,
+                   forwarded_at = CASE WHEN invoiced_outside THEN now() ELSE forwarded_at END,
+                   forwarded_by = CASE WHEN invoiced_outside THEN NULL ELSE forwarded_by END,
+                   return_reason_codes = NULL, return_reason_text = NULL, returned_by = NULL, returned_at = NULL,
+                   warehouse_checked_at = NULL
              WHERE delivery_request_id = :id
             """, Map.of("id", id, "by", by));
     }
@@ -571,10 +577,24 @@ public class DeliveryRequestRepository {
     /** SENT to FORWARDED, once: false when the round was no longer SENT (someone else acted first). */
     public boolean markForwarded(long id, long by, java.time.LocalDate plannedShipDate) {
         return jdbc.update("""
-            UPDATE sales.delivery_request SET status = 'FORWARDED', forwarded_by = :by, forwarded_at = now(),
+            UPDATE sales.delivery_request SET status = 'FORWARDED', forwarded_by = :by, forwarded_at = now(), warehouse_checked_at = now(),
                    planned_ship_date = :planned
              WHERE delivery_request_id = :id AND status = 'SENT'
             """, new MapSqlParameterSource().addValue("id", id).addValue("by", by).addValue("planned", plannedShipDate)) == 1;
+    }
+
+    /** The warehouse check of a round marked invoiced outside (spec 0028): only the check and the planned date are written,
+     * the status stays (FORWARDED or INVOICED). False when the round is not such a round or was already checked. */
+    public boolean markWarehouseChecked(long id, long by, java.time.LocalDate plannedShipDate) {
+        return jdbc.update("""
+            UPDATE sales.delivery_request SET forwarded_by = :by, warehouse_checked_at = now(), planned_ship_date = COALESCE(:planned, planned_ship_date)
+             WHERE delivery_request_id = :id AND status IN ('FORWARDED', 'INVOICED') AND invoiced_outside AND warehouse_checked_at IS NULL
+            """, new MapSqlParameterSource().addValue("id", id).addValue("by", by).addValue("planned", plannedShipDate)) == 1;
+    }
+
+    public void setInvoicedOutside(long id, boolean outside) {
+        jdbc.update("UPDATE sales.delivery_request SET invoiced_outside = :o WHERE delivery_request_id = :id",
+            new MapSqlParameterSource().addValue("id", id).addValue("o", outside));
     }
 
     /** SENT to RETURNED with the reason; sales edits and sends it again (markSent clears the reason). */
@@ -582,7 +602,8 @@ public class DeliveryRequestRepository {
         return jdbc.update("""
             UPDATE sales.delivery_request SET status = 'RETURNED', returned_by = :by, returned_at = now(),
                    return_reason_codes = CAST(string_to_array(:codes, ',') AS TEXT[]), return_reason_text = :text
-             WHERE delivery_request_id = :id AND status = 'SENT'
+             WHERE delivery_request_id = :id
+               AND (status = 'SENT' OR (status = 'FORWARDED' AND invoiced_outside AND warehouse_checked_at IS NULL))
             """, new MapSqlParameterSource().addValue("id", id).addValue("by", by)
                 .addValue("codes", codes.isEmpty() ? null : String.join(",", codes)).addValue("text", text)) == 1;
     }
@@ -1205,6 +1226,8 @@ public class DeliveryRequestRepository {
             rs.getObject("planned_ship_date", java.time.LocalDate.class),
             rs.getString("ship_status"), rs.getString("ship_remark"), rs.getInt("correction_count"),
             rs.getString("customer_code"), rs.getString("customer_code_name"), rs.getString("customer_code_set_by_name"),
-            rs.getTimestamp("customer_code_set_at") == null ? null : rs.getTimestamp("customer_code_set_at").toInstant());
+            rs.getTimestamp("customer_code_set_at") == null ? null : rs.getTimestamp("customer_code_set_at").toInstant(),
+            rs.getBoolean("invoiced_outside"),
+            rs.getTimestamp("warehouse_checked_at") == null ? null : rs.getTimestamp("warehouse_checked_at").toInstant());
     }
 }

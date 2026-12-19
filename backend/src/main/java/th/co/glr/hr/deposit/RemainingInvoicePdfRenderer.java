@@ -28,7 +28,8 @@ public class RemainingInvoicePdfRenderer {
         DocumentSheet.str(sh, 7, 1, m.customerAddress());
         DocumentSheet.str(sh, 7, 7, m.docNumber());
         DocumentSheet.str(sh, 8, 7, m.reference());
-        DocumentSheet.str(sh, 10, 1, "Project : " + (m.projectName() == null ? "" : m.projectName()));
+        DocumentSheet.str(sh, 10, 1, "Project : " + (m.projectName() == null ? "" : m.projectName())
+            + (m.partialNo() == null ? "" : "      ใบแจ้งหนี้บางส่วน ครั้งที่ " + m.partialNo()));
 
         List<DocumentSheet.Line> lines = new ArrayList<>();
         for (RemainingInvoiceItemDto i : m.items())
@@ -36,7 +37,8 @@ public class RemainingInvoicePdfRenderer {
                 i.netUnitPrice(), i.amount(), i.discountLabel()));
         BigDecimal deposit = m.depositDeduction() == null ? BigDecimal.ZERO : m.depositDeduction();
         if (deposit.signum() != 0) {
-            lines.add(new DocumentSheet.Line(0, "หัก  มัดจำ  " + (m.depositReference() == null ? "" : m.depositReference()),
+            lines.add(new DocumentSheet.Line(0, m.partialNo() != null ? "หัก  มัดจำ (ส่วนของรายการในใบนี้)"
+                : "หัก  มัดจำ  " + (m.depositReference() == null ? "" : m.depositReference()),
                 BigDecimal.ONE.negate(), null, deposit, deposit, deposit.negate(), null));
         }
         BigDecimal adjustment = m.adjustment();

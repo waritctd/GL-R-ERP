@@ -2429,7 +2429,7 @@ public class TicketRepository {
             + " + ri.grand_total FROM sales.remaining_invoice ri"
             + " LEFT JOIN sales.deposit_notice dn ON dn.deposit_notice_id = ri.deposit_notice_id"
             + " WHERE ri.ticket_id = " + ticketIdRef + " AND ri.status = 'ISSUED' AND ri.grand_total IS NOT NULL"
-            + " AND ri.delivery_request_id IS NULL"
+            + " AND ri.delivery_request_id IS NULL AND NOT ri.partial"
             + " ORDER BY ri.issued_at DESC, ri.id DESC LIMIT 1),";
     }
 
@@ -2904,6 +2904,13 @@ public class TicketRepository {
         public boolean hasRemaining() {
             return lines.stream().anyMatch(l -> l.remaining().signum() > 0);
         }
+    }
+
+    /** Rounds of this order marked invoiced outside that the warehouse has not checked yet (spec 0028): no goods leave on them. */
+    public java.util.Set<Long> uncheckedOutsideRoundIds(long ticketId) {
+        return new java.util.HashSet<>(jdbc.queryForList(
+            "SELECT delivery_request_id FROM sales.delivery_request WHERE ticket_id = :t AND invoiced_outside AND warehouse_checked_at IS NULL",
+            Map.of("t", ticketId), Long.class));
     }
 
     /** The status of delivery round {@code rid} when it belongs to this order, else empty. */

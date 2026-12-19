@@ -22,6 +22,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
         listByTicket: vi.fn(), issue: vi.fn(), preview: vi.fn(), downloadPdf: vi.fn(), downloadXlsx: vi.fn(),
       },
       storedRemainingInvoices: { listForTicket: vi.fn(), download: vi.fn() },
+      tickets: { remainingInvoiceOptions: vi.fn() },
       documentChain: { get: vi.fn() },
       dealQuotations: { listForTicket: vi.fn() },
       deliveryRequests: { list: vi.fn() },
@@ -284,6 +285,30 @@ describe('DealPaymentSection — step 2 ใบแจ้งหนี้ส่ว�
     renderSection({ summary: afterDeposit, remainingInvoices: [issuedInvoice], canManageRemainingInvoice: true });
     await settled();
     expect(remaining().getByRole('button', { name: 'จัดการเอกสาร' })).toBeTruthy();
+  });
+
+  it('several partial notices: each listed with its paid state, then ค้างเรียกเก็บ and the next-notice button', async () => {
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: { totalPayable: 1000, blockingReason: null } });
+    const partial = (id, base, total, paid) => ({
+      id, status: 'ISSUED', partial: true, baseNumber: base, docNumber: `${base}-1`, docDate: '2026-11-05', grandTotal: total,
+      paidAmount: paid, outstanding: total - paid, items: [{}, {}],
+    });
+    const onManage = vi.fn();
+    renderSection({
+      summary: afterDeposit, canManageRemainingInvoice: true, onManageRemainingInvoice: onManage,
+      remainingInvoices: [partial(1, 'GLR6900021', 300, 300), partial(2, 'GLR6900022', 400, 100)],
+    });
+    await settled();
+    const rows = await screen.findAllByTestId('partial-notice');
+    expect(within(rows[0]).getByText(/ครั้งที่ 1/)).toBeTruthy();
+    expect(within(rows[0]).getByText('ชำระแล้ว')).toBeTruthy();
+    expect(within(rows[1]).getByText(/ครั้งที่ 2/)).toBeTruthy();
+    expect(within(rows[1]).getByText(/ชำระแล้ว ฿100.00/)).toBeTruthy();
+    expect(within(rows[1]).getByText('ค้างชำระ ฿300.00')).toBeTruthy();
+    const unbilled = await screen.findByTestId('partial-unbilled');
+    expect(within(unbilled).getByText('ค้างเรียกเก็บ ฿300.00')).toBeTruthy();
+    fireEvent.click(within(unbilled).getByRole('button', { name: 'ออกใบแจ้งหนี้บางส่วนถัดไป' }));
+    expect(onManage).toHaveBeenCalled();
   });
 
   it('paid in full by the deposit (no remaining invoice): a done, neutral "not needed" state with no create button and no chip', async () => {

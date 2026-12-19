@@ -123,6 +123,88 @@ describe('RemainingInvoiceDialog — no live stored document (create flow)', () 
     });
   });
 
+  it('spec 0029: เรียกเก็บบางรายการ lists the lines, a line set to 0 is left out, and save sends the picks', async () => {
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ lines: [
+      { seq: 1, description: 'กระเบื้อง A', unit: 'ตร.ม.', qty: 10, amount: 20000, billedQty: 0, leftQty: 10 },
+      { seq: 2, description: 'กระเบื้อง B', unit: 'ตร.ม.', qty: 5, amount: 17114.18, billedQty: 0, leftQty: 5 },
+    ] }) });
+    api.storedRemainingInvoices.createDraft.mockResolvedValue({ remainingInvoice: docRow() });
+    renderDialog();
+
+    await screen.findByDisplayValue('QT-2026-0099');
+    expect(screen.queryByTestId('partial-lines')).toBeNull(); // off by default
+    expect(screen.getByTestId('remaining-invoice-summary')).toBeTruthy(); // the whole-remainder line, switch off
+    fireEvent.click(screen.getByTestId('partial-switch'));
+    expect(screen.queryByTestId('remaining-invoice-summary')).toBeNull(); // partial mode hides it
+    expect(screen.getByTestId('partial-qty-1').value).toBe('10');
+    fireEvent.click(screen.getByTestId('partial-zero-2'));
+    fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '4' } });
+    fireEvent.click(screen.getByTestId('remaining-invoice-create-draft'));
+
+    await waitFor(() => expect(api.storedRemainingInvoices.createDraft).toHaveBeenCalledTimes(1));
+    expect(api.storedRemainingInvoices.createDraft.mock.calls[0][1]).toMatchObject({ partial: true, lines: [{ seq: 1, qty: 4 }] });
+
+    // nothing picked: save is off and the reason shows
+    fireEvent.click(screen.getByTestId('partial-zero-1'));
+    expect(screen.getByTestId('remaining-invoice-create-draft').disabled).toBe(true);
+    expect(screen.getByTestId('partial-problem').textContent).toContain('อย่างน้อย 1 รายการ');
+  });
+
+  it('spec 0029 rule 7: a round invoice opens with the switch locked on, picks at the round quantities and the unmatched warning', async () => {
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({
+      lines: [
+        { seq: 1, description: 'กระเบื้อง A', unit: 'ตร.ม.', qty: 10, amount: 20000, billedQty: 0, leftQty: 10, roundQty: 3 },
+        { seq: 2, description: 'กระเบื้อง B', unit: 'ตร.ม.', qty: 5, amount: 17114.18, billedQty: 0, leftQty: 5, roundQty: 0 },
+      ],
+      unmatchedRoundLines: [{ description: 'กระเบื้อง C', qty: 2 }],
+    }) });
+    api.storedRemainingInvoices.createDraft.mockResolvedValue({ remainingInvoice: docRow() });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter><RemainingInvoiceDialog ticketId={701} onClose={() => {}} showToast={() => {}} deliveryRequestId={55} roundNo={2} /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('partial-lines');
+    expect(screen.getByTestId('partial-switch').disabled).toBe(true);
+    expect(screen.getByTestId('partial-qty-1').value).toBe('3');
+    expect(screen.getByTestId('partial-qty-2').value).toBe('0');
+    expect(screen.getByTestId('round-unmatched').textContent).toContain('กระเบื้อง C');
+    fireEvent.click(screen.getByTestId('remaining-invoice-create-draft'));
+    await waitFor(() => expect(api.storedRemainingInvoices.createDraft).toHaveBeenCalledTimes(1));
+    expect(api.storedRemainingInvoices.createDraft.mock.calls[0][1]).toMatchObject({ deliveryRequestId: 55, partial: true, lines: [{ seq: 1, qty: 3 }] });
+  });
+
+  it('spec 0029: a partial draft keeps unsaved picks across the issue refetch, a bad pick still lets it be deleted, and an opened issued notice shows over another draft', async () => {
+    const lines = [{ seq: 1, description: 'กระเบื้อง A', unit: 'ตร.ม.', qty: 10, amount: 20000, billedQty: 0, leftQty: 10 },
+      { seq: 2, description: 'กระเบื้อง B', unit: 'ตร.ม.', qty: 100, amount: 5000, billedQty: 0, leftQty: 100 }];
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ lines }) });
+    const draft = docRow({ partial: true, items: [{ seq: 1, description: 'กระเบื้อง A', qty: 4, unit: 'ตร.ม.', amount: 8000, sourceSeq: 1 }] });
+    const issued = docRow({ id: 901, status: 'ISSUED', docNumber: 'GLRI69001', partial: true, baseNumber: 'GLRI69001', items: [] });
+    api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [draft, issued] });
+    renderDialog({ openId: 901 });
+    await screen.findByTestId('remaining-invoice-issued-summary');
+    expect(screen.queryByTestId('remaining-invoice-draft-editor')).toBeNull();
+    cleanup();
+
+    api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [draft, issued] });
+    renderDialog();
+    await screen.findByTestId('remaining-invoice-draft-editor');
+    expect(screen.queryByTestId('remaining-invoice-summary')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('partial-qty-1').value).toBe('4'));
+    expect(screen.getByTestId('partial-qty-2').value).toBe('0'); // no stored item = left out of the pick
+    expect(api.tickets.remainingInvoiceOptions).toHaveBeenLastCalledWith(701, null, null, 900);
+    fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '6' } });
+    fireEvent.click(screen.getByTestId('remaining-invoice-issue')); // refetches the preview
+    await waitFor(() => expect(api.tickets.remainingInvoiceOptions.mock.calls.length).toBeGreaterThan(1));
+    expect(screen.getByTestId('partial-qty-1').value).toBe('6');
+    // a second partial chain (no revisesId) predicts no number from the first notice
+    expect(screen.getByText('ระบบจะออกเลขที่เอกสารใหม่เมื่อยืนยัน')).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '0' } });
+    expect(screen.getByTestId('remaining-invoice-save-draft').disabled).toBe(true);
+    expect(screen.getByTestId('remaining-invoice-delete-draft').disabled).toBe(false);
+  });
+
   it('warns before creating when the deposit taken outside the portal is not recorded, and still lets the draft be made', async () => {
     api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ depositAmount: 0, outsideDepositMissing: true }) });
     const { onClose } = renderDialog({ user: { role: 'account' } });

@@ -84,11 +84,12 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
         LocalDate monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         List<RoundItem> open = trips.unplanned(viewer).stream().map(this::withBuyer).toList();
         return new Home(today,
-            open.stream().filter(r -> DeliveryRequestDtos.SENT.equals(r.status())).toList(),
-            open.stream().filter(r -> DeliveryRequestDtos.FORWARDED.equals(r.status())).toList(),
-            open.stream().filter(r -> DeliveryRequestDtos.INVOICED.equals(r.status())
+            // spec 0028: a round marked invoiced outside lists with the checks until the warehouse has checked it, never as plannable
+            open.stream().filter(r -> DeliveryRequestDtos.SENT.equals(r.status()) || r.awaitingCheck()).toList(),
+            open.stream().filter(r -> DeliveryRequestDtos.FORWARDED.equals(r.status()) && !r.awaitingCheck()).toList(),
+            open.stream().filter(r -> DeliveryRequestDtos.INVOICED.equals(r.status()) && !r.awaitingCheck()
                 && !r.customerPickup()).toList(),
-            open.stream().filter(r -> DeliveryRequestDtos.INVOICED.equals(r.status())
+            open.stream().filter(r -> DeliveryRequestDtos.INVOICED.equals(r.status()) && !r.awaitingCheck()
                 && r.customerPickup()).toList(),
             trips.trips(monday, monday.plusDays(6), viewer).stream().map(this::withBuyers).toList(), trips.recentRoutes());
     }
@@ -477,7 +478,7 @@ public class DeliveryTripService implements DeliveryRequestService.TripStops {
             buyer, r.projectName(), r.ownerName(), r.note(), r.sentAt(),
             r.forwardedAt(), r.remaining(), r.delayed(), r.state(), r.requestedDate(), r.customerPickup(), laterQty,
             r.deliveryAddress(), r.deliveryMapUrl(), r.deliveryContacts(), r.invoiceNumber(), r.plannedShipDate(),
-            r.shipStatus(), r.shipRemark(), r.otherDocs(), r.canOpen(), r.invoiceFileUnconfirmed());
+            r.shipStatus(), r.shipRemark(), r.otherDocs(), r.canOpen(), r.invoiceFileUnconfirmed(), r.awaitingCheck());
     }
 
     private Trip withBuyers(Trip t) {

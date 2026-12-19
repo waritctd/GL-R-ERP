@@ -1,7 +1,7 @@
 # 0029. Bill some lines and quantities on the remaining notice (request #145)
 
 **Date**: 2026-12-19
-**Status**: Proposed (design only, waiting on Ploy's answers below)
+**Status**: Accepted (Ploy, 2026-12-19: all five recommendations taken, build it)
 **Requests**: #145 (BLOCKED, sales manager), building on #88 (typed amount, released 12-02) and #96 (round billing, released 12-04)
 
 ## Summary
@@ -97,7 +97,7 @@ prod shows nobody uses it. Rejected.
 * Only the picked lines, each at the picked quantity and its line amount.
 * `หัก มัดจำ (ส่วนของรายการในใบนี้)` with the deposit share, not the whole deposit.
 * A typed total prints the existing `ปรับยอด` line so the lines add up (#88).
-* Header note: `ใบแจ้งหนี้บางส่วน ครั้งที่ n`. Ploy decides whether it also prints `ยอดคงเหลือหลังใบนี้ ฿x` (Q3).
+* Header note: `ใบแจ้งหนี้บางส่วน ครั้งที่ n`. No outstanding line on the PDF (ruling Q3); it shows on screen only.
 * No line may suggest the rest is forgiven. Check this with made up data.
 
 ### Payment confirmation and FULLY_PAID
@@ -175,7 +175,11 @@ prod shows nobody uses it. Rejected.
 | Receipts stay pooled per deal; allocation is display only | Account's confirm flow does not change, and nothing new is stored. |
 | Last notice takes the exact remainder | Rounding never leaves 0.01 open. |
 
-## Questions only Ploy can answer
+## Rulings (Ploy, 2026-12-19)
+
+All five recommendations accepted: deposit pro rata on each notice; the switch for everyone who can issue the notice today; outstanding after this notice shown on screen only, not on the PDF; receipts pooled per deal with display-only allocation, oldest first; the plain typed total stays as it is (#88), no warning.
+
+## Questions Ploy answered
 
 1. **Deposit on partial notices.** Pro rata on each notice (recommended), or the whole deposit on the first notice, or
    the whole deposit on the last?

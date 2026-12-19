@@ -137,11 +137,11 @@ public class BillingNoteRepository {
      * own JOIN/subquery condition, not baked into this fragment, since {@code
      * candidatesForCustomer} already filters it in its FROM clause). */
     private static final String REMAINING_INVOICE_OUTSTANDING_EXPR = """
-        ri.grand_total - (SELECT CASE WHEN ri.delivery_request_id IS NULL THEN paid.total
+        ri.grand_total - (SELECT CASE WHEN ri.delivery_request_id IS NULL AND NOT ri.partial THEN paid.total
                 -- round invoices (spec 0007) share the receipts, first numbered first (a revision keeps its place)
                 ELSE LEAST(ri.grand_total, GREATEST(0, paid.total - COALESCE((
                     SELECT SUM(o.grand_total) FROM sales.remaining_invoice o
-                     WHERE o.ticket_id = ri.ticket_id AND o.status = 'ISSUED' AND o.delivery_request_id IS NOT NULL
+                     WHERE o.ticket_id = ri.ticket_id AND o.status = 'ISSUED' AND (o.delivery_request_id IS NOT NULL OR o.partial)
                        AND o.base_number < ri.base_number), 0))) END
           FROM (SELECT COALESCE(SUM(CASE WHEN pr.kind = 'ADJUSTMENT' THEN -pr.amount ELSE pr.amount END), 0) AS total
                   FROM sales.payment_receipt pr

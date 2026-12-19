@@ -22,8 +22,24 @@ public record RemainingInvoiceDraftRequest(
     // feedback #88: the VAT-inclusive total the rep typed; null = computed (the dialog always sends the whole body)
     java.math.BigDecimal typedTotal,
     // spec 0007: bill this delivery round only (create only; a revision keeps it). It never changes what is owed.
-    Long deliveryRequestId
+    Long deliveryRequestId,
+    // spec 0029: bill only the picked lines (create only; a revision keeps it). null/false = the whole remainder.
+    Boolean partial,
+    // the picks of a partial notice: resolved line seq and quantity; null on an update keeps the stored picks
+    List<PartialPick> lines
 ) {
+    /** {@code description} (optional) is the line text the rep saw for this seq; a different resolved text means the quotation changed. */
+    public record PartialPick(int seq, java.math.BigDecimal qty, String description) {
+        public PartialPick(int seq, java.math.BigDecimal qty) { this(seq, qty, null); }
+    }
+
+    public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference, LocalDate docDate,
+                                        List<String> notes, Long preparerId, Long addresseeCustomerId, Boolean addresseeReset,
+                                        java.math.BigDecimal typedTotal, Long deliveryRequestId) {
+        this(quotationId, reference, depositReference, docDate, notes, preparerId, addresseeCustomerId, addresseeReset,
+            typedTotal, deliveryRequestId, null, null);
+    }
+
     public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference, LocalDate docDate,
                                         List<String> notes, Long preparerId, Long addresseeCustomerId, Boolean addresseeReset,
                                         java.math.BigDecimal typedTotal) {
