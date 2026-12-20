@@ -320,7 +320,7 @@ function SearchResults({ term, rows, waiting, error, onRetry, onClear, isMobile 
       <EmptyState
         icon="search"
         title={`ไม่พบงานที่ตรงกับ “${term}”`}
-        description="ลองพิมพ์เลขงานบางส่วน ชื่อลูกค้า ชื่อโครงการ หรือเลขที่เอกสาร ค้นหาได้เฉพาะงานที่หน้างานการเงินเปิดดูได้"
+        description="ลองพิมพ์เลขงานบางส่วน ชื่อลูกค้า ชื่อโครงการ หรือเลขที่เอกสาร ค้นหาได้เฉพาะงานที่คุณเปิดดูได้ในงานการเงิน"
         action={<Button type="button" variant="secondary" className="mt-2 whitespace-nowrap mobile:min-h-11" onClick={onClear}>ล้างคำค้น</Button>}
       />
     );
