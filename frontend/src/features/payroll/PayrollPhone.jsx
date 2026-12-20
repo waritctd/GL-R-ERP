@@ -146,7 +146,7 @@ export function PayrollPhoneHome({
       </PhoneSection>
 
       <PhoneActionBar>
-        <Button type="button" className={PHONE_BTN} onClick={onSave} disabled={loading || saving}>{canManage ? 'บันทึกร่างและคำนวณตัวอย่าง' : 'คำนวณตัวอย่าง'}</Button>
+        {onSave ? <Button type="button" className={PHONE_BTN} onClick={onSave} disabled={loading || saving}>{canManage ? 'บันทึกร่างและคำนวณตัวอย่าง' : 'คำนวณตัวอย่าง'}</Button> : null}
         <div className="flex gap-2">
           <Button type="button" variant="secondary" className="min-h-12 flex-1" onClick={() => onOpenActions(false)}>
             <Icon name="fileText" size={18} />

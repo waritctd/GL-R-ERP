@@ -40,6 +40,8 @@ public class PayslipDistributionService {
         PayrollPeriodDto period = payrollRepository.findPeriodById(periodId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงวดเงินเดือนนี้"));
         PayrollService.requireProcessedPayslip(period);
+        // A HISTORICAL month was paid and its slips handed out outside the ERP; a blast would resend them.
+        PayrollService.requireNotHistorical(period);
         Set<Long> sentLineIds = payrollRepository.findSentPayslipLineIds(periodId);
         int totalLines = (int) period.lines().stream().filter(line -> line.id() != null).count();
         int alreadySent = (int) period.lines().stream()

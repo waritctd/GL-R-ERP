@@ -629,6 +629,8 @@ export function payrollStatusLabel(status) {
     PROCESSED: { label: 'ประมวลผลแล้ว', tone: 'success' },
     CLOSED: { label: 'ปิดรอบ', tone: 'neutral' },
     VOID: { label: 'ยกเลิก', tone: 'danger' },
+    // Paid outside the ERP, loaded only so payslips can be downloaded (backend PayrollPeriodStatus).
+    HISTORICAL: { label: 'ข้อมูลย้อนหลัง', tone: 'neutral' },
   };
   return map[status] ?? { label: status || '-', tone: 'neutral' };
 }

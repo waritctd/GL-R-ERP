@@ -14,7 +14,8 @@ import th.co.glr.hr.salarydocument.SalaryDocumentDtos.CertificateRow;
 import th.co.glr.hr.salarydocument.SalaryDocumentDtos.NoticeSubject;
 import th.co.glr.hr.salarydocument.SalaryDocumentDtos.PaidMonth;
 
-/** "Paid" means the payroll period is PROCESSED. Read only. */
+/** "Paid" means the payroll period is PROCESSED, or HISTORICAL (paid outside the ERP, loaded for its documents).
+ * Read only. */
 @Repository
 public class SalaryDocumentRepository {
     /** The HR division rule of the HR bell (NotificationRepository), with aliases d and p. */
@@ -34,7 +35,7 @@ public class SalaryDocumentRepository {
             SELECT pp.period_id, pp.payroll_month
               FROM hr.payroll_line pl
               JOIN hr.payroll_period pp ON pp.period_id = pl.period_id
-             WHERE pl.employee_id = :employeeId AND pp.status = 'PROCESSED'
+             WHERE pl.employee_id = :employeeId AND pp.status IN ('PROCESSED', 'HISTORICAL')
              ORDER BY pp.payroll_month DESC
             """, Map.of("employeeId", employeeId),
             (rs, i) -> new PaidMonth(rs.getLong("period_id"),
@@ -55,7 +56,8 @@ public class SalaryDocumentRepository {
               LEFT JOIN hr.title t ON t.title_id = e.title_id
               LEFT JOIN hr.position p ON p.position_id = e.position_id
               LEFT JOIN hr.division d ON d.division_id = e.division_id
-             WHERE pl.employee_id = :employeeId AND pp.period_id = :periodId AND pp.status = 'PROCESSED'
+             WHERE pl.employee_id = :employeeId AND pp.period_id = :periodId
+               AND pp.status IN ('PROCESSED', 'HISTORICAL')
             """, Map.of("employeeId", employeeId, "periodId", periodId),
             (rs, i) -> new CertificateRow(
                 rs.getBoolean("is_active"), rs.getString("title_th"), rs.getString("title_en"),
@@ -66,6 +68,8 @@ public class SalaryDocumentRepository {
             .stream().findFirst();
     }
 
+    /** The newest month run in the ERP. PROCESSED only, on purpose: a HISTORICAL month is always in the past, so its
+     * certificate keeps the past-month wording. */
     public LocalDate findLatestPaidMonth() {
         return jdbc.queryForObject(
             "SELECT MAX(payroll_month) FROM hr.payroll_period WHERE status = 'PROCESSED'", Map.of(), LocalDate.class);
@@ -77,7 +81,8 @@ public class SalaryDocumentRepository {
             SELECT EXISTS (
               SELECT 1 FROM hr.payroll_line pl
                 JOIN hr.payroll_period pp ON pp.period_id = pl.period_id
-               WHERE pl.employee_id = :employeeId AND pp.status = 'PROCESSED' AND pl.commission_pay > 0
+               WHERE pl.employee_id = :employeeId AND pp.status IN ('PROCESSED', 'HISTORICAL')
+                 AND pl.commission_pay > 0
                  AND pp.payroll_month > :after AND pp.payroll_month <= :upTo)
             """, Map.of("employeeId", employeeId, "after", month.minusMonths(12), "upTo", month), Boolean.class));
     }

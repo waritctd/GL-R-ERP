@@ -30,9 +30,10 @@ import th.co.glr.hr.payroll.PayrollReconciliationDtos.YtdSeedUpsertRequest;
 public class PayrollRepository {
     private final NamedParameterJdbcTemplate jdbc;
 
-    /** Total employee SSO contributions recorded for one employee in one TAX YEAR — ข้อ 13 of ล.ย.01. VOID periods
-     * are excluded, matching every other money query. ข้อ 13 is DERIVED, never typed: the employee cannot choose
-     * this number, so a form filed in January legitimately shows nothing here yet. */
+    /** Total employee SSO contributions recorded for one employee in one TAX YEAR — ข้อ 13 of ล.ย.01. VOID and
+     * HISTORICAL periods are excluded, matching every other money query (HISTORICAL money is already in the seed).
+     * ข้อ 13 is DERIVED, never typed: the employee cannot choose this number, so a form filed in January legitimately
+     * shows nothing here yet. */
     public BigDecimal sumSocialSecurityForTaxYear(long employeeId, int taxYear) {
         BigDecimal total = jdbc.queryForObject("""
             SELECT COALESCE(SUM(amount), 0) FROM (
@@ -41,7 +42,7 @@ public class PayrollRepository {
                   JOIN hr.payroll_period pp ON pp.period_id = pl.period_id
                  WHERE pl.employee_id = :employeeId
                    AND EXTRACT(YEAR FROM pp.payroll_month) = :taxYear
-                   AND pp.status <> 'VOID'
+                   AND pp.status NOT IN ('VOID', 'HISTORICAL')
                 UNION ALL
                 SELECT s.social_security AS amount
                   FROM hr.payroll_year_to_date_seed s
@@ -205,7 +206,7 @@ public class PayrollRepository {
                     JOIN hr.payroll_period pp ON pp.period_id = pl.period_id
                    WHERE pp.payroll_month >= date_trunc('year', :payrollMonth::date)::date
                      AND pp.payroll_month < :payrollMonth
-                     AND pp.status <> 'VOID'
+                     AND pp.status NOT IN ('VOID', 'HISTORICAL')
                   UNION ALL
                   -- The go-live seed carries NO limb split and never will: it is pre-system history
                   -- from the accountant's records, produced by the single-limb method, in which every
@@ -254,8 +255,9 @@ public class PayrollRepository {
      * Special-pay carry-forward (all nine พิเศษ slots + meal allowance): per active employee, the carried recurring fields (special_pay_1..9,
      * meal_allowance, non_taxable_income, student_loan_deduction, legal_execution_deduction) from
      * that employee's most-recent PRIOR processed {@code payroll_line} — the latest period strictly
-     * before {@code payrollMonth} with {@code status <> 'VOID'}. {@code DISTINCT ON} picks exactly one
-     * row per employee: the latest {@code payroll_month}. An employee with no qualifying prior line is
+     * before {@code payrollMonth} with {@code status NOT IN ('VOID', 'HISTORICAL')} (a HISTORICAL line is the
+     * accountant's figure, kept for its payslip only, and must not pre-fill an ERP run). {@code DISTINCT ON} picks
+     * exactly one row per employee: the latest {@code payroll_month}. An employee with no qualifying prior line is
      * simply absent from the result (no fabricated zero row) — the caller treats "no suggestion" as
      * "nothing to pre-fill." Restricted to currently active employees so a terminated employee's old
      * figures never leak into a suggestion for a payroll run they are no longer part of.
@@ -363,7 +365,7 @@ public class PayrollRepository {
                    ORDER BY cf.tax_year DESC LIMIT 1
               ) cfMeal ON TRUE
              WHERE pp.payroll_month < :payrollMonth
-               AND pp.status <> 'VOID'
+               AND pp.status NOT IN ('VOID', 'HISTORICAL')
              ORDER BY pl.employee_id, pp.payroll_month DESC
             """,
             Map.of("payrollMonth", payrollMonth),
@@ -1386,6 +1388,12 @@ public class PayrollRepository {
               FROM hr.payroll_period
              WHERE payroll_month = :payrollMonth
             """, new MapSqlParameterSource("payrollMonth", payrollMonth));
+    }
+
+    /** The month's period status without loading its lines (the input-draft autosave asks on every blur). */
+    public Optional<String> findPeriodStatusByMonth(LocalDate payrollMonth) {
+        return jdbc.query("SELECT status FROM hr.payroll_period WHERE payroll_month = :payrollMonth",
+            Map.of("payrollMonth", payrollMonth), (rs, rowNum) -> rs.getString("status")).stream().findFirst();
     }
 
     public Optional<PayrollPeriodDto> findPeriodById(long periodId) {
