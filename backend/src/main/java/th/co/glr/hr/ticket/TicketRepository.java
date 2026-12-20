@@ -3812,16 +3812,17 @@ public class TicketRepository {
     }
 
     /** Inserts a brand-new ticket_item row for a pricing_request_item that has NO sourceTicketItemId — a line added
-     * entirely within a customer-change revision, with no original ticket_item to reconcile against. */
+     * entirely within a customer-change revision, with no original ticket_item to reconcile against. {@code qtyUnit}
+     * (raw_unit) is set only when qty is not a piece count (boxes, metres); null leaves the IR prefill's แผ่น. */
     public long insertReconciledItem(long ticketId, String brand, String model, String color, String texture,
                                      String size, String factory, BigDecimal qty, BigDecimal qtySqm,
-                                     String unitBasis, BigDecimal qtyFromStock) {
+                                     String unitBasis, String qtyUnit, BigDecimal qtyFromStock) {
         return jdbc.queryForObject("""
             INSERT INTO sales.ticket_item
-                (ticket_id, brand, model, color, texture, size, factory, qty, qty_sqm, unit_basis,
+                (ticket_id, brand, model, color, texture, size, factory, qty, qty_sqm, unit_basis, raw_unit,
                  qty_from_stock, currency, sort_order)
             VALUES (:ticketId, :brand, :model, :color, :texture, :size, :factory, :qty, :qtySqm,
-                    :unitBasis, COALESCE(CAST(:qtyFromStock AS numeric), 0), 'THB',
+                    :unitBasis, :qtyUnit, COALESCE(CAST(:qtyFromStock AS numeric), 0), 'THB',
                     (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM sales.ticket_item WHERE ticket_id = :ticketId))
             RETURNING item_id
             """,
@@ -3836,6 +3837,7 @@ public class TicketRepository {
                 .addValue("qty", qty)
                 .addValue("qtySqm", qtySqm)
                 .addValue("unitBasis", unitBasis)
+                .addValue("qtyUnit", qtyUnit)
                 .addValue("qtyFromStock", qtyFromStock),
             Long.class);
     }

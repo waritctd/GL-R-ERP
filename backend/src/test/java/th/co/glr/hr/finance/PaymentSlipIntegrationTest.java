@@ -207,6 +207,51 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         assertThat(tickets.isInImportScope(deal)).isTrue();
     }
 
+    @Test
+    void aConfirmedSlipFollowsTheReceivedAmount_andItsAmountCanBeCorrectedWithoutMovingTheMoney() {
+        long deal = createS15Deal("DEPOSIT_NOTICE_ISSUED");
+        long slip = send(deal, "100000", salesRep).id(); // sales typed the full price
+
+        // the sender fixes it while it waits; accounting cannot (it confirms by the received amount instead)
+        assertStatus(409, () -> slips.editAmount(slip, new BigDecimal("50000"), supportRecorder));
+        assertStatus(403, () -> slips.editAmount(slip, new BigDecimal("50000"), otherRep));
+        assertThat(slips.editAmount(slip, new BigDecimal("100000.00").add(BigDecimal.ONE), salesRep).amount())
+            .isEqualByComparingTo("100001");
+        assertStatus(400, () -> slips.editAmount(slip, new BigDecimal("100001"), salesRep));
+        slips.editAmount(slip, new BigDecimal("100000"), salesRep);
+
+        service.confirmDepositPaid(deal, accountUser, false, new BigDecimal("50000"), slip);
+        PaymentSlipDto confirmed = repository.find(slip).orElseThrow();
+        assertThat(confirmed.amount()).isEqualByComparingTo("50000");
+        assertThat(confirmed.submittedAmount()).isEqualByComparingTo("100000");
+        assertThat(confirmed.receiptAmount()).isEqualByComparingTo("50000");
+        assertThat(confirmed.edits()).extracting(PaymentSlipDto.AmountEdit::source)
+            .containsExactly("SENDER", "SENDER", "CONFIRM");
+
+        // after confirm the sender and a money recorder may edit; nobody else. The receipt stays as confirmed.
+        assertStatus(403, () -> slips.editAmount(slip, new BigDecimal("60000"), otherRep));
+        PaymentSlipDto edited = slips.editAmount(slip, new BigDecimal("60000"), salesRep);
+        assertThat(edited.amount()).isEqualByComparingTo("60000");
+        assertThat(edited.receiptAmount()).isEqualByComparingTo("50000");
+        assertThat(edited.submittedAmount()).isEqualByComparingTo("100000"); // set once, never overwritten
+        assertThat(slips.editAmount(slip, new BigDecimal("70000"), supportRecorder).edits())
+            .extracting(PaymentSlipDto.AmountEdit::source).endsWith("SENDER", "RECORDER");
+
+        // saving the deposit amount again, even unchanged, brings the slip back to the receipt
+        service.editDepositAmount(deal, accountUser, new BigDecimal("50000"));
+        PaymentSlipDto followed = repository.find(slip).orElseThrow();
+        assertThat(followed.amount()).isEqualByComparingTo("50000");
+        assertThat(followed.edits()).extracting(PaymentSlipDto.AmountEdit::source).endsWith("DEPOSIT_EDIT");
+
+        // a raise moves the receipt and the slip together
+        service.editDepositAmount(deal, accountUser, new BigDecimal("55000"));
+        assertThat(repository.find(slip).orElseThrow().amount()).isEqualByComparingTo("55000");
+
+        long withdrawn = send(deal, "10", salesRep).id();
+        slips.withdraw(withdrawn, salesRep);
+        assertStatus(409, () -> slips.editAmount(withdrawn, new BigDecimal("20"), salesRep));
+    }
+
     private static void assertStatus(int status, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class,
             e -> assertThat(e.getStatus().value()).isEqualTo(status));

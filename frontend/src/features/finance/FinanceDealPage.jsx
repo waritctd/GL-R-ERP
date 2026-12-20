@@ -470,6 +470,16 @@ export function FinanceDealPage({ user }) {
   };
   const needsSlip = flow?.action?.action === 'DEPOSIT_PAID'
     || (flow?.action?.action === 'FINAL_PAYMENT' && Number(deal.money.amountOutstanding) > 0);
+  // The slip follows the money (PaymentSlipService): when the two differ the dialog shows both before account confirms.
+  const slipVsReceived = (picked, receivedValue, valid) => (picked && valid && Math.abs(Number(picked.amount) - receivedValue) >= 0.005 ? (
+    <div data-testid="slip-vs-received" className="grid gap-2 rounded-md border border-warning-border bg-warning-bg-soft p-3 text-sm">
+      <div className="grid grid-cols-2 gap-3">
+        <span className="grid"><small className="text-text-muted">ยอดในสลิป (เซลแจ้ง)</small><b className="tabular-nums">{money(picked.amount)}</b></span>
+        <span className="grid"><small className="text-text-muted">ยอดที่รับจริง</small><b className="tabular-nums">{money(receivedValue)}</b></span>
+      </div>
+      <span className="font-bold text-warning-dark">เมื่อยืนยัน สลิปจะแสดงยอดที่รับจริง และเก็บยอดที่เซลแจ้งไว้ดูภายหลัง</span>
+    </div>
+  ) : null);
   const slipPicker = (amountDue) => <SlipPicker ticketId={deal.id} value={slip?.id ?? null} onChange={pickSlip} amountDue={amountDue} />;
 
   // ConfirmDialog-driven actions: every one is a financial write that cannot be undone, so each asks first (the
@@ -488,6 +498,7 @@ export function FinanceDealPage({ user }) {
             return api.finance.confirmDepositPaid(deal.id, options ?? {}, body);
           },
           // A slip that disagrees with the notice (a full-price slip on a 50% notice) must not be confirmed unseen.
+          extra: slipVsReceived(slip, received, receivedValid),
           field: receivedField(slip && noticeTotal != null
             && Math.abs(Number(slip.amount) - Number(noticeTotal)) > 1
             ? <span className="text-warning-dark font-bold">ยอดในสลิป {money(slip.amount)} ไม่ตรงกับยอดในใบแจ้ง {money(noticeTotal)} ตรวจยอดที่รับจริงก่อนยืนยัน</span>
@@ -504,6 +515,7 @@ export function FinanceDealPage({ user }) {
         return {
           title: 'ยืนยันรับชำระส่วนที่เหลือ', confirmLabel: 'ยืนยันรับชำระส่วนที่เหลือ',
           text: `ยืนยันว่าได้รับเงินส่วนที่เหลือของงาน ${deal.code} ครบแล้ว? ยอดคงค้างปัจจุบัน ${money(deal.money.amountOutstanding)}`,
+          extra: slipVsReceived(slip, round2(Number(deal.money.amountOutstanding)), true),
           call: (options) => api.finance.confirmFinalPayment(deal.id, options ?? {}, { slipId: slip?.id }),
         };
       case 'CONFIRM_CLOSE':
@@ -547,6 +559,7 @@ export function FinanceDealPage({ user }) {
             <>
               <p className="m-0 text-text-secondary leading-normal">{confirm.text}</p>
               {needsSlip ? <div className="mt-3">{slipPicker(activeAction.action === 'DEPOSIT_PAID' ? noticeTotal : deal.money.amountOutstanding)}</div> : null}
+              {confirm.extra ? <div className="mt-3">{confirm.extra}</div> : null}
               {confirm.field ? <div className="mt-3">{confirm.field}</div> : null}
               {flowError ? (
                 <p role="alert" className="m-0 mt-3 flex items-start gap-2 text-sm font-bold text-danger">

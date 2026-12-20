@@ -888,6 +888,18 @@ public class ImportRequestService {
             + (factoryCopy ? "" : "-internal") + ".pdf";
     }
 
+    /** The order email goes to overseas factories, so the four stock units read in English; the printed Thai form keeps
+     * Thai. Any other (typed) unit goes out as written. */
+    private static String emailUnit(String unit) {
+        return switch (unit.strip()) {
+            case "แผ่น" -> "pcs";
+            case "ตร.ม." -> "sqm";
+            case "กล่อง" -> "boxes";
+            case "เมตร" -> "m";
+            default -> unit.strip();
+        };
+    }
+
     /** Renders one numbered item block for #buildEmailDraft — a Brand/Model (Code) header, then a
      * Colour/Surface/Size detail line, then Quantity, then the free-text note, each SKIPPED outright when blank
      * (never a "-" placeholder, never the literal string "null"). */
@@ -913,7 +925,7 @@ public class ImportRequestService {
             // reason: a factory-facing quantity is read as a whole count.
             body.append("   Quantity: ").append(item.qty().stripTrailingZeros().toPlainString());
             if (item.unit() != null && !item.unit().isBlank()) {
-                body.append(" ").append(item.unit());
+                body.append(" ").append(emailUnit(item.unit()));
             }
             body.append("\n");
         }

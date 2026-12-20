@@ -118,6 +118,8 @@ export const queryKeys = {
   // createFromDeal flow all use — same `salesStage` query param, distinct key from the plain ticketList above.
   // Top-bar search results (GET /api/tickets?q=); under 'tickets' so a deal change refreshes them.
   ticketSearch: (q) => ['tickets', 'search', q],
+  // The งานการเงิน page's search: `stage` is '' for the account-scoped list, 'CLOSED_PAID' for the second list the page unions in.
+  financeSearch: (q, stage) => ['tickets', 'list', 'finance-search', q, stage ?? ''],
   ticketListBySalesStage: (salesStage) => ['tickets', 'list', 'salesStage', salesStage ?? ''],
   // Coerced to Number: TicketDetailPage reaches this id via useParams() (a STRING), while
   // ImportFulfilmentPage/DealFulfilmentPanel pass the ticket's own numeric `id`/`ticketId`.

@@ -1062,6 +1062,7 @@ export const api = {
     sendBack: (id, reason) => apiRequest(API_ROUTES.paymentSlips.action(id, 'return'), { method: 'POST', body: { reason } }),
     withdraw: (id) => apiRequest(API_ROUTES.paymentSlips.action(id, 'withdraw'), { method: 'POST' }),
     link: (id, receiptId) => apiRequest(API_ROUTES.paymentSlips.action(id, 'link'), { method: 'POST', body: { receiptId } }),
+    editAmount: (id, amount) => apiRequest(API_ROUTES.paymentSlips.action(id, 'amount'), { method: 'POST', body: { amount } }),
   },
   // เอกสารขาย › การเงิน lists (spec 0015 S8), mirrors SalesDocumentsController. Read only: account, ceo, MANAGE_ALL holders.
   salesDocuments: {

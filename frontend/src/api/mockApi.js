@@ -3430,7 +3430,9 @@ function mockResolveFactoryGroups(ticket, request) {
           code: mockImportLineCode(item),
           size: item.size ?? null,
           qty: remainingQty,
-          unit: item.unit ?? null,
+          // ImportRequestQueryRepository#factoryResolutionCandidates: raw_unit (not the legacy 'piece'/'sqm' price codes),
+          // then unit, then แผ่น (qty counts pieces)
+          unit: (/^(piece|sqm)$/i.test(item.rawUnit?.trim() ?? '') ? null : item.rawUnit?.trim()) || item.unit?.trim() || 'แผ่น',
           note: mockColorSurfaceNote(item.color, item.texture),
           color: item.color ?? null,
           texture: item.texture ?? null,
@@ -11115,15 +11117,46 @@ function mockPushSlip(ticket, user, { amount, transferDate, note, fileName, mime
     projectName: ticket.projectName ?? null, amount, transferDate, note: note || null, status: 'PENDING',
     submittedById: user.employeeId ?? user.id, submittedByName: user.name ?? null, submittedAt: new Date().toISOString(),
     returnReason: null, receiptId: null, attachmentId: 0, fileName, mimeType,
-    sourceInvoiceNumber,
+    sourceInvoiceNumber, submittedAmount: null, receiptAmount: null, edits: [],
   };
   mockSlips.push(slip);
   return slip;
 }
 
-function mockUseSlip(slipId) {
-  const slip = mockSlips.find((s) => s.id === slipId);
-  if (slip) slip.status = 'CONFIRMED';
+// PaymentSlipRepository#changeAmount: the slip's shown amount moves and the change is logged; the receipt is never touched.
+function mockChangeSlipAmount(slip, amount, user, source, keepSubmitted = false) {
+  if (slip.amount === amount) return false;
+  if (keepSubmitted && slip.submittedAmount == null) slip.submittedAmount = slip.amount;
+  slip.edits.push({
+    editedById: user.employeeId ?? user.id, editedByName: user.name ?? null, editedAt: new Date().toISOString(),
+    oldAmount: slip.amount, newAmount: amount, source,
+  });
+  slip.amount = amount;
+  return true;
+}
+
+// FinanceDealService#followReceipt: a confirmed slip shows what was received; what sales typed stays in submittedAmount.
+function mockFollowReceipt(slip, user, source) {
+  const receipt = (db.paymentReceipts ?? []).find((r) => r.receiptId === slip.receiptId);
+  if (receipt) mockChangeSlipAmount(slip, Number(receipt.amount), user, source, true);
+}
+
+// PaymentSlipService#editAmount's reader: the receipt amount is read live, so a slip edit that no longer matches shows.
+function mockSlipView(slip) {
+  const receipt = slip.receiptId == null ? null : (db.paymentReceipts ?? []).find((r) => r.receiptId === slip.receiptId);
+  return { ...slip, receiptAmount: receipt ? Number(receipt.amount) : null };
+}
+
+function mockUseSlip(slipId, user) {
+  const slip = mockSlips.find((s) => s.id === Number(slipId));
+  if (!slip) return;
+  slip.status = 'CONFIRMED';
+  const latest = (db.paymentReceipts ?? []).filter((r) => r.ticketId === slip.ticketId && r.source === 'MANUAL')
+    .sort((a, b) => b.receiptId - a.receiptId)[0];
+  if (latest) {
+    slip.receiptId = latest.receiptId;
+    mockFollowReceipt(slip, user, 'CONFIRM');
+  }
 }
 
 function mockSetSlip(id, status, returnReason = null) {
@@ -19371,7 +19404,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   paymentSlips: {
     async list({ ticketId, status } = {}) {
       requireSession();
-      return delay({ slips: mockSlips.filter((s) => (ticketId == null || s.ticketId === Number(ticketId)) && (!status || s.status === status)) });
+      return delay({ slips: mockSlips.filter((s) => (ticketId == null || s.ticketId === Number(ticketId)) && (!status || s.status === status)).map(mockSlipView) });
     },
     async openDeals(q = '') {
       requireSession();
@@ -19397,6 +19430,23 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,
     async sendBack(id, reason) { hasMoneyRecorder(); return mockSetSlip(id, 'RETURNED', reason); },
     async withdraw(id) { return mockSetSlip(id, 'WITHDRAWN'); },
+    // PaymentSlipService#editAmount: the sender while PENDING / RETURNED / CONFIRMED, a money recorder once CONFIRMED.
+    async editAmount(id, amount) {
+      const user = requireSession();
+      const slip = mockSlips.find((s) => s.id === Number(id));
+      if (!slip) fail('ไม่พบสลิป', 404);
+      const sender = slip.submittedById === (user.employeeId ?? user.id);
+      const recorder = isMockMoneyRecorder(user);
+      if (!sender && !recorder) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const open = ['PENDING', 'RETURNED'].includes(slip.status);
+      if (slip.status !== 'CONFIRMED' && !(open && sender)) {
+        fail(open ? 'สลิปนี้ยังรอยืนยัน ให้ผู้ส่งแก้ยอด หรือยืนยันตามยอดที่รับจริง' : 'แก้ยอดสลิปนี้ไม่ได้แล้ว กรุณาโหลดใหม่', 409);
+      }
+      const value = round2(Number(amount));
+      if (!(value > 0)) fail('กรอกยอดเงินในสลิปให้ถูกต้อง', 400);
+      if (!mockChangeSlipAmount(slip, value, user, sender ? 'SENDER' : 'RECORDER')) fail('ยอดเท่าเดิม ไม่มีอะไรต้องแก้', 400);
+      return delay({ slip: mockSlipView(slip) });
+    },
     async link(id, receiptId) {
       hasMoneyRecorder();
       void receiptId;
@@ -19533,13 +19583,17 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const { user, raw } = requireMockFinanceAccess(id, true);
       requireMockSlip(user, id, body?.slipId);
       await mockConfirmDepositPaid(id, options, body?.amount);
-      mockUseSlip(body?.slipId);
+      mockUseSlip(body?.slipId, user);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
     async editDepositAmount(id, body) {
       const { user, raw } = requireMockFinanceAccess(id, true);
       mockEditDepositAmount(id, body?.amount);
+      // Even when the receipt was already right: saving the amount again brings a slip left on the wrong figure back.
+      const receipt = mockEditableDepositReceipt(raw.id);
+      mockSlips.filter((s) => receipt && s.receiptId === receipt.receiptId && s.status === 'CONFIRMED')
+        .forEach((s) => mockFollowReceipt(s, user, 'DEPOSIT_EDIT'));
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
@@ -19547,7 +19601,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const { user, raw } = requireMockFinanceAccess(id, true);
       requireMockSlip(user, id, body?.slipId);
       await mockConfirmFinalPayment(id, options);
-      mockUseSlip(body?.slipId);
+      mockUseSlip(body?.slipId, user);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
@@ -19555,7 +19609,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const { user, raw } = requireMockFinanceAccess(id, true);
       if (String(payload?.kind ?? '').toUpperCase() !== 'ADJUSTMENT') requireMockSlip(user, id, payload?.slipId);
       await mockRecordPayment(id, payload);
-      mockUseSlip(payload?.slipId);
+      mockUseSlip(payload?.slipId, user);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
