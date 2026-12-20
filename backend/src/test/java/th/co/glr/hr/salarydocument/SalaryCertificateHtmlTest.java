@@ -76,6 +76,18 @@ class SalaryCertificateHtmlTest {
     }
 
     @Test
+    void theJobNamesTheDivisionExceptForExecutives() {
+        assertThat(CertificateJob.describe("th", "พนักงาน", "sa", "ฝ่ายขาย")).isEqualTo("พนักงานฝ่ายขาย");
+        assertThat(CertificateJob.describe("th", "พนักงาน", "ac", "AC-ฝ่ายบัญชี")).isEqualTo("พนักงานฝ่ายบัญชี");
+        assertThat(CertificateJob.describe("th", "พนักงาน", "pcim", "จัดซื้อต่างประเทศ")).isEqualTo("พนักงานฝ่ายจัดซื้อต่างประเทศ");
+        assertThat(CertificateJob.describe("th", "พนักงาน", "qc", "QC&ISO")).isEqualTo("พนักงานฝ่าย QC&ISO");
+        assertThat(CertificateJob.describe("th", "กรรมการ", "md", "ผู้บริหารระดับสูง")).isEqualTo("กรรมการ");
+        assertThat(CertificateJob.describe("th", "พนักงาน", null, null)).isEqualTo("พนักงาน");
+        assertThat(CertificateJob.describe("en", "Employee", "sa", "ฝ่ายขาย")).isEqualTo("Employee in the Sales Department");
+        assertThat(CertificateJob.describe("en", "Employee", "0011", "Sales Support 1")).isEqualTo("Employee");
+    }
+
+    @Test
     void valuesAreHtmlEscaped() {
         SalaryCertificateData data = new SalaryCertificateData("th", "นาย <img src=x>", "ตำแหน่ง", BigDecimal.TEN,
             YearMonth.of(2026, 11), true, false, LocalDate.of(2026, 12, 10), null);
