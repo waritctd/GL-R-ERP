@@ -126,6 +126,9 @@ public class FinanceDealService {
     public FinanceDealDto editDepositAmount(long ticketId, UserPrincipal actor, BigDecimal amount) {
         requireFinanceAccess(ticketId, actor);
         var edit = ticketService.editDepositAmount(ticketId, actor, amount);
+        // Even when the receipt was already right: a slip left on the wrong figure is fixed by saving the amount again.
+        slips.confirmedForReceipt(edit.receiptId()).forEach(slip ->
+            followReceipt(slips.find(slip.id()).orElseThrow(), actor, "DEPOSIT_EDIT"));
         if (edit.before().compareTo(edit.after()) != 0) {
             audit.record(actor, "DEPOSIT_AMOUNT_EDITED", "payment_receipt", edit.receiptId(),
                 Map.of("ticketId", ticketId, "amount", edit.before()), Map.of("ticketId", ticketId, "amount", edit.after()));
@@ -190,6 +193,16 @@ public class FinanceDealService {
         }
         audit.record(actor, "PAYMENT_SLIP_CONFIRMED", "payment_slip", slip.id(),
             Map.of("status", "PENDING"), Map.of("status", "CONFIRMED", "receiptId", receiptId));
+        // The slip shows what was received, not what sales typed; the typed figure stays in submitted_amount.
+        followReceipt(slips.find(slip.id()).orElseThrow(), actor, "CONFIRM");
+    }
+
+    /** Moves a confirmed slip's shown amount to its receipt's amount, logged. Never touches the money. */
+    private void followReceipt(PaymentSlipDto slip, UserPrincipal actor, String source) {
+        if (slip.receiptAmount() != null && slips.changeAmount(slip, slip.receiptAmount(), actor.id(), source, true) > 0) {
+            audit.record(actor, "PAYMENT_SLIP_AMOUNT_FOLLOWED", "payment_slip", slip.id(),
+                Map.of("amount", slip.amount()), Map.of("amount", slip.receiptAmount()));
+        }
     }
 
     private static Instant slipDate(PaymentSlipDto slip) {

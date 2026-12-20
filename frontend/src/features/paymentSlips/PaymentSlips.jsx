@@ -54,6 +54,80 @@ function ErrorLine({ error }) {
   return error ? <p role="alert" className="m-0 text-sm font-bold text-danger [overflow-wrap:anywhere]">{error}</p> : null;
 }
 
+/** Advisory only, it never blocks sending: the typed amount is a baht or more away from what the deal asks for. */
+export function amountMismatch(typed, due) {
+  const value = Number(typed);
+  return Number(due) > 0 && value > 0 && Math.abs(value - Number(due)) >= 1;
+}
+
+/** Who may correct the amount on a slip: the sender while it waits, comes back or is confirmed, a money recorder once confirmed. */
+export function canEditSlipAmount(slip, user) {
+  if (!slip) return false;
+  const own = slip.submittedById === (user?.employeeId ?? user?.id);
+  if (own) return ['PENDING', 'RETURNED', 'CONFIRMED'].includes(slip.status);
+  return slip.status === 'CONFIRMED' && canRecordMoney(user);
+}
+
+/** A confirmed slip whose amount no longer matches the money accounting recorded for it. */
+export function slipDiffersFromReceipt(slip) {
+  return slip.status === 'CONFIRMED' && slip.receiptAmount != null && Math.abs(Number(slip.amount) - Number(slip.receiptAmount)) >= 0.005;
+}
+
+const EDIT_SOURCE = { SENDER: 'ผู้ส่งแก้', RECORDER: 'ฝ่ายบัญชีแก้', CONFIRM: 'ตามยอดที่รับจริงตอนยืนยัน', DEPOSIT_EDIT: 'ตามการแก้ยอดรับมัดจำ' };
+
+function AmountModal({ slip, onClose }) {
+  const [value, setValue] = useState(Number(slip.amount).toFixed(2));
+  const [error, setError] = useState('');
+  const invalidate = useInvalidateSlips();
+  const save = useMutation({
+    mutationFn: () => api.paymentSlips.editAmount(slip.id, value),
+    onSuccess: () => { invalidate(); onClose(); },
+    onError: (e) => setError(e.message || 'แก้ยอดสลิปไม่สำเร็จ'),
+  });
+  const confirmed = slip.status === 'CONFIRMED';
+  return (
+    <Modal title="แก้ยอดในสลิป" onClose={onClose}>
+      <div className="grid gap-3">
+        <FormField label="ยอดในสลิป (บาท)" htmlFor={`slip-edit-${slip.id}`}
+          hint={confirmed ? 'แก้เฉพาะยอดที่แสดงบนสลิป ไม่เปลี่ยนเงินที่ฝ่ายบัญชียืนยันรับแล้ว' : 'ยอดตามที่เห็นในสลิปของลูกค้า'}>
+          <input id={`slip-edit-${slip.id}`} type="text" inputMode="decimal" className="tabular-nums" value={value}
+            onChange={(e) => { setValue(e.target.value.replace(/[^0-9.]/g, '')); setError(''); }} />
+        </FormField>
+        <ErrorLine error={error} />
+        <Button type="button" className="min-h-11" loading={save.isPending} disabled={!(Number(value) > 0)} onClick={() => save.mutate()}>บันทึกยอด</Button>
+      </div>
+    </Modal>
+  );
+}
+
+/** What the amount on a slip went through: what sales first told, the mismatch with the money, and every change. */
+function SlipAmountNotes({ slip }) {
+  const edits = slip.edits ?? [];
+  const kept = slip.submittedAmount != null && Number(slip.submittedAmount) !== Number(slip.amount);
+  return (
+    <>
+      {kept ? <span className="text-sm text-text-muted tabular-nums">{`ยอดที่เซลแจ้ง ${formatMoney(slip.submittedAmount)}`}</span> : null}
+      {slipDiffersFromReceipt(slip) ? (
+        <p role="alert" data-testid="slip-receipt-mismatch" className="m-0 rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-sm font-bold text-danger">
+          {`ยอดในสลิปไม่ตรงกับยอดที่รับจริง ${formatMoney(slip.receiptAmount)}`}
+        </p>
+      ) : null}
+      {edits.length ? (
+        <details data-testid="slip-edit-history" className="text-sm">
+          <summary className="flex min-h-11 cursor-pointer items-center font-bold text-link">{`ประวัติแก้ยอด (${edits.length})`}</summary>
+          <ul className="m-0 grid list-none gap-1 p-0">
+            {edits.map((e, i) => (
+              <li key={i} className="text-text-muted [overflow-wrap:anywhere]">
+                {`${formatThaiDate(e.editedAt)} · ${e.editedByName ?? '—'} · ${formatMoney(e.oldAmount)} → ${formatMoney(e.newAmount)} · ${EDIT_SOURCE[e.source] ?? e.source}`}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </>
+  );
+}
+
 /** The file, amount and transfer date. `amountDue` only prefills; the sender types what the slip says. */
 export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสลิป', defaultNote = '', invoiceNumber, onSent }) {
   const [file, setFile] = useState(null);
@@ -89,6 +163,11 @@ export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสล
         <input id={`slip-amount-${ticketId}`} type="text" inputMode="decimal" className="tabular-nums" value={amount}
           onChange={(e) => { setTyped(e.target.value.replace(/[^0-9.]/g, '')); setError(''); }} />
       </FormField>
+      {amountMismatch(amount, amountDue) ? (
+        <p role="status" data-testid="slip-amount-hint" className="m-0 rounded-md border border-warning-border bg-warning-bg-soft px-3 py-2 text-sm font-bold text-warning-dark">
+          {`ยอดไม่ตรงกับยอดที่ต้องชำระ ${formatMoney(amountDue)} — ตรวจตัวเลขในสลิปอีกครั้ง`}
+        </p>
+      ) : null}
       <FormField label="วันที่โอน" htmlFor={`slip-date-${ticketId}`}>
         <ThaiDateInput id={`slip-date-${ticketId}`} value={date} max={bangkokTodayIso()} onChange={(e) => setDate(e.target.value)} />
       </FormField>
@@ -178,6 +257,7 @@ export function SlipRow({ slip, user, receipts, showDeal = false }) {
         <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
       </div>
       <span className="text-sm text-text-muted">{`โอน ${formatThaiDate(slip.transferDate)} · ส่งโดย ${slip.submittedByName ?? '—'}`}</span>
+      <SlipAmountNotes slip={slip} />
       {slip.note ? <span className="text-sm text-text-muted [overflow-wrap:anywhere]">{slip.note}</span> : null}
       {slip.status === 'RETURNED' ? <span className="text-sm font-bold text-danger [overflow-wrap:anywhere]">{`เหตุผล: ${slip.returnReason}`}</span> : null}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -192,8 +272,10 @@ export function SlipRow({ slip, user, receipts, showDeal = false }) {
         {pending && slip.submittedById === (user?.employeeId ?? user?.id) ? (
           <Button type="button" variant="text" className="min-h-11" loading={withdraw.isPending} onClick={() => withdraw.mutate()}>ถอน</Button>
         ) : null}
+        {canEditSlipAmount(slip, user) ? <Button type="button" variant="text" className="min-h-11" onClick={() => setModal('amount')}>แก้ยอดในสลิป</Button> : null}
       </div>
       <ErrorLine error={error} />
+      {modal === 'amount' ? <AmountModal slip={slip} onClose={() => setModal(null)} /> : null}
       {modal === 'return' ? <ReturnModal slip={slip} onClose={() => setModal(null)} /> : null}
       {modal === 'link' ? <LinkModal slip={slip} receipts={receipts} onClose={() => setModal(null)} /> : null}
     </li>
@@ -222,6 +304,7 @@ export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, invo
     <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 mobile:justify-end">
       {slip ? <a className={LINK} href={api.paymentSlips.fileUrl(slip.id, true)} target="_blank" rel="noreferrer">ดูสลิป</a> : null}
       {pending && own ? <Button type="button" variant="text" className="mobile:min-h-11" loading={withdraw.isPending} onClick={() => withdraw.mutate()}>ถอน</Button> : null}
+      {canEditSlipAmount(slip, user) ? <Button type="button" variant="text" className="mobile:min-h-11" onClick={() => setModal('amount')}>แก้ยอดในสลิป</Button> : null}
       {pending && canRecordMoney(user) ? (
         <>
           <Button type="button" variant="secondary" className="mobile:min-h-11" onClick={() => setModal('return')}>ส่งสลิปกลับ</Button>
@@ -236,6 +319,7 @@ export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, invo
       ) : null}
       <ErrorLine error={error} />
       {modal === 'attach' ? <SlipModal title={attachLabel} ticketId={Number(ticketId)} amountDue={amountDue} defaultNote={defaultNote} invoiceNumber={invoiceNumber} onClose={() => setModal(null)} /> : null}
+      {modal === 'amount' ? <AmountModal slip={slip} onClose={() => setModal(null)} /> : null}
       {modal === 'return' ? <ReturnModal slip={slip} onClose={() => setModal(null)} /> : null}
       {modal === 'link' ? <LinkModal slip={slip} receipts={linkable} onClose={() => setModal(null)} /> : null}
     </div>

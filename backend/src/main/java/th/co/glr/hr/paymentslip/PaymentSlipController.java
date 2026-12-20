@@ -41,6 +41,8 @@ public class PaymentSlipController {
 
     record LinkRequest(Long receiptId) {}
 
+    record AmountRequest(BigDecimal amount) {}
+
     @GetMapping("/open-deals")
     Map<String, List<PaymentSlipDto.OpenDeal>> openDeals(@RequestParam(required = false) String q, HttpSession session) {
         return Map.of("deals", service.openDeals(q, sessions.requireUser(session)));
@@ -96,6 +98,11 @@ public class PaymentSlipController {
     @PostMapping("/{id}/withdraw")
     Map<String, PaymentSlipDto> withdraw(@PathVariable long id, HttpSession session) {
         return Map.of("slip", service.withdraw(id, sessions.requireUser(session)));
+    }
+
+    @PostMapping("/{id}/amount")
+    Map<String, PaymentSlipDto> editAmount(@PathVariable long id, @RequestBody AmountRequest request, HttpSession session) {
+        return Map.of("slip", service.editAmount(id, request.amount(), sessions.requireUser(session)));
     }
 
     @PostMapping("/{id}/link")

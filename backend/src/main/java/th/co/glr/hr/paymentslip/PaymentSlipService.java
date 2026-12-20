@@ -102,10 +102,7 @@ public class PaymentSlipService {
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle()) || "cancelled".equals(s.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้อยู่ในสถานะใช้งาน จึงแนบสลิปไม่ได้");
         }
-        BigDecimal value = amount == null ? BigDecimal.ZERO : amount.setScale(2, RoundingMode.HALF_UP);
-        if (value.signum() <= 0 || value.precision() - value.scale() > 12) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "กรอกยอดเงินในสลิปให้ถูกต้อง");
-        }
+        BigDecimal value = validAmount(amount);
         if (transferDate == null || transferDate.isAfter(LocalDate.now(ZoneId.of("Asia/Bangkok")))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่โอนต้องไม่เป็นวันในอนาคต");
         }
@@ -121,6 +118,14 @@ public class PaymentSlipService {
         // so confirming it marks the invoice paid.
         return create(s, stored, value, transferDate, note, actor, !account,
             invoice.isEmpty() ? slips.returnedInvoiceNumber(ticketId) : invoice);
+    }
+
+    private static BigDecimal validAmount(BigDecimal amount) {
+        BigDecimal value = amount == null ? BigDecimal.ZERO : amount.setScale(2, RoundingMode.HALF_UP);
+        if (value.signum() <= 0 || value.precision() - value.scale() > 12) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "กรอกยอดเงินในสลิปให้ถูกต้อง");
+        }
+        return value;
     }
 
     /** The display note of a slip made from a tax invoice confirm (the slip is matched by source_invoice_number, not this). */
@@ -248,6 +253,36 @@ public class PaymentSlipService {
             throw forbidden();
         }
         decide(slip, "WITHDRAWN", actor, null, null);
+        return requireSlip(id);
+    }
+
+    /**
+     * Corrects the amount shown on a slip. The sender may while it waits, comes back, or is confirmed; a money recorder
+     * only once it is confirmed. It never changes the money: the receipt stays as accounting confirmed it, so a slip that
+     * no longer matches its receipt shows as a mismatch. Every change is logged with who, when, old and new.
+     */
+    @Transactional
+    public PaymentSlipDto editAmount(long id, BigDecimal amount, UserPrincipal actor) {
+        requireReader(actor);
+        tickets.lockTicketForUpdate(requireSlip(id).ticketId());
+        PaymentSlipDto slip = requireSlip(id); // read again under the lock: a confirm may have just moved it
+        boolean sender = slip.submittedById() == actor.id();
+        boolean recorder = MoneyRecorder.is(actor, tickets::holdsTaxInvoiceGrant);
+        if (!sender && !recorder) {
+            throw forbidden();
+        }
+        boolean open = "PENDING".equals(slip.status()) || "RETURNED".equals(slip.status());
+        if (!"CONFIRMED".equals(slip.status()) && !(open && sender)) {
+            throw new ApiException(HttpStatus.CONFLICT, open
+                ? "สลิปนี้ยังรอยืนยัน ให้ผู้ส่งแก้ยอด หรือยืนยันตามยอดที่รับจริง"
+                : "แก้ยอดสลิปนี้ไม่ได้แล้ว กรุณาโหลดใหม่");
+        }
+        BigDecimal value = validAmount(amount);
+        if (slips.changeAmount(slip, value, actor.id(), sender ? "SENDER" : "RECORDER", false) == 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดเท่าเดิม ไม่มีอะไรต้องแก้");
+        }
+        audit.record(actor, "PAYMENT_SLIP_AMOUNT_EDITED", "payment_slip", id,
+            Map.of("amount", slip.amount()), Map.of("amount", value));
         return requireSlip(id);
     }
 
