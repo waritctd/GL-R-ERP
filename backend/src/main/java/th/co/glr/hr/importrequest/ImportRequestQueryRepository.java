@@ -98,8 +98,11 @@ public class ImportRequestQueryRepository {
                    -- cm ruling 2026-10-30: the line's own catalogue row (ti.catalog_price_id) wins
                    COALESCE(pp.size_cm, ti.size)            AS size,
                    -- the writers keep the line's unit in raw_unit (ti.unit stays empty); ti.qty is the piece
-                   -- count even on an SQM line, which has no raw_unit, so the fallback is แผ่น
-                   COALESCE(NULLIF(BTRIM(ti.raw_unit), ''), NULLIF(BTRIM(ti.unit), ''), 'แผ่น') AS unit,
+                   -- count even on an SQM line, which has no raw_unit, so the fallback is แผ่น. Old lines saved by the
+                   -- legacy item editor hold the factory PRICE unit there ('piece'/'sqm', V25): not a quantity unit, skipped.
+                   COALESCE(CASE WHEN LOWER(BTRIM(ti.raw_unit)) IN ('piece', 'sqm') THEN NULL
+                                 ELSE NULLIF(BTRIM(ti.raw_unit), '') END,
+                            NULLIF(BTRIM(ti.unit), ''), 'แผ่น') AS unit,
                    ti.qty - COALESCE(ti.qty_from_stock, 0) AS remaining_qty,
                    pri.resolved_factory_id AS pri_factory_id,
                    NULLIF(BTRIM(pri.factory), '')          AS pri_factory_name,
@@ -218,7 +221,12 @@ public class ImportRequestQueryRepository {
     public List<BrandLines> brandLinesForTicket(long ticketId) {
         Map<String, List<Line>> byBrand = new LinkedHashMap<>();
         jdbc.query("""
-            SELECT item_id, brand, model, size, qty, unit
+            -- same unit rule as factoryResolutionCandidates: raw_unit (not the legacy 'piece'/'sqm' price codes), then unit,
+            -- then แผ่น (ticket_item.unit is never written)
+            SELECT item_id, brand, model, size, qty,
+                   COALESCE(CASE WHEN LOWER(BTRIM(raw_unit)) IN ('piece', 'sqm') THEN NULL
+                                 ELSE NULLIF(BTRIM(raw_unit), '') END,
+                            NULLIF(BTRIM(unit), ''), 'แผ่น') AS unit
               FROM sales.ticket_item
              WHERE ticket_id = :id
              ORDER BY brand NULLS FIRST, sort_order, item_id

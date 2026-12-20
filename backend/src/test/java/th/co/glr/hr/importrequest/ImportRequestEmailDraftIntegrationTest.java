@@ -79,14 +79,15 @@ class ImportRequestEmailDraftIntegrationTest extends AbstractPostgresIntegration
     void issue_generatesAnEmailDraft_toTheFactorysAddress_withNoPricingContent() {
         insertFactory("Email Factory", "IT", "sales@emailfactory.example");
         long ticketId = insertTicket("EM-ISSUE");
-        insertItem(ticketId, "Email Factory", "Lithos Nero", "60x60 cm", "100", "pcs", 0);
+        insertItem(ticketId, "Email Factory", "Lithos Nero", "60x60 cm", "100", "แผ่น", 0);
         long id = DraftSeed.seed(jdbc, ticketId, owner).get(0).id();
 
         ImportRequestDto issued = service.issue(id, null, owner);
 
         assertThat(issued.emailTo()).isEqualTo("sales@emailfactory.example");
         assertThat(issued.emailSubject()).contains(issued.docNumber()).contains("GL&R");
-        assertThat(issued.emailBody()).contains("Lithos Nero").contains("60x60 cm").contains("100");
+        // the factory reads English: the Thai stock unit goes out as "pcs"
+        assertThat(issued.emailBody()).contains("Lithos Nero").contains("60x60 cm").contains("Quantity: 100 pcs");
         assertThat(issued.emailSentAt()).isNull();
         // Cheap nit (REVIEW ROUND 2): "Attached:" must name the REAL download filename
         // (ImportRequestController#storedFile's own "IR-<doc>-<factory>.pdf") so a human copying this line into their

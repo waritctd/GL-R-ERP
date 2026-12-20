@@ -286,7 +286,7 @@ public class OrderConfirmationService {
                 // is created now (once), before it becomes visible to reserveStock/completeDelivery.
                 long added = tickets.insertReconciledItem(ticketId, resolveBrand(item), item.model(), item.color(),
                     item.texture(), item.size(), item.factory(), reconciledQty, reconciledQtySqm,
-                    unitBasis, qtyFromStock);
+                    unitBasis, quantityUnitLabel(item.requestedUnitBasis()), qtyFromStock);
                 tickets.linkItemToPricingQuotationLine(added, item.id());
                 anyChange = true;
             }
@@ -317,6 +317,14 @@ public class OrderConfirmationService {
      * four canonical PER_SQM/PER_PIECE/PER_BOX/PER_LINEAR_M codes. */
     private String mapUnitBasisToTicketItem(String unitBasis) {
         return UnitBasis.PER_SQM.equals(unitBasis) ? "SQM" : "PIECE";
+    }
+
+    /** The unit of ticket_item.qty when it is NOT a piece count: PER_BOX and PER_LINEAR_M collapse to PIECE above but
+     * their qty stays in boxes / metres, so the IR line must say so. Null for piece and sqm lines (qty is pieces). */
+    private static String quantityUnitLabel(String unitBasis) {
+        if (UnitBasis.PER_BOX.equals(unitBasis)) return "กล่อง";
+        if (UnitBasis.PER_LINEAR_M.equals(unitBasis)) return "เมตร";
+        return null;
     }
 
     // 2. Deposit notice from the accepted quotation.

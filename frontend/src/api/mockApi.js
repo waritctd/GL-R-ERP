@@ -3430,7 +3430,9 @@ function mockResolveFactoryGroups(ticket, request) {
           code: mockImportLineCode(item),
           size: item.size ?? null,
           qty: remainingQty,
-          unit: item.unit ?? null,
+          // ImportRequestQueryRepository#factoryResolutionCandidates: raw_unit (not the legacy 'piece'/'sqm' price codes),
+          // then unit, then แผ่น (qty counts pieces)
+          unit: (/^(piece|sqm)$/i.test(item.rawUnit?.trim() ?? '') ? null : item.rawUnit?.trim()) || item.unit?.trim() || 'แผ่น',
           note: mockColorSurfaceNote(item.color, item.texture),
           color: item.color ?? null,
           texture: item.texture ?? null,
