@@ -18,8 +18,8 @@ public final class SalaryDocumentDtos {
 
     record CertificateRow(
         boolean active, String titleTh, String titleEn, String firstNameTh, String lastNameTh,
-        String firstNameEn, String lastNameEn, String positionTh, String positionEn, String divisionCode,
-        BigDecimal baseSalary, String payType, LocalDate payrollMonth) {}
+        String firstNameEn, String lastNameEn, String positionTh, String positionEn, String divisionCode, String divisionTh,
+        BigDecimal baseSalary, String payType, LocalDate payrollMonth, LocalDate hireDate) {}
 
     record NoticeSubject(String employeeCode, String titleTh, String firstNameTh, String lastNameTh,
                          String divisionTh, LocalDate payrollMonth) {}

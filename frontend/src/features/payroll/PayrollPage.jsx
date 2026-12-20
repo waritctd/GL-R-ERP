@@ -692,9 +692,14 @@ export function PayrollPage({ user, showToast }) {
   // deliberately NOT a `role !== 'ceo'` denylist, which would fail OPEN to any role later added to
   // canViewPayroll. `hasPermission(undefined, ...)` is false, so every caller (including tests) must
   // pass a real user.
-  const canManage = hasPermission(user?.role, 'canManagePayroll');
+  const canManagePayroll = hasPermission(user?.role, 'canManagePayroll');
   const [month, setMonth] = useState(() => bangkokMonthStartIso().slice(0, 7));
   const [period, setPeriod] = useState(null);
+  // HISTORICAL = paid outside the ERP, loaded only for its payslips. The backend refuses every write to it
+  // (PayrollService#requireNotHistorical), so the month reads like the CEO view: no draft, no process, no email.
+  const isHistorical = period?.status === 'HISTORICAL';
+  const canManage = canManagePayroll && !isHistorical;
+  const readOnlyLabel = isHistorical ? 'ข้อมูลย้อนหลัง จ่ายนอกระบบ — อ่านอย่างเดียว' : 'มุมมองสำหรับผู้บริหาร — อ่านอย่างเดียว';
   const [adjustments, setAdjustments] = useState({});
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -1288,7 +1293,7 @@ export function PayrollPage({ user, showToast }) {
   }
 
   async function downloadPayslipsZip() {
-    if (!period?.id || period?.status !== 'PROCESSED') return;
+    if (!period?.id || !(period?.status === 'PROCESSED' || period?.status === 'HISTORICAL')) return;
     setSaving(true);
     try {
       const blob = await api.payroll.downloadPayslipsZip(period.id);
@@ -1372,7 +1377,7 @@ export function PayrollPage({ user, showToast }) {
 
   const hasLoadedLines = period?.lineCount > 0;
   const hasSavedPeriod = Boolean(period?.id);
-  const hasProcessedPeriod = hasSavedPeriod && period?.status === 'PROCESSED';
+  const hasProcessedPeriod = hasSavedPeriod && (period?.status === 'PROCESSED' || isHistorical);
   const disabledBecauseBusy = saving ? 'กำลังทำรายการอื่นอยู่' : null;
   const needsSavedPeriod = 'ต้องมีรอบเงินเดือนที่บันทึกแล้วก่อน';
   const needsProcessedPeriod = 'ต้องประมวลผลเงินเดือนก่อนสร้างเอกสารนี้';
@@ -1383,7 +1388,7 @@ export function PayrollPage({ user, showToast }) {
       const disabledReason = disabledBecauseBusy
         || (isDetailKind
           ? (!hasLoadedLines ? needsLines : null)
-          : (!hasSavedPeriod ? needsSavedPeriod : null));
+          : (!hasSavedPeriod ? needsSavedPeriod : isHistorical ? 'งวดย้อนหลังจ่ายและยื่นนอกระบบแล้ว' : null));
       return {
         key: `export-${kind.value}`,
         label: `ดาวน์โหลด ${kind.label}`,
@@ -1400,7 +1405,7 @@ export function PayrollPage({ user, showToast }) {
       icon: 'fileText',
       onSelect: downloadPayslipsZip,
       disabled: Boolean(disabledBecauseBusy || !hasProcessedPeriod),
-      disabledReason: disabledBecauseBusy || (!hasSavedPeriod ? needsSavedPeriod : period?.status !== 'PROCESSED' ? needsProcessedPeriod : null),
+      disabledReason: disabledBecauseBusy || (!hasSavedPeriod ? needsSavedPeriod : !hasProcessedPeriod ? needsProcessedPeriod : null),
     },
     // POST /{periodId}/distribute is hasRole('HR') only -- omitted entirely for a read-only CEO session rather
     // than shown disabled (nothing on this page lets CEO reach a state where it would ever become available, so a
@@ -1460,17 +1465,17 @@ export function PayrollPage({ user, showToast }) {
           }}
           onSelect={selectPayrollLine}
           saving={saving}
-          onSave={canManage ? saveDraftAndPreview : preview}
+          onSave={isHistorical ? null : canManage ? saveDraftAndPreview : preview}
           onOpenActions={(withProcess) => setActionsSheet({ process: withProcess })}
           processReady={!emptyPeriod}
-          readOnlyNote={canManage ? null : 'มุมมองสำหรับผู้บริหาร — อ่านอย่างเดียว'}
+          readOnlyNote={canManage ? null : readOnlyLabel}
           conflict={canSaveDraft && draftSaveStatus === 'conflict' ? (
             <div role="alert" className="grid gap-2 rounded-md border border-solid border-danger-border bg-danger-bg px-3.5 py-3 text-phone-md font-bold text-danger">
               <span>{draftConflictMessage || 'มีผู้ใช้อื่นบันทึกร่างเงินเดือนของงวดนี้ไปแล้ว ข้อมูลที่คุณพิมพ์ไว้ยังไม่ได้บันทึกและยังอยู่ในฟอร์ม กรุณาโหลดข้อมูลใหม่ก่อนบันทึกอีกครั้ง'}</span>
               <Button type="button" variant="secondary" className={PHONE_BTN} onClick={reloadAfterDraftConflict}><Icon name="refresh" />โหลดข้อมูลใหม่</Button>
             </div>
           ) : null}
-          taxSection={<TaxTreatmentMatrixSection payrollMonth={month} showToast={showToast} canManage={canManage} />}
+          taxSection={<TaxTreatmentMatrixSection payrollMonth={month} showToast={showToast} canManage={canManagePayroll} />}
         />
         {actionsSheet ? (
           <PayrollPhoneActions
@@ -1508,7 +1513,7 @@ export function PayrollPage({ user, showToast }) {
                 (every GET plus the non-persisting preview endpoints) while every write stays HR-only;
                 this badge is the cue that the missing controls below are intentional. */}
             {!canManage && (
-              <StatusBadge tone="info">มุมมองสำหรับผู้บริหาร — อ่านอย่างเดียว</StatusBadge>
+              <StatusBadge tone="info">{readOnlyLabel}</StatusBadge>
             )}
             <label className="inline-flex items-center gap-2 m-0 text-[length:var(--text-sm)] font-extrabold">
               รอบเดือน
@@ -1613,7 +1618,7 @@ export function PayrollPage({ user, showToast }) {
             <Button
               type="button"
               onClick={canManage ? saveDraftAndPreview : preview}
-              disabled={loading || saving}
+              disabled={loading || saving || isHistorical}
               title={canManage
                 ? 'บันทึกร่างข้อมูลเงินเดือนที่พิมพ์ไว้ แล้วคำนวณตัวอย่างจากข้อมูลล่าสุด'
                 : 'คำนวณตัวอย่างจากข้อมูลล่าสุด โดยยังไม่ประมวลผลเงินเดือน'}
@@ -1716,7 +1721,7 @@ export function PayrollPage({ user, showToast }) {
           PayrollCalculator#calculateClassified's classification gate for any component beyond the
           backfill defaults. Collapsed by default so it does not compete with the main workflow;
           one employee per sub-section ("never a shrunken fifteen-column table" on mobile). */}
-      <TaxTreatmentMatrixSection payrollMonth={month} showToast={showToast} canManage={canManage} />
+      <TaxTreatmentMatrixSection payrollMonth={month} showToast={showToast} canManage={canManagePayroll} />
 
       {/* Layout at the call site (Tailwind-first). Two states: below the `payroll-wide:` custom
           variant (the panel's overlay floor, see isDesktopPanel) the table is the only in-flow

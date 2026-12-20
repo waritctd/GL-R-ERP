@@ -110,7 +110,10 @@ public final class SalaryCertificateHtml {
             : " ในเดือน " + THAI_MONTHS[data.month().getMonthValue() - 1] + " " + (data.month().getYear() + 543)
                 + " ได้รับเงินเดือน " + amount;
         return "หนังสือรับรองฉบับนี้ออกให้ไว้เพื่อแสดงว่า " + data.fullName() + " เป็น" + data.position()
-            + " ของ บริษัท จี แอล แอนด์ อาร์ แทปส์ แอนด์ ไทลส์ จำกัด" + salary
+            + " ของ บริษัท จี แอล แอนด์ อาร์ แทปส์ แอนด์ ไทลส์ จำกัด"
+            + (data.hireDate() == null ? "" : " เริ่มปฏิบัติงานตั้งแต่วันที่ " + data.hireDate().getDayOfMonth() + " "
+                + THAI_MONTHS[data.hireDate().getMonthValue() - 1] + " พ.ศ. " + (data.hireDate().getYear() + 543))
+            + salary
             + (data.commission() ? " ยังไม่รวมค่าคอมมิชชั่นจากการขาย" : "");
     }
 
@@ -122,7 +125,11 @@ public final class SalaryCertificateHtml {
             : "and received a salary of " + amount + " for "
                 + data.month().getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + " " + data.month().getYear();
         return "This is to certify that " + data.fullName() + " is " + article + data.position()
-            + " of G.L.&R. Taps and Tiles Co., Ltd., " + salary
+            + " of G.L.&R. Taps and Tiles Co., Ltd., "
+            + (data.hireDate() == null ? "" : "employed since " + data.hireDate().getDayOfMonth() + " "
+                + data.hireDate().getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + " "
+                + data.hireDate().getYear() + ", ")
+            + salary
             + (data.commission() ? ", excluding sales commission" : "") + ".";
     }
 
