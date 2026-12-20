@@ -1,7 +1,7 @@
 /* Hallmark · genre: modern-minimal · macrostructure: grouped worklist (a-fin-land) · tone: utilitarian · theme: project system (Sarabun + indigo, owner-locked) · redesign */
 /* Hallmark · pre-emit critique: groups mirror ImportOverview's pattern; the server's ค้างรับทั้งหมด lead figure and the subgrid table moved to ทั้งหมด, unchanged */
 import { MissingSlips, SlipQueue } from '../paymentSlips/PaymentSlips.jsx';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -10,17 +10,19 @@ import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { FilterBar, FilterField, PageStack } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { Highlight, SearchField } from '../../components/common/SearchField.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { TabPanel, Tabs } from '../../components/common/Tabs.jsx';
-import { PhoneCard, PhoneChips, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
+import { PILL_TONE, PhoneCard, PhoneChips, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { fetchDashboardSummary } from '../../hooks/useHrData.js';
 import { cn } from '../../utils/cn.js';
 import { bangkokTodayIso, dealStageLabel, formatMoney, formatThaiDate } from '../../utils/format.js';
 import { ReceiptSourceChip } from './ReceiptSourceChip.jsx';
 import { nextAccountAction } from '../tickets/accountActions.js';
-import { dedupeById, rowAmount, useAccountTickets } from './accountTickets.js';
+import { dedupeById, rowAmount, useAccountTickets, useFinanceSearch } from './accountTickets.js';
 import { findStage, useStageCatalog } from '../tickets/stageCatalog.js';
 import { MONEY_TRACK, moneyMilestoneOf } from './moneyMilestone.js';
 import { ExpressUploadCard } from './ReceiptsImportPage.jsx';
@@ -231,6 +233,120 @@ function PhoneWorkGroup({ group, role }) {
   );
 }
 
+// ── Search results (design FS1, GL&R Portal Prototype) ──────────────────────────────────────────────────────────
+// The server matches code, title, customer, project and document numbers. When the typed text is in none of the
+// fields this page shows, the match was a document number (a quotation, notice, invoice or receipt), so say so.
+function matchedOnDocument(ticket, term) {
+  const needle = term.toLowerCase();
+  return ![ticket.code, ticket.title, ticket.customerName, ticket.projectName].some((v) => String(v ?? '').toLowerCase().includes(needle));
+}
+
+/** The one status a search row carries: overdue first, then finance's own next step, else the deal's stage. */
+function searchStatus({ ticket, action }) {
+  if (ticket.overdue) {
+    const days = ticket.paymentDueDate ? daysPast(ticket.paymentDueDate) : 0;
+    return { label: days > 0 ? `เกินกำหนด ${days} วัน` : 'เกินกำหนดชำระ', tone: 'danger' };
+  }
+  if (action) return { label: action.label, tone: 'info' };
+  const stage = dealStageLabel(ticket.salesStage);
+  return { label: stage.label, tone: stage.tone };
+}
+
+function SearchRow({ row, term }) {
+  const { ticket } = row;
+  const name = ticket.customerName || ticket.title || ticket.code;
+  const status = searchStatus(row);
+  return (
+    <li
+      data-testid={`fin-search-row-${ticket.id}`}
+      className="grid grid-cols-[8rem_minmax(0,1.6fr)_minmax(0,1.1fr)_minmax(max-content,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-t border-border-subtle px-5 py-3 first:border-t-0 nav-drawer:grid-cols-[minmax(0,1fr)_auto] mobile:px-3.5"
+    >
+      <span className="min-w-0 text-sm font-bold tabular-nums text-text-secondary [overflow-wrap:anywhere] nav-drawer:col-span-2"><Highlight text={ticket.code} term={term} /></span>
+      <span className="grid min-w-0 gap-0.5 nav-drawer:col-start-1">
+        <strong className="min-w-0 text-md font-bold text-text [overflow-wrap:anywhere]"><Highlight text={name} term={term} /></strong>
+        {ticket.projectName ? <span className="min-w-0 text-sm text-text-muted [overflow-wrap:anywhere]"><Highlight text={ticket.projectName} term={term} /></span> : null}
+        {ticket.createdByName ? <span className="min-w-0 text-sm text-text-muted [overflow-wrap:anywhere]">{`ฝ่ายขาย ${ticket.createdByName}`}</span> : null}
+        {matchedOnDocument(ticket, term) ? <span className="min-w-0 text-sm text-text-secondary">ตรงกับเลขที่เอกสารของงานนี้</span> : null}
+      </span>
+      <span className="text-sm font-bold tabular-nums text-text [overflow-wrap:anywhere] nav-drawer:col-start-1">{`คงค้าง ${money(ticket.amountOutstanding)}`}</span>
+      <span className="min-w-0 nav-drawer:col-start-1"><StatusBadge tone={status.tone}>{status.label}</StatusBadge></span>
+      <span className="justify-self-end nav-drawer:col-start-2 nav-drawer:row-span-3 nav-drawer:row-start-2 nav-drawer:self-center">
+        <Link
+          to={`/finance/deals/${ticket.id}`}
+          aria-label={`เปิด · ${name}`}
+          className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'whitespace-nowrap no-underline mobile:min-h-11 pointer-coarse:min-h-11')}
+        >
+          เปิด
+        </Link>
+      </span>
+    </li>
+  );
+}
+
+function PhoneSearchRow({ row, term }) {
+  const { ticket } = row;
+  const status = searchStatus(row);
+  const name = ticket.customerName || ticket.title || ticket.code;
+  return (
+    <PhoneRow
+      data-testid={`fin-search-row-${ticket.id}`}
+      to={`/finance/deals/${ticket.id}`}
+      title={<Highlight text={name} term={term} />}
+      lines={[
+        <span key="code"><span className="font-mono"><Highlight text={ticket.code} term={term} /></span>{ticket.createdByName ? ` · ฝ่ายขาย ${ticket.createdByName}` : ''}</span>,
+        matchedOnDocument(ticket, term) ? 'ตรงกับเลขที่เอกสารของงานนี้' : null,
+        <PhonePill key="status" tone={PILL_TONE[status.tone] ?? 'neutral'}>{status.label}</PhonePill>,
+      ]}
+      trailing={<span className="whitespace-nowrap text-right text-phone-md font-bold tabular-nums"><span className="block">คงค้าง</span>{money(ticket.amountOutstanding)}</span>}
+    />
+  );
+}
+
+function SearchResults({ term, rows, waiting, error, onRetry, onClear, isMobile }) {
+  if (waiting) return <p role="status" className="m-0 py-6 text-sm text-text-muted">กำลังค้นหา…</p>;
+  if (error) {
+    return (
+      <div className="grid max-w-[520px] justify-items-start gap-3 py-6">
+        <p role="alert" className="m-0 flex items-start gap-2 text-sm font-bold text-danger [overflow-wrap:anywhere]">
+          <Icon name="triangleAlert" size={16} className="mt-0.5 shrink-0" />
+          <span>{error.message || 'ค้นหางานไม่สำเร็จ'}</span>
+        </p>
+        <Button type="button" variant="secondary" className="whitespace-nowrap" onClick={onRetry}>ลองอีกครั้ง</Button>
+      </div>
+    );
+  }
+  if (rows.length === 0) {
+    return (
+      <EmptyState
+        icon="search"
+        title={`ไม่พบงานที่ตรงกับ “${term}”`}
+        description="ลองพิมพ์เลขงานบางส่วน ชื่อลูกค้า ชื่อโครงการ หรือเลขที่เอกสาร ค้นหาได้เฉพาะงานที่หน้างานการเงินเปิดดูได้"
+        action={<Button type="button" variant="secondary" className="mt-2 whitespace-nowrap mobile:min-h-11" onClick={onClear}>ล้างคำค้น</Button>}
+      />
+    );
+  }
+  const count = (
+    <p role="status" className="m-0 text-sm text-text-secondary">
+      พบ <strong className="text-text">{rows.length}</strong> งาน
+      {isMobile ? null : ' · รวมงานที่ปิดแล้วและงานที่ยังไม่มีขั้นตอนต้องทำ'}
+    </p>
+  );
+  return isMobile ? (
+    <div className="grid gap-2" data-testid="fin-search-results">
+      {count}
+      <PhoneCard>{rows.map((row) => <PhoneSearchRow key={row.ticket.id} row={row} term={term} />)}</PhoneCard>
+    </div>
+  ) : (
+    <div data-testid="fin-search-results" className="overflow-hidden rounded-md border border-border bg-surface">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface-subtle px-5 py-2.5">
+        {count}
+        <Button type="button" variant="secondary" size="sm" className="ml-auto whitespace-nowrap" onClick={onClear}>ล้างคำค้น</Button>
+      </div>
+      <ul className="m-0 list-none p-0">{rows.map((row) => <SearchRow key={row.ticket.id} row={row} term={term} />)}</ul>
+    </div>
+  );
+}
+
 function WorkGroup({ group, role }) {
   return (
     <section data-testid={`fin-group-${group.key}`} aria-label={group.label} className="border-b border-border last:border-b-0">
@@ -267,6 +383,27 @@ export function AccountFinancePage({ user, showToast }) {
   const { catalog } = useStageCatalog();
   const isMobile = useIsMobile();
   const [chip, setChip] = useState('all');
+
+  // Search (design FS1): the text lives in `?q=` so going back from a deal keeps the results. `typed` drives what is
+  // shown at once (clearing is instant); the server is asked only for the debounced text.
+  const [searchText, setSearchText] = useState(searchParams.get('q') ?? '');
+  const typed = searchText.trim();
+  const term = useDebouncedValue(typed, 250);
+  const searching = typed !== '';
+  const searchWaiting = searching && term !== typed;
+  const search = useFinanceSearch(searching ? term : '');
+  const urlTerm = (searchParams.get('q') ?? '').trim();
+  useEffect(() => {
+    if (term === urlTerm) return;
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (term) next.set('q', term); else next.delete('q');
+      return next;
+    }, { replace: true });
+    // urlTerm is read only to skip a write that changes nothing; it must not re-trigger one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [term]);
+  const clearSearch = () => setSearchText('');
 
   const { scopedQuery, closedPaidQuery } = useAccountTickets(showToast);
 
@@ -327,8 +464,22 @@ export function AccountFinancePage({ user, showToast }) {
 
   const filtered = Boolean(milestoneFilter || actionFilter);
   // The groups are the unfiltered "ต้องดำเนินการ" view; any filter (a deep link, or the selects in ทั้งหมด) shows the table.
-  const showGroups = view === 'todo' && !filtered;
+  const showGroups = view === 'todo' && !filtered && !searching;
   const groupedEmpty = groups.every((g) => g.rows.length === 0);
+  const searchRows = useMemo(() => search.tickets.map((ticket) => ({
+    ticket,
+    action: nextAccountAction(ticket, user?.role),
+    milestone: moneyMilestoneOf(ticket.salesStage),
+  })), [search.tickets, user?.role]);
+  const searchField = (
+    <SearchField
+      value={searchText}
+      onChange={setSearchText}
+      onClear={clearSearch}
+      ariaLabel="ค้นหางาน"
+      placeholder={isMobile ? 'ค้นหาเลขงาน ลูกค้า โครงการ' : 'ค้นหาเลขงาน ลูกค้า โครงการ หรือเลขที่เอกสาร'}
+    />
+  );
 
   function setParam(name, value) {
     setSearchParams((prev) => {
@@ -366,6 +517,8 @@ export function AccountFinancePage({ user, showToast }) {
       <MissingSlips user={user} />
       {isMobile ? (
         <div className="-mt-[var(--deal-scroll-pad-y)] bg-surface">
+          <div className="-mx-4 px-4 pb-3 pt-3">{searchField}</div>
+          {searching ? null : (
           <Tabs
             items={phoneTabs}
             value={view}
@@ -375,6 +528,7 @@ export function AccountFinancePage({ user, showToast }) {
             onSurface
             tabClassName="min-h-11 flex-1 justify-center text-phone-md"
           />
+          )}
           {showGroups ? (
             <div className="-mx-4 px-4 pb-3 pt-3">
               <PhoneChips items={chipItems} value={chip} onChange={setChip} label="กรองตามขั้น" scroll />
@@ -385,7 +539,9 @@ export function AccountFinancePage({ user, showToast }) {
       {/* Receipts come in from the Express file first (spec 2026-11-15 §7.11 item 5); the worklist follows. */}
       <ExpressUploadCard />
 
-      {isMobile ? null : (
+      {isMobile ? null : searchField}
+
+      {isMobile || searching ? null : (
       <Tabs
         items={tabItems}
         value={view}
@@ -395,6 +551,17 @@ export function AccountFinancePage({ user, showToast }) {
       />
       )}
 
+      {searching ? (
+        <SearchResults
+          term={term || typed}
+          rows={searchRows}
+          waiting={searchWaiting || search.loading}
+          error={search.error}
+          onRetry={search.refetch}
+          onClear={clearSearch}
+          isMobile={isMobile}
+        />
+      ) : (
       <TabPanel id={view} idPrefix="fin-view" active>
       {/* The drawing drops the receivable figures from the landing; they stay with the full list. */}
       {loading || view !== 'all' ? null : (
@@ -512,6 +679,7 @@ export function AccountFinancePage({ user, showToast }) {
         </div>
       )}
       </TabPanel>
+      )}
     </PageStack>
   );
 }

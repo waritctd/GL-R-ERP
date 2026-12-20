@@ -1,7 +1,7 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountFinancePage } from './AccountFinancePage.jsx';
 import { api } from '../../api/index.js';
@@ -197,5 +197,63 @@ describe('AccountFinancePage — ทั้งหมด table and filter deep lin
     expect(screen.getByText('บริษัท เอฟ จำกัด')).not.toBeNull();
     // idle: quotation-stage deal, no account action -> history only
     expect(screen.queryByText('บริษัท ไอเดิล จำกัด')).toBeNull();
+  });
+});
+
+// Search (design FS1): the box asks the server's `q` for both lists the page unions, so it finds deals the grouped
+// "ต้องดำเนินการ" view does not show (idle, closed-and-paid).
+describe('AccountFinancePage — search', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.dashboard.summary.mockResolvedValue({ summary: { financeOutstanding: 424242.42 } });
+    api.receiptImports.latest.mockResolvedValue({ uploadEnabled: false, latest: null, openUnmatched: 0 });
+    api.tickets.list.mockImplementation((params = {}) => {
+      if (params.q === 'ไม่มีงานนี้') return Promise.resolve({ tickets: [] });
+      if (params.q) {
+        return Promise.resolve({ tickets: params.salesStage === 'CLOSED_PAID' ? [closedPaidTicket] : [idleTicket] });
+      }
+      return Promise.resolve({ tickets: params.salesStage === 'CLOSED_PAID' ? [] : [depositTicket] });
+    });
+  });
+
+  const searchBox = () => screen.getByRole('searchbox', { name: 'ค้นหางาน' });
+
+  it('typing finds deals outside the to-do view, hides the tabs, and a row opens the finance deal page', async () => {
+    renderPage();
+    await screen.findByText('บริษัท ดี จำกัด');
+    fireEvent.change(searchBox(), { target: { value: 'PR-2026-02' } });
+    // idle (no finance step) and closed-paid: neither is in the grouped view
+    expect(await screen.findByTestId('fin-search-row-204')).not.toBeNull();
+    expect(screen.getByTestId('fin-search-row-203')).not.toBeNull();
+    expect(screen.queryByTestId('fin-work-row-201')).toBeNull();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('พบ 2 งาน');
+    expect(api.tickets.list).toHaveBeenCalledWith({ q: 'PR-2026-02' });
+    expect(api.tickets.list).toHaveBeenCalledWith({ q: 'PR-2026-02', salesStage: 'CLOSED_PAID' });
+    // the typed text is not in any shown field of 204 → the match was a document number
+    expect(within(screen.getByTestId('fin-search-row-204')).queryByText('ตรงกับเลขที่เอกสารของงานนี้')).toBeNull();
+    fireEvent.click(within(screen.getByTestId('fin-search-row-204')).getByRole('link', { name: /เปิด/ }));
+    expect(await screen.findByTestId('location')).toHaveProperty('textContent', '/finance/deals/204');
+  });
+
+  it('says when a match came from a document number, shows the empty state, and ✕ returns to the grouped view', async () => {
+    renderPage();
+    await screen.findByText('บริษัท ดี จำกัด');
+    fireEvent.change(searchBox(), { target: { value: 'IV2699121' } });
+    const row = await screen.findByTestId('fin-search-row-204');
+    expect(within(row).getByText('ตรงกับเลขที่เอกสารของงานนี้')).not.toBeNull();
+    fireEvent.change(searchBox(), { target: { value: 'ไม่มีงานนี้' } });
+    expect(await screen.findByText('ไม่พบงานที่ตรงกับ “ไม่มีงานนี้”')).not.toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: 'ล้างคำค้น' })[0]);
+    expect(await screen.findByTestId('fin-work-row-201')).not.toBeNull();
+    expect(screen.getByRole('tablist')).not.toBeNull();
+  });
+
+  it('opens already searching when the address carries ?q=, and typing writes it back', async () => {
+    renderPage('/finance?q=ไอเดิล');
+    expect(await screen.findByTestId('fin-search-row-204')).not.toBeNull();
+    expect(searchBox()).toHaveProperty('value', 'ไอเดิล');
+    expect(api.tickets.list).toHaveBeenCalledWith({ q: 'ไอเดิล' });
+    await waitFor(() => expect(api.tickets.list).toHaveBeenCalledTimes(2 + 2));
   });
 });
