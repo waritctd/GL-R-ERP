@@ -49,7 +49,7 @@ public class SalaryDocumentRepository {
                    p.name_th AS position_th, p.name_en AS position_en,
                    LOWER(TRIM(COALESCE(NULLIF(TRIM(d.source_code), ''), split_part(COALESCE(d.name_th, ''), '-', 1))))
                        AS division_code,
-                   pl.base_salary, pl.pay_type, pp.payroll_month
+                   pl.base_salary, pl.pay_type, pp.payroll_month, e.hire_date
               FROM hr.payroll_line pl
               JOIN hr.payroll_period pp ON pp.period_id = pl.period_id
               JOIN hr.employee e ON e.employee_id = pl.employee_id
@@ -64,7 +64,7 @@ public class SalaryDocumentRepository {
                 rs.getString("first_name_th"), rs.getString("last_name_th"), rs.getString("first_name_en"),
                 rs.getString("last_name_en"), rs.getString("position_th"), rs.getString("position_en"),
                 rs.getString("division_code"), rs.getBigDecimal("base_salary"), rs.getString("pay_type"),
-                rs.getObject("payroll_month", LocalDate.class)))
+                rs.getObject("payroll_month", LocalDate.class), rs.getObject("hire_date", LocalDate.class)))
             .stream().findFirst();
     }
 

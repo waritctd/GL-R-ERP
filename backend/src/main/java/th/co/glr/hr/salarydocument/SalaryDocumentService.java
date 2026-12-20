@@ -105,7 +105,8 @@ public class SalaryDocumentService {
         boolean commission = DivisionAccessPolicy.SALES_DIVISION_CODE.equals(row.divisionCode())
             || repository.hasRecentCommission(employeeId, month);
         SalaryCertificateData data = new SalaryCertificateData(lang, name, position.trim(), row.baseSalary(),
-            YearMonth.from(month), month.equals(repository.findLatestPaidMonth()), commission, LocalDate.now(BANGKOK));
+            YearMonth.from(month), month.equals(repository.findLatestPaidMonth()), commission, LocalDate.now(BANGKOK),
+            row.hireDate());
         byte[] pdf = print(SalaryCertificateHtml.render(data, signatory, logo()));
         auditService.record(actor, "DOWNLOAD_SALARY_CERTIFICATE", "employee", employeeId, null,
             Map.of("employeeId", employeeId, "periodId", periodId, "lang", lang));
