@@ -25,7 +25,8 @@ class PayslipRendererTest {
 
         byte[] pdf = signed.toPdf(line, periodFor(line));
 
-        assertThat(extractText(pdf)).contains("(นางสาวทดสอบ ผู้ลงนาม)").contains("ผู้จ่ายเงิน").contains("ผู้รับเงิน");
+        assertThat(extractText(pdf)).contains("(นางสาวทดสอบ ผู้ลงนาม)").contains("ผู้จัดการฝ่ายบุคคล")
+            .contains("ผู้จ่ายเงิน").contains("ผู้รับเงิน");
         try (PDDocument doc = Loader.loadPDF(pdf)) {
             assertThat(doc.getPage(0).getResources().getXObjectNames()).hasSize(1);
         }
@@ -69,9 +70,8 @@ class PayslipRendererTest {
         String text = extractText(renderer.toPdf(line, periodForMonth(line, 12)));
 
         // F3 re-activated a payslip line the owner forbade at spec section 8: "Do not print the excess amount." The
-        // notice text moved to the owner-approved wording verbatim, which states neither a figure nor
-        // "เกินภาษีที่ต้องเสียทั้งปี".
-        assertThat(text).contains("ภาษีหัก ณ ที่จ่ายเดือนธันวาคมเป็นการปรับปรุงยอดปลายปี");
+        // notice is short Thai and states no figure.
+        assertThat(text).contains("ภาษีเดือนธันวาคมเป็นการปรับยอดปลายปี");
         assertThat(text)
             .as("spec section 8 forbids printing the excess baht figure, even in the final period")
             .doesNotContain("17,527.51");
@@ -79,6 +79,25 @@ class PayslipRendererTest {
             .as("the employee must be told the route to reclaim any excess, since payroll cannot return it")
             .contains("ภ.ง.ด.90")
             .contains("ภ.ง.ด.91");
+    }
+
+    /** The calculator's English working note never reaches the employee: only short Thai lines do. */
+    @Test
+    void theCalculatorsNoteIsPrintedInShortThai() throws Exception {
+        PayrollLineDto line = line("Classified per-component withholding (ป.96/2543 ข้อ 1(4)/(5)/(6)), SSO 5% cap by "
+            + "inclusion matrix, and garnishment cap by payment type applied. WARNING: ค่าลดหย่อนบุตร 90000.00 > cap "
+            + "30000.00 (per ล.ย.01 head count). Withholding tax overridden by HR to 0.00 (computed projection "
+            + "retained for transparency). Net set to the amount actually transferred (KBank file); the difference "
+            + "was repaid separately.");
+
+        assertThat(PayslipRenderer.notes(line, periodFor(line))).containsExactly(
+            "คำนวณภาษีและประกันสังคมตามเกณฑ์ที่กฎหมายกำหนด",
+            "ค่าลดหย่อนบุตรคิดให้ไม่เกิน 30,000.00 บาท ตามจำนวนคนที่แจ้งใน ล.ย.01",
+            "ภาษีงวดนี้ฝ่ายบุคคลเป็นผู้กำหนด",
+            "เงินรับสุทธิแสดงตามยอดที่โอนจริง ส่วนต่างจ่ายคืนแยกแล้ว");
+        assertThat(extractText(renderer.toPdf(line, periodFor(line)))).contains("หมายเหตุ").doesNotContain("withholding");
+        assertThat(PayslipRenderer.notes(line("ข้อมูลย้อนหลัง จ่ายนอกระบบ"), periodFor(line)))
+            .containsExactly("ข้อมูลย้อนหลัง จ่ายนอกระบบ");
     }
 
     private PayrollPeriodDto periodForMonth(PayrollLineDto line, int month) {
@@ -113,6 +132,10 @@ class PayslipRendererTest {
     }
 
     private PayrollLineDto line() {
+        return line("calculated");
+    }
+
+    private PayrollLineDto line(String calculationNote) {
         return new PayrollLineDto(
             123L,
             42L,
@@ -146,7 +169,7 @@ class PayslipRendererTest {
             money("8750.00"),
             money("10000.00"),
             money("32000.00"),
-            "calculated",
+            calculationNote,
             BigDecimal.ZERO,
             BigDecimal.ZERO,
             BigDecimal.ZERO,
