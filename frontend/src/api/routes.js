@@ -555,6 +555,8 @@ export const API_ROUTES = {
     removeProof: (rid, attachmentId) => `/api/delivery-requests/${rid}/proof/${attachmentId}/remove`,
     detail: (rid) => `/api/delivery-requests/${rid}/detail`,
     issued: '/api/delivery-requests/issued',
+    cancelled: '/api/delivery-requests/cancelled',
+    counts: '/api/delivery-requests/counts',
     paymentProof: (rid) => `/api/delivery-requests/${rid}/payment-proof`,
     list: (ticketId) => `/api/tickets/${ticketId}/delivery-requests`,
     one: (rid) => `/api/delivery-requests/${rid}`,

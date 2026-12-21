@@ -83,7 +83,7 @@ public class DepositNoticeRepository {
     /** The statuses a new-engine quotation is billable in (what {@link #findGoverningQuotation} admits), as a predicate on
      * alias {@code q}. The ONE rule: customer lookups prefer the newest such row of a number, then the newest row, and
      * {@link #findRepointTarget} takes only such a row, so a notice's customer and lines never come from different rows. */
-    static final String BILLABLE_Q = """
+    public static final String BILLABLE_Q = """
         ((q.origin = 'PRICING_REQUEST' AND q.doc_status IN ('ACCEPTED','ISSUED'))
           OR (q.origin = 'DEAL_DIRECT' AND q.doc_status IN ('ACCEPTED','ISSUED','APPROVED')))""";
 

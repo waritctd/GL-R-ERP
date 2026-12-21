@@ -1903,6 +1903,8 @@ public class DeliveryRequestService {
         if (blocked != null) {
             throw new ApiException(HttpStatus.CONFLICT, blocked);
         }
+        RoundBuyer buyer = roundBuyer(round, s, new Memo());
+        rounds.saveInvoiceVoid(round, buyer.name(), buyer.taxId(), buyer.branch(), reason, actor.id()); // before the slip is withdrawn and the invoice columns are cleared
         paymentSlips.withdrawForVoidedInvoice(s.id(), round.invoiceNumber(), actor);
         Long receiptId = round.receiptId();
         String expectedDeltas = rounds.expectedDeltasJson(rid);
@@ -2051,18 +2053,74 @@ public class DeliveryRequestService {
         }
     }
 
-    /** The invoice issuer's queue (a per-person grant). Account without the grant may read it, inside its list scope. */
-    public List<DeliveryRequestDtos.InvoiceQueueItem> invoiceQueue(UserPrincipal actor) {
-        boolean viewer = "account".equals(actor.role()) && !holdsGrant(actor);
-        if (!viewer) {
-            requireGrantHolder(actor);
+    /** Who reads the ใบกำกับภาษี page (spec 0030): the grant holder acts on it; account (inside its list scope) and every warehouse
+     * person only read it, amounts included. */
+    private enum InvoiceReader { HOLDER, ACCOUNT, WAREHOUSE }
+
+    private InvoiceReader requireInvoiceReader(UserPrincipal actor) {
+        requireNotImport(actor);
+        if (holdsGrant(actor)) {
+            return InvoiceReader.HOLDER;
         }
-        // ponytail: one deal lookup per queued round; join it if the queue ever grows past a few dozen.
-        return rounds.awaitingInvoice().stream().filter(r -> !viewer || tickets.isInAccountScope(r.ticketId())).map(r -> {
-            TicketSummaryDto s = summary(r.ticketId());
+        if ("account".equals(actor.role())) {
+            return InvoiceReader.ACCOUNT;
+        }
+        if (WarehouseStaff.is(actor)) {
+            return InvoiceReader.WAREHOUSE;
+        }
+        throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
+    }
+
+    private static final int INVOICE_PAGE = 50;
+
+    /** One waiting round with what its row shows, before the money is worked out. */
+    private record QueueRow(DeliveryRequestRepository.Row round, TicketSummaryDto s, RoundBuyer buyer, DeliveryRequestRepository.RowFacts facts) {}
+
+    /** The waiting rounds the reader may see that match the search and the rep. The buyer is worked out per round, so the search
+     * runs here, over the same words the row shows; the list and its count both come from this. */
+    private List<QueueRow> queueRows(String q, Long repId, InvoiceReader reader) {
+        var list = rounds.awaitingInvoice(reader == InvoiceReader.ACCOUNT);
+        Map<Long, TicketSummaryDto> summaries = summariesOf(list);
+        var facts = rounds.rowFacts(list.stream().map(DeliveryRequestRepository.Row::id).toList());
+        String needle = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+        Map<Long, Memo> memos = new java.util.HashMap<>();
+        return list.stream()
+            .filter(r -> repId == null || facts.get(r.id()).isRep(repId))
+            .map(r -> {
+                TicketSummaryDto s = summaries.get(r.ticketId());
+                return new QueueRow(r, s, roundBuyer(r, s, memos.computeIfAbsent(r.ticketId(), t -> new Memo())), facts.get(r.id()));
+            })
+            .filter(row -> needle.isEmpty() || java.util.stream.Stream.of(displayCode(row.s()), row.round().quotationNumber(),
+                    row.facts().irAll(), row.buyer().name(), row.s().customerName(), row.s().projectName(), row.facts().repName(), row.facts().keyedByName())
+                .anyMatch(v -> v != null && v.toLowerCase(Locale.ROOT).contains(needle)))
+            .toList();
+    }
+
+    private Map<Long, TicketSummaryDto> summariesOf(List<DeliveryRequestRepository.Row> list) {
+        return tickets.findSummariesByIds(list.stream().map(DeliveryRequestRepository.Row::ticketId).collect(java.util.stream.Collectors.toSet()))
+            .stream().collect(java.util.stream.Collectors.toMap(TicketSummaryDto::id, x -> x));
+    }
+
+    /** The rounds waiting for a tax invoice, soonest first (รอออกใบกำกับ). */
+    public List<DeliveryRequestDtos.InvoiceQueueItem> invoiceQueue(String q, Long repId, UserPrincipal actor) {
+        InvoiceReader reader = requireInvoiceReader(actor);
+        return queueRows(q, repId, reader).stream().map(row -> {
+            var r = row.round();
+            TicketSummaryDto s = row.s();
+            var f = row.facts();
+            var expected = values == null ? null : values.expected(r.ticketId(), r.id()).orElse(null);
+            boolean waiting = f.pendingSlipId() != null;
+            boolean paid = !waiting && s.amountPayable() != null && s.amountPayable().signum() > 0 && s.amountPaid() != null
+                && s.amountPaid().compareTo(s.amountPayable()) >= 0;
+            Long slip = reader == InvoiceReader.WAREHOUSE ? null : waiting ? f.pendingSlipId() : paid ? f.confirmedSlipId() : null;
+            boolean deducted = expected != null && expected.depositShare().signum() > 0;
             return new DeliveryRequestDtos.InvoiceQueueItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
-                buyerName(r, s), s.projectName(), s.createdByName(), r.forwardedAt(), r.requestedDate(),
-                laterQty(r.ticketId()), r.plannedShipDate(), rounds.invoiceFileIdSinceForward(r.id()).isPresent());
+                row.buyer().name(), s.projectName(), s.createdByName(), r.forwardedAt(), r.requestedDate(),
+                laterQty(r.ticketId()), r.plannedShipDate(), rounds.invoiceFileIdSinceForward(r.id()).isPresent(),
+                f.toDto(row.buyer().taxId(), row.buyer().branch()),
+                new DeliveryRequestDtos.InvoiceMoney(waiting ? "SLIP_PENDING" : paid ? "PAID" : "UNPAID", slip,
+                    expected == null ? null : expected.amount(), deducted ? expected.depositShare() : null,
+                    deducted ? f.depositNumber() : null));
         }).toList();
     }
 
@@ -2150,27 +2208,68 @@ public class DeliveryRequestService {
         return new DeliveryRequestDtos.DetailResponse(dto, orderRef(s), events, round.paymentState(), canAttach, canChange);
     }
 
-    /** The issuer's read-only list of confirmed invoices, newest 100. {@code canVoid} is the round's own void rule (the
-     * same VoidCtx check the order page uses); the void itself still goes through {@link #voidInvoice}. */
-    public List<DeliveryRequestDtos.IssuedInvoiceItem> issuedInvoices(UserPrincipal actor) {
-        requireGrantHolder(actor);
-        var list = rounds.issued();
+    /** The confirmed invoices, newest first, a page at a time (ออกแล้ว). {@code canVoid} is the round's own void rule (the
+     * same VoidCtx check the order page uses), and only for the grant holder: account and the warehouse read this page. */
+    public DeliveryRequestDtos.IssuedInvoicesResponse issuedInvoices(String q, Long repId, Integer page, UserPrincipal actor) {
+        InvoiceReader reader = requireInvoiceReader(actor);
+        boolean account = reader == InvoiceReader.ACCOUNT;
+        boolean warehouse = reader == InvoiceReader.WAREHOUSE;
+        var pr = PageRequest.resolve(page, INVOICE_PAGE);
+        var list = rounds.issued(q, repId, account, pr);
+        var ids = list.stream().map(DeliveryRequestRepository.Row::id).toList();
         var names = rounds.fileNames(list.stream().map(DeliveryRequestRepository.Row::invoiceAttachmentId)
             .filter(java.util.Objects::nonNull).toList());
+        Map<Long, TicketSummaryDto> summaries = summariesOf(list);
         Map<Long, VoidCtx> ctx = new java.util.HashMap<>();
-        Map<Long, TicketSummaryDto> summaries = new java.util.HashMap<>();
         Map<Long, Integer> issuances = new java.util.HashMap<>();
-        var withProof = rounds.roundsWithPaymentProof(list.stream().map(DeliveryRequestRepository.Row::id).toList());
-        return list.stream().map(r -> {
-            TicketSummaryDto s = summaries.computeIfAbsent(r.ticketId(), this::summary);
-            VoidCtx vctx = ctx.computeIfAbsent(r.ticketId(), t -> voidCtx(t, true));
+        Map<Long, Memo> memos = new java.util.HashMap<>();
+        var withProof = rounds.roundsWithPaymentProof(ids);
+        var facts = rounds.rowFacts(ids);
+        var items = list.stream().map(r -> {
+            TicketSummaryDto s = summaries.get(r.ticketId());
+            RoundBuyer buyer = roundBuyer(r, s, memos.computeIfAbsent(r.ticketId(), t -> new Memo()));
+            var f = facts.get(r.id());
+            boolean canVoid = reader == InvoiceReader.HOLDER
+                && ctx.computeIfAbsent(r.ticketId(), t -> voidCtx(t, true)).blocked(r) == null;
+            // This invoice's own slip; one confirmed as paid without it falls back to the order's newest confirmed slip.
+            Long slip = warehouse ? null : f.invoiceSlipId() != null ? f.invoiceSlipId()
+                : "PAID".equals(r.paymentState()) ? f.confirmedSlipId() : null;
+            BigDecimal deposit = deductedDeposit(r, f);
             return new DeliveryRequestDtos.IssuedInvoiceItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
-                buyerName(r, s), s.projectName(), r.invoiceNumber(), r.invoiceDate(),
-                r.invoiceAttachmentId(), names.get(r.invoiceAttachmentId()), r.invoiceTotal(), r.recordedAmount(),
-                r.paymentState(),
-                r.invoicedAt(), vctx.blocked(r) == null, withProof.contains(r.id()),
-                issuances.computeIfAbsent(r.ticketId(), rounds::invoiceVoids));
+                buyer.name(), s.projectName(), r.invoiceNumber(), r.invoiceDate(),
+                r.invoiceAttachmentId(), names.get(r.invoiceAttachmentId()), r.invoiceTotal(),
+                warehouse ? null : r.recordedAmount(), r.paymentState(), r.invoicedAt(), canVoid, withProof.contains(r.id()),
+                issuances.computeIfAbsent(r.ticketId(), rounds::invoiceVoids), f.toDto(buyer.taxId(), buyer.branch()),
+                new DeliveryRequestDtos.InvoiceMoney(r.paymentState(), slip, r.invoiceTotal(), deposit, deposit == null ? null : f.depositNumber()));
         }).toList();
+        return new DeliveryRequestDtos.IssuedInvoicesResponse(items, pr.page(), pr.size(), rounds.countIssued(q, repId, account));
+    }
+
+    /** The deposit an issued invoice took off, only when its total is the round's value less that share (a typed total that is
+     * something else says nothing about the deposit). Within a baht, for hand rounding. */
+    private BigDecimal deductedDeposit(DeliveryRequestRepository.Row r, DeliveryRequestRepository.RowFacts f) {
+        if (values == null || !f.hasDeposit() || r.invoiceTotal() == null) {
+            return null;
+        }
+        return values.expected(r.ticketId(), r.id())
+            .filter(e -> e.depositShare().signum() > 0 && e.amount().subtract(r.invoiceTotal()).abs().compareTo(BigDecimal.ONE) <= 0)
+            .map(DeliveryRequestDtos.ExpectedDto::depositShare).orElse(null);
+    }
+
+    /** The cancelled invoices, newest first, a page at a time (ยกเลิก): each as it was issued, from the copy its void kept. */
+    public DeliveryRequestDtos.CancelledInvoicesResponse cancelledInvoices(String q, Long repId, Integer page, UserPrincipal actor) {
+        boolean account = requireInvoiceReader(actor) == InvoiceReader.ACCOUNT;
+        var pr = PageRequest.resolve(page, INVOICE_PAGE);
+        return new DeliveryRequestDtos.CancelledInvoicesResponse(rounds.cancelled(q, repId, account, pr), pr.page(), pr.size(),
+            rounds.countCancelled(q, repId, account));
+    }
+
+    /** The three cards, each the size of the list the same filters give. */
+    public DeliveryRequestDtos.InvoiceCounts invoiceCounts(String q, Long repId, UserPrincipal actor) {
+        InvoiceReader reader = requireInvoiceReader(actor);
+        boolean account = reader == InvoiceReader.ACCOUNT;
+        return new DeliveryRequestDtos.InvoiceCounts(queueRows(q, repId, reader).size(), rounds.countIssued(q, repId, account),
+            rounds.countCancelled(q, repId, account), rounds.invoiceReps(account));
     }
 
     /** The issuer attaches (or replaces) payment proof on a FORWARDED or INVOICED round. On FORWARDED it is record only.
@@ -2212,8 +2311,7 @@ public class DeliveryRequestService {
         }
     }
 
-    /** The grant alone: the issuer's money views (the queue with expected amounts, the issued list, payment proof). The warehouse
-     * manager issues without them, so she never reads a price. */
+    /** The grant alone: what only the issuer does (payment proof). Reading the ใบกำกับภาษี page is {@link #requireInvoiceReader}. */
     private void requireGrantHolder(UserPrincipal actor) {
         requireNotImport(actor);
         if (!holdsGrant(actor)) {

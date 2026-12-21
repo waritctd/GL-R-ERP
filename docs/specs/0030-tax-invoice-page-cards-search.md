@@ -1,7 +1,7 @@
 # 0030. Tax invoice page: count cards, search, rep filter and cancelled list (request #149)
 
 **Date**: 2026-12-21
-**Status**: Accepted (owner, 2026-12-21: prototype TX03 and every recommendation below taken, with one correction, the warehouse sees the page and its amounts too). Not built
+**Status**: Accepted (owner, 2026-12-21: prototype TX03 and every recommendation below taken, with one correction, the warehouse sees the page and its amounts too). Built 2026-12-21, not released yet
 **Requests**: #149 (feature request, from Sales Support). The portal already marks #149 RELEASED (18 Dec), because v2.61.0 shipped a rep column and a rep picker on the เอกสารขาย tab. This spec is the remaining part: the `/tax-invoices` page.
 
 ## Summary
@@ -52,9 +52,10 @@ New table `sales.invoice_void` (one row per void, never updated, never deleted):
 | Column | Type | Source |
 |---|---|---|
 | void_id | bigint identity, key | generated |
-| round_id | bigint, not null, foreign key to `sales.delivery_request` | the round being voided |
+| delivery_request_id | bigint, nullable, foreign key to `sales.delivery_request`, set null on delete | the round being voided. Empty once the round itself is gone (undoing an order deletes its open rounds) |
+| round_no | integer, nullable | the round's number, kept because the round can go |
 | ticket_id | bigint, not null | the round's ticket |
-| invoice_number | text, not null | the round's `invoice_number` before `clearInvoice` |
+| invoice_number | text, null only on a backfilled row whose event could not be read | the round's `invoice_number` before `clearInvoice` |
 | invoice_date | date | the round's `invoice_date` |
 | invoice_total | numeric(14,2) | the round's `invoice_total` |
 | customer_name, customer_tax_id, customer_branch | text, nullable | the frozen `invoice_customer_*` columns (V264) |
@@ -63,7 +64,7 @@ New table `sales.invoice_void` (one row per void, never updated, never deleted):
 | voided_by | bigint, foreign key to employee | the actor |
 | voided_at | timestamptz, not null | server time, shown in `Asia/Bangkok` |
 
-Index on `(voided_at desc)` and on `(ticket_id)`. The migration takes the next free number after the highest on `origin/develop` (V293 on 2026-12-21, so V294 unless another migration lands first), forward only.
+Index on `(voided_at desc)`, `(ticket_id)` and `(delivery_request_id)`. The migration is V294, forward only.
 
 **API surface**
 
@@ -72,7 +73,7 @@ Index on `(voided_at desc)` and on `(ticket_id)`. The migration takes the next f
 | `/delivery-requests/awaiting-invoice` | GET | `q`, `repId` (new, optional) | existing fields plus qt/ir codes, item lines, note, rep, tax ID and branch, payment state, slip id, expected amount, deposit line, cancelled flag | grant holder, account (in scope), warehouse | 403 |
 | `/delivery-requests/issued` | GET | `q`, `repId`, `page` | existing fields plus codes, lines, note, tax ID, branch, rep, slip id, deposit line | grant holder, account (in scope), warehouse | 403 |
 | `/delivery-requests/cancelled` (new) | GET | `q`, `repId`, `page` | one row per void: invoice number, date, total, reason, customer, tax ID, branch, codes, rep, voided_at | same as issued | 403 |
-| `/delivery-requests/counts` (new) | GET | `q`, `repId` | three counts | same as the lists | 403 |
+| `/delivery-requests/counts` (new) | GET | `q`, `repId` | three counts, and the reps to filter by | same as the lists | 403 |
 | `/delivery-requests/{rid}/void-invoice` | POST | reason | unchanged, and now also writes the snapshot row | unchanged (`requireInvoiceCorrector`: grant holder, or account in scope) | 400 short reason, 409 |
 
 Every new method goes in `hrApi.js` and `mockApi.js` (name the Java class the mock mirrors), then the digests in `docs/api/` are regenerated.
@@ -88,16 +89,16 @@ Every new method goes in `hrApi.js` and `mockApi.js` (name the Java class the mo
 | Show a row | rep id and name | ticket `created_by`, joined to `hr.employee` (the join already exists in the report query) |
 | Issued rows | tax ID and branch | frozen `invoice_customer_tax_id`, `invoice_customer_branch` (V264) |
 | Cancelled rows | everything about the old invoice | the `invoice_void` row |
-| Queue rows | tax ID and branch (so they show before issue) | the customer's accounting code record (`customers.accounting_code`: tax_id, branch) |
+| Queue rows | tax ID and branch (so they show before issue) | the round's buyer (`DeliveryRequestService.roundBuyer`), the same name, tax ID and branch the round page prints on the invoice |
 | Queue rows | payment state (column 4) | Not stored on the round before the invoice is confirmed (`payment_state` is set by `markInvoiced` and cleared by `clearInvoice`), so it is derived per deal. สลิปรอยืนยัน when the deal has a `sales.payment_slip` with status PENDING. รับเงินแล้ว when the deal's recorded money covers what is due (`SummaryFacts` payable and paid in `TicketRepository`, the same facts the finance worklist uses). Otherwise ยังไม่ชำระ. Not in the queue response today, new in the DTO |
 | Rows with a slip | slip link | `sales.payment_slip.slip_id` of the newest PENDING or CONFIRMED slip of the deal, opened with `GET /payment-slips/{id}/file?inline=true`. An issue grant holder can read every slip (`PaymentSlipService.requireReadable`), so the requester can open it. Not on cancelled rows: the void withdraws the waiting slip, and is refused outright once account has confirmed it. Not sent to the warehouse, which cannot open slip files (`PaymentSlipService.READERS`) |
 | Issued rows | payment state (column 4) | the round's stored `payment_state` (PAID, AFTER_DELIVERY, BILLING), as the issued list shows today |
 | Queue rows | amount (column 5) | `ExpectedDto.amount` of the round, computed by the round page today (goods value less the deposit share). Not in the queue response, new. The round page still hides it from the warehouse, only this page shows it |
-| Rows with a deposit | deposit line (column 5) | amount: `ExpectedDto.depositShare`. Document number: `sales.deposit_notice.ai_number` (V272) of the deal's ISSUED notice. The AI number exists only after account has entered it, so when it is empty the line shows the amount alone. Not in the list responses today, new |
+| Rows with a deposit | deposit line (column 5) | amount: `ExpectedDto.depositShare`. An issued row shows it only when its typed total is the expected amount (within 1 baht), because a different total says nothing about the deposit. Document number: `sales.deposit_notice.ai_number` (V272) of the deal's ISSUED notice. The AI number exists only after account has entered it, so when it is empty the line shows the amount alone. Not in the list responses today, new |
 | Cancelled flag | re-issue marker | `invoiceVoids(ticketId) > 0` and the round is currently in the queue |
 | Counts | three numbers | the same filtered queries as the lists, counted. They follow `q` and `repId` |
 | Rep filter options | list of reps | distinct reps present in the three lists the caller may see |
-| Backfill | reason, number, amount of old voids | the `TAX_INVOICE_VOIDED` ticket event text and the `DOC_CORRECTION` round event `reason` column. Where the text cannot be parsed, leave the field empty and keep the row |
+| Backfill | reason, number, amount of old voids | the `TAX_INVOICE_VOIDED` ticket event text, which holds all three. Where the text cannot be parsed, leave the field empty and keep the row |
 
 **Key invariants**
 - The snapshot row and the void happen in one transaction. If the snapshot cannot be written, the void fails.
@@ -133,7 +134,7 @@ Tracer Bullet, thin end to end slices, each shown running on the demo data befor
 4. **Payment state, slip link, amount and deposit line (H, I)**. Satisfies AC-7.
 5. **Phone layout (AC-10)** is built inside each slice above, not as a last step.
 6. **Readers (AC-9)**: account on the issued and cancelled cards, and the warehouse on all three. Java check, route guard, menu entry and tests in one slice, after slice 4 so the warehouse never sees a half built page.
-7. Digests in `docs/api/`, mock twins, and a short entry in the What's New page.
+7. Digests in `docs/api/`, mock twins, and a short entry in the What's New page (written with the release, because those entries are filed per version).
 
 ## Rulings (owner, 2026-12-21)
 

@@ -98,12 +98,36 @@ public final class DeliveryRequestDtos {
                                     String projectName, String invoiceNumber, java.time.LocalDate invoiceDate,
                                     Long attachmentId, String fileName, BigDecimal invoiceTotal, BigDecimal recordedAmount,
                                     String paymentState, Instant invoicedAt, boolean canVoid,
-                                    boolean hasPaymentProof, int invoiceIssuance) {}
+                                    boolean hasPaymentProof, int invoiceIssuance, InvoiceRowFacts facts, InvoiceMoney money) {}
+
+    /** What every row of the ใบกำกับภาษี page shows besides its buyer (spec 0030). {@code irNumber}: the deal's first issued import
+     * request, {@code irCount} how many there are. {@code itemName}: the round's first line, {@code itemCount} all of them.
+     * {@code shipDate}: the trip's date, else the planned one, else the one the customer asked for. {@code voidedBefore}: an
+     * earlier invoice of this round was cancelled. */
+    public record InvoiceRowFacts(String quotationNumber, String irNumber, int irCount, String itemName, BigDecimal itemQty,
+                                  int itemCount, String note, String taxId, String branch, Long repId, String repName,
+                                  java.time.LocalDate shipDate, boolean voidedBefore) {}
+
+    /** Columns 4 and 5. {@code state}: SLIP_PENDING, PAID, UNPAID, AFTER_DELIVERY, BILLING, or null when none was stated.
+     * {@code slipId}: a slip the reader may open, null for the warehouse. {@code amount}: null when a line has no reliable price. */
+    public record InvoiceMoney(String state, Long slipId, BigDecimal amount, BigDecimal depositAmount, String depositNumber) {}
+
+    /** One cancelled invoice (sales.invoice_void), as it was issued. {@code roundId} is null once the round itself is gone. */
+    public record CancelledInvoiceItem(long voidId, Long roundId, long ticketId, Integer roundNo, String displayCode, String buyerName,
+                                       String projectName, String invoiceNumber, java.time.LocalDate invoiceDate, BigDecimal invoiceTotal,
+                                       String paymentState, String reason, String voidedByName, Instant voidedAt, InvoiceRowFacts facts) {}
+
+    public record CancelledInvoicesResponse(List<CancelledInvoiceItem> items, int page, int size, int total) {}
+
+    public record InvoiceRep(long id, String name) {}
+
+    /** The three cards. The numbers follow the search and the rep; {@code reps} is every rep the reader can filter by. */
+    public record InvoiceCounts(int waiting, int issued, int cancelled, List<InvoiceRep> reps) {}
 
     /** {@code slip}: what attaching a slip to a confirmed invoice did, SENT, ALREADY_WAITING or NONE; null when the round is not confirmed yet. */
     public record PaymentProofResponse(RoundDto round, String slip) {}
 
-    public record IssuedInvoicesResponse(List<IssuedInvoiceItem> items) {}
+    public record IssuedInvoicesResponse(List<IssuedInvoiceItem> items, int page, int size, int total) {}
 
     /** {@code customerName}/{@code taxId}/{@code branch}: the buyer, read from the chosen quotation's party (owner rule #65);
      * {@code customerFromDeal} is true when the quotation has no party and the deal's own customer stands in.
@@ -221,12 +245,13 @@ public final class DeliveryRequestDtos {
 
     public record RoundResponse(RoundDto round) {}
 
-    /** One round waiting for its tax invoice. No money: the row only says which one and how urgent.
+    /** One round waiting for its tax invoice. {@code money}: the expected amount, for every reader of the page (spec 0030).
      * {@code invoiceFileUnconfirmed}: the tax invoice file is saved since the latest forward but the invoice is not confirmed yet (request #135). */
     public record InvoiceQueueItem(long roundId, long ticketId, int roundNo, String displayCode, String buyerName,
                                    String projectName, String ownerName, Instant forwardedAt,
                                    java.time.LocalDate requestedDate, BigDecimal laterQty,
-                                   java.time.LocalDate plannedShipDate, boolean invoiceFileUnconfirmed) {}
+                                   java.time.LocalDate plannedShipDate, boolean invoiceFileUnconfirmed,
+                                   InvoiceRowFacts facts, InvoiceMoney money) {}
 
     public record InvoiceQueueResponse(List<InvoiceQueueItem> items) {}
 

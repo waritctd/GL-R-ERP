@@ -5399,6 +5399,87 @@ const mockMayVoidHere = (user, ticket) => mockIsIssuer(user) || (user.role === '
 // DeliveryRequestRepository#invoiceVoids
 const mockInvoiceVoids = (ticket) => (ticket.events ?? []).filter((e) => e.kind === 'TAX_INVOICE_VOIDED').length;
 
+const mockInvoiceVoidRows = []; // sales.invoice_void
+
+const mockPaged = (rows, params) => {
+  const size = 50;
+  const page = Number(params.page) || 0;
+  return { items: rows.slice(page * size, (page + 1) * size), page, size, total: rows.length };
+};
+
+// DeliveryRequestRepository#rowFacts.
+function mockInvoiceFacts(round, ticket, buyer) {
+  const irs = mockImportRequests.filter((r) => r.ticketId === ticket.id && r.status === 'ISSUED');
+  const first = (ticket.items ?? []).find((i) => i.id === round.lines[0]?.itemId);
+  const plan = mockTripPlan(round.id);
+  return {
+    quotationNumber: mockApprovedQuotationsOf(ticket.id).find((q) => q.id === round.quotationId)?.number ?? null,
+    irNumber: irs[0]?.docNumber ?? null, irCount: irs.length, irAll: irs.map((r) => r.docNumber).join(' '),
+    itemName: first ? mockItemDescription(first) : null, itemQty: round.lines[0]?.qty ?? null, itemCount: round.lines.length,
+    note: round.note ?? null, taxId: buyer.taxId ?? null, branch: buyer.branch ?? null,
+    repId: ticket.createdById, repName: ticket.createdByName ?? null,
+    shipDate: (plan && ['PLANNED', 'DELIVERED'].includes(plan.state) ? plan.deliveryDate : null) ?? round.plannedShipDate ?? round.requestedDate ?? null,
+    voidedBefore: mockInvoiceVoidRows.some((v) => v.roundId === round.id),
+  };
+}
+
+// DeliveryRequestService#requireInvoiceReader and the three lists it guards, each filtered. The mock has no expected amount
+// (DeliveryRequestDtos.ExpectedDto), so a waiting row has none and no row shows a deposit.
+function mockInvoicePage({ q, repId } = {}) {
+  const user = requireSession();
+  if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  const holder = mockIsIssuer(user);
+  const warehouse = !holder && user.role === 'warehouse';
+  const account = !holder && user.role === 'account';
+  if (!holder && !warehouse && !account) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  const needle = String(q ?? '').trim().toLowerCase();
+  const slipOf = (round, status, number) => mockSlips.filter((s) => s.ticketId === round.ticketId && status.includes(s.status)
+    && (number === undefined || s.sourceInvoiceNumber === number)).at(-1)?.id ?? null;
+  const rows = (rounds, build) => rounds.map((round) => ({ round, ticket: findTicketRaw(round.ticketId) }))
+    .filter(({ ticket }) => !account || accountListScopeIncludes(ticket))
+    .filter(({ ticket }) => !repId || [ticket.createdById, ticket.keyedById].includes(Number(repId)))
+    .map(({ round, ticket }) => {
+      const { irAll, ...facts } = mockInvoiceFacts(round, ticket, mockRoundBuyer(round, ticket));
+      const row = {
+        roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
+        buyerName: mockRoundBuyerName(round, ticket), projectName: ticket.projectName ?? null, facts, ...build(round, ticket),
+      };
+      const words = [row.displayCode, facts.quotationNumber, irAll, row.buyerName, row.projectName, facts.repName, row.invoiceNumber, db.users.find((u) => u.id === ticket.keyedById)?.name];
+      return { row, hit: !needle || words.some((w) => String(w ?? '').toLowerCase().includes(needle)) };
+    }).filter(({ hit }) => hit).map(({ row }) => row);
+
+  const waiting = rows(mockDeliveryRequests.filter((r) => r.status === 'FORWARDED'
+    && !['CLOSED_LOST', 'CANCELLED', 'COMPLETED'].includes(findTicketRaw(r.ticketId).lifecycle ?? 'ACTIVE')), (round, ticket) => {
+    const pending = slipOf(round, ['PENDING']);
+    const paid = !pending && Number(ticket.amountPayable) > 0 && Number(ticket.amountPaid ?? 0) >= Number(ticket.amountPayable);
+    return {
+      ownerName: ticket.createdByName ?? null, forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null,
+      plannedShipDate: round.plannedShipDate ?? null, laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
+      invoiceFileUnconfirmed: mockInvoiceFileUnconfirmed(round),
+      money: { state: pending ? 'SLIP_PENDING' : paid ? 'PAID' : 'UNPAID', slipId: warehouse ? null : pending ?? (paid ? slipOf(round, ['CONFIRMED']) : null), amount: null, depositAmount: null, depositNumber: null },
+    };
+  }).sort((a, b) => (a.plannedShipDate ?? a.requestedDate ?? '9999').localeCompare(b.plannedShipDate ?? b.requestedDate ?? '9999')
+    || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
+
+  const issued = rows(mockDeliveryRequests.filter((r) => r.status === 'INVOICED'), (round, ticket) => {
+    const file = mockAttachments.find((a) => a.id === round.invoice.attachmentId);
+    const slipId = slipOf(round, ['PENDING', 'CONFIRMED'], round.invoice.number) ?? (round.invoice.paymentState === 'PAID' ? slipOf(round, ['CONFIRMED']) : null);
+    return {
+      invoiceNumber: round.invoice.number, invoiceDate: round.invoice.date, attachmentId: file?.id ?? null, fileName: file?.fileName ?? null,
+      invoiceTotal: round.invoice.total, recordedAmount: warehouse ? null : round.invoice.recordedAmount ?? null, paymentState: round.invoice.paymentState ?? null, invoicedAt: round.invoice.invoicedAt,
+      canVoid: holder && mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
+      hasPaymentProof: mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'PAYMENT_PROOF'
+        && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt)),
+      invoiceIssuance: mockInvoiceVoids(ticket),
+      money: { state: round.invoice.paymentState ?? null, slipId: warehouse ? null : slipId, amount: round.invoice.total, depositAmount: null, depositNumber: null },
+    };
+  }).sort((a, b) => String(b.invoicedAt).localeCompare(String(a.invoicedAt)) || b.roundId - a.roundId);
+
+  const cancelled = mockInvoiceVoidRows.flatMap(({ taxId, branch, ...copy }) => rows([mockRoundOf(copy.roundId)], () => copy)
+    .map((row) => ({ ...row, facts: { ...row.facts, taxId, branch } }))).reverse();
+  return { waiting, issued, cancelled };
+}
+
 function mockVoidBlock(round) {
   if ((findTicketRaw(round.ticketId).lifecycle ?? 'ACTIVE') !== 'ACTIVE') return 'งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้';
   if ((db.deliveryRecords ?? []).some((r) => r.deliveryRequestId === round.id)
@@ -20169,26 +20250,25 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   },
   // Mirrors DeliveryRequestController + DeliveryRequestService (deliveryrequest/).
   deliveryRequests: {
-    // DeliveryRequestService#invoiceQueue: issuer-grant holders (never import); account reads, inside its list scope.
-    async awaitingInvoice() {
-      const user = requireSession();
-      const viewer = user.role === 'account' && !mockIsIssuer(user);
-      if (!viewer && !mockIsIssuer(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
-      const items = mockDeliveryRequests.filter((r) => r.status === 'FORWARDED')
-        .map((r) => ({ round: r, ticket: findTicketRaw(r.ticketId) }))
-        .filter(({ ticket }) => !['CLOSED_LOST', 'CANCELLED', 'COMPLETED'].includes(ticket.lifecycle ?? 'ACTIVE'))
-        .filter(({ ticket }) => !viewer || accountListScopeIncludes(ticket))
-        .map(({ round, ticket }) => ({
-          roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
-          buyerName: mockRoundBuyerName(round, ticket), projectName: ticket.projectName ?? null, ownerName: ticket.createdByName ?? null,
-          forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null, plannedShipDate: round.plannedShipDate ?? null,
-          laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
-          invoiceFileUnconfirmed: mockInvoiceFileUnconfirmed(round),
-        }))
-        // DeliveryRequestRepository#awaitingInvoice: the effective ship day (planned, else requested; none last), then longest waiting.
-        .sort((a, b) => (a.plannedShipDate ?? a.requestedDate ?? '9999').localeCompare(b.plannedShipDate ?? b.requestedDate ?? '9999')
-          || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
-      return delay({ items });
+    // DeliveryRequestService#invoiceQueue / #issuedInvoices / #cancelledInvoices / #invoiceCounts (spec 0030): the page's readers,
+    // its search and its rep filter are mockInvoicePage's; the two lists that grow come 50 a page.
+    async awaitingInvoice(params = {}) {
+      return delay({ items: mockInvoicePage(params).waiting });
+    },
+    async issued(params = {}) {
+      return delay(mockPaged(mockInvoicePage(params).issued, params));
+    },
+    async cancelled(params = {}) {
+      return delay(mockPaged(mockInvoicePage(params).cancelled, params));
+    },
+    async invoiceCounts(params = {}) {
+      const { waiting, issued, cancelled } = mockInvoicePage(params);
+      const all = mockInvoicePage({});
+      const reps = new Map([...all.waiting, ...all.issued, ...all.cancelled].map((i) => [i.facts.repId, i.facts.repName]));
+      return delay({
+        waiting: waiting.length, issued: issued.length, cancelled: cancelled.length,
+        reps: [...reps].map(([id, name]) => ({ id, name })).sort((a, b) => String(a.name).localeCompare(String(b.name))),
+      });
     },
     // DeliveryRequestService#report (spec 0015 S3): the invoice total and no other money. Warehouse, CEO, account, oversight readers, issuers and sales; a plain rep
     // reads only the deals they own or keyed; import never. Rows not DRAFT, ship date ascending with empty last, 50 a page.
@@ -20257,27 +20337,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         round: dto, order: mockRoundOrderRef(ticket), events, paymentState: round.invoice?.paymentState ?? null,
         canAttachProof: canChangeProof && proofRoom, canChangeProof,
       });
-    },
-    // DeliveryRequestService#issuedInvoices: issuer-grant holders only; the newest 100 INVOICED rounds, canVoid by the void rule.
-    async issued() {
-      const user = mockRequireIssuer();
-      const items = mockDeliveryRequests.filter((r) => r.status === 'INVOICED')
-        .sort((a, b) => String(b.invoice.invoicedAt).localeCompare(String(a.invoice.invoicedAt)) || b.id - a.id).slice(0, 100)
-        .map((round) => {
-          const ticket = findTicketRaw(round.ticketId);
-          const file = mockAttachments.find((a) => a.id === round.invoice.attachmentId);
-          return {
-            roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
-            buyerName: mockRoundBuyerName(round, ticket), projectName: ticket.projectName ?? null, invoiceNumber: round.invoice.number,
-            invoiceDate: round.invoice.date, attachmentId: file?.id ?? null, fileName: file?.fileName ?? null,
-            invoiceTotal: round.invoice.total, recordedAmount: round.invoice.recordedAmount ?? null, paymentState: round.invoice.paymentState ?? null, invoicedAt: round.invoice.invoicedAt,
-            canVoid: mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
-            hasPaymentProof: mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'PAYMENT_PROOF'
-              && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt)),
-            invoiceIssuance: mockInvoiceVoids(ticket),
-          };
-        });
-      return delay({ items });
     },
     // DeliveryRequestService#attachPaymentProof: the issuer's record-only proof of payment (replaces an earlier one).
     async attachPaymentProof(rid, file, invoiceIssuance) {
@@ -20728,6 +20787,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (invoiceSlips.some((s) => s.status === 'CONFIRMED')) {
         fail('ฝ่ายบัญชียืนยันรับเงินจากสลิปของใบกำกับนี้แล้ว ยกเลิกใบกำกับไม่ได้ ให้ฝ่ายบัญชีปรับยอดแทน', 409);
       }
+      // DeliveryRequestRepository#saveInvoiceVoid: the invoice as it stood, before anything below clears it.
+      mockInvoiceVoidRows.push({
+        voidId: mockInvoiceVoidRows.length + 1, roundId: round.id, invoiceNumber: number, invoiceDate: round.invoice.date, invoiceTotal: total,
+        buyerName: mockRoundBuyerName(round, ticket), taxId: round.frozenBuyer?.taxId ?? null, branch: round.frozenBuyer?.branch ?? null,
+        paymentState: invoiceSlips.some((s) => s.status === 'PENDING') ? 'SLIP_PENDING' : round.invoice.paymentState ?? null,
+        reason, voidedByName: user.name, voidedAt: new Date().toISOString(),
+      });
       invoiceSlips.filter((s) => s.status === 'PENDING').forEach((s) => { s.status = 'WITHDRAWN'; });
       const steppedBack = receiptId != null ? mockRemoveTaxInvoiceReceipt(ticket, receiptId, round.expectedDeltas) : null;
       round.invoice = null;

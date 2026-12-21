@@ -62,9 +62,9 @@ function isActivityLogPath(path) {
   return path === '/activity-log' || path.startsWith('/activity-log/');
 }
 
-// The ใบกำกับภาษี page: grant holders (never import) act, account reads. Mirrors DeliveryRequestService#invoiceQueue.
+// The ใบกำกับภาษี page: grant holders (never import) act, account and every warehouse person read. Mirrors DeliveryRequestService#requireInvoiceReader.
 export function canViewTaxInvoices(user) {
-  return user?.role === 'account' || (Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import');
+  return user?.role === 'account' || isWarehouseStaff(user) || (Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import');
 }
 
 /** May record and confirm money received, always from a waiting slip: account, or a Sales Support grant holder (not ceo,

@@ -9,15 +9,19 @@ import { TaxInvoicesPage } from './TaxInvoicesPage.jsx';
 globalThis.React = React;
 
 const awaitingInvoice = vi.fn();
-const issued = vi.fn().mockResolvedValue({ items: [] });
+const none = { items: [], page: 0, size: 50, total: 0 };
+const issued = vi.fn().mockResolvedValue(none);
+const cancelled = vi.fn().mockResolvedValue(none);
+const invoiceCounts = vi.fn().mockResolvedValue({ waiting: 3, issued: 60, cancelled: 1, reps: [{ id: 7, name: 'สมชาย ก.' }] });
 const checkInvoiceFile = vi.fn();
 const attachInvoiceFile = vi.fn();
 const attachPaymentProof = vi.fn();
 vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
-    deliveryRequests: { awaitingInvoice: (...a) => awaitingInvoice(...a), issued: (...a) => issued(...a), checkInvoiceFile: (...a) => checkInvoiceFile(...a), attachInvoiceFile: (...a) => attachInvoiceFile(...a), attachPaymentProof: (...a) => attachPaymentProof(...a) },
+    deliveryRequests: { awaitingInvoice: (...a) => awaitingInvoice(...a), issued: (...a) => issued(...a), cancelled: (...a) => cancelled(...a), invoiceCounts: (...a) => invoiceCounts(...a), checkInvoiceFile: (...a) => checkInvoiceFile(...a), attachInvoiceFile: (...a) => attachInvoiceFile(...a), attachPaymentProof: (...a) => attachPaymentProof(...a) },
     attachments: { fileUrl: (id) => `/f/${id}` },
+    paymentSlips: { fileUrl: (id) => `/slip/${id}` },
   },
 }));
 
@@ -25,50 +29,78 @@ const renderPage = (user) => render(
   <QueryClientProvider client={new QueryClient()}><MemoryRouter><TaxInvoicesPage user={user} /></MemoryRouter></QueryClientProvider>,
 );
 
+const facts = (over = {}) => ({ quotationNumber: null, irNumber: null, irCount: 0, itemName: null, itemQty: null, itemCount: 0, note: null, taxId: null, branch: null, repId: 7, repName: 'สมชาย ก.', shipDate: null, voidedBefore: false, ...over });
+const money = (over = {}) => ({ state: 'UNPAID', slipId: null, amount: null, depositAmount: null, depositNumber: null, ...over });
+
 describe('TaxInvoicesPage', () => {
   afterEach(cleanup);
 
-  it('issuer: groups by wanted delivery date, overdue first, and opens the round to issue', async () => {
-    const past = addDaysIso(bangkokTodayIso(), -3);
+  it('waiting: soonest first, each row with its codes, money, deposit, slip and the flags that need attention', async () => {
+    const today = bangkokTodayIso();
     awaitingInvoice.mockResolvedValue({ items: [
-      { roundId: 1, ticketId: 11, roundNo: 1, displayCode: 'GLRD1', buyerName: 'บริษัท ก', requestedDate: null, invoiceFileUnconfirmed: true },
-      { roundId: 2, ticketId: 12, roundNo: 1, displayCode: 'GLRD2', buyerName: 'บริษัท ข', requestedDate: past },
-      // Feedback #120: the warehouse's planned ship date shows as คิวส่ง and puts the round in that day's group.
-      { roundId: 4, ticketId: 14, roundNo: 1, displayCode: 'GLRD4', buyerName: 'บริษัท ง', plannedShipDate: addDaysIso(bangkokTodayIso(), 5), requestedDate: past },
+      { roundId: 1, ticketId: 11, roundNo: 1, displayCode: 'DL-T-1', buyerName: 'บริษัท ก', requestedDate: null, invoiceFileUnconfirmed: true, facts: facts(), money: money() },
+      { roundId: 2, ticketId: 12, roundNo: 1, displayCode: 'DL-T-2', buyerName: 'บริษัท ข', requestedDate: addDaysIso(today, -9),
+        facts: facts({ shipDate: addDaysIso(today, -3), quotationNumber: 'QT-T-2', irNumber: 'IR-T-2', irCount: 3, itemName: 'กระเบื้อง', itemQty: 120, itemCount: 3, note: 'ส่งเช้า', taxId: '0000000000000', branch: 'สำนักงานใหญ่', voidedBefore: true }),
+        money: money({ state: 'SLIP_PENDING', slipId: 5, amount: 32500, depositAmount: 15000, depositNumber: 'AI-T-2' }) },
     ] });
     renderPage({ role: 'sales', canIssueTaxInvoice: true });
-    await screen.findByTestId('invoice-queue');
-    const groups = screen.getAllByRole('columnheader', { name: /รายการ$/ }).map((h) => h.textContent);
-    expect(groups[0]).toMatch(/^เลยวันส่ง/);
-    expect(groups[1]).toMatch(/^วันถัดไป/);
-    expect(groups[2]).toMatch(/^ไม่ระบุวันส่ง/);
-    expect(screen.getAllByTestId('queue-unconfirmed')).toHaveLength(1); // only the round with a saved, unconfirmed file
-    expect(screen.getByTestId('queue-ship-date').textContent).toMatch(/^คิวส่ง /);
-    expect(screen.getByTestId('queue-wanted-date').textContent).toMatch(/^ลูกค้าต้องการ /); // the asked-for date stays beside the planned one
+    const [first, last] = await screen.findAllByTestId('invoice-row');
+    for (const text of ['เลยวันส่ง', 'ยกเลิกแล้ว รอออกใหม่', 'เลขผู้เสียภาษี: 0000000000000 • สำนักงานใหญ่', 'QT-T-2 | DL-T-2 (IR-T-2 +2)', '• กระเบื้อง (120 แผ่น)', '+2 รายการ', 'หมายเหตุ: ส่งเช้า', 'สลิปรอยืนยัน', '32,500.00 บาท', 'หักมัดจำ AI-T-2: 15,000.00', 'ลูกค้าต้องการ', 'สมชาย ก.']) {
+      expect(first.textContent).toContain(text);
+    }
+    expect(screen.getByRole('link', { name: '(กดดูสลิปได้)' }).getAttribute('href')).toBe('/slip/5');
+    expect(last.textContent).toContain('แนบไฟล์แล้ว ยังไม่ยืนยัน');
+    expect(last.textContent).toContain('—'); // no reliable price: no made up amount
     expect(screen.getAllByRole('link', { name: /^ออกใบกำกับ/ })[0].getAttribute('href')).toBe('/tickets/12?view=issue');
+    expect(screen.getByTestId('invoice-card-waiting').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('invoice-card-issued').textContent).toContain('60');
   });
 
-  it('account without the grant: no tabs, empty state, rows open the finance deal', async () => {
+  it('search and rep go to the server with the counts; the cancelled card shows the number beside the reason', async () => {
     awaitingInvoice.mockResolvedValue({ items: [] });
+    cancelled.mockResolvedValue({ ...none, total: 60, items: [
+      { voidId: 4, roundId: 1, ticketId: 11, roundNo: 1, displayCode: 'DL-T-1', buyerName: 'บริษัท ก', invoiceNumber: 'IV-T-1', invoiceTotal: 100, paymentState: 'AFTER_DELIVERY', reason: 'ชื่อผิด', voidedByName: 'ผู้ออก ก.', voidedAt: '2026-12-20T03:00:00Z', facts: facts() },
+      { voidId: 3, roundId: null, ticketId: 12, roundNo: null, displayCode: 'DL-T-2', buyerName: 'บริษัท ข', invoiceNumber: 'IV-T-0', invoiceTotal: null, paymentState: null, reason: '', voidedByName: null, voidedAt: '2026-12-01T03:00:00Z', facts: facts() },
+    ] });
     renderPage({ role: 'account' });
-    expect((await screen.findByTestId('invoice-queue-empty')).textContent).toContain('ไม่มีรายการรอออกใบกำกับ');
-    expect(screen.queryByRole('tab')).toBeNull();
-    cleanup();
-    awaitingInvoice.mockResolvedValue({ items: [{ roundId: 3, ticketId: 13, roundNo: 1, displayCode: 'GLRD3', buyerName: 'บริษัท ค' }] });
-    renderPage({ role: 'account' });
-    expect((await screen.findByRole('link', { name: /^เปิดงาน/ })).getAttribute('href')).toBe('/finance/deals/13');
+    expect((await screen.findByTestId('invoices-empty')).textContent).toContain('ไม่มีรายการในหมวดนี้');
+    fireEvent.click(screen.getByTestId('invoice-card-cancelled'));
+    const [row, old] = await screen.findAllByTestId('invoice-row');
+    for (const text of ['IV-T-1', 'ชื่อผิด', 'ผู้ออก ก. • 20 ธ.ค. 2569', 'รอรับเงินหลังส่งมอบ', '100.00 บาท']) expect(row.textContent).toContain(text);
+    expect(old.textContent).toContain('ไม่มีเหตุผลเดิม');
+    fireEvent.click(screen.getByRole('button', { name: 'ถัดไป' }));
+    await waitFor(() => expect(cancelled).toHaveBeenLastCalledWith({ page: 1 }));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: ' IV-T ' } });
+    await waitFor(() => expect(cancelled).toHaveBeenLastCalledWith({ q: 'IV-T', page: 0 }));
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: '7' } });
+    await waitFor(() => expect(cancelled).toHaveBeenLastCalledWith({ q: 'IV-T', repId: '7', page: 0 }));
+    expect(invoiceCounts).toHaveBeenLastCalledWith({ q: 'IV-T', repId: '7' });
+  });
+
+  it('account and the warehouse only open the งาน, each on its own page', async () => {
+    const item = { roundId: 3, ticketId: 13, roundNo: 1, displayCode: 'DL-T-3', buyerName: 'บริษัท ค', facts: facts(), money: money() };
+    awaitingInvoice.mockResolvedValue({ items: [item] });
+    issued.mockResolvedValue({ ...none, total: 1, items: [{ ...item, invoiceNumber: 'IV-T-3', invoiceTotal: 100, attachmentId: null, hasPaymentProof: false, canVoid: false }] });
+    for (const [role, href] of [['account', '/finance/deals/13'], ['warehouse', '/tickets/13']]) {
+      renderPage({ role });
+      expect((await screen.findByRole('link', { name: /^เปิดงาน/ })).getAttribute('href')).toBe(href);
+      fireEvent.click(screen.getByTestId('invoice-card-issued'));
+      await screen.findByText('IV-T-3');
+      expect(screen.queryByRole('button', { name: /แนบ|การดำเนินการ/ })).toBeNull();
+      cleanup();
+    }
   });
 
   it('issued: an invoice with no file takes the matching PDF, and one of another invoice cannot be attached', async () => {
     awaitingInvoice.mockResolvedValue({ items: [] });
-    issued.mockResolvedValue({ items: [{ roundId: 9, ticketId: 19, roundNo: 1, displayCode: 'GLRD9', buyerName: 'ร้านตัวอย่าง', invoiceNumber: 'IV6900042', invoiceDate: '2026-12-04', attachmentId: null, invoiceTotal: 100, canVoid: false, hasPaymentProof: false, invoiceIssuance: 2 }] });
+    issued.mockResolvedValue({ ...none, total: 1, items: [{ facts: facts(), money: money({ state: 'PAID', amount: 100 }), roundId: 9, ticketId: 19, roundNo: 1, displayCode: 'GLRD9', buyerName: 'ร้านตัวอย่าง', invoiceNumber: 'IV6900042', invoiceDate: '2026-12-04', attachmentId: null, invoiceTotal: 100, canVoid: false, hasPaymentProof: false, invoiceIssuance: 2 }] });
     const compare = { dateMismatch: false, totalMismatch: false, buyerName: null, buyerMismatch: null };
     checkInvoiceFile
       .mockResolvedValueOnce({ ...compare, read: { invoiceNumber: 'IV6900043', invoiceDate: null, total: null }, numberMismatch: true })
       .mockResolvedValue({ ...compare, read: { invoiceNumber: 'IV6900042', invoiceDate: '2026-12-04', total: 100 }, numberMismatch: false });
     attachInvoiceFile.mockResolvedValue({ round: {} });
     renderPage({ role: 'sales', canIssueTaxInvoice: true });
-    fireEvent.click(await screen.findByRole('tab', { name: /ออกแล้ว/ }));
+    fireEvent.click(screen.getByTestId('invoice-card-issued'));
     const input = await screen.findByTestId('attach-invoice-input-9');
     expect(screen.getByText('ยังไม่มีไฟล์')).toBeTruthy();
     const pick = (name) => fireEvent.change(input, { target: { files: [new File(['%PDF-'], name, { type: 'application/pdf' })] } });

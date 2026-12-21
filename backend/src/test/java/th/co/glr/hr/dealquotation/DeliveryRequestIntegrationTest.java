@@ -76,6 +76,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         var wire = DeliveryRequestService.class.getDeclaredMethod("wireShipStatuses", th.co.glr.hr.deliveryrequest.ShipStatusCatalog.class);
         wire.setAccessible(true);
         wire.invoke(built, new th.co.glr.hr.deliveryrequest.ShipStatusCatalog(jdbc));
+        var wireValues = DeliveryRequestService.class.getDeclaredMethod("wireRoundValues", th.co.glr.hr.deliveryrequest.RoundValueRepository.class);
+        wireValues.setAccessible(true);
+        wireValues.invoke(built, new th.co.glr.hr.deliveryrequest.RoundValueRepository(jdbc));
         rounds = transactional(built);
         EmployeeRepository employees = new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
             new EmployeeCodeGenerator(jdbc));
@@ -252,7 +255,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         rounds.forward(secondRid, warehouse);
         jdbc.update("UPDATE sales.delivery_request SET planned_ship_date = :d WHERE delivery_request_id = :id", Map.of("d", today.plusDays(6), "id", draft.id()));
         jdbc.update("UPDATE sales.delivery_request SET requested_date = :d WHERE delivery_request_id = :id", Map.of("d", today.plusDays(4), "id", secondRid));
-        assertThat(rounds.invoiceQueue(actor(issuer, "employee")).stream().map(q -> q.roundId()).toList())
+        assertThat(rounds.invoiceQueue(null, null, actor(issuer, "employee")).stream().map(q -> q.roundId()).toList())
             .as("requested-only on the 4th day comes before planned on the 6th").containsExactly(secondRid, draft.id());
         // The date can be changed or cleared while FORWARDED, by warehouse staff only, never into the past.
         refusal(() -> rounds.setPlannedShipDate(draft.id(), today.plusDays(1), salesActor), HttpStatus.FORBIDDEN);
@@ -312,18 +315,17 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(rounds.list(ticketId, issuer).rounds()).singleElement().satisfies(r -> assertThat(r.status()).isEqualTo("SENT"));
         jdbc.update("UPDATE hr.employee_grant SET revoked_at = now() WHERE capability = 'READ_ALL_SALES' AND revoked_at IS NULL AND employee_id = :id", Map.of("id", issuerId));
         refusal(() -> rounds.list(ticketId, issuer), HttpStatus.FORBIDDEN);
-        assertThat(rounds.invoiceQueue(issuer)).as("not queued until the warehouse forwards it").isEmpty();
+        assertThat(rounds.invoiceQueue(null, null, issuer)).as("not queued until the warehouse forwards it").isEmpty();
         rounds.forward(rid, warehouse);
-        assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> {
+        assertThat(rounds.invoiceQueue(null, null, issuer)).singleElement().satisfies(q -> {
             assertThat(q.roundId()).isEqualTo(rid);
             assertThat(q.plannedShipDate()).as("forwarded with no date").isNull();
             assertThat(q.invoiceFileUnconfirmed()).as("no file saved yet").isFalse();
         });
-        refusal(() -> rounds.invoiceQueue(warehouse), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.invoiceQueue(salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.invoiceQueue(null, null, salesActor), HttpStatus.FORBIDDEN);
         // Account reads the queue without the grant (the ใบกำกับภาษี page), but still cannot act.
         UserPrincipal accountViewer = actor(warehouse.id(), "account");
-        assertThat(rounds.invoiceQueue(accountViewer)).singleElement().satisfies(q -> assertThat(q.roundId()).isEqualTo(rid));
+        assertThat(rounds.invoiceQueue(null, null, accountViewer)).singleElement().satisfies(q -> assertThat(q.roundId()).isEqualTo(rid));
         refusal(() -> rounds.confirmInvoice(rid, null, accountViewer), HttpStatus.FORBIDDEN);
         assertThat(jdbc.queryForObject("SELECT link FROM hr.notification WHERE employee_id = :e AND type = 'DELIVERY_REQUEST_FORWARDED'",
             Map.of("e", issuerId), String.class)).isEqualTo("/tickets/" + ticketId + "?view=issue");
@@ -338,8 +340,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         var confirm = new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0042", java.time.LocalDate.of(2026, 11, 19),
             new BigDecimal("85065.00"), "PAID");
         refusal(() -> rounds.confirmInvoice(rid, confirm, issuer), HttpStatus.CONFLICT); // no file yet
-        refusal(() -> rounds.issuedInvoices(salesActor), HttpStatus.FORBIDDEN);
-        refusal(() -> rounds.issuedInvoices(warehouse), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.issuedInvoices(null, null, null, salesActor), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip.pdf", "application/pdf", new byte[] {1}), 0, salesActor),
             HttpStatus.FORBIDDEN);
         assertThat(rounds.list(ticketId, issuer).rounds()).singleElement().satisfies(r -> assertThat(r.viewer().canIssue()).isTrue());
@@ -349,7 +350,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(up.read().invoiceNumber()).isEqualTo("IV2611-0042");
         assertThat(up.read().total()).isEqualByComparingTo("85065.00");
         assertThat(tickets.hasInvoiceAttachment(ticketId)).as("an unconfirmed file is not an invoice on file").isFalse();
-        assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> assertThat(q.invoiceFileUnconfirmed()).isTrue());
+        assertThat(rounds.invoiceQueue(null, null, issuer)).singleElement().satisfies(q -> assertThat(q.invoiceFileUnconfirmed()).isTrue());
 
         // Spec 0028 slice 2: the issuer uses a PDF the rep already attached; a copy becomes the invoice, the rep's row stays.
         long repFileId = rounds.addFile(rid, pdf, salesActor).files().stream().filter(f -> "OTHER".equals(f.kind())).findFirst().orElseThrow().attachmentId();
@@ -387,7 +388,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(done.status()).isEqualTo("INVOICED");
         assertThat(done.invoice().paymentState()).isEqualTo("PAID");
         assertThat(done.files()).anyMatch(f -> "PAYMENT_PROOF".equals(f.kind()));
-        assertThat(rounds.issuedInvoices(issuer)).singleElement().satisfies(i -> {
+        assertThat(rounds.issuedInvoices(null, null, null, issuer).items()).singleElement().satisfies(i -> {
             assertThat(i.roundId()).isEqualTo(rid);
             assertThat(i.invoiceTotal()).isEqualByComparingTo("85065.00");
             assertThat(i.paymentState()).isEqualTo("PAID");
@@ -405,9 +406,9 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(tickets.hasInvoiceAttachment(ticketId)).isTrue();
         assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_CONFIRMED");
         // Neither list offers a void the write path refuses on a deal that is not active.
-        assertThat(rounds.issuedInvoices(issuer).get(0).canVoid()).isTrue();
+        assertThat(rounds.issuedInvoices(null, null, null, issuer).items().get(0).canVoid()).isTrue();
         jdbc.update("UPDATE sales.ticket SET lifecycle = 'ON_HOLD' WHERE ticket_id = :t", Map.of("t", ticketId));
-        assertThat(rounds.issuedInvoices(issuer).get(0).canVoid()).isFalse();
+        assertThat(rounds.issuedInvoices(null, null, null, issuer).items().get(0).canVoid()).isFalse();
         assertThat(rounds.list(ticketId, issuer).rounds().get(0).viewer().canVoid()).isFalse();
         refusal(() -> rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("ทดสอบ"), issuer), HttpStatus.CONFLICT);
         jdbc.update("UPDATE sales.ticket SET lifecycle = 'ACTIVE' WHERE ticket_id = :t", Map.of("t", ticketId));
@@ -422,6 +423,16 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // A void withdraws the slip it made, so account is not left holding a proof for a cancelled invoice.
         rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("พิมพ์ยอดผิด"), issuer);
         String slipStatus = "SELECT status FROM sales.payment_slip WHERE ticket_id = :t";
+        // Spec 0030: the void clears the round, so the cancelled list reads the copy kept just before it, slip state included.
+        assertThat(rounds.cancelledInvoices(null, null, null, issuer).items()).singleElement().satisfies(v -> {
+            assertThat(v.invoiceNumber()).isEqualTo("IV2611-0042");
+            assertThat(v.invoiceTotal()).isEqualByComparingTo("85065.00");
+            assertThat(v.reason()).isEqualTo("พิมพ์ยอดผิด");
+            assertThat(v.paymentState()).isEqualTo("SLIP_PENDING");
+            assertThat(v.roundId()).isEqualTo(rid);
+            assertThat(v.buyerName()).isNotBlank();
+        });
+        assertThat(rounds.invoiceQueue(null, null, issuer)).singleElement().satisfies(q -> assertThat(q.facts().voidedBefore()).isTrue());
         assertThat(jdbc.queryForObject(slipStatus, Map.of("t", ticketId), String.class)).isEqualTo("WITHDRAWN");
         // Account already holds a waiting slip, even a small one with money still owed: a re-confirm sends no second one.
         jdbc.update("UPDATE sales.payment_slip SET status = 'PENDING', note = 'other', source_invoice_number = NULL, amount = 1 WHERE ticket_id = :t", Map.of("t", ticketId));
@@ -433,7 +444,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         // A slip attached after the confirm is sent to account like a PAID confirm's, and the round turns PAID.
         jdbc.update("UPDATE sales.payment_slip SET status = 'WITHDRAWN' WHERE ticket_id = :t", Map.of("t", ticketId));
         jdbc.update("UPDATE sales.delivery_request SET payment_state = NULL WHERE delivery_request_id = :r", Map.of("r", rid));
-        assertThat(rounds.issuedInvoices(issuer).get(0).hasPaymentProof()).isTrue();
+        assertThat(rounds.issuedInvoices(null, null, null, issuer).items().get(0).hasPaymentProof()).isTrue();
         var late = rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip3.pdf", "application/pdf", new byte[] {1}), 1, issuer);
         assertThat(late.slip()).isEqualTo("SENT");
         assertThat(late.round().invoice().paymentState()).isEqualTo("PAID");
@@ -1975,7 +1986,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         RoundDto sent = rounds.send(picked(rid), null, salesActor);
         assertThat(sent.status()).isEqualTo("FORWARDED");
         assertThat(sent.warehouseCheckedAt()).isNull();
-        assertThat(rounds.invoiceQueue(iss)).extracting(DeliveryRequestDtos.InvoiceQueueItem::roundId).contains(rid);
+        assertThat(rounds.invoiceQueue(null, null, iss)).extracting(DeliveryRequestDtos.InvoiceQueueItem::roundId).contains(rid);
         assertThat(rounds.list(ticket, manager).rounds().get(0).viewer().canReview()).isTrue();
         java.time.LocalDate planned = java.time.LocalDate.now().plusDays(3);
         rounds.setPlannedShipDate(rid, planned, manager);
@@ -2144,6 +2155,89 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update(
             "UPDATE sales.delivery_request SET ship_status = 'NOPE' WHERE delivery_request_id = :r", Map.of("r", t[1])))
             .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    /** Spec 0030: who reads the ใบกำกับภาษี page, what each reader gets, and that a card's number is always the size of its list. */
+    @Test
+    void invoicePage_readersSearchRepAndCounts_agreeOnAllThreeLists() throws Exception {
+        long ticketId = confirmedDeal();
+        jdbc.update("UPDATE sales.quotation SET total_amount = 79500 WHERE ticket_id = :t", Map.of("t", ticketId));
+        UserPrincipal issuer = issuer("issuer-page@glr.co.th");
+        UserPrincipal account = actor(createEmployee(new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc)), "บัญชี หน้าใบกำกับ", "acct-page@glr.co.th", "AC", "ฝ่ายบัญชี", null), "account");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        String quotation = rounds.list(ticketId, salesActor).approvedQuotations().get(0).number();
+        String deposit = issuedDeposit(ticketId, quotation, "25519.50", "AI-TEST-0001");
+        jdbc.update("INSERT INTO sales.import_request (ticket_id, factory_id, factory_name, brand, doc_number, status, import_step, first_issued_date, issue_date, issued_by_id, issued_at)"
+            + " SELECT :t, MIN(factory_id), 'โรงงานทดสอบ', 'ทดสอบ', 'IR-TEST-0001', 'ISSUED', 'CONTACTED', CURRENT_DATE, CURRENT_DATE, :u, now() FROM price_catalog.factories",
+            Map.of("t", ticketId, "u", salesActor.id()));
+
+        for (UserPrincipal reader : List.of(issuer, account, warehouse)) {
+            assertThat(rounds.invoiceQueue(null, null, reader)).as(reader.role()).singleElement().satisfies(q -> {
+                assertThat(q.money().state()).isEqualTo("UNPAID");
+                assertThat(q.money().amount()).isEqualByComparingTo("59545.50");
+                assertThat(q.money().depositAmount()).isEqualByComparingTo("25519.50");
+                assertThat(q.money().depositNumber()).isEqualTo(deposit);
+                assertThat(q.facts().quotationNumber()).isEqualTo(quotation);
+                assertThat(q.facts().irNumber()).isEqualTo("IR-TEST-0001");
+                assertThat(q.facts().itemCount()).isPositive();
+                assertThat(q.facts().repId()).isEqualTo(salesActor.id());
+            });
+        }
+        assertThat(rounds.list(ticketId, warehouse).rounds().get(0).expected()).as("the round page still hides it").isNull();
+        for (UserPrincipal refused : List.of(salesActor, actor(warehouse.id(), "import"))) {
+            refusal(() -> rounds.invoiceQueue(null, null, refused), HttpStatus.FORBIDDEN);
+            refusal(() -> rounds.issuedInvoices(null, null, null, refused), HttpStatus.FORBIDDEN);
+            refusal(() -> rounds.cancelledInvoices(null, null, null, refused), HttpStatus.FORBIDDEN);
+            refusal(() -> rounds.invoiceCounts(null, null, refused), HttpStatus.FORBIDDEN);
+        }
+
+        // Void one invoice and issue it again: the job is now on ออกแล้ว and ยกเลิก, and off the queue.
+        invoice(rid, "IV-PAGE-1", "59545.50", issuer);
+        rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("ชื่อผู้ซื้อผิด"), issuer);
+        assertThat(rounds.invoiceCounts(null, null, issuer)).satisfies(c -> assertThat(List.of(c.waiting(), c.issued(), c.cancelled())).containsExactly(1, 0, 1));
+        invoice(rid, "IV-PAGE-2", "59545.50", issuer);
+        String buyer = rounds.issuedInvoices(null, null, null, issuer).items().get(0).buyerName();
+        String rep = rounds.invoiceCounts(null, null, issuer).reps().get(0).name();
+        for (UserPrincipal reader : List.of(issuer, account, warehouse)) {
+            for (String q : List.of(buyer, quotation, "ir-test-0001", rep, rounds.issuedInvoices(null, null, null, issuer).items().get(0).displayCode())) {
+                assertThat(rounds.issuedInvoices(q, null, null, reader).items()).as(reader.role() + " " + q).hasSize(1);
+                assertThat(rounds.cancelledInvoices(q, salesActor.id(), null, reader).items()).as(reader.role() + " " + q).hasSize(1);
+            }
+            assertThat(rounds.invoiceCounts("IV-PAGE-1", null, reader)).as("only the cancelled one carries that number")
+                .satisfies(c -> assertThat(List.of(c.waiting(), c.issued(), c.cancelled())).containsExactly(0, 0, 1));
+            assertThat(rounds.invoiceCounts(null, otherSales.id(), reader))
+                .satisfies(c -> assertThat(List.of(c.waiting(), c.issued(), c.cancelled())).containsExactly(0, 0, 0));
+            assertThat(rounds.issuedInvoices("100%", null, null, reader).items()).as("a wildcard is text").isEmpty();
+        }
+        // The slip is the issuer's and account's to open, never the warehouse's; only the issuer is offered a void.
+        jdbc.update("""
+            INSERT INTO sales.payment_slip (ticket_id, attachment_id, amount, transfer_date, status, submitted_by, source_invoice_number)
+            SELECT :t, MAX(attachment_id), 100, CURRENT_DATE, 'PENDING', :u, 'IV-PAGE-2' FROM sales.attachment WHERE ticket_id = :t
+            """, Map.of("t", ticketId, "u", salesActor.id()));
+        assertThat(rounds.issuedInvoices(null, null, null, issuer).items().get(0)).satisfies(i -> {
+            assertThat(i.money().slipId()).isNotNull();
+            assertThat(i.money().depositAmount()).isEqualByComparingTo("25519.50");
+            assertThat(i.canVoid()).isTrue();
+        });
+        assertThat(rounds.issuedInvoices(null, null, null, account).items().get(0)).satisfies(i -> {
+            assertThat(i.money().slipId()).isNotNull();
+            assertThat(i.canVoid()).isFalse();
+        });
+        assertThat(rounds.issuedInvoices(null, null, null, warehouse).items().get(0)).satisfies(i -> {
+            assertThat(i.money().slipId()).isNull();
+            assertThat(i.recordedAmount()).isNull();
+            assertThat(i.canVoid()).isFalse();
+        });
+    }
+
+    /** An ISSUED deposit notice of {@code quotation} worth {@code total}, with accounting's AI number. */
+    private String issuedDeposit(long ticketId, String quotation, String total, String ai) {
+        jdbc.update("UPDATE sales.deposit_notice SET reference = :q, total_payable = :total, ai_number = :ai WHERE deposit_notice_id = :id",
+            Map.of("q", quotation, "total", new BigDecimal(total), "ai", ai, "id", issuedNotice(ticketId, "DN-PAGE-1")));
+        return ai;
     }
 
     private void invoice(long rid, String number, String total, UserPrincipal issuer) throws Exception {
@@ -2877,7 +2971,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         rounds.forward(rid, warehouse);
         assertThat(messages("DELIVERY_REQUEST_FORWARDED")).isNotEmpty().allSatisfy(m -> assertThat(m).contains(name));
         assertThat(rounds.buyerNameOfRound(rid)).as("the warehouse trip lists read this").isEqualTo(name);
-        assertThat(rounds.invoiceQueue(issuer)).singleElement().satisfies(q -> assertThat(q.buyerName()).isEqualTo(name));
+        assertThat(rounds.invoiceQueue(null, null, issuer)).singleElement().satisfies(q -> assertThat(q.buyerName()).isEqualTo(name));
         assertThat(rounds.list(ticketId, issuer).rounds()).singleElement().satisfies(r -> {
             assertThat(r.customerName()).isEqualTo(name);
             assertThat(r.taxId()).isEqualTo("0100000000333");
@@ -2886,7 +2980,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             assertThat(r.customerFromDeal()).isFalse();
         });
         invoice(rid, "IV0014-0001", "100.00", issuer);
-        assertThat(rounds.issuedInvoices(issuer)).singleElement().satisfies(i -> assertThat(i.buyerName()).isEqualTo(name));
+        assertThat(rounds.issuedInvoices(null, null, null, issuer).items()).singleElement().satisfies(i -> assertThat(i.buyerName()).isEqualTo(name));
     }
 
     // ── feedback #119: where to deliver and whom to call, per round ──────────────────────────
@@ -3010,7 +3104,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             .containsEntry("invoice_customer_address", "1 ถนนทดสอบ");
 
         jdbc.update("UPDATE customers.customer SET name = 'ชื่อที่แก้ทีหลัง' WHERE customer_id = :c", Map.of("c", chosen));
-        assertThat(rounds.issuedInvoices(issuer)).singleElement()
+        assertThat(rounds.issuedInvoices(null, null, null, issuer).items()).singleElement()
             .satisfies(i -> assertThat(i.buyerName()).isEqualTo("บริษัท ชื่อตอนออกใบกำกับ จำกัด"));
         assertThat(rounds.list(ticketId, issuer).rounds()).singleElement().satisfies(r -> {
             assertThat(r.customerName()).isEqualTo("บริษัท ชื่อตอนออกใบกำกับ จำกัด");
@@ -3035,10 +3129,22 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         rounds.forward(rid, warehouse);
         jdbc.update("UPDATE sales.delivery_request SET invoice_customer_id = NULL, invoice_customer_source = NULL"
             + " WHERE delivery_request_id = :id", Map.of("id", rid));
+        String jobCustomer = jdbc.queryForObject("SELECT customer_name FROM sales.ticket WHERE ticket_id = :t", Map.of("t", ticketId), String.class);
+        assertThat(rounds.invoiceQueue(jobCustomer, null, issuer)).as("the job's own customer finds it too, as on the other two lists").hasSize(1);
         invoice(rid, "IV0014-0003", "100.00", issuer);
         assertThat(frozen(rid)).containsEntry("invoice_customer_name", "บริษัท ผู้ซื้อในใบเสนอ จำกัด")
             .containsEntry("invoice_customer_tax_id", "0100000000111")
             .containsEntry("invoice_customer_address", "1 ถนนทดสอบ");
+        // Spec 0030: an invoice from before the frozen copy is found, and kept by its void, under the buyer its row shows.
+        jdbc.update("UPDATE sales.delivery_request SET invoice_customer_name = NULL, invoice_customer_tax_id = NULL, invoice_customer_branch = NULL,"
+            + " invoice_customer_address = NULL WHERE delivery_request_id = :id", Map.of("id", rid));
+        assertThat(rounds.issuedInvoices("ผู้ซื้อในใบเสนอ", null, null, issuer).items()).singleElement()
+            .satisfies(i -> assertThat(i.buyerName()).isEqualTo("บริษัท ผู้ซื้อในใบเสนอ จำกัด"));
+        rounds.voidInvoice(rid, new DeliveryRequestDtos.VoidInvoiceRequest("ทดสอบ"), issuer);
+        assertThat(rounds.cancelledInvoices("ผู้ซื้อในใบเสนอ", null, null, issuer).items()).singleElement().satisfies(v -> {
+            assertThat(v.buyerName()).isEqualTo("บริษัท ผู้ซื้อในใบเสนอ จำกัด");
+            assertThat(v.facts().taxId()).isEqualTo("0100000000111");
+        });
     }
 
     /** AC-8, wrong way round first: only the issuer sends a FORWARDED round back, and only with a reason. */
@@ -3144,7 +3250,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             jdbc.update("DELETE FROM sales.attachment WHERE delivery_request_id = :r AND attach_type = 'INVOICE'", Map.of("r", rid));
         };
         noFile.run(); // as the register import leaves it
-        assertThat(rounds.issuedInvoices(issuer)).as("the list opens when no invoice has a file").singleElement()
+        assertThat(rounds.issuedInvoices(null, null, null, issuer).items()).as("the list opens when no invoice has a file").singleElement()
             .satisfies(i -> assertThat(i.attachmentId()).isNull());
         refusal(() -> rounds.checkInvoiceFile(rid, right, salesActor), HttpStatus.FORBIDDEN);
         refusal(() -> rounds.checkInvoiceFile(rid, right, warehouse), HttpStatus.FORBIDDEN);

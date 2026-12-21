@@ -144,8 +144,12 @@ export const queryKeys = {
   deliveryDriverMatch: (name) => ['delivery-trips', 'driver-match', name],
   roundDetail: (rid) => ['delivery-rounds', 'detail', Number(rid)],
   shippingReport: (params) => ['delivery-rounds', 'report', params],
-  invoiceQueue: () => ['delivery-rounds', 'awaiting-invoice'],
-  issuedInvoices: () => ['delivery-rounds', 'issued-invoices'],
+  // The ใบกำกับภาษี page. With no argument each is the prefix a write invalidates: the counts go with the queue and the cancelled
+  // list with the issued one, so every write that moves an invoice refreshes all of them.
+  invoiceQueue: (params) => ['delivery-rounds', 'awaiting-invoice', ...(params ? ['list', params] : [])],
+  invoiceCounts: (params) => ['delivery-rounds', 'awaiting-invoice', 'counts', params],
+  issuedInvoices: (params) => ['delivery-rounds', 'issued-invoices', ...(params ? ['list', params] : [])],
+  cancelledInvoices: (params) => ['delivery-rounds', 'issued-invoices', 'cancelled', params],
   deliveryRequests: (id) => ['tickets', 'delivery-requests', id == null ? id : Number(id)],
   // The รหัสลูกค้า picker's lists for one round and search text (spec 0022).
   customerCodeOptions: (rid, q) => ['delivery-rounds', 'customer-code-options', Number(rid), q ?? ''],

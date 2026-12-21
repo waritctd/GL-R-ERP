@@ -289,8 +289,8 @@ describe('canAccessPath under the release lockdown', () => {
       expect(guard('/tickets/12?tab=ship', { role, employeeId: 7, canIssueTaxInvoice: true }), `${role} holder`).toBe(true);
       expect(guard('/tickets/12/deposit', { role, employeeId: 7, canIssueTaxInvoice: true }), `${role} holder sub-path`).toBe(false);
       expect(guard('/tax-invoices', { role, employeeId: 7, canIssueTaxInvoice: true }), `${role} holder queue`).toBe(role !== 'import');
-      expect(guard('/tax-invoices', { role, employeeId: 7 }), `${role} no grant`).toBe(role === 'account');
-      expect(guard('/tax-invoices/', { role, employeeId: 7 }), `${role} trailing slash`).toBe(role === 'account');
+      expect(guard('/tax-invoices', { role, employeeId: 7 }), `${role} no grant`).toBe(role === 'warehouse');
+      expect(guard('/tax-invoices/', { role, employeeId: 7 }), `${role} trailing slash`).toBe(role === 'warehouse');
     }
 
     // Sales Support (grant holder) opens one deal's finance page to record money, never the worklist; ceo and import never.
