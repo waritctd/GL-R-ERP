@@ -1163,7 +1163,17 @@ export const api = {
     deliver: (id) => apiRequest(API_ROUTES.deliveryTrips.deliver(id), { method: 'POST' }),
   },
   deliveryRequests: {
-    awaitingInvoice: () => apiRequest(API_ROUTES.deliveryRequests.awaitingInvoice),
+    // The ใบกำกับภาษี page (spec 0030): the issue grant, account inside its scope, and every warehouse person; others 403.
+    // params { q, repId } on all four -> the waiting rounds { items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
+    // ownerName, forwardedAt, requestedDate, laterQty, plannedShipDate, invoiceFileUnconfirmed, facts, money }] }.
+    // facts { quotationNumber, irNumber, irCount, itemName, itemQty, itemCount, note, taxId, branch, repId, repName, shipDate, voidedBefore };
+    // money { state SLIP_PENDING|PAID|UNPAID|AFTER_DELIVERY|BILLING|null, slipId (null for the warehouse), amount, depositAmount, depositNumber }.
+    awaitingInvoice: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.awaitingInvoice, params)),
+    // -> { waiting, issued, cancelled, reps: [{ id, name }] }: the size of each list under the same filters; reps ignore them.
+    invoiceCounts: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.counts, params)),
+    // + page -> { items: [{ voidId, roundId (null once the round is gone), ticketId, roundNo, displayCode, buyerName, projectName, invoiceNumber, invoiceDate,
+    // invoiceTotal, paymentState, reason, voidedByName, voidedAt, facts }], page, size, total }, newest first, each as it was issued.
+    cancelled: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.cancelled, params)),
     // Shipping report (spec 0015 S3; the invoice total, no other money). params { from, to, status, q, page, size } -> { items: [{ deliveryRequestId, ticketId,
     // roundNo, displayCode, invoiceNumber, customerName, projectName, sentOn, shipStatus, plannedShipDate, tripDate, shipDate,
     // shipRemark, correctionCount, cancelled, sheet: { invoiceDate, customerCode, customerName, taxId, branch, jobCode, ownerName, shipDate, invoiceNumber, projectName, amount, placeAndContact } }], page, size, total }; `sheet` holds the export's twelve columns. Import is refused; a plain rep reads only their own jobs.
@@ -1192,9 +1202,9 @@ export const api = {
     // shipStatus, reason, actorName, at }] oldest first, paymentState, canAttachProof, canChangeProof }.
     // Same readers as report; 404 for a draft, 403 for import and for a rep who does not own the job.
     detail: (rid) => apiRequest(API_ROUTES.deliveryRequests.detail(rid)),
-    // The issuer's confirmed invoices, newest 100 -> { items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
-    // invoiceNumber, invoiceDate, attachmentId, fileName, invoiceTotal, paymentState, invoicedAt, canVoid, hasPaymentProof, invoiceIssuance }] }.
-    issued: () => apiRequest(API_ROUTES.deliveryRequests.issued),
+    // The confirmed invoices, + page, newest first -> { page, size, total, items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
+    // invoiceNumber, invoiceDate, attachmentId, fileName, invoiceTotal, paymentState, invoicedAt, canVoid, hasPaymentProof, invoiceIssuance, facts, money }] }.
+    issued: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.issued, params)),
     // Issuer only, FORWARDED or INVOICED: proof of payment -> { round, slip }. On an INVOICED round it also goes to account as a waiting slip and the round turns PAID; slip is SENT, ALREADY_WAITING or NONE (null on FORWARDED, record only). `invoiceIssuance` is the round's own value as
     // shown; 409 once an invoice of the order has been voided since.
     attachPaymentProof: async (rid, file, invoiceIssuance) => {

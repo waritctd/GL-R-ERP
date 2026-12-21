@@ -9,8 +9,9 @@ import java.util.Set;
  * {@code ISSUE_TAX_INVOICE} grant (Sales Support) or the warehouse manager ({@link WarehouseStaff#isPlanner}). The import role
  * never issues, whatever it holds (price free). Every place that asks "may this person issue" or "who can issue" asks here.
  *
- * <p>Issuing is not the same as seeing money: the grant alone ({@link #holdsGrant}) still gates the invoice amounts. The warehouse
- * manager issues without ever reading a price or the expected invoice amount.
+ * <p>Issuing is not the same as seeing money: on the job and round pages the grant alone ({@link #holdsGrant}) still gates the
+ * expected amount, and the warehouse manager issues there without it. The ใบกำกับภาษี page is the one exception (spec 0030, owner
+ * ruling 2026-12-21): every warehouse person reads its three lists, amounts included.
  */
 public final class TaxInvoiceIssuer {
     private TaxInvoiceIssuer() {

@@ -81,19 +81,220 @@ public class DeliveryRequestRepository {
             Map.of("t", ticketId), (rs, n) -> map(rs));
     }
 
-    /** Every FORWARDED round of a deal not closed (a paused one can still be invoiced), the day it is meant to ship first (the planned ship date, else the requested date; none last), then longest waiting. */
-    public List<Row> awaitingInvoice() {
-        return jdbc.query(ROW_SELECT + """
-             WHERE r.status = 'FORWARDED'
-               AND EXISTS (SELECT 1 FROM sales.ticket t WHERE t.ticket_id = r.ticket_id AND t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED', 'COMPLETED'))
-             ORDER BY COALESCE(r.planned_ship_date, r.requested_date) NULLS LAST, r.forwarded_at, r.delivery_request_id
-            """, Map.of(), (rs, n) -> map(rs));
+    /** Account's list scope on a query over {@code t}, or nothing for the other readers. */
+    private static String scope(boolean account) {
+        return account ? " AND " + th.co.glr.hr.ticket.TicketRepository.accountScopePredicate() : "";
     }
 
-    /** The newest 100 INVOICED rounds, newest first (the issuer's read-only list). */
-    public List<Row> issued() {
-        return jdbc.query(ROW_SELECT + " WHERE r.status = 'INVOICED' ORDER BY r.invoiced_at DESC, r.delivery_request_id DESC LIMIT 100",
-            Map.of(), (rs, n) -> map(rs));
+    private static MapSqlParameterSource scopeParams() {
+        var params = new MapSqlParameterSource();
+        th.co.glr.hr.ticket.TicketRepository.addAccountScopeParams(params);
+        return params;
+    }
+
+    private static final String WAITING = "r.status = 'FORWARDED' AND t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED', 'COMPLETED')";
+
+    /** Every FORWARDED round of a deal not closed (a paused one can still be invoiced), the day it is meant to ship first (the planned ship date, else the requested date; none last), then longest waiting. */
+    public List<Row> awaitingInvoice(boolean account) {
+        return jdbc.query(ROW_SELECT + " JOIN sales.ticket t ON t.ticket_id = r.ticket_id WHERE " + WAITING + scope(account)
+            + " ORDER BY COALESCE(r.planned_ship_date, r.requested_date) NULLS LAST, r.forwarded_at, r.delivery_request_id",
+            scopeParams(), (rs, n) -> map(rs));
+    }
+
+    private static final String INVOICE_JOINS = """
+              JOIN sales.ticket t ON t.ticket_id = %1$s.ticket_id
+              LEFT JOIN customers.project p ON p.project_id = t.project_id
+              LEFT JOIN hr.employee ow ON ow.employee_id = t.created_by
+              LEFT JOIN hr.employee kb ON kb.employee_id = t.keyed_by
+        """;
+
+    /** The page's search and rep filter. {@code invoice} is the alias holding the invoice's number and {@code customer} its buyer:
+     * the round, or the copy its void kept. */
+    private static String invoiceSearch(String invoice, String customer, boolean account) {
+        return """
+               AND (CAST(:rep AS bigint) IS NULL OR t.created_by = :rep OR t.keyed_by = :rep)
+               AND (CAST(:q AS text) IS NULL OR %1$s.invoice_number ILIKE :q OR %2$s ILIKE :q OR t.customer_name ILIKE :q
+                    OR %3$s ILIKE :q OR p.name ILIKE :q OR %4$s ILIKE :q OR %5$s ILIKE :q
+                    OR EXISTS (SELECT 1 FROM sales.quotation sq WHERE sq.quotation_id = r.quotation_id AND sq.number ILIKE :q)
+                    OR EXISTS (SELECT 1 FROM sales.import_request sir WHERE sir.ticket_id = t.ticket_id AND sir.status = 'ISSUED'
+                                  AND sir.doc_number ILIKE :q))
+            """.formatted(invoice, customer, DISPLAY_CODE_SQL, NAME.formatted("ow", "ow"), NAME.formatted("kb", "kb")) + scope(account);
+    }
+
+    /** The name an INVOICED round shows: the frozen copy, else (invoiced before V264 kept one) the pick, else the buyer of its
+     * quotation. The SQL twin of {@code DeliveryRequestService#roundBuyer}; null falls to the job's own customer. */
+    private static final String SHOWN_BUYER = """
+        COALESCE(r.invoice_customer_name, (SELECT c.name FROM customers.customer c WHERE c.customer_id = COALESCE(r.invoice_customer_id,
+            (SELECT a.addressee_customer_id FROM (
+                SELECT dn.addressee_customer_id, dn.updated_at FROM sales.deposit_notice dn JOIN sales.quotation n ON n.quotation_id = r.quotation_id
+                 WHERE dn.ticket_id = r.ticket_id AND dn.reference = n.number AND dn.status NOT IN ('SUPERSEDED', 'CANCELLED')
+                UNION ALL
+                SELECT ri.addressee_customer_id, ri.updated_at FROM sales.remaining_invoice ri
+                  LEFT JOIN sales.quotation cq ON cq.quotation_id = ri.customer_quotation_id
+                  JOIN sales.quotation n ON n.quotation_id = r.quotation_id
+                 WHERE ri.ticket_id = r.ticket_id AND COALESCE(cq.number, ri.reference) = n.number AND ri.status <> 'SUPERSEDED'
+                ORDER BY updated_at DESC LIMIT 1) a),
+            (SELECT dp.customer_id FROM sales.quotation q JOIN sales.deal_party dp ON dp.party_id = q.party_id
+              WHERE q.ticket_id = r.ticket_id AND q.origin IS NOT NULL
+                AND q.number = (SELECT n.number FROM sales.quotation n WHERE n.quotation_id = r.quotation_id)
+              ORDER BY CASE WHEN %s THEN 0 ELSE 1 END, q.quotation_id DESC LIMIT 1))))
+        """.formatted(th.co.glr.hr.deposit.DepositNoticeRepository.BILLABLE_Q);
+
+    private static String issuedFrom(boolean account) {
+        return " FROM sales.delivery_request r " + INVOICE_JOINS.formatted("r") + " WHERE r.status = 'INVOICED' "
+            + invoiceSearch("r", SHOWN_BUYER, account);
+    }
+
+    private static String cancelledFrom(boolean account) {
+        return " FROM sales.invoice_void v " + INVOICE_JOINS.formatted("v")
+            + " LEFT JOIN sales.delivery_request r ON r.delivery_request_id = v.delivery_request_id WHERE TRUE "
+            + invoiceSearch("v", "v.customer_name", account);
+    }
+
+    private static MapSqlParameterSource invoiceParams(String q, Long repId) {
+        return scopeParams().addValue("q", like(q)).addValue("rep", repId);
+    }
+
+    /** One page of INVOICED rounds, newest first. */
+    public List<Row> issued(String q, Long repId, boolean account, PageRequest page) {
+        List<Long> ids = jdbc.queryForList("SELECT r.delivery_request_id" + issuedFrom(account)
+            + " ORDER BY r.invoiced_at DESC, r.delivery_request_id DESC LIMIT :lim OFFSET :off",
+            invoiceParams(q, repId).addValue("lim", page.size()).addValue("off", page.offset()), Long.class);
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.query(ROW_SELECT + " WHERE r.delivery_request_id IN (:ids) ORDER BY r.invoiced_at DESC, r.delivery_request_id DESC",
+            Map.of("ids", ids), (rs, n) -> map(rs));
+    }
+
+    public int countIssued(String q, Long repId, boolean account) {
+        return jdbc.queryForObject("SELECT COUNT(*)" + issuedFrom(account), invoiceParams(q, repId), Integer.class);
+    }
+
+    public int countCancelled(String q, Long repId, boolean account) {
+        return jdbc.queryForObject("SELECT COUNT(*)" + cancelledFrom(account), invoiceParams(q, repId), Integer.class);
+    }
+
+    /** One page of voided invoices, newest first. A copy backfilled from an event has no customer: the job's own name stands in. */
+    public List<DeliveryRequestDtos.CancelledInvoiceItem> cancelled(String q, Long repId, boolean account, PageRequest page) {
+        var rows = jdbc.queryForList("""
+            SELECT v.void_id, v.delivery_request_id, v.ticket_id, v.round_no, %s AS display_code,
+                   COALESCE(v.customer_name, t.customer_name) AS buyer, p.name AS project_name, v.invoice_number, v.invoice_date,
+                   v.invoice_total, v.customer_tax_id, v.customer_branch, v.payment_state, v.reason, v.voided_at,
+                   (SELECT %s FROM hr.employee vb WHERE vb.employee_id = v.voided_by) AS voided_by_name,
+                   t.created_by, %s AS rep_name
+            """.formatted(DISPLAY_CODE_SQL, NAME.formatted("vb", "vb"), NAME.formatted("ow", "ow")) + cancelledFrom(account)
+            + " ORDER BY v.voided_at DESC, v.void_id DESC LIMIT :lim OFFSET :off",
+            invoiceParams(q, repId).addValue("lim", page.size()).addValue("off", page.offset()));
+        var facts = rowFacts(rows.stream().map(v -> (Long) v.get("delivery_request_id")).filter(java.util.Objects::nonNull).toList());
+        return rows.stream().map(v -> {
+            Long rid = (Long) v.get("delivery_request_id");
+            RowFacts f = rid == null ? null : facts.get(rid);
+            String taxId = (String) v.get("customer_tax_id");
+            String branch = (String) v.get("customer_branch");
+            java.sql.Date date = (java.sql.Date) v.get("invoice_date");
+            return new DeliveryRequestDtos.CancelledInvoiceItem((Long) v.get("void_id"), rid, (Long) v.get("ticket_id"),
+                (Integer) v.get("round_no"), (String) v.get("display_code"), (String) v.get("buyer"), (String) v.get("project_name"),
+                (String) v.get("invoice_number"), date == null ? null : date.toLocalDate(), (BigDecimal) v.get("invoice_total"),
+                (String) v.get("payment_state"), (String) v.get("reason"), (String) v.get("voided_by_name"),
+                ((java.sql.Timestamp) v.get("voided_at")).toInstant(),
+                f != null ? f.toDto(taxId, branch) : new DeliveryRequestDtos.InvoiceRowFacts(null, null, 0, null, null, 0, null, taxId, branch,
+                    (Long) v.get("created_by"), (String) v.get("rep_name"), null, false));
+        }).toList();
+    }
+
+    /** Every rep who owns a row on any of the three lists, by name. */
+    public List<DeliveryRequestDtos.InvoiceRep> invoiceReps(boolean account) {
+        return jdbc.query("""
+            SELECT ow.employee_id, %s AS name FROM hr.employee ow
+             WHERE ow.employee_id IN (SELECT t.created_by FROM sales.ticket t
+                WHERE (EXISTS (SELECT 1 FROM sales.delivery_request r WHERE r.ticket_id = t.ticket_id AND (r.status = 'INVOICED' OR (%s)))
+                       OR EXISTS (SELECT 1 FROM sales.invoice_void v WHERE v.ticket_id = t.ticket_id))
+            """.formatted(NAME.formatted("ow", "ow"), WAITING) + scope(account) + ") ORDER BY 2, 1",
+            scopeParams(), (rs, n) -> new DeliveryRequestDtos.InvoiceRep(rs.getLong("employee_id"), rs.getString("name")));
+    }
+
+    /** What a row of the ใบกำกับภาษี page needs beyond the round (spec 0030); {@code irAll} and {@code keyedByName} are only searched. */
+    public record RowFacts(String quotationNumber, String irNumber, int irCount, String irAll, String itemName, BigDecimal itemQty,
+                           int itemCount, String note, long repId, String repName, Long keyedById, String keyedByName,
+                           java.time.LocalDate shipDate, boolean voidedBefore, Long pendingSlipId, Long confirmedSlipId,
+                           Long invoiceSlipId, boolean hasDeposit, String depositNumber) {
+        public boolean isRep(long id) {
+            return repId == id || (keyedById != null && keyedById == id);
+        }
+
+        public DeliveryRequestDtos.InvoiceRowFacts toDto(String taxId, String branch) {
+            return new DeliveryRequestDtos.InvoiceRowFacts(quotationNumber, irNumber, irCount, itemName, itemQty, itemCount, note, taxId, branch,
+                repId, repName, shipDate, voidedBefore);
+        }
+    }
+
+    /** {@link RowFacts} of a page of rounds in one query. The deposit is the notice of the round's own quotation, the one
+     * {@link RoundValueRepository} deducts. */
+    public Map<Long, RowFacts> rowFacts(java.util.Collection<Long> roundIds) {
+        Map<Long, RowFacts> out = new java.util.HashMap<>();
+        if (roundIds.isEmpty()) {
+            return out;
+        }
+        jdbc.query("""
+            SELECT r.delivery_request_id, q.number AS qt, ir.first_number, ir.n AS ir_n, ir.numbers AS ir_all,
+                   l.name AS item_name, l.qty AS item_qty, l.n AS item_n, r.note, t.created_by, %1$s AS rep_name, t.keyed_by, %2$s AS keyed_name,
+                   COALESCE((SELECT dt.delivery_date FROM sales.delivery_trip_round x
+                               JOIN sales.delivery_trip dt ON dt.delivery_trip_id = x.delivery_trip_id
+                              WHERE x.delivery_request_id = r.delivery_request_id AND x.state IN ('PLANNED', 'DELIVERED')
+                              ORDER BY (x.state = 'PLANNED') DESC, dt.delivery_date DESC, x.delivery_trip_id DESC LIMIT 1),
+                            r.planned_ship_date, r.requested_date) AS ship_date,
+                   EXISTS (SELECT 1 FROM sales.invoice_void v WHERE v.delivery_request_id = r.delivery_request_id) AS voided_before,
+                   (SELECT MAX(s.slip_id) FROM sales.payment_slip s WHERE s.ticket_id = t.ticket_id AND s.status = 'PENDING') AS pending_slip,
+                   (SELECT MAX(s.slip_id) FROM sales.payment_slip s WHERE s.ticket_id = t.ticket_id AND s.status = 'CONFIRMED') AS confirmed_slip,
+                   (SELECT MAX(s.slip_id) FROM sales.payment_slip s WHERE s.ticket_id = t.ticket_id AND s.status IN ('PENDING', 'CONFIRMED')
+                       AND s.source_invoice_number = r.invoice_number) AS invoice_slip,
+                   (d.deposit_notice_id IS NOT NULL
+                     OR EXISTS (SELECT 1 FROM sales.payment_receipt pr WHERE pr.ticket_id = t.ticket_id AND pr.source = 'PRE_PORTAL')) AS has_deposit,
+                   d.ai_number
+              FROM sales.delivery_request r
+              JOIN sales.ticket t ON t.ticket_id = r.ticket_id
+              LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
+              LEFT JOIN hr.employee ow ON ow.employee_id = t.created_by
+              LEFT JOIN hr.employee kb ON kb.employee_id = t.keyed_by
+              LEFT JOIN LATERAL (SELECT (array_agg(i.doc_number ORDER BY i.import_request_id))[1] AS first_number, COUNT(*) AS n,
+                                        string_agg(i.doc_number, ' ') AS numbers
+                                   FROM sales.import_request i
+                                  WHERE i.ticket_id = t.ticket_id AND i.status = 'ISSUED' AND i.doc_number IS NOT NULL) ir ON TRUE
+              LEFT JOIN LATERAL (SELECT (array_agg(CONCAT_WS(' ', ti.brand, ti.model, ti.color, ti.texture, ti.size)
+                                                   ORDER BY ti.sort_order, ti.item_id))[1] AS name,
+                                        (array_agg(dl.qty ORDER BY ti.sort_order, ti.item_id))[1] AS qty, COUNT(*) AS n
+                                   FROM sales.delivery_request_line dl JOIN sales.ticket_item ti ON ti.item_id = dl.item_id
+                                  WHERE dl.delivery_request_id = r.delivery_request_id) l ON TRUE
+              LEFT JOIN LATERAL (SELECT dn.deposit_notice_id, dn.ai_number FROM sales.deposit_notice dn
+                                  WHERE dn.ticket_id = t.ticket_id AND dn.status = 'ISSUED' AND dn.reference = q.number
+                                  ORDER BY dn.deposit_notice_id DESC LIMIT 1) d ON TRUE
+             WHERE r.delivery_request_id IN (:ids)
+            """.formatted(NAME.formatted("ow", "ow"), NAME.formatted("kb", "kb")), Map.of("ids", roundIds),
+            (org.springframework.jdbc.core.RowCallbackHandler) rs -> out.put(rs.getLong("delivery_request_id"),
+                new RowFacts(rs.getString("qt"), rs.getString("first_number"), rs.getInt("ir_n"), rs.getString("ir_all"),
+                    rs.getString("item_name"), rs.getBigDecimal("item_qty"), rs.getInt("item_n"), rs.getString("note"),
+                    rs.getLong("created_by"), rs.getString("rep_name"), rs.getObject("keyed_by", Long.class), rs.getString("keyed_name"),
+                    rs.getObject("ship_date", java.time.LocalDate.class), rs.getBoolean("voided_before"),
+                    rs.getObject("pending_slip", Long.class), rs.getObject("confirmed_slip", Long.class),
+                    rs.getObject("invoice_slip", Long.class), rs.getBoolean("has_deposit"), rs.getString("ai_number"))));
+        return out;
+    }
+
+    /** Keeps the invoice as it stands, for the cancelled list; call it before anything of the void is written. A slip still
+     * waiting for account is kept as the state, else the round's own. The buyer comes from the caller: an old round has no frozen copy. */
+    public void saveInvoiceVoid(Row r, String buyer, String taxId, String branch, String reason, long by) {
+        jdbc.update("""
+            INSERT INTO sales.invoice_void (delivery_request_id, ticket_id, round_no, invoice_number, invoice_date, invoice_total,
+                                            customer_name, customer_tax_id, customer_branch, payment_state, reason, voided_by)
+            SELECT r.delivery_request_id, r.ticket_id, r.round_no, r.invoice_number, r.invoice_date, r.invoice_total,
+                   :buyer, :tax, :branch,
+                   CASE WHEN EXISTS (SELECT 1 FROM sales.payment_slip s WHERE s.ticket_id = r.ticket_id AND s.status = 'PENDING'
+                                        AND s.source_invoice_number = r.invoice_number) THEN 'SLIP_PENDING' ELSE r.payment_state END,
+                   :reason, :by
+              FROM sales.delivery_request r WHERE r.delivery_request_id = :id
+            """, new MapSqlParameterSource("id", r.id()).addValue("reason", reason).addValue("by", by)
+                .addValue("buyer", buyer).addValue("tax", taxId).addValue("branch", branch));
     }
 
     private static final String REPORT_CORRECTIONS = """
@@ -125,9 +326,14 @@ public class DeliveryRequestRepository {
             """.formatted(REPORT_SENT_ON);
     }
 
+    /** {@code q} as a contains pattern with its wildcards escaped; null when blank. */
+    private static String like(String q) {
+        return q == null || q.isBlank() ? null : "%" + q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+    }
+
     private static MapSqlParameterSource reportParams(java.time.LocalDate from, java.time.LocalDate to, String status, String q,
                                                       Long ownerId) {
-        String like = q == null || q.isBlank() ? null : "%" + q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        String like = like(q);
         return new MapSqlParameterSource().addValue("from", from).addValue("to", to).addValue("status", status)
             .addValue("q", like).addValue("qlike", like).addValue("owner", ownerId);
     }

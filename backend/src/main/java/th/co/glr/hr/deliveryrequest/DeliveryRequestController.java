@@ -54,13 +54,27 @@ public class DeliveryRequestController {
     }
 
     @GetMapping("/delivery-requests/awaiting-invoice")
-    DeliveryRequestDtos.InvoiceQueueResponse awaitingInvoice(HttpSession session) {
-        return new DeliveryRequestDtos.InvoiceQueueResponse(service.invoiceQueue(sessions.requireUser(session)));
+    DeliveryRequestDtos.InvoiceQueueResponse awaitingInvoice(@RequestParam(required = false) String q,
+                                                             @RequestParam(required = false) Long repId, HttpSession session) {
+        return new DeliveryRequestDtos.InvoiceQueueResponse(service.invoiceQueue(q, repId, sessions.requireUser(session)));
     }
 
     @GetMapping("/delivery-requests/issued")
-    DeliveryRequestDtos.IssuedInvoicesResponse issued(HttpSession session) {
-        return new DeliveryRequestDtos.IssuedInvoicesResponse(service.issuedInvoices(sessions.requireUser(session)));
+    DeliveryRequestDtos.IssuedInvoicesResponse issued(@RequestParam(required = false) String q, @RequestParam(required = false) Long repId,
+                                                      @RequestParam(required = false) Integer page, HttpSession session) {
+        return service.issuedInvoices(q, repId, page, sessions.requireUser(session));
+    }
+
+    @GetMapping("/delivery-requests/cancelled")
+    DeliveryRequestDtos.CancelledInvoicesResponse cancelled(@RequestParam(required = false) String q, @RequestParam(required = false) Long repId,
+                                                            @RequestParam(required = false) Integer page, HttpSession session) {
+        return service.cancelledInvoices(q, repId, page, sessions.requireUser(session));
+    }
+
+    @GetMapping("/delivery-requests/counts")
+    DeliveryRequestDtos.InvoiceCounts invoiceCounts(@RequestParam(required = false) String q, @RequestParam(required = false) Long repId,
+                                                    HttpSession session) {
+        return service.invoiceCounts(q, repId, sessions.requireUser(session));
     }
 
     @GetMapping("/delivery-requests/report")

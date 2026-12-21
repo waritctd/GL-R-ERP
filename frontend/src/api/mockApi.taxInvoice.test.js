@@ -116,6 +116,10 @@ describe('mockApi delivery rounds — tax invoice', () => {
     const voided = (await api.deliveryRequests.voidInvoice(round.id, { reason: 'พิมพ์ยอดผิด' })).round;
     expect(voided.status).toBe('FORWARDED');
     expect(voided.invoice).toBeNull();
+    // Spec 0030: the cancelled list keeps the invoice, and the queue row says it was cancelled before.
+    expect((await api.deliveryRequests.cancelled({ q: 'iv2611-0042' })).items).toMatchObject([{ roundId: round.id, invoiceNumber: 'IV2611-0042', invoiceTotal: 100, reason: 'พิมพ์ยอดผิด', paymentState: 'SLIP_PENDING' }]);
+    expect((await api.deliveryRequests.awaitingInvoice()).items.find((i) => i.roundId === round.id).facts.voidedBefore).toBe(true);
+    expect(await api.deliveryRequests.invoiceCounts({ q: 'IV2611-0042' })).toMatchObject({ waiting: 0, issued: 0, cancelled: 1 });
     expect(voided.files.some((f) => f.kind === 'PAYMENT_PROOF')).toBe(false);
     expect((await api.paymentSlips.list({ ticketId: 18 })).slips).toMatchObject([{ status: 'WITHDRAWN' }]);
     // An upload begun before the void is refused.
