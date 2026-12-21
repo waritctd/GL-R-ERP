@@ -58,27 +58,13 @@ class PayslipRendererTest {
         );
     }
 
-    /** The over-withholding notice must reach the RENDERED PDF, not merely the DTO. Review found
-     * `excessWithheldToDate` computed correctly and consumed by nothing at the time — the only signal of the
-     * branch's largest defect, visible to no one. */
-    /** DECEMBER: the over-withholding is final, so the payslip may state plainly that payroll cannot return it and
-     * name the ภ.ง.ด.91 route. Reading it back out of the rendered PDF is the only thing that proves an employee
-     * can see it. */
+    /** Owner's rule: a payslip says nothing about tax withheld beyond the year's estimate, neither text nor figure. */
     @Test
-    void anOverWithheldEmployeeIsToldSoOnTheFinalPayslipOfTheYear() throws Exception {
+    void anOverWithheldEmployeesPayslipCarriesNoTaxNotice() throws Exception {
         PayrollLineDto line = lineWithExcessWithheld(new BigDecimal("17527.51"));
-        String text = extractText(renderer.toPdf(line, periodForMonth(line, 12)));
 
-        // F3 re-activated a payslip line the owner forbade at spec section 8: "Do not print the excess amount." The
-        // notice is short Thai and states no figure.
-        assertThat(text).contains("ภาษีเดือนธันวาคมเป็นการปรับยอดปลายปี");
-        assertThat(text)
-            .as("spec section 8 forbids printing the excess baht figure, even in the final period")
-            .doesNotContain("17,527.51");
-        assertThat(text)
-            .as("the employee must be told the route to reclaim any excess, since payroll cannot return it")
-            .contains("ภ.ง.ด.90")
-            .contains("ภ.ง.ด.91");
+        assertThat(extractText(renderer.toPdf(line, periodForMonth(line, 12))))
+            .doesNotContain("17,527.51").doesNotContain("ภ.ง.ด.");
     }
 
     /** The calculator's English working note never reaches the employee: only short Thai lines do. */
@@ -90,12 +76,12 @@ class PayslipRendererTest {
             + "retained for transparency). Net set to the amount actually transferred (KBank file); the difference "
             + "was repaid separately.");
 
-        assertThat(PayslipRenderer.notes(line, periodFor(line))).containsExactly(
+        assertThat(PayslipRenderer.notes(line)).containsExactly(
             "คำนวณภาษีและประกันสังคมตามเกณฑ์ที่กฎหมายกำหนด",
             "ค่าลดหย่อนบุตรคิดให้ไม่เกิน 30,000.00 บาท ตามจำนวนคนที่แจ้งใน ล.ย.01",
             "ภาษีงวดนี้ฝ่ายบุคคลเป็นผู้กำหนด");
         assertThat(extractText(renderer.toPdf(line, periodFor(line)))).contains("หมายเหตุ").doesNotContain("withholding");
-        assertThat(PayslipRenderer.notes(line("ข้อมูลย้อนหลัง จ่ายนอกระบบ"), periodFor(line)))
+        assertThat(PayslipRenderer.notes(line("ข้อมูลย้อนหลัง จ่ายนอกระบบ")))
             .containsExactly("ข้อมูลย้อนหลัง จ่ายนอกระบบ");
     }
 
