@@ -243,6 +243,9 @@ app:
     signer-title-en: ${APP_SALARY_SIGNER_TITLE_EN:Human Resources Manager}
     # A PNG, as a file path or classpath: resource.
     signature-location: ${APP_SALARY_SIGNATURE:}
+    # The company stamp printed under the signature on the salary certificate, a PNG like the signature.
+    # Without it the certificate has no stamp.
+    stamp-location: ${APP_SALARY_STAMP:}
   payroll:
     # Employer registration constants stamped into the statutory export files (KBank PCT, PND1,
     # SSO สปส.1-10). Blank by default so nothing bogus reaches a real bank/tax/SSO filing — set the

@@ -7,7 +7,6 @@ import java.math.RoundingMode;
 import java.time.format.TextStyle;
 import java.util.Base64;
 import java.util.Locale;
-import java.util.Random;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.web.util.HtmlUtils;
 import th.co.glr.hr.common.ThaiText;
@@ -34,6 +33,9 @@ public final class SalaryCertificateHtml {
         String signature = signatory.signature()
             .map(bytes -> "<img class=\"sig\" alt=\"\" src=\"" + png(bytes) + "\">")
             .orElse("<div class=\"nosig\"></div>");
+        String stamp = signatory.stamp()
+            .map(bytes -> "<img class=\"stamp\" alt=\"\" src=\"" + png(bytes) + "\">")
+            .orElse("");
         String logoImage = logo.length == 0 ? "" : "<img alt=\"\" src=\"" + png(logo) + "\">";
         return "<!doctype html><html lang=\"" + (en ? "en" : "th") + "\"><head><meta charset=\"utf-8\"><style>"
             + fontFace(400, "fonts/Sarabun-Regular.ttf") + fontFace(700, "fonts/Sarabun-Bold.ttf")
@@ -48,8 +50,7 @@ public final class SalaryCertificateHtml {
             + ".signer{margin:32px 0 0 358px;width:250px;text-align:center;line-height:1.5}"
             + ".sig{display:block;width:210px;height:64px;object-fit:contain;margin:0 auto 8px}"
             + ".nosig{height:72px}"
-            + ".stamp{display:block;width:176px;height:176px;margin:-6px 40px 0 auto;opacity:.82;"
-            + "transform:rotate(-9deg)}"
+            + ".stamp{display:block;width:210px;margin:14px 0 0 378px}"
             + "</style></head><body><div class=\"page\">"
             + "<div class=\"head\">" + logoImage
             + "<div><div class=\"co\">G.L.&amp;R Taps and Tiles Co.,Ltd</div>"
@@ -62,35 +63,8 @@ public final class SalaryCertificateHtml {
             + "<div class=\"signer\">" + signature
             + "<div>" + esc(signatory.name(data.lang())) + "</div><div>" + esc(signatory.title(data.lang()))
             + "</div></div>"
-            + stamp(logo)
+            + stamp
             + "</div></body></html>";
-    }
-
-    /** The company mark drawn as a rubber stamp: two rings, the company name in both languages around them, the
-     * logo in the middle, and small gaps in the ink. */
-    private static String stamp(byte[] logo) {
-        StringBuilder worn = new StringBuilder();
-        Random random = new Random(7);
-        for (int i = 0; i < 260; i++) {
-            worn.append(String.format(Locale.US, "<circle cx=\"%.1f\" cy=\"%.1f\" r=\"%.2f\"/>",
-                random.nextDouble() * 200, random.nextDouble() * 200, 0.3 + random.nextDouble() * 0.9));
-        }
-        String centre = logo.length == 0 ? ""
-            : "<image href=\"" + png(logo) + "\" x=\"58\" y=\"58\" width=\"84\" height=\"84\"/>";
-        return "<svg class=\"stamp\" viewBox=\"0 0 200 200\">"
-            + "<defs><path id=\"top\" d=\"M 24.2 113.4 A 77 77 0 1 1 175.8 113.4\"/>"
-            + "<path id=\"bottom\" d=\"M 13 100 A 87 87 0 0 0 187 100\"/>"
-            + "<mask id=\"worn\"><rect width=\"200\" height=\"200\" fill=\"#fff\"/><g fill=\"#000\">" + worn
-            + "</g></mask></defs><g mask=\"url(#worn)\">"
-            + "<g fill=\"none\" stroke=\"#1f5f99\"><circle cx=\"100\" cy=\"100\" r=\"96\" stroke-width=\"4\"/>"
-            + "<circle cx=\"100\" cy=\"100\" r=\"67\" stroke-width=\"1.8\"/></g>"
-            + "<g fill=\"#1f5f99\" font-weight=\"700\" text-anchor=\"middle\">"
-            + "<text font-size=\"11.8\"><textPath href=\"#top\" startOffset=\"50%\">"
-            + "บริษัท จี แอล แอนด์ อาร์ แทปส์ แอนด์ ไทลส์ จำกัด</textPath></text>"
-            + "<text font-size=\"11.5\"><textPath href=\"#bottom\" startOffset=\"50%\">"
-            + "G.L.&amp;R. TAPS AND TILES CO.,LTD.</textPath></text>"
-            + "<text x=\"23\" y=\"133\" font-size=\"13\">★</text><text x=\"177\" y=\"133\" font-size=\"13\">★</text></g>"
-            + centre + "</g></svg>";
     }
 
     private static String issued(SalaryCertificateData data) {
