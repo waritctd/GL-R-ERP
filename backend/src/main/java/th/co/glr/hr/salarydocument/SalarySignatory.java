@@ -13,8 +13,8 @@ import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Component;
 
-/** Who signs payslips and salary certificates. Configuration only: the signer's name and signature image are
- * personal data and this repository is public, so neither has a default here. */
+/** Who signs payslips and salary certificates, and the company stamp the certificate carries. Configuration only:
+ * the name, signature and stamp must stay out of this public repository, so none has a default here. */
 @Component
 public final class SalarySignatory {
     private static final Logger log = LoggerFactory.getLogger(SalarySignatory.class);
@@ -24,6 +24,7 @@ public final class SalarySignatory {
     private final String titleTh;
     private final String titleEn;
     private final byte[] signature;
+    private final byte[] stamp;
 
     @Autowired
     public SalarySignatory(
@@ -32,25 +33,30 @@ public final class SalarySignatory {
         @Value("${app.salary-documents.signer-title-th:ผู้จัดการฝ่ายบุคคล}") String titleTh,
         @Value("${app.salary-documents.signer-title-en:Human Resources Manager}") String titleEn,
         @Value("${app.salary-documents.signature-location:}") String signatureLocation,
+        @Value("${app.salary-documents.stamp-location:}") String stampLocation,
         ResourceLoader resources
     ) {
-        this(nameTh, nameEn, titleTh, titleEn, load(signatureLocation, resources));
+        this(nameTh, nameEn, titleTh, titleEn, load("signature", signatureLocation, resources),
+            load("stamp", stampLocation, resources));
     }
 
-    private SalarySignatory(String nameTh, String nameEn, String titleTh, String titleEn, byte[] signature) {
+    private SalarySignatory(String nameTh, String nameEn, String titleTh, String titleEn, byte[] signature,
+        byte[] stamp) {
         this.nameTh = nameTh == null ? "" : nameTh.trim();
         this.nameEn = nameEn == null ? "" : nameEn.trim();
         this.titleTh = titleTh == null ? "" : titleTh.trim();
         this.titleEn = titleEn == null ? "" : titleEn.trim();
         this.signature = signature;
+        this.stamp = stamp;
     }
 
-    public static SalarySignatory of(String nameTh, String nameEn, String titleTh, String titleEn, byte[] signature) {
-        return new SalarySignatory(nameTh, nameEn, titleTh, titleEn, signature);
+    public static SalarySignatory of(String nameTh, String nameEn, String titleTh, String titleEn, byte[] signature,
+        byte[] stamp) {
+        return new SalarySignatory(nameTh, nameEn, titleTh, titleEn, signature, stamp);
     }
 
     public static SalarySignatory unconfigured() {
-        return new SalarySignatory("", "", "", "", (byte[]) null);
+        return new SalarySignatory("", "", "", "", null, null);
     }
 
     public String name(String lang) {
@@ -66,7 +72,12 @@ public final class SalarySignatory {
         return Optional.ofNullable(signature);
     }
 
-    private static byte[] load(String location, ResourceLoader resources) {
+    /** The company stamp image (PNG), when one is configured and readable. */
+    public Optional<byte[]> stamp() {
+        return Optional.ofNullable(stamp);
+    }
+
+    private static byte[] load(String what, String location, ResourceLoader resources) {
         if (location == null || location.isBlank()) {
             return null;
         }
@@ -76,12 +87,12 @@ public final class SalarySignatory {
         try (InputStream in = resource.getInputStream()) {
             byte[] bytes = in.readAllBytes();
             if (ImageIO.read(new ByteArrayInputStream(bytes)) == null) {
-                log.warn("Salary document signature file is not an image");
+                log.warn("Salary document {} file is not an image", what);
                 return null;
             }
             return bytes;
         } catch (IOException e) {
-            log.warn("Salary document signature image could not be read: {}", e.getMessage());
+            log.warn("Salary document {} image could not be read: {}", what, e.getMessage());
             return null;
         }
     }

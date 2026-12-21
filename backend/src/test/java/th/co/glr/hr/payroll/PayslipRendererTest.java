@@ -20,7 +20,7 @@ class PayslipRendererTest {
     void thePaymasterSignatureBlockNamesTheConfiguredSignerAndCarriesTheirSignature() throws Exception {
         byte[] signature = getClass().getResourceAsStream("/salary/test-signature.png").readAllBytes();
         PayslipRenderer signed = new PayslipRenderer(SalarySignatory.of(
-            "นางสาวทดสอบ ผู้ลงนาม", "Miss Test Signer", "ผู้จัดการฝ่ายบุคคล", "Human Resources Manager", signature));
+            "นางสาวทดสอบ ผู้ลงนาม", "Miss Test Signer", "ผู้จัดการฝ่ายบุคคล", "Human Resources Manager", signature, null));
         PayrollLineDto line = lineWithExcessWithheld(BigDecimal.ZERO);
 
         byte[] pdf = signed.toPdf(line, periodFor(line));
@@ -161,7 +161,7 @@ class PayslipRendererTest {
     /** A wrong file configured as the signature is ignored, so payslips keep printing. */
     @org.junit.jupiter.api.Test
     void aSignatureFileThatIsNotAnImageIsIgnored() {
-        SalarySignatory signatory = new SalarySignatory("ก", "a", "ข", "b", "classpath:fonts/Sarabun-Regular.ttf",
+        SalarySignatory signatory = new SalarySignatory("ก", "a", "ข", "b", "classpath:fonts/Sarabun-Regular.ttf", "",
             new org.springframework.core.io.DefaultResourceLoader());
 
         org.assertj.core.api.Assertions.assertThat(signatory.signature()).isEmpty();

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 class SalaryCertificateHtmlTest {
     private static final SalarySignatory SIGNATORY = SalarySignatory.of(
         "นางสาวทดสอบ ผู้ลงนาม", "Miss Test Signer", "ผู้จัดการฝ่ายบุคคล", "Human Resources Manager",
-        new byte[] {1, 2, 3});
+        new byte[] {1, 2, 3}, new byte[] {4, 5, 6});
 
     private static final LocalDate HIRED = LocalDate.of(2019, 3, 1);
 
@@ -85,6 +85,17 @@ class SalaryCertificateHtmlTest {
         assertThat(CertificateJob.describe("th", "พนักงาน", null, null)).isEqualTo("พนักงาน");
         assertThat(CertificateJob.describe("en", "Employee", "sa", "ฝ่ายขาย")).isEqualTo("Employee in the Sales Department");
         assertThat(CertificateJob.describe("en", "Employee", "0011", "Sales Support 1")).isEqualTo("Employee");
+    }
+
+    @Test
+    void theStampPrintsOnlyWhenOneIsConfigured() {
+        SalaryCertificateData data = new SalaryCertificateData("th", "นาย สมหมาย ขายดี", "พนักงานขาย", BigDecimal.TEN,
+            YearMonth.of(2026, 11), true, false, LocalDate.of(2026, 12, 10), null);
+
+        assertThat(SalaryCertificateHtml.render(data, SIGNATORY, new byte[0]))
+            .contains("<img class=\"stamp\" alt=\"\" src=\"data:image/png;base64,BAUG\">");
+        assertThat(SalaryCertificateHtml.render(data, SalarySignatory.unconfigured(), new byte[0]))
+            .doesNotContain("class=\"stamp\"");
     }
 
     @Test
