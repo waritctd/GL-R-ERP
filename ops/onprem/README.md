@@ -170,9 +170,9 @@ docker compose up -d backend          # recreates the backend; sign-ins survive
 
 ### Payslip and certificate signer
 
-Copy the signature PNG to `~/glr/ops/onprem/private/` (gitignored, mounted read only at `/app/private`),
-make it readable by the container, set the `APP_SALARY_*` values in `.env` (see `.env.example`), then
-`docker compose up -d backend`. The signer's name and signature never go into git.
+Copy the signature PNG and the company stamp PNG to `~/glr/ops/onprem/private/` (gitignored, mounted read
+only at `/app/private`), make them readable by the container, set the `APP_SALARY_*` values in `.env` (see `.env.example`), then
+`docker compose up -d backend`. The signer's name, signature and the stamp never go into git.
 
 ## Updating the stack files from git
 

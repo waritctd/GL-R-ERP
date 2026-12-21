@@ -59,6 +59,7 @@ class SalaryDocumentAuthorizationIntegrationTest {
         registry.add("app.salary-documents.signer-name-th", () -> "นางสาวทดสอบ ผู้ลงนาม");
         registry.add("app.salary-documents.signer-name-en", () -> "Miss Test Signer");
         registry.add("app.salary-documents.signature-location", () -> "classpath:salary/test-signature.png");
+        registry.add("app.salary-documents.stamp-location", () -> "classpath:salary/test-signature.png");
         registry.add("glr.view-as.owner-employee-code", () -> "SALDOC-OWNER");
     }
 
