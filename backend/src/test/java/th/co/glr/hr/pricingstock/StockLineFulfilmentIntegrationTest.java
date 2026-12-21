@@ -163,8 +163,8 @@ class StockLineFulfilmentIntegrationTest extends AbstractStockLineIntegrationTes
                 continue;
             }
             long ticketItem = jdbc.queryForObject("""
-                INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory)
-                VALUES (:t, 'SCG', :model, '60x60', 1, 'pcs', :sort, :factory)
+                INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_product_code)
+                VALUES (:t, 'SCG', :model, '60x60', 1, 'pcs', :sort, :factory, :model)
                 RETURNING item_id
                 """, new MapSqlParameterSource().addValue("t", ticketId).addValue("model", item.model())
                     .addValue("sort", sort++)

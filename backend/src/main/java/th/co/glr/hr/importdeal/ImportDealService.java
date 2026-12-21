@@ -42,7 +42,8 @@ public class ImportDealService {
         }
         // Detail read only: also a lost/cancelled deal that still has an issued IR (the link in its notice).
         if ("import".equals(actor.role()) && !tickets.isInImportScope(ticketId)
-                && !tickets.isDeadDealWithIssuedImportRequest(ticketId)) {
+                && !tickets.isDeadDealWithIssuedImportRequest(ticketId)
+                && !tickets.hasIrCodeRequest(ticketId)) { // sales asked import for a product code before the IR
             throw forbidden();
         }
         TicketDto ticket = tickets.findById(ticketId)

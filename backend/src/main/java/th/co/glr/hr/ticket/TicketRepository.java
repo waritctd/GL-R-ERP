@@ -426,6 +426,15 @@ public class TicketRepository {
             """.formatted(DEAD_DEAL_SQL), Map.of("id", ticketId), Boolean.class));
     }
 
+    /** V293: sales asked import for a line's product code on this live deal, which may be too early for import's list. Reads
+     * and the code itself only, like {@link #isDeadDealWithIssuedImportRequest}. */
+    public boolean hasIrCodeRequest(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.ir_line_code c JOIN sales.ticket t ON t.ticket_id = c.ticket_id"
+                + " WHERE c.ticket_id = :id AND c.asked_at IS NOT NULL AND t.lifecycle = 'ACTIVE')",
+            Map.of("id", ticketId), Boolean.class));
+    }
+
     /** Account's counterpart of {@link #isDeadDealWithIssuedImportRequest}: a lost/cancelled deal with an ISSUED deposit notice. */
     public boolean isDeadDealWithIssuedDepositNotice(long ticketId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
@@ -688,6 +697,9 @@ public class TicketRepository {
             """, Map.of("t", ticketId, "q", quotationId));
     }
 
+    /** A product, without its quantity: a code typed for the IR (V293) stays with the product through an item edit. */
+    private static final String PRODUCT_KEY = "concat_ws('|', ti.brand, ti.model, ti.color, ti.texture, ti.size)";
+    private static final String CODE_OF_LINE = "(c.ticket_item_id = ti.item_id OR c.quotation_item_id = ti.source_quotation_item_id)";
     private static final String LINK_KEY = "concat_ws('|', brand, model, color, texture, size, qty)";
 
     // Used by TicketService.editItems: unlike replaceItems (which is for proposePrice's
@@ -702,6 +714,8 @@ public class TicketRepository {
         // The re-INSERT below drops the quotation line link (spec 0007): keep it for lines whose product and qty are unchanged.
         var links = jdbc.queryForList("SELECT source_quotation_item_id AS q, " + LINK_KEY + " AS k FROM sales.ticket_item"
             + " WHERE ticket_id = :id AND source_quotation_item_id IS NOT NULL ORDER BY sort_order, item_id", Map.of("id", ticketId));
+        var typedCodes = jdbc.queryForList("SELECT c.ir_line_code_id AS c, " + PRODUCT_KEY + " AS k FROM sales.ir_line_code c"
+            + " JOIN sales.ticket_item ti ON " + CODE_OF_LINE + " WHERE ti.ticket_id = :id ORDER BY ti.sort_order, ti.item_id", Map.of("id", ticketId));
         jdbc.update("DELETE FROM sales.ticket_item WHERE ticket_id = :id", Map.of("id", ticketId));
         if (items.isEmpty()) {
             return;
@@ -769,6 +783,15 @@ public class TicketRepository {
             jdbc.update("UPDATE sales.ticket_item SET source_quotation_item_id = :q WHERE item_id = (SELECT item_id FROM sales.ticket_item"
                 + " WHERE ticket_id = :id AND source_quotation_item_id IS NULL AND " + LINK_KEY + " = :k ORDER BY sort_order, item_id LIMIT 1)",
                 Map.of("id", ticketId, "q", link.get("q"), "k", link.get("k")));
+        }
+        for (var typed : typedCodes) { // a code whose line kept its quotation link still reaches it; the others move to the new line id
+            jdbc.update("UPDATE sales.ir_line_code SET quotation_item_id = NULL, ticket_item_id = (SELECT ti.item_id FROM sales.ticket_item ti"
+                + " WHERE ti.ticket_id = :id AND " + PRODUCT_KEY + " = :k AND NOT EXISTS (SELECT 1 FROM sales.ir_line_code c WHERE " + CODE_OF_LINE + ")"
+                + " ORDER BY ti.sort_order, ti.item_id LIMIT 1) WHERE ir_line_code_id = :c"
+                + " AND NOT EXISTS (SELECT 1 FROM sales.ticket_item ti, sales.ir_line_code c WHERE c.ir_line_code_id = :c AND " + CODE_OF_LINE + ")"
+                + " AND EXISTS (SELECT 1 FROM sales.ticket_item ti WHERE ti.ticket_id = :id AND " + PRODUCT_KEY + " = :k"
+                + " AND NOT EXISTS (SELECT 1 FROM sales.ir_line_code c WHERE " + CODE_OF_LINE + "))",
+                Map.of("id", ticketId, "c", typed.get("c"), "k", typed.get("k")));
         }
     }
 

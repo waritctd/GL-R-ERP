@@ -214,6 +214,8 @@ public class NotificationRepository {
         Map.entry("DEAL_QUOTATION_REVISION_SUBMITTED", "ใบเสนอราคาฉบับแก้ไขรออนุมัติ"),
         // Hand-off notifications (see TicketEventKind): who must act next on each pipeline hand-off.
         Map.entry("IMPORT_MESSAGE", "ข้อความจากฝ่ายขายถึงฝ่ายนำเข้า"),
+        Map.entry("IMPORT_CODE_REQUESTED", "เซลล์ขอรหัสสินค้า — รอใส่รหัส"),
+        Map.entry("IMPORT_CODE_FILLED", "ฝ่ายนำเข้าใส่รหัสสินค้าให้แล้ว"),
         Map.entry("IMPORT_REQUEST_ISSUED", "ใบขอซื้อ (IR) ใหม่ — รอสั่งซื้อกับโรงงาน"),
         Map.entry("IMPORT_REQUEST_REVISED", "ใบขอซื้อ (IR) ฉบับแก้ไข — กรุณาตรวจสอบ"),
         Map.entry("DEPOSIT_PAYMENT_CONFIRMED", "ฝ่ายบัญชียืนยันรับเงินมัดจำแล้ว"),

@@ -1,3 +1,4 @@
+import { EditIrCodeSheet } from './EditIrCodeSheet.jsx';
 import { LinkIrLineSheet } from './LinkIrLineSheet.jsx';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -13,7 +14,7 @@ import { cn } from '../../utils/cn.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { importStepMeta } from '../importProgress/importSteps.js';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { addDaysIso, bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
+import { addDaysIso, bangkokTodayIso, formatThaiDate, formatThaiDateTime } from '../../utils/format.js';
 import { FactoryProgressBar } from '../importProgress/FactoryProgressBar.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 
@@ -33,6 +34,29 @@ const footerDraftOf = (row) => ({
   vesselEtaNote: row.vesselEtaNote ?? '', checkedByName: row.checkedByName ?? '', checkedDate: row.checkedDate ?? '',
   approvedByName: row.approvedByName ?? '', approvedDate: row.approvedDate ?? '',
 });
+
+const itemName = (it) => [it.brand, it.model].filter(Boolean).join(' ') || it.code;
+// The server fills an empty note with "สี … · ผิว …" (ImportRequestLinePrefill#buildColorSurfaceNote): that one repeats the colour and texture.
+const itemNote = (it) => {
+  const derived = [it.color?.trim() ? `สี ${it.color.trim()}` : null, it.texture?.trim() ? `ผิว ${it.texture.trim()}` : null].filter(Boolean).join(' · ');
+  return it.note?.trim() && it.note !== derived ? it.note : null;
+};
+const itemDetail = (it) => [it.color, it.texture, it.size, itemNote(it)].filter(Boolean).join(' · ');
+
+/** One line's code cell (board KC1): the code, or the tag and the series name printed in its place; then who corrected it. */
+function ItemCode({ it }) {
+  return (
+    <span className="flex min-w-0 flex-col items-start gap-0.5" data-testid={`ir-code-cell-${it.id}`}>
+      {it.codeMissing ? (
+        <>
+          <StatusBadge tone="warning">ยังไม่มีรหัส</StatusBadge>
+          <span className="text-text-muted">ในใบพิมพ์ชื่อรุ่นแทน: {it.code}</span>
+        </>
+      ) : <code className="text-xs font-bold text-text [overflow-wrap:anywhere]">{it.code}</code>}
+      {it.previousCode ? <span className="text-text-muted">แก้จาก {it.previousCode} · {it.codeChangedByName ?? '-'} · {formatThaiDateTime(it.codeChangedAt)}</span> : null}
+    </span>
+  );
+}
 
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -88,6 +112,7 @@ export function ImportRequestFactoryCard({
   // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
   const closeFooter = () => setFooterOpen(false);
   const [linking, setLinking] = useState(null);
+  const [codeLine, setCodeLine] = useState(null);
   const [footerDraft, setFooterDraft] = useState(() => footerDraftOf(row));
   // Nit: window.confirm() replaced with the app's own ConfirmDialog pattern (see that component's own
   // Javadoc-style header — "Replaces window.confirm/window.prompt call sites").
@@ -187,6 +212,14 @@ export function ImportRequestFactoryCard({
   // revise() only runs on an ISSUED row and leaves it ISSUED, so a draft above v1 always sits beside
   // a predecessor that is still being advanced (ImportRequestService#revise).
   const isRevisionDraft = isDraft && row.version > 1;
+  // IrLineCodeService#correct: the import-step people on any live row; whoever may issue it also while it is a draft.
+  const canFixCode = canSetLeadTime || (isDraft && canFullWrite);
+  const missingCodes = row.items.filter((it) => it.codeMissing).length;
+  const codeButton = (it, className) => (canFixCode ? (
+    <Button type="button" size="sm" variant={it.codeMissing ? 'primary' : 'secondary'} className={cn('whitespace-nowrap', className)} onClick={() => setCodeLine(it)} data-testid={`ir-code-edit-${it.id}`}>
+      {it.codeMissing ? 'ใส่รหัส' : 'แก้รหัส'}
+    </Button>
+  ) : null);
 
   // Yang-style compact card (feat/import-panel-yang-visual, frontend-only visual port): the document-heavy /
   // secondary controls below are grouped into a collapsed-by-default <details> so the default view reads as
@@ -314,6 +347,7 @@ export function ImportRequestFactoryCard({
       <span className="text-2xs text-text-muted">v{row.version}</span>
       <StatusBadge tone={STATUS_TONE[row.status]}>{STATUS_LABEL[row.status] ?? row.status}</StatusBadge>
       {row.docNumber ? <code className="text-2xs text-text-muted">{row.docNumber}</code> : null}
+      {missingCodes > 0 ? <StatusBadge tone="warning">{missingCodes} รายการยังไม่มีรหัส</StatusBadge> : null}
       {/* Drawing a-deal-ship: the card says ดูอย่างเดียว only when it offers this viewer nothing to edit — the same
           conditions the controls below render on (ออกฉบับแก้ไข, the post-issue lead-time editor, the CEO footer, the
           order e-mail). */}
@@ -348,6 +382,11 @@ export function ImportRequestFactoryCard({
   const dialogs = (
     <>
       {linking ? <LinkIrLineSheet ticketId={ticketId} line={linking} showToast={showToast} onClose={() => setLinking(null)} onLinked={invalidate} /> : null}
+
+      {codeLine ? (
+        <EditIrCodeSheet line={{ ...codeLine, name: itemName(codeLine), detail: [itemDetail(codeLine), `${Number(codeLine.qty).toLocaleString('en-US')} ${codeLine.unit ?? ''}`.trim()].filter(Boolean).join(' · ') }}
+          docNumber={row.docNumber ?? row.factoryName} issued={isIssued} emailSentAt={row.emailSentAt} showToast={showToast} onClose={() => setCodeLine(null)} onSaved={invalidate} />
+      ) : null}
 
       {leadOpen && phone ? (
         <Modal
@@ -544,8 +583,13 @@ export function ImportRequestFactoryCard({
         <PhoneSection title="สินค้าของโรงงานนี้" meta={`${row.items.length} รายการ`}>
           <PhoneCard>
             {row.items.map((it) => (
-              <PhoneRow key={it.id} title={[it.code, it.size].filter(Boolean).join(' ')} lines={[it.note].filter(Boolean)}
-                trailing={<b className="tabular-nums">{Number(it.qty).toLocaleString('en-US')} {it.unit ?? ''}</b>} />
+              <PhoneRow key={it.id} title={itemName(it)} lines={[itemDetail(it), <ItemCode key="code" it={it} />].filter(Boolean)}
+                trailing={(
+                  <span className="flex flex-col items-end gap-2">
+                    <b className="whitespace-nowrap tabular-nums">{Number(it.qty).toLocaleString('en-US')} {it.unit ?? ''}</b>
+                    {codeButton(it, 'min-h-11')}
+                  </span>
+                )} />
             ))}
           </PhoneCard>
         </PhoneSection>
@@ -716,13 +760,16 @@ export function ImportRequestFactoryCard({
 
       <div className="flex flex-col gap-1 border-t border-border-subtle pt-3 text-2xs text-text-muted">
         {row.items.map((it) => (
-          <div key={it.id} className="flex flex-wrap items-baseline gap-x-2">
-            <strong className="text-text">{it.code}</strong>
-            {it.size ? <span>{it.size}</span> : null}
-            <span>{Number(it.qty).toLocaleString('en-US')} {it.unit ?? ''}</span>
-            {it.note ? <span>· {it.note}</span> : null}
+          <div key={it.id} className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_6rem_auto] items-center gap-x-4 gap-y-1 border-0 border-b border-solid border-border-subtle py-2 last:border-b-0 mobile:grid-cols-[minmax(0,1fr)_auto]">
+            <span className="flex min-w-0 flex-col">
+              <strong className="text-sm text-text [overflow-wrap:anywhere]">{itemName(it)}</strong>
+              {itemDetail(it) ? <span>{itemDetail(it)}</span> : null}
+            </span>
+            <span className="min-w-0 mobile:order-3"><ItemCode it={it} /></span>
+            <span className="text-right text-sm tabular-nums text-text mobile:whitespace-nowrap">{Number(it.qty).toLocaleString('en-US')} {it.unit ?? ''}</span>
+            <span className="text-right empty:hidden mobile:order-4">{codeButton(it, 'mobile:min-h-11')}</span>
             {isIssued && it.ticketItemId == null ? (
-              <span className="flex flex-wrap items-center gap-2 text-warning-dark" data-testid={`ir-unlinked-${it.id}`}>
+              <span className="col-span-full flex flex-wrap items-center gap-2 text-warning-dark mobile:order-5" data-testid={`ir-unlinked-${it.id}`}>
                 ยังไม่อยู่ในรายการของงาน
                 {canSetLeadTime
                   ? <Button type="button" size="sm" variant="secondary" onClick={() => setLinking(it)} data-testid={`ir-link-${it.id}`}>ผูกกับรายการของงาน</Button>

@@ -13,11 +13,12 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
 import { downloadBlob } from '../../utils/download.js';
-import { bangkokTodayIso, formatThaiDate, fulfilmentStatusLabel } from '../../utils/format.js';
+import { bangkokTodayIso, formatThaiDate, formatThaiDateTime, fulfilmentStatusLabel } from '../../utils/format.js';
 import { ImportStatusStrip } from '../importProgress/ImportStatusStrip.jsx';
 import { importStepIndex, importStepMeta } from '../importProgress/importSteps.js';
 import { formatQty } from '../fulfilment/shipmentRounds.js';
 import { nextFulfilmentActionCode } from './importActions.js';
+import { IrCodeStep } from './IrCodeStep.jsx';
 import { ImportRequestFactoryCard } from './ImportRequestFactoryCard.jsx';
 import { LotSheet } from './IncomingGoodsPanel.jsx';
 import { NotDeliveredSheet } from './delivery/NotDeliveredSheet.jsx';
@@ -28,6 +29,8 @@ const MISSING_COUNTRY_PREFIX = 'กรุณาระบุประเทศใ
 // 409 prefix of ImportRequestService#MISSING_LEAD_TIME_PREFIX: the factories listed after it have
 // no lead time from the quotation or the country default.
 const MISSING_LEAD_TIME_PREFIX = 'กรุณาระบุระยะเวลานำเข้าให้กับโรงงาน: ';
+// 409 prefix of ImportRequestService#MISSING_CODE_PREFIX: a line lost or never had its product code; the code step opens again.
+const MISSING_CODE_PREFIX = 'กรุณาใส่รหัสสินค้าก่อนออกใบขอซื้อ: ';
 
 function parseFactoryNames(message, prefix) {
   return message.slice(prefix.length).split(',')
@@ -433,6 +436,20 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
     placeholderData: keepPreviousData,
   });
   const allFactoriesCovered = coverageQuery.data?.hasUncoveredFactories === false;
+  // Product codes of the lines a new IR would carry (V293, board KC2). An older backend sends none: no code step then.
+  const lineCodes = coverageQuery.data?.lineCodes ?? [];
+  const missingCodes = lineCodes.filter((l) => l.missing);
+  const waitingCodes = missingCodes.length > 0 && missingCodes.every((l) => l.askedAt); // all of them are with import
+  const answeredCodes = lineCodes.filter((l) => !l.missing && l.askedAt && l.savedAt && l.savedByName !== l.askedByName);
+  const [codeStepOpen, setCodeStepOpen] = useState(false);
+  // A fresh read before the confirm (and after a refusal): a line without a code swaps the confirm for the code step.
+  function recheckCoverage() {
+    coverageQuery.refetch().then((r) => {
+      if (!r.data?.lineCodes?.some((l) => l.missing)) return;
+      setConfirmingCreate(false);
+      setCodeStepOpen(true);
+    });
+  }
   const factoryNamesQuery = useQuery({
     queryKey: queryKeys.factoryNames(),
     queryFn: () => api.factoryConfigs.names().then((r) => r?.factories ?? []),
@@ -467,7 +484,11 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
       return false;
     }
     if (createDraftsMutation.isPending) return false;
-    coverageQuery.refetch(); // the confirm names the factories from a fresh read
+    if (missingCodes.length > 0) {
+      setCodeStepOpen(true);
+      return true;
+    }
+    recheckCoverage(); // the confirm names the factories from a fresh read
     setConfirmingCreate(true);
     return true;
   }
@@ -492,6 +513,9 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
       invalidateAfterFulfilmentChange();
     },
     onError: (err, variables) => {
+      if (typeof err.message === 'string' && err.message.startsWith(MISSING_CODE_PREFIX)) {
+        recheckCoverage();
+      }
       if (typeof err.message === 'string' && err.message.startsWith(MISSING_LEAD_TIME_PREFIX)) {
         const names = parseFactoryNames(err.message, MISSING_LEAD_TIME_PREFIX);
         const key = [...names].map((n) => n.toLowerCase()).sort().join('|');
@@ -755,7 +779,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
           </DialogCallout>
         ) : null}
         <DialogCallout tone="warn" testId="ir-confirm-warning">
-          ออกเลข IR แล้วลบไม่ได้ · แก้ได้ด้วยการออกฉบับแก้ไขเท่านั้น
+          ออกเลข IR แล้วลบไม่ได้ · ขนาด จำนวน และสินค้าแก้ได้ด้วยการออกฉบับแก้ไขเท่านั้น
         </DialogCallout>
         {splitPreview ? (
           <IrSplitPreview preview={splitPreview} />
@@ -781,6 +805,8 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
       </div>
     );
   }
+
+  const offersCreate = canReadStoredIr && canFullWriteStoredIr && !allFactoriesCovered && !allLinesFromStock;
 
   // One import status line per IR card: the step label, plus how much has arrived when only part has. A link to นำของเข้า
   // for this deal only when the viewer may open /my-orders and that list holds a row of this deal.
@@ -832,7 +858,14 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
           <div className={cn(STEP_BOX, 'border-border-strong')} data-testid="deal-fulfilment-ir-block">
             <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
               <div className="flex min-w-0 flex-col gap-2">
-                <strong className={STEP_TITLE}>ใบขอซื้อ (IR)</strong>
+                <span className="flex flex-wrap items-center gap-2">
+                  <strong className={STEP_TITLE}>ใบขอซื้อ (IR)</strong>
+                  {offersCreate && missingCodes.length > 0 ? (
+                    <StatusBadge tone={waitingCodes ? 'info' : 'warning'}>
+                      {waitingCodes ? `รอฝ่ายนำเข้าใส่รหัส ${missingCodes.length} รายการ` : `${missingCodes.length} รายการยังไม่มีรหัสสินค้า`}
+                    </StatusBadge>
+                  ) : offersCreate && answeredCodes.length > 0 ? <StatusBadge tone="success">รหัสครบแล้ว</StatusBadge> : null}
+                </span>
                 {/* The same at-a-glance strip import's own per-deal page shows (fulfilment status → ถึงไทย X/N โรงงาน → ส่งมอบ N%). */}
                 {fs ? (
                   <ImportStatusStrip
@@ -854,7 +887,9 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
                     จัดซื้อสินค้า
                   </Button>
                 ) : null}
-                {canReadStoredIr && canFullWriteStoredIr && !allFactoriesCovered && !allLinesFromStock ? (
+                {offersCreate && waitingCodes ? (
+                  <Button type="button" size="sm" variant="secondary" className="whitespace-nowrap mobile:min-h-11" onClick={requestCreateIrDrafts} data-testid="deal-fulfilment-type-codes">ใส่รหัสเอง</Button>
+                ) : offersCreate ? (
                   <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" disabled={createDraftsMutation.isPending || !allLinesPicked}
                     onClick={requestCreateIrDrafts} data-testid="deal-fulfilment-create-ir-drafts">
                     {/* Once the deal has rows, "ออกใบขอซื้อ (IR)" would read as creating a fresh set
@@ -917,7 +952,21 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
         ) : null}
         {canReadStoredIr ? (
           <div className="flex flex-col gap-3" id="deal-fulfilment-stored-ir" data-testid="deal-fulfilment-stored-ir">
-            {canDeclareStock && !allFactoriesCovered && !allLinesFromStock && sourcePending ? (
+            {offersCreate && missingCodes.length > 0 ? (
+              <div className="flex flex-col gap-0.5 text-xs text-text-secondary" data-testid="ir-code-hint">
+                {waitingCodes ? (
+                  <>
+                    {missingCodes.map((l) => <span key={l.ticketItemId}><b>{[l.name, l.size].filter(Boolean).join(' ')}</b> · ถามเมื่อ {formatThaiDateTime(l.askedAt)}</span>)}
+                    <span className="text-text-muted">ฝ่ายนำเข้าใส่แล้วจะมีแจ้งเตือน กลับมาออก IR ได้เลย</span>
+                  </>
+                ) : `ระบบจะให้ใส่รหัส ${missingCodes.length} รายการก่อนออกเลข`}
+              </div>
+            ) : offersCreate && answeredCodes.length > 0 ? (
+              <div className="flex flex-col gap-0.5 text-xs text-text-secondary" data-testid="ir-code-answered">
+                {answeredCodes.map((l) => <span key={l.ticketItemId}>ฝ่ายนำเข้าใส่รหัส <code className="font-bold">{l.code}</code> ให้แล้ว · {formatThaiDateTime(l.savedAt)}</span>)}
+              </div>
+            ) : null}
+            {canDeclareStock && !allFactoriesCovered && !allLinesFromStock && sourcePending && !waitingCodes ? (
               <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-hint">โดยปกติกด “จัดซื้อสินค้า” เพื่อเลือกที่มาสินค้าก่อน หรือออกใบขอซื้อ (IR) ได้เลย ระบบถือว่าสั่งนำเข้า</p>
             ) : null}
             {!canDeclareStock && !allFactoriesCovered && !allLinesFromStock && sourcePending ? (
@@ -1289,6 +1338,11 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
         }}
         onCancel={() => setPendingStock(null)}
       />
+
+      {codeStepOpen ? (
+        <IrCodeStep ticketId={ticketId} lines={lineCodes} showToast={showToast} onClose={() => setCodeStepOpen(false)}
+          onReady={() => { setCodeStepOpen(false); setConfirmingCreate(true); recheckCoverage(); }} />
+      ) : null}
 
       <ConfirmDialog
         open={confirmingCreate}

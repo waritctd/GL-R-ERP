@@ -420,8 +420,8 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
     private void insertItem(long ticket, String factory, String model, String size, String qty,
                             String unit, int sortOrder) {
         jdbc.update("""
-            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory)
-            VALUES (:t, :brand, :model, :size, :qty, :unit, :sort, :factory)
+            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_product_code)
+            VALUES (:t, :brand, :model, :size, :qty, :unit, :sort, :factory, :model)
             """, new MapSqlParameterSource().addValue("t", ticket).addValue("brand", factory)
                 .addValue("model", model).addValue("size", size)
                 .addValue("qty", new BigDecimal(qty)).addValue("unit", unit)

@@ -165,8 +165,8 @@ class ImportRequestLeadTimeIntegrationTest extends AbstractPostgresIntegrationTe
 
     private void insertItem(long ticket, String factory, String model, int sortOrder) {
         jdbc.update("""
-            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory)
-            VALUES (:t, :brand, :model, '60x60', 10, 'pcs', :sort, :factory)
+            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_product_code)
+            VALUES (:t, :brand, :model, '60x60', 10, 'pcs', :sort, :factory, :model)
             """, new MapSqlParameterSource().addValue("t", ticket).addValue("brand", "Brand")
                 .addValue("model", model).addValue("sort", sortOrder).addValue("factory", factory));
     }

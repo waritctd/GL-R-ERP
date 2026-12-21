@@ -86,8 +86,8 @@ class ImportStepLockOrderIntegrationTest {
             RETURNING ticket_id""", new MapSqlParameterSource("by", ownerId).addValue("code", "IRLOCK-" + tag)
                 .addValue("stage", DealStage.ORDER_RECEIVED), Long.class);
         jdbc.update("""
-            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory)
-            VALUES (:t, :f, 'Raku', '20x20', :q, 'pcs', 0, :f)""",
+            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_product_code)
+            VALUES (:t, :f, 'Raku', '20x20', :q, 'pcs', 0, :f, 'Raku')""",
             new MapSqlParameterSource("t", ticketId).addValue("q", new BigDecimal("40")).addValue("f", factory));
         irId = DraftSeed.seed(jdbc, ticketId, owner).get(0).id();
         service.issue(irId, null, owner);

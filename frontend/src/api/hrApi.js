@@ -673,6 +673,12 @@ export const api = {
     deleteDraft: (id) => apiRequest(API_ROUTES.storedImportRequests.get(id), { method: 'DELETE' }),
     // import / CEO: an IR line that points at no deal line gets its deal line (the stuck-deal exit)
     linkLine: (lineId, ticketItemId) => apiRequest(API_ROUTES.storedImportRequests.linkLine(lineId), { method: 'POST', body: { ticketItemId } }),
+    // V293 (IrLineCodeService): correct the product code of one IR line in place -> { emailUpdated } (false = the unsent
+    // order email was edited by hand and still has the old code).
+    correctCode: (lineId, code) => apiRequest(API_ROUTES.storedImportRequests.lineCode(lineId), { method: 'POST', body: { code } }),
+    // Before the IR: type codes for deal lines (`codes` = [{ ticketItemId, code }]), or ask import for them. Both -> { lineCodes }.
+    saveLineCodes: (ticketId, codes) => apiRequest(API_ROUTES.storedImportRequests.dealLineCodes(ticketId), { method: 'POST', body: { codes } }),
+    askLineCodes: (ticketId, ticketItemIds) => apiRequest(API_ROUTES.storedImportRequests.askLineCodes(ticketId), { method: 'POST', body: { ticketItemIds } }),
     advanceStep: (id, payload) =>
       apiRequest(API_ROUTES.storedImportRequests.advanceStep(id), { method: 'POST', body: payload }),
     // V216 (slice 5): undo the caller's OWN latest advance within 30 s. `payload` is { expectedStep } — the step that
@@ -836,6 +842,8 @@ export const api = {
   },
   catalog: {
     search: (q) => apiRequest(API_ROUTES.catalog.search(q ?? '')),
+    // Product codes only, never a price (the IR code field).
+    codes: (q) => apiRequest(API_ROUTES.catalog.codes(q ?? '')),
     prices: (q, factoryId, limit) => apiRequest(API_ROUTES.catalog.prices(q, factoryId, limit)),
     addProduct: (input) => apiRequest(API_ROUTES.catalog.pricesBase, { method: 'POST', body: input }),
     updateProduct: (priceId, input) => apiRequest(API_ROUTES.catalog.price(priceId), { method: 'PUT', body: input }),

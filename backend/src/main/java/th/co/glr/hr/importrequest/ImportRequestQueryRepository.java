@@ -44,8 +44,62 @@ public class ImportRequestQueryRepository {
      * still unresolved. */
     public record LineFactoryCandidate(
         long ticketItemId, String brand, String code, String model, String size, BigDecimal remainingQty,
-        String unit, Long directFactoryId, String candidateFactoryName, String color, String texture
-    ) {}
+        String unit, Long directFactoryId, String candidateFactoryName, String color, String texture, LineCode lineCode
+    ) {
+        LineFactoryCandidate withPickedFactory(String factoryName) {
+            return new LineFactoryCandidate(ticketItemId, brand, code, model, size, remainingQty, unit, null, factoryName,
+                color, texture, lineCode);
+        }
+    }
+
+    /** V293: {@code missing} = no real product code anywhere (then {@code code} above is only the model name); who asked import
+     * for it and who typed the one in use, when anyone did. */
+    public record LineCode(boolean missing, Long askedById, String askedByName, java.time.Instant askedAt,
+                           String savedByName, java.time.Instant savedAt) {}
+
+    private static final String LINE_CODE_COLUMNS = """
+        ilc.code AS typed_code, ilc.asked_by, ilc.asked_at, ilc.code_at,
+        NULLIF(TRIM(CONCAT_WS(' ', ask_e.first_name_th, ask_e.last_name_th)), '') AS asked_by_name,
+        NULLIF(TRIM(CONCAT_WS(' ', code_e.first_name_th, code_e.last_name_th)), '') AS code_by_name
+        """;
+    private static final String LINE_CODE_NAMES_JOIN = """
+        LEFT JOIN hr.employee ask_e ON ask_e.employee_id = ilc.asked_by
+        LEFT JOIN hr.employee code_e ON code_e.employee_id = ilc.code_by
+        """;
+
+    private static LineCode lineCode(java.sql.ResultSet rs, String realCode) throws java.sql.SQLException {
+        java.sql.Timestamp asked = rs.getTimestamp("asked_at");
+        java.sql.Timestamp saved = rs.getTimestamp("code_at");
+        return new LineCode(realCode == null, (Long) rs.getObject("asked_by"), rs.getString("asked_by_name"),
+            asked == null ? null : asked.toInstant(), rs.getString("code_by_name"), saved == null ? null : saved.toInstant());
+    }
+
+    /**
+     * The lines a deal WILL have once its order is confirmed from this direct quotation (OrderAutoConfirm), named by their
+     * quotation line id: the same rows DealQuotationService#ticketItemsFromQuotation copies, less the ones from stock.
+     */
+    public List<LineFactoryCandidate> quotationLineCandidates(long quotationId) {
+        return jdbc.query("""
+            SELECT qi.quotation_item_id, COALESCE(NULLIF(BTRIM(qi.brand), ''), qi.model) AS brand, qi.model, qi.color, qi.texture,
+                   COALESCE(pp.size_cm, qi.size) AS size, qi.qty, COALESCE(NULLIF(BTRIM(qi.raw_unit), ''), 'แผ่น') AS unit,
+                   pp.factory_id, NULLIF(BTRIM(pp.product_code), '') AS catalog_code, NULLIF(BTRIM(qi.product_code), '') AS typed_quotation_code,
+                   """ + LINE_CODE_COLUMNS + """
+              FROM sales.quotation_item qi
+              LEFT JOIN price_catalog.product_prices pp ON pp.price_id = qi.catalog_price_id
+              LEFT JOIN sales.ir_line_code ilc ON ilc.quotation_item_id = qi.quotation_item_id
+              """ + LINE_CODE_NAMES_JOIN + """
+             WHERE qi.quotation_id = :q AND qi.line_type IS DISTINCT FROM 'ADJUSTMENT' AND qi.qty > 0
+               AND qi.stock_source IS DISTINCT FROM 'IN_THAILAND'
+             ORDER BY qi.seq
+            """, Map.of("q", quotationId), (rs, n) -> {
+                String realCode = ImportRequestLinePrefill.firstNonBlank(rs.getString("typed_code"), rs.getString("catalog_code"),
+                    rs.getString("typed_quotation_code"));
+                return new LineFactoryCandidate(rs.getLong("quotation_item_id"), rs.getString("brand"),
+                    ImportRequestLinePrefill.firstNonBlank(realCode, rs.getString("model")), rs.getString("model"),
+                    rs.getString("size"), rs.getBigDecimal("qty"), rs.getString("unit"), (Long) rs.getObject("factory_id"), null,
+                    rs.getString("color"), rs.getString("texture"), lineCode(rs, realCode));
+            });
+    }
 
     /** CR-1 (GLA-167), owner rulings B-R4/B-R5: the lead times on the deal's CURRENT QUOTATION items -- never the
      * pricing-request lines. "Current" is route-specific: PRICING_REQUEST route: the ACCEPTED quotation
@@ -112,6 +166,8 @@ public class ImportRequestQueryRepository {
                    NULLIF(BTRIM(ti.catalog_product_code), '') AS ti_catalog_product_code,
                    NULLIF(BTRIM(sqi.product_code), '')      AS quotation_product_code,
                    NULLIF(BTRIM(pri.catalog_product_code), '') AS pri_catalog_product_code,
+                   NULLIF(BTRIM(pri.product_code), '')     AS pri_product_code,
+                   """ + LINE_CODE_COLUMNS + ", " + """
                    NULLIF(BTRIM(ti.color), '')              AS ti_color,
                    NULLIF(BTRIM(ti.texture), '')            AS ti_texture,
                    NULLIF(BTRIM(pri.color), '')             AS pri_color,
@@ -119,7 +175,7 @@ public class ImportRequestQueryRepository {
               FROM sales.ticket_item ti
               LEFT JOIN LATERAL (
                   SELECT pri2.resolved_factory_id, pri2.factory, pri2.catalog_product_code,
-                         pri2.color, pri2.texture
+                         pri2.color, pri2.texture, pri2.product_code
                     FROM sales.pricing_request_item pri2
                     JOIN sales.pricing_request pr2
                       ON pr2.pricing_request_id = pri2.pricing_request_id
@@ -131,6 +187,11 @@ public class ImportRequestQueryRepository {
               ) pri ON true
               LEFT JOIN price_catalog.product_prices pp ON pp.price_id = ti.catalog_price_id
               LEFT JOIN sales.quotation_item sqi ON sqi.quotation_item_id = ti.source_quotation_item_id
+              LEFT JOIN sales.ir_line_code ilc ON ilc.ir_line_code_id = (
+                  SELECT x.ir_line_code_id FROM sales.ir_line_code x
+                   WHERE x.ticket_item_id = ti.item_id OR x.quotation_item_id = ti.source_quotation_item_id
+                   ORDER BY x.code IS NULL, x.ir_line_code_id DESC LIMIT 1)
+              """ + LINE_CODE_NAMES_JOIN + """
              WHERE ti.ticket_id = :id
                AND ti.qty - COALESCE(ti.qty_from_stock, 0) > 0
              ORDER BY ti.sort_order, ti.item_id
@@ -156,14 +217,16 @@ public class ImportRequestQueryRepository {
                     candidateName = tiFactoryName; // null when truly nothing resolves
                 }
 
+                // V293: a code typed for the line (by sales before the IR, or by import as a correction) wins over everything.
                 // Owner decision 09-18 #3 §A: code prefers the catalog link, then the ticket line's own catalog code, then the
                 // order-confirmed pricing-request-item's catalog code, then the deal quotation line's product code, then the
                 // hand-typed model — see ImportRequestLinePrefill's Javadoc for why this and the
                 // color/texture cascade below share one helper.
-                String code = ImportRequestLinePrefill.firstNonBlank(
+                String realCode = ImportRequestLinePrefill.firstNonBlank(rs.getString("typed_code"),
                     rs.getString("catalog_product_code"), rs.getString("ti_catalog_product_code"),
                     rs.getString("pri_catalog_product_code"), rs.getString("quotation_product_code"),
-                    rs.getString("model"));
+                    rs.getString("pri_product_code"));
+                String code = ImportRequestLinePrefill.firstNonBlank(realCode, rs.getString("model"));
                 String color = ImportRequestLinePrefill.firstNonBlank(
                     rs.getString("ti_color"), rs.getString("pri_color"));
                 String texture = ImportRequestLinePrefill.firstNonBlank(
@@ -172,7 +235,7 @@ public class ImportRequestQueryRepository {
                 return new LineFactoryCandidate(
                     rs.getLong("item_id"), rs.getString("brand"), code, rs.getString("model"),
                     rs.getString("size"), rs.getBigDecimal("remaining_qty"), rs.getString("unit"),
-                    directId, candidateName, color, texture);
+                    directId, candidateName, color, texture, lineCode(rs, realCode));
             });
     }
 

@@ -702,6 +702,22 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
+    void aRevisionLineWhoseCodeWasTypedOnTheDraftStillTakesItsLot() {
+        jdbc.update("INSERT INTO sales.import_request_item (import_request_id, seq, code, size, qty, unit, brand, model)"
+            + " VALUES (:ir, 2, 'Kaze', '10x10', 40, 'pcs', 'Round Factory', 'Kaze')", Map.of("ir", irA)); // unlinked, series name as code
+        lot(round("IN_TRANSIT"), irA, 40);
+        long revision = irService.revise(irA, owner).id();
+        assertRefused(() -> irService.issue(revision, null, owner), HttpStatus.CONFLICT); // the code is missing
+        var codes = new IrLineCodeService(new ImportRequestRepository(jdbc), new IrLineCodeRepository(jdbc), irService, new TicketRepository(jdbc),
+            new NotificationRepository(jdbc, new RecordingSalesMailer(jdbc)));
+        codes.correct(irService.get(revision, owner).items().get(1).id(), "KZ-1", owner);
+
+        irService.issue(revision, null, owner);
+        assertThat(jdbc.queryForList("SELECT i.code FROM sales.shipment_lot l JOIN sales.import_request_item i USING (import_request_item_id)"
+            + " WHERE l.import_request_id = :ir AND i.seq = 2", Map.of("ir", revision), String.class)).containsExactly("KZ-1");
+    }
+
+    @Test
     void aRevisionAfterDepartureCannotDropALineThatShipped() {
         jdbc.update("INSERT INTO sales.import_request_item (import_request_id, seq, code, size, qty, unit, brand, model)"
             + " VALUES (:ir, 2, 'LINE-B', '10x10', 20, 'pcs', 'Round Factory', 'Kaze')", Map.of("ir", irA));
@@ -879,8 +895,8 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     @Test
     void aLineMarkedNotDeliveredIsNoLongerWanted_theIrIsDone_theDealRollsUpOnce_andClosesWithNoAmountChanged() {
         // line 1 (40) arrived in full; line 2 (100) is on a RECEIVED round with 0 received
-        jdbc.update("INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory)"
-            + " VALUES (:t, 'Round Factory', 'Kaze', '30x30', 100, 'pcs', 1, 'Round Factory')", Map.of("t", ticketA));
+        jdbc.update("INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_product_code)"
+            + " VALUES (:t, 'Round Factory', 'Kaze', '30x30', 100, 'pcs', 1, 'Round Factory', 'Kaze')", Map.of("t", ticketA));
         long deal2 = jdbc.queryForObject("SELECT item_id FROM sales.ticket_item WHERE ticket_id = :t AND sort_order = 1", Map.of("t", ticketA), Long.class);
         jdbc.update("INSERT INTO sales.import_request_item (import_request_id, ticket_item_id, seq, code, size, qty, unit, brand, model)"
             + " VALUES (:ir, :ti, 2, 'LINE-2', '30x30', 100, 'pcs', 'Round Factory', 'Kaze')", Map.of("ir", irA, "ti", deal2));
@@ -1059,8 +1075,8 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
 
     private long secondLine(Line l, int qty) {
         long item = jdbc.queryForObject("""
-            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory)
-            VALUES (:t, 'Round Factory', 'Kaze', '30x30', :q, 'pcs', 1, 'Round Factory') RETURNING item_id""",
+            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_product_code)
+            VALUES (:t, 'Round Factory', 'Kaze', '30x30', :q, 'pcs', 1, 'Round Factory', 'Kaze') RETURNING item_id""",
             Map.of("t", l.ticket, "q", qty), Long.class);
         jdbc.update("""
             INSERT INTO sales.import_request_item (import_request_id, ticket_item_id, seq, code, size, qty, unit, brand, model)
@@ -1139,8 +1155,8 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
             new MapSqlParameterSource("c", code).addValue("by", ownerId).addValue("stage", DealStage.ORDER_RECEIVED),
             Long.class);
         jdbc.update("""
-            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory)
-            VALUES (:t, 'Round Factory', 'Raku', '20x20', :q, 'pcs', 0, 'Round Factory')""",
+            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_product_code)
+            VALUES (:t, 'Round Factory', 'Raku', '20x20', :q, 'pcs', 0, 'Round Factory', 'Raku')""",
             new MapSqlParameterSource("t", t).addValue("q", new BigDecimal("40")));
         return t;
     }

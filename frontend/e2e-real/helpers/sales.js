@@ -744,6 +744,14 @@ export async function waiveDeposit(sessions, ticketId, { policy = 'NOT_REQUIRED'
  *                    asserts 409 through this same call.
  */
 export async function createImportRequestDrafts(sessions, ticketId, { expect: expectation = 'ok' } = {}) {
+  if (expectation === 'ok') { // no IR goes out without product codes (V293): type the missing ones, as the code step does
+    const { lineCodes } = await (await sessions.sales.get(`/api/tickets/${ticketId}/import-requests/coverage`)).json();
+    const codes = lineCodes.filter((l) => l.missing).map((l) => ({ ticketItemId: l.ticketItemId, code: `E2E-${l.ticketItemId}` }));
+    if (codes.length > 0) {
+      const typed = await apiWrite(sessions.sales, 'post', `/api/tickets/${ticketId}/import-requests/line-codes`, { codes });
+      expect(typed.status(), `sales POST /api/tickets/${ticketId}/import-requests/line-codes`).toBe(200);
+    }
+  }
   const response = await apiWrite(sessions.sales, 'post', `/api/tickets/${ticketId}/import-requests`, {});
   const wantStatus = expectation === 'ok' ? 200 : expectation;
   expect(response.status(), `sales POST /api/tickets/${ticketId}/import-requests`).toBe(wantStatus);

@@ -3331,7 +3331,57 @@ function mockAddToFactoryBucket(byFactory, factoryId, item, remainingQty) {
 function mockImportLineCode(item) {
   const product = item.catalogPriceId != null
     ? mockProductPrices.find((p) => p.priceId === Number(item.catalogPriceId)) : null;
-  return product?.productCode || item.model || item.brand || `รายการ ${item.id}`;
+  return item.irCode?.code || product?.productCode || item.productCode || item.catalogProductCode || item.model || item.brand || `รายการ ${item.id}`;
+}
+
+// V293, ImportRequestQueryRepository's `lineCode.missing`: a model name is not a product code.
+function mockCodeMissing(item) {
+  const product = item.catalogPriceId != null
+    ? mockProductPrices.find((p) => p.priceId === Number(item.catalogPriceId)) : null;
+  return !(item.irCode?.code || product?.productCode || item.productCode || item.catalogProductCode);
+}
+
+const mockLineName = (item) => [item.brand, item.model].filter(Boolean).join(' ') || 'รายการสินค้า';
+
+// ImportRequestService#linesToOrder: the lines a new IR would carry now; before the order is confirmed, the quotation's lines.
+function mockLinesToOrder(ticket) {
+  if (mockAwaitsConfirm(ticket)) {
+    const approved = mockDealQuotations.filter((q) => q.ticketId === ticket.id && isDealDirectOrigin(q) && q.docStatus === 'APPROVED');
+    return approved.length === 1 ? (approved[0].items ?? []).filter((i) => (i.lineType ?? 'TILE') !== 'ADJUSTMENT' && Number(i.quantity) > 0 && i.stockSource !== 'IN_THAILAND')
+      .map((item) => ({ item, qty: Number(item.quantity), factoryName: item.factory ?? null })) : [];
+  }
+  const live = new Set(mockImportRequests
+    .filter((r) => r.ticketId === ticket.id && (r.status === 'DRAFT' || r.status === 'ISSUED')).map((r) => r.factoryId));
+  const { byFactory, pendingByNormalized, unplaced } = mockSplitFactoryCandidates(ticket);
+  const out = [];
+  for (const [factoryId, bucket] of byFactory) {
+    if (live.has(factoryId)) continue;
+    const factoryName = mockPriceImportFactories.find((f) => f.factoryId === factoryId)?.name ?? null;
+    bucket.items.forEach(({ item, remainingQty }) => out.push({ item, qty: remainingQty, factoryName }));
+  }
+  for (const p of pendingByNormalized.values()) p.lines.forEach(({ item, remainingQty }) => out.push({ item, qty: remainingQty, factoryName: p.displayName }));
+  unplaced.forEach(({ item, remainingQty }) => out.push({ item, qty: remainingQty, factoryName: null }));
+  return out;
+}
+
+function mockLineCodes(ticket) {
+  return mockLinesToOrder(ticket).map(({ item, qty, factoryName }) => ({
+    ticketItemId: item.id, name: mockLineName(item), model: item.model ?? null, color: item.color ?? null, texture: item.texture ?? null,
+    size: item.size ?? item.sizeText ?? null, qty, unit: item.rawUnit ?? item.unit ?? 'แผ่น', factoryName,
+    code: mockCodeMissing(item) ? null : mockImportLineCode(item), missing: mockCodeMissing(item),
+    askedByName: item.irCode?.askedByName ?? null, askedAt: item.irCode?.askedAt ?? null,
+    savedByName: item.irCode?.savedByName ?? null, savedAt: item.irCode?.savedAt ?? null,
+  }));
+}
+
+function mockRefuseMissingCodes(names) {
+  if (names.length > 0) fail(`กรุณาใส่รหัสสินค้าก่อนออกใบขอซื้อ: ${names.join(', ')}`, 409);
+}
+
+function mockCleanCode(raw) {
+  const code = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!code) fail('กรุณาใส่รหัสสินค้า', 400);
+  return code;
 }
 
 // Slice 6c: the coverage route's `splitPreview` — mirrors ImportRequestService#splitPreview's SHAPE and its gate
@@ -3483,8 +3533,15 @@ function mockImportRequestDto(row) {
     return dt.toISOString().slice(0, 10);
   };
   const anchor = row.firstIssuedDate;
+  const dealItems = row.ticketId == null ? [] : (db.tickets.find((t) => t.id === row.ticketId)?.items ?? []);
   return {
     ...structuredClone(row),
+    items: row.items.map((i) => {
+      const source = dealItems.find((d) => d.id === i.ticketItemId);
+      const sameAsName = source != null && String(i.code ?? '').trim().toLowerCase() !== ''
+        && [source.model, source.brand].some((n) => String(n ?? '').trim().toLowerCase() === String(i.code).trim().toLowerCase());
+      return { previousCode: null, codeChangedByName: null, codeChangedAt: null, ...structuredClone(i), codeMissing: sameAsName && mockCodeMissing(source) };
+    }),
     expectedArrivalFrom: addDays(anchor, row.leadTimeMinDays),
     expectedArrivalTo: addDays(anchor, row.leadTimeMaxDays),
     // The real renderer's block-wise pagination is not reproduced in mock mode (see the legacy
@@ -9344,7 +9401,7 @@ function applyMockOrderConfirmation(ticket, row, user, fromStatus = ticket.statu
         qtySqm: tile && sqmPerPiece > 0 ? Math.round(Number(it.quantity) * sqmPerPiece * 100) / 100 : null,
         unitBasis: 'PIECE', rawUnit: it.unit ?? null,
         proposedPrice: null, approvedPrice: null, currency: 'THB', sortOrder: i,
-        catalogPriceId: null, catalogProductCode: null, stockSalePrice: null,
+        catalogPriceId: null, catalogProductCode: null, productCode: it.productCode ?? null, irCode: it.irCode, stockSalePrice: null,
         // DealQuotationService#ticketItemsFromQuotation + coverSourcedFromStockLines: a จากสต็อก line is covered in full.
         sourcedFromStock: it.stockSource === 'IN_THAILAND',
         qtyFromStock: it.stockSource === 'IN_THAILAND' ? Number(it.quantity) : 0,
@@ -17319,7 +17376,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async get(ticketId) {
       const user = isMockOversightReader(requireSession()) ? requireSession() : requireImportSteps();
       const raw = db.tickets.find((t) => t.id === Number(ticketId));
-      if (user.role === 'import' && !(raw && importListScopeIncludes(raw))) {
+      if (user.role === 'import' && !(raw && (importListScopeIncludes(raw) || mockLinesToOrder(raw).some(({ item }) => item.irCode?.askedAt)))) {
         fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       }
       if (!raw) fail('ไม่พบงานนี้', 404);
@@ -17963,6 +18020,74 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     },
   },
   storedImportRequests: {
+    // IrLineCodeService#correct (V293): in place, same number / step / rounds; the old code is kept with who and when.
+    async correctCode(lineId, rawCode) {
+      const user = requireSession();
+      const ir = mockImportRequests.find((r) => r.items.some((i) => String(i.id) === String(lineId)));
+      const ticket = ir?.ticketId == null ? null : findTicketRaw(ir.ticketId);
+      const runsImport = runsImportSteps(user);
+      if (!runsImport && !(ir?.status === 'DRAFT' && ticket && isSalesOwner(ticket, user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (!ir) fail('ไม่พบรายการนี้ในใบขอซื้อ', 404);
+      const code = mockCleanCode(rawCode);
+      if (ir.status === 'SUPERSEDED') fail('ใบขอซื้อฉบับนี้ถูกแทนที่แล้ว แก้ไขไม่ได้', 409);
+      const line = ir.items.find((i) => String(i.id) === String(lineId));
+      const now = new Date().toISOString();
+      const old = line.code;
+      const source = (ticket?.items ?? []).find((i) => i.id === line.ticketItemId);
+      if (old === code && !(source && mockCodeMissing(source))) return delay({ emailUpdated: true });
+      Object.assign(line, { code, previousCode: old, codeChangedByName: user.name, codeChangedAt: now });
+      if (source) source.irCode = { ...source.irCode, code, savedByName: user.name, savedAt: now };
+      if (ir.status !== 'ISSUED' || !ticket) return delay({ emailUpdated: true });
+      pushEvent(ticket, user, 'IMPORT_STEP_ADVANCED', null, null, `แก้รหัสสินค้าในใบขอซื้อ ${ir.docNumber}: ${old} → ${code}`);
+      if (ir.emailSentAt || !ir.emailBody) return delay({ emailUpdated: true });
+      const had = String(ir.emailBody ?? '').includes(old);
+      ir.emailBody = String(ir.emailBody ?? '').replaceAll(old, code);
+      return delay({ emailUpdated: had });
+    },
+    // IrLineCodeService#save: whoever may issue the IR; import inside its scope or when sales asked.
+    async saveLineCodes(ticketId, codes) {
+      const user = requireSession();
+      const ticket = findTicketRaw(Number(ticketId));
+      const lines = mockLinesToOrder(ticket).map((l) => l.item);
+      const asked = lines.some((i) => i.irCode?.askedAt);
+      const importSide = runsImportSteps(user) && (user.role !== 'import' || importListScopeIncludes(ticket) || asked);
+      if (!importSide && !isSalesOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      requireActive(ticket);
+      const wanted = (codes ?? []).map((c) => {
+        const item = lines.find((i) => String(i.id) === String(c.ticketItemId));
+        if (!item) fail('รายการเปลี่ยนไปแล้ว กรุณาเปิดหน้านี้ใหม่แล้วใส่รหัสอีกครั้ง', 409);
+        return { item, code: mockCleanCode(c.code) };
+      });
+      wanted.forEach(({ item, code }) => {
+        const asker = mockCodeMissing(item) ? item.irCode?.askedById : null;
+        item.irCode = { ...item.irCode, code, savedByName: user.name, savedAt: new Date().toISOString() };
+        if (asker != null && asker !== user.id) {
+          addNotification(asker, ticket.id, ticket.code, 'IMPORT_CODE_FILLED',
+            `${user.name} ใส่รหัสสินค้าที่ขอไว้แล้ว: ${mockLineName(item)} → ${code}`, `/tickets/${ticket.id}`);
+        }
+      });
+      return delay({ lineCodes: mockLineCodes(ticket) });
+    },
+    // IrLineCodeService#ask: only whoever may issue the IR; a second ask sends nothing.
+    async askLineCodes(ticketId, ticketItemIds) {
+      const ticket = findTicketRaw(Number(ticketId));
+      const user = requireOwningRepOrCeo(ticket);
+      requireActive(ticket);
+      const lines = mockLinesToOrder(ticket).map((l) => l.item);
+      const asked = [];
+      (ticketItemIds ?? []).forEach((id) => {
+        const item = lines.find((i) => String(i.id) === String(id));
+        if (!item) fail('รายการเปลี่ยนไปแล้ว กรุณาเปิดหน้านี้ใหม่', 409);
+        if (!mockCodeMissing(item) || item.irCode?.askedAt) return;
+        item.irCode = { ...item.irCode, askedById: user.id, askedByName: user.name, askedAt: new Date().toISOString() };
+        asked.push(mockLineName(item));
+      });
+      if (asked.length > 0) {
+        db.users.filter((u) => u.role === 'import').forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'IMPORT_CODE_REQUESTED',
+          `${user.name} ขอรหัสสินค้า ${asked.length} รายการ: ${asked.join(', ')}`, `/import/deals/${ticket.id}`));
+      }
+      return delay({ lineCodes: mockLineCodes(ticket) });
+    },
     // IrLineLinkService#link: import/CEO give an unlinked IR line its deal line; a second identical call changes nothing.
     async linkLine(lineId, ticketItemId) {
       const user = requireImportSteps();
@@ -18001,6 +18126,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       const suppliedFor = (g) => suppliedLeadTimes.get(String(g.factoryName).trim().replace(/\s+/g, ' ').toLowerCase());
       mockApplyItemFactoryChoices(ticket, request);
+      mockRefuseMissingCodes(mockLinesToOrder(ticket).filter(({ item }) => mockCodeMissing(item)).map(({ item }) => mockLineName(item)));
       const groups = mockResolveFactoryGroups(ticket, request);
       if (groups.length === 0) {
         fail('งานนี้ไม่มีรายการที่ต้องออกใบขอซื้อ (ยังไม่มีรายการสินค้า หรือครอบคลุมจากสต็อกทั้งหมด)', 409);
@@ -18063,7 +18189,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireSession();
       requireStoredIrRead(ticket, user);
       // The create confirms the order first and makes the lines, so there is nothing to name yet.
-      if (mockAwaitsConfirm(ticket)) return delay({ hasUncoveredFactories: true, uncoveredFactoryNames: [], splitPreview: null });
+      if (mockAwaitsConfirm(ticket)) return delay({ hasUncoveredFactories: true, uncoveredFactoryNames: [], splitPreview: null, lineCodes: mockLineCodes(ticket) });
       // Mirrors ImportRequestService#coverage: read-only; an unresolved/unknown factory
       // (the resolver refuses without a country for a new name) counts as uncovered; only a live row covers.
       let hasUncoveredFactories = true;
@@ -18076,7 +18202,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         hasUncoveredFactories = uncovered.length > 0;
         uncoveredFactoryNames = uncovered.map((g) => g.factoryName);
       } catch { /* unresolved factory -> uncovered (no names in the mock) */ }
-      return delay({ hasUncoveredFactories, uncoveredFactoryNames, splitPreview: mockSplitPreview(ticket, user, itemFactories) });
+      return delay({ hasUncoveredFactories, uncoveredFactoryNames, splitPreview: mockSplitPreview(ticket, user, itemFactories), lineCodes: mockLineCodes(ticket) });
     },
     async get(id) {
       const row = findStoredImportRequestRaw(id);
@@ -18146,6 +18272,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       requireActive(ticket);
       if (row.status !== 'DRAFT') fail('ใบขอซื้อฉบับนี้ออกเลขไปแล้ว', 409);
       if (row.items.length === 0) fail('ใบขอซื้อยังไม่มีรายการสินค้า', 409);
+      mockRefuseMissingCodes(mockImportRequestDto(row).items.filter((i) => i.codeMissing).map((i) => mockLineName(i)));
       // Mirrors ImportRequestService.issue: a draft naming a line that is now covered from stock is refused.
       if (row.items.some((it) => {
         const ti = (ticket.items ?? []).find((i) => Number(i.id) === Number(it.ticketItemId));
@@ -18460,6 +18587,16 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     // PricingRequestCreateModal's fuzzy catalog fallback look safe under mocks while the real
     // `LIMIT :limit` could hand it a truncated, factory-alphabetical slice). Ordered the same way
     // CatalogRepository orders: f.name, then collection, then productCode.
+    async codes(q) {
+      requireSession();
+      const lower = String(q ?? '').trim().toLowerCase();
+      if (!lower) return delay({ items: [] });
+      return delay({
+        items: mockProductPrices
+          .filter((p) => p.productCode && [p.productCode, p.collection, p.productName, p.color, p.surface, p.factoryName].some((v) => (v ?? '').toLowerCase().includes(lower)))
+          .map((p) => ({ code: p.productCode, collection: p.collection, color: p.color, size: p.sizeRaw, factory: p.factoryName })),
+      });
+    },
     async prices(q, factoryId, limit) {
       requireSession();
       const lower = (q ?? '').toLowerCase();

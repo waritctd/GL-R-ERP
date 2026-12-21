@@ -30,6 +30,11 @@ import { attachTypeLabel } from '../tickets/dealTrackingMeta.js';
 import { DealAttachmentsPanel } from '../tickets/DealAttachmentsPanel.jsx';
 import { ImportRequestFactoryCard } from '../tickets/ImportRequestFactoryCard.jsx';
 import { IMPORT_ACTION_LABELS, nextImportAction } from '../tickets/importActions.js';
+import { runsImportSteps } from '../../app/permissions.js';
+import { CodeRequestLines } from './CodeRequestLines.jsx';
+
+const CODE_ONLY_FILES = 'งานนี้เปิดให้ฝ่ายนำเข้าใส่รหัสสินค้าเท่านั้น ไฟล์แนบจะเปิดดูได้เมื่องานถึงขั้นนำเข้า';
+const CODE_ONLY_COMMENTS = 'ส่งความคิดเห็นได้เมื่องานถึงขั้นนำเข้า';
 
 const NOOP = () => {};
 // Quietens the supporting panels' titles so the factory tracker keeps the only full-size heading.
@@ -129,6 +134,8 @@ function arrivalWindow(row) {
   return from === to ? formatThaiDate(from) : `${formatThaiDate(from)} – ${formatThaiDate(to)}`;
 }
 
+const missingCodeCount = (row) => (row.items ?? []).filter((it) => it.codeMissing).length;
+
 function factoryProgress(row) {
   if (row.status === 'DRAFT') return 'ร่าง';
   if (row.importStep !== 'RECEIVED') {
@@ -185,6 +192,7 @@ function FactoryTable({ rows, canWrite, canIssue, cardProps }) {
                       <tr>
                         <td className={cn(deskTable.td, 'font-bold')}>
                           {row.factoryName}
+                          {missingCodeCount(row) > 0 ? <small className="block text-xs font-normal text-warning-dark">{missingCodeCount(row)} รายการยังไม่มีรหัส</small> : null}
                           {unlinked ? <small className="block text-xs font-normal text-warning-dark">มีรายการที่ยังไม่อยู่ในรายการของงาน</small> : null}
                         </td>
                         <td className={cn(deskTable.td, 'whitespace-nowrap')}>
@@ -277,6 +285,17 @@ export function ImportDealPage({ user, showToast }) {
     queryFn: () => api.attachments.list(ticketId).then((r) => r.attachments ?? []),
     enabled: !!ticketId && dealQuery.isSuccess,
   });
+  // A deal opened early, only for a code sales asked for: its files and comments are still closed to import (403).
+  const codeOnly = attachmentsQuery.error?.status === 403;
+  const noFilesText = codeOnly ? CODE_ONLY_FILES : 'ยังไม่มีไฟล์แนบสำหรับงานนี้';
+
+  // The product codes sales asked for (V293): the same read the deal tab's code step uses.
+  const codesQuery = useQuery({
+    queryKey: [...queryKeys.storedImportRequests(ticketId), 'coverage', 'codes'],
+    queryFn: () => api.storedImportRequests.coverage(ticketId),
+    enabled: !!ticketId && dealQuery.isSuccess && runsImportSteps(user),
+  });
+  const codeRequests = (codesQuery.data?.lineCodes ?? []).filter((l) => l.missing && l.askedAt);
 
   const commentMutation = useMutation({
     mutationFn: (message) => api.tickets.comment(ticketId, { message }),
@@ -422,6 +441,9 @@ export function ImportDealPage({ user, showToast }) {
     </div>
   ) : null;
 
+  const codeRequestLines = codeRequests.length > 0 ? <CodeRequestLines ticketId={ticketId} lines={codeRequests} showToast={showToast} /> : null;
+  const codeRequestCount = `รอใส่รหัส ${codeRequests.length} รายการ`;
+
   // The focal section: per-factory tracking. Same padding as the supporting panels, but a stronger rule and the
   // full-size title (theirs are quieted), so the eye lands here first.
   const trackingPanel = (
@@ -447,7 +469,7 @@ export function ImportDealPage({ user, showToast }) {
     </Panel>
   );
 
-  const commentForm = (
+  const commentForm = codeOnly ? <p className="m-0 text-sm text-text-muted">{CODE_ONLY_COMMENTS}</p> : (
     <>
       <label className="grid gap-1.5 text-xs font-bold text-text-secondary">
         เพิ่มความคิดเห็น
@@ -505,7 +527,7 @@ export function ImportDealPage({ user, showToast }) {
       canUpload={false}
       notTerminal={false}
       user={user}
-      emptyDescription="ยังไม่มีไฟล์แนบสำหรับงานนี้"
+      emptyDescription={noFilesText}
     />
   );
 
@@ -514,9 +536,9 @@ export function ImportDealPage({ user, showToast }) {
       <ImportDealPhone
         deal={deal} stage={stage} fulfilment={fulfilment} liveRows={liveRows} issuedCount={issuedRows.length} arrivedCount={arrivedCount}
         items={items} comments={comments} attachments={attachments} attachmentsLoading={attachmentsQuery.isLoading}
-        deliveryPct={deliveryPct} cardProps={cardProps} legacyAction={legacyAction}
+        deliveryPct={deliveryPct} cardProps={cardProps} legacyAction={legacyAction} codeRequestLines={codeRequestLines} codeRequestCount={codeRequestCount}
         showGoToShipping={canAdvance && liveRows.length > 0}
-        commentText={commentText} onCommentText={setCommentText} onSubmitComment={submitComment} commentBusy={commentMutation.isPending}
+        commentText={commentText} onCommentText={setCommentText} onSubmitComment={submitComment} commentBusy={commentMutation.isPending} codeOnly={codeOnly} noFilesText={noFilesText}
       />
     );
   }
@@ -549,6 +571,7 @@ export function ImportDealPage({ user, showToast }) {
 
         <div className={deskCols}>
           <div className={deskStack}>
+            {codeRequestLines ? <DeskPanel title="เซลล์ขอรหัสสินค้า" meta={<DeskTag tone="warn">{codeRequestCount}</DeskTag>} className={PH}>{codeRequestLines}</DeskPanel> : null}
             <DeskPanel
               title="รายการสินค้า"
               meta={`ไม่แสดงราคา${deliveryPct != null ? ` · ส่งแล้ว ${deliveryPct}%` : ''}`}
@@ -653,7 +676,7 @@ export function ImportDealPage({ user, showToast }) {
                 {attachmentsQuery.isLoading ? (
                   <SkeletonText lines={2} />
                 ) : attachments.length === 0 ? (
-                  <p className="m-0 text-sm text-text-muted">ยังไม่มีไฟล์แนบสำหรับงานนี้</p>
+                  <p className="m-0 text-sm text-text-muted">{noFilesText}</p>
                 ) : attachments.map((att) => (
                   <a key={att.id} href={api.attachments.fileUrl(att.id)} target="_blank" rel="noreferrer" className="font-bold text-link no-underline [overflow-wrap:anywhere]">
                     {att.fileName}
@@ -701,6 +724,8 @@ export function ImportDealPage({ user, showToast }) {
         issuedCount={issuedRows.length}
         deliveryPct={deliveryPct}
       />
+
+      {codeRequestLines ? <Panel title="เซลล์ขอรหัสสินค้า" actions={<StatusBadge tone="warning">{codeRequestCount}</StatusBadge>} className="p-4 mobile:p-3">{codeRequestLines}</Panel> : null}
 
       {trackingPanel}
 
@@ -779,7 +804,7 @@ function irLine(row) {
 
 function ImportDealPhone({
   deal, stage, fulfilment, liveRows, issuedCount, arrivedCount, items, comments, attachments, attachmentsLoading, deliveryPct,
-  cardProps, legacyAction, showGoToShipping, commentText, onCommentText, onSubmitComment, commentBusy,
+  cardProps, legacyAction, codeRequestLines, codeRequestCount, showGoToShipping, commentText, onCommentText, onSubmitComment, commentBusy, codeOnly, noFilesText,
 }) {
   const [openId, setOpenId] = useState(null);
   const open = liveRows.find((r) => r.id === openId);
@@ -797,6 +822,8 @@ function ImportDealPhone({
         </div>
       </header>
 
+      {codeRequestLines ? <PhoneSection title="เซลล์ขอรหัสสินค้า" meta={codeRequestCount}><PhoneCard>{codeRequestLines}</PhoneCard></PhoneSection> : null}
+
       <PhoneSection title="ใบขอซื้อรายโรงงาน" meta={liveRows.length > 0 ? `${liveRows.length} โรงงาน` : null}>
         {liveRows.length === 0 ? (
           <p className="m-0 px-1 text-md text-text-muted" data-testid="import-deal-no-ir">{NO_IR_TEXT}</p>
@@ -804,7 +831,7 @@ function ImportDealPhone({
           <PhoneCard data-testid="import-deal-tracking">
             {liveRows.map((row) => (
               <PhoneRow key={row.id} onClick={() => setOpenId(row.id)} data-testid={`import-deal-ir-open-${row.id}`}
-                title={row.factoryName} lines={[irLine(row)]}
+                title={row.factoryName} lines={[irLine(row), missingCodeCount(row) > 0 ? <span key="codes" className="font-bold text-warning-dark">{missingCodeCount(row)} รายการยังไม่มีรหัส</span> : null].filter(Boolean)}
                 trailing={<PhonePill tone={row.status === 'DRAFT' ? 'neutral' : row.importStep === 'RECEIVED' ? 'ok' : 'info'}>
                   {row.status === 'DRAFT' ? 'ร่าง' : row.importStep === 'RECEIVED' ? 'ถึงโกดัง ✓' : (importStepMeta(row.importStep)?.label ?? 'ออกเลขแล้ว')}
                 </PhonePill>} />
@@ -846,6 +873,7 @@ function ImportDealPhone({
             <PhoneRow key={c.id} title={c.actorName} lines={[`${c.message} · ${formatThaiDate(c.createdAt)}`]} />
           ))}
         </PhoneCard>
+        {codeOnly ? <p className="m-0 px-1 text-md text-text-muted">{CODE_ONLY_COMMENTS}</p> : <>
         <label className="grid gap-1.5 text-md font-bold text-text-secondary">
           เพิ่มความคิดเห็น
           <textarea className="form-input min-h-21 text-lg font-normal" placeholder="พิมพ์ข้อความถึงฝ่ายขาย" value={commentText}
@@ -854,11 +882,12 @@ function ImportDealPhone({
         <Button type="button" variant="secondary" className={PHONE_BTN} disabled={commentBusy || !commentText.trim()} onClick={onSubmitComment} data-testid="import-deal-comment-submit">
           ส่งความคิดเห็น
         </Button>
+        </>}
       </PhoneSection>
 
       <PhoneSection title="ไฟล์แนบ" meta="ดูและดาวน์โหลดเท่านั้น">
         <PhoneCard data-testid="import-deal-attachments">
-          {attachmentsLoading ? <PhoneRow title="กำลังโหลด…" /> : attachments.length === 0 ? <PhoneRow title="ยังไม่มีไฟล์แนบสำหรับงานนี้" /> : attachments.map((att) => (
+          {attachmentsLoading ? <PhoneRow title="กำลังโหลด…" /> : attachments.length === 0 ? <PhoneRow title={noFilesText} /> : attachments.map((att) => (
             <a key={att.id} href={api.attachments.fileUrl(att.id)} target="_blank" rel="noreferrer"
               className="flex min-h-14 items-center gap-3 border-0 border-t border-solid border-border-subtle px-4 py-2 text-text no-underline first:border-t-0">
               <span className="grid size-9 flex-none place-items-center rounded-md bg-surface-subtle text-icon-muted"><Icon name="fileText" size={20} /></span>

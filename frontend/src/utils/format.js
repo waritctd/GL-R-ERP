@@ -7,6 +7,13 @@ export function formatThaiDate(value) {
   return `${date.getDate()} ${thaiMonths[date.getMonth()]} ${date.getFullYear() + 543}`;
 }
 
+/** "21 ธ.ค. 2569 10:42", in Bangkok time. */
+export function formatThaiDateTime(value) {
+  if (!value || Number.isNaN(new Date(value).getTime())) return '-';
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date(value));
+  return `${formatThaiDate(`${day}T12:00:00`)} ${formatBangkokTime(value)}`;
+}
+
 // Buddhist-era month/year for an `<input type="month">` value ("YYYY-MM"); display only.
 // Parses the string directly: `new Date("YYYY-MM")` is UTC midnight and can roll to the wrong
 // local month near a timezone boundary.

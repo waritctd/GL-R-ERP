@@ -6,6 +6,7 @@ import { importStepMeta } from '../importProgress/importSteps.js';
 import { cn } from '../../utils/cn.js';
 import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 import { DownloadIrButton } from './DownloadIrButton.jsx';
+import { EditIrCodeButtons } from './EditIrCodeButtons.jsx';
 import { IrNo } from './IrNo.jsx';
 import { formatQty, irRows, lotWho, roundName, roundSummaryLine, roundTypedName, singaporeArrivalFlag, stepPillText, stepTone } from './shipmentRounds.js';
 
@@ -21,7 +22,7 @@ const etaText = (round) => {
 };
 
 /** "รอจัดรอบนำเข้า":every ISSUED IR with quantity on no round, and the button that plans one. */
-export function WaitingPhone({ waiting, canOpenDeal, canDownloadIr, showToast, onPlan }) {
+export function WaitingPhone({ waiting, canOpenDeal, canDownloadIr, canEditCode = false, showToast, onPlan }) {
   return (
     <PhoneSection title="รอจัดรอบนำเข้า" meta={`${waiting.length} ใบขอซื้อ · ${new Set(waiting.map((w) => w.factoryName)).size} โรงงาน`}>
       <PhoneCard data-testid="waiting-section">
@@ -34,6 +35,7 @@ export function WaitingPhone({ waiting, canOpenDeal, canDownloadIr, showToast, o
                 {' · '}{lotWho(w)} · เหลือ {w.lines.map((l) => `${formatQty(l.remainingQty)} ${l.unit ?? ''}`.trim()).join(', ')}
               </small>
               {w.ticketId == null ? <DownloadIrButton hidden={!canDownloadIr} importRequestId={w.importRequestId} docNumber={w.docNumber} factoryName={w.factoryName} showToast={showToast} /> : null}
+              {w.ticketId == null ? <EditIrCodeButtons hidden={!canEditCode} lines={w.lines} docNumber={w.docNumber} showToast={showToast} /> : null}
             </span>
             <PhonePill tone="warn">รอจัดรอบนำเข้า</PhonePill>
           </div>
