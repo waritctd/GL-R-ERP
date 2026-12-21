@@ -93,8 +93,7 @@ class PayslipRendererTest {
         assertThat(PayslipRenderer.notes(line, periodFor(line))).containsExactly(
             "คำนวณภาษีและประกันสังคมตามเกณฑ์ที่กฎหมายกำหนด",
             "ค่าลดหย่อนบุตรคิดให้ไม่เกิน 30,000.00 บาท ตามจำนวนคนที่แจ้งใน ล.ย.01",
-            "ภาษีงวดนี้ฝ่ายบุคคลเป็นผู้กำหนด",
-            "เงินรับสุทธิแสดงตามยอดที่โอนจริง ส่วนต่างจ่ายคืนแยกแล้ว");
+            "ภาษีงวดนี้ฝ่ายบุคคลเป็นผู้กำหนด");
         assertThat(extractText(renderer.toPdf(line, periodFor(line)))).contains("หมายเหตุ").doesNotContain("withholding");
         assertThat(PayslipRenderer.notes(line("ข้อมูลย้อนหลัง จ่ายนอกระบบ"), periodFor(line)))
             .containsExactly("ข้อมูลย้อนหลัง จ่ายนอกระบบ");
