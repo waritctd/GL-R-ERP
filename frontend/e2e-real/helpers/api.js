@@ -136,3 +136,19 @@ export function apiWriteWithoutCsrf(context, method, path, data) {
     failOnStatusCode: false,
   });
 }
+
+/** Account money endpoints need a waiting slip (spec 0006): attach one as account and return its id. */
+export async function attachSlip(context, ticketId, amount) {
+  const response = await context.post('/api/payment-slips', {
+    headers: await writeHeaders(context),
+    multipart: {
+      ticketId: String(ticketId),
+      amount: String(amount),
+      transferDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date()),
+      file: { name: 'slip.png', mimeType: 'image/png', buffer: Buffer.from('89504e470d0a1a0a', 'hex') },
+    },
+    failOnStatusCode: false,
+  });
+  if (!response.ok()) throw new Error(`attach slip: ${response.status()} ${await response.text()}`);
+  return (await response.json()).slip.id;
+}

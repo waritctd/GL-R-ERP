@@ -46,6 +46,29 @@ class FinanceDealLockdownIntegrationTest extends FinanceDealTestBase {
     }
 
     @Test
+    void salesSupport_worksTheMoneyActionsOnly_noCloseNoCommentNoCommission() throws Exception {
+        long id = createS15Deal("DEPOSIT_NOTICE_ISSUED");
+        JsonNode deal = okDeal(financeMvc.perform(get("/api/finance/deals/{id}", id).session(session(supportRecorder))));
+        assertThat(deal.get("availableActions")).extracting(a -> a.get("action").asText())
+            .contains("DEPOSIT_PAID").doesNotContain("CONFIRM_CLOSE", "ADVANCE_STAGE", "RECORD_INVOICE");
+        for (String refused : List.of("comments", "close/confirm", "close/revoke", "stage")) {
+            expectStatus(financeMvc.perform(routeNamed(refused).request(id, supportRecorder)), 403, refused);
+        }
+        // the proof rule: no slip, no money
+        expectStatus(financeMvc.perform(routeNamed("deposit-paid").request(id, supportRecorder)), 400, "no slip");
+        assertThat(receiptCount(id)).isZero();
+
+        // outside account's scope, a Sales Support person who may manage all documents keeps the read only view
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
+            new MapSqlParameterSource("id", supportRecorder.id()));
+        long outside = createTicket(DealStage.NEGOTIATION);
+        insertAcceptedQuotation(outside, "QT-OUT-" + outside, new BigDecimal("1000.00"));
+        JsonNode readOnly = okDeal(financeMvc.perform(get("/api/finance/deals/{id}", outside).session(session(supportRecorder))));
+        assertThat(readOnly.get("availableActions")).isEmpty();
+        expectStatus(financeMvc.perform(routeNamed("deposit-paid").request(outside, supportRecorder)), 403, "money write outside scope");
+    }
+
+    @Test
     void everyFinanceRoute_refusesAccountOnADealBelowS10_andNothingIsWritten() throws Exception {
         long id = createTicket(DealStage.NEGOTIATION);
         insertAcceptedQuotation(id, "QT-BELOW-" + id, new BigDecimal("1000.00"));
@@ -65,7 +88,10 @@ class FinanceDealLockdownIntegrationTest extends FinanceDealTestBase {
     void depositPaid_accountOnS15_recordsTheReceiptAndAdvancesPayment() throws Exception {
         long id = createS15Deal("DEPOSIT_NOTICE_ISSUED");
 
-        JsonNode deal = okDeal(financeMvc.perform(routeNamed("deposit-paid").request(id, accountUser)));
+        long slip = waitingSlip(id, "50000.00");
+
+        JsonNode deal = okDeal(financeMvc.perform(json(post("/api/finance/deals/{id}/deposit-paid", id)
+            .session(session(accountUser)), "{\"slipId\":" + slip + "}")));
 
         assertThat(paymentStatusOf(id)).isEqualTo("DEPOSIT_PAID");
         assertThat(receiptCount(id)).isEqualTo(1);
@@ -81,7 +107,10 @@ class FinanceDealLockdownIntegrationTest extends FinanceDealTestBase {
         jdbc.update("UPDATE sales.ticket SET sales_stage = 'DELIVERY_SCHEDULING' WHERE ticket_id = :id",
             new MapSqlParameterSource("id", id));
 
-        JsonNode deal = okDeal(financeMvc.perform(routeNamed("final-payment").request(id, accountUser)));
+        long slip = waitingSlip(id, "200000.00");
+
+        JsonNode deal = okDeal(financeMvc.perform(json(post("/api/finance/deals/{id}/final-payment", id)
+            .session(session(accountUser)), "{\"slipId\":" + slip + "}")));
 
         assertThat(paymentStatusOf(id)).isEqualTo("FULLY_PAID");
         assertThat(receiptCount(id)).isEqualTo(2);

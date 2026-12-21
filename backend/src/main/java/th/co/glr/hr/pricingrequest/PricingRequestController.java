@@ -27,8 +27,10 @@ import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.pricingrequest.PricingRequestDtos.PricingRequestAttachmentDto;
 import th.co.glr.hr.pricingrequest.PricingRequestDtos.PricingRequestSummaryDto;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.CancelPricingRequestRequest;
+import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestItemsRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.CreatePricingRequestRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.CustomerChangeRevisionRequest;
+import th.co.glr.hr.pricingrequest.PricingRequestRequests.LinkPricingRequestRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.SetItemFactoryRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestAttachmentRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestRequest;
@@ -57,6 +59,27 @@ public class PricingRequestController {
         UserPrincipal user = sessions.requireUser(session);
         var created = pricingRequests.createDraft(ticketId, request, user);
         return ResponseEntity.status(HttpStatus.CREATED).body(new PricingRequestDetailResponse(created));
+    }
+
+    /** A request raised before its job is known (V283); {@code POST .../link} ties it to one. */
+    @PostMapping("/pricing-requests")
+    ResponseEntity<PricingRequestDetailResponse> createDraftWithoutJob(
+        @Valid @RequestBody CreatePricingRequestRequest request,
+        HttpSession session
+    ) {
+        UserPrincipal user = sessions.requireUser(session);
+        var created = pricingRequests.createDraft(null, request, user);
+        return ResponseEntity.status(HttpStatus.CREATED).body(new PricingRequestDetailResponse(created));
+    }
+
+    @PostMapping("/pricing-requests/{id}/link")
+    PricingRequestDetailResponse link(
+        @PathVariable long id,
+        @Valid @RequestBody LinkPricingRequestRequest request,
+        HttpSession session
+    ) {
+        UserPrincipal user = sessions.requireUser(session);
+        return new PricingRequestDetailResponse(pricingRequests.link(id, request.ticketId(), request.partyId(), user));
     }
 
     @GetMapping("/tickets/{ticketId}/pricing-requests")
@@ -115,6 +138,17 @@ public class PricingRequestController {
     ) {
         UserPrincipal user = sessions.requireUser(session);
         return new PricingRequestDetailResponse(pricingRequests.setItemFactory(id, itemId, request, user));
+    }
+
+    /** Import / CEO corrects existing lines in place — see PricingRequestService#editItems. */
+    @PutMapping("/pricing-requests/{id}/items")
+    PricingRequestDetailResponse editItems(
+        @PathVariable long id,
+        @Valid @RequestBody UpdatePricingRequestItemsRequest request,
+        HttpSession session
+    ) {
+        UserPrincipal user = sessions.requireUser(session);
+        return new PricingRequestDetailResponse(pricingRequests.editItems(id, request, user));
     }
 
     @PostMapping("/pricing-requests/{id}/cancel")

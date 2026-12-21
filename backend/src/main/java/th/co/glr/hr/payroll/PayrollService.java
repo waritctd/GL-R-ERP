@@ -193,6 +193,7 @@ public class PayrollService {
     public PayrollPeriodDto process(ProcessPayrollRequest request, UserPrincipal actor) {
         requireRole(actor, PAYROLL_EDIT_ROLES);
         LocalDate month = normalizeMonth(request.payrollMonth());
+        requireNotHistorical(month);
         PayrollPeriodDto preview = preview(month, safeInputs(request.inputs()), actor);
         requireEveryDailyRateEmployeeHasDaysWorked(preview.lines());
         long periodId = payrollRepository.saveProcessedPeriod(month, actor.employeeId(), preview.lines());
@@ -315,6 +316,7 @@ public class PayrollService {
                 "ไม่พบข้อมูลอ้างอิงสำหรับบันทึกร่างเงินเดือน กรุณาโหลดหน้าใหม่แล้วลองอีกครั้ง");
         }
         LocalDate month = normalizeMonth(request.payrollMonth());
+        requireNotHistorical(month);
         payrollRepository.lockInputDraftMonth(month);
         String currentETag = PayrollDraftETag.compute(payrollRepository.findInputDraftVersions(month));
         if (!currentETag.equals(normalizeETagToken(ifMatch))) {
@@ -424,6 +426,10 @@ public class PayrollService {
         PayrollPeriodDto period = payrollRepository.findPeriodById(periodId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงวดเงินเดือนนี้"));
         LocalDate payrollMonth = period.payrollMonth();
+        // A bank file or a PND1/SSO filing for a month the accountant already paid and filed would pay or file it twice.
+        if (kind != PayrollExportKind.PAYROLL_DETAIL) {
+            requireNotHistorical(period);
+        }
         LocalDate payDate = resolveEffectiveDate(effectiveDate, payrollMonth);
         AppProperties.Employer employer = appProperties.getPayroll().getEmployer();
         requireEmployerConfiguredForStatutoryExport(kind, employer);
@@ -448,7 +454,8 @@ public class PayrollService {
             }
             case PAYROLL_DETAIL -> {
                 PayrollPeriodDto detailPeriod;
-                if ("PROCESSED".equals(period.status())) {
+                // HISTORICAL lines are the accountant's figures: show them as stored, never recomputed.
+                if (PayrollPeriodStatus.hasPayslip(period.status())) {
                     detailPeriod = period;
                 } else {
                     List<PayrollEmployeeInputRequest> reconstructed = period.lines().stream()
@@ -644,7 +651,7 @@ public class PayrollService {
         requireRole(actor, PAYROLL_VIEW_ROLES);
         PayrollPeriodDto period = payrollRepository.findPeriodById(periodId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงวดเงินเดือนนี้"));
-        if (!"PROCESSED".equals(period.status())) {
+        if (!PayrollPeriodStatus.hasPayslip(period.status())) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "งวดนี้ยังไม่ได้ประมวลผล ไม่สามารถดาวน์โหลดสลิปเงินเดือนทั้งหมดได้");
         }
@@ -688,6 +695,7 @@ public class PayrollService {
             .filter(item -> item.id() != null && item.id() == lineId)
             .findFirst()
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรายการเงินเดือนนี้"));
+        requireProcessedPayslip(period);
         byte[] pdf = payslipRenderer.toPdf(line, period);
         auditPayrollLineAccess("VIEW_PAYSLIP_PDF", actor, period, line,
             "earnings,sso,tax,deductions,net_pay,bank_account");
@@ -701,14 +709,47 @@ public class PayrollService {
         }
         PayrollPeriodDto period = payrollRepository.findPeriodById(periodId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงวดเงินเดือนนี้"));
+        return paidPayslipPdf(period, actor.employeeId(), actor, "VIEW_OWN_PAYSLIP_PDF");
+    }
+
+    /** Any employee's payslip for a paid period, issued on their behalf by HR or CEO. */
+    public byte[] employeePayslipPdf(long periodId, long employeeId, UserPrincipal actor) {
+        requireRole(actor, PAYROLL_VIEW_ROLES);
+        PayrollPeriodDto period = payrollRepository.findPeriodById(periodId)
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงวดเงินเดือนนี้"));
+        return paidPayslipPdf(period, employeeId, actor, "VIEW_PAYSLIP_PDF");
+    }
+
+    // A payslip carries the paymaster's signature, so only for a period that was actually paid: run here
+    // (PROCESSED) or paid outside the ERP and loaded for its documents (HISTORICAL).
+    static void requireProcessedPayslip(PayrollPeriodDto period) {
+        if (!PayrollPeriodStatus.hasPayslip(period.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "งวดนี้ยังไม่ได้ประมวลผล ไม่สามารถออกสลิปเงินเดือนได้");
+        }
+    }
+
+    /** HISTORICAL months hold the accountant's figures and are already in the YTD seed: no write may touch them. */
+    static void requireNotHistorical(PayrollPeriodDto period) {
+        if (PayrollPeriodStatus.isHistorical(period.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, PayrollPeriodStatus.HISTORICAL_READ_ONLY_MESSAGE);
+        }
+    }
+
+    private void requireNotHistorical(LocalDate payrollMonth) {
+        if (payrollRepository.findPeriodStatusByMonth(payrollMonth).filter(PayrollPeriodStatus::isHistorical).isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, PayrollPeriodStatus.HISTORICAL_READ_ONLY_MESSAGE);
+        }
+    }
+
+    private byte[] paidPayslipPdf(PayrollPeriodDto period, long employeeId, UserPrincipal actor, String action) {
         PayrollLineDto line = period.lines().stream()
-            .filter(item -> item.employeeId() == actor.employeeId())
+            .filter(item -> item.employeeId() == employeeId)
             .findFirst()
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบสลิปเงินเดือนสำหรับงวดนี้"));
+        requireProcessedPayslip(period);
         byte[] pdf = payslipRenderer.toPdf(line, period);
-        auditPayrollLineAccess("VIEW_OWN_PAYSLIP_PDF", actor, period, line,
-            "earnings,sso,tax,deductions,net_pay,bank_account");
-        auditService.record(actor, "VIEW_OWN_PAYSLIP_PDF", "payroll_line", line.id(), null, auditPayload(period, line));
+        auditPayrollLineAccess(action, actor, period, line, "earnings,sso,tax,deductions,net_pay,bank_account");
+        auditService.record(actor, action, "payroll_line", line.id(), null, auditPayload(period, line));
         return pdf;
     }
 

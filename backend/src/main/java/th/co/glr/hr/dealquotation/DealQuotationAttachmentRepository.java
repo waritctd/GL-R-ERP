@@ -122,26 +122,43 @@ public class DealQuotationAttachmentRepository {
     }
 
     /**
-     * Removes the file, row and bytes, if the quotation it is stored on is a DRAFT when the
-     * statement runs, and answers how many rows went. Zero means the quotation is no longer a
-     * draft, or the file is already gone.
+     * Removes the file, row and bytes, if the quotation it is stored on is not final (DRAFT or
+     * PENDING_APPROVAL) when the statement runs, and answers how many rows went. Zero means the
+     * quotation is final by now, or the file is already gone.
      *
-     * <p>What must never happen is a delete AFTER the approver has the document. A first submit
-     * that has committed is caught here, by the status. The status is read from a joined row
-     * that is neither locked nor re-read, so a submit still in flight is not seen. That delete
-     * lands as one made just before the submit, which is allowed. A resubmission leaves the row
-     * a DRAFT, so this statement cannot see it at all. The service closes that one with the
-     * deal's lock.
+     * <p>What must never happen is a delete after the quotation is approved: this statement
+     * catches a committed approval by the status. A resubmission leaves the old row a DRAFT, so
+     * this statement cannot see it at all. The service closes that one with the deal's lock.
      */
-    public int deleteFromDraft(long attachmentId) {
+    public int deleteBeforeFinal(long attachmentId) {
+        // FOR SHARE: an approval in flight is waited for and then re-checked, not read past.
         return jdbc.update("""
+            WITH open_quotation AS (
+                SELECT q.quotation_id
+                  FROM sales.quotation q
+                  JOIN hr.file_attachment f ON f.owner_id = q.quotation_id
+                 WHERE f.attachment_id = :attachmentId
+                   AND f.domain = :domain
+                   AND q.doc_status IN ('DRAFT', 'PENDING_APPROVAL')
+                   FOR SHARE OF q
+            )
             DELETE FROM hr.file_attachment fa
-             USING sales.quotation q
+             USING open_quotation q
              WHERE fa.attachment_id = :attachmentId
                AND fa.domain = :domain
                AND q.quotation_id = fa.owner_id
-               AND q.doc_status = 'DRAFT'
             """, Map.of("attachmentId", attachmentId, "domain", DOMAIN));
+    }
+
+    /**
+     * Locks the quotation against approval until the caller's transaction ends, and answers whether
+     * it still takes files. An approval already in flight is waited for and then re-checked.
+     */
+    public boolean lockOpenQuotation(long quotationId) {
+        return !jdbc.queryForList(
+            "SELECT 1 FROM sales.quotation WHERE quotation_id = :id"
+                + " AND doc_status IN ('DRAFT', 'PENDING_APPROVAL') FOR SHARE",
+            Map.of("id", quotationId), Integer.class).isEmpty();
     }
 
     private static DealQuotationAttachmentDto map(ResultSet rs) throws SQLException {

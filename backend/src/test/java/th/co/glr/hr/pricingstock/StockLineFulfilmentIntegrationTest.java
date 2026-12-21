@@ -2,6 +2,7 @@ package th.co.glr.hr.pricingstock;
 
 import th.co.glr.hr.ticket.DeliveryRoundFixture;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -112,16 +113,26 @@ class StockLineFulfilmentIntegrationTest extends AbstractStockLineIntegrationTes
     // ── B6: STOCK delivery without any reserve ───────────────────────────────────────────
 
     @Test
-    void b6_stockOnlyDeal_atStep13_aStockDeliveryOfTheFullQty_succeedsWithoutReserveStock() {
+    void b6_stockOnlyDeal_noDepositYet_aStockDeliveryOfTheFullQty_succeedsAndOneOverIsRefused() {
         long pcr = acceptedPcr(Set.of(), stockLine("Stock A", IN_THAILAND, 10));
         acceptQuotation(pcr, 30);
         orderConfirmation.confirmOrder(pcr, confirmRequest(), salesActor);
-        recordDeposit();
         long itemId = ticketItemId("Stock A");
 
         DeliveryRoundFixture.ensureInvoicedRound(jdbc, ticketId);
+        // Request #141: the warehouse manager records the delivery, not the rep.
+        long whId = new th.co.glr.hr.employee.EmployeeRepository(jdbc,
+            new th.co.glr.hr.employee.EmployeeReferenceRepository(jdbc), new th.co.glr.hr.employee.EmployeeCodeGenerator(jdbc))
+            .create(new th.co.glr.hr.employee.UpsertEmployeeRequest(null, null, "ผู้จัดการคลัง สต็อก", null, null, null, null, null, null, null,
+                "wh-mgr-stock@glr.co.th", null, "WH", "คลังสินค้า", "คลังสินค้า", "ผู้จัดการ", null, null, "ACT",
+                new BigDecimal("30000"), null, null, null, null, null, null, null));
+        var warehouse = new th.co.glr.hr.auth.UserPrincipal(whId, "wh-mgr-stock@glr.co.th", "warehouse", "warehouse", whId, true,
+            java.time.LocalDate.of(2020, 1, 1), false, null, false);
+        assertThatThrownBy(() -> ticketService.recordPartialDelivery(ticketId, new RecordDeliveryRequest("STOCK", null,
+            List.of(new RecordDeliveryRequest.Line(itemId, new BigDecimal("11"))), null), warehouse))
+            .hasMessageContaining("เกิน"); // the round covers 10: one over is refused
         var after = ticketService.recordPartialDelivery(ticketId, new RecordDeliveryRequest("STOCK", null,
-            List.of(new RecordDeliveryRequest.Line(itemId, new BigDecimal("10"))), null), salesActor);
+            List.of(new RecordDeliveryRequest.Line(itemId, new BigDecimal("10"))), null), warehouse);
 
         assertThat(after.items()).singleElement()
             .satisfies(i -> assertThat(i.qtyDelivered()).isEqualByComparingTo("10"));
@@ -152,8 +163,8 @@ class StockLineFulfilmentIntegrationTest extends AbstractStockLineIntegrationTes
                 continue;
             }
             long ticketItem = jdbc.queryForObject("""
-                INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory)
-                VALUES (:t, 'SCG', :model, '60x60', 1, 'pcs', :sort, :factory)
+                INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_product_code)
+                VALUES (:t, 'SCG', :model, '60x60', 1, 'pcs', :sort, :factory, :model)
                 RETURNING item_id
                 """, new MapSqlParameterSource().addValue("t", ticketId).addValue("model", item.model())
                     .addValue("sort", sort++)

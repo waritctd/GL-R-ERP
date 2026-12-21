@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import th.co.glr.hr.dealparty.DealPartyService;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.dealquotation.DealQuotationDtos.DealQuotationDto;
@@ -41,16 +42,19 @@ public class DocumentChainService {
     private final DepositNoticeRepository depositNotices;
     private final RemainingInvoiceRepository remainingInvoices;
     private final DealQuotationService quotations;
+    private final DealPartyService dealParties;
 
     public DocumentChainService(DocumentChainRepository chain, TicketRepository tickets,
                                 DepositNoticeService depositNoticeService, DepositNoticeRepository depositNotices,
-                                RemainingInvoiceRepository remainingInvoices, DealQuotationService quotations) {
+                                RemainingInvoiceRepository remainingInvoices, DealQuotationService quotations,
+                                DealPartyService dealParties) {
         this.chain = chain;
         this.tickets = tickets;
         this.depositNoticeService = depositNoticeService;
         this.depositNotices = depositNotices;
         this.remainingInvoices = remainingInvoices;
         this.quotations = quotations;
+        this.dealParties = dealParties;
     }
 
     /**
@@ -66,7 +70,7 @@ public class DocumentChainService {
         List<RemainingInvoiceDocumentDto> invoices = remainingInvoices.findByTicket(ticketId);
 
         DocumentChainRules.Facts facts = new DocumentChainRules.Facts(s.status(), s.lifecycle(), s.depositPolicy(),
-            s.paymentStatus(), s.fulfillmentStatus(),
+            s.paymentStatus(),
             notices.stream().anyMatch(d -> "DRAFT".equals(d.status())),
             notices.stream().anyMatch(d -> "ISSUED".equals(d.status())),
             invoices.stream().anyMatch(r -> "DRAFT".equals(r.status())),
@@ -82,10 +86,16 @@ public class DocumentChainService {
             ? chain.findOrderConfirmedAt(ticketId).orElse(null) : null;
         boolean confirmable = TicketStatus.DRAFT.equals(s.status()) && DealLifecycle.ACTIVE.equals(s.lifecycle())
             && !promoted;
+        DealPartyService.BidUndo bidUndo = dealParties.bidUndoState(s, actor);
+        DealPartyService.WinnerUndo winnerUndo = dealParties.winnerUndoState(s, actor);
+        String undoRefusal = promoted ? quotations.orderConfirmationUndoRefusal(s) : null;
         DocumentChainDto.Order order = new DocumentChainDto.Order(confirmed, confirmable,
             confirmedRow == null ? null : confirmedRow.id(), confirmedRow == null ? null : confirmedRow.number(),
-            confirmedAt, promoted && quotations.isOrderConfirmationUndoable(s),
-            promoted ? tickets.findPromotionEvent(ticketId).map(TicketRepository.PromotionEvent::eventId).orElse(null) : null);
+            confirmedAt, promoted && undoRefusal == null, undoRefusal,
+            promoted ? tickets.findPromotionEvent(ticketId).map(TicketRepository.PromotionEvent::eventId).orElse(null) : null,
+            bidUndo != null && bidUndo.refusal() == null, bidUndo == null ? null : bidUndo.refusal(),
+            bidUndo == null ? null : bidUndo.outcomeId(), bidUndo == null ? List.of() : bidUndo.childCodes(),
+            winnerUndo != null && winnerUndo.refusal() == null, winnerUndo == null ? null : winnerUndo.refusal());
 
         // ── deposit notice: the deal page's pick — the DRAFT, else the latest ISSUED ──
         DepositNoticeDto draftNotice = notices.stream().filter(d -> "DRAFT".equals(d.status())).findFirst().orElse(null);
@@ -107,7 +117,9 @@ public class DocumentChainService {
             draftNotice != null, DocumentChainRules.PAID.equals(depositState));
 
         // ── remaining invoice: the deal page's pick — the ISSUED, else the DRAFT ──
-        RemainingInvoiceDocumentDto invoice = invoices.stream().filter(r -> "ISSUED".equals(r.status())).findFirst()
+        // several partial notices may stand at once (spec 0029): a whole-balance one leads, else the first partial
+        RemainingInvoiceDocumentDto invoice = invoices.stream().filter(r -> "ISSUED".equals(r.status()) && !r.partial()).findFirst()
+            .or(() -> invoices.stream().filter(r -> "ISSUED".equals(r.status())).findFirst())
             .orElseGet(() -> invoices.stream().filter(r -> "DRAFT".equals(r.status())).findFirst().orElse(null));
         String remainingState = DocumentChainRules.remainingState(facts);
         String remainingReason = DocumentChainRules.remainingBlockedReason(facts);

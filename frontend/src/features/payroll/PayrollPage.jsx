@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -22,6 +22,9 @@ import { useIsMobile, useMediaQuery } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { bangkokMonthStartIso, formatMoney, formatShortDate, formatThaiMonthYearFromMonthInputValue, payrollStatusLabel as statusInfo } from '../../utils/format.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
+import { PhoneActionBar } from '../../components/layout/PhoneShell.jsx';
+import { PHONE_BTN, PHONE_PAD, PhoneCard, PhoneKv, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
+import { PayrollPhoneActions, PayrollPhoneHome, PayrollPhonePersonHead, PayrollPhoneSection, PayrollPhoneSpecial } from './PayrollPhone.jsx';
 
 // Reproduces `.panel` for the detail sidebar, which must stay a real <aside> element — Layout.jsx's Panel
 // always renders a <section> and has no `as` prop, so the exact utility string is duplicated here rather than
@@ -674,6 +677,12 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
+// Phone (H21) draws the same disclosures as board rows grouped in one card. Desktop uses a Fragment: any real
+// element would break CollapsibleSection's sibling spacing.
+function PhoneGroup({ children }) {
+  return <div className="overflow-hidden rounded-md border border-solid border-border bg-surface">{children}</div>;
+}
+
 export function PayrollPage({ user, showToast }) {
   const isMobile = useIsMobile();
   // PayrollController mirrors this split: every GET, plus the non-persisting POST /preview and
@@ -683,12 +692,22 @@ export function PayrollPage({ user, showToast }) {
   // deliberately NOT a `role !== 'ceo'` denylist, which would fail OPEN to any role later added to
   // canViewPayroll. `hasPermission(undefined, ...)` is false, so every caller (including tests) must
   // pass a real user.
-  const canManage = hasPermission(user?.role, 'canManagePayroll');
+  const canManagePayroll = hasPermission(user?.role, 'canManagePayroll');
   const [month, setMonth] = useState(() => bangkokMonthStartIso().slice(0, 7));
   const [period, setPeriod] = useState(null);
+  // HISTORICAL = paid outside the ERP, loaded only for its payslips. The backend refuses every write to it
+  // (PayrollService#requireNotHistorical), so the month reads like the CEO view: no draft, no process, no email.
+  const isHistorical = period?.status === 'HISTORICAL';
+  const canManage = canManagePayroll && !isHistorical;
+  const readOnlyLabel = isHistorical ? 'ข้อมูลย้อนหลัง จ่ายนอกระบบ — อ่านอย่างเดียว' : 'มุมมองสำหรับผู้บริหาร — อ่านอย่างเดียว';
   const [adjustments, setAdjustments] = useState({});
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  // Phone: the person page is `?employee=<id>` so the header's back link and the browser back both return to the month.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const phoneEmployee = isMobile ? searchParams.get('employee') : null;
+  const personOpen = isMobile ? phoneEmployee !== null : detailOpen;
+  const [actionsSheet, setActionsSheet] = useState(null);
   // The detail panel has two presentations: >=1366px is a persistent side panel next to the table;
   // below that it is a fixed slide-over overlay. The query is the JS-side mirror of the CSS
   // `payroll-wide:` custom variant (`min-width: 1366px`, see index.css's `@custom-variant`) so the
@@ -739,8 +758,8 @@ export function PayrollPage({ user, showToast }) {
   const queryClient = useQueryClient();
 
   const selectedLine = useMemo(
-    () => (period?.lines || []).find((line) => Number(line.employeeId) === Number(selectedEmployeeId)) || period?.lines?.[0] || null,
-    [period, selectedEmployeeId],
+    () => (period?.lines || []).find((line) => Number(line.employeeId) === Number(phoneEmployee ?? selectedEmployeeId)) || period?.lines?.[0] || null,
+    [period, selectedEmployeeId, phoneEmployee],
   );
   const selectedAdjustment = selectedLine
     ? adjustments[selectedLine.employeeId] || adjustmentFromLine(selectedLine)
@@ -794,6 +813,10 @@ export function PayrollPage({ user, showToast }) {
 
   function selectPayrollLine(line) {
     setSelectedEmployeeId(line.employeeId);
+    if (isMobile) {
+      setSearchParams({ employee: String(line.employeeId) });
+      return;
+    }
     setDetailOpen(true);
   }
 
@@ -804,7 +827,7 @@ export function PayrollPage({ user, showToast }) {
   // Focus trap + Escape-to-close + focus restoration, shared with Modal.jsx via useDialogFocus.
   // `active` is false in the >=1366px persistent side panel, which must not steal Tab or respond to
   // Escape since the rest of the page beside it is not hidden.
-  useDialogFocus({ active: isOverlayPanel && detailOpen, containerRef: detailPanelRef, onClose: closeDetailPanel });
+  useDialogFocus({ active: isOverlayPanel && !isMobile && detailOpen, containerRef: detailPanelRef, onClose: closeDetailPanel });
 
   // react-query so this page shares the cache (approvals elsewhere invalidate the `['payroll']`
   // prefix) and gets a 60s poll + window-focus refetch. One combined queryFn (period + suggestions +
@@ -1270,7 +1293,7 @@ export function PayrollPage({ user, showToast }) {
   }
 
   async function downloadPayslipsZip() {
-    if (!period?.id || period?.status !== 'PROCESSED') return;
+    if (!period?.id || !(period?.status === 'PROCESSED' || period?.status === 'HISTORICAL')) return;
     setSaving(true);
     try {
       const blob = await api.payroll.downloadPayslipsZip(period.id);
@@ -1354,7 +1377,7 @@ export function PayrollPage({ user, showToast }) {
 
   const hasLoadedLines = period?.lineCount > 0;
   const hasSavedPeriod = Boolean(period?.id);
-  const hasProcessedPeriod = hasSavedPeriod && period?.status === 'PROCESSED';
+  const hasProcessedPeriod = hasSavedPeriod && (period?.status === 'PROCESSED' || isHistorical);
   const disabledBecauseBusy = saving ? 'กำลังทำรายการอื่นอยู่' : null;
   const needsSavedPeriod = 'ต้องมีรอบเงินเดือนที่บันทึกแล้วก่อน';
   const needsProcessedPeriod = 'ต้องประมวลผลเงินเดือนก่อนสร้างเอกสารนี้';
@@ -1365,11 +1388,12 @@ export function PayrollPage({ user, showToast }) {
       const disabledReason = disabledBecauseBusy
         || (isDetailKind
           ? (!hasLoadedLines ? needsLines : null)
-          : (!hasSavedPeriod ? needsSavedPeriod : null));
+          : (!hasSavedPeriod ? needsSavedPeriod : isHistorical ? 'งวดย้อนหลังจ่ายและยื่นนอกระบบแล้ว' : null));
       return {
         key: `export-${kind.value}`,
         label: `ดาวน์โหลด ${kind.label}`,
         icon: 'fileText',
+        hint: kind.extension === 'txt' ? 'ไฟล์ .txt' : 'ไฟล์ Excel',
         onSelect: () => generateExportFile(kind.value),
         disabled: Boolean(disabledReason),
         disabledReason,
@@ -1381,7 +1405,7 @@ export function PayrollPage({ user, showToast }) {
       icon: 'fileText',
       onSelect: downloadPayslipsZip,
       disabled: Boolean(disabledBecauseBusy || !hasProcessedPeriod),
-      disabledReason: disabledBecauseBusy || (!hasSavedPeriod ? needsSavedPeriod : period?.status !== 'PROCESSED' ? needsProcessedPeriod : null),
+      disabledReason: disabledBecauseBusy || (!hasSavedPeriod ? needsSavedPeriod : !hasProcessedPeriod ? needsProcessedPeriod : null),
     },
     // POST /{periodId}/distribute is hasRole('HR') only -- omitted entirely for a read-only CEO session rather
     // than shown disabled (nothing on this page lets CEO reach a state where it would ever become available, so a
@@ -1390,6 +1414,7 @@ export function PayrollPage({ user, showToast }) {
       key: 'email-payslips',
       label: 'ส่งอีเมลสลิปเงินเดือน',
       icon: 'mail',
+      hint: 'เฉพาะฝ่ายบุคคล · ต้องมีรอบที่บันทึกแล้ว',
       onSelect: distributePayslips,
       disabled: Boolean(disabledBecauseBusy || !hasSavedPeriod),
       disabledReason: disabledBecauseBusy || (!hasSavedPeriod ? needsSavedPeriod : null),
@@ -1406,6 +1431,9 @@ export function PayrollPage({ user, showToast }) {
         : draftDirty
           ? 'รอบันทึกอัตโนมัติ'
           : 'บันทึกแล้ว';
+  const Section = isMobile ? PayrollPhoneSection : CollapsibleSection;
+  const Group = isMobile ? PhoneGroup : Fragment;
+  const SpecialSection = isMobile ? PayrollPhoneSpecial : CollapsibleSection;
   const taxAndSsoTotal = Number(period?.totalWithholdingTax || 0) + Number(period?.totalSocialSecurity || 0);
   const payrollSummaryItems = [
     { key: 'status', label: 'สถานะรอบ', value: status.label, helper: period?.status === 'PREVIEW' ? 'ยังไม่ปิดรอบ' : 'สถานะเงินเดือน' },
@@ -1414,8 +1442,68 @@ export function PayrollPage({ user, showToast }) {
     { key: 'net', label: 'ยอดโอนสุทธิ', value: formatMoney(period?.totalNet), helper: 'Net transfer' },
   ];
 
+  if (isMobile && !personOpen) {
+    const draftTone = draftSaveStatus === 'conflict' || draftSaveStatus === 'error' ? 'bad' : draftDirty || draftSaving ? 'warn' : 'ok';
+    return (
+      <>
+        <PayrollPhoneHome
+          month={month}
+          onMonth={setMonth}
+          period={period}
+          status={status}
+          loading={loading}
+          canManage={canManage}
+          draftLabel={canSaveDraft ? draftStatusLabel : null}
+          draftTone={draftTone}
+          pendingLeaveCount={pendingSubmittedLeaveCount}
+          reconciled={payrollReconciliation.mismatches.length === 0}
+          lines={periodLines}
+          lineWarning={(line) => {
+            if (line.payType !== 'D') return null;
+            const adjustment = adjustments[line.employeeId] || adjustmentFromLine(line);
+            return parsePayrollNumber(adjustment.daysWorked) > 0 ? null : 'ยังไม่ได้ระบุจำนวนวันทำงาน';
+          }}
+          onSelect={selectPayrollLine}
+          saving={saving}
+          onSave={isHistorical ? null : canManage ? saveDraftAndPreview : preview}
+          onOpenActions={(withProcess) => setActionsSheet({ process: withProcess })}
+          processReady={!emptyPeriod}
+          readOnlyNote={canManage ? null : readOnlyLabel}
+          conflict={canSaveDraft && draftSaveStatus === 'conflict' ? (
+            <div role="alert" className="grid gap-2 rounded-md border border-solid border-danger-border bg-danger-bg px-3.5 py-3 text-phone-md font-bold text-danger">
+              <span>{draftConflictMessage || 'มีผู้ใช้อื่นบันทึกร่างเงินเดือนของงวดนี้ไปแล้ว ข้อมูลที่คุณพิมพ์ไว้ยังไม่ได้บันทึกและยังอยู่ในฟอร์ม กรุณาโหลดข้อมูลใหม่ก่อนบันทึกอีกครั้ง'}</span>
+              <Button type="button" variant="secondary" className={PHONE_BTN} onClick={reloadAfterDraftConflict}><Icon name="refresh" />โหลดข้อมูลใหม่</Button>
+            </div>
+          ) : null}
+          taxSection={<TaxTreatmentMatrixSection payrollMonth={month} showToast={showToast} canManage={canManagePayroll} />}
+        />
+        {actionsSheet ? (
+          <PayrollPhoneActions
+            open
+            onClose={() => setActionsSheet(null)}
+            month={month}
+            period={period}
+            payDate={payDate}
+            onPayDate={setPayDate}
+            payDateDisabled={saving || !(period?.lineCount > 0)}
+            documentItems={payrollDocumentItems}
+            canSaveDraft={canSaveDraft}
+            onReload={reloadAfterDraftConflict}
+            onConfirm={canManage ? async () => { await confirmProcessPayroll(); setActionsSheet(null); } : null}
+            confirmBlockedReason={processBlockedReason}
+            busy={saving}
+            phrase={MOBILE_PROCESS_CONFIRM_PHRASE}
+            totals={{ gross: period?.totalGross, deductions: period?.totalDeductions, net: period?.totalNet }}
+          />
+        ) : null}
+      </>
+    );
+  }
+
   return (
     <PageStack className="mobile:gap-3">
+      {!isMobile && (
+      <>
       <PageHeader
         title="ประมวลผลเงินเดือน"
         subtitle="Payroll Processing"
@@ -1425,7 +1513,7 @@ export function PayrollPage({ user, showToast }) {
                 (every GET plus the non-persisting preview endpoints) while every write stays HR-only;
                 this badge is the cue that the missing controls below are intentional. */}
             {!canManage && (
-              <StatusBadge tone="info">มุมมองสำหรับผู้บริหาร — อ่านอย่างเดียว</StatusBadge>
+              <StatusBadge tone="info">{readOnlyLabel}</StatusBadge>
             )}
             <label className="inline-flex items-center gap-2 m-0 text-[length:var(--text-sm)] font-extrabold">
               รอบเดือน
@@ -1530,7 +1618,7 @@ export function PayrollPage({ user, showToast }) {
             <Button
               type="button"
               onClick={canManage ? saveDraftAndPreview : preview}
-              disabled={loading || saving}
+              disabled={loading || saving || isHistorical}
               title={canManage
                 ? 'บันทึกร่างข้อมูลเงินเดือนที่พิมพ์ไว้ แล้วคำนวณตัวอย่างจากข้อมูลล่าสุด'
                 : 'คำนวณตัวอย่างจากข้อมูลล่าสุด โดยยังไม่ประมวลผลเงินเดือน'}
@@ -1633,7 +1721,7 @@ export function PayrollPage({ user, showToast }) {
           PayrollCalculator#calculateClassified's classification gate for any component beyond the
           backfill defaults. Collapsed by default so it does not compete with the main workflow;
           one employee per sub-section ("never a shrunken fifteen-column table" on mobile). */}
-      <TaxTreatmentMatrixSection payrollMonth={month} showToast={showToast} canManage={canManage} />
+      <TaxTreatmentMatrixSection payrollMonth={month} showToast={showToast} canManage={canManagePayroll} />
 
       {/* Layout at the call site (Tailwind-first). Two states: below the `payroll-wide:` custom
           variant (the panel's overlay floor, see isDesktopPanel) the table is the only in-flow
@@ -1641,6 +1729,8 @@ export function PayrollPage({ user, showToast }) {
           `minmax(0, ...)` on both tracks, never a bare `1fr`: a bare fr track floors at min-content
           and pushed the panel off-canvas. The 310px floor lets 1366px keep the persistent panel
           while paying for the table's 714px floor and the 16px gap; 1280px stays overlay. */}
+      </>
+      )}
       <section className="grid grid-cols-[minmax(0,1fr)] payroll-wide:grid-cols-[minmax(0,1fr)_minmax(310px,0.3fr)] gap-4 items-start">
         {/* While the detail panel is an open overlay dialog (<1366px), the page behind the backdrop
             must be unreachable, not just dimmed, or Tab walks a keyboard/screen-reader user into
@@ -1648,7 +1738,7 @@ export function PayrollPage({ user, showToast }) {
             and tab order. `'' : undefined`, not a boolean: React 18 only renders the bare `inert`
             attribute for a truthy STRING; `inert={true}` is dropped. */}
         <div
-          className="payroll-table-region"
+          className="payroll-table-region mobile:hidden"
           style={{ '--payroll-table-columns': payrollGridColumns }}
           inert={isOverlayPanel && detailOpen ? '' : undefined}
         >
@@ -1694,7 +1784,7 @@ export function PayrollPage({ user, showToast }) {
             <button aria-hidden="true">: an interactive element hidden from the accessibility tree is
             the anti-pattern Modal's backdrop avoids. A click still closes the panel. */}
         <div
-          className={cn('payroll-detail-backdrop', detailOpen && 'is-open')}
+          className={cn('payroll-detail-backdrop mobile:hidden', detailOpen && 'is-open')}
           role="presentation"
           onClick={closeDetailPanel}
         />
@@ -1712,19 +1802,31 @@ export function PayrollPage({ user, showToast }) {
             PANEL_CLASS,
             'payroll-detail-panel',
             '@container',
-            'mobile:inset-0 mobile:max-h-[100dvh] mobile:w-full mobile:rounded-none mobile:border-0 mobile:p-4 mobile:pt-0 mobile:[&_input:not([type=checkbox])]:min-h-[44px] mobile:[&_select]:min-h-[44px]',
-            detailOpen && 'is-open',
+            // Phone: the person page sits in the shell's page area, not over it (H21).
+            'mobile:static mobile:grid mobile:gap-3 mobile:inset-auto mobile:max-h-none mobile:w-full mobile:translate-y-0 mobile:overflow-visible mobile:rounded-none mobile:border-0 mobile:bg-transparent mobile:p-0 mobile:shadow-none mobile:[&_input:not([type=checkbox])]:min-h-[44px] mobile:[&_select]:min-h-[44px]',
+            personOpen && 'is-open',
           )}
           onBlurCapture={handleAdjustmentBlur}
           // Dialog semantics apply ONLY in overlay mode (<1366px). At >=1366px this is a persistent
           // side panel that never traps focus or blocks the page, so role/aria-modal/aria-labelledby
           // must be absent there.
-          role={isOverlayPanel && detailOpen ? 'dialog' : undefined}
-          aria-modal={isOverlayPanel && detailOpen ? 'true' : undefined}
-          aria-labelledby={isOverlayPanel && detailOpen ? 'payroll-detail-title' : undefined}
+          role={isOverlayPanel && !isMobile && detailOpen ? 'dialog' : undefined}
+          aria-modal={isOverlayPanel && !isMobile && detailOpen ? 'true' : undefined}
+          aria-labelledby={isOverlayPanel && !isMobile && detailOpen ? 'payroll-detail-title' : undefined}
         >
           {selectedLine && selectedAdjustment ? (
             <>
+              {isMobile && (
+                <PayrollPhonePersonHead
+                  line={selectedLine}
+                  month={month}
+                  status={status}
+                  draftLabel={canSaveDraft ? draftStatusLabel : null}
+                  saved={draftStatusLabel === 'บันทึกแล้ว'}
+                />
+              )}
+              {!isMobile && (
+              <>
               <Panel.Header className="payroll-detail-panel-header mobile:sticky mobile:top-0 mobile:z-10 mobile:-mx-4 mobile:mb-4 mobile:border-b mobile:border-border mobile:bg-surface mobile:px-4 mobile:py-3">
                 <div>
                   <h2 id="payroll-detail-title" className="m-0 text-lg">{selectedLine.employeeName}</h2>
@@ -1771,7 +1873,18 @@ export function PayrollPage({ user, showToast }) {
                 <MiniMetric label="เงินโอนสุทธิ" value={formatMoney(selectedLine.netPay)} />
               </div>
 
-              {period?.id && selectedLine.id ? (
+              </>
+              )}
+
+              {period?.id && selectedLine.id && isMobile ? (
+                <PhoneActionBar>
+                  <Button type="button" className={PHONE_BTN} onClick={() => downloadPayslip(selectedLine)} disabled={saving}>
+                    <Icon name="fileText" />
+                    ดาวน์โหลดสลิป
+                  </Button>
+                </PhoneActionBar>
+              ) : null}
+              {period?.id && selectedLine.id && !isMobile ? (
                 <div className="payroll-detail-actions">
                   <Button type="button" variant="secondary" onClick={() => downloadPayslip(selectedLine)} disabled={saving}>
                     <Icon name="fileText" />
@@ -1784,8 +1897,10 @@ export function PayrollPage({ user, showToast }) {
                   employee's PER-DAY rate, so "ฐานเงินเดือน" above is really rate * daysWorked and HR
                   types the day count each run. Gated on selectedLine.payType, echoed onto
                   PayrollLineDto for this purpose. */}
+              {isMobile && <PhoneSection title="รายได้" meta={canManage ? 'แตะที่ช่องเพื่อแก้ไข' : undefined} />}
               {selectedLine.payType === 'D' && (
-                <CollapsibleSection title="ค่าจ้างรายวัน" defaultOpen>
+                <Group>
+                <Section title="ค่าจ้างรายวัน" defaultOpen fixed>
                   <FormGrid>
                     <label htmlFor="payroll-days-worked">
                       จำนวนวันทำงานในงวดนี้
@@ -1818,18 +1933,26 @@ export function PayrollPage({ user, showToast }) {
                     {/* Client-side warning mirroring PayrollService#requireEveryDailyRateEmployeeHasDaysWorked.
                         Only an early nudge: Process is still refused server-side regardless. */}
                     {!(parsePayrollNumber(selectedAdjustment.daysWorked) > 0) && (
-                      <small className="block text-warning">
+                      <small className="block text-warning mobile:order-first">
                         ⚠ ยังไม่ได้ระบุจำนวนวันทำงาน — พนักงานรายวันจะได้รับเงินเดือน ฿0 หากประมวลผลโดยไม่กรอกช่องนี้
                       </small>
                     )}
                   </FormGrid>
-                </CollapsibleSection>
+                </Section>
+                </Group>
               )}
 
-              <CollapsibleSection
-                title="เงินพิเศษบริษัท"
-                defaultOpen
-                headerRight={<span className="collapsible-total">{formatMoney(specialPayKeys.reduce((sum, key) => sum + parsePayrollNumber(selectedAdjustment[key]), 0))}</span>}
+              <SpecialSection
+                key={isMobile ? selectedLine.employeeId : 'special'}
+                {...(isMobile ? {
+                  canManage,
+                  total: specialPayKeys.reduce((sum, key) => sum + parsePayrollNumber(selectedAdjustment[key]), 0),
+                  rows: specialPayFields.map((field) => ({ label: field.label, value: parsePayrollNumber(selectedAdjustment[field.key]) })),
+                } : {
+                  title: 'เงินพิเศษบริษัท',
+                  defaultOpen: true,
+                  headerRight: <span className="collapsible-total">{formatMoney(specialPayKeys.reduce((sum, key) => sum + parsePayrollNumber(selectedAdjustment[key]), 0))}</span>,
+                })}
               >
                 {/* Same `grid-cols-1 @sm:grid-cols-2` as payroll-detail-grid above. One column gives each
                     label/input the panel's full content width, keeping every money input >=140px and
@@ -1846,10 +1969,13 @@ export function PayrollPage({ user, showToast }) {
                     );
                   })}
                 </div>
-              </CollapsibleSection>
+              </SpecialSection>
 
-              <CollapsibleSection
+              <Group>
+              <Section
                 title="ค่าอาหาร / เบี้ยเลี้ยง"
+                hint="ค่าอาหาร · เบี้ยเลี้ยงยกเว้นภาษี (ม.42) · ส่วนเกิน · ฐานเบี้ยเลี้ยง"
+                amount={namedAllowanceKeys.reduce((sum, key) => sum + parsePayrollNumber(selectedAdjustment[key]), 0)}
                 defaultOpen={false}
                 headerRight={(
                   <span className="collapsible-total">
@@ -1903,12 +2029,14 @@ export function PayrollPage({ user, showToast }) {
                     </label>
                   )}
                 </FormGrid>
-              </CollapsibleSection>
+              </Section>
 
               {/* bonusPay/otherOneOffPay: end-to-end on the backend; bonusPay is the archetypal
                   EXTRA_KNOWN_FREQUENCY component. */}
-              <CollapsibleSection
+              <Section
                 title="เงินก้อนพิเศษ (จ่ายครั้งเดียว)"
+                hint="เงินโบนัส · เงินก้อนอื่นๆ"
+                amount={oneOffPayKeys.reduce((sum, key) => sum + parsePayrollNumber(selectedAdjustment[key]), 0)}
                 defaultOpen={false}
                 headerRight={<span className="collapsible-total">{formatMoney(oneOffPayKeys.reduce((sum, key) => sum + parsePayrollNumber(selectedAdjustment[key]), 0))}</span>}
               >
@@ -1923,9 +2051,9 @@ export function PayrollPage({ user, showToast }) {
                     );
                   })}
                 </FormGrid>
-              </CollapsibleSection>
+              </Section>
 
-              <CollapsibleSection title="รายได้ไม่คิดภาษี" defaultOpen={false}>
+              <Section title="รายได้ไม่คิดภาษี" hint="รายได้อื่นๆ (ไม่คิดภาษี)" amount={parsePayrollNumber(selectedAdjustment.nonTaxableIncome)} defaultOpen={false}>
                 <FormGrid>
                   <label htmlFor="payroll-non-taxable-income">
                     รายได้อื่นๆ (ไม่คิดภาษี)
@@ -1933,9 +2061,30 @@ export function PayrollPage({ user, showToast }) {
                     <MoneyInput id="payroll-non-taxable-income" value={selectedAdjustment.nonTaxableIncome} onChange={(value) => updateAdjustment('nonTaxableIncome', value)} disabled={!canManage} />
                   </label>
                 </FormGrid>
-              </CollapsibleSection>
+              </Section>
 
-              <CollapsibleSection title="รายการหักรายบุคคล" defaultOpen={false}>
+              </Group>
+
+              {isMobile && <PhoneSection title="รายการหัก" />}
+              <Group>
+              {isMobile && (
+                <>
+                  <PhoneRow title="ประกันสังคม (SSO)" lines={[`ฐาน ปกส. ${formatMoney(selectedLine.ssoWageBase)}`]} trailing={<b className="text-md tabular-nums">{formatMoney(selectedLine.socialSecurity)}</b>} />
+                  <PhoneRow title="ภาษีงวดนี้ที่ใช้จริง" lines={canManage ? ['ภาษีหัก ณ ที่จ่าย (กำหนดเอง): เว้นว่าง = คำนวณอัตโนมัติ'] : []} trailing={<b className="text-md tabular-nums">{formatMoney(selectedLine.withholdingTax)}</b>} />
+                </>
+              )}
+              <Section
+                title="รายการหักรายบุคคล"
+                pill={isMobile && (parsePayrollNumber(selectedAdjustment.unpaidLeaveDays) > 0 || String(selectedAdjustment.withholdingTaxOverride ?? '') !== '') ? (
+                  <PhonePill tone="warn">
+                    {[parsePayrollNumber(selectedAdjustment.unpaidLeaveDays) > 0 && `ลา ${parsePayrollNumber(selectedAdjustment.unpaidLeaveDays)} วัน`,
+                      String(selectedAdjustment.withholdingTaxOverride ?? '') !== '' && 'กำหนดภาษีเอง'].filter(Boolean).join(' · ')}
+                  </PhonePill>
+                ) : null}
+                hint="วันลาไม่รับค่าจ้าง · หัก กยศ. · หักอายัดกรมบังคับคดี · ประเภทเงินที่ถูกอายัด · หักอื่นๆ หลังภาษี · ภาษีหัก ณ ที่จ่าย (กำหนดเอง)"
+                amount={['studentLoanDeduction', 'legalExecutionDeduction', 'otherPostTaxDeductions'].reduce((sum, key) => sum + parsePayrollNumber(selectedAdjustment[key]), 0)}
+                defaultOpen={false}
+              >
                 <FormGrid>
                   <label htmlFor="payroll-unpaid-leave-days">
                     วันลาไม่รับค่าจ้าง
@@ -2003,13 +2152,16 @@ export function PayrollPage({ user, showToast }) {
                     </small>
                   </label>
                 </FormGrid>
-              </CollapsibleSection>
+              </Section>
 
-              <CollapsibleSection
+              <Section
                 title="รายการหักก่อนภาษี"
+                hint="หักตามใบเตือน · หักลูกค้าคืนสินค้า (คอมมิชชันรับไปแล้ว) · หักอื่นๆ ก่อนภาษี"
+                amount={['warningLetterDeduction', 'customerReturnDeduction', 'otherPretaxDeduction'].reduce((sum, key) => sum + parsePayrollNumber(selectedAdjustment[key]), 0)}
                 defaultOpen={false}
                 headerRight={<InfoTip label="รายการหักก่อนภาษี" text="รายการเหล่านี้จะถูกหักออกจากรายได้ก่อนคำนวณภาษี ต่างจากรายการหักหลังภาษีด้านบน" />}
               >
+                {isMobile && <p className="mt-0 mb-2 text-sm text-text-muted">รายการเหล่านี้จะถูกหักออกจากรายได้ก่อนคำนวณภาษี ต่างจากรายการหักหลังภาษีด้านบน</p>}
                 <FormGrid>
                   <label htmlFor="payroll-warning-letter-deduction">
                     หักตามใบเตือน
@@ -2042,8 +2194,21 @@ export function PayrollPage({ user, showToast }) {
                     <MoneyInput id="payroll-other-pretax-deduction" value={selectedAdjustment.otherPretaxDeduction} onChange={(value) => updateAdjustment('otherPretaxDeduction', value)} disabled={!canManage} />
                   </label>
                 </FormGrid>
-              </CollapsibleSection>
+              </Section>
+              </Group>
 
+              {isMobile ? (
+                <PhoneSection title="รายละเอียดการคำนวณ">
+                  <PhoneCard className={PHONE_PAD}>
+                    <PhoneKv label="ฐาน ปกส.">{formatMoney(selectedLine.ssoWageBase)}</PhoneKv>
+                    <PhoneKv label="รายได้ทั้งปีประมาณการ">{formatMoney(selectedLine.projectedAnnualIncome)}</PhoneKv>
+                    <PhoneKv label="ค่าลดหย่อนรวม">{formatMoney(selectedLine.taxAllowanceTotal)}</PhoneKv>
+                    <PhoneKv label="รายได้ไม่คิดภาษี">{formatMoney(selectedLine.nonTaxableIncome)}</PhoneKv>
+                    {Number(selectedLine.directorRemuneration || 0) > 0 && <PhoneKv label="ค่าตอบแทนกรรมการ">{formatMoney(selectedLine.directorRemuneration)}</PhoneKv>}
+                    {Number(selectedLine.leaveRefundDays || 0) > 0 && <PhoneKv label={`คืนเครดิตวันลาไม่รับค่าจ้าง (${selectedLine.leaveRefundDays} วัน)`}>{formatMoney(selectedLine.leaveDeductionRefund)}</PhoneKv>}
+                  </PhoneCard>
+                </PhoneSection>
+              ) : (
               <div className="payroll-breakdown">
                 <span><b>SSO</b>{formatMoney(selectedLine.socialSecurity)}</span>
                 <span><b>ฐาน ปกส.</b>{formatMoney(selectedLine.ssoWageBase)}</span>
@@ -2060,6 +2225,7 @@ export function PayrollPage({ user, showToast }) {
                   </span>
                 )}
               </div>
+              )}
 
               {/* ล.ย.01 tax-allowance drill-down: composes the year's declaration register client-side
                   (no employeeId filter exists on GET /declarations); see TaxAllowanceDrilldown.jsx.
@@ -2070,9 +2236,10 @@ export function PayrollPage({ user, showToast }) {
                   can disagree with (e.g. a grandfathered employee shows "no declaration" under a
                   non-zero total). The HR register it links out to ("ดูในหน้าตรวจสอบของ HR") holds the
                   full reconciliation. */}
-              <CollapsibleSection
+              <Group>
+              <Section
                 title="ประวัติการยื่นแบบ ล.ย.01"
-                subtitle="อาจไม่ตรงกับค่าลดหย่อนรวมด้านบน ซึ่งคำนวณจากข้อมูลที่ใช้จริงในระบบเงินเดือน"
+                subtitle="อาจไม่ตรงกับค่าลดหย่อนรวมด้านบน"
                 defaultOpen={false}
               >
                 <TaxAllowanceDrilldown
@@ -2080,7 +2247,8 @@ export function PayrollPage({ user, showToast }) {
                   employeeCode={selectedLine.employeeCode}
                   taxYear={Number(month.slice(0, 4))}
                 />
-              </CollapsibleSection>
+              </Section>
+              </Group>
             </>
           ) : (
             <EmptyState icon="badgeDollar" title="เลือกพนักงาน" description="เลือกแถวเงินเดือนเพื่อดูรายละเอียดและปรับเงินพิเศษ" />
@@ -2140,6 +2308,8 @@ function TaxTreatmentMatrixSection({ payrollMonth, showToast, canManage }) {
   // employeeId -> { [component]: 'REGULAR_REPROJECT' | 'EXTRA_KNOWN_FREQUENCY' | 'EXTRA_CUMULATIVE_ACTUAL' | ''
   // } — unsaved edits only; not yet reconciled into `items`.
   const [edits, setEdits] = useState({});
+  const isMobile = useIsMobile();
+  const Wrap = isMobile ? PayrollPhoneSection : CollapsibleSection;
 
   async function load() {
     setLoading(true);
@@ -2213,7 +2383,7 @@ function TaxTreatmentMatrixSection({ payrollMonth, showToast, canManage }) {
   }
 
   return (
-    <CollapsibleSection
+    <Wrap
       title="การจัดประเภทภาษีหัก ณ ที่จ่าย (ป.96/2543)"
       defaultOpen={false}
       headerRight={(
@@ -2221,6 +2391,12 @@ function TaxTreatmentMatrixSection({ payrollMonth, showToast, canManage }) {
           {totalUnclassified > 0 ? `ยังไม่จัดประเภท ${totalUnclassified} รายการ` : 'จัดประเภทครบแล้ว'}
         </span>
       )}
+      {...(isMobile ? {
+        title: 'จัดประเภทภาษีหัก ณ ที่จ่าย (ป.96/2543)',
+        hint: canManage ? 'เปิดทีละพนักงาน เลือกประเภทของแต่ละส่วนประกอบ แล้วกดบันทึกการจัดประเภท'
+          : 'เปิดทีละพนักงานเพื่อดูประเภทของแต่ละส่วนประกอบ',
+        pill: <PhonePill tone={totalUnclassified > 0 ? 'warn' : 'ok'}>{totalUnclassified > 0 ? `ยังไม่จัดประเภท ${totalUnclassified}` : 'จัดประเภทครบแล้ว'}</PhonePill>,
+      } : null)}
     >
       <p className="text-sm text-text-muted mb-3">
         เงินเดือนล็อกเป็น &quot;ประจำ&quot; เสมอ ส่วนประกอบอื่นทุกรายการต้องจัดประเภทก่อนจึงจะประมวลผลเงินเดือนได้
@@ -2293,7 +2469,7 @@ function TaxTreatmentMatrixSection({ payrollMonth, showToast, canManage }) {
           </Button>
         )}
       </div>
-    </CollapsibleSection>
+    </Wrap>
   );
 }
 

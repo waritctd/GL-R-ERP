@@ -132,7 +132,7 @@ abstract class DirectQuotationDealTestBase extends AbstractPostgresIntegrationTe
         importActor = actor(createEmployee("นำเข้า 222", "import-222@glr.co.th", "PCIM", "ฝ่ายนำเข้า", null), "import");
         accountActor = actor(createEmployee("บัญชี 222", "account-222@glr.co.th", "ACCT", "ฝ่ายบัญชี", null), "account");
         long qcId = createEmployee("QC 222", "qc-222@glr.co.th", "QC", "ฝ่าย QC", null);
-        jdbc.update("UPDATE hr.employee SET can_create_quotation = TRUE WHERE employee_id = :id", Map.of("id", qcId));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'CREATE_QUOTATION' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", qcId));
         grantedQcActor = actor(qcId, "qc");
 
         customer = customers.create("บริษัท ทดสอบยกเลิกยืนยัน จำกัด", "0100000000222", "222 ถนนทดสอบ", "สนญ.", "02-000-0222");

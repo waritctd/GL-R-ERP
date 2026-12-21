@@ -40,7 +40,6 @@ export function SendBackSheet({ ticketId, order, round, onClose }) {
       title="ส่งกลับฝ่ายขาย"
       // Modal calls onClose with the click event; our onClose(notice) takes a message, so never pass the event on.
       onClose={sendBack.isPending ? () => {} : () => onClose()}
-      placement="sheet-on-phone"
       testId="send-back-sheet"
       footer={(
         <div className="flex w-full flex-col gap-2">
@@ -59,8 +58,8 @@ export function SendBackSheet({ ticketId, order, round, onClose }) {
       )}
     >
       <div className="flex flex-col gap-5">
-        <p className="m-0 text-base text-text-secondary">
-          {orderLabel}รอบส่งที่ {round.roundNo} · เรื่องจะกลับไปที่{order.ownerName || 'ฝ่ายขาย'} พร้อมเหตุผลนี้
+        <p className="m-0 text-md text-text-muted">
+          {orderLabel}คำขอส่งของ ครั้งที่ {round.roundNo} · เรื่องจะกลับไปที่{order.ownerName || 'ฝ่ายขาย'} พร้อมเหตุผลนี้
         </p>
         {error ? <p role="alert" className="m-0 text-sm text-danger" data-testid="send-back-error">{error}</p> : null}
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">

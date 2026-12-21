@@ -25,6 +25,7 @@ const PATH_LABELS = {
   // exists under that name.
   '/pricing-requests': 'คิวขอราคา',
   '/fulfilment': 'การขนส่ง',
+  '/import-treasury': 'การเงินนำเข้า',
   '/my-orders': 'การขนส่ง',
   '/ceo-settings': 'ตั้งค่าราคา',
   '/factory-purchase-orders': 'ใบสั่งซื้อโรงงาน',
@@ -63,7 +64,7 @@ export function AccessDeniedPage() {
   const hasInAppHistory = location.key !== 'default';
 
   return (
-    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-[18px] mobile:grid-cols-[minmax(0,1fr)] mobile:gap-2.5">
         <div>
           <h1 ref={headingRef} tabIndex={-1} className="m-0 text-2xl leading-[1.2] [overflow-wrap:anywhere] text-balance outline-none">

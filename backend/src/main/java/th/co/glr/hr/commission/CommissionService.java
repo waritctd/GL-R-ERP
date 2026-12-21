@@ -40,6 +40,7 @@ public class CommissionService {
     // (createFromDeal) at deal close.
     private static final Set<String> SUBMIT_ROLES = Set.of("account", "sales_manager", "ceo");
     private static final Set<String> CREATE_FROM_DEAL_ROLES = Set.of("account");
+    private static final Set<String> INVOICE_FILE_ROLES = Set.of("sales_manager", "ceo");
     private static final Set<String> MANAGER_ROLES = Set.of("sales_manager");
     private static final Set<String> PENDING_VIEW_ROLES = Set.of("sales_manager", "ceo");
     private static final Set<String> CEO_ROLES = Set.of("ceo");
@@ -95,10 +96,17 @@ public class CommissionService {
         this.ceoApprovers = ceoApprovers;
     }
 
-    public List<CommissionRecord> list(LocalDate payrollMonth, UserPrincipal actor) {
-        if (!LIST_VIEWER_ROLES.contains(actor.role())) {
+    /** The role gate for every rep-facing commission read, plus the Sales Support ruling (2026-12-09): a {@code sales}
+     * person holding the sales-operations grant sees no commissions at all. */
+    private void requireCommissionViewer(UserPrincipal actor) {
+        if (!LIST_VIEWER_ROLES.contains(actor.role())
+            || ("sales".equals(actor.role()) && commissions.isSalesSupport(actor.id()))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
+    }
+
+    public List<CommissionRecord> list(LocalDate payrollMonth, UserPrincipal actor) {
+        requireCommissionViewer(actor);
         Long salesRepFilter = "sales".equals(actor.role()) ? actor.id() : null;
         return commissions.findRecords(salesRepFilter, payrollMonth);
     }
@@ -132,6 +140,10 @@ public class CommissionService {
             safeRequest.withholdingTax(),
             safeRequest.overpayment()
         );
+        // Same one-per-deal rule as #createFromDeal; locks before the stage is read.
+        if (safeRequest.sourceTicketId() != null) {
+            requireNoActiveCommission(safeRequest.sourceTicketId());
+        }
         DealLinkage linkage = resolveDealLinkage(safeRequest);
         // Per-item stock-commission weighting: computed and FROZEN here, once, from this
         // ticket's items as they stand right now. Never recomputed after this EXCEPT by the sales
@@ -237,12 +249,11 @@ public class CommissionService {
         if (invoiceAttachment == null || invoiceAttachment.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องแนบไฟล์ใบกำกับภาษี");
         }
+        // Lock before reading the deal, so a concurrent owner correction cannot leave us with the old owner.
+        requireNoActiveCommission(ticketId);
         TicketDto ticket = tickets.findById(ticketId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"));
         long salesRepId = ticket.summary().createdById();
-        if (commissions.hasActiveCommissionForTicket(ticketId)) {
-            throw new ApiException(HttpStatus.CONFLICT, "มีรายการค่าคอมมิชชั่นสำหรับงานนี้อยู่แล้ว");
-        }
         BigDecimal effectiveGrossAmount = grossAmount != null ? grossAmount : tickets.payableAmount(ticketId);
 
         SubmitCommissionRequest request = new SubmitCommissionRequest(
@@ -339,6 +350,14 @@ public class CommissionService {
             return created;
         } catch (DuplicateKeyException e) {
             throw new ApiException(HttpStatus.CONFLICT, "เลขที่ใบกำกับภาษีนี้มีอยู่ในระบบแล้ว");
+        }
+    }
+
+    /** The deal's row lock comes first, so two concurrent submissions cannot both pass the check and insert. */
+    private void requireNoActiveCommission(long ticketId) {
+        tickets.lockTicketForUpdate(ticketId);
+        if (commissions.hasActiveCommissionForTicket(ticketId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "มีรายการค่าคอมมิชชั่นสำหรับงานนี้อยู่แล้ว");
         }
     }
 
@@ -795,6 +814,9 @@ public class CommissionService {
     }
 
     public CommissionSimulationDto simulate(CommissionSimulatorRequest request, UserPrincipal actor) {
+        if ("sales".equals(actor.role())) {
+            requireCommissionViewer(actor);
+        }
         long salesRepId = resolveSalesRep(request.salesRepId(), actor);
         if ("sales".equals(actor.role()) && hasDeductionOverride(request)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ฝ่ายขายไม่มีสิทธิ์แก้ไขช่องรายการหักเงิน");
@@ -881,9 +903,7 @@ public class CommissionService {
      * treated as "not a recipient".
      */
     public CommissionMonthlySummaryDto monthlySummary(Long salesRepId, LocalDate payrollMonth, UserPrincipal actor) {
-        if (!LIST_VIEWER_ROLES.contains(actor.role())) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
-        }
+        requireCommissionViewer(actor);
         long repId = resolveSalesRep(salesRepId, actor);
         LocalDate month = payrollMonth == null ? currentPayrollMonth() : payrollMonth(payrollMonth);
 
@@ -1207,6 +1227,35 @@ public class CommissionService {
         BigDecimal stockBonusAmount,
         BigDecimal teamOverrideAmount,
         BigDecimal totalCommission) {}
+
+    public record InvoiceFileContent(String fileName, String mimeType, byte[] content) {}
+
+    /** Tax invoice file behind a commission record: the reviewers (sales_manager, ceo) only. */
+    public InvoiceFileContent invoiceFile(long id, UserPrincipal actor) {
+        if (!INVOICE_FILE_ROLES.contains(actor.role())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        Long attachmentId = Optional.ofNullable(requireRecord(id).invoiceDetails())
+            .map(InvoiceDetails::invoiceAttachmentId).orElseThrow(() ->
+                new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์ใบกำกับภาษีของรายการนี้"));
+        CommissionAttachmentRepository.InvoiceFile file = commissionAttachments.findInvoiceFile(attachmentId)
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์ใบกำกับภาษีของรายการนี้"));
+        byte[] content = commissionAttachments.findBlobContent(attachmentId).orElse(null);
+        if (content == null && fileStorage.existsOnDisk(file.filePath())) {
+            try {
+                content = fileStorage.readDiskBytes(file.filePath());
+            } catch (java.io.IOException e) {
+                org.slf4j.LoggerFactory.getLogger(CommissionService.class)
+                    .warn("commission invoice attachment {} is on disk but unreadable", attachmentId, e);
+                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "อ่านไฟล์ใบกำกับไม่ได้ในขณะนี้ กรุณาลองใหม่");
+            }
+        }
+        if (content == null) {
+            throw new ApiException(HttpStatus.GONE, "ไฟล์เอกสารนี้สูญหายจากระบบจัดเก็บ กรุณาติดต่อฝ่ายบัญชี");
+        }
+        return new InvoiceFileContent(file.fileName(),
+            file.mimeType() != null ? file.mimeType() : "application/octet-stream", content);
+    }
 
     private CommissionRecord requireRecord(long id) {
         return commissions.findById(id)

@@ -22,9 +22,11 @@ vi.mock('../../api/index.js', async (importOriginal) => {
         listByTicket: vi.fn(), issue: vi.fn(), preview: vi.fn(), downloadPdf: vi.fn(), downloadXlsx: vi.fn(),
       },
       storedRemainingInvoices: { listForTicket: vi.fn(), download: vi.fn() },
+      tickets: { remainingInvoiceOptions: vi.fn() },
       documentChain: { get: vi.fn() },
       dealQuotations: { listForTicket: vi.fn() },
       deliveryRequests: { list: vi.fn() },
+      paymentSlips: { list: vi.fn(), fileUrl: vi.fn(() => '/slip') },
     },
   };
 });
@@ -86,7 +88,7 @@ function renderSection({
       <QueryClientProvider client={queryClient}>
         <DealPaymentSection
           ticketId={19} user={user} summary={summary} events={[]} paymentReceipts={[]}
-          pricingRequests={pricingRequests} dealQuotations={[]} availableActions={availableActions}
+          pricingRequests={pricingRequests} availableActions={availableActions}
           showToast={showToast} {...props}
         />
       </QueryClientProvider>
@@ -104,34 +106,20 @@ const settled = async () => {
   await waitFor(() => expect(screen.queryByText('กำลังโหลด…')).toBeNull());
 };
 
-beforeEach(() => { vi.clearAllMocks(); });
+beforeEach(() => { vi.clearAllMocks(); api.paymentSlips.list.mockResolvedValue({ slips: [] }); });
 
-describe('DealPaymentSection — KPI tiles and progress bar', () => {
-  // The three figures were the balance strip's ยอดที่ต้องชำระ / ชำระแล้ว / คงเหลือ; they are the drawn tiles
-  // มูลค่างาน / รับแล้ว / คงค้าง now, still the server's amountPayable / amountPaid / amountOutstanding.
-  const tile = (label) => within(screen.getByTestId('money-kpis')).getByText(label).closest('[data-testid="money-kpi"]');
+describe('DealPaymentSection — the three figures and progress bar (board RV3)', () => {
+  const figure = (label) => within(screen.getByTestId('money-kpis')).getByText(label).nextSibling;
 
   it('keeps the three figures and fills the bar with amountPaid / amountPayable', async () => {
     renderSection({ summary: summaryOf({ amountPayable: 1000, amountPaid: 400, amountOutstanding: 600 }) });
     await settled();
-    expect(within(tile('มูลค่างาน')).getByText('฿1,000.00')).toBeTruthy();
-    expect(within(tile('รับแล้ว')).getByText('฿400.00')).toBeTruthy();
-    expect(within(tile('คงค้าง')).getByText('฿600.00')).toBeTruthy();
+    expect(figure('มูลค่ารวม VAT').textContent).toBe('฿1,000.00');
+    expect(figure('รับแล้ว · 40%').textContent).toBe('฿400.00');
+    expect(figure('ค้างรับ').textContent).toBe('฿600.00');
     const bar = screen.getByRole('progressbar');
     expect(bar.getAttribute('aria-valuenow')).toBe('40');
     expect(bar.getAttribute('aria-label')).toBe('ชำระแล้ว 40%');
-    expect(screen.getByText('ชำระแล้ว 40%')).toBeTruthy();
-  });
-
-  it('คงค้าง is red only while above 0', async () => {
-    const first = renderSection({ summary: summaryOf({ amountOutstanding: 600 }) });
-    await settled();
-    expect(tile('คงค้าง').querySelector('strong').textContent).toBe('฿600.00');
-    expect(tile('คงค้าง').querySelector('strong').className).toContain('text-danger');
-    first.unmount();
-    renderSection({ summary: summaryOf({ amountPayable: 1000, amountPaid: 1000, amountOutstanding: 0 }) });
-    await settled();
-    expect(tile('คงค้าง').querySelector('strong').className).not.toContain('text-danger');
   });
 });
 
@@ -200,13 +188,39 @@ describe('DealPaymentSection — step 1 ใบแจ้งยอดเงิน�
     expect(onCreateDepositNotice).toHaveBeenCalledTimes(1);
   });
 
+  // Spec 0024 R4: a notice is optional, not locked, on a no-deposit or already-paid deal (the hint stays).
+  it('no-deposit deal (NOT_REQUIRED) with the ISSUE_DEPOSIT_NOTICE action: one optional create button, through the page handler', async () => {
+    const onCreateDepositNotice = vi.fn();
+    renderSection({
+      summary: summaryOf({ depositPolicy: 'NOT_REQUIRED', paymentStatus: 'CUSTOMER_CONFIRMED' }), pricingRequests: [acceptedPr],
+      availableActions: [{ action: 'ISSUE_DEPOSIT_NOTICE' }], onCreateDepositNotice,
+    });
+    await settled();
+    expect(deposit().getByText(/ข้ามขั้นตอนนี้/)).toBeTruthy();
+    fireEvent.click(deposit().getByRole('button', { name: 'สร้างใบแจ้งยอดเงินรับมัดจำ' }));
+    expect(onCreateDepositNotice).toHaveBeenCalledTimes(1);
+  });
+
+  it('no-deposit deal with a draft notice: the draft row (preview, edit, issue) shows, no paid claim, no second create', async () => {
+    renderSection({
+      summary: summaryOf({ depositPolicy: 'NOT_REQUIRED', paymentStatus: 'CUSTOMER_CONFIRMED' }), depositNotices: [draftNotice],
+      availableActions: [{ action: 'ISSUE_DEPOSIT_NOTICE' }],
+    });
+    await settled();
+    ['ตัวอย่าง', 'แก้ไขรายการ', 'ออกเอกสาร'].forEach((name) => {
+      expect(deposit().queryByRole('button', { name }) || deposit().queryByRole('link', { name })).toBeTruthy();
+    });
+    expect(deposit().queryByRole('button', { name: 'สร้างใบแจ้งยอดเงินรับมัดจำ' })).toBeNull();
+    expect(deposit().queryByText('ชำระแล้ว')).toBeNull();
+  });
+
   it('draft: ออกเอกสาร asks first, shows the amounts, and only the dialog confirm issues it', async () => {
     api.depositNotices.issue.mockResolvedValue({ depositNotice: { docNumber: 'GLRD6900012' } });
     const { showToast } = renderSection({ ...STATES.draft.props });
     await settled();
     fireEvent.click(deposit().getByRole('button', { name: 'ออกเอกสาร' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'ยืนยันการออกเอกสาร' }));
-    expect(dialog.getByText(/หลังจากนี้จะไม่สามารถแก้ไขได้/)).toBeTruthy();
+    expect(dialog.getByText(/ยังแก้ไขได้โดยเลขที่คงเดิม/)).toBeTruthy();
     expect(api.depositNotices.issue).not.toHaveBeenCalled();
 
     fireEvent.click(dialog.getByRole('button', { name: 'ยกเลิก' }));
@@ -265,12 +279,36 @@ describe('DealPaymentSection — step 2 ใบแจ้งหนี้ส่ว�
     });
     await settled();
     expect(remaining().getByText('รอชำระ')).toBeTruthy();
-    expect(remaining().getByText('GLR6900014-1')).toBeTruthy();
+    expect(remaining().getByText(/GLR6900014-1/)).toBeTruthy();
     expect(remaining().queryByRole('button', { name: 'จัดการเอกสาร' })).toBeNull();
     first.unmount();
     renderSection({ summary: afterDeposit, remainingInvoices: [issuedInvoice], canManageRemainingInvoice: true });
     await settled();
     expect(remaining().getByRole('button', { name: 'จัดการเอกสาร' })).toBeTruthy();
+  });
+
+  it('several partial notices: each listed with its paid state, then ค้างเรียกเก็บ and the next-notice button', async () => {
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: { totalPayable: 1000, blockingReason: null } });
+    const partial = (id, base, total, paid) => ({
+      id, status: 'ISSUED', partial: true, baseNumber: base, docNumber: `${base}-1`, docDate: '2026-11-05', grandTotal: total,
+      paidAmount: paid, outstanding: total - paid, items: [{}, {}],
+    });
+    const onManage = vi.fn();
+    renderSection({
+      summary: afterDeposit, canManageRemainingInvoice: true, onManageRemainingInvoice: onManage,
+      remainingInvoices: [partial(1, 'GLR6900021', 300, 300), partial(2, 'GLR6900022', 400, 100)],
+    });
+    await settled();
+    const rows = await screen.findAllByTestId('partial-notice');
+    expect(within(rows[0]).getByText(/ครั้งที่ 1/)).toBeTruthy();
+    expect(within(rows[0]).getByText('ชำระแล้ว')).toBeTruthy();
+    expect(within(rows[1]).getByText(/ครั้งที่ 2/)).toBeTruthy();
+    expect(within(rows[1]).getByText(/ชำระแล้ว ฿100.00/)).toBeTruthy();
+    expect(within(rows[1]).getByText('ค้างชำระ ฿300.00')).toBeTruthy();
+    const unbilled = await screen.findByTestId('partial-unbilled');
+    expect(within(unbilled).getByText('ค้างเรียกเก็บ ฿300.00')).toBeTruthy();
+    fireEvent.click(within(unbilled).getByRole('button', { name: 'ออกใบแจ้งหนี้บางส่วนถัดไป' }));
+    expect(onManage).toHaveBeenCalled();
   });
 
   it('paid in full by the deposit (no remaining invoice): a done, neutral "not needed" state with no create button and no chip', async () => {
@@ -296,15 +334,13 @@ describe('DealPaymentSection — step 2 ใบแจ้งหนี้ส่ว�
 
 describe('DealPaymentSection — fix round 1: never a button the server refuses', () => {
   // Surviving mutation F17: the create button follows the server's canCreate, not merely the TO_CREATE state.
-  it('deposit received but the goods are not in: no สร้างใบแจ้งหนี้ส่วนที่เหลือ even for the manager, and the reason', async () => {
+  it('import job: deposit received, goods not in yet: สร้างใบแจ้งหนี้ส่วนที่เหลือ is offered (12-02)', async () => {
     renderSection({
       summary: summaryOf({ paymentStatus: 'DEPOSIT_PAID', status: 'quotation_issued', fulfillmentStatus: null }),
       depositNotices: [issuedNotice], canManageRemainingInvoice: true,
     });
     await settled();
-    expect(remaining().getByText('ยังไม่ออก')).toBeTruthy();
-    expect(remaining().queryByRole('button', { name: 'สร้างใบแจ้งหนี้ส่วนที่เหลือ' })).toBeNull();
-    expect(remaining().getByText('ออกได้เมื่อสินค้าถึงขั้นรับ/ส่งมอบแล้ว')).toBeTruthy();
+    expect(remaining().getByRole('button', { name: 'สร้างใบแจ้งหนี้ส่วนที่เหลือ' })).toBeTruthy();
   });
 });
 
@@ -319,8 +355,8 @@ describe('DealPaymentSection — deposit receipt date', () => {
       ],
     });
     await settled();
-    expect(deposit().getByText(`รับเงิน ${formatThaiDate('2026-09-15T09:00:00.000Z')}`)).toBeTruthy();
-    expect(deposit().queryByText(`รับเงิน ${formatThaiDate('2026-08-01T09:00:00.000Z')}`)).toBeNull();
+    expect(deposit().getByText(new RegExp(`รับเงิน ${formatThaiDate('2026-09-15T09:00:00.000Z')}`))).toBeTruthy();
+    expect(deposit().queryByText(new RegExp(`รับเงิน ${formatThaiDate('2026-08-01T09:00:00.000Z')}`))).toBeNull();
   });
 });
 
@@ -377,11 +413,12 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
       paymentReceipts: [{ receiptId: 77, kind: 'BALANCE', amount: 14177.5, source: 'TAX_INVOICE', receiptRef: 'IV2611-0042', receivedAt: '2026-11-19T05:00:00.000Z', recordedByName: 'คุณออกบิล' }],
     });
     await settled();
-    const line = await screen.findByTestId('tax-invoice-receipt');
-    expect(line.textContent).toContain('รอบส่งที่ 1 · IV2611-0042');
+    const line = await screen.findByTestId('round-invoiced-no-receipt');
+    expect(line.textContent).toContain('คำขอส่งของ ครั้งที่ 1 · ฿85,065.00');
+    expect(line.textContent).toContain('IV2611-0042');
     expect(line.textContent).toContain('ใบกำกับ ฿85,065.00 · รับไว้ก่อนแล้ว ฿70,887.50 · บันทึกรับเพิ่ม ฿14,177.50');
-    expect(within(screen.getByTestId('money-received')).getByText('ใบกำกับ')).toBeTruthy();
-    expect((await screen.findByTestId('round-waiting-invoice')).textContent).toContain('รอบส่งที่ 2');
+    expect(line.textContent).toContain('ยืนยันรับเงินแล้ว');
+    expect((await screen.findByTestId('round-waiting-invoice')).textContent).toContain('คำขอส่งของ ครั้งที่ 2');
   });
 
   it('a confirmed invoice that recorded nothing new still shows in the tab, with both figures', async () => {
@@ -391,8 +428,42 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
     renderSection({ summary: summaryOf() });
     await settled();
     const row = await screen.findByTestId('round-invoiced-no-receipt');
-    expect(row.textContent).toContain('รอบส่งที่ 3 · ใบกำกับ IV2611-0099');
-    expect(row.textContent).toContain('ใบกำกับ ฿5,000.00 · รับไว้ก่อนแล้ว ฿5,000.00 · บันทึกรับเพิ่ม ฿0.00');
-    expect(screen.getByTestId('tax-invoice-note').textContent).toContain('บัญชีไม่ต้องบันทึกซ้ำ');
+    expect(row.textContent).toContain('คำขอส่งของ ครั้งที่ 3 · ฿5,000.00');
+    expect(row.textContent).toContain('IV2611-0099');
+    expect(row.textContent).not.toContain('บันทึกรับ');
+    expect(row.textContent).toContain('ยังไม่แนบสลิป');
+  });
+
+  it('a slip re-attached to an invoice sits on that invoice row by its invoice number, whatever its note says', async () => {
+    api.deliveryRequests.list.mockResolvedValueOnce({
+      rounds: [{ id: 6, roundNo: 1, status: 'INVOICED', invoice: { number: 'IV2611-0042', total: 5000, recordedAmount: 0, receiptId: null } }],
+    });
+    api.paymentSlips.list.mockResolvedValue({ slips: [{
+      id: 5, ticketId: 19, status: 'PENDING', amount: 5000, transferDate: '2026-11-19', note: 'โอนเพิ่ม', submittedByName: 'คุณขาย', sourceInvoiceNumber: 'IV2611-0042',
+    }] });
+    renderSection({ summary: summaryOf() });
+    await settled();
+    const row = await screen.findByTestId('round-invoiced-no-receipt');
+    await waitFor(() => expect(row.textContent).toContain('ส่งโดย คุณขาย'));
+    expect(screen.queryByText('โอนเพิ่ม')).toBeNull();
+  });
+
+  it('a confirmed slip attached to an invoice shows its money once, on the invoice row', async () => {
+    api.deliveryRequests.list.mockResolvedValueOnce({
+      rounds: [{ id: 6, roundNo: 1, status: 'INVOICED', invoice: { number: 'IV2611-0042', total: 5000, recordedAmount: 0, receiptId: null } }],
+    });
+    api.paymentSlips.list.mockResolvedValue({ slips: [{
+      id: 5, ticketId: 19, status: 'CONFIRMED', amount: 5000, transferDate: '2026-11-19', submittedByName: 'คุณขาย', sourceInvoiceNumber: 'IV2611-0042', receiptId: 77,
+    }] });
+    renderSection({
+      summary: summaryOf(),
+      paymentReceipts: [{ receiptId: 77, kind: 'BALANCE', amount: 5000, source: 'TAX_INVOICE', receiptRef: 'IV2611-0042', receivedAt: '2026-11-19T05:00:00.000Z', recordedByName: 'คุณออกบิล' }],
+    });
+    await settled();
+    const row = await screen.findByTestId('round-invoiced-no-receipt');
+    await waitFor(() => expect(row.textContent).toContain('ส่งโดย คุณขาย'));
+    expect(row.textContent).toContain('โอน ฿5,000.00');
+    expect(row.textContent).toContain('ยืนยันรับเงินแล้ว');
+    expect(screen.queryAllByTestId('money-receipt')).toHaveLength(0);
   });
 });

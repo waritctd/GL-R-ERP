@@ -3,29 +3,10 @@ server:
   port: ${PORT:${SERVER_PORT:8080}}
   servlet:
     session:
-      # NO idle timeout: a session lasts until its owner logs out (owner ruling 2026-10-06, sales
-      # feedback #8 — a rep left a quotation open for an hour, came back to a dead session and
-      # retyped it). This replaces the 30-minute policy of issue #23, for every role.
-      #
-      # The value must stay NEGATIVE. Boot turns zero-or-less into "never" for the servlet
-      # container, which is what holds sessions today; but Spring Session — if it is ever wired
-      # back in — reads a negative interval as "never" and ZERO as "already expired", i.e. a
-      # company-wide logout on every request. -1s is "never" to both.
-      #
-      # What makes this safe is in code, not here: SessionSecurityFilter re-checks every signed-in
-      # session against the employee row on each request, so deactivating someone, or moving them
-      # out of a ฝ่าย, takes effect at once instead of whenever their session used to idle out.
-      #
-      # The way back needs no code and no new image: set APP_SESSION_TIMEOUT=30m on the host.
-      # Pinned by SessionLifetimeIntegrationTest / SessionIdleTimeoutOverrideIntegrationTest.
-      #
-      # ⚠️ "Until they log out" really means "until the backend restarts". Sessions are held in the
-      # servlet container's memory, NOT in hr.spring_session: the pom still carries
-      # spring-session-jdbc (#23), but since the Spring Boot 4.1 upgrade (ec230864, 2026-07-07)
-      # nothing auto-configures it — Boot 4 moved that into spring-boot-session-jdbc, which this
-      # build does not depend on — and production's newest hr.spring_session row was last touched
-      # that same day. So every backend deploy still signs everyone out, exactly as it has since.
-      timeout: ${APP_SESSION_TIMEOUT:-1s}
+      # The lifetime of a session NOBODY has signed in to: controllers that take an HttpSession
+      # create one for any anonymous hit, and they are stored in hr.spring_session, so they must
+      # expire. SessionSecurityFilter raises a signed-in session to app.session.signed-in-timeout.
+      timeout: 30m
       cookie:
         name: GLR_HR_SESSION
         http-only: true
@@ -40,6 +21,9 @@ spring:
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
     password: ${SPRING_DATASOURCE_PASSWORD:postgres}
     hikari:
+      # PostgreSQL JIT compiled the ส่งของออก count query for ~3.6 s on every call while the query itself runs in
+      # ~0.1 s. The data is small, so JIT only costs time.
+      connection-init-sql: SET jit = off
       maximum-pool-size: ${DB_POOL_SIZE:10}
       minimum-idle: ${DB_MIN_IDLE:1}
       data-source-properties:
@@ -51,8 +35,7 @@ spring:
     baseline-on-migrate: true
     baseline-version: 1
   session:
-    # Persist HttpSession in Postgres so it survives restarts and scales across instances (#23).
-    store-type: jdbc
+    # HttpSession in Postgres (#23), wired by spring-boot-session-jdbc. Boot 4 has no store-type property.
     jdbc:
       # Schema is created by Flyway (V19); do not let Spring Session run its own initializer.
       initialize-schema: never
@@ -68,6 +51,23 @@ spring:
       max-file-size: ${APP_MAX_FILE_SIZE:10MB}
       max-request-size: ${APP_MAX_REQUEST_SIZE:12MB}
 app:
+  session:
+    # NO idle timeout: a signed-in session lasts until its owner logs out (owner ruling 2026-10-06,
+    # sales feedback #8 — a rep left a quotation open for an hour and came back to a dead session).
+    # "Never" is a very long POSITIVE interval that fits the INT column, not -1s: Spring Session's
+    # logout delete skips rows with a negative interval, so the old cookie would still work.
+    # SessionSecurityFilter re-checks every signed-in session against the employee row on each
+    # request, so deactivating someone takes effect at once.
+    # Sessions live in hr.spring_session, so they survive a backend restart.
+    # The way back: set APP_SESSION_TIMEOUT=30m on the host and restart. Sessions stored under the
+    # longer interval are held to the new one on their next request (SessionSecurityFilter).
+    signed-in-timeout: ${APP_SESSION_TIMEOUT:3650d}
+  digest:
+    weekly:
+      # Monday 08:30 account digest + per-rep recap. Off until the deployer turns it on.
+      enabled: ${APP_DIGEST_WEEKLY_ENABLED:false}
+      account-to: ${APP_DIGEST_WEEKLY_ACCOUNT_TO:account@glr.co.th}
+      import-to: ${APP_DIGEST_WEEKLY_IMPORT_TO:import@glr.co.th}
   feedback:
     # Comma-separated addresses BCC'd on ONE "new feedback submitted" email (the first admin's). Empty = none.
     submitted-bcc: ${APP_FEEDBACK_SUBMITTED_BCC:}
@@ -185,6 +185,8 @@ app:
     # bean by MailOverrideBeanPostProcessor. Nothing that calls Mailer implements this rule itself
     # (#782 was exactly that: one caller had its own copy, another had none).
     override-to: ${APP_MAIL_OVERRIDE_TO:}
+    # cc on the warehouse document-check mail (comma-separated, blank = none). Set on the deployment only.
+    delivery-check-cc: ${APP_MAIL_DELIVERY_CHECK_CC:}
     # Appended (not prepended) to the subject so a test/UAT deployment never lets a real inbox
     # mistake test mail for real, without putting a bracketed keyword at the FRONT of the subject -
     # a leading "[TEST]"-shaped token is a classic spam-filter trigger. Blank by default so every
@@ -218,6 +220,9 @@ app:
   sales:
     # A deal untouched this many days is "quiet" (QuietRule, spec 2026-11-15 §7.5).
     quiet-days: ${APP_SALES_QUIET_DAYS:14}
+    # Optional: count money only for orders confirmed in the portal on or after this date (Bangkok midnight).
+    # Empty (the default, Ploy 2026-11-26 "u have to include it") = every order's money counts.
+    money-from: ${APP_SALES_MONEY_FROM:}
   quotation-expiry:
     # Step 5 (V75): flips ISSUED customer quotations whose validity_date has passed to EXPIRED.
     # A single guarded UPDATE per tick -- no outbox/claim/retry machinery.
@@ -228,6 +233,19 @@ app:
     max-ip-failures: ${APP_LOGIN_MAX_IP_FAILURES:20}
     window-seconds: ${APP_LOGIN_WINDOW_SECONDS:900}
     lockout-seconds: ${APP_LOGIN_LOCKOUT_SECONDS:900}
+  # Payslips and salary certificates. The signer's name and signature image are personal data and are never
+  # committed (this repository is public): set them per environment. Without them a payslip prints a blank
+  # signature line and no salary certificate is issued.
+  salary-documents:
+    signer-name-th: ${APP_SALARY_SIGNER_NAME_TH:}
+    signer-name-en: ${APP_SALARY_SIGNER_NAME_EN:}
+    signer-title-th: ${APP_SALARY_SIGNER_TITLE_TH:ผู้จัดการฝ่ายบุคคล}
+    signer-title-en: ${APP_SALARY_SIGNER_TITLE_EN:Human Resources Manager}
+    # A PNG, as a file path or classpath: resource.
+    signature-location: ${APP_SALARY_SIGNATURE:}
+    # The company stamp printed under the signature on the salary certificate, a PNG like the signature.
+    # Without it no salary certificate is issued.
+    stamp-location: ${APP_SALARY_STAMP:}
   payroll:
     # Employer registration constants stamped into the statutory export files (KBank PCT, PND1,
     # SSO สปส.1-10). Blank by default so nothing bogus reaches a real bank/tax/SSO filing — set the

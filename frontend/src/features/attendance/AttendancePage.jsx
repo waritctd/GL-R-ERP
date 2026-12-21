@@ -29,6 +29,11 @@ import { downloadBlob } from '../../utils/download.js';
 import { AttendanceCorrectionPanel } from '../attendanceCorrection/AttendanceCorrectionPanel.jsx';
 import { AttendanceCorrectionRequestModal } from '../attendanceCorrection/AttendanceCorrectionRequestModal.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { punchRole } from './punchRole.js';
+import {
+  AttendanceHrTools, AttendanceImportCards, AttendancePhoneFilters, AttendanceSelfPhone, AttendanceTeamPhone, DayRows,
+} from './AttendancePhone.jsx';
 
 // Reproduces `.filter-bar` for this page's native <form onSubmit> (Enter-to-submit needed); Layout.jsx's
 // FilterBar only renders a <div> — same pattern established in OvertimePage/LeavePage
@@ -61,6 +66,7 @@ function monthBounds() {
 }
 
 export function AttendancePage({ user, showToast }) {
+  const isPhone = useIsMobile();
   const mode = attendanceMode(user);
   const isSelfView = mode === 'employee';
   const canImport = hasPermission(user.role, 'canImportAttendance');
@@ -414,8 +420,170 @@ export function AttendancePage({ user, showToast }) {
   // Single element, reused at two possible positions below (never both at once) -- see the isCeo-conditional
   // placement around <DataTable> for why the position itself depends on isCeo.
   const correctionPanel = isCeo || !!user.employeeId
-    ? <AttendanceCorrectionPanel user={user} showToast={showToast} />
+    ? <AttendanceCorrectionPanel user={user} showToast={showToast} mine={isSelfView} />
     : null;
+
+  const dialogs = (
+    <>
+      <ConfirmDialog
+        open={recalcOpen}
+        title="คำนวณข้อมูลย้อนหลัง"
+        message={
+          'ระบบจะอ่านรายการสแกนทั้งหมดที่มีอยู่ แล้วสร้างสรุปเวลาเข้า-ออกรายวันใหม่ '
+          + 'รายการที่ HR แก้ไขด้วยตนเองไว้จะไม่ถูกเขียนทับ และสามารถสั่งซ้ำได้'
+        }
+        confirmLabel="เริ่มคำนวณ"
+        busy={recalculating}
+        onConfirm={runBackfill}
+        onCancel={() => setRecalcOpen(false)}
+      />
+
+      {markPresentOpen ? (
+        <MarkPresentModal
+          employees={employeeOptions}
+          defaultDate={selectedDate}
+          minDate={monthStart}
+          maxDate={today}
+          submitting={markingPresent}
+          onClose={() => setMarkPresentOpen(false)}
+          onSubmit={submitMarkPresent}
+        />
+      ) : null}
+
+      {correctionOpen ? (
+        // No `user` prop -- AttendanceCorrectionRequestModal.jsx deliberately doesn't take one; see its own doc
+        // comment for why (this button's own canRequestCorrection gate is the only role check this feature needs on
+        // the frontend).
+        <AttendanceCorrectionRequestModal
+          showToast={showToast}
+          onClose={() => setCorrectionOpen(false)}
+        />
+      ) : null}
+
+      {summaryOpen ? (
+        // `today` is the max/default month: the date STEPPER above is clamped to the browsable window (monthBounds),
+        // which can only ever reach the CURRENT month, but HR's main use for this report is LAST month, for payroll.
+        <MonthlySummaryModal
+          defaultMonth={today.slice(0, 7)}
+          maxMonth={today.slice(0, 7)}
+          filterLabel={summaryFilterLabel}
+          submitting={generatingSummary}
+          onClose={() => setSummaryOpen(false)}
+          onSubmit={downloadMonthlySummary}
+        />
+      ) : null}
+    </>
+  );
+
+  if (isPhone) {
+    const sortedDays = [...days].sort((a, b) => (b.work_date || '').localeCompare(a.work_date || '')
+      || (a.employee_name || '').localeCompare(b.employee_name || '', 'th'));
+    const rowList = (
+      <DayRows
+        days={sortedDays}
+        isSelfView={isSelfView}
+        rowKey={rowKey}
+        expandedKey={expandedKey}
+        punchesByKey={punchesByKey}
+        onToggle={toggleExpanded}
+      />
+    );
+    const corrections = correctionPanel;
+    if (isSelfView) {
+      return (
+        <>
+          <AttendanceSelfPhone
+            days={days}
+            loading={loading}
+            monthValue={today.slice(0, 7)}
+            onRefresh={() => daysQuery.refetch()}
+            rowList={rowList}
+            corrections={corrections}
+            canRequestCorrection={canRequestCorrection}
+            onRequestCorrection={() => setCorrectionOpen(true)}
+          />
+          {dialogs}
+        </>
+      );
+    }
+    const divisionControl = showDivisionFilter ? (
+      <FilterField label="ฝ่าย" htmlFor="attendance-division">
+        <select
+          id="attendance-division"
+          value={divisionId}
+          onChange={(event) => { setDivisionId(event.target.value); setEmployeeId(''); }}
+        >
+          <option value="">ทุกฝ่าย</option>
+          {divisionOptions.map((division) => <option key={division.id} value={division.id}>{division.name}</option>)}
+        </select>
+      </FilterField>
+    ) : null;
+    const employeeControl = employeePickerOptions.length > 1 ? (
+      <FilterField label="พนักงาน" htmlFor="attendance-employee">
+        <select id="attendance-employee" value={employeeId} onChange={(event) => setEmployeeId(event.target.value)}>
+          <option value="">ทุกคน</option>
+          {employeePickerOptions.map((option) => (
+            <option key={option.employee_id} value={option.employee_id}>{option.employee_name} · {option.employee_code}</option>
+          ))}
+        </select>
+      </FilterField>
+    ) : null;
+    return (
+      <>
+        <AttendanceTeamPhone
+          days={days}
+          loading={loading}
+          onRefresh={() => daysQuery.refetch()}
+          rowList={rowList}
+          corrections={corrections}
+          unmapped={canSeeUnmapped ? unmapped : []}
+          unmappedOpen={unmappedOpen}
+          unmappedTotal={unmappedTotal}
+          onToggleUnmapped={() => setUnmappedOpen((open) => !open)}
+          selectedDate={selectedDate}
+          canMarkPresent={canMarkPresent}
+          markDisabled={employeeOptions.length === 0}
+          onMarkPresent={() => setMarkPresentOpen(true)}
+          filters={(
+            <AttendancePhoneFilters
+              selectedDate={selectedDate}
+              monthStart={monthStart}
+              today={today}
+              loading={loading}
+              onStep={stepDay}
+              onDate={setSelectedDate}
+              divisionControl={divisionControl}
+              employeeControl={employeeControl}
+            />
+          )}
+          tools={(
+            <AttendanceHrTools
+              canSummary={canViewMonthlySummary}
+              onSummary={() => setSummaryOpen(true)}
+              canImport={canImport}
+              canRequestCorrection={canRequestCorrection}
+              onRequestCorrection={() => setCorrectionOpen(true)}
+              importForm={(
+                <AttendanceImportCards
+                  devices={devices}
+                  deviceCode={importDeviceCode}
+                  onDevice={setImportDeviceCode}
+                  onFile={(event) => setSelectedFile(event.target.files?.[0] || null)}
+                  importing={importing}
+                  canSubmit={Boolean(selectedFile && importDeviceCode)}
+                  onSubmit={importFile}
+                  lastImport={lastImport}
+                  recalculating={recalculating}
+                  onRecalc={() => setRecalcOpen(true)}
+                />
+              )}
+            />
+          )}
+        />
+        {dialogs}
+      </>
+    );
+  }
 
   return (
     <PageStack>
@@ -584,53 +752,7 @@ export function AttendancePage({ user, showToast }) {
         </div>
       ) : null}
 
-      <ConfirmDialog
-        open={recalcOpen}
-        title="คำนวณข้อมูลย้อนหลัง"
-        message={
-          'ระบบจะอ่านรายการสแกนทั้งหมดที่มีอยู่ แล้วสร้างสรุปเวลาเข้า-ออกรายวันใหม่ '
-          + 'รายการที่ HR แก้ไขด้วยตนเองไว้จะไม่ถูกเขียนทับ และสามารถสั่งซ้ำได้'
-        }
-        confirmLabel="เริ่มคำนวณ"
-        busy={recalculating}
-        onConfirm={runBackfill}
-        onCancel={() => setRecalcOpen(false)}
-      />
-
-      {markPresentOpen ? (
-        <MarkPresentModal
-          employees={employeeOptions}
-          defaultDate={selectedDate}
-          minDate={monthStart}
-          maxDate={today}
-          submitting={markingPresent}
-          onClose={() => setMarkPresentOpen(false)}
-          onSubmit={submitMarkPresent}
-        />
-      ) : null}
-
-      {correctionOpen ? (
-        // No `user` prop -- AttendanceCorrectionRequestModal.jsx deliberately doesn't take one; see its own doc
-        // comment for why (this button's own canRequestCorrection gate is the only role check this feature needs on
-        // the frontend).
-        <AttendanceCorrectionRequestModal
-          showToast={showToast}
-          onClose={() => setCorrectionOpen(false)}
-        />
-      ) : null}
-
-      {summaryOpen ? (
-        // `today` is the max/default month: the date STEPPER above is clamped to the browsable window (monthBounds),
-        // which can only ever reach the CURRENT month, but HR's main use for this report is LAST month, for payroll.
-        <MonthlySummaryModal
-          defaultMonth={today.slice(0, 7)}
-          maxMonth={today.slice(0, 7)}
-          filterLabel={summaryFilterLabel}
-          submitting={generatingSummary}
-          onClose={() => setSummaryOpen(false)}
-          onSubmit={downloadMonthlySummary}
-        />
-      ) : null}
+      {dialogs}
 
       {!isSelfView ? (
         <div className={FILTER_BAR_CLASS}>
@@ -946,15 +1068,7 @@ export function PunchDetail({ punches }) {
   );
 }
 
-/** Which of the day's scans a punch is. A single scan is deliberately left unlabelled — the day row already
- * says which side is missing, and calling a lone punch "เข้า" would assert a direction the data does not
- * carry. */
-export function punchRole(index, total) {
-  if (total === 1) return { label: '', muted: true };
-  if (index === 0) return { label: 'เข้า', muted: false };
-  if (index === total - 1) return { label: 'ออก', muted: false };
-  return { label: 'ระหว่างวัน', muted: true };
-}
+export { punchRole };
 
 function StatusCell({ day }) {
   const flags = attendanceFlagLabels(day);

@@ -57,7 +57,7 @@ export function useRoundUndo({ showToast }) {
     offer: (round) => {
       // RECEIVED is never undoable (it may have rolled the deal up): a plain confirmation, no snackbar.
       if (round.importStep === 'RECEIVED') {
-        showToast?.('success', 'อัปเดตสถานะรอบขนส่งแล้ว');
+        showToast?.('success', 'อัปเดตสถานะรอบนำเข้าแล้ว');
         return;
       }
       setUndo({

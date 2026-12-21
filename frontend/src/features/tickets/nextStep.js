@@ -34,7 +34,7 @@ const RESUME_HINT = 'กด “ดำเนินการต่อ” เมื
 // A deal that is not ACTIVE has no stage work to do: the lifecycle names the card, whatever stage it was left at.
 const BY_LIFECYCLE = {
   ON_HOLD: { kind: 'resume', title: 'งานนี้พักไว้ชั่วคราว', hint: RESUME_HINT, tab: null },
-  DORMANT: { kind: 'resume', title: 'งานนี้พักยาว (dormant)', hint: RESUME_HINT, tab: null },
+  DORMANT: { kind: 'resume', title: 'งานนี้พักยาว', hint: RESUME_HINT, tab: null },
   CLOSED_LOST: { kind: 'reopen', title: 'เสียงานแล้ว', hint: 'เปิดงานอีกครั้งได้ ขั้นเดิมยังอยู่', tab: null },
   CANCELLED: { kind: 'closed', title: 'ยกเลิกงานแล้ว', hint: null, tab: null },
   COMPLETED: { kind: 'closed', title: 'งานเสร็จสมบูรณ์', hint: null, tab: null },

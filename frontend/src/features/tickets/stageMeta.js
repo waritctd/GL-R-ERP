@@ -16,14 +16,9 @@ export const GATE_LABEL = {
  */
 export const STAGE_OWNER_DISPLAY = { PROCUREMENT: 'sales' };
 
-/**
- * Label of the manual move to the next stage. ขั้น 12 advances by itself when the IR is issued, so moving
- * on by hand there is a deliberate skip (secondary button), not the normal เลื่อนไป (W3-09).
- */
-export function manualMoveLabel(salesStage, next, stageLabel) {
-  return salesStage === 'PROCUREMENT'
-    ? `ข้ามไปขั้น ${next.no} ด้วยตนเอง`
-    : `เลื่อนไป: ${next.no}. ${stageLabel}`;
+/** Label of the manual move to the next stage. At ขั้น 12 the same move is the ⋯ item ข้ามไปขั้นอื่นด้วยตนเอง (the ขั้น 12 stage advances by itself when the IR is issued). */
+export function manualMoveLabel(next, stageLabel) {
+  return `เลื่อนไป: ${next.no}. ${stageLabel}`;
 }
 
 /** Thai wording for the auto-advanced stages — "where does this stage come from, if I cannot just click into

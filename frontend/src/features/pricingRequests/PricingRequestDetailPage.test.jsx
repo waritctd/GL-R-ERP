@@ -22,6 +22,7 @@ vi.mock('../../api/index.js', () => ({
       attachmentUrl: (id) => `#attachment-${id}`,
       factoryQuoteAttachmentUrl: (id) => `#quote-attachment-${id}`,
       setItemFactory: vi.fn(),
+      editItems: vi.fn(),
       pickup: vi.fn(),
       submit: vi.fn(),
       generateFactoryEmailDrafts: vi.fn(),
@@ -273,6 +274,7 @@ function setApiDefaults() {
   api.pricingRequests.listCostings.mockResolvedValue({ items: [] });
   api.pricingRequests.listAttachments.mockResolvedValue({ items: [] });
   api.pricingRequests.setItemFactory.mockResolvedValue({});
+  api.pricingRequests.editItems.mockResolvedValue({});
   api.pricingRequests.generateFactoryEmailDrafts.mockResolvedValue({});
   api.pricingRequests.updateFactoryQuote.mockResolvedValue({});
   api.pricingRequests.markFactoryQuoteContacted.mockResolvedValue({});
@@ -651,6 +653,14 @@ describe('PricingRequestDetailPage Import factory-quote workflow', () => {
     expect(screen.queryByRole('button', { name: 'ยืนยันราคาเสนอ' })).toBeNull();
   });
 
+  it('shows import why the CEO returned the request', async () => {
+    api.pricingRequests.listPricingDecisions.mockResolvedValue({
+      items: [buildDecision({ status: 'RETURNED', returnReason: 'ระบุสเปกสินค้าไม่ครบ' })],
+    });
+    renderDetailPage({ user: importUser });
+    expect((await screen.findByText(/CEO ตีกลับให้แก้ไข/)).parentElement.textContent).toContain('ระบุสเปกสินค้าไม่ครบ');
+  });
+
   it('unlocks the price grid once the factory is contacted (REQUESTED)', async () => {
     renderDetailPage({ user: importUser, factoryQuotes: [buildFactoryQuote({ status: 'REQUESTED' })] });
     await waitForLoaded();
@@ -694,6 +704,36 @@ describe('PricingRequestDetailPage Import factory-quote workflow', () => {
     expect(screen.queryByLabelText('ระยะเวลาผลิต/ส่งมอบ')).toBeNull();
   });
 
+});
+
+describe('PricingRequestDetailPage Import line edit', () => {
+  beforeEach(() => setApiDefaults());
+
+  it('import corrects an existing line after submission: the save sends the line id, and sales never sees the button', async () => {
+    const base = buildRequest();
+    const request = buildRequest({
+      summary: { status: 'AWAITING_FACTORY_RESPONSE' },
+      items: [{ ...base.items[0], requestedCurrency: 'USD', requestedPriceUnitBasis: 'PER_SQM' }],
+    });
+    const { showToast } = renderDetailPage({ request });
+    await waitForLoaded(request);
+
+    fireEvent.click(await screen.findByRole('button', { name: /แก้ไขรายการสินค้า/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /บันทึกการแก้ไข/ }));
+
+    await waitFor(() => expect(api.pricingRequests.editItems).toHaveBeenCalledTimes(1));
+    const [id, payload] = api.pricingRequests.editItems.mock.calls[0];
+    expect(id).toBe(501);
+    expect(payload.items).toHaveLength(1);
+    expect(payload.items[0].pricingRequestItemId).toBe(1);
+    expect(payload.items[0].item.size).toBe('60x60');
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', 'บันทึกการแก้ไขรายการแล้ว'));
+
+    cleanup();
+    renderDetailPage({ user: salesOwner, request });
+    await waitForLoaded(request);
+    expect(screen.queryByRole('button', { name: /แก้ไขรายการสินค้า/ })).toBeNull();
+  });
 });
 
 describe('PricingRequestDetailPage Import costing workflow', () => {
@@ -1091,6 +1131,20 @@ describe('PricingRequestDetailPage CEO Selling Price Decision (Step 3, UI-level 
 // Step 4 (Customer Quotation Generation and Issuance). UI-LEVEL ONLY, same caveat as this file's own header:
 // proves this component's conditional rendering/wiring, not server-side enforcement.
 describe('PricingRequestDetailPage Step 4: Customer Quotation', () => {
+  it('lets the owning sales rep edit a DRAFT request from its own page, and hides the button from import', async () => {
+    const request = buildRequest({ summary: { status: 'DRAFT' } });
+    const { unmount } = renderDetailPage({ user: salesOwner, request });
+    await waitForLoaded(request);
+
+    fireEvent.click(await screen.findByTestId('pcr-detail-edit-draft'));
+    expect(await screen.findByRole('dialog', { name: 'แก้ไขร่างคำขอราคา' })).not.toBeNull();
+    unmount();
+
+    renderDetailPage({ user: importUser, request });
+    await waitForLoaded(request);
+    expect(screen.queryByTestId('pcr-detail-edit-draft')).toBeNull();
+  });
+
   it('offers "สร้างร่างใบเสนอราคาลูกค้า" to the owning sales rep only once APPROVED_FOR_QUOTATION, and creates on click', async () => {
     const request = buildRequest({ summary: { status: 'APPROVED_FOR_QUOTATION' } });
     renderDetailPage({ user: salesOwner, request });

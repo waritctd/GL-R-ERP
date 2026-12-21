@@ -249,14 +249,14 @@ DOMAINS = {
     "activity-audit": {
         "title": "Activity & Audit",
         "layer": "Platform",
-        "purpose": "The activity log (request filter + recorder) and the audit trail.",
-        "backend": ["activity", "audit"],
+        "purpose": "Who did what, system errors, the audit trail, and nameless request timings.",
+        "backend": ["activity", "audit", "timing"],
         "frontend": ["activityLog"],
         "schemas": ["hr"],
         "migrations": [],
         "related": ["auth-session"],
         "gotchas": [
-            "ActivityLogFilter wraps every request; it needs the JDBC template, so a DB/Flyway failure aborts the whole app at boot.",
+            "RequestTimingFilter wraps every request and must never store an address, a person or a record number, only the endpoint pattern.",
         ],
     },
     "dashboard": {

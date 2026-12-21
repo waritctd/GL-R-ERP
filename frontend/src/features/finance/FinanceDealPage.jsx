@@ -1,8 +1,8 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Feature Stack · tone: utilitarian · theme: project system (Sarabun + indigo, owner-locked) · redesign */
 /* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 (rendered at 375/1280 and scroll-width checked at 320/375/414/768; Feature Stack's sticky pane collapses to one column at <=1040px with money first) */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -10,6 +10,9 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
+import { PHONE_BTN, PHONE_PAD, PhoneCard, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { dealStageLabel, formatBangkokTime, formatThaiDate } from '../../utils/format.js';
 import { InvoiceFromDealForm } from '../commissions/InvoiceFromDealForm.jsx';
@@ -21,19 +24,25 @@ import {
   RecordPaymentModal, RevokeCloseModal, StageModal,
 } from './FinanceActionModals.jsx';
 import { MilestoneSections, money, vatCaption } from './FinanceMilestoneSections.jsx';
+import { ExpressDocuments } from './ExpressDocuments.jsx';
+import { round2 } from '../quotations/quotationMeta.js';
 import { orderActions, pickPrimaryAction } from './financeDealActions.js';
+import { PhoneDealHero, PhoneMoneyBand, PhonePayments, PhoneSteps } from './FinanceDealPhone.jsx';
 import { paymentPrefill } from './paymentPrefill.js';
 import { paymentDueBasisText } from './paymentDueText.js';
+import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
+import { SlipPicker, TicketSlips, useSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { canRecordMoney } from '../../app/permissions.js';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 
 const ACTION_LABEL = {
-  DEPOSIT_PAID: 'ยืนยันรับมัดจำ',
   FINAL_PAYMENT: 'รับชำระส่วนที่เหลือ',
   RECORD_PAYMENT: 'บันทึกรับชำระ',
   CONFIRM_CLOSE: 'ยืนยันพร้อมปิดงาน',
   RECORD_INVOICE: 'บันทึกใบกำกับ',
   UPDATE_STAGE: 'แก้ไขสถานะ',
   REVOKE_CLOSE_CONFIRM: 'ยกเลิกการยืนยันปิดงาน',
+  EDIT_DEPOSIT_AMOUNT: 'แก้ยอดรับมัดจำ',
 };
 
 // The stages account may write (DealStage.ACCOUNT_TARGET_STAGES) — only used to label the choices in
@@ -74,22 +83,44 @@ function PageSkeleton() {
   );
 }
 
-function BackLink({ children = 'งานการเงิน' }) {
+// Sales Support (a money recorder who is not account) comes from เอกสารขาย › การเงิน and has no งานการเงิน worklist.
+const BACK_TO_SALES_FINANCE = { to: '/quotations?view=finance', label: 'เอกสารขาย' };
+const BACK_TO_WORKLIST = { to: '/finance', label: 'งานการเงิน' };
+const backFor = (user) => (canRecordMoney(user) && user.role !== 'account' ? BACK_TO_SALES_FINANCE : BACK_TO_WORKLIST);
+
+function BackLink({ children, to = '/finance' }) {
   return (
-    <Link to="/finance" className="inline-flex min-h-11 items-center gap-1 self-start whitespace-nowrap text-sm font-bold text-link hover:underline">
+    <Link to={to} className="inline-flex min-h-11 items-center gap-1 self-start whitespace-nowrap text-sm font-bold text-link hover:underline">
       <Icon name="chevronLeft" size={16} />
-      {children}
+      {children ?? 'งานการเงิน'}
     </Link>
   );
 }
 
-function BlockedState({ title, description, icon }) {
+// ?slip=<id> from เอกสารขาย › การเงิน: choose that waiting slip and open the leading incoming money action, once, then
+// drop the param so a reload does not reopen it.
+function OpenSlipOnce({ ticketId, slipId, actions, onOpen }) {
+  const [, setSearch] = useSearchParams();
+  const slips = useSlips({ ticketId, status: 'PENDING' });
+  const done = useRef(false);
+  useEffect(() => {
+    if (done.current || slips.isLoading) return;
+    done.current = true;
+    const slip = (slips.data ?? []).find((s) => String(s.id) === slipId);
+    const action = ['DEPOSIT_PAID', 'FINAL_PAYMENT', 'RECORD_PAYMENT'].map((k) => actions.find((a) => a.action === k)).find(Boolean);
+    if (slip && action) onOpen(slip, action);
+    setSearch((prev) => { const next = new URLSearchParams(prev); next.delete('slip'); return next; }, { replace: true });
+  });
+  return null;
+}
+
+function BlockedState({ title, description, icon, back = BACK_TO_WORKLIST }) {
   return (
     <div className="grid max-w-[520px] gap-3 py-8">
       <Icon name={icon} size={30} className="text-text-muted" />
       <h1 className="m-0 text-xl font-extrabold text-text">{title}</h1>
       <p className="m-0 text-sm text-text-muted">{description}</p>
-      <BackLink>กลับไปงานการเงิน</BackLink>
+      <BackLink to={back.to}>{`กลับไป${back.label}`}</BackLink>
     </div>
   );
 }
@@ -143,6 +174,33 @@ function MoneyBand({ deal }) {
   );
 }
 
+const DOCUMENT_KIND_LABEL = {
+  QUOTATION: 'ใบเสนอราคา',
+  DEPOSIT_NOTICE: 'ใบแจ้งยอด',
+  REMAINING_INVOICE: 'ใบแจ้งหนี้ส่วนที่เหลือ',
+  DELIVERY_ROUND: 'ใบกำกับภาษี',
+};
+
+// Spec 0014: the name on each document, so accounting can match payments and tax invoices to the right party.
+function DocumentNames({ names, className }) {
+  return (
+    <ul aria-label="ชื่อบนเอกสาร" className={cn('m-0 grid list-none divide-y divide-border p-0', className)}>
+      {names.map((n) => (
+        <li key={`${n.kind}-${n.label}`} className="grid min-w-0 gap-0.5 py-2 first:pt-0 last:pb-0 [overflow-wrap:anywhere]">
+          <span className="text-sm text-text-muted">{`${DOCUMENT_KIND_LABEL[n.kind] ?? n.kind} ${n.label}`}</span>
+          <span className="text-sm font-bold text-text">{n.name}</span>
+          {n.differsFromDeal ? (
+            <span className="inline-flex items-center gap-1 text-sm font-bold text-warning">
+              <Icon name="triangleAlert" size={14} />
+              <span>ต่างจากลูกค้าของงาน</span>
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // `canPost`: only account/ceo may write a note (FinanceDealService.ALLOWED_ROLES). A read-only reader (sales manager or read-all grant)
 // sees the notes but no box: the server returns no actions and refuses the POST.
 function CommentsSection({ deal, onPosted, canPost }) {
@@ -158,6 +216,32 @@ function CommentsSection({ deal, onPosted, canPost }) {
     onError: (err) => setError(err.message || 'ส่งบันทึกไม่สำเร็จ'),
   });
   const empty = text.trim().length === 0;
+  const isMobile = useIsMobile();
+  if (isMobile) {
+    // Board M73: the notes as rows (author, message · date), then the field and a full-width send.
+    return (
+      <PhoneSection title="บันทึกถึงฝ่ายขาย" meta={deal.comments.length ? `${deal.comments.length} รายการ` : null}>
+        {deal.comments.length ? (
+          <PhoneCard>
+            {deal.comments.map((c) => (
+              <PhoneRow key={c.id} title={c.authorName ?? '—'} lines={[`${c.message} · ${formatThaiDate(c.createdAt)}`]} />
+            ))}
+          </PhoneCard>
+        ) : <p className="m-0 px-1 text-md text-text-muted">ยังไม่มีบันทึก</p>}
+        {canPost ? (
+          <>
+            <FormField label="ข้อความถึงฝ่ายขาย" htmlFor="fin-comment-text" error={error} hint={empty ? 'พิมพ์ข้อความก่อนจึงจะส่งบันทึกได้' : undefined}>
+              <textarea id="fin-comment-text" rows={3} placeholder="พิมพ์ข้อความ" value={text} onChange={(e) => { setText(e.target.value); setError(''); }} />
+            </FormField>
+            <Button type="button" variant="secondary" className={PHONE_BTN} disabled={empty} loading={mutation.isPending}
+              onClick={() => { if (!empty && !mutation.isPending) mutation.mutate(text.trim()); }}>
+              ส่งบันทึก
+            </Button>
+          </>
+        ) : null}
+      </PhoneSection>
+    );
+  }
   return (
     <section aria-labelledby="fin-comments-title" className="grid gap-3 rounded-md border border-border bg-surface p-5 mobile:p-4">
       <h2 id="fin-comments-title" className="m-0 text-lg font-extrabold text-text">บันทึกถึงฝ่ายขาย</h2>
@@ -197,11 +281,18 @@ function CommentsSection({ deal, onPosted, canPost }) {
 /** /finance/deals/:id — one deal as finance sees it. Presentation only — the server enforces every gate. */
 export function FinanceDealPage({ user }) {
   const { id } = useParams();
+  const [search] = useSearchParams();
+  const slipParam = search.get('slip');
   const queryClient = useQueryClient();
   const { catalog } = useStageCatalog();
+  const isMobile = useIsMobile();
   const key = queryKeys.financeDeal(id);
   const [flow, setFlow] = useState(null);
   const [flowError, setFlowError] = useState('');
+  // ยืนยันรับมัดจำ / แก้ยอดรับมัดจำ: what actually came in, prefilled with the notice's total or the confirmed amount
+  const [receivedAmount, setReceivedAmount] = useState('');
+  // The waiting slip the money is recorded from (spec 0006).
+  const [slip, setSlip] = useState(null);
   // Review H1: the server refused a hand-typed receipt that may already be on the deal from an Express upload
   // (409 POSSIBLE_DUPLICATE). Holds { call, expressDocNo } until account answers.
   const [possibleDuplicate, setPossibleDuplicate] = useState(null);
@@ -235,6 +326,7 @@ export function FinanceDealPage({ user }) {
     queryClient.invalidateQueries({ queryKey: ['tickets'] });
     queryClient.invalidateQueries({ queryKey: queryKeys.dashboardSummary() });
     queryClient.invalidateQueries({ queryKey: queryKeys.notifications() });
+    queryClient.invalidateQueries({ queryKey: ['payment-slips'] });
     // ยืนยันรับมัดจำ / รับชำระ move the document chain (deposit received, the remaining invoice unlocking): the deal
     // page's เงิน tab and the quotation page's chain card read those keys.
     if (deal?.id != null) invalidateDealDocuments(queryClient, deal.id);
@@ -255,6 +347,11 @@ export function FinanceDealPage({ user }) {
         return;
       }
       setFlowError(err.message || 'ดำเนินการไม่สำเร็จ');
+      // The slip may have been withdrawn or used since the dialog opened: refetch and pick again.
+      if (err?.status === 409) {
+        setSlip(null);
+        queryClient.invalidateQueries({ queryKey: ['payment-slips'] });
+      }
     },
   });
   // RECORD_INVOICE: the existing POST /api/commissions/from-deal (account only), then the deal is re-read so
@@ -282,10 +379,10 @@ export function FinanceDealPage({ user }) {
   if (dealQuery.error) {
     const status = dealQuery.error.status;
     if (status === 403) {
-      return <BlockedState icon="lock" title="ไม่มีสิทธิ์เข้าถึงงานนี้" description="งานนี้อยู่นอกขอบเขตของฝ่ายบัญชี" />;
+      return <BlockedState icon="lock" title="ไม่มีสิทธิ์เข้าถึงงานนี้" description="งานนี้อยู่นอกขอบเขตของฝ่ายบัญชี" back={backFor(user)} />;
     }
     if (status === 404) {
-      return <BlockedState icon="search" title="ไม่พบงานนี้" description="งานอาจถูกลบไป หรือเลขที่ในลิงก์ไม่ถูกต้อง" />;
+      return <BlockedState icon="search" title="ไม่พบงานนี้" description="งานอาจถูกลบไป หรือเลขที่ในลิงก์ไม่ถูกต้อง" back={backFor(user)} />;
     }
     return (
       <div className="grid max-w-[520px] gap-3 py-8">
@@ -294,7 +391,7 @@ export function FinanceDealPage({ user }) {
           <span>{dealQuery.error.message || 'โหลดงานไม่สำเร็จ'}</span>
         </p>
         <Button type="button" variant="secondary" className="justify-self-start whitespace-nowrap" onClick={() => dealQuery.refetch()}>ลองอีกครั้ง</Button>
-        <BackLink />
+        <BackLink to={backFor(user).to}>{backFor(user).label}</BackLink>
       </div>
     );
   }
@@ -314,6 +411,7 @@ export function FinanceDealPage({ user }) {
       const target = findStage(catalog, a.targetStage)?.businessCode ?? dealStageLabel(a.targetStage).label;
       return `เลื่อนไปขั้น ${target}`;
     }
+    if (a.action === 'DEPOSIT_PAID') return depositLabel;
     return ACTION_LABEL[a.action] ?? a.label;
   }
 
@@ -325,11 +423,38 @@ export function FinanceDealPage({ user }) {
       setInvoiceForm(emptyInvoiceForm(gross != null ? String(gross) : ''));
       setInvoiceFileKey((k) => k + 1);
     }
+    if (a.action === 'DEPOSIT_PAID') setReceivedAmount(noticeTotal != null ? noticeTotal.toFixed(2) : '');
+    if (a.action === 'EDIT_DEPOSIT_AMOUNT') setReceivedAmount(confirmedDeposit != null ? Number(confirmedDeposit.amount).toFixed(2) : '');
+    setSlip(null);
     setFlow({ action: a });
   }
 
+  // The notice ยืนยันรับมัดจำ records against (TicketRepository#latestIssuedDepositNotice: version, then id, newest).
+  const noticeTotal = [...(deal.documents?.depositNotices ?? [])]
+    .filter((d) => d.status === 'ISSUED')
+    .sort((x, y) => (y.version ?? 0) - (x.version ?? 0) || y.id - x.id)[0]?.totalPayable ?? null;
+  // A 100% notice collects the whole price, so the button must not call it a deposit (±1 baht rounding).
+  const fullPay = noticeTotal != null && Number(deal.money.amountPayable) > 0
+    && Number(noticeTotal) >= Number(deal.money.amountPayable) - 1;
+  const depositLabel = fullPay ? 'ยืนยันรับเงินเต็มจำนวน' : 'ยืนยันรับมัดจำ';
+  // The receipt แก้ยอดรับมัดจำ corrects (TicketRepository#editableDepositReceipt: the latest typed ยืนยันรับมัดจำ one).
+  const confirmedDeposit = (deal.money.payments ?? [])
+    .filter((p) => p.kind === 'DEPOSIT' && p.source === 'MANUAL' && p.depositNoticeId != null && (p.note ?? '').startsWith('ยืนยันรับมัดจำ'))
+    .sort((x, y) => y.id - x.id)[0] ?? null;
+  const received = round2(Number(receivedAmount));
+  // Any amount above 0 (Ploy 12-01): a wrong one is corrected with แก้ยอดรับมัดจำ.
+  const receivedValid = receivedAmount.trim() !== '' && received > 0;
+  const receivedField = (hint) => (
+    <FormField label="ยอดที่รับจริง (บาท)" htmlFor="fin-deposit-received"
+      error={receivedValid ? undefined : 'กรอกยอดที่รับจริง มากกว่า 0'} hint={receivedValid ? hint : undefined}>
+      <input id="fin-deposit-received" type="text" inputMode="decimal" value={receivedAmount}
+        onChange={(e) => { setReceivedAmount(e.target.value.replace(/[^0-9.]/g, '')); setFlowError(''); }} />
+    </FormField>
+  );
+
+  const revoke = isMobile ? actions.find((a) => a.action === 'REVOKE_CLOSE_CONFIRM') : null;
   const overflowItems = actions
-    .filter((a) => a !== primary)
+    .filter((a) => a !== primary && a !== revoke)
     .map((a) => ({ key: a.action + (a.targetStage ?? ''), label: actionLabel(a), onSelect: () => startAction(a) }));
 
   function run(call) {
@@ -337,22 +462,61 @@ export function FinanceDealPage({ user }) {
     actionMutation.mutate({ call });
   }
 
+  // Picking a slip fills ยอดที่รับจริง with what the slip says; account may still correct it.
+  const pickSlip = (next) => {
+    setSlip(next);
+    setFlowError('');
+    if (flow?.action?.action === 'DEPOSIT_PAID' && next) setReceivedAmount(Number(next.amount).toFixed(2));
+  };
+  const needsSlip = flow?.action?.action === 'DEPOSIT_PAID'
+    || (flow?.action?.action === 'FINAL_PAYMENT' && Number(deal.money.amountOutstanding) > 0);
+  // The slip follows the money (PaymentSlipService): when the two differ the dialog shows both before account confirms.
+  const slipVsReceived = (picked, receivedValue, valid) => (picked && valid && Math.abs(Number(picked.amount) - receivedValue) >= 0.005 ? (
+    <div data-testid="slip-vs-received" className="grid gap-2 rounded-md border border-warning-border bg-warning-bg-soft p-3 text-sm">
+      <div className="grid grid-cols-2 gap-3">
+        <span className="grid"><small className="text-text-muted">ยอดในสลิป (เซลแจ้ง)</small><b className="tabular-nums">{money(picked.amount)}</b></span>
+        <span className="grid"><small className="text-text-muted">ยอดที่รับจริง</small><b className="tabular-nums">{money(receivedValue)}</b></span>
+      </div>
+      <span className="font-bold text-warning-dark">เมื่อยืนยัน สลิปจะแสดงยอดที่รับจริง และเก็บยอดที่เซลแจ้งไว้ดูภายหลัง</span>
+    </div>
+  ) : null);
+  const slipPicker = (amountDue) => <SlipPicker ticketId={deal.id} value={slip?.id ?? null} onChange={pickSlip} amountDue={amountDue} />;
+
   // ConfirmDialog-driven actions: every one is a financial write that cannot be undone, so each asks first (the
   // sanctioned exception to undo-over-confirm).
   function confirmConfig(a) {
     switch (a.action) {
       case 'DEPOSIT_PAID':
         return {
-          title: 'ยืนยันรับมัดจำ', confirmLabel: 'ยืนยันรับมัดจำ',
+          title: depositLabel, confirmLabel: depositLabel,
           // Design m-deposit-confirm: a matched Express receipt confirms the deposit by itself.
-          text: `ยืนยันว่าได้รับเงินมัดจำของงาน ${deal.code} แล้ว? ${expressUploadEnabled ? 'จะยืนยันเองเมื่อจับคู่รายการจาก Express ได้ ใช้ปุ่มนี้เฉพาะเมื่อรับเงินนอก Express — ' : ''}รายการรับเงินจะถูกบันทึกและย้อนกลับไม่ได้`,
-          call: (options) => (options ? api.finance.confirmDepositPaid(deal.id, options) : api.finance.confirmDepositPaid(deal.id)),
+          text: `ยืนยันว่าได้รับเงิน${fullPay ? 'เต็มจำนวน' : 'มัดจำ'}ของงาน ${deal.code} แล้ว? ${expressUploadEnabled ? 'จะยืนยันเองเมื่อจับคู่รายการจาก Express ได้ ใช้ปุ่มนี้เฉพาะเมื่อรับเงินนอก Express — ' : ''}แก้ยอดภายหลังได้จนกว่าจะออกใบแจ้งหนี้ส่วนที่เหลือ`,
+          call: (options) => {
+            // Always sent: with a notice, one changed since this page loaded is refused, not confirmed at a total
+            // nobody saw; with no notice the amount typed here is the deposit.
+            const body = { slipId: slip?.id, amount: received };
+            return api.finance.confirmDepositPaid(deal.id, options ?? {}, body);
+          },
+          // A slip that disagrees with the notice (a full-price slip on a 50% notice) must not be confirmed unseen.
+          extra: slipVsReceived(slip, received, receivedValid),
+          field: receivedField(slip && noticeTotal != null
+            && Math.abs(Number(slip.amount) - Number(noticeTotal)) > 1
+            ? <span className="text-warning-dark font-bold">ยอดในสลิป {money(slip.amount)} ไม่ตรงกับยอดในใบแจ้ง {money(noticeTotal)} ตรวจยอดที่รับจริงก่อนยืนยัน</span>
+            : noticeTotal != null ? `ยอดในใบแจ้ง ${money(noticeTotal)} แก้ได้ถ้าลูกค้าโอนไม่ตรงยอด` : undefined),
+        };
+      case 'EDIT_DEPOSIT_AMOUNT':
+        return {
+          title: 'แก้ยอดรับมัดจำ', confirmLabel: 'บันทึกยอดใหม่',
+          text: `แก้ยอดเงินมัดจำที่ยืนยันรับแล้วของงาน ${deal.code} ยอดค้างชำระจะคำนวณใหม่ตามยอดนี้ ระบบเก็บประวัติการแก้ไว้`,
+          call: () => api.finance.editDepositAmount(deal.id, { amount: received }),
+          field: receivedField(confirmedDeposit ? `ยอดเดิม ${money(confirmedDeposit.amount)}${noticeTotal != null ? ` · ยอดในใบแจ้ง ${money(noticeTotal)}` : ''}` : undefined),
         };
       case 'FINAL_PAYMENT':
         return {
           title: 'ยืนยันรับชำระส่วนที่เหลือ', confirmLabel: 'ยืนยันรับชำระส่วนที่เหลือ',
           text: `ยืนยันว่าได้รับเงินส่วนที่เหลือของงาน ${deal.code} ครบแล้ว? ยอดคงค้างปัจจุบัน ${money(deal.money.amountOutstanding)}`,
-          call: (options) => (options ? api.finance.confirmFinalPayment(deal.id, options) : api.finance.confirmFinalPayment(deal.id)),
+          extra: slipVsReceived(slip, round2(Number(deal.money.amountOutstanding)), true),
+          call: (options) => api.finance.confirmFinalPayment(deal.id, options ?? {}, { slipId: slip?.id }),
         };
       case 'CONFIRM_CLOSE':
         return {
@@ -376,48 +540,96 @@ export function FinanceDealPage({ user }) {
   // Design m-payment: the open notice/invoice's outstanding amount and kind (paymentPrefill's header has the rule).
   const recordPaymentPrefill = paymentPrefill(deal);
 
-  return (
-    <div className="grid w-full min-w-0 max-w-[1200px] items-start gap-x-6 gap-y-4 grid-cols-[minmax(17rem,21rem)_minmax(0,1fr)] nav-drawer:grid-cols-[minmax(0,1fr)]">
-      {/* Sticky identity + money pane: the figures and the primary action stay in view while the five milestones
-       * scroll past. Below the nav-drawer breakpoint it is an ordinary first block. */}
-      <aside className="grid min-w-0 gap-4 self-start rounded-md border border-border bg-surface p-5 sticky top-4 nav-drawer:static mobile:p-4">
-        <header className="grid gap-2">
-          <BackLink />
-          <div className="grid min-w-0 gap-1.5">
-            <h1 className="m-0 min-w-0 text-xl font-extrabold leading-snug text-text [overflow-wrap:anywhere]">
-              <span className="tabular-nums">{deal.code}</span>{' '}<span className="font-bold">{deal.title}</span>
-            </h1>
-            <p className="m-0 grid min-w-0 gap-0.5 text-sm text-text-muted [overflow-wrap:anywhere]">
-              {[deal.customerName, deal.projectName].filter(Boolean).map((part, i) => (
-                <span key={i} className="min-w-0">{part}</span>
-              ))}
+  const openWithSlip = (picked, action) => {
+    startAction(action);
+    setSlip(picked);
+    if (action.action === 'DEPOSIT_PAID') setReceivedAmount(Number(picked.amount).toFixed(2));
+  };
+
+  const modals = (
+    <>
+      {slipParam ? <OpenSlipOnce ticketId={deal.id} slipId={slipParam} actions={offered} onOpen={openWithSlip} /> : null}
+      {confirm ? (
+        <ConfirmDialog
+          open
+          title={confirm.title}
+          confirmLabel={confirm.confirmLabel}
+          busy={busy}
+          message={(
+            <>
+              <p className="m-0 text-text-secondary leading-normal">{confirm.text}</p>
+              {needsSlip ? <div className="mt-3">{slipPicker(activeAction.action === 'DEPOSIT_PAID' ? noticeTotal : deal.money.amountOutstanding)}</div> : null}
+              {confirm.extra ? <div className="mt-3">{confirm.extra}</div> : null}
+              {confirm.field ? <div className="mt-3">{confirm.field}</div> : null}
+              {flowError ? (
+                <p role="alert" className="m-0 mt-3 flex items-start gap-2 text-sm font-bold text-danger">
+                  <Icon name="triangleAlert" size={16} className="mt-0.5 shrink-0" />
+                  <span>{flowError}</span>
+                </p>
+              ) : null}
+            </>
+          )}
+          confirmDisabled={(Boolean(confirm.field) && !receivedValid) || (needsSlip && !slip)}
+          onConfirm={() => run(confirm.call)}
+          onCancel={() => setFlow(null)}
+        />
+      ) : null}
+
+      {activeAction?.action === 'RECORD_PAYMENT' ? (
+        <RecordPaymentModal
+          prefill={recordPaymentPrefill} expressUploadEnabled={expressUploadEnabled} busy={busy} error={flowError}
+          slip={slip} slipPicker={slipPicker(recordPaymentPrefill.amount)}
+          onSubmit={(body) => run((options) => api.finance.recordPayment(deal.id, options ? { ...body, ...options } : body))}
+          onClose={() => setFlow(null)}
+        />
+      ) : null}
+      {/* Rendered AFTER the payment modal on purpose: both are fixed z-50 overlays, so the later one paints on top. Before
+          the warning sat above this modal in the source, which hid it (and its บันทึกต่อ button) behind the form. */}
+      {possibleDuplicate ? (
+        <ConfirmDialog
+          open
+          title="อาจซ้ำกับรายการที่อัปโหลดแล้ว"
+          confirmLabel="เป็นคนละรายการ บันทึกต่อ"
+          cancelLabel="ไม่บันทึก"
+          busy={busy}
+          message={(
+            <p className="m-0 text-text-secondary leading-normal">
+              {'อาจซ้ำกับ ' + possibleDuplicate.expressDocNo + ' ที่อัปโหลดแล้ว — ยอดเท่ากันและวันที่ใกล้กันบนงานนี้ บันทึกต่อเฉพาะเมื่อเป็นเงินคนละรายการ'}
             </p>
-            <p className="m-0 text-sm font-bold text-text-secondary">
-              {stageCode ? `${stageCode} · ` : ''}{stageText}
-            </p>
-          </div>
-        </header>
+          )}
+          onConfirm={() => actionMutation.mutate({ call: possibleDuplicate.call, options: { confirmPossibleDuplicate: true } })}
+          onCancel={() => { setPossibleDuplicate(null); setFlow(null); }}
+        />
+      ) : null}
 
-        <MoneyBand deal={deal} />
+      {activeAction?.action === 'REVOKE_CLOSE_CONFIRM' ? (
+        <RevokeCloseModal
+          deal={deal} busy={busy} error={flowError}
+          onSubmit={(body) => run(() => api.finance.revokeCloseConfirmation(deal.id, body))}
+          onClose={() => setFlow(null)}
+        />
+      ) : null}
+      {activeAction?.action === 'UPDATE_STAGE' ? (
+        <StageModal
+          // Catalog not loaded yet: list both and let the server refuse a backward move (409).
+          options={MONEY_STAGE_OPTIONS.filter((code) => !catalog?.stages || stageIndexIn(catalog, code) > stageIndexIn(catalog, deal.salesStage)).map((code) => ({ value: code, label: `${findStage(catalog, code)?.businessCode ?? ''} ${dealStageLabel(code).label}`.trim() }))}
+          busy={busy} error={flowError}
+          onSubmit={(body) => run(() => api.finance.updateStage(deal.id, body))}
+          onClose={() => setFlow(null)}
+        />
+      ) : null}
+    </>
+  );
 
-        {primary || overflowItems.length ? (
-          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-            {primary ? (
-              <Button type="button" className="min-w-0 flex-1 whitespace-nowrap pointer-coarse:min-h-11" onClick={() => startAction(primary)}>
-                {actionLabel(primary)}
-              </Button>
-            ) : null}
-            {overflowItems.length ? <OverflowMenu items={overflowItems} /> : null}
-          </div>
-        ) : null}
-      </aside>
-
-      <div className="grid min-w-0 gap-4">
+  const switcher = (
       <OrderSwitcher
         orders={ordersQuery.data?.orders}
         currentId={id}
         hrefFor={(order) => `/finance/deals/${order.ticketId}`}
       />
+  );
+  const invoiceBlock = (
+    <>
       {downloadError ? (
         <p role="alert" className="m-0 flex items-start gap-2 text-sm font-bold text-danger">
           <Icon name="triangleAlert" size={16} className="mt-0.5 shrink-0" />
@@ -451,78 +663,115 @@ export function FinanceDealPage({ user }) {
           />
         </section>
       ) : null}
+    </>
+  );
+  const rounds = (
+    <>
       {/* ส่งของ: the order's delivery rounds. Account sees them (view only); an account person who holds the invoice-issuer
           grant also gets the tax-invoice step here, where the bell notice lands. Nothing for an order with no rounds. */}
       <DeliveryRoundsPanel ticketId={deal.id} dealless quiet />
+    </>
+  );
+  const documentNames = deal.documentNames ?? [];
+  const slipBlock = <TicketSlips ticketId={deal.id} ticketCode={deal.code} user={user} amountDue={deal.money.amountOutstanding} receipts={deal.money.payments} />;
+  const creditBlock = <CreditNotes key={deal.id} ticketId={deal.id} user={user} />;
+  const express = <ExpressDocuments deal={deal} onError={setDownloadError} />;
+  const extras = <>{switcher}{invoiceBlock}{slipBlock}{creditBlock}{express}{rounds}</>;
+
+  if (isMobile) {
+    return (
+      <PhoneStack>
+        <PhoneHeader
+          title={<span className="font-mono">{deal.code}</span>}
+          back={backFor(user)}
+          action={overflowItems.length ? <OverflowMenu items={overflowItems} label="เมนูอื่น ๆ" sheetTitle="เมนูอื่น ๆ" triggerClassName="border-0 bg-transparent text-primary" /> : null}
+        />
+        <PhoneDealHero deal={deal} />
+        {invoiceBlock}
+        <PhoneMoneyBand deal={deal} />
+        {documentNames.length ? (
+          <PhoneSection title="ชื่อบนเอกสาร">
+            <PhoneCard className={PHONE_PAD}><DocumentNames names={documentNames} /></PhoneCard>
+          </PhoneSection>
+        ) : null}
+        <PhoneSteps deal={deal} waiting={Boolean(primary)} />
+        <PhonePayments deal={deal} />
+        {slipBlock}
+        {creditBlock}
+        {express}
+        {switcher}
+        {rounds}
+        <CommentsSection deal={deal} onPosted={applyDeal} canPost={['account', 'ceo'].includes(user?.role)} />
+        <details className="group grid gap-2">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-md border border-border bg-surface px-4 text-phone-md font-bold text-text">
+            เอกสารและรายละเอียดงาน
+            <Icon name="chevronDown" size={18} className="text-text-muted group-open:rotate-180" />
+          </summary>
+          <MilestoneSections deal={deal} onError={setDownloadError} />
+        </details>
+        {primary || revoke ? (
+          <PhoneActionBar>
+            {primary ? <Button type="button" className={PHONE_BTN} onClick={() => startAction(primary)}>{actionLabel(primary)}</Button> : null}
+            {revoke ? <Button type="button" variant="text" className="min-h-11 !w-auto self-center text-danger-dark" onClick={() => startAction(revoke)}>{actionLabel(revoke)}</Button> : null}
+          </PhoneActionBar>
+        ) : null}
+        {modals}
+      </PhoneStack>
+    );
+  }
+
+  return (
+    <div className="grid w-full min-w-0 max-w-[1200px] items-start gap-x-6 gap-y-4 grid-cols-[minmax(17rem,21rem)_minmax(0,1fr)] nav-drawer:grid-cols-[minmax(0,1fr)]">
+      {/* Sticky identity + money pane: the figures and the primary action stay in view while the five milestones
+       * scroll past. Below the nav-drawer breakpoint it is an ordinary first block. */}
+      <aside className="grid min-w-0 gap-4 self-start rounded-md border border-border bg-surface p-5 sticky top-4 nav-drawer:static mobile:p-4">
+        <header className="grid gap-2">
+          <BackLink to={backFor(user).to}>{backFor(user).label}</BackLink>
+          <div className="grid min-w-0 gap-1.5">
+            <h1 className="m-0 min-w-0 text-xl font-extrabold leading-snug text-text [overflow-wrap:anywhere]">
+              <span className="tabular-nums">{deal.code}</span>{' '}<span className="font-bold">{deal.title}</span>
+            </h1>
+            <p className="m-0 grid min-w-0 gap-0.5 text-sm text-text-muted [overflow-wrap:anywhere]">
+              {[deal.customerName, deal.projectName].filter(Boolean).map((part, i) => (
+                <span key={i} className="min-w-0">{part}</span>
+              ))}
+            </p>
+            <p className="m-0 text-sm font-bold text-text-secondary">
+              {stageCode ? `${stageCode} · ` : ''}{stageText}
+            </p>
+          </div>
+        </header>
+
+        <MoneyBand deal={deal} />
+
+        {primary || overflowItems.length ? (
+          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+            {primary ? (
+              <Button type="button" className="min-w-0 flex-1 whitespace-nowrap pointer-coarse:min-h-11" onClick={() => startAction(primary)}>
+                {actionLabel(primary)}
+              </Button>
+            ) : null}
+            {overflowItems.length ? <OverflowMenu items={overflowItems} /> : null}
+          </div>
+        ) : null}
+
+        {documentNames.length ? (
+          <div className="grid gap-2 border-t border-border pt-4">
+            <h2 className="m-0 text-sm font-bold text-text">ชื่อบนเอกสาร</h2>
+            {/* its own scroll: a job with many documents must not push the sticky card past the screen */}
+            <DocumentNames names={documentNames} className="max-h-[max(7rem,calc(100vh-42rem))] overflow-y-auto nav-drawer:max-h-none" />
+          </div>
+        ) : null}
+      </aside>
+
+      <div className="grid min-w-0 gap-4">
+      {extras}
       <MilestoneSections deal={deal} onError={setDownloadError} />
 
       <CommentsSection deal={deal} onPosted={applyDeal} canPost={['account', 'ceo'].includes(user?.role)} />
       </div>
 
-      {confirm ? (
-        <ConfirmDialog
-          open
-          title={confirm.title}
-          confirmLabel={confirm.confirmLabel}
-          busy={busy}
-          message={(
-            <>
-              <p className="m-0 text-text-secondary leading-normal">{confirm.text}</p>
-              {flowError ? (
-                <p role="alert" className="m-0 mt-3 flex items-start gap-2 text-sm font-bold text-danger">
-                  <Icon name="triangleAlert" size={16} className="mt-0.5 shrink-0" />
-                  <span>{flowError}</span>
-                </p>
-              ) : null}
-            </>
-          )}
-          onConfirm={() => run(confirm.call)}
-          onCancel={() => setFlow(null)}
-        />
-      ) : null}
-
-      {activeAction?.action === 'RECORD_PAYMENT' ? (
-        <RecordPaymentModal
-          prefill={recordPaymentPrefill} expressUploadEnabled={expressUploadEnabled} busy={busy} error={flowError}
-          onSubmit={(body) => run((options) => api.finance.recordPayment(deal.id, options ? { ...body, ...options } : body))}
-          onClose={() => setFlow(null)}
-        />
-      ) : null}
-      {/* Rendered AFTER the payment modal on purpose: both are fixed z-50 overlays, so the later one paints on top. Before
-          the warning sat above this modal in the source, which hid it (and its บันทึกต่อ button) behind the form. */}
-      {possibleDuplicate ? (
-        <ConfirmDialog
-          open
-          title="อาจซ้ำกับรายการที่อัปโหลดแล้ว"
-          confirmLabel="เป็นคนละรายการ บันทึกต่อ"
-          cancelLabel="ไม่บันทึก"
-          busy={busy}
-          message={(
-            <p className="m-0 text-text-secondary leading-normal">
-              {'อาจซ้ำกับ ' + possibleDuplicate.expressDocNo + ' ที่อัปโหลดแล้ว — ยอดเท่ากันและวันที่ใกล้กันบนงานนี้ บันทึกต่อเฉพาะเมื่อเป็นเงินคนละรายการ'}
-            </p>
-          )}
-          onConfirm={() => actionMutation.mutate({ call: possibleDuplicate.call, options: { confirmPossibleDuplicate: true } })}
-          onCancel={() => { setPossibleDuplicate(null); setFlow(null); }}
-        />
-      ) : null}
-
-      {activeAction?.action === 'REVOKE_CLOSE_CONFIRM' ? (
-        <RevokeCloseModal
-          busy={busy} error={flowError}
-          onSubmit={(body) => run(() => api.finance.revokeCloseConfirmation(deal.id, body))}
-          onClose={() => setFlow(null)}
-        />
-      ) : null}
-      {activeAction?.action === 'UPDATE_STAGE' ? (
-        <StageModal
-          // Catalog not loaded yet: list both and let the server refuse a backward move (409).
-          options={MONEY_STAGE_OPTIONS.filter((code) => !catalog?.stages || stageIndexIn(catalog, code) > stageIndexIn(catalog, deal.salesStage)).map((code) => ({ value: code, label: `${findStage(catalog, code)?.businessCode ?? ''} ${dealStageLabel(code).label}`.trim() }))}
-          busy={busy} error={flowError}
-          onSubmit={(body) => run(() => api.finance.updateStage(deal.id, body))}
-          onClose={() => setFlow(null)}
-        />
-      ) : null}
+      {modals}
     </div>
   );
 }

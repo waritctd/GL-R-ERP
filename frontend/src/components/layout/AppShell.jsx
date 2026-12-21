@@ -4,16 +4,23 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { SALES_ENABLED } from '../../app/features.js';
-import { canAccessPath, hasPermission, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked } from '../../app/permissions.js';
+import { canOpenCommissions, canReadOutbound, canViewTaxInvoices, hasPermission, isSalesSupport, isDivisionManager, isMyOrdersGrantUser, isOversightReader, isWarehouseStaff, isQuotationReleaseUser, isReaderPath, isReleasedPath, isSelfServiceLocked, landsOnSelfService } from '../../app/permissions.js';
 import { PRODUCT_NAME } from '../../app/product.js';
 import { cn } from '../../utils/cn.js';
-import { displayRole, roleLabel } from '../../utils/format.js';
+import { headerRoleLabel } from '../../utils/format.js';
+import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { ErrorBoundary } from '../common/ErrorBoundary.jsx';
 import { RouteFallback } from '../common/RouteFallback.jsx';
 import { Icon } from '../common/Icon.jsx';
-import { NotificationBell } from '../common/NotificationBell.jsx';
+import { useInvoiceQueue } from '../../features/tickets/delivery/InvoiceQueue.jsx';
+import { NotificationBell, notificationsQueryOptions } from '../common/NotificationBell.jsx';
 import { WhatsNewBubble } from '../../features/whatsNew/WhatsNewBubble.jsx';
+import { DesktopTopBar } from './DesktopTopBar.jsx';
 import { Launcher } from './Launcher.jsx';
+import { shippingHomePath } from '../../features/fulfilment/shippingView.js';
+import { PhoneBar, PhoneShellContext, PhoneTabBar } from './PhoneShell.jsx';
+import { activeTabId, defaultPhoneBar, phoneTabs } from './phoneTabs.js';
+import { topBarProfile } from './topBarPlacement.js';
 import { UserMenu } from './UserMenu.jsx';
 import { TestSiteSwitcher } from './TestSiteSwitcher.jsx';
 import { ViewAsBanner } from './ViewAsBanner.jsx';
@@ -59,7 +66,9 @@ const CONTENT_SCROLL_CLASS = cn(
   'min-[1366px]:[--deal-scroll-pad-left:max(40px,env(safe-area-inset-left))]',
 );
 
-export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
+export function AppShell({ user, employee, onLogout, pendingRequestCount, showToast }) {
+  const isDesktop = useIsDesktop();
+  const isPhone = useIsMobile();
   const expressQuery = useQuery({
     queryKey: queryKeys.receiptImportLatest(),
     queryFn: () => api.receiptImports.latest(),
@@ -67,6 +76,8 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
     retry: false,
   });
   const expressUploadEnabled = expressQuery.data?.uploadEnabled === true;
+  const showTaxInvoices = canViewTaxInvoices(user) && SALES_ENABLED;
+  const invoiceWaiting = useInvoiceQueue(showTaxInvoices).data?.length;
   const [isLauncherOpen, setIsLauncherOpen] = useState(false);
   const [activeTopbarPopover, setActiveTopbarPopover] = useState(null);
   const [isContentScrolled, setIsContentScrolled] = useState(false);
@@ -112,15 +123,18 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
   // v2.3.0 read-all: the 7 sales/finance pages open for sales managers and grant holders; the lock filter below keeps them in step with canAccessPath.
   const reader = isOversightReader(user);
   const navItems = [
-    { path: '/', label: 'แดชบอร์ด', helper: 'Dashboard', icon: 'dashboard', show: true },
+    // The warehouse planner has no dashboard: `/` sends them to การขนส่ง.
+    { id: 'home', path: '/', label: 'แดชบอร์ด', helper: 'Dashboard', icon: 'dashboard', show: !((user.canPlanDeliveries || isWarehouseStaff(user)) && SALES_ENABLED) },
     // Admin capability, not a role: `user.admin` comes from AuthResponse and is held by exactly one person.
-    { path: '/activity-log', label: 'บันทึกการใช้งาน', helper: 'Portal activity log', icon: 'clipboard', group: 'settings', lockExempt: true, show: Boolean(user.admin) },
+    { id: 'activity', path: '/activity-log', label: 'บันทึกการใช้งาน', helper: 'Portal activity log', icon: 'clipboard', group: 'settings', lockExempt: true, show: Boolean(user.admin) },
+    { id: 'rights', path: '/settings/rights', label: 'สิทธิ์การใช้งาน', helper: 'Per-person rights', icon: 'lock', group: 'settings', lockExempt: true, show: Boolean(user.admin) },
     // Division-manager (non-sales) "ทีมของฉัน" group: reuses the /employee-requests, /leave,
     // /attendance routes every role already has (dual submit+approve pages for anyone with
     // reports), framed as team-facing entry points. The 'self' entries below stay the manager's
     // own self-service. No roster/`/employees` link: canViewEmployees is hr-only, and
     // `/attendance` already gives a division manager a per-employee view of their team.
     {
+      id: 'teamOt',
       path: '/employee-requests',
       label: 'การอนุมัติ OT',
       helper: 'Approve team overtime',
@@ -129,12 +143,13 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
       show: isTeamManager,
       match: ['/employee-requests', '/overtime'],
     },
-    { path: '/leave', label: 'การอนุมัติวันลา', helper: 'Approve team leave', icon: 'clipboard', group: 'team', show: isTeamManager },
-    { path: '/attendance', label: 'ทีมในฝ่าย', helper: 'Team roster & attendance', icon: 'users', group: 'team', show: isTeamManager },
+    { id: 'teamLeave', path: '/leave', label: 'การอนุมัติวันลา', helper: 'Approve team leave', icon: 'clipboard', group: 'team', show: isTeamManager },
+    { id: 'team', path: '/attendance', label: 'ทีมในฝ่าย', helper: 'Team roster & attendance', icon: 'users', group: 'team', show: isTeamManager },
     // งานขาย is one workspace: the deal pipeline (/tickets — one ticket = one deal, คำขอราคา and โครงการ merged
     // into one page) plus the ภาพรวม dashboard as a tab (SalesTabs). `match` keeps this item highlighted across
     // both and detail pages.
     {
+      id: 'deals',
       path: '/tickets',
       label: 'งานทั้งหมด',
       helper: 'All deals',
@@ -155,32 +170,35 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
     // grant-holder's role need not be in that list at all. `sales` sees only its own deals'
     // quotations, scoped server-side, not by this nav item.
     {
+      id: 'quotations',
       path: '/quotations',
       label: 'เอกสารขาย',
       helper: 'Sales documents',
       icon: 'fileText',
-      group: 'sales',
+      group: user.role === 'account' ? 'finance' : 'sales',
       show: (hasPermission(user.role, 'canViewDealQuotations') || Boolean(user.canCreateQuotation) || reader) && SALES_ENABLED,
       match: ['/quotations'],
     },
     // นัดเข้าพบ — after เอกสารขาย (was ใบเสนอราคา until 2026-11-20), where the design's NAV puts it for sales. Same audience as the '/visits'
     // PATH_GUARDS entry (canViewVisits = VisitService.VISIT_ROLES): a rep's own week; sales_manager / ceo the team's.
-    { path: '/visits', label: 'นัดเข้าพบ', helper: 'Visits', icon: 'calendar', group: 'sales', show: (hasPermission(user.role, 'canViewVisits') || reader) && SALES_ENABLED },
-    { path: '/ceo-settings', label: 'ตั้งค่าราคา', helper: 'CEO price config', icon: 'setting', group: 'settings', show: user.role === 'ceo' && SALES_ENABLED },
+    { id: 'visits', path: '/visits', label: 'นัดเข้าพบ', helper: 'Visits', icon: 'calendar', group: 'sales', show: (hasPermission(user.role, 'canViewVisits') || reader) && SALES_ENABLED },
+    { id: 'ceoSettings', path: '/ceo-settings', label: 'ตั้งค่าราคา', helper: 'CEO price config', icon: 'setting', group: 'settings', show: user.role === 'ceo' && SALES_ENABLED },
     // Catalog browsing is scoped to the sales/CRM audience (canViewCatalog), not just the
     // feature flag.
-    { path: '/catalog', label: 'แคตตาล็อกสินค้า', helper: 'Product catalog', icon: 'search', group: 'sales', show: (hasPermission(user.role, 'canViewCatalog') || reader) && SALES_ENABLED },
-    { path: '/price-import', label: 'นำเข้าราคา', helper: 'Price import', icon: 'upload', group: 'settings', show: hasPermission(user.role, 'canManagePriceImport') && SALES_ENABLED },
-    // Import's cross-deal PricingRequest queue — see permissions.js's PATH_GUARDS comment for why this is a
-    // narrower audience than a single request's detail page.
-    { path: '/pricing-requests', label: 'คิวขอราคา', helper: 'Pricing request queue', icon: 'clipboard', group: 'sales', show: (hasPermission(user.role, 'canViewPricingRequestQueue') || reader) && SALES_ENABLED },
+    { id: 'catalog', path: '/catalog', label: 'แคตตาล็อกสินค้า', helper: 'Product catalog', icon: 'search', group: 'sales', show: (hasPermission(user.role, 'canViewCatalog') || reader) && SALES_ENABLED },
+    { id: 'priceImport', path: '/price-import', label: 'นำเข้าราคา', helper: 'Price import', icon: 'upload', group: 'settings', show: hasPermission(user.role, 'canManagePriceImport') && SALES_ENABLED },
+    // The PricingRequest queue: Import's work list, and each rep's own requests (#131).
+    { id: 'prQueue', path: '/pricing-requests', label: 'คิวขอราคา', helper: 'Pricing request queue', icon: 'clipboard', group: 'sales', show: (hasPermission(user.role, 'canViewPricingRequestQueue') || user.role === 'sales' || reader || isSalesSupport(user)) && SALES_ENABLED },
     // Import's stream-2 workspace, placed immediately after stream 1 so its two obligations to Sales read as two
     // adjacent items in the order a deal travels (price, then goods). `building`, not `clipboard`: the neighbour
     // already owns that glyph, and the chain ends at the warehouse.
     // การขนส่ง: ONE item for everyone. Import / CEO / readers land on the rounds (/fulfilment); a rep or a grant holder on the
-    // team's list (/my-orders, v2.5.0). A person who may open both gets a switch inside the page (ShippingSwitch).
-    { path: canAccessPath('/fulfilment', user) ? '/fulfilment' : '/my-orders', match: ['/fulfilment', '/my-orders'], label: 'การขนส่ง', helper: 'Shipments — rounds for import, incoming orders for sales', icon: 'building', group: 'sales',
-      show: (hasPermission(user.role, 'canActOnFulfilment') || hasPermission(user.role, 'canViewMyOrders') || reader || Boolean(user.canCreateQuotation) || Boolean(user.canSeeShowroomOrders)) && SALES_ENABLED },
+    // team's list (/my-orders, v2.5.0). A person who may open both gets a view control inside นำของเข้า, and the entry opens the last view used (shippingHomePath).
+    { id: 'shipping', path: shippingHomePath(user), match: ['/fulfilment', '/my-orders'], label: 'การขนส่ง', helper: 'Shipments — rounds for import, incoming orders for sales', icon: 'building', group: 'sales',
+      show: (hasPermission(user.role, 'canActOnFulfilment') || hasPermission(user.role, 'canViewMyOrders') || reader || Boolean(user.canCreateQuotation) || Boolean(user.canSeeShowroomOrders) || Boolean(user.canPlanDeliveries) || isWarehouseStaff(user) || canReadOutbound(user)) && SALES_ENABLED },
+    // การเงินนำเข้า (spec 0016): bank debt, factory payments, rates and the factory file box. Import edits, ceo and account read.
+    { id: 'importTreasury', path: '/import-treasury', label: 'การเงินนำเข้า', helper: 'Import treasury', icon: 'badgeDollar', group: user.role === 'account' ? 'finance' : 'sales',
+      show: hasPermission(user.role, 'canViewImportTreasury') && SALES_ENABLED },
     // Account has NO ค่าคอมมิชชัน nav item: the invoice+commission step (บันทึกใบกำกับ /
     // create-from-deal at close) is the LAST STAGE of the งานการเงิน money lifecycle + the
     // Overview worklist (รับมัดจำ → รับชำระส่วนที่เหลือ → ยืนยันพร้อมปิดงาน → บันทึกใบกำกับ), not a
@@ -188,42 +206,45 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
     // includes account) so /commissions?ticketId=NN still deep-links into the create-from-deal
     // flow; account has no list access (canListCommissionRecords excludes it: GET
     // /api/commissions is sales/sales_manager/ceo only).
-    { path: '/commissions', label: 'ค่าคอมมิชชัน', helper: 'Commissions', icon: 'badgeDollar', group: 'sales', show: hasPermission(user.role, 'canViewCommissions') && SALES_ENABLED && user.role !== 'account' },
+    { id: 'commissions', path: '/commissions', label: 'ค่าคอมมิชชัน', helper: 'Commissions', icon: 'badgeDollar', group: 'sales', show: canOpenCommissions(user) && SALES_ENABLED && user.role !== 'account' },
     // Account's money-lifecycle worklist: deposit -> final payment -> close-ready ->
     // record-invoice/commission, one page. Deliberately NOT OR'd with the per-employee
     // canIssueBillingNote grant: see permissions.js's isBillingNoteReleaseUser for why.
-    { path: '/finance', label: 'งานการเงิน', helper: 'Finance worklist', icon: 'badgeDollar', group: 'finance', show: (hasPermission(user.role, 'canConfirmPayments') || reader) && SALES_ENABLED },
+    { id: 'paymentSlips', path: '/payment-slips', label: 'แนบสลิป', helper: 'Payment slips', icon: 'upload', group: 'sales', show: user.role === 'sales' && !isSalesSupport(user) && SALES_ENABLED },
+    { id: 'finance', path: '/finance', label: 'งานการเงิน', helper: 'Finance worklist', icon: 'badgeDollar', group: 'finance', show: (hasPermission(user.role, 'canConfirmPayments') || reader) && SALES_ENABLED },
+    { id: 'taxInvoices', path: '/tax-invoices', label: 'ใบกำกับภาษี', helper: 'Tax invoice queue', icon: 'fileText', group: user.role === 'account' ? 'finance' : 'sales', lockExempt: true, show: showTaxInvoices, badge: invoiceWaiting },
     // The Express receipts upload: the same audience as /finance (account, ceo = ReceiptImportService.UPLOAD_ROLES).
     // The Express receipts page: ACCOUNT only (review H2/H3), and only once the owner has switched the upload on
     // (app.receipts.express-upload.enabled, review H4) — read from GET /api/sales/receipt-imports/latest.
-    { path: '/finance/receipts-import', label: 'รับเงินจาก Express', helper: 'Express receipts', icon: 'upload', group: 'finance', show: user.role === 'account' && SALES_ENABLED && expressUploadEnabled },
-    { path: '/hr', label: 'ภาพรวม HR', helper: 'HR overview', icon: 'home', group: 'hr', show: hasPermission(user.role, 'canViewEmployees') },
+    { id: 'express', path: '/finance/receipts-import', label: 'รับเงินจาก Express', helper: 'Express receipts', icon: 'upload', group: 'finance', show: user.role === 'account' && SALES_ENABLED && expressUploadEnabled },
+    { id: 'hr', path: '/hr', label: 'ภาพรวม HR', helper: 'HR overview', icon: 'home', group: 'hr', show: hasPermission(user.role, 'canViewEmployees') },
     // Leave + check-in analytics: ceo/hr company-wide, a team head for their team. Follows the server's flag, not the role.
-    { path: '/people-insights', label: 'วิเคราะห์การลาและเวลาเข้างาน', helper: 'Leave & check-in insights', icon: 'dashboard', group: 'hr', lockExempt: true, show: Boolean(user.canViewPeopleInsights) },
-    { path: '/employees', label: 'พนักงานทั้งหมด', helper: 'Employees', icon: 'users', group: 'hr', show: hasPermission(user.role, 'canViewEmployees') },
+    { id: 'insights', path: '/people-insights', label: 'วิเคราะห์การลาและเวลาเข้างาน', helper: 'Leave & check-in insights', icon: 'dashboard', group: 'hr', lockExempt: true, show: Boolean(user.canViewPeopleInsights) },
+    { id: 'employees', path: '/employees', label: 'พนักงานทั้งหมด', helper: 'Employees', icon: 'users', group: 'hr', show: hasPermission(user.role, 'canViewEmployees') },
     // ข้อมูลของฉัน / คำขอของฉัน are deliberately absent: personal admin lives in the topbar UserMenu, and the two
     // pages are merged into /profile. /requests stays here because an HR review queue is work, not personal admin.
-    { path: '/requests', label: 'คำขอแก้ไขข้อมูล', helper: 'Profile requests', icon: 'clipboard', group: 'hr', show: hasPermission(user.role, 'canReviewProfileRequests'), badge: pendingRequestCount },
+    { id: 'profileRequests', path: '/requests', label: 'คำขอแก้ไขข้อมูล', helper: 'Profile requests', icon: 'clipboard', group: 'hr', show: hasPermission(user.role, 'canReviewProfileRequests'), badge: pendingRequestCount },
     // Tax-allowance (ล.ย.01) HR register: mirrors the route's own guard
     // (canViewTaxAllowanceRegister: hr+ceo) so CEO's read-only visibility into the register
     // still gets a nav entry, even though only hr can act on a row (canReviewTaxAllowances).
-    { path: '/tax-allowance-review', label: 'ตรวจสอบค่าลดหย่อนภาษี', helper: 'Tax allowance review (ล.ย.01)', icon: 'badgeCheck', group: 'hr', show: hasPermission(user.role, 'canViewTaxAllowanceRegister') },
+    { id: 'taxReview', path: '/tax-allowance-review', label: 'ตรวจสอบค่าลดหย่อนภาษี', helper: 'Tax allowance review (ล.ย.01)', icon: 'badgeCheck', group: 'hr', show: hasPermission(user.role, 'canViewTaxAllowanceRegister') },
     // Attendance calendar admin: hr.holiday CRUD + the manual
     // BOT-fetch trigger, hr.work_schedule_assignment CRUD. HR/CEO only.
-    { path: '/settings/attendance-calendar', label: 'ปฏิทินวันหยุด & ตารางงาน', helper: 'Holiday & work-schedule calendar', icon: 'calendar', group: 'settings', show: hasPermission(user.role, 'canManageAttendanceCalendar') },
+    { id: 'calendar', path: '/settings/attendance-calendar', label: 'ปฏิทินวันหยุด & ตารางงาน', helper: 'Holiday & work-schedule calendar', icon: 'calendar', group: 'settings', show: hasPermission(user.role, 'canManageAttendanceCalendar') },
     // §5 announcement PDF upload. Sits beside the calendar admin above because they are
     // the same job and the same audience.
     // `fileText` matches the glyph the leave page's own reference bar uses for this document, so the
     // nav item and the thing it administers read as the same object.
-    { path: '/settings/leave-policy', label: 'ประกาศวันลา (PDF)', helper: 'Leave policy announcement', icon: 'fileText', group: 'settings', show: hasPermission(user.role, 'canManageLeavePolicyDocument') },
+    { id: 'leavePolicy', path: '/settings/leave-policy', label: 'ประกาศวันลา (PDF)', helper: 'Leave policy announcement', icon: 'fileText', group: 'settings', show: hasPermission(user.role, 'canManageLeavePolicyDocument') },
     // Read access (hr+ceo); CEO gets a read-only view (writes gate on canManagePayroll inside PayrollPage). The
     // deduction ledgers are linked from that page, not from the nav.
-    { path: '/payroll', label: 'เงินเดือน', helper: 'Payroll', icon: 'badgeDollar', group: 'hr', show: hasPermission(user.role, 'canViewPayroll') },
-    { path: '/attendance', label: 'เวลาทำงาน', helper: 'Attendance', icon: 'calendar', group: 'self', show: true },
+    { id: 'payroll', path: '/payroll', label: 'เงินเดือน', helper: 'Payroll', icon: 'badgeDollar', group: 'hr', show: hasPermission(user.role, 'canViewPayroll') },
+    { id: 'attendance', path: '/attendance', label: 'เวลาทำงาน', helper: 'Attendance', icon: 'calendar', group: 'self', show: true },
     // Combined OT + welfare/special-money page (RequestsPage.jsx, tabs carried in ?tab=). `match` keeps this item
     // highlighted on both /employee-requests and the /overtime redirect alias, mirroring the /tickets pattern
     // above.
     {
+      id: 'extra',
       path: '/employee-requests',
       // Matches the page's own <PageHeader> title (RequestsPage.jsx).
       label: 'คำขอเงินพิเศษ',
@@ -233,7 +254,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
       show: !!user.employeeId || hasPermission(user.role, 'canViewAllOvertime') || hasPermission(user.role, 'canViewAllSpecialMoney'),
       match: ['/employee-requests', '/overtime'],
     },
-    { path: '/leave', label: 'วันลา', helper: 'Leave', icon: 'clipboard', group: 'self', show: !!user.employeeId || hasPermission(user.role, 'canViewAllLeave') },
+    { id: 'leave', path: '/leave', label: 'วันลา', helper: 'Leave', icon: 'clipboard', group: 'self', show: !!user.employeeId || hasPermission(user.role, 'canViewAllLeave') },
   ]
     .filter((item) => item.show)
     // Release lockdown (SELF_SERVICE_ONLY — see app/features.js). Everyone
@@ -263,8 +284,34 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
       // import's งานนำเข้า + คิวขอราคา and account's งานการเงิน survive the lock: the same
       // allowlist canAccessPath applies.
       || (reader && isReaderPath(item.path))
+      // The warehouse planner's one work page, the target of their `/` landing (canAccessPath admits it the same way).
+      || (item.id === 'shipping' && (user.canPlanDeliveries || isWarehouseStaff(user)))
       || ((item.path === '/my-orders' || item.match?.includes('/my-orders')) && isMyOrdersGrantUser(user))
       || isReleasedPath(item.path, user));
+
+  // The avatar menu's own two pages. The phone's UserMenu lists them itself, so they stay out of the launcher.
+  const accountItems = user.employeeId ? [
+    { id: 'profile', path: '/profile', label: 'ข้อมูลของฉัน', icon: 'badge', group: 'self' },
+    { id: 'taxAllowance', path: '/tax-allowance', label: 'ค่าลดหย่อนภาษี', icon: 'calculator', group: 'self' },
+  ] : [];
+  const onViewAs = user.canViewAs && !user.viewAs ? () => setViewAsPickerOpen(true) : undefined;
+
+  // Phone shell (PhoneShell.jsx): placement only, from the same navItems as the launcher and the top bar.
+  const unread = (useQuery(notificationsQueryOptions).data ?? []).filter((n) => !n.read).length;
+  const tabs = phoneTabs(user, navItems);
+  const [headerClaims, setHeaderClaims] = useState(0);
+  const [headerSlot, setHeaderSlot] = useState(null);
+  const [actionSlot, setActionSlot] = useState(null);
+  const claimHeader = useCallback(() => {
+    setHeaderClaims((n) => n + 1);
+    return () => setHeaderClaims((n) => n - 1);
+  }, []);
+  const phoneDefaultBar = headerClaims === 0 ? defaultPhoneBar(location.pathname, tabs, [...navItems, ...accountItems]) : null;
+  const phoneShell = {
+    user, employee, navItems, accountItems, tabs, unread, onLogout, onViewAs, claimHeader,
+    headerSlot: isPhone ? headerSlot : null,
+    actionSlot: isPhone ? actionSlot : null,
+  };
 
   const closeTopbarPopover = useCallback(() => setActiveTopbarPopover(null), []);
   const closeLauncher = useCallback(() => setIsLauncherOpen(false), []);
@@ -276,7 +323,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
   useEffect(() => {
     closeLauncher();
     closeTopbarPopover();
-  }, [closeLauncher, closeTopbarPopover, location.pathname]);
+  }, [closeLauncher, closeTopbarPopover, location.pathname, isDesktop]);
 
   useEffect(() => {
     if (!isLauncherOpen) return undefined;
@@ -346,6 +393,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
   }, [closeLauncher, isLauncherOpen]);
 
   return (
+    <PhoneShellContext.Provider value={phoneShell}>
     <div className="flex h-dvh w-full max-w-full overflow-hidden">
       {/* Bypass Blocks (WCAG 2.2 §2.4.1): the first focusable element, ahead of the nav items.
           sr-only until focused. */}
@@ -365,6 +413,29 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <TestSiteSwitcher user={user} />
         {user.viewAs ? <ViewAsBanner user={user} /> : null}
+        {isDesktop ? (
+          <DesktopTopBar
+            items={[...navItems, ...accountItems]}
+            profile={topBarProfile(user, {
+              locked: navLocked,
+              // `/` is a work page: the user's own role landing.
+              ownLanding: !landsOnSelfService(user),
+              items: navItems,
+            })}
+            canCreateJob={SALES_ENABLED && hasPermission(user.role, 'canCreateTickets')}
+            user={user}
+            employee={employee}
+            popover={activeTopbarPopover}
+            setPopover={setActiveTopbarPopover}
+            showToast={showToast}
+            onLogout={onLogout}
+            onViewAs={onViewAs}
+          />
+        ) : isPhone ? (
+          <div ref={setHeaderSlot} className="flex-none">
+            {phoneDefaultBar ? <PhoneBar {...phoneDefaultBar} /> : null}
+          </div>
+        ) : (
         <header
           className={cn(
             // `topbar`/`topbar-title` carry no CSS of their own; kept as selector hooks.
@@ -391,12 +462,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
               aria-controls={isLauncherOpen ? launcherId : undefined}
               aria-expanded={isLauncherOpen}
             >
-              <span data-testid="brand-mark" aria-hidden="true" className="grid size-6 flex-none grid-cols-2 gap-[2px]">
-                <i className="rounded-sm bg-accent" />
-                <i className="rounded-sm bg-primary-hover" />
-                <i className="rounded-sm bg-icon-muted" />
-                <i className="rounded-sm bg-accent" />
-              </span>
+              <img data-testid="brand-mark" src="/glr-mark.png" alt="" width="237" height="127" className="h-6 w-auto flex-none" />
               เมนู
               <Icon name="chevronDown" size={16} />
             </button>
@@ -404,7 +470,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
           </div>
           <div className="topbar-title grid min-w-0 flex-1 gap-0.5" aria-label="พื้นที่ทำงานปัจจุบัน">
             <span className="overflow-hidden text-ellipsis whitespace-nowrap font-extrabold" translate="no">{PRODUCT_NAME}</span>
-            <small className="overflow-hidden text-ellipsis whitespace-nowrap text-xs text-text-muted">{roleLabel(displayRole(user))}</small>
+            <small className="overflow-hidden text-ellipsis whitespace-nowrap text-xs text-text-muted">{headerRoleLabel(user, employee)}</small>
           </div>
           <div className="flex flex-none items-center gap-2.5 mobile:gap-1">
             <div className="text-right mobile:hidden">
@@ -430,10 +496,11 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
               canViewProfile={!!user.employeeId}
               onNavigate={(link) => navigate(link)}
               onLogout={onLogout}
-              onViewAs={user.canViewAs && !user.viewAs ? () => setViewAsPickerOpen(true) : undefined}
+              onViewAs={onViewAs}
             />
           </div>
         </header>
+        )}
         {/* tabIndex={-1}: focusable via the skip link's .focus() call, but not part of the Tab
             sequence. The global `:focus-visible` rule excludes `[tabindex="-1"]`, and an outset
             outline would clip against this shell's `overflow-hidden`, so an inset ring is used.
@@ -452,8 +519,15 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount }) {
         >
           <ErrorBoundary key={location.pathname}><Suspense fallback={<RouteFallback />}><Outlet /></Suspense></ErrorBoundary>
         </main>
+        {isPhone ? (
+          <>
+            <div ref={setActionSlot} className="flex-none" />
+            <PhoneTabBar tabs={tabs} activeId={activeTabId(location.pathname, tabs)} unread={unread} />
+          </>
+        ) : null}
       </div>
       {viewAsPickerOpen ? <ViewAsPickerModal onClose={() => setViewAsPickerOpen(false)} /> : null}
     </div>
+    </PhoneShellContext.Provider>
   );
 }

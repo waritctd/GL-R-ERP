@@ -111,4 +111,54 @@ class ViewAsIntegrationTest extends AbstractRealSessionIntegrationTest {
             Map.of("id", hrTarget.id()), String.class)).isEqualTo(nameBefore);
     }
 
+
+    /** The SPA fires parallel requests. Each one has its own copy of the session (Spring Session), so each sees the
+     * dead view; the audit must still close it exactly once. */
+    @Test
+    void targetDeactivatedMidView_underParallelRequests_closesTheViewInTheAuditExactlyOnce() throws Exception {
+        Browser browser = viewing(plainTarget);
+        setActive(plainTarget, false);
+
+        int requests = 12;
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(requests);
+        try {
+            var go = new java.util.concurrent.CountDownLatch(1);
+            List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+            for (int i = 0; i < requests; i++) {
+                results.add(pool.submit(() -> {
+                    go.await();
+                    return browser.get(ME).statusCode();
+                }));
+            }
+            go.countDown();
+            for (var result : results) {
+                assertThat(result.get()).isEqualTo(200);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM hr.audit_log WHERE action = 'VIEW_AS_STOP' AND entity_id = :id",
+            Map.of("id", plainTarget.id()), Long.class)).as("one stop row, not one per request").isEqualTo(1L);
+    }
+
+    /** The owner viewing the same target in two browsers: each view closes its OWN start in the audit. */
+    @Test
+    void twoOverlappingViewsOfTheSameTarget_eachCloseTheirOwnStart() throws Exception {
+        Browser laptop = viewing(plainTarget);
+        Browser phone = viewing(plainTarget);
+        setActive(plainTarget, false);
+
+        assertThat(laptop.get(ME).statusCode()).isEqualTo(200);
+        assertThat(phone.get(ME).statusCode()).isEqualTo(200);
+
+        String viewIds = """
+            SELECT after_json ->> 'viewId' FROM hr.audit_log
+            WHERE action = :action AND entity_id = :id ORDER BY 1
+            """;
+        List<String> starts = jdbc.queryForList(viewIds, Map.of("action", "VIEW_AS_START", "id", plainTarget.id()), String.class);
+        assertThat(starts).hasSize(2).doesNotContainNull().doesNotHaveDuplicates();
+        assertThat(jdbc.queryForList(viewIds, Map.of("action", "VIEW_AS_STOP", "id", plainTarget.id()), String.class))
+            .as("one stop per view, each naming its own start").isEqualTo(starts);
+    }
 }

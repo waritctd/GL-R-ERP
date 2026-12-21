@@ -1,3 +1,5 @@
+import { Fragment } from 'react';
+import { PhoneKv } from '../../components/common/phone.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { QuotaBar } from '../../components/common/QuotaBar.jsx';
 import { MEDICAL_ANNUAL_CAP, ONCE_PER_LIFETIME_TYPES } from './specialMoneyRules.js';
@@ -9,7 +11,7 @@ function money(value) {
 /** EntitlementPanel — "entitlement before intent" (layer A of LeavePage's four-layer model, plan §"Model: the
  * leave page's four layers"): per-type remaining/used/consumed straight off GET /usage, shown BEFORE the
  * employee picks a type below. */
-export function EntitlementPanel({ usage, typeOptions, year, loading }) {
+export function EntitlementPanel({ usage, typeOptions, year, loading, phone = false }) {
   if (loading) {
     return <EmptyState icon="badgeDollar" title="กำลังโหลดโควตา" />;
   }
@@ -58,6 +60,29 @@ export function EntitlementPanel({ usage, typeOptions, year, loading }) {
 
   if (!medicalMeta && plainRows.length === 0) {
     return <EmptyState icon="badgeDollar" title="ไม่มีข้อมูลโควตาสำหรับพนักงานนี้" />;
+  }
+
+  if (phone) {
+    // M97: label left, value right; a meter under the capped one; the rule of each plain row in small print.
+    const percent = Math.min(100, Math.round((medicalUsed / MEDICAL_ANNUAL_CAP) * 100));
+    return (
+      <>
+        {medicalMeta ? (
+          <>
+            <PhoneKv label="ค่ารักษาพยาบาล">ใช้ {money(medicalUsed)} จาก {money(MEDICAL_ANNUAL_CAP)}</PhoneKv>
+            <div role="img" aria-label={`ใช้ ${medicalUsed.toLocaleString('th-TH')} จาก ${MEDICAL_ANNUAL_CAP.toLocaleString('th-TH')} บาท`} className="h-2 overflow-hidden rounded-pill bg-surface-subtle">
+              <i className={`block h-full ${medicalUsed >= MEDICAL_ANNUAL_CAP ? 'bg-danger' : 'bg-primary'}`} style={{ width: `${percent}%` }} />
+            </div>
+          </>
+        ) : null}
+        {plainRows.map((row) => (
+          <Fragment key={row.key}>
+            <PhoneKv label={row.label}>{row.value}</PhoneKv>
+            <small className="-mt-1.5 text-sm text-text-muted">{row.helper}</small>
+          </Fragment>
+        ))}
+      </>
+    );
   }
 
   return (

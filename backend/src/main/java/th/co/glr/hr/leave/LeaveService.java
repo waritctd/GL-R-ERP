@@ -120,6 +120,7 @@ public class LeaveService {
     //      2-person departments were blocked -- e.g. a warehouse pair where one is already off could never let the
     //      other take SICK leave at all). Departments below this floor are EXEMPT ENTIRELY, not just
     //      down to one person; do not "fix" this back to a 1-person floor or the literal text.
+    //   3. a day no colleague is scheduled to work at all is skipped (request #134).
     private static final int MIN_DEPARTMENT_SIZE_FOR_COVERAGE_GATE = 3;
     // §5.3.3: how far past the new request's own dates to search for a same-employee request of the paired type.
     // 14 days comfortably bounds every seeded schedule's longest realistic run of consecutive non-workdays
@@ -628,8 +629,8 @@ public class LeaveService {
      *
      * <p>{@code counters} (emergencyFilingsRemaining/noCertificateOccasionsRemaining) are always
      * computed, regardless of {@code depth} or whether dates were supplied -- both are scoped to the
-     * CURRENT calendar month (see {@link #previewCounters}), not to the request's own dates, so
-     * neither needs them.
+     * calendar month of the request's {@code startDate} when one is given (the month the submit gates
+     * count), else the current month (see {@link #previewCounters}).
      *
      * <p><b>{@code ruleWarnings}/{@code unpaidByRuleDays}:</b> the SAME
      * §5 WARN_UNPAID_* signal {@link #submit} persists to {@code rule_warnings}/{@code
@@ -662,8 +663,9 @@ public class LeaveService {
         boolean hasAttachment = Boolean.TRUE.equals(request.hasAttachment());
         LeavePreviewDepth depth = request.depth() == null ? LeavePreviewDepth.FULL : request.depth();
 
-        // Independent of dates/depth -- see #previewCounters's Javadoc.
-        LeavePreviewCounters counters = previewCounters(leaveType, employeeId);
+        // Follows startDate's month (like the submit gates), else today -- see #previewCounters.
+        LeavePreviewCounters counters = previewCounters(
+            leaveType, employeeId, request.startDate() != null ? request.startDate() : LocalDate.now(clock));
 
         LocalDate startDate = request.startDate();
         LocalDate endDate = request.endDate();
@@ -727,19 +729,18 @@ public class LeaveService {
 
     /** The counters #autoRejectNote's SICK/PERSONAL branches already compute as locals -- exposed here for #preview
      * via the SAME two repository methods those branches call, without changing how either gate USES them. */
-    private LeavePreviewCounters previewCounters(LeaveTypeDto leaveType, long employeeId) {
-        LocalDate today = LocalDate.now(clock);
+    private LeavePreviewCounters previewCounters(LeaveTypeDto leaveType, long employeeId, LocalDate monthAnchor) {
         int tolerance = leaveType.noCertificateMonthlyTolerance();
         int noCertificateUsed = tolerance > 0
             ? leaveRepository.countNoCertificateRequestsInMonth(
-                employeeId, leaveType.code(), today.withDayOfMonth(1),
-                today.withDayOfMonth(1).plusMonths(1).minusDays(1), ACTIVE_QUOTA_STATUSES)
+                employeeId, leaveType.code(), monthAnchor.withDayOfMonth(1),
+                monthAnchor.withDayOfMonth(1).plusMonths(1).minusDays(1), ACTIVE_QUOTA_STATUSES)
             : 0;
         int noCertificateOccasionsRemaining = Math.max(0, tolerance - noCertificateUsed);
 
         Integer emergencyAllowance = leaveType.emergencyMonthlyAllowance();
         int emergencyUsed = emergencyAllowance != null
-            ? leaveRepository.countEmergencyFilings(employeeId, leaveType.code(), today, ACTIVE_QUOTA_STATUSES)
+            ? leaveRepository.countEmergencyFilings(employeeId, leaveType.code(), monthAnchor, ACTIVE_QUOTA_STATUSES)
             : 0;
         int emergencyFilingsRemaining =
             Math.max(0, (emergencyAllowance == null ? 0 : emergencyAllowance) - emergencyUsed);
@@ -1826,6 +1827,10 @@ public class LeaveService {
      * headcount that includes long-inactive rows (production has departments on paper far larger than
      * their real active count) would under-count how exposed the department genuinely is.
      *
+     * <p>A day on which NO colleague is scheduled to work at all (each by their own schedule, leave
+     * ignored) is skipped (request #134): e.g. a Mon-Sat employee in a Mon-Fri department can take a
+     * Saturday off. If a scheduled colleague is on leave, the day still blocks.
+     *
      * <p>Applies to EVERY leave type, not just VACATION/PERSONAL -- the announcement's text has no
      * type qualifier here (contrast §5.3.3/§5.3.4, which both explicitly name their types), and this
      * reading is an owner-confirmed ruling: SICK included, the department-size floor above the only
@@ -1868,6 +1873,9 @@ public class LeaveService {
             LocalDate day = cursor;
             if (!ownWorkingDay.test(day)) {
                 continue; // not a day the requester would have worked anyway -- no coverage at stake.
+            }
+            if (colleagueIds.stream().noneMatch(colleagueId -> colleagueWorkingDays.get(colleagueId).test(day))) {
+                continue; // request #134: no colleague is scheduled this day at all, so nobody could have covered it.
             }
             boolean someoneElseAtWork = colleagueIds.stream().anyMatch(colleagueId -> {
                 if (!colleagueWorkingDays.get(colleagueId).test(day)) {
@@ -2204,9 +2212,10 @@ public class LeaveService {
         }
 
         // §5 advance notice, per-type (hr.leave_type.advance_notice_days). Counted in the employee's OWN WORKING days
-        // (schedule + hr.holiday aware): the days after today up to the leave's first working day that
-        // the employee would work must number at least noticeDays; today is day 0 and not counted
-        // (owner ruling). A type with advanceNoticeDays == 0 (SICK, MATERNITY, MILITARY,
+        // (schedule + hr.holiday aware): the days the employee works after today and before the leave
+        // starts must number at least noticeDays. Today is day 0 and the leave's own days never count
+        // (owner rulings 10-29 and request #87: filed Saturday, a Mon-Fri employee's Monday leave has
+        // no notice). A type with advanceNoticeDays == 0 (SICK, MATERNITY, MILITARY,
         // LEAVE_WITHOUT_PAY as seeded) skips this check entirely.
         //
         // §5.2 emergency-filing exception, COMBINED notice x emergency decision table:
@@ -2253,11 +2262,7 @@ public class LeaveService {
         int noticeDays = Math.max(0, leaveType.advanceNoticeDays());
         if (noticeDays > 0) {
             LocalDate noticeFrom = LocalDate.now(clock).plusDays(1);
-            LocalDate firstWorkDay = startDate;
-            while (firstWorkDay.isBefore(endDate) && !isWorkingDay.test(firstWorkDay)) {
-                firstWorkDay = firstWorkDay.plusDays(1);
-            }
-            int workingDaysOfNotice = LeaveDayMath.countWorkingDays(noticeFrom, firstWorkDay, isWorkingDay);
+            int workingDaysOfNotice = LeaveDayMath.countWorkingDays(noticeFrom, startDate.minusDays(1), isWorkingDay);
             if (workingDaysOfNotice < noticeDays) {
                 if (leaveType.emergencyMonthlyAllowance() != null && requestedAsEmergency) {
                     int usedThisMonth = leaveRepository.countEmergencyFilings(

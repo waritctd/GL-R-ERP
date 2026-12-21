@@ -17,6 +17,7 @@ import org.apache.pdfbox.pdmodel.font.PDFont;
 import org.apache.pdfbox.pdmodel.font.PDType0Font;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
+import th.co.glr.hr.common.PdfPages;
 import th.co.glr.hr.common.SizeUnit;
 
 /** Draws an import request onto the business's own F-SM-001 (04) form and returns it ready to print and sign.
@@ -120,7 +121,7 @@ public class ImportRequestRenderer {
             for (int i = 1; i < pageCount; i++) {
                 PDDocument extra = Loader.loadPDF(templateBytes());
                 sources.add(extra);
-                doc.importPage(extra.getPage(0));
+                PdfPages.importPage(doc, extra.getPage(0));
             }
             PDType0Font font = loadThaiFont(doc);
 

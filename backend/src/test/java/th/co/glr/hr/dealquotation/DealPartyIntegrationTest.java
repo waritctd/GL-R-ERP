@@ -2,8 +2,11 @@ package th.co.glr.hr.dealquotation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -20,6 +23,8 @@ import th.co.glr.hr.dealparty.DealPartyService;
 import th.co.glr.hr.employee.EmployeeCodeGenerator;
 import th.co.glr.hr.employee.EmployeeReferenceRepository;
 import th.co.glr.hr.employee.EmployeeRepository;
+import th.co.glr.hr.pricingrequest.PricingRequestRequests;
+import th.co.glr.hr.pricingrequest.QuantityType;
 import th.co.glr.hr.ticket.DealStage;
 import th.co.glr.hr.ticket.TicketEventKind;
 import th.co.glr.hr.ticket.TicketRepository;
@@ -101,12 +106,61 @@ class DealPartyIntegrationTest extends AbstractDealDirectQuotationIntegrationTes
         refusal(() -> partyService.createAddOnOrder(ticketId, salesActor), HttpStatus.CONFLICT);
     }
 
+    /** A price asked after the order is confirmed lands in a new add-on order; the confirmed order is untouched. */
+    @Test
+    void priceRequestAfterTheOrder_opensOneAddOnOrder_andLeavesNoneBehindWhenRefused() {
+        var addOnRequests = transactional(new th.co.glr.hr.dealparty.AddOnPricingRequestService(partyService,
+            pricingRequestService, tickets));
+        long ticketId = deal(salesActor);
+        var item = new PricingRequestRequests.PricingRequestItemRequest(
+            null, null, null, "แบรนด์ตัวอย่าง", "รุ่นสั่งเพิ่ม", "กระเบื้องสั่งเพิ่ม", "ขาว", "ด้าน", "60x60", "โรงงานตัวอย่าง",
+            null, null, null, null, QuantityType.CONFIRMED, null, null, null,
+            null, new BigDecimal("10"), new BigDecimal("0.36"), WastageCalculator.QUANTITY_MODE_PIECES,
+            null, 40, WastageCalculator.WASTAGE_MODE_NONE, null, 4, null, false, "อิตาลี", 30, 45, null, null, null);
+        var request = new PricingRequestRequests.CreatePricingRequestRequest("BUYER", null, "ผู้ซื้อ สั่งเพิ่ม",
+            LocalDate.now().plusDays(14), null, "THB", null, UUID.randomUUID().toString(), List.of(item));
+        // Before the order is confirmed the job takes the request itself.
+        refusal(() -> addOnRequests.create(ticketId, request, salesActor), HttpStatus.CONFLICT);
+        refusal(() -> addOnRequests.create(ticketId, request, otherSalesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> addOnRequests.create(ticketId, request, otherSalesActor), HttpStatus.FORBIDDEN);
+
+        var quotation = approved(ticketId, draft().withRecipientType("BUYER"), salesActor);
+        quotationService.confirmOrderFromDirectQuotation(quotation.id(), salesActor);
+        refusal(() -> pricingRequestService.createDraft(ticketId, request, salesActor), HttpStatus.CONFLICT);
+        refusal(() -> addOnRequests.create(ticketId, request, otherSalesActor), HttpStatus.FORBIDDEN);
+        assertThat(summary(ticketId).addOnCount()).as("a refused request opens no order").isZero();
+
+        var created = addOnRequests.create(ticketId, request, salesActor);
+        TicketSummaryDto addOn = summary(created.summary().ticketId());
+        assertThat(addOn.parentTicketId()).isEqualTo(ticketId);
+        assertThat(addOn.childKind()).isEqualTo("ADD_ON");
+        assertThat(addOn.paymentStatus()).isNull();
+        assertThat(created.summary().status()).isEqualTo("DRAFT");
+        assertThat(addOnRequests.create(ticketId, request, salesActor).summary().id())
+            .as("a retry returns the same request").isEqualTo(created.summary().id());
+        assertThat(summary(ticketId).addOnCount()).isEqualTo(1);
+        assertThat(pricingRequestService.submit(created.summary().id(), salesActor).summary().status()).isEqualTo("SUBMITTED");
+        assertThat(summary(ticketId).paymentStatus()).as("the confirmed order is untouched").isNotNull();
+
+        // A finished job can still ask; a cancelled one cannot.
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'COMPLETED' WHERE ticket_id = :id", Map.of("id", ticketId));
+        var second = new PricingRequestRequests.CreatePricingRequestRequest("BUYER", null, "ผู้ซื้อ สั่งเพิ่ม",
+            LocalDate.now().plusDays(14), null, "THB", null, UUID.randomUUID().toString(), List.of(item));
+        assertThat(summary(addOnRequests.create(ticketId, second, salesActor).summary().ticketId()).code())
+            .endsWith("-3");
+        refusal(() -> partyService.createAddOnOrder(ticketId, salesActor), HttpStatus.CONFLICT);
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'CANCELLED' WHERE ticket_id = :id", Map.of("id", ticketId));
+        var third = new PricingRequestRequests.CreatePricingRequestRequest("BUYER", null, "ผู้ซื้อ สั่งเพิ่ม",
+            LocalDate.now().plusDays(14), null, "THB", null, UUID.randomUUID().toString(), List.of(item));
+        refusal(() -> addOnRequests.create(ticketId, third, salesActor), HttpStatus.CONFLICT);
+    }
+
     /** v2.3.0 read-all grant: a flagged rep who does not own the deal lists its parties and still cannot add one. */
     @Test
     void readAllHolderListsPartiesButChangesNone() {
         long ticketId = deal(salesActor);
         refusal(() -> partyService.list(ticketId, otherSalesActor), HttpStatus.FORBIDDEN);
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", Map.of("id", otherSalesActor.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", otherSalesActor.id()));
         assertThat(partyService.list(ticketId, otherSalesActor)).isNotEmpty();
         refusal(() -> partyService.add(ticketId, new AddPartyRequest(1L, "BUYER", null), otherSalesActor), HttpStatus.FORBIDDEN);
     }
@@ -151,6 +205,205 @@ class DealPartyIntegrationTest extends AbstractDealDirectQuotationIntegrationTes
             assertThat(o.outstanding()).isNull();
         });
         assertThat(forImport.totals().valueExVat()).isNull();
+    }
+
+    // ── undo a bid result (spec 0005) ────────────────────────────────────────────────────────
+
+    private record Bid(long deal, long partyA, long partyB, long partyC, long child, List<Map<String, Object>> before) {}
+
+    /** A (primary) and B (split) win, C (still negotiating) loses. */
+    private Bid recordedBid() {
+        long deal = deal(salesActor);
+        long a = partyService.list(deal, salesActor).get(0).id();
+        long b = partyService.add(deal, new AddPartyRequest(contractor("บจก.ผู้รับเหมา บี").id(), "BUYER", null), salesActor).id();
+        long c = partyService.add(deal, new AddPartyRequest(contractor("บจก.ผู้รับเหมา ซี").id(), "BUYER", null), salesActor).id();
+        approved(deal, draft().withRecipientType("BUYER"), salesActor);
+        approved(deal, draft().withPartyId(b), salesActor);
+        approved(deal, draft().withPartyId(c), salesActor);
+        jdbc.update("UPDATE sales.deal_party SET status = 'NEGOTIATING' WHERE party_id = :id", Map.of("id", c));
+        var before = dealState(deal);
+        BidOutcomeResult result = partyService.recordBidOutcome(deal,
+            new BidOutcomeRequest(List.of(a, b), a, "NOT_AWARDED", "PRICE"), salesActor);
+        return new Bid(deal, a, b, c, result.childTicketIds().get(0), before);
+    }
+
+    private List<Map<String, Object>> dealState(long deal) {
+        var rows = new java.util.ArrayList<>(jdbc.queryForList("""
+            SELECT status, payment_status, sales_stage, lifecycle, customer_id, customer_name, contact_id, title,
+                   (SELECT COUNT(*) FROM sales.ticket_item i WHERE i.ticket_id = t.ticket_id) AS items
+              FROM sales.ticket t WHERE ticket_id = :id
+            """, Map.of("id", deal)));
+        rows.addAll(jdbc.queryForList("SELECT party_id, status, not_awarded_reason, is_headline, split_ticket_id"
+            + " FROM sales.deal_party WHERE ticket_id = :id ORDER BY party_id", Map.of("id", deal)));
+        rows.addAll(jdbc.queryForList("SELECT quotation_id, party_id, doc_status FROM sales.quotation"
+            + " WHERE ticket_id = :id ORDER BY quotation_id", Map.of("id", deal)));
+        return rows;
+    }
+
+    @Test
+    void undoBidOutcome_putsEverythingBack_cancelsTheChild_andASecondPressWritesNothing() {
+        Bid bid = recordedBid();
+        long outcome = partyService.bidUndoState(summary(bid.deal()), salesActor).outcomeId();
+        assertThat(partyService.bidUndoState(summary(bid.deal()), otherSalesActor)).isNull();
+        refusal(() -> partyService.undoBidOutcome(bid.deal(), null, outcome, otherSalesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> partyService.undoBidOutcome(bid.deal(), null, outcome - 1, salesActor), HttpStatus.CONFLICT);
+
+        partyService.undoBidOutcome(bid.deal(), "เลือกผิดราย", outcome, salesActor);
+
+        assertThat(dealState(bid.deal())).isEqualTo(bid.before());
+        TicketSummaryDto child = summary(bid.child());
+        assertThat(child.lifecycle()).isEqualTo("CANCELLED");
+        assertThat(child.status()).isEqualTo("cancelled");
+        assertThat(eventKinds(bid.deal())).containsOnlyOnce(TicketEventKind.BID_OUTCOME_UNDONE);
+
+        var events = eventKinds(bid.deal());
+        partyService.undoBidOutcome(bid.deal(), null, outcome, salesActor);
+        partyService.undoBidOutcome(bid.deal(), null, null, salesActor);
+        assertThat(eventKinds(bid.deal())).isEqualTo(events);
+
+        // As if it never happened: the same result records again, on the next letter.
+        BidOutcomeResult again = partyService.recordBidOutcome(bid.deal(),
+            new BidOutcomeRequest(List.of(bid.partyA(), bid.partyB()), bid.partyA(), null, null), salesActor);
+        assertThat(summary(again.childTicketIds().get(0)).code()).isEqualTo(summary(bid.deal()).code() + "-B");
+    }
+
+    @Test
+    void undoBidOutcome_isRefusedWhenTheChildHasAnIssuedNotice_andWritesNothing() {
+        Bid bid = recordedBid();
+        jdbc.update("""
+            INSERT INTO sales.deposit_notice (ticket_id, version, status, customer_name, deposit_percent,
+                subtotal, deposit_amount, vat_percent, vat_amount, total_payable)
+            VALUES (:id, 1, 'ISSUED', 'x', 0.3, 100000.00, 30000.00, 0.07, 2100.00, 32100.00)
+            """, Map.of("id", bid.child()));
+        // As a real issue does.
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_NOTICE_ISSUED' WHERE ticket_id = :id", Map.of("id", bid.child()));
+        var parent = dealState(bid.deal());
+        var child = dealState(bid.child());
+
+        assertThat(partyService.bidUndoState(summary(bid.deal()), salesActor).refusal())
+            .contains(summary(bid.child()).code()).contains("ใบแจ้งรับมัดจำ");
+        refusal(() -> partyService.undoBidOutcome(bid.deal(), null, null, salesActor), HttpStatus.CONFLICT);
+
+        assertThat(dealState(bid.deal())).isEqualTo(parent);
+        assertThat(dealState(bid.child())).isEqualTo(child);
+
+        // An add-on order on the child blocks it too.
+        jdbc.update("DELETE FROM sales.deposit_notice WHERE ticket_id = :id", Map.of("id", bid.child()));
+        partyService.createAddOnOrder(bid.child(), salesActor);
+        assertThat(partyService.bidUndoState(summary(bid.deal()), salesActor).refusal()).contains("ออเดอร์เพิ่ม");
+    }
+
+    @Test
+    void undoBidOutcome_checksThePrimaryEvenWhenTheResultDidNotConfirmItsOrder() {
+        long deal = deal(salesActor);
+        long a = partyService.list(deal, salesActor).get(0).id();
+        long b = partyService.add(deal, new AddPartyRequest(contractor("บจก.ผู้รับเหมา บี").id(), "BUYER", null), salesActor).id();
+        approved(deal, draft().withRecipientType("BUYER"), salesActor);
+        approved(deal, draft().withPartyId(b), salesActor);
+        partyService.recordBidOutcome(deal, new BidOutcomeRequest(List.of(a), a, "KEEP_WAITING", null), salesActor);
+        // A later winner only splits off; then the primary's own order moves on.
+        long child = partyService.recordBidOutcome(deal, new BidOutcomeRequest(List.of(b), null, null, null), salesActor)
+            .childTicketIds().get(0);
+        jdbc.update("UPDATE sales.ticket SET sales_stage = 'DELIVERED' WHERE ticket_id = :id", Map.of("id", deal));
+        var parent = dealState(deal);
+        var split = dealState(child);
+
+        refusal(() -> partyService.undoBidOutcome(deal, null, null, salesActor), HttpStatus.CONFLICT);
+
+        assertThat(dealState(deal)).isEqualTo(parent);
+        assertThat(dealState(child)).isEqualTo(split);
+    }
+
+    @Test
+    void undoBidOutcome_rebuildsAResultRecordedWithoutASnapshot() {
+        Bid bid = recordedBid();
+        jdbc.update("DELETE FROM sales.bid_outcome", Map.of());
+
+        partyService.undoBidOutcome(bid.deal(), null, null, salesActor);
+
+        assertThat(summary(bid.deal()).status()).isEqualTo("draft");
+        assertThat(summary(bid.child()).lifecycle()).isEqualTo("CANCELLED");
+        // C's NEGOTIATING is not recoverable (accepted): back to QUOTED. The bill-to stays.
+        assertThat(partyService.list(bid.deal(), salesActor))
+            .extracting(DealPartyDto::status).containsOnly("QUOTED");
+        assertThat(partyService.bidUndoState(summary(bid.deal()), salesActor)).isNull();
+    }
+
+    // ── undo one split winner (spec 0013) ────────────────────────────────────────────────────
+
+    @Test
+    void undoSplitWinner_takesBackOnlyThatChild_andTheWholeUndoSkipsIt() {
+        long deal = deal(salesActor);
+        long a = partyService.list(deal, salesActor).get(0).id();
+        long b = partyService.add(deal, new AddPartyRequest(contractor("บจก.ผู้รับเหมา บี").id(), "BUYER", null), salesActor).id();
+        long c = partyService.add(deal, new AddPartyRequest(contractor("บจก.ผู้รับเหมา ซี").id(), "BUYER", null), salesActor).id();
+        approved(deal, draft().withRecipientType("BUYER"), salesActor);
+        approved(deal, draft().withPartyId(b), salesActor);
+        approved(deal, draft().withPartyId(c), salesActor);
+        var before = dealState(deal);
+        var children = partyService.recordBidOutcome(deal,
+            new BidOutcomeRequest(List.of(a, b, c), a, null, null), salesActor).childTicketIds();
+        long childB = children.get(0);
+        long childC = children.get(1);
+        var kept = dealState(childC);
+        var mainRow = dealState(deal).get(0);
+
+        refusal(() -> partyService.undoSplitWinner(childB, null, otherSalesActor), HttpStatus.FORBIDDEN);
+        assertThat(partyService.winnerUndoState(summary(childB), otherSalesActor)).isNull();
+        assertThat(partyService.winnerUndoState(summary(deal), salesActor)).isNull();
+
+        // An issued deposit notice on the child refuses and writes nothing.
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_NOTICE_ISSUED' WHERE ticket_id = :id", Map.of("id", childB));
+        var blocked = dealState(childB);
+        assertThat(partyService.winnerUndoState(summary(childB), salesActor).refusal()).contains(summary(childB).code());
+        refusal(() -> partyService.undoSplitWinner(childB, null, salesActor), HttpStatus.CONFLICT);
+        assertThat(dealState(childB)).isEqualTo(blocked);
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'CUSTOMER_CONFIRMED' WHERE ticket_id = :id", Map.of("id", childB));
+
+        partyService.undoSplitWinner(childB, "เลือกผิดใบ", salesActor);
+
+        assertThat(summary(childB).lifecycle()).isEqualTo("CANCELLED");
+        assertThat(summary(childB).status()).isEqualTo("cancelled");
+        assertThat(partyService.list(deal, salesActor)).filteredOn(p -> p.id() == b)
+            .singleElement().satisfies(p -> assertThat(p.status()).isEqualTo("QUOTED"));
+        assertThat(dealState(childC)).isEqualTo(kept);
+        assertThat(dealState(deal).get(0)).isEqualTo(mainRow);
+        assertThat(eventKinds(deal)).containsOnlyOnce(TicketEventKind.BID_WINNER_UNDONE);
+        assertThat(partyService.winnerUndoState(summary(childB), salesActor)).isNull();
+        var events = eventKinds(deal);
+        partyService.undoSplitWinner(childB, null, salesActor);
+        assertThat(eventKinds(deal)).isEqualTo(events);
+
+        // A result recorded before V257 has no row: refused, pointing at the whole undo.
+        jdbc.update("UPDATE sales.bid_outcome_party SET child_ticket_id = NULL WHERE child_ticket_id = :id", Map.of("id", childC));
+        assertThat(partyService.winnerUndoState(summary(childC), salesActor).refusal()).contains("ยกเลิกผลประมูล");
+        refusal(() -> partyService.undoSplitWinner(childC, null, salesActor), HttpStatus.CONFLICT);
+        jdbc.update("UPDATE sales.bid_outcome_party SET child_ticket_id = :id WHERE party_id = :p", Map.of("id", childC, "p", c));
+
+        partyService.undoBidOutcome(deal, null, null, salesActor);
+        assertThat(dealState(deal)).isEqualTo(before);
+        assertThat(summary(childC).lifecycle()).isEqualTo("CANCELLED");
+        assertThat(eventKinds(childB)).containsOnlyOnce(TicketEventKind.CANCELLED);
+    }
+
+    @Test
+    void undoSplitWinner_ofTheOnlyRowMarksTheResultUndone() {
+        long deal = deal(salesActor);
+        long a = partyService.list(deal, salesActor).get(0).id();
+        long b = partyService.add(deal, new AddPartyRequest(contractor("บจก.ผู้รับเหมา บี").id(), "BUYER", null), salesActor).id();
+        approved(deal, draft().withRecipientType("BUYER"), salesActor);
+        approved(deal, draft().withPartyId(b), salesActor);
+        partyService.recordBidOutcome(deal, new BidOutcomeRequest(List.of(a), a, "KEEP_WAITING", null), salesActor);
+        long first = partyService.bidUndoState(summary(deal), salesActor).outcomeId();
+        long child = partyService.recordBidOutcome(deal, new BidOutcomeRequest(List.of(b), null, null, null), salesActor)
+            .childTicketIds().get(0);
+
+        partyService.undoSplitWinner(child, null, salesActor);
+
+        assertThat(partyService.bidUndoState(summary(deal), salesActor).outcomeId()).isEqualTo(first);
+        // Without an id this is a new request, not a retry: the earlier result is taken back.
+        partyService.undoBidOutcome(deal, null, null, salesActor);
+        assertThat(partyService.bidUndoState(summary(deal), salesActor)).isNull();
     }
 
     // ── access ───────────────────────────────────────────────────────────────────────────────

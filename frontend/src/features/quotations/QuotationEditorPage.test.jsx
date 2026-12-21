@@ -21,6 +21,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       // deal). None here: every test in this file is about the editor itself.
       pricingRequests: { listForTicket: vi.fn().mockResolvedValue({ items: [] }) },
       dealQuotations: {
+        listAttachments: vi.fn(),
         displayNameOptions: vi.fn(),
         get: vi.fn(),
         create: vi.fn(),
@@ -80,6 +81,7 @@ function baseQuotation(overrides = {}) {
 }
 
 beforeEach(() => {
+  api.dealQuotations.listAttachments.mockResolvedValue({ items: [] });
   api.tickets.parties.mockResolvedValue({ parties: [] });
   api.tickets.openForProject.mockResolvedValue({ deals: [] });
 });
@@ -330,12 +332,12 @@ describe('QuotationEditorPage approval flow (#M5, #M8)', () => {
     expect(api.dealQuotations.approve).not.toHaveBeenCalled();
     // The modal names the quotation and its grand total -- scoped to the dialog since the number also appears in
     // the page's own .
-    const dialog = within(screen.getByRole('dialog'));
+    const dialog = within(await screen.findByRole('dialog'));
     expect(dialog.getByText(/QT-2026-0005/)).not.toBeNull();
     expect(dialog.getByText(/5,350/)).not.toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'ยืนยันอนุมัติ' }));
-    await waitFor(() => expect(api.dealQuotations.approve).toHaveBeenCalledWith('5', {}));
+    fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันอนุมัติ' }));
+    await waitFor(() => expect(api.dealQuotations.approve).toHaveBeenCalledWith('5', { attachmentIds: [] }));
   });
 
   it('a 409 from approve refetches the quotation and surfaces the backend\'s own Thai message', async () => {
@@ -359,7 +361,7 @@ describe('QuotationEditorPage approval flow (#M5, #M8)', () => {
     );
     await screen.findByRole('button', { name: 'อนุมัติ' });
     fireEvent.click(screen.getByRole('button', { name: 'อนุมัติ' }));
-    fireEvent.click(screen.getByRole('button', { name: 'ยืนยันอนุมัติ' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันอนุมัติ' }));
 
     await waitFor(() => expect(api.dealQuotations.approve).toHaveBeenCalledTimes(1));
     // Refetched -- the SAME endpoint the initial load used, called again after the 409.
@@ -774,6 +776,48 @@ describe('QuotationEditorPage terms card — item 2 + item 4 (owner ruling 2026-
     expect(payload.remainderMode).toBeNull();
     expect(payload.creditDays).toBeNull();
     expect(payload.fullPaymentTerm).toBe('ON_DELIVERY');
+  });
+
+  it('picking รับมัดจำ เพื่อยืนยันการจองสินค้า ticks จากสต็อก on every empty line and saves depositKind RESERVE', async () => {
+    const draft = existingDraftWithOneItem();
+    api.dealQuotations.get.mockResolvedValue({ quotation: draft });
+    api.dealQuotations.update.mockResolvedValue({ quotation: draft });
+    renderEditor('/quotations/5');
+
+    await screen.findByRole('button', { name: '30%' });
+    const stock = screen.getByRole('checkbox', { name: /จากสต็อก/ });
+    expect(stock.checked).toBe(false);
+    fireEvent.change(screen.getByLabelText('รับมัดจำ'), { target: { value: 'RESERVE' } });
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /จากสต็อก/ }).checked).toBe(true));
+    expect(screen.getByText(/ยังต้องออกใบขอซื้อ/)).toBeTruthy();
+    // Back to เมื่อสั่งซื้อสินค้า undoes what RESERVE ticked; picking RESERVE again ticks it once more.
+    fireEvent.change(screen.getByLabelText('รับมัดจำ'), { target: { value: 'ORDER' } });
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /จากสต็อก/ }).checked).toBe(false));
+    fireEvent.change(screen.getByLabelText('รับมัดจำ'), { target: { value: 'RESERVE' } });
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /จากสต็อก/ }).checked).toBe(true));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'บันทึกร่าง' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึกร่าง' }));
+    await waitFor(() => expect(api.dealQuotations.update).toHaveBeenCalledTimes(1));
+    const payload = api.dealQuotations.update.mock.calls[0][1];
+    expect(payload.depositKind).toBe('RESERVE');
+    expect(payload.items[0].stockSource).toBe('IN_THAILAND');
+  });
+
+  it('hides รับมัดจำ at a 100% deposit and saves ORDER', async () => {
+    const draft = existingDraftWithOneItem({ depositKind: 'RESERVE' });
+    api.dealQuotations.get.mockResolvedValue({ quotation: draft });
+    api.dealQuotations.update.mockResolvedValue({ quotation: draft });
+    renderEditor('/quotations/5');
+
+    await screen.findByLabelText('รับมัดจำ');
+    fireEvent.click(screen.getByRole('button', { name: 'อื่นๆ' }));
+    fireEvent.change(document.getElementById('depositPercent'), { target: { value: '100' } });
+    expect(screen.queryByLabelText('รับมัดจำ')).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'บันทึกร่าง' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึกร่าง' }));
+    await waitFor(() => expect(api.dealQuotations.update).toHaveBeenCalledTimes(1));
+    expect(api.dealQuotations.update.mock.calls[0][1].depositKind).toBe('ORDER');
   });
 
   it('"ไม่รับมัดจำ" + credit term sends fullPaymentTerm CREDIT with the entered creditDays', async () => {

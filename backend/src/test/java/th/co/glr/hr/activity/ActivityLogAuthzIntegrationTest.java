@@ -18,7 +18,7 @@ import th.co.glr.hr.support.AbstractPostgresIntegrationTest;
 
 /** Confirms the activity-log admin gate against the real service, the real repository and real SQL.
  * ActivityLogServiceTest proves the branch is chosen; only this proves the decision survives into the database
- * and that a refused caller really cannot read another employee's movements. */
+ * and that a refused caller really cannot read another employee's actions or the system errors. */
 class ActivityLogAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
 
     private static final ZoneId BANGKOK = ZoneId.of("Asia/Bangkok");
@@ -45,16 +45,20 @@ class ActivityLogAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
         plainEmployee = insertEmployee("EMP-001", false);
 
         // Something for each of them to be found in, so a leak would have data to leak.
-        insertActivity(admin, "GET", "/api/activity-log", 200, at(9, 0));
-        insertActivity(hr, "POST", "/api/leave-requests/7/approve", 200, at(9, 5));
-        insertActivity(ceo, "GET", "/api/payroll/periods", 200, at(9, 10));
-        insertActivity(sales, "GET", "/api/tickets", 200, at(9, 15));
-        insertActivity(plainEmployee, "GET", "/api/tax-allowance", 200, at(9, 20));
+        insertAudit(admin, "LOGIN", at(9, 0));
+        insertAudit(hr, "APPROVE_LEAVE_REQUEST", at(9, 5));
+        insertAudit(ceo, "APPROVE_PAYROLL", at(9, 10));
+        insertAudit(sales, "CREATE_TICKET", at(9, 15));
+        insertAudit(plainEmployee, "SUBMIT_LEAVE_REQUEST", at(9, 20));
+        jdbc.update("""
+            INSERT INTO hr.app_event (at, kind, level, logger, message)
+            VALUES (:at, 'LOG', 'ERROR', 'test', 'boom')
+            """, Map.of("at", at(9, 25)));
     }
 
     @Test
     void refusesEveryRoleThatIsNotFlaggedAdmin() {
-        // Not one of these may read the portal-wide activity of everyone else, however senior.
+        // Not one of these may read what everyone else did, however senior.
         assertForbidden(principal(hr, "hr"));
         assertForbidden(principal(ceo, "ceo"));
         assertForbidden(principal(sales, "sales"));
@@ -64,7 +68,7 @@ class ActivityLogAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
     @Test
     void refusesAnAdminWhoseFlagWasRevokedWithoutThemLoggingOut() {
         UserPrincipal stillHoldingASession = principal(admin, "sales");
-        assertThat(service.list(stillHoldingASession, DAY, DAY, null, null)).isNotEmpty();
+        assertThat(service.auditEvents(stillHoldingASession, DAY, DAY, null, null)).isNotEmpty();
 
         jdbc.update("UPDATE hr.employee SET is_admin = FALSE WHERE employee_id = :id",
             Map.of("id", admin));
@@ -74,21 +78,24 @@ class ActivityLogAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
-    void letsTheFlaggedAdminReadEveryEmployeesActivity() {
+    void letsTheFlaggedAdminReadEveryEmployeesActionsAndTheSystemErrors() {
         // The permitted case, stated last: the whole point is cross-employee visibility, so this asserts the admin
         // sees rows belonging to people other than themselves.
-        List<ActivityLogEntryDto> rows = service.list(principal(admin, "sales"), DAY, DAY, null, null);
+        UserPrincipal caller = principal(admin, "sales");
+        List<AuditEventDto> rows = service.auditEvents(caller, DAY, DAY, null, null);
 
-        assertThat(rows).extracting(ActivityLogEntryDto::employeeId)
-            .contains(hr, ceo, sales, plainEmployee, admin);
-        assertThat(rows).extracting(ActivityLogEntryDto::path)
-            .contains("/api/leave-requests/7/approve", "/api/payroll/periods");
         // Newest first — the ORDER BY is contract, because it decides which rows a LIMIT keeps.
-        assertThat(rows).isSortedAccordingTo((a, b) -> b.at().compareTo(a.at()));
+        assertThat(rows).extracting(AuditEventDto::action).containsExactly(
+            "SUBMIT_LEAVE_REQUEST", "CREATE_TICKET", "APPROVE_PAYROLL", "APPROVE_LEAVE_REQUEST", "LOGIN");
+        assertThat(service.appEvents(caller, DAY, DAY, null, null))
+            .extracting(AppEventDto::message).contains("boom");
     }
 
     private void assertForbidden(UserPrincipal caller) {
-        assertThatThrownBy(() -> service.list(caller, DAY, DAY, null, null))
+        assertThatThrownBy(() -> service.auditEvents(caller, DAY, DAY, null, null))
+            .isInstanceOfSatisfying(ApiException.class, e ->
+                assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+        assertThatThrownBy(() -> service.appEvents(caller, DAY, DAY, null, null))
             .isInstanceOfSatisfying(ApiException.class, e ->
                 assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
     }
@@ -115,12 +122,11 @@ class ActivityLogAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
             """, params, Long.class);
     }
 
-    private void insertActivity(long employeeId, String method, String path, int status,
-                                OffsetDateTime at) {
+    private void insertAudit(long employeeId, String action, OffsetDateTime at) {
         jdbc.update("""
-            INSERT INTO hr.activity_log (employee_id, actor_email, method, path, status, duration_ms, at)
-            VALUES (:employeeId, :email, :method, :path, :status, 12, :at)
+            INSERT INTO hr.audit_log (actor_user_id, actor_email, action, entity, entity_id, at)
+            VALUES (:employeeId, :email, :action, 'request', 7, :at)
             """, Map.of("employeeId", employeeId, "email", "u" + employeeId + "@glr.co.th",
-                "method", method, "path", path, "status", status, "at", at));
+                "action", action, "at", at));
     }
 }

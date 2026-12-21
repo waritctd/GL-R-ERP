@@ -211,7 +211,7 @@ behaviour worth knowing. All stay recorded so they remain visible.
 ### Not covered — read this before citing a green run
 
 - **The admin portal activity log (`/activity-log`) is not swept, and deliberately cannot be.**
-  The page and its three endpoints are gated on `hr.employee.is_admin`, which `V157` grants to
+  The page and its two endpoints are gated on `hr.employee.is_admin`, which `V157` grants to
   `employee_code = 'GLR-1001'` alone — a real employee, not a demo one. No persona this suite can
   log in as holds it, so every one of them lands on the access-denied page. The route is listed in
   `route-coverage.spec.js`'s `EXCLUDED_ROUTE_PATTERNS` with that reason.

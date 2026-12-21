@@ -121,6 +121,22 @@ class TicketServiceTest {
     }
 
     @Test
+    void comment_toImport_ringsImportBellOnlyWhenFlagged() {
+        stubTicketWithTracks(10L, 1L, TicketStatus.QUOTATION_ISSUED, "AWAITING_FINAL_PAYMENT", "GOODS_RECEIVED");
+        when(ticketRepo.isInImportScope(10L)).thenReturn(false);
+        service.comment(10L, new CommentRequest("ขอเร่ง", true), salesActor);
+        verify(notifRepo, never()).notifyByRoleAtLink(eq("import"), eq("IMPORT_MESSAGE"), anyString(), anyString(), any(long[].class));
+        when(ticketRepo.isInImportScope(10L)).thenReturn(true);
+
+        service.comment(10L, new CommentRequest("ขอเร่ง"), salesActor);
+        verify(notifRepo, never()).notifyByRoleAtLink(eq("import"), eq("IMPORT_MESSAGE"), anyString(), anyString(), any(long[].class));
+
+        service.comment(10L, new CommentRequest("ขอเร่ง", true), salesActor);
+        verify(notifRepo).notifyByRoleAtLink(eq("import"), eq("IMPORT_MESSAGE"),
+            org.mockito.ArgumentMatchers.contains("ขอเร่ง"), eq("/import/deals/10"), eq(salesActor.id()));
+    }
+
+    @Test
     void getQuotationPdf_rendersFromSnapshotNotLiveEditedItems() throws Exception {
         TicketItemDto liveEditedItem = new TicketItemDto(1L, 10L, "EditedBrand", "EditedModel", null, null,
             null, null, new BigDecimal("9"), null, null, null, null, null,
@@ -440,22 +456,6 @@ class TicketServiceTest {
         assertForbidden(() -> service.waiveDeposit(10L, DepositPolicy.WAIVED, "sales อื่นขอเอง", otherSales));
         assertBadRequest(() -> service.waiveDeposit(10L, DepositPolicy.WAIVED, " ", salesActor));
 
-        // Rule 5 (payment-track state machine): null does not qualify as "deposit bypassed" on
-        // its own — a bypass-policy deal must have actually reached CUSTOMER_CONFIRMED first (via
-        // confirmCustomer). Straight from null it is refused, and the
-        // CUSTOMER_CONFIRMED case below is what still proves the issuable gate (shared with the
-        // per-factory issue) lets a WAIVED/NOT_REQUIRED/CREDIT_CUSTOMER deal bypass the notice.
-        TicketDto nullWaived = stubDeal(11L, 1L, TicketStatus.QUOTATION_ISSUED, List.of(), null, null,
-            DealStage.ORDER_RECEIVED, null, DealLifecycle.ACTIVE, DepositPolicy.WAIVED);
-        assertConflict(() -> service.requireImportRequestIssuable(nullWaived.summary()));
-
-        TicketDto confirmedWaived = stubDeal(13L, 1L, TicketStatus.QUOTATION_ISSUED, List.of(), "CUSTOMER_CONFIRMED", null,
-            DealStage.ORDER_RECEIVED, null, DealLifecycle.ACTIVE, DepositPolicy.WAIVED);
-        service.requireImportRequestIssuable(confirmedWaived.summary());
-
-        TicketDto nullRequired = stubDeal(12L, 1L, TicketStatus.QUOTATION_ISSUED, List.of(), null, null,
-            DealStage.ORDER_RECEIVED, null, DealLifecycle.ACTIVE, DepositPolicy.REQUIRED);
-        assertConflict(() -> service.requireImportRequestIssuable(nullRequired.summary()));
     }
 
     // H1 lockdown: account gets its action list from financeActions (same gates, no ticket view-access check).

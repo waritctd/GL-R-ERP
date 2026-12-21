@@ -62,6 +62,11 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         long q = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.00");
         line(q, 1, "กระเบื้อง A", "10", "60.00");
         line(q, 2, "กระเบื้อง B", "5", "80.00");
+        // Ploy 12-02: no confirmed order (no payment track), no remaining invoice.
+        jdbc.update("UPDATE sales.ticket SET payment_status = NULL WHERE ticket_id = :t", Map.of("t", ticket));
+        assertThatThrownBy(() -> remainingInvoices.createDraft(ticket, null, owner))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("ยืนยันคำสั่งซื้อ"));
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'CUSTOMER_CONFIRMED' WHERE ticket_id = :t", Map.of("t", ticket));
 
         var draft = remainingInvoices.createDraft(ticket, null, owner);
 
@@ -72,6 +77,29 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         assertThat(draft.grandTotal()).as("= the deal's payable").isEqualByComparingTo(tickets.payableAmount(ticket));
         assertThat(draft.items()).hasSize(2);
         assertThat(remainingInvoices.issue(draft.id(), owner).status()).isEqualTo("ISSUED");
+    }
+
+    // The quotation page names the quotation it is showing: a confirmed direct quotation is billed like no id at all.
+    @Test
+    void theQuotationPagesOwnDirectQuotationId_isAccepted_andStoredLikeTheDealPages() {
+        long ticket = deal("NOT_REQUIRED");
+        long q = quotation(ticket, "DEAL_DIRECT", "APPROVED", "1000.00");
+        line(q, 1, "กระเบื้อง A", "10", "100.00");
+        jdbc.update("""
+            INSERT INTO sales.ticket_event (ticket_id, actor_id, actor_name, kind, related_document_type, related_document_id)
+            VALUES (:t, :by, 'ทดสอบ', 'DEAL_PROMOTED_FROM_QUOTATION', 'QUOTATION', :q)""",
+            Map.of("t", ticket, "by", employeeId, "q", q));
+        var body = new RemainingInvoiceDraftRequest(q, null, null, null, null, null, null, null, null);
+
+        assertThat(depositNotices.getRemainingInvoiceOptions(ticket, q, owner).itemsTotal()).isEqualByComparingTo("1000.00");
+        var draft = remainingInvoices.createDraft(ticket, body, owner);
+
+        assertThat(draft.customerQuotationId()).as("one chain with the deal page's invoices").isNull();
+        assertThat(remainingInvoices.issue(draft.id(), owner).status()).isEqualTo("ISSUED");
+        // another quotation of the same deal, not the confirmed one
+        long other = quotation(ticket, "DEAL_DIRECT", "APPROVED", "5.00");
+        assertThatThrownBy(() -> depositNotices.getRemainingInvoiceOptions(ticket, other, owner))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
 
     // Ploy 11-20: the deposit a rep entered for a deal ordered before the portal is money received, so the remaining invoice
@@ -93,6 +121,55 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         assertThat(draft.netAmount()).isEqualByComparingTo("700.00");
         assertThat(draft.grandTotal()).as("payable 1070 less the 321 received").isEqualByComparingTo("749.00");
     }
+    // Owner ruling 12-16: a hand data move marked jobs NOT_REQUIRED + the pre-portal reason without pre_portal. Their invoice
+    // deducts the deposit recorded as an ordinary receipt, and warns while none is recorded. A real ไม่รับมัดจำ job bills in full.
+    @Test
+    void outsideDepositByPolicyReason_deductsTheRecordedReceipt_andWarnsWhileNoneIsRecorded() {
+        long moved = deal("NOT_REQUIRED");
+        jdbc.update("UPDATE sales.ticket SET deposit_policy_reason = :r WHERE ticket_id = :t",
+            Map.of("t", moved, "r", TicketRepository.PRE_PORTAL_POLICY_REASON));
+        long q = quotation(moved, "PRICING_REQUEST", "ACCEPTED", "100000.00");
+        line(q, 1, "กระเบื้อง A", "10", "10000.00");
+
+        var none = depositNotices.getRemainingInvoiceOptions(moved, owner);
+        assertThat(none.depositAmount()).isEqualByComparingTo("0");
+        assertThat(none.outsideDepositMissing()).isTrue();
+
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, 'DEPOSIT', 30000.00, :by)""",
+            Map.of("t", moved, "by", employeeId));
+        var recorded = depositNotices.getRemainingInvoiceOptions(moved, owner);
+        assertThat(recorded.depositAmount()).as("30,000 / 1.07").isEqualByComparingTo("28037.38");
+        assertThat(recorded.outsideDepositMissing()).isFalse();
+
+        long real = deal("NOT_REQUIRED");
+        jdbc.update("UPDATE sales.ticket SET deposit_policy_reason = 'ใบเสนอราคา QT-X: ไม่รับมัดจำ' WHERE ticket_id = :t", Map.of("t", real));
+        long q2 = quotation(real, "PRICING_REQUEST", "ACCEPTED", "100000.00");
+        line(q2, 1, "กระเบื้อง A", "10", "10000.00");
+        var plain = depositNotices.getRemainingInvoiceOptions(real, owner);
+        assertThat(plain.depositAmount()).isEqualByComparingTo("0");
+        assertThat(plain.outsideDepositMissing()).isFalse();
+    }
+
+    // Owner ruling 16 Dec: on an outside-deposit job, money paid against a round tax invoice is deducted too, however recorded.
+    @Test
+    void outsideDepositJob_deductsARoundTaxInvoiceReceiptAlongsideTheDeposit() {
+        long ticket = deal("NOT_REQUIRED");
+        jdbc.update("UPDATE sales.ticket SET deposit_policy_reason = :r WHERE ticket_id = :t",
+            Map.of("t", ticket, "r", TicketRepository.PRE_PORTAL_POLICY_REASON));
+        long q = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "100000.00");
+        line(q, 1, "กระเบื้อง A", "10", "10000.00");
+        jdbc.update("INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, 'DEPOSIT', 30000.00, :by)",
+            Map.of("t", ticket, "by", employeeId));
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by, source, receipt_ref)
+            VALUES (:t, 'BALANCE', 7000.00, :by, 'TAX_INVOICE', :ref)""",
+            Map.of("t", ticket, "by", employeeId, "ref", "IV-DEMO-" + ticket));
+
+        assertThat(depositNotices.getRemainingInvoiceOptions(ticket, owner).depositAmount())
+            .as("(30,000 + 7,000) / 1.07").isEqualByComparingTo("34579.44");
+    }
+
     // An EN quotation carries no VAT (payable reads it as 0%): the invoice must not add 7%, before or after issue
     // (once issued, payable follows the document - a wrong 7% here would bill the customer extra).
     @Test
@@ -124,11 +201,115 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
     }
 
+    // Feedback #112: the customer transferred straight after the quotation and account recorded it with no deposit
+    // notice. A notice can no longer be issued then, so the remaining invoice deducts the money received instead.
+    @Test
+    void aDealWithADeposit_paidWithoutANotice_invoicesTheRest() {
+        for (String language : List.of("TH", "EN")) {
+            long ticket = deal("REQUIRED");
+            long q = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.00");
+            jdbc.update("UPDATE sales.quotation SET document_language = :l WHERE quotation_id = :q",
+                Map.of("l", language, "q", q));
+            line(q, 1, "กระเบื้อง A", "10", "100.00");
+            BigDecimal payable = tickets.payableAmount(ticket);
+            jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+            jdbc.update("""
+                INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by)
+                VALUES (:t, 'DEPOSIT', 321.00, :by)""", Map.of("t", ticket, "by", employeeId));
+            // a delivery round's tax invoice is billed inside the balance: never deducted again
+            jdbc.update("""
+                INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by, source, receipt_ref)
+                VALUES (:t, 'BALANCE', 100.00, :by, 'TAX_INVOICE', :ref)""",
+                Map.of("t", ticket, "by", employeeId, "ref", "IV-DEMO-" + ticket));
+
+            var draft = remainingInvoices.createDraft(ticket, null, owner);
+
+            assertThat(draft.depositDeduction()).isEqualByComparingTo("TH".equals(language) ? "300.00" : "321.00");
+            assertThat(draft.grandTotal()).as("round money is inside this balance").isEqualByComparingTo(payable.subtract(new BigDecimal("321.00")));
+            var issued = remainingInvoices.issue(draft.id(), owner);
+            assertThat(tickets.payableAmount(ticket)).as("issuing changes nothing owed").isEqualByComparingTo(payable);
+
+            // the balance arrives; editing the issued invoice neither fails nor deducts that money too
+            jdbc.update("""
+                INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by)
+                VALUES (:t, 'BALANCE', :a, :by)""",
+                Map.of("t", ticket, "a", issued.grandTotal(), "by", employeeId));
+            jdbc.update("UPDATE sales.ticket SET payment_status = 'FULLY_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+            assertThat(remainingInvoices.updateDraft(issued.id(), null, owner).grandTotal())
+                .isEqualByComparingTo(issued.grandTotal());
+        }
+    }
+
+    @Test
+    void aDraftStaysIssuableAfterTheFinalPayment() {
+        long ticket = deal("REQUIRED");
+        long q = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.00");
+        line(q, 1, "กระเบื้อง A", "10", "100.00");
+        String receipt = "INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, :k, :a, :by)";
+        jdbc.update(receipt, Map.of("t", ticket, "k", "DEPOSIT", "a", new BigDecimal("321.00"), "by", employeeId));
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+        var draft = remainingInvoices.createDraft(ticket, null, owner);
+        jdbc.update(receipt, Map.of("t", ticket, "k", "BALANCE", "a", new BigDecimal("749.00"), "by", employeeId));
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'FULLY_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+
+        var issued = remainingInvoices.issue(draft.id(), owner);
+        assertThat(issued.grandTotal()).isEqualByComparingTo("749.00");
+        // editing the issued invoice must not now count the final payment as advance
+        assertThat(remainingInvoices.updateDraft(issued.id(), null, owner).grandTotal()).isEqualByComparingTo("749.00");
+    }
+
+    // A Thai balance of 0.01 rounds to no VAT; the deduction still carries 7%.
+    @Test
+    void aTinyThaiBalance_keepsVatOnTheDeduction() {
+        long ticket = deal("REQUIRED");
+        long q = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.01");
+        line(q, 1, "กระเบื้อง A", "1", "1000.01");
+        BigDecimal payable = tickets.payableAmount(ticket);
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by)
+            VALUES (:t, 'DEPOSIT', 1070.00, :by)""", Map.of("t", ticket, "by", employeeId));
+
+        var issued = remainingInvoices.issue(remainingInvoices.createDraft(ticket, null, owner).id(), owner);
+
+        assertThat(tickets.payableAmount(ticket)).isEqualByComparingTo(payable);
+        // the invoice's own quotation decides its VAT, not a later English one on the deal
+        jdbc.update("UPDATE sales.remaining_invoice SET customer_quotation_id = :q WHERE id = :id",
+            Map.of("q", q, "id", issued.id()));
+        long later = quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.01");
+        jdbc.update("UPDATE sales.quotation SET document_language = 'EN', accepted_at = now() WHERE quotation_id = :q",
+            Map.of("q", later));
+        assertThat(tickets.payableAmount(ticket)).isEqualByComparingTo(payable);
+    }
+
+    // A payment made after a round's invoice pays that invoice: the next round must not deduct it as deposit again.
+    @Test
+    void moneyReceivedAfterARoundInvoice_isNotDeductedAgain() {
+        // (the round invoice is stored as superseded so a plain draft may be built from its history)
+        long ticket = deal("REQUIRED");
+        line(quotation(ticket, "PRICING_REQUEST", "ACCEPTED", "1000.00"), 1, "กระเบื้อง A", "10", "100.00");
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+        String receipt = "INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, :k, :a, :by)";
+        jdbc.update(receipt, Map.of("t", ticket, "k", "DEPOSIT", "a", new BigDecimal("321.00"), "by", employeeId));
+        jdbc.update("""
+            WITH round AS (INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:t, 1, 'INVOICED')
+                           RETURNING delivery_request_id)
+            INSERT INTO sales.remaining_invoice (ticket_id, status, base_number, doc_number, version, doc_date,
+                customer_name, items_total, deposit_deduction, net_amount, vat_amount, grand_total, issued_at,
+                delivery_request_id)
+            SELECT :t, 'SUPERSEDED', 'IV-DEMO-R', 'IV-DEMO-R-1', 1, CURRENT_DATE, 'ลูกค้าตัวอย่าง', 1000, 300, 100, 7, 107,
+                   now(), delivery_request_id FROM round
+            """, Map.of("t", ticket));
+        jdbc.update(receipt, Map.of("t", ticket, "k", "BALANCE", "a", new BigDecimal("107.00"), "by", employeeId));
+
+        assertThat(remainingInvoices.createDraft(ticket, null, owner).depositDeduction()).isEqualByComparingTo("300.00");
+    }
+
     private static DepositNoticeDraftRequest createBody(List<DepositNoticeItemRequest> items) {
         return new DepositNoticeDraftRequest(null, null, null, null, null, null, null, items);
     }
 
-    // ── "manage all sales documents" grant (Ploy 2026-11-18): hr.employee.can_manage_all_sales_documents ──
+    // ── "manage all sales documents" grant (Ploy 2026-11-18): MANAGE_ALL_SALES_DOCUMENTS ──
     // A holder acts as the OWNER of every deal's deposit notice / remaining invoice. The flag is set with SQL, so
     // before V227 exists these error on the missing column (not on an assertion); the non-holder pin is green today.
 
@@ -173,7 +354,7 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
             INSERT INTO hr.employee (employee_code, first_name_th, last_name_th)
             VALUES (:c, 'ทดสอบ', 'สิทธิ์') RETURNING employee_id""", Map.of("c", code), Long.class);
         if (manageAllSalesDocuments) {
-            jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
+            jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
                 Map.of("id", id));
         }
         return new UserPrincipal(id, code + "@glr.co.th", code, role, id, true, LocalDate.of(2020, 1, 1), false, null, false);

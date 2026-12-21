@@ -29,9 +29,10 @@ import th.co.glr.hr.notification.SalesNotificationMailer;
 import th.co.glr.hr.pricingrequest.PricingRequestService;
 import th.co.glr.hr.support.AbstractPostgresIntegrationTest;
 
-/** GLA-118 (owner ruling 2026-09-20, part A). Real-DB enforcement coverage for TicketService#recordPayment
- * (both DEPOSIT and BALANCE receipt kinds) — recording ANY payment is now account ONLY, via the new
- * PAYMENT_RECORD_ROLES constant. */
+/** GLA-118 (owner ruling 2026-09-20, part A, widened 2026-12-15). Real-DB enforcement coverage for TicketService#recordPayment
+ * (both DEPOSIT and BALANCE receipt kinds): recording ANY payment is for a money recorder (auth/MoneyRecorder: account, or the
+ * Sales Support grant holder), so a plain owner, sales_manager, import and the CEO are refused. The grant-holder path is covered
+ * in PaymentSlipIntegrationTest. */
 class PaymentRecordingAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
 
     private TicketRepository tickets;

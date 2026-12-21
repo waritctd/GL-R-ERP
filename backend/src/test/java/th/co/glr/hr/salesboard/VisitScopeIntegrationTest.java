@@ -112,9 +112,9 @@ class VisitScopeIntegrationTest extends AbstractDealQuotationSlice2IntegrationTe
             assertThat(status(range("/api/sales/visits/team", today, today), who)).as(who.role()).isEqualTo(403);
             assertThat(status(get("/api/sales/visits/deal/" + theirDeal + "/planned"), who)).isEqualTo(403);
         }
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id IN (:a, :b)",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id IN (:a, :b) ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("a", qc.id(), "b", staff.id()));
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :a", Map.of("a", flaggedSales.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :a ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("a", flaggedSales.id()));
         // A flagged sales rep passes the visit-role check, so only the owner-or-team rule stops her ticking or cancelling.
         assertThat(status(post("/api/sales/visits/" + theirs + "/done").contentType(MediaType.APPLICATION_JSON)
             .content("{\"note\":\"x\"}"), flaggedSales)).as("flagged sales done").isEqualTo(403);

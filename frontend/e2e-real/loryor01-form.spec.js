@@ -117,7 +117,9 @@ test.describe('ล.ย.01 tax-allowance form — real browser (jsdom cannot see 
     await taxpayerId.press('Enter');
 
     // Field 2 — a SECOND, independently-rendered text field elsewhere in the same <form>.
-    await page.locator('#ta-section-item15-header').click();
+    // Desktop (the suite's width) lists ข้อ 4–15 as table rows: reveal them all, then unfold ข้อ 15's extra fields.
+    await page.getByRole('button', { name: 'แสดงทุกข้อ' }).click();
+    await page.getByRole('button', { name: /ช่องเพิ่มเติม.*ข้อ 15$/ }).click();
     const donationNote = page.locator('#ta-lorYor01-otherDonationNote');
     await expect(donationNote).toBeVisible();
     await donationNote.fill('e2e: must not submit on Enter');
@@ -169,8 +171,7 @@ test.describe('ล.ย.01 tax-allowance form — real browser (jsdom cannot see 
     await enterEditMode(page);
 
     // Get into the dangerous state: signed form staged, submit button live.
-    await page.locator('#ta-section-sign-header').click();
-    await page.locator('#tax-allowance-evidence-file-signed_form').setInputFiles({
+    await page.getByLabel('แนบแบบ ล.ย.01 ที่ลงนามแล้ว').setInputFiles({
       name: 'signed-loryor01.pdf',
       mimeType: 'application/pdf',
       buffer: Buffer.from('%PDF-1.4\ne2e stub — staged client-side only, never uploaded\n'),

@@ -117,6 +117,46 @@ class ImportRequestFactoryResolutionIntegrationTest extends AbstractPostgresInte
         assertThat(fulfillmentStatus(ticketId)).isEqualTo(FulfilmentStatus.GOODS_RECEIVED);
     }
 
+    /** Line prefill: production ticket lines carry no ticket_item.unit and ti.qty counts pieces even on an SQM line, so
+     * the unit is แผ่น; with no catalogue link the code comes from the deal quotation line before the model name. */
+    @Test
+    void linePrefill_unitIsPieces_codeFromQuotationLineBeforeModel() {
+        long ticketId = insertTicket("RESOLV-PF");
+        long quotationId = jdbc.queryForObject("""
+            INSERT INTO sales.quotation (ticket_id, number, issued_by, origin, doc_status)
+            VALUES (:t, 'QT-PF-1', :by, 'DEAL_DIRECT', 'APPROVED') RETURNING quotation_id
+            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("by", ownerId), Long.class);
+        long quotationItemId = jdbc.queryForObject("""
+            INSERT INTO sales.quotation_item (quotation_id, seq, unit_price, amount, product_code)
+            VALUES (:q, 1, 1, 1, 'QT-CODE-1') RETURNING quotation_item_id
+            """, Map.of("q", quotationId), Long.class);
+        jdbc.update("""
+            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit_basis, sort_order, factory,
+                                           source_quotation_item_id)
+            VALUES (:t, 'Brand', 'Collection Name', '60x60', 10, 'SQM', 0, 'PF Factory', :qi)
+            """, Map.of("t", ticketId, "qi", quotationItemId));
+        jdbc.update("""
+            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit_basis, raw_unit, sort_order, factory)
+            VALUES (:t, 'Brand', 'Trim', '10x60', 4, 'PIECE', 'กล่อง', 1, 'PF Factory')
+            """, Map.of("t", ticketId));
+        // legacy item-editor rows keep the factory price unit in raw_unit ('sqm'), and a blank one is no unit either
+        jdbc.update("""
+            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit_basis, raw_unit, sort_order, factory)
+            VALUES (:t, 'Brand', 'Legacy', '30x60', 6, 'SQM', 'sqm', 2, 'PF Factory'),
+                   (:t, 'Brand', 'Blank', '30x30', 2, 'PIECE', '  ', 3, 'PF Factory')
+            """, Map.of("t", ticketId));
+
+        var queries = new ImportRequestQueryRepository(jdbc);
+        var line = queries.factoryResolutionCandidates(ticketId).get(0);
+
+        assertThat(line.code()).isEqualTo("QT-CODE-1");
+        // the draft prefill and the per-brand preview must agree: a real quantity unit in raw_unit wins, else แผ่น
+        assertThat(queries.factoryResolutionCandidates(ticketId)).extracting(c -> c.unit())
+            .containsExactly("แผ่น", "กล่อง", "แผ่น", "แผ่น");
+        assertThat(queries.brandLinesForTicket(ticketId).get(0).lines()).extracting(l -> l.unit())
+            .containsExactly("แผ่น", "กล่อง", "แผ่น", "แผ่น");
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────────────────────
 
     private void receiveAllSteps(long importRequestId) {
@@ -183,9 +223,9 @@ class ImportRequestFactoryResolutionIntegrationTest extends AbstractPostgresInte
         jdbc.update("""
             INSERT INTO sales.ticket_item
                 (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_price_id,
-                 color, texture)
+                 color, texture, catalog_product_code)
             VALUES (:t, :brand, :model, :size, :qty, :unit, :sort, :factory, :catalogPriceId,
-                    :color, :texture)
+                    :color, :texture, :model)
             """, new MapSqlParameterSource().addValue("t", ticket).addValue("brand", brand)
                 .addValue("model", model).addValue("size", size)
                 .addValue("qty", new BigDecimal(qty)).addValue("unit", unit)

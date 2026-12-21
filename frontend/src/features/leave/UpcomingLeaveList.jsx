@@ -4,7 +4,9 @@ import { Panel } from '../../components/common/Layout.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { leaveStatusLabel as statusInfo } from '../../utils/format.js';
-import { formatDateRange } from './leaveFormatting.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PILL_TONE, PhoneCard, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
+import { formatCompactDateRange, formatDateRange, formatDays } from './leaveFormatting.js';
 import { PendingApproverNote } from './leaveRequestTable.jsx';
 
 // Leave-surface IA restructure (2026-08-10). A "calendar" that can only show the past is a name describing an
@@ -22,7 +24,9 @@ export function UpcomingLeaveList({
   emptyDescription,
   showEmployee = false,
   limit = 8,
+  meta,
 }) {
+  const isPhone = useIsMobile();
   const items = useMemo(
     () => requests
       .filter((request) => ACTIVE_STATUSES.includes(request.status))
@@ -31,6 +35,28 @@ export function UpcomingLeaveList({
       .slice(0, limit),
     [requests, limit],
   );
+
+  if (isPhone) {
+    // M-board H09: one row per leave, the person first, then dates / type / days, the status as a pill.
+    return (
+      <PhoneSection title={title} meta={meta}>
+        <PhoneCard>
+          {loading ? <PhoneRow title="กำลังโหลดวันลาที่กำลังจะถึง" /> : items.length === 0 ? <PhoneRow title={emptyTitle} lines={[emptyDescription]} /> : items.map((request) => {
+            const status = statusInfo(request.status);
+            return (
+              <PhoneRow
+                key={request.id}
+                align="start"
+                title={showEmployee ? request.employeeName || request.employeeCode : formatCompactDateRange(request.startDate, request.endDate)}
+                lines={[`${showEmployee ? `${formatCompactDateRange(request.startDate, request.endDate)} · ` : ''}${request.leaveTypeNameTh || request.leaveTypeCode} · ${formatDays(request.totalDays)}`]}
+                trailing={<PhonePill tone={PILL_TONE[status.tone]}>{status.label}</PhonePill>}
+              />
+            );
+          })}
+        </PhoneCard>
+      </PhoneSection>
+    );
+  }
 
   return (
     <Panel title={title}>

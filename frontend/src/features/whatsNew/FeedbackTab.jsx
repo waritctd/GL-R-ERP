@@ -126,7 +126,7 @@ export function FeedbackTab({ showToast }) {
         {sentId ? (
           <div role="status" className="flex gap-2 rounded-md bg-surface-muted px-3 py-2.5 text-sm">
             <Icon name="check" aria-hidden="true" />
-            <span>ส่งแล้ว เลขที่ #{sentId} แอดมินได้รับแจ้งเตือนแล้ว จะรับเรื่องพร้อมกำหนดเสร็จ หรือไม่รับพร้อมเหตุผล ดูได้ที่ &quot;ที่ฉันแจ้ง&quot; ด้านข้าง</span>
+            <span>ส่งแล้ว เลขที่ #{sentId} แอดมินได้รับแจ้งเตือนแล้ว จะรับเรื่องพร้อมกำหนดเสร็จ หรือไม่รับพร้อมเหตุผล ดูได้ที่ &quot;ที่ฉันแจ้ง&quot;</span>
           </div>
         ) : null}
         <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
@@ -158,7 +158,7 @@ export function FeedbackTab({ showToast }) {
         <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
           <legend className="mb-1 p-0 text-sm font-bold text-text-secondary">{meta.impactLabel} (ไม่บังคับ)</legend>
           {meta.impacts.map(([id, label]) => (
-            <label key={id} className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+            <label key={id} className="flex min-h-11 cursor-pointer items-center gap-2 text-sm mobile:min-h-14 mobile:rounded-md mobile:border-[1.5px] mobile:border-solid mobile:border-border-input mobile:px-3.5 mobile:text-lg mobile:font-bold mobile:has-[:checked]:border-primary mobile:has-[:checked]:bg-primary-bg">
               <input type="radio" name="imp" value={id} checked={impact === id} onChange={() => setImpact(id)} />
               <span>{label}</span>
             </label>
@@ -166,8 +166,8 @@ export function FeedbackTab({ showToast }) {
         </fieldset>
         <p className="m-0 text-xs text-text-muted">ระบบแนบชื่อ ฝ่าย บทบาท หน้าที่เปิดล่าสุด และขนาดจอให้อัตโนมัติ</p>
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" loading={submit.isPending}>ส่ง</Button>
-          <span className="text-xs text-text-muted">แอดมินระบบจะรับหรือไม่รับเรื่อง แล้วแจ้งกลับที่นี่</span>
+          <Button type="submit" className="mobile:min-h-12 mobile:w-full" loading={submit.isPending}>ส่ง</Button>
+          <span className="text-xs text-text-muted mobile:w-full mobile:text-center">แอดมินระบบจะรับหรือไม่รับเรื่อง แล้วแจ้งกลับที่นี่</span>
         </div>
       </SafeForm>
       <section className="grid min-w-0 gap-2.5">

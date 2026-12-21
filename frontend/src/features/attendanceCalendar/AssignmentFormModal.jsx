@@ -6,9 +6,12 @@ import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { todayIso } from './dateHelpers.js';
 import { SCOPE_TYPES, scopeIdLabel } from './scopeTypes.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
+import { PhoneOption } from '../../components/common/phone.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 
 /** Create modal for one hr.work_schedule_assignment row. */
 export function AssignmentFormModal({ schedules, busy, formError, onClose, onSubmit }) {
+  const isMobile = useIsMobile();
   const [scopeType, setScopeType] = useState('EMPLOYEE');
   const [scopeId, setScopeId] = useState('');
   const [workScheduleId, setWorkScheduleId] = useState('');
@@ -48,7 +51,7 @@ export function AssignmentFormModal({ schedules, busy, formError, onClose, onSub
 
   return (
     <Modal
-      title="มอบหมายตารางเวลาทำงาน"
+      title={isMobile ? 'มอบหมายตารางงาน' : 'มอบหมายตารางเวลาทำงาน'}
       onClose={busy ? undefined : onClose}
       footer={(
         <>
@@ -60,7 +63,15 @@ export function AssignmentFormModal({ schedules, busy, formError, onClose, onSub
       )}
     >
       <SafeForm id="assignment-form" onSubmit={handleSubmit} className="grid gap-3.5">
-        <FormField label="ขอบเขต" htmlFor="assignment-scope-type" required>
+        {isMobile ? (
+          <div role="radiogroup" aria-label="ขอบเขต" className="grid gap-2">
+            <span className="text-sm font-bold text-text-secondary">ขอบเขต <span className="font-normal text-text-muted">(จำเป็น)</span></span>
+            {SCOPE_TYPES.map((entry) => (
+              <PhoneOption key={entry.value} selected={scopeType === entry.value} onSelect={() => setScopeType(entry.value)} title={entry.label} hint={`ลำดับความสำคัญ ${entry.precedence}`} />
+            ))}
+          </div>
+        ) : (
+        <FormField phoneMarks="paren" label="ขอบเขต" htmlFor="assignment-scope-type" required>
           <select
             id="assignment-scope-type"
             value={scopeType}
@@ -71,8 +82,9 @@ export function AssignmentFormModal({ schedules, busy, formError, onClose, onSub
             ))}
           </select>
         </FormField>
+        )}
 
-        <FormField label={scopeIdLabel(scopeType)} htmlFor="assignment-scope-id" error={fieldErrors.scopeId} required>
+        <FormField phoneMarks="paren" label={scopeIdLabel(scopeType)} htmlFor="assignment-scope-id" requiredNote="เปลี่ยนตามขอบเขต: รหัสแผนก / รหัสฝ่าย" error={fieldErrors.scopeId} required>
           <input
             id="assignment-scope-id"
             type="number"
@@ -82,7 +94,7 @@ export function AssignmentFormModal({ schedules, busy, formError, onClose, onSub
           />
         </FormField>
 
-        <FormField label="ตารางเวลาทำงาน" htmlFor="assignment-schedule" error={fieldErrors.workScheduleId} required>
+        <FormField phoneMarks="paren" label="ตารางเวลาทำงาน" htmlFor="assignment-schedule" error={fieldErrors.workScheduleId} required>
           <select
             id="assignment-schedule"
             value={workScheduleId}
@@ -97,7 +109,7 @@ export function AssignmentFormModal({ schedules, busy, formError, onClose, onSub
           </select>
         </FormField>
 
-        <FormField label="วันที่เริ่มมีผล" htmlFor="assignment-from" error={fieldErrors.effectiveFrom} required>
+        <FormField phoneMarks="paren" label="วันที่เริ่มมีผล" htmlFor="assignment-from" requiredNote="ย้อนหลังไม่ได้" error={fieldErrors.effectiveFrom} required>
           <ThaiDateInput
             id="assignment-from"
             min={today}
@@ -106,11 +118,11 @@ export function AssignmentFormModal({ schedules, busy, formError, onClose, onSub
           />
         </FormField>
 
-        <FormField
+        <FormField phoneMarks="paren"
           label="วันที่สิ้นสุด (ไม่บังคับ)"
           htmlFor="assignment-to"
           error={fieldErrors.effectiveTo}
-          hint="เว้นว่างไว้หากยังไม่กำหนดวันสิ้นสุด — วันนี้ยังนับเป็นวันที่มีผล (inclusive)"
+          hint={isMobile ? 'เว้นว่างไว้ถ้ายังไม่กำหนด วันนี้ยังนับเป็นวันที่มีผล (รวมวันสิ้นสุด)' : 'เว้นว่างไว้หากยังไม่กำหนดวันสิ้นสุด — วันนี้ยังนับเป็นวันที่มีผล (inclusive)'}
         >
           <ThaiDateInput
             id="assignment-to"
@@ -119,6 +131,8 @@ export function AssignmentFormModal({ schedules, busy, formError, onClose, onSub
             onChange={(event) => setEffectiveTo(event.target.value)}
           />
         </FormField>
+
+        {isMobile ? <p className="m-0 text-sm text-text-muted">ถ้ามีรายการเดิมที่ยังมีผลในขอบเขตเดียวกัน ระบบจะปิดรายการเดิมให้อัตโนมัติ</p> : null}
 
         {formError ? (
           <p role="alert" className="m-0 rounded-md border border-danger-border bg-surface p-3 text-xs font-bold text-danger">

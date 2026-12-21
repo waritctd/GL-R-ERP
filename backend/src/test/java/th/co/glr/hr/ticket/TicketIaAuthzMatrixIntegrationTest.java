@@ -281,7 +281,7 @@ class TicketIaAuthzMatrixIntegrationTest extends AbstractPostgresIntegrationTest
         var importBefore = ticketService.listPage(null, importActor, firstPage).items().stream().map(t -> t.id()).toList();
         var accountBefore = ticketService.listPage(null, accountActor, firstPage).items().stream().map(t -> t.id()).toList();
 
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id IN (:a, :b, :c, :d)",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id IN (:a, :b, :c, :d) ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("a", hrActor.id(), "b", employeeActor.id(), "c", salesOtherActor.id(), "d", importActor.id()));
         for (UserPrincipal who : holders) {
             assertThatCode(() -> ticketService.get(ticketId, who)).as("get %s", who.role()).doesNotThrowAnyException();
@@ -314,7 +314,7 @@ class TicketIaAuthzMatrixIntegrationTest extends AbstractPostgresIntegrationTest
         // import's list is still the import scope (the deal is not in it), whatever the flag says.
         assertThat(ticketService.listPage(null, importActor, firstPage).items()).extracting(t -> t.id()).containsExactlyElementsOf(importBefore);
         // account is not a flag holder: the flag adds nothing, its list stays its own scope and the deal stays refused.
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :a", Map.of("a", accountActor.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :a ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("a", accountActor.id()));
         assertForbidden(() -> ticketService.get(ticketId, accountActor));
         assertThat(ticketService.listPage(null, accountActor, firstPage).items()).extracting(t -> t.id()).containsExactlyElementsOf(accountBefore);
         assertThat(OversightReader.is(accountActor, id -> true)).isFalse();

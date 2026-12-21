@@ -1,5 +1,6 @@
 package th.co.glr.hr.config;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -38,6 +40,9 @@ class ActuatorHealthIntegrationTest {
     private final MockMvc mvc;
 
     @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
     ActuatorHealthIntegrationTest(WebApplicationContext context,
                                    @Qualifier("springSecurityFilterChain") Filter securityFilterChain) {
         this.mvc = MockMvcBuilders.webAppContextSetup(context)
@@ -54,6 +59,12 @@ class ActuatorHealthIntegrationTest {
             // caller.
             .andExpect(jsonPath("$.components").doesNotExist())
             .andExpect(jsonPath("$.details").doesNotExist());
+    }
+
+    // hikari connection-init-sql: JIT compiled the ส่งของออก count query for ~3.6 s (see application.yml)
+    @Test
+    void appConnectionsHaveJitOff() {
+        assertEquals("off", jdbc.queryForObject("SHOW jit", String.class));
     }
 
 }

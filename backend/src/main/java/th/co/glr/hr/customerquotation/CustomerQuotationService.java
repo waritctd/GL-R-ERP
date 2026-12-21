@@ -135,7 +135,7 @@ public class CustomerQuotationService {
         requireRole(actor, SALES_ROLES);
         PricingRequestSummaryDto summary = requirePricingRequest(pricingRequestId);
         requireOwner(summary, actor);
-        requireActiveDeal(summary.ticketId());
+        requireActiveDeal(summary.requireTicketId());
         String clientRequestId = validateUuid(request.clientRequestId());
         quotations.lockPricingRequest(pricingRequestId);
         if (clientRequestId != null) {
@@ -165,7 +165,7 @@ public class CustomerQuotationService {
         }
         BigDecimal subtotal = sumOf(items, NewItem::lineSubtotal);
 
-        TicketSummaryDto ticket = requireTicketSummary(summary.ticketId());
+        TicketSummaryDto ticket = requireTicketSummary(summary.requireTicketId());
         CustomerDto customer = ticket.customerId() != null ? customers.findById(ticket.customerId()).orElse(null) : null;
 
         // The FIRST quotation on this chain is numbered exactly like the
@@ -174,7 +174,7 @@ public class CustomerQuotationService {
         // DealQuotationRepository so the two flows can never drift on this format.
         String number = QuotationNumbering.revisionNumber(quotations.nextQuotationCode(), 1);
         long id = quotations.insertDraft(new InsertDraftParams(
-            summary.ticketId(), number, pricingRequestId, salesView.pricingDecisionId(), summary.recipientType(),
+            summary.requireTicketId(), number, pricingRequestId, salesView.pricingDecisionId(), summary.recipientType(),
             summary.recipientLabel(), actor.id(), clientRequestId, blankToNull(request.paymentTerms()),
             blankToNull(request.leadTime()), blankToNull(request.deliveryTerms()), request.validityDate(),
             blankToNull(request.customerNotes()), null, 1, subtotal, salesView.currency(),
@@ -378,9 +378,9 @@ public class CustomerQuotationService {
 
         // Rule 7: reuse the EXISTING stage transition generateQuotation already performs — not a second path. Rule 6
         // (drafts never move the stage) holds because this is the only call site in this whole service.
-        ticketService.advanceStageForCustomerQuotationIssue(summary.ticketId(), quotation.recipientType(), actor);
+        ticketService.advanceStageForCustomerQuotationIssue(summary.requireTicketId(), quotation.recipientType(), actor);
 
-        tickets.addEventWithDocument(summary.ticketId(), actor.id(), actor.name(), TicketEventKind.QUOTATION_ISSUED,
+        tickets.addEventWithDocument(summary.requireTicketId(), actor.id(), actor.name(), TicketEventKind.QUOTATION_ISSUED,
             null, null, "ออกใบเสนอราคาลูกค้า " + quotation.number() + " (revision " + quotation.quotationRevisionNo() + ")",
             RelatedDocumentType.QUOTATION, quotationId);
         addPricingRequestEvent(summary, actor, PricingRequestEventKind.CUSTOMER_QUOTATION_ISSUED,
@@ -431,7 +431,7 @@ public class CustomerQuotationService {
             throw new ApiException(HttpStatus.CONFLICT, "แก้ไข revision ใหม่ได้จากใบเสนอราคาที่ออกแล้วเท่านั้น");
         }
         PricingRequestSummaryDto summary = requirePricingRequest(source.pricingRequestId());
-        requireActiveDeal(summary.ticketId());
+        requireActiveDeal(summary.requireTicketId());
         String clientRequestId = validateUuid(request.clientRequestId());
         quotations.lockPricingRequest(source.pricingRequestId());
         if (clientRequestId != null) {
@@ -467,7 +467,7 @@ public class CustomerQuotationService {
         }
         BigDecimal subtotal = sumOf(items, NewItem::lineSubtotal);
 
-        TicketSummaryDto ticket = requireTicketSummary(summary.ticketId());
+        TicketSummaryDto ticket = requireTicketSummary(summary.requireTicketId());
         CustomerDto customer = ticket.customerId() != null ? customers.findById(ticket.customerId()).orElse(null) : null;
 
         // A revision is versioning, not a new document — it keeps the
@@ -487,7 +487,7 @@ public class CustomerQuotationService {
         int newRevisionNo = quotations.nextRevisionNo(summary.id(), baseNumber);
         String number = QuotationNumbering.revisionNumber(baseNumber, newRevisionNo);
         long newId = quotations.insertDraft(new InsertDraftParams(
-            summary.ticketId(), number, summary.id(), salesView.pricingDecisionId(), summary.recipientType(),
+            summary.requireTicketId(), number, summary.id(), salesView.pricingDecisionId(), summary.recipientType(),
             summary.recipientLabel(), actor.id(), clientRequestId, source.paymentTerms(), source.leadTime(),
             source.deliveryTerms(), source.validityDate(), source.customerNotes(), source.id(),
             newRevisionNo, subtotal, salesView.currency(), ticket.customerName(),
@@ -658,17 +658,17 @@ public class CustomerQuotationService {
         List<CustomerQuotationRepository.ExpiredQuotationRow> expired = quotations.expireOverdueQuotations();
         for (CustomerQuotationRepository.ExpiredQuotationRow row : expired) {
             pricingRequests.findSummary(row.pricingRequestId()).ifPresent(summary -> {
-                pricingRequests.addEvent(summary.id(), summary.ticketId(), null, "System (quotation expiry sweep)",
+                pricingRequests.addEvent(summary.id(), summary.requireTicketId(), null, "System (quotation expiry sweep)",
                     PricingRequestEventKind.CUSTOMER_QUOTATION_EXPIRED, summary.status(), summary.status(),
                     "ใบเสนอราคาลูกค้า " + row.number() + " หมดอายุ", null);
                 notifications.notifyByRoleForPricingRequest("ceo", summary.id(),
                     PricingRequestEventKind.CUSTOMER_QUOTATION_EXPIRED, "ใบเสนอราคาลูกค้า " + row.number() + " หมดอายุ");
                 // The rep who owns the deal chases the customer or re-quotes -- unless the deal is lost/cancelled.
-                if (!tickets.isDeadDeal(summary.ticketId())) {
+                if (!tickets.isDeadDeal(summary.requireTicketId())) {
                     notifications.notifyEmployeeAtLink(summary.ticketCreatedById(),
                         PricingRequestEventKind.CUSTOMER_QUOTATION_EXPIRED,
                         DealNoticeText.quotationExpired(row.number(), summary.ticketCode(), summary.customerName()),
-                        "/tickets/" + summary.ticketId());
+                        "/tickets/" + summary.requireTicketId());
                 }
             });
         }
@@ -886,7 +886,7 @@ public class CustomerQuotationService {
     }
 
     private void addPricingRequestEvent(PricingRequestSummaryDto summary, UserPrincipal actor, String kind, String message) {
-        pricingRequests.addEvent(summary.id(), summary.ticketId(), actor.id(), actor.name(), kind,
+        pricingRequests.addEvent(summary.id(), summary.requireTicketId(), actor.id(), actor.name(), kind,
             summary.status(), summary.status(), message, null);
     }
 

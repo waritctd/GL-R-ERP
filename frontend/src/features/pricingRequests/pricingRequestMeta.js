@@ -88,6 +88,11 @@ export function pricingRequestRecipientLabel(value) {
   return RECIPIENT_OPTIONS.find((r) => r.code === value)?.label ?? value ?? '-';
 }
 
+/** Whose name heads the request: the contractor it was written for, else the งาน's own customer. */
+export function pricingRequestCustomerName(request) {
+  return (request?.partyId != null && request.recipientLabel) || request?.customerName || null;
+}
+
 export const QUANTITY_TYPE_OPTIONS = [
   { code: 'REFERENCE', label: 'อ้างอิง (เช่น 1 ตร.ม. ต่อแบบ)' },
   { code: 'ESTIMATE', label: 'ประมาณการ (ยังไม่ยืนยัน)' },
@@ -112,11 +117,28 @@ export function unitBasisLabel(value) {
   return UNIT_BASIS_OPTIONS.find((u) => u.code === value)?.label ?? value ?? '-';
 }
 
-/** Mirrors PricingRequestService.createDraft: sales (deal owner), deal ACTIVE, order not yet confirmed. */
-export function canCreatePricingRequest(user, deal) {
-  return isSalesOwner(deal, user)
-    && (deal?.lifecycle ?? 'ACTIVE') === 'ACTIVE'
-    && deal?.paymentStatus == null;
+/**
+ * Where สร้างคำขอราคา leads for this viewer on this job, or null when it cannot be asked at all:
+ *  'direct' on the job itself (PricingRequestService.createDraft: owner sales, ACTIVE, order not confirmed);
+ *  'addon'  the order is confirmed (or the job finished), so the request goes in a สั่งเพิ่ม order
+ *           (AddOnPricingRequestService.create);
+ *  'wake'   the job is paused or lost: it must be resumed / reopened first (the server lists who may).
+ * A cancelled job has no way back, so nothing is offered.
+ */
+export function pricingRequestRoute(user, deal) {
+  if (!isSalesOwner(deal, user)) return null;
+  const lifecycle = deal?.lifecycle ?? 'ACTIVE';
+  if (['ON_HOLD', 'DORMANT', 'CLOSED_LOST'].includes(lifecycle)) return 'wake';
+  if (lifecycle !== 'ACTIVE' && lifecycle !== 'COMPLETED') return null;
+  if (deal?.paymentStatus != null) return 'addon';
+  return lifecycle === 'ACTIVE' ? 'direct' : null;
+}
+
+
+/** Mirrors PricingRequestService.link: the requester (who stands in for the owner of a request with no job), any status. */
+export function canLinkPricingRequest(user, pr) {
+  return pr?.ticketId == null
+    && isSalesOwner({ createdById: pr?.ticketCreatedById, keyedById: pr?.ticketKeyedById }, user);
 }
 
 /** Mirrors PricingRequestService.updateDraft: owner sales, DRAFT only. */
@@ -273,14 +295,11 @@ export function confirmOrderBlockedReason(pr) {
 
 /** Mirrors OrderConfirmationService.createDepositNoticeFromQuotation's gate: sales (ticket owner)
  * only, reachable once the bridge action above has run (the endpoint's own precondition —
- * ticket.status=quotation_issued — is only true after confirmOrder). `acceptedQuotation` is the
- * page's new-engine quotation, when it has one: a ไม่รับมัดจำ (0%) one 409s on the server,
- * so it is not offered. The deal's deposit policy is not on the pricing-request payload. Never
- * offered while the deal has an ISSUED deposit notice (one per deal,
- * DepositNoticeService.createDraftFromQuotation). */
-export function canCreateDepositNoticeFromQuotation(user, pr, acceptedQuotation = null, depositNotices = []) {
+ * ticket.status=quotation_issued — is only true after confirmOrder). Any confirmed order may take
+ * one, a ไม่รับมัดจำ (0%) quotation included. Never offered while the deal has an ISSUED deposit notice
+ * (one per deal, DepositNoticeService.createDraftFromQuotation). */
+export function canCreateDepositNoticeFromQuotation(user, pr, depositNotices = []) {
   return canManageCustomerQuotation(user, pr) && pr?.status === 'QUOTATION_ACCEPTED' && Boolean(pr?.orderConfirmedAt)
-    && !(acceptedQuotation?.docStatus === 'ACCEPTED' && acceptedQuotation.depositPercent === 0)
     && !issuedDepositNotice(depositNotices);
 }
 

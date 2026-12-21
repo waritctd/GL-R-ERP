@@ -44,6 +44,21 @@ public class CatalogController {
         return Map.of("items", catalog.search(q));
     }
 
+    /** Product codes for the ใบขอซื้อ code field (boards KC1 / KC2): the price list without its prices. */
+    public record CatalogCodeDto(String code, String collection, String color, String size, String factory) {}
+
+    @GetMapping("/codes")
+    Map<String, List<CatalogCodeDto>> searchCodes(@RequestParam(required = false) String q, HttpSession session) {
+        sessions.requireUser(session);
+        if (q == null || q.isBlank()) {
+            return Map.of("items", List.of());
+        }
+        return Map.of("items", catalog.searchProductPrices(q, null, 200).stream()
+            .filter(p -> p.productCode() != null && !p.productCode().isBlank())
+            .map(p -> new CatalogCodeDto(p.productCode().strip(), p.collection(), p.color(), p.sizeRaw(), p.factoryName()))
+            .distinct().toList());
+    }
+
     /** The factory PURCHASE price list. That is an accepted business exposure, not a safe or low-risk one: it is
      * the cost side of the cost→price model, and an authenticated account is the only thing standing in front of
      * it. */

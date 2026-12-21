@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
 import { api } from './mockApi.js';
 
 // GLA-129 branch 1 review round 1 (2026-09-23): "mock tests must pin the gates" — the same rule
@@ -100,6 +100,13 @@ describe('mockApi.billingNotes — read gate (mirrors BillingNoteService#require
 });
 
 describe('mockApi.billingNotes — double-billing claim tracking', () => {
+  // Ticket 19 is seeded at DEPOSIT_NOTICE_ISSUED: accounting confirms the deposit before a remaining invoice is minted
+  // (RemainingInvoiceService refuses one before that, Ploy 12-02). Here, so the reads above still see the unpaid notice.
+  beforeAll(async () => {
+    await loginRole('account');
+    await api.finance.confirmDepositPaid(19);
+  });
+
   it('a second note cannot claim a source already claimed by a live (DRAFT or ISSUED) note', async () => {
     const ri = await mintFreshRemainingInvoiceCandidate(301);
     await loginGrantHolder();

@@ -1,8 +1,12 @@
 import { useState } from 'react';
 import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { Icon } from '../../components/common/Icon.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { dealStageLabel } from '../../utils/format.js';
 import { goodsArrived, goodsNotArrivedWarning } from '../importProgress/importSteps.js';
+import { Optional, Required } from '../salesBoard/fieldMarks.jsx';
+import { RadioRows } from './dealDialogParts.jsx';
 import { EntryChannelFix } from './EntryChannelFix.jsx';
 
 /** Manual stage-change modal. **It renders a decision; it does not make one.** Every stage in `stageDecisions`
@@ -12,6 +16,7 @@ export function UpdateStageModal({
   deal, stageDecisions = [], onClose, onSubmit, submitting,
   entryChannelAction, onSetEntryChannel,
 }) {
+  const phone = useIsMobile();
   const options = stageDecisions.filter((decision) => decision.allowed);
   const blocked = stageDecisions.filter(
     (decision) => !decision.allowed && decision.stage !== deal?.salesStage,
@@ -47,7 +52,7 @@ export function UpdateStageModal({
             disabled={!canSave}
             onClick={() => onSubmit({ stage, note: note.trim() || undefined })}
           >
-            {submitting ? 'กำลังบันทึก…' : 'บันทึก'}
+            {submitting ? 'กำลังบันทึก…' : phone ? 'บันทึกสถานะ' : 'บันทึก'}
           </Button>
         </>
       )}
@@ -60,6 +65,18 @@ export function UpdateStageModal({
           >
             ตอนนี้ยังไม่มีขั้นตอนที่ย้ายไปได้ — ดูเหตุผลของแต่ละขั้นตอนด้านล่าง
           </div>
+        ) : phone ? (
+          // M46: a radio list of the stages the server allows, the ones that go back tagged ย้อนกลับ.
+          <RadioRows
+            label={<>สถานะใหม่ {current ? <span className="font-normal text-text-muted">ตอนนี้ขั้น {current.no}</span> : null}</>}
+            value={stage}
+            onChange={setStage}
+            options={options.map((decision) => ({
+              value: decision.stage,
+              label: `${decision.no}. ${dealStageLabel(decision.stage, deal?.entryChannel).label}`,
+              tag: current && decision.no < current.no ? 'ย้อนกลับ' : null,
+            }))}
+          />
         ) : (
           <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
             สถานะใหม่
@@ -76,16 +93,21 @@ export function UpdateStageModal({
         {goodsWarning ? <p className="m-0 text-xs font-bold text-warning-dark">{goodsNotArrivedWarning(selected.no)}</p> : null}
 
         {noteRequired ? (
-          <div className="rounded-lg border border-warning-border bg-warning-bg-soft px-3 py-2 text-xs text-warning-dark">
-            {backward
-              ? 'กำลังย้อนสถานะกลับ — ต้องระบุเหตุผลประกอบการแก้ไข'
-              : 'กำลังข้ามขั้นตอนสำคัญ — ต้องระบุเหตุผลประกอบการแก้ไข'}
+          <div className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-bg-soft px-3 py-2 text-xs text-warning-dark mobile:text-md">
+            {phone ? <Icon name="triangleAlert" size={18} className="mt-0.5 flex-none" /> : null}
+            <span>
+              {backward
+                ? 'กำลังย้อนสถานะกลับ — ต้องระบุเหตุผลประกอบการแก้ไข'
+                : 'กำลังข้ามขั้นตอนสำคัญ — ต้องระบุเหตุผลประกอบการแก้ไข'}
+            </span>
           </div>
         ) : null}
 
         {options.length > 0 ? (
           <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
-            หมายเหตุ {noteRequired ? '(จำเป็น)' : '(ถ้ามี)'}
+            {phone
+              ? <span>หมายเหตุ {noteRequired ? <Required /> : <Optional />}</span>
+              : <>หมายเหตุ {noteRequired ? '(จำเป็น)' : '(ถ้ามี)'}</>}
             <textarea
               className="min-h-20"
               value={note}

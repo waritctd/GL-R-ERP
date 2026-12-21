@@ -27,7 +27,7 @@ export function ViewAsBanner({ user }) {
   return (
     <div
       role="status"
-      className="flex flex-none flex-wrap items-center justify-center gap-3 border-b border-warning-border bg-warning-bg px-4 py-2 text-sm font-semibold text-warning-dark"
+      className="flex flex-none flex-wrap items-center justify-center gap-3 border-b border-warning-border bg-warning-bg px-4 py-2 text-sm font-semibold text-warning-dark mobile:justify-between mobile:gap-2 mobile:py-1.5 mobile:text-left"
     >
       <span>กำลังดูในมุมมองของ {user.name} · อ่านอย่างเดียว</span>
       {error ? <span role="alert" className="text-danger">{error}</span> : null}

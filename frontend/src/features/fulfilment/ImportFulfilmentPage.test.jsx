@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImportFulfilmentPage } from './ImportFulfilmentPage.jsx';
 import { ShipmentRoundPage } from './ShipmentRoundPage.jsx';
-import { irRows } from './shipmentRounds.js';
+import { irRows, roundName, roundTitle, roundTypedName } from './shipmentRounds.js';
 import { api } from '../../api/index.js';
 
 globalThis.React = React;
@@ -88,16 +88,48 @@ describe('การขนส่ง queue (shipment rounds)', () => {
     expect(await screen.findAllByText('IR-TEST-009')).not.toHaveLength(0);
     fireEvent.click(screen.getByTestId('waiting-toggle'));
     expect(screen.queryByText('IR-TEST-009')).toBeNull();
-    expect(screen.getAllByText('Test Stone Co. · รอบ ทดสอบ').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('link', { name: 'โครงการ ทดสอบ', exact: true }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('link', { name: 'รายละเอียด' })[0].getAttribute('href')).toBe('/fulfilment/rounds/7');
-    expect(screen.getByTestId('plan-round')).toBeTruthy(); // the filled จัดรอบขนส่ง button of the waiting section
+    expect(screen.getByTestId('plan-round')).toBeTruthy(); // the filled จัดรอบนำเข้า button of the waiting section
   });
 
   it('searches the numbers on a round\'s documents', async () => {
     renderAt('/fulfilment');
-    await screen.findAllByText('Test Stone Co. · รอบ ทดสอบ');
+    await screen.findAllByRole('link', { name: 'โครงการ ทดสอบ', exact: true });
     fireEvent.change(screen.getByTestId('fulfilment-search'), { target: { value: 'INV-TEST-B' } });
-    expect(screen.getAllByText('Test Stone Co. · รอบ ทดสอบ').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('link', { name: 'โครงการ ทดสอบ', exact: true }).length).toBeGreaterThan(0);
+  });
+
+  it('orders by Thailand ETA either way across steps, keeps missing dates last, and searches the workbook project or original reference', async () => {
+    const unlinked = lot({ ticketId: null, projectName: null, orderPurpose: 'PROJECT', purposeNote: 'Mar-27' });
+    const lots = [unlinked, { ...unlinked, lotId: 2 }, lot({ lotId: 3, projectName: 'อีกโครงการ' })];
+    vi.mocked(api.shipmentRounds.list).mockResolvedValue({ waiting: [], rounds: [
+      round({ id: 3, facts: { label: 'ยังไม่กำหนด' }, lots: [] }),
+      round({ id: 4, importStep: 'AWAITING_CUSTOMS', facts: { arrivedOn: '2026-12-30' } }),
+      round({ id: 2, importStep: 'ORDERED', facts: { etaOn: '2027-01-04' } }),
+      round({ id: 1, importStep: 'RECEIVED', facts: { label: 'REF-DEMO', etaOn: '2026-12-28' }, lots }),
+    ] });
+    renderAt('/fulfilment');
+    const queue = within(await screen.findByTestId('rounds-section'));
+    expect(queue.getByRole('columnheader', { name: 'โครงการ', exact: true })).toBeTruthy();
+    expect(queue.getByRole('columnheader', { name: 'โรงงาน', exact: true })).toBeTruthy();
+    const titles = () => queue.getAllByRole('row').slice(1).map((row) =>
+      within(within(row).getAllByRole('cell')[0]).getByRole('link'));
+    await waitFor(() => expect(titles().map((link) => link.getAttribute('href'))).toEqual([
+      '/fulfilment/rounds/1', '/fulfilment/rounds/4', '/fulfilment/rounds/2', '/fulfilment/rounds/3',
+    ]));
+    fireEvent.click(screen.getByTestId('eta-sort'));
+    expect(titles().map((link) => link.getAttribute('href'))).toEqual([
+      '/fulfilment/rounds/2', '/fulfilment/rounds/4', '/fulfilment/rounds/1', '/fulfilment/rounds/3',
+    ]);
+    fireEvent.click(screen.getByTestId('eta-sort'));
+    expect(titles()[0].textContent).toBe('Mar-27 / อีกโครงการ');
+    expect(titles()[3].textContent).toBe('ไม่ระบุโครงการ');
+    expect(queue.getAllByRole('cell', { name: 'Test Stone Co.', exact: true })).toHaveLength(4);
+    for (const term of ['mar-27', 'REF-DEMO']) {
+      fireEvent.change(screen.getByTestId('fulfilment-search'), { target: { value: term } });
+      expect(titles().map((link) => link.getAttribute('href'))).toEqual(['/fulfilment/rounds/1']);
+    }
   });
 
   it('shows a retry, not the empty state, when the legacy deals fail to load', async () => {
@@ -105,7 +137,7 @@ describe('การขนส่ง queue (shipment rounds)', () => {
     vi.mocked(api.tickets.list).mockRejectedValue(new Error('boom'));
     renderAt('/fulfilment');
     expect(await screen.findByTestId('fulfilment-deals-error')).toBeTruthy();
-    expect(screen.queryByText('ยังไม่มีรอบขนส่ง')).toBeNull();
+    expect(screen.queryByText('ยังไม่มีรอบนำเข้า')).toBeNull();
   });
 
   it('an order with no project reads "ตัวอย่าง · requester" and "ไม่มีโครงการ", with no deal link', async () => {
@@ -187,7 +219,7 @@ describe('การขนส่ง queue (shipment rounds)', () => {
     const sheet = await screen.findByTestId('advance-round-sheet');
     fireEvent.click(within(sheet).getByLabelText(/ถึงโกดัง/));
     fireEvent.click(within(sheet).getByTestId('advance-round-submit'));
-    await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', 'อัปเดตสถานะรอบขนส่งแล้ว'));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', 'อัปเดตสถานะรอบนำเข้าแล้ว'));
     expect(screen.queryByTestId('step-undo-snackbar')).toBeNull();
   });
 
@@ -210,7 +242,7 @@ describe('การขนส่ง queue (shipment rounds)', () => {
       targetStep: 'RECEIVED', documents: [{ kind: 'PROFORMA', docNo: 'PI-NEW' }] })));
   });
 
-  it('จัดรอบขนส่ง: ticks a waiting IR, a smaller quantity splits it, more than remains is refused', async () => {
+  it('จัดรอบนำเข้า: ticks a waiting IR, a smaller quantity splits it, more than remains is refused', async () => {
     vi.mocked(api.shipmentRounds.createRound).mockResolvedValue({ round: round({ id: 9 }) });
     renderAt('/fulfilment');
     fireEvent.click(await screen.findByTestId('plan-round'));
@@ -218,13 +250,13 @@ describe('การขนส่ง queue (shipment rounds)', () => {
     const submit = within(sheet).getByTestId('plan-round-submit');
     expect(submit.disabled).toBe(true); // nothing ticked
     fireEvent.click(within(sheet).getByLabelText('ลูกค้า รอ'));
-    const qty = within(sheet).getByLabelText(/ไปรอบนี้/);
+    const qty = within(sheet).getByLabelText(/ไปรอบนำเข้านี้/);
     expect(qty.value).toBe('450'); // default = all that remains
     fireEvent.change(qty, { target: { value: '500' } });
     expect(within(sheet).getByText(/เกินที่เหลือ/)).toBeTruthy();
     expect(submit.disabled).toBe(true);
     fireEvent.change(qty, { target: { value: '200' } });
-    expect(within(sheet).getByText('เหลือ 250 ไปรอบถัดไป')).toBeTruthy();
+    expect(within(sheet).getByText('เหลือ 250 ไปรอบนำเข้าถัดไป')).toBeTruthy();
     fireEvent.click(submit);
     await waitFor(() => expect(api.shipmentRounds.createRound).toHaveBeenCalledWith({
       factoryId: 2, label: null, transportMode: 'SEA', lots: [{ importRequestId: 21, itemId: 5, qty: 200 }] }));
@@ -239,13 +271,13 @@ describe('การขนส่ง queue (shipment rounds)', () => {
 
   it('a read-only viewer sees the queue without the advance button', async () => {
     renderAt('/fulfilment', { id: 9, name: 'ผู้จัดการขาย', role: 'sales_manager' });
-    expect((await screen.findAllByText('Test Stone Co. · รอบ ทดสอบ')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByRole('link', { name: 'โครงการ ทดสอบ', exact: true })).length).toBeGreaterThan(0);
     expect(screen.queryByTestId('round-advance-7')).toBeNull();
     expect(screen.queryByTestId('plan-round')).toBeNull();
   });
 });
 
-describe('รอบขนส่ง page', () => {
+describe('รอบนำเข้า page', () => {
   const shortRound = () => round({ importStep: 'RECEIVED', receivedOn: '2026-11-01', lots: [lot({ qty: 140, itemQty: 140, lotCount: 1, remainingQty: 0, receivedQty: 130 })] });
 
   it('a short arrival shows on the lot of the round page: ถึงโกดัง 130 จาก 140 · ขาด 10', async () => {
@@ -254,17 +286,17 @@ describe('รอบขนส่ง page', () => {
     expect((await screen.findAllByTestId('lot-short'))[0].textContent).toBe('ถึงโกดัง 130 จาก 140 แผ่น · ขาด 10 แผ่น');
   });
 
-  it('a lot recorded as 0 received can go back to รอจัดรอบ (confirm first); a lot with any quantity has no such button', async () => {
+  it('a lot recorded as 0 received can go back to รอจัดรอบนำเข้า (confirm first); a lot with any quantity has no such button', async () => {
     const zero = round({ importStep: 'RECEIVED', receivedOn: '2026-11-01', lots: [
       lot({ lotId: 1, qty: 100, itemQty: 100, lotCount: 1, remainingQty: 0, receivedQty: 0 }),
       lot({ lotId: 2, importRequestId: 12, docNumber: 'IR-TEST-002', qty: 100, itemQty: 100, lotCount: 1, remainingQty: 0, receivedQty: 100 })] });
     vi.mocked(api.shipmentRounds.get).mockResolvedValue({ round: zero });
     vi.mocked(api.shipmentRounds.returnLotToWaiting).mockResolvedValue({ round: zero });
     renderAt('/fulfilment/rounds/7');
-    expect((await screen.findAllByTestId('lot-return-1'))[0].textContent).toBe('ไม่ได้รับของ · กลับไปรอจัดรอบ');
+    expect((await screen.findAllByTestId('lot-return-1'))[0].textContent).toBe('ไม่ได้รับของ · กลับไปรอจัดรอบนำเข้า');
     expect(screen.queryByTestId('lot-return-2')).toBeNull();
     fireEvent.click(screen.getAllByTestId('lot-return-1')[0]);
-    fireEvent.click(await screen.findByRole('button', { name: 'กลับไปรอจัดรอบ' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'กลับไปรอจัดรอบนำเข้า' }));
     await waitFor(() => expect(api.shipmentRounds.returnLotToWaiting).toHaveBeenCalledWith('7', 1));
   });
 
@@ -304,6 +336,20 @@ describe('รอบขนส่ง page', () => {
     expect(docs.getByText('INV-TEST-B')).toBeTruthy();
     expect(docs.getByTestId('doc-add')).toBeTruthy();
     expect(screen.getByText(/ต้องมีเลขที่ Proforma และ Invoice/)).toBeTruthy(); // PORTAL round: the numbers are expected
+  });
+
+  it('#121: the round is named by its IR numbers, the typed name stays as a small second line; no IR keeps the typed name', async () => {
+    renderAt('/fulfilment/rounds/7');
+    expect(await screen.findByText('TEST VESSEL')).toBeTruthy();
+    expect(screen.getByTestId('round-typed-name').textContent).toContain('รอบ ทดสอบ');
+    const r = round();
+    expect(roundName(r)).toBe('IR-TEST-001 / IR-TEST-002');
+    expect(roundTypedName(r)).toBe('รอบ ทดสอบ');
+    expect(roundTitle(r)).toContain('IR-TEST-001');
+    expect(roundTitle(r)).not.toContain('รอบ ทดสอบ');
+    const bare = round({ lots: [] });
+    expect(roundName(bare)).toBe('รอบ ทดสอบ');
+    expect(roundTypedName(bare)).toBe('');
   });
 
   it('labels the vessel by transport mode: an air round says เที่ยวบิน', async () => {

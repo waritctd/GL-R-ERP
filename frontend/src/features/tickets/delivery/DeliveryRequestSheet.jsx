@@ -5,19 +5,24 @@
  * the sheet; the draft is server-side, so the sheet reopens from it with everything intact (?request=open).
  */
 import { useEffect, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../../api/index.js';
 import { queryKeys } from '../../../api/queryKeys.js';
 import { Button } from '../../../components/common/Button.jsx';
 import { Icon } from '../../../components/common/Icon.jsx';
 import { Modal } from '../../../components/common/Modal.jsx';
+import { canCreateDealQuotationStandalone } from '../../quotations/quotationMeta.js';
+import { ThaiDateInput } from '../../../components/common/ThaiDateInput.jsx';
 import { cn } from '../../../utils/cn.js';
-import { formatMoney } from '../../../utils/format.js';
+import { bangkokTodayIso, formatMoney } from '../../../utils/format.js';
 import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
-import { fileSizeText, MAX_FILES_PER_ROUND, MAX_UPLOAD_BYTES, returnReasonText, useFileOpener } from './deliveryRound.js';
+import { fileSizeText, MAX_FILES_PER_ROUND, MAX_UPLOAD_BYTES, returnReasonText, returnedByLabel, useFileOpener } from './deliveryRound.js';
+import { DeliveryContactsField, DeliveryPlaceField, previousDeliveryOf } from './DeliveryPlaceField.jsx';
+import { InvoiceCustomerField } from './InvoiceCustomerField.jsx';
 import { PreDepositField, parsePreDeposit, preDepositDateError } from './PreDepositField.jsx';
 import { RoundDocuments, useRoundDocuments } from './RoundDocuments.jsx';
+import { RoundLinesPicker, pickPayload, pickProblem } from './RoundLinesPicker.jsx';
 
 const SECTION_LABEL = 'flex items-baseline justify-between gap-2 text-[0.8125rem] font-bold text-text-secondary';
 const ATTACH_BUTTON = 'min-h-12 flex-1 gap-2 border-dashed';
@@ -26,7 +31,7 @@ function QuotationChoice({ quotations, value, onChange }) {
   return (
     <fieldset className="m-0 flex flex-col gap-2 border-0 p-0" data-testid="quotation-choice">
       <legend className={cn(SECTION_LABEL, 'mb-2 w-full p-0')}>
-        ใบเสนอราคาของรอบนี้ <span className="font-normal text-text-muted">ออเดอร์นี้มี {quotations.length} ใบ</span>
+        ใบเสนอราคาของคำขอนี้ <span className="font-normal text-text-muted">ออเดอร์นี้มี {quotations.length} ใบ</span>
       </legend>
       {quotations.map((q) => (
         // eslint-disable-next-line jsx-a11y/label-has-associated-control -- the radio is nested in its label; the text sits two levels down
@@ -55,10 +60,10 @@ function QuotationChoice({ quotations, value, onChange }) {
 }
 
 /**
- * `order`: the response's order ref; `approvedQuotations`: its approved quotations; `summary`: the deal's summary.
- * `onCreateIr`: opens the IR generator (the host closes the sheet first and brings the rep back). Closing keeps the draft.
+ * `order`: the response's order ref; `approvedQuotations`: its approved quotations.
+ * `rounds`: the job's rounds (เหมือนคำขอส่งของ ครั้งที่ N). `onCreateIr`: opens the IR generator (the host closes the sheet first and brings the rep back). Closing keeps the draft.
  */
-export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summary, onCreateIr, showToast, onClose }) {
+export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations, rounds = [], onCreateIr, showToast, onClose }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   // Unticked document keys: kept on the server draft, so a trip to a generator and back does not tick them again.
@@ -69,13 +74,18 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
   const [round, setRound] = useState(null);
   const [error, setError] = useState(null);
   const [note, setNote] = useState(null);
+  // null until the rep edits the date here: an untouched date is never sent, so an old screen cannot overwrite it.
+  const [dateEdit, setDateEdit] = useState(null);
   const [uploading, setUploading] = useState([]);
   const [fileErrors, setFileErrors] = useState([]);
   const [preDeposit, setPreDeposit] = useState('');
   const [preDepositDate, setPreDepositDate] = useState('');
+  // null until the rep changes a quantity here, so an untouched list is never sent (the server keeps what it has).
+  const [picks, setPicks] = useState(null);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
+    queryClient.invalidateQueries({ queryKey: ['delivery-rounds'] }); // the code suggestion follows the current invoice customer
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) }); // the ไฟล์ tab's count
   };
   const adopt = (res) => {
@@ -87,7 +97,7 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
   const createDraft = useMutation({
     mutationFn: () => api.deliveryRequests.createDraft(ticketId, {}),
     onSuccess: (res) => { adopt(res); refresh(); },
-    onError: (e) => setError(e?.message || 'เปิดรอบส่งของไม่สำเร็จ'),
+    onError: (e) => setError(e?.message || 'เปิดคำขอส่งของไม่สำเร็จ'),
   });
   // The draft is created once, when the sheet opens; the server returns the existing open one if there is one.
   const started = useRef(false);
@@ -98,13 +108,51 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on open
   }, []);
 
-  const savePatch = useMutation({
-    mutationFn: (patch) => api.deliveryRequests.update(round.id, { quotationId: round.quotationId, note: note ?? '', ...patch }),
-    onSuccess: (res) => { setRound(res.round); refresh(); },
-    onError: (e) => setError(e?.message || 'บันทึกไม่สำเร็จ'),
+  // A date already past (a round sent back and reopened later) shows empty and is removed on the next save.
+  const storedDate = round?.requestedDate ?? '';
+  const pastDate = storedDate !== '' && storedDate < bangkokTodayIso();
+  const shownDate = dateEdit ?? (pastDate ? '' : storedDate);
+  const datePatch = (value) => (value ? { requestedDate: value } : { clearRequestedDate: true });
+  // The update replaces the note, so every save sends it; the date goes only when it changes.
+  // Picks that cannot be saved are held back, so the rest of the form still saves while the rep corrects them.
+  const lineFields = (next) => (next && !pickProblem(round.lines, next) ? { lines: pickPayload(round.lines, next) } : {});
+  const draftFields = () => ({
+    quotationId: round.quotationId, note: note ?? '', ...lineFields(picks),
+    ...(dateEdit !== null ? datePatch(dateEdit) : pastDate ? { clearRequestedDate: true } : {}),
   });
+  const savePatch = useMutation({
+    mutationFn: (patch) => {
+      const base = draftFields();
+      if ('requestedDate' in patch || 'clearRequestedDate' in patch) { delete base.requestedDate; delete base.clearRequestedDate; }
+      // Another quotation has other lines: its picks must not travel with it.
+      if ('quotationId' in patch) delete base.lines;
+      return api.deliveryRequests.update(round.id, { ...base, ...patch });
+    },
+    onSuccess: (res) => { setRound(res.round); refresh(); },
+    // reread: the server keeps what it had
+    onError: (e) => { setError(e?.message || 'บันทึกไม่สำเร็จ'); createDraft.mutate(); },
+  });
+  const codeOptions = useQuery({
+    queryKey: queryKeys.customerCodeOptions(round?.id ?? 0, ''),
+    queryFn: () => api.deliveryRequests.customerCodeOptions(round.id, ''),
+    enabled: Boolean(round?.canEditCustomerCode),
+  });
+  // รหัสลูกค้า (spec 0022), optional: the round's own code; the server's suggestion only while it was never set or cleared.
+  const neverSet = round?.customerCode == null && round?.customerCodeSetAt == null;
+  const shownCode = round?.customerCode ?? (neverSet ? codeOptions.data?.suggested : null) ?? '';
+  // The choice is saved on the round as it is made, so closing the sheet keeps it and a cleared code stays cleared.
+  const saveCode = useMutation({
+    mutationFn: (code) => api.deliveryRequests.setCustomerCode(round.id, code || null),
+    onSuccess: (res) => { setRound(res.round); refresh(); },
+    onError: (e) => setError(e?.message || 'บันทึกรหัสลูกค้าไม่สำเร็จ'),
+  });
+  // Only codes from the register can be picked, so the optional field can never stop the request going out.
+  const codeChoices = [...new Map([
+    ...(codeOptions.data?.used ?? []), ...(codeOptions.data?.matches ?? []),
+    { code: round?.customerCode, name: round?.customerCodeName }, { code: codeOptions.data?.suggested },
+  ].filter((c) => c.code).map((c) => [c.code, c])).values()];
   const quotation = approvedQuotations.find((q) => q.id === round?.quotationId) ?? null;
-  const docs = useRoundDocuments({ ticketId, quotation, approvedQuotations, summary, canCreateIr: Boolean(onCreateIr) });
+  const docs = useRoundDocuments({ ticketId, quotation, approvedQuotations, canCreateIr: Boolean(onCreateIr), roundId: round?.id ?? null });
   const selected = new Set(docs.rows.filter((r) => r.present && !r.other && !(unticked ?? new Set()).has(r.key)).map((r) => r.key));
   const toggleDoc = (key) => {
     const next = new Set(unticked ?? []);
@@ -119,17 +167,28 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
   const depositDateError = asksDeposit ? preDepositDateError(depositValue, preDepositDate) : '';
   const send = useMutation({
     mutationFn: async () => {
-      await api.deliveryRequests.update(round.id, { quotationId: round.quotationId, note: note ?? '' });
+      await api.deliveryRequests.update(round.id, draftFields());
       const systemDocs = docs.rows.filter((r) => selected.has(r.key)).map((r) => ({ kind: r.kind, id: r.id }));
-      return api.deliveryRequests.send(round.id, { systemDocs, ...(asksDeposit ? { preDeposit: parsePreDeposit(preDeposit), ...(preDepositDate ? { preDepositDate } : {}) } : {}) });
+      return api.deliveryRequests.send(round.id, { systemDocs, ...(round.canEditCustomerCode ? { customerCode: shownCode } : {}), ...(asksDeposit ? { preDeposit: parsePreDeposit(preDeposit), ...(preDepositDate ? { preDepositDate } : {}) } : {}) });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tickets'] });
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
       onClose();
     },
-    onError: (e) => setError(e?.message || 'ส่งให้คลังไม่สำเร็จ'),
+    onError: (e) => {
+      setError(e?.message || 'ส่งให้คลังไม่สำเร็จ');
+      createDraft.mutate(); // what is left may have changed: reread it, the picks here stay
+    },
   });
+
+  // `next` is passed by ไม่ส่ง; a blur passes the event, and saves what is typed.
+  const commitPicks = (next) => {
+    const value = next && !next.nativeEvent ? next : picks;
+    if (value !== picks) setPicks(value);
+    const fields = lineFields(value);
+    if (fields.lines) savePatch.mutate(fields);
+  };
 
   const upload = async (fileList) => {
     const files = Array.from(fileList ?? []);
@@ -166,7 +225,7 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
   const createDocument = async (row) => {
     setError(null);
     try {
-      await api.deliveryRequests.update(round.id, { quotationId: round.quotationId, note: note ?? '' });
+      await api.deliveryRequests.update(round.id, draftFields());
     } catch (e) {
       setError(e?.message || 'บันทึกไม่สำเร็จ');
       return;
@@ -180,8 +239,10 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
   let blocked = null;
   // `error` (not createDraft.isError): StrictMode's remount resets the mutation observer, the message stays.
   const openFailed = !round && error != null;
-  if (!round) blocked = openFailed ? 'เปิดรอบส่งของไม่ได้' : 'กำลังเปิดรอบส่งของ…';
-  else if (needsChoice) blocked = 'เลือกใบเสนอราคาของรอบนี้ก่อนส่ง';
+  if (!round) blocked = openFailed ? 'เปิดคำขอส่งของไม่ได้' : 'กำลังเปิดคำขอส่งของ…';
+  else if (needsChoice) blocked = 'เลือกใบเสนอราคาของคำขอนี้ก่อนส่ง';
+  else if (round.invoiceCustomerId == null) blocked = 'เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง';
+  else if (pickProblem(round.lines, picks)) blocked = pickProblem(round.lines, picks);
   else if (docs.loading) blocked = 'กำลังโหลดเอกสารของงานนี้…';
   else if (docs.failed) blocked = 'โหลดเอกสารของงานนี้ไม่สำเร็จ ลองใหม่ก่อนส่ง';
   else if (uploading.length > 0) blocked = 'รออัปโหลดไฟล์ให้เสร็จก่อน';
@@ -189,7 +250,7 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
   else if (depositTooBig) blocked = 'มัดจำที่รับแล้วเกินยอดใบเสนอราคา';
   else if (depositDateError) blocked = depositDateError;
   // An old deal has no lines until its order is confirmed by this send, so only a confirmed order can be fully covered.
-  else if (round.lines.length === 0 && !order.unconfirmed) blocked = 'ทุกรายการมีรอบส่งครอบคลุมแล้ว';
+  else if (round.lines.length === 0 && !order.unconfirmed) blocked = 'ทุกรายการมีคำขอส่งของครอบคลุมแล้ว';
   const sending = send.isPending;
   // The system documents stored by an earlier send are not extra files: not listed here, not counted against the cap.
   const [openFile, openError] = useFileOpener();
@@ -199,9 +260,8 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
   return (
     <Modal
       title="ขอออกใบกำกับ / ส่งของ"
-      subtitle={`${order.displayCode}${round ? ` · รอบส่งที่ ${round.roundNo}` : ''}`}
+      subtitle={`${order.displayCode}${round ? ` · คำขอส่งของ ครั้งที่ ${round.roundNo}` : ''}`}
       onClose={sending ? () => {} : onClose}
-      placement="sheet-on-phone"
       testId="delivery-request-sheet"
       footer={(
         <div className="flex w-full flex-col gap-2">
@@ -210,7 +270,7 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
             type="button"
             variant="primary"
             className="w-full"
-            disabled={Boolean(blocked) || sending}
+            disabled={Boolean(blocked) || sending || savePatch.isPending}
             data-testid="send-to-warehouse"
             onClick={() => { setError(null); send.mutate(); }}
           >
@@ -222,12 +282,10 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
       <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-0.5">
           <p className="m-0 text-base"><b>{order.projectName || order.customerName}</b></p>
-          {/* The buyer is the chosen quotation's customer, never only the deal's headline one (owner rule #65). */}
-          {round?.customerName ? <p className="m-0 text-sm text-text-secondary" data-testid="round-buyer">ผู้ซื้อ · {round.customerName}</p> : null}
         </div>
         {round?.status === 'RETURNED' && returnReasonText(round) ? (
           <div role="status" className="rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="sheet-returned-reason">
-            <b>คลังส่งกลับ:</b> {returnReasonText(round)}
+            <b>{returnedByLabel(round)}:</b> {returnReasonText(round)}
           </div>
         ) : null}
         {error ? <p role="alert" className="m-0 text-sm text-danger" data-testid="sheet-error">{error}</p> : null}
@@ -242,11 +300,45 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
           <QuotationChoice
             quotations={approvedQuotations}
             value={round?.quotationId ?? null}
-            onChange={(id) => { setRound((r) => (r ? { ...r, quotationId: id } : r)); savePatch.mutate({ quotationId: id }); }}
+            onChange={(id) => { setPicks(null); setRound((r) => (r ? { ...r, quotationId: id } : r)); savePatch.mutate({ quotationId: id }); }}
           />
         ) : null}
 
-        {order.unconfirmed ? (
+        <InvoiceCustomerField
+          round={round}
+          dealName={order.customerName}
+          canSearch={canCreateDealQuotationStandalone(user)}
+          disabled={!round || sending || savePatch.isPending}
+          showToast={showToast}
+          onPick={(invoiceCustomerId, invoiceCustomerSource) => { setError(null); savePatch.mutate({ invoiceCustomerId, invoiceCustomerSource }); }}
+          onClear={() => { setError(null); savePatch.mutate({ clearInvoiceCustomer: true }); }}
+        />
+
+        {/* Feedback #119: where the goods go (ลูกค้ามารับเอง is the round's customerPickup) and whom to call. */}
+        <DeliveryPlaceField
+          round={round}
+          previous={previousDeliveryOf(rounds, round?.id)}
+          disabled={!round || sending}
+          onSave={(patch) => {
+            setError(null);
+            if ('customerPickup' in patch) setRound((r) => (r ? { ...r, customerPickup: patch.customerPickup } : r));
+            savePatch.mutate(patch);
+          }}
+        />
+        <DeliveryContactsField round={round} disabled={!round || sending} onSave={(patch) => { setError(null); savePatch.mutate(patch); }} />
+
+        {round?.lines.length > 0 ? (
+          <RoundLinesPicker
+            lines={round.lines}
+            picks={picks}
+            disabled={sending}
+            onChange={setPicks}
+            onCommit={commitPicks}
+            onAll={() => { setPicks(null); savePatch.mutate({ lines: [] }); }}
+          />
+        ) : null}
+
+        {order.unconfirmed && !(round?.lines.length > 0) ? (
           <p className="m-0 text-sm text-text-secondary" data-testid="lines-from-quotation">รายการสินค้าจะมาจากใบเสนอราคาที่เลือกเมื่อกดส่ง</p>
         ) : null}
         {asksDeposit ? (
@@ -341,7 +433,7 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
               เลือกไฟล์
             </Button>
           </div>
-          {filesFull ? <p className="m-0 text-xs text-text-muted" data-testid="files-full">แนบไฟล์ครบ {MAX_FILES_PER_ROUND} ไฟล์ต่อรอบแล้ว</p> : null}
+          {filesFull ? <p className="m-0 text-xs text-text-muted" data-testid="files-full">แนบไฟล์ครบ {MAX_FILES_PER_ROUND} ไฟล์ต่อคำขอแล้ว</p> : null}
           <input
             ref={cameraRef}
             type="file"
@@ -366,6 +458,39 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
           />
         </section>
 
+        <label htmlFor="round-requested-date" className="grid gap-1.5">
+          <span className={SECTION_LABEL}>{round?.customerPickup ? 'วันที่ลูกค้าจะมารับ' : 'วันที่ต้องการให้ส่ง'} <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
+          <ThaiDateInput
+            id="round-requested-date"
+            min={bangkokTodayIso()}
+            value={shownDate}
+            onChange={(e) => { const value = e.target.value; setDateEdit(value); if (round) savePatch.mutate(datePatch(value)); }}
+          />
+        </label>
+        {round?.canEditCustomerCode ? (
+          <label htmlFor="round-customer-code" className="grid gap-1.5">
+            <span className={SECTION_LABEL}>รหัสลูกค้า <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
+            <select id="round-customer-code" value={shownCode} onChange={(e) => saveCode.mutate(e.target.value)} data-testid="round-customer-code"
+              aria-describedby="round-customer-code-hint"
+              className="min-h-11 w-full rounded-md border-[1.5px] border-border-input bg-surface px-3 text-base font-normal text-text">
+              <option value="">ไม่ระบุ</option>
+              {codeChoices.map((c) => <option key={c.code} value={c.code}>{c.name ? `${c.code} ${c.name}` : c.code}</option>)}
+            </select>
+            <small id="round-customer-code-hint" className="text-xs text-text-muted">ไม่แน่ใจ เว้นว่างได้</small>
+          </label>
+        ) : null}
+        <label className="flex min-h-11 items-center gap-2 text-base" htmlFor="round-invoiced-outside">
+          <input
+            id="round-invoiced-outside"
+            type="checkbox"
+            className="size-5"
+            checked={Boolean(round?.invoicedOutside)}
+            disabled={!round || sending}
+            onChange={(e) => { const invoicedOutside = e.target.checked; setRound((r) => (r ? { ...r, invoicedOutside } : r)); savePatch.mutate({ invoicedOutside }); }}
+            data-testid="round-invoiced-outside"
+          />
+          ออกใบกำกับนอกระบบแล้ว
+        </label>
         <label className="flex flex-col gap-1.5">
           <span className={SECTION_LABEL}>หมายเหตุถึงคลัง <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
           <textarea
@@ -378,14 +503,14 @@ export function DeliveryRequestSheet({ ticketId, order, approvedQuotations, summ
             data-testid="round-note-input"
           />
         </label>
-        <p className="m-0 text-xs text-text-muted">เอกสารและไฟล์ทั้งหมดจะเก็บไว้ในแท็บไฟล์ของงานนี้</p>
+        <p className="m-0 text-xs text-text-muted">ที่อยู่และผู้ติดต่อจะขึ้นให้คลังและคนขับเห็นในคำขอนี้ · เอกสารและไฟล์ทั้งหมดจะเก็บไว้ในแท็บไฟล์ของงานนี้</p>
       </div>
       {invoiceOpen ? (
         <RemainingInvoiceDialog
           ticketId={ticketId}
           canWrite
+          user={user}
           showToast={showToast}
-          initialQuotationId={round?.quotationId ?? null}
           onClose={() => { setInvoiceOpen(false); queryClient.invalidateQueries({ queryKey: queryKeys.documentChain(ticketId) }); }}
         />
       ) : null}

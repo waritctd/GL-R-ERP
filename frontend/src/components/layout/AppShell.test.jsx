@@ -5,6 +5,11 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from './AppShell.jsx';
 import { Launcher } from './Launcher.jsx';
+import { UserMenu } from './UserMenu.jsx';
+import { notificationsQueryOptions } from '../common/NotificationBell.jsx';
+import { PhoneMenuPage } from './PhoneMenuPage.jsx';
+import { api } from '../../api/index.js';
+import { latestRelease } from '../../features/whatsNew/releases/index.js';
 
 globalThis.React = React;
 
@@ -17,6 +22,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
         list: vi.fn().mockResolvedValue({ notifications: [] }),
         markRead: vi.fn(),
       },
+      tickets: { list: vi.fn() },
     },
   };
 });
@@ -89,7 +95,9 @@ describe('AppShell navigation (role-scoped views)', () => {
     for (const role of ['account', 'hr', 'employee']) {
       const { unmount } = renderShell({ role, employeeId: 4, name: 'ทดสอบ', email: `${role}@test.local` });
       await screen.findByText('เนื้อหา');
-      expect(screen.queryByText('การขนส่ง'), `${role} must not see การขนส่ง`).toBeNull();
+      // account reads ส่งของออก (Ploy 2026-12-15), so its entry opens /fulfilment; hr and employee have none.
+      if (role === 'account') expect(hrefOf()).toBe('/fulfilment');
+      else expect(screen.queryByText('การขนส่ง'), `${role} must not see การขนส่ง`).toBeNull();
       unmount();
     }
 
@@ -353,5 +361,231 @@ describe('AppShell navigation: วิเคราะห์การลาแล�
     renderShell({ ...base, role: 'hr', canViewPeopleInsights: false });
     await screen.findByText('เนื้อหา');
     expect(screen.queryByText('วิเคราะห์การลาและเวลาเข้างาน')).toBeNull();
+  });
+});
+
+// From 1041px the shell is a top bar (design board NV5). jsdom has no matchMedia, so everything above runs the
+// phone shell; these stub it.
+describe('AppShell desktop top bar', () => {
+  const stubDesktop = () => vi.stubGlobal('matchMedia', (query) => ({
+    matches: query === '(min-width: 1041px)', addEventListener: () => {}, removeEventListener: () => {},
+  }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const topNav = () => screen.getByRole('navigation', { name: 'เมนูหลัก' });
+  const barLabels = () => within(topNav()).queryAllByRole('link').map((l) => l.textContent);
+  const person = (user) => ({ employeeId: 4, name: 'ทดสอบ', email: 'x@test.local', ...user });
+
+  function desktopHrefs() {
+    const found = hrefsIn(topNav());
+    const more = screen.queryByRole('button', { name: 'เพิ่มเติม' });
+    if (more) {
+      fireEvent.click(more);
+      found.push(...hrefsIn(topNav()));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'เมนูผู้ใช้' }));
+    const menu = screen.getByRole('menu', { name: 'เมนูผู้ใช้' });
+    found.push(...within(menu).queryAllByRole('menuitem').map((item) => item.getAttribute('href')).filter(Boolean));
+    return found;
+  }
+
+  it.each([
+    [{ role: 'sales' }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'แคตตาล็อกสินค้า', 'นัดเข้าพบ']],
+    [{ role: 'sales', canIssueTaxInvoice: true }, ['หน้าแรก', 'ใบกำกับภาษี', 'งานทั้งหมด', 'เอกสารขาย', 'แคตตาล็อกสินค้า', 'นัดเข้าพบ']],
+    // Sales Support (RV7): six items at most; no ค่าคอมมิชชัน anywhere. The manager gets it under เพิ่มเติม.
+    [{ role: 'sales', canManageAllSalesDocuments: true, canIssueTaxInvoice: true }, ['งานวันนี้', 'งานทั้งหมด', 'เอกสารขาย', 'การขนส่ง', 'ใบกำกับภาษี']],
+    [{ role: 'sales_manager' }, ['งานวันนี้', 'งานทั้งหมด', 'เอกสารขาย', 'การขนส่ง']],
+    [{ role: 'ceo', admin: true }, ['หน้าแรก', 'งานทั้งหมด', 'เอกสารขาย', 'ค่าคอมมิชชัน', 'คิวขอราคา']],
+    [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'นำเข้าราคา', 'การขนส่ง']],
+    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี', 'เอกสารขาย']],
+    [{ role: 'hr' }, ['ภาพรวม HR', 'พนักงานทั้งหมด', 'เงินเดือน', 'คำขอแก้ไขข้อมูล', 'การลา']],
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'qc', canCreateQuotation: true }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'employee', manager: true, canViewPeopleInsights: true }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+  ])('places %o as drawn and keeps every launcher destination reachable', (role, bar) => {
+    const user = person(role);
+    const phone = renderShell(user);
+    const launcher = hrefsIn(launcherNav());
+    phone.unmount();
+
+    stubDesktop();
+    renderShell(user, ['/'], { open: false });
+    expect(screen.queryByRole('button', { name: 'เมนู' })).toBeNull();
+    expect(barLabels()).toEqual(bar);
+    expect(desktopHrefs()).toEqual(expect.arrayContaining([...launcher, '/profile', '/tax-allowance']));
+  });
+
+  // AC-18: ค่าคอมมิชชัน is hidden from Sales Support (a sales person holding the sales-operations grant) and sits under
+  // เพิ่มเติม for the sales manager; นัดเข้าพบ sits under เพิ่มเติม for both (and คิวขอราคา, ruling 2026-12-09).
+  it.each([
+    [{ role: 'sales', canManageAllSalesDocuments: true }, false],
+    [{ role: 'sales' }, true],
+    [{ role: 'sales_manager', canManageAllSalesDocuments: true }, true],
+  ])('%o: ค่าคอมมิชชัน reachable = %s', (role, reachable) => {
+    stubDesktop();
+    renderShell(person(role), ['/'], { open: false });
+    expect(barLabels()).not.toContain('ค่าคอมมิชชัน');
+    expect(desktopHrefs().includes('/commissions')).toBe(reachable);
+    if (role.canManageAllSalesDocuments || role.role === 'sales_manager') {
+      fireEvent.click(screen.getByRole('button', { name: 'เพิ่มเติม' }));
+      const labels = within(topNav()).getAllByRole('link').map((l) => l.textContent);
+      expect(labels).toContain('นัดเข้าพบ');
+      // Owner ruling 2026-12-09: Sales Support and the sales manager both get the queue.
+      expect(labels).toContain('คิวขอราคา');
+    }
+  });
+
+  it('marks the active link and closes เพิ่มเติม on Escape and on an outside click', () => {
+    stubDesktop();
+    renderShell(person({ role: 'sales' }), ['/tickets'], { open: false });
+    expect(within(topNav()).getByRole('link', { name: 'งานทั้งหมด' }).getAttribute('aria-current')).toBe('page');
+    const more = screen.getByRole('button', { name: 'เพิ่มเติม' });
+    fireEvent.click(more);
+    expect(document.activeElement.getAttribute('href')).toBe('/pricing-requests');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(more);
+    fireEvent.click(more);
+    fireEvent.mouseDown(document.body);
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('finds a page by name with Ctrl K and opens it on Enter', async () => {
+    stubDesktop();
+    renderShell(person({ role: 'sales' }), ['/'], { open: false });
+    fireEvent.keyDown(document, { code: 'KeyK', ctrlKey: true });
+    const search = screen.getByRole('combobox', { name: 'ค้นหาเมนู งาน หรือเลขที่เอกสาร' });
+    api.tickets.list.mockResolvedValue({ tickets: [{ id: 7, code: 'D69001', title: 'งานทดสอบ', customerName: 'ลูกค้าทดสอบ' }] });
+    fireEvent.change(search, { target: { value: 'QT69001' } });
+    expect(await screen.findByText('D69001 · งานทดสอบ')).toBeTruthy();
+    expect(api.tickets.list).toHaveBeenCalledWith({ q: 'QT69001', size: 6 });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect((await screen.findByTestId('pathname')).textContent).toBe('/tickets/7');
+    fireEvent.keyDown(document, { code: 'KeyK', ctrlKey: true });
+    api.tickets.list.mockResolvedValue({ tickets: [] });
+    fireEvent.change(search, { target: { value: 'ไม่มีจริง' } });
+    expect(await screen.findByText('ไม่พบเมนูหรืองานที่ตรงกับคำค้น')).toBeTruthy();
+    fireEvent.change(search, { target: { value: 'คอมมิช' } });
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['ค่าคอมมิชชัน']);
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect((await screen.findByTestId('pathname')).textContent).toBe('/commissions');
+  });
+
+  // Production builds are locked: a role keeps its own bar, minus what the lock hides, and falls back to the
+  // staff bar when no work link is left. The lock itself must hide exactly what the phone launcher hides.
+  it.each([
+    [{ role: 'import' }, ['งานนำเข้า', 'คิวขอราคา', 'การขนส่ง']],
+    [{ role: 'account' }, ['ภาพรวมการเงิน', 'งานการเงิน', 'ใบกำกับภาษี', 'เอกสารขาย']],
+    // The planner's one work page, การขนส่ง, survives the lock: `/` sends them there.
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    // Spec 0023: every warehouse person works from การขนส่ง, not only the manager.
+    [{ role: 'warehouse' }, ['การขนส่ง', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+    [{ role: 'qc' }, ['หน้าแรก', 'วันลา', 'เวลาทำงาน', 'คำขอเงินพิเศษ']],
+  ])('under the lock, places %o and shows nothing the launcher hides', async (role, bar) => {
+    vi.stubEnv('VITE_SELF_SERVICE_ONLY', 'true');
+    vi.resetModules();
+    const { AppShell: LockedShell } = await import('./AppShell.jsx');
+    const user = person(role);
+    const phone = render(shellTree(LockedShell, user, ['/']));
+    openLauncher();
+    const allowed = [...hrefsIn(launcherNav()), '/profile', '/tax-allowance'];
+    phone.unmount();
+
+    stubDesktop();
+    render(shellTree(LockedShell, user, ['/']));
+    expect(barLabels()).toEqual(bar);
+    expect(new Set(desktopHrefs())).toEqual(new Set(allowed));
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+});
+
+// Desktop has no มีอะไรใหม่ pill: the avatar carries the unread-release dot and opens that release (marking it read).
+// ≤720px: the bottom tab bar per home board, and เมนู listing everything the launcher offers.
+describe('AppShell phone shell', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const stubPhone = () => vi.stubGlobal('matchMedia', (query) => ({
+    matches: query === '(max-width: 720px)', addEventListener: () => {}, removeEventListener: () => {},
+  }));
+  const phoneTree = (user, path) => (
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/" element={<AppShell user={user} employee={null} onLogout={vi.fn()} pendingRequestCount={0} />}>
+            <Route path="menu" element={<PhoneMenuPage />} />
+            <Route path="*" element={<PageStub />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  const tabLabels = () => within(screen.getByRole('navigation', { name: 'เมนูหลัก' })).getAllByRole('link').map((l) => l.textContent);
+
+  it.each([
+    [{ role: 'sales' }, ['งาน', 'เอกสารขาย', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'employee' }, ['หน้าหลัก', 'ลา', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'hr' }, ['หน้าหลัก', 'อนุมัติ', 'พนักงาน', 'เมนู']],
+    [{ role: 'ceo' }, ['ภาพรวม', 'อนุมัติ', 'งาน', 'เมนู']],
+    [{ role: 'account' }, ['ภาพรวม', 'การเงิน', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'import' }, ['ภาพรวม', 'ขอราคา', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'warehouse', canPlanDeliveries: true }, ['การขนส่ง', 'แจ้งเตือน', 'เมนู']],
+    [{ role: 'qc' }, ['หน้าหลัก', 'ลา', 'แจ้งเตือน', 'เมนู']],
+  ])('gives %o its drawn tabs and keeps every launcher destination on เมนู', async (role, tabs) => {
+    const user = { employeeId: 4, name: 'ทดสอบ', email: 'x@test.local', ...role };
+    const tablet = renderShell(user);
+    const launcher = hrefsIn(launcherNav());
+    tablet.unmount();
+
+    stubPhone();
+    render(phoneTree(user, '/menu'));
+    expect(tabLabels()).toEqual(tabs);
+    expect(screen.queryByRole('button', { name: 'เมนู' })).toBeNull();
+    const menuHrefs = screen.getAllByRole('link').map((l) => l.getAttribute('href'));
+    expect(menuHrefs).toEqual(expect.arrayContaining([...launcher, '/profile', '/tax-allowance']));
+    expect(screen.getByRole('button', { name: 'ออกจากระบบ' })).toBeTruthy();
+  });
+
+  it('counts unread notifications on แจ้งเตือน and gives a menu page a back link to เมนู', async () => {
+    api.notifications.list.mockResolvedValueOnce({ notifications: [{ id: 1, read: false }, { id: 2, read: false }, { id: 3, read: true }] });
+    stubPhone();
+    render(phoneTree({ role: 'employee', employeeId: 4, name: 'ทดสอบ', email: 'x@test.local' }, '/attendance'));
+    expect(await screen.findByRole('link', { name: 'แจ้งเตือน 2 รายการใหม่' })).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: 'เมนูหลัก' })).getByRole('link', { name: 'เมนู' }).getAttribute('aria-current')).toBe('page');
+    expect(within(screen.getByTestId('phone-bar')).getByRole('link', { name: 'เมนู' }).getAttribute('href')).toBe('/menu');
+    expect(within(screen.getByTestId('phone-bar')).getByRole('heading').textContent).toBe('เวลาทำงาน');
+  });
+  it('puts the unread count on เมนู for a role without a แจ้งเตือน tab', async () => {
+    api.notifications.list.mockResolvedValueOnce({ notifications: [{ id: 1, read: false }] });
+    stubPhone();
+    render(phoneTree({ role: 'hr', employeeId: 4, name: 'ทดสอบ', email: 'x@test.local' }, '/employees'));
+    expect(await screen.findByRole('link', { name: 'เมนู 1 รายการใหม่' })).toBeTruthy();
+  });
+});
+
+describe('desktop UserMenu release notice', () => {
+  it('shows the unread dot and opens the unread release, else the plain page', () => {
+    const id = latestRelease().id;
+    const renderMenu = (notifications) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      client.setQueryData(notificationsQueryOptions.queryKey, notifications);
+      const onNavigate = vi.fn();
+      const view = render(
+        <QueryClientProvider client={client}><MemoryRouter>
+          <UserMenu desktop user={{ name: 'ทดสอบ', email: 't@example.invalid' }} onNavigate={onNavigate} onLogout={() => {}} />
+        </MemoryRouter></QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /เมนูผู้ใช้/ }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /มีอะไรใหม่/ }));
+      return { onNavigate, view };
+    };
+
+    const unread = renderMenu([{ id: 1, type: 'RELEASE_NOTE', read: false, link: `/whats-new/${id}` }]);
+    expect(screen.getByTestId('whats-new-unread-dot')).toBeTruthy();
+    expect(unread.onNavigate).toHaveBeenCalledWith(`/whats-new/${id}`);
+    unread.view.unmount();
+
+    const read = renderMenu([{ id: 1, type: 'RELEASE_NOTE', read: true, link: `/whats-new/${id}` }]);
+    expect(screen.queryByTestId('whats-new-unread-dot')).toBeNull();
+    expect(read.onNavigate).toHaveBeenCalledWith('/whats-new');
   });
 });

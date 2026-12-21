@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { isOwnerOrKeyer } from '../tickets/dealOwnership.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { hasPermission } from '../../app/permissions.js';
+import { hasPermission, isSalesSupport } from '../../app/permissions.js';
 import { fxRateFor, isFxRateStale, MAX_FX_RATE_AGE_DAYS, quotedPriceInThb } from './quotedPriceThb.js';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -13,6 +13,9 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { ConfirmOrderDialog } from '../quotations/ConfirmOrderDialog.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import { DeskCrumb, DeskDl, DeskHead, DeskPanel, DeskTag, deskFoot, deskTable } from '../../components/common/desk.jsx';
+import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { Modal } from '../../components/common/Modal.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
@@ -22,6 +25,7 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import {
   discountApprovalStatusLabel,
   factoryQuoteStatusLabel,
+  formatFileSize,
   formatMoney,
   formatThaiDate,
   pricingDecisionStatusLabel,
@@ -45,6 +49,7 @@ import {
   canSeeRawPricingDecision,
   canPickupPricingRequest,
   canSubmitPricingRequest,
+  canUpdatePricingRequest,
   canStartCeoReview,
   canViewCustomerQuotation,
   isCustomerQuotationEditable,
@@ -54,10 +59,13 @@ import {
   itemFactoryName,
   ceoGateBlockerMessage,
   groupFactoryQuotesByFactory,
+  pricingRequestCustomerName,
   pricingRequestRecipientLabel,
   unitBasisLabel,
+  canLinkPricingRequest,
 } from './pricingRequestMeta.js';
 import { PricingRequestCreateModal } from './PricingRequestCreateModal.jsx';
+import { PricingRequestLinkSheet } from './PricingRequestLinkSheet.jsx';
 import { CeoPricingHeader, CeoPricingWorkspace } from './CeoPricingWorkspace.jsx';
 import {
   ceoRowFigures, cleanNumber, fractionToPct, lineProfitThb, marginOutOfRange, pctToFraction, round2,
@@ -90,6 +98,12 @@ import { SearchableCombobox } from '../../components/common/SearchableCombobox.j
 import { FactoryFormModal } from '../catalog/PriceImportPage.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
+
+// Desktop only: gives a common Panel the board's header (no rule under the heading) without swapping the component,
+// so nothing inside it remounts at the breakpoint.
+const DESK_PANEL = 'desktop:overflow-visible desktop:[&>div:first-child]:min-h-0 desktop:[&>div:first-child]:items-baseline desktop:[&>div:first-child]:border-b-0 desktop:[&>div:first-child]:pt-4';
+const DESK_TAG_TONE = { success: 'ok', warning: 'warn', info: 'now', primary: 'now', danger: 'bad' };
+const DESK_BUTTON = 'min-h-[38px] w-full justify-center text-sm';
 
 function isImport(user) {
   return user?.role === 'import';
@@ -902,7 +916,7 @@ const fxNote = (decision) => `${FX_SOURCE_LABEL[decision.fxSource] ?? decision.f
 // "= ทุน/ตร.ม. × (1 + กำไร) × 1.07 (VAT)" under a SPECIAL_SQM ราคาพิเศษ — only while the box holds exactly
 // that formula figure, so a hand-typed price is never labelled as if the formula produced it.
 function specialFormulaNote(decision, item, cost, special, marginFraction, sellingBuffer) {
-  if (decision.priceMode !== 'SPECIAL_SQM' || decision.currency !== 'THB' || item.stockSource != null) return null;
+  if (decision.priceMode !== 'SPECIAL_SQM' || item.stockSource != null) return null;
   if (special === '' || special == null || cost == null || marginFraction == null || !(sellingBuffer > 0)) return null;
   const formula = specialPriceSqmFromFormula({ cost, marginFraction, sellingBuffer, sqmPerPiece: item.sqmPerPiece });
   if (formula == null || Number(special) !== formula) return null;
@@ -912,6 +926,7 @@ function specialFormulaNote(decision, item, cost, special, marginFraction, selli
 }
 
 export function PricingRequestDetailPage({ user, showToast }) {
+  const isDesktop = useIsDesktop();
   const { id } = useParams();
   const pricingRequestId = Number(id);
   const navigate = useNavigate();
@@ -922,9 +937,14 @@ export function PricingRequestDetailPage({ user, showToast }) {
   const [confirmAction, setConfirmAction] = useState(null);
   // Confirm-order is irreversible -> dialog first.
   const [confirmingOrder, setConfirmingOrder] = useState(false);
+  // ผูกกับงาน sheet, for a request that has no job yet.
+  const [linkOpen, setLinkOpen] = useState(false);
   // The customer-change revision UI reuses PricingRequestCreateModal in mode="revision" (seeded
   // from the current request, full item editing).
   const [revisionModalOpen, setRevisionModalOpen] = useState(false);
+  const [editDraftOpen, setEditDraftOpen] = useState(false);
+  // Import/CEO correcting the specs of existing lines (mode="lines" of the create modal).
+  const [linesModalOpen, setLinesModalOpen] = useState(false);
   // Which factory group's "ร่างอีเมล" modal is open, by factory-quote id (not the quote object),
   // looked up fresh against `factoryQuotes` on every render so it never shows a stale snapshot.
   const [emailModalQuoteId, setEmailModalQuoteId] = useState(null);
@@ -944,6 +964,15 @@ export function PricingRequestDetailPage({ user, showToast }) {
     queryFn: () => api.pricingRequests.get(pricingRequestId).then((r) => r.pricingRequest),
     enabled: Number.isFinite(pricingRequestId),
   });
+
+  // A request for one contractor: the revision form's contact picker needs THAT contractor's customer.
+  const requestSummary = detailQuery.data?.summary;
+  const partiesQuery = useQuery({
+    queryKey: queryKeys.ticketParties(requestSummary?.ticketId),
+    queryFn: () => api.tickets.parties(requestSummary.ticketId).then((r) => r.parties ?? []),
+    enabled: (revisionModalOpen || editDraftOpen) && requestSummary?.partyId != null,
+  });
+  const requestParty = (partiesQuery.data ?? []).find((p) => p.id === requestSummary?.partyId) ?? null;
 
   // send() completes synchronously (DRAFT -> REQUESTED in one call), so there is no in-flight state
   // to poll: the mutation's onSuccess invalidate (see useActionMutation) shows the result.
@@ -1127,7 +1156,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
     return refetched; // resolves once the detail + factory quotes have been re-read
   }
 
-  const canReturnToPricingQueue = hasPermission(user?.role, 'canViewPricingRequestQueue');
+  const canReturnToPricingQueue = hasPermission(user?.role, 'canViewPricingRequestQueue') || isSalesSupport(user);
   const returnToSafeList = () => {
     if (canReturnToPricingQueue) {
       navigate('/pricing-requests');
@@ -1790,6 +1819,8 @@ export function PricingRequestDetailPage({ user, showToast }) {
   // Import owns this field, and only while the request is in its hands. NOT an authorization decision —
   // PricingRequestService#setItemFactory is — just whether to offer an input that would otherwise be refused.
   const canSetItemFactory = isImport(user) && FACTORY_ROUTING_STATUSES.includes(summary?.status);
+  // Offer-only gate; PricingRequestService#editItems is the authority.
+  const canEditLines = (isImport(user) || isCeo(user)) && FACTORY_ROUTING_STATUSES.includes(summary?.status);
   // Whether FactoryQuoteService.send (and updateDraft, guarded by the same DRAFT_STATUSES) would
   // still accept an action against this request: whether the request itself, not any one quote,
   // sits inside FACTORY_ROUTING_STATUSES (mirrors FactoryQuoteService.DRAFT_STATUSES). Hoisted
@@ -1955,7 +1986,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
 
   if (detailQuery.isLoading) {
     return (
-      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
         <StatePanel
           state="loading"
           title="กำลังโหลดคำขอราคา"
@@ -1970,7 +2001,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
   if (detailQuery.isError) {
     if (detailErrorStatus === 404) {
       return (
-        <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+        <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
           <StatePanel
             state="notFound"
             title="ไม่พบคำขอราคานี้"
@@ -1987,7 +2018,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
 
     if (detailErrorStatus === 403) {
       return (
-        <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+        <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
           <StatePanel
             state="denied"
             title="ยังเปิดคำขอราคานี้ไม่ได้"
@@ -2003,7 +2034,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
     }
 
     return (
-      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
         <StatePanel
           state="error"
           title={toUserErrorMessage(detailQuery.error, 'โหลดคำขอราคาไม่สำเร็จ')}
@@ -2026,7 +2057,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
 
   if (!summary) {
     return (
-      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+      <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
         <StatePanel
           state="notFound"
           title="ไม่พบคำขอราคานี้"
@@ -2116,7 +2147,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
     const rawDraft = ceoPriceDrafts[item.id] ?? {};
     const {
       currentList, marginDraftRaw, marginDrives, marginInvalid, impliedMarginFraction, impliedMarginPct, impliedNote, impliedInvalid, formulaFromMargin, formulaPerPiece, draft,
-      autoSpecialPending, listDraft, listInvalid, net, netPending, total, profit, qty, invalid, dirty,
+      autoSpecialPending, listDraft, listInvalid, net, netCurrency, netPending, total, profit, qty, invalid, dirty,
     } = ceoRowFigures({
       decision, item, rawDraft, cost, editable,
       // No guessed buffer: until the formula config loads, do NOT preview a margin-driven price.
@@ -2213,7 +2244,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       formulaPerSqm: formulaPerPiece != null && sqm > 0 ? round2(Number(formulaPerPiece) / sqm) : null,
       margin: {
         show: !isStockLine && cost != null && !hasPriceOverride
-          && (decision.priceMode === 'NET' || (decision.priceMode === 'SPECIAL_SQM' && decision.currency === 'THB')),
+          && (decision.priceMode === 'NET' || decision.priceMode === 'SPECIAL_SQM'),
         value: rawDraft.marginPct ?? impliedMarginPct ?? fractionToPct(item.proposedMarginPct),
         invalid: marginInvalid,
         derived: impliedMarginPct != null,
@@ -2247,6 +2278,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       specialMax: PRICE_INPUT_MAX_12_2,
       directMax: PRICE_INPUT_MAX_14_2,
       net,
+      netCurrency,
       netPending,
       netPerSqm: net != null && sqm > 0 ? round2(net / sqm) : null,
       total,
@@ -2595,6 +2627,32 @@ export function PricingRequestDetailPage({ user, showToast }) {
     );
   }
 
+  // Desktop shows the item rows as one table; phones keep the stacked cards.
+  // Column 5: whoever may not see the raw decision gets the approved selling price (the sales-view DTO); import and
+  // the CEO get Import's quoted price.
+  const showApprovedColumn = !canSeeRawPricingDecision(user);
+  const approvedByItemId = new Map((decisionSalesView?.items ?? []).map((i) => [i.pricingRequestItemId, i]));
+  function itemsShell(rows) {
+    if (!isDesktop) return rows;
+    const { th, num } = deskTable;
+    return (
+      <div data-desk-table="" className="overflow-x-auto">
+        <table className={deskTable.table}>
+          <thead>
+            <tr>
+              <th scope="col" className={th}>รายการ</th>
+              <th scope="col" className={cn(th, num)}>จำนวนสั่งซื้อ</th>
+              <th scope="col" className={th}>โรงงาน (ที่ฝ่ายขายกรอก)</th>
+              <th scope="col" className={th}>ต้นทาง · นำเข้า</th>
+              <th scope="col" className={cn(th, num)}>{showApprovedColumn ? 'ราคาขายที่อนุมัติ (ก่อน VAT)' : 'ราคาจากฝ่ายนำเข้า'}</th>
+            </tr>
+          </thead>
+          <tbody>{rows}</tbody>
+        </table>
+      </div>
+    );
+  }
+
   function renderMissingFactoryBanner() {
     if (!missingFactoryItems.length) return null;
     return (
@@ -2703,7 +2761,12 @@ export function PricingRequestDetailPage({ user, showToast }) {
           ส่งให้ฝ่ายนำเข้า
         </Button>
       ) : null}
-      <Button type="button" variant="secondary" onClick={() => navigate(-1)}>
+      {canUpdatePricingRequest(user, summary) ? (
+        <Button type="button" variant="secondary" onClick={() => setEditDraftOpen(true)} data-testid="pcr-detail-edit-draft">
+          แก้ไขร่าง
+        </Button>
+      ) : null}
+      <Button type="button" variant="secondary" data-back="" onClick={() => navigate(-1)}>
         <Icon name="chevronLeft" size={14} />
         กลับ
       </Button>
@@ -2753,6 +2816,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       summary: {
         priced: rows.filter((row) => !row.blocker && row.item.netUnitPrice != null).length,
         sellTotal: round2(sellTotal),
+        sellCurrency: decision.priceMode === 'SPECIAL_SQM' ? 'THB' : decision.currency,
         costTotal: round2(costTotal),
         profitTotal: round2(profitTotal),
         profitPct: costTotal > 0 ? (profitTotal / costTotal) * 100 : null,
@@ -3205,20 +3269,68 @@ export function PricingRequestDetailPage({ user, showToast }) {
     };
   }
   const importModel = isImport(user) ? buildImportModel() : null;
+  // Desktop (>=1041px) layout: items / quotation / files on the left, สถานะ + ภาพรวม on the right. Quotation and
+  // files pair up unless the legacy quotation editor is showing (too wide for half a column).
+  const phoneOverview = !ceoNewForm && !importModel;
+  const pairFiles = canViewCustomerQuotation(user, summary) && !isImport(user) && !currentCustomerQuotation;
+  const hasHeaderTerms = Boolean(summary.paymentTermMode || summary.validityDays != null
+    || summary.unitCode || summary.printedByDisplayId != null || summary.salesRepDisplayId != null
+    || summary.omitContactHonorific);
+  const paymentTermText = summary.paymentTermMode === 'CREDIT'
+    ? `เครดิต ${summary.creditDays ?? '—'} วัน`
+    : summary.paymentTermMode === 'ON_DELIVERY' ? 'ชำระเมื่อส่งมอบ' : '—';
+  const validityText = summary.validityDays != null ? `${summary.validityDays} วัน` : '—';
+  const quotationOpen = dealQuotationForPr && !['CANCELLED', 'SUPERSEDED'].includes(summary.status);
+  const nextStepText = canPickupPricingRequest(user, summary) ? 'รับเรื่อง'
+    : canSubmitPricingRequest(user, summary) ? 'ส่งให้ฝ่ายนำเข้า'
+    : quotationOpen ? `เปิดใบเสนอราคาลูกค้า ${dealQuotationForPr.number ?? ''}`
+    : !dealQuotationForPr && !currentCustomerQuotation && canCreateCustomerQuotation(user, summary) ? 'เขียนใบเสนอราคาจากคำขอราคา'
+    : canConfirmOrder(user, summary) ? 'ยืนยันคำสั่งซื้อ'
+    : ceoWorkspace && needsFreshReview && canStartCeoReview(user, summary) ? 'เริ่มพิจารณาราคาขาย'
+    : ceoWorkspace && decisionEditable ? 'อนุมัติราคาขาย'
+    : null;
+  const quotationLink = dealQuotationForPr && !isImport(user) ? (
+    <Link to={`/quotations/${dealQuotationForPr.id}`} className={cn(buttonVariants({ variant: 'primary' }), DESK_BUTTON, 'no-underline')}>
+      เปิดใบเสนอราคา
+    </Link>
+  ) : null;
 
   return (
-    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
-      {importModel ? (
+    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page desktop:text-md desktop:leading-[1.45]">
+      {isDesktop ? (
+        <>
+          <div className="[&_nav>span+span>span:last-child]:font-mono [&_nav>span+span>span:last-child]:text-xs">
+            <DeskCrumb items={[
+              { label: 'คำขอราคา', to: canReturnToPricingQueue ? '/pricing-requests' : undefined },
+              { label: summary.requestCode },
+            ]} />
+          </div>
+          <DeskHead
+            title={pricingRequestCustomerName(summary) ?? summary.requestCode}
+            sub={<><span className="font-mono text-xs">{summary.requestCode}</span> · {(request.items ?? []).length} รายการ</>}
+          />
+        </>
+      ) : importModel ? (
         <ImportPricingHeader summary={summary} status={status} actions={headerActions} />
       ) : ceoNewForm ? (
         <CeoPricingHeader summary={summary} status={status} actions={headerActions} />
       ) : (
         <PageHeader
           title={summary.requestCode}
-          subtitle={`${summary.customerName ?? '-'}${summary.projectName ? ` · ${summary.projectName}` : ''}`}
+          subtitle={`${pricingRequestCustomerName(summary) ?? '-'}${summary.projectName ? ` · ${summary.projectName}` : ''}`}
           actions={headerActions}
         />
       )}
+
+      {summary.ticketId == null ? (
+        <div role="note" data-testid="pcr-no-job-banner" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning-border bg-warning-bg px-4 py-3 text-sm text-warning-dark">
+          <span><strong>ยังไม่ระบุงาน</strong> · ผูกกับงานก่อน จึงจะสร้างใบเสนอราคาจากราคานี้ได้</span>
+          {canLinkPricingRequest(user, summary) ? (
+            <Button type="button" variant="primary" data-testid="pcr-link-open" onClick={() => setLinkOpen(true)}>ผูกกับงาน</Button>
+          ) : null}
+        </div>
+      ) : null}
+      {linkOpen ? <PricingRequestLinkSheet summary={summary} user={user} showToast={showToast} onClose={() => setLinkOpen(false)} /> : null}
 
       {/* A pending lead-time change waits for the OWNING rep or a sales manager: one banner per
           request, deciding the whole request at once. The CEO and import never see decide controls
@@ -3242,12 +3354,85 @@ export function PricingRequestDetailPage({ user, showToast }) {
         </div>
       ) : null}
 
-      {importModel ? <ImportPricingWorkspace model={importModel} /> : null}
+      {/* Decisions load for import/ceo only, so only they see why the CEO sent the request back. */}
+      {currentDecision?.status === 'RETURNED' && currentDecision.returnReason
+        && ['IMPORT_REVIEWING', 'AWAITING_FACTORY_RESPONSE'].includes(summary?.status) ? (
+        <p role="status" className="rounded-md border border-warning-border bg-warning-bg p-3 text-sm text-warning-dark">
+          <strong>CEO ตีกลับให้แก้ไข:</strong> {currentDecision.returnReason}
+        </p>
+      ) : null}
 
-      {!ceoNewForm && !importModel ? (
+      {/* `contents` below desktop: phones keep one stack in DOM order. */}
+      {/* The CEO's editable pricing table does not fit beside a rail at 1280px (its last columns get clipped), so for it
+          สถานะ and ภาพรวม sit side by side above a full-width workspace. */}
+      <div className={cn('contents desktop:grid desktop:items-start desktop:gap-[18px]', !ceoNewForm && 'desktop:grid-cols-[minmax(0,1fr)_340px]')}>
+      <div className={cn('contents desktop:grid desktop:min-w-0 desktop:gap-[18px]', ceoNewForm ? 'desktop:grid-cols-2 desktop:items-start' : 'desktop:col-start-2 desktop:row-start-1 desktop:content-start')}>
+      {isDesktop ? (
+        <>
+          <DeskPanel
+            title="สถานะ"
+            aria-label="สถานะ"
+            meta={<DeskTag tone={DESK_TAG_TONE[status.tone]}>{status.label}</DeskTag>}
+          >
+            {nextStepText ? <p className="m-0 px-5 pb-5 text-xs text-text-muted">ขั้นถัดไป: {nextStepText}</p> : null}
+            <div className="grid gap-2.5 px-5 pb-[18px] [&>div]:block">
+              {canPickupPricingRequest(user, summary) ? (
+                <Button type="button" variant="primary" className={DESK_BUTTON} disabled={pickupRequest.isPending}
+                  onClick={() => pickupRequest.mutate()} data-testid="pcr-detail-pickup">
+                  รับเรื่อง
+                </Button>
+              ) : null}
+              {canSubmitPricingRequest(user, summary) ? (
+                <Button type="button" variant="primary" className={DESK_BUTTON} disabled={submitRequest.isPending}
+                  onClick={() => submitRequest.mutate()} data-testid="pcr-detail-submit">
+                  ส่งให้ฝ่ายนำเข้า
+                </Button>
+              ) : null}
+              {canUpdatePricingRequest(user, summary) ? (
+                <Button type="button" variant="secondary" className={DESK_BUTTON} onClick={() => setEditDraftOpen(true)}
+                  data-testid="pcr-detail-edit-draft">
+                  แก้ไขร่าง
+                </Button>
+              ) : null}
+              {quotationLink}
+              <OverflowMenu
+                triggerLabel="การดำเนินการเพิ่มเติม"
+                triggerIcon={null}
+                triggerClassName={cn(DESK_BUTTON, 'cursor-pointer')}
+                items={[
+                  ...(canCreateCustomerRevision ? [{ key: 'revision', label: 'สร้างรอบแก้ไข', onSelect: () => setRevisionModalOpen(true) }] : []),
+                  { key: 'back', label: 'กลับ', icon: 'chevronLeft', onSelect: () => navigate(-1) },
+                ]}
+              />
+            </div>
+          </DeskPanel>
+          <DeskPanel title="ภาพรวม" className="[&>div:first-child]:pb-1.5">
+            <DeskDl rows={[
+              ['งาน', (
+                summary.ticketId == null ? 'ยังไม่ระบุงาน' : (
+                  <Link key="ticket" to={importModel ? `/import/deals/${summary.ticketId}` : `/tickets/${summary.ticketId}`} className="font-mono text-xs text-link no-underline">
+                    {summary.ticketCode}
+                  </Link>
+                )
+              )],
+              ['โครงการ', summary.projectName],
+              ['ผู้รับ', `${pricingRequestRecipientLabel(summary.recipientType)}${summary.recipientLabel ? ` · ${summary.recipientLabel}` : ''}`],
+              ['ต้องการภายใน', formatThaiDate(summary.requiredDate)],
+              ...(importModel ? [['ฝ่ายขาย', summary.requestedByName], ['ผู้รับเรื่อง', summary.assignedImportName]] : []),
+              ['ฝ่ายนำเข้า', 'ผู้รับเรื่องและประสานราคาโรงงาน'],
+              ...(hasHeaderTerms ? [
+                ['เงื่อนไขการชำระเงิน', paymentTermText],
+                ['ยืนราคา', validityText],
+                ['หน่วยงาน / รหัสผู้ออกแบบ', summary.unitCode || '—'],
+                ['ไม่เติม "คุณ" หน้าชื่อผู้รับ', summary.omitContactHonorific ? 'ใช่' : 'ไม่ใช่'],
+              ] : []),
+            ]} />
+          </DeskPanel>
+        </>
+      ) : phoneOverview ? (
       <Panel flush title="ภาพรวม" actions={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}>
         <div className="grid gap-3 p-4 md:grid-cols-2">
-          <div className="text-sm"><strong>งาน</strong> <Link to={`/tickets/${summary.ticketId}`} className="text-info underline">{summary.ticketCode}</Link></div>
+          <div className="text-sm"><strong>งาน</strong> {summary.ticketId == null ? 'ยังไม่ระบุงาน' : <Link to={`/tickets/${summary.ticketId}`} className="text-info underline">{summary.ticketCode}</Link>}</div>
           <div className="text-sm"><strong>ผู้รับ</strong> {pricingRequestRecipientLabel(summary.recipientType)}{summary.recipientLabel ? ` · ${summary.recipientLabel}` : ''}</div>
           <div className="text-sm"><strong>ต้องการภายใน</strong> {formatThaiDate(summary.requiredDate)}</div>
           <div className="text-sm"><strong>ฝ่ายนำเข้า</strong> ผู้รับเรื่องและประสานราคาโรงงาน</div>
@@ -3256,26 +3441,40 @@ export function PricingRequestDetailPage({ user, showToast }) {
             discount, only when/how the eventual quotation would be paid for and printed. Rendered
             only when at least one is set, so a request with every field null shows nothing extra.
             Not reflected on the quotation itself. */}
-        {(summary.paymentTermMode || summary.validityDays != null
-          || summary.unitCode || summary.printedByDisplayId != null || summary.salesRepDisplayId != null
-          || summary.omitContactHonorific) ? (
+        {hasHeaderTerms ? (
           <div className="grid gap-x-4 gap-y-1 border-t border-border p-4 pt-3 text-xs text-text-muted sm:grid-cols-3">
-            <span>เงื่อนไขการชำระเงิน: {summary.paymentTermMode === 'CREDIT'
-              ? `เครดิต ${summary.creditDays ?? '—'} วัน`
-              : summary.paymentTermMode === 'ON_DELIVERY' ? 'ชำระเมื่อส่งมอบ' : '—'}</span>
-            <span>ยืนราคา: {summary.validityDays != null ? `${summary.validityDays} วัน` : '—'}</span>
+            <span>เงื่อนไขการชำระเงิน: {paymentTermText}</span>
+            <span>ยืนราคา: {validityText}</span>
             <span>หน่วยงาน / รหัสผู้ออกแบบ: {summary.unitCode || '—'}</span>
             <span>ไม่เติม &quot;คุณ&quot; หน้าชื่อผู้รับ: {summary.omitContactHonorific ? 'ใช่' : 'ไม่ใช่'}</span>
           </div>
         ) : null}
       </Panel>
       ) : null}
+      </div>
 
+      <div className={cn('contents desktop:grid desktop:min-w-0 desktop:grid-cols-2 desktop:items-start desktop:gap-[18px] desktop:*:col-span-2 desktop:*:min-w-0', !ceoNewForm && 'desktop:col-start-1 desktop:row-start-1')}>
+      {canEditLines ? (
+        <div>
+          <Button type="button" variant="secondary" className="mobile:min-h-[44px]" onClick={() => setLinesModalOpen(true)}>
+            <Icon name="pencil" size={14} /> แก้ไขรายการสินค้า
+          </Button>
+        </div>
+      ) : null}
+      {importModel ? <ImportPricingWorkspace model={importModel} /> : null}
       {importModel ? null : ceoNewForm ? <CeoPricingWorkspace model={ceoModel} /> : (
       <Panel
         flush
+        className={cn(DESK_PANEL, 'desktop:[&>div:first-child]:pb-3')}
         title="รายการสินค้าและราคาตั้งต้น"
-        actions={ceoWorkspace && currentDecision && decisionEditable ? (
+        actions={(isDesktop || (ceoWorkspace && currentDecision && decisionEditable)) ? (
+          <>
+          {isDesktop ? (
+            <span className="ml-auto text-xs text-text-muted">
+              {(request.items ?? []).length} รายการ{showApprovedColumn && decisionSalesView ? ' · ราคาขายเป็นราคาก่อน VAT ใบเสนอราคาจะบวก VAT 7% แยกให้' : ''}
+            </span>
+          ) : null}
+          {ceoWorkspace && currentDecision && decisionEditable ? (
           <Button
             type="button"
             variant="icon"
@@ -3289,6 +3488,8 @@ export function PricingRequestDetailPage({ user, showToast }) {
           >
             <Icon name="refresh" size={16} />
           </Button>
+          ) : null}
+          </>
         ) : null}
       >
         {/* LEGACY (non-new-form) decision panel only: the decision header, ก่อน VAT note and costing
@@ -3300,14 +3501,14 @@ export function PricingRequestDetailPage({ user, showToast }) {
             {renderCeoNoteAndError()}
           </div>
         ) : null}
-        <div className="flex flex-col gap-2 p-4">
+        <div className="flex flex-col gap-2 p-4 desktop:px-0 desktop:py-0 desktop:[&>:not([data-desk-table])]:mx-5 desktop:[&>:not([data-desk-table]):last-child]:mb-4">
           {/* The blocking condition, stated BEFORE the สร้างร่างอีเมล button is pressed. generateDrafts
               does not refuse the whole batch over one unresolved line: it drafts every factory that
               DOES resolve and skips the rest (see FactoryQuoteService.generateDrafts), so this says
               partial drafts, plus which lines still block a QUOTE (not a draft) until they get a
               factory. */}
           {renderMissingFactoryBanner()}
-          {(request.items ?? []).map((item, index) => {
+          {itemsShell((request.items ?? []).map((item, index) => {
             const factoryName = itemFactoryName(item);
             // `position` is the 1-based row number the server counts too: findItems returns ORDER BY sort_order,
             // pricing_request_item_id and groupByFactory's sort is stable on sortOrder, so "รายการที่ N" means this exact
@@ -3336,6 +3537,79 @@ export function PricingRequestDetailPage({ user, showToast }) {
             // Absent until Import has typed a price.
             const importQuoteItem = importQuoteItemByRequestItem.get(item.id);
             const importPriceThb = quotedPriceInThb(importQuoteItem, item, fxRatesQuery.data);
+            const salesFactoryText = `โรงงาน (ที่ฝ่ายขายกรอก): ${salesBrandValue ?? '—'}`;
+            const factoryMissing = !factoryName && item.stockSource == null;
+            const assignedFactoryText = `โรงงานที่กำหนด (Import): ${factoryName ?? (item.stockSource != null ? '—' : 'ยังไม่ได้ระบุ')}`;
+            const importPriceText = importQuoteItem?.rawUnitPrice != null
+              ? `${formatCurrency(importQuoteItem.rawUnitPrice, importQuoteItem.currency ?? 'THB')}${QUOTE_UNIT_SUFFIX[importQuoteItem.unitBasis] ?? ''}`
+              : 'ยังไม่มี';
+            const importThbText = importPriceThb
+              ? `≈ ${formatMoney(importPriceThb.perSqm)}/ตร.ม. · ${formatMoney(importPriceThb.perPiece)}/แผ่น · รวม ${formatMoney(importPriceThb.total)} (${formatQty(importPriceThb.pieces)} แผ่น = ${formatQty(importPriceThb.sqm)} ตร.ม.)`
+              : null;
+            const partialBoxText = item.piecesPerBox != null ? (item.roundToFullBox === false ? 'ใช่' : 'ไม่ใช่') : '—';
+            // The typed name is the actual answer once origin_country is the "อื่นๆ" sentinel;
+            // showing just "อื่นๆ" would tell Import nothing.
+            const originText = `${formatOrDash(item.originCountry)}${item.originCountry === 'อื่นๆ' ? ` (${formatOrDash(item.originCountryOther)})` : ''}`;
+            if (isDesktop) {
+              const { td, num, small } = deskTable;
+              const specText = [
+                missingFactoryItems.length ? `รายการที่ ${position}` : null, // the missing-factory banner cites it
+                `รหัส ${productCode ?? '-'}`, item.color?.trim(), item.texture?.trim(), item.size?.trim(),
+                item.thicknessMm != null ? `หนา ${item.thicknessMm} มม.` : null,
+                item.piecesPerBox != null ? `ขายแผ่นไม่เต็มกล่อง: ${partialBoxText}` : null,
+              ].filter(Boolean).join(' · ');
+              const asEntered = formatQuantityAsEntered(item);
+              const wastageText = showWastageDetail ? [
+                asEntered !== '—' && asEntered !== `${formatQty(item.requestedQty)} ${item.requestedUnit ?? ''}` ? `จำนวนที่กรอก ${asEntered}` : null,
+                item.wastageMode && item.wastageMode !== 'NONE' ? `เผื่อ (wastage) ${formatWastage(item)}` : null,
+              ].filter(Boolean).join(' · ') : '';
+              const boxText = [
+                item.boxes != null ? `${formatQty(item.boxes)} กล่อง` : null,
+                item.requestedQtySqm != null ? `${formatQty(item.requestedQtySqm)} ตร.ม.` : null,
+              ].filter(Boolean).join(' · ');
+              const approved = approvedByItemId.get(item.id);
+              return (
+                <tr key={item.id} className={cn(factoryMissing && 'bg-warning-bg-soft')}>
+                  <td className={td}>
+                    <b className="block">{itemDisplayName(item)}</b>
+                    <span className={small}>{specText}</span>
+                    {wastageText ? <span className={small}>{wastageText}</span> : null}
+                  </td>
+                  <td className={cn(td, num)}>
+                    {item.requestedQty != null ? formatQty(item.requestedQty) : '—'} {item.requestedUnit ?? ''}
+                    {boxText ? <span className={small}>{boxText}</span> : null}
+                  </td>
+                  <td className={td}>
+                    {salesBrandValue ?? '—'}
+                    {factoryMissing || (factoryName && factoryName !== salesBrandValue) ? (
+                      <span className={cn(small, factoryMissing && 'font-bold text-warning-dark')}>{assignedFactoryText}</span>
+                    ) : null}
+                  </td>
+                  <td className={td}>
+                    {originText}
+                    {formatLeadTime(item) !== '—' ? <span className={small}>{formatLeadTime(item)}</span> : null}
+                    {item.stockSource != null ? <DeskTag tone="warn">จากสต็อก</DeskTag> : null}
+                  </td>
+                  {showApprovedColumn ? (
+                    <td className={cn(td, num)}>
+                      {approved ? (
+                        <>
+                          {formatCurrency(approved.approvedSellingPricePerRequestedUnit, decisionSalesView.currency)}
+                          <span className={small}>ต่อ{unitBasisLabel(approved.requestedUnitBasis)}</span>
+                        </>
+                      ) : '—'}
+                    </td>
+                  ) : (
+                    <td className={cn(td, 'text-right tabular-nums')}>
+                      <span className="block" data-testid={`pcr-import-price-${item.id}`}>{importPriceText}</span>
+                      {importThbText ? (
+                        <span className={small} data-testid={`pcr-import-thb-${item.id}`}>{importThbText}</span>
+                      ) : null}
+                    </td>
+                  )}
+                </tr>
+              );
+            }
             return (
               <div
                 key={item.id}
@@ -3351,19 +3625,17 @@ export function PricingRequestDetailPage({ user, showToast }) {
                   <span className="text-xs text-text-muted">{item.requestedQty} {item.requestedUnit}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
-                  <span>{`โรงงาน (ที่ฝ่ายขายกรอก): ${salesBrandValue ?? '—'}`}</span>
-                  <span className={factoryName || item.stockSource != null ? undefined : 'font-bold text-warning-dark'}>
-                    {`โรงงานที่กำหนด (Import): ${factoryName ?? (item.stockSource != null ? '—' : 'ยังไม่ได้ระบุ')}`}
+                  <span>{salesFactoryText}</span>
+                  <span className={factoryMissing ? 'font-bold text-warning-dark' : undefined}>
+                    {assignedFactoryText}
                   </span>
                   <span>รหัสสินค้า: {productCode ?? '-'}</span>
                   <span data-testid={`pcr-import-price-${item.id}`}>
-                    ราคาจากฝ่ายนำเข้า: {importQuoteItem?.rawUnitPrice != null
-                      ? `${formatCurrency(importQuoteItem.rawUnitPrice, importQuoteItem.currency ?? 'THB')}${QUOTE_UNIT_SUFFIX[importQuoteItem.unitBasis] ?? ''}`
-                      : 'ยังไม่มี'}
+                    ราคาจากฝ่ายนำเข้า: {importPriceText}
                   </span>
-                  {importPriceThb ? (
+                  {importThbText ? (
                     <span className="font-bold text-text" data-testid={`pcr-import-thb-${item.id}`}>
-                      {`≈ ${formatMoney(importPriceThb.perSqm)}/ตร.ม. · ${formatMoney(importPriceThb.perPiece)}/แผ่น · รวม ${formatMoney(importPriceThb.total)} (${formatQty(importPriceThb.pieces)} แผ่น = ${formatQty(importPriceThb.sqm)} ตร.ม.)`}
+                      {importThbText}
                     </span>
                   ) : null}
                 </div>
@@ -3374,13 +3646,8 @@ export function PricingRequestDetailPage({ user, showToast }) {
                   <span>ผิว: {formatOrDash(item.texture)}</span>
                   <span>ขนาด: {formatOrDash(item.size)}</span>
                   <span>ความหนา: {formatOrDash(item.thicknessMm, ' มม.')}</span>
-                  <span>ขายแผ่นไม่เต็มกล่อง: {item.piecesPerBox != null ? (item.roundToFullBox === false ? 'ใช่' : 'ไม่ใช่') : '—'}</span>
-                  <span>
-                    ประเทศต้นทาง: {formatOrDash(item.originCountry)}
-                    {/* The typed name is the actual answer once origin_country is the "อื่นๆ"
-                        sentinel; showing just "อื่นๆ" would tell Import nothing. */}
-                    {item.originCountry === 'อื่นๆ' ? ` (${formatOrDash(item.originCountryOther)})` : ''}
-                  </span>
+                  <span>ขายแผ่นไม่เต็มกล่อง: {partialBoxText}</span>
+                  <span>ประเทศต้นทาง: {originText}</span>
                   <span>ระยะเวลานำเข้า: {formatLeadTime(item)}</span>
                 </div>
                 {/* Final order quantity, shown to EVERY viewer: pieces after wastage + full-box
@@ -3401,7 +3668,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
                 ) : null}
               </div>
             );
-          })}
+          }))}
           {ceoWorkspace && needsFreshReview ? (
             <div className="flex flex-col gap-2 pt-1">{renderCeoStartReview()}</div>
           ) : null}
@@ -3419,6 +3686,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
 
       <Panel
         flush
+        className={cn(DESK_PANEL, 'desktop:order-2 desktop:[&>div:first-child]:pb-1.5', pairFiles && 'desktop:col-span-1!')}
         title="ไฟล์แนบประกอบคำขอราคา"
         actions={canEditPricingRequestAttachments ? (
           // Left as a <label> wrapping the hidden file input, not <Button>: a <button> cannot open the native file
@@ -3434,12 +3702,13 @@ export function PricingRequestDetailPage({ user, showToast }) {
           </label>
         ) : null}
       >
-        <div className="flex flex-col gap-1 p-4 text-xs text-text-muted">
+        <div className="flex flex-col gap-1 p-4 text-xs text-text-muted desktop:gap-0 desktop:p-0">
           {pricingRequestAttachments.map((attachment) => (
-            <div key={attachment.id} className="flex flex-wrap items-center gap-2">
-              <a className="text-info underline" href={api.pricingRequests.attachmentUrl(attachment.id)} target="_blank" rel="noreferrer">
+            <div key={attachment.id} className="flex flex-wrap items-center gap-2 desktop:border-0 desktop:border-t desktop:border-solid desktop:border-border-subtle desktop:px-5 desktop:py-3 desktop:first:border-t-0">
+              <a className="text-info underline desktop:w-full desktop:text-md desktop:font-bold desktop:text-link desktop:no-underline" href={api.pricingRequests.attachmentUrl(attachment.id)} target="_blank" rel="noreferrer">
                 {attachment.fileName}
               </a>
+              {isDesktop && attachment.fileSize != null ? <span>{formatFileSize(attachment.fileSize)}</span> : null}
               {isImport(user) ? (
                 <label className="flex items-center gap-1">
                   <input
@@ -3465,11 +3734,11 @@ export function PricingRequestDetailPage({ user, showToast }) {
               ) : null}
             </div>
           ))}
-          {pricingRequestAttachments.length === 0 ? <span>ยังไม่มีไฟล์แนบ</span> : null}
+          {pricingRequestAttachments.length === 0 ? <span className="desktop:px-5 desktop:pb-[18px]">ยังไม่มีไฟล์แนบ</span> : null}
         </div>
       </Panel>
 
-      {canCreateCustomerRevision ? (
+      {!isDesktop && canCreateCustomerRevision ? (
         <Panel flush title="รอบแก้ไขตามการเปลี่ยนแปลงของลูกค้า">
           <div className="flex flex-wrap gap-2 p-4">
             <Button type="button" variant="secondary" onClick={() => setRevisionModalOpen(true)}>
@@ -3479,7 +3748,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
         </Panel>
       ) : null}
 
-      {!canSeeRawPricingDecision(user) && canSeePricingDecisionSalesView(user, summary) && decisionSalesView ? (
+      {!isDesktop && !canSeeRawPricingDecision(user) && canSeePricingDecisionSalesView(user, summary) && decisionSalesView ? (
         <Panel flush title="ราคาขายที่อนุมัติ">
           <div className="flex flex-col gap-2 p-4">
             {/* This is the price the rep quotes to the customer, so the ก่อน VAT label matters most
@@ -3507,8 +3776,9 @@ export function PricingRequestDetailPage({ user, showToast }) {
       {canViewCustomerQuotation(user, summary) && !isImport(user) ? (
         <Panel
           flush
+          className={cn(DESK_PANEL, 'desktop:order-1 desktop:[&>div:first-child]:pb-1.5', pairFiles && 'desktop:col-span-1!')}
           title="ใบเสนอราคาลูกค้า"
-          actions={dealQuotationForPr ? (
+          actions={dealQuotationForPr && isDesktop ? null : dealQuotationForPr ? (
             (() => {
               const status = dealQuotationStatusLabel(dealQuotationForPr.docStatus);
               return <StatusBadge tone={status.tone}>{status.label}</StatusBadge>;
@@ -3524,12 +3794,25 @@ export function PricingRequestDetailPage({ user, showToast }) {
             })()
           ) : null}
         >
-          <div className="flex flex-col gap-3 p-4">
+          {isDesktop && dealQuotationForPr ? (
+            <dl className="m-0 grid grid-cols-2">
+              {[
+                ['เลขที่', <span key="number" className="font-mono text-xs text-text-muted">{dealQuotationForPr.number}</span>],
+                ['สถานะ', <DeskTag key="status" tone={DESK_TAG_TONE[dealQuotationStatusLabel(dealQuotationForPr.docStatus).tone]}>{dealQuotationStatusLabel(dealQuotationForPr.docStatus).label}</DeskTag>],
+              ].map(([label, value]) => (
+                <div key={label} className="grid min-w-0 content-start gap-0.5 border-0 border-t border-solid border-border-subtle px-5 py-[11px]">
+                  <dt className="text-xs text-text-muted">{label}</dt>
+                  <dd className="m-0 text-md font-bold">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          <div className="flex flex-col gap-3 p-4 desktop:px-5 desktop:pb-[18px] desktop:pt-1.5 desktop:empty:hidden">
             {/* The NEW engine's quotation for this request, shown in THIS SAME panel: one pricing
                 request carries one "ใบเสนอราคาลูกค้า" concept to a viewer regardless of engine, and
                 the two chains cannot both be live, so two panels would make a rep hunt for the
                 right one. number/status/link, like the legacy block below. */}
-            {dealQuotationForPr ? (
+            {!isDesktop && dealQuotationForPr ? (
               <div className="flex flex-col gap-1">
                 <div className="text-sm"><strong>เลขที่</strong> {dealQuotationForPr.number}</div>
                 <Link
@@ -3607,7 +3890,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
                   type="button"
                   variant="primary"
                   className="self-start"
-                  onClick={() => createDealQuotationFromRequest.mutate()}
+                  onClick={() => (summary.ticketId == null ? setLinkOpen(true) : createDealQuotationFromRequest.mutate())}
                   disabled={createDealQuotationFromRequest.isPending}
                 >
                   เขียนใบเสนอราคาใหม่จากคำขอราคา
@@ -3626,7 +3909,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
                     plain boolean keeps the endpoint (also callable by import) free of any
                     price-shaped fact; see PricingDecisionSalesViewDto#newFormPricing. */}
                 {!decisionSalesView?.newFormPricing ? (
-                  <Button type="button" variant="secondary" className="self-start" onClick={() => createQuotation.mutate()} disabled={createQuotation.isPending}>
+                  <Button type="button" variant="secondary" className="self-start" onClick={() => (summary.ticketId == null ? setLinkOpen(true) : createQuotation.mutate())} disabled={createQuotation.isPending}>
                     สร้างร่างใบเสนอราคาลูกค้า
                   </Button>
                 ) : null}
@@ -3636,7 +3919,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
                   type="button"
                   variant="primary"
                   className="self-start"
-                  onClick={() => createDealQuotationFromRequest.mutate()}
+                  onClick={() => (summary.ticketId == null ? setLinkOpen(true) : createDealQuotationFromRequest.mutate())}
                   disabled={createDealQuotationFromRequest.isPending}
                 >
                   เขียนใบเสนอราคาจากคำขอราคา
@@ -3883,6 +4166,9 @@ export function PricingRequestDetailPage({ user, showToast }) {
               );
             })() : null}
           </div>
+          {isDesktop && quotationLink ? (
+            <div className={cn(deskFoot, '[&>a]:w-auto')}>{quotationLink}</div>
+          ) : null}
         </Panel>
       ) : null}
 
@@ -3894,7 +4180,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
           customer accepted. The actions are server-gated to the ticket owner; this only stops
           rendering controls Import could never use. */}
       {summary.status === 'QUOTATION_ACCEPTED' && !isImport(user) ? (
-        <Panel flush title="ยืนยันคำสั่งซื้อและออกใบแจ้งยอดเงินรับมัดจำ">
+        <Panel flush className={cn(DESK_PANEL, 'desktop:order-4')} title="ยืนยันคำสั่งซื้อและออกใบแจ้งยอดเงินรับมัดจำ">
           <div className="flex flex-col gap-3 p-4">
             {canConfirmOrder(user, summary) ? (
               <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3">
@@ -3915,7 +4201,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
                 </Link>
               </p>
             ) : null}
-            {canCreateDepositNoticeFromQuotation(user, summary, dealQuotationForPr, depositNoticesQuery.data) ? (
+            {canCreateDepositNoticeFromQuotation(user, summary, depositNoticesQuery.data) ? (
               <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3">
                 <p className="text-sm text-text-muted">
                   ยืนยันคำสั่งซื้อแล้ว — สร้างใบแจ้งยอดเงินรับมัดจำจากใบเสนอราคาที่ลูกค้ายอมรับ (แก้ไข/ออกเอกสารในหน้าใบแจ้งยอดเงินรับมัดจำ)
@@ -3929,19 +4215,18 @@ export function PricingRequestDetailPage({ user, showToast }) {
             {confirmOrderBlockedReason(summary) ? (
               <p className="text-sm text-danger" role="alert">{confirmOrderBlockedReason(summary)}</p>
             ) : null}
-            {!canConfirmOrder(user, summary) && !canCreateDepositNoticeFromQuotation(user, summary, dealQuotationForPr) ? (
+            {!canConfirmOrder(user, summary) && !canCreateDepositNoticeFromQuotation(user, summary) ? (
               <p className="text-sm text-text-muted">
                 {summary.orderConfirmedAt
-                  ? `ยืนยันคำสั่งซื้อแล้วเมื่อ ${formatThaiDate(summary.orderConfirmedAt)}${
-                    dealQuotationForPr?.docStatus === 'ACCEPTED' && dealQuotationForPr.depositPercent === 0
-                      ? ' — ใบเสนอราคานี้ไม่รับมัดจำ จึงไม่มีใบแจ้งยอดเงินรับมัดจำ'
-                      : ' — ดูใบแจ้งยอดเงินรับมัดจำได้ที่หน้ารายละเอียดงาน'}`
+                  ? `ยืนยันคำสั่งซื้อแล้วเมื่อ ${formatThaiDate(summary.orderConfirmedAt)} — ดูใบแจ้งยอดเงินรับมัดจำได้ที่หน้ารายละเอียดงาน`
                   : 'ยืนยันคำสั่งซื้อได้เฉพาะเจ้าของงาน (sales)'}
               </p>
             ) : null}
           </div>
         </Panel>
       ) : null}
+      </div>
+      </div>
 
       <ConfirmOrderDialog
         open={confirmingOrder}
@@ -4050,6 +4335,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       {previewContactFactory ? (
         <FactoryContactDialog
           factoryName={previewContactFactory}
+          itemCount={pricePreviewGroups.find((group) => group.factoryName === previewContactFactory)?.items.length}
           pending={previewBusyFactory === previewContactFactory}
           onCancel={() => setPreviewContactFactory(null)}
           onConfirm={(body) => contactFromPreview(previewContactFactory, body)}
@@ -4059,6 +4345,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       {contactQuote ? (
         <FactoryContactDialog
           factoryName={contactQuote.factoryName}
+          itemCount={contactQuote.items?.length}
           pending={markContacted.isPending}
           onCancel={() => setContactQuoteId(null)}
           onConfirm={(body) => markContacted.mutate({ quote: contactQuote, body })}
@@ -4108,10 +4395,38 @@ export function PricingRequestDetailPage({ user, showToast }) {
         />
       ) : null}
 
+      {linesModalOpen ? (
+        <PricingRequestCreateModal
+          mode="lines"
+          initialValue={request}
+          showToast={showToast}
+          onClose={() => setLinesModalOpen(false)}
+          onCreated={() => {
+            setLinesModalOpen(false);
+            invalidate();
+            showToast?.('success', 'บันทึกการแก้ไขรายการแล้ว');
+          }}
+          updateFn={(id, payload) => api.pricingRequests.editItems(id, payload)}
+        />
+      ) : null}
+
+      {editDraftOpen ? (
+        <PricingRequestCreateModal
+          mode="edit"
+          initialValue={request}
+          party={requestParty}
+          showToast={showToast}
+          onClose={() => setEditDraftOpen(false)}
+          onCreated={() => { setEditDraftOpen(false); invalidate(); }}
+          updateFn={(id, payload) => api.pricingRequests.update(id, payload)}
+        />
+      ) : null}
+
       {revisionModalOpen ? (
         <PricingRequestCreateModal
           mode="revision"
           initialValue={request}
+          party={requestParty}
           showToast={showToast}
           onClose={() => setRevisionModalOpen(false)}
           onCreated={(result) => {

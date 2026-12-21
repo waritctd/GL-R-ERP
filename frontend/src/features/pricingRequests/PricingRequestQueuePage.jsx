@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -9,9 +9,14 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { Tabs, TabPanel } from '../../components/common/Tabs.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PILL_TONE, PhoneChips, PhonePill } from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { isSalesSupport } from '../../app/permissions.js';
+import { holdsAllSalesDocumentsGrant } from '../tickets/dealOwnership.js';
 import { SalesTabs } from '../sales/SalesTabs.jsx';
 import { formatThaiDate, pricingRequestStatusLabel } from '../../utils/format.js';
-import { canPickupPricingRequest, pricingRequestRecipientLabel } from './pricingRequestMeta.js';
+import { canPickupPricingRequest, pricingRequestCustomerName, pricingRequestRecipientLabel } from './pricingRequestMeta.js';
 
 // Import's stages (รับเรื่อง, เจรจาราคากับโรงงาน, รอ CEO อนุมัติราคา) bracketed by SUBMITTED
 // (not picked up yet) and CANCELLED (dead, but must stay findable). DRAFT is the sales rep's
@@ -106,11 +111,11 @@ function buildColumns(user) {
     {
       key: 'deal',
       header: 'งาน / ลูกค้า',
-      searchAccessor: (row) => `${row.ticketCode ?? ''} ${row.customerName ?? ''} ${row.projectName ?? ''}`,
+      searchAccessor: (row) => `${row.ticketCode ?? ''} ${row.customerName ?? ''} ${row.recipientLabel ?? ''} ${row.projectName ?? ''}`,
       render: (row) => (
         <div className="flex flex-col">
-          <span className="font-bold">{row.customerName ?? '-'}</span>
-          <span className="text-2xs text-text-muted">{row.ticketCode}{row.projectName ? ` · ${row.projectName}` : ''}</span>
+          <span className="font-bold">{pricingRequestCustomerName(row) ?? '-'}</span>
+          {row.ticketId == null ? <span><StatusBadge tone="neutral">ยังไม่ระบุงาน</StatusBadge></span> : <span className="text-2xs text-text-muted">{row.ticketCode}{row.projectName ? ` · ${row.projectName}` : ''}</span>}
         </div>
       ),
     },
@@ -164,31 +169,34 @@ function QueueCard({ row, user, onPickup, canPickup, pickingUp }) {
   return (
     <>
       <div className="flex min-w-0 items-start justify-between gap-3">
-        <Link to={`/pricing-requests/${row.id}`} className="min-w-0 truncate text-xs text-info underline" onClick={(event) => event.stopPropagation()}>
-          <code>{row.requestCode}</code>
+        <Link to={`/pricing-requests/${row.id}`} className="min-w-0 truncate text-xs text-info underline mobile:text-sm mobile:font-bold mobile:text-primary mobile:no-underline" onClick={(event) => event.stopPropagation()}>
+          <code className="font-mono">{row.requestCode}</code>
         </Link>
-        <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+        <span className="mobile:hidden"><StatusBadge tone={status.tone}>{status.label}</StatusBadge></span>
+        <span className="hidden mobile:inline"><PhonePill tone={PILL_TONE[status.tone] ?? 'neutral'}>{status.label}</PhonePill></span>
       </div>
       <strong className="min-w-0 truncate text-md leading-snug font-extrabold text-text">
-        {row.customerName ?? '-'}
+        {pricingRequestCustomerName(row) ?? '-'}
       </strong>
-      <span className="min-w-0 truncate text-xs text-text-muted">
-        {row.ticketCode}{row.projectName ? ` · ${row.projectName}` : ''}
+      <span className="min-w-0 truncate text-xs text-text-muted mobile:text-sm">
+        {row.ticketId == null ? 'ยังไม่ระบุงาน' : `${row.ticketCode}${row.projectName ? ` · ${row.projectName}` : ''}`}
       </span>
-      <span className="min-w-0 truncate text-xs text-text-muted">
-        {pricingRequestRecipientLabel(row.recipientType)}{row.recipientLabel ? ` · ${row.recipientLabel}` : ''} · {row.itemCount} รายการ
+      <span className="min-w-0 truncate text-xs text-text-muted mobile:text-sm">
+        {pricingRequestRecipientLabel(row.recipientType)}{row.recipientLabel ? ` · ${row.recipientLabel}` : ''}
       </span>
-      {row.requiredDate ? (
-        <span className="text-xs text-text-muted">ต้องการภายใน {formatThaiDate(row.requiredDate)}</span>
-      ) : null}
-      {assignee ? (
-        <span className="text-xs text-text-muted">ผู้รับเรื่อง: {assignee}</span>
-      ) : null}
+      {/* Its own wrapping line, so a long recipient name can never truncate the count away. */}
+      <span className="text-xs tabular-nums text-text-muted mobile:text-sm">
+        {[
+          `${row.itemCount} รายการ`,
+          row.requiredDate ? `ต้องการภายใน ${formatThaiDate(row.requiredDate)}` : null,
+          assignee ? `ผู้รับเรื่อง: ${assignee}` : null,
+        ].filter(Boolean).join(' · ')}
+      </span>
       {canPickup ? (
         <Button
           type="button"
           variant="primary"
-          className="mt-1"
+          className="mt-1 mobile:min-h-12 mobile:w-full"
           disabled={pickingUp}
           onClick={() => onPickup(row.id)}
         >
@@ -201,7 +209,7 @@ function QueueCard({ row, user, onPickup, canPickup, pickingUp }) {
 
 /**
  * Import's cross-deal PricingRequest queue. Route-guarded by
- * ROLE_PERMISSIONS.canViewPricingRequestQueue (import/ceo/sales_manager),
+ * ROLE_PERMISSIONS.canViewPricingRequestQueue (import/ceo/sales_manager) plus Sales Support (2026-12-09),
  * see app/permissions.js PATH_GUARDS for '/pricing-requests'.
  *
  * import and ceo also get task tabs above the status chips (TASK_TABS_BY_ROLE), each scoping the
@@ -231,6 +239,7 @@ function QueueCard({ row, user, onPickup, canPickup, pickingUp }) {
  */
 export function PricingRequestQueuePage({ user, showToast }) {
   const queryClient = useQueryClient();
+  const isMobile = useIsMobile();
   const taskTabs = TASK_TABS_BY_ROLE[user.role] ?? null;
   const hasTaskTabs = !!taskTabs;
   const [activeTab, setActiveTab] = useState(taskTabs ? taskTabs[0].key : null);
@@ -393,6 +402,7 @@ export function PricingRequestQueuePage({ user, showToast }) {
     };
   }) ?? [];
 
+  const navigate = useNavigate();
   const pickupMutation = useMutation({
     mutationFn: (id) => api.pricingRequests.pickup(id),
     onSuccess: () => {
@@ -407,6 +417,14 @@ export function PricingRequestQueuePage({ user, showToast }) {
       queryClient.invalidateQueries({ queryKey: ['pricingRequests'] });
     },
   });
+
+  // Mirrors who pricingRequestRoute lets through on some job: a rep, or Sales Support on any job.
+  const createButton = user.role === 'sales' || holdsAllSalesDocumentsGrant(user) ? (
+    <Button type="button" variant="primary" data-testid="pcr-queue-create" onClick={() => navigate('/pricing-requests/new')}>
+      <Icon name="plus" size={14} />
+      สร้างคำขอราคา
+    </Button>
+  ) : null;
 
   const columns = [
     ...buildColumns(user),
@@ -431,7 +449,10 @@ export function PricingRequestQueuePage({ user, showToast }) {
 
   const chipsAndTable = (
     <>
-      {allTabActive ? (
+      {allTabActive && isMobile ? (
+        <PhoneChips label="สถานะ" scroll value={filterKey} onChange={setFilterKey} items={STATUS_FILTERS.map((o) => ({ id: o.key, label: statusFilterLabel(o) }))} />
+      ) : null}
+      {allTabActive && !isMobile ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3">
           <span className="text-2xs font-extrabold uppercase tracking-wide text-text-muted">สถานะ</span>
           {STATUS_FILTERS.map((option) => {
@@ -453,6 +474,8 @@ export function PricingRequestQueuePage({ user, showToast }) {
           })}
         </div>
       ) : null}
+
+      {isMobile ? <p className="m-0 mb-2.5 px-1 text-md text-text-muted">คำขอราคาที่รอฝ่ายนำเข้าดำเนินการ{allTabActive ? '' : ' · เรียงจากรอนานที่สุดก่อน'}</p> : null}
 
       {showEmptyWorkPrompt ? (
         // Not DataTable's own emptyState (EmptyState.jsx has no action/button slot, and this is one specific page's
@@ -495,23 +518,30 @@ export function PricingRequestQueuePage({ user, showToast }) {
   );
 
   return (
-    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
-      <SalesTabs role={user.role} />
+    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page">
+      {isMobile ? (
+        <PhoneHeader title="คิวขอราคา" back={user.role === 'import' ? undefined : { to: '/menu', label: 'เมนู' }} action={<Button type="button" variant="icon" className="border-0 bg-transparent text-primary" onClick={() => queryClient.invalidateQueries({ queryKey: ['pricingRequests', 'queue'] })} aria-label="รีเฟรช"><Icon name="refresh" size={22} /></Button>} />
+      ) : <SalesTabs role={user.role} salesSupport={isSalesSupport(user)} />}
       <PageHeader
+        className="mobile:hidden"
         title="คิวขอราคา"
         subtitle="คำขอราคาที่รอฝ่ายนำเข้าดำเนินการ"
         actions={(
-          <Button
-            type="button"
-            variant="icon"
-            onClick={() => queryClient.invalidateQueries({ queryKey: ['pricingRequests', 'queue'] })}
-            title="รีเฟรช"
-            aria-label="รีเฟรช"
-          >
-            <Icon name="refresh" />
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="icon"
+              onClick={() => queryClient.invalidateQueries({ queryKey: ['pricingRequests', 'queue'] })}
+              title="รีเฟรช"
+              aria-label="รีเฟรช"
+            >
+              <Icon name="refresh" />
+            </Button>
+            {isMobile ? null : createButton}
+          </>
         )}
       />
+      {isMobile && createButton ? <PhoneActionBar>{createButton}</PhoneActionBar> : null}
 
       {taskTabs ? (
         <>

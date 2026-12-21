@@ -90,6 +90,7 @@ public class PrePortal {
             tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED, before, before,
                 TicketRepository.prePortalPolicyNote(confirmed.depositPolicy()));
         }
+        ticketService.catchUpPayments(ticketId, actor); // after the policy settled, as the entry point skipped it
         return true;
     }
 

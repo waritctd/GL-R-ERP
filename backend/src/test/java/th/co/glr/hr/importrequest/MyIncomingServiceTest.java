@@ -39,8 +39,8 @@ class MyIncomingServiceTest {
 
     @Test
     void aRoundLabelIsRealOnlyForImportAndTheCeo() {
-        assertThat(IncomingService.roundLabelFor(as("sales"), 42, "PI-TEST-1")).isEqualTo("รอบขนส่ง #42");
-        assertThat(IncomingService.roundLabelFor(as("sales_manager"), 42, "PI-TEST-1")).isEqualTo("รอบขนส่ง #42");
+        assertThat(IncomingService.roundLabelFor(as("sales"), 42, "PI-TEST-1")).isEqualTo("รอบนำเข้า #42");
+        assertThat(IncomingService.roundLabelFor(as("sales_manager"), 42, "PI-TEST-1")).isEqualTo("รอบนำเข้า #42");
         assertThat(IncomingService.roundLabelFor(as("import"), 42, "PI-TEST-1")).isEqualTo("PI-TEST-1");
         assertThat(IncomingService.roundLabelFor(as("ceo"), 42, "PI-TEST-1")).isEqualTo("PI-TEST-1");
     }

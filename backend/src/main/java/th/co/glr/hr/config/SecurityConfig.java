@@ -1,5 +1,6 @@
 package th.co.glr.hr.config;
 
+import org.springframework.boot.session.autoconfigure.DefaultCookieSerializerCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -16,6 +17,14 @@ import th.co.glr.hr.auth.SessionSecurityFilter;
 @Configuration
 @EnableMethodSecurity
 public class SecurityConfig {
+
+    /** The session id goes in the cookie as is. Spring Session base64-decodes it by default, which turned the
+     * Tomcat session ids still in every browser into bytes with a NUL that Postgres refused: a 500 on every
+     * request, sign-in included. Plain, an old or junk cookie just finds no session. */
+    @Bean
+    DefaultCookieSerializerCustomizer plainSessionIdCookie() {
+        return serializer -> serializer.setUseBase64Encoding(false);
+    }
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,

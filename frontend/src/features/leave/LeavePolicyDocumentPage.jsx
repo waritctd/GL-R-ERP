@@ -9,6 +9,9 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
+import { PHONE_BTN, PHONE_PAD, PhoneCard, PhonePill, PhoneSection } from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { POLICY_PDF_HREF } from './LeavePolicyBar.jsx';
 import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
@@ -29,8 +32,15 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** H31: on a phone the section title sits above its card, with the state pill inside. */
+function Block({ phone, title, children }) {
+  if (!phone) return <Panel title={title}>{children}</Panel>;
+  return <PhoneSection title={title}><PhoneCard className={PHONE_PAD}>{children}</PhoneCard></PhoneSection>;
+}
+
 export function LeavePolicyDocumentPage({ showToast }) {
   const queryClient = useQueryClient();
+  const isMobile = useIsMobile();
   const fileRef = useRef(null);
   const [file, setFile] = useState(null);
   const [effectiveFrom, setEffectiveFrom] = useState('');
@@ -113,12 +123,16 @@ export function LeavePolicyDocumentPage({ showToast }) {
 
   return (
     <PageStack>
-      <PageHeader
-        title="ประกาศวันลา (PDF)"
-        subtitle="Leave policy announcement"
-      />
+      {isMobile ? (
+        <PhoneHeader title="ประกาศวันลา (PDF)" back={{ to: '/menu', label: 'เมนู' }} />
+      ) : (
+        <PageHeader
+          title="ประกาศวันลา (PDF)"
+          subtitle="Leave policy announcement"
+        />
+      )}
 
-      <Panel>
+      <Panel className="mobile:border-info-border mobile:bg-info-bg">
         <div className="flex items-start gap-3">
           <Icon name="info" className="mt-[2px] shrink-0 text-icon-muted" />
           <div className="grid gap-2 text-text-secondary leading-normal">
@@ -150,7 +164,7 @@ export function LeavePolicyDocumentPage({ showToast }) {
         </div>
       </Panel>
 
-      <Panel title="เอกสารในระบบตอนนี้">
+      <Block phone={isMobile} title="เอกสารในระบบตอนนี้">
         {availabilityQuery.isLoading ? (
           <p className="m-0 text-text-muted">กำลังตรวจสอบ...</p>
         ) : checkFailed ? (
@@ -159,14 +173,16 @@ export function LeavePolicyDocumentPage({ showToast }) {
             <Button type="button" variant="secondary" onClick={() => availabilityQuery.refetch()}>ลองใหม่</Button>
           </div>
         ) : isAvailable ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <Icon name="fileText" size={16} className="shrink-0 text-icon-muted" />
+          <div className="flex flex-wrap items-center gap-3 mobile:grid">
+            {isMobile ? <span className="justify-self-start"><PhonePill tone="ok">มีผลบังคับใช้อยู่</PhonePill></span> : null}
+            <Icon name="fileText" size={16} className="shrink-0 text-icon-muted mobile:hidden" />
             <p className="m-0 flex-1 text-text-secondary">
               มีเอกสารประกาศเก็บอยู่ในระบบ และเป็นฉบับที่มีผลบังคับใช้อยู่ในขณะนี้
             </p>
             <Button
               type="button"
               variant="secondary"
+              className="mobile:min-h-12 mobile:w-full"
               onClick={async () => {
                 try {
                   const blob = await api.leave.downloadPolicyDocument();
@@ -195,10 +211,10 @@ export function LeavePolicyDocumentPage({ showToast }) {
             </p>
           </div>
         )}
-      </Panel>
+      </Block>
 
       {justUploaded ? (
-        <Panel title="อัปโหลดล่าสุดในรอบนี้">
+        <Block phone={isMobile} title="อัปโหลดล่าสุดในรอบนี้">
           <dl className="m-0 grid gap-2">
             <div className="flex flex-wrap gap-x-2">
               <dt className="font-bold text-text-secondary">ชื่อไฟล์</dt>
@@ -221,10 +237,10 @@ export function LeavePolicyDocumentPage({ showToast }) {
               จนกว่าจะถึงวันที่ {formatThaiDate(justUploaded.effectiveFrom)} — ไม่ใช่ข้อผิดพลาด
             </p>
           ) : null}
-        </Panel>
+        </Block>
       ) : null}
 
-      <Panel title="อัปโหลดประกาศฉบับใหม่">
+      <Block phone={isMobile} title="อัปโหลดประกาศฉบับใหม่">
         <SafeForm id="leave-policy-upload-form" onSubmit={handleSubmit} className="grid gap-3.5 max-w-[560px]">
           <FormField
             label="ไฟล์ประกาศ"
@@ -264,18 +280,23 @@ export function LeavePolicyDocumentPage({ showToast }) {
             </p>
           ) : null}
 
-          <Button
-            type="submit"
-            form="leave-policy-upload-form"
-            variant="primary"
-            className="justify-self-start"
-            disabled={uploadMutation.isPending}
-          >
-            <Icon name="upload" size={15} />
-            {uploadMutation.isPending ? 'กำลังอัปโหลด...' : 'อัปโหลดประกาศ'}
-          </Button>
+          {(() => {
+            const submit = (
+              <Button
+                type="submit"
+                form="leave-policy-upload-form"
+                variant="primary"
+                className={isMobile ? PHONE_BTN : 'justify-self-start'}
+                disabled={uploadMutation.isPending}
+              >
+                <Icon name="upload" size={15} />
+                {uploadMutation.isPending ? 'กำลังอัปโหลด...' : 'อัปโหลดประกาศ'}
+              </Button>
+            );
+            return isMobile ? <PhoneActionBar>{submit}</PhoneActionBar> : submit;
+          })()}
         </SafeForm>
-      </Panel>
+      </Block>
     </PageStack>
   );
 }

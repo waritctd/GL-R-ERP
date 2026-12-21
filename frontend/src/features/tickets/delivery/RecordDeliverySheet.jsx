@@ -40,10 +40,12 @@ const itemLines = (items) => items.map((i) => ({
  * No `round` = no confirmed tax invoice (Ploy ruling 2026-11-20): sales records from the deal's `items` through the deal route,
  * and the warehouse through `uninvoicedRound` (a sent round it can see; the delivery is linked to it). Either must give a
  * note/reference (required, max 500) that goes on the record, the history and the audit bells. */
-export function RecordDeliverySheet({ round = null, order, events = null, ticketId = null, items = [], fulfilmentStatus = null, uninvoicedRound = null, onClose, onDone }) {
+export function RecordDeliverySheet({ round = null, order, events = null, ticketId = null, items = [], fulfilmentStatus = null, uninvoicedRound = null, shipStatus = null, onClose, onDone }) {
   const pickerRef = useRef(null);
   const cameraRef = useRef(null);
   const noInvoice = round == null;
+  // A customer-pickup round (ลูกค้ามารับเอง) records who collected: the server refuses a save without the name.
+  const pickup = Boolean((round ?? uninvoicedRound)?.customerPickup);
   const [noteText, setNoteText] = useState('');
   const lines = (round ? round.lines : uninvoicedRound ? uninvoicedRound.lines : itemLines(items)).filter((l) => remainingOf(l) > 0);
   // what the user typed; a line not typed in shows its cap (below), so the default follows the warehouse allowance once it loads
@@ -83,11 +85,12 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
   const overLine = lines.find((l) => Number(qty[l.itemId] || 0) > capOf(l));
   // The warehouse limit is not known yet (or could not be read): saving would only fail after submit, so it waits
   const allowanceWait = source === 'WAREHOUSE' && Boolean(ticketId) && !allowanceQuery.data;
-  const problem = allowanceWait ? (allowanceQuery.isError ? 'โหลดจำนวนที่ส่งได้ไม่สำเร็จ ลองอีกครั้ง' : 'กำลังโหลดจำนวนที่ส่งได้…')
+  const problem = pickup && !recipient.trim() ? 'ระบุชื่อผู้มารับของ'
+    : allowanceWait ? (allowanceQuery.isError ? 'โหลดจำนวนที่ส่งได้ไม่สำเร็จ ลองอีกครั้ง' : 'กำลังโหลดจำนวนที่ส่งได้…')
     : noInvoice && !noteText.trim() ? 'ระบุหมายเหตุหรือเลขอ้างอิงก่อนบันทึก'
     : noInvoice && noteText.trim().length > 500 ? 'หมายเหตุยาวเกิน 500 ตัวอักษร' : total <= 0 ? 'ระบุจำนวนที่ส่งอย่างน้อย 1 รายการ'
     : overLine ? (capOf(overLine) < remainingOf(overLine)
-      ? `${overLine.description}: เกินจำนวนที่ถึงโกดังแล้ว (ส่งได้ไม่เกิน ${num(capOf(overLine))})`
+      ? `${overLine.description}: เกินจำนวนที่สั่ง (ส่งได้ไม่เกิน ${num(capOf(overLine))})`
       : `${overLine.description}: เกิน${noInvoice ? 'จำนวนที่สั่ง' : 'ที่ใบกำกับครอบคลุม'} (เหลือ ${num(remainingOf(overLine))})`) : null;
 
   const set = (line, value) => setTyped((prev) => ({ ...prev, [line.itemId]: value }));
@@ -106,10 +109,10 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
     mutationFn: () => {
       const payload = deliveryPayload({ lines, qty, deliveredOn, recipient, source: canPickSource ? source : null });
       // The warehouse reads no deal: it records through a round it can see (one not yet invoiced), with the same note.
-      if (noInvoice && uninvoicedRound) return api.deliveryRequests.recordDelivery(uninvoicedRound.id, { ...payload, noInvoiceNote: noteText.trim() });
+      if (noInvoice && uninvoicedRound) return api.deliveryRequests.recordDelivery(uninvoicedRound.id, { ...payload, ...(shipStatus ? { shipStatus } : {}), noInvoiceNote: noteText.trim() });
       return noInvoice
         ? api.tickets.recordDelivery(ticketId, { ...payload, source: canPickSource ? source : fulfilmentStatus === 'FROM_STOCK' ? 'STOCK' : 'WAREHOUSE', noInvoiceNote: noteText.trim() })
-        : api.deliveryRequests.recordDelivery(round.id, payload);
+        : api.deliveryRequests.recordDelivery(round.id, shipStatus ? { ...payload, shipStatus } : payload);
     },
     onSuccess: async () => {
       if (proof) {
@@ -126,7 +129,6 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
       <Modal
         title="บันทึกการส่งสินค้าแล้ว"
         onClose={() => onDone?.()}
-        placement="sheet-on-phone"
         testId="record-delivery-sheet"
         footer={(
           <div className="flex w-full flex-col gap-1">
@@ -144,7 +146,6 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
     <Modal
       title="บันทึกการส่งสินค้า"
       onClose={save.isPending ? () => {} : onClose}
-      placement="sheet-on-phone"
       testId="record-delivery-sheet"
       footer={(
         <div className="flex w-full flex-col gap-1">
@@ -161,8 +162,8 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
     >
       <div className="flex flex-col gap-4">
         <p className="m-0 text-sm text-text-secondary" data-testid="record-delivery-ref">
-          {noInvoice ? `ออเดอร์ ${order?.orderNo ?? 1}${uninvoicedRound ? ` · รอบส่งที่ ${uninvoicedRound.roundNo}` : ''} · ยังไม่มีใบกำกับภาษี` : (
-            <>ออเดอร์ {order?.orderNo ?? 1} · รอบส่งที่ {round.roundNo} · ใบกำกับ <span className="font-mono">{round.invoice?.number ?? '-'}</span></>
+          {noInvoice ? `ออเดอร์ ${order?.orderNo ?? 1}${uninvoicedRound ? ` · คำขอส่งของ ครั้งที่ ${uninvoicedRound.roundNo}` : ''} · ยังไม่มีใบกำกับภาษี` : (
+            <>ออเดอร์ {order?.orderNo ?? 1} · คำขอส่งของ ครั้งที่ {round.roundNo} · ใบกำกับ <span className="font-mono">{round.invoice?.number ?? '-'}</span></>
           )}
         </p>
         {noInvoice ? (
@@ -227,8 +228,8 @@ export function RecordDeliverySheet({ round = null, order, events = null, ticket
           </p>
         </div>
         <label className="flex flex-col gap-1.5 text-sm font-bold text-text-secondary">
-          <span>ผู้รับของ <span className="font-normal text-text-muted">ไม่บังคับ</span></span>
-          <input type="text" maxLength={255} autoComplete="off" placeholder="ชื่อผู้รับหน้างาน" value={recipient} data-testid="record-recipient"
+          <span>{pickup ? 'ชื่อผู้มารับของ' : 'ผู้รับของ'} <span className="font-normal text-text-muted">{pickup ? 'บังคับ' : 'ไม่บังคับ'}</span></span>
+          <input type="text" maxLength={255} autoComplete="off" required={pickup} placeholder={pickup ? 'ชื่อผู้มารับของ' : 'ชื่อผู้รับหน้างาน'} value={recipient} data-testid="record-recipient"
             className="min-h-12 w-full rounded-md border border-border-input bg-surface px-3 text-base font-normal" onChange={(e) => setRecipient(e.target.value)} />
         </label>
         {noInvoice ? null : (

@@ -132,9 +132,9 @@ export function ceoRowFigures({ decision, item, rawDraft = {}, cost, editable, s
   const isStockLine = item.stockSource != null;
   const hasPriceOverride = item.manualSellingPricePerRequestedUnit != null;
   const currentList = hasPriceOverride ? item.manualSellingPricePerRequestedUnit : item.listUnitPrice;
-  // กำไร % drives the price under NET (ราคาตั้ง) and SPECIAL_SQM (ราคาพิเศษ, THB only — it is บาท/ตร.ม.).
+  // กำไร % drives the price under NET (ราคาตั้ง) and SPECIAL_SQM (ราคาพิเศษ, always บาท/ตร.ม.; a non-THB decision converts via its FX rate).
   const isSpecial = decision.priceMode === 'SPECIAL_SQM';
-  const marginMode = decision.priceMode === 'NET' || (isSpecial && decision.currency === 'THB');
+  const marginMode = decision.priceMode === 'NET' || isSpecial;
   const marginDraftRaw = (!isStockLine && marginMode) ? rawDraft.marginPct : undefined;
   const marginDraftFraction = pctToFraction(marginDraftRaw);
   const marginDrives = marginDraftRaw != null && marginDraftRaw !== '' && !hasPriceOverride && cost != null;
@@ -146,13 +146,14 @@ export function ceoRowFigures({ decision, item, rawDraft = {}, cost, editable, s
   const formulaPerPiece = formulaFromMargin ?? item.proposedSellingPricePerRequestedUnit;
   // ราคาพิเศษ from the formula: a typed กำไร % always re-derives it; otherwise it pre-fills only
   // until a ราคาพิเศษ is saved. A typed ราคาพิเศษ (rawDraft) always wins — typing กำไร % drops it.
-  const specialFromFormula = isSpecial && !isStockLine && editable && decision.currency === 'THB'
+  const fxToThb = decision.currency === 'THB' ? 1 : (Number(decision.fxRateUsed) || 1);
+  const specialFromFormula = isSpecial && !isStockLine && editable
     && (marginDrives ? !marginInvalid : item.specialPriceSqm == null)
     ? specialPriceSqmFromFormula({
       cost,
       marginFraction: marginDrives ? marginDraftFraction : item.proposedMarginPct,
       sellingBuffer,
-      pricePerPiece: marginDrives ? null : formulaPerPiece, // never a stale formula for a typed margin
+      pricePerPiece: marginDrives || formulaPerPiece == null ? null : formulaPerPiece * fxToThb, // never a stale formula for a typed margin
       sqmPerPiece: item.sqmPerPiece,
     })
     : null;
@@ -162,7 +163,7 @@ export function ceoRowFigures({ decision, item, rawDraft = {}, cost, editable, s
   // The reverse: a typed ราคาพิเศษ (and no typed กำไร %) implies the margin it is the formula price of.
   const typedSpecial = cleanNumber(rawDraft.specialPriceSqm);
   const sqmPerPiece = Number(item.sqmPerPiece);
-  const impliedMarginFraction = isSpecial && !isStockLine && editable && decision.currency === 'THB'
+  const impliedMarginFraction = isSpecial && !isStockLine && editable
     && !marginDrives && !hasPriceOverride && cost != null && Number(cost) > 0 && sellingBuffer > 0
     && sqmPerPiece > 0 && typedSpecial != null && typedSpecial > 0
     ? typedSpecial / ((Number(cost) / sqmPerPiece) * sellingBuffer * VAT_FACTOR) - 1
@@ -203,9 +204,11 @@ export function ceoRowFigures({ decision, item, rawDraft = {}, cost, editable, s
   const net = hasPendingDraft ? previewNet : item.netUnitPrice;
   // Only when there is no ราคาพิเศษ to preview from (e.g. blank, or no ตร.ม./แผ่น).
   const netPending = hasPendingDraft && net == null && isSpecial;
+  // SPECIAL_SQM's net is THB on every decision (the server applies no FX to it).
+  const netCurrency = isSpecial ? 'THB' : decision.currency;
   const qty = Number(item.requestedQuantity);
   const total = net != null ? round2(qty * net) : null;
-  const profit = netPending ? null : lineProfitThb(cost, net ?? item.netUnitPrice, decision.fxRateUsed);
+  const profit = netPending ? null : lineProfitThb(cost, net ?? item.netUnitPrice, isSpecial ? 1 : decision.fxRateUsed);
   const listChanged = listDraft !== undefined && !listInvalid && (listDraft === ''
     ? (!isStockLine && hasPriceOverride)
     : currentList == null || listDraftNumber !== Number(currentList));
@@ -215,6 +218,6 @@ export function ceoRowFigures({ decision, item, rawDraft = {}, cost, editable, s
   return {
     isStockLine, hasPriceOverride, currentList, marginDraftRaw, marginDrives, marginInvalid: marginBad, formulaFromMargin,
     impliedMarginFraction, impliedMarginPct, impliedNote, impliedInvalid,
-    formulaPerPiece, draft, autoSpecialPending, listDraft, listInvalid, net, netPending, total, profit, qty, invalid, dirty,
+    formulaPerPiece, draft, autoSpecialPending, listDraft, listInvalid, net, netCurrency, netPending, total, profit, qty, invalid, dirty,
   };
 }

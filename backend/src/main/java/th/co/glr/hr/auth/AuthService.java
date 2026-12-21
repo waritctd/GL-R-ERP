@@ -58,7 +58,7 @@ public class AuthService {
         // signIn drops a live view silently, so close it in the audit first (as the previous real actor).
         if (session.getAttribute(SessionContext.VIEW_AS_USER_KEY) instanceof UserPrincipal target
             && session.getAttribute(SessionContext.SESSION_USER_KEY) instanceof UserPrincipal real) {
-            viewAs.recordStopQuietly(real, target);
+            viewAs.recordStopQuietly(real, target, SessionContext.viewAsId(session));
         }
         if (httpRequest.getRequestedSessionId() != null) {
             httpRequest.changeSessionId();
@@ -143,10 +143,11 @@ public class AuthService {
         }
         return new AuthResponse(user, employees.isAdmin(user.id()), employees.isOperator(user.id()),
             employees.canCreateQuotation(user.id()),
-            employees.canIssueBillingNote(user.id()), !"import".equals(user.role()) && employees.canIssueTaxInvoice(user.id()),
+            employees.canIssueBillingNote(user.id()), TaxInvoiceIssuer.holdsGrant(user, employees),
             OversightReader.holder(user, employees::canReadAllSales),
             employees.canManageAllSalesDocuments(user), employees.canSeeShowroomOrders(user.id()), canViewAs,
-            canViewPeopleInsights(user), info);
+            canViewPeopleInsights(user),
+            WarehouseStaff.is(user) && WarehouseStaff.managerRecipientIds(employees).contains(user.id()), info);
     }
 
     /** ceo and hr see the page; so does a team head. A hint for the menu only: the endpoint decides again. */
@@ -157,7 +158,7 @@ public class AuthService {
     public void logout(HttpSession session) {
         if (session.getAttribute(SessionContext.VIEW_AS_USER_KEY) instanceof UserPrincipal target
             && session.getAttribute(SessionContext.SESSION_USER_KEY) instanceof UserPrincipal real) {
-            viewAs.recordStopQuietly(real, target);
+            viewAs.recordStopQuietly(real, target, SessionContext.viewAsId(session));
         }
         session.invalidate();
     }

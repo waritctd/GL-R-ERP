@@ -1,6 +1,7 @@
 package th.co.glr.hr.billing;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -271,6 +272,7 @@ class BillingNoteServiceIntegrationTest extends AbstractPostgresIntegrationTest 
     void candidates_listsIssuedRemainingInvoiceAndDepositNoticeAcrossDeals_withFullOutstandingAmounts() {
         CustomerDto customer = createCustomer("Cand1");
         DealFixture dealA = buildAcceptedDeal(customer, salesActor, "CandA");
+        ticketService.confirmDepositPaid(dealA.ticketId(), accountActor); // a remaining invoice needs the deposit in
         RemainingInvoiceDocumentDto ri = remainingInvoiceService.issue(
             remainingInvoiceService.createDraft(dealA.ticketId(), null, salesActor).id(), salesActor);
         DealFixture dealB = buildAcceptedDeal(customer, salesActor, "CandB");
@@ -285,9 +287,25 @@ class BillingNoteServiceIntegrationTest extends AbstractPostgresIntegrationTest 
         assertThat(riCandidates).hasSize(1);
         assertThat(riCandidates.get(0).sourceId()).isEqualTo(ri.id());
         assertThat(riCandidates.get(0).outstandingAmount()).isEqualByComparingTo(ri.grandTotal());
-        // Both deals' deposit notices show up (dealA's own + dealB's own) — 2 DEPOSIT_NOTICE rows.
-        assertThat(dnCandidates).hasSize(2);
+        // dealA's deposit is paid, so only dealB's deposit notice is still owed.
+        assertThat(dnCandidates).singleElement().satisfies(c -> assertThat(c.sourceId()).isEqualTo(dealB.depositNoticeId()));
         assertThat(result.alreadyBilled()).isEmpty();
+
+        // เรียน (feedback #74): an invoice addressed to another customer-list row bills under that customer instead, and
+        // once a billing note claims it, เรียน may not change (the note would no longer find it for its customer)
+        CustomerDto named = createCustomer("Cand1Named");
+        remainingInvoiceService.updateDraft(ri.id(), new th.co.glr.hr.deposit.RemainingInvoiceDraftRequest(
+            null, null, null, null, null, null, named.id(), null), salesActor);
+        assertThat(billingNoteService.candidates(named.id(), accountActor).candidates())
+            .extracting(BillingNoteCandidateDto::sourceId).containsExactly(ri.id());
+        assertThat(billingNoteService.candidates(customer.id(), accountActor).candidates())
+            .noneMatch(c -> "REMAINING_INVOICE".equals(c.sourceType()));
+        billingNoteService.createDraft(named.id(), new BillingNoteDraftRequest("GOODS", null, null, null,
+            List.of(new BillingNoteLineSelection("REMAINING_INVOICE", ri.id(), null, null, null, null, null))),
+            employeeWithGrantActor);
+        assertThat(catchThrowableOfType(() -> remainingInvoiceService.updateDraft(ri.id(),
+            new th.co.glr.hr.deposit.RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, true), salesActor),
+            ApiException.class).getStatus()).isEqualTo(HttpStatus.CONFLICT);
     }
 
     @Test
@@ -421,7 +439,7 @@ class BillingNoteServiceIntegrationTest extends AbstractPostgresIntegrationTest 
         CustomerDto customer = createCustomer("FlagOnlyIssue");
         BillingNoteDocumentDto draft = billingNoteService.createDraft(customer.id(),
             manualDraftRequest(null, "100.00"), employeeWithGrantActor);
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", Map.of("id", hrActor.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", hrActor.id()));
 
         assertThatThrownBy(() -> billingNoteService.issue(draft.id(), hrActor))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
@@ -544,7 +562,7 @@ class BillingNoteServiceIntegrationTest extends AbstractPostgresIntegrationTest 
             email, null, divisionSourceCode, divisionNameTh, divisionNameTh,
             null, null, null, "ACT", new BigDecimal("30000"), null, null, null, null, null, null, null));
         if (canIssueBillingNote) {
-            jdbc.update("UPDATE hr.employee SET can_issue_billing_note = TRUE WHERE employee_id = :id",
+            jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_BILLING_NOTE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
                 Map.of("id", id));
         }
         return id;

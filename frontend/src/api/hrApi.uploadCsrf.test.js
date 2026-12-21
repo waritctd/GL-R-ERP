@@ -81,7 +81,7 @@ describe('multipart uploads carry the CSRF header', () => {
 describe('every unsafe raw fetch() in hrApi.js sends the CSRF header', () => {
   function rawFetchCalls() {
     const calls = [];
-    const pattern = /(?<![\w.])fetch\(/g;
+    const pattern = /(?<![\w.])(?:fetch|apiFetch)\(/g;
     for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
       let depth = 1;
       let end = match.index + match[0].length;

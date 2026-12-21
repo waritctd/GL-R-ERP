@@ -127,7 +127,7 @@ export default [
     // stay on too, because `page.evaluate(() => window...)` callbacks are written in these same
     // files and run in Chromium. Until 2026-10-18 `npm run lint` covered `src` only, so this
     // folder had 40 silent no-undef errors and nothing in CI could see a typo here.
-    files: ['e2e-real/**/*.js', 'playwright.real.config.js'],
+    files: ['e2e-real/**/*.js', 'playwright.real.config.js', 'scripts/start-e2e-backend.mjs', 'scripts/speed/**/*.{js,mjs}'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

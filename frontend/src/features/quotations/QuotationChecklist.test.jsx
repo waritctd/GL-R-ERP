@@ -11,7 +11,7 @@ const entries = [
   { check: 'dealProject', message: 'ดีลนี้ยังไม่มีโครงการ (แก้ได้ที่หน้ารายละเอียดดีล)', targetId: null, blocking: false },
   // QA-34: บันทึกร่าง still works, but ส่งขออนุมัติ is disabled until it is filled.
   {
-    check: 'fullPaymentTerm', message: 'มัดจำ 0% กรุณาเลือกเงื่อนไขการชำระเงิน', targetId: 'fullPaymentTerm',
+    check: 'leadTime', message: 'กรุณาระบุระยะเวลานำเข้า', targetId: 'lead-min-0',
     blocking: false, submitBlocking: true,
   },
 ];
@@ -31,10 +31,10 @@ describe('QuotationChecklist', () => {
     const submitGroup = screen.getByText('ต้องกรอกก่อนส่งขออนุมัติ — ยังบันทึกร่างได้').parentElement;
     // Announced like the blocking group: it disables ส่งขออนุมัติ.
     expect(submitGroup.getAttribute('role')).toBe('alert');
-    expect(within(submitGroup).getByText('มัดจำ 0% กรุณาเลือกเงื่อนไขการชำระเงิน')).not.toBeNull();
+    expect(within(submitGroup).getByText('กรุณาระบุระยะเวลานำเข้า')).not.toBeNull();
     expect(within(submitGroup).queryByText('ยังไม่ได้กรอกที่อยู่ลูกค้า')).toBeNull();
-    expect(within(blocking).queryByText('มัดจำ 0% กรุณาเลือกเงื่อนไขการชำระเงิน')).toBeNull();
-    expect(within(warnings).queryByText('มัดจำ 0% กรุณาเลือกเงื่อนไขการชำระเงิน')).toBeNull();
+    expect(within(blocking).queryByText('กรุณาระบุระยะเวลานำเข้า')).toBeNull();
+    expect(within(warnings).queryByText('กรุณาระบุระยะเวลานำเข้า')).toBeNull();
     expect(screen.getByText('ควรกรอก — ไม่บังคับ ยังบันทึกและส่งขออนุมัติได้')).not.toBeNull();
   });
 

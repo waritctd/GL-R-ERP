@@ -183,7 +183,7 @@ class DealEntryAccessIntegrationTest extends AbstractPostgresIntegrationTest {
     // ── helpers ─────────────────────────────────────────────────────────────────────────────
 
     private void grantQuotationCapability(long employeeId) {
-        jdbc.update("UPDATE hr.employee SET can_create_quotation = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'CREATE_QUOTATION' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("id", employeeId));
     }
 

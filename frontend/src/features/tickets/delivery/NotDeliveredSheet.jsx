@@ -36,7 +36,6 @@ export function NotDeliveredSheet({ ticketId, item, onClose, onDone }) {
       title="ไม่ได้รับของ"
       subtitle={name}
       onClose={save.isPending ? () => {} : onClose}
-      placement="sheet-on-phone"
       testId="not-delivered-sheet"
       footer={(
         <div className="flex w-full flex-col gap-1">

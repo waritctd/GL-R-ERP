@@ -21,8 +21,38 @@ public record DepositNoticeDraftRequest(
     // The draft's updatedAt as this client last read it. null skips the stale-save check (older clients).
     OffsetDateTime expectedUpdatedAt,
     // ผู้จัดทำ: the deal's owner, keyer or a sales manager; null keeps the stored preparer.
-    Long preparerId
+    Long preparerId,
+    // เรียน choice (feedback #74), see IssueNames.Choice; both null keeps what is stored. Update only: create starts from
+    // the quotation's customer.
+    Long addresseeCustomerId,
+    Boolean addresseeReset,
+    // feedback #88: the VAT-inclusive deposit the rep typed (typed mode). null with depositPercent set = percent mode;
+    // both null keeps what is stored.
+    BigDecimal depositTotal
 ) {
+    /** Without a typed total (percent mode / keep). */
+    public DepositNoticeDraftRequest(String customerName, String customerTaxId, String customerAddress,
+                                     String projectName, String reference, BigDecimal depositPercent,
+                                     List<String> notes, List<DepositNoticeItemRequest> items,
+                                     OffsetDateTime expectedUpdatedAt, Long preparerId, Long addresseeCustomerId,
+                                     Boolean addresseeReset) {
+        this(customerName, customerTaxId, customerAddress, projectName, reference, depositPercent, notes, items,
+            expectedUpdatedAt, preparerId, addresseeCustomerId, addresseeReset, null);
+    }
+
+    /** Keeps the stored เรียน. */
+    public DepositNoticeDraftRequest(String customerName, String customerTaxId, String customerAddress,
+                                     String projectName, String reference, BigDecimal depositPercent,
+                                     List<String> notes, List<DepositNoticeItemRequest> items,
+                                     OffsetDateTime expectedUpdatedAt, Long preparerId) {
+        this(customerName, customerTaxId, customerAddress, projectName, reference, depositPercent, notes, items,
+            expectedUpdatedAt, preparerId, null, null);
+    }
+
+    IssueNames.Choice nameChoice() {
+        return new IssueNames.Choice(addresseeCustomerId, addresseeReset);
+    }
+
     /** Without a stamp: creation and the server-side callers. */
     public DepositNoticeDraftRequest(String customerName, String customerTaxId, String customerAddress,
                                      String projectName, String reference, BigDecimal depositPercent,

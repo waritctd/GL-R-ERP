@@ -7,6 +7,8 @@ import { Button } from '../../components/common/Button.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import { Modal } from '../../components/common/Modal.jsx';
+import { PhoneCard, PhoneFileIcon, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { downloadBlob } from '../../utils/download.js';
@@ -20,6 +22,7 @@ import { canViewDealQuotation, dealQuotationStatusLabel, depositTermsSummary } f
 import { depositNoticeFileName } from '../deposits/createDepositNoticeDraft.js';
 import { isRemainingInvoiceReady } from './remainingInvoiceReadiness.js';
 import { buttonVariants } from '../../components/common/Button.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { RemainingInvoiceDialog } from './RemainingInvoiceDialog.jsx';
 import { attachTypeLabel } from './dealTrackingMeta.js';
@@ -28,6 +31,7 @@ import {
   groupDirectQuotations, groupLegacyQuotations, groupRemainingInvoices, sortGroupsNewestFirst,
 } from './dealDocumentVersions.js';
 import { isOversightReader, isSalesOwner } from './dealOwnership.js';
+import { AiAwaitingChip, aiText } from './NoticeAi.jsx';
 
 /** Same read gate as ImportRequestService#requireRead: import / CEO / sales_manager, or the OWNING sales rep. */
 export function canReadStoredImportRequests(user, summary) {
@@ -111,6 +115,7 @@ export function DealDocumentRegister({
   ticketId,
   user,
   summary,
+  chain = null,
   sections,
   canViewPricingRequests,
   canViewDocumentsTab,
@@ -129,11 +134,16 @@ export function DealDocumentRegister({
   const [busyKey, setBusyKey] = useState(null);
   const [remainingInvoiceDialogOpen, setRemainingInvoiceDialogOpen] = useState(false);
   const quotationsOnly = part === 'quotations';
+  // M19: on a phone the ไฟล์ tab is flat rows, the current quotation included; a row opens that document's sheet.
+  const phone = useIsMobile();
+  const flatFiles = part === 'files' && phone;
+  const [openRow, setOpenRow] = useState(null);
+  const [now] = useState(() => Date.now());
 
   // Unchanged from the pre-Slice-D `documents` tab gate (ticketDetailTabs.js) — see this file's own header
   // comment for why it stays a two-part role+section check rather than collapsing to just
   // `canViewPricingRequests`.
-  const canViewQuotations = part !== 'files' && canViewPricingRequests && Boolean(sections?.dealQuotation || sections?.quotation);
+  const canViewQuotations = (part !== 'files' || flatFiles) && canViewPricingRequests && Boolean(sections?.dealQuotation || sections?.quotation);
   // Mirrors DepositNoticeService#requireTicketViewer via salesViewScope's own `depositNotice` section id (see
   // header comment) — governs BOTH the deposit notice and the remaining invoice.
   const canViewDepositAndInvoice = !quotationsOnly && Boolean(sections?.depositNotice);
@@ -225,7 +235,7 @@ export function DealDocumentRegister({
   );
   const quotationDocCount = chainGroups.length + legacyGroups.length + directGroups.length;
 
-  const remainingInvoiceReady = isRemainingInvoiceReady(summary);
+  const remainingInvoiceReady = isRemainingInvoiceReady(summary, chain);
 
   async function handleDownload(key, run) {
     setBusyKey(key);
@@ -368,23 +378,29 @@ export function DealDocumentRegister({
     // The number links to the quotation (the query that lists these is gated on canViewDealQuotation).
     to: `/quotations/${q.id}`,
   });
+  // S9: the AI number and the amber chip ride the document's terms line.
+  const aiLine = (d) => (aiText(d) || d.aiAwaitingMoney ? <>{aiText(d)} <AiAwaitingChip notice={d} /></> : null);
   const depositItem = (doc) => ({
     id: doc.id,
+    terms: aiLine(doc),
     testId: `document-version-deposit-${doc.id}`,
     title: doc.docNumber ?? `ร่างใบแจ้งยอดมัดจำ #${doc.id}`,
     status: depositNoticeStatusLabel(doc.status),
     date: doc.issueDate ?? doc.createdAt,
-    meta: `มัดจำ ${Math.round(Number(doc.depositPercent ?? 0.5) * 100)}%`,
+    meta: doc.status === 'CANCELLED'
+      ? `ยกเลิกโดย ${doc.cancelledByName || '-'} · เหตุผล: ${doc.cancelReason ?? '-'}`
+      : `มัดจำ ${Math.round(Number(doc.depositPercent ?? 0.5) * 100)}%`,
     // GLA-117: a SUPERSEDED notice was once ISSUED and DepositNoticeService#getPdf/getXlsx re-render from that
     // persisted snapshot with no status guard — so it stays downloadable exactly like an ISSUED one. Only DRAFT
     // (never rendered, no doc number yet) has no download actions.
-    actions: doc.status === 'ISSUED' || doc.status === 'SUPERSEDED'
+    actions: doc.status === 'ISSUED' || doc.status === 'SUPERSEDED' || doc.status === 'CANCELLED'
       ? pdfXlsx('deposit', downloadDepositNotice, doc) : [],
   });
   const remainingItem = (v) => ({
     id: v.id,
+    terms: aiLine(v),
     testId: `document-version-remaining-${v.id}`,
-    title: v.docNumber ?? 'ใบแจ้งหนี้ส่วนที่เหลือ (ยังไม่ออกเลข)',
+    title: v.docNumber ? `${v.docNumber}${v.partial ? ' (บางส่วน)' : ''}` : v.partial ? 'ใบแจ้งหนี้บางส่วน (ยังไม่ออกเลข)' : 'ใบแจ้งหนี้ส่วนที่เหลือ (ยังไม่ออกเลข)',
     status: depositNoticeStatusLabel(v.status),
     date: v.issuedAt ?? v.createdAt,
     amount: v.grandTotal,
@@ -416,6 +432,92 @@ export function DealDocumentRegister({
     ...legacyGroups.map((g) => ({ ...g, toItem: legacyItem })),
     ...directGroups.map((g) => ({ ...g, toItem: directItem })),
   ]);
+
+  const dialogs = (
+    <>
+      {pdfSheet ? (
+        <DocumentDownloadSheet kind={pdfSheet.kind} documentId={pdfSheet.row.id} ticketId={ticketId}
+          reference={pdfSheet.row.reference} canSave={canWriteRemainingInvoice} onClose={() => setPdfSheet(null)} onDownload={downloadFromSheet} />
+      ) : null}
+      {remainingInvoiceDialogOpen ? (
+        <RemainingInvoiceDialog ticketId={ticketId} canWrite={canWriteRemainingInvoice} user={user} showToast={showToast}
+          onClose={() => setRemainingInvoiceDialogOpen(false)} />
+      ) : null}
+    </>
+  );
+
+  // The readiness row (create/download via the dialog). Its title says what the button DOES, so it does not repeat the
+  // section heading.
+  const remainingReadinessRow = (
+    <DocumentRow
+      icon="fileText"
+      title="ออกใบแจ้งหนี้ส่วนที่เหลือ"
+      meta={remainingInvoiceReady ? 'พร้อมดาวน์โหลด' : 'ยังไม่ถึงขั้นตอน (ต้องออกใบเสนอราคาและสินค้าพร้อมส่งมอบก่อน)'}
+      status={{ label: remainingInvoiceReady ? 'พร้อมใช้งาน' : 'รอขั้นตอน', tone: remainingInvoiceReady ? 'success' : 'neutral' }}
+      actions={remainingInvoiceReady ? [
+        { label: 'Excel', busy: false, onClick: openRemainingInvoiceDialog },
+      ] : []}
+    />
+  );
+
+  if (flatFiles) {
+    const line = (item, lead) => [lead, item.status?.label, item.date ? formatThaiDate(item.date) : null].filter(Boolean).join(' · ');
+    const row = (key, title, head, sub, content) => ({
+      key, title, sub, content,
+      isNew: head?.date != null && now - new Date(head.date).getTime() < 24 * 60 * 60 * 1000,
+    });
+    const rows = [
+      ...quotationGroups.map((g) => {
+        const items = g.versions.map(g.toItem);
+        return row(`quotation-${g.key}`, `ใบเสนอราคา ${items[0].title}`, items[0], line(items[0]), <DocumentGroup items={items} />);
+      }),
+      ...depositGroups.map((g) => {
+        const items = g.versions.map(depositItem);
+        return row(`deposit-${g.key}`, 'ใบแจ้งยอดเงินรับมัดจำ', items[0], line(items[0]), <DocumentGroup items={items} />);
+      }),
+      ...importRequestRows.map((r) => {
+        const item = importRequestItem(r);
+        return row(`ir-${r.id}`, `ใบขอซื้อ ${r.docNumber ?? '(ฉบับร่าง)'}`, item, [r.factoryName, item.status.label].filter(Boolean).join(' · '), <DocumentGroup items={[item]} />);
+      }),
+    ];
+    if (canViewDepositAndInvoice && (remainingInvoiceReady || remainingGroups.length > 0)) {
+      const head = remainingGroups[0] ? remainingItem(remainingGroups[0].versions[0]) : null;
+      rows.push(row('remaining', 'ใบแจ้งหนี้ส่วนที่เหลือ', head, head ? line(head) : 'พร้อมดาวน์โหลด', (
+        <>
+          {remainingReadinessRow}
+          {renderGroups(remainingGroups, remainingItem)}
+        </>
+      )));
+    }
+    if (!canViewDepositAndInvoice && !canViewImportRequests && rows.length === 0) return null;
+    const loading = depositNoticesQuery.isLoading || remainingInvoicesQuery.isLoading || importRequestsQuery.isLoading;
+    const opened = rows.find((r) => r.key === openRow);
+    return (
+      <div data-testid={panelTestId}>
+        <PhoneSection title="เอกสารจากระบบ" meta={`${rows.length} ฉบับ`}>
+          {importRequestsQuery.isError ? <p className="m-0 text-sm font-bold text-danger">โหลดใบขอซื้อไม่สำเร็จ — ลองรีเฟรชหน้านี้</p> : null}
+          {directQuotationsQuery.isError || depositNoticesQuery.isError || remainingInvoicesQuery.isError
+            ? <p role="alert" className="m-0 text-sm font-bold text-danger">โหลดเอกสารบางรายการไม่สำเร็จ — ลองรีเฟรชหน้านี้</p> : null}
+          {rows.length > 0 ? (
+            <PhoneCard>
+              {rows.map((r) => (
+                <PhoneRow key={r.key} data-testid={`file-row-${r.key}`} onClick={() => setOpenRow(r.key)} chevron={!r.isNew}
+                  title={<span className="flex items-center gap-3"><PhoneFileIcon tone="doc" /><span className="flex min-w-0 flex-col"><span className="text-phone-md [overflow-wrap:anywhere]">{r.title}</span><small className="text-sm font-normal text-text-muted">{r.sub}</small></span></span>}
+                  trailing={r.isNew ? <PhonePill tone="info">ใหม่</PhonePill> : null} />
+              ))}
+            </PhoneCard>
+          ) : loading ? <Skeleton height={56} /> : <p className="m-0 px-1 text-sm text-text-muted">ยังไม่มีเอกสารจากระบบ</p>}
+        </PhoneSection>
+        {/* Closed while a download sheet / dialog is up, so two dialogs never stack. */}
+        {opened && !pdfSheet && !remainingInvoiceDialogOpen ? (
+          <Modal title={opened.title} closeLabel="ปิด" onClose={() => setOpenRow(null)}>
+            <div className="flex flex-col gap-3 p-4">{opened.content}</div>
+          </Modal>
+        ) : null}
+        {dialogs}
+      </div>
+    );
+  }
 
   return (
     <Panel flush className="flex flex-col" title={panelTitle} actions={quotationsOnly ? quotationsAction : null} data-testid={panelTestId}>
@@ -455,17 +557,8 @@ export function DealDocumentRegister({
 
       {canViewDepositAndInvoice ? (
         <RegisterSection testId="register-remaining-invoice" title="ใบแจ้งหนี้ส่วนที่เหลือ" count={remainingGroups.length} unit="เอกสาร">
-          {/* The readiness row (create/download via the dialog) always leads the section; the stored versions follow. Its
-           * title says what the button DOES, so it does not repeat the section heading. */}
-          <DocumentRow
-            icon="fileText"
-            title="ออกใบแจ้งหนี้ส่วนที่เหลือ"
-            meta={remainingInvoiceReady ? 'พร้อมดาวน์โหลด' : 'ยังไม่ถึงขั้นตอน (ต้องออกใบเสนอราคาและสินค้าพร้อมส่งมอบก่อน)'}
-            status={{ label: remainingInvoiceReady ? 'พร้อมใช้งาน' : 'รอขั้นตอน', tone: remainingInvoiceReady ? 'success' : 'neutral' }}
-            actions={remainingInvoiceReady ? [
-              { label: 'Excel', busy: false, onClick: openRemainingInvoiceDialog },
-            ] : []}
-          />
+          {/* The readiness row always leads the section; the stored versions follow. */}
+          {remainingReadinessRow}
           {remainingGroups.length > 0 ? (
             renderGroups(remainingGroups, remainingItem)
           ) : remainingInvoicesQuery.isLoading ? (
@@ -518,14 +611,7 @@ export function DealDocumentRegister({
         </RegisterSection>
       ) : null}
 
-      {pdfSheet ? (
-        <DocumentDownloadSheet kind={pdfSheet.kind} documentId={pdfSheet.row.id} ticketId={ticketId}
-          reference={pdfSheet.row.reference} canSave={canWriteRemainingInvoice} onClose={() => setPdfSheet(null)} onDownload={downloadFromSheet} />
-      ) : null}
-      {remainingInvoiceDialogOpen ? (
-        <RemainingInvoiceDialog ticketId={ticketId} canWrite={canWriteRemainingInvoice} showToast={showToast}
-          onClose={() => setRemainingInvoiceDialogOpen(false)} />
-      ) : null}
+      {dialogs}
     </Panel>
   );
 }
@@ -582,6 +668,45 @@ const TOUCH_TARGET = 'nav-drawer:min-h-11 nav-drawer:min-w-11';
 function DocumentRow({ testId, icon, title, meta, status, date, amount, recipient, flag, terms, actions = [], muted = false, to }) {
   const hasAmount = amount !== undefined && amount !== null;
   const metaText = [date ? formatThaiDate(date) : null, meta].filter(Boolean).join(' · ');
+  const phone = useIsMobile();
+  if (phone) {
+    // M06 / M19: a tappable row (number, date · meta, status pills, amount), its downloads under it as full-width buttons.
+    const name = <b className={cn('text-phone-md [overflow-wrap:anywhere]', muted && 'font-semibold text-text-muted')}>{title}</b>;
+    return (
+      <div data-testid={testId} className="flex flex-col gap-2 py-2">
+        <div className="flex min-h-12 items-center gap-3">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            {to ? <Link to={to} className="text-text no-underline">{name}</Link> : name}
+            {metaText ? <small className="text-sm text-text-muted">{metaText}</small> : null}
+            {terms ? <small data-testid="document-terms" className="text-sm text-text-secondary">{terms}</small> : null}
+            <span className="mt-1 flex flex-wrap gap-1.5">
+              {status ? <StatusBadge tone={status.tone}>{status.label}</StatusBadge> : null}
+              {flag ? <span data-testid="document-flag" className="rounded-pill bg-primary-bg px-2 text-sm font-bold text-primary">{flag}</span> : null}
+              {recipient && !muted ? (
+                <span data-testid="document-recipient" className="max-w-full truncate rounded-pill bg-surface-subtle px-2 text-sm font-bold text-text-secondary">
+                  <span className="sr-only">สำหรับ: </span>{recipient}
+                </span>
+              ) : null}
+            </span>
+          </span>
+          {hasAmount ? <span className="whitespace-nowrap text-right text-phone-md font-bold tabular-nums">{formatMoney(amount)}</span> : null}
+          {to ? <Icon name="chevronRight" size={18} className="flex-none text-text-muted" aria-hidden="true" /> : null}
+        </div>
+        {actions.length > 0 ? (
+          <div className="flex gap-2">
+            {actions.map((action) => (action.href ? (
+              <a key={action.label} href={action.href} target="_blank" rel="noreferrer"
+                className={cn(buttonVariants({ variant: 'secondary' }), 'min-h-11 flex-1')}>{action.label}</a>
+            ) : (
+              <Button key={action.label} type="button" variant="secondary" className="min-h-11 flex-1" disabled={action.busy} onClick={action.onClick}>
+                {action.busy ? 'กำลังดาวน์โหลด…' : action.label}
+              </Button>
+            )))}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     // Line 1: number + status + recipient (wraps). Line 2: date/meta. Line 3 (mobile) / right side
     // of line 2 (desktop): amount on the left, actions on the right.

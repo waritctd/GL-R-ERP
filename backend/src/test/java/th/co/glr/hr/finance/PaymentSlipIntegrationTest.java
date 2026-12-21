@@ -1,0 +1,259 @@
+package th.co.glr.hr.finance;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockMultipartFile;
+import th.co.glr.hr.attachment.FileStorageService;
+import th.co.glr.hr.audit.AuditLogRepository;
+import th.co.glr.hr.audit.AuditService;
+import th.co.glr.hr.auth.EmployeeAuthRepository;
+import th.co.glr.hr.auth.UserPrincipal;
+import th.co.glr.hr.common.ApiException;
+import th.co.glr.hr.employee.EmployeeCodeGenerator;
+import th.co.glr.hr.employee.EmployeeReferenceRepository;
+import th.co.glr.hr.employee.EmployeeRepository;
+import th.co.glr.hr.notification.NotificationRepository;
+import th.co.glr.hr.notification.SalesNotificationMailer;
+import th.co.glr.hr.paymentslip.PaymentSlipDto;
+import th.co.glr.hr.paymentslip.PaymentSlipRepository;
+import th.co.glr.hr.paymentslip.PaymentSlipService;
+import th.co.glr.hr.ticket.RecordPaymentRequest;
+
+/** Spec 0006: account records customer money only from a waiting slip. */
+class PaymentSlipIntegrationTest extends FinanceDealTestBase {
+    private PaymentSlipService slips;
+    private PaymentSlipRepository repository;
+    private UserPrincipal otherRep;
+
+    @BeforeEach
+    void wireSlips() {
+        repository = new PaymentSlipRepository(jdbc);
+        slips = new PaymentSlipService(repository, tickets, depositNotices, attachments,
+            new FileStorageService("/tmp/glr-payment-slip-test-uploads"),
+            new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), new EmployeeAuthRepository(jdbc),
+            new AuditService(new AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()));
+        otherRep = principal(createEmployee(
+            new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc), new EmployeeCodeGenerator(jdbc)),
+            "พนักงานขายอีกคน ทดสอบ", "fin-sales2@glr.co.th"), "sales");
+    }
+
+    private PaymentSlipDto send(long ticketId, String amount, UserPrincipal actor) {
+        return send(ticketId, amount, null, actor);
+    }
+
+    private PaymentSlipDto send(long ticketId, String amount, String invoiceNumber, UserPrincipal actor) {
+        return slips.submit(ticketId, new MockMultipartFile("file", "slip.jpg", "image/jpeg", new byte[] {1}),
+            new BigDecimal(amount), LocalDate.of(2026, 1, 5), null, invoiceNumber, actor);
+    }
+
+    private static RecordPaymentRequest payment(String kind, String amount, Long slipId) {
+        return new RecordPaymentRequest(kind, new BigDecimal(amount), null, null, null, null, false, slipId);
+    }
+
+    @Test
+    void moneyIsRecordedOnlyFromAWaitingSlipOfThatDeal_andOnlyOnce() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        long other = createS15Deal("DEPOSIT_PAID");
+        long foreign = send(other, "1000", salesRep).id();
+
+        assertStatus(400, () -> service.recordPayment(deal, payment("BALANCE", "1000", null), accountUser, false, null));
+        assertStatus(409, () -> service.recordPayment(deal, payment("BALANCE", "1000", foreign), accountUser, false, foreign));
+        assertThat(receiptCount(deal)).isZero();
+
+        // any sales user may send, not only the deal's own rep
+        long slip = send(deal, "1000", otherRep).id();
+        service.recordPayment(deal, payment("BALANCE", "1000", slip), accountUser, false, slip);
+        assertThat(receiptCount(deal)).isEqualTo(1);
+        assertThat(repository.find(slip).orElseThrow().status()).isEqualTo("CONFIRMED");
+        assertThat(repository.find(slip).orElseThrow().receiptId()).isNotNull();
+        assertThat(repository.missing()).noneMatch(r -> r.ticketId() == deal);
+
+        assertStatus(409, () -> service.recordPayment(deal, payment("BALANCE", "1000", slip), accountUser, false, slip));
+        assertThat(receiptCount(deal)).isEqualTo(1);
+
+        // Sales Support records the same way, and only from a slip
+        long supportDeal = createS15Deal("DEPOSIT_PAID");
+        assertStatus(400, () -> service.recordPayment(supportDeal, payment("BALANCE", "1000", null), supportRecorder, false, null));
+        long supportSlip = send(supportDeal, "1000", salesRep).id();
+        service.recordPayment(supportDeal, payment("BALANCE", "1000", supportSlip), supportRecorder, false, supportSlip);
+        assertThat(receiptCount(supportDeal)).isEqualTo(1);
+        assertThat(repository.find(supportSlip).orElseThrow().status()).isEqualTo("CONFIRMED");
+
+        // an adjustment takes money out: no customer slip exists for it
+        service.recordPayment(deal, payment("ADJUSTMENT", "100", null), accountUser, false, null);
+        assertThat(receiptCount(deal)).isEqualTo(2);
+    }
+
+    /** The money list's IV state of a confirmed round, as a slip standing for the invoice drives it. */
+    private void roundWithInvoice(long deal, String invoiceNumber) {
+        jdbc.update("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, invoice_number, invoice_total)
+            VALUES (:t, 1, 'INVOICED', :n, 1000)
+            """, new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("t", deal).addValue("n", invoiceNumber));
+    }
+
+    private String ivMoneyState(String invoiceNumber) {
+        return new th.co.glr.hr.salesdocuments.SalesDocumentsRepository(jdbc, tickets,
+            new th.co.glr.hr.ticket.QuietRule(jdbc, 14)).taxInvoices(null, null, invoiceNumber).stream()
+            .filter(r -> "IV".equals(r.kind()) && invoiceNumber.equals(r.number())).findFirst().orElseThrow().moneyState();
+    }
+
+    private long invoiceSlip(long deal, String invoiceNumber) {
+        long id = send(deal, "1000", salesRep).id();
+        jdbc.update("UPDATE sales.payment_slip SET source_invoice_number = :n WHERE slip_id = :id",
+            new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("n", invoiceNumber).addValue("id", id));
+        return id;
+    }
+
+    @Test
+    void confirmingASlipThatStandsForAnInvoiceMarksTheInvoicePaid() {
+        // (a) the invoice slip confirmed straight from the finance page
+        long dealA = createS15Deal("DEPOSIT_PAID");
+        roundWithInvoice(dealA, "IVT-A");
+        long slipA = invoiceSlip(dealA, "IVT-A");
+        assertThat(ivMoneyState("IVT-A")).isEqualTo("SLIP_WAITING");
+        service.recordPayment(dealA, payment("BALANCE", "1000", slipA), supportRecorder, false, slipA);
+        assertThat(ivMoneyState("IVT-A")).isEqualTo("PAID");
+
+        // (b) sent back, the rep attaches a new slip, account confirms that one
+        long dealB = createS15Deal("DEPOSIT_PAID");
+        roundWithInvoice(dealB, "IVT-B");
+        long slipB = invoiceSlip(dealB, "IVT-B");
+        slips.sendBack(slipB, "ไม่ชัด", supportRecorder);
+        assertThat(ivMoneyState("IVT-B")).isEqualTo("SLIP_SENT");
+        long again = send(dealB, "1000", salesRep).id();
+        service.recordPayment(dealB, payment("BALANCE", "1000", again), accountUser, false, again);
+        assertThat(ivMoneyState("IVT-B")).isEqualTo("PAID");
+
+        // (c) attached from the invoice block (carries the number), sent back, re-attached plain, confirmed
+        long dealC = createS15Deal("DEPOSIT_PAID");
+        roundWithInvoice(dealC, "IVT-C");
+        assertStatus(400, () -> send(dealC, "1000", "IVT-NOPE", salesRep));
+        long fromIv = send(dealC, "1000", "IVT-C", salesRep).id();
+        slips.sendBack(fromIv, "ไม่ชัด", supportRecorder);
+        long plain = send(dealC, "1000", salesRep).id();
+        service.recordPayment(dealC, payment("BALANCE", "1000", plain), accountUser, false, plain);
+        assertThat(ivMoneyState("IVT-C")).isEqualTo("PAID");
+    }
+
+    @Test
+    void finalPaymentRefusesASlipShortOfWhatIsOwed() {
+        long deal = createS15Deal("AWAITING_FINAL_PAYMENT");
+        sql("UPDATE sales.ticket SET sales_stage = 'DELIVERY_SCHEDULING' WHERE ticket_id = :id", deal);
+        long shortSlip = send(deal, "10", salesRep).id();
+
+        assertStatus(409, () -> service.confirmFinalPayment(deal, accountUser, false, shortSlip));
+        assertThat(receiptCount(deal)).isZero();
+
+        long full = send(deal, "200000", salesRep).id();
+        service.confirmFinalPayment(deal, accountUser, false, full);
+        assertThat(paymentStatusOf(deal)).isEqualTo("FULLY_PAID");
+    }
+
+    @Test
+    void returnWithdrawAndLinkNeverRecordMoney_andOnlyTheRightPeopleMayDoThem() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        long returned = send(deal, "500", salesRep).id();
+
+        assertStatus(403, () -> slips.sendBack(returned, "ไม่ชัด", salesRep));
+        assertStatus(400, () -> slips.sendBack(returned, " ", accountUser));
+        assertThat(slips.sendBack(returned, "ไม่ชัด", supportRecorder).status()).isEqualTo("RETURNED");
+        assertStatus(409, () -> slips.withdraw(returned, salesRep));
+
+        long mine = send(deal, "500", salesRep).id();
+        assertStatus(403, () -> slips.withdraw(mine, otherRep));
+        assertThat(slips.withdraw(mine, salesRep).status()).isEqualTo("WITHDRAWN");
+
+        // money already on the deal: attach the slip, record nothing
+        insertPayment(deal, "DEPOSIT", new BigDecimal("500.00"));
+        assertThat(repository.missing()).anyMatch(r -> r.ticketId() == deal);
+        long receiptId = repository.latestManualReceiptId(deal);
+        long late = send(deal, "500", otherRep).id();
+        assertThat(slips.link(late, receiptId, accountUser).status()).isEqualTo("CONFIRMED");
+        assertThat(receiptCount(deal)).isEqualTo(1);
+        assertThat(repository.missing()).noneMatch(r -> r.ticketId() == deal);
+
+        // another rep reads their own slips, not the owner's; ceo reads; others get nothing
+        assertThat(slips.list(deal, null, otherRep)).extracting(PaymentSlipDto::id).containsExactly(late);
+        assertStatus(404, () -> slips.requireReadable(mine, otherRep));
+        assertThat(slips.list(deal, null, salesRep)).hasSize(3);
+        assertStatus(403, () -> send(deal, "1", importUser));
+        assertStatus(403, () -> slips.list(deal, null, importUser));
+        assertStatus(403, () -> slips.openDeals("", accountUser));
+    }
+
+    @Test
+    void aWaitingSlipPutsADealWithNoDepositInAccountsSight() {
+        long deal = createTicket("PRESENTATION");
+        assertThat(tickets.isInAccountScope(deal)).isFalse();
+        send(deal, "100", salesRep);
+        assertThat(tickets.isInAccountScope(deal)).isTrue();
+        // the slip is not one of the deal's documents
+        assertThat(attachments.findByTicketId(deal)).isEmpty();
+    }
+
+    @Test
+    void aConfirmedOrderStaysInAccountAndImportSightAtAnyStage() {
+        long deal = createTicket("PRESENTATION");
+        assertThat(tickets.isInAccountScope(deal)).isFalse();
+        assertThat(tickets.isInImportScope(deal)).isFalse();
+        tickets.updatePaymentStatusUnchecked(deal, "CUSTOMER_CONFIRMED");
+        assertThat(tickets.isInAccountScope(deal)).isTrue();
+        assertThat(tickets.isInImportScope(deal)).isTrue();
+    }
+
+    @Test
+    void aConfirmedSlipFollowsTheReceivedAmount_andItsAmountCanBeCorrectedWithoutMovingTheMoney() {
+        long deal = createS15Deal("DEPOSIT_NOTICE_ISSUED");
+        long slip = send(deal, "100000", salesRep).id(); // sales typed the full price
+
+        // the sender fixes it while it waits; accounting cannot (it confirms by the received amount instead)
+        assertStatus(409, () -> slips.editAmount(slip, new BigDecimal("50000"), supportRecorder));
+        assertStatus(403, () -> slips.editAmount(slip, new BigDecimal("50000"), otherRep));
+        assertThat(slips.editAmount(slip, new BigDecimal("100000.00").add(BigDecimal.ONE), salesRep).amount())
+            .isEqualByComparingTo("100001");
+        assertStatus(400, () -> slips.editAmount(slip, new BigDecimal("100001"), salesRep));
+        slips.editAmount(slip, new BigDecimal("100000"), salesRep);
+
+        service.confirmDepositPaid(deal, accountUser, false, new BigDecimal("50000"), slip);
+        PaymentSlipDto confirmed = repository.find(slip).orElseThrow();
+        assertThat(confirmed.amount()).isEqualByComparingTo("50000");
+        assertThat(confirmed.submittedAmount()).isEqualByComparingTo("100000");
+        assertThat(confirmed.receiptAmount()).isEqualByComparingTo("50000");
+        assertThat(confirmed.edits()).extracting(PaymentSlipDto.AmountEdit::source)
+            .containsExactly("SENDER", "SENDER", "CONFIRM");
+
+        // after confirm the sender and a money recorder may edit; nobody else. The receipt stays as confirmed.
+        assertStatus(403, () -> slips.editAmount(slip, new BigDecimal("60000"), otherRep));
+        PaymentSlipDto edited = slips.editAmount(slip, new BigDecimal("60000"), salesRep);
+        assertThat(edited.amount()).isEqualByComparingTo("60000");
+        assertThat(edited.receiptAmount()).isEqualByComparingTo("50000");
+        assertThat(edited.submittedAmount()).isEqualByComparingTo("100000"); // set once, never overwritten
+        assertThat(slips.editAmount(slip, new BigDecimal("70000"), supportRecorder).edits())
+            .extracting(PaymentSlipDto.AmountEdit::source).endsWith("SENDER", "RECORDER");
+
+        // saving the deposit amount again, even unchanged, brings the slip back to the receipt
+        service.editDepositAmount(deal, accountUser, new BigDecimal("50000"));
+        PaymentSlipDto followed = repository.find(slip).orElseThrow();
+        assertThat(followed.amount()).isEqualByComparingTo("50000");
+        assertThat(followed.edits()).extracting(PaymentSlipDto.AmountEdit::source).endsWith("DEPOSIT_EDIT");
+
+        // a raise moves the receipt and the slip together
+        service.editDepositAmount(deal, accountUser, new BigDecimal("55000"));
+        assertThat(repository.find(slip).orElseThrow().amount()).isEqualByComparingTo("55000");
+
+        long withdrawn = send(deal, "10", salesRep).id();
+        slips.withdraw(withdrawn, salesRep);
+        assertStatus(409, () -> slips.editAmount(withdrawn, new BigDecimal("20"), salesRep));
+    }
+
+    private static void assertStatus(int status, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class,
+            e -> assertThat(e.getStatus().value()).isEqualTo(status));
+    }
+}

@@ -13,7 +13,7 @@ import th.co.glr.hr.employee.UpsertEmployeeRequest;
 import th.co.glr.hr.support.AbstractPostgresIntegrationTest;
 
 /**
- * Real-DB proof that the per-employee {@code can_create_quotation} grant reaches the session
+ * Real-DB proof that the per-employee {@code CREATE_QUOTATION} grant reaches the session
  * principal: {@link SessionAccountResolver#current} re-reads the row on every call, so the grant
  * (and its revocation) takes effect without a re-login. Owner ruling 2026-10-14.
  */
@@ -41,9 +41,34 @@ class GrantHolderActsAsSalesIntegrationTest extends AbstractPostgresIntegrationT
         assertThat(resolver.current(id)).get().extracting(UserPrincipal::role).isEqualTo("qc");
     }
 
+    @Test
+    void employeeGrantsReadsTable_revokedAndInactiveDoNotCount() {
+        long id = createEmployee("ผู้ทดสอบสิทธิ์", "grant-read@glr.co.th", "QC", "QC-QC&ISO");
+        var cap = Capability.READ_ALL_SALES;
+        assertThat(EmployeeGrants.has(jdbc, id, cap)).as("neither").isFalse();
+
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'READ_ALL_SALES')", Map.of("id", id));
+        assertThat(EmployeeGrants.has(jdbc, id, cap)).as("table only").isTrue();
+        assertThat(EmployeeGrants.has(jdbc, id, Capability.ISSUE_TAX_INVOICE)).as("other capability").isFalse();
+
+        // the login query and the tax invoice reader use the same fragment: a grant row alone is enough
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'CREATE_QUOTATION') ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", id));
+        assertThat(resolver.current(id)).get().extracting(UserPrincipal::role).isEqualTo("sales");
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'ISSUE_TAX_INVOICE')", Map.of("id", id));
+        assertThat(EmployeeAuthRepository.canIssueTaxInvoice(jdbc, id)).isTrue();
+        jdbc.update("UPDATE hr.employee_grant SET revoked_at = now() WHERE employee_id = :id AND capability = 'READ_ALL_SALES'", Map.of("id", id));
+        assertThat(EmployeeGrants.has(jdbc, id, cap)).as("revoked").isFalse();
+
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'READ_ALL_SALES')", Map.of("id", id));
+        jdbc.update("UPDATE hr.employee SET is_active = FALSE WHERE employee_id = :id", Map.of("id", id));
+        assertThat(EmployeeGrants.has(jdbc, id, cap)).as("inactive").isFalse();
+    }
+
     private void setGrant(long id, boolean granted) {
-        jdbc.update("UPDATE hr.employee SET can_create_quotation = :g WHERE employee_id = :id",
-            Map.of("g", granted, "id", id));
+        jdbc.update(granted
+            ? "INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'CREATE_QUOTATION') ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING"
+            : "UPDATE hr.employee_grant SET revoked_at = now() WHERE employee_id = :id AND capability = 'CREATE_QUOTATION' AND revoked_at IS NULL",
+            Map.of("id", id));
     }
 
     private long createEmployee(String name, String email, String divisionCode, String divisionName) {

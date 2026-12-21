@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
-import { anonApi, apiSessionsFor, apiWrite, disposeSessions, writeHeaders } from './helpers/api.js';
+import { anonApi, apiSessionsFor, apiWrite, attachSlip, disposeSessions, writeHeaders } from './helpers/api.js';
 import { loginAs } from './helpers/auth.js';
 import {
   advanceImportStep,
@@ -73,6 +73,16 @@ const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangko
 /** An even whole-baht amount no other row on the database is likely to share (the matcher and the duplicate check both key on it); even so its half is still a valid 2 dp amount. */
 const uniqueSatang = () => 2 * (500 + (Date.now() % 3000));
 
+// บันทึกรับชำระ is the main button, or sits in the ⋯ menu when ยืนยันรับมัดจำ is the main one.
+async function openRecordPayment(page) {
+  const button = page.getByRole('button', { name: 'บันทึกรับชำระ' }).first();
+  const menu = page.locator('main [aria-haspopup="menu"]').first();
+  await expect(button.or(menu).first()).toBeVisible();
+  if (await button.isVisible()) return button.click();
+  await menu.click();
+  await page.getByRole('menuitem', { name: 'บันทึกรับชำระ' }).click();
+}
+
 async function financeDeal(session, ticketId) {
   const response = await session.get(`/api/finance/deals/${ticketId}`, { failOnStatusCode: false });
   expect(response.status(), `GET /api/finance/deals/${ticketId}`).toBe(200);
@@ -140,9 +150,9 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
     await disposeSessions(sessions);
   });
 
-  // ── expected payments → the rep's เงินที่จะเข้า card ───────────────────────────────────────────
+  // ── expected payments → the rep's weekly report ledger ───────────────────────────────────────────
 
-  test('rep adds an expected DEPOSIT for this week on the money tab; it shows in the เงินที่จะเข้า card', async ({ page }) => {
+  test('rep adds an expected DEPOSIT for this week on the money tab; it shows in the weekly report ledger', async ({ page }) => {
     const amount = Math.round(payable * 0.2 * 100) / 100;
     const before = await (await sessions.sales.get('/api/sales/my-work')).json();
     const depositsBefore = Number(before.cash?.depositsExpected ?? 0);
@@ -170,13 +180,16 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
     expect(row, 'the expected row is on the server').toBeTruthy();
     expect(row).toMatchObject({ kind: 'DEPOSIT', status: 'OPEN', expectedWeek: thisMonday() });
 
-    // The rep's own card (งานของฉัน) now carries it.
-    await page.goto('/');
-    await expect(page.getByRole('heading', { name: /เงินที่จะเข้า/ })).toBeVisible();
+    // The rep's weekly report ledger (หน้าแรก ?view=report) now carries it.
+    await page.goto('/?view=report');
+    await expect(page.getByText('เงินมัดจำที่คาดว่าจะได้รับ').first()).toBeVisible();
     const after = await (await sessions.sales.get('/api/sales/my-work')).json();
-    expect(Number(after.cash.depositsExpected)).toBeCloseTo(depositsBefore + amount, 2);
-    await page.getByText('ดูเป็นตาราง').click();
-    await expect(page.getByRole('table', { name: 'เงินที่จะเข้า รายสัปดาห์' })).toBeVisible();
+    // A week is the month's when its Thursday is: on a last Monday like 30 Nov the row is next month's cash.
+    const thursday = new Date(`${thisMonday()}T00:00:00Z`);
+    thursday.setUTCDate(thursday.getUTCDate() + 3);
+    const thisMonth = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date()).slice(0, 7);
+    const countsThisMonth = thursday.toISOString().slice(0, 7) === thisMonth;
+    expect(Number(after.cash.depositsExpected)).toBeCloseTo(depositsBefore + (countsThisMonth ? amount : 0), 2);
     await shot(page, 'cash-03-rep-card');
   });
 
@@ -187,11 +200,15 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
     const amount = Number(open.amount);
     const receivedBefore = Number((await (await sessions.sales.get('/api/sales/my-work')).json()).cash.received);
 
+    // Money is recorded from a waiting slip (spec 0006).
+    await attachSlip(sessions.account, cashDeal.id, amount);
+
     await loginAs(page, 'account');
     await page.goto(`/finance/deals/${cashDeal.id}`);
-    await page.getByRole('button', { name: 'บันทึกรับชำระ' }).first().click();
+    await openRecordPayment(page);
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
+    await dialog.getByRole('radio').check();
     await shot(page, 'cash-04-record-payment-modal');
     await dialog.getByLabel('ประเภท').selectOption('DEPOSIT');
     await dialog.getByLabel('จำนวนเงิน').fill(String(amount));
@@ -227,6 +244,7 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
     const row = await made.json();
     const paid = await apiWrite(sessions.account, 'post', `/api/finance/deals/${cashDeal.id}/payments`, {
       kind: 'BALANCE', amount: x, receiptRef: `${TAG}-half`, allowOverpayment: false,
+      slipId: await attachSlip(sessions.account, cashDeal.id, x),
     });
     expect(paid.status(), await paid.text()).toBe(200);
     const partial = (await expectedRows(sessions.sales, cashDeal.id)).find((r) => r.id === row.id);
@@ -272,9 +290,12 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
         FROM hr.employee WHERE employee_code = 'DEMO-ACC01' RETURNING receipt_id`);
     test.skip(Boolean(planted.error), `cannot plant the Express receipt: ${planted.error}`);
 
+    // The refused call rolls back, so the same slip is still waiting for the UI below.
+    const slipId = await attachSlip(sessions.account, cashDeal.id, amount);
+
     // API: no confirm flag → 409 carrying the code and the twin's number.
     const refused = await apiWrite(sessions.account, 'post', `/api/finance/deals/${cashDeal.id}/payments`, {
-      kind: 'BALANCE', amount, receiptRef: `${TAG}-hand-dup-api`, allowOverpayment: false,
+      kind: 'BALANCE', amount, receiptRef: `${TAG}-hand-dup-api`, allowOverpayment: false, slipId,
     });
     expect(refused.status()).toBe(409);
     const body = await refused.text();
@@ -284,11 +305,12 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
     // UI: the same amount typed in the modal is held; the dialog names the twin; บันทึกต่อ records it.
     await loginAs(page, 'account');
     await page.goto(`/finance/deals/${cashDeal.id}`);
-    await page.getByRole('button', { name: 'บันทึกรับชำระ' }).first().click();
+    await openRecordPayment(page);
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('ประเภท').selectOption('BALANCE');
     await dialog.getByLabel('จำนวนเงิน').fill(String(amount));
     await dialog.getByLabel('เลขอ้างอิง').fill(`${TAG}-hand-dup-ui`);
+    await dialog.getByRole('radio').check();
     await dialog.getByRole('button', { name: 'บันทึกรับชำระ' }).click();
     const warning = page.getByRole('dialog').filter({ hasText: 'อาจซ้ำกับรายการที่อัปโหลดแล้ว' });
     await expect(warning).toBeVisible();
@@ -338,9 +360,10 @@ test.describe.serial('cash + ops screens — real pricing-chain deals @cash-ops'
     await loginAs(page, 'account');
     await page.goto('/finance');
     await expect(page.getByText('อัปโหลดไฟล์รับเงินจาก Express')).toHaveCount(0);
-    // The nav lives in the launcher now; open it so the absence check is not vacuous.
-    await page.getByRole('button', { name: 'เมนู', exact: true }).click();
-    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
+    // Desktop viewport: the top bar. Open เพิ่มเติม (when the role has it) so the absence check covers it too.
+    await expect(page.getByRole('navigation', { name: 'เมนูหลัก' })).toBeVisible();
+    const more = page.getByRole('button', { name: 'เพิ่มเติม' });
+    if (await more.count()) await more.click();
     await expect(page.getByRole('link', { name: /รับเงินจาก Express/ })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await shot(page, 'cash-10-express-off-account-landing');

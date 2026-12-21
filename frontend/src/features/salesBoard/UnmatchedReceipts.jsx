@@ -188,7 +188,7 @@ export function UnmatchedReceipts({ showToast = () => {} }) {
                   {row.possibleManual.source === 'TAX_INVOICE' ? (
                     <p className="m-0 text-sm text-text" data-testid="twin-tax-invoice">
                       {'อาจเป็นเงินก้อนเดียวกับใบกำกับภาษี ' + (row.possibleManual.invoiceNumber ?? '')
-                        + (row.possibleManual.roundNo ? ` (รอบส่งที่ ${row.possibleManual.roundNo})` : '')
+                        + (row.possibleManual.roundNo ? ` (คำขอส่งของ ครั้งที่ ${row.possibleManual.roundNo})` : '')
                         + ' ที่บันทึกรับเงินไว้แล้ว ' + baht(row.possibleManual.amount) + ' · ' + formatThaiDate(row.possibleManual.receivedAt)}
                     </p>
                   ) : (

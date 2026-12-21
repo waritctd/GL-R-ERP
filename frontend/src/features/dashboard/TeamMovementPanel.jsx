@@ -4,6 +4,8 @@ import { Panel } from '../../components/common/Layout.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
 import { isOrderedIn, summariseByOwner } from '../tickets/movementRange.js';
 import { stageIndexIn, useStageCatalog } from '../tickets/stageCatalog.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneTeamMovement } from './ExecPhone.jsx';
 
 // "ความเคลื่อนไหวของทีม" for the manager / CEO landings: one row per deal owner over `range`. `deals` is the
 // deal list fetched with that SAME range (null while loading); the server already scopes it for the role, so
@@ -25,6 +27,7 @@ const HEADS = ['ผู้ดูแล', 'งานที่เปิดอยู
 
 export function TeamMovementPanel({ deals, orders = null, ordersFailed = false, range }) {
   const { catalog } = useStageCatalog();
+  const isMobile = useIsMobile();
   const todayIso = bangkokTodayIso();
   // Until the catalog loads nothing can be classed as ordered or expected: show — rather than a wrong split.
   // Money also waits for the per-order list: never split by a folded row's (lead order's) stage.
@@ -33,6 +36,9 @@ export function TeamMovementPanel({ deals, orders = null, ordersFailed = false, 
     if (!deals) return null;
     return summariseByOwner(deals, range, todayIso, isOrderedIn(catalog), orders ?? []);
   }, [deals, orders, catalog, range, todayIso]);
+  if (isMobile) {
+    return <PhoneTeamMovement rows={rows} range={range} catalogReady={catalogReady} ordersFailed={ordersFailed} rangeLabel={`${formatThaiDate(range.from)} – ${formatThaiDate(range.to)}`} />;
+  }
   return (
     <Panel
       flush

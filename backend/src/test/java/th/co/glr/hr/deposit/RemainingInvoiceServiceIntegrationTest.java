@@ -183,6 +183,90 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         salesManagerActor = actor(salesManagerUserId, "sales_manager");
     }
 
+    /** ยืนยันรับมัดจำ takes any amount above 0 (Ploy 12-01), and accounting may correct it until the remaining invoice
+     * is issued: the receipt, its note and the balance follow, the deal's payment status stays. A cut reverses only what
+     * this receipt gave the expected payments (a 100 row stays filled by a larger deposit), and never goes net negative. */
+    @Test
+    void confirmDeposit_takesAnyAmountAndStaysEditableUntilTheRemainingInvoiceIssues() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Received");
+        long ticketId = fixture.ticketId();
+        BigDecimal noticeTotal = new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow().totalPayable();
+        var receipt = "SELECT amount || '|' || note FROM sales.payment_receipt WHERE ticket_id = :t AND kind = 'DEPOSIT'";
+        var t = java.util.Map.of("t", ticketId);
+
+        jdbc.update("""
+            INSERT INTO sales.expected_payment (ticket_id, kind, amount, expected_week, created_by)
+            VALUES (:t, 'DEPOSIT', 100, date_trunc('week', now())::date, :by)""",
+            java.util.Map.of("t", ticketId, "by", salesActor.id()));
+        var row = "SELECT status || '|' || received_amount FROM sales.expected_payment WHERE ticket_id = :t";
+        assertThatThrownBy(() -> ticketService.confirmDepositPaid(ticketId, accountActor, false, BigDecimal.ZERO))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        BigDecimal received = noticeTotal.subtract(new BigDecimal("100"));
+        ticketService.confirmDepositPaid(ticketId, accountActor, false, received);
+        assertThat(jdbc.queryForObject(receipt, t, String.class)).startsWith(received.setScale(2) + "|ยืนยันรับมัดจำ (รับจริง");
+        String status = tickets.findSummaryById(ticketId).orElseThrow().paymentStatus();
+        assertThat(jdbc.queryForObject(row, t, String.class)).isEqualTo("RECEIVED|100.00");
+
+        ticketService.editDepositAmount(ticketId, accountActor, noticeTotal);
+        assertThat(jdbc.queryForObject(receipt, t, String.class)).isEqualTo(noticeTotal.setScale(2) + "|ยืนยันรับมัดจำ");
+        assertThat(tickets.sumPaid(ticketId)).isEqualByComparingTo(noticeTotal);
+        assertThat(tickets.findSummaryById(ticketId).orElseThrow().paymentStatus()).isEqualTo(status);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.ticket_event WHERE ticket_id = :t AND message LIKE 'แก้ยอดรับมัดจำ%'",
+            t, Integer.class)).isEqualTo(1);
+        assertThatThrownBy(() -> ticketService.editDepositAmount(ticketId, salesActor, noticeTotal))
+            .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> ticketService.editDepositAmount(ticketId, accountActor, new BigDecimal("0.001")))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        ticketService.editDepositAmount(ticketId, accountActor, new BigDecimal("150"));
+        assertThat(jdbc.queryForObject(row, t, String.class)).isEqualTo("RECEIVED|100.00");
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
+            VALUES (:t, 'ADJUSTMENT', 120, 'THB', now(), :by)""", java.util.Map.of("t", ticketId, "by", accountActor.id()));
+        assertThatThrownBy(() -> ticketService.editDepositAmount(ticketId, accountActor, new BigDecimal("100")))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        jdbc.update("DELETE FROM sales.payment_receipt WHERE ticket_id = :t AND kind = 'ADJUSTMENT'", t);
+
+        remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, null, salesActor).id(), salesActor);
+        assertThatThrownBy(() -> ticketService.editDepositAmount(ticketId, accountActor, received))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    /** A 100% deposit paid a satang over the notice is the same deposit, not an overpayment to acknowledge. */
+    @Test
+    void confirmDeposit_acceptsASurplusWithinToleranceOnAFullDeposit() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Surplus");
+        long ticketId = fixture.ticketId();
+        // the notice bills the whole payable
+        jdbc.update("UPDATE sales.deposit_notice SET total_payable = :p WHERE deposit_notice_id = :id",
+            java.util.Map.of("p", tickets.payableAmount(ticketId), "id", fixture.depositNoticeId()));
+        BigDecimal received = tickets.payableAmount(ticketId).add(new BigDecimal("0.01"));
+
+        ticketService.confirmDepositPaid(ticketId, accountActor, false, received);
+
+        assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE ticket_id = :t AND kind = 'DEPOSIT'",
+            java.util.Map.of("t", ticketId), BigDecimal.class)).isEqualByComparingTo(received);
+    }
+
+    /** The sub-baht allowance covers only this receipt's surplus: a deal already over its payable is refused as before. */
+    @Test
+    void confirmDeposit_doesNotWaveThroughADealAlreadyOverItsPayable() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Excess");
+        long ticketId = fixture.ticketId();
+        BigDecimal payable = tickets.payableAmount(ticketId);
+        jdbc.update("UPDATE sales.deposit_notice SET total_payable = :p WHERE deposit_notice_id = :id",
+            java.util.Map.of("p", payable, "id", fixture.depositNoticeId()));
+        // an earlier receipt (5 baht) is already on the deal, so the notice total plus a satang ends 5.01 over
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
+            VALUES (:t, 'DEPOSIT', 5.00, 'THB', now(), :by)
+            """, java.util.Map.of("t", ticketId, "by", accountActor.id()));
+
+        assertThatThrownBy(() -> ticketService.confirmDepositPaid(ticketId, accountActor, false, payable.add(new BigDecimal("0.01"))))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.payment_receipt WHERE ticket_id = :t",
+            java.util.Map.of("t", ticketId), Integer.class)).isEqualTo(1);
+    }
+
     /**
      * Each tax invoice's VAT is rounded on its own net, so deposit + remaining can
      * differ from the deal's VAT-inclusive payable by a satang -- and outstanding + the final BALANCE receipt then
@@ -190,11 +274,223 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
      * invoice grand total, the deposit receipt is the notice total, the balance is exactly the invoice grand total
      * and the deal closes FULLY_PAID with nothing left (no satang overpaid/underpaid).
      */
+    /** A sent round carrying a quarter of every order line. */
+    private long quarterRound(long ticketId, int no) {
+        Long round = jdbc.queryForObject("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status) VALUES (:t, :n, 'INVOICED')
+            RETURNING delivery_request_id""", Map.of("t", ticketId, "n", no), Long.class);
+        jdbc.update("""
+            INSERT INTO sales.delivery_request_line (delivery_request_id, item_id, qty)
+            SELECT :r, item_id, round(qty / 4, 2) FROM sales.ticket_item WHERE ticket_id = :t AND qty > 0""",
+            Map.of("r", round, "t", ticketId));
+        return round;
+    }
+
+    private RemainingInvoiceDocumentDto roundInvoice(long ticketId, long round) {
+        return remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+            null, null, null, null, null, null, null, null, null, round), salesActor).id(), salesActor);
+    }
+
+    /** #96 + spec 0029 rule 7: a round invoice is a partial notice that starts at its round's quantities. */
+    @Test
+    void roundInvoices_arePartialNoticesAtTheRoundsQuantities_andLeaveThePayableUnchanged() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Rounds");
+        long ticketId = fixture.ticketId();
+        ticketService.confirmDepositPaid(ticketId, accountActor);
+        BigDecimal payable = tickets.payableAmount(ticketId);
+        RemainingInvoiceOptionsDto options = depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor);
+
+        long round1 = quarterRound(ticketId, 1);
+        // the dialog's preview: every line carries the round's quantity, nothing is left unmatched
+        var preview = depositNoticeService.getRemainingInvoiceOptions(ticketId, null, round1, salesActor);
+        assertThat(preview.unmatchedRoundLines()).isEmpty();
+        assertThat(preview.lines().get(0).roundQty()).isEqualByComparingTo(options.lines().get(0).qty().divide(new BigDecimal("4"), 2, RoundingMode.HALF_UP));
+
+        RemainingInvoiceDocumentDto first = roundInvoice(ticketId, round1);
+        assertThat(first.partial()).isTrue();
+        assertThat(first.deliveryRequestId()).isEqualTo(round1);
+        assertThat(first.items()).hasSameSizeAs(options.lines());
+        assertThat(first.items().get(0).qty()).isEqualByComparingTo(preview.lines().get(0).roundQty());
+        assertThat(first.depositDeduction()).isPositive().isLessThan(options.depositAmount());
+        assertThat(first.notes()).contains("เรียกเก็บตามการส่งของ รอบส่งที่ 1");
+        // it counts against what a later partial notice may pick
+        assertThat(depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor).lines().get(0).billedQty())
+            .isEqualByComparingTo(first.items().get(0).qty());
+        // one live invoice per round
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, new RemainingInvoiceDraftRequest(
+                null, null, null, null, null, null, null, null, null, round1), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        RemainingInvoiceDocumentDto second = roundInvoice(ticketId, quarterRound(ticketId, 2));
+        assertThat(remainingInvoiceService.get(first.id(), salesActor).status()).isEqualTo("ISSUED");
+        assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, null, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(remainingInvoiceService.getPdf(second.id(), salesActor)).isNotEmpty();
+
+        // money received covers the first and half the second, so the first cannot grow
+        BigDecimal received = first.grandTotal().add(second.grandTotal().divide(new BigDecimal("2"), 2, RoundingMode.HALF_UP));
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
+            VALUES (:t, 'BALANCE', :a, 'THB', now(), :by)""", Map.of("t", ticketId, "a", received, "by", salesRepId));
+        var raise = new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null,
+            first.grandTotal().add(new BigDecimal("10.00")), null);
+        assertThatThrownBy(() -> remainingInvoiceService.updateDraft(first.id(), raise, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        // a revision keeps the round's number, and cannot grow into money counted on the later round either
+        long revision = remainingInvoiceService.revise(first.id(), salesActor).id();
+        remainingInvoiceService.updateDraft(revision, raise, salesActor);
+        assertThatThrownBy(() -> remainingInvoiceService.issue(revision, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        // the rounds' invoices are billed, so the deposit cannot rise to leave less than they ask (last: no transaction rolls it back here)
+        DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
+        BigDecimal billed = first.grandTotal().add(second.grandTotal());
+        assertThatThrownBy(() -> depositNoticeService.update(fixture.depositNoticeId(),
+                noticeWithTotal(notice, payable.subtract(billed).add(new BigDecimal("1.00"))), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("ใบแจ้งหนี้รายคำขอรวมกัน"));
+    }
+
+    /** Spec 0029: a partial notice bills picked quantities with a pro rata deposit, never changes the payable, and the last one takes the exact remainder. */
+    @Test
+    void partialNotices_billPickedQuantities_leaveThePayableUnchanged_andTheLastTakesTheRemainder() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "Partial");
+        long ticketId = fixture.ticketId();
+        ticketService.confirmDepositPaid(ticketId, accountActor);
+        BigDecimal payable = tickets.payableAmount(ticketId);
+        RemainingInvoiceOptionsDto options = depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor);
+        var lines = options.lines();
+        assertThat(lines).isNotEmpty();
+
+        // half of every line
+        var half = lines.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(),
+            l.qty().divide(new BigDecimal("2"), 2, java.math.RoundingMode.HALF_UP))).toList();
+        RemainingInvoiceDocumentDto first = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId,
+            partialRequest(half), salesActor).id(), salesActor);
+        assertThat(first.partial()).isTrue();
+        assertThat(first.items()).hasSameSizeAs(lines).allSatisfy(it -> assertThat(it.sourceSeq()).isNotNull());
+        assertThat(first.depositDeduction()).isPositive().isLessThan(options.depositAmount());
+        assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
+
+        // what is left shrinks, a pick over it is refused naming the line, and a plain notice is refused
+        var after = depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor).lines();
+        assertThat(after.get(0).billedQty()).isEqualByComparingTo(half.get(0).qty());
+        var over = lines.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(), l.qty())).toList();
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, partialRequest(over), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, null, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+
+        // the rest: both stay ISSUED under their own numbers, together exactly the remainder
+        var rest = after.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(), l.leftQty())).toList();
+        RemainingInvoiceDocumentDto second = remainingInvoiceService.issue(remainingInvoiceService.createDraft(ticketId,
+            partialRequest(rest), salesActor).id(), salesActor);
+        assertThat(second.baseNumber()).isNotEqualTo(first.baseNumber());
+        assertThat(remainingInvoiceService.get(first.id(), salesActor).status()).isEqualTo("ISSUED");
+        assertThat(first.grandTotal().add(second.grandTotal())).isEqualByComparingTo(options.totalPayable());
+        assertThat(tickets.payableAmount(ticketId)).isEqualByComparingTo(payable);
+        assertThat(remainingInvoiceService.getPdf(second.id(), salesActor)).isNotEmpty();
+
+        // slice 2: pooled balance money is shown against the oldest notice first (display only)
+        BigDecimal part = first.grandTotal().divide(new BigDecimal("2"), 2, java.math.RoundingMode.HALF_UP);
+        jdbc.update("""
+            INSERT INTO sales.payment_receipt (ticket_id, kind, amount, currency, received_at, recorded_by)
+            VALUES (:t, 'BALANCE', :a, 'THB', now(), :by)""", Map.of("t", ticketId, "a", part, "by", salesRepId));
+        var listed = remainingInvoiceService.list(ticketId, salesActor);
+        var l1 = listed.stream().filter(d -> d.id() == first.id()).findFirst().orElseThrow();
+        var l2 = listed.stream().filter(d -> d.id() == second.id()).findFirst().orElseThrow();
+        assertThat(l1.paidAmount()).isEqualByComparingTo(part);
+        assertThat(l1.outstanding()).isEqualByComparingTo(first.grandTotal().subtract(part));
+        assertThat(l2.paidAmount()).isEqualByComparingTo("0");
+
+        // a pick made against other line text than the quotation now has is refused: the quotation changed
+        var stale = after.stream().map(l -> new RemainingInvoiceDraftRequest.PartialPick(l.seq(), BigDecimal.ONE, "ไม่ใช่รายการนี้")).toList();
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, partialRequest(stale), salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("รายการในใบเสนอราคาเปลี่ยนไป"));
+
+        // revising an issued notice: its own quantities (and the draft's) are not "already billed" while it is edited
+        long revision = remainingInvoiceService.revise(first.id(), salesActor).id();
+        var editing = depositNoticeService.getRemainingInvoiceOptions(ticketId, null, null, revision, salesActor).lines();
+        assertThat(editing.get(0).leftQty()).isEqualByComparingTo(first.items().get(0).qty());
+        assertThat(depositNoticeService.getRemainingInvoiceOptions(ticketId, salesActor).lines().get(0).leftQty()).isZero();
+    }
+
+    private static RemainingInvoiceDraftRequest partialRequest(java.util.List<RemainingInvoiceDraftRequest.PartialPick> lines) {
+        return new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null, null, null, true, lines);
+    }
+
+    @Test
+    void roundOfAPricingRequestOrder_hasAnExpectedAmount_throughItsAcceptedQuotationLines() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "RoundValue");
+        var params = Map.of("t", fixture.ticketId());
+        long round = jdbc.queryForObject("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, quotation_id)
+            SELECT :t, 1, 'DRAFT', MAX(quotation_id) FROM sales.quotation WHERE ticket_id = :t
+            RETURNING delivery_request_id""", params, Long.class);
+        jdbc.update("""
+            INSERT INTO sales.delivery_request_line (delivery_request_id, item_id, qty)
+            SELECT :r, item_id, qty FROM sales.ticket_item WHERE ticket_id = :t AND qty > 0""",
+            Map.of("r", round, "t", fixture.ticketId()));
+
+        assertThat(new th.co.glr.hr.deliveryrequest.RoundValueRepository(jdbc).expected(fixture.ticketId(), round))
+            .hasValueSatisfying(e -> assertThat(e.amount()).isPositive());
+    }
+
+    @Test
+    void twoSimultaneousRoundInvoiceEdits_thatOnlyFitOneAtATime_rejectTheSecond() throws Exception {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "RoundRace");
+        long ticketId = fixture.ticketId();
+        ticketService.confirmDepositPaid(ticketId, accountActor);
+        long[] ids = new long[2];
+        for (int no = 1; no <= 2; no++) {
+            ids[no - 1] = roundInvoice(ticketId, quarterRound(ticketId, no)).id();
+        }
+        BigDecimal most = tickets.payableAmount(ticketId)
+            .subtract(new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow().totalPayable())
+            .multiply(new BigDecimal("0.60")).setScale(2, java.math.RoundingMode.HALF_UP);
+        var raise = new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null, most, null);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(
+            new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getJdbcTemplate().getDataSource()));
+        var firstHoldsTheLock = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var release = new java.util.concurrent.CountDownLatch(1);
+            var first = pool.submit(() -> tx.executeWithoutResult(status -> {
+                remainingInvoiceService.updateDraft(ids[0], raise, salesActor);
+                firstHoldsTheLock.countDown();
+                try {
+                    release.await(30, java.util.concurrent.TimeUnit.SECONDS); // stays uncommitted until the second waits
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }));
+            assertThat(firstHoldsTheLock.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var second = pool.submit(() ->
+                tx.executeWithoutResult(status -> remainingInvoiceService.updateDraft(ids[1], raise, salesActor)));
+            boolean waited = false;
+            for (long until = System.nanoTime() + 20_000_000_000L; !waited && !second.isDone() && System.nanoTime() < until;) {
+                waited = jdbc.queryForObject("SELECT COUNT(*) FROM pg_stat_activity"
+                    + " WHERE datname = current_database() AND wait_event_type = 'Lock'", Map.of(), Integer.class) > 0;
+                Thread.sleep(50);
+            }
+            release.countDown();
+            assertThat(waited).as("the second edit waits on the ticket lock").isTrue();
+            first.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertThatThrownBy(() -> second.get(30, java.util.concurrent.TimeUnit.SECONDS))
+                .cause().isInstanceOf(ApiException.class);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     @Test
     void issuedRemainingInvoice_outstandingAndFinalPaymentFollowTheIssuedDocuments() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "FollowDocs");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "FollowDocs");
         long ticketId = fixture.ticketId();
         BigDecimal depositNoticeTotal = new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow().totalPayable();
+        // Ploy 12-02: an issued deposit notice is not enough, accounting must confirm the money first.
+        assertThatThrownBy(() -> remainingInvoiceService.createDraft(ticketId, null, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getMessage()).contains("ยืนยันรับมัดจำ"));
         ticketService.confirmDepositPaid(ticketId, accountActor);
 
         BigDecimal payableBeforeInvoice = tickets.payableAmount(ticketId);
@@ -229,7 +525,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
                                         boolean revision) {
         var s = tickets.findById(ticketId).orElseThrow().summary();
         return issuer.name() + " ออกใบแจ้งหนี้ " + doc.docNumber() + (revision ? " (ฉบับแก้ไข)" : "") + " แล้ว\n"
-            + "ดีล " + s.code() + " · ลูกค้า " + s.customerName() + " · ยอดชำระรวม VAT "
+            + "งาน " + s.code() + " · ลูกค้า " + s.customerName() + " · ยอดชำระรวม VAT "
             + th.co.glr.hr.common.ThaiText.money(doc.grandTotal()) + " บาท"
             + "\nสิ่งที่ต้องทำต่อ: ตรวจรับเงินโอนจากลูกค้า แล้วบันทึกรับชำระในระบบ";
     }
@@ -315,6 +611,38 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThat(remainingInvoiceService.file(issued.id(), salesActor)).isEqualTo(originalFile);
     }
 
+    /** Feedback #112 on the older quotation path: money recorded with no deposit notice is what gets deducted. */
+    @Test
+    void createDraft_paidWithoutANotice_deductsTheMoneyReceived() {
+        UserPrincipal owner = actor(salesRepId, "sales");
+        DealFixture deal = buildDealWithIssuedNotice(owner, "NO-NOTICE");
+        jdbc.update("UPDATE sales.deposit_notice SET status = 'CANCELLED' WHERE ticket_id = :t", Map.of("t", deal.ticketId()));
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t",
+            Map.of("t", deal.ticketId()));
+        jdbc.update("INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, 'DEPOSIT', 107.00, :by)",
+            Map.of("t", deal.ticketId(), "by", salesRepId));
+
+        var draft = remainingInvoiceService.createDraft(deal.ticketId(), null, owner);
+
+        assertThat(draft.depositDeduction()).isEqualByComparingTo("100.00");
+    }
+
+    /** Same legacy path, but the deposit was taken outside the portal (NOT_REQUIRED + pre-portal reason, no mark). */
+    @Test
+    void createDraft_outsideDepositByPolicyReason_deductsTheRecordedReceipt() {
+        UserPrincipal owner = actor(salesRepId, "sales");
+        DealFixture deal = buildDealWithIssuedNotice(owner, "OUTSIDE");
+        jdbc.update("UPDATE sales.deposit_notice SET status = 'CANCELLED' WHERE ticket_id = :t", Map.of("t", deal.ticketId()));
+        jdbc.update("UPDATE sales.ticket SET deposit_policy = 'NOT_REQUIRED', deposit_policy_reason = :r WHERE ticket_id = :t",
+            Map.of("t", deal.ticketId(), "r", TicketRepository.PRE_PORTAL_POLICY_REASON));
+        jdbc.update("INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by) VALUES (:t, 'DEPOSIT', 107.00, :by)",
+            Map.of("t", deal.ticketId(), "by", salesRepId));
+
+        var draft = remainingInvoiceService.createDraft(deal.ticketId(), null, owner);
+
+        assertThat(draft.depositDeduction()).isEqualByComparingTo("100.00");
+    }
+
     @Test
     void createDraft_negativeNetAfterDeduction_isRefusedWithConflict() {
         DealFixture fixture = buildAcceptedDeal(salesActor, "Negative1");
@@ -369,7 +697,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
     void flagOnlyReader_cannotCreateOrIssueARemainingInvoice() {
         DealFixture fixture = buildAcceptedDeal(salesActor, "FlagOnlyWrite");
         long draftId = remainingInvoiceService.createDraft(fixture.ticketId(), null, salesActor).id();
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", Map.of("id", otherSalesActor.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", otherSalesActor.id()));
 
         assertThatThrownBy(() -> remainingInvoiceService.createDraft(fixture.ticketId(), null, otherSalesActor))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
@@ -450,7 +778,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
      * full notice (max of notice and received), and payable = notice total + invoice -- no double billing. */
     @Test
     void partialDepositReceipt_invoiceStillDeductsTheNotice_andPayableFollowsTheFrozenDeduction() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "PartialDeposit");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "PartialDeposit");
         long ticketId = fixture.ticketId();
         var dn = new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow();
         ticketService.confirmDepositPaid(ticketId, accountActor);
@@ -503,7 +831,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
     /** Once the deposit is paid in full the notice cannot be edited BELOW what was received (account refunds first). */
     @Test
     void editingTheIssuedDepositNotice_belowTheReceivedDeposit_isRefused() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "EditBelowReceived");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "EditBelowReceived");
         ticketService.confirmDepositPaid(fixture.ticketId(), accountActor);
         DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
 
@@ -519,7 +847,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
      * account refunds the excess as an ADJUSTMENT receipt, only the invoice is outstanding (the refund is never left unbilled). */
     @Test
     void overpaidDeposit_invoiceDeductsTheNotice_andRefundLeavesNothingOutstanding() {
-        DealFixture fixture = buildAcceptedDeal(salesActor, "OverpaidDeposit");
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "OverpaidDeposit");
         long ticketId = fixture.ticketId();
         var dn = new DepositNoticeRepository(jdbc).findById(fixture.depositNoticeId()).orElseThrow();
         ticketService.confirmDepositPaid(ticketId, accountActor);
@@ -550,7 +878,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThatThrownBy(() -> depositNoticeService.update(
             fixture.depositNoticeId(), noticeWithPercent(notice, "1.50"), salesActor))
             .isInstanceOfSatisfying(ApiException.class,
-                e -> assertThat(e.getStatus()).isEqualTo(org.springframework.http.HttpStatus.BAD_REQUEST));
+                e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
 
         jdbc.update("UPDATE sales.ticket SET lifecycle = 'CANCELLED' WHERE ticket_id = :id",
             Map.of("id", fixture.ticketId()));
@@ -569,7 +897,7 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
             remainingInvoiceService.createDraft(fixture.ticketId(), null, salesActor).id(), salesActor);
 
         int fields = remainingInvoiceRepository.updateDraftFields(issued.id(), "RACE", null, LocalDate.of(2026, 1, 1),
-            List.of(), null, "DRAFT");
+            List.of(), null, th.co.glr.hr.deposit.IssueNames.NONE, "DRAFT");
         int snapshot = remainingInvoiceRepository.updateSnapshot(issued.id(), null, "RACE", null, null, null, null,
             BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, "DRAFT");
 
@@ -585,7 +913,8 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         DealFixture fixture = buildAcceptedDeal(salesActor, "CascadeDraftRi");
         RemainingInvoiceDocumentDto draft = remainingInvoiceService.createDraft(fixture.ticketId(), null, salesActor);
         DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
-        String newPercent = notice.depositPercent().compareTo(new BigDecimal("0.40")) == 0 ? "0.20" : "0.40";
+        // raised, never lowered: the deposit is already received, and a notice may not drop below it
+        String newPercent = notice.depositPercent().add(new BigDecimal("0.10")).toPlainString();
 
         DepositNoticeDto editedNotice = depositNoticeService.update(
             fixture.depositNoticeId(), noticeWithPercent(notice, newPercent), salesActor);
@@ -595,6 +924,69 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThat(refreshed.depositDeduction()).isEqualByComparingTo(editedNotice.depositAmount());
         assertThat(refreshed.netAmount()).isEqualByComparingTo(refreshed.itemsTotal().subtract(editedNotice.depositAmount()));
         assertThat(refreshed.grandTotal()).isNotEqualByComparingTo(draft.grandTotal());
+    }
+
+    /** Feedback #88: the typed deposit is VAT-inclusive, VAT is backed out, the % follows; over the quotation total is
+     * refused; a % save clears it. */
+    @Test
+    void typedDepositTotal_isStored_overLimitRefused_andAPercentSaveClearsIt() {
+        DealFixture fixture = buildDealWithIssuedNotice(salesActor, "TypedDeposit");
+        DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
+        BigDecimal gross = notice.subtotal().add(notice.subtotal().multiply(new BigDecimal("0.07")).setScale(2, RoundingMode.HALF_UP));
+        BigDecimal typed = gross.divide(new BigDecimal("3"), 0, RoundingMode.DOWN).setScale(2);
+
+        DepositNoticeDto edited = depositNoticeService.update(fixture.depositNoticeId(), noticeWithTotal(notice, typed), salesActor);
+        BigDecimal vat = typed.multiply(new BigDecimal("0.07")).divide(new BigDecimal("1.07"), 2, RoundingMode.HALF_UP);
+        assertThat(edited.typedTotal()).isEqualByComparingTo(typed);
+        assertThat(edited.totalPayable()).isEqualByComparingTo(typed);
+        assertThat(edited.vatAmount()).isEqualByComparingTo(vat);
+        assertThat(edited.depositAmount()).isEqualByComparingTo(typed.subtract(vat));
+        assertThat(edited.depositPercent()).isEqualByComparingTo(typed.divide(gross, 4, RoundingMode.HALF_UP));
+
+        // a save that sends neither keeps the typed amount
+        DepositNoticeDto kept = depositNoticeService.update(fixture.depositNoticeId(), new DepositNoticeDraftRequest(
+            edited.customerName(), edited.customerTaxId(), edited.customerAddress(), edited.projectName(),
+            edited.reference(), null, edited.notes(), null), salesActor);
+        assertThat(kept.totalPayable()).isEqualByComparingTo(typed);
+
+        assertThatThrownBy(() -> depositNoticeService.update(fixture.depositNoticeId(),
+            noticeWithTotal(notice, gross.add(new BigDecimal("0.01"))), salesActor))
+            .isInstanceOfSatisfying(ApiException.class,
+                e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        DepositNoticeDto back = depositNoticeService.update(fixture.depositNoticeId(), noticeWithPercent(notice, "0.40"), salesActor);
+        assertThat(back.typedTotal()).isNull();
+        assertThat(back.depositPercent()).isEqualByComparingTo("0.40");
+    }
+
+    /** Feedback #88: a typed invoice total is the grand total, VAT backed out, never above the computed remainder, and
+     * survives a deposit-notice edit. */
+    @Test
+    void typedRemainingTotal_isSnapshotted_andSurvivesADepositNoticeEdit() {
+        DealFixture fixture = buildAcceptedDeal(salesActor, "TypedRemaining");
+        RemainingInvoiceDocumentDto computed = remainingInvoiceService.createDraft(fixture.ticketId(), null, salesActor);
+        BigDecimal typed = computed.grandTotal().divide(new BigDecimal("2"), 0, RoundingMode.DOWN).setScale(2);
+
+        assertThatThrownBy(() -> remainingInvoiceService.updateDraft(computed.id(),
+            new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null,
+                computed.grandTotal().add(new BigDecimal("0.01"))),
+            salesActor)).isInstanceOfSatisfying(ApiException.class,
+                e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        RemainingInvoiceDocumentDto draft = remainingInvoiceService.updateDraft(computed.id(),
+            new RemainingInvoiceDraftRequest(null, null, null, null, null, null, null, null, typed), salesActor);
+        BigDecimal vat = typed.multiply(new BigDecimal("0.07")).divide(new BigDecimal("1.07"), 2, RoundingMode.HALF_UP);
+        assertThat(draft.typedTotal()).isEqualByComparingTo(typed);
+        assertThat(draft.grandTotal()).isEqualByComparingTo(typed);
+        assertThat(draft.vatAmount()).isEqualByComparingTo(vat);
+        assertThat(draft.netAmount()).isEqualByComparingTo(typed.subtract(vat));
+
+        DepositNoticeDto notice = depositNoticeService.getById(fixture.depositNoticeId(), salesActor);
+        // raised, never lowered: the deposit is already received, and a notice may not drop below it
+        String newPercent = notice.depositPercent().add(new BigDecimal("0.10")).toPlainString();
+        depositNoticeService.update(fixture.depositNoticeId(), noticeWithPercent(notice, newPercent), salesActor);
+        assertThat(remainingInvoiceService.get(draft.id(), salesActor).grandTotal()).isEqualByComparingTo(typed);
+        assertThat(remainingInvoiceService.issue(draft.id(), salesActor).grandTotal()).isEqualByComparingTo(typed);
     }
 
     @Test
@@ -610,6 +1002,11 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
         assertThat(remainingInvoiceService.get(draft.id(), salesActor).status()).isEqualTo("DRAFT");
     }
 
+    private DepositNoticeDraftRequest noticeWithTotal(DepositNoticeDto n, BigDecimal total) {
+        return new DepositNoticeDraftRequest(n.customerName(), n.customerTaxId(), n.customerAddress(),
+            n.projectName(), n.reference(), null, n.notes(), null, null, null, null, null, total);
+    }
+
     private DepositNoticeDraftRequest noticeWithPercent(DepositNoticeDto n, String percent) {
         return new DepositNoticeDraftRequest(n.customerName(), n.customerTaxId(), n.customerAddress(),
             n.projectName(), n.reference(), new BigDecimal(percent), n.notes(), null);
@@ -620,7 +1017,15 @@ class RemainingInvoiceServiceIntegrationTest extends AbstractPostgresIntegration
 
     private record DealFixture(long ticketId, long pricingRequestId, long depositNoticeId) {}
 
+    /** An issued deposit notice whose money accounting has confirmed: a remaining invoice may be created (Ploy 12-02). */
     private DealFixture buildAcceptedDeal(UserPrincipal owner, String label) {
+        DealFixture fixture = buildDealWithIssuedNotice(owner, label);
+        ticketService.confirmDepositPaid(fixture.ticketId(), accountActor);
+        return fixture;
+    }
+
+    /** The deposit notice is issued but its money is not confirmed yet. */
+    private DealFixture buildDealWithIssuedNotice(UserPrincipal owner, String label) {
         long catalogProductId = insertCatalogProduct(FACTORY, "IT",
             "TEST-RI-" + label + "-" + UUID.randomUUID().toString().substring(0, 8),
             new BigDecimal("100.00"), "THB", "per_piece");

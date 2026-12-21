@@ -55,7 +55,7 @@ Tests that need a database use `TEST_DB_URL`, `TEST_DB_USERNAME` and `TEST_DB_PA
 - Migrations are forward only. Never edit one that has been applied. Check the highest number on `origin/develop` before you pick yours, since other sessions add migrations in parallel.
 - Production turns Flyway checksum validation off because of old drift. A wrong migration will not be caught there, so `FlywayMigrationTest` is the gate.
 - A new or changed endpoint, response field or status value fails a contract test until you regenerate the matching digest in `docs/api/` and commit it. The frontend digest `ui-reachable.json` has its own command (see `frontend/AGENTS.md`).
-- Sessions live in server memory. Every backend restart or deploy signs everyone out.
+- Sessions live in `hr.spring_session` (Spring Session JDBC, V19) and survive restarts. Session attributes are serialized there: changing a component's type in `UserPrincipal` breaks every stored session.
 - The `.xls` templates are legacy BIFF8 on purpose. Do not convert them to `.xlsx`. `PdfTemplateHygieneTest` fails if a personal name lands in a template.
 - The Thai fonts in `fonts/` are licensed and not in git. The release image is built only on the machine that has them, never by CI.
 - A commission snapshot is frozen once submitted. Never recompute it.

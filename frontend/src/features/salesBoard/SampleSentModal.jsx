@@ -1,13 +1,14 @@
 import { useId, useState } from 'react';
 import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { bangkokTodayIso } from '../../utils/format.js';
 import { dealName, dealPickGroups } from './dealPickGroups.js';
+import { Required } from './fieldMarks.jsx';
 import { FollowUpPicks } from './FollowUpPicks.jsx';
 
 const INPUT = 'w-full rounded-md border border-border-input bg-surface px-2.5 py-2 text-base font-normal text-text';
 const LABEL = 'grid gap-1.5 text-sm font-bold text-text';
-const Required = () => <span className="text-danger" aria-hidden="true">*</span>;
 
 // The server's cap on an activity's note (DealActivityRequest.note, @Size(max = 2000)) — what was sent IS that note.
 const NOTE_MAX = 2000;
@@ -32,6 +33,7 @@ export function SampleSentModal({
   deal = null, followUp = [], board = [], followUpAllowed = true, submitting, onClose, onSubmit,
 }) {
   const ids = useId();
+  const phone = useIsMobile();
   const groups = deal ? [] : dealPickGroups(followUp, board);
   const options = groups.flatMap((g) => g.deals);
   const [pickedId, setPickedId] = useState('');
@@ -46,15 +48,14 @@ export function SampleSentModal({
   return (
     <Modal
       title="ส่งตัวอย่าง"
-      subtitle={deal ? dealName(deal) : 'เลือกงาน แล้วบันทึกว่าส่งอะไรไป'}
-      placement="sheet-on-phone"
+      subtitle={deal ? [dealName(deal), phone ? deal.code : null].filter(Boolean).join(' · ') : 'เลือกงาน แล้วบันทึกว่าส่งอะไรไป'}
       onClose={onClose}
       footer={(
         <>
           <span className="mr-auto text-xs text-text-muted mobile:hidden">บันทึกแล้วงานนี้ออกจาก “ควรตามต่อ”</span>
           <Button type="button" variant="secondary" onClick={onClose}>ยกเลิก</Button>
           <Button type="button" disabled={submitting || !ready} onClick={submit}>
-            {submitting ? 'กำลังบันทึก…' : 'บันทึก'}
+            {submitting ? 'กำลังบันทึก…' : phone ? 'บันทึกการส่งตัวอย่าง' : 'บันทึก'}
           </Button>
         </>
       )}
@@ -106,6 +107,7 @@ export function SampleSentModal({
             onChange={setFollowUpDate}
           />
         ) : null}
+        {phone ? <p className="m-0 text-md text-text-muted">บันทึกแล้วงานนี้ออกจาก “ควรตามต่อ”</p> : null}
       </div>
     </Modal>
   );

@@ -113,6 +113,8 @@ class CommissionDealLinkageIntegrationTest extends AbstractPostgresIntegrationTe
     private UserPrincipal importActor;
     private UserPrincipal ceoActor;
     private UserPrincipal accountActor;
+    /** Request #141: the warehouse manager records the delivery. */
+    private UserPrincipal warehouseActor;
 
     private static final String FACTORY = "Factory Commission Linkage";
 
@@ -182,6 +184,10 @@ class CommissionDealLinkageIntegrationTest extends AbstractPostgresIntegrationTe
         importActor = actor(importUserId, "import");
         ceoActor = actor(ceoUserId, "ceo");
         accountActor = actor(accountUserId, "account");
+        warehouseActor = actor(employees.create(new UpsertEmployeeRequest(
+            null, null, "ผู้จัดการคลัง ส่งของ", null, null, null, null, null, null, null,
+            "wh-mgr-step9@glr.co.th", null, "WH", "คลังสินค้า", "คลังสินค้า",
+            "ผู้จัดการ", null, null, "ACT", new BigDecimal("30000"), null, null, null, null, null, null, null)), "warehouse");
 
         insertFactory(FACTORY);
     }
@@ -224,6 +230,11 @@ class CommissionDealLinkageIntegrationTest extends AbstractPostgresIntegrationTe
 
         CommissionRecord reloaded = commissions.findById(created.id()).orElseThrow();
         assertThat(reloaded.dealAmountMismatch()).isTrue();
+
+        // One live SALE commission per deal, as #createFromDeal already refuses.
+        assertThatThrownBy(() -> commissionService.submit(
+                submitRequestLinkedTo(ticketId, grossAmount), invoiceFile(), accountActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
     }
 
     // Fixture helpers.
@@ -312,7 +323,7 @@ class CommissionDealLinkageIntegrationTest extends AbstractPostgresIntegrationTe
         // importActor; this fixture is not testing delivery authz.
         DeliveryRoundFixture.ensureInvoicedRound(jdbc, ticketId);
         TicketDto delivered = ticketService.completeDelivery(
-            ticketId, new CompleteDeliveryRequest("ส่งครบ", "คุณลูกค้า"), salesActor);
+            ticketId, new CompleteDeliveryRequest("ส่งครบ", "คุณลูกค้า"), warehouseActor);
         assertThat(delivered.summary().fulfillmentStatus()).isEqualTo(FulfilmentStatus.FULLY_DELIVERED);
         assertThat(delivered.summary().salesStage()).isEqualTo(DealStage.DELIVERED);
         assertThat(delivered.summary().salesStage()).isNotEqualTo(DealStage.CLOSED_PAID);

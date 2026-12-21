@@ -5,6 +5,8 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import {
   bangkokTodayIso, dealStageLabel, tenderRequirementLabel,
 } from '../../utils/format.js';
@@ -16,7 +18,7 @@ import { MarkLostModal } from './MarkLostModal.jsx';
 import { MoveToS2Modal } from './MoveToS2Modal.jsx';
 import { PauseDealModal } from './PauseDealModal.jsx';
 import {
-  EMPTY_STAGE_CATALOG, findStage, nextOnRoute, routePath, stageIndexIn,
+  EMPTY_STAGE_CATALOG, findStage, nextOnRoute, routePath, routePosition, stageIndexIn,
 } from './stageCatalog.js';
 import {
   AUTO_STAGE_HINT, GATE_LABEL, manualMoveLabel, routeName, STAGE_HEADLINE, STAGE_OWNER_DISPLAY,
@@ -90,6 +92,19 @@ export function NextStageLine({ line, entryChannel }) {
   );
 }
 
+/** The commission-pending warning of a paid-in-full deal; the page shows it on the tabs where this panel is collapsed. */
+export function AwaitingInvoiceNotice() {
+  return (
+    <div className="rounded-md border border-warning-border bg-warning-bg-soft px-4 py-3" data-testid="awaiting-invoice-for-commission">
+      <div className="text-sm font-extrabold text-text">รอฝ่ายบัญชีบันทึกใบกำกับภาษี</div>
+      <div className="mt-0.5 text-xs text-text-muted">
+        ปิดการขายแล้ว แต่ค่าคอมมิชชันของผู้ดูแลงานจะยังไม่เกิดขึ้น
+        จนกว่าฝ่ายบัญชีจะบันทึกใบกำกับภาษีของงานนี้
+      </div>
+    </div>
+  );
+}
+
 /** The S1 stages: a rep moves a deal on from here to S2 by hand (spec 2026-11-15 §7.1). */
 export const S1_STAGES = ['LEAD_APPROACH', 'PRESENTATION'];
 
@@ -159,6 +174,10 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   // Whether a deal_activity exists since the last stage change (the page computes it from activities + events); the
   // ย้ายไป S2 dialog asks for the note as that activity only when this is false. null = not known.
   hasRecentActivity = null,
+  // Phone, tabs other than ภาพรวม (M06, M09...): the panel's own body steps aside; its dialogs stay mounted.
+  collapsed = false,
+  // false: the page's status card owns the ดูทุกขั้น button (through the ref) and this panel keeps no toggle row of its own.
+  stepsToggle = true,
 }, ref) {
   const [editOpen, setEditOpen] = useState(false);
   const [lostOpen, setLostOpen] = useState(false);
@@ -169,10 +188,15 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   const [pauseChanging, setPauseChanging] = useState(false);
   const [moveS2Open, setMoveS2Open] = useState(false);
   const [note, setNote] = useState('');
+  // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
+  const closeNote = () => { setNoteAction(null); setNote(''); };
   const [showSteps, setShowSteps] = useState(false);
+  const isPhone = useIsMobile();
   // Guided advance: the readiness gate stays, but instead of a dead hint the
   // rep gets one flow that collects the two things it needs, then advances.
   const [guidedOpen, setGuidedOpen] = useState(false);
+  // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
+  const closeGuided = () => setGuidedOpen(false);
   // The stage the ขั้น 12 skip confirm was opened for; confirm posts this, never a re-derived `next`.
   const [procurementSkipTarget, setProcurementSkipTarget] = useState(null);
   // A deal that left ขั้น 12 drops the captured target, so coming back never reopens the dialog.
@@ -199,6 +223,8 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   });
   const route = routeName(summary.entryChannel);
   const routeStageCount = routePath(catalog, stageDecisions).length;
+  // Where the deal stands ON its route, not the catalogue's step number (which can exceed the route's count).
+  const routeStep = routePosition(catalog, summary.salesStage, stageDecisions).position;
   const days = daysSince(summary.stageUpdatedAt);
   // Every gate below is read off the server's answer, never recomputed. `hasAction` is the
   // backend's availableActions list (TicketService.actions) and `stageDecisions` is its per-stage
@@ -209,7 +235,7 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   const canLost = hasAction('MARK_LOST') && !lost && summary.salesStage !== 'CLOSED_PAID';
   // The page's main button carries เลื่อนไป on ขั้น 1–2; one copy on the page.
   // No เลื่อนไป beside a main button that leads elsewhere (ยืนยันคำสั่งซื้อ → 10).
-  const showGuidedOpener = readinessBlocked && !advanceInHeader && !(ctaStage === 'ORDER_RECEIVED' && ctaStage !== next?.code);
+  const showGuidedOpener = readinessBlocked && !advanceInHeader && summary.salesStage !== 'PROCUREMENT' && !(ctaStage === 'ORDER_RECEIVED' && ctaStage !== next?.code);
   // One click, three writes IN ORDER: set the follow-up date (+ optional win%), log the activity, then advance
   // through the PARENT's own onUpdateStage so its invalidation + toast still run. The gate itself is unchanged —
   // this just satisfies it in one place instead of two scattered panels.
@@ -291,6 +317,8 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
 
   useImperativeHandle(ref, () => ({
     canEditStage, canLost, canHold, canDormant, canMoveToS2,
+    openSteps: () => setShowSteps(true),
+    toggleSteps: () => setShowSteps((v) => !v),
     // An in-flight mutation must block a second click: the overflow menu item only disables its
     // own click on its OWN precondition (e.g. `!readyToAdvance`) and never re-derives
     // actionLoading, so a stale double-click (⋯ → click, reopen ⋯ while the first mutation is
@@ -324,6 +352,15 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
       if (!(canAdvance && advanceReady && !actionLoading && next)) return;
       if (summary.salesStage === 'PROCUREMENT' && !goodsArrived(summary.fulfillmentStatus)) setProcurementSkipTarget(next); // warn before skipping ahead
       else onUpdateStage({ stage: next.code });
+    },
+    // ⋯ ข้ามไปขั้นอื่นด้วยตนเอง at ขั้น 12: the move when it is ready (with the warning above), else the guided one that
+    // collects the follow-up and activity first. The same two paths the box above the card used to open.
+    skipByHand: () => {
+      if (!next || actionLoading) return;
+      if (canAdvance && advanceReady) {
+        if (!goodsArrived(summary.fulfillmentStatus)) setProcurementSkipTarget(next);
+        else onUpdateStage({ stage: next.code });
+      } else if (canAdvance || readinessBlocked) setGuidedOpen(true);
     },
     // The page's ขั้น 1–2 main button: move now when ready, else collect the follow-up + activity first.
     startAdvance: () => {
@@ -370,27 +407,57 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
   // numbered pip and its paused / lost banners (their ดำเนินการต่อ / เปิดงานอีกครั้ง now sit in the card, through the
   // ref above). What stays here is what the card does not say: the exact next stage and who moves it, the guided
   // advance, the tender select, this stage's documents, and the full 15-stage route behind ดูขั้นตอนทั้งหมด.
+  const stepsBody = (
+  <div className="flex flex-col gap-4">
+    {/* The current stage by its catalogue number and headline, and the department that owns it — what the
+        old panel's numbered pip block said, one click away now. */}
+    {meta ? (
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+        <span className="font-extrabold text-text">
+          <span className="tabular-nums">{meta.no}. </span>
+          <span data-testid="deal-stage-headline">{STAGE_HEADLINE[summary.salesStage] ?? label.label}</span>
+        </span>
+        {GATE_LABEL[STAGE_OWNER_DISPLAY[meta.code] ?? meta.gate] ? (
+          <span data-testid="deal-stage-owner" className="text-xs font-bold text-text-muted">
+            {`ผู้รับผิดชอบ: ${GATE_LABEL[STAGE_OWNER_DISPLAY[meta.code] ?? meta.gate]}`}
+          </span>
+        ) : null}
+      </div>
+    ) : null}
+    <PhaseSummary catalog={catalog} salesStage={summary.salesStage} lost={lost} stageDecisions={stageDecisions} />
+    <PhaseTracker catalog={catalog} salesStage={summary.salesStage} lost={lost} />
+    <DealStageStepper
+      catalog={catalog}
+      salesStage={summary.salesStage}
+      lost={lost}
+      stageDecisions={stageDecisions}
+      events={events}
+      entryChannel={summary.entryChannel}
+      entryChannelAction={entryChannelAction}
+      onSetEntryChannel={onSetEntryChannel}
+      actionLoading={actionLoading}
+    />
+  </div>
+  );
+
+  // Nothing to draw: off ภาพรวม, or the status card says it all. The dialogs below still mount.
+  const idle = lifecycle !== 'ON_HOLD' && lifecycle !== 'DORMANT' && !lost;
+  const noBody = collapsed || (!stepsToggle && !showSteps && !(
+    (summary.salesStage === 'CLOSED_PAID' && !summary.invoiceOnFile)
+    || (idle && !isDone && (showNextLine || primaryAction || showGuidedOpener))
+    || (idle && (canTender || docActions))
+  ));
+
   return (
     // data-stage-no: the catalogue's absolute stage number, which the visible numbered pip used to carry (the e2e
     // suite pins the 15-stage position through it; the S stepper only shows the rep code).
-    <section data-testid="deal-stage-panel" data-stage-no={meta?.no ?? ''} aria-label="รายละเอียดขั้นตอน" className="rounded-md border border-border bg-surface">
-      <div className="flex flex-col gap-3 px-4 py-3 sm:px-5">
+    <section data-testid="deal-stage-panel" data-stage-no={meta?.no ?? ''} aria-label="รายละเอียดขั้นตอน" className={`rounded-md border border-border bg-surface ${noBody ? 'contents' : ''}`}>
+      <div className={`flex flex-col gap-3 px-4 py-3 sm:px-5 ${noBody ? 'hidden' : ''}`}>
         {/* Closing the deal does NOT create the rep's commission. Only the accountant recording
             the tax invoice does (POST /api/commissions/from-deal, account-only), and that same
             upload is what flips invoiceOnFile. Until then a CLOSED_PAID deal has earned the rep
             nothing, so say so. */}
-        {summary.salesStage === 'CLOSED_PAID' && !summary.invoiceOnFile ? (
-          <div
-            className="rounded-md border border-warning-border bg-warning-bg-soft px-4 py-3"
-            data-testid="awaiting-invoice-for-commission"
-          >
-            <div className="text-sm font-extrabold text-text">รอฝ่ายบัญชีบันทึกใบกำกับภาษี</div>
-            <div className="mt-0.5 text-xs text-text-muted">
-              ปิดการขายแล้ว แต่ค่าคอมมิชชันของผู้ดูแลงานจะยังไม่เกิดขึ้น
-              จนกว่าฝ่ายบัญชีจะบันทึกใบกำกับภาษีของงานนี้
-            </div>
-          </div>
-        ) : null}
+        {summary.salesStage === 'CLOSED_PAID' && !summary.invoiceOnFile ? <AwaitingInvoiceNotice /> : null}
 
         {lifecycle === 'ON_HOLD' || lifecycle === 'DORMANT' || lost ? null : (
           <div className="flex flex-col gap-3">
@@ -410,12 +477,12 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
                 {showGuidedOpener ? (
                   <Button
                     type="button"
-                    variant={summary.salesStage === 'PROCUREMENT' ? 'secondary' : 'primary'}
+                    variant="primary"
                     disabled={actionLoading}
                     onClick={() => setGuidedOpen(true)}
                     data-testid="guided-advance-open"
                   >
-                    {manualMoveLabel(summary.salesStage, next, dealStageLabel(next.code, summary.entryChannel).label)}
+                    {manualMoveLabel(next, dealStageLabel(next.code, summary.entryChannel).label)}
                   </Button>
                 ) : null}
               </div>
@@ -449,6 +516,7 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
           </div>
         )}
 
+        {stepsToggle ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           {/* One text line naming the route and its stage count. Nothing at all when the deal has no route
               (UNSPECIFIED / unknown / absent channel). */}
@@ -467,38 +535,54 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
             {showSteps ? 'ซ่อนขั้นตอนทั้งหมด' : `ดูขั้นตอนทั้งหมด (${routeStageCount} ขั้น)`}
           </Button>
         </div>
+        ) : null}
 
-        {showSteps ? (
-          <div className="flex flex-col gap-4 border-t border-border pt-4">
-            {/* The current stage by its catalogue number and headline, and the department that owns it — what the
-                old panel's numbered pip block said, one click away now. */}
-            {meta ? (
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-                <span className="font-extrabold text-text">
-                  <span className="tabular-nums">{meta.no}. </span>
-                  <span data-testid="deal-stage-headline">{STAGE_HEADLINE[summary.salesStage] ?? label.label}</span>
-                </span>
-                {GATE_LABEL[STAGE_OWNER_DISPLAY[meta.code] ?? meta.gate] ? (
-                  <span data-testid="deal-stage-owner" className="text-xs font-bold text-text-muted">
-                    {`ผู้รับผิดชอบ: ${GATE_LABEL[STAGE_OWNER_DISPLAY[meta.code] ?? meta.gate]}`}
-                  </span>
+        {showSteps && !isPhone ? (
+          <div className="border-t border-border pt-4">
+            {!stepsToggle && route ? (
+              <p data-testid="deal-route-line" className="m-0 mb-3 text-xs font-bold text-text-muted">
+                เส้นทาง · {route} · {routeStageCount} ขั้น{days != null ? ` · อยู่ในขั้นนี้ ${days === 0 ? 'วันนี้' : `${days} วัน`}` : ''}
+              </p>
+            ) : null}
+            {stepsBody}
+          </div>
+        ) : null}
+        {showSteps && isPhone ? (
+          // M30: the whole route as one numbered list, each step with where the deal stands on it.
+          <Modal title="ขั้นตอนของงาน" closeLabel="ปิด" onClose={() => setShowSteps(false)}
+            footer={<Button type="button" variant="primary" className="w-full" onClick={() => setShowSteps(false)}>กลับสู่งาน</Button>}>
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-2">
+                <p className="m-0 text-md text-text-muted"><b className="text-text">{summary.title || summary.customerName}</b>{` · ${summary.code}`}</p>
+                {routeStageCount > 0 && meta ? (
+                  <>
+                    <p className="m-0 text-md text-text-muted">{`ขั้น ${routeStep} จาก ${routeStageCount} · ${label.label}`}</p>
+                    <div role="img" aria-label={`ขั้น ${routeStep} จาก ${routeStageCount}`} className="h-1.5 overflow-hidden rounded-full bg-surface-subtle">
+                      <i className="block h-full bg-success" style={{ width: `${Math.round((routeStep / routeStageCount) * 100)}%` }} />
+                    </div>
+                  </>
                 ) : null}
               </div>
-            ) : null}
-            <PhaseSummary catalog={catalog} salesStage={summary.salesStage} lost={lost} stageDecisions={stageDecisions} />
-            <PhaseTracker catalog={catalog} salesStage={summary.salesStage} lost={lost} />
-            <DealStageStepper
-              catalog={catalog}
-              salesStage={summary.salesStage}
-              lost={lost}
-              stageDecisions={stageDecisions}
-              events={events}
-              entryChannel={summary.entryChannel}
-              entryChannelAction={entryChannelAction}
-              onSetEntryChannel={onSetEntryChannel}
-              actionLoading={actionLoading}
-            />
-          </div>
+              <ol className="m-0 list-none overflow-hidden rounded-md border border-border p-0" aria-label="ขั้นตอนของงาน">
+                {routePath(catalog, stageDecisions).map((stage, row) => {
+                  const idx = stageIndexIn(catalog, stage.code);
+                  const here = stageIndexIn(catalog, summary.salesStage);
+                  const state = skippedAll.has(stage.code) ? 'skip' : idx < here ? 'done' : idx === here ? 'now' : stage.code === next?.code ? 'next' : 'todo';
+                  const pill = { done: ['success', 'เสร็จแล้ว'], now: ['info', 'ขั้นปัจจุบัน'], next: ['warning', 'ขั้นถัดไป'], todo: ['neutral', 'ยังไม่ถึง'], skip: ['neutral', 'ข้าม'] }[state];
+                  return (
+                    <li key={stage.code} data-state={state} className="flex items-center gap-3 border-t border-border-subtle px-4 py-3.5 first:border-t-0">
+                      <span className={`grid h-7 w-7 flex-none place-items-center rounded-full text-md font-bold ${state === 'done' ? 'bg-success text-surface' : state === 'now' ? 'bg-info text-surface' : 'bg-surface-subtle text-text-muted'}`}>{row + 1}</span>
+                      <span className="min-w-0 flex-1">
+                        <b className={`block text-lg ${state === 'todo' || state === 'next' ? 'font-semibold text-text-muted' : ''}`}>{dealStageLabel(stage.code, summary.entryChannel).label}</b>
+                        {state === 'now' && AUTO_STAGE_HINT[stage.code] ? <small className="block text-sm text-text-secondary">{AUTO_STAGE_HINT[stage.code]}</small> : null}
+                      </span>
+                      <StatusBadge tone={pill[0]}>{pill[1]}</StatusBadge>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          </Modal>
         ) : null}
       </div>
 
@@ -549,10 +633,10 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
       {noteAction ? (
         <Modal
           title="ดำเนินการต่อ"
-          onClose={() => { setNoteAction(null); setNote(''); }}
+          onClose={closeNote}
           footer={(
             <>
-              <Button type="button" variant="secondary" onClick={() => { setNoteAction(null); setNote(''); }}>ยกเลิก</Button>
+              <Button type="button" variant="secondary" onClick={closeNote}>ยกเลิก</Button>
               <Button type="button" variant="primary" disabled={actionLoading} onClick={submitNoteAction}>บันทึก</Button>
             </>
           )}
@@ -579,11 +663,11 @@ export const DealStagePanel = forwardRef(function DealStagePanel({
         <Modal
           title={`เลื่อนไปขั้น ${next.no}. ${dealStageLabel(next.code, summary.entryChannel).label}`}
           subtitle="ก่อนเลื่อนขั้น ระบุวันติดตามครั้งถัดไป และบันทึกกิจกรรมล่าสุดอย่างน้อย 1 รายการ"
-          onClose={() => setGuidedOpen(false)}
+          onClose={closeGuided}
           testId="guided-advance-modal"
           footer={(
             <>
-              <Button type="button" variant="secondary" onClick={() => setGuidedOpen(false)}>ยกเลิก</Button>
+              <Button type="button" variant="secondary" onClick={closeGuided}>ยกเลิก</Button>
               <Button
                 type="button"
                 variant="primary"

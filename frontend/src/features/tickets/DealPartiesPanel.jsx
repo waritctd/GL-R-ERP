@@ -2,7 +2,7 @@
  * Tokens only. "ผู้รับเหมาที่เสนอราคา" (docs/decisions/deal-party-model.md, prototype screen 2): one
  * row per bidding contractor (BUYER party) of the deal, each with its own quotation chain.
  */
-import { useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/index.js';
@@ -18,10 +18,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { formatMoney } from '../../utils/format.js';
 import { dealQuotationStatusLabel } from '../quotations/quotationMeta.js';
-import { buyerParties, isBiddingParty, partyStatusLabel } from './dealPartyMeta.js';
-
-// A party that is out of the bid takes no new price.
-const CLOSED_PARTY_STATUSES = ['NOT_AWARDED', 'WITHDRAWN', 'AWARDED_SPLIT'];
+import { buyerParties, CLOSED_PARTY_STATUSES, isBiddingParty, partyStatusLabel } from './dealPartyMeta.js';
 
 function quoteLink(ticketId, party) {
   if (party.latestQuotationId != null) return { to: `/quotations/${party.latestQuotationId}`, label: 'แก้ไขราคา' };
@@ -105,6 +102,7 @@ function PartyActions({ ticketId, party, canEdit, onUpdate, onRemove, busy }) {
  * A 409 (the customer is already a contractor on this deal) stays in the dialog, in the server's words.
  */
 function AddPartyModal({ ticketId, onClose, showToast }) {
+  const phone = useIsMobile();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [results, setResults] = useState([]);
@@ -171,7 +169,7 @@ function AddPartyModal({ ticketId, onClose, showToast }) {
     >
       <div className="grid gap-4">
         <div className="relative">
-          <FormField label="ผู้รับเหมา" htmlFor="add-party-customer" required>
+          <FormField label="ผู้รับเหมา" htmlFor="add-party-customer" required phoneMarks>
             {customer ? (
               <div className="flex items-center gap-2 rounded-md border border-border-muted bg-surface-muted px-2.5 py-1.5 text-sm">
                 <strong className="flex-1">{customer.name}</strong>
@@ -207,14 +205,15 @@ function AddPartyModal({ ticketId, onClose, showToast }) {
             </ul>
           ) : null}
         </div>
-        <FormField label="ผู้ติดต่อ" htmlFor="add-party-contact" hint={customer ? undefined : 'เลือกผู้รับเหมาก่อน'}>
-          <select id="add-party-contact" value={contactId} disabled={!customer} onChange={(e) => setContactId(e.target.value)}>
+        <FormField label="ผู้ติดต่อ" htmlFor="add-party-contact" optional phoneMarks hint={customer || phone ? undefined : 'เลือกผู้รับเหมาก่อน'} phoneNote={customer ? undefined : 'เลือกผู้รับเหมาก่อน'}>
+          <select id="add-party-contact" className="mobile:disabled:bg-surface-subtle" value={contactId} disabled={!customer} onChange={(e) => setContactId(e.target.value)}>
             <option value="">ไม่ระบุ</option>
             {contacts.map((c) => (
               <option key={c.id} value={c.id}>{`${c.firstName ?? ''} ${c.lastName ?? ''}`.trim()}</option>
             ))}
           </select>
         </FormField>
+        <p className="m-0 hidden text-md text-text-muted mobile:block">ถ้าผู้รับเหมารายนี้อยู่ในงานแล้ว ระบบจะแจ้งไว้ตรงนี้</p>
         {error ? <p role="alert" className="m-0 text-sm font-bold text-danger">{error}</p> : null}
       </div>
     </Modal>
@@ -226,9 +225,13 @@ function AddPartyModal({ ticketId, onClose, showToast }) {
  * add / price / ⋯ controls only to its editors (`canEdit`: owner or keyer sales, sales_manager, ceo,
  * the gate DealPartyService re-checks).
  */
-export function DealPartiesPanel({ ticketId, parties = [], loading = false, canEdit = false, showToast }) {
+// `showAddButton` false: the page's ⋯ menu opens the add dialog through the ref (`add`), under the same `canEdit` gate.
+export const DealPartiesPanel = forwardRef(function DealPartiesPanel({
+  hideTitle = false, ticketId, parties = [], loading = false, canEdit = false, showToast, showAddButton = true,
+}, ref) {
   const queryClient = useQueryClient();
   const [adding, setAdding] = useState(false);
+  useImperativeHandle(ref, () => ({ add: () => { if (canEdit) setAdding(true); } }));
   const buyers = buyerParties(parties);
   // Render ONE layout, not both hidden by CSS: a hidden copy still holds a ⋯ menu trigger in the DOM, which
   // assistive tech and the e2e walk of every `main [aria-haspopup="menu"]` would meet.
@@ -256,7 +259,7 @@ export function DealPartiesPanel({ ticketId, parties = [], loading = false, canE
     <Panel
       flush
       data-testid="deal-parties-panel"
-      title={(
+      title={hideTitle ? null : (
         <span className="flex items-start gap-2">
           <Icon name="building" size={18} className="mt-1 shrink-0 text-text-muted" />
           <span className="flex flex-col">
@@ -323,7 +326,7 @@ export function DealPartiesPanel({ ticketId, parties = [], loading = false, canE
           )}
         </>
       )}
-      {canEdit ? (
+      {canEdit && showAddButton ? (
         <div className="border-t border-border-subtle px-5 py-3 mobile:px-4">
           <Button variant="secondary" size="sm" className="mobile:min-h-[44px]" onClick={() => setAdding(true)} data-testid="add-party">
             <Icon name="plus" size={14} />
@@ -334,4 +337,4 @@ export function DealPartiesPanel({ ticketId, parties = [], loading = false, canE
       {adding ? <AddPartyModal ticketId={ticketId} onClose={() => setAdding(false)} showToast={showToast} /> : null}
     </Panel>
   );
-}
+});

@@ -2,7 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { ROLE_PERMISSIONS } from '../api/routes.js';
 import { ALL_ROLES } from '../features/whatsNew/audiences.js';
 import { userFromAuthResponse } from './authUser.js';
-import { hasPermission, allowedRoute, canAccessPath, isDivisionManager, dealRedirectFor } from './permissions.js';
+import { hasPermission, runsImportSteps, allowedRoute, canAccessPath, isDivisionManager, dealRedirectFor } from './permissions.js';
 
 // Capability table: each row pins who holds the capability and who must not (an unknown key fails closed).
 describe('hasPermission', () => {
@@ -36,7 +36,8 @@ describe('canAccessPath role matrix', () => {
     ['/payroll', ['hr', 'ceo'], ['employee', 'sales', 'import', 'account']],
     ['/payroll/deduction-shortfalls', ['hr', 'ceo'], ['employee', 'sales', 'import', 'account']],
     ['/settings/leave-policy', ['hr', 'ceo'], ['employee', 'sales', 'import', 'account']],
-    ['/fulfilment', ['import', 'ceo', 'sales_manager'], ['employee', 'sales', 'hr', 'account']],
+    ['/fulfilment', ['import', 'ceo', 'sales_manager', 'account'], ['employee', 'sales', 'hr']],
+    ['/fulfilment/rounds/1', ['import', 'ceo', 'sales_manager'], ['employee', 'sales', 'hr', 'account']],
     ['/import/deals/12', ['import', 'ceo', 'sales_manager'], ['sales', 'account', 'hr', 'employee', 'warehouse', 'qc']],
     ['/tickets', ['sales', 'sales_manager', 'ceo'], ['employee', 'account', 'import']],
     ['/tickets/12', ['sales', 'sales_manager', 'ceo', 'account'], ['import', 'employee']],
@@ -47,7 +48,7 @@ describe('canAccessPath role matrix', () => {
     ['/finance/receipts-import', ['account'], ['ceo', 'sales', 'sales_manager']],
     ['/commissions', ['sales'], ['employee']],
     ['/price-import', ['ceo', 'import'], ['sales', 'employee', 'hr']],
-    ['/pricing-requests', ['import', 'ceo', 'sales_manager'], ['sales', 'employee']],
+    ['/pricing-requests', ['import', 'ceo', 'sales_manager', 'sales'], ['employee']],
     ['/pricing-requests/42', ['sales', 'import'], ['employee']],
     ['/ceo-settings', ['ceo'], ['hr', 'employee', 'sales', 'import', 'account', 'sales_manager']],
     ['/quotations/new', ['sales', 'sales_manager'], ['ceo', 'import', 'account']],
@@ -74,6 +75,17 @@ describe('canAccessPath role matrix', () => {
     ['/my-requests', detached, false],
   ])('self-service %s for %j is %s', (path, user, expected) => {
     expect(canAccessPath(path, user)).toBe(expected);
+  });
+});
+
+describe('runsImportSteps', () => {
+  it('admits import, the CEO and a sales or sales_manager grant holder only', () => {
+    expect(['import', 'ceo'].every((role) => runsImportSteps({ role }))).toBe(true);
+    expect(runsImportSteps({ role: 'sales', canManageAllSalesDocuments: true })).toBe(true);
+    expect(runsImportSteps({ role: 'sales_manager', canManageAllSalesDocuments: true })).toBe(true);
+    expect(runsImportSteps({ role: 'sales_manager' })).toBe(false);
+    expect(runsImportSteps({ role: 'sales' })).toBe(false);
+    expect(runsImportSteps({ role: 'account', canManageAllSalesDocuments: true })).toBe(false);
   });
 });
 
@@ -221,6 +233,7 @@ describe('canAccessPath under the release lockdown', () => {
     '/attendance',
     '/leave',
     '/leave/new',
+    '/leave/policy',
     '/employee-requests',
     '/overtime',
     '/tax-allowance',
@@ -275,7 +288,20 @@ describe('canAccessPath under the release lockdown', () => {
     for (const role of ['qc', 'employee', 'import', 'warehouse']) {
       expect(guard('/tickets/12?tab=ship', { role, employeeId: 7, canIssueTaxInvoice: true }), `${role} holder`).toBe(true);
       expect(guard('/tickets/12/deposit', { role, employeeId: 7, canIssueTaxInvoice: true }), `${role} holder sub-path`).toBe(false);
+      expect(guard('/tax-invoices', { role, employeeId: 7, canIssueTaxInvoice: true }), `${role} holder queue`).toBe(role !== 'import');
+      expect(guard('/tax-invoices', { role, employeeId: 7 }), `${role} no grant`).toBe(role === 'warehouse');
+      expect(guard('/tax-invoices/', { role, employeeId: 7 }), `${role} trailing slash`).toBe(role === 'warehouse');
     }
+
+    // Sales Support (grant holder) opens one deal's finance page to record money, never the worklist; ceo and import never.
+    for (const role of ['sales', 'sales_manager', 'employee']) {
+      const holder = { role, employeeId: 7, canIssueTaxInvoice: true };
+      expect(guard('/finance/deals/501?slip=3', holder), `${role} deal page`).toBe(true);
+      expect(guard('/finance', holder), `${role} worklist`).toBe(role === 'sales_manager');
+      expect(guard('/finance/receipts-import', holder), `${role} receipts import`).toBe(false);
+      expect(guard('/finance/deals/501', { role, employeeId: 7 }), `${role} no grant`).toBe(role === 'sales_manager');
+    }
+    expect(guard('/finance/deals/501', { role: 'import', employeeId: 7, canIssueTaxInvoice: true })).toBe(false);
   });
 
   // The sales stack opens for the sales roles; import gets ONLY งานนำเข้า and คิวขอราคา (plus its
@@ -296,6 +322,13 @@ describe('canAccessPath under the release lockdown', () => {
       expect(guard(path, sales), `sales -> ${path}`).toBe(false);
     }
     expect(guard('/commissions', salesManager)).toBe(true);
+    // Owner ruling 2026-12-09: a sales person with the sales-operations grant (Sales Support) is refused; a plain rep and the manager are not.
+    expect(guard('/commissions', { role: 'sales', canManageAllSalesDocuments: true })).toBe(false);
+    expect(guard('/commissions', { role: 'sales' })).toBe(true);
+    expect(guard('/commissions', { ...salesManager, canManageAllSalesDocuments: true })).toBe(true);
+    // Same ruling day: Sales Support may open the pricing queue; and so may a plain rep since #131 (their own requests).
+    expect(guard('/pricing-requests', { role: 'sales', canManageAllSalesDocuments: true })).toBe(true);
+    expect(guard('/pricing-requests', { role: 'sales' })).toBe(true);
   });
 
   // v2.3.0 read-all grant: a per-person flag opens exactly the reader pages through the lock; the same role WITHOUT the flag
@@ -309,8 +342,8 @@ describe('canAccessPath under the release lockdown', () => {
       const plain = { role, employeeId: 7 };
       for (const path of READER_PATHS) {
         expect(guard(path, holder), `${role} flagged -> ${path}`).toBe(true);
-        // The warehouse's own round page (/tickets/:id) is open to it with or without the flag.
-        if (!(role === 'warehouse' && path === '/tickets/7')) expect(guard(path, plain), `${role} plain -> ${path}`).toBe(false);
+        // The warehouse's own round page (/tickets/:id) and its work page การขนส่ง (/fulfilment, spec 0023) open with or without the flag.
+        if (!(role === 'warehouse' && ['/tickets/7', '/fulfilment'].includes(path))) expect(guard(path, plain), `${role} plain -> ${path}`).toBe(false);
       }
       for (const path of ['/finance/receipts-import', '/commissions', '/payroll', '/hr', '/quotations/new']) {
         expect(guard(path, holder), `${role} flagged -> ${path}`).toBe(false);
@@ -335,10 +368,10 @@ describe('canAccessPath under the release lockdown', () => {
 
   it('releases account only การเงิน', async () => {
     const { canAccessPath: guard } = await locked();
-    for (const path of ['/finance', '/finance/billing-notes', '/leave']) {
+    for (const path of ['/finance', '/finance/billing-notes', '/leave', '/quotations', '/fulfilment', '/shipping/rounds/4']) {
       expect(guard(path, account), `account -> ${path}`).toBe(true);
     }
-    for (const path of ['/tickets', '/tickets/7', '/tickets/7/deposit', '/fulfilment', '/pricing-requests', '/quotations', '/commissions', '/catalog', '/payroll', '/some-feature-added-later']) {
+    for (const path of ['/tickets', '/tickets/7', '/tickets/7/deposit', '/fulfilment/rounds/1', '/pricing-requests', '/quotations/new', '/quotations/7', '/commissions', '/catalog', '/payroll', '/some-feature-added-later']) {
       expect(guard(path, account), `account -> ${path}`).toBe(false);
     }
   });
@@ -589,6 +622,8 @@ describe('quotation release through the self-service lockdown', () => {
     const { canAccessPath: can } = await locked();
     for (const role of ['import', 'account', 'employee', 'warehouse', 'qc']) {
       for (const path of QUOTATION_PATHS) {
+        // account reads the /quotations list itself for its การเงิน level (S8); the pages under it stay locked.
+        if (role === 'account' && path === '/quotations') continue;
         expect(can(path, user(role)), `${role} ${path}`).toBe(false);
       }
     }

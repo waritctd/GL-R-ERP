@@ -84,7 +84,7 @@ class TeamBoardScopeIntegrationTest extends AbstractDealQuotationSlice2Integrati
             "import");
         UserPrincipal unflaggedHr = actor(createEmployee("บุคคล", "hr-noflag-board@glr.co.th", "HR", "บุคคล", null),
             "hr");
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id IN (:a, :b, :c)",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id IN (:a, :b, :c) ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             java.util.Map.of("a", salesActor.id(), "b", flaggedWarehouse.id(), "c", flaggedImport.id()));
 
         // the flagged sales rep (role sales) and the flagged warehouse user both read the whole team

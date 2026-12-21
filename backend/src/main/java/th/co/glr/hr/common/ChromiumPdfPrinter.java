@@ -7,6 +7,10 @@ import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.options.Margin;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -40,8 +44,8 @@ public final class ChromiumPdfPrinter {
      * launches again. */
     static final long LAUNCH_RETRY_COOLDOWN_MS = 60_000;
     /** Where a system Chromium may live, tried in order when CHROMIUM_PATH is unset or points at nothing. Debian's
-     * package installs /usr/bin/chromium; Ubuntu's (and the GitHub runner image) /usr/bin/chromium-browser; some
-     * hosts provide Chrome instead. */
+     * package installs /usr/bin/chromium; Ubuntu's /usr/bin/chromium-browser is only a snap shim (see
+     * #isDeadSnapShim); Chrome is what the backend image and some hosts provide. */
     static final List<String> SYSTEM_CHROMIUM_CANDIDATES = List.of(
         "/usr/bin/chromium",
         "/usr/bin/chromium-browser",
@@ -193,32 +197,47 @@ public final class ChromiumPdfPrinter {
         }
     }
 
-    /** CHROMIUM_PATH env var (or /usr/bin/chromium, the Dockerfile's Debian package path) if it exists on disk —
-     * the Docker/CI runtime path, launched with #SYSTEM_CHROMIUM_ARGS. */
+    /** The system browser to launch with #SYSTEM_CHROMIUM_ARGS, or null for Playwright's bundled one. */
     private static String resolveChromiumPath() {
         String override = executablePathForTest;
         if (override != null) return override;
-        String envPath = System.getenv("CHROMIUM_PATH");
+        return resolveChromiumPath(System.getenv("CHROMIUM_PATH"), SYSTEM_CHROMIUM_CANDIDATES,
+            new File("/snap/bin/chromium"));
+    }
+
+    /** CHROMIUM_PATH if it names a usable file, else the first usable candidate. */
+    static String resolveChromiumPath(String envPath, List<String> candidates, File snapChromium) {
         if (envPath != null && !envPath.isBlank()) {
-            if (new File(envPath).isFile()) {
+            File binary = new File(envPath);
+            if (binary.isFile() && !isDeadSnapShim(binary, snapChromium)) {
                 return envPath;
             }
-            // Loud, because this is exactly how the engine went missing once: the image set CHROMIUM_PATH=/usr/bin/chromium
-            // while the Debian package had installed /usr/bin/chromium-browser, so resolution fell through to a bundled
-            // browser that PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD had kept out of the image.
-            log.warn("CHROMIUM_PATH is set to '{}' but no file is there — falling back to the "
+            // Loud, because the engine has gone missing this way before.
+            log.warn("CHROMIUM_PATH is set to '{}' but no usable browser is there — falling back to the "
                 + "known package paths, then to Playwright's bundled browser", envPath);
         }
-        // Package layouts differ across base images and Debian/Ubuntu releases, so try each known location rather than
-        // trusting one. Order: Debian's chromium, Ubuntu's chromium-browser, then Google Chrome, which some runners
-        // provide instead.
-        for (String candidate : SYSTEM_CHROMIUM_CANDIDATES) {
+        for (String candidate : candidates) {
             File binary = new File(candidate);
-            if (binary.isFile()) {
+            if (binary.isFile() && !isDeadSnapShim(binary, snapChromium)) {
                 return binary.getAbsolutePath();
             }
         }
         return null;
+    }
+
+    /** Ubuntu's chromium-browser package is a shell script that runs the snap. Without the snap (any container) it
+     * cannot launch anything. */
+    private static boolean isDeadSnapShim(File binary, File snapChromium) {
+        if (snapChromium.isFile()) return false;
+        try (InputStream in = Files.newInputStream(binary.toPath())) {
+            String head = new String(in.readNBytes(4096), StandardCharsets.ISO_8859_1);
+            if (!head.startsWith("#!") || !head.contains("/snap/bin/chromium")) return false;
+        } catch (IOException e) {
+            return false; // unreadable: let the launch report it
+        }
+        log.warn("'{}' is the snap transitional shim, not a browser, and the chromium snap is not installed "
+            + "— ignoring it", binary);
+        return true;
     }
 
     // ── worker plumbing ─────────────────────────────────────────────────────────────────

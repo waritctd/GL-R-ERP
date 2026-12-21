@@ -2,6 +2,7 @@ package th.co.glr.hr.documentchain;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * {@code GET /api/tickets/{ticketId}/document-chain}: where one deal stands in its document chain — ใบเสนอราคา →
@@ -38,12 +39,21 @@ public record DocumentChainDto(
      * @param confirmationEventId the id of the confirmation's own event (the promotion event), so a request to undo can
      *                 say WHICH confirmation it means; null when the order was not confirmed from a quotation
      * @param undoable the state half of "ยกเลิกการยืนยันคำสั่งซื้อ": the order was confirmed from a direct quotation and
-     *                 nothing downstream stops it (DealQuotationService#isOrderConfirmationUndoable, only ever true once the order is confirmed, the very rule the
+     *                 nothing downstream stops it (DealQuotationService#orderConfirmationUndoRefusal, only ever true once the order is confirmed, the very rule the
      *                 undo endpoint's 409s come from); who may press it is {@code viewer.mayConfirmOrder}
+     * @param undoRefusal why it can't be undone (DealQuotationService#orderConfirmationUndoRefusal); null when undoable or
+     *                    when the order was not confirmed from a quotation
+     * @param bidUndoable "ยกเลิกผลประมูล" would succeed now for this viewer (DealPartyService#bidUndoState)
+     * @param bidUndoRefusal why it would not; null when it would, when there is no result, or the viewer may not
+     * @param bidOutcomeId the latest result not undone, sent back with the undo; null when hidden
+     * @param bidChildCodes the split deals the undo would cancel
+     * @param winnerUndoable "ยกเลิกผลของรายนี้" would succeed now (a split child, a viewer who may undo)
+     * @param winnerUndoRefusal why it would not; both false/null when the action is hidden
      */
     public record Order(boolean confirmed, boolean confirmable, Long confirmedFromQuotationId,
-                        String confirmedFromQuotationNumber, Instant confirmedAt, boolean undoable,
-                        Long confirmationEventId) {}
+                        String confirmedFromQuotationNumber, Instant confirmedAt, boolean undoable, String undoRefusal,
+                        Long confirmationEventId, boolean bidUndoable, String bidUndoRefusal, Long bidOutcomeId,
+                        List<String> bidChildCodes, boolean winnerUndoable, String winnerUndoRefusal) {}
 
     /**
      * @param policy {@code sales.ticket.deposit_policy}

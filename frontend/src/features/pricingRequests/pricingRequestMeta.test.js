@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ALLOWED_TRANSITIONS, canActOnPricingDecision, canCancelPricingRequest, canConfirmOrder, canCreateCustomerQuotation, canCreateDepositNoticeFromQuotation, canCreatePricingRequest, canPickupPricingRequest, canRecordCustomerQuotationOutcome, canSeePricingDecisionSalesView, canSeeRawPricingDecision, canStartCeoReview, canSubmitPricingRequest, canTransition, canUpdatePricingRequest } from './pricingRequestMeta.js';
+import { ALLOWED_TRANSITIONS, canActOnPricingDecision, canCancelPricingRequest, canConfirmOrder, canCreateCustomerQuotation, canCreateDepositNoticeFromQuotation, canPickupPricingRequest, canRecordCustomerQuotationOutcome, canSeePricingDecisionSalesView, canSeeRawPricingDecision, canStartCeoReview, canSubmitPricingRequest, canTransition, canUpdatePricingRequest, pricingRequestRoute } from './pricingRequestMeta.js';
 
 const salesOwner = { id: 1, role: 'sales' };
 const otherSales = { id: 2, role: 'sales' };
@@ -115,15 +115,19 @@ describe('PricingRequestStatus.ALLOWED is the state machine, and this side must 
   });
 });
 
-describe('canCreatePricingRequest', () => {
-  it('allows the deal owner (sales) on an ACTIVE deal', () => {
-    expect(canCreatePricingRequest(salesOwner, activeDeal)).toBe(true);
+describe('pricingRequestRoute', () => {
+  it('is the job itself for the owner before the order, and nothing for anyone else', () => {
+    expect(pricingRequestRoute(salesOwner, activeDeal)).toBe('direct');
+    expect(pricingRequestRoute(otherSales, activeDeal)).toBeNull();
+    expect(pricingRequestRoute(ceo, activeDeal)).toBeNull();
   });
-  it('rejects a non-owner sales rep', () => {
-    expect(canCreatePricingRequest(otherSales, activeDeal)).toBe(false);
-  });
-  it('rejects non-sales roles', () => {
-    expect(canCreatePricingRequest(ceo, activeDeal)).toBe(false);
+  it('is an add-on order once the order is confirmed or the job finished, a wake-up when paused or lost, nothing when cancelled', () => {
+    const confirmed = { ...activeDeal, paymentStatus: 'CUSTOMER_CONFIRMED' };
+    expect(pricingRequestRoute(salesOwner, confirmed)).toBe('addon');
+    expect(pricingRequestRoute(salesOwner, { ...confirmed, lifecycle: 'COMPLETED' })).toBe('addon');
+    expect(pricingRequestRoute(salesOwner, { ...confirmed, lifecycle: 'ON_HOLD' })).toBe('wake');
+    expect(pricingRequestRoute(salesOwner, { ...activeDeal, lifecycle: 'CLOSED_LOST' })).toBe('wake');
+    expect(pricingRequestRoute(salesOwner, { ...confirmed, lifecycle: 'CANCELLED' })).toBeNull();
   });
 });
 
@@ -223,26 +227,12 @@ describe('canCreateDepositNoticeFromQuotation', () => {
     expect(canCreateDepositNoticeFromQuotation(salesOwner,
       pr({ status: 'QUOTATION_ACCEPTED', orderConfirmedAt: '2026-07-21T00:00:00Z' }))).toBe(true);
   });
-  // PR #1173 review F4: the server 409s a deposit notice for a ไม่รับมัดจำ quotation (and for the
-  // bypass policy the confirmation now sets), so the button must not be offered.
-  it('rejects an accepted new-engine quotation that says ไม่รับมัดจำ (0%)', () => {
-    const confirmed = pr({ status: 'QUOTATION_ACCEPTED', orderConfirmedAt: '2026-07-21T00:00:00Z' });
-    expect(canCreateDepositNoticeFromQuotation(salesOwner, confirmed,
-      { docStatus: 'ACCEPTED', depositPercent: 0 })).toBe(false);
-    expect(canCreateDepositNoticeFromQuotation(salesOwner, confirmed,
-      { docStatus: 'ACCEPTED', depositPercent: 30 })).toBe(true);
-    // A blank percent is NOT ไม่รับมัดจำ: the PDF prints it as 30% (#1170), so the button stays.
-    expect(canCreateDepositNoticeFromQuotation(salesOwner, confirmed,
-      { docStatus: 'ACCEPTED', depositPercent: null })).toBe(true);
-    expect(canCreateDepositNoticeFromQuotation(salesOwner, confirmed, null)).toBe(true); // legacy chain
-  });
-
   // Owner ruling 2026-10-23 (DepositNoticeService.createDraftFromQuotation): one notice per deal.
   it('rejects once the deal has an ISSUED deposit notice; a DRAFT or SUPERSEDED one does not block', () => {
     const confirmed = pr({ status: 'QUOTATION_ACCEPTED', orderConfirmedAt: '2026-07-21T00:00:00Z' });
-    expect(canCreateDepositNoticeFromQuotation(salesOwner, confirmed, null,
+    expect(canCreateDepositNoticeFromQuotation(salesOwner, confirmed,
       [{ id: 1, status: 'SUPERSEDED' }, { id: 2, status: 'ISSUED', docNumber: 'GLRD69001' }])).toBe(false);
-    expect(canCreateDepositNoticeFromQuotation(salesOwner, confirmed, null,
+    expect(canCreateDepositNoticeFromQuotation(salesOwner, confirmed,
       [{ id: 1, status: 'SUPERSEDED' }, { id: 3, status: 'DRAFT' }])).toBe(true);
   });
 });

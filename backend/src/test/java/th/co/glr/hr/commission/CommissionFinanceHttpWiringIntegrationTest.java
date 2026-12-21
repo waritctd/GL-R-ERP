@@ -107,8 +107,29 @@ class CommissionFinanceHttpWiringIntegrationTest extends AbstractPostgresIntegra
         assertThat(body.path("commission").path("status").asText()).isEqualTo("SUBMITTED");
         assertThat(body.path("commission").path("invoiceDetails").path("invoiceNumber").asText())
             .isEqualTo("INV-HW-0001");
+        long commissionId = body.path("commission").path("id").asLong();
         assertThat(jdbc.queryForObject("SELECT status FROM sales.commission_record WHERE commission_id = :id",
-            Map.of("id", body.path("commission").path("id").asLong()), String.class)).isEqualTo("SUBMITTED");
+            Map.of("id", commissionId), String.class)).isEqualTo("SUBMITTED");
+
+        // The list carries the linked งาน (code + customer) so every screen can show where the money came from.
+        MvcResult listed = commissionMvc.perform(get("/api/commissions")
+            .session(session(principal(repId, "sales")))).andReturn();
+        assertThat(listed.getResponse().getStatus()).as(listed.getResponse().getContentAsString()).isEqualTo(200);
+        JsonNode job = json.readTree(listed.getResponse().getContentAsString()).path("commissions").get(0).path("job");
+        assertThat(job.path("ticketId").asLong()).isEqualTo(ticketId);
+        assertThat(job.path("code").asText()).isEqualTo(tickets.findById(ticketId).orElseThrow().summary().code());
+        assertThat(job.path("customerName").asText()).isEqualTo("ลูกค้าเอชทีทีพี");
+        assertThat(job.path("projectName").isNull()).isTrue();
+
+        // The invoice file is served inline to manager roles and refused to a rep.
+        MvcResult file = commissionMvc.perform(get("/api/commissions/" + commissionId + "/invoice-file")
+            .session(session(principal(accountActor.id(), "sales_manager")))).andReturn();
+        assertThat(file.getResponse().getStatus()).isEqualTo(200);
+        assertThat(file.getResponse().getContentAsByteArray()).isEqualTo("pdf".getBytes());
+        assertThat(file.getResponse().getContentType()).isEqualTo("application/pdf");
+        assertThat(file.getResponse().getHeader("Content-Disposition")).startsWith("inline");
+        assertThat(commissionMvc.perform(get("/api/commissions/" + commissionId + "/invoice-file")
+            .session(session(principal(repId, "sales")))).andReturn().getResponse().getStatus()).isEqualTo(403);
     }
 
     // fixtures

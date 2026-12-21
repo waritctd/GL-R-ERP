@@ -26,7 +26,6 @@
 
 import { bangkokTodayIso } from '../../utils/format.js';
 import { DEAD_PRICING_REQUEST_STATUSES, QUOTATION_ROUTE as PARTY_ROUTE } from '../quotations/quotationMeta.js';
-import { depositSettled } from './dealMoneyStatus.js';
 import { nextFulfilmentActionCode } from './importActions.js';
 import { isRemainingInvoiceReady } from './remainingInvoiceReadiness.js';
 
@@ -50,8 +49,6 @@ export const SALES_ACTION = {
   // The deal page's main button makes the ขั้น 10 deposit notice and the ขั้น 13 invoice.
   CREATE_DEPOSIT_NOTICE: 'create_deposit_notice',
   CREATE_REMAINING_INVOICE: 'create_remaining_invoice',
-  // Deposit paid, before the IR: the owning rep confirms each line's source (stock vs import).
-  CHOOSE_PROCUREMENT_SOURCE: 'choose_procurement_source',
   // ขั้น 11, deposit paid: the owning rep creates the import request (IR).
   CREATE_IMPORT_REQUEST: 'create_import_request',
   RECORD_QUOTATION_OUTCOME: 'record_quotation_outcome',
@@ -73,13 +70,12 @@ const ACTION_LABEL = {
   [SALES_ACTION.CONFIRM_ORDER]: 'ยืนยันคำสั่งซื้อ',
   [SALES_ACTION.CREATE_DEPOSIT_NOTICE]: 'สร้างใบแจ้งยอดเงินรับมัดจำ',
   [SALES_ACTION.CREATE_REMAINING_INVOICE]: 'สร้างใบแจ้งหนี้',
-  [SALES_ACTION.CHOOSE_PROCUREMENT_SOURCE]: 'จัดซื้อสินค้า',
   [SALES_ACTION.CREATE_IMPORT_REQUEST]: 'ออกใบขอซื้อ (IR)',
   // "Record the quotation outcome".
   [SALES_ACTION.RECORD_QUOTATION_OUTCOME]: 'บันทึกผลใบเสนอราคา',
-  // Same wording IMPORT_ACTION_LABELS.recordDelivery (importActions.js) already uses for the identical
-  // real-world action.
-  [SALES_ACTION.RECORD_DELIVERY]: 'บันทึกส่งมอบ',
+  // Request #141: sales no longer records the delivery (the warehouse manager does); the goods are ready, so the next
+  // step for the rep is sending the delivery request to the warehouse.
+  [SALES_ACTION.RECORD_DELIVERY]: 'ขอส่งของให้คลัง',
   [SALES_ACTION.FOLLOW_UP]: 'ติดตามลูกค้า',
   [SALES_ACTION.LOG_ACTIVITY]: 'บันทึกกิจกรรม',
 };
@@ -100,7 +96,6 @@ const ACTION_RANK = {
   [SALES_ACTION.CONFIRM_ORDER_DIRECT]: 1,
   [SALES_ACTION.CREATE_DEPOSIT_NOTICE]: 1,
   [SALES_ACTION.CREATE_REMAINING_INVOICE]: 1,
-  [SALES_ACTION.CHOOSE_PROCUREMENT_SOURCE]: 1,
   [SALES_ACTION.CREATE_IMPORT_REQUEST]: 1,
   [SALES_ACTION.ISSUE_QUOTATION]: 2,
   [SALES_ACTION.SUBMIT_DIRECT_QUOTATION]: 2,
@@ -150,8 +145,6 @@ const BRIDGEABLE_TICKET_STATUSES = new Set(['draft', 'quotation_issued']);
 
 // No deposit notice is made for these (deposit policy).
 const DEPOSIT_NOT_NEEDED = new Set(['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER']);
-
-const PAID_FURTHER = new Set(['AWAITING_FINAL_PAYMENT', 'FULLY_PAID']);
 
 const QUOTED_STATUSES = new Set(['quotation_issued', 'document_issued']);
 
@@ -254,6 +247,17 @@ function routeChoiceAction(ownPrs, quotationOf, offRouteParties) {
   return quoteNextPartyAction(anchor.recipientType, parties, { anchorDeclined: DECLINED_DOC_STATUSES.has(anchorQuotation?.docStatus), skipBuyer });
 }
 
+/** A price request beside a live direct quotation, once it is sales's turn on it again. */
+function pricedRequestAction(deal, pricingRequests, quotationByRequest) {
+  const ownPrs = pricingRequests.filter((pr) => pr.ticketId === deal.id);
+  if (ownPrs.some((pr) => pr.status === 'QUOTATION_ACCEPTED' && !pr.orderConfirmedAt)) {
+    return { key: SALES_ACTION.CONFIRM_ORDER, label: ACTION_LABEL[SALES_ACTION.CONFIRM_ORDER] };
+  }
+  const priced = ownPrs.find((pr) => pr.status === 'APPROVED_FOR_QUOTATION'
+    && quotationByRequest?.get(pr.id)?.docStatus !== 'PENDING_APPROVAL');
+  return priced ? issueQuotationAction(priced, quotationByRequest?.get(priced.id)) : null;
+}
+
 /**
  * The one next action `deal` needs from its owning sales rep right now, or null if nothing in the
  * cascade applies (e.g. the request is with import/CEO and the deal isn't due for a follow-up).
@@ -265,12 +269,14 @@ function routeChoiceAction(ownPrs, quotationOf, offRouteParties) {
  * while the route is unknown. `quotationByRequest`: a Map, pricingRequestId -> the newest
  * PRICING_REQUEST-origin quotation `{ id, number, docStatus }`; only the deal page has it.
  */
-export function nextSalesAction(deal, pricingRequests = [], { reviseTarget = null, offRouteParties = null, quotationByRequest = null, depositNotice = null, remainingInvoice, importRequests, items, procurementSource } = {}) {
+export function nextSalesAction(deal, pricingRequests = [], { reviseTarget = null, offRouteParties = null, quotationByRequest = null, depositNotice = null, remainingInvoice, chain = null, importRequests, items } = {}) {
   if (!deal || deal.lifecycle !== 'ACTIVE') return null;
 
-  // 0. A LIVE direct quotation. Checked BEFORE bucket 1 on purpose: a deal whose price is written
-  //    by hand on a DEAL_DIRECT quotation must never be told "สร้างคำขอราคา", which would open the
-  //    mixed-origin case the server refuses. Keyed only on TicketSummaryDto.liveDirectQuotation (the
+  // 0. A LIVE direct quotation. Checked BEFORE bucket 1 on purpose: it stays usable while a price
+  //    request beside it waits (request #129), so it keeps the main button, and the request is
+  //    started from the คำขอราคา card instead. Once that request has its price (or the customer
+  //    accepted its quotation), the request is the way forward: the quotation made from it
+  //    replaces the direct one. Keyed only on TicketSummaryDto.liveDirectQuotation (the
   //    newest live DEAL_DIRECT row, server-picked), so this stays a list-row-only computation; a
   //    non-live status is ignored.
   const directAction = directQuoteNextPartyAction(deal, offRouteParties) ?? liveDirectQuotationAction(deal.liveDirectQuotation);
@@ -279,12 +285,12 @@ export function nextSalesAction(deal, pricingRequests = [], { reviseTarget = nul
   // carries `status`.
   const confirmRefused = directAction?.key === SALES_ACTION.CONFIRM_ORDER_DIRECT
     && (deal.status ?? 'draft') !== 'draft';
-  if (directAction && !confirmRefused) return directAction;
+  if (directAction && !confirmRefused) return pricedRequestAction(deal, pricingRequests, quotationByRequest) ?? directAction;
   // An APPROVED direct quotation the confirm bucket refuses (deal already past 'draft') is revised
   // rather than left to fall through to CREATE_PCR. A confirmed flow-A deal keeps its direct
   // quotation APPROVED + live, so the deposit notice must outrank this revise.
   const depositAction = depositNoticeAction(deal, depositNotice);
-  if (confirmRefused && reviseTarget) return depositAction ?? importRequestAction(deal, importRequests, items, procurementSource) ?? reviseAction(reviseTarget);
+  if (confirmRefused && reviseTarget) return depositAction ?? importRequestAction(deal, importRequests, items) ?? reviseAction(reviseTarget);
 
   // ขั้น 1 → 2 → 3 are moved by hand and the price request starts at ขั้น 3, so on ขั้น 1–2 the one
   // action is moving the stage; nothing below takes it over.
@@ -366,7 +372,7 @@ export function nextSalesAction(deal, pricingRequests = [], { reviseTarget = nul
   if (depositAction) return depositAction;
 
   // ขั้น 11, deposit paid and nothing ordered yet -> create the IR.
-  const importAction = importRequestAction(deal, importRequests, items, procurementSource);
+  const importAction = importRequestAction(deal, importRequests, items);
   if (importAction) return importAction;
 
   // A live request's quotation awaiting ผจก.ขาย/CEO: the rep waits.
@@ -427,7 +433,7 @@ export function nextSalesAction(deal, pricingRequests = [], { reviseTarget = nul
   //    workState.test.js's 'still offers create_pcr after ... FROM_STOCK'.
   // ขั้น 13: the invoice is made at นัดส่งสินค้า, before บันทึกส่งมอบ, until it is issued.
   // `remainingInvoice` undefined = the caller (dashboard worklist) doesn't know -> never offered.
-  if (remainingInvoice !== undefined && isRemainingInvoiceReady(deal)
+  if (remainingInvoice !== undefined && isRemainingInvoiceReady(deal, chain)
       && (remainingInvoice === null || remainingInvoice.status === 'DRAFT')) {
     return {
       key: SALES_ACTION.CREATE_REMAINING_INVOICE,
@@ -465,16 +471,11 @@ function depositNoticeAction(deal, depositNotice) {
 }
 
 /** `importRequests` undefined = unknown (still the create label). A DRAFT row -> the issue label. */
-function importRequestAction(deal, importRequests, items, procurementSource) {
-  // Deposit settled (a no-deposit deal stays at CUSTOMER_CONFIRMED and may issue there), but not the paid-further
-  // states: by then the IR is long past (same behaviour as before). `items` is the page's own line list (the deal
-  // summary has none); a non-empty list fully covered from stock orders nothing from a factory.
-  const depositReady = depositSettled(deal) && !PAID_FURTHER.has(deal.paymentStatus);
+function importRequestAction(deal, importRequests, items) {
+  // `items` is the page's own line list (the deal summary has none); a non-empty list fully covered from stock
+  // orders nothing from a factory.
   const allFromStock = (items?.length ?? 0) > 0 && items.every((i) => Number(i.qtyFromStock ?? 0) >= Number(i.qty ?? 0));
-  if (!depositReady || allFromStock || deal.fulfillmentStatus != null) return null;
-  if (procurementSource?.pending === true) {
-    return { key: SALES_ACTION.CHOOSE_PROCUREMENT_SOURCE, label: ACTION_LABEL[SALES_ACTION.CHOOSE_PROCUREMENT_SOURCE] };
-  }
+  if (deal.paymentStatus == null || allFromStock || deal.fulfillmentStatus != null) return null;
   return {
     key: SALES_ACTION.CREATE_IMPORT_REQUEST,
     label: importRequests?.some((r) => r.status === 'DRAFT') ? 'ออกเลขใบขอซื้อ (IR)' : ACTION_LABEL[SALES_ACTION.CREATE_IMPORT_REQUEST],

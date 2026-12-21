@@ -5,7 +5,7 @@ import { Icon } from './Icon.jsx';
 /** Shared worklist filter-chip row — the pattern `/finance` used to use (AccountFinancePage.jsx has since moved
  * to a view switch plus selects): one horizontal row of real buttons, each a label plus an inline count,
  * `aria-pressed` reflecting selection. */
-export function WorklistFilters({ items, activeKey, onSelect, ariaLabel }) {
+export function WorklistFilters({ items, activeKey, onSelect, ariaLabel, chipClassName = '' }) {
   const scrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -49,6 +49,7 @@ export function WorklistFilters({ items, activeKey, onSelect, ariaLabel }) {
               className={cn(
                 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-3.5 py-1.5 text-sm font-bold',
                 'mobile:min-h-[44px]',
+                chipClassName,
                 active
                   ? 'border-info-border bg-info-bg-alt text-info'
                   : 'bg-surface text-text-muted hover:text-text',

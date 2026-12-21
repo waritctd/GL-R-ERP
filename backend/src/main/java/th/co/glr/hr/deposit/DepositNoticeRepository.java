@@ -29,6 +29,7 @@ public class DepositNoticeRepository {
     static final String NOT_DRAFT = "ใบแจ้งรับมัดจำนี้ไม่ได้อยู่ในสถานะร่าง (DRAFT)";
     /** A SUPERSEDED notice/invoice is read-only: its replacement is the live document. */
     static final String SUPERSEDED = "เอกสารนี้ถูกแทนที่ด้วยฉบับใหม่แล้ว แก้ไขไม่ได้";
+    static final String CANCELLED = "ใบแจ้งยอดนี้ถูกยกเลิกแล้ว แก้ไขไม่ได้ — สร้างใบแจ้งยอดใหม่จากใบเสนอราคาที่ถูกต้อง";
     static final String EDITED_ELSEWHERE = "ใบแจ้งรับมัดจำนี้ถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง";
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -82,28 +83,37 @@ public class DepositNoticeRepository {
     /** The statuses a new-engine quotation is billable in (what {@link #findGoverningQuotation} admits), as a predicate on
      * alias {@code q}. The ONE rule: customer lookups prefer the newest such row of a number, then the newest row, and
      * {@link #findRepointTarget} takes only such a row, so a notice's customer and lines never come from different rows. */
-    static final String BILLABLE_Q = """
+    public static final String BILLABLE_Q = """
         ((q.origin = 'PRICING_REQUEST' AND q.doc_status IN ('ACCEPTED','ISSUED'))
           OR (q.origin = 'DEAL_DIRECT' AND q.doc_status IN ('ACCEPTED','ISSUED','APPROVED')))""";
 
     /** The notice's customer is the QUOTATION's party customer whenever the reference names a new-engine quotation of
      * this deal that has a party (a deal can hold several BUYER parties; the stored header may name the headline one).
-     * The stored columns are used only when no such quotation resolves (legacy reference, no party). */
+     * The stored columns are used only when no such quotation resolves (legacy reference, no party). A เรียน picked from
+     * the customer list ({@code addressee_customer_id}, feedback #74) wins over the quotation's customer. */
     static final String QUOTATION_CUSTOMER_JOIN = """
         LEFT JOIN LATERAL (
             SELECT c.name, c.tax_id, c.address, c.branch
-              FROM sales.quotation q
-              JOIN sales.deal_party dp ON dp.party_id = q.party_id
-              JOIN customers.customer c ON c.customer_id = dp.customer_id
-             WHERE q.ticket_id = d.ticket_id AND q.number = d.reference AND q.origin IS NOT NULL
-             ORDER BY CASE WHEN """ + BILLABLE_Q + """
- THEN 0 ELSE 1 END, q.quotation_id DESC LIMIT 1) qc ON TRUE
+              FROM customers.customer c
+             WHERE c.customer_id = COALESCE(d.addressee_customer_id, (
+                   SELECT dp.customer_id
+                     FROM sales.quotation q
+                     JOIN sales.deal_party dp ON dp.party_id = q.party_id
+                    WHERE q.ticket_id = d.ticket_id AND q.number = d.reference AND q.origin IS NOT NULL
+                    ORDER BY CASE WHEN """ + BILLABLE_Q + """
+ THEN 0 ELSE 1 END, q.quotation_id DESC LIMIT 1))) qc ON TRUE
         """;
 
     /** The deal's own customer, to tell a joined default branch from an address that really ends with the word. */
     private static final String OWN_CUSTOMER_JOIN = """
         LEFT JOIN sales.ticket own_t ON own_t.ticket_id = d.ticket_id
         LEFT JOIN customers.customer own ON own.customer_id = own_t.customer_id
+        """;
+
+    /** An ISSUED notice that holds an AI number and whose deal has no confirmed deposit money yet (same money test as the list's moneyReceived). */
+    public static final String AI_AWAITING_SQL = """
+        (d.ai_number IS NOT NULL AND d.status = 'ISSUED' AND (SELECT COALESCE(SUM(CASE WHEN r.kind = 'ADJUSTMENT' THEN -r.amount ELSE r.amount END), 0)
+            FROM sales.payment_receipt r WHERE r.ticket_id = d.ticket_id AND r.kind IN ('DEPOSIT', 'ADJUSTMENT')) <= 0)
         """;
 
     // ── Deposit notice CRUD ─────────────────────────────────────────────────────────
@@ -122,7 +132,10 @@ public class DepositNoticeRepository {
                    d.vat_percent, d.vat_amount, d.total_payable,
                    d.notes, d.pdf_path, d.xlsx_path,
                    d.issued_by_name, d.preparer_name, d.preparer_id,
-                   d.created_at, d.updated_at, (qc.name IS NOT NULL) AS customer_from_quotation
+                   d.created_at, d.updated_at, (qc.name IS NOT NULL) AS customer_from_quotation,
+                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name, d.typed_total,
+                   d.ai_number, d.ai_date, d.ai_attachment_id, """ + AI_AWAITING_SQL + """
+                   AS ai_awaiting_money
               FROM sales.deposit_notice d
               """ + QUOTATION_CUSTOMER_JOIN + OWN_CUSTOMER_JOIN + """
              WHERE d.deposit_notice_id = :id
@@ -150,7 +163,10 @@ public class DepositNoticeRepository {
                    d.vat_percent, d.vat_amount, d.total_payable,
                    d.notes, d.pdf_path, d.xlsx_path,
                    d.issued_by_name, d.preparer_name, d.preparer_id,
-                   d.created_at, d.updated_at, (qc.name IS NOT NULL) AS customer_from_quotation
+                   d.created_at, d.updated_at, (qc.name IS NOT NULL) AS customer_from_quotation,
+                   d.addressee_customer_id, d.cancel_reason, d.cancelled_at, d.cancelled_by_name, d.typed_total,
+                   d.ai_number, d.ai_date, d.ai_attachment_id, """ + AI_AWAITING_SQL + """
+                   AS ai_awaiting_money
               FROM sales.deposit_notice d
               """ + QUOTATION_CUSTOMER_JOIN + OWN_CUSTOMER_JOIN + """
              WHERE d.ticket_id = :ticketId
@@ -230,9 +246,58 @@ public class DepositNoticeRepository {
             }).stream().findFirst();
     }
 
+    record DepositAmounts(BigDecimal deposit, BigDecimal vat, BigDecimal total) {
+    }
+
+    /**
+     * The deposit is the percent of the quotation's VAT-inclusive total, the figure the customer pays against: the
+     * quotation adds its VAT once on the subtotal (WastageCalculator#vat/#grandTotal), so 50% of a 90,000.00 quotation
+     * is 45,000.00. Taking the percent of the subtotal and adding VAT after rounded twice and could land 0.01 over.
+     * VAT is then backed out of that total and the deposit is what is left, so deposit + VAT always equals the total.
+     */
+    static DepositAmounts depositAmounts(BigDecimal subtotal, BigDecimal depositPct, BigDecimal vatPct) {
+        BigDecimal gross = grossTotal(subtotal, vatPct);
+        BigDecimal total = gross.multiply(depositPct).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal vat = total.multiply(vatPct).divide(BigDecimal.ONE.add(vatPct), 2, RoundingMode.HALF_UP);
+        return new DepositAmounts(total.subtract(vat), vat, total);
+    }
+
+    /** The quotation's VAT-inclusive total: the subtotal plus its once-rounded VAT. */
+    static BigDecimal grossTotal(BigDecimal subtotal, BigDecimal vatPct) {
+        return subtotal.add(subtotal.multiply(vatPct).setScale(2, RoundingMode.HALF_UP));
+    }
+
+    /**
+     * Feedback #88: the rep typed the VAT-inclusive total. VAT is backed out of it and the deposit is what is left, the
+     * same way {@link #depositAmounts} does. Refuses (400) a total that rounds to 0 or less, or over the quotation's total.
+     */
+    static DepositAmounts typedDepositAmounts(BigDecimal subtotal, BigDecimal typed, BigDecimal vatPct) {
+        BigDecimal total = typed.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal gross = grossTotal(subtotal, vatPct);
+        if (total.signum() <= 0 || total.compareTo(gross) > 0) {
+            throw new th.co.glr.hr.common.ApiException(HttpStatus.BAD_REQUEST,
+                "ยอดมัดจำต้องมากกว่า 0 และไม่เกินยอดรวมใบเสนอราคา (฿" + String.format(java.util.Locale.US, "%,.2f", gross) + ")");
+        }
+        BigDecimal vat = total.multiply(vatPct).divide(BigDecimal.ONE.add(vatPct), 2, RoundingMode.HALF_UP);
+        return new DepositAmounts(total.subtract(vat), vat, total);
+    }
+
+    /** The percent a typed total stands for, shown on the notice: total / gross at scale 4. */
+    static BigDecimal typedPercent(BigDecimal subtotal, BigDecimal total, BigDecimal vatPct) {
+        // floored at 0.0001 so a tiny typed deposit never reads as a 0% (no deposit) notice
+        return total.divide(grossTotal(subtotal, vatPct), 4, RoundingMode.HALF_UP).max(new BigDecimal("0.0001"));
+    }
+
     @Transactional
     public long createDraft(long ticketId, DepositNoticeDraftRequest req, List<DepositNoticeItemRequest> items,
                             String preparerName) {
+        return createDraft(ticketId, req, items, preparerName, IssueNames.NONE);
+    }
+
+    /** {@code names}: เรียน as DepositNoticeService decided it (feedback #74). */
+    @Transactional
+    public long createDraft(long ticketId, DepositNoticeDraftRequest req, List<DepositNoticeItemRequest> items,
+                            String preparerName, IssueNames names) {
         BigDecimal depositPct = req.depositPercent() != null ? req.depositPercent() : new BigDecimal("0.50");
         BigDecimal vatPct = new BigDecimal("0.07");
 
@@ -240,9 +305,10 @@ public class DepositNoticeRepository {
             .map(DepositNoticeRepository::lineAmount)
             .reduce(BigDecimal.ZERO, BigDecimal::add)
             .setScale(2, RoundingMode.HALF_UP);
-        BigDecimal deposit = subtotal.multiply(depositPct).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal vat = deposit.multiply(vatPct).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal total = deposit.add(vat).setScale(2, RoundingMode.HALF_UP);
+        DepositAmounts amounts = depositAmounts(subtotal, depositPct, vatPct);
+        BigDecimal deposit = amounts.deposit();
+        BigDecimal vat = amounts.vat();
+        BigDecimal total = amounts.total();
 
         int version = nextVersion(ticketId);
         String[] notesArr = req.notes() != null ? req.notes().toArray(String[]::new) : new String[0];
@@ -266,13 +332,15 @@ public class DepositNoticeRepository {
             // the fallback only: the INSERT below stamps the deal's owner when the ticket has one
             .addValue("preparerName",    preparerName == null ? "" : preparerName)
             .addValue("preparerId",      req.preparerId());
+        addNames(params, names);
 
         var keys = new GeneratedKeyHolder();
         jdbc.update("""
             INSERT INTO sales.deposit_notice
                 (ticket_id, version, customer_name, customer_tax_id, customer_address,
                  project_name, reference, deposit_percent, subtotal, deposit_amount,
-                 vat_percent, vat_amount, total_payable, notes, preparer_name, preparer_id)
+                 vat_percent, vat_amount, total_payable, notes, preparer_name, preparer_id,
+                 addressee_customer_id)
             VALUES
                 (:ticketId, :version, :customerName, :customerTaxId, :customerAddress,
                  :projectName, :reference, :depositPercent, :subtotal, :depositAmount,
@@ -287,7 +355,8 @@ public class DepositNoticeRepository {
                  COALESCE((SELECT p.preparer_id FROM sales.deposit_notice p
                             WHERE p.ticket_id = :ticketId
                               AND p.version = (SELECT MAX(version) FROM sales.deposit_notice WHERE ticket_id = :ticketId)),
-                          (SELECT t.created_by FROM sales.ticket t WHERE t.ticket_id = :ticketId), :preparerId))
+                          (SELECT t.created_by FROM sales.ticket t WHERE t.ticket_id = :ticketId), :preparerId),
+                 :addresseeCustomerId)
             """.replace("{NAME}", PREPARER_NAME_SQL), params, keys, new String[]{"deposit_notice_id"});
 
         long docId = keys.getKey().longValue();
@@ -304,6 +373,13 @@ public class DepositNoticeRepository {
     @Transactional
     public void update(long docId, DepositNoticeDraftRequest req, List<DepositNoticeItemDto> storedItems,
             String expectedStatus) {
+        update(docId, req, storedItems, expectedStatus, IssueNames.NONE);
+    }
+
+    /** {@code names}: เรียน as DepositNoticeService decided it (feedback #74). */
+    @Transactional
+    public void update(long docId, DepositNoticeDraftRequest req, List<DepositNoticeItemDto> storedItems,
+            String expectedStatus, IssueNames names) {
         BigDecimal depositPct = req.depositPercent();
         BigDecimal vatPct = new BigDecimal("0.07");
         List<DepositNoticeItemRequest> items = req.items() != null ? req.items() : List.of();
@@ -315,9 +391,19 @@ public class DepositNoticeRepository {
                 : items.stream().map(DepositNoticeRepository::lineAmount))
             .reduce(BigDecimal.ZERO, BigDecimal::add)
             .setScale(2, RoundingMode.HALF_UP);
-        BigDecimal deposit = subtotal.multiply(depositPct).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal vat = deposit.multiply(vatPct).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal total = deposit.add(vat).setScale(2, RoundingMode.HALF_UP);
+        // feedback #88: a typed total (set by the service) wins; the percent shown follows it
+        BigDecimal typed = req.depositTotal();
+        DepositAmounts amounts;
+        if (typed != null) {
+            amounts = typedDepositAmounts(subtotal, typed, vatPct);
+            typed = amounts.total();
+            depositPct = typedPercent(subtotal, typed, vatPct);
+        } else {
+            amounts = depositAmounts(subtotal, depositPct, vatPct);
+        }
+        BigDecimal deposit = amounts.deposit();
+        BigDecimal vat = amounts.vat();
+        BigDecimal total = amounts.total();
 
         String[] notesArr = req.notes() != null ? req.notes().toArray(String[]::new) : new String[0];
 
@@ -326,9 +412,11 @@ public class DepositNoticeRepository {
                 customer_name    = :customerName,
                 customer_tax_id  = :customerTaxId,
                 customer_address = :customerAddress,
+                addressee_customer_id = :addresseeCustomerId,
                 project_name     = :projectName,
                 reference        = :reference,
                 deposit_percent  = :depositPercent,
+                typed_total      = :typedTotal,
                 subtotal         = :subtotal,
                 deposit_amount   = :depositAmount,
                 vat_amount       = :vatAmount,
@@ -343,7 +431,7 @@ public class DepositNoticeRepository {
              WHERE deposit_notice_id = :id AND status = :expectedStatus
                AND (CAST(:expectedUpdatedAt AS timestamptz) IS NULL OR updated_at = :expectedUpdatedAt)
             """.replace("{NAME}", PREPARER_NAME_SQL),
-            new MapSqlParameterSource()
+            addNames(new MapSqlParameterSource(), names)
                 .addValue("id",              docId)
                 .addValue("expectedUpdatedAt", req.expectedUpdatedAt())
                 .addValue("customerName",    req.customerName())
@@ -352,6 +440,7 @@ public class DepositNoticeRepository {
                 .addValue("projectName",     req.projectName())
                 .addValue("reference",       req.reference())
                 .addValue("depositPercent",  depositPct)
+                .addValue("typedTotal",      typed)
                 .addValue("subtotal",        subtotal)
                 .addValue("depositAmount",   deposit)
                 .addValue("vatAmount",       vat)
@@ -366,6 +455,7 @@ public class DepositNoticeRepository {
             String status = now.isEmpty() ? null : now.get(0);
             throw new th.co.glr.hr.common.ApiException(HttpStatus.CONFLICT,
                 "SUPERSEDED".equals(status) ? SUPERSEDED
+                    : "CANCELLED".equals(status) ? CANCELLED
                     : expectedStatus.equals(status) && req.expectedUpdatedAt() != null ? EDITED_ELSEWHERE : NOT_DRAFT);
         }
         if (!items.isEmpty()) {
@@ -379,6 +469,34 @@ public class DepositNoticeRepository {
      * either write commits. */
     public Optional<String> issue(long docId, long actorId, String actorName) {
         return issue(docId, actorId, actorName, null);
+    }
+
+    /** ISSUED -> CANCELLED; the number stays. False when the row is no longer ISSUED. */
+    public boolean cancel(long docId, String reason, long actorId, String actorName) {
+        return jdbc.update("""
+            UPDATE sales.deposit_notice SET
+                status = 'CANCELLED', cancel_reason = :reason, cancelled_at = now(),
+                cancelled_by_id = :actorId, cancelled_by_name = :actorName, updated_at = now()
+             WHERE deposit_notice_id = :id AND status = 'ISSUED'
+            """, new MapSqlParameterSource().addValue("id", docId).addValue("reason", reason)
+                .addValue("actorId", actorId).addValue("actorName", actorName)) == 1;
+    }
+
+    /** What stops a cancel: any receipt on the deal (a deal has one live notice, so all its money is against it), or a
+     * remaining invoice / billing note that already leans on this notice. Null when nothing does. */
+    public String cancelBlocker(long docId, long ticketId) {
+        return jdbc.queryForObject("""
+            SELECT CASE
+                WHEN EXISTS (SELECT 1 FROM sales.payment_receipt WHERE ticket_id = :t
+                              AND NOT (source = 'PRE_PORTAL' AND kind = 'DEPOSIT'))
+                    THEN 'ยกเลิกไม่ได้ — มีการบันทึกรับชำระเงินแล้ว'
+                WHEN EXISTS (SELECT 1 FROM sales.remaining_invoice WHERE deposit_notice_id = :id AND status <> 'SUPERSEDED')
+                    THEN 'ยกเลิกไม่ได้ — มีใบแจ้งหนี้ส่วนที่เหลืออ้างอิงใบแจ้งยอดนี้แล้ว'
+                WHEN EXISTS (SELECT 1 FROM sales.billing_note_line
+                              WHERE source_type = 'DEPOSIT_NOTICE' AND source_id = :id AND note_status <> 'RELEASED')
+                    THEN 'ยกเลิกไม่ได้ — ใบแจ้งยอดนี้อยู่ในใบวางบิลแล้ว'
+            END
+            """, Map.of("id", docId, "t", ticketId), String.class);
     }
 
     @Transactional
@@ -516,6 +634,33 @@ public class DepositNoticeRepository {
 
     /** The customer of the party a new-engine quotation (this deal, this number) is addressed to; empty for a legacy
      * number or a quotation with no party. A deal can hold several BUYER parties, so this is not always the deal's. */
+    /** The live billing note (DRAFT or ISSUED line) that claims this document, if any. */
+    public Optional<th.co.glr.hr.billing.BillingNoteRepository.ClaimedBy> findLiveBillingNoteClaim(String sourceType, long sourceId) {
+        return th.co.glr.hr.billing.BillingNoteRepository.findLiveClaim(jdbc, sourceType, sourceId);
+    }
+
+    /** Binds the เรียน column (feedback #74). Shared with RemainingInvoiceRepository. */
+    static MapSqlParameterSource addNames(MapSqlParameterSource p, IssueNames n) {
+        return p.addValue("addresseeCustomerId", n.addresseeCustomerId());
+    }
+
+    /** The เรียน chosen on this deal's latest live (not superseded) deposit notice or remaining invoice for quotation
+     * {@code number} (feedback #74): what a new document for it starts from, and what the tax-invoice issuer sees on a
+     * delivery round. Empty when that latest document uses the quotation's own customer, or none exists. */
+    public Optional<Long> findChosenAddressee(long ticketId, String number) {
+        return jdbc.query("""
+            SELECT addressee_customer_id, updated_at FROM sales.deposit_notice
+             WHERE ticket_id = :t AND reference = :n AND status NOT IN ('SUPERSEDED', 'CANCELLED')
+            UNION ALL
+            SELECT r.addressee_customer_id, r.updated_at FROM sales.remaining_invoice r
+              LEFT JOIN sales.quotation q ON q.quotation_id = r.customer_quotation_id
+             WHERE r.ticket_id = :t AND COALESCE(q.number, r.reference) = :n AND r.status <> 'SUPERSEDED'
+             ORDER BY updated_at DESC LIMIT 1
+            """, Map.of("t", ticketId, "n", number), (rs, i) -> java.util.Optional.ofNullable(
+                (Long) rs.getObject("addressee_customer_id")))
+            .stream().findFirst().flatMap(chosen -> chosen);
+    }
+
     public Optional<Long> findQuotationPartyCustomerId(long ticketId, String number) {
         return jdbc.queryForList("""
             SELECT dp.customer_id FROM sales.quotation q JOIN sales.deal_party dp ON dp.party_id = q.party_id
@@ -719,7 +864,16 @@ public class DepositNoticeRepository {
             rs.getObject("created_at", OffsetDateTime.class),
             rs.getObject("updated_at", OffsetDateTime.class),
             List.of(),
-            rs.getBoolean("customer_from_quotation")
+            rs.getBoolean("customer_from_quotation"),
+            (Long) rs.getObject("addressee_customer_id"),
+            rs.getString("cancel_reason"),
+            rs.getObject("cancelled_at", OffsetDateTime.class),
+            rs.getString("cancelled_by_name"),
+            rs.getBigDecimal("typed_total"),
+            rs.getString("ai_number"),
+            rs.getObject("ai_date", LocalDate.class),
+            (Long) rs.getObject("ai_attachment_id"),
+            rs.getBoolean("ai_awaiting_money")
         );
     }
 
@@ -732,7 +886,9 @@ public class DepositNoticeRepository {
             doc.vatPercent(), doc.vatAmount(), doc.totalPayable(),
             doc.notes(), doc.hasPdf(), doc.hasXlsx(),
             doc.issuedByName(), doc.preparerName(), doc.preparerId(),
-            doc.createdAt(), doc.updatedAt(), items, doc.customerFromQuotation()
+            doc.createdAt(), doc.updatedAt(), items, doc.customerFromQuotation(), doc.addresseeCustomerId(),
+            doc.cancelReason(), doc.cancelledAt(), doc.cancelledByName(), doc.typedTotal(),
+            doc.aiNumber(), doc.aiDate(), doc.aiAttachmentId(), doc.aiAwaitingMoney()
         );
     }
 }

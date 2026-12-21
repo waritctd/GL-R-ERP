@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { PERSONAS, REAL_ROLES, personaFor } from './helpers/accounts.js';
-import { expectAuthenticated, loginAs } from './helpers/auth.js';
+import { expectAuthenticated, loginAs, userMenu } from './helpers/auth.js';
 import { captureJson } from './helpers/network.js';
 
 // End-to-end through every layer: browser → Vite dev proxy → Spring controller → service → repository →
@@ -80,7 +80,8 @@ test.describe('real data reaches the browser', () => {
 
       // Rendered from AuthResponse — i.e. read off the hr.employee row this session actually authenticated against,
       // not from anything the client chose.
-      await expect(page.getByText(persona.email).first()).toBeVisible();
+      // The desktop top bar shows initials only; the account button carries the identity in its title.
+      await expect(userMenu(page)).toHaveAttribute('title', new RegExp(persona.email.replaceAll('.', '\\.')));
     });
   }
 });

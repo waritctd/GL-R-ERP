@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { api, ROLE_PERMISSIONS } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -8,26 +9,28 @@ import {
   DialogCallout, DialogSummary, DialogTable, dialogTd, dialogTh,
 } from '../../components/common/DocumentDialogParts.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
-import { Panel } from '../../components/common/Layout.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
 import { downloadBlob } from '../../utils/download.js';
-import { bangkokTodayIso, formatThaiDate, fulfilmentStatusLabel } from '../../utils/format.js';
-import { depositReadyForIr } from './dealMoneyStatus.js';
+import { bangkokTodayIso, formatThaiDate, formatThaiDateTime, fulfilmentStatusLabel } from '../../utils/format.js';
 import { ImportStatusStrip } from '../importProgress/ImportStatusStrip.jsx';
-import { importStepIndex } from '../importProgress/importSteps.js';
+import { importStepIndex, importStepMeta } from '../importProgress/importSteps.js';
 import { formatQty } from '../fulfilment/shipmentRounds.js';
 import { nextFulfilmentActionCode } from './importActions.js';
+import { IrCodeStep } from './IrCodeStep.jsx';
 import { ImportRequestFactoryCard } from './ImportRequestFactoryCard.jsx';
+import { LotSheet } from './IncomingGoodsPanel.jsx';
 import { NotDeliveredSheet } from './delivery/NotDeliveredSheet.jsx';
-import { procurementPath } from './stageMeta.js';
-import { isOwnerOrKeyer, isSalesOwner } from './dealOwnership.js';
+import { isSalesOwner } from './dealOwnership.js';
+import { canAccessPath, runsImportSteps } from '../../app/permissions.js';
 
 const MISSING_COUNTRY_PREFIX = 'กรุณาระบุประเทศให้กับโรงงานใหม่: ';
 // 409 prefix of ImportRequestService#MISSING_LEAD_TIME_PREFIX: the factories listed after it have
 // no lead time from the quotation or the country default.
 const MISSING_LEAD_TIME_PREFIX = 'กรุณาระบุระยะเวลานำเข้าให้กับโรงงาน: ';
+// 409 prefix of ImportRequestService#MISSING_CODE_PREFIX: a line lost or never had its product code; the code step opens again.
+const MISSING_CODE_PREFIX = 'กรุณาใส่รหัสสินค้าก่อนออกใบขอซื้อ: ';
 
 function parseFactoryNames(message, prefix) {
   return message.slice(prefix.length).split(',')
@@ -259,46 +262,6 @@ function StepRoleTag({ owners, viewerRole }) {
   );
 }
 
-function StepNumber({ no }) {
-  return (
-    <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-info text-2xs font-extrabold text-surface">
-      {no}
-    </span>
-  );
-}
-
-// Compact glance strip reusing DealStagePanel's PROCUREMENT_SUBSTEPS labels (stageMeta.js) so the
-// two panels never drift on what each fulfillmentStatus code is called. DealStagePanel keeps its
-// own read-only copy in its "inner journey" chip strip; this is the action-bearing version.
-function SubstepChips({ currentCode, fromStock = null }) {
-  // procurementPath() returns the journey this deal is actually on, so index-as-progress holds.
-  // PROCUREMENT_SUBSTEPS is a lookup table, not a path: FROM_STOCK sits at index 4, so walking the
-  // flat list marked IR-issued / ordered / shipping / goods-received done for a from-stock deal
-  // that never performed them (FROM_STOCK is written by reserveStock).
-  const steps = procurementPath(currentCode, fromStock);
-  const currentIdx = steps.findIndex((s) => s.code === currentCode);
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {steps.map((step, i) => {
-        const done = currentIdx >= 0 && i < currentIdx;
-        const current = i === currentIdx;
-        return (
-          <span
-            key={step.code}
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-2xs font-bold ${
-              done ? 'bg-success-bg text-success-dark'
-                : current ? 'bg-info-bg text-info'
-                  : 'bg-surface-subtle text-text-muted'
-            }`}
-          >
-            {step.label}
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
 /**
  * "การส่งมอบ / นำเข้า": one role-shaped section walking the deal-level fulfilment chain as two
  * ordered steps:
@@ -316,7 +279,7 @@ function SubstepChips({ currentCode, fromStock = null }) {
  * predicates below are the same status+role checks that used to live in TicketDetailPage.
  */
 export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
-  user, ticketId, summary, items = [], availableActions = [], procurementSource, onChooseProcurementSource, showToast, prePortal = false,
+  user, ticketId, summary, items = [], availableActions = [], procurementSource, procurementSourceLoading = false, onChooseProcurementSource, showToast, prePortal = false, children = null,
 }, ref) {
   const queryClient = useQueryClient();
   const role = user?.role;
@@ -328,12 +291,13 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
   const isOwner = isSalesOwner(summary, user);
   const canReadStoredIr = isFulfilment || role === 'sales_manager' || isOwner;
   const canFullWriteStoredIr = role === 'ceo' || isOwner;
-  // TicketService#canDeclareStockCoverage: the CEO, or a sales-role owner/keyer. The all-documents grant does NOT reach it.
-  const canDeclareStock = role === 'ceo' || (role === 'sales' && isOwnerOrKeyer(summary, user?.id));
+  // TicketService#canDeclareStockCoverage: the CEO, or the deal's owner/keyer who is a sales rep or holds the
+  // all-documents grant (Sales Support on her own deal). The grant does NOT reach another rep's deal.
+  const canDeclareStock = role === 'ceo' || isSalesOwner(summary, user);
   // ImportRequestService.REQUIRED_BY_ROLES = {sales, ceo} (a sales_manager holder gets the IR controls, not this field).
   const canSetRequiredBy = role === 'ceo' || (role === 'sales' && isOwner);
   const canFooterWriteStoredIr = role === 'ceo';
-  const canAdvanceStoredIr = role === 'import' || role === 'ceo';
+  const canAdvanceStoredIr = runsImportSteps(user);
   const canEmailWriteStoredIr = canFullWriteStoredIr || role === 'import';
 
   const hasAction = (action) => availableActions.some((item) => item.action === action);
@@ -342,6 +306,10 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
   // stock-declaration modal above, matching the backend's separate authorization boundary
   // (TicketService#setItemWeightMultipliers, gated to a DIFFERENT role set than reserveStock).
   const [weightOpen, setWeightOpen] = useState(false);
+  // The per item delivery table (สั่ง / ส่งแล้ว / เหลือ / ที่มา) opens in a sheet from the delivery total line.
+  const [itemsOpen, setItemsOpen] = useState(false);
+  // One function for the header and footer cancel, so the phone sheet drops the duplicate (Modal).
+  const closeWeight = () => setWeightOpen(false);
   const [weightDraft, setWeightDraft] = useState({});
 
   const st = summary?.status;
@@ -350,13 +318,8 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
 
   const totalOrdered = items.reduce((sum, item) => sum + Number(item.qty || 0) - Number(item.qtyNotDelivered || 0), 0); // deliverable: less what was marked not delivered
   const totalDelivered = items.reduce((sum, item) => sum + Number(item.qtyDelivered || 0), 0);
-  const totalFromStock = items.reduce((sum, item) => sum + Number(item.qtyFromStock || 0), 0);
+  const totalNotDelivered = items.reduce((sum, item) => sum + Number(item.qtyNotDelivered || 0), 0);
   const deliveryProgress = totalOrdered > 0 ? Math.min(100, Math.round((totalDelivered / totalOrdered) * 100)) : 0;
-  // Which journey this deal walked, for SubstepChips. Once the deal reaches a DELIVERY state its
-  // fulfillmentStatus no longer says, but the lines do: confirmOrder writes qtyFromStock for stock
-  // lines, and only FULL coverage sets FROM_STOCK. Full coverage => the from-stock branch; less =>
-  // the import sequence ran for the remainder. `null` (items not loaded) means "don't guess".
-  const fromStock = totalOrdered > 0 ? totalFromStock >= totalOrdered : null;
   // Every line covered from stock (non-empty): nothing is ordered from a factory, so no IR can be created.
   const allLinesFromStock = items.length > 0
     && items.every((i) => Number(i.qtyFromStock ?? 0) >= Number(i.qty ?? 0));
@@ -372,11 +335,11 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
     enabled: !!ticketId && canReadStoredIr,
   });
   const storedIrRows = storedIrQuery.data ?? [];
-  // What is physically in the warehouse, from the same data the ส่งของ tab's incoming panel reads (import has no read of it).
+  // What is physically in the warehouse: the backend gates it on deal read access only, so every reader gets it.
   const incomingQuery = useQuery({
     queryKey: queryKeys.ticketIncoming(ticketId),
     queryFn: () => api.tickets.incoming(ticketId),
-    enabled: !!ticketId && canReadStoredIr && role !== 'import',
+    enabled: !!ticketId,
     retry: false,
   });
   // receivedQty is set only on a RECEIVED round, so 0 of 140 that arrived differs from 140 still on the way.
@@ -388,9 +351,11 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
     if (ir.ordered == null) {
       return marked > 0 || ir.lots.some((l) => l.receivedQty != null && Number(l.receivedQty) < Number(l.qty)) ? { mixed: true } : null;
     }
-    if (Number(ir.received) >= Number(ir.ordered)) return null;
+    if (Number(ir.received) >= Number(ir.ordered)) return null; // ordered includes the marked part, so received only reaches it when nothing is marked
     // ขาด only when the IR is complete on received rounds; a partial whose rest is still coming is not short yet
-    const missing = ir.importStep === 'RECEIVED' ? Number(ir.ordered) - Number(ir.received) : null;
+    // (ordered includes the part marked ไม่ได้รับของ, so that part comes off: it is named on its own and never counted twice)
+    const gap = ir.importStep === 'RECEIVED' ? Number(ir.ordered) - marked - Number(ir.received) : 0;
+    const missing = gap > 0 ? gap : null;
     return { received: formatQty(ir.received), ordered: formatQty(ir.ordered), unit: ir.unit ?? '', missing: missing == null ? null : formatQty(missing),
       notDelivered: marked > 0 ? formatQty(marked) : null, nothing: Number(ir.received) === 0 };
   };
@@ -471,6 +436,20 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
     placeholderData: keepPreviousData,
   });
   const allFactoriesCovered = coverageQuery.data?.hasUncoveredFactories === false;
+  // Product codes of the lines a new IR would carry (V293, board KC2). An older backend sends none: no code step then.
+  const lineCodes = coverageQuery.data?.lineCodes ?? [];
+  const missingCodes = lineCodes.filter((l) => l.missing);
+  const waitingCodes = missingCodes.length > 0 && missingCodes.every((l) => l.askedAt); // all of them are with import
+  const answeredCodes = lineCodes.filter((l) => !l.missing && l.askedAt && l.savedAt && l.savedByName !== l.askedByName);
+  const [codeStepOpen, setCodeStepOpen] = useState(false);
+  // A fresh read before the confirm (and after a refusal): a line without a code swaps the confirm for the code step.
+  function recheckCoverage() {
+    coverageQuery.refetch().then((r) => {
+      if (!r.data?.lineCodes?.some((l) => l.missing)) return;
+      setConfirmingCreate(false);
+      setCodeStepOpen(true);
+    });
+  }
   const factoryNamesQuery = useQuery({
     queryKey: queryKeys.factoryNames(),
     queryFn: () => api.factoryConfigs.names().then((r) => r?.factories ?? []),
@@ -491,27 +470,25 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
   // must any external caller (the imperative handle's createIrDrafts() => requestCreateIrDrafts()).
   // Returns false (and says why) while a factory-less line has no factory, so the picker can't be
   // bypassed.
-  const depositReady = depositReadyForIr(summary);
-  // A deal whose lines' source has not yet been decided (the จัดซื้อสินค้า button): no IR before it.
+  // A deal whose lines' source has not yet been decided (the จัดซื้อสินค้า button): a hint only, the IR create is the decision.
   const sourcePending = Boolean(procurementSource?.pending);
-  const DEPOSIT_HINT = 'ออกใบขอซื้อ (IR) ได้หลังรับชำระมัดจำแล้ว';
   // ออกใบขอซื้อ (IR) numbers and issues one IR per factory and cannot be undone, so it asks first.
   // The country / lead-time popup retries continue this confirmed create and call the mutation
   // directly.
   const [confirmingCreate, setConfirmingCreate] = useState(false);
   const [pendingStock, setPendingStock] = useState(null); // { item, qtyFromStock } | null
   function requestCreateIrDrafts() {
-    if (!depositReady) {
-      showToast?.('error', DEPOSIT_HINT);
-      return false;
-    }
     if (!allLinesPicked) {
       showToast?.('error', 'เลือกโรงงานให้ครบทุกรายการก่อนออกใบขอซื้อ (IR)');
       document.querySelector('[data-testid="deal-fulfilment-stored-ir"]')?.scrollIntoView?.({ block: 'start' });
       return false;
     }
     if (createDraftsMutation.isPending) return false;
-    coverageQuery.refetch(); // the confirm names the factories from a fresh read
+    if (missingCodes.length > 0) {
+      setCodeStepOpen(true);
+      return true;
+    }
+    recheckCoverage(); // the confirm names the factories from a fresh read
     setConfirmingCreate(true);
     return true;
   }
@@ -536,6 +513,9 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
       invalidateAfterFulfilmentChange();
     },
     onError: (err, variables) => {
+      if (typeof err.message === 'string' && err.message.startsWith(MISSING_CODE_PREFIX)) {
+        recheckCoverage();
+      }
       if (typeof err.message === 'string' && err.message.startsWith(MISSING_LEAD_TIME_PREFIX)) {
         const names = parseFactoryNames(err.message, MISSING_LEAD_TIME_PREFIX);
         const key = [...names].map((n) => n.toLowerCase()).sort().join('|');
@@ -799,7 +779,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
           </DialogCallout>
         ) : null}
         <DialogCallout tone="warn" testId="ir-confirm-warning">
-          ออกเลข IR แล้วลบไม่ได้ · แก้ได้ด้วยการออกฉบับแก้ไขเท่านั้น
+          ออกเลข IR แล้วลบไม่ได้ · ขนาด จำนวน และสินค้าแก้ได้ด้วยการออกฉบับแก้ไขเท่านั้น
         </DialogCallout>
         {splitPreview ? (
           <IrSplitPreview preview={splitPreview} />
@@ -826,53 +806,114 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
     );
   }
 
+  const offersCreate = canReadStoredIr && canFullWriteStoredIr && !allFactoriesCovered && !allLinesFromStock;
+
+  // One import status line per IR card: the step label, plus how much has arrived when only part has. A link to นำของเข้า
+  // for this deal only when the viewer may open /my-orders and that list holds a row of this deal.
+  const myIncomingQuery = useQuery({
+    queryKey: queryKeys.myIncoming(),
+    queryFn: () => api.myIncoming.get(),
+    enabled: !!ticketId && canAccessPath('/my-orders', user),
+    retry: false,
+  });
+  const linkIncoming = (myIncomingQuery.data?.rows ?? []).some((r) => String(r.ticketId) === String(ticketId));
+  // The deal page's old incoming panel gate: the CEO, or the owning or keying sales rep.
+  const canMessageImport = role === 'ceo' || (role === 'sales' && isSalesOwner(summary, user));
+  const [messaging, setMessaging] = useState(null);
+  function irStatusLine(row, prefix = null) {
+    const step = importStepMeta(row.importStep);
+    const arrival = partialArrival(incomingIrOf(row));
+    const arrivalText = !arrival ? null : arrival.mixed ? 'ถึงแล้วไม่ครบ'
+      : arrival.notDelivered && arrival.nothing ? `ไม่ได้รับของ ${arrival.notDelivered} ${arrival.unit}`.trim()
+        : [['ถึงแล้ว', arrival.received, '/', arrival.ordered, arrival.unit].filter(Boolean).join(' '),
+          arrival.notDelivered ? `ไม่ได้รับของ ${arrival.notDelivered}` : null, arrival.missing ? `ขาด ${arrival.missing}` : null].filter(Boolean).join(' · ');
+    const text = [prefix, step ? `${step.s} ${step.label}` : row.importStep, arrivalText].filter(Boolean).join(' · ');
+    const line = linkIncoming ? (
+      <Link to={`/my-orders?leg=in&deal=${ticketId}`} className="font-bold text-link no-underline" data-testid={`ir-status-line-${row.id}`}>{text} ›</Link>
+    ) : <span className="font-bold text-text-secondary" data-testid={`ir-status-line-${row.id}`}>{text}</span>;
+    const inIr = incomingIrOf(row);
+    const lots = inIr?.lots ?? [];
+    const docNumber = row.docNumber ?? inIr?.docNumber;
+    // Live issued IRs only; an IR with no lot waits for an import round, and that is known only once the incoming data has loaded.
+    const live = (row.status ?? 'ISSUED') === 'ISSUED';
+    if (!canMessageImport || !docNumber || !live || !incomingQuery.isSuccess) return line;
+    return (
+      <span className="inline-flex flex-wrap items-center gap-2">{line}
+        <Button type="button" size="sm" variant="secondary" data-testid={`ir-message-${row.id}`}
+          onClick={() => setMessaging({ ir: inIr ?? { docNumber, factoryName: row.factoryName }, lots })}>ข้อความถึงฝ่ายนำเข้า</Button>
+      </span>
+    );
+  }
+
+  // Spec 0021: the ใบขอซื้อ (IR) block leads the ส่งของ tab, never inside a fold. The strip is its header line.
+  const incomingEverywhere = incomingQuery.data?.totalOrdered != null && (incomingQuery.data.irs ?? []).some((ir) => hasArrivedLot(ir) || Number(ir.notDelivered) > 0)
+    && Number(incomingQuery.data.totalReceived) < Number(incomingQuery.data.totalOrdered);
+
+  const readsIncoming = (incomingQuery.data?.irs ?? []).length > 0 || incomingQuery.data?.unlinked?.length > 0;
+
   return (
-    <Panel flush title="การส่งมอบ / นำเข้า" data-testid="deal-fulfilment-panel">
-      <div className="flex flex-col gap-4 p-4 mobile:p-3">
-        {/* Step 1: นำเข้าสินค้า (Import Request → รับสินค้า, or from-stock). Not rendered before the
-            first IR (fulfillmentStatus null); the stored-IR box below leads. */}
-        {fs ? (
-        <div className={STEP_BOX}>
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <StepNumber no={1} />
-              <strong className={STEP_TITLE}>นำเข้าสินค้า</strong>
-              <StepRoleTag owners={['import', 'ceo']} viewerRole={role} />
+    <div className="flex flex-col gap-4" data-testid="deal-fulfilment-panel">
+      <div className="flex flex-col gap-4">
+        {canReadStoredIr || fs || can.setItemWeight || readsIncoming ? (
+          <div className={cn(STEP_BOX, 'border-border-strong')} data-testid="deal-fulfilment-ir-block">
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+              <div className="flex min-w-0 flex-col gap-2">
+                <span className="flex flex-wrap items-center gap-2">
+                  <strong className={STEP_TITLE}>ใบขอซื้อ (IR)</strong>
+                  {offersCreate && missingCodes.length > 0 ? (
+                    <StatusBadge tone={waitingCodes ? 'info' : 'warning'}>
+                      {waitingCodes ? `รอฝ่ายนำเข้าใส่รหัส ${missingCodes.length} รายการ` : `${missingCodes.length} รายการยังไม่มีรหัสสินค้า`}
+                    </StatusBadge>
+                  ) : offersCreate && answeredCodes.length > 0 ? <StatusBadge tone="success">รหัสครบแล้ว</StatusBadge> : null}
+                </span>
+                {/* The same at-a-glance strip import's own per-deal page shows (fulfilment status → ถึงไทย X/N โรงงาน → ส่งมอบ N%). */}
+                {fs ? (
+                  <ImportStatusStrip
+                    testIdPrefix="deal-fulfilment"
+                    fulfilment={fsLabel}
+                    arrivedCount={arrivedIrCount}
+                    issuedCount={issuedIrRows.length}
+                    deliveryPct={totalOrdered > 0 ? deliveryProgress : null}
+                    goodsArrival={incomingEverywhere
+                      ? { received: formatQty(incomingQuery.data.totalReceived), ordered: formatQty(incomingQuery.data.totalOrdered), unit: incomingQuery.data.totalUnit ?? '' } : null}
+                  />
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Pending alone: on a new deal the dialog is read-only and only records ยืนยัน, so whoever sees the hint below gets the button it names. */}
+                {canReadStoredIr && canDeclareStock && sourcePending && onChooseProcurementSource ? (
+                  <Button type="button" size="sm" variant="primary" className="whitespace-nowrap"
+                    onClick={onChooseProcurementSource} data-testid="deal-fulfilment-choose-source">
+                    จัดซื้อสินค้า
+                  </Button>
+                ) : null}
+                {offersCreate && waitingCodes ? (
+                  <Button type="button" size="sm" variant="secondary" className="whitespace-nowrap mobile:min-h-11" onClick={requestCreateIrDrafts} data-testid="deal-fulfilment-type-codes">ใส่รหัสเอง</Button>
+                ) : offersCreate ? (
+                  <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" disabled={createDraftsMutation.isPending || !allLinesPicked}
+                    onClick={requestCreateIrDrafts} data-testid="deal-fulfilment-create-ir-drafts">
+                    {/* Once the deal has rows, "ออกใบขอซื้อ (IR)" would read as creating a fresh set
+                        for every factory; createDrafts SKIPS factories already covered, so the label
+                        says what it does the second time. */}
+                    {liveStoredIrRows.length > 0 ? 'ออกใบขอซื้อ (IR) โรงงานที่ยังไม่มี' : 'ออกใบขอซื้อ (IR)'}
+                  </Button>
+                ) : null}
+                {can.setItemWeight ? (
+                  <Button type="button" size="sm" variant="secondary" className="whitespace-nowrap" disabled={setItemWeightMutation.isPending}
+                    onClick={openWeightModal} data-testid="deal-fulfilment-set-item-weight">
+                    ตั้งน้ำหนักคอมมิชชั่นต่อรายการ
+                  </Button>
+                ) : null}
+              </div>
             </div>
-            {/* The same at-a-glance strip import's own per-deal page shows (fulfilment status → ถึงไทย X/N โรงงาน → ส่งมอบ
-             * N%), so the two surfaces read as one system. */}
-            <ImportStatusStrip
-              testIdPrefix="deal-fulfilment"
-              fulfilment={fs ? fsLabel : null}
-              arrivedCount={arrivedIrCount}
-              issuedCount={issuedIrRows.length}
-              deliveryPct={totalOrdered > 0 ? deliveryProgress : null}
-              goodsArrival={incomingQuery.data?.totalOrdered != null && (incomingQuery.data.irs ?? []).some((ir) => hasArrivedLot(ir) || Number(ir.notDelivered) > 0)
-                && Number(incomingQuery.data.totalReceived) < Number(incomingQuery.data.totalOrdered)
-                ? { received: formatQty(incomingQuery.data.totalReceived), ordered: formatQty(incomingQuery.data.totalOrdered), unit: incomingQuery.data.totalUnit ?? '' } : null}
-            />
-          </div>
-          {incomingQuery.isError && incomingQuery.error?.status !== 403 ? (
-            <p role="alert" className="m-0 mt-2 flex flex-wrap items-center gap-2 text-xs font-bold text-danger" data-testid="deal-fulfilment-incoming-error">
-              โหลดจำนวนที่ถึงโกดังไม่สำเร็จ ตัวเลขด้านล่างอาจไม่ตรงกับของจริง
-              <Button type="button" size="sm" variant="secondary" onClick={() => incomingQuery.refetch()}>ลองอีกครั้ง</Button>
-            </p>
-          ) : null}
-
-          {/* Once the deal is tracked per-factory, the deal-level substep chips and the four legacy
-              buttons below are dead weight: fulfillmentStatus sits at IR_ISSUED for the whole
-              tracking period (only the rollup moves it again, to GOODS_RECEIVED), and the legacy
-              mutations 409 once any factory is ISSUED (markIrSent/markShipping/markGoodsReceived's
-              hasLiveImportRequests guard). The “ใบขอซื้อรายโรงงาน” section below replaces them and
-              the rollup chip above says how far along it is, so this stays a short pointer. */}
-          {!showDealLevelChain ? (
-            <p className="text-xs text-text-muted" data-testid="deal-fulfilment-ir-tracked-note">
-              ติดตามการนำเข้าแบบรายโรงงานที่ส่วน “ใบขอซื้อรายโรงงาน” ด้านล่าง
-            </p>
-          ) : (
-            <>
-              <SubstepChips currentCode={fs} fromStock={fromStock} />
-
+            {fs && incomingQuery.isError && incomingQuery.error?.status !== 403 ? (
+              <p role="alert" className="m-0 flex flex-wrap items-center gap-2 text-xs font-bold text-danger" data-testid="deal-fulfilment-incoming-error">
+                โหลดจำนวนที่ถึงโกดังไม่สำเร็จ ตัวเลขด้านล่างอาจไม่ตรงกับของจริง
+                <Button type="button" size="sm" variant="secondary" onClick={() => incomingQuery.refetch()}>ลองอีกครั้ง</Button>
+              </p>
+            ) : null}
+            {/* Legacy deals only: the deal-level chain (fulfillmentStatus null until the first IR; gone once any per-factory row exists). */}
+            {fs && showDealLevelChain && (can.markIrSent || can.markShipping || can.markGoodsReceived) ? (
               <div className="flex flex-wrap gap-2">
                 {can.markIrSent ? (
                   <Button type="button" variant="primary" disabled={markIrSentMutation.isPending}
@@ -884,59 +925,52 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
                     onClick={() => markShippingMutation.mutate()} data-testid="deal-fulfilment-mark-shipping">
                     สินค้าออกเดินทาง
                   </Button>
-                ) : can.markGoodsReceived ? (
+                ) : (
                   <Button type="button" variant="primary" disabled={markGoodsReceivedMutation.isPending}
                     onClick={() => markGoodsReceivedMutation.mutate()} data-testid="deal-fulfilment-mark-goods-received">
                     รับสินค้าแล้ว
                   </Button>
-                ) : null}
+                )}
               </div>
-            </>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {can.setItemWeight ? (
-              <Button type="button" variant="secondary" className="whitespace-nowrap" disabled={setItemWeightMutation.isPending}
-                onClick={openWeightModal} data-testid="deal-fulfilment-set-item-weight">
-                ตั้งน้ำหนักคอมมิชชั่นต่อรายการ
-              </Button>
             ) : null}
-          </div>
-        </div>
-        ) : null}
-
         {/* ใบขอซื้อรายโรงงาน — the STORED aggregate. Visible to CEO/import/sales_manager
             unrestricted, and to sales only for a deal they own (mirrors
             ImportRequestService#requireRead; canReadStoredIr above). */}
+        {incomingQuery.data?.unlinked?.length > 0 ? (
+          <div role="alert" className="rounded-md border border-warning-border bg-warning-bg-soft p-3 text-sm text-text" data-testid="incoming-unlinked">
+            <b>สินค้าเหล่านี้อยู่ใน IR แต่ไม่อยู่ในรายการของงาน จึงยังส่งมอบครบไม่ได้</b>
+            <ul className="my-1 pl-5">
+              {incomingQuery.data.unlinked.map((g, i) => <li key={i}>{g.product} {formatQty(g.qty)}{g.unit ? ` ${g.unit}` : ''} ({g.docNumber})</li>)}
+            </ul>
+            สินค้านี้ถูกพักไว้ ยังส่งมอบครบไม่ได้ — ติดต่อฝ่ายนำเข้าหรือผู้ดูแลระบบ (ฝ่ายขายดูได้อย่างเดียว)
+          </div>
+        ) : null}
+        {!canReadStoredIr && (incomingQuery.data?.irs ?? []).length > 0 ? (
+          <div className="flex flex-col gap-1" data-testid="deal-fulfilment-incoming-readonly">
+            {incomingQuery.data.irs.map((ir) => <div key={ir.importRequestId} className="text-sm">{irStatusLine({ id: ir.importRequestId, importStep: ir.importStep }, ir.docNumber)}</div>)}
+          </div>
+        ) : null}
         {canReadStoredIr ? (
-          <div className={cn(STEP_BOX, 'border-border-strong')}
-            id="deal-fulfilment-stored-ir" data-testid="deal-fulfilment-stored-ir">
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <strong className={STEP_TITLE}>ใบขอซื้อรายโรงงาน (F-SM-001)</strong>
-                <StepRoleTag owners={['sales', 'ceo']} viewerRole={role} />
+          <div className="flex flex-col gap-3" id="deal-fulfilment-stored-ir" data-testid="deal-fulfilment-stored-ir">
+            {offersCreate && missingCodes.length > 0 ? (
+              <div className="flex flex-col gap-0.5 text-xs text-text-secondary" data-testid="ir-code-hint">
+                {waitingCodes ? (
+                  <>
+                    {missingCodes.map((l) => <span key={l.ticketItemId}><b>{[l.name, l.size].filter(Boolean).join(' ')}</b> · ถามเมื่อ {formatThaiDateTime(l.askedAt)}</span>)}
+                    <span className="text-text-muted">ฝ่ายนำเข้าใส่แล้วจะมีแจ้งเตือน กลับมาออก IR ได้เลย</span>
+                  </>
+                ) : `ระบบจะให้ใส่รหัส ${missingCodes.length} รายการก่อนออกเลข`}
               </div>
-              {/* Pending alone: on a new deal the dialog is read-only and only records ยืนยัน, so whoever sees the hint below gets the button it names. */}
-              {canDeclareStock && depositReady && sourcePending && onChooseProcurementSource ? (
-                <Button type="button" size="sm" variant="primary" className="whitespace-nowrap"
-                  onClick={onChooseProcurementSource} data-testid="deal-fulfilment-choose-source">
-                  จัดซื้อสินค้า
-                </Button>
-              ) : null}
-              {canFullWriteStoredIr && !allFactoriesCovered && !allLinesFromStock ? (
-                <Button type="button" size="sm" variant="primary" className="whitespace-nowrap" disabled={createDraftsMutation.isPending || !allLinesPicked || !depositReady || sourcePending}
-                  onClick={requestCreateIrDrafts} data-testid="deal-fulfilment-create-ir-drafts">
-                  {/* Once the deal has rows, "ออกใบขอซื้อ (IR)" would read as creating a fresh set
-                      for every factory; createDrafts SKIPS factories already covered, so the label
-                      says what it does the second time. */}
-                  {liveStoredIrRows.length > 0 ? 'ออกใบขอซื้อ (IR) โรงงานที่ยังไม่มี' : 'ออกใบขอซื้อ (IR)'}
-                </Button>
-              ) : null}
-            </div>
-            {canFullWriteStoredIr && !allFactoriesCovered && !allLinesFromStock && !depositReady ? (
-              <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-deposit-hint">{DEPOSIT_HINT}</p>
+            ) : offersCreate && answeredCodes.length > 0 ? (
+              <div className="flex flex-col gap-0.5 text-xs text-text-secondary" data-testid="ir-code-answered">
+                {answeredCodes.map((l) => <span key={l.ticketItemId}>ฝ่ายนำเข้าใส่รหัส <code className="font-bold">{l.code}</code> ให้แล้ว · {formatThaiDateTime(l.savedAt)}</span>)}
+              </div>
             ) : null}
-            {canDeclareStock && !allFactoriesCovered && !allLinesFromStock && depositReady && sourcePending ? (
-              <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-hint">ต้องกด “จัดซื้อสินค้า” เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)</p>
+            {canDeclareStock && !allFactoriesCovered && !allLinesFromStock && sourcePending && !waitingCodes ? (
+              <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-hint">โดยปกติกด “จัดซื้อสินค้า” เพื่อเลือกที่มาสินค้าก่อน หรือออกใบขอซื้อ (IR) ได้เลย ระบบถือว่าสั่งนำเข้า</p>
+            ) : null}
+            {!canDeclareStock && !allFactoriesCovered && !allLinesFromStock && sourcePending ? (
+              <p className="m-0 text-xs font-bold text-text-secondary" data-testid="ir-source-wait-hint">โดยปกติ CEO หรือฝ่ายขายเจ้าของงานกด “จัดซื้อสินค้า” ก่อนออกใบขอซื้อ (IR)</p>
             ) : null}
             {allFactoriesCovered ? (
               <p className="m-0 text-xs font-bold text-text-secondary" data-testid="deal-fulfilment-all-covered">
@@ -1019,27 +1053,18 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
                     canSetLeadTime={canAdvanceStoredIr}
                     canEmailWrite={canEmailWriteStoredIr}
                     showOrderEmail={role !== 'sales'}
+                    dealLabel={[summary?.customerName, summary?.code].filter(Boolean).join(' · ')}
+                    pageLink={`/tickets/${ticketId}/import-requests/${row.id}`}
                     showToast={showToast}
                     dealNoun="งาน"
                     showReadOnlyChip
-                    arrival={partialArrival(incomingQuery.data?.irs?.find((i) => i.importRequestId === row.id))}
+                    statusLine={row.importStep ? irStatusLine(row) : null}
                   />
                 ))}
               </div>
             )}
           </div>
         ) : null}
-
-        {/* Before the first IR the นำเข้าสินค้า card above is not rendered, but the commission-weight
-            setter must stay reachable, so it sits just below the stored-IR box. */}
-        {!fs && can.setItemWeight ? (
-          <div className="flex flex-wrap gap-2">
-            {can.setItemWeight ? (
-            <Button type="button" variant="secondary" className="whitespace-nowrap" disabled={setItemWeightMutation.isPending}
-              onClick={openWeightModal} data-testid="deal-fulfilment-set-item-weight">
-              ตั้งน้ำหนักคอมมิชชั่นต่อรายการ
-            </Button>
-            ) : null}
           </div>
         ) : null}
 
@@ -1060,7 +1085,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
                 <input
                   className="w-32"
                   value={irRef}
-                  placeholder="IR69068"
+                  placeholder="IR26001"
                   onChange={(event) => setIrRef(event.target.value)}
                   data-testid="deal-fulfilment-ir-ref"
                 />
@@ -1109,35 +1134,31 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
           </div>
         ) : null}
 
-        {/* Step 2: ส่งมอบสินค้า */}
-        <div className={STEP_BOX}>
-          <div className="flex flex-wrap items-center gap-2">
-            <StepNumber no={2} />
-            <strong className={STEP_TITLE}>ส่งมอบสินค้า</strong>
-            {/* Sales is listed FIRST because stages 13-14 are its. Import is not listed:
-                TicketService#canWriteDelivery (the source of truth this tag mirrors) is CEO or the
-                deal's own owning sales rep ONLY, so badging import as a co-owner would misrepresent
-                who the mutation gate (and RECORD_PARTIAL_DELIVERY/COMPLETE_DELIVERY below) lets
-                through. sales_manager is absent too: read+comment oversight only. */}
-            <StepRoleTag owners={['sales', 'ceo']} viewerRole={role} />
-          </div>
+        {/* Delivery requests sit between the IR block and the delivery total (the host passes them as children). */}
+        {children}
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="min-w-40 flex-1">
-              <div className="mb-1 flex items-center justify-between text-xs">
-                <strong>{totalDelivered.toLocaleString('en-US')} / {totalOrdered.toLocaleString('en-US')}</strong>
-                <span className="text-text-muted">{deliveryProgress}%</span>
-              </div>
-              <div className="h-2 overflow-hidden rounded-full bg-surface-subtle">
-                <div className="h-full bg-success" style={{ width: `${deliveryProgress}%` }} />
-              </div>
-            </div>
-          </div>
-          {/* The record action lives on the round card above (DeliveryRoundsPanel): one primary. */}
-          <p className="m-0 text-xs text-text-muted" data-testid="delivery-record-hint">
-            บันทึกการส่งที่รอบส่งด้านบน (ถ้ายังไม่มีใบกำกับ ต้องระบุหมายเหตุหรือเลขอ้างอิง)
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <strong className="text-sm" data-testid="delivery-total-line">
+            {`ส่งแล้ว ${totalDelivered.toLocaleString('en-US')} / ${totalOrdered.toLocaleString('en-US')} แผ่น (${deliveryProgress}%)`}{totalNotDelivered > 0 ? ` · ไม่ได้รับของ ${totalNotDelivered.toLocaleString('en-US')} แผ่น` : ''}
+          </strong>
+          <Button type="button" size="sm" variant="secondary" onClick={() => setItemsOpen(true)} data-testid="delivery-items-open">
+            ดูรายการ
+          </Button>
+        </div>
+      </div>
 
+      {messaging ? <LotSheet ticketId={ticketId} ir={messaging.ir} lots={messaging.lots} wantedBy={incomingQuery.data?.wantedBy} canMessage={canMessageImport} showToast={showToast} onClose={() => setMessaging(null)} /> : null}
+
+      {itemsOpen ? (
+        <Modal
+          title="รายการสินค้าที่ส่ง"
+          subtitle={[summary?.code, summary?.customerName].filter(Boolean).join(' · ') || undefined}
+          size="lg"
+          closeLabel="ปิด"
+          onClose={() => setItemsOpen(false)}
+          testId="delivery-items-sheet"
+          footer={<Button type="button" variant="secondary" onClick={() => setItemsOpen(false)}>ปิด</Button>}
+        >
           {/* Drawing a-deal-ship: one row per item, สั่ง / ส่งแล้ว / เหลือ / ที่มา. Every figure is the item's own
               qty / qtyDelivered / qtyFromStock, as the list it replaces showed them; ที่มา says คลัง for the part
               reserved from stock and นำเข้า for the rest (the only two sources, see ProcurementSourceDialog). */}
@@ -1161,8 +1182,9 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
                   const fromStock = Math.min(ordered, Number(item.qtyFromStock || 0));
                   // Not reserved from stock is นำเข้า only once the procurement source is decided; while it is
                   // pending (procurementSource.pending) nothing is known yet (fix round 1).
-                  const restLabel = sourcePending ? 'ยังไม่กำหนด' : 'นำเข้า';
-                  const restTone = sourcePending ? 'warning' : 'info';
+                  // The source is read when this tab opens: until it lands, claim neither.
+                  const restLabel = procurementSourceLoading ? '…' : sourcePending ? 'ยังไม่กำหนด' : 'นำเข้า';
+                  const restTone = procurementSourceLoading ? 'neutral' : sourcePending ? 'warning' : 'info';
                   const sourceChips = fromStock >= ordered && ordered > 0
                     ? [{ key: 'stock', label: 'คลัง', tone: 'neutral' }]
                     : fromStock > 0
@@ -1216,7 +1238,12 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
             </table>
           </div>
 
-          <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-2.5">
+          {/* The record action lives on the round card above (DeliveryRoundsPanel): one primary. */}
+          <p className="m-0 mt-3 text-xs text-text-muted" data-testid="delivery-record-hint">
+            บันทึกการส่งที่คำขอส่งของด้านบน (ถ้ายังไม่มีใบกำกับ ต้องระบุหมายเหตุหรือเลขอ้างอิง)
+          </p>
+
+          <div className="mt-3 flex flex-col gap-1.5 border-t border-border-subtle pt-2.5">
             <span className="text-2xs font-bold text-text-muted">ประวัติส่งมอบ</span>
             {deliveriesQuery.isLoading ? (
               <p className="text-xs text-text-muted">กำลังโหลดประวัติส่งมอบ…</p>
@@ -1249,16 +1276,16 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
               ))
             )}
           </div>
-        </div>
-      </div>
+        </Modal>
+      ) : null}
 
       {weightOpen ? (
         <Modal
           title="ตั้งน้ำหนักคอมมิชชั่นต่อรายการ"
-          onClose={() => setWeightOpen(false)}
+          onClose={closeWeight}
           footer={(
             <>
-              <Button type="button" variant="secondary" onClick={() => setWeightOpen(false)}>ยกเลิก</Button>
+              <Button type="button" variant="secondary" onClick={closeWeight}>ยกเลิก</Button>
               <Button type="button" variant="primary" disabled={setItemWeightMutation.isPending}
                 onClick={handleSetItemWeight} data-testid="deal-fulfilment-set-item-weight-submit">
                 บันทึก
@@ -1312,9 +1339,15 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
         onCancel={() => setPendingStock(null)}
       />
 
+      {codeStepOpen ? (
+        <IrCodeStep ticketId={ticketId} lines={lineCodes} showToast={showToast} onClose={() => setCodeStepOpen(false)}
+          onReady={() => { setCodeStepOpen(false); setConfirmingCreate(true); recheckCoverage(); }} />
+      ) : null}
+
       <ConfirmDialog
         open={confirmingCreate}
-        title="ยืนยันการออกใบขอซื้อ (IR)"
+        title="สร้างใบขอซื้อ (IR)"
+        cancelLabel="กลับ"
         message={createConfirmMessage}
         confirmLabel="ออกใบขอซื้อ"
         busy={createDraftsMutation.isPending}
@@ -1361,6 +1394,6 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
           onSubmit={(newFactoryCountries) => createDraftsMutation.mutate(buildCreatePayload({ newFactoryCountries }))}
         />
       ) : null}
-    </Panel>
+    </div>
   );
 });

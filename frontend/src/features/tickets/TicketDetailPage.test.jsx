@@ -358,18 +358,14 @@ describe('TicketDetailPage', () => {
     expect(screen.getAllByText('เกินกำหนด').length).toBeGreaterThan(0);
     // DealStateHeader's "มูลค่าดีล" chip also renders amountPayable — assert presence, not uniqueness.
     expect(screen.getAllByText('฿1,000.00').length).toBeGreaterThan(0);
-    // Scoped to the "รับแล้ว"/"คงค้าง" KPI tiles specifically (were the ชำระแล้ว / คงเหลือ tiles before the
-    // redesign): by the time this async assertion runs, the receipt-history row has settled in too. A bare
-    // `getByText('฿400.00')` is therefore genuinely ambiguous on this page, not a test bug to paper over.
+    // Scoped to the three figures: the receipt row below repeats nothing, but the header chip repeats amountPayable.
     const kpis = await screen.findByTestId('money-kpis');
-    const paidTile = within(kpis).getByText('รับแล้ว').closest('[data-testid="money-kpi"]');
-    expect(within(paidTile).getByText('฿400.00')).not.toBeNull();
-    const outstandingTile = within(kpis).getByText('คงค้าง').closest('[data-testid="money-kpi"]');
-    expect(within(outstandingTile).getByText('฿600.00')).not.toBeNull();
-    expect((await screen.findByText(/คุณบัญชี/)).closest('li').textContent).toContain('มัดจำ');
-    // The receipt row itself really did render (not just the tile) — proves the scoped assertion above didn't
-    // accidentally start passing vacuously.
-    expect(screen.getByText(/คุณบัญชี/)).not.toBeNull();
+    expect(within(kpis).getByText('รับแล้ว · 40%').nextSibling.textContent).toBe('฿400.00');
+    expect(within(kpis).getByText('ค้างรับ').nextSibling.textContent).toBe('฿600.00');
+    // The deposit receipt is the เงิน card's มัดจำ row: who confirmed it, and "ยืนยันรับเงินแล้ว".
+    const row = (await screen.findByText(/คุณบัญชี/)).closest('[data-testid="payment-step-deposit"]');
+    expect(row.textContent).toContain('มัดจำ');
+    expect(row.textContent).toContain('ยืนยันรับเงินแล้ว');
     expect(screen.queryByRole('button', { name: 'บันทึกรับชำระเงิน' })).toBeNull();
   });
 
@@ -412,7 +408,7 @@ describe('TicketDetailPage', () => {
     expect(api.tickets.revokeCloseConfirmation).not.toHaveBeenCalled();
   });
 
-  // Final payment is account-only (PAYMENT_RECORD_ROLES has no CEO fallback), but
+  // The ticket page's final payment button is account's (the CEO is never a money recorder), but
   // renderTicketDetailPage()'s default actor is ceoUser: render as accountUser so this test reaches
   // the button.
   it('UX-34: Final Payment opens a confirm dialog with the real outstanding amount instead of firing the mutation on click', async () => {
@@ -930,7 +926,7 @@ describe('TicketDetailPage', () => {
     it('account keeps every one of the 5 tabs ("ไฟล์" included)', async () => {
       renderTicketDetailPage(accountUser);
 
-      await screen.findByRole('heading', { level: 1, name: 'โครงการทดสอบ' });
+      await screen.findByRole('heading', { level: 1, name: 'บริษัท ทดสอบ จำกัด' });
       expect(await screen.findByRole('tab', { name: /^ไฟล์/ })).not.toBeNull();
       expect(await screen.findByRole('tab', { name: /ใบเสนอราคา/ })).not.toBeNull();
       expect(await screen.findByRole('tab', { name: /^เงิน/ })).not.toBeNull();
@@ -960,7 +956,7 @@ describe('TicketDetailPage', () => {
 
     it('import still cannot reach payment content (the "การเงิน" tab predicate is unchanged)', async () => {
       renderTicketDetailPage({ id: 7, employeeId: 7, name: 'ฝ่ายนำเข้า', role: 'import' });
-      await screen.findByRole('heading', { level: 1, name: 'โครงการทดสอบ' });
+      await screen.findByRole('heading', { level: 1, name: 'บริษัท ทดสอบ จำกัด' });
       expect(screen.queryByRole('tab', { name: /^เงิน/ })).toBeNull();
       expect(screen.queryByText('การชำระเงิน')).toBeNull();
       expect(api.depositNotices.listByTicket).not.toHaveBeenCalled();
@@ -1095,7 +1091,7 @@ describe('TicketDetailPage', () => {
       fireEvent.click(primary());
 
       // ออกใบขอซื้อ (IR) is irreversible -> the handle opens the panel's confirm; nothing is sent yet.
-      const dialog = await screen.findByRole('dialog', { name: 'ยืนยันการออกใบขอซื้อ (IR)' });
+      const dialog = await screen.findByRole('dialog', { name: 'สร้างใบขอซื้อ (IR)' });
       expect(api.storedImportRequests.createDrafts).not.toHaveBeenCalled();
       const confirm = within(dialog).getByRole('button', { name: 'ออกใบขอซื้อ' });
       await waitFor(() => expect(confirm.disabled).toBe(false));
@@ -1105,6 +1101,22 @@ describe('TicketDetailPage', () => {
       expect(api.storedImportRequests.createDrafts).toHaveBeenCalledWith(701, undefined);
       await waitFor(() => expect(location()).toContain('tab=ship'));
       await waitFor(() => expect(scrolledToIrSection()).toBe(true));
+    });
+
+    it('the procurement source is read once, when the ส่งของ tab opens, not on every open of the deal', async () => {
+      irStageDeal();
+      const ctx = renderTicketDetailPageAtRoute(['/tickets/701'], salesOwnerUser);
+      await stickyInputsSettled();
+      await screen.findByRole('heading', { level: 1 });
+      expect(api.tickets.getProcurementSource).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('tab', { name: /ส่งของ/ }));
+      await waitFor(() => expect(api.tickets.getProcurementSource).toHaveBeenCalledTimes(1));
+      expect(api.tickets.getProcurementSource).toHaveBeenCalledWith(701);
+      // A broad invalidation while another tab shows only marks it stale: no second read.
+      fireEvent.click(screen.getByRole('tab', { name: /ภาพรวม/ }));
+      await act(async () => { await ctx.queryClient.invalidateQueries({ queryKey: ['tickets'] }); });
+      expect(api.tickets.getProcurementSource).toHaveBeenCalledTimes(1);
     });
 
     it('a sales rep who does NOT own the deal gets no create_import_request main button', async () => {
@@ -1334,7 +1346,7 @@ describe('TicketDetailPage', () => {
       api.tickets.actions.mockResolvedValue(actionsFor(OWNER_OFF, extra));
       api.tickets.listActivities.mockResolvedValue({ items: [] });
       renderTicketDetailPage(ceoUser);
-      fireEvent.click(await screen.findByRole('button', { name: /ดูขั้นตอนทั้งหมด/ }));
+      fireEvent.click(await screen.findByRole('button', { name: 'ดูทุกขั้น' }));
       return screen.findByTestId('off-route-group');
     }
 
@@ -1487,6 +1499,15 @@ describe('TicketDetailPage', () => {
       expect(await screen.findByRole('button', { name: INVOICE_BUTTON })).not.toBeNull();
     });
 
+    it('offers it to a sales_manager holding the all-sales-documents grant on a deal they do not own', async () => {
+      api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [{ id: 901, ticketId: 701, status: 'ISSUED', docNumber: 'GLRI69001' }] });
+      api.tickets.get.mockResolvedValueOnce({
+        ticket: buildTicket({ summary: { status: 'quotation_issued', fulfillmentStatus: 'FROM_STOCK', createdById: 1 } }),
+      });
+      renderTicketDetailPage({ id: 11, employeeId: 11, name: 'ผจก.ขาย', role: 'sales_manager', canManageAllSalesDocuments: true });
+      expect(await screen.findByRole('button', { name: INVOICE_BUTTON })).not.toBeNull();
+    });
+
     it('withholds the download from a non-sales role even on a delivered stock deal', async () => {
       api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [{ id: 901, ticketId: 701, status: 'ISSUED', docNumber: 'GLRI69001' }] });
       api.tickets.get.mockResolvedValueOnce({
@@ -1527,7 +1548,7 @@ describe('TicketDetailPage', () => {
     it('never shows "รอชำระมัดจำ" to account — account is the role that clears it', async () => {
       waiting();
       renderTicketDetailPage(accountUser);
-      await screen.findByRole('heading', { level: 1, name: 'โครงการทดสอบ' });
+      await screen.findByRole('heading', { level: 1, name: 'บริษัท ทดสอบ จำกัด' });
       expect(screen.queryByText(/รอชำระมัดจำ/)).toBeNull();
     });
   });

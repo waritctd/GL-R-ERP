@@ -172,17 +172,19 @@ export function canPromoteDealQuotationToDeal(user, quotation) {
  * Two conditions, and no third:
  *   - the viewer may start a quotation at all — canCreateDealQuotationStandalone, the gate the
  *     "สร้างใบเสนอราคา" entry already uses, because saving a copy IS that same inline create;
- *   - the source is a direct-deal quotation. Never one written from a คำขอราคา: its prices are the
- *     CEO's decision for THAT request and are not the rep's to re-issue to another customer.
- *     Stated as "is DEAL_DIRECT", not "is not PRICING_REQUEST", so an origin added later is
- *     refused until someone decides otherwise.
+ *   - the source is a direct-deal or a คำขอราคา quotation (feedback #86), and nothing else.
+ *     A คำขอราคา quotation's prices are the CEO's decision for THAT request, so its copy carries
+ *     the items and terms only and every price starts blank (quotationCopy#copyFromQuotation).
+ *     Stated as "is DEAL_DIRECT or PRICING_REQUEST", so an origin added later is refused until
+ *     someone decides otherwise.
  *
  * Deliberately no status condition: the source is only read, never changed, so a draft, a
  * superseded or a cancelled quotation is as good a starting point as an approved one. And no
  * ownership condition of its own: the server decides who may READ the source
  * (DealQuotationService#requireViewAccess), and a reader who may create gets their own new deal. */
 export function canCopyDealQuotation(user, quotation) {
-  return quotation?.origin === 'DEAL_DIRECT' && canCreateDealQuotationStandalone(user);
+  return (quotation?.origin === 'DEAL_DIRECT' || quotation?.origin === 'PRICING_REQUEST')
+    && canCreateDealQuotationStandalone(user);
 }
 
 /** "เปลี่ยนลูกค้า": whether `user` may re-point `ticket`'s deal at another customer while
@@ -439,6 +441,9 @@ export const CONFIRM_ORDER_FROM_QUOTATION_COPY = Object.freeze({
   },
   // The deal's OTHER open direct quotations (DRAFT / PENDING_APPROVAL), which the confirm cancels (empty when none).
   cancels: (numbers) => (numbers?.length ? `ใบเสนอราคาที่ยังเปิดอยู่ ${numbers.join(', ')} จะถูกยกเลิกอัตโนมัติ` : ''),
+  // The deal's live pricing requests, which confirming from a direct quotation cancels (the server tells import).
+  openRequests: (codes) => `งานนี้มีคำขอราคาที่ยังรออยู่ ${codes.join(', ')}`,
+  cancelsRequests: 'ถ้ายืนยันด้วยใบนี้ ระบบจะยกเลิกคำขอราคาให้ และแจ้งฝ่ายนำเข้า',
 });
 
 // An old-engine quotation that no longer stands (CustomerQuotationRepository#hasLiveQuotation's
@@ -470,12 +475,11 @@ export function canAttachToDealQuotation(user, quotation) {
     && (quotation.docStatus === 'DRAFT' || quotation.docStatus === 'PENDING_APPROVAL');
 }
 
-/** Whether this viewer may remove this file now. That is whoever may edit the quotation, while it
- * is a draft, and only a file stored on this quotation. A file inherited from an earlier document
- * is that document's. */
+/** Whether this viewer may remove this file now. That is whoever may attach one (the quotation is
+ * not final yet), and only a file stored on this quotation. A file inherited from an earlier
+ * document is that document's. */
 export function canRemoveDealQuotationAttachment(user, quotation, attachment) {
-  return canSeeDealQuotationAttachments(user) && canEditDealQuotation(user, quotation)
-    && isDealQuotationEditable(quotation) && !attachment?.inherited;
+  return canAttachToDealQuotation(user, quotation) && !attachment?.inherited;
 }
 
 // ── Terms card options (editor) ────────────────────────────────────────────────────────────────
@@ -509,6 +513,12 @@ export const FULL_PAYMENT_TERM_OPTIONS = [
   { code: 'CREDIT', label: 'บริษัทขอรับเงินค่าสินค้าภายใน … วัน นับจากวันที่ส่งมอบสินค้า (เครดิต)' },
 ];
 
+// "รับมัดจำ" (V278): which sentence the deposit line prints. ORDER = today's wording and goes through an IR; RESERVE has no IR.
+export const DEPOSIT_KIND_OPTIONS = [
+  { code: 'ORDER', label: 'เมื่อสั่งซื้อสินค้า' },
+  { code: 'RESERVE', label: 'เพื่อยืนยันการจองสินค้า' },
+];
+
 export function fullPaymentTermLabel(value) {
   return FULL_PAYMENT_TERM_OPTIONS.find((o) => o.code === value)?.label ?? value ?? '-';
 }
@@ -537,8 +547,8 @@ export function depositTermsSummary({ depositPercent, fullPaymentTerm, remainder
     const term = FULL_PAYMENT_TERM_SHORT[fullPaymentTerm]
       ?? (remainderMode === 'CREDIT'
         ? `ชำระเต็มจำนวนเป็นเครดิต ${creditDays ?? 0} วัน`
-        : 'ชำระเต็มจำนวนก่อนส่งมอบสินค้าหรือเมื่อส่งมอบสินค้า');
-    return `ไม่รับมัดจำ · ${term}`;
+        : remainderMode ? 'ชำระเต็มจำนวนก่อนส่งมอบสินค้าหรือเมื่อส่งมอบสินค้า' : null);
+    return term ? `ไม่รับมัดจำ · ${term}` : 'ไม่รับมัดจำ';
   }
   const remainder = remainderMode === 'CREDIT'
     ? `ส่วนที่เหลือเครดิต ${creditDays ?? 0} วัน`
@@ -1925,13 +1935,12 @@ export const QUOTATION_CHECK = Object.freeze({
   LOCATION_LABELS: 'locationLabels',
   PRICE_MODE_LANGUAGE: 'priceModeLanguage',
   ITEMS: 'items',
-  FULL_PAYMENT_TERM: 'fullPaymentTerm',
-  // CREDIT_DAYS is the blank-on-draft reminder (non-blocking, like FULL_PAYMENT_TERM above);
+  // CREDIT_DAYS is the blank-on-draft reminder (non-blocking);
   // CREDIT_DAYS_INVALID is an EXPLICIT invalid value (0 or negative), blocking since the backend
   // refuses it on every save. Two check names so the severities never share one flag.
   CREDIT_DAYS: 'creditDays',
   CREDIT_DAYS_INVALID: 'creditDaysInvalid',
-  // Submit-only, like FULL_PAYMENT_TERM: a draft still saves with no lead time; ส่งขออนุมัติ does not.
+  // Submit-only: a draft still saves with no lead time; ส่งขออนุมัติ does not.
   LEAD_TIME: 'leadTime',
   // All three blocking, each mirroring a server refusal on create: no ticket to hang the quotation on
   // (DEAL), a 400 on a DEAL_DIRECT create with no recipient (RECIPIENT), and the N6 409 (LIVE_DIRECT).
@@ -1974,9 +1983,8 @@ export const QUOTATION_BLOCKING_CHECKS = Object.freeze(new Set([
 ]));
 
 /** Checks that keep บันทึกร่าง open but disable ส่งขออนุมัติ (not in the blocking set above) — mirrors
- * QuotationEditorPage's hasUnresolvedZeroDeposit / hasMissingCreditDays guards. */
+ * QuotationEditorPage's hasMissingCreditDays guard. */
 export const QUOTATION_SUBMIT_BLOCKING_CHECKS = Object.freeze(new Set([
-  QUOTATION_CHECK.FULL_PAYMENT_TERM,
   QUOTATION_CHECK.CREDIT_DAYS,
   QUOTATION_CHECK.LEAD_TIME,
 ]));
@@ -2203,9 +2211,6 @@ export function buildQuotationChecklist({
   }
   if (priceModeLanguageConflict) {
     push(QUOTATION_CHECK.PRICE_MODE_LANGUAGE, 'เอกสารภาษาอังกฤษใช้ราคาพิเศษ บาท/ตร.ม. ไม่ได้ กรุณาเลือกวิธีกรอกราคาอื่น');
-  }
-  if (isEffectiveZeroDeposit({ noDeposit, depositPercentCustom, depositPercent }) && blankValue(fullPaymentTerm)) {
-    push(QUOTATION_CHECK.FULL_PAYMENT_TERM, 'มัดจำ 0% กรุณาเลือกเงื่อนไขการชำระเงิน', 'fullPaymentTerm');
   }
   // Mirrors DealQuotationService's credit-days rule. At effective-zero-deposit the remainder is forced null
   // server-side, so only the CREDIT full-payment term carries days there.

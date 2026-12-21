@@ -36,7 +36,7 @@ import th.co.glr.hr.notification.ReleaseNoticeRepository.EmailState;
  * <p><b>Who is targeted.</b> Every ACTIVE employee whose role, derived exactly as at login by
  * {@link DivisionAccessPolicy#roleFor}, appears in at least one change's audience. The role is computed in Java
  * over {@link EmployeeAuthRepository#findAllActive()} rather than re-expressed as SQL, so this cannot drift from
- * the role the employee actually signs in with (including the can_create_quotation → sales rule). A reader's mail
+ * the role the employee actually signs in with (including the CREATE_QUOTATION → sales rule). A reader's mail
  * lists only the changes their role is in ({@link ReleaseNoticePolicy#changesFor}); a role with none gets no mail.
  *
  * <p><b>Gate.</b> CEO and HR only ({@link ReleaseNoticePolicy#canManage}), enforced HERE, in the service, at the

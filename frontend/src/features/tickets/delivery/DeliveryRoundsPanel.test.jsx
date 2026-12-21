@@ -1,6 +1,6 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../../api/index.js';
@@ -14,7 +14,8 @@ globalThis.React = React;
 vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
-    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), attachTaxInvoice: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn() },
+    deliveryRequests: { list: vi.fn(), createDraft: vi.fn(), update: vi.fn(), addFile: vi.fn(), send: vi.fn(), forward: vi.fn(), sendBack: vi.fn(), sendBackForwarded: vi.fn(), attachTaxInvoice: vi.fn(), attachTaxInvoiceFromAttachment: vi.fn(), confirmInvoice: vi.fn(), voidInvoice: vi.fn(), recordDelivery: vi.fn(), replaceInvoiceFile: vi.fn(), customerCodeOptions: vi.fn(), setCustomerCode: vi.fn(), createCustomerCode: vi.fn() },
+    customers: { search: vi.fn(), create: vi.fn() },
     attachments: { fileUrl: (id) => `/f/${id}`, delete: vi.fn(), fileBlob: vi.fn() },
     tickets: { get: vi.fn(), recordDelivery: vi.fn(), deliveryAllowance: vi.fn().mockResolvedValue({ lines: [] }) },
     documentChain: { get: vi.fn() },
@@ -32,7 +33,9 @@ const round = (status, extra = {}) => ({
   id: 5, roundNo: 1, status, quotationId: 11, quotationNumber: QUOTATION.number, note: null, returnReasonCodes: [], returnReasonText: null,
   requestedByName: 'คุณขาย', sentAt: '2026-11-19T03:42:00Z', forwardedByName: null, forwardedAt: null, invoice: null,
   lines: [{ itemId: 1, description: 'กระเบื้อง', unit: 'แผ่น', coveredQty: 300, deliveredQty: 0 }], files: [],
-  viewer: viewer(status === 'DRAFT'), ...extra,
+  viewer: viewer(status === 'DRAFT'),
+  // a round already addressed (spec 0014): sending is not held back
+  invoiceCustomerId: 90, invoiceCustomerSource: 'DEAL', customerName: 'ลูกค้า', taxId: null, branch: null, customerAddress: null, invoiceNameChoices: [], ...extra,
 });
 
 const CHAIN = {
@@ -56,6 +59,9 @@ function renderPanel(props = {}, url = '/') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  api.attachments.fileBlob.mockResolvedValue(new Blob(['%PDF-'], { type: 'application/pdf' }));
+  URL.createObjectURL = vi.fn(() => 'blob:doc');
+  URL.revokeObjectURL = vi.fn();
   api.tickets.deliveryAllowance.mockResolvedValue({ lines: [] });
   api.tickets.get.mockResolvedValue({ ticket: { items: [{ id: 1, qty: 500, qtyDelivered: 200 }] } });
   api.documentChain.get.mockResolvedValue({ documentChain: CHAIN });
@@ -65,12 +71,12 @@ beforeEach(() => {
 });
 
 describe('DeliveryRoundsPanel', () => {
-  it('sending the request moves the round to step 2 (คลังตรวจเอกสาร) and the sheet has both attach controls', async () => {
+  it('sending the request moves the round to step 2 (คลังตรวจเอกสาร; a round invoiced outside is forwarded but step 2 stays now) and the sheet has both attach controls', async () => {
     api.deliveryRequests.list
       .mockResolvedValueOnce({ order: ORDER, rounds: [], approvedQuotations: [QUOTATION], canStart: true, startBlockedReason: null })
-      .mockResolvedValue({ order: ORDER, rounds: [round('SENT', { note: 'ส่งหน้างาน' })], approvedQuotations: [QUOTATION], canStart: false, startBlockedReason: null });
+      .mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { note: 'ส่งหน้างาน', invoicedOutside: true, warehouseCheckedAt: null })], approvedQuotations: [QUOTATION], canStart: false, startBlockedReason: null });
     api.deliveryRequests.createDraft.mockResolvedValue({ round: round('DRAFT') });
-    api.deliveryRequests.update.mockResolvedValue({ round: round('DRAFT') });
+    api.deliveryRequests.update.mockResolvedValue({ round: round('DRAFT', { invoicedOutside: true }) });
     api.deliveryRequests.send.mockResolvedValue({ round: round('SENT') });
 
     renderPanel();
@@ -81,14 +87,21 @@ describe('DeliveryRoundsPanel', () => {
     // Phone: the camera input opens the camera; the picker takes several files.
     expect(within(sheet).getByTestId('camera-input').getAttribute('capture')).toBe('environment');
     expect(within(sheet).getByTestId('file-input').hasAttribute('multiple')).toBe(true);
+    // Spec 0028: the rep marks the invoice as already issued outside; it is saved through the round update.
+    fireEvent.click(within(sheet).getByTestId('round-invoiced-outside'));
+    await waitFor(() => expect(api.deliveryRequests.update).toHaveBeenCalledWith(5, expect.objectContaining({ invoicedOutside: true })));
     await waitFor(() => expect(within(sheet).getByTestId('send-to-warehouse').disabled).toBe(false));
     fireEvent.click(within(sheet).getByTestId('send-to-warehouse'));
 
     await waitFor(() => expect(api.deliveryRequests.send).toHaveBeenCalledWith(5, { systemDocs: [{ kind: 'QUOTATION', id: 11 }, { kind: 'DEPOSIT_NOTICE', id: 31 }, { kind: 'IMPORT_REQUEST', id: 41 }] }));
+    // RV2: a sent round is one dense row; its steps open under it.
+    fireEvent.click(await screen.findByTestId('round-toggle-1'));
     await waitFor(() => expect(screen.getByTestId('round-step-2').getAttribute('data-state')).toBe('now'));
     expect(screen.getByTestId('round-step-1').getAttribute('data-state')).toBe('done');
+    expect(screen.getByTestId('round-step-4').getAttribute('data-state')).toBe('todo'); // spec 0028: not ready before the check
     expect(screen.getByText('ฝ่ายขายส่งเรื่อง')).toBeTruthy();
     expect(screen.queryByTestId('request-delivery-button')).toBeNull();
+    expect(screen.getByTestId('invoiced-outside-chip').textContent).toBe('ออกใบกำกับนอกระบบ');
   });
 
   it('an unconfirmed old deal: the draft has no lines yet, the sheet asks the deposit already received and sends it', async () => {
@@ -236,7 +249,7 @@ describe('DeliveryRoundsPanel', () => {
     const sheet = await screen.findByTestId('send-back-sheet');
     expect(within(sheet).getByText(/เรื่องจะกลับไปที่คุณขาย/)).toBeTruthy();
     expect(within(sheet).getByTestId('send-back-submit').disabled).toBe(true);
-    fireEvent.click(within(sheet).getByLabelText('หลักฐานการชำระเงิน'));
+    fireEvent.click(within(sheet).getByLabelText('สลิป'));
     fireEvent.click(within(sheet).getByTestId('send-back-submit'));
     await waitFor(() => expect(api.deliveryRequests.sendBack).toHaveBeenCalledWith(5, { reasonCodes: ['PAYMENT_PROOF'], detail: null }));
 
@@ -245,7 +258,7 @@ describe('DeliveryRoundsPanel', () => {
     fireEvent.click(screen.getByTestId('forward-button'));
     expect(api.deliveryRequests.forward).not.toHaveBeenCalled();
     fireEvent.click(within(await screen.findByTestId('forward-sheet')).getByTestId('forward-confirm'));
-    await waitFor(() => expect(api.deliveryRequests.forward).toHaveBeenCalledWith(5));
+    await waitFor(() => expect(api.deliveryRequests.forward).toHaveBeenCalledWith(5, undefined)); // the ship date is optional (feedback #120)
     expect((await screen.findByTestId('forward-error')).textContent).toContain('ถูกดำเนินการแล้ว');
     expect(screen.queryByTestId('forward-sheet')).toBeNull();
   });
@@ -264,16 +277,16 @@ describe('DeliveryRoundsPanel', () => {
     renderPanel();
 
     const alert = await screen.findByTestId('returned-reason');
-    expect(alert.textContent).toContain('หลักฐานการชำระเงิน · สลิปไม่ชัด');
+    expect(alert.textContent).toContain('สลิป · สลิปไม่ชัด');
     expect(within(alert).queryByRole('button')).toBeNull();
     expect(screen.getByTestId('request-delivery-button').textContent).toBe('แก้ไขแล้วส่งอีกครั้ง');
     fireEvent.click(screen.getByTestId('request-delivery-button'));
     const sheet = await screen.findByTestId('delivery-request-sheet');
-    expect(within(sheet).getByTestId('sheet-returned-reason').textContent).toContain('หลักฐานการชำระเงิน · สลิปไม่ชัด');
+    expect(within(sheet).getByTestId('sheet-returned-reason').textContent).toContain('สลิป · สลิปไม่ชัด');
   });
 
   it('the invoice issuer reads no deal, attaches the PDF, checks what was read, confirms; the round then reads as invoiced', async () => {
-    const issuing = { viewer: { ...viewer(false), canIssue: true }, customerName: 'บริษัท ผู้ซื้อจริง จำกัด', taxId: '0100000000999', branch: 'สาขา 2', customerFromDeal: false, forwardedByName: 'คุณคลัง', forwardedAt: '2026-11-19T04:15:00Z' };
+    const issuing = { viewer: { ...viewer(false), canIssue: true }, customerName: 'บริษัท ผู้ซื้อจริง จำกัด', taxId: '0100000000999', branch: 'สาขา 2', customerAddress: '9 ถนนทดสอบ', invoiceCustomerSource: 'LIST', customerFromDeal: false, forwardedByName: 'คุณคลัง', forwardedAt: '2026-11-19T04:15:00Z' };
     const invoiceFile = { attachmentId: 21, fileName: 'IV2611-0042.pdf', mimeType: 'application/pdf', fileSize: 148480, kind: 'INVOICE', uploaderSide: 'ISSUER', uploadedById: 90 };
     const list = (rounds) => ({ order: ORDER, rounds, approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
     api.deliveryRequests.list
@@ -281,7 +294,7 @@ describe('DeliveryRoundsPanel', () => {
       .mockResolvedValueOnce(list([round('FORWARDED', { ...issuing, files: [invoiceFile] })]))
       .mockResolvedValue(list([round('INVOICED', {
         viewer: viewer(false), forwardedByName: 'คุณคลัง', forwardedAt: '2026-11-19T04:15:00Z', files: [invoiceFile],
-        invoice: { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 14177.5, receiptId: 3, attachmentId: 21, invoicedByName: 'คุณออกบิล', invoicedAt: '2026-11-19T07:03:00Z' },
+        invoice: { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 0, receiptId: null, slipSent: true, attachmentId: 21, invoicedByName: 'คุณออกบิล', invoicedAt: '2026-11-19T07:03:00Z' },
       })]));
     api.deliveryRequests.attachTaxInvoice.mockResolvedValue({ attachmentId: 21, read: { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 85065 }, readOk: true });
     api.deliveryRequests.confirmInvoice.mockResolvedValue({ round: round('INVOICED') });
@@ -293,6 +306,10 @@ describe('DeliveryRoundsPanel', () => {
     expect(screen.getByTestId('invoice-buyer-taxId').textContent).toBe('0100000000999');
     expect(screen.getByTestId('invoice-buyer-branch').textContent).toBe('สาขา 2');
     expect(screen.getByTestId('invoice-buyer-copy-taxId')).toBeTruthy();
+    expect(screen.getByTestId('invoice-buyer-address').textContent).toBe('9 ถนนทดสอบ');
+    expect(screen.getByRole('button', { name: 'คัดลอกที่อยู่' })).toBeTruthy();
+    expect(screen.getByTestId('invoice-buyer-source').textContent).toBe('ฝ่ายขายเลือกจาก เลือกจากรายชื่อลูกค้า');
+    expect(screen.getByTestId('invoice-buyer-differs').textContent).toContain('ลูกค้า');
     expect(api.tickets.get).not.toHaveBeenCalled();
     expect(screen.getByTestId('invoice-confirm').disabled).toBe(true);
     expect(screen.getByTestId('invoice-blocked').textContent).toBe('แนบไฟล์ใบกำกับภาษีก่อน');
@@ -303,7 +320,7 @@ describe('DeliveryRoundsPanel', () => {
     expect(screen.getByTestId('invoice-total').value).toBe('85065');
     await waitFor(() => expect(screen.getByTestId('invoice-confirm').disabled).toBe(false));
 
-    // The amount is checked in a sheet before anything is recorded.
+    // The amount is checked in a sheet before anything is confirmed.
     fireEvent.click(screen.getByTestId('invoice-confirm'));
     const sheet = await screen.findByTestId('invoice-confirm-sheet');
     expect(sheet.textContent).toContain('฿85,065.00');
@@ -314,8 +331,69 @@ describe('DeliveryRoundsPanel', () => {
     const callout = await screen.findByTestId('invoiced-callout');
     expect(callout.textContent).toContain('ออกใบกำกับแล้ว ส่งของได้');
     expect(callout.textContent).toContain('IV2611-0042');
-    expect(screen.getByTestId('round-step-3').textContent).toContain('บันทึกรับเงินแล้ว');
+    expect(callout.textContent).toContain('ส่งสลิปให้ฝ่ายบัญชีแล้ว');
+    expect(screen.getByTestId('round-step-3').textContent).toContain('ส่งสลิปให้ฝ่ายบัญชีแล้ว');
+    expect(screen.getByTestId('round-step-3').textContent).not.toContain('บันทึกรับเงินแล้ว');
     expect(screen.queryByTestId('tax-invoice-step')).toBeNull();
+  });
+
+  it('the issuer sends a forwarded round back to sales with a reason', async () => {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true } })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.deliveryRequests.sendBackForwarded.mockResolvedValue({ round: round('RETURNED') });
+    const showToast = vi.fn();
+    renderPanel({ dealless: true, showToast });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'ส่งกลับให้ฝ่ายขาย' }));
+    const sheet = await screen.findByTestId('issuer-return-sheet');
+    const go = within(sheet).getByTestId('issuer-return-go');
+    expect(go.disabled).toBe(true);
+    fireEvent.change(within(sheet).getByLabelText('เหตุผลที่ส่งกลับ'), { target: { value: ' ลูกค้าแจ้งเปลี่ยนชื่อ ' } });
+    fireEvent.click(go);
+    await waitFor(() => expect(api.deliveryRequests.sendBackForwarded).toHaveBeenCalledWith(5, { reason: 'ลูกค้าแจ้งเปลี่ยนชื่อ' }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', 'ส่งกลับให้ฝ่ายขายแล้ว ฝ่ายขายได้รับแจ้งพร้อมเหตุผล'));
+  });
+
+  it('the issuer removes the attached tax invoice after a confirm question', async () => {
+    const invoiceFile = { attachmentId: 21, fileName: 'IV2611-0042.pdf', mimeType: 'application/pdf', fileSize: 148480, kind: 'INVOICE', uploaderSide: 'ISSUER', uploadedById: 90 };
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true }, files: [invoiceFile] })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.attachments.delete.mockResolvedValue({ ok: true });
+    renderPanel({ dealless: true });
+    fireEvent.click(await screen.findByTestId('invoice-remove'));
+    expect(api.attachments.delete).not.toHaveBeenCalled();
+    expect(await screen.findByText('ลบใบกำกับภาษี?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'ลบไฟล์' }));
+    await waitFor(() => expect(api.attachments.delete).toHaveBeenCalledWith(21));
+  });
+
+  it('the issuer cannot send a round back while its tax invoice is uploading (PR #1473 review)', async () => {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true } })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.deliveryRequests.attachTaxInvoice.mockImplementation(() => new Promise(() => {}));
+    renderPanel({ dealless: true });
+    const back = await screen.findByRole('button', { name: 'ส่งกลับให้ฝ่ายขาย' });
+    expect(back.disabled).toBe(false);
+    fireEvent.change(screen.getByTestId('invoice-file-input'), { target: { files: [new File(['%PDF-'], 'a.pdf', { type: 'application/pdf' })] } });
+    await waitFor(() => expect(api.deliveryRequests.attachTaxInvoice).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'ส่งกลับให้ฝ่ายขาย' }).disabled).toBe(true);
+  });
+
+  it('the issuer can use a PDF already attached to the round instead of uploading it again (spec 0028 slice 2)', async () => {
+    const attached = { attachmentId: 77, fileName: 'iv-from-support.pdf', mimeType: 'application/pdf', fileSize: 2048, kind: 'OTHER', uploaderSide: 'SALES', uploadedById: 5, uploadedByName: 'ผึ้ง' };
+    const photo = { attachmentId: 78, fileName: 'site.jpg', mimeType: 'image/jpeg', fileSize: 10, kind: 'OTHER', uploaderSide: 'SALES', uploadedById: 5 };
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true }, files: [attached, photo] })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.deliveryRequests.attachTaxInvoiceFromAttachment.mockResolvedValue({ attachmentId: 90, read: { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 85065 }, readOk: true });
+    renderPanel({ dealless: true });
+    const list = await screen.findByTestId('invoice-attached-list');
+    expect(within(list).queryByText('site.jpg')).toBeNull(); // only PDFs are offered
+    expect(screen.getByTestId('invoice-attach').textContent).toBe('หรือแนบไฟล์ใหม่ (PDF)');
+    fireEvent.click(screen.getByTestId('invoice-use-77'));
+    await waitFor(() => expect(api.deliveryRequests.attachTaxInvoiceFromAttachment).toHaveBeenCalledWith(expect.anything(), 77));
+    expect(api.deliveryRequests.attachTaxInvoice).not.toHaveBeenCalled();
+  });
+
+  it('a round the issuer returned says ฝ่ายบัญชี, not คลัง', async () => {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('RETURNED', { sentAt: '2026-11-19T03:00:00Z', forwardedAt: '2026-11-19T04:00:00Z', returnReasonText: 'ชื่อผิด' })], approvedQuotations: [], canStart: false, startBlockedReason: null });
+    renderPanel();
+    expect((await screen.findByTestId('returned-reason')).textContent).toContain('ฝ่ายบัญชีส่งกลับ: ชื่อผิด');
   });
 
   it('an unreadable PDF falls back to typing, and the confirm button says what is missing', async () => {
@@ -363,6 +441,33 @@ describe('DeliveryRoundsPanel', () => {
     expect((await within(sheet).findByTestId('invoice-confirm-error')).textContent).toContain('ออกใบกำกับได้อีกไม่เกิน ฿500.00');
   });
 
+  it('warns when the PDF names another buyer, after attach and after replace, and still allows confirming', async () => {
+    const mismatch = { pdfName: 'บริษัท ชื่อในไฟล์ จำกัด', pdfTaxId: '0100000000555', roundName: 'บริษัท ผู้ซื้อของรอบ จำกัด', roundTaxId: '0100000000444' };
+    const file = { attachmentId: 31, fileName: 'a.pdf', mimeType: 'application/pdf', fileSize: 10, kind: 'INVOICE', uploaderSide: 'ISSUER', uploadedById: 90 };
+    const read = { read: { invoiceNumber: 'IV2611-0001', invoiceDate: '2026-11-19', total: 900 }, readOk: true };
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, approvedQuotations: [], canStart: false, startBlockedReason: 'x', rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true }, files: [file] })] });
+    api.deliveryRequests.attachTaxInvoice
+      .mockResolvedValueOnce({ attachmentId: 31, ...read, buyerMismatch: mismatch })
+      .mockResolvedValue({ attachmentId: 32, ...read, buyerMismatch: null });
+    renderPanel({ dealless: true });
+    const pick = async () => fireEvent.change(await screen.findByTestId('invoice-file-input'), { target: { files: [new File(['%PDF-'], 'a.pdf', { type: 'application/pdf' })] } });
+    await pick();
+    const warning = await screen.findByTestId('invoice-buyer-mismatch');
+    ['บริษัท ชื่อในไฟล์ จำกัด', '0100000000555', 'บริษัท ผู้ซื้อของรอบ จำกัด', '0100000000444'].forEach((text) => expect(warning.textContent).toContain(text));
+    expect(screen.getByTestId('invoice-confirm').disabled).toBe(false);
+    await pick();
+    await waitFor(() => expect(screen.queryByTestId('invoice-buyer-mismatch')).toBeNull());
+    cleanup();
+
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, approvedQuotations: [], canStart: false, startBlockedReason: 'x', rounds: [round('INVOICED', { viewer: { ...viewer(false), canVoid: true }, files: [file], invoice: { number: 'IV2611-0001', date: '2026-11-19', total: 900, attachmentId: 31 } })] });
+    api.deliveryRequests.replaceInvoiceFile.mockResolvedValue({ round: round('INVOICED'), buyerMismatch: mismatch });
+    renderPanel({ dealless: true });
+    fireEvent.change(await screen.findByTestId('replace-invoice-input-' + round('INVOICED').id), { target: { files: [new File(['%PDF-'], 'b.pdf', { type: 'application/pdf' })] } });
+    fireEvent.change(await screen.findByTestId('replace-reason'), { target: { value: 'ไฟล์ผิดคน' } });
+    fireEvent.click(screen.getByTestId('replace-reason-go'));
+    expect((await screen.findByTestId('invoice-buyer-mismatch')).textContent).toContain('บริษัท ชื่อในไฟล์ จำกัด');
+  });
+
   it('a confirmed invoice can be cancelled behind a sheet that needs a reason, and the call carries it', async () => {
     const invoiced = round('INVOICED', { viewer: { ...viewer(false), canVoid: true }, invoice: { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 14177.5, receiptId: 3, attachmentId: 21, invoicedByName: 'ก', invoicedAt: '2026-11-19T07:03:00Z' } });
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [invoiced], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
@@ -377,15 +482,85 @@ describe('DeliveryRoundsPanel', () => {
     await waitFor(() => expect(api.deliveryRequests.voidInvoice).toHaveBeenCalledWith(5, { reason: 'พิมพ์ยอดผิด' }));
   });
 
+  it('the job tab shows the planned trip with its vehicle type and driver, and lets the proof writer change a wrong proof', async () => {
+    const invoice = { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 0, receiptId: 3, attachmentId: 21, invoicedByName: 'ก', invoicedAt: '2026-11-19T07:03:00Z' };
+    const proofFile = { attachmentId: 77, fileName: 'proof.jpg', kind: 'DELIVERY_PROOF', mimeType: 'image/jpeg', uploadedAt: '2026-11-20T03:00:00Z' };
+    const planned = round('INVOICED', {
+      invoice, files: [proofFile], viewer: { ...viewer(false), canRecordDelivery: true },
+      trip: { state: 'PLANNED', deliveryDate: '2026-12-20', route: null, timeSlot: 'บ่าย', vehicle: null, note: null, vehicleType: 'รถ 6 ล้อ (ธรรมดา)', driver: 'คุณสมชาย' },
+    });
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [planned], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
+    renderPanel({ dealless: true, canAddProof: true });
+    // Spec 0023 p7: never an empty bold line; the slot, vehicle type and driver are what sales tells the customer.
+    expect((await screen.findByTestId('trip-plan-who')).textContent).toBe('บ่าย · รถ 6 ล้อ (ธรรมดา) · คนขับ คุณสมชาย');
+    // Spec 0023 p10: the same ⋯ as the round page.
+    expect(await screen.findByTestId('round-proof-menu-77')).toBeTruthy();
+    cleanup();
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [{ ...planned, trip: { ...planned.trip, vehicleType: null, driver: null, timeSlot: null } }], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
+    renderPanel({ dealless: true });
+    expect(await screen.findByTestId('trip-plan')).toBeTruthy();
+    expect(screen.queryByTestId('trip-plan-who')).toBeNull();
+    expect(screen.queryByTestId('round-proof-menu-77')).toBeNull();
+  });
+
   it('says in Thai why an invoice cannot be cancelled instead of only hiding the button', async () => {
     const earlier = round('INVOICED', {
-      viewer: { ...viewer(false), canVoid: false, voidBlockedReason: 'ยกเลิกได้เฉพาะใบกำกับล่าสุดของออเดอร์ ให้ยกเลิกใบกำกับของรอบส่งที่ 2 ก่อน' },
+      viewer: { ...viewer(false), canVoid: false, voidBlockedReason: 'ยกเลิกได้เฉพาะใบกำกับล่าสุดของออเดอร์ ให้ยกเลิกใบกำกับของคำขอส่งของ ครั้งที่ 2 ก่อน' },
       invoice: { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 14177.5, receiptId: 3, attachmentId: 21, invoicedByName: 'ก', invoicedAt: '2026-11-19T07:03:00Z' },
     });
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [earlier], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
     renderPanel({ dealless: true });
-    expect((await screen.findByTestId('void-blocked-reason')).textContent).toContain('รอบส่งที่ 2');
+    expect((await screen.findByTestId('void-blocked-reason')).textContent).toContain('คำขอส่งของ ครั้งที่ 2');
     expect(screen.queryByTestId('void-invoice-button')).toBeNull();
+  });
+
+  it('รหัสลูกค้า (spec 0022): optional and neutral when empty, picked from the customer\'s codes on an invoiced round, read-only without the right, and created only when the server allows', async () => {
+    const invoice = { number: 'IV2611-0042', date: '2026-11-19', total: 85065, recordedAmount: 0, receiptId: null, attachmentId: 21, invoicedByName: 'ก', invoicedAt: '2026-11-19T07:03:00Z' };
+    const empty = round('INVOICED', { invoice, customerCode: null, canEditCustomerCode: true, canCreateCustomerCode: false });
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [empty], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
+    api.deliveryRequests.customerCodeOptions.mockResolvedValue({
+      suggested: 'T0412', used: [{ code: 'T0412', name: 'บริษัท ตัวอย่าง จำกัด', taxId: null, uses: 2, lastUsedOn: '2026-11-01' }],
+      matches: [{ code: 'T0412-2', name: 'บริษัท ตัวอย่าง จำกัด (สาขา 2)', taxId: null, branch: null }], canCreate: false,
+    });
+    api.deliveryRequests.setCustomerCode.mockResolvedValue({ round: empty });
+    const view = renderPanel({ dealless: true });
+    const row = await screen.findByTestId('customer-code-row');
+    expect(row.textContent).toContain('ยังไม่ระบุ');
+    expect(row.textContent).toContain('ไม่บังคับ');
+    fireEvent.click(within(row).getByTestId('customer-code-edit'));
+    const picker = await screen.findByTestId('customer-code-picker');
+    expect(await within(picker).findByText('รหัสที่ลูกค้ารายนี้เคยใช้')).toBeTruthy();
+    expect(within(picker).getByText('รหัสอื่นในทะเบียนที่ชื่อใกล้เคียง')).toBeTruthy();
+    expect(within(picker).queryByTestId('customer-code-create')).toBeNull();
+    expect(within(picker).getByTestId('customer-code-save').disabled).toBe(true);
+    fireEvent.click(within(picker).getByTestId('customer-code-choice-T0412'));
+    fireEvent.click(within(picker).getByTestId('customer-code-save'));
+    await waitFor(() => expect(api.deliveryRequests.setCustomerCode).toHaveBeenCalledWith(5, 'T0412'));
+    view.unmount();
+
+    // Set by someone else and read-only for this viewer: the line names the code, the register name, who and when; no button.
+    const set = round('INVOICED', { invoice, customerCode: 'T0412', customerCodeName: 'บริษัท ตัวอย่าง จำกัด', customerCodeSetByName: 'คุณคลัง',
+      customerCodeSetAt: '2026-11-20T18:30:00Z', canEditCustomerCode: false, canCreateCustomerCode: false });
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [set], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
+    const readOnly = renderPanel({ dealless: true });
+    const line = await screen.findByTestId('customer-code-row');
+    expect(line.textContent).toBe('รหัสลูกค้า T0412 บริษัท ตัวอย่าง จำกัด · คุณคลัง ระบุ 21 พ.ย. 2569');
+    expect(within(line).queryByTestId('customer-code-edit')).toBeNull();
+    readOnly.unmount();
+
+    // The warehouse manager or Sales Support: a new code goes to the register and onto this request in one step.
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [{ ...set, canEditCustomerCode: true, canCreateCustomerCode: true }], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 0 });
+    api.deliveryRequests.customerCodeOptions.mockResolvedValue({ suggested: 'T0412', used: [], matches: [], canCreate: true });
+    api.deliveryRequests.createCustomerCode.mockResolvedValue({ code: { code: 'T0412-3', name: 'บริษัท ตัวอย่าง จำกัด', taxId: null, branch: null }, round: set });
+    renderPanel({ dealless: true });
+    fireEvent.click(await screen.findByTestId('customer-code-edit'));
+    const creator = await screen.findByTestId('customer-code-picker');
+    fireEvent.click(await within(creator).findByTestId('customer-code-create'));
+    fireEvent.change(within(creator).getByLabelText(/^รหัสลูกค้า/), { target: { value: ' T0412-3 ' } });
+    fireEvent.change(within(creator).getByLabelText(/^ชื่อตามทะเบียนบัญชี/), { target: { value: 'บริษัท ตัวอย่าง จำกัด' } });
+    fireEvent.click(screen.getByTestId('customer-code-create-submit'));
+    await waitFor(() => expect(api.deliveryRequests.createCustomerCode).toHaveBeenCalledWith(5,
+      { code: 'T0412-3', name: 'บริษัท ตัวอย่าง จำกัด', taxId: null, branch: null, apply: true }));
   });
 
   it('renders EVERY unfinished round: a voided R1 (FORWARDED) beside R2 (SENT) shows for the issuer and for account, one primary action', async () => {
@@ -394,7 +569,7 @@ describe('DeliveryRoundsPanel', () => {
     const list = (v1, v2) => ({ order: ORDER, rounds: [{ ...r2, viewer: v2 }, { ...r1, viewer: v1 }], approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 1000 });
     api.deliveryRequests.list.mockResolvedValue(list({ ...viewer(false), canIssue: true }, viewer(false)));
     const issuer = renderPanel({ dealless: true });
-    expect((await screen.findAllByTestId('open-round')).map((n) => n.textContent)).toEqual([expect.stringContaining('รอบส่งที่ 1'), expect.stringContaining('รอบส่งที่ 2')]);
+    expect((await screen.findAllByTestId('open-round')).map((n) => n.textContent)).toEqual([expect.stringContaining('คำขอส่งของ ครั้งที่ 1'), expect.stringContaining('คำขอส่งของ ครั้งที่ 2')]);
     expect(screen.getAllByTestId('invoice-confirm')).toHaveLength(1);
     issuer.unmount();
     api.deliveryRequests.list.mockResolvedValue(list(viewer(false), viewer(false)));
@@ -409,11 +584,15 @@ describe('DeliveryRoundsPanel', () => {
       order: ORDER, approvedQuotations: [], canStart: false, startBlockedReason: 'x', invoiceable: 1000,
       rounds: [round('FORWARDED', { id: 6, roundNo: 2, viewer: issuerView }), round('FORWARDED', { id: 5, roundNo: 1, viewer: issuerView })],
     });
-    renderPanel({ dealless: true });
+    const roundPage = renderPanel({ dealless: true, hostShowsSummary: true });
     const bars = await screen.findAllByTestId('invoice-actions');
     expect(bars).toHaveLength(2);
     expect(bars.filter((b) => b.className.includes('sticky'))).toHaveLength(1);
     expect(bars[0].className).toContain('sticky');
+    roundPage.unmount();
+    // A deal page pins its own bar, so the confirm just sits in the card.
+    renderPanel({ dealless: true });
+    expect((await screen.findAllByTestId('invoice-actions')).filter((b) => b.className.includes('sticky'))).toHaveLength(0);
   });
 
   const invoicedRound = (extra = {}) => round('INVOICED', {
@@ -464,7 +643,7 @@ describe('DeliveryRoundsPanel', () => {
 
     fireEvent.click(await screen.findByTestId('record-delivery-button'));
     const sheet = await screen.findByTestId('record-delivery-sheet');
-    expect(within(sheet).getByTestId('record-delivery-ref').textContent).toContain('รอบส่งที่ 1');
+    expect(within(sheet).getByTestId('record-delivery-ref').textContent).toContain('คำขอส่งของ ครั้งที่ 1');
     expect(within(sheet).getByTestId('record-delivery-ref').textContent).toContain('IV2611-0042');
     // 300 covered, 100 already delivered: the sheet offers the remaining 200 and refuses more.
     const qty = within(sheet).getByTestId('record-qty-1');
@@ -486,24 +665,6 @@ describe('DeliveryRoundsPanel', () => {
     expect(screen.queryByTestId('record-delivery-sheet')).toBeNull();
   });
 
-  it('with no invoice the sales side gets a secondary button; the sheet needs a note and sends it with the deal-route record', async () => {
-    api.tickets.get.mockResolvedValue({ ticket: { summary: { fulfillmentStatus: 'FROM_STOCK' }, items: [{ id: 1, brand: 'SCG', model: 'A1', size: '60x60', qty: 500, qtyDelivered: 200 }] } });
-    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('SENT')], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
-    api.tickets.recordDelivery.mockResolvedValue({});
-    renderPanel({ canRecordNoInvoice: true, hostHasPrimary: true });
-    fireEvent.click(await screen.findByTestId('record-no-invoice-button'));
-    const sheet = await screen.findByTestId('record-delivery-sheet');
-    expect(within(sheet).queryByTestId('record-proof-pick')).toBeNull();
-    expect(within(sheet).getByTestId('record-delivery-submit').disabled).toBe(true);
-    expect(within(sheet).getByTestId('record-delivery-blocked').textContent).toContain('หมายเหตุหรือเลขอ้างอิง');
-    fireEvent.change(within(sheet).getByTestId('record-qty-1'), { target: { value: '50' } });
-    fireEvent.change(within(sheet).getByTestId('record-no-invoice-note'), { target: { value: ' PO-77 ' } });
-    fireEvent.click(within(sheet).getByTestId('record-delivery-submit'));
-    await waitFor(() => expect(api.tickets.recordDelivery).toHaveBeenCalledWith(701, { lines: [{ itemId: 1, qty: 50 }], source: 'STOCK', noInvoiceNote: 'PO-77' }));
-    expect(api.deliveryRequests.recordDelivery).not.toHaveBeenCalled();
-    // Not offered to a viewer the server did not advertise it to, nor beside an invoiced round that can be delivered.
-  });
-
   it('the warehouse can also record before the invoice, through the sent round, with the same required note', async () => {
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED')], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
     api.deliveryRequests.recordDelivery.mockResolvedValue({ round: round('FORWARDED') });
@@ -517,20 +678,30 @@ describe('DeliveryRoundsPanel', () => {
     expect(api.tickets.recordDelivery).not.toHaveBeenCalled();
   });
 
-  it('the no-invoice record stays a secondary beside an invoiced round with quantity left; the source picker is back (starts from the deal) and is sent', async () => {
-    api.tickets.get.mockResolvedValue({ ticket: { summary: { fulfillmentStatus: 'FROM_STOCK' }, events: [], items: [{ id: 1, brand: 'SCG', model: 'A1', size: '60x60', qty: 500, qtyDelivered: 200 }] } });
-    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [invoicedRound()], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
-    api.tickets.recordDelivery.mockResolvedValue({});
-    renderPanel({ canRecordNoInvoice: true, hostHasPrimary: true });
+  it('a pickup round (ลูกค้ามารับเอง) marks the collector required and blocks saving until the name is filled, as the server does', async () => {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { customerPickup: true })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.deliveryRequests.recordDelivery.mockResolvedValue({ round: round('FORWARDED') });
+    renderPanel({ warehouseUserId: 77 });
     fireEvent.click(await screen.findByTestId('record-no-invoice-button'));
     const sheet = await screen.findByTestId('record-delivery-sheet');
-    expect(within(sheet).getByTestId('record-source').value).toBe('STOCK');
-    fireEvent.change(within(sheet).getByTestId('record-source'), { target: { value: 'WAREHOUSE' } });
-    fireEvent.change(within(sheet).getByTestId('record-qty-1'), { target: { value: '50' } });
-    fireEvent.change(within(sheet).getByTestId('record-no-invoice-note'), { target: { value: 'PO-9' } });
-    await waitFor(() => expect(within(sheet).getByTestId('record-delivery-submit').disabled).toBe(false)); // the warehouse limit has loaded
+    expect(sheet.textContent).toContain('ชื่อผู้มารับของ');
+    expect(within(sheet).getByTestId('record-recipient').required).toBe(true);
+    fireEvent.change(within(sheet).getByTestId('record-no-invoice-note'), { target: { value: 'ใบส่งของ 5' } });
+    expect(within(sheet).getByTestId('record-delivery-blocked').textContent).toBe('ระบุชื่อผู้มารับของ');
+    expect(within(sheet).getByTestId('record-delivery-submit').disabled).toBe(true);
+    fireEvent.change(within(sheet).getByTestId('record-recipient'), { target: { value: 'คุณสมชาย' } });
+    expect(within(sheet).getByTestId('record-delivery-submit').disabled).toBe(false);
+  });
+
+  it('the manager\'s record button on a SENT round (no invoice yet) opens the sheet WITH the note field and saves through that round', async () => {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('SENT', { viewer: { ...viewer(false), canRecordDelivery: true } })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    api.deliveryRequests.recordDelivery.mockResolvedValue({ round: round('SENT') });
+    renderPanel({ warehouseUserId: 77 });
+    fireEvent.click(await screen.findByTestId('record-delivery-button'));
+    const sheet = await screen.findByTestId('record-delivery-sheet');
+    fireEvent.change(within(sheet).getByTestId('record-no-invoice-note'), { target: { value: 'ใบส่งของ 6' } });
     fireEvent.click(within(sheet).getByTestId('record-delivery-submit'));
-    await waitFor(() => expect(api.tickets.recordDelivery).toHaveBeenCalledWith(701, { lines: [{ itemId: 1, qty: 50 }], source: 'WAREHOUSE', noInvoiceNote: 'PO-9' }));
+    await waitFor(() => expect(api.deliveryRequests.recordDelivery).toHaveBeenCalledWith(5, { lines: [{ itemId: 1, qty: 300 }], noInvoiceNote: 'ใบส่งของ 6' }));
   });
 
   it('a round whose goods cannot leave yet shows the reason as text and no record button', async () => {
@@ -542,16 +713,6 @@ describe('DeliveryRoundsPanel', () => {
     expect(screen.queryByTestId('record-delivery-secondary-1')).toBeNull();
   });
 
-  it('?record=next (the deal page\'s sticky บันทึกส่งมอบ) opens the oldest recordable round, or the no-invoice sheet when there is none', async () => {
-    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [invoicedRound()], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
-    const first = renderPanel({ canRecordNoInvoice: true, hostHasPrimary: true }, '/?record=next');
-    expect((await screen.findByTestId('record-delivery-ref')).textContent).toContain('IV2611-0042');
-    first.unmount();
-    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [], approvedQuotations: [], canStart: true, startBlockedReason: null });
-    renderPanel({ canRecordNoInvoice: true, hostHasPrimary: true }, '/?record=next');
-    expect((await screen.findByTestId('record-delivery-ref')).textContent).toContain('ยังไม่มีใบกำกับภาษี');
-  });
-
   it('only a past delivery day is sent as deliveredOn; today leaves it to the server clock', () => {
     const base = { lines: [{ itemId: 1 }], qty: { 1: '5' }, recipient: ' ' };
     expect(deliveryPayload({ ...base, deliveredOn: bangkokTodayIso() })).toEqual({ lines: [{ itemId: 1, qty: 5 }] });
@@ -561,7 +722,7 @@ describe('DeliveryRoundsPanel', () => {
 
   it('a refused record keeps the sheet open with the server reason (the note-required 409 reads as its sentence)', async () => {
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [invoicedRound()], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
-    api.deliveryRequests.recordDelivery.mockRejectedValue(Object.assign(new Error('ยังไม่มีใบกำกับภาษีของรอบนี้ กรุณาระบุหมายเหตุหรือเลขอ้างอิง'), { status: 409, details: { code: 'NO_INVOICE_NOTE_REQUIRED' } }));
+    api.deliveryRequests.recordDelivery.mockRejectedValue(Object.assign(new Error('ยังไม่มีใบกำกับภาษีของคำขอนี้ กรุณาระบุหมายเหตุหรือเลขอ้างอิง'), { status: 409, details: { code: 'NO_INVOICE_NOTE_REQUIRED' } }));
     renderPanel({ warehouseUserId: 77 });
     fireEvent.click(await screen.findByTestId('record-delivery-button'));
     const submit = within(await screen.findByTestId('record-delivery-sheet')).getByTestId('record-delivery-submit');
@@ -572,16 +733,20 @@ describe('DeliveryRoundsPanel', () => {
   });
 
   it('on the deal page the host owns the primary: the record button is the host\'s, ?record opens the sheet, other rounds get a secondary button; a delivered round folds away', async () => {
-    const delivered = invoicedRound({ id: 4, roundNo: 1, lines: [{ itemId: 1, description: 'กระเบื้อง', unit: 'แผ่น', coveredQty: 300, deliveredQty: 300 }], viewer: { ...viewer(false), canRecordDelivery: false } });
+    const delivered = invoicedRound({ id: 4, roundNo: 1, lines: [{ itemId: 1, description: 'กระเบื้อง', unit: 'แผ่น', coveredQty: 300, deliveredQty: 300 }], collected: { on: '2026-07-08', by: null }, viewer: { ...viewer(false), canRecordDelivery: false } });
     const first = invoicedRound({ id: 5, roundNo: 2 });
     const second = invoicedRound({ id: 6, roundNo: 3, invoice: { number: 'IV2611-0043', total: 100, recordedAmount: 0 } });
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [second, first, delivered], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
     renderPanel({ hostRecordRoundId: 5, hostHasPrimary: true }, '/?record=5');
     expect(await screen.findByTestId('record-delivery-sheet')).toBeTruthy();
     expect(screen.queryByTestId('record-delivery-button')).toBeNull();
+    // RV2: one row per round (oldest first); the delivered round has no record button, the others open under their rows.
+    expect(screen.getByTestId('round-row-1').textContent).toContain('คำขอส่งของ ครั้งที่ 1');
+    expect(screen.queryByTestId('round-body-4')).toBeNull(); // a delivered round stays closed
+    fireEvent.click(screen.getByTestId('round-toggle-2'));
+    fireEvent.click(screen.getByTestId('round-toggle-3'));
     expect(screen.queryByTestId('record-delivery-secondary-2')).toBeNull();
     expect(screen.getByTestId('record-delivery-secondary-3')).toBeTruthy();
-    expect(screen.getByTestId('past-round-1').textContent).toContain('ส่งของแล้ว');
     expect(screen.getAllByTestId('open-round')).toHaveLength(2);
   });
 
@@ -614,6 +779,60 @@ describe('DeliveryRoundsPanel', () => {
 
     api.deliveryRequests.list.mockResolvedValue({ order: ORDER, approvedQuotations: [], rounds: [] });
     render(<QueryClientProvider client={new QueryClient()}><RoundFilesSection ticketId={702} /></QueryClientProvider>);
-    expect(await screen.findByText('ยังไม่มีไฟล์ของรอบส่ง')).not.toBeNull();
+    expect(await screen.findByText('ยังไม่มีไฟล์ของคำขอส่งของ')).not.toBeNull();
+  });
+});
+
+describe('DeliveryRequestSheet: the tax invoice customer (spec 0014)', () => {
+  const unpicked = () => round('DRAFT', {
+    invoiceCustomerId: null, invoiceCustomerSource: null, customerName: null,
+    invoiceNameChoices: [{ customerId: 90, name: 'ลูกค้า', source: 'DEAL' }, { customerId: 91, name: 'บริษัท ใบเสนอ จำกัด', source: 'QUOTATION' }],
+  });
+  const picked = { invoiceCustomerId: 91, invoiceCustomerSource: 'QUOTATION', customerName: 'บริษัท ใบเสนอ จำกัด', taxId: '0100000000111', branch: 'สำนักงานใหญ่', customerAddress: '1 ถนนทดสอบ' };
+
+  async function openSheet(props) {
+    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [], approvedQuotations: [QUOTATION], canStart: true, startBlockedReason: null });
+    api.deliveryRequests.createDraft.mockResolvedValue({ round: unpicked() });
+    renderPanel(props);
+    fireEvent.click(await screen.findByTestId('request-delivery-button'));
+    return screen.findByTestId('delivery-request-sheet');
+  }
+
+  it('selects nothing in advance, holds back send, and one tap saves the pick and shows its details', async () => {
+    api.deliveryRequests.update.mockResolvedValue({ round: round('DRAFT', picked) });
+    const sheet = await openSheet({ user: { id: 1, role: 'sales' } });
+    await waitFor(() => expect(within(sheet).getByTestId('send-blocked-reason').textContent).toBe('เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง'));
+    expect(within(sheet).getByTestId('send-to-warehouse').disabled).toBe(true);
+    expect(within(sheet).queryByTestId('invoice-customer-card')).toBeNull();
+    expect(within(sheet).queryByTestId('round-buyer')).toBeNull();
+    expect(within(sheet).getByLabelText('หรือค้นหาลูกค้าอื่น')).toBeTruthy();
+
+    fireEvent.click(within(sheet).getByRole('button', { name: /บริษัท ใบเสนอ จำกัด/ }));
+    await waitFor(() => expect(api.deliveryRequests.update).toHaveBeenCalledWith(5, expect.objectContaining({ invoiceCustomerId: 91, invoiceCustomerSource: 'QUOTATION' })));
+    const card = await within(sheet).findByTestId('invoice-customer-card');
+    expect(card.textContent).toContain('0100000000111');
+    expect(card.textContent).toContain('1 ถนนทดสอบ');
+    expect(card.textContent).toContain('ชื่อนี้ต่างจากลูกค้าของงาน (ลูกค้า)');
+
+    fireEvent.click(within(card).getByRole('button', { name: 'เปลี่ยน' }));
+    await waitFor(() => expect(api.deliveryRequests.update).toHaveBeenLastCalledWith(5, expect.objectContaining({ clearInvoiceCustomer: true })));
+  });
+
+  it('while a pick is saving, send and the customer search both wait (PR #1473 review)', async () => {
+    let finish;
+    api.deliveryRequests.update.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const sheet = await openSheet({ user: { id: 1, role: 'sales' } });
+    fireEvent.click(await within(sheet).findByRole('button', { name: /บริษัท ใบเสนอ จำกัด/ }));
+    await waitFor(() => expect(api.deliveryRequests.update).toHaveBeenCalled());
+    expect(within(sheet).getByTestId('send-to-warehouse').disabled).toBe(true);
+    expect(within(sheet).getByLabelText('หรือค้นหาลูกค้าอื่น').matches(':disabled')).toBe(true);
+    finish({ round: round('DRAFT', picked) });
+    await waitFor(() => expect(within(sheet).getByTestId('send-to-warehouse').disabled).toBe(false));
+  });
+
+  it('a writer who cannot create quotations (the CEO) gets the one tap choices only', async () => {
+    const sheet = await openSheet({ user: { id: 2, role: 'ceo' } });
+    expect(await within(sheet).findByRole('button', { name: /บริษัท ใบเสนอ จำกัด/ })).toBeTruthy();
+    expect(within(sheet).queryByLabelText('หรือค้นหาลูกค้าอื่น')).toBeNull();
   });
 });

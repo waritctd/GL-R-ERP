@@ -42,7 +42,7 @@ describe('NotDeliveredSheet (ไม่ได้รับของ)', () => {
   });
 
   it('says why when the line cannot be marked (a round is still on its way)', async () => {
-    vi.mocked(api.tickets.notDeliveredAllowed).mockRejectedValue(new Error('มีสินค้าของรายการนี้อยู่ในรอบขนส่งที่ยังดำเนินการอยู่'));
+    vi.mocked(api.tickets.notDeliveredAllowed).mockRejectedValue(new Error('มีสินค้าของรายการนี้อยู่ในรอบนำเข้าที่ยังดำเนินการอยู่'));
     renderSheet();
     await waitFor(() => expect(screen.getByTestId('not-delivered-blocked').textContent).toContain('ยังดำเนินการอยู่'));
     expect(screen.getByTestId('not-delivered-confirm').disabled).toBe(true);

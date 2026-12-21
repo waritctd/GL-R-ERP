@@ -41,7 +41,7 @@ function splitFileName(fileName) {
   return { base: name, ext: 'pdf' };
 }
 
-function DownloadButton({ path, name, filenameBase, format = 'pdf', onError }) {
+export function DownloadButton({ path, name, filenameBase, format = 'pdf', onError }) {
   const [busy, setBusy] = useState(false);
   async function run() {
     if (busy) return;
@@ -220,7 +220,7 @@ function DepositBody({ deal, skipped, awaiting, onError }) {
                     {awaiting && d.status === 'ISSUED' ? <StatusBadge tone="warning">รอยืนยันรับมัดจำ</StatusBadge> : null}
                   </>
                 )}
-                meta={[d.issueDate ? `ออก ${formatThaiDate(d.issueDate)}` : null, d.depositAmount != null ? `มัดจำ ${money(d.depositAmount)}` : null].filter(Boolean).join(' · ')}
+                meta={[d.customerName && d.customerName !== deal.customerName ? `ออกในนาม ${d.customerName}` : null, d.issueDate ? `ออก ${formatThaiDate(d.issueDate)}` : null, d.depositAmount != null ? `มัดจำ ${money(d.depositAmount)}` : null].filter(Boolean).join(' · ')}
                 amount={d.totalPayable}
                 basis={d.totalPayableVatBasis}
                 download={<DownloadButton path={d.downloadPath} name={d.docNumber ?? 'ใบแจ้งมัดจำ'} filenameBase={d.docNumber ?? `deposit-notice-${d.id}`} onError={onError} />}
@@ -229,7 +229,7 @@ function DepositBody({ deal, skipped, awaiting, onError }) {
           </ul>
         </SubList>
       ) : !skipped ? <Empty>ยังไม่มีใบแจ้งมัดจำ</Empty> : null}
-      {payments.length ? <SubList label="รับมัดจำแล้ว"><PaymentRows payments={payments} /></SubList> : !skipped ? <Empty>ยังไม่มีรายการรับมัดจำ</Empty> : null}
+      {payments.length ? <SubList label="รับมัดจำแล้ว"><PaymentRows payments={payments} /></SubList> : !skipped ? <Empty>{deal.money.paymentStatus === 'FULLY_PAID' ? 'ชำระเต็มจำนวนแล้ว' : 'ยังไม่มีรายการรับมัดจำ'}</Empty> : null}
     </>
   );
 }
@@ -396,7 +396,9 @@ function MilestoneSection({ step, position, subject, deal, onError }) {
   // position: 'past' | 'current' | 'upcoming' relative to the server's current milestone.
   const titleId = `fin-milestone-${step.index}`;
   const data = hasData(step.index, deal);
-  const state = step.skipped ? 'skipped' : position === 'past' ? 'done' : position;
+  // A full first payment leaves the deal on the deposit milestone with nothing left to collect there.
+  const paidInFull = step.index === 2 && position === 'current' && deal.money?.paymentStatus === 'FULLY_PAID';
+  const state = step.skipped ? 'skipped' : position === 'past' || paidInFull ? 'done' : position;
   // Upcoming panels collapse to the header row unless they already hold data — data wins.
   const collapsed = position === 'upcoming' && !data && !step.skipped;
   // A panel holding the subject of an available action gets the current panel's emphasis, without taking the

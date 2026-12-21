@@ -39,7 +39,7 @@ class SalesAnalyticsSnapshotIntegrationTest extends AbstractPostgresIntegrationT
     @BeforeEach
     void wire() {
         SalesAnalyticsService service =
-            new SalesAnalyticsService(new SalesAnalyticsRepository(jdbc), new ObjectMapper(),
+            new SalesAnalyticsService(new SalesAnalyticsRepository(jdbc), new SalesErpRepository(jdbc), new ObjectMapper(),
                 java.time.Clock.fixed(java.time.Instant.parse("2026-11-17T03:00:00Z"), java.time.ZoneId.of("Asia/Bangkok")));
         mvc = MockMvcBuilders.standaloneSetup(new SalesAnalyticsController(service, new SessionContext()))
             .setControllerAdvice(new ApiExceptionHandler())

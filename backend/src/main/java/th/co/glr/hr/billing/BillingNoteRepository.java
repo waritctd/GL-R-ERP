@@ -84,6 +84,12 @@ public class BillingNoteRepository {
     /** One (source_type, source_id)'s currently-live claim, if any — which note holds it and that note's own
      * doc_number (null while still DRAFT), for BillingNoteService#candidates' own "report which note" requirement. */
     public Optional<ClaimedBy> findLiveClaim(String sourceType, long sourceId) {
+        return findLiveClaim(jdbc, sourceType, sourceId);
+    }
+
+    /** As above, for a repository outside this package (the deposit notice and remaining invoice guard their เรียน with
+     * it), so the claim rule lives in one query. */
+    public static Optional<ClaimedBy> findLiveClaim(NamedParameterJdbcTemplate jdbc, String sourceType, long sourceId) {
         return jdbc.query("""
             SELECT bn.id, bn.doc_number
               FROM sales.billing_note_line l
@@ -131,11 +137,15 @@ public class BillingNoteRepository {
      * own JOIN/subquery condition, not baked into this fragment, since {@code
      * candidatesForCustomer} already filters it in its FROM clause). */
     private static final String REMAINING_INVOICE_OUTSTANDING_EXPR = """
-        ri.grand_total - COALESCE((
-            SELECT SUM(CASE WHEN pr.kind = 'ADJUSTMENT' THEN -pr.amount ELSE pr.amount END)
-              FROM sales.payment_receipt pr
-             WHERE pr.ticket_id = ri.ticket_id AND pr.kind IN ('BALANCE', 'ADJUSTMENT')
-        ), 0)""";
+        ri.grand_total - (SELECT CASE WHEN ri.delivery_request_id IS NULL AND NOT ri.partial THEN paid.total
+                -- round invoices (spec 0007) share the receipts, first numbered first (a revision keeps its place)
+                ELSE LEAST(ri.grand_total, GREATEST(0, paid.total - COALESCE((
+                    SELECT SUM(o.grand_total) FROM sales.remaining_invoice o
+                     WHERE o.ticket_id = ri.ticket_id AND o.status = 'ISSUED' AND (o.delivery_request_id IS NOT NULL OR o.partial)
+                       AND o.base_number < ri.base_number), 0))) END
+          FROM (SELECT COALESCE(SUM(CASE WHEN pr.kind = 'ADJUSTMENT' THEN -pr.amount ELSE pr.amount END), 0) AS total
+                  FROM sales.payment_receipt pr
+                 WHERE pr.ticket_id = ri.ticket_id AND pr.kind IN ('BALANCE', 'ADJUSTMENT')) paid)""";
 
     /** The DEPOSIT_NOTICE counterpart of #REMAINING_INVOICE_OUTSTANDING_EXPR — expects a dn alias in scope. */
     private static final String DEPOSIT_NOTICE_OUTSTANDING_EXPR = """
@@ -329,6 +339,7 @@ public class BillingNoteRepository {
      *
      * <p>A document belongs to the customer of its QUOTATION's party (a deal with several buyers bills each buyer's
      * documents to that buyer), falling back to the ticket's bill-to for a legacy document with no new-engine quotation.
+     * A document whose เรียน was picked from the customer list (feedback #74) belongs to that customer.
      *
      * <p>{@code due_date} is read from {@code sales.ticket.due_date} (V53's own billing fields) —
      * neither source document type carries its own due date, so the deal's billing due date is the
@@ -342,7 +353,7 @@ public class BillingNoteRepository {
           JOIN sales.ticket t ON t.ticket_id = ri.ticket_id
           LEFT JOIN sales.quotation rq ON rq.quotation_id = ri.customer_quotation_id
           LEFT JOIN sales.deal_party rp ON rp.party_id = rq.party_id
-         WHERE COALESCE(rp.customer_id, t.customer_id) = :customerId AND ri.status = 'ISSUED'
+         WHERE COALESCE(ri.addressee_customer_id, rp.customer_id, t.customer_id) = :customerId AND ri.status = 'ISSUED'
         UNION ALL
         SELECT 'DEPOSIT_NOTICE', dn.deposit_notice_id, dn.ticket_id,
                dn.doc_number, dn.issue_date, t.due_date,
@@ -353,7 +364,7 @@ public class BillingNoteRepository {
                               WHERE q.ticket_id = dn.ticket_id AND q.number = dn.reference AND q.origin IS NOT NULL
                               ORDER BY q.quotation_id DESC LIMIT 1) dq ON TRUE
           LEFT JOIN sales.deal_party dp ON dp.party_id = dq.party_id
-         WHERE COALESCE(dp.customer_id, t.customer_id) = :customerId AND dn.status = 'ISSUED'
+         WHERE COALESCE(dn.addressee_customer_id, dp.customer_id, t.customer_id) = :customerId AND dn.status = 'ISSUED'
         ORDER BY doc_date NULLS LAST, doc_number
         """;
 

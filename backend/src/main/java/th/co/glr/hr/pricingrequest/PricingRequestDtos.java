@@ -11,11 +11,13 @@ public final class PricingRequestDtos {
     public record PricingRequestSummaryDto(
         long id,
         String requestCode,
-        long ticketId,
+        /** Null while the request is not tied to a job yet (V283); #link sets it. */
+        Long ticketId,
         String ticketCode,
         String projectName,
         String customerName,
         // Required for read-scoping: "sales" role may only see requests on tickets they created (commit 3).
+        // A request with no job yet reads as owned by its requester (V283), so every owner check keeps working.
         long ticketCreatedById,
         String recipientType,
         Long recipientContactId,
@@ -78,9 +80,20 @@ public final class PricingRequestDtos {
         String ticketPaymentStatus,
         // sales.ticket.keyed_by (V202): who typed the deal in (null only on pre-V202 deals). Passes every
         // owner check alongside ticketCreatedById -- see ticket.DealOwnership.
-        Long ticketKeyedById
+        Long ticketKeyedById,
+        // sales.deal_party (V281): the bidding contractor this request is for. Null = the deal's own customer.
+        Long partyId
     ) {
-        /** The shape before {@link #ticketKeyedById}: defaults it to null. */
+        /** The job a quotation, order or purchase hangs off. A request with no job yet (V283) must be tied to one first. */
+        public long requireTicketId() {
+            if (ticketId == null) {
+                throw new th.co.glr.hr.common.ApiException(org.springframework.http.HttpStatus.CONFLICT,
+                    "ยังไม่ระบุงาน ผูกคำขอราคากับงานก่อน จึงสร้างใบเสนอราคาจากราคานี้ได้");
+            }
+            return ticketId;
+        }
+
+        /** The shape before {@link #ticketKeyedById}: defaults it (and {@link #partyId}) to null. */
         public PricingRequestSummaryDto(
             long id, String requestCode, long ticketId, String ticketCode, String projectName,
             String customerName, long ticketCreatedById, String recipientType, Long recipientContactId,
@@ -100,7 +113,7 @@ public final class PricingRequestDtos {
                 parentPricingRequestId, submittedAt, pickedUpAt, cancelledAt, createdAt, updatedAt,
                 orderConfirmedAt, paymentTermMode, creditDays, validityDays, printedByDisplayId,
                 salesRepDisplayId, deptCode, unitCode, omitContactHonorific, customerId, ticketStatus,
-                ticketPaymentStatus, null);
+                ticketPaymentStatus, null, null);
         }
 
         /** The shape without the header-terms fields — kept so every existing construction site
@@ -386,7 +399,7 @@ public final class PricingRequestDtos {
     public record PricingRequestEventDto(
         long id,
         long pricingRequestId,
-        long ticketId,
+        Long ticketId,
         Long actorId,
         String actorName,
         String eventKind,

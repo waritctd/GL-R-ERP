@@ -23,13 +23,13 @@ class ActivityLogServiceTest {
     @Test
     void admitsAFlaggedAdminWhateverTheirRole() {
         when(repository.isAdmin(216L)).thenReturn(true);
-        when(repository.findRecent(any(), any(), any(), anyInt())).thenReturn(List.of());
+        when(repository.findAuditEvents(any(), any(), any(), anyInt())).thenReturn(List.of());
 
         // วริศรา is division SA, so her derived role is `sales` — the gate must not care.
-        service.list(principal(216L, "sales"), LocalDate.of(2026, 8, 31), LocalDate.of(2026, 8, 31),
+        service.auditEvents(principal(216L, "sales"), LocalDate.of(2026, 8, 31), LocalDate.of(2026, 8, 31),
             null, null);
 
-        verify(repository).findRecent(any(), any(), eq(null), eq(ActivityLogService.DEFAULT_LIMIT));
+        verify(repository).findAuditEvents(any(), any(), eq(null), eq(ActivityLogService.DEFAULT_LIMIT));
     }
 
     private UserPrincipal principal(long id, String role) {

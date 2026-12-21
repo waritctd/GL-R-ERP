@@ -33,6 +33,8 @@ export function ConfirmDialog({
   message,
   confirmLabel = 'ยืนยัน',
   cancelLabel = 'ยกเลิก',
+  // The phone sheet's header link (Modal `closeLabel`), for when "ยกเลิก" would read as the confirm.
+  closeLabel,
   tone = 'default',
   busy = false,
   confirmDisabled: confirmBlocked = false,
@@ -67,7 +69,9 @@ export function ConfirmDialog({
   // Opened with confirm disabled (caller still loading): the effect above could not focus it, so do it
   // when it becomes usable -- otherwise Enter lands on ✕/body.
   useEffect(() => {
-    if (open && !requireReason && !confirmBlocked) confirmButtonRef.current?.focus();
+    // Not while the user is typing in a field of the dialog's own (the confirm un-blocking as they type).
+    const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+    if (open && !requireReason && !confirmBlocked && !typing) confirmButtonRef.current?.focus();
   }, [open, requireReason, confirmBlocked]);
 
   if (!open) return null;
@@ -94,6 +98,7 @@ export function ConfirmDialog({
   return (
     <Modal
       title={title}
+      closeLabel={closeLabel}
       onClose={busy ? undefined : (onDismiss ?? onCancel)}
       footer={
         <>

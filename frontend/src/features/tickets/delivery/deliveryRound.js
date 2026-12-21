@@ -47,8 +47,10 @@ export const ROUND_STEPS = [
 // How many of the four steps are finished, per status. A DRAFT or RETURNED round is still step 1 (the rep's).
 const STEPS_DONE = { DRAFT: 0, RETURNED: 0, SENT: 1, FORWARDED: 2, INVOICED: 3 };
 
-/** 'done' | 'now' | 'todo' for step `index` (0-based) of a round with `status`. */
-export function stepState(status, index) {
+/** 'done' | 'now' | 'todo' for step `index` (0-based) of a round with `status`. `awaitingCheck` (spec 0028, invoiced
+ * outside and the warehouse has not checked yet): step 2 is the one now and step 4 is not ready, whatever the status. */
+export function stepState(status, index, awaitingCheck = false) {
+  if (awaitingCheck && index !== 2) return index === 0 ? 'done' : index === 1 ? 'now' : 'todo';
   const done = STEPS_DONE[status] ?? 0;
   if (index < done) return 'done';
   return index === done ? 'now' : 'todo';
@@ -78,11 +80,24 @@ export function fileSizeText(bytes) {
   return n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** How the issuer says an invoice is paid. Never a receipt: PAID with proof hands account a payment slip. */
+export const PAYMENT_STATES = [
+  { code: 'PAID', label: 'รับเงินแล้ว' },
+  { code: 'AFTER_DELIVERY', label: 'รอรับเงินหลังส่งมอบ' },
+  { code: 'BILLING', label: 'วางบิล' },
+];
+/** What attaching a slip to a confirmed invoice did (DeliveryRequestService#attachPaymentProof's `slip`). */
+export const slipTexts = { SENT: 'ส่งสลิปให้ฝ่ายบัญชีแล้ว', ALREADY_WAITING: 'ฝ่ายบัญชีมีสลิปรอยืนยันอยู่แล้ว', NONE: 'แนบสลิปแล้ว' };
+
+export const paymentStateLabel = (code) => PAYMENT_STATES.find((s) => s.code === code)?.label ?? null;
+
 /** The one-line caption under a round file: who attached it, and its size. */
 export function fileCaption(file) {
   const source = file.kind === 'SYSTEM_DOC' ? 'จากระบบ · PDF'
     : file.kind === 'INVOICE' ? 'ใบกำกับภาษี'
       : file.kind === 'DELIVERY_PROOF' ? 'หลักฐานการส่ง'
+      : file.kind === 'DELIVERY_PROOF_REMOVED' ? 'หลักฐานการส่งเดิม (นำออกแล้ว)'
+      : file.kind === 'PAYMENT_PROOF' ? 'สลิป'
       : file.uploaderSide === 'WAREHOUSE' ? 'คลังแนบ' : file.uploaderSide === 'SALES' ? 'ฝ่ายขายแนบ' : null;
   return [source, file.kind === 'SYSTEM_DOC' ? null : fileSizeText(file.fileSize)].filter(Boolean).join(' · ');
 }
@@ -90,7 +105,7 @@ export function fileCaption(file) {
 /** What the warehouse can say is missing when it sends a round back (the server's DeliveryRequestService.RETURN_REASONS). */
 export const RETURN_REASONS = [
   { code: 'ADDRESS_TAX_ID', label: 'ที่อยู่ออกใบกำกับ / เลขผู้เสียภาษี' },
-  { code: 'PAYMENT_PROOF', label: 'หลักฐานการชำระเงิน' },
+  { code: 'PAYMENT_PROOF', label: 'สลิป' },
   { code: 'DELIVERY_DATE_PLACE', label: 'วันและสถานที่ส่ง' },
 ];
 
@@ -98,6 +113,12 @@ export const RETURN_REASONS = [
 export function returnReasonText(round) {
   const labels = (round?.returnReasonCodes ?? []).map((code) => RETURN_REASONS.find((r) => r.code === code)?.label ?? code);
   return [...labels, round?.returnReasonText].filter(Boolean).join(' · ');
+}
+
+/** Who returned a RETURNED round: the invoice issuer when it had been forwarded since it was last sent, else the warehouse. */
+export function returnedByLabel(round) {
+  const issuer = round?.forwardedAt && round?.sentAt && Date.parse(round.forwardedAt) > Date.parse(round.sentAt);
+  return issuer ? 'ฝ่ายบัญชีส่งกลับ' : 'คลังส่งกลับ';
 }
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -118,4 +139,19 @@ export function docBelongsToRound(refNumber, approvedQuotations, chosenQuotation
   return { ok, named };
 }
 
-export const DOC_AMBIGUOUS_TEXT = 'ไม่ระบุใบเสนอราคา ออเดอร์นี้มีหลายใบ จึงไม่แนบในรอบนี้';
+export const DOC_AMBIGUOUS_TEXT = 'ไม่ระบุใบเสนอราคา ออเดอร์นี้มีหลายใบ จึงไม่แนบในคำขอนี้';
+
+/** Where a round's tax invoice customer was picked from (DeliveryRequestDtos.PICK_SOURCES). */
+export const PICK_SOURCE_LABELS = {
+  DEAL: 'ลูกค้าของงาน',
+  QUOTATION: 'ใบเสนอราคา',
+  DEPOSIT_NOTICE: 'เรียน ในใบแจ้งยอดมัดจำ',
+  PREVIOUS_ROUND: 'คำขอส่งของก่อนหน้า',
+  LIST: 'เลือกจากรายชื่อลูกค้า',
+};
+
+/** Whether two names differ beyond their spacing. */
+export function differsFrom(name, other) {
+  const plain = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  return plain(name) !== '' && plain(other) !== '' && plain(name) !== plain(other);
+}

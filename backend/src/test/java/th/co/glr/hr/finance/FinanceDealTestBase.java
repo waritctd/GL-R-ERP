@@ -65,6 +65,8 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
     UserPrincipal accountUser;
     /** read-all grant holder (role qc-like 'employee'): reads finance, never writes it. */
     UserPrincipal readAllHolder;
+    /** Sales Support: role sales plus the ISSUE_TAX_INVOICE grant, so a money recorder (MoneyRecorder). */
+    UserPrincipal supportRecorder;
 
     @BeforeEach
     void wire() {
@@ -80,7 +82,11 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
             new EmployeeAuthRepository(jdbc), new th.co.glr.hr.customer.ContactRepository(jdbc), new th.co.glr.hr.customer.ProjectRepository(jdbc),
             new th.co.glr.hr.dealquotation.DealQuotationRepository(jdbc, new th.co.glr.hr.catalog.CatalogRepository(jdbc)));
         service = new FinanceDealService(tickets, new FinanceDealRepository(jdbc), depositNotices,
-            remainingInvoices, attachments, ticketService);
+            remainingInvoices, attachments, ticketService, new th.co.glr.hr.audit.AuditService(
+                new th.co.glr.hr.audit.AuditLogRepository(jdbc), new ObjectMapper().findAndRegisterModules()),
+            new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc),
+            // the round names of spec 0014 are covered in DeliveryRequestIntegrationTest; no round exists here
+            org.mockito.Mockito.mock(th.co.glr.hr.deliveryrequest.DeliveryRequestService.class));
         financeMvc = MockMvcBuilders.standaloneSetup(new FinanceDealController(service, new SessionContext()))
             .setControllerAdvice(new ApiExceptionHandler()).build();
 
@@ -94,8 +100,11 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
         employeeUser = principal(createEmployee(employees, "พนักงาน ทดสอบ", "fin-emp@glr.co.th"), "employee");
         accountUser = principal(createEmployee(employees, "ฝ่ายบัญชี ทดสอบ", "fin-account@glr.co.th"), "account");
         readAllHolder = principal(createEmployee(employees, "ผู้ดูทั้งหมด ทดสอบ", "fin-reader@glr.co.th"), "employee");
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             new MapSqlParameterSource("id", readAllHolder.id()));
+        supportRecorder = principal(createEmployee(employees, "ฝ่ายขายสนับสนุน ทดสอบ", "fin-recorder@glr.co.th"), "sales");
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'ISSUE_TAX_INVOICE' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
+            new MapSqlParameterSource("id", supportRecorder.id()));
     }
 
     // ── JSON helpers ────────────────────────────────────────────────────────────────────────
@@ -178,6 +187,12 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
             VALUES (:t, :k, :a, 'THB', now(), :by, :ref)
             """, new MapSqlParameterSource().addValue("t", ticketId).addValue("k", kind).addValue("a", amount)
             .addValue("by", salesRepId).addValue("ref", "FIN-" + ticketId + "-" + kind));
+    }
+
+    /** A waiting payment slip (spec 0006): the money routes record only from one. */
+    long waitingSlip(long ticketId, String amount) {
+        return new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc).insert(ticketId,
+            attach(ticketId, "slip.pdf", "PAYMENT_SLIP"), new BigDecimal(amount), LocalDate.of(2026, 1, 5), null, salesRepId, null);
     }
 
     long attach(long ticketId, String fileName, String type) {

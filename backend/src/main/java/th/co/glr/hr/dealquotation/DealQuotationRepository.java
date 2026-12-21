@@ -83,6 +83,19 @@ public class DealQuotationRepository {
     /** Advisory-lock class id for {@link #lockTicket}; differs from PDFT/FACT. */
     static final int TICKET_LOCK_CLASS_ID = 0x54494B54; // "TIKT", arbitrary but stable
 
+    /** Locks the quotation row until the caller's transaction ends. */
+    public void lockQuotationRow(long quotationId) {
+        jdbc.queryForList("SELECT 1 FROM sales.quotation WHERE quotation_id = :id FOR UPDATE",
+            java.util.Map.of("id", quotationId), Integer.class);
+    }
+
+    /** The files stored on this quotation itself ({@code DealQuotationAttachmentRepository}'s domain). */
+    public java.util.Set<Long> ownAttachmentIds(long quotationId) {
+        return new java.util.HashSet<>(jdbc.queryForList(
+            "SELECT attachment_id FROM hr.file_attachment WHERE domain = 'deal_quotation' AND owner_id = :id",
+            java.util.Map.of("id", quotationId), Long.class));
+    }
+
     /**
      * Serializes every mutating operation this feature performs against a given deal, against each
      * other (revise, reorder, both create paths, the live-quotation sweep).
@@ -649,8 +662,63 @@ public class DealQuotationRepository {
         // pricing-request item instead (see INSERT_ITEM_SQL), and the client value is ignored there.
         String stockSource,
         /** V232 — the approved quotation item this line reuses at its approved price (add-on orders only); null otherwise. */
-        Long sourceQuotationItemId
+        Long sourceQuotationItemId,
+        /** V251 -- optional note printed in parentheses after this item's import lead time. */
+        String leadTimeNote
     ) {
+        /** The pre-V251 canonical shape (no #leadTimeNote) -- kept so every existing construction site compiles unchanged. */
+        public NewItem(
+            String locationLabel,
+            Long catalogPriceId,
+            String productCode,
+            String brand,
+            String model,
+            String color,
+            String texture,
+            String sizeText,
+            BigDecimal thicknessMm,
+            BigDecimal sqmPerPiece,
+            String quantityMode,
+            BigDecimal areaSqm,
+            Integer piecesInput,
+            String wastageMode,
+            BigDecimal wastageValue,
+            Integer piecesPerBox,
+            int piecesBeforeWastage,
+            int piecesAfterWastage,
+            int piecesFinal,
+            Integer boxes,
+            BigDecimal unitPrice,
+            BigDecimal discountPct,
+            BigDecimal netUnitPrice,
+            BigDecimal lineAmount,
+            BigDecimal vat,
+            BigDecimal lineTotal,
+            String originCountry,
+            Integer leadTimeMinDays,
+            Integer leadTimeMaxDays,
+            String itemNotes,
+            String descriptionLine,
+            String lineType,
+            BigDecimal quantity,
+            String unit,
+            BigDecimal specialPriceSqm,
+            BigDecimal adjustmentPct,
+            java.time.LocalDate adjustmentDeadline,
+            BigDecimal catalogWidthMm,
+            BigDecimal catalogHeightMm,
+            BigDecimal sqmPerBox,
+            boolean roundToFullBox,
+            Long pricingRequestItemId,
+            Long pricingDecisionItemId,
+            BigDecimal listPriceSqm,
+            BigDecimal directNetPriceSqm,
+            String priceMode,
+            String stockSource,
+            Long sourceQuotationItemId) {
+            this(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, piecesBeforeWastage, piecesAfterWastage, piecesFinal, boxes, unitPrice, discountPct, netUnitPrice, lineAmount, vat, lineTotal, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox, roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, null);
+        }
+
         /** The pre-V232 canonical shape (with #stockSource, no #sourceQuotationItemId) -- kept so every existing construction site compiles unchanged. */
         public NewItem(
             String locationLabel, Long catalogPriceId, String productCode, String brand, String model,
@@ -712,7 +780,12 @@ public class DealQuotationRepository {
                 leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm,
                 adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox,
                 roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm,
-                directNetPriceSqm, priceMode, value, sourceQuotationItemId);
+                directNetPriceSqm, priceMode, value, sourceQuotationItemId, leadTimeNote);
+        }
+
+        /** This row carrying {@code value} as its {@link #leadTimeNote}, everything else unchanged. */
+        public NewItem withLeadTimeNote(String value) {
+            return new NewItem(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, piecesBeforeWastage, piecesAfterWastage, piecesFinal, boxes, unitPrice, discountPct, netUnitPrice, lineAmount, vat, lineTotal, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox, roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, value);
         }
 
         /** This row carrying {@code value} as its {@link #sourceQuotationItemId}, everything else unchanged. */
@@ -725,7 +798,7 @@ public class DealQuotationRepository {
                 leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm,
                 adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox,
                 roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm,
-                directNetPriceSqm, priceMode, stockSource, value);
+                directNetPriceSqm, priceMode, stockSource, value, leadTimeNote);
         }
 
         /** The pre-V192.5 canonical shape (no per-row price mode) — kept so every existing
@@ -765,7 +838,7 @@ public class DealQuotationRepository {
                 leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm,
                 adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox,
                 roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm,
-                directNetPriceSqm, value, stockSource, sourceQuotationItemId);
+                directNetPriceSqm, value, stockSource, sourceQuotationItemId, leadTimeNote);
         }
 
         /** The shape without a pricing-request/decision item link — kept so every existing
@@ -844,6 +917,8 @@ public class DealQuotationRepository {
         Long printedByDisplayId, Long salesRepDisplayId,
         // See DealQuotationDtos' own Javadoc on each field (V180/V181).
         boolean omitContactHonorific, String fullPaymentTerm,
+        // V278 "รับมัดจำ": ORDER | RESERVE (null = ORDER).
+        String depositKind,
         BigDecimal subtotal, Long parentQuotationId, int revisionNo,
         // See DealQuotationDtos#derivedFromQuotationId's own Javadoc (V186).
         // Mutually exclusive with parentQuotationId in practice (a row is either an ordinary
@@ -899,7 +974,7 @@ public class DealQuotationRepository {
                  dept_code, unit_code, offer_date, deposit_percent, remainder_mode, credit_days,
                  validity_days, validity_mode, validity_until, customer_notes, price_mode, document_language,
                  printed_by_display_id, sales_rep_display_id,
-                 omit_contact_honorific, full_payment_term,
+                 omit_contact_honorific, full_payment_term, deposit_kind,
                  parent_quotation_id, derived_from_quotation_id, updated_at,
                  pricing_request_id, pricing_decision_id,
                  ordered_by_name, ordered_by_phone, ordered_by_email, party_id)
@@ -911,7 +986,7 @@ public class DealQuotationRepository {
                  :deptCode, :unitCode, :offerDate, :depositPercent, :remainderMode, :creditDays,
                  :validityDays, :validityMode, :validityUntil, :customerNotes, :priceMode, :documentLanguage,
                  :printedByDisplayId, :salesRepDisplayId,
-                 :omitContactHonorific, :fullPaymentTerm,
+                 :omitContactHonorific, :fullPaymentTerm, COALESCE(:depositKind, 'ORDER'),
                  :parentQuotationId, :derivedFromQuotationId, now(),
                  :pricingRequestId, :pricingDecisionId,
                  :orderedByName, :orderedByPhone, :orderedByEmail, :partyId)
@@ -960,6 +1035,7 @@ public class DealQuotationRepository {
                 .addValue("salesRepDisplayId", p.salesRepDisplayId())
                 .addValue("omitContactHonorific", p.omitContactHonorific())
                 .addValue("fullPaymentTerm", p.fullPaymentTerm())
+                .addValue("depositKind", p.depositKind())
                 .addValue("parentQuotationId", p.parentQuotationId())
                 .addValue("derivedFromQuotationId", p.derivedFromQuotationId())
                 // See DealQuotationDtos#orderedByName.
@@ -1026,6 +1102,7 @@ public class DealQuotationRepository {
             .addValue("leadTimeMinDays", item.leadTimeMinDays())
             .addValue("leadTimeMaxDays", item.leadTimeMaxDays())
             .addValue("itemNotes", item.itemNotes())
+            .addValue("leadTimeNote", item.leadTimeNote())
             // ── quotation v3 (V168) ──────────────────────────────────────────────────────────
             .addValue("lineType", item.lineType())
             .addValue("specialPriceSqm", item.specialPriceSqm())
@@ -1055,7 +1132,7 @@ public class DealQuotationRepository {
              location_label, catalog_price_id, product_code, thickness_mm, sqm_per_piece,
              quantity_mode, area_sqm, pieces_input, wastage_mode, wastage_value, pieces_per_box,
              pieces_before_wastage, pieces_after_wastage, boxes, discount_pct, origin_country,
-             lead_time_min_days, lead_time_max_days, item_notes,
+             lead_time_min_days, lead_time_max_days, item_notes, lead_time_note,
              line_type, special_price_sqm, adjustment_pct, adjustment_deadline, sqm_per_box,
              round_to_full_box, pricing_request_item_id, pricing_decision_item_id, stock_source,
              list_price_sqm, direct_net_price_sqm, price_mode, source_quotation_item_id)
@@ -1065,7 +1142,7 @@ public class DealQuotationRepository {
              :locationLabel, :catalogPriceId, :productCode, :thicknessMm, :sqmPerPiece,
              :quantityMode, :areaSqm, :piecesInput, :wastageMode, :wastageValue, :piecesPerBox,
              :piecesBeforeWastage, :piecesAfterWastage, :boxes, :discountPct, :originCountry,
-             :leadTimeMinDays, :leadTimeMaxDays, :itemNotes,
+             :leadTimeMinDays, :leadTimeMaxDays, :itemNotes, :leadTimeNote,
              :lineType, :specialPriceSqm, :adjustmentPct, :adjustmentDeadline, :sqmPerBox,
              :roundToFullBox, :pricingRequestItemId, :pricingDecisionItemId,
              -- Stock lines (V194, R1): a PRICING_REQUEST-origin line carries the SOURCE of the
@@ -1134,7 +1211,7 @@ public class DealQuotationRepository {
                    pieces_before_wastage = :piecesBeforeWastage, pieces_after_wastage = :piecesAfterWastage,
                    boxes = :boxes, discount_pct = :discountPct, origin_country = :originCountry,
                    lead_time_min_days = :leadTimeMinDays, lead_time_max_days = :leadTimeMaxDays,
-                   item_notes = :itemNotes,
+                   item_notes = :itemNotes, lead_time_note = :leadTimeNote,
                    line_type = :lineType, special_price_sqm = :specialPriceSqm,
                    adjustment_pct = :adjustmentPct, adjustment_deadline = :adjustmentDeadline,
                    sqm_per_box = :sqmPerBox, round_to_full_box = :roundToFullBox,
@@ -1333,6 +1410,8 @@ public class DealQuotationRepository {
                             // apply) before calling this method, so there is nothing left to default
                             // here.
                             boolean omitContactHonorific, String fullPaymentTerm,
+                            // V278: null keeps the stored kind.
+                            String depositKind,
                             // ordered_by_name (stored only, never printed) — see DealQuotationDtos#orderedByName.
                             // DealQuotationService passes the resolved contact's name, null when
                             // none, so a DRAFT save keeps it in step with the contact columns.
@@ -1356,6 +1435,7 @@ public class DealQuotationRepository {
                    document_language = :documentLanguage, currency = :currency,
                    printed_by_display_id = :printedByDisplayId, sales_rep_display_id = :salesRepDisplayId,
                    omit_contact_honorific = :omitContactHonorific, full_payment_term = :fullPaymentTerm,
+                   deposit_kind = COALESCE(:depositKind, deposit_kind),
                    ordered_by_name = :orderedByName,
                    ordered_by_phone = :orderedByPhone, ordered_by_email = :orderedByEmail,
                    total_amount = :subtotal, updated_at = now()
@@ -1396,6 +1476,7 @@ public class DealQuotationRepository {
                 .addValue("salesRepDisplayId", salesRepDisplayId)
                 .addValue("omitContactHonorific", omitContactHonorific)
                 .addValue("fullPaymentTerm", fullPaymentTerm)
+                .addValue("depositKind", depositKind)
                 .addValue("orderedByName", orderedByName)
                 .addValue("orderedByPhone", orderedByPhone)
                 .addValue("orderedByEmail", orderedByEmail)
@@ -1882,7 +1963,7 @@ public class DealQuotationRepository {
      * V179 — who may appear as a ผู้พิมพ์/พนักงานขาย print-name OPTION: the union of (a) active
      * employees in the sales division ({@code DivisionAccessPolicy.SALES_DIVISION_CODE}, the SAME
      * population {@code CommissionRepository#findActiveSalesRepOptions} already queries) and (b)
-     * any active employee holding the {@code hr.employee.can_create_quotation} grant (e.g.
+     * any active employee holding the {@code hr.employee_grant CREATE_QUOTATION} grant (e.g.
      * a {@code qc}-role employee outside the sales division).
      *
      * <p>The predicate itself lives in
@@ -2140,7 +2221,7 @@ public class DealQuotationRepository {
                    final_unit_price, amount,
                    raw_unit, description, line_type, qi.special_price_sqm, adjustment_pct, adjustment_deadline,
                    picture_placement, sqm_per_box, round_to_full_box,
-                   qi.list_price_sqm, qi.direct_net_price_sqm, qi.stock_source, qi.source_quotation_item_id,
+                   qi.list_price_sqm, qi.direct_net_price_sqm, qi.stock_source, qi.source_quotation_item_id, qi.lead_time_note,
                    -- V192.5: the ROW's own mode. Aliased because "price_mode" below is already the
                    -- DOCUMENT's (the subselect), and #mapItemColumns needs both to tell them apart.
                    qi.price_mode AS item_price_mode,
@@ -2158,10 +2239,17 @@ public class DealQuotationRepository {
                    -- every overridden NET line read as "changed" the instant it was created, since
                    -- the quotation's own unit_price is the (correct) override value while
                    -- list_unit_price is the (superseded) auto formula price.
-                   COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) AS ceo_list_unit_price,
+                   -- The quotation is THB; NET/DIRECT_NET decision prices are in the decision currency
+                   -- (SPECIAL_SQM is already baht), so convert like buildItemInputFromDecisionItem does.
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM'
+                        THEN ROUND(COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) * pd.fx_rate_used, 2)
+                        ELSE COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) END AS ceo_list_unit_price,
                    pdi.discount_pct AS ceo_discount_pct,
-                   pdi.special_price_sqm AS ceo_special_price_sqm, pdi.direct_net_price AS ceo_direct_net_price,
-                   pdi.net_unit_price AS ceo_net_unit_price,
+                   pdi.special_price_sqm AS ceo_special_price_sqm,
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM' THEN ROUND(pdi.direct_net_price * pd.fx_rate_used, 2)
+                        ELSE pdi.direct_net_price END AS ceo_direct_net_price,
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM' THEN ROUND(pdi.net_unit_price * pd.fx_rate_used, 2)
+                        ELSE pdi.net_unit_price END AS ceo_net_unit_price,
                    -- Owner ruling 2026-09-13: the printed item lines follow the DOCUMENT's language
                    -- (and, for the English per-sqm quantity, its price mode), resolved at read time
                    -- so every existing English quotation picks them up.
@@ -2171,6 +2259,7 @@ public class DealQuotationRepository {
                      WHERE q.quotation_id = qi.quotation_id) AS price_mode
               FROM sales.quotation_item qi
               LEFT JOIN sales.pricing_decision_item pdi ON pdi.pricing_decision_item_id = qi.pricing_decision_item_id
+              LEFT JOIN sales.pricing_decision pd ON pd.pricing_decision_id = pdi.pricing_decision_id
              WHERE quotation_id = :id
              ORDER BY seq
             """, Map.of("id", quotationId), (rs, rowNum) -> mapItem(rs, basisByPriceId));
@@ -2190,7 +2279,7 @@ public class DealQuotationRepository {
                    final_unit_price, amount,
                    raw_unit, description, line_type, qi.special_price_sqm, adjustment_pct, adjustment_deadline,
                    picture_placement, sqm_per_box, round_to_full_box,
-                   qi.list_price_sqm, qi.direct_net_price_sqm, qi.stock_source, qi.source_quotation_item_id,
+                   qi.list_price_sqm, qi.direct_net_price_sqm, qi.stock_source, qi.source_quotation_item_id, qi.lead_time_note,
                    -- V192.5: the ROW's own mode. Aliased because "price_mode" below is already the
                    -- DOCUMENT's (the subselect), and #mapItemColumns needs both to tell them apart.
                    qi.price_mode AS item_price_mode,
@@ -2203,10 +2292,17 @@ public class DealQuotationRepository {
                    -- every overridden NET line read as "changed" the instant it was created, since
                    -- the quotation's own unit_price is the (correct) override value while
                    -- list_unit_price is the (superseded) auto formula price.
-                   COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) AS ceo_list_unit_price,
+                   -- The quotation is THB; NET/DIRECT_NET decision prices are in the decision currency
+                   -- (SPECIAL_SQM is already baht), so convert like buildItemInputFromDecisionItem does.
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM'
+                        THEN ROUND(COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) * pd.fx_rate_used, 2)
+                        ELSE COALESCE(pdi.manual_selling_price_per_requested_unit, pdi.list_unit_price) END AS ceo_list_unit_price,
                    pdi.discount_pct AS ceo_discount_pct,
-                   pdi.special_price_sqm AS ceo_special_price_sqm, pdi.direct_net_price AS ceo_direct_net_price,
-                   pdi.net_unit_price AS ceo_net_unit_price,
+                   pdi.special_price_sqm AS ceo_special_price_sqm,
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM' THEN ROUND(pdi.direct_net_price * pd.fx_rate_used, 2)
+                        ELSE pdi.direct_net_price END AS ceo_direct_net_price,
+                   CASE WHEN pd.currency <> 'THB' AND pd.price_mode IS DISTINCT FROM 'SPECIAL_SQM' THEN ROUND(pdi.net_unit_price * pd.fx_rate_used, 2)
+                        ELSE pdi.net_unit_price END AS ceo_net_unit_price,
                    -- Owner ruling 2026-09-13: the printed item lines follow the DOCUMENT's language
                    -- (and, for the English per-sqm quantity, its price mode), resolved at read time
                    -- so every existing English quotation picks them up.
@@ -2216,6 +2312,7 @@ public class DealQuotationRepository {
                      WHERE q.quotation_id = qi.quotation_id) AS price_mode
               FROM sales.quotation_item qi
               LEFT JOIN sales.pricing_decision_item pdi ON pdi.pricing_decision_item_id = qi.pricing_decision_item_id
+              LEFT JOIN sales.pricing_decision pd ON pd.pricing_decision_id = pdi.pricing_decision_id
              WHERE quotation_id IN (:ids)
              ORDER BY quotation_id, seq
             """, Map.of("ids", ids), (ResultSet rs) -> {
@@ -2267,7 +2364,7 @@ public class DealQuotationRepository {
                    q.document_language,
                    -- V180/V181 (items 2/4, 2026-09-16): "ไม่เติม “คุณ”" flag and the zero-deposit
                    -- full-payment-term code — see each column's own COMMENT ON COLUMN.
-                   q.omit_contact_honorific, q.full_payment_term,
+                   q.omit_contact_honorific, q.full_payment_term, q.deposit_kind,
                    q.total_amount, q.currency, q.issued_at AS created_at, q.updated_at,
                    q.recipient_type, q.recipient_label,
                    CASE WHEN q.approval_basis IS NOT NULL THEN FALSE
@@ -2473,7 +2570,8 @@ public class DealQuotationRepository {
             rs.getBoolean("party_headline"),
             rs.getInt("deal_buyer_count")
         )
-            .withApprovalBasis(rs.getString("approval_basis"), rs.getString("approval_source_numbers"));
+            .withApprovalBasis(rs.getString("approval_basis"), rs.getString("approval_source_numbers"))
+            .withDepositKind(rs.getString("deposit_kind"));
     }
 
     /**
@@ -2577,7 +2675,8 @@ public class DealQuotationRepository {
      * keeps the legacy constructor's {@code hasPicture=false} shape exactly. */
     private DealQuotationItemDto mapItem(ResultSet rs, Map<Long, CatalogSqmBasis> basisByPriceId) throws SQLException {
         DealQuotationItemDto item = mapItemColumns(rs, basisByPriceId).withStockSource(rs.getString("stock_source"))
-            .withSourceQuotationItemId(rs.getObject("source_quotation_item_id", Long.class));
+            .withSourceQuotationItemId(rs.getObject("source_quotation_item_id", Long.class))
+            .withLeadTimeNote(rs.getString("lead_time_note"));
         String placement = rs.getString("picture_placement");
         return placement == null ? item : item.withPicture(rs.getLong("quotation_id"), placement);
     }

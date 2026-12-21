@@ -9,6 +9,7 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { FormGrid, formGridSpan2 } from '../../components/common/Layout.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { divisions, statuses } from '../../data/referenceData.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { ThaiDateController } from '../../components/common/ThaiDateInput.jsx';
 import { uniqueOptions } from './employeeOptions.js';
 
@@ -29,11 +30,23 @@ const employeeFormSchema = z.object({
   withholdingTaxOverride: z.union([z.string(), z.number()]),
   statusId: z.string(),
   hireDate: z.string(),
-  locationTh: z.string(),
+  // Blank would null the stored location (EmployeeRepository), so require it.
+  locationTh: z.string().trim().min(1, 'กรุณาระบุสถานที่ทำงาน'),
   address: z.string(),
   emergencyName: z.string(),
   emergencyPhone: z.string(),
 });
+
+/** H04: on a phone the fields sit in titled cards; wider screens keep the one flat grid. */
+function Group({ title, phone, children }) {
+  if (!phone) return children;
+  return (
+    <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
+      <legend className="mb-1 px-1 text-sm font-bold text-text-secondary">{title}</legend>
+      <div className="grid gap-3 rounded-md border border-solid border-border bg-surface px-4 py-3.5">{children}</div>
+    </fieldset>
+  );
+}
 
 export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit }) {
   const divisionOptions = useMemo(() => {
@@ -45,6 +58,7 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
     }
     return [...merged.values()];
   }, [employee, employees]);
+  const isMobile = useIsMobile();
   const defaultDivision = employee?.divisionId || divisionOptions[0]?.value || '';
 
   const {
@@ -108,7 +122,7 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
   return (
     <Modal
       title={employee ? 'แก้ไขข้อมูลพนักงาน' : 'เพิ่มพนักงาน'}
-      subtitle={employee ? employee.code : 'Employee database'}
+      subtitle={[employee ? employee.code : 'Employee database', isMobile ? 'ช่องที่มี * ต้องกรอก' : null].filter(Boolean).join(' · ')}
       onClose={onClose}
       footer={(
         <>
@@ -122,6 +136,7 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
     >
       <SafeForm id="employee-form" onSubmit={handleSubmit(submit)} noValidate>
         <FormGrid>
+          <Group title="ข้อมูลทั่วไป" phone={isMobile}>
           <FormField label="ชื่อ-นามสกุล" htmlFor="employee-nameTh" error={errors.nameTh?.message} required>
             <input
               id="employee-nameTh"
@@ -156,6 +171,8 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
               required
             />
           </FormField>
+          </Group>
+          <Group title="ตำแหน่งงาน" phone={isMobile}>
           <FormField label="ฝ่าย" htmlFor="employee-divisionId">
             <select id="employee-divisionId" {...register('divisionId', { onChange: () => setValue('departmentTh', '') })}>
               {divisionOptions.map((division) => <option key={division.value} value={division.value}>{division.label}</option>)}
@@ -173,6 +190,16 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
           <FormField label="ระดับ" htmlFor="employee-level">
             <input id="employee-level" {...register('level')} />
           </FormField>
+          <FormField label="สถานะ" htmlFor="employee-statusId">
+            <select id="employee-statusId" {...register('statusId')}>
+              {statuses.map((status) => <option key={status.id} value={status.id}>{status.th}</option>)}
+            </select>
+          </FormField>
+          <FormField label="วันที่เริ่มงาน" htmlFor="employee-hireDate">
+            <ThaiDateController id="employee-hireDate" control={control} name="hireDate" />
+          </FormField>
+          </Group>
+          <Group title="ค่าตอบแทนและภาษี" phone={isMobile}>
           <FormField label="เงินเดือน" htmlFor="employee-salary">
             <input id="employee-salary" type="number" {...register('salary')} />
           </FormField>
@@ -192,13 +219,10 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
               {...register('withholdingTaxOverride')}
             />
           </FormField>
-          <FormField label="สถานะ" htmlFor="employee-statusId">
-            <select id="employee-statusId" {...register('statusId')}>
-              {statuses.map((status) => <option key={status.id} value={status.id}>{status.th}</option>)}
-            </select>
-          </FormField>
-          <FormField label="วันที่เริ่มงาน" htmlFor="employee-hireDate">
-            <ThaiDateController id="employee-hireDate" control={control} name="hireDate" />
+          </Group>
+          <Group title="ที่อยู่และผู้ติดต่อฉุกเฉิน" phone={isMobile}>
+          <FormField label="สถานที่ทำงาน" htmlFor="employee-locationTh" error={errors.locationTh?.message} required>
+            <input id="employee-locationTh" {...register('locationTh')} />
           </FormField>
           <div className={formGridSpan2}>
             <FormField label="ที่อยู่ปัจจุบัน" htmlFor="employee-address">
@@ -211,6 +235,7 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
           <FormField label="เบอร์ฉุกเฉิน" htmlFor="employee-emergencyPhone">
             <input id="employee-emergencyPhone" {...register('emergencyPhone')} />
           </FormField>
+          </Group>
         </FormGrid>
       </SafeForm>
     </Modal>

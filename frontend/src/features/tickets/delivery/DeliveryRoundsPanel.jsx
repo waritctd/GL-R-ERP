@@ -1,7 +1,7 @@
 /* Tokens only. "ส่งของ": the delivery rounds of one order (phone designs M10 and M14). Self-contained: it takes the
  * deal's id and reads its own rounds, so the warehouse and issuer slices can mount it where they need it. The round's
  * four numbered steps, the request the rep sends (DeliveryRequestSheet), the warehouse's review actions, the invoice
- * issuer's TaxInvoiceStep, the delivery record (RecordDeliverySheet, M17/M18: sales or any warehouse staff, only against
+ * issuer's TaxInvoiceStep, the delivery record (RecordDeliverySheet, M17/M18: the warehouse manager, only against
  * an INVOICED round), and finished rounds folded away.
  */
 import { useRef, useState } from 'react';
@@ -11,20 +11,29 @@ import { api } from '../../../api/index.js';
 import { queryKeys } from '../../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../../components/common/Button.jsx';
 import { Icon } from '../../../components/common/Icon.jsx';
+import { PhoneActionBar } from '../../../components/layout/PhoneShell.jsx';
 import { cn } from '../../../utils/cn.js';
+import { useIsMobile } from '../../../hooks/useIsMobile.js';
+import { RemainingInvoiceDialog } from '../RemainingInvoiceDialog.jsx';
 import { DeliveryRequestSheet } from './DeliveryRequestSheet.jsx';
 import { ForwardSheet } from './ForwardSheet.jsx';
+import { RoundInvoiceReplace } from './ReplaceInvoiceFile.jsx';
+import { ShipStatusRow } from './ShipStatusSheet.jsx';
+import { CustomerCodeRow } from './CustomerCodeField.jsx';
+import { RoundDeliveryCards } from './RoundDeliveryCards.jsx';
 import { RecordDeliverySheet } from './RecordDeliverySheet.jsx';
 import { SendBackSheet } from './SendBackSheet.jsx';
 import { TaxInvoiceStep } from './TaxInvoiceStep.jsx';
 import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
 import { canRequestDelivery, deliveryRoundsQueryOptions, isDelivered, openRoundsOf, requestActionLabel } from './deliveryRoundsQuery.js';
-import { fileCaption, MAX_UPLOAD_BYTES, useFileOpener, returnReasonText, ROUND_STEPS, roundQtyText, stepState, thaiDateTime } from './deliveryRound.js';
-import { formatMoney } from '../../../utils/format.js';
+import { fileCaption, MAX_UPLOAD_BYTES, paymentStateLabel, useFileOpener, returnReasonText, returnedByLabel, ROUND_STEPS, roundQtyText, stepState, thaiDateTime } from './deliveryRound.js';
+import { useProofChange } from './ProofChange.jsx';
+import { PhoneFileIcon } from '../../../components/common/phone.jsx';
+import { formatThaiDate, formatMoney } from '../../../utils/format.js';
 
 const OPEN = ['DRAFT', 'SENT', 'RETURNED', 'FORWARDED'];
 
-function Step({ index, state, label, caption, pill }) {
+function Step({ index, state, label, caption, pill, action = null }) {
   return (
     <li
       data-testid={`round-step-${index + 1}`}
@@ -46,39 +55,61 @@ function Step({ index, state, label, caption, pill }) {
         <b className={cn('text-base', state === 'todo' ? 'text-text-secondary' : 'text-text')}>{label}</b>
         {caption ? <small className="text-xs text-text-muted">{caption}</small> : null}
       </span>
+      {action}
       {pill ? <span className="self-start rounded-full bg-warning-bg px-2.5 py-0.5 text-xs font-bold text-warning">{pill}</span> : null}
     </li>
   );
 }
 
-function stepCaption(round, index, warehouse) {
-  const state = stepState(round.status, index);
+// Spec 0028: invoiced outside, the warehouse check still to do.
+const awaitingCheck = (round) => Boolean(round.invoicedOutside) && !round.warehouseCheckedAt && ['FORWARDED', 'INVOICED'].includes(round.status);
+
+// `phone` (M16, M17): a finished step shows its time only.
+function stepCaption(round, index, warehouse, phone) {
+  const state = stepState(round.status, index, awaitingCheck(round));
+  const who = (name) => (phone ? null : name);
   if (index === 0) {
-    if (state === 'done') return [round.requestedByName, thaiDateTime(round.sentAt)].filter(Boolean).join(' · ');
-    return round.status === 'RETURNED' ? 'คลังส่งกลับให้แก้ไขเอกสาร' : ROUND_STEPS[0].hint;
+    if (state === 'done') return [who(round.requestedByName), thaiDateTime(round.sentAt)].filter(Boolean).join(' · ');
+    return round.status === 'RETURNED' ? `${returnedByLabel(round)}ให้แก้ไขเอกสาร` : ROUND_STEPS[0].hint;
   }
   if (index === 1 && state === 'now') return warehouse && round.viewer?.canReview ? 'รอคุณตรวจ' : 'รอคลังตรวจเอกสาร';
   if (index === 2 && state === 'now') return round.viewer?.canIssue ? 'รอคุณแนบใบกำกับที่ออกแล้ว' : 'รอผู้ออกใบกำกับภาษี';
   if (index === 2 && state === 'done') {
-    return [round.invoice?.invoicedByName, thaiDateTime(round.invoice?.invoicedAt), 'บันทึกรับเงินแล้ว'].filter(Boolean).join(' · ');
+    return [who(round.invoice?.invoicedByName), thaiDateTime(round.invoice?.invoicedAt),
+      // Only an invoice confirmed before 2026-12-05 recorded money itself.
+      Number(round.invoice?.recordedAmount) > 0 ? 'บันทึกรับเงินแล้ว' : round.invoice?.slipSent ? 'ส่งสลิปให้ฝ่ายบัญชีแล้ว' : null].filter(Boolean).join(' · ');
   }
-  if (index === 3 && state === 'now') return 'ฝ่ายขายหรือเจ้าหน้าที่คลังบันทึกได้';
+  if (index === 3 && state === 'now') return 'ผู้จัดการคลังบันทึกที่หน้า ส่งของออก';
+  // M16: the issuer's own step 3 leaves step 4 bare.
+  if (phone && index === 3 && round.viewer?.canIssue) return null;
   return state === 'done' && index === 1 && round.forwardedByName
-    ? [round.forwardedByName, thaiDateTime(round.forwardedAt)].filter(Boolean).join(' · ')
+    ? [who(round.forwardedByName), thaiDateTime(round.forwardedAt)].filter(Boolean).join(' · ')
     : ROUND_STEPS[index].hint;
 }
 
-/** `warehouse`: the warehouse's own view of a SENT or FORWARDED round: it may add files, and take back its own while SENT. */
-function RoundFiles({ round, warehouse = null }) {
+/** `warehouse`: the warehouse's own view of a SENT or FORWARDED round: it may add files, and take back its own while SENT.
+ * `proof`: { ticketId } when the viewer may add proof of delivery to an INVOICED round, also after it is delivered. */
+function RoundFiles({ round, warehouse = null, foldOthers = false, proof = null }) {
   const queryClient = useQueryClient();
   const [openFile, openError] = useFileOpener();
   const pickerRef = useRef(null);
   const [uploading, setUploading] = useState([]);
   const [errors, setErrors] = useState([]);
-  const canAttach = Boolean(warehouse) && ['SENT', 'FORWARDED'].includes(round.status);
+  const canProve = Boolean(proof) && round.status === 'INVOICED';
+  const canAttach = canProve || (Boolean(warehouse) && ['SENT', 'FORWARDED'].includes(round.status));
   // The issuer's own step shows the file it is about to confirm; listing it twice would only confuse.
   const files = round.viewer?.canIssue ? round.files.filter((f) => f.kind !== 'INVOICE') : round.files;
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(warehouse?.ticketId) });
+  const [showOthers, setShowOthers] = useState(false);
+  const invoiceFile = foldOthers ? files.find((f) => f.kind === 'INVOICE') ?? null : null;
+  const others = invoiceFile ? files.length - 1 : 0;
+  const shown = invoiceFile && !showOthers ? [invoiceFile] : invoiceFile ? [invoiceFile, ...files.filter((f) => f !== invoiceFile)] : files;
+  // Spec 0023 p10: a proof attached by mistake is replaced or taken out here too, by whoever may attach it.
+  const proofChange = useProofChange({ roundId: round.id, ticketId: warehouse?.ticketId ?? proof?.ticketId });
+  const refresh = () => {
+    const ticketId = warehouse?.ticketId ?? proof?.ticketId;
+    queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) }); // the deal's ไฟล์ count
+  };
   const remove = useMutation({
     mutationFn: (attachmentId) => api.attachments.delete(attachmentId),
     onSuccess: refresh,
@@ -106,12 +137,13 @@ function RoundFiles({ round, warehouse = null }) {
   return (
     <section className="flex flex-col gap-2" data-testid="round-files">
       <h3 className="m-0 flex items-baseline justify-between px-1 text-[0.8125rem] font-bold text-text-secondary">
-        เอกสารของรอบนี้ <span className="font-normal text-text-muted">{files.length} ไฟล์</span>
+        เอกสารของคำขอนี้ <span className="font-normal text-text-muted">{files.length} ไฟล์</span>
       </h3>
       {files.length > 0 ? (
         <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
-          {files.map((file) => {
-            const removable = canAttach && round.status === 'SENT' && file.kind !== 'SYSTEM_DOC' && file.uploadedById === warehouse.userId;
+          {shown.map((file) => {
+            const removable = Boolean(warehouse) && round.status === 'SENT' && file.kind !== 'SYSTEM_DOC' && file.uploadedById === warehouse.userId;
+            const changeable = canProve && file.kind === 'DELIVERY_PROOF';
             return (
               <li key={file.attachmentId} className="flex items-center">
                 <a
@@ -121,12 +153,14 @@ function RoundFiles({ round, warehouse = null }) {
                   rel="noreferrer"
                   className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-4 py-2 text-text no-underline"
                 >
-                  <Icon name={file.mimeType?.startsWith('image/') ? 'image' : 'fileText'} size={20} />
+                  <PhoneFileIcon name={file.mimeType?.startsWith('image/') ? 'image' : 'fileText'} tone={file === invoiceFile ? 'ok' : 'neutral'} />
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <b className="truncate text-[0.9375rem]">{file.fileName}</b>
-                    <small className="text-xs text-text-muted">{fileCaption(file)}</small>
+                    <b className="truncate text-[0.9375rem]">{file === invoiceFile && round.invoice?.number ? `ใบกำกับภาษี ${round.invoice.number}` : file.fileName}</b>
+                    <small className="text-xs text-text-muted">{file === invoiceFile ? `ผู้ออกใบกำกับแนบ · ${file.mimeType?.startsWith('image/') ? 'รูปภาพ' : 'PDF'}` : fileCaption(file)}</small>
                   </span>
+                  {removable ? null : <Icon name="chevronRight" size={18} />}
                 </a>
+                {changeable ? <span className="mr-2 flex-none">{proofChange.menuFor(file)}</span> : null}
                 {removable ? (
                   <Button
                     type="button"
@@ -142,10 +176,24 @@ function RoundFiles({ round, warehouse = null }) {
               </li>
             );
           })}
+          {others > 0 && !showOthers ? (
+            <li>
+              <button type="button" data-testid="round-files-more" onClick={() => setShowOthers(true)}
+                className="flex min-h-14 w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-2 text-left font-[inherit] text-text">
+                <PhoneFileIcon />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <b className="text-[0.9375rem]">ไฟล์อื่นอีก {others} ไฟล์</b>
+                  <small className="text-xs text-text-muted">ใบเสนอราคา ใบขอซื้อ สลิป และอื่น ๆ</small>
+                </span>
+                <Icon name="chevronRight" size={18} />
+              </button>
+            </li>
+          ) : null}
         </ul>
       ) : null}
       {uploading.map((name) => <p key={name} className="m-0 px-1 text-sm text-text-muted" aria-busy="true">{name} · กำลังอัปโหลด…</p>)}
-      {openError ? <p role="alert" className="m-0 px-1 text-sm text-danger">{openError}</p> : null}
+      {openError || proofChange.error ? <p role="alert" className="m-0 px-1 text-sm text-danger">{openError || proofChange.error}</p> : null}
+      {canProve ? proofChange.host : null}
       {errors.map((message) => <p key={message} role="alert" className="m-0 px-1 text-sm text-danger">{message}</p>)}
       {canAttach ? (
         <>
@@ -157,8 +205,8 @@ function RoundFiles({ round, warehouse = null }) {
             data-testid="warehouse-attach"
             onClick={() => pickerRef.current?.click()}
           >
-            <Icon name="paperclip" size={18} />
-            แนบไฟล์เพิ่ม
+            <Icon name="plus" size={18} />
+            {canProve ? 'แนบหลักฐานการส่งมอบ' : 'แนบไฟล์เพิ่ม'}
           </Button>
           <input
             ref={pickerRef}
@@ -178,52 +226,125 @@ function RoundFiles({ round, warehouse = null }) {
 }
 
 /** `warehouse`: { ticketId, userId } on the warehouse's own screen. */
-function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecord = null }) {
-  const qty = roundQtyText(round);
+// The warehouse's plan for this round: what sales tells the customer. A delivered round shows its delivery instead.
+function TripPlan({ trip }) {
+  if (!trip || trip.state === 'DELIVERED') return null;
+  if (trip.state !== 'PLANNED') {
+    return <p role="status" className="m-0 rounded-md border border-border bg-warning-bg px-3 py-2 text-sm text-warning-dark" data-testid="trip-plan">เลื่อนส่ง · รอจัดรอบรถใหม่</p>;
+  }
+  return (
+    <div role="status" className="rounded-md border border-border bg-surface px-3 py-2 text-sm" data-testid="trip-plan">
+      <span className="block text-text-muted">จะส่งถึงลูกค้า</span>
+      <b className="block text-lg">{formatThaiDate(trip.deliveryDate)}</b>
+      {/* Spec 0023 p7: the slot, the vehicle type and the driver sales can tell the customer; a line with nothing in it is not drawn. */}
+      {[trip.timeSlot, trip.vehicleType, trip.driver ? `คนขับ ${trip.driver}` : null].filter(Boolean).length
+        ? <b className="block" data-testid="trip-plan-who">{[trip.timeSlot, trip.vehicleType, trip.driver ? `คนขับ ${trip.driver}` : null].filter(Boolean).join(' · ')}</b> : null}
+      {[trip.route, trip.vehicle, trip.note].filter(Boolean).map((text) => <span key={text} className="block text-text-muted">{text}</span>)}
+    </div>
+  );
+}
+
+// `issuing` (IV2): the host shows the round's summary card, so no heading, steps or buyer line here.
+// `bare` (RV2): the round's row above already shows the status line.
+function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid = null, onRecord = null, issuing = false, onBill = null, ticketId, bare = false }) {
+  const isPhone = useIsMobile();
+  const [filesOpen, setFilesOpen] = useState(false);
+  // M16: on the issuer's phone the round's files wait behind step 2's ดูไฟล์.
+  const filesBehindStep = isPhone && !warehouse && !issuing && Boolean(round.viewer?.canIssue)
+    && round.files.some((f) => f.kind !== 'INVOICE');
+  const otherCount = round.files.filter((f) => f.kind !== 'INVOICE').length;
+  // M17: on a phone the round's goods sit under its four steps. Listed from the moment the request is sent (#94).
+  const sent = !['DRAFT', 'RETURNED'].includes(round.status);
+  const lines = sent && round.lines.length > 0 ? (
+    <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0" data-testid="round-lines">
+      {round.lines.map((line) => (
+        <li key={line.itemId} className="flex items-start justify-between gap-3 px-4 py-2">
+          <span className="min-w-0 flex-1 text-[0.9375rem] font-bold [overflow-wrap:anywhere]">{line.description}</span>
+          <span className="shrink-0 text-sm tabular-nums text-text-secondary">
+            {round.status !== 'INVOICED' || (isPhone && !Number(line.deliveredQty || 0))
+              ? <b className="text-text">{Number(line.coveredQty).toLocaleString('en-US')} {line.unit}</b>
+              : <>ส่งแล้ว {Number(line.deliveredQty || 0).toLocaleString('en-US')} / {Number(line.coveredQty).toLocaleString('en-US')} {line.unit}</>}
+          </span>
+        </li>
+      ))}
+    </ul>
+  ) : null;
   return (
     <section className="flex flex-col gap-2" data-testid="open-round">
-      <h3 className="m-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
-        {orderLabel}รอบส่งที่ {round.roundNo}
-        {qty ? <span className="font-normal text-text-muted">{qty}</span> : null}
-      </h3>
+      {issuing || bare ? null : <ShipStatusRow round={round} ticketId={ticketId} orderLabel={orderLabel} editableDate={Boolean(warehouse)} />}
+      {issuing ? null : <CustomerCodeRow round={round} ticketId={ticketId} />}
+      {round.invoicedOutside ? (
+        <span className="w-fit rounded-full bg-info-bg px-2.5 py-0.5 text-xs font-bold text-info" data-testid="invoiced-outside-chip">ออกใบกำกับนอกระบบ</span>
+      ) : null}
+      {round.customerPickup ? (
+        <p role="status" className="m-0 rounded-md border border-border bg-surface px-3 py-2 text-sm" data-testid="pickup-plan">
+          <b className="block text-base">{round.status === 'INVOICED' ? 'รอลูกค้ามารับ' : 'ลูกค้ามารับเอง'}</b>
+          {round.status === 'INVOICED' && round.requestedDate ? <span className="text-text-muted">วันที่ลูกค้าจะมารับ {formatThaiDate(round.requestedDate)}</span> : null}
+        </p>
+      ) : <TripPlan trip={round.trip} />}
+      {!issuing && !round.customerPickup && round.requestedDate && round.trip?.state !== 'PLANNED' ? <p className="m-0 text-sm text-text-muted">ต้องการให้ส่ง {formatThaiDate(round.requestedDate)}</p> : null}
       {round.status === 'INVOICED' ? (
-        <div role="status" className="rounded-md border border-success bg-success-bg px-3 py-2 text-sm text-text" data-testid="invoiced-callout">
+        <div role="status" className="flex items-start gap-2 rounded-md border border-success bg-success-bg px-3 py-2 text-sm text-text" data-testid="invoiced-callout">
+          {isPhone ? <Icon name="check" size={18} className="mt-0.5 flex-none text-success" /> : null}
+          <div className="min-w-0">
           <b className="block text-base">ออกใบกำกับแล้ว ส่งของได้</b>
           {round.invoice?.number ? (
             <span>ใบกำกับ <b className="font-mono">{round.invoice.number}</b>{round.invoice.total != null ? ` · ${formatMoney(round.invoice.total)}` : ''}</span>
           ) : null}
+          {round.invoice?.paymentState ? (
+            <span className="block" data-testid="payment-state">
+              {paymentStateLabel(round.invoice.paymentState)}
+              {(() => {
+                const proof = round.files.find((f) => f.kind === 'PAYMENT_PROOF');
+                if (proof) return <> · <a href={api.attachments.fileUrl(proof.attachmentId)} target="_blank" rel="noreferrer" className="font-bold text-primary" data-testid="payment-proof-link">สลิป</a></>;
+                return round.invoice.paymentState === 'PAID' && !(Number(round.invoice.recordedAmount) > 0) ? ' · ไม่ได้แนบสลิป' : null;
+              })()}
+            </span>
+          ) : null}
+          {/* Board IS07: where the money now goes. An invoice confirmed before 2026-12-05 recorded money itself. */}
+          {round.invoice?.slipSent ? (
+            <span className="block text-text-secondary" data-testid="slip-sent-line">ส่งสลิปให้ฝ่ายบัญชีแล้ว</span>
+          ) : round.invoice?.paymentState === 'PAID' && !(Number(round.invoice.recordedAmount) > 0)
+            && !round.files.some((f) => f.kind === 'PAYMENT_PROOF') ? (
+            <span className="block text-text-secondary" data-testid="slip-missing-line">ฝ่ายขายแนบสลิปได้ที่แท็บเงิน</span>
+          ) : round.invoice?.paymentState === 'PAID' && !(Number(round.invoice.recordedAmount) > 0) ? (
+            <span className="block text-text-secondary" data-testid="slip-not-sent-line">ไม่ต้องแนบสลิปซ้ำ ฝ่ายบัญชีมีสลิปรอยืนยันหรือรับเงินครบแล้ว</span>
+          ) : null}
+          </div>
         </div>
       ) : null}
-      {round.status === 'INVOICED' ? (
-        <ul className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0" data-testid="round-lines">
-          {round.lines.map((line) => (
-            <li key={line.itemId} className="flex items-start justify-between gap-3 px-4 py-2">
-              <span className="min-w-0 flex-1 text-[0.9375rem] font-bold [overflow-wrap:anywhere]">{line.description}</span>
-              <span className="shrink-0 text-sm tabular-nums text-text-secondary">
-                ส่งแล้ว {Number(line.deliveredQty || 0).toLocaleString('en-US')} / {Number(line.coveredQty).toLocaleString('en-US')} {line.unit}
-              </span>
-            </li>
+      {sent && Number(round.laterQty || 0) > 0 ? (
+        <p className="m-0 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="round-partial">
+          <b>ส่งบางส่วน</b> · เหลือคำขอถัดไป {Number(round.laterQty).toLocaleString('en-US')} {round.lines[0]?.unit ?? ''}
+        </p>
+      ) : null}
+      {isPhone ? null : lines}
+      {issuing ? null : (
+        <ol className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
+          {ROUND_STEPS.map((step, index) => (
+            <Step
+              key={step.key}
+              index={index}
+              state={stepState(round.status, index, awaitingCheck(round))}
+              label={index === 0 && stepState(round.status, 0, awaitingCheck(round)) === 'done' ? 'ฝ่ายขายส่งเรื่อง' : step.label}
+              caption={filesBehindStep && index === 1
+                ? [stepCaption(round, index, false, true), `${otherCount} ไฟล์`].filter(Boolean).join(' · ')
+                : stepCaption(round, index, Boolean(warehouse), isPhone && !warehouse)}
+              action={filesBehindStep && index === 1 ? (
+                <button type="button" aria-expanded={filesOpen} data-testid="round-step-files" onClick={() => setFilesOpen((v) => !v)}
+                  className="min-h-11 shrink-0 cursor-pointer self-center border-0 bg-transparent px-1 font-[inherit] text-sm font-bold text-primary">ดูไฟล์</button>
+              ) : null}
+              pill={(index === 1 && warehouse && round.viewer?.canReview) || (index === 2 && round.viewer?.canIssue) ? 'ถึงคิวคุณ' : null}
+            />
           ))}
-        </ul>
-      ) : null}
-      <ol className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
-        {ROUND_STEPS.map((step, index) => (
-          <Step
-            key={step.key}
-            index={index}
-            state={stepState(round.status, index)}
-            label={index === 0 && stepState(round.status, 0) === 'done' ? 'ฝ่ายขายส่งเรื่อง' : step.label}
-            caption={stepCaption(round, index, Boolean(warehouse))}
-            pill={(index === 1 && warehouse && round.viewer?.canReview) || (index === 2 && round.viewer?.canIssue) ? 'ถึงคิวคุณ' : null}
-          />
-        ))}
-      </ol>
-      {round.status !== 'DRAFT' && round.customerName ? (
-        <p className="m-0 px-1 text-sm text-text-secondary" data-testid="round-buyer">ผู้ซื้อ · <b className="text-text">{round.customerName}</b></p>
-      ) : null}
+        </ol>
+      )}
+      {isPhone && lines ? <h3 className="m-0 px-1 text-[0.8125rem] font-bold text-text-secondary">สินค้าของคำขอนี้</h3> : null}
+      {isPhone ? lines : null}
+      {!issuing && round.status !== 'DRAFT' ? <RoundDeliveryCards round={round} /> : null}
       {round.status === 'RETURNED' && returnReasonText(round) ? (
         <div role="status" className="flex flex-col gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-text" data-testid="returned-reason">
-          <p className="m-0"><b>คลังส่งกลับ:</b> {returnReasonText(round)}</p>
+          <p className="m-0"><b>{returnedByLabel(round)}:</b> {returnReasonText(round)}</p>
         </div>
       ) : null}
       {round.status !== 'DRAFT' && round.note ? (
@@ -232,10 +353,16 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
           <p className="m-0 mt-1 whitespace-pre-wrap text-base">{round.note}</p>
         </div>
       ) : null}
-      {round.status !== 'DRAFT' ? <RoundFiles round={round} warehouse={warehouse} /> : null}
+      {round.status !== 'DRAFT' && (!filesBehindStep || filesOpen)
+        ? <RoundFiles round={round} warehouse={warehouse} proof={proof} foldOthers={isPhone && !warehouse && round.status === 'INVOICED'} /> : null}
+      {onBill && sent ? (
+        <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`round-invoice-${round.roundNo}`} onClick={() => onBill(round)}>
+          ใบแจ้งหนี้ เฉพาะคำขอส่งของ ครั้งที่ {round.roundNo}
+        </Button>
+      ) : null}
       {onRecord ? (
         <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`record-delivery-secondary-${round.roundNo}`} onClick={() => onRecord(round)}>
-          บันทึกการส่งสินค้า รอบส่งที่ {round.roundNo}
+          บันทึกการส่งสินค้า คำขอส่งของ ครั้งที่ {round.roundNo}
         </Button>
       ) : null}
       {round.status === 'INVOICED' && round.viewer?.recordBlockedReason ? (
@@ -243,6 +370,7 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
           บันทึกการส่งยังไม่ได้: {round.viewer.recordBlockedReason}
         </p>
       ) : null}
+      <RoundInvoiceReplace round={round} ticketId={ticketId} />
       {round.status === 'INVOICED' && round.viewer?.canVoid && onVoid ? (
         <Button type="button" variant="text" className="min-h-12 w-full text-danger" data-testid="void-invoice-button" onClick={() => onVoid(round)}>
           ยกเลิกใบกำกับนี้
@@ -255,20 +383,55 @@ function OpenRound({ round, orderLabel, warehouse = null, onVoid = null, onRecor
   );
 }
 
-function PastRound({ round }) {
+function PastBody({ round, proof, onBill = null, ticketId }) {
   return (
+    <>
+      <CustomerCodeRow round={round} ticketId={ticketId} />
+      <RoundFiles round={round} proof={proof} />
+      <RoundInvoiceReplace round={round} ticketId={ticketId} />
+      {onBill && round.status === 'INVOICED' ? (
+        <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid={`round-invoice-${round.roundNo}`} onClick={() => onBill(round)}>
+          ใบแจ้งหนี้ เฉพาะคำขอส่งของ ครั้งที่ {round.roundNo}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
+function PastRound({ round, proof, onBill = null, ticketId }) {
+  const isPhone = useIsMobile();
+  const collected = round.customerPickup && round.collected;
+  // M10: a delivered round says when; a pickup already does below.
+  const deliveredOn = !round.customerPickup && round.collected ? formatThaiDate(round.collected.on) : null;
+  const row = (
     <details className="rounded-md border border-border bg-surface" data-testid={`past-round-${round.roundNo}`}>
       <summary className="flex min-h-14 cursor-pointer items-center gap-3 px-4 py-2">
         <span className="flex min-w-0 flex-1 flex-col">
-          <b className="text-base">รอบส่งที่ {round.roundNo} <span className="font-normal text-text-muted">{roundQtyText(round)}</span></b>
+          {isPhone
+            ? <b className="text-base">{collected ? 'ลูกค้ารับของแล้ว' : 'ส่งของแล้ว'}</b>
+            : <b className="text-base">คำขอส่งของ ครั้งที่ {round.roundNo} <span className="font-normal text-text-muted">{roundQtyText(round)}</span></b>}
           <small className="text-xs text-text-muted">
-            ส่งของแล้ว · ใบกำกับ {round.invoice?.number ?? '-'}
+            {collected
+              ? `${isPhone ? '' : 'ลูกค้ารับของแล้ว · '}${formatThaiDate(round.collected.on)} · โดย ${round.collected.by}`
+              : `${isPhone ? '' : `ส่งของแล้ว · ${deliveredOn ? `${deliveredOn} · ` : ''}`}ใบกำกับ ${round.invoice?.number ?? '-'}`}
           </small>
         </span>
         <span className="rounded-full bg-success-bg px-2.5 py-0.5 text-xs font-bold text-success">เสร็จ</span>
       </summary>
-      <div className="px-4 pb-3"><RoundFiles round={round} /></div>
+      <div className="px-4 pb-3">
+        <ShipStatusRow round={round} ticketId={ticketId} />
+        <PastBody round={round} proof={proof} onBill={onBill} ticketId={ticketId} />
+      </div>
     </details>
+  );
+  if (!isPhone) return row;
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="m-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
+        คำขอส่งของ ครั้งที่ {round.roundNo} <span className="font-normal text-text-muted">{[roundQtyText(round), deliveredOn].filter(Boolean).join(' · ')}</span>
+      </h3>
+      {row}
+    </section>
   );
 }
 
@@ -288,7 +451,8 @@ function PastRound({ round }) {
  * order with no rounds, or when the rounds cannot be read.
  * Whoever holds the issuer grant gets the TaxInvoiceStep on a FORWARDED round (`round.viewer.canIssue`, the server's call).
  */
-export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, canRecordNoInvoice = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false }) {
+export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton = true, hostRecordRoundId = null, hostHasPrimary = false, onCreateIr, showToast, warehouseUserId = null, dealless = false, quiet = false, pinInvoiceActions = true, hostShowsSummary = false, multiOrder = false, pinInvoiceToShell = false, canBillRound = false, canAddProof = false }) {
+  const isPhone = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const [localOpen, setLocalOpen] = useState(false);
   const isWarehouse = warehouseUserId != null;
@@ -299,10 +463,14 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
   const [voiding, setVoiding] = useState(null);
   const [recordFor, setRecordFor] = useState(null);
   const [noInvoiceOpen, setNoInvoiceOpen] = useState(false);
+  const [billing, setBilling] = useState(null);
+  // RV2: which round rows the viewer opened (true) or closed (false); unset follows the round's own need.
+  const [openRows, setOpenRows] = useState({});
   // The last delivery saved from this screen (it stays up after the refetch moves the round on).
   const [doneNotice, setDoneNotice] = useState(null);
   // Why the last warehouse action did not go through: stays up after the refetch hides the review block.
   const [forwardError, setForwardError] = useState(null);
+  const [forwardSheetError, setForwardSheetError] = useState(null);
   // Set while the rep is away creating an IR from the sheet: the way back to the same request.
   const [irTrip, setIrTrip] = useState(false);
   const sheetOpen = !readsNoDeal && (localOpen || searchParams.get('request') === 'open');
@@ -316,13 +484,15 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
   });
 
   const forward = useMutation({
-    mutationFn: (rid) => api.deliveryRequests.forward(rid),
+    mutationFn: ({ rid, plannedShipDate }) => api.deliveryRequests.forward(rid, plannedShipDate ? { plannedShipDate } : undefined),
     onSuccess: () => {
       setForwardFor(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
     },
     onError: (e) => {
+      // A refused ship date (400) stays inside the sheet so it can be corrected; anything else closes it as before.
+      if (e?.status === 400) { setForwardSheetError(e.message || 'ส่งต่อไม่สำเร็จ'); return; }
       setForwardFor(null);
       setForwardError(e?.message || 'ส่งต่อไม่สำเร็จ');
       queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
@@ -344,6 +514,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
     showToast?.('success', 'บันทึกการส่งสินค้าแล้ว');
     queryClient.invalidateQueries({ queryKey: queryKeys.deliveryRequests(ticketId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.ticketDeliveries(ticketId) }); // the job page's ประวัติส่งมอบ
     queryClient.invalidateQueries({ queryKey: ['notifications'] });
   };
 
@@ -366,7 +537,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
   if (roundsQuery.isError && readsNoDeal && roundsQuery.error?.status === 403) {
     return (
       <section className="flex flex-col gap-3" data-testid="rounds-none">
-        <p role="status" className="m-0 text-base text-text-secondary">{isWarehouse ? 'งานนี้ยังไม่มีคำขอที่ส่งถึงคลัง' : 'งานนี้ยังไม่มีรอบที่ส่งต่อให้คุณออกใบกำกับ'}</p>
+        <p role="status" className="m-0 text-base text-text-secondary">{isWarehouse ? 'งานนี้ยังไม่มีคำขอที่ส่งถึงคลัง' : 'งานนี้ยังไม่มีคำขอที่ส่งต่อให้คุณออกใบกำกับ'}</p>
         <Link to="/" className="inline-flex min-h-12 items-center font-bold text-primary">กลับหน้าแรก</Link>
       </section>
     );
@@ -374,7 +545,7 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
   if (roundsQuery.isError) {
     return (
       <section className="flex flex-col gap-2" data-testid="rounds-error">
-        <p role="alert" className="m-0 text-sm text-danger">โหลดรอบส่งของไม่สำเร็จ</p>
+        <p role="alert" className="m-0 text-sm text-danger">โหลดคำขอส่งของไม่สำเร็จ</p>
         <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={() => roundsQuery.refetch()}>ลองใหม่</Button>
       </section>
     );
@@ -383,7 +554,8 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
     return <div className="h-48 animate-pulse rounded-md bg-surface-subtle" data-testid="rounds-skeleton" aria-busy="true" />;
   }
 
-  const { order, rounds, startBlockedReason, approvedQuotations } = roundsQuery.data;
+  const { data } = roundsQuery;
+  const { order, rounds, startBlockedReason, approvedQuotations } = data;
   // Every unfinished round is shown. The viewer's actionable rounds (issuer: FORWARDED, warehouse: SENT) each show their
   // action; the oldest gets the one primary button, the others a secondary one on their card.
   const openRounds = openRoundsOf(roundsQuery.data);
@@ -410,18 +582,84 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
   const delivered = items.reduce((sum, i) => sum + Number(i.qtyDelivered || 0), 0);
   const percent = ordered > 0 ? Math.min(100, Math.round((delivered / ordered) * 100)) : 0;
   // The warehouse reads no deal: it may still record before the invoice through the oldest sent round it can see.
-  const uninvoiced = isWarehouse ? [...rounds].filter((r) => ['SENT', 'FORWARDED'].includes(r.status)).sort((a, b) => a.roundNo - b.roundNo)[0] ?? null : null;
-  const missing = items.some((i) => Number(i.qty || 0) - Number(i.qtyNotDelivered || 0) - Number(i.qtyDelivered || 0) > 0);
+  const uninvoiced = isWarehouse ? [...rounds].filter((r) => ['SENT', 'FORWARDED'].includes(r.status) && !awaitingCheck(r)).sort((a, b) => a.roundNo - b.roundNo)[0] ?? null : null;
   // The no-invoice path (a note is required) is always a SECONDARY way to record while goods are still to deliver.
-  const salesNoInvoice = canRecordNoInvoice && !readsNoDeal && missing;
-  const noInvoiceSheet = noInvoiceOpen || (recordNext && !recordRound && salesNoInvoice);
-  const orderLabel = order.orderNo > 1 || order.parentCode ? `ออเดอร์ ${order.orderNo} · ` : '';
+  const noInvoiceSheet = noInvoiceOpen;
+  const orderLabel = multiOrder || order.orderNo > 1 || order.parentCode ? `ออเดอร์ ${order.orderNo} · ` : '';
+  const left = Math.max(0, ordered - delivered);
+  // M10: nothing is open yet, so a phone shows the next round's four steps still to do.
+  const nextRoundNo = isPhone && !readsNoDeal && data.canStart && openRounds.length === 0 && invoicedRounds.length === 0
+    ? Math.max(0, ...rounds.map((r) => r.roundNo)) + 1 : null;
 
+  const proof = isWarehouse || canAddProof ? { ticketId } : null;
+
+  const issueOnly = (round) => hostShowsSummary && openRounds.length === 1 && Boolean(round.viewer?.canIssue);
+
+  const dense = !readsNoDeal && !hostShowsSummary;
+  const warehouseCtx = isWarehouse ? { ticketId, userId: warehouseUserId } : null;
+  const renderOpen = (round, bare = false) => (
+    <div key={round.id} className="flex flex-col gap-4">
+      <OpenRound ticketId={ticketId} round={round} orderLabel={orderLabel} warehouse={warehouseCtx} issuing={issueOnly(round)} onBill={canBillRound ? setBilling : null} bare={bare} />
+      {round.viewer?.canIssue ? (
+        <TaxInvoiceStep round={round} ticketId={ticketId} showToast={showToast} dealName={roundsQuery.data.order?.customerName ?? null} invoiceable={roundsQuery.data.invoiceable ?? null} primary={round.id === primaryId} pinActions={pinInvoiceActions} pinToShell={hostShowsSummary || (pinInvoiceToShell && round.id === primaryId)} heading={!issueOnly(round)} />
+      ) : null}
+      {isWarehouse && round.viewer?.canReview && round.id !== primaryId ? (
+        <div className="flex flex-col gap-1" data-testid={`review-actions-${round.roundNo}`}>
+          <Button type="button" variant="secondary" className="w-full" data-testid={`forward-button-${round.roundNo}`}
+            onClick={() => { setForwardError(null); setForwardSheetError(null); setForwardFor(round); }}>
+            {round.invoicedOutside ? 'ตรวจเอกสารแล้ว' : 'ส่งต่อให้ออกใบกำกับ'} คำขอส่งของ ครั้งที่ {round.roundNo}
+          </Button>
+          <Button type="button" variant="text" className="min-h-12 w-full" onClick={() => setSendBackFor(round)}>
+            ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+  const renderInvoiced = (round, bare = false) => (
+    <div key={round.id} className="flex flex-col gap-4">
+    <OpenRound
+      ticketId={ticketId}
+      round={round}
+      proof={proof}
+      orderLabel={orderLabel}
+      warehouse={warehouseCtx}
+      onVoid={setVoiding}
+      onBill={canBillRound ? setBilling : null}
+      onRecord={round.viewer?.canRecordDelivery && round.id !== hostRecordRoundId && (hostHasPrimary || round.id !== primaryId) ? setRecordFor : null}
+      bare={bare}
+    />
+    {/* Spec 0028: invoiced outside, the warehouse check is still to do (the invoice stays whatever the check says). */}
+    {isWarehouse && round.viewer?.canReview && round.id !== primaryId ? (
+      <div className="flex flex-col gap-1" data-testid={`review-actions-${round.roundNo}`}>
+        <Button type="button" variant="secondary" className="w-full" data-testid={`forward-button-${round.roundNo}`}
+          onClick={() => { setForwardError(null); setForwardSheetError(null); setForwardFor(round); }}>
+          ตรวจเอกสารแล้ว คำขอส่งของ ครั้งที่ {round.roundNo}
+        </Button>
+      </div>
+    ) : null}
+    </div>
+  );
+  const renderPast = (round, bare = false) => (bare
+    ? <PastBody key={round.id} round={round} proof={proof} onBill={canBillRound ? setBilling : null} ticketId={ticketId} />
+    : <PastRound key={round.id} ticketId={ticketId} round={round} proof={proof} onBill={canBillRound ? setBilling : null} />);
+  // RV2 (job page, sales view): one dense row per round, oldest first; the round's old body opens under its row.
+  const denseRows = dense
+    ? [...openRounds.map((r) => [r, renderOpen]), ...invoicedRounds.map((r) => [r, renderInvoiced]), ...pastRounds.map((r) => [r, renderPast])]
+      .sort((a, b) => a[0].roundNo - b[0].roundNo)
+    : [];
+  const rowOpen = (round) => openRows[round.id] ?? (['DRAFT', 'RETURNED'].includes(round.status) || Boolean(round.viewer?.canIssue || round.viewer?.canReview));
+  const requestButton = canRequest && showRequestButton && !readsNoDeal ? (
+    <Button type="button" variant={recordable.length > 0 ? 'secondary' : 'primary'} className={dense && !isPhone ? '' : 'w-full'} data-testid="request-delivery-button" onClick={() => setLocalOpen(true)}>
+      {requestActionLabel(roundsQuery.data)}
+    </Button>
+  ) : null;
+  const requestInHeader = dense && !isPhone;
   return (
     <section className="flex flex-col gap-4" data-testid="delivery-rounds-panel">
       {doneNotice ? <p role="status" className="m-0 rounded-md border border-success bg-success-bg px-3 py-2 text-sm font-bold text-success" data-testid="record-done">{doneNotice}</p> : null}
       {forwardError ? <p role="alert" className="m-0 rounded-md border border-danger bg-surface px-3 py-2 text-sm text-danger" data-testid="forward-error">{forwardError}</p> : null}
-      {ordered + marked > 0 && !readsNoDeal ? (
+      {!dense && ordered + marked > 0 && !readsNoDeal ? (
         <div className="rounded-md border border-border bg-surface px-4 py-3" data-testid="delivered-summary">
           <div className="flex items-baseline justify-between gap-3">
             <span className="text-sm text-text-muted">ส่งมอบแล้ว</span>
@@ -433,8 +671,13 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
             </p>
           ) : null}
           <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-muted" role="img" aria-label={`ส่งมอบแล้วร้อยละ ${percent}`}>
-            <div className="h-full bg-primary" style={{ width: `${percent}%` }} />
+            <div className="h-full bg-success" style={{ width: `${percent}%` }} />
           </div>
+          {isPhone && items.length > 0 ? (
+            <p className="m-0 mt-2 text-xs text-text-muted" data-testid="delivered-summary-left">
+              {items.length === 1 && items[0].model ? `${[items[0].brand, items[0].model, items[0].size].filter(Boolean).join(' ')} · ` : ''}เหลือ {left.toLocaleString('en-US')} แผ่น
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -450,75 +693,84 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
         </button>
       ) : null}
 
-      {openRounds.map((round) => (
-        <div key={round.id} className="flex flex-col gap-4">
-          <OpenRound
-            round={round}
-            orderLabel={orderLabel}
-            warehouse={isWarehouse ? { ticketId, userId: warehouseUserId } : null}
-          />
-          {round.viewer?.canIssue ? (
-            <TaxInvoiceStep round={round} ticketId={ticketId} invoiceable={roundsQuery.data.invoiceable ?? null} primary={round.id === primaryId} />
-          ) : null}
-          {isWarehouse && round.viewer?.canReview && round.id !== primaryId ? (
-            <div className="flex flex-col gap-1" data-testid={`review-actions-${round.roundNo}`}>
-              <Button type="button" variant="secondary" className="w-full" data-testid={`forward-button-${round.roundNo}`}
-                onClick={() => { setForwardError(null); setForwardFor(round); }}>
-                ส่งต่อให้ออกใบกำกับ รอบส่งที่ {round.roundNo}
-              </Button>
-              <Button type="button" variant="text" className="min-h-12 w-full" onClick={() => setSendBackFor(round)}>
-                เอกสารไม่ครบ ส่งกลับฝ่ายขาย
-              </Button>
+      {dense ? (
+        <section className={cn('overflow-hidden', !isPhone && 'rounded-md border border-border bg-surface')} data-testid="shipping-card">
+          <header className="flex items-center justify-between gap-3 px-4 py-3 mobile:px-1">
+            <h2 className="m-0 text-base font-bold">คำขอส่งของ</h2>
+            {isPhone ? <span className="text-sm text-text-muted">{rounds.length} คำขอ</span> : requestButton}
+          </header>
+          {denseRows.length > 0 ? (
+            <div className={cn('divide-y divide-border-subtle', isPhone && 'mt-3 overflow-hidden rounded-md border border-border bg-surface')}>
+              {denseRows.map(([round, render]) => {
+                const open = rowOpen(round);
+                const bodyId = `round-body-${round.id}`;
+                return (
+                  <div key={round.id} data-testid={`round-row-${round.roundNo}`}>
+                    <ShipStatusRow flat round={round} ticketId={ticketId} orderLabel={orderLabel}
+                      toggle={{ open, id: bodyId, onToggle: () => setOpenRows((prev) => ({ ...prev, [round.id]: !open })) }} />
+                    {open ? <div id={bodyId} className="flex flex-col gap-3 border-t border-border-subtle bg-surface-subtle px-4 py-3">{render(round, true)}</div> : null}
+                  </div>
+                );
+              })}
             </div>
           ) : null}
-        </div>
-      ))}
-      {invoicedRounds.map((round) => (
-        <OpenRound
-          key={round.id}
-          round={round}
-          orderLabel={orderLabel}
-          warehouse={isWarehouse ? { ticketId, userId: warehouseUserId } : null}
-          onVoid={setVoiding}
-          onRecord={round.viewer?.canRecordDelivery && round.id !== hostRecordRoundId && (hostHasPrimary || round.id !== primaryId) ? setRecordFor : null}
-        />
-      ))}
-      {rounds.length === 0 ? (
+          {rounds.length === 0 && !nextRoundNo ? (
+            <p className="m-0 px-4 pb-4 text-sm text-text-muted mobile:px-1" data-testid="rounds-empty">ยังไม่มีคำขอส่งของ</p>
+          ) : null}
+        </section>
+      ) : (
+        <>
+          {openRounds.map((round) => renderOpen(round))}
+          {invoicedRounds.map((round) => renderInvoiced(round))}
+        </>
+      )}
+      {nextRoundNo ? (
+        <section className="flex flex-col gap-2" data-testid="next-round">
+          <h3 className="m-0 flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] font-bold text-text-secondary">
+            {orderLabel}คำขอส่งของ ครั้งที่ {nextRoundNo}
+            {left > 0 ? <span className="font-normal text-text-muted">{left.toLocaleString('en-US')} แผ่น</span> : null}
+          </h3>
+          <ol className="m-0 list-none divide-y divide-border-subtle overflow-hidden rounded-md border border-border bg-surface p-0">
+            {ROUND_STEPS.map((step, index) => (
+              <Step key={step.key} index={index} state={index === 0 ? 'now' : 'todo'} label={step.label} caption={index === 3 ? 'บันทึกได้เมื่อมีใบกำกับภาษีของคำขอนี้' : step.hint} />
+            ))}
+          </ol>
+        </section>
+      ) : null}
+      {rounds.length === 0 && !nextRoundNo && !dense ? (
         <p className="m-0 rounded-md border border-dashed border-border-input px-4 py-5 text-center text-text-muted" data-testid="rounds-empty">
-          ยังไม่ได้ขอออกใบกำกับ
+          ยังไม่มีคำขอส่งของ
         </p>
       ) : null}
 
-      {pastRounds.map((round) => <PastRound key={round.id} round={round} />)}
+      {dense ? null : pastRounds.map((round) => renderPast(round))}
 
       {isWarehouse && actionable.find((r) => r.id === primaryId)?.viewer?.canReview ? (
-        <div
-          className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-1 border-t border-border bg-surface px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-3"
-          data-testid="review-actions"
-        >
+        // M14: pinned above the tabs on a phone; in the card elsewhere.
+        <PhoneActionBar className="flex flex-col gap-1" data-testid="review-actions">
           <Button
             type="button"
             variant="primary"
             className="w-full"
             data-testid="forward-button"
-            onClick={() => { setForwardError(null); setForwardFor(actionable.find((r) => r.id === primaryId)); }}
+            onClick={() => { setForwardError(null); setForwardSheetError(null); setForwardFor(actionable.find((r) => r.id === primaryId)); }}
           >
-            ส่งต่อให้ออกใบกำกับ
+            {actionable.find((r) => r.id === primaryId)?.invoicedOutside ? 'ตรวจเอกสารแล้ว' : 'ส่งต่อให้ออกใบกำกับ'}
           </Button>
-          <Button type="button" variant="text" className="min-h-12 w-full" data-testid="send-back-button" onClick={() => setSendBackFor(actionable.find((r) => r.id === primaryId))}>
-            เอกสารไม่ครบ ส่งกลับฝ่ายขาย
-          </Button>
-        </div>
+          {actionable.find((r) => r.id === primaryId)?.status === 'INVOICED' ? null : (
+            <Button type="button" variant="text" className="min-h-12 w-full" data-testid="send-back-button" onClick={() => setSendBackFor(actionable.find((r) => r.id === primaryId))}>
+              ข้อมูลไม่ครบ ส่งกลับฝ่ายขาย
+            </Button>
+          )}
+        </PhoneActionBar>
       ) : null}
       {isWarehouse && uninvoiced ? (
         <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid="record-no-invoice-button" onClick={() => setNoInvoiceOpen(true)}>
           บันทึกการส่งโดยยังไม่มีใบกำกับ
         </Button>
       ) : null}
-      {salesNoInvoice ? (
-        <Button type="button" variant="secondary" className="min-h-12 w-full" data-testid="record-no-invoice-button" onClick={() => setNoInvoiceOpen(true)}>
-          บันทึกการส่งโดยยังไม่มีใบกำกับ
-        </Button>
+      {!isWarehouse && !dealless && invoicedRounds.length ? (
+        <p className="m-0 text-sm text-text-muted" data-testid="record-by-warehouse">ผู้จัดการคลังเป็นผู้บันทึกการส่งสินค้า</p>
       ) : null}
       {primaryRecord ? (
         <div
@@ -543,14 +795,16 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
         />
       ) : null}
       {recordRound ? (
-        <RecordDeliverySheet round={recordRound} order={order} ticketId={ticketId} events={ticketQuery.data?.events ?? null} items={ticketQuery.data?.items ?? []} fulfilmentStatus={ticketQuery.data?.summary?.fulfillmentStatus ?? null} onClose={closeRecord} onDone={recordDone} />
+        <RecordDeliverySheet round={recordRound.status === 'INVOICED' ? recordRound : null} uninvoicedRound={recordRound.status === 'INVOICED' ? null : recordRound} order={order} ticketId={ticketId} events={ticketQuery.data?.events ?? null} items={ticketQuery.data?.items ?? []} fulfilmentStatus={ticketQuery.data?.summary?.fulfillmentStatus ?? null} onClose={closeRecord} onDone={recordDone} />
       ) : null}
       {voiding ? <VoidInvoiceSheet round={voiding} ticketId={ticketId} onClose={() => setVoiding(null)} /> : null}
       {forwardFor ? (
         <ForwardSheet
           round={forwardFor}
+          mode={forwardFor.invoicedOutside ? 'check' : 'forward'}
           pending={forward.isPending}
-          onConfirm={() => forward.mutate(forwardFor.id)}
+          error={forwardSheetError}
+          onConfirm={(plannedShipDate) => forward.mutate({ rid: forwardFor.id, plannedShipDate })}
           onClose={() => setForwardFor(null)}
         />
       ) : null}
@@ -563,14 +817,10 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
         />
       ) : null}
 
-      {canRequest && showRequestButton && !readsNoDeal ? (
-        <Button type="button" variant={recordable.length > 0 ? 'secondary' : 'primary'} className="w-full" data-testid="request-delivery-button" onClick={() => setLocalOpen(true)}>
-          {requestActionLabel(roundsQuery.data)}
-        </Button>
-      ) : null}
+      {requestInHeader ? null : requestButton}
       {!canRequest && startBlockedReason && !readsNoDeal ? (
         <div className="flex flex-col gap-2">
-          <p role="status" className="m-0 text-sm text-text-secondary" data-testid="request-blocked-reason">{startBlockedReason}</p>
+          <p role="status" className="m-0 text-xs text-text-muted" data-testid="request-blocked-reason">{startBlockedReason}</p>
           {approvedQuotations.length === 0 && !openRounds.length && startBlockedReason === 'ต้องมีใบเสนอราคาที่อนุมัติแล้ว' ? (
             <Link to={`/quotations/new?ticket=${ticketId}`} className={cn(buttonVariants({ variant: 'secondary' }), 'w-full')} data-testid="create-quotation-link">
               สร้างใบเสนอราคา
@@ -579,12 +829,25 @@ export function DeliveryRoundsPanel({ ticketId, showRequestButton = true, hostRe
         </div>
       ) : null}
 
+      {billing ? (
+        <RemainingInvoiceDialog
+          ticketId={ticketId}
+          canWrite
+          user={user}
+          showToast={showToast}
+          deliveryRequestId={billing.id}
+          roundNo={billing.roundNo}
+          onClose={() => { setBilling(null); queryClient.invalidateQueries({ queryKey: queryKeys.documentChain(ticketId) }); }}
+        />
+      ) : null}
+
       {sheetOpen ? (
         <DeliveryRequestSheet
           ticketId={ticketId}
+          user={user}
           order={order}
           approvedQuotations={approvedQuotations}
-          summary={ticketQuery.data?.summary}
+          rounds={rounds}
           onCreateIr={createIr}
           showToast={showToast}
           onClose={closeSheet}

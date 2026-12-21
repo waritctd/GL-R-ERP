@@ -1,7 +1,7 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OvertimePage } from './OvertimePage.jsx';
 import { api } from '../../api/index.js';
 
@@ -256,3 +256,23 @@ describe('OvertimePage approve dialog day-type override', () => {
   });
 });
 
+
+describe('OvertimePage desktop layout', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('replaces the status select with chips that apply at once', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    vi.clearAllMocks();
+    api.overtime.employees.mockResolvedValue({ employees: [] });
+    api.overtime.list.mockResolvedValue({ requests: [] });
+    api.leave.calendarContext.mockResolvedValue({ calendarContext: { holidays: [] } });
+    renderOvertimePage();
+
+    fireEvent.click(screen.getByRole('button', { name: 'อนุมัติแล้ว' }));
+
+    expect(screen.queryByRole('combobox', { name: 'สถานะ' })).toBeNull();
+    await waitFor(() => expect(api.overtime.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'APPROVED' }),
+    ));
+  });
+});

@@ -72,11 +72,29 @@ public class ImportRequestRepository {
         List<Long> ids = rows.stream().map(ImportRequestDto::id).toList();
         Map<Long, List<ImportRequestItemDto>> byParent = new LinkedHashMap<>();
         jdbc.query("""
-            SELECT import_request_item_id, import_request_id, ticket_item_id, seq, code, size,
-                   qty, unit, note, color, texture, brand, model, closed_out_reason
-              FROM sales.import_request_item
-             WHERE import_request_id IN (:ids)
-             ORDER BY import_request_id, seq
+            SELECT i.import_request_item_id, i.import_request_id, i.ticket_item_id, i.seq, i.code, i.size,
+                   i.qty, i.unit, i.note, i.color, i.texture, i.brand, i.model, i.closed_out_reason,
+                   ed.old_code, ed.edited_at,
+                   NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS edited_by_name,
+                   -- the code is the model name and no source of the line says that name IS its code
+                   (LOWER(BTRIM(i.code)) = LOWER(BTRIM(i.model)) AND ed.edit_id IS NULL
+                     AND NOT EXISTS (
+                       SELECT 1 FROM sales.ticket_item ti
+                         LEFT JOIN price_catalog.product_prices pp ON pp.price_id = ti.catalog_price_id
+                         LEFT JOIN sales.quotation_item qi ON qi.quotation_item_id = ti.source_quotation_item_id
+                         LEFT JOIN sales.ir_line_code c ON c.ticket_item_id = ti.item_id OR c.quotation_item_id = ti.source_quotation_item_id
+                         LEFT JOIN sales.pricing_request_item pri ON pri.source_ticket_item_id = ti.item_id
+                        WHERE ti.item_id = i.ticket_item_id
+                          AND LOWER(BTRIM(i.code)) IN (LOWER(BTRIM(pp.product_code)), LOWER(BTRIM(ti.catalog_product_code)),
+                              LOWER(BTRIM(qi.product_code)), LOWER(BTRIM(c.code)), LOWER(BTRIM(pri.catalog_product_code)),
+                              LOWER(BTRIM(pri.product_code))))) IS TRUE AS code_missing
+              FROM sales.import_request_item i
+              LEFT JOIN LATERAL (
+                  SELECT x.edit_id, x.old_code, x.edited_by, x.edited_at FROM sales.import_request_item_code_edit x
+                   WHERE x.import_request_item_id = i.import_request_item_id ORDER BY x.edit_id DESC LIMIT 1) ed ON true
+              LEFT JOIN hr.employee e ON e.employee_id = ed.edited_by
+             WHERE i.import_request_id IN (:ids)
+             ORDER BY i.import_request_id, i.seq
             """, Map.of("ids", ids), rs -> {
                 byParent.computeIfAbsent(rs.getLong("import_request_id"), k -> new ArrayList<>())
                     .add(new ImportRequestItemDto(
@@ -93,7 +111,11 @@ public class ImportRequestRepository {
                         rs.getString("texture"),
                         rs.getString("brand"),
                         rs.getString("model"),
-                        rs.getString("closed_out_reason")));
+                        rs.getString("closed_out_reason"),
+                        rs.getBoolean("code_missing"),
+                        rs.getString("old_code"),
+                        rs.getString("edited_by_name"),
+                        rs.getTimestamp("edited_at") == null ? null : rs.getTimestamp("edited_at").toInstant()));
             });
         return rows.stream()
             .map(r -> withItems(r, byParent.getOrDefault(r.id(), List.of())))
@@ -181,6 +203,25 @@ public class ImportRequestRepository {
                 .addValue("actorId", actorId).addValue("actorName", actorName),
             keys, new String[] {"import_request_id"});
         return keys.getKey().longValue();
+    }
+
+    /** The code each line of a revision was copied with, for the lines whose code was typed on the draft itself. A correction
+     * of the predecessor that reached the draft in the same transaction is not one: both lines carry the new code. */
+    public Map<Long, String> copiedCodes(long predecessorId, long revisionId) {
+        Map<Long, String> out = new LinkedHashMap<>();
+        jdbc.query("""
+            SELECT DISTINCT ON (e.import_request_item_id) e.import_request_item_id, e.old_code
+              FROM sales.import_request_item_code_edit e
+              JOIN sales.import_request_item i ON i.import_request_item_id = e.import_request_item_id
+             WHERE i.import_request_id = :revision
+               AND NOT EXISTS (
+                   SELECT 1 FROM sales.import_request_item_code_edit pe
+                     JOIN sales.import_request_item p ON p.import_request_item_id = pe.import_request_item_id
+                    WHERE p.import_request_id = :predecessor AND pe.edited_at = e.edited_at AND pe.new_code = e.new_code)
+             ORDER BY e.import_request_item_id, e.edit_id
+            """, Map.of("predecessor", predecessorId, "revision", revisionId),
+            rs -> { out.put(rs.getLong("import_request_item_id"), rs.getString("old_code")); });
+        return out;
     }
 
     /** Replaces every line, renumbering {@code seq} from 1 in the order supplied. */
@@ -464,7 +505,8 @@ public class ImportRequestRepository {
                 rs.getLong("import_request_id"), rs.getLong("factory_id"), rs.getString("import_step")));
     }
 
-    /** Next IR<yy><nnn> for the Buddhist year, from the shared sales.document_sequence V29 deliberately kept
+    /** Next IR<yy><nnn>, yy being the WESTERN year (2569 prints IR26001) while the counter stays keyed by the Buddhist
+     * year, from the shared sales.document_sequence V29 deliberately kept
      * generic. Must be called INSIDE the issuing transaction so a refused issue rolls the number back rather than
      * burning it — the same property that method documents. */
     public String nextDocNumber(int yearTh) {
@@ -472,12 +514,16 @@ public class ImportRequestRepository {
             INSERT INTO sales.document_sequence (doc_type, year_th, last_seq)
             VALUES ('IMPORT_REQUEST', :y, 0) ON CONFLICT DO NOTHING
             """, Map.of("y", yearTh));
-        Integer seq = jdbc.queryForObject("""
-            UPDATE sales.document_sequence SET last_seq = last_seq + 1
-             WHERE doc_type = 'IMPORT_REQUEST' AND year_th = :y
-            RETURNING last_seq
-            """, Map.of("y", yearTh), Integer.class);
-        return String.format("IR%02d%03d", yearTh % 100, seq);
+        String number;
+        do {   // skip numbers already typed by hand, or every later issue would hit the same unique violation
+            Integer seq = jdbc.queryForObject("""
+                UPDATE sales.document_sequence SET last_seq = last_seq + 1
+                 WHERE doc_type = 'IMPORT_REQUEST' AND year_th = :y
+                RETURNING last_seq
+                """, Map.of("y", yearTh), Integer.class);
+            number = String.format("IR%02d%03d", (yearTh - 543) % 100, seq);
+        } while (docNumberExists(number));
+        return number;
     }
 
     /** True when ANY line of the form is already covered from stock (qty_from_stock >= qty, qty > 0): never ordered. */

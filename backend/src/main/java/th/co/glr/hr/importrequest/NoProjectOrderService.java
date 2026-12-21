@@ -23,7 +23,7 @@ import th.co.glr.hr.ticket.TicketEventKind;
 /**
  * สั่งของไม่มีโครงการ: an import request for a sample, a showroom or stock, owned by a requester and a purpose instead of a
  * deal. Whoever may enter a deal may raise one ({@link DealEntryAccess}); there is no approval, so it is ISSUED at once with
- * a normal IR number at CONTACTED and waits in รอจัดรอบขนส่ง. No quotation, no money, no stage; nothing is ever delivered
+ * a normal IR number at CONTACTED and waits in รอจัดรอบนำเข้า. No quotation, no money, no stage; nothing is ever delivered
  * from it. Every field is required, here as on the form.
  */
 @Service
@@ -113,13 +113,13 @@ public class NoProjectOrderService {
         stored.replaceItems(id, items);
         notifications.notifyByRoleAtLink("import", TicketEventKind.IMPORT_REQUEST_ISSUED,
             actor.name() + " ออกใบขอซื้อ (IR) " + doc + " สำหรับโรงงาน " + factory.factoryName() + " แล้ว\n" + label + " · " + note
-                + "\nสิ่งที่ต้องทำต่อ: จัดรอบขนส่ง แล้วสั่งซื้อกับโรงงาน", "/fulfilment");
+                + "\nสิ่งที่ต้องทำต่อ: จัดรอบนำเข้า แล้วสั่งซื้อกับโรงงาน", "/fulfilment");
         return stored.findById(id).orElseThrow();
     }
 
     /**
      * Takes back a no-project order that is still on no round: the requester, import or the CEO. SUPERSEDED with no
-     * successor, so its IR number stays on record; it leaves รอจัดรอบ and ของที่ฉันสั่ง. Import is told when the requester
+     * successor, so its IR number stays on record; it leaves รอจัดรอบนำเข้า and ของที่ฉันสั่ง. Import is told when the requester
      * did it. Once a lot is on a round, import takes the lot off first.
      */
     @Transactional
@@ -132,7 +132,7 @@ public class NoProjectOrderService {
         ImportRequestDto row = stored.findById(id).orElseThrow();
         if (stored.withdrawNoProject(id) == 0) {
             throw new ApiException(HttpStatus.CONFLICT, ImportRequestStatus.ISSUED.equals(row.status())
-                ? "คำขอนี้อยู่ในรอบขนส่งแล้ว ให้ฝ่ายนำเข้าเอาออกจากรอบก่อนจึงยกเลิกได้" : "คำขอนี้ถูกยกเลิกไปแล้ว");
+                ? "คำขอนี้อยู่ในรอบนำเข้าแล้ว ให้ฝ่ายนำเข้าเอาออกจากรอบนำเข้าก่อนจึงยกเลิกได้" : "คำขอนี้ถูกยกเลิกไปแล้ว");
         }
         if (requester && !"import".equals(actor.role())) {
             notifications.notifyByRoleAtLink("import", "IMPORT_ORDER_WITHDRAWN",

@@ -197,8 +197,54 @@ public final class DealQuotationRequests {
         @Pattern(regexp = "IN_THAILAND", message = "stockSource ต้องเป็น IN_THAILAND หรือว่าง")
         String stockSource,
         /** V232 — the approved quotation item this line reuses at its approved price (add-on orders only); null otherwise. */
-        Long sourceQuotationItemId
+        Long sourceQuotationItemId,
+        /** V251 -- optional note printed in parentheses after this item's import lead time; trimmed, blank = null. */
+        @Size(max = 200) String leadTimeNote
     ) {
+        /** The pre-V251 canonical shape (no #leadTimeNote) -- kept so every existing construction site compiles unchanged. */
+        public ItemInput(
+            String locationLabel,
+            Long catalogPriceId,
+            String productCode,
+            String brand,
+            String model,
+            String color,
+            String texture,
+            String sizeText,
+            BigDecimal thicknessMm,
+            BigDecimal sqmPerPiece,
+            String quantityMode,
+            BigDecimal areaSqm,
+            Integer piecesInput,
+            String wastageMode,
+            BigDecimal wastageValue,
+            Integer piecesPerBox,
+            BigDecimal unitPrice,
+            BigDecimal discountPct,
+            String originCountry,
+            Integer leadTimeMinDays,
+            Integer leadTimeMaxDays,
+            String itemNotes,
+            String lineType,
+            String description,
+            BigDecimal quantity,
+            String unit,
+            BigDecimal specialPriceSqm,
+            BigDecimal directNetPrice,
+            BigDecimal adjustmentPct,
+            LocalDate adjustmentDeadline,
+            BigDecimal adjustmentAmount,
+            Long id,
+            BigDecimal sqmPerBox,
+            Boolean roundToFullBox,
+            BigDecimal listPriceSqm,
+            BigDecimal directNetPriceSqm,
+            String priceMode,
+            String stockSource,
+            Long sourceQuotationItemId) {
+            this(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice, adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, null);
+        }
+
         /** The pre-V232 canonical shape (with #stockSource, no #sourceQuotationItemId) -- kept so every existing construction site compiles unchanged. */
         public ItemInput(
             String locationLabel, Long catalogPriceId, String productCode, String brand, String model,
@@ -247,7 +293,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, priceMode, value, sourceQuotationItemId);
+                listPriceSqm, directNetPriceSqm, priceMode, value, sourceQuotationItemId, leadTimeNote);
         }
 
         /** This row carrying {@code value} as its {@link #sourceQuotationItemId}, everything else unchanged. */
@@ -257,7 +303,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, priceMode, stockSource, value);
+                listPriceSqm, directNetPriceSqm, priceMode, stockSource, value, leadTimeNote);
         }
 
         /** The pre-V192.5 canonical shape (no per-row {@link #priceMode}) — kept so every existing
@@ -289,7 +335,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, newPriceMode, stockSource, sourceQuotationItemId);
+                listPriceSqm, directNetPriceSqm, newPriceMode, stockSource, sourceQuotationItemId, leadTimeNote);
         }
 
         /** The pre-V192.2 canonical shape (no {@link #listPriceSqm}/{@link #directNetPriceSqm}) — kept
@@ -323,7 +369,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, newUnitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, newDirectNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId);
+                listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote);
         }
 
         /** The pre-loose-pieces canonical shape (with #sqmPerBox, no #roundToFullBox) — kept so every existing
@@ -481,7 +527,7 @@ public final class DealQuotationRequests {
          * signature slot prints THIS employee's name instead of the real {@code createdBy}'s. Does
          * NOT change who created the document, who may edit it, or anything about access/commission.
          * Must name an active employee in the eligible union (sales-division member OR a
-         * {@code can_create_quotation} grant holder — {@code DealQuotationService}
+         * {@code CREATE_QUOTATION} grant holder — {@code DealQuotationService}
          * {@code #requireEligibleDisplayEmployeeId}) or the request is refused with 400. Null (the
          * default) means "use the real name".
          */
@@ -592,8 +638,31 @@ public final class DealQuotationRequests {
          * only: the party must belong to the deal; it fixes the recipient (its role), the customer/contact
          * snapshot (its customer, not the deal's) and the number family. Null keeps the pre-V204 behaviour
          * (the deal's own customer). Ignored on UPDATE: a document never changes party. */
-        Long partyId
+        Long partyId,
+        /** V278, "รับมัดจำ": ORDER (เมื่อสั่งซื้อสินค้า) or RESERVE (เพื่อยืนยันการจองสินค้า, no IR). Optional: null/blank
+         * means ORDER on create and KEEP THE STORED KIND on update (a stale tab never resets it). */
+        @Pattern(regexp = "^$|ORDER|RESERVE", message = "ต้องเป็น ORDER หรือ RESERVE")
+        String depositKind
     ) {
+        /** The pre-V278 canonical shape (no {@link #depositKind}). */
+        public UpsertDealQuotationRequest(Long contactId, String deptCode, String unitCode,
+                                          LocalDate offerDate, Integer depositPercent,
+                                          String remainderMode, Integer creditDays,
+                                          Integer validityDays, String validityMode, LocalDate validityUntil,
+                                          String customerNotes, String priceMode, String documentLanguage,
+                                          String currency, Long printedByDisplayId, Long salesRepDisplayId,
+                                          String projectName, Boolean omitContactHonorific,
+                                          String fullPaymentTerm, String orderedByName,
+                                          Boolean hideProjectName, String orderedByPhone,
+                                          String orderedByEmail, String recipientType, Boolean clearContact,
+                                          List<ItemInput> items, Long partyId) {
+            this(contactId, deptCode, unitCode, offerDate, depositPercent, remainderMode,
+                creditDays, validityDays, validityMode, validityUntil, customerNotes, priceMode,
+                documentLanguage, currency, printedByDisplayId, salesRepDisplayId, projectName,
+                omitContactHonorific, fullPaymentTerm, orderedByName, hideProjectName,
+                orderedByPhone, orderedByEmail, recipientType, clearContact, items, partyId, null);
+        }
+
         /** The pre-clearContact canonical shape (no {@link #clearContact}) — kept so every existing
          * construction site (tests, mostly) compiles unchanged. Defaults it to null: no clearing. */
         public UpsertDealQuotationRequest(Long contactId, String deptCode, String unitCode,
@@ -675,7 +744,7 @@ public final class DealQuotationRequests {
             return new UpsertDealQuotationRequest(contactId, deptCode, unitCode, offerDate, depositPercent, remainderMode,
                 creditDays, validityDays, validityMode, validityUntil, customerNotes, priceMode, documentLanguage, currency,
                 printedByDisplayId, salesRepDisplayId, projectName, omitContactHonorific, fullPaymentTerm, orderedByName,
-                hideProjectName, orderedByPhone, orderedByEmail, recipientType, clearContact, items, newPartyId);
+                hideProjectName, orderedByPhone, orderedByEmail, recipientType, clearContact, items, newPartyId, depositKind);
         }
 
         public UpsertDealQuotationRequest withRecipientType(String newRecipientType) {
@@ -683,7 +752,7 @@ public final class DealQuotationRequests {
                 remainderMode, creditDays, validityDays, validityMode, validityUntil, customerNotes, priceMode,
                 documentLanguage, currency, printedByDisplayId, salesRepDisplayId, projectName,
                 omitContactHonorific, fullPaymentTerm, orderedByName, hideProjectName,
-                orderedByPhone, orderedByEmail, newRecipientType, clearContact, items, partyId);
+                orderedByPhone, orderedByEmail, newRecipientType, clearContact, items, partyId, depositKind);
         }
 
         /** Copy with only {@link #hideProjectName} replaced — every other field unchanged. */
@@ -692,7 +761,16 @@ public final class DealQuotationRequests {
                 remainderMode, creditDays, validityDays, validityMode, validityUntil, customerNotes, priceMode,
                 documentLanguage, currency, printedByDisplayId, salesRepDisplayId, projectName,
                 omitContactHonorific, fullPaymentTerm, orderedByName, newHideProjectName,
-                orderedByPhone, orderedByEmail, recipientType, clearContact, items, partyId);
+                orderedByPhone, orderedByEmail, recipientType, clearContact, items, partyId, depositKind);
+        }
+
+        /** Copy with only {@link #depositKind} replaced — every other field unchanged. */
+        public UpsertDealQuotationRequest withDepositKind(String newDepositKind) {
+            return new UpsertDealQuotationRequest(contactId, deptCode, unitCode, offerDate, depositPercent,
+                remainderMode, creditDays, validityDays, validityMode, validityUntil, customerNotes, priceMode,
+                documentLanguage, currency, printedByDisplayId, salesRepDisplayId, projectName,
+                omitContactHonorific, fullPaymentTerm, orderedByName, hideProjectName,
+                orderedByPhone, orderedByEmail, recipientType, clearContact, items, partyId, newDepositKind);
         }
 
         /** Copy with only {@link #clearContact} replaced — every other field unchanged. */
@@ -701,7 +779,7 @@ public final class DealQuotationRequests {
                 remainderMode, creditDays, validityDays, validityMode, validityUntil, customerNotes, priceMode,
                 documentLanguage, currency, printedByDisplayId, salesRepDisplayId, projectName,
                 omitContactHonorific, fullPaymentTerm, orderedByName, hideProjectName,
-                orderedByPhone, orderedByEmail, recipientType, newClearContact, items, partyId);
+                orderedByPhone, orderedByEmail, recipientType, newClearContact, items, partyId, depositKind);
         }
 
         /** The pre-orderedByName shape (today's canonical, minus #orderedByName) — kept so every existing construction
@@ -807,7 +885,12 @@ public final class DealQuotationRequests {
 
     // There is no dual approval and no second slot to fill on anyone's behalf: one approval,
     // by whoever may act, issues the document.
-    public record ApproveRequest(@Size(max = 2000) String note) {}
+    /** {@code attachmentIds}: the quotation's own files as the approver saw them; null skips the check. */
+    public record ApproveRequest(@Size(max = 2000) String note, List<Long> attachmentIds) {
+        public ApproveRequest(String note) {
+            this(note, null);
+        }
+    }
 
     public record RejectRequest(@NotBlank @Size(max = 2000) String reason) {}
 

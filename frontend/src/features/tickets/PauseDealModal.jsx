@@ -64,7 +64,6 @@ export function PauseDealModal({
       // the quiet ones), so the subtitle says what actually happens.
       subtitle="งานที่พักไว้ไม่นับเป็นงานเงียบ จนถึงวันที่จะกลับมาดู"
       onClose={onClose}
-      placement="sheet-on-phone"
       testId="pause-deal-modal"
       footer={(
         <>
@@ -97,7 +96,7 @@ export function PauseDealModal({
               min={today}
               onChange={(event) => setReturnOn(event.target.value)}
               onErrorChange={(message) => setDateRefused(Boolean(message))}
-              wrapperClassName="w-44"
+              wrapperClassName="w-44 mobile:w-full"
             />
             {chips.map((chip) => (
               <button

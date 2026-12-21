@@ -1,8 +1,13 @@
 package th.co.glr.hr.notification;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import th.co.glr.hr.notification.SalesMailRecipientRepository.SalesMailRecipient;
 
@@ -90,10 +95,46 @@ public class SalesNotificationMailRouter implements SalesNotificationMailer {
     private final NotificationEmailService emailService;
     private final SalesMailRecipientRepository recipients;
 
+    /** Copied on the warehouse's document-check mail; comma-separated, set on the deployment only. */
+    private final List<String> documentCheckCc;
+
+    @Autowired
     public SalesNotificationMailRouter(NotificationEmailService emailService,
-                                       SalesMailRecipientRepository recipients) {
+                                       SalesMailRecipientRepository recipients,
+                                       @Value("${app.mail.delivery-check-cc:}") String documentCheckCc) {
         this.emailService = emailService;
         this.recipients = recipients;
+        this.documentCheckCc = Arrays.stream(documentCheckCc.split(",")).map(String::trim)
+            .filter(a -> !a.isEmpty()).toList();
+    }
+
+    public SalesNotificationMailRouter(NotificationEmailService emailService,
+                                       SalesMailRecipientRepository recipients) {
+        this(emailService, recipients, "");
+    }
+
+    @Override
+    public void emailDocumentCheck(List<Long> managerIds, String title, String message, String link) {
+        emailWarehouseAlert(managerIds, title, message, link, true);
+    }
+
+    @Override
+    public void emailWarehouseAlert(List<Long> managerIds, String title, String message, String link, boolean withCc) {
+        AfterCommit.run(() -> {
+            // One mail, one To: the first manager with an address; any others join the cc.
+            List<String> addresses = managerIds.stream()
+                .map(id -> recipients.findRecipient(id)
+                    .map(r -> r.hasOwnEmail() ? r.email() : r.hasManagerEmail() ? r.managerEmail() : null)
+                    .orElse(null))
+                .filter(Objects::nonNull)
+                .toList();
+            List<String> all = Stream.concat(addresses.stream(), withCc ? documentCheckCc.stream() : Stream.<String>empty()).distinct().toList();
+            if (all.isEmpty()) {
+                log.error("Document-check email DROPPED: no manager or cc address — link={}", link);
+                return;
+            }
+            emailService.sendToPost(all.get(0), all.subList(1, all.size()), "ผู้จัดการฝ่ายคลัง", title, message, link);
+        });
     }
 
     @Override
@@ -106,6 +147,13 @@ public class SalesNotificationMailRouter implements SalesNotificationMailer {
     @Override
     public void emailForEmployee(long employeeId, String title, String message, String link) {
         AfterCommit.run(() -> routeEmployee(employeeId, title, message, link));
+    }
+
+    @Override
+    public void emailForEmployeeOwnAddress(long employeeId, String title, String message, String link) {
+        AfterCommit.run(() -> recipients.findRecipient(employeeId)
+            .filter(r -> !"import".equals(r.routingRole()) && !"account".equals(r.routingRole()) && r.hasOwnEmail())
+            .ifPresent(r -> emailService.send(employeeId, r.email(), r.name(), title, message, link)));
     }
 
     private void routeRole(String role, List<Long> notifiedEmployeeIds, String title, String message, String link) {
